@@ -1,4 +1,25 @@
+    function parseDelibPathSessionId() {
+      const m = (location.pathname || "").match(/^\/agents\/deliberations\/([^/?#]+)\/?$/i);
+      return m ? decodeURIComponent(m[1]) : "";
+    }
+
+    function isDelibPathLocation() {
+      return /^\/agents\/deliberations(?:\/[^/?#]+)?\/?$/i.test(location.pathname || "");
+    }
+
+    function isDelibCanonicalRouteSupported() {
+      if (isDelibPathLocation()) return true;
+      const boot = window.__FDAI_V4_BOOTSTRAP__;
+      return Boolean(
+        boot && (
+          boot.deliberationCanonicalRoutes
+          || (boot.extra && boot.extra.deliberationCanonicalRoutes)
+        )
+      );
+    }
+
     function activePanelId() {
+      if (isDelibPathLocation()) return "agent-activity";
       if (typeof window.fdaiResolvePanelFromLocation === "function") {
         const resolved = window.fdaiResolvePanelFromLocation();
         if (resolved && PANEL_API_MAP[resolved]) return resolved;
@@ -8,6 +29,53 @@
       const parts = (location.pathname || "").replace(/\/+$/, "").split("/").filter(Boolean);
       if (parts[0] === "agents" && parts[1] && PANEL_API_MAP[parts[1]]) return parts[1];
       return "agents";
+    }
+
+    function syncAgentUrlParams(patch, opts) {
+      const options = opts || {};
+      try {
+        const url = new URL(location.href);
+        if (options.pathname) {
+          url.pathname = options.pathname;
+        }
+        Object.entries(patch || {}).forEach(([k, v]) => {
+          if (v == null || v === "" || v === "all" || v === false) {
+            url.searchParams.delete(k);
+          } else {
+            url.searchParams.set(k, String(v));
+          }
+        });
+        const nextUrl = `${url.pathname}${url.search}`;
+        const curUrl = `${location.pathname}${location.search}`;
+        if (nextUrl === curUrl) return;
+        const panelId = activePanelId();
+        if (options.push) {
+          history.pushState({ panelId }, "", nextUrl);
+        } else {
+          history.replaceState({ panelId }, "", nextUrl);
+        }
+      } catch (_e) {}
+    }
+
+    function syncDelibUrl(sessionId, opts) {
+      const options = opts || {};
+      const cleanId = String(sessionId || "").trim();
+      const useCanonicalPath = isDelibCanonicalRouteSupported();
+      const patch = Object.assign({}, options.extra || {});
+      if (useCanonicalPath) {
+        const nextPath = cleanId
+          ? `/agents/deliberations/${encodeURIComponent(cleanId)}`
+          : "/agents/deliberations";
+        patch.view = null;
+        patch.tab = null;
+        patch.delib = null;
+        syncAgentUrlParams(patch, { pathname: nextPath, push: Boolean(options.push) });
+      } else {
+        patch.view = "deliberations";
+        patch.tab = null;
+        patch.delib = cleanId || null;
+        syncAgentUrlParams(patch, { pathname: "/agents/agent-activity", push: Boolean(options.push) });
+      }
     }
 
     const Sel = {

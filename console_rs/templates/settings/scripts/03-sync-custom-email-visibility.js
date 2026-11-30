@@ -16,17 +16,23 @@
       customEmailTouched = false;
       syncCustomEmailVisibility({ focusInput: r.value === "custom" && r.checked });
     }));
+    function activateEmailPreviewMode(mode, opts) {
+      const next = mode === "text" ? "text" : "html";
+      document.querySelectorAll("[data-email-preview-mode]").forEach((b) => {
+        const on = b.getAttribute("data-email-preview-mode") === next;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      const h = document.getElementById("slEmailPreviewHtml"), t = document.getElementById("slEmailPreviewText");
+      if (h) h.hidden = next !== "html";
+      if (t) t.hidden = next !== "text";
+      if (!opts?.skipUrlSync && getActivePanelId() === "settings-integrations") {
+        syncSettingsQueryParam({ preview: next === "html" ? "" : next }, { push: opts?.push !== false });
+      }
+    }
     document.querySelectorAll("[data-email-preview-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const mode = btn.getAttribute("data-email-preview-mode");
-        document.querySelectorAll("[data-email-preview-mode]").forEach((b) => {
-          const on = b === btn;
-          b.classList.toggle("is-active", on);
-          b.setAttribute("aria-selected", String(on));
-        });
-        const h = document.getElementById("slEmailPreviewHtml"), t = document.getElementById("slEmailPreviewText");
-        if (h) h.hidden = mode !== "html";
-        if (t) t.hidden = mode !== "text";
+        activateEmailPreviewMode(btn.getAttribute("data-email-preview-mode") || "html");
       });
     });
 
@@ -394,9 +400,13 @@
       copyTextWithFeedback(ev.currentTarget, JSON.stringify(summary, null, 2), "마스킹된 지원 진단 요약을 클립보드에 복사했습니다 (시크릿·DSN 제외).");
     });
 
-    function filterMemory() {
+    function filterMemory(opts) {
       const sc = document.getElementById("slMemoryScope")?.value || "all";
-      const q = (document.getElementById("slMemorySearch")?.value || "").trim().toLowerCase();
+      const rawQ = (document.getElementById("slMemorySearch")?.value || "").trim();
+      const q = rawQ.toLowerCase();
+      if (!opts?.skipUrlSync && getActivePanelId() === "settings-memory") {
+        syncSettingsQueryParam({ scope: sc === "all" ? "" : sc, q: rawQ }, { push: false });
+      }
       const memRows = Array.from(document.querySelectorAll("[data-mem-row]"));
       const refRows = Array.from(document.querySelectorAll("[data-mem-ref-row]"));
       const rows = memRows.length > 0 ? memRows : refRows;
@@ -421,8 +431,8 @@
       const empty = document.getElementById("slMemoryEmpty");
       if (empty) empty.hidden = rows.length === 0 || vis > 0;
     }
-    document.getElementById("slMemoryScope")?.addEventListener("change", filterMemory);
-    document.getElementById("slMemorySearch")?.addEventListener("input", debounce(filterMemory, 220));
+    document.getElementById("slMemoryScope")?.addEventListener("change", () => filterMemory());
+    document.getElementById("slMemorySearch")?.addEventListener("input", debounce(() => filterMemory(), 220));
     document.getElementById("slMemoryResetBtn")?.addEventListener("click", () => {
       const s = document.getElementById("slMemoryScope"), q = document.getElementById("slMemorySearch");
       if (s) s.value = "all";

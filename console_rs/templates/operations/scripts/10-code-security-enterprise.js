@@ -410,6 +410,9 @@
 
     async function fetchAndRenderSbom(queryStr) {
       csEntSbomQuery = queryStr || "";
+      if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ sbom_q: csEntSbomQuery || null });
+      }
       if (!isLiveDataMode()) {
         renderCsEntSupplyChainView();
         return;
@@ -440,7 +443,11 @@
       const rootEl = document.getElementById("csEntViewSupplyChain");
       if (!rootEl) return;
       const sbom = CS_ENTERPRISE_STATE?.sbom_summary || {};
-      const comps = Array.isArray(sbom.components) ? sbom.components : [];
+      const qLow = String(csEntSbomQuery || "").trim().toLowerCase();
+      const rawComps = Array.isArray(sbom.components) ? sbom.components : [];
+      const comps = qLow
+        ? rawComps.filter((c) => `${c.name || ""} ${c.purl || ""} ${c.license_spdx || ""} ${(c.vulnerability_ids || []).join(" ")}`.toLowerCase().includes(qLow))
+        : rawComps;
 
       const qInput = domEl("input", {
         className: "cs-input",
@@ -900,7 +907,10 @@
         }
       }
       if (csEntActiveTab === "repos-scans") renderCsEntReposScansView();
-      if (csEntActiveTab === "supply-chain") renderCsEntSupplyChainView();
+      if (csEntActiveTab === "supply-chain") {
+        if (csEntSbomQuery) fetchAndRenderSbom(csEntSbomQuery);
+        else renderCsEntSupplyChainView();
+      }
       if (csEntActiveTab === "governance") renderCsEntGovernanceView();
     };
 

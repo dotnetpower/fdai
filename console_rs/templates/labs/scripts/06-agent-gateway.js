@@ -204,6 +204,76 @@
         }
       }
       sel.replaceChildren(frag);
+      const urlPick = typeof labUrlParam === "function" ? labUrlParam("pick") : "";
+      if (urlPick && Array.from(sel.options).some((o) => o.value === urlPick)) {
+        sel.value = urlPick;
+      }
+    }
+
+    function agApplySubtab(tab) {
+      const valid = ["mcp", "a2a", "audit"].includes(tab) ? tab : "mcp";
+      agState.subtab = valid;
+      document.querySelectorAll("#agSubtabs [data-ag-subtab]").forEach((b) => {
+        const on = b.getAttribute("data-ag-subtab") === valid;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      document.querySelectorAll("[data-ag-subpanel]").forEach((p) => {
+        p.hidden = p.getAttribute("data-ag-subpanel") !== valid;
+      });
+    }
+
+    function agApplyTierFilter(tier) {
+      const valid = ["all", "1", "2", "3"].includes(tier) ? tier : "all";
+      agState.tierFilter = valid;
+      document.querySelectorAll("#agTierFilterChips [data-ag-tier]").forEach((b) => {
+        const on = b.getAttribute("data-ag-tier") === valid;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      if (agState.summary) agRenderMcpToolsTable(agState.summary.mcp_tools);
+    }
+
+    function agRestoreFromUrl() {
+      if (typeof labUrlParam !== "function") return;
+      const target = labUrlParam("target");
+      if (["universal", "github-copilot", "azure-ai-foundry", "claude-code"].includes(target)) {
+        agState.target = target;
+        document.querySelectorAll("#agTargetChips [data-ag-target]").forEach((b) => {
+          const on = b.getAttribute("data-ag-target") === target;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+      }
+      const proto = labUrlParam("proto");
+      if (["both", "mcp", "a2a"].includes(proto)) {
+        agState.protocol = proto;
+        document.querySelectorAll("#agProtoChips [data-ag-proto]").forEach((b) => {
+          const on = b.getAttribute("data-ag-proto") === proto;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+      }
+      const pview = labUrlParam("pview");
+      if (["prompt", "mcp_json", "curl"].includes(pview)) {
+        agState.promptView = pview;
+        document.querySelectorAll("#agPromptViewChips [data-ag-pview]").forEach((b) => {
+          const on = b.getAttribute("data-ag-pview") === pview;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        agRenderActivePromptView();
+      }
+      const pgProto = labUrlParam("pg_proto");
+      if (pgProto === "mcp" || pgProto === "a2a") {
+        agSetPgProto(pgProto);
+        const methodEl = document.getElementById("agInspMethod");
+        if (methodEl) methodEl.value = pgProto === "a2a" ? "tasks/send" : "tools/call";
+      }
+      const subtab = labUrlParam("subtab");
+      if (subtab) agApplySubtab(subtab);
+      const tier = labUrlParam("tier");
+      if (tier) agApplyTierFilter(tier);
     }
 
     function agUpdatePipelineStepper(mode) {
@@ -646,6 +716,9 @@
           b.classList.toggle("is-active", on);
           b.setAttribute("aria-pressed", String(on));
         });
+        if (getActivePanelId() === "agent-gateway") {
+          setLabUrlParams({ target: agState.target === "universal" ? null : agState.target });
+        }
         agRefreshPrompt();
       });
 
@@ -658,6 +731,9 @@
           b.classList.toggle("is-active", on);
           b.setAttribute("aria-pressed", String(on));
         });
+        if (getActivePanelId() === "agent-gateway") {
+          setLabUrlParams({ proto: agState.protocol === "both" ? null : agState.protocol });
+        }
         agRefreshPrompt();
       });
 
@@ -670,6 +746,9 @@
           b.classList.toggle("is-active", on);
           b.setAttribute("aria-pressed", String(on));
         });
+        if (getActivePanelId() === "agent-gateway") {
+          setLabUrlParams({ pview: agState.promptView === "prompt" ? null : agState.promptView });
+        }
         agRenderActivePromptView();
       });
 
@@ -730,10 +809,16 @@
         agSetPgProto(p);
         const methodEl = document.getElementById("agInspMethod");
         if (methodEl) methodEl.value = p === "a2a" ? "tasks/send" : "tools/call";
+        if (getActivePanelId() === "agent-gateway") {
+          setLabUrlParams({ pg_proto: p === "mcp" ? null : p, pick: null });
+        }
       });
 
       document.getElementById("agInspQuickPick")?.addEventListener("change", (ev) => {
         const val = ev.target.value || "";
+        if (getActivePanelId() === "agent-gateway") {
+          setLabUrlParams({ pick: val || null });
+        }
         if (!val) return;
         const methodEl = document.getElementById("agInspMethod");
         const paramsEl = document.getElementById("agInspParams");
@@ -779,27 +864,20 @@
         const btn = ev.target instanceof Element ? ev.target.closest("[data-ag-subtab]") : null;
         if (!btn) return;
         const tab = btn.getAttribute("data-ag-subtab") || "mcp";
-        agState.subtab = tab;
-        document.querySelectorAll("#agSubtabs [data-ag-subtab]").forEach((b) => {
-          const on = b === btn;
-          b.classList.toggle("is-active", on);
-          b.setAttribute("aria-selected", String(on));
-        });
-        document.querySelectorAll("[data-ag-subpanel]").forEach((p) => {
-          p.hidden = p.getAttribute("data-ag-subpanel") !== tab;
-        });
+        agApplySubtab(tab);
+        if (getActivePanelId() === "agent-gateway") {
+          setLabUrlParams({ subtab: agState.subtab === "mcp" ? null : agState.subtab });
+        }
       });
 
       document.getElementById("agTierFilterChips")?.addEventListener("click", (ev) => {
         const btn = ev.target instanceof Element ? ev.target.closest("[data-ag-tier]") : null;
         if (!btn) return;
-        agState.tierFilter = btn.getAttribute("data-ag-tier") || "all";
-        document.querySelectorAll("#agTierFilterChips [data-ag-tier]").forEach((b) => {
-          const on = b === btn;
-          b.classList.toggle("is-active", on);
-          b.setAttribute("aria-pressed", String(on));
-        });
-        if (agState.summary) agRenderMcpToolsTable(agState.summary.mcp_tools);
+        const tier = btn.getAttribute("data-ag-tier") || "all";
+        agApplyTierFilter(tier);
+        if (getActivePanelId() === "agent-gateway") {
+          setLabUrlParams({ tier: agState.tierFilter === "all" ? null : agState.tierFilter });
+        }
       });
 
       document.getElementById("agPresetChips")?.addEventListener("click", (ev) => {
@@ -913,3 +991,4 @@
     }
 
     initAgentGatewayBindings();
+    agRestoreFromUrl();

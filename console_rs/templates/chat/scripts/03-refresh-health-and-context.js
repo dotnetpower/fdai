@@ -16,7 +16,11 @@
         }
         renderSampleSessions();
         if (turnsContainerEl && !turnsContainerEl.children.length) {
-          selectSampleScenario(getSampleScenarios()[0]);
+          const sp = new URLSearchParams(window.location.search || "");
+          const requestedSample = sp.get("sample") || "";
+          const scenarios = getSampleScenarios();
+          const matched = scenarios.find((s) => s.id === requestedSample) || scenarios[0];
+          selectSampleScenario(matched, { fromHistory: true });
         }
         return;
       }
@@ -172,10 +176,12 @@
 
     modeSelectEl?.addEventListener("change", () => {
       saveChatPrefs();
+      syncChatUrlState({ mode: modeSelectEl.value === "operator" ? null : modeSelectEl.value }, { push: false });
       showMicroToast("답변 방식: " + (modeSelectEl.value === "discussion" ? "다중 관점 토론" : "단일 요약"));
     });
     tierSelectEl?.addEventListener("change", () => {
       saveChatPrefs();
+      syncChatUrlState({ tier: tierSelectEl.value === "auto" ? null : tierSelectEl.value }, { push: false });
       const labels = { auto: "자동 (자료 우선)", t1: "빠른 요약", t2: "심층 분석" };
       showMicroToast("분석 깊이: " + (labels[tierSelectEl.value] || tierSelectEl.value));
     });
@@ -183,41 +189,53 @@
 
     document.getElementById("cdToggleLeftBtn")?.addEventListener("click", (ev) => {
       if (window.innerWidth <= 820) {
-        workspaceEl?.classList.toggle("left-open-mobile");
+        const opened = workspaceEl?.classList.toggle("left-open-mobile");
         workspaceEl?.classList.remove("right-open-mobile");
         syncMobileScrim();
+        syncChatUrlState({ hist: opened ? "1" : null, insp_open: null }, { push: false });
       } else {
         const collapsed = workspaceEl?.classList.toggle("left-collapsed");
         ev.currentTarget.setAttribute("aria-pressed", String(!collapsed));
         saveChatPrefs();
+        syncChatUrlState({ hist: collapsed ? "0" : null }, { push: false });
       }
     });
 
     document.getElementById("cdToggleRightBtn")?.addEventListener("click", (ev) => {
       if (window.innerWidth <= 1280) {
-        workspaceEl?.classList.toggle("right-open-mobile");
+        const opened = workspaceEl?.classList.toggle("right-open-mobile");
         workspaceEl?.classList.remove("left-open-mobile");
         syncMobileScrim();
+        syncChatUrlState({ insp_open: opened ? "1" : null, hist: null }, { push: false });
       } else {
         const collapsed = workspaceEl?.classList.toggle("right-collapsed");
         ev.currentTarget.setAttribute("aria-pressed", String(!collapsed));
         saveChatPrefs();
+        syncChatUrlState({ insp_open: collapsed ? "0" : null }, { push: false });
       }
     });
 
-    closeLeftOverlayBtnEl?.addEventListener("click", () => closeMobileOverlays(true));
+    closeLeftOverlayBtnEl?.addEventListener("click", () => {
+      closeMobileOverlays(true);
+      syncChatUrlState({ hist: null }, { push: false });
+    });
     closeRightOverlayBtnEl?.addEventListener("click", () => {
       if (window.innerWidth <= 1280) {
         closeMobileOverlays(true);
+        syncChatUrlState({ insp_open: null }, { push: false });
       } else {
         workspaceEl?.classList.add("right-collapsed");
         syncOverlayAccessibility();
         saveChatPrefs();
+        syncChatUrlState({ insp_open: "0" }, { push: false });
         inputEl?.focus();
       }
     });
 
-    mobileScrimEl?.addEventListener("click", () => closeMobileOverlays(true));
+    mobileScrimEl?.addEventListener("click", () => {
+      closeMobileOverlays(true);
+      if (window.innerWidth <= 1280) syncChatUrlState({ insp_open: null, hist: null }, { push: false });
+    });
 
     function scopeMatchKey(value) {
       return String(value || "").trim().replace(/^rg:/i, "").toLowerCase();
@@ -330,22 +348,113 @@
       inputEl?.focus();
     });
 
-    function applyInboundQueryParams() {
+    function applyInboundQueryParams(opts) {
+      const fromHistory = Boolean(opts && opts.fromHistory);
       const sp = new URLSearchParams(window.location.search || "");
       const inboundScope =
         sp.get("context") || sp.get("scope") || sp.get("subscription") || sp.get("node") || "";
       const inboundLabel = sp.get("context_label") || sp.get("label") || "";
       setChatScope(inboundScope, inboundLabel, false);
-      const inboundPrompt = (sp.get("prompt") || sp.get("q") || "").trim();
-      if (inboundPrompt && inputEl) {
-        inputEl.value = inboundPrompt;
-        autoGrowTextarea();
-        syncSendButtonEmptyState();
-        if (inboundContextBarEl && inboundContextTextEl && inboundContextBarEl.hidden) {
-          inboundContextTextEl.textContent = "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.";
-          inboundContextBarEl.hidden = false;
+
+      // 1. Right inspector tab (?insp=evidence|context|lineage)
+      const urlInsp = (sp.get("insp") || "").trim();
+      if (VALID_INSP_TABS.has(urlInsp)) {
+        activateInspectorTab(urlInsp, { skipSave: true, syncUrl: false });
+      } else if (fromHistory) {
+        activateInspectorTab("evidence", { skipSave: true, syncUrl: false });
+      }
+
+      // 2. Right inspector & left history rail open/collapsed (?insp_open=0|1, ?hist=0|1)
+      const urlInspOpen = sp.get("insp_open");
+      if (urlInspOpen === "0" || urlInspOpen === "1") {
+        if (window.innerWidth <= 1280) {
+          workspaceEl?.classList.toggle("right-open-mobile", urlInspOpen === "1");
+          if (urlInspOpen === "1") workspaceEl?.classList.remove("left-open-mobile");
+          syncMobileScrim();
+        } else {
+          workspaceEl?.classList.toggle("right-collapsed", urlInspOpen === "0");
+          syncOverlayAccessibility();
+        }
+      } else if (fromHistory) {
+        if (window.innerWidth <= 1280) {
+          workspaceEl?.classList.remove("right-open-mobile");
+          syncMobileScrim();
+        } else {
+          workspaceEl?.classList.remove("right-collapsed");
+          syncOverlayAccessibility();
         }
       }
+
+      const urlHist = sp.get("hist");
+      if (urlHist === "0" || urlHist === "1") {
+        if (window.innerWidth <= 820) {
+          workspaceEl?.classList.toggle("left-open-mobile", urlHist === "1");
+          if (urlHist === "1") workspaceEl?.classList.remove("right-open-mobile");
+          syncMobileScrim();
+        } else {
+          workspaceEl?.classList.toggle("left-collapsed", urlHist === "0");
+          syncOverlayAccessibility();
+        }
+      } else if (fromHistory) {
+        if (window.innerWidth <= 820) {
+          workspaceEl?.classList.remove("left-open-mobile");
+          syncMobileScrim();
+        } else {
+          workspaceEl?.classList.remove("left-collapsed");
+          syncOverlayAccessibility();
+        }
+      }
+
+      // 3. Left history category filter (?filter=all|user|incidents|governance) & search (?search=)
+      const prevFilter = state.activeFilter;
+      const prevSearch = state.searchQuery;
+      const rawFilter = (sp.get("filter") || "").trim();
+      const nextFilter = VALID_FILTERS.has(rawFilter) ? rawFilter : "all";
+      if (rawFilter || fromHistory) {
+        state.activeFilter = nextFilter;
+        document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
+          p.classList.toggle("is-active", (p.getAttribute("data-filter") || "all") === nextFilter);
+        });
+      }
+      const hasSearchParam = sp.has("search");
+      const nextSearch = hasSearchParam ? String(sp.get("search") || "").trim() : "";
+      if (hasSearchParam || fromHistory) {
+        state.searchQuery = nextSearch;
+        if (sessionSearchEl && sessionSearchEl.value !== nextSearch) {
+          sessionSearchEl.value = nextSearch;
+        }
+      }
+
+      // 4. Response mode (?mode=operator|discussion) & analysis depth (?tier=auto|t1|t2)
+      const urlMode = (sp.get("mode") || "").trim();
+      if (modeSelectEl) {
+        if (VALID_MODES.has(urlMode)) modeSelectEl.value = urlMode;
+        else if (fromHistory) modeSelectEl.value = "operator";
+      }
+      const urlTier = (sp.get("tier") || "").trim();
+      if (tierSelectEl) {
+        if (VALID_TIERS.has(urlTier)) tierSelectEl.value = urlTier;
+        else if (fromHistory) tierSelectEl.value = "auto";
+      }
+
+      // 5. Inbound external prompt handoff (?prompt= or ?q=)
+      if (!fromHistory) {
+        const inboundPrompt = (sp.get("prompt") || sp.get("q") || "").trim();
+        if (inboundPrompt && inputEl) {
+          inputEl.value = inboundPrompt;
+          autoGrowTextarea();
+          syncSendButtonEmptyState();
+          if (inboundContextBarEl && inboundContextTextEl && inboundContextBarEl.hidden) {
+            inboundContextTextEl.textContent = "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.";
+            inboundContextBarEl.hidden = false;
+          }
+        }
+      }
+
+      return {
+        filterOrSearchChanged: prevFilter !== state.activeFilter || prevSearch !== state.searchQuery,
+        sampleId: (sp.get("sample") || "").trim(),
+      };
     }
 
     function syncScopeFromUrlOrEvent(detail) {
@@ -425,10 +534,12 @@
     document.getElementById("cdFilterPills")?.addEventListener("click", (ev) => {
       const pill = ev.target instanceof Element ? ev.target.closest("[data-filter]") : null;
       if (!pill) return;
-      state.activeFilter = pill.getAttribute("data-filter") || "all";
+      const nextFilter = pill.getAttribute("data-filter") || "all";
+      state.activeFilter = VALID_FILTERS.has(nextFilter) ? nextFilter : "all";
       document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
         p.classList.toggle("is-active", p === pill);
       });
+      syncChatUrlState({ filter: state.activeFilter === "all" ? null : state.activeFilter }, { push: true });
       loadSessions(true);
     });
 
@@ -436,7 +547,10 @@
     sessionSearchEl?.addEventListener("input", () => {
       state.searchQuery = (sessionSearchEl.value || "").trim();
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => loadSessions(true), 220);
+      searchTimer = setTimeout(() => {
+        syncChatUrlState({ search: state.searchQuery || null }, { push: false });
+        loadSessions(true);
+      }, 220);
     });
 
     welcomeHeroEl?.addEventListener("click", (ev) => {
@@ -679,10 +793,12 @@
         if (window.innerWidth <= 820) {
           workspaceEl?.classList.add("left-open-mobile");
           syncMobileScrim();
+          syncChatUrlState({ hist: "1" }, { push: false });
         } else if (workspaceEl?.classList.contains("left-collapsed")) {
           workspaceEl.classList.remove("left-collapsed");
           document.getElementById("cdToggleLeftBtn")?.setAttribute("aria-pressed", "true");
           saveChatPrefs();
+          syncChatUrlState({ hist: null }, { push: false });
         }
         sessionSearchEl?.focus();
         sessionSearchEl?.select();
@@ -882,9 +998,18 @@
 
     function handleHistoryRestore() {
       const previousScope = state.selectedNode;
-      applyInboundQueryParams();
-      if (!isLiveMode()) return;
+      const delta = applyInboundQueryParams({ fromHistory: true }) || {};
+      syncActiveFilterBar();
+      if (!isLiveMode()) {
+        if (delta.filterOrSearchChanged) renderSampleSessions();
+        if (delta.sampleId) {
+          const match = getSampleScenarios().find((sc) => sc.id === delta.sampleId);
+          if (match && state.activeSessionId !== match.id) selectSampleScenario(match, { fromHistory: true });
+        }
+        return;
+      }
       if (previousScope !== state.selectedNode) refreshHealthAndContext();
+      if (delta.filterOrSearchChanged) loadSessions(true);
       const targetId = inboundSessionId();
       if (!targetId) {
         if ((turnsContainerEl && turnsContainerEl.children.length > 0) || !String(state.activeSessionId || "").startsWith("conv-")) {
@@ -892,10 +1017,15 @@
         }
         return;
       }
+      if (targetId === state.activeSessionId && turnsContainerEl && turnsContainerEl.children.length > 0) {
+        scrollToTurnHashIfPresent();
+        return;
+      }
       restoreInboundSession();
     }
 
     window.addEventListener("popstate", handleHistoryRestore);
+    window.addEventListener("hashchange", () => scrollToTurnHashIfPresent());
     window.addEventListener("fdai:selectionchange", (ev) => {
       if (ev?.detail?.source === "popstate") handleHistoryRestore();
     });
@@ -936,7 +1066,7 @@
         renderSampleSessions();
         const activeSample = getSampleScenarios().find((sc) => sc.id === state.activeSessionId) || getSampleScenarios()[0];
         if (activeSample && turnsContainerEl && turnsContainerEl.children.length) {
-          selectSampleScenario(activeSample);
+          selectSampleScenario(activeSample, { fromHistory: true });
         }
       }
       document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);

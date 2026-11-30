@@ -30,15 +30,26 @@
       tableExpandedState.ab = !tableExpandedState.ab;
       filterAbRows();
     });
-    const debouncedFilterAb = debounce(() => { tableExpandedState.ab = false; filterAbRows(); }, 220);
+    const debouncedFilterAb = debounce(() => {
+      tableExpandedState.ab = false;
+      const q = (document.getElementById("slAbSearch")?.value || "").trim();
+      if (getActivePanelId() === "context-selection-comparisons") setLabUrlParams({ q: q || null });
+      filterAbRows();
+    }, 220);
     document.getElementById("slAbSearch")?.addEventListener("input", debouncedFilterAb);
-    document.getElementById("slAbFilter")?.addEventListener("change", () => { tableExpandedState.ab = false; filterAbRows(); });
+    document.getElementById("slAbFilter")?.addEventListener("change", () => {
+      tableExpandedState.ab = false;
+      const st = document.getElementById("slAbFilter")?.value || "all";
+      if (getActivePanelId() === "context-selection-comparisons") setLabUrlParams({ status: st === "all" ? null : st });
+      filterAbRows();
+    });
     const resetAbFilters = () => {
       clearLabSearchParam();
       const s = document.getElementById("slAbSearch"), f = document.getElementById("slAbFilter");
       if (s) s.value = "";
       if (f) f.value = "all";
       tableExpandedState.ab = false;
+      if (getActivePanelId() === "context-selection-comparisons") setLabUrlParams({ status: null, q: null });
       filterAbRows();
       toast("참조 정보 비교 목록의 검색어와 필터를 초기화했습니다.");
     };
@@ -246,6 +257,9 @@
           c.classList.toggle("is-active", on);
           c.setAttribute("aria-pressed", String(on));
         });
+        if (getActivePanelId() === "labs") {
+          setLabUrlParams({ module: activeRunModuleFilter === "all" ? null : activeRunModuleFilter });
+        }
         filterSummaryRuns();
       });
     });
@@ -259,6 +273,7 @@
         c.classList.toggle("is-active", on);
         c.setAttribute("aria-pressed", String(on));
       });
+      if (getActivePanelId() === "labs") setLabUrlParams({ module: null });
       filterSummaryRuns();
       toast("실험 실행 목록의 필터를 초기화했습니다.");
     };

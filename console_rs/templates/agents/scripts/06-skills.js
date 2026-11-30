@@ -374,6 +374,7 @@
       btn.addEventListener("click", () => {
         skillState.facet = btn.getAttribute("data-skill-facet") || "all";
         skillState.visibleLimit = 20;
+        syncAgentUrlParams({ status: skillState.facet });
         document.querySelectorAll("[data-skill-facet]").forEach((b) => b.classList.toggle("is-active", b === btn));
         renderSkillsPanel();
       });
@@ -382,6 +383,7 @@
       btn.addEventListener("click", () => {
         skillState.kind = btn.getAttribute("data-skill-kind") || "all";
         skillState.visibleLimit = 20;
+        syncAgentUrlParams({ kind: skillState.kind });
         document.querySelectorAll("[data-skill-kind]").forEach((b) => b.classList.toggle("is-active", b === btn));
         renderSkillsPanel();
       });
@@ -389,16 +391,18 @@
     document.getElementById("skillCategoryFilter")?.addEventListener("change", (e) => {
       skillState.category = e.target.value || "all";
       skillState.visibleLimit = 12;
+      syncAgentUrlParams({ cat: skillState.category });
       renderSkillsPanel();
     });
     document.getElementById("skillAgentFilter")?.addEventListener("change", (e) => {
       skillState.agent = e.target.value || "all";
       skillState.visibleLimit = 12;
+      syncAgentUrlParams({ agent: skillState.agent });
       renderSkillsPanel();
     });
     const skSearch = document.getElementById("skillSearchInput");
     const skClear = document.getElementById("skillSearchClear");
-    const debouncedSkSearch = debounce(() => renderSkillsPanel(), 220);
+    const debouncedSkSearch = debounce(() => { syncAgentUrlParams({ q: skillState.q.trim() }); renderSkillsPanel(); }, 220);
     skSearch?.addEventListener("input", () => {
       skillState.q = skSearch.value;
       skillState.visibleLimit = 12;
@@ -407,6 +411,7 @@
     });
     skClear?.addEventListener("click", () => {
       if (skSearch) { skSearch.value = ""; skillState.q = ""; skillState.visibleLimit = 12; skClear.hidden = true; skSearch.focus(); }
+      syncAgentUrlParams({ q: null });
       renderSkillsPanel();
     });
 
@@ -774,6 +779,7 @@
       btn.addEventListener("click", () => {
         capState.cat = btn.getAttribute("data-cap-cat") || "all";
         capState.visibleLimit = 10;
+        syncAgentUrlParams({ cat: capState.cat });
         document.querySelectorAll("[data-cap-cat]").forEach((b) => b.classList.toggle("is-active", b === btn));
         renderCapabilitiesPanel();
       });
@@ -782,6 +788,7 @@
       btn.addEventListener("click", () => {
         capState.effect = btn.getAttribute("data-cap-effect-tab") || "all";
         capState.visibleLimit = 10;
+        syncAgentUrlParams({ effect: capState.effect });
         syncCapEffectUi(capState.effect);
         renderCapabilitiesPanel();
       });
@@ -789,17 +796,19 @@
     document.getElementById("capEffectFilter")?.addEventListener("change", (e) => {
       capState.effect = e.target.value || "all";
       capState.visibleLimit = 10;
+      syncAgentUrlParams({ effect: capState.effect });
       syncCapEffectUi(capState.effect);
       renderCapabilitiesPanel();
     });
     document.getElementById("capRoleFilter")?.addEventListener("change", (e) => {
       capState.role = e.target.value || "all";
       capState.visibleLimit = 10;
+      syncAgentUrlParams({ role: capState.role });
       renderCapabilitiesPanel();
     });
     const capSearch = document.getElementById("capSearchInput");
     const capClear = document.getElementById("capSearchClear");
-    const debouncedCapSearch = debounce(() => renderCapabilitiesPanel(), 220);
+    const debouncedCapSearch = debounce(() => { syncAgentUrlParams({ q: capState.q.trim() }); renderCapabilitiesPanel(); }, 220);
     capSearch?.addEventListener("input", () => {
       capState.q = capSearch.value;
       capState.visibleLimit = 10;
@@ -808,6 +817,7 @@
     });
     capClear?.addEventListener("click", () => {
       if (capSearch) { capSearch.value = ""; capState.q = ""; capState.visibleLimit = 10; capClear.hidden = true; capSearch.focus(); }
+      syncAgentUrlParams({ q: null });
       renderCapabilitiesPanel();
     });
 
@@ -888,9 +898,15 @@
       });
       const itemAgent = findAgentByToken(url.searchParams.get("item"));
       if (clearItem || (itemAgent && state[0] !== "all" && itemAgent.name !== state[0])) url.searchParams.delete("item");
-      url.pathname = `/agents/${panel}`;
+      const preserveDelibPath = panel === "agent-activity" && (actState.view === "deliberations" || isDelibPathLocation());
+      if (!preserveDelibPath) {
+        url.pathname = `/agents/${panel}`;
+      }
       url.hash = "";
-      history.replaceState(history.state, "", `${url.pathname}${url.search}`);
+      const nextHref = `${url.pathname}${url.search}`;
+      if (nextHref !== `${location.pathname}${location.search}`) {
+        history.replaceState(history.state, "", nextHref);
+      }
       pendingDeepLinkItem = url.searchParams.get("item") || url.searchParams.get("agent") || "";
       pendingDeepLinkPanel = panel;
       pendingDeepLinkOpenDrawer = false;
@@ -1097,8 +1113,8 @@
         skillState.selected = hit.id;
         // Ensure pagination limit includes the deep-linked item so DOM element exists & opens inspector
         const hitIdx = SKILLS.findIndex((s) => s.id === hit.id);
-        if (hitIdx >= 0 && typeof skillState.limit === "number" && hitIdx >= skillState.limit) {
-          skillState.limit = hitIdx + 12;
+        if (hitIdx >= 0 && typeof skillState.visibleLimit === "number" && hitIdx >= skillState.visibleLimit) {
+          skillState.visibleLimit = hitIdx + 12;
         }
         renderSkillsPanel();
         syncAgentFilterControls();
@@ -1137,6 +1153,10 @@
           if (capState.agent !== "all" && !hit.agents.includes(capState.agent)) capState.agent = "all";
         }
         capState.selected = hit.id;
+        const capHitIdx = CAPABILITIES.findIndex((c) => c.id === hit.id);
+        if (capHitIdx >= 0 && typeof capState.visibleLimit === "number" && capHitIdx >= capState.visibleLimit) {
+          capState.visibleLimit = capHitIdx + 10;
+        }
         renderCapabilitiesPanel();
         syncAgentFilterControls();
         markDeepLinkSelection("#capListBody [data-pick-cap]", "data-pick-cap", capState.selected);
@@ -1177,13 +1197,74 @@
       const q = searchParams.get("q") || "";
       const status = (searchParams.get("status") || "all").toLowerCase();
       const rawView = (searchParams.get("view") || searchParams.get("tab") || "").trim().toLowerCase();
-      const rawDelib = (searchParams.get("delib") || searchParams.get("session") || "").trim();
+      const pathDelibId = typeof parseDelibPathSessionId === "function" ? parseDelibPathSessionId() : "";
+      const bootDelibId = (window.__FDAI_V4_BOOTSTRAP__
+        && ((window.__FDAI_V4_BOOTSTRAP__.extra && window.__FDAI_V4_BOOTSTRAP__.extra.deliberationSessionId)
+          || window.__FDAI_V4_BOOTSTRAP__.deliberationSessionId)) || "";
+      const rawDelib = (pathDelibId || bootDelibId || searchParams.get("delib") || searchParams.get("session") || "").trim();
+      const isDelibPath = typeof isDelibPathLocation === "function" && isDelibPathLocation();
+      const rawDtab = (searchParams.get("dtab") || "").trim().toLowerCase();
+      const rawCad = (searchParams.get("cad") || "").trim().toLowerCase();
+      const rawCalib = searchParams.get("calib");
+      const rawDq = searchParams.get("dq") || "";
+
       if (panel === "agents") {
-        if (["constellation", "table", "cards"].includes(rawView)) agState.view = rawView;
+        agState.view = ["constellation", "table", "cards"].includes(rawView) ? rawView : "constellation";
+        agState.status = ["all", "working", "watching", "idle", "unobserved"].includes(status) ? status : "all";
+        const rawLayer = (searchParams.get("layer") || "all").toLowerCase();
+        agState.layer = ["all", "governance", "pipeline", "domain"].includes(rawLayer) ? rawLayer : "all";
+        const rawSort = (searchParams.get("sort") || "").toLowerCase();
+        if (rawSort === "org" || rawSort === "activity") agState.sort = rawSort;
+        agState.q = q;
+        const agSearchEl = document.getElementById("agSearchInput");
+        if (agSearchEl) agSearchEl.value = agState.q;
+        const agClearEl = document.getElementById("agSearchClear");
+        if (agClearEl) agClearEl.hidden = !agState.q;
+        const agLayerEl = document.getElementById("agLayerSelect");
+        if (agLayerEl) agLayerEl.value = agState.layer;
+        if (typeof syncAgViewTabs === "function") syncAgViewTabs();
+        if (typeof syncAgStatusButtons === "function") syncAgStatusButtons();
+      } else if (panel === "pantheon") {
+        const rawBranch = (searchParams.get("branch") || "all").toLowerCase();
+        orgState.branch = ["all", "forseti", "thor", "staff"].includes(rawBranch) ? rawBranch : "all";
+        orgState.q = q;
+        const orgSearchEl = document.getElementById("orgResourceSearch");
+        if (orgSearchEl) orgSearchEl.value = orgState.q;
+        const orgClearEl = document.getElementById("orgResourceClear");
+        if (orgClearEl) orgClearEl.hidden = !orgState.q;
+        document.querySelectorAll("[data-org-branch]").forEach((b) => {
+          const on = b.getAttribute("data-org-branch") === orgState.branch;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
       } else if (panel === "handover") {
-        hoState.agent = name; hoState.q = q; hoState.filter = status;
+        hoState.agent = name;
+        hoState.q = q;
+        const rawHoFilter = (searchParams.get("filter") || status || "all").toLowerCase();
+        hoState.filter = ["all", "risk", "complete", "custom"].includes(rawHoFilter) ? rawHoFilter : "all";
+        const hoSearchEl = document.getElementById("hoSearchInput");
+        if (hoSearchEl) hoSearchEl.value = hoState.q;
+        const hoClearEl = document.getElementById("hoSearchClear");
+        if (hoClearEl) hoClearEl.hidden = !hoState.q;
+        const hoFilterEl = document.getElementById("hoFilterSelect");
+        if (hoFilterEl) hoFilterEl.value = hoState.filter;
       } else if (panel === "agent-activity") {
-        actState.agent = name; actState.q = q; actState.status = status;
+        actState.agent = name;
+        actState.q = q;
+        actState.status = status;
+        const rawCorr = (searchParams.get("corr") || "all").trim();
+        actState.corrFilter = rawCorr || "all";
+        const rawLane = (searchParams.get("lane") || "all").trim().toLowerCase();
+        actState.logLane = rawLane || "all";
+        const actSearchEl = document.getElementById("actSearchInput");
+        if (actSearchEl) actSearchEl.value = actState.q;
+        const actClearEl = document.getElementById("actSearchClear");
+        if (actClearEl) actClearEl.hidden = !actState.q;
+        document.querySelectorAll("[data-log-lane]").forEach((b) => {
+          const on = (b.getAttribute("data-log-lane") || "all") === actState.logLane;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
         const viewAlias = {
           swimlane: "swimlane",
           trajectory: "swimlane",
@@ -1194,18 +1275,80 @@
           deliberations: "deliberations",
           deliberation: "deliberations"
         };
-        if (rawDelib || /^delib-/i.test(rawItem)) {
+        if (isDelibPath || rawDelib || /^delib-/i.test(rawItem)) {
           actState.view = "deliberations";
           if (typeof delibState === "object" && delibState) {
-            delibState.selectedId = rawDelib || rawItem;
+            if (rawDelib || /^delib-/i.test(rawItem)) {
+              delibState.selectedId = rawDelib || rawItem;
+            }
+            if (["all", "morning", "weekly", "monthly", "situational"].includes(rawCad)) {
+              delibState.cadFilter = rawCad;
+            }
+            if (rawCalib === "1" || rawCalib === "true") {
+              delibState.showCalibration = true;
+            }
+            if (rawDq) {
+              delibState.searchQ = rawDq;
+              const dqEl = document.getElementById("delibSearchInput");
+              if (dqEl) dqEl.value = rawDq;
+            }
+            if (["policy", "run", "prompts"].includes(rawDtab)) {
+              delibState.pendingDtab = rawDtab;
+            } else if (typeof closeDelibDrawer === "function" && delibState.drawerMode) {
+              closeDelibDrawer({ skipUrlSync: true });
+            }
           }
         } else if (rawView && viewAlias[rawView]) {
           actState.view = viewAlias[rawView];
+          if (actState.view === "deliberations" && typeof delibState === "object" && delibState) {
+            if (["all", "morning", "weekly", "monthly", "situational"].includes(rawCad)) {
+              delibState.cadFilter = rawCad;
+            }
+            if (rawCalib === "1" || rawCalib === "true") {
+              delibState.showCalibration = true;
+            }
+            if (rawDq) {
+              delibState.searchQ = rawDq;
+              const dqEl = document.getElementById("delibSearchInput");
+              if (dqEl) dqEl.value = rawDq;
+            }
+            if (["policy", "run", "prompts"].includes(rawDtab)) {
+              delibState.pendingDtab = rawDtab;
+            }
+          }
+        } else {
+          actState.view = "swimlane";
         }
       } else if (panel === "skills") {
-        skillState.agent = name; skillState.q = q; skillState.facet = status;
+        skillState.agent = name;
+        skillState.q = q;
+        skillState.facet = ["all", "eligible", "diagnose", "blocked"].includes(status) ? status : "all";
+        const rawKind = (searchParams.get("kind") || "all").toLowerCase();
+        skillState.kind = ["all", "workflow", "action_type"].includes(rawKind) ? rawKind : "all";
+        skillState.category = searchParams.get("cat") || "all";
+        const skSearchEl = document.getElementById("skillSearchInput");
+        if (skSearchEl) skSearchEl.value = skillState.q;
+        const skClearEl = document.getElementById("skillSearchClear");
+        if (skClearEl) skClearEl.hidden = !skillState.q;
+        const skCatEl = document.getElementById("skillCategoryFilter");
+        if (skCatEl) skCatEl.value = skillState.category;
+        document.querySelectorAll("[data-skill-facet]").forEach((b) => b.classList.toggle("is-active", (b.getAttribute("data-skill-facet") || "all") === skillState.facet));
+        document.querySelectorAll("[data-skill-kind]").forEach((b) => b.classList.toggle("is-active", (b.getAttribute("data-skill-kind") || "all") === skillState.kind));
       } else if (panel === "capabilities") {
-        capState.agent = name; capState.q = q; capState.status = status;
+        capState.agent = name;
+        capState.q = q;
+        capState.status = status;
+        capState.cat = searchParams.get("cat") || "all";
+        capState.effect = searchParams.get("effect") || "all";
+        capState.role = searchParams.get("role") || "all";
+        const capSearchEl = document.getElementById("capSearchInput");
+        if (capSearchEl) capSearchEl.value = capState.q;
+        const capClearEl = document.getElementById("capSearchClear");
+        if (capClearEl) capClearEl.hidden = !capState.q;
+        const capRoleEl = document.getElementById("capRoleFilter");
+        if (capRoleEl) capRoleEl.value = capState.role;
+        document.querySelectorAll("[data-cap-cat]").forEach((b) => b.classList.toggle("is-active", (b.getAttribute("data-cap-cat") || "all") === capState.cat));
+        if (typeof syncCapEffectUi === "function") syncCapEffectUi(capState.effect);
       }
       syncGlobalSubscriptionScope();
       syncAgentFilterControls();

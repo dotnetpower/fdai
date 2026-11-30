@@ -21,6 +21,10 @@
       var retParam = (sp.get("retention") || "").trim();
       var findParam = (sp.get("finding") || "").trim();
       var corrParam = (sp.get("corr") || sp.get("correlation_id") || "").trim();
+      var rcaFilterParam = (sp.get("filter") || "").trim().toLowerCase();
+      var excludedParam = (sp.get("excluded") || "").trim();
+      var nodeParam = (sp.get("node") || "").trim();
+      var ctxParam = (sp.get("ctx") || "").trim();
       var changed = false;
 
       if (panelId === "audit") {
@@ -93,6 +97,28 @@
         if (inp) {
           if (qParam) inp.value = qParam;
           else if (explicitTraceItem) inp.value = explicitTraceItem;
+        }
+      } else if (panelId === "rca") {
+        if (sp.has("q") || sp.has("search")) {
+          if (rcaState.q !== qParam) changed = true;
+          rcaState.q = qParam;
+          var rcaQEl = document.getElementById("evRcaCaseSearch");
+          if (rcaQEl) rcaQEl.value = qParam;
+        }
+        if (rcaFilterParam && ["all", "grounded", "abstained", "hypothesis"].indexOf(rcaFilterParam) !== -1) {
+          if (rcaState.filter !== rcaFilterParam) changed = true;
+          rcaState.filter = rcaFilterParam;
+        }
+        if (excludedParam === "0" || excludedParam === "false") {
+          if (rcaState.showExcluded !== false) changed = true;
+          rcaState.showExcluded = false;
+        } else if (excludedParam === "1" || excludedParam === "true") {
+          if (rcaState.showExcluded !== true) changed = true;
+          rcaState.showExcluded = true;
+        }
+        if (nodeParam) {
+          if (rcaState.selectedId !== nodeParam) changed = true;
+          rcaState.selectedId = nodeParam;
         }
       } else if (panelId === "browser-evidence") {
         if (sp.has("q") || sp.has("search")) {
@@ -195,6 +221,13 @@
           var nextCSev = normalizeSeverityParam(sevParam);
           if (convState.severity !== nextCSev) changed = true;
           convState.severity = nextCSev;
+        }
+        if (ctxParam === "1" || ctxParam === "true") {
+          if (convState.showCtx !== true) changed = true;
+          convState.showCtx = true;
+        } else if (ctxParam === "0" || ctxParam === "false") {
+          if (convState.showCtx !== false) changed = true;
+          convState.showCtx = false;
         }
       } else if (panelId === "reports") {
         if (sp.has("q") || sp.has("search")) {
@@ -577,16 +610,25 @@
             (rc && rc.corr && String(rc.corr).toLowerCase() === rcaValLow) ||
             (rc && rc.incidentId && String(rc.incidentId).toLowerCase() === rcaValLow);
         });
-        function relaxRcaFiltersForDeepLink() {
-          if (rcaState.filter !== "all" || rcaState.q) {
-            rcaState.filter = "all";
+        function relaxRcaFiltersForDeepLink(targetKey) {
+          var targetCaseObj = RCA_CASES[targetKey];
+          if (!targetCaseObj) return;
+          var matchesFilter = rcaState.filter === "all" ||
+            (rcaState.filter === "grounded" && targetCaseObj.statusRaw === "grounded") ||
+            (rcaState.filter === "abstained" && targetCaseObj.statusRaw !== "grounded") ||
+            (rcaState.filter === "hypothesis" && targetCaseObj.caseKind === "hypothesis");
+          var qLow = String(rcaState.q || "").trim().toLowerCase();
+          var hay = (targetKey + " " + (targetCaseObj.title || "") + " " + (targetCaseObj.corr || "")).toLowerCase();
+          var matchesQ = !qLow || hay.indexOf(qLow) !== -1;
+          if (!matchesFilter) rcaState.filter = "all";
+          if (!matchesQ) {
             rcaState.q = "";
             var rsInput = document.getElementById("evRcaCaseSearch");
             if (rsInput) rsInput.value = "";
           }
         }
         if (matchKey) {
-          relaxRcaFiltersForDeepLink();
+          relaxRcaFiltersForDeepLink(matchKey);
           rcaState.caseId = matchKey;
           var rcObj = RCA_CASES[matchKey];
           var resolvedNodeId = "root";
@@ -1293,6 +1335,7 @@
         setTimeout(syncFromBrowserUrl, 25);
       });
       window.addEventListener("fdai:urlstatechange", function () {
+        if (_evidenceWritingUrl) return;
         setTimeout(syncFromBrowserUrl, 25);
       });
       window.addEventListener("fdai:data-mode-change", function () {
@@ -1321,6 +1364,7 @@
           }
           var active = activeEvidencePanelId();
           if (active === "reports") {
+            syncEvidenceUrlParams({ scope: repState.scope === "all" ? null : repState.scope });
             if (isEvidenceLiveMode()) hydrateEvidencePanel("reports");
             else renderReports();
           } else if (active === "audit") {
@@ -1329,6 +1373,7 @@
             if (auditSearchEl && (scopeQ || auditState.q)) {
               auditState.q = scopeQ;
               auditSearchEl.value = scopeQ;
+              syncEvidenceUrlParams({ q: scopeQ || null });
               renderAuditList();
               if (isEvidenceLiveMode()) fetchLiveAudit({ append: false });
             }

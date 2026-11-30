@@ -1152,13 +1152,49 @@
 
     const IAM_SUBTAB_STORAGE_KEY = "fdai-settings-iam-subtab";
     const VALID_IAM_SUBTABS = ["iam-actors", "iam-assignments", "iam-requests", "iam-azure", "iam-matrix"];
+    const IAM_SUBTAB_ALIASES = Object.freeze({
+      actors: "iam-actors",
+      users: "iam-actors",
+      roles: "iam-actors",
+      assignments: "iam-assignments",
+      stewards: "iam-assignments",
+      requests: "iam-requests",
+      inbox: "iam-requests",
+      azure: "iam-azure",
+      groups: "iam-azure",
+      matrix: "iam-matrix",
+      policies: "iam-matrix"
+    });
+    function normalizeIamSubtabKey(raw) {
+      const clean = String(raw || "").trim().toLowerCase();
+      if (!clean) return "";
+      if (VALID_IAM_SUBTABS.includes(clean)) return clean;
+      return IAM_SUBTAB_ALIASES[clean] || "";
+    }
+    function syncSettingsQueryParam(updates, opts) {
+      if (!updates || typeof updates !== "object") return;
+      const params = new URLSearchParams(location.search);
+      Object.entries(updates).forEach(([k, v]) => {
+        const s = v == null ? "" : String(v).trim();
+        if (!s) params.delete(k);
+        else params.set(k, s);
+      });
+      const qs = params.toString();
+      const nextUrl = `${location.pathname}${qs ? `?${qs}` : ""}`;
+      if (`${location.pathname}${location.search}${location.hash}` === nextUrl) return;
+      const state = { panelId: typeof getActivePanelId === "function" ? getActivePanelId() : "" };
+      if (opts?.push) history.pushState(state, "", nextUrl);
+      else history.replaceState(state, "", nextUrl);
+    }
     function getIamSubtabFromUrl() {
       const params = new URLSearchParams(location.search);
-      return [params.get("subtab"), params.get("tab")].find((key) => VALID_IAM_SUBTABS.includes(key)) || "";
+      return [params.get("tab"), params.get("subtab")]
+        .map(normalizeIamSubtabKey)
+        .find(Boolean) || "";
     }
     function activateIamSubtab(tabKey, opts) {
       cancelSettingsConfirmation?.();
-      const key = VALID_IAM_SUBTABS.includes(tabKey) ? tabKey : "iam-actors";
+      const key = normalizeIamSubtabKey(tabKey) || "iam-actors";
       document.querySelectorAll("[data-iam-subtab]").forEach((btn) => {
         const on = btn.getAttribute("data-iam-subtab") === key;
         btn.classList.toggle("is-active", on);
@@ -1170,6 +1206,12 @@
       });
       if (!opts?.skipPersist) {
         try { sessionStorage.setItem(IAM_SUBTAB_STORAGE_KEY, key); } catch (_e) {}
+      }
+      if (!opts?.skipUrlSync && location.pathname.replace(/\/+$/, "") === "/settings/iam") {
+        syncSettingsQueryParam(
+          { tab: key === "iam-actors" ? "" : key, subtab: "" },
+          { push: opts?.push !== false }
+        );
       }
     }
 

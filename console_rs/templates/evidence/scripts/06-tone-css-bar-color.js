@@ -769,7 +769,10 @@
       });
     })();
 
-    var onRepSearchDebounced = debounce(function () { renderReports(); }, 250);
+    var onRepSearchDebounced = debounce(function () {
+      syncEvidenceUrlParams({ q: repState.q.trim() || null });
+      renderReports();
+    }, 250);
     document.getElementById("evRepSearch").addEventListener("input", function (e) {
       repState.q = e.target.value;
       onRepSearchDebounced();
@@ -782,6 +785,7 @@
         repState.severity = "";
         repState.actor = "";
         setPanelDeepLinkNotice("reports", null);
+        syncEvidenceUrlParams({ q: null, status: null, severity: null, actor: null });
         var searchEl = document.getElementById("evRepSearch");
         if (searchEl) {
           searchEl.value = "";
@@ -793,12 +797,14 @@
     }
     document.getElementById("evRepWindow").addEventListener("change", function (e) {
       repState.win = e.target.value;
+      syncEvidenceUrlParams({ window: repState.win || null });
       saveEvidenceUiPrefs();
       renderReports();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("reports");
     });
     document.getElementById("evRepScope").addEventListener("change", function (e) {
       repState.scope = e.target.value;
+      syncEvidenceUrlParams({ scope: repState.scope === "all" ? null : repState.scope });
       saveEvidenceUiPrefs();
       var topSub = document.querySelector("[data-sub-filter]");
       if (topSub && Array.prototype.some.call(topSub.options, function (o) { return o.value === repState.scope; })) {

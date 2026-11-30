@@ -166,6 +166,9 @@
         b.classList.toggle("is-active", on);
         if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
       });
+      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
+        window.FdaiUrlState.set({ col: activeDocCol === "all" ? null : activeDocCol }, { push: true });
+      }
       renderDocsTable();
     });
     document.getElementById("govDocSearch")?.addEventListener("input", govDebounce(renderDocsTable, 220));

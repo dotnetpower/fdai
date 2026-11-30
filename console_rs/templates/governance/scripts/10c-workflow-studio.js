@@ -487,6 +487,9 @@
           wfStudioState.selectedIdx = nd.idx;
           syncWorkflowStudioUi(true);
           openWorkflowInspectorPanel(g);
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "workflow-builder") {
+            window.FdaiUrlState.set({ step: nd.idx === 0 ? null : String(nd.idx) });
+          }
         };
         g.addEventListener("click", onPick);
         g.addEventListener("keydown", (ev) => {
@@ -520,6 +523,9 @@
         wfStudioState.selectedIdx = -1;
         syncWorkflowStudioUi(true);
         openWorkflowInspectorPanel(trigBtn);
+        if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "workflow-builder") {
+          window.FdaiUrlState.set({ step: "-1" });
+        }
       });
       tree.appendChild(trigBtn);
 
@@ -540,6 +546,9 @@
           wfStudioState.selectedIdx = idx;
           syncWorkflowStudioUi(true);
           openWorkflowInspectorPanel(btn);
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "workflow-builder") {
+            window.FdaiUrlState.set({ step: idx === 0 ? null : String(idx) });
+          }
         });
         tree.appendChild(btn);
       });
@@ -1080,6 +1089,20 @@
         btn.addEventListener("click", () => addWorkflowStep(btn.getAttribute("data-wf-add-kind") || "gate"));
       });
       document.getElementById("wfOpenInspectorBtn")?.addEventListener("click", (ev) => openWorkflowInspectorPanel(ev.currentTarget));
+      panel.querySelector("[data-yaml-toggle]")?.addEventListener("click", () => {
+        window.setTimeout(() => {
+          const yEl = document.getElementById("wfYamlPreview");
+          if (!applyingGovernanceUrlState && yEl && window.FdaiUrlState && activeGovernancePanelId() === "workflow-builder") {
+            window.FdaiUrlState.set({ yaml: !yEl.hidden ? "1" : null });
+          }
+        }, 0);
+      });
+      window.__wfStudioApplyStepFromUrl = (stepNum) => {
+        const maxIdx = (wfStudioState.steps || []).length - 1;
+        if (!Number.isFinite(stepNum) || stepNum < -1 || stepNum > maxIdx) return;
+        wfStudioState.selectedIdx = stepNum;
+        syncWorkflowStudioUi(true);
+      };
       document.getElementById("wfSaveDraftBtn")?.addEventListener("click", () => saveWorkflowDraftToLedger());
       document.getElementById("wfDeleteDraftBtn")?.addEventListener("click", (ev) => deleteWorkflowDraftFromLedger(ev.currentTarget));
       document.getElementById("wfCopyYamlBtn")?.addEventListener("click", async () => {

@@ -760,7 +760,8 @@
       });
     }
 
-    function openDelibDrawer(mode, focusTurnIdx) {
+    function openDelibDrawer(mode, focusTurnIdx, opts) {
+      const options = opts || {};
       const bd = document.getElementById("delibDrawerBackdrop");
       const pol = document.getElementById("delibPolicyPanel");
       const run = document.getElementById("delibRunConfirm");
@@ -772,6 +773,10 @@
       const sub = document.getElementById("delibDrawerSub");
       const m = mode === "run" ? "run" : mode === "prompts" ? "prompts" : "policy";
       delibState.drawerMode = m;
+      delibState.pendingDtab = "";
+      if (!options.skipUrlSync) {
+        syncAgentUrlParams({ dtab: m });
+      }
       if (pol) pol.hidden = m !== "policy";
       if (run) run.hidden = m !== "run";
       if (prm) prm.hidden = m !== "prompts";
@@ -807,10 +812,15 @@
       else document.getElementById("delibPolEnabled")?.focus();
     }
 
-    function closeDelibDrawer() {
+    function closeDelibDrawer(opts) {
+      const options = opts || {};
       const bd = document.getElementById("delibDrawerBackdrop");
       const prevMode = delibState.drawerMode;
       delibState.drawerMode = "";
+      delibState.pendingDtab = "";
+      if (!options.skipUrlSync) {
+        syncAgentUrlParams({ dtab: null });
+      }
       if (bd) bd.hidden = true;
       document.getElementById("delibPolicyToggleBtn")?.setAttribute("aria-expanded", "false");
       document.getElementById("delibRunToggleBtn")?.setAttribute("aria-expanded", "false");
@@ -1635,12 +1645,7 @@
           btn.addEventListener("click", () => {
             if (delibState.selectedId === s.id) return;
             delibState.selectedId = s.id;
-            try {
-              const url = new URL(location.href);
-              url.searchParams.set("view", "deliberations");
-              url.searchParams.set("delib", s.id);
-              history.replaceState(null, "", `${url.pathname}${url.search}`);
-            } catch (_e) {}
+            syncDelibUrl(s.id, { push: true });
             renderDeliberationsPane();
             loadDeliberationDetail(s.id);
           });
@@ -1700,6 +1705,9 @@
           delibCacheSet(sessionId, sess);
           if (delibState.selectedId === sessionId) {
             renderDelibSessionDetail(sess);
+            if (delibState.drawerMode === "prompts") {
+              renderDelibPromptInspector(sess);
+            }
           }
         }
       } catch (_) {}
@@ -1756,6 +1764,11 @@
       } finally {
         delibState.loading = false;
         renderDeliberationsPane();
+        if (delibState.pendingDtab && actState.view === "deliberations") {
+          const dt = delibState.pendingDtab;
+          delibState.pendingDtab = "";
+          openDelibDrawer(dt, null, { skipUrlSync: true });
+        }
       }
     }
 
@@ -1822,17 +1835,23 @@
     document.querySelectorAll("[data-delib-cad-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
         delibState.cadFilter = btn.getAttribute("data-delib-cad-filter") || "all";
+        syncAgentUrlParams({ cad: delibState.cadFilter });
         renderDeliberationsPane();
       });
     });
 
     document.getElementById("delibShowCalibToggle")?.addEventListener("change", (ev) => {
       delibState.showCalibration = !!ev.currentTarget.checked;
+      syncAgentUrlParams({ calib: delibState.showCalibration ? "1" : null });
       renderDeliberationsPane();
     });
 
+    const debouncedDelibSearchSync = debounce(() => {
+      syncAgentUrlParams({ dq: delibState.searchQ.trim() });
+    }, 220);
     document.getElementById("delibSearchInput")?.addEventListener("input", (ev) => {
       delibState.searchQ = String(ev.currentTarget.value || "");
+      debouncedDelibSearchSync();
       renderDeliberationsPane();
     });
 

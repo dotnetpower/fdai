@@ -756,8 +756,8 @@
       window.addEventListener("fdai:panelchange", () => {
         lastAppliedDeepLinkKey = "";
         window.requestAnimationFrame(() => {
-          const syncRes = syncResFiltersFromUrl({ resetMissing: false });
-          hydrateActivePanel(undefined, { force: syncRes.changed });
+          const syncAll = syncOverviewViewStateFromUrl({ resetMissing: false });
+          hydrateActivePanel(undefined, { force: syncAll.changed });
           if (!isLiveModeActive()) {
             renderResourceViews();
             applyDeepLinkSelection(resolveActivePanelId());
@@ -767,8 +767,12 @@
       document.querySelectorAll('.panel-view[data-panel-id="dashboard"] [data-chart-mode]').forEach((btn) => {
         btn.addEventListener("click", () => {
           const mode = btn.getAttribute("data-chart-mode") || "scatter";
+          const changed = activeDashChartMode !== mode;
           activeDashChartMode = mode;
           saveOvViewPrefs({ dashChartMode: mode });
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ chart: mode !== "scatter" ? mode : null, view: null }, { push: changed });
+          }
           const card = btn.closest(".chart-panel");
           if (card) {
             card.setAttribute("data-active-chart-mode", mode);
@@ -794,7 +798,9 @@
 
       document.querySelectorAll("[data-chart-win]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          activeDashWindow = btn.getAttribute("data-chart-win") || "15m";
+          const nextWin = btn.getAttribute("data-chart-win") || "15m";
+          const changed = activeDashWindow !== nextWin;
+          activeDashWindow = nextWin;
           dashAxisScaleMode = "window";
           document.querySelectorAll("[data-chart-win]").forEach((b) => {
             const on = b === btn;
@@ -802,6 +808,9 @@
             b.setAttribute("aria-pressed", String(on));
           });
           saveOvViewPrefs({ dashWindow: activeDashWindow });
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ window: activeDashWindow !== "15m" ? activeDashWindow : null }, { push: changed });
+          }
           ovScatterGl.resetZoom();
           window.requestAnimationFrame(() => {
             if (!isLiveModeActive()) {
@@ -823,8 +832,13 @@
       });
       document.querySelectorAll("[data-cost-surface]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          activeCostSurface = btn.getAttribute("data-cost-surface") || "overview";
+          const nextSurface = btn.getAttribute("data-cost-surface") || "overview";
+          const changed = activeCostSurface !== nextSurface;
+          activeCostSurface = nextSurface;
           saveOvViewPrefs({ costSurface: activeCostSurface });
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ tab: activeCostSurface !== "overview" ? activeCostSurface : null, surface: null }, { push: changed });
+          }
           if (isLiveModeActive()) {
             hydrateActivePanel("cost-governance", { force: true });
           }
@@ -832,6 +846,9 @@
       });
       document.getElementById("ovCostBudgetSelect")?.addEventListener("change", (ev) => {
         activeCostBudget = ev.target.value || "all";
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function" && resolveActivePanelId() === "cost-governance") {
+          window.FdaiUrlState.set({ budget: activeCostBudget !== "all" ? activeCostBudget : null });
+        }
         applySubFilter(activeCostBudget, { fromCost: true });
       });
       /* R074 / R075 / R076: Inline retry, 2-step Sample switch confirmation, and authoritative fdai:data-mode-change isolation */
@@ -962,9 +979,200 @@
         });
       })();
 
+      /* URL = View State bidirectional restoration across all 7 overview panels */
+      function syncOverviewViewStateFromUrl(opts) {
+        const o = opts || {};
+        const resetMissing = Boolean(o.resetMissing);
+        const resSync = syncResFiltersFromUrl({ resetMissing });
+        let changed = Boolean(resSync && resSync.changed);
+        let sp;
+        try {
+          sp = new URLSearchParams(location.search || "");
+        } catch (_e) {
+          return { changed };
+        }
+        const activePanel = resolveActivePanelId();
+
+        // 1. Dashboard: ?window=, ?chart= (or ?view=)
+        if (activePanel === "dashboard") {
+          const rawWin = (sp.get("window") || "").trim();
+          const nextWin = ["1m", "15m", "1h", "24h"].includes(rawWin) ? rawWin : (resetMissing ? "15m" : null);
+          if (nextWin && activeDashWindow !== nextWin) {
+            activeDashWindow = nextWin;
+            changed = true;
+          }
+          document.querySelectorAll("[data-chart-win]").forEach((b) => {
+            const on = b.getAttribute("data-chart-win") === activeDashWindow;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+
+          const rawChart = (sp.get("chart") || sp.get("view") || "").trim();
+          const nextChart = ["scatter", "stacked", "domain"].includes(rawChart) ? rawChart : (resetMissing ? "scatter" : null);
+          if (nextChart && activeDashChartMode !== nextChart) {
+            activeDashChartMode = nextChart;
+            changed = true;
+          }
+          const dashCard = document.querySelector('.panel-view[data-panel-id="dashboard"] .chart-panel');
+          if (dashCard) {
+            dashCard.setAttribute("data-active-chart-mode", activeDashChartMode);
+            dashCard.querySelectorAll("[data-chart-mode]").forEach((b) => {
+              const on = b.getAttribute("data-chart-mode") === activeDashChartMode;
+              b.classList.toggle("is-active", on);
+              b.setAttribute("aria-selected", String(on));
+              b.setAttribute("aria-pressed", String(on));
+            });
+            dashCard.querySelectorAll("[data-chart-view]").forEach((box) => {
+              box.hidden = box.getAttribute("data-chart-view") !== activeDashChartMode;
+            });
+          }
+          updateDashboardChartSummary();
+        }
+
+        // 2. Dashboard-v2 (Resource Status): ?view=, ?lens= (status/sub/type/q/page handled in syncResFiltersFromUrl)
+        if (activePanel === "dashboard-v2") {
+          const rawView = (sp.get("view") || "").trim();
+          const nextView = ["cluster", "hex", "list"].includes(rawView) ? rawView : (resetMissing ? "cluster" : null);
+          if (nextView && resState.view !== nextView) {
+            resState.view = nextView;
+            changed = true;
+          }
+          document.querySelectorAll("[data-res-view]").forEach((b) => {
+            const on = b.getAttribute("data-res-view") === resState.view;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-selected", String(on));
+            b.setAttribute("aria-pressed", String(on));
+          });
+
+          const rawLens = (sp.get("lens") || "").trim();
+          const nextLens = rawLens && LENS_NAMES[rawLens] ? rawLens : (resetMissing ? "resource" : null);
+          if (nextLens && resState.lens !== nextLens) {
+            resState.lens = nextLens;
+            changed = true;
+          }
+          document.querySelectorAll("[data-res-lens]").forEach((b) => {
+            const on = b.getAttribute("data-res-lens") === resState.lens;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+          renderResourceViews();
+          updateResViewChrome();
+        }
+
+        // 3. Operating Outcomes: ?period=, ?domain=, ?q=
+        if (activePanel === "operating-outcomes") {
+          const rawPeriod = (sp.get("period") || "").trim();
+          const nextPeriod = ["1d", "7d", "30d", "90d"].includes(rawPeriod) ? rawPeriod : (resetMissing ? "30d" : null);
+          if (nextPeriod && outPeriod !== nextPeriod) {
+            outPeriod = nextPeriod;
+            changed = true;
+          }
+          document.querySelectorAll("[data-out-period]").forEach((b) => {
+            const on = b.getAttribute("data-out-period") === outPeriod;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+
+          const rawDom = (sp.get("domain") || "").trim();
+          const nextDom = ["all", "sre", "sec", "cfg", "cost"].includes(rawDom) ? rawDom : (resetMissing ? "all" : null);
+          if (nextDom && outDomain !== nextDom) {
+            outDomain = nextDom;
+            changed = true;
+          }
+          const domGroup = document.getElementById("ovOutcomeDomainGroup");
+          if (domGroup) domGroup.setAttribute("data-active-domain", outDomain);
+          document.querySelectorAll("[data-out-domain]").forEach((b) => {
+            const on = b.getAttribute("data-out-domain") === outDomain;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+
+          const hasOutQ = sp.has("q");
+          const nextOutQ = hasOutQ ? String(sp.get("q") || "").trim() : (resetMissing ? "" : null);
+          if (nextOutQ !== null && outSearch !== nextOutQ) {
+            outSearch = nextOutQ;
+            changed = true;
+          }
+          const outInp = document.getElementById("ovOutcomeRuleSearch");
+          if (outInp && outInp.value !== outSearch) outInp.value = outSearch;
+          updateOutcomeFilterChrome();
+          if (!isLiveModeActive()) renderOutcomeTrend();
+          else if (liveOutData) applyLiveOutcomes(liveOutData);
+        }
+
+        // 5. Verticals: ?vertical= (and compat ?item=vertical:*), ?period=
+        if (activePanel === "verticals") {
+          const rawPeriod = (sp.get("period") || "").trim();
+          if (["1d", "7d", "30d", "90d"].includes(rawPeriod) && outPeriod !== rawPeriod) {
+            outPeriod = rawPeriod;
+            changed = true;
+          }
+          const rawItem = (sp.get("item") || "").trim();
+          const rawVert = (sp.get("vertical") || (rawItem.startsWith("vertical:") ? rawItem.slice("vertical:".length) : "")).trim();
+          const nextVert = ["resilience", "change-safety", "cost-governance"].includes(rawVert) ? rawVert : (resetMissing ? "resilience" : null);
+          if (nextVert) {
+            if (activeVerticalKey !== nextVert) changed = true;
+            activeVerticalKey = nextVert;
+            document.querySelectorAll("[data-vert-key]").forEach((b) => {
+              const on = b.getAttribute("data-vert-key") === activeVerticalKey;
+              b.classList.toggle("is-selected", on);
+              b.setAttribute("aria-selected", String(on));
+              b.setAttribute("aria-pressed", String(on));
+            });
+            renderVerticalDetail(activeVerticalKey, false);
+          }
+        }
+
+        // 6. Cost Governance: ?tab= (or ?surface=), ?budget=
+        if (activePanel === "cost-governance") {
+          const rawTab = (sp.get("tab") || sp.get("surface") || "").trim();
+          const nextTab = ["overview", "efficiency", "cases", "outcomes"].includes(rawTab) ? rawTab : (resetMissing ? "overview" : null);
+          if (nextTab && activeCostSurface !== nextTab) {
+            activeCostSurface = nextTab;
+            changed = true;
+          }
+          document.querySelectorAll("[data-cost-surface]").forEach((b) => {
+            const on = b.getAttribute("data-cost-surface") === activeCostSurface;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-selected", String(on));
+          });
+          document.querySelectorAll("[data-cost-pane]").forEach((p) => {
+            p.hidden = p.getAttribute("data-cost-pane") !== activeCostSurface;
+          });
+
+          const rawBudget = (sp.get("budget") || sp.get("sub") || "").trim();
+          const nextBudget = rawBudget || (resetMissing ? "all" : null);
+          if (nextBudget && activeCostBudget !== nextBudget) {
+            activeCostBudget = nextBudget;
+            changed = true;
+          }
+          const bSel = document.getElementById("ovCostBudgetSelect");
+          if (bSel) ensureSelectValue(bSel, activeCostBudget, "스코프");
+          if (!isLiveModeActive()) renderCostTrend(activeCostBudget);
+        }
+
+        // 7. LLM Cost: ?range=
+        if (activePanel === "llm-cost") {
+          const rawRange = (sp.get("range") || "").trim();
+          const nextRange = ["24h", "7d", "30d"].includes(rawRange) ? rawRange : (resetMissing ? "30d" : null);
+          if (nextRange && activeLlmRange !== nextRange) {
+            activeLlmRange = nextRange;
+            changed = true;
+          }
+          document.querySelectorAll("[data-llm-range]").forEach((b) => {
+            const on = b.getAttribute("data-llm-range") === activeLlmRange;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+          if (!isLiveModeActive()) renderLlmRange(activeLlmRange);
+        }
+
+        return { changed };
+      }
+
       window.addEventListener("hashchange", () => window.requestAnimationFrame(() => {
-        const syncRes = syncResFiltersFromUrl({ resetMissing: false });
-        hydrateActivePanel(undefined, { force: syncRes.changed });
+        const syncAll = syncOverviewViewStateFromUrl({ resetMissing: false });
+        hydrateActivePanel(undefined, { force: syncAll.changed });
       }));
       /* R060: Restore panel, URL query filters & ?item= selection cleanly on popstate and fdai:selectionchange */
       function syncSelectionOnHistoryChange() {
@@ -986,9 +1194,9 @@
       window.addEventListener("popstate", () => {
         lastAppliedDeepLinkKey = "";
         window.requestAnimationFrame(() => {
-          const syncRes = syncResFiltersFromUrl({ resetMissing: true });
+          const syncAll = syncOverviewViewStateFromUrl({ resetMissing: true });
           if (isLiveModeActive()) {
-            hydrateActivePanel(undefined, { force: syncRes.changed });
+            hydrateActivePanel(undefined, { force: syncAll.changed });
           } else {
             renderResourceViews();
           }
@@ -996,61 +1204,8 @@
         });
       });
 
-      /* R049: Restore session-scoped view preferences (URL ?item= deep links always take precedence) */
-      (() => {
-        const prefs = loadOvViewPrefs();
-        if (prefs.dashWindow && ["1m", "15m", "1h", "24h"].includes(prefs.dashWindow)) {
-          activeDashWindow = prefs.dashWindow;
-          document.querySelectorAll("[data-chart-win]").forEach((b) => {
-            const on = b.getAttribute("data-chart-win") === activeDashWindow;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-pressed", String(on));
-          });
-        }
-        if (prefs.dashChartMode && ["scatter", "stacked", "domain"].includes(prefs.dashChartMode) && !ovGetSelectedItem()) {
-          activeDashChartMode = prefs.dashChartMode;
-          document.querySelectorAll('.panel-view[data-panel-id="dashboard"] [data-chart-mode]').forEach((b) => {
-            const on = b.getAttribute("data-chart-mode") === activeDashChartMode;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-selected", String(on));
-            b.setAttribute("aria-pressed", String(on));
-          });
-          document.querySelectorAll('.panel-view[data-panel-id="dashboard"] [data-chart-view]').forEach((box) => {
-            box.hidden = box.getAttribute("data-chart-view") !== activeDashChartMode;
-          });
-        }
-        if (prefs.resView && ["cluster", "hex", "list"].includes(prefs.resView)) {
-          resState.view = prefs.resView;
-          document.querySelectorAll("[data-res-view]").forEach((b) => {
-            const on = b.getAttribute("data-res-view") === resState.view;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-selected", String(on));
-            b.setAttribute("aria-pressed", String(on));
-          });
-        }
-        if (prefs.resLens && LENS_NAMES[prefs.resLens]) {
-          resState.lens = prefs.resLens;
-          document.querySelectorAll("[data-res-lens]").forEach((b) => {
-            const on = b.getAttribute("data-res-lens") === resState.lens;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-pressed", String(on));
-          });
-        }
-        if (prefs.costSurface && ["overview", "efficiency", "cases", "outcomes"].includes(prefs.costSurface) && !ovGetSelectedItem()) {
-          activeCostSurface = prefs.costSurface;
-          document.querySelectorAll("[data-cost-surface]").forEach((b) => {
-            const on = b.getAttribute("data-cost-surface") === activeCostSurface;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-selected", String(on));
-          });
-          document.querySelectorAll("[data-cost-pane]").forEach((p) => {
-            p.hidden = p.getAttribute("data-cost-pane") !== activeCostSurface;
-          });
-        }
-      })();
-
-      /* Initial URL query filters (?status=, ?sub=/subscription/scope, ?type=, ?q=) always override stored session prefs */
-      syncResFiltersFromUrl({ resetMissing: false });
+      /* URL = View State: authoritative URL query restoration on initial load (overrides stale session prefs) */
+      syncOverviewViewStateFromUrl({ resetMissing: true });
 
       /* Initial render: strictly isolate Live vs Sample from the very first frame */
       ovTickerEngine.init();
@@ -1064,7 +1219,7 @@
           window.fdaiV4Live.onPulse(handleLivePulse);
         }
         window.requestAnimationFrame(() => {
-          syncResFiltersFromUrl({ resetMissing: false });
+          syncOverviewViewStateFromUrl({ resetMissing: false });
           if (isLiveModeActive()) {
             hydrateActivePanel();
           } else {

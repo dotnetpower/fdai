@@ -1137,6 +1137,9 @@
           const sameView = resState.view === nextView;
           resState.view = nextView;
           saveOvViewPrefs({ resView: nextView });
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ view: nextView !== "cluster" ? nextView : null }, { push: !sameView });
+          }
           resViewSwitchSeq += 1;
           document.querySelectorAll("[data-res-view]").forEach((b) => {
             const on = b === btn;
@@ -1164,7 +1167,13 @@
 
       document.querySelectorAll("[data-res-lens]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          resState.lens = btn.getAttribute("data-res-lens") || "resource";
+          const nextLens = btn.getAttribute("data-res-lens") || "resource";
+          const changedLens = resState.lens !== nextLens;
+          resState.lens = nextLens;
+          saveOvViewPrefs({ resLens: nextLens });
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ lens: nextLens !== "resource" ? nextLens : null }, { push: changedLens });
+          }
           document.querySelectorAll("[data-res-lens]").forEach((b) => {
             const on = b === btn;
             b.classList.toggle("is-active", on);

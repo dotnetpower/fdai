@@ -203,7 +203,8 @@
     if (clean === "/evidence") return "audit";
     if (clean === "/settings") return "settings-general";
     if (clean === "/labs") return "labs";
-    if (clean === "/chat") return "command-deck-chat";
+    if (clean === "/chat" || clean.startsWith("/chat/sessions/")) return "command-deck-chat";
+    if (clean === "/agents/deliberations" || clean.startsWith("/agents/deliberations/")) return "agent-activity";
     if (clean.startsWith("/settings/")) return `settings-${clean.slice("/settings/".length)}`;
     if (clean.startsWith("/labs/")) return clean.slice("/labs/".length);
     const parts = clean.slice(1).split("/").filter(Boolean);
@@ -254,9 +255,14 @@
             }
           }
         });
-        if (!changed) return;
+        const targetPath = (opts && typeof opts.pathname === "string" && opts.pathname.startsWith("/"))
+          ? opts.pathname
+          : location.pathname;
+        const pathChanged = targetPath !== location.pathname;
+        if (!changed && !pathChanged) return;
         const qs = sp.toString();
-        const nextUrl = qs ? `${location.pathname}?${qs}` : location.pathname;
+        const safeHash = (location.hash && !/^#tab=/i.test(location.hash)) ? location.hash : "";
+        const nextUrl = `${qs ? `${targetPath}?${qs}` : targetPath}${safeHash}`;
         const usePush = Boolean(opts && opts.push);
         if (usePush) history.pushState({ panelId: panelFromLocation(), query: qs }, "", nextUrl);
         else history.replaceState({ panelId: panelFromLocation(), query: qs }, "", nextUrl);
@@ -290,6 +296,9 @@
       const isChatSessionPath =
         panelId === "command-deck-chat" &&
         /^\/chat\/sessions\/[^/?#]+\/?$/.test(location.pathname || "");
+      const isAgentDelibPath =
+        panelId === "agent-activity" &&
+        /^\/agents\/deliberations(?:\/[^/?#]+)?\/?$/.test(location.pathname || "");
       const preserveChatTurnHash =
         panelId === "command-deck-chat" && /^#turn-\d+$/i.test(location.hash || "");
       if (IS_STATIC_MOCK) {
@@ -300,8 +309,8 @@
             else history.pushState({ panelId }, "", nextHash);
           } catch (_e) { location.hash = nextHash; }
         }
-      } else if (isChatSessionPath && replace) {
-        // Preserve canonical /chat/sessions/<id>#turn-N deep links during initial shell boot
+      } else if ((isChatSessionPath || isAgentDelibPath) && replace) {
+        // Preserve canonical subpath deep links (/chat/sessions/<id>#turn-N, /agents/deliberations/<id>) during initial shell boot
       } else if (location.pathname !== targetUrl || (location.hash && !preserveChatTurnHash) || shouldResetSamePanelQuery) {
         const preserveSearch = Boolean(replace) && Boolean(location.search);
         const nextHash = preserveChatTurnHash ? location.hash : "";
@@ -4083,6 +4092,9 @@
       activatePanel(pid);
       window.dispatchEvent(new CustomEvent("fdai:panelchange", { detail: { panelId: pid, url: location.pathname } }));
     }
+    window.dispatchEvent(new CustomEvent("fdai:urlstatechange", {
+      detail: { params: FdaiUrlState.get(), url: `${location.pathname}${location.search}${location.hash}`, source: "popstate" }
+    }));
     window.dispatchEvent(new CustomEvent("fdai:selectionchange", {
       detail: { itemId: getSelectedItemFromUrl() || null, panelId: pid || currentPanelId, url: location.href, source: "popstate" }
     }));

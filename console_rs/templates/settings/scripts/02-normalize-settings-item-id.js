@@ -96,10 +96,72 @@
     }
 
     function normalizeSettingsPanelUrl(panelId, replace, preserveSearch) {
-      const nextUrl = settingsPanelUrl(panelId) + (preserveSearch ? location.search : "");
+      let queryStr = "";
+      if (preserveSearch) {
+        queryStr = location.search;
+      } else {
+        const ret = new URLSearchParams(location.search).get("return");
+        if (ret) {
+          const p = new URLSearchParams();
+          p.set("return", ret);
+          queryStr = `?${p.toString()}`;
+        }
+      }
+      const nextUrl = settingsPanelUrl(panelId) + queryStr;
       if (`${location.pathname}${location.search}${location.hash}` === nextUrl) return;
       if (replace) history.replaceState({ panelId }, "", nextUrl);
       else history.pushState({ panelId }, "", nextUrl);
+    }
+
+    function restorePanelViewStateFromUrl(panelId) {
+      const params = new URLSearchParams(location.search);
+      if (panelId === "settings-iam") {
+        const urlSubtab = getIamSubtabFromUrl();
+        activateIamSubtab(urlSubtab || "iam-actors", { skipUrlSync: true, skipPersist: true });
+        if (params.has("subtab") && urlSubtab) {
+          syncSettingsQueryParam({ tab: urlSubtab === "iam-actors" ? "" : urlSubtab, subtab: "" }, { push: false });
+        }
+        const roleEl = document.getElementById("slIamRoleFilter");
+        const searchEl = document.getElementById("slIamUserSearch");
+        const urlRole = (params.get("role") || "").trim();
+        const urlQ = params.get("q") || "";
+        if (roleEl) {
+          roleEl.value = Array.from(roleEl.options).some((o) => o.value === urlRole) ? urlRole : "all";
+        }
+        if (searchEl) searchEl.value = urlQ;
+        applyIamRoleFilter({ skipUrlSync: true });
+      } else if (panelId === "settings-environment") {
+        const f = document.getElementById("slCollectorFilter");
+        const s = document.getElementById("slCollectorSearch");
+        const urlCol = (params.get("collector") || "").trim();
+        const urlQ = params.get("q") || "";
+        if (f) {
+          f.value = Array.from(f.options).some((o) => o.value === urlCol) ? urlCol : "all";
+        }
+        if (s) s.value = urlQ;
+        filterCollectors({ skipUrlSync: true });
+      } else if (panelId === "settings-integrations") {
+        const preview = (params.get("preview") || "").trim().toLowerCase();
+        if (typeof activateEmailPreviewMode === "function") {
+          activateEmailPreviewMode(preview === "text" ? "text" : "html", { skipUrlSync: true });
+        }
+      } else if (panelId === "settings-memory") {
+        const scEl = document.getElementById("slMemoryScope");
+        const qEl = document.getElementById("slMemorySearch");
+        const urlScope = (params.get("scope") || "").trim();
+        const urlQ = params.get("q") || "";
+        if (scEl) {
+          scEl.value = Array.from(scEl.options).some((o) => o.value === urlScope) ? urlScope : "all";
+        }
+        if (qEl) qEl.value = urlQ;
+        if (typeof filterMemory === "function") filterMemory({ skipUrlSync: true });
+      } else if (panelId === "settings-models") {
+        const authEl = document.getElementById("slArmAuthMode");
+        const urlAuth = (params.get("auth") || "").trim();
+        if (authEl) {
+          authEl.value = Array.from(authEl.options).some((o) => o.value === urlAuth) ? urlAuth : "signed_in_user";
+        }
+      }
     }
 
     function getActivePanelId() {
@@ -1276,8 +1338,9 @@
     });
 
     let slCollectorExpanded = false;
-    function filterCollectors() {
+    function filterCollectors(opts) {
       const q = (document.getElementById("slCollectorSearch")?.value || "").trim().toLowerCase();
+      const rawQ = (document.getElementById("slCollectorSearch")?.value || "").trim();
       const st = document.getElementById("slCollectorFilter")?.value || "all";
       const rows = Array.from(document.querySelectorAll("[data-collector-row]"));
       const isFiltering = Boolean(q) || st !== "all";
@@ -1317,13 +1380,16 @@
       }
       const empty = document.getElementById("slCollectorEmpty");
       if (empty) empty.hidden = rows.length === 0 || vis > 0;
+      if (!opts?.skipUrlSync && getActivePanelId() === "settings-environment") {
+        syncSettingsQueryParam({ collector: st === "all" ? "" : st, q: rawQ }, { push: false });
+      }
     }
     document.getElementById("slCollectorMoreBtn")?.addEventListener("click", () => {
       slCollectorExpanded = !slCollectorExpanded;
-      filterCollectors();
+      filterCollectors({ skipUrlSync: true });
     });
-    document.getElementById("slCollectorSearch")?.addEventListener("input", debounce(filterCollectors, 220));
-    document.getElementById("slCollectorFilter")?.addEventListener("change", filterCollectors);
+    document.getElementById("slCollectorSearch")?.addEventListener("input", debounce(() => filterCollectors(), 220));
+    document.getElementById("slCollectorFilter")?.addEventListener("change", () => filterCollectors());
     document.getElementById("slCollectorResetBtn")?.addEventListener("click", () => {
       const s = document.getElementById("slCollectorSearch");
       const f = document.getElementById("slCollectorFilter");
@@ -1424,13 +1490,17 @@
       copyTextWithFeedback(ev.currentTarget, draft, "T2 혼합 모델 정책 PR 초안을 클립보드에 복사했습니다.");
     });
 
-    function applyIamRoleFilter() {
+    function applyIamRoleFilter(opts) {
       const sel = document.getElementById("slIamRoleFilter");
       const searchEl = document.getElementById("slIamUserSearch");
       const resetBtn = document.getElementById("slIamUserResetBtn");
       const val = sel ? sel.value : "all";
-      const q = (searchEl?.value || "").trim().toLowerCase();
+      const rawQ = (searchEl?.value || "").trim();
+      const q = rawQ.toLowerCase();
       if (resetBtn) resetBtn.hidden = (val === "all" && !q);
+      if (!opts?.skipUrlSync && getActivePanelId() === "settings-iam") {
+        syncSettingsQueryParam({ role: val === "all" ? "" : val, q: rawQ }, { push: false });
+      }
       const tbody = document.getElementById("slIamUserTbody") || document.querySelector("#slIamUserTable tbody");
       if (!tbody) return;
       const existingEmpty = document.getElementById("slIamRoleEmptyRow");
@@ -1474,8 +1544,8 @@
         tbody.appendChild(tr);
       }
     }
-    document.getElementById("slIamRoleFilter")?.addEventListener("change", applyIamRoleFilter);
-    document.getElementById("slIamUserSearch")?.addEventListener("input", debounce(applyIamRoleFilter, 220));
+    document.getElementById("slIamRoleFilter")?.addEventListener("change", () => applyIamRoleFilter());
+    document.getElementById("slIamUserSearch")?.addEventListener("input", debounce(() => applyIamRoleFilter(), 220));
     document.getElementById("slIamUserResetBtn")?.addEventListener("click", () => {
       const sel = document.getElementById("slIamRoleFilter");
       const searchEl = document.getElementById("slIamUserSearch");

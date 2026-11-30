@@ -15,6 +15,9 @@
       document.getElementById("evAuditMode").value = "all";
       var sevEl = document.getElementById("evAuditSeverity");
       if (sevEl) sevEl.value = "all";
+      if (!skipLiveReload && activeEvidencePanelId() === "audit") {
+        syncEvidenceUrlParams({ q: null, window: null, agent: null, mode: null, severity: null, category: null, corr: null, status: null });
+      }
       saveEvidenceUiPrefs();
       renderAuditList();
       if (!skipLiveReload && isEvidenceLiveMode()) {
@@ -23,6 +26,9 @@
     }
 
     var onAuditSearchDebounced = debounce(function () {
+      if (activeEvidencePanelId() === "audit") {
+        syncEvidenceUrlParams({ q: auditState.q.trim() || null });
+      }
       renderAuditList();
       if (isEvidenceLiveMode()) {
         fetchLiveAudit({ append: false });
@@ -37,6 +43,9 @@
       if (e.key === "Enter") {
         e.preventDefault();
         auditState.q = auditSearchInput.value;
+        if (activeEvidencePanelId() === "audit") {
+          syncEvidenceUrlParams({ q: auditState.q.trim() || null });
+        }
         renderAuditList();
         if (isEvidenceLiveMode()) {
           fetchLiveAudit({ append: false });
@@ -45,6 +54,7 @@
     });
     document.getElementById("evAuditWindow").addEventListener("change", function (e) {
       auditState.win = e.target.value;
+      syncEvidenceUrlParams({ window: auditState.win === "all" ? null : auditState.win });
       saveEvidenceUiPrefs();
       renderAuditList();
       if (isEvidenceLiveMode()) {
@@ -53,6 +63,7 @@
     });
     document.getElementById("evAuditAgent").addEventListener("change", function (e) {
       auditState.agent = e.target.value;
+      syncEvidenceUrlParams({ agent: auditState.agent === "all" ? null : auditState.agent });
       renderAuditList();
       if (isEvidenceLiveMode()) {
         fetchLiveAudit({ append: false });
@@ -62,12 +73,14 @@
     if (auditSevSel) {
       auditSevSel.addEventListener("change", function (e) {
         auditState.sev = e.target.value;
+        syncEvidenceUrlParams({ severity: auditState.sev === "all" ? null : auditState.sev });
         saveEvidenceUiPrefs();
         renderAuditList();
       });
     }
     document.getElementById("evAuditMode").addEventListener("change", function (e) {
       auditState.mode = e.target.value;
+      syncEvidenceUrlParams({ mode: auditModeToUrlParam(auditState.mode) });
       saveEvidenceUiPrefs();
       renderAuditList();
       if (isEvidenceLiveMode()) {
@@ -77,6 +90,7 @@
     document.querySelectorAll("#evAuditChips [data-audit-cat]").forEach(function (chip) {
       chip.addEventListener("click", function () {
         auditState.cat = chip.getAttribute("data-audit-cat") || "all";
+        syncEvidenceUrlParams({ category: auditState.cat === "all" ? null : auditState.cat });
         saveEvidenceUiPrefs();
         renderAuditList();
         if (isEvidenceLiveMode()) {
@@ -95,6 +109,7 @@
           return;
         }
         auditState.cat = k || "all";
+        syncEvidenceUrlParams({ category: auditState.cat === "all" ? null : auditState.cat });
         renderAuditList();
         if (isEvidenceLiveMode()) {
           fetchLiveAudit({ append: false });
@@ -730,6 +745,7 @@
       traceState.id = e.target.value;
       if (!traceState.id) return;
       setUrlSelectedItem("trace:" + traceState.id);
+      syncEvidenceUrlParams({ span: null, corr: null });
       if (isEvidenceLiveMode()) {
         hydrateEvidencePanel("trace", traceState.id);
         showToast("실행 추적 데이터를 갱신했습니다.");
@@ -798,6 +814,7 @@
         setPanelDeepLinkNotice("trace", null);
         traceLookupResetBtn.hidden = true;
         clearUrlSelectedItem();
+        syncEvidenceUrlParams({ span: null, corr: null, q: null });
         if (isEvidenceLiveMode()) {
           traceState.id = "";
           hydrateEvidencePanel("trace");
@@ -1026,6 +1043,7 @@
       rcaState.filter = "all";
       var searchInput = document.getElementById("evRcaCaseSearch");
       if (searchInput) searchInput.value = "";
+      syncEvidenceUrlParams({ q: null, filter: null });
       renderRca();
     }
 
@@ -1143,6 +1161,7 @@
                 var selEl = document.getElementById("evRcaCaseSelect");
                 if (selEl) selEl.value = k;
                 setUrlSelectedItem("rca:" + k);
+                syncEvidenceUrlParams({ node: null });
                 renderRca();
               }
               return mk("button", {

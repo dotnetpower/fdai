@@ -339,6 +339,11 @@ pub fn panel_ids() -> &'static [&'static str] {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/agents", get(page_agents))
+        .route("/agents/deliberations", get(page_agents_deliberations))
+        .route(
+            "/agents/deliberations/{session_id}",
+            get(page_agents_deliberations_one),
+        )
         .route("/api/v4/agents/summary", get(api_agents_summary))
         .route("/api/v4/agents/pantheon", get(api_agents_pantheon))
         .route("/api/v4/agents/pantheon/{slug}", get(api_agents_pantheon_one))
@@ -524,17 +529,23 @@ fn org_tree_snapshot() -> Value {
     })
 }
 
-async fn page_agents(State(state): State<AppState>) -> Response {
+fn render_agents_shell(
+    state: &AppState,
+    default_panel: &str,
+    deliberation_session_id: Option<&str>,
+) -> Response {
     let tpl = crate::template_loader::domain_html("agents");
     let html = finalize_v4_html(
         &tpl,
         "agents",
-        "agents",
+        default_panel,
         &state.operator_url,
         json!({
             "panels": PANELS,
             "pantheonCount": PANTHEON_CATALOG.len(),
             "sseStream": "/api/v4/agents/stream",
+            "deliberationCanonicalRoutes": true,
+            "deliberationSessionId": deliberation_session_id,
             "endpoints": {
                 "summary": "/api/v4/agents/summary",
                 "pantheon": "/api/v4/agents/pantheon",
@@ -546,6 +557,33 @@ async fn page_agents(State(state): State<AppState>) -> Response {
         }),
     );
     html_response(html)
+}
+
+async fn page_agents(State(state): State<AppState>) -> Response {
+    render_agents_shell(&state, "agents", None)
+}
+
+async fn page_agents_deliberations(State(state): State<AppState>) -> Response {
+    render_agents_shell(&state, "agent-activity", None)
+}
+
+async fn page_agents_deliberations_one(
+    State(state): State<AppState>,
+    AxumPath(session_id): AxumPath<String>,
+) -> Response {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_deliberation_id" }),
+        );
+    }
+    render_agents_shell(&state, "agent-activity", Some(trimmed))
 }
 
 fn is_db_measured(val: &Value) -> bool {

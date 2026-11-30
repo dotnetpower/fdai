@@ -483,9 +483,46 @@
           const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
           const btn = panel?.querySelector(`[data-graph-view-btn="${CSS.escape(mapped)}"]`);
           if (btn && panel.getAttribute("data-active-graph-view") !== mapped) btn.click();
+          if (params.insp_tab && typeof activateOntoInspTab === "function") {
+            activateOntoInspTab(params.insp_tab);
+          }
+          if (params.lin_tab) {
+            const ltBtn = panel?.querySelector(`.lin-tab-btn[data-lin-tab="${CSS.escape(params.lin_tab)}"]`);
+            if (ltBtn && !ltBtn.classList.contains("is-active")) ltBtn.click();
+          }
+          if (params.lin_lod && mapped === "lineage") {
+            const lodBtn = panel?.querySelector(`[data-lin-lod="${CSS.escape(String(params.lin_lod))}"]`);
+            if (lodBtn && !lodBtn.classList.contains("is-active")) lodBtn.click();
+          }
+          if (params.kg_focus === "ego" && mapped === "knowledge") {
+            const fBtn = document.getElementById("fdaiOntologyKgFocusToggle");
+            if (fBtn && fBtn.getAttribute("aria-pressed") !== "true") fBtn.click();
+          }
         } else if (pid === "rules") {
           const inp = document.getElementById("govRuleSearch");
           if (inp) inp.value = params.q || "";
+          const setSel = (id, v) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const target = v || "all";
+            if (Array.from(el.options).some((o) => o.value === target)) el.value = target;
+          };
+          setSel("govRuleCat", params.cat);
+          setSel("govRuleSev", params.sev);
+          setSel("govRuleSrc", params.src);
+          setSel("govRuleMode", params.mode);
+          setSel("govRuleActState", params.act);
+          if (params.shield_family) {
+            window.__govShieldFamilyFilter = params.shield_family;
+          } else {
+            window.__govShieldFamilyFilter = "all";
+          }
+          if (params.fw_q != null) {
+            const fqi = document.getElementById("govFwSearch");
+            if (fqi && fqi.value !== params.fw_q) fqi.value = params.fw_q;
+          }
+          if (params.fw_domain) setSel("govFwDomainFilter", params.fw_domain);
+          if (params.fw_tier) setSel("govFwTierFilter", params.fw_tier);
           if (params.sec_q) {
             const sinp = document.getElementById("govSecCveSearch");
             if (sinp && sinp.value !== params.sec_q) sinp.value = params.sec_q;
@@ -507,11 +544,83 @@
               if (activeRail !== "adv-waf" || advHidden) activateRulesRail("adv-waf");
             } else if (activeRail !== rail) {
               activateRulesRail(rail);
+              // Re-apply explicit URL facets after activateRulesRail default resets
+              if (params.cat) setSel("govRuleCat", params.cat);
+              if (params.sev) setSel("govRuleSev", params.sev);
+              if (params.src) setSel("govRuleSrc", params.src);
+              if (params.mode) setSel("govRuleMode", params.mode);
+              if (params.act) setSel("govRuleActState", params.act);
+              if (rail.startsWith("rules-")) renderRulesTable();
             } else if (rail.startsWith("rules-")) {
               renderRulesTable();
             }
           } else {
             setGovPanelInlineNotice("rules", "degraded", "Unsupported governance framework", "Select a registered framework from the rules rail.");
+          }
+        } else if (pid === "blast-radius") {
+          const hopNum = Number(params.hop || "1");
+          if ([1, 2, 3].includes(hopNum) && typeof applyBlastHopSelection === "function") {
+            applyBlastHopSelection(hopNum);
+          }
+          const ahSel = document.getElementById("blastAffHopFilter");
+          const ahVal = params.aff_hop || "all";
+          if (ahSel && ahSel.value !== ahVal) {
+            ahSel.value = ahVal;
+            if (typeof window.__govRenderBlastAffectedRows === "function") window.__govRenderBlastAffectedRows();
+          }
+        } else if (pid === "trust-routing") {
+          const tierVal = params.tier || "all";
+          const tBtn = document.querySelector(`#trustTierFilterGroup [data-trust-tier="${CSS.escape(tierVal)}"]`);
+          if (tBtn && !tBtn.classList.contains("is-active")) tBtn.click();
+        } else if (pid === "scope") {
+          const saSel = document.getElementById("govScopeActionFilter");
+          const saVal = params.scope_action || "all";
+          if (saSel && saSel.value !== saVal) {
+            saSel.value = saVal;
+            if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
+          }
+        } else if (pid === "promotion-gates") {
+          const gsVal = params.gate_state || "all";
+          const gsBtn = document.querySelector(`#govPromotionWorkbench [data-promo-filter="${CSS.escape(gsVal)}"]`);
+          if (gsBtn && !gsBtn.classList.contains("is-active")) gsBtn.click();
+        } else if (pid === "workflow-builder") {
+          const yamlEl = document.getElementById("wfYamlPreview");
+          if (yamlEl) {
+            const wantYaml = params.yaml === "1" || params.yaml === "true";
+            if (yamlEl.hidden === wantYaml) {
+              yamlEl.hidden = !wantYaml;
+              if (wantYaml && typeof enhanceGovernanceCode === "function") enhanceGovernanceCode(yamlEl);
+            }
+          }
+          if (params.step != null && params.step !== "" && typeof window.__wfStudioApplyStepFromUrl === "function") {
+            window.__wfStudioApplyStepFromUrl(Number(params.step));
+          }
+        } else if (pid === "knowledge") {
+          const ksSel = document.getElementById("govKnowledgeSrcFilter");
+          const ksVal = params.k_src || "all";
+          if (ksSel && ksSel.value !== ksVal) {
+            ksSel.value = ksVal;
+            if (typeof window.__govRenderKnowledgeRows === "function") window.__govRenderKnowledgeRows();
+          }
+        } else if (pid === "documents") {
+          const colVal = params.col || "all";
+          const colBtn = document.querySelector(`#govDocWorkbench [data-doc-col="${CSS.escape(colVal)}"]`);
+          if (colBtn && !colBtn.classList.contains("is-active")) colBtn.click();
+          const stVal = params.doc_status || "all";
+          const stBtn = document.querySelector(`#govDocWorkbench [data-doc-status-filter="${CSS.escape(stVal)}"]`);
+          if (stBtn && !stBtn.classList.contains("is-active")) stBtn.click();
+          const tabVal = params.doc_tab || "preview";
+          const tabBtn = document.querySelector(`#docInspTabs [data-doc-insp-tab="${CSS.escape(tabVal)}"]`);
+          if (tabBtn && !tabBtn.classList.contains("is-active")) tabBtn.click();
+          if (params.doc_mode === "new" && typeof openDocEditor === "function") {
+            if (document.getElementById("govDocEditorPane")?.hidden) openDocEditor(null, { fork: false });
+          } else if ((params.doc_mode === "edit" || params.doc_mode === "fork") && typeof openDocEditor === "function") {
+            const targetDoc = (selItem && DOCS.find((d) => d.id === selItem)) || DOCS.find((d) => d.id === selectedDocId) || DOCS[0];
+            if (targetDoc && document.getElementById("govDocEditorPane")?.hidden) {
+              openDocEditor(targetDoc, { fork: params.doc_mode === "fork" || targetDoc.origin !== "user" });
+            }
+          } else if (!params.doc_mode && typeof closeDocEditor === "function" && document.getElementById("govDocEditorPane") && !document.getElementById("govDocEditorPane").hidden) {
+            closeDocEditor();
           }
         }
       } finally {
@@ -666,6 +775,9 @@
               btn.className = active ? "cs-btn cs-btn-sm cs-btn-accent" : "gov-chip-btn";
               btn.setAttribute("aria-pressed", String(active));
             });
+            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "rules") {
+              window.FdaiUrlState.set({ shield_family: fk === "all" ? null : fk });
+            }
             if (typeof renderRulesTable === "function") renderRulesTable();
           });
           famBar.appendChild(b);

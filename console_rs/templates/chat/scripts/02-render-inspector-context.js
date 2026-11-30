@@ -333,6 +333,7 @@
       document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
         p.classList.toggle("is-active", p.getAttribute("data-filter") === "all");
       });
+      syncChatUrlState({ filter: null, search: null }, { push: true });
       syncActiveFilterBar();
       loadSessions(true);
       showMicroToast("검색 · 필터를 초기화했습니다");
@@ -862,9 +863,12 @@
             lastTurn.trajectory || [],
           );
         }
-        state.autoScrollPinned = true;
-        if (scrollBottomBtnEl) scrollBottomBtnEl.hidden = true;
-        scheduleScrollToBottom(true);
+        const focusedTurn = scrollToTurnHashIfPresent();
+        if (!focusedTurn) {
+          state.autoScrollPinned = true;
+          if (scrollBottomBtnEl) scrollBottomBtnEl.hidden = true;
+          scheduleScrollToBottom(true);
+        }
       } catch (err) {
         if (err && err.name === "AbortError") return;
         if (myLoadSeq !== state.sessionLoadSeq) return;
@@ -959,7 +963,7 @@
       resetInspectorEvidence();
       syncSendButtonEmptyState();
       if (!fromHistory) {
-        syncChatSessionPath("", { push: !silent });
+        syncChatSessionPath("", { push: !silent, clearHash: true });
       }
       workspaceEl?.classList.remove("left-open-mobile");
       syncMobileScrim();
@@ -1108,9 +1112,13 @@
       });
     });
 
-    function selectSampleScenario(sc) {
+    function selectSampleScenario(sc, opts) {
       if (!sc || !turnsContainerEl) return;
+      const fromHistory = Boolean(opts && opts.fromHistory);
       state.activeSessionId = sc.id;
+      if (!fromHistory) {
+        syncChatUrlState({ sample: sc.id }, { push: true });
+      }
       if (stageTitleEl) stageTitleEl.textContent = sc.title + " (Sample)";
       if (welcomeHeroEl) welcomeHeroEl.hidden = true;
       turnsContainerEl.textContent = "";

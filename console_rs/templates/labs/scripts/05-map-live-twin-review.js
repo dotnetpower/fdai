@@ -376,6 +376,8 @@
        DEEP-LINK RESTORATION (?item=<id>, ?review=<id>, ?q=<text>) AFTER HYDRATION
        ===================================================================== */
     function restoreLabDeepLink(pid, opts) {
+      applyLabUrlFiltersToDom(pid);
+      if (pid === "labs" && typeof filterSummaryRuns === "function") filterSummaryRuns();
       const query = labUrlParam("q");
       const searches = {
         "assurance-twin": ["slTwinSearch", filterTwinRows],
@@ -383,9 +385,11 @@
         "context-selection-comparisons": ["slAbSearch", filterAbRows]
       };
       const search = searches[pid];
-      if (search && new URLSearchParams(location.search).has("q")) {
-        const input = document.getElementById(search[0]);
-        if (input) input.value = query;
+      if (search) {
+        if (new URLSearchParams(location.search).has("q")) {
+          const input = document.getElementById(search[0]);
+          if (input) input.value = query;
+        }
         search[1]();
       }
       const selectors = {

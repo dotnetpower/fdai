@@ -40,6 +40,7 @@
       calibration: null,
       escalating: false,
       escalateArmedUntil: 0,
+      pendingDtab: "",
       selectedPreset: "recommended",
       selectedSessionCap: 6000,
       selectedMaxMentions: 4,

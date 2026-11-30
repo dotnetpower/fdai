@@ -1017,9 +1017,11 @@
               ? "실측 운영 데이터베이스 직접 조회 완료. 미수집 값은 0으로 대체하지 않습니다."
               : "권위 관측 데이터 연결됨.";
             hydrateOperationsPanel(panelId, res.data);
+            if (typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             updateLiveMeasurementBar("measured", url, msg, "live", src, panelId);
           } else if (st === "partial") {
             hydrateOperationsPanel(panelId, res.data);
+            if (typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             const sh = Array.isArray(res.data.source_health) ? res.data.source_health : [];
             const okSrc = sh.filter((x) => /ok|healthy|ready|measured|정상|완료/i.test(String(x?.status || x?.state || ""))).length;
             const unmSrc = Math.max(0, sh.length - okSrc);
@@ -1415,4 +1417,7 @@
       opsPresentationRoots.add(root);
     });
     scheduleOpsPresentation();
+    if (typeof restoreOpsUrlStateForPanel === "function") {
+      restoreOpsUrlStateForPanel(activePanelId());
+    }
   })();

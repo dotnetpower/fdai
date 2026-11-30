@@ -186,24 +186,84 @@
       return sanitizeSessionPathId(params.get("item") || params.get("session") || selected);
     }
 
+    const VALID_INSP_TABS = new Set(["evidence", "context", "lineage"]);
+    const VALID_FILTERS = new Set(["all", "user", "incidents", "governance"]);
+    const VALID_MODES = new Set(["operator", "discussion"]);
+    const VALID_TIERS = new Set(["auto", "t1", "t2"]);
+
+    function syncChatUrlState(patch, opts) {
+      if (!patch || typeof patch !== "object") return;
+      const usePush = Boolean(opts && opts.push);
+      try {
+        const u = new URL(window.location.href);
+        Object.entries(patch).forEach(([k, v]) => {
+          if (v === null || v === undefined || v === "") u.searchParams.delete(k);
+          else u.searchParams.set(k, String(v));
+        });
+        const nextUrl = u.pathname + u.search + u.hash;
+        const curUrl = window.location.pathname + window.location.search + window.location.hash;
+        if (nextUrl === curUrl) return;
+        const nextState = Object.assign({}, history.state && typeof history.state === "object" ? history.state : {}, {
+          panelId: "command-deck-chat",
+        });
+        if (usePush) history.pushState(nextState, "", nextUrl);
+        else history.replaceState(nextState, "", nextUrl);
+      } catch (_e) {
+        // ignore URL sync error
+      }
+    }
+
     function syncChatSessionPath(sessionId, opts) {
       const clean = sanitizeSessionPathId(sessionId);
       const usePush = Boolean(opts && opts.push);
       const restoreHash = opts && typeof opts.hash === "string" ? opts.hash : "";
+      const clearHash = Boolean(opts && opts.clearHash);
       try {
         const u = new URL(window.location.href);
-        u.pathname = clean ? ("/chat/sessions/" + encodeURIComponent(clean)) : "/chat";
+        const nextPath = clean ? ("/chat/sessions/" + encodeURIComponent(clean)) : "/chat";
+        const pathChanged = u.pathname !== nextPath;
+        u.pathname = nextPath;
         u.searchParams.delete("item");
         u.searchParams.delete("session");
-        if (restoreHash && !u.hash) u.hash = restoreHash;
+        if (clean || pathChanged) u.searchParams.delete("sample");
+        if (restoreHash) u.hash = restoreHash;
+        else if (clearHash || pathChanged) u.hash = "";
         const nextUrl = u.pathname + u.search + u.hash;
         const curUrl = window.location.pathname + window.location.search + window.location.hash;
         if (nextUrl === curUrl) return;
-        if (usePush) history.pushState({ sessionId: clean || null }, "", nextUrl);
-        else history.replaceState({ sessionId: clean || null }, "", nextUrl);
+        const nextState = Object.assign({}, history.state && typeof history.state === "object" ? history.state : {}, {
+          panelId: "command-deck-chat",
+          sessionId: clean || null,
+        });
+        if (usePush) history.pushState(nextState, "", nextUrl);
+        else history.replaceState(nextState, "", nextUrl);
       } catch (_e) {
         // ignore URL sync error
       }
+    }
+
+    function scrollToTurnHashIfPresent(explicitHash) {
+      const rawHash = typeof explicitHash === "string" && explicitHash ? explicitHash : String(window.location.hash || "");
+      const m = rawHash.match(/^#turn-(\d+)$/i);
+      if (!m || !turnsContainerEl) return false;
+      const idx = Number(m[1]);
+      let node = document.getElementById("turn-" + m[1]);
+      if (!node) {
+        const agentTurns = turnsContainerEl.querySelectorAll(".chat-turn-agent");
+        if (Number.isFinite(idx) && idx >= 0 && idx < agentTurns.length) {
+          node = agentTurns[idx];
+          if (node && !node.id) node.id = "turn-" + m[1];
+        }
+      }
+      if (!node) return false;
+      try {
+        node.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
+        node.classList.remove("ed-turn-highlight");
+        void node.offsetWidth;
+        node.classList.add("ed-turn-highlight");
+        window.setTimeout(() => node.classList.remove("ed-turn-highlight"), 2200);
+      } catch (_e) {}
+      return true;
     }
 
     function buildCrossUrl(panelId, itemId, fallbackHref) {
@@ -1220,8 +1280,15 @@
       return shortResourceId(raw || "참고 자료");
     }
 
-    function activateInspectorTab(target, skipSave) {
-      const tabName = target || "evidence";
+    function activateInspectorTab(target, optsOrSkipSave) {
+      const opts =
+        typeof optsOrSkipSave === "boolean"
+          ? { skipSave: optsOrSkipSave, syncUrl: false }
+          : (optsOrSkipSave || {});
+      const skipSave = Boolean(opts.skipSave);
+      const shouldSyncUrl = opts.syncUrl !== false;
+      const tabName = VALID_INSP_TABS.has(target) ? target : "evidence";
+      const changed = state.activeInspTab !== tabName;
       state.activeInspTab = tabName;
       document.querySelectorAll("[data-insp-tab]").forEach((b) => {
         const active = b.getAttribute("data-insp-tab") === tabName;
@@ -1237,6 +1304,9 @@
         if (node) node.hidden = k !== tabName;
       });
       if (!skipSave) saveChatPrefs();
+      if (shouldSyncUrl && (changed || opts.forceUrl)) {
+        syncChatUrlState({ insp: tabName === "evidence" ? null : tabName }, { push: opts.push !== false });
+      }
     }
 
     function syncOverlayAccessibility() {
@@ -1330,11 +1400,13 @@
         workspaceEl?.classList.add("right-open-mobile");
         workspaceEl?.classList.remove("left-open-mobile");
         syncMobileScrim();
+        syncChatUrlState({ insp_open: "1" }, { push: false });
       } else {
         workspaceEl?.classList.remove("right-collapsed");
         document.getElementById("cdToggleRightBtn")?.setAttribute("aria-pressed", "true");
+        syncChatUrlState({ insp_open: null }, { push: false });
       }
-      activateInspectorTab("evidence");
+      activateInspectorTab("evidence", { push: false });
       const citeListEl = document.getElementById("inspCiteList");
       if (!citeListEl) return;
       let matchedBtn = null;

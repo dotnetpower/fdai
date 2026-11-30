@@ -247,22 +247,74 @@
       } catch (_e) {}
     }
 
-    function restoreLabFilterState() {
+    let isWritingLabUrlState = false;
+
+    function setLabUrlParams(patch) {
+      if (!patch || typeof patch !== "object") return;
+      isWritingLabUrlState = true;
       try {
-        const raw = window.sessionStorage?.getItem(LAB_FILTER_STORAGE_KEY);
-        if (!raw) return;
-        const snap = JSON.parse(raw);
-        if (!snap || typeof snap !== "object") return;
-        if (typeof snap.runModule === "string") {
-          activeRunModuleFilter = snap.runModule;
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set(patch, { push: false });
+        } else {
+          const url = new URL(location.href);
+          let changed = false;
+          Object.keys(patch).forEach((k) => {
+            const v = patch[k];
+            if (v === null || v === undefined || v === "") {
+              if (url.searchParams.has(k)) {
+                url.searchParams.delete(k);
+                changed = true;
+              }
+            } else {
+              const s = String(v);
+              if (url.searchParams.get(k) !== s) {
+                url.searchParams.set(k, s);
+                changed = true;
+              }
+            }
+          });
+          if (changed) {
+            const safeHash = (url.hash && !/^#tab=/i.test(url.hash)) ? url.hash : "";
+            history.replaceState({}, "", `${url.pathname}${url.search}${safeHash}`);
+          }
+        }
+      } catch (_e) {} finally {
+        isWritingLabUrlState = false;
+      }
+    }
+
+    function applyLabUrlFiltersToDom(pid) {
+      const activePid = pid || getActivePanelId();
+      const sp = new URLSearchParams(location.search || "");
+      const q = (sp.get("q") || "").trim();
+
+      if (activePid === "labs") {
+        const mod = (sp.get("module") || "").trim();
+        if (mod) {
+          activeRunModuleFilter = mod;
           document.querySelectorAll("#slRunsFilterGroup [data-run-filter]").forEach((c) => {
             const on = c.getAttribute("data-run-filter") === activeRunModuleFilter;
             c.classList.toggle("is-active", on);
             c.setAttribute("aria-pressed", String(on));
           });
         }
-        if (typeof snap.twinFilter === "string") {
-          activeTwinVerdictFilter = snap.twinFilter;
+      } else if (activePid === "aks-commerce") {
+        const svc = (sp.get("service") || sp.get("service_id") || "").trim();
+        if (svc === "order-fulfillment" || svc === "catalog-browse") {
+          activeAksService = svc;
+          document.querySelectorAll("[data-aks-service]").forEach((b) => {
+            b.classList.toggle("is-active", b.getAttribute("data-aks-service") === activeAksService);
+          });
+        }
+        const chaos = (sp.get("chaos") || "").trim();
+        const chaosSel = document.getElementById("slChaosScenario");
+        if (chaos && chaosSel && Array.from(chaosSel.options).some((o) => o.value === chaos)) {
+          chaosSel.value = chaos;
+        }
+      } else if (activePid === "assurance-twin") {
+        const v = (sp.get("verdict") || "").trim();
+        if (v) {
+          activeTwinVerdictFilter = v;
           document.querySelectorAll("#slTwinFilterGroup [data-twin-filter]").forEach((c) => {
             const on = c.getAttribute("data-twin-filter") === activeTwinVerdictFilter;
             c.classList.toggle("is-active", on);
@@ -270,22 +322,68 @@
           });
         }
         const twinS = document.getElementById("slTwinSearch");
-        if (twinS && typeof snap.twinSearch === "string") twinS.value = snap.twinSearch;
-        const convS = document.getElementById("slConvSearch");
-        if (convS && typeof snap.convSearch === "string") convS.value = snap.convSearch;
+        if (twinS && sp.has("q")) twinS.value = q;
+        if (typeof restoreSimControlsFromUrl === "function") restoreSimControlsFromUrl();
+      } else if (activePid === "conversation-assurance") {
+        const v = (sp.get("verdict") || "").trim();
         const convF = document.getElementById("slConvFilter");
-        if (convF && typeof snap.convFilter === "string") convF.value = snap.convFilter;
-        const abS = document.getElementById("slAbSearch");
-        if (abS && typeof snap.abSearch === "string") abS.value = snap.abSearch;
+        if (convF && v && Array.from(convF.options).some((o) => o.value === v)) convF.value = v;
+        const convS = document.getElementById("slConvSearch");
+        if (convS && sp.has("q")) convS.value = q;
+      } else if (activePid === "context-selection-comparisons") {
+        const st = (sp.get("status") || "").trim();
         const abF = document.getElementById("slAbFilter");
-        if (abF && typeof snap.abFilter === "string") abF.value = snap.abFilter;
-        if (snap.aksService === "order-fulfillment" || snap.aksService === "catalog-browse") {
-          activeAksService = snap.aksService;
-          document.querySelectorAll("[data-aks-service]").forEach((b) => {
-            b.classList.toggle("is-active", b.getAttribute("data-aks-service") === activeAksService);
-          });
+        if (abF && st && Array.from(abF.options).some((o) => o.value === st)) abF.value = st;
+        const abS = document.getElementById("slAbSearch");
+        if (abS && sp.has("q")) abS.value = q;
+      } else if (activePid === "agent-gateway") {
+        if (typeof agRestoreFromUrl === "function") agRestoreFromUrl();
+      }
+    }
+
+    function restoreLabFilterState() {
+      try {
+        const raw = window.sessionStorage?.getItem(LAB_FILTER_STORAGE_KEY);
+        if (raw) {
+          const snap = JSON.parse(raw);
+          if (snap && typeof snap === "object") {
+            if (typeof snap.runModule === "string") {
+              activeRunModuleFilter = snap.runModule;
+              document.querySelectorAll("#slRunsFilterGroup [data-run-filter]").forEach((c) => {
+                const on = c.getAttribute("data-run-filter") === activeRunModuleFilter;
+                c.classList.toggle("is-active", on);
+                c.setAttribute("aria-pressed", String(on));
+              });
+            }
+            if (typeof snap.twinFilter === "string") {
+              activeTwinVerdictFilter = snap.twinFilter;
+              document.querySelectorAll("#slTwinFilterGroup [data-twin-filter]").forEach((c) => {
+                const on = c.getAttribute("data-twin-filter") === activeTwinVerdictFilter;
+                c.classList.toggle("is-active", on);
+                c.setAttribute("aria-pressed", String(on));
+              });
+            }
+            const twinS = document.getElementById("slTwinSearch");
+            if (twinS && typeof snap.twinSearch === "string") twinS.value = snap.twinSearch;
+            const convS = document.getElementById("slConvSearch");
+            if (convS && typeof snap.convSearch === "string") convS.value = snap.convSearch;
+            const convF = document.getElementById("slConvFilter");
+            if (convF && typeof snap.convFilter === "string") convF.value = snap.convFilter;
+            const abS = document.getElementById("slAbSearch");
+            if (abS && typeof snap.abSearch === "string") abS.value = snap.abSearch;
+            const abF = document.getElementById("slAbFilter");
+            if (abF && typeof snap.abFilter === "string") abF.value = snap.abFilter;
+            if (snap.aksService === "order-fulfillment" || snap.aksService === "catalog-browse") {
+              activeAksService = snap.aksService;
+              document.querySelectorAll("[data-aks-service]").forEach((b) => {
+                b.classList.toggle("is-active", b.getAttribute("data-aks-service") === activeAksService);
+              });
+            }
+          }
         }
       } catch (_e) {}
+      // URL query parameters always take precedence over sessionStorage for canonical reload restoration.
+      applyLabUrlFiltersToDom(getActivePanelId());
     }
 
     function updateActiveFilterChip(btnId, activeCount) {

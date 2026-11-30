@@ -59,10 +59,49 @@
       return null;
     }
 
+    function restoreSimControlsFromUrl() {
+      if (typeof labUrlParam !== "function") return;
+      const scenario = labUrlParam("scenario");
+      const scEl = document.getElementById("slSimScenarioSelect");
+      if (scEl && scenario && Array.from(scEl.options).some((o) => o.value === scenario)) {
+        scEl.value = scenario;
+      }
+      const target = labUrlParam("target");
+      const tgEl = document.getElementById("slSimTargetSelect");
+      if (tgEl && target && Array.from(tgEl.options).some((o) => o.value === target)) {
+        tgEl.value = target;
+      }
+      const breaker = labUrlParam("breaker");
+      const brEl = document.getElementById("slSimGuardBreaker");
+      if (brEl && ["false", "true", "unknown"].includes(breaker)) {
+        brEl.value = breaker;
+      }
+      const guard = labUrlParam("guard");
+      const gdEl = document.getElementById("slSimGuardPolicy");
+      if (gdEl && ["false", "true", "unknown"].includes(guard)) {
+        gdEl.value = guard;
+      }
+    }
+
+    function syncSimControlsToUrl() {
+      if (getActivePanelId() !== "assurance-twin") return;
+      const sc = document.getElementById("slSimScenarioSelect")?.value || "scale_capacity";
+      const tg = document.getElementById("slSimTargetSelect")?.value || "";
+      const br = document.getElementById("slSimGuardBreaker")?.value || "false";
+      const gd = document.getElementById("slSimGuardPolicy")?.value || "false";
+      setLabUrlParams({
+        scenario: sc === "scale_capacity" ? null : sc,
+        target: tg || null,
+        breaker: br === "false" ? null : br,
+        guard: gd === "false" ? null : gd
+      });
+    }
+
     function syncTwinSimulatorTargets(targets, isLive) {
       const sel = document.getElementById("slSimTargetSelect");
       if (!sel) return;
-      const prevVal = sel.value;
+      const urlTarget = typeof labUrlParam === "function" ? labUrlParam("target") : "";
+      const prevVal = urlTarget || sel.value;
       const list = Array.isArray(targets) && targets.length > 0
         ? targets
         : (isLive ? [{ id: "orders-api", label: "orders-api (온톨로지 리소스 미수집 · 기본 대상)", resource_type: "SandboxTarget", link_count: 0 }] : SAMPLE_SIM_TARGETS);
@@ -78,6 +117,7 @@
       if (prevVal && Array.from(sel.options).some((o) => o.value === prevVal)) {
         sel.value = prevVal;
       }
+      restoreSimControlsFromUrl();
     }
 
     function formatSimSafetyBadge(status) {
@@ -321,7 +361,12 @@
       if (b && lastSimReport) openSimBranchDrawer(b, lastSimReport, tr);
     });
 
+    ["slSimTargetSelect", "slSimScenarioSelect", "slSimGuardBreaker", "slSimGuardPolicy"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("change", syncSimControlsToUrl);
+    });
+
     document.getElementById("slSimRunBtn")?.addEventListener("click", () => {
+      syncSimControlsToUrl();
       runTwinWhatIfSimulation();
     });
 

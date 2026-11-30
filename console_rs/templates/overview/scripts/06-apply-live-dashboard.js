@@ -19,6 +19,9 @@
               liveSubPairs.push([opt.id, `리소스 그룹: ${opt.id} (${fmtNum(opt.count)})`]);
             }
           });
+          if (resState.sub && resState.sub !== "all" && !seenIds.has(resState.sub)) {
+            liveSubPairs.push([resState.sub, `스코프: ${resState.sub}`]);
+          }
           restoreSelectOptions(globalSub, liveSubPairs, resState.sub);
         }
         const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
@@ -709,11 +712,13 @@
           const srvSub = String(data.filters.subscription || "all").toLowerCase();
           const srvType = String(data.filters.resource_type || "all").toLowerCase();
           const srvQ = String(data.filters.search || "").trim().toLowerCase();
-          const wantKey = `${resState.status}|${String(resState.sub || "all").toLowerCase()}|${String(resState.type || "all").toLowerCase()}|${String(resState.query || "").trim().toLowerCase()}`;
+          const srvOffset = typeof data.filters.offset === "number" ? data.filters.offset : 0;
+          const wantKey = `${resState.status}|${String(resState.sub || "all").toLowerCase()}|${String(resState.type || "all").toLowerCase()}|${String(resState.query || "").trim().toLowerCase()}|${liveResState.offset}`;
           const mismatch = srvStatus !== resState.status
             || srvSub !== String(resState.sub || "all").toLowerCase()
             || srvType !== String(resState.type || "all").toLowerCase()
-            || srvQ !== String(resState.query || "").trim().toLowerCase();
+            || srvQ !== String(resState.query || "").trim().toLowerCase()
+            || srvOffset !== liveResState.offset;
           if (mismatch && lastLiveResUrlReconcileKey !== wantKey) {
             lastLiveResUrlReconcileKey = wantKey;
             hydrateActivePanel("dashboard-v2", { force: true });

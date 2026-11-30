@@ -898,9 +898,14 @@
         if (closeBtn) {
           try { closeBtn.focus({ preventScroll: true }); } catch (_e) { closeBtn.focus(); }
         }
-      } else if (!auditState.drawerOpen && wasOpen && lastAuditFocusEl && lastAuditFocusEl.isConnected) {
-        try { lastAuditFocusEl.focus({ preventScroll: true }); } catch (_e) {}
-        lastAuditFocusEl = null;
+      } else if (!auditState.drawerOpen && wasOpen) {
+        if (activeEvidencePanelId() === "audit" && parseDeepLinkItem("audit", getUrlSelectedItem())) {
+          syncEvidenceUrlParams({ item: null });
+        }
+        if (lastAuditFocusEl && lastAuditFocusEl.isConnected) {
+          try { lastAuditFocusEl.focus({ preventScroll: true }); } catch (_e) {}
+          lastAuditFocusEl = null;
+        }
       }
     }
 

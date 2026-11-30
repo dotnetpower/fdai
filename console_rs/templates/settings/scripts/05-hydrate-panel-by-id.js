@@ -1129,11 +1129,6 @@
       applyBrowserPrefsToControls();
       syncThemeButtonsFromDom();
       syncEmailRecipientPreview();
-      // R049: Restore persisted IAM subtab selection across reloads (deep-link overrides below)
-      try {
-        const savedSubtab = sessionStorage.getItem(IAM_SUBTAB_STORAGE_KEY);
-        if (savedSubtab) activateIamSubtab(savedSubtab, { skipPersist: true });
-      } catch (_e) {}
       if (isLiveMode()) {
         applyLiveUnmeasuredBaseline();
       }
@@ -1150,8 +1145,7 @@
         : (inferredFromItem || "settings-general");
       const resolved = activateLocalPanel(startTab);
       normalizeSettingsPanelUrl(resolved, true, true);
-      const initialSubtab = getIamSubtabFromUrl();
-      if (resolved === "settings-iam" && initialSubtab) activateIamSubtab(initialSubtab, { skipPersist: true });
+      restorePanelViewStateFromUrl(resolved);
       window.setTimeout(() => {
         enhanceSettingsCode();
         annotateSettingsActions();
@@ -1161,6 +1155,7 @@
           // Lazy hydration: load only the active panel at boot to minimize initial TTI and API fan-out
           hydratePanelById(resolved, { force: true })
             .then(() => {
+              restorePanelViewStateFromUrl(resolved);
               if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId)) {
                 toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
               }
@@ -1168,6 +1163,7 @@
             .catch(() => toast("딥링크 항목을 불러오지 못했습니다."));
         } else {
           restoreSampleSnapshots();
+          restorePanelViewStateFromUrl(resolved);
           if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId)) {
             toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
           }
@@ -1178,6 +1174,32 @@
         applyBrowserPrefsToControls();
         syncThemeButtonsFromDom();
       }, 20);
+    });
+
+    window.addEventListener("popstate", () => {
+      const targetTab = getHashTab();
+      const targetPanel = SETTINGS_IDS.has(targetTab) ? targetTab : "settings-general";
+      const prevPanel = getActivePanelId();
+      const resolved = activateLocalPanel(targetPanel);
+      restorePanelViewStateFromUrl(resolved);
+      const urlItem = new URLSearchParams(location.search).get("item") || "";
+      if (resolved !== prevPanel && !urlItem) {
+        markSelectedElement(null);
+        pendingDeepLinkItemId = null;
+        if (typeof window.fdaiCloseFloatingDrawer === "function") {
+          window.fdaiCloseFloatingDrawer(false);
+        }
+      }
+      if (isLiveMode()) {
+        hydratePanelById(resolved)
+          .then(() => {
+            restorePanelViewStateFromUrl(resolved);
+            if (urlItem) applyDeepLinkSelection(urlItem);
+          })
+          .catch(() => {});
+      } else if (urlItem) {
+        applyDeepLinkSelection(urlItem);
+      }
     });
 
     window.addEventListener("fdai:locale-change", (ev) => {

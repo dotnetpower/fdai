@@ -44,6 +44,9 @@
         activeAksService = btn.getAttribute("data-aks-service") || "order-fulfillment";
         document.querySelectorAll("[data-aks-service]").forEach((b) => b.classList.toggle("is-active", b === btn));
         saveLabFilterState();
+        if (getActivePanelId() === "aks-commerce") {
+          setLabUrlParams({ service: activeAksService === "order-fulfillment" ? null : activeAksService });
+        }
         if (isLabLiveMode()) {
           hideChaosConfirm();
           chaosVerifiedScenario = null;
@@ -78,6 +81,10 @@
 
     chaosScenarioEl?.addEventListener("change", () => {
       if (isLabLiveMode()) return;
+      const val = chaosScenarioEl.value || "oom";
+      if (getActivePanelId() === "aks-commerce") {
+        setLabUrlParams({ chaos: val === "oom" ? null : val });
+      }
       invalidateChaosVerification("장애 시나리오가 변경되었습니다. 안전을 위해 1단계 [사전 검증]을 다시 실행하세요.");
     });
 
@@ -385,7 +392,12 @@
       filterTwinRows();
     });
 
-    const debouncedFilterTwin = debounce(() => { tableExpandedState.twin = false; filterTwinRows(); }, 220);
+    const debouncedFilterTwin = debounce(() => {
+      tableExpandedState.twin = false;
+      const q = (document.getElementById("slTwinSearch")?.value || "").trim();
+      if (getActivePanelId() === "assurance-twin") setLabUrlParams({ q: q || null });
+      filterTwinRows();
+    }, 220);
     document.getElementById("slTwinSearch")?.addEventListener("input", debouncedFilterTwin);
     document.querySelectorAll("#slTwinFilterGroup [data-twin-filter]").forEach((chip) => {
       chip.addEventListener("click", () => {
@@ -396,6 +408,9 @@
           c.classList.toggle("is-active", on);
           c.setAttribute("aria-pressed", String(on));
         });
+        if (getActivePanelId() === "assurance-twin") {
+          setLabUrlParams({ verdict: activeTwinVerdictFilter === "all" ? null : activeTwinVerdictFilter });
+        }
         filterTwinRows();
       });
     });
@@ -410,6 +425,7 @@
         c.classList.toggle("is-active", on);
         c.setAttribute("aria-pressed", String(on));
       });
+      if (getActivePanelId() === "assurance-twin") setLabUrlParams({ verdict: null, q: null });
       filterTwinRows();
       toast("PR 목록의 검색어와 필터를 초기화했습니다.");
     };
@@ -1024,15 +1040,26 @@
       tableExpandedState.conv = !tableExpandedState.conv;
       filterConv();
     });
-    const debouncedFilterConv = debounce(() => { tableExpandedState.conv = false; filterConv(); }, 220);
+    const debouncedFilterConv = debounce(() => {
+      tableExpandedState.conv = false;
+      const q = (document.getElementById("slConvSearch")?.value || "").trim();
+      if (getActivePanelId() === "conversation-assurance") setLabUrlParams({ q: q || null });
+      filterConv();
+    }, 220);
     document.getElementById("slConvSearch")?.addEventListener("input", debouncedFilterConv);
-    document.getElementById("slConvFilter")?.addEventListener("change", () => { tableExpandedState.conv = false; filterConv(); });
+    document.getElementById("slConvFilter")?.addEventListener("change", () => {
+      tableExpandedState.conv = false;
+      const v = document.getElementById("slConvFilter")?.value || "all";
+      if (getActivePanelId() === "conversation-assurance") setLabUrlParams({ verdict: v === "all" ? null : v });
+      filterConv();
+    });
     const resetConvFilters = () => {
       clearLabSearchParam();
       const s = document.getElementById("slConvSearch"), f = document.getElementById("slConvFilter");
       if (s) s.value = "";
       if (f) f.value = "all";
       tableExpandedState.conv = false;
+      if (getActivePanelId() === "conversation-assurance") setLabUrlParams({ verdict: null, q: null });
       filterConv();
       toast("대화 목록의 검색어와 필터를 초기화했습니다.");
     };

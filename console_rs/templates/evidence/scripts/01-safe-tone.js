@@ -626,16 +626,70 @@
         return (new URLSearchParams(location.search || "").get("item") || "").trim();
       } catch (_e) { return ""; }
     }
+    var _evidenceWritingUrl = false;
+    function syncEvidenceUrlParams(patch, opts) {
+      if (!patch || typeof patch !== "object") return;
+      _evidenceWritingUrl = true;
+      try {
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set(patch, opts || {});
+        } else if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+          var sp = new URLSearchParams(location.search || "");
+          var changed = false;
+          Object.keys(patch).forEach(function (k) {
+            var v = patch[k];
+            if (v === null || v === undefined || v === "") {
+              if (sp.has(k)) { sp.delete(k); changed = true; }
+            } else {
+              var next = String(v);
+              if (sp.get(k) !== next) { sp.set(k, next); changed = true; }
+            }
+          });
+          if (changed) {
+            var qs = sp.toString();
+            history.replaceState({ panelId: activeEvidencePanelId() }, "", qs ? (location.pathname + "?" + qs) : location.pathname);
+          }
+        }
+      } catch (_e) {
+      } finally {
+        setTimeout(function () { _evidenceWritingUrl = false; }, 60);
+      }
+    }
+    function auditModeToUrlParam(modeKo) {
+      if (!modeKo || modeKo === "all") return null;
+      if (modeKo === "감시 전용") return "shadow";
+      if (modeKo === "승인 후 조치") return "enforce";
+      if (modeKo === "자동 조치") return "auto";
+      return modeKo;
+    }
     function setUrlSelectedItem(itemId, opts) {
-      var api = selApi();
-      if (api && typeof api.setSelectedItem === "function") {
-        api.setSelectedItem(itemId, opts || {});
+      _evidenceWritingUrl = true;
+      try {
+        var api = selApi();
+        if (api && typeof api.setSelectedItem === "function") {
+          api.setSelectedItem(itemId, opts || {});
+        } else {
+          var patch = { item: itemId || null };
+          if (opts && opts.extraParams && typeof opts.extraParams === "object") {
+            Object.keys(opts.extraParams).forEach(function (k) { patch[k] = opts.extraParams[k]; });
+          }
+          syncEvidenceUrlParams(patch, opts);
+        }
+      } finally {
+        setTimeout(function () { _evidenceWritingUrl = false; }, 60);
       }
     }
     function clearUrlSelectedItem(opts) {
-      var api = selApi();
-      if (api && typeof api.clearSelectedItem === "function") {
-        api.clearSelectedItem(opts || {});
+      _evidenceWritingUrl = true;
+      try {
+        var api = selApi();
+        if (api && typeof api.clearSelectedItem === "function") {
+          api.clearSelectedItem(opts || {});
+        } else {
+          syncEvidenceUrlParams({ item: null }, opts);
+        }
+      } finally {
+        setTimeout(function () { _evidenceWritingUrl = false; }, 60);
       }
     }
     var CANONICAL_PANEL_PATHS = {

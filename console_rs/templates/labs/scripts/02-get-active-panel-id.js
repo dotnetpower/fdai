@@ -629,6 +629,7 @@
     });
 
     const syncLabFromUrl = (ev) => {
+      if (isWritingLabUrlState) return;
       const scopeRefreshed = syncGlobalSubscriptionScope(true);
       const evPid = ev && ev.detail && typeof ev.detail.panelId === "string" ? ev.detail.panelId : "";
       const pid = evPid && LAB_IDS.has(evPid)
@@ -641,6 +642,13 @@
         return;
       }
       const resolved = LAB_IDS.has(pid) ? pid : "labs";
+      if (ev && ev.type === "popstate") {
+        applyLabUrlFiltersToDom(resolved);
+        if (resolved === "labs" && typeof filterSummaryRuns === "function") filterSummaryRuns();
+        if (resolved === "assurance-twin" && typeof filterTwinRows === "function") filterTwinRows();
+        if (resolved === "conversation-assurance" && typeof filterConv === "function") filterConv();
+        if (resolved === "context-selection-comparisons" && typeof filterAbRows === "function") filterAbRows();
+      }
       const targetSec = document.querySelector(`.panel-view[data-panel-id="${resolved}"]`);
       const expectedMode = isLabLiveMode() ? "live" : "sample";
       const currentHydrated = targetSec ? (targetSec.getAttribute("data-live-hydrated") || "") : "";
