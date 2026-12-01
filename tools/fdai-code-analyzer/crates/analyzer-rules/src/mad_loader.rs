@@ -4,6 +4,8 @@
 //! extension rows (`["pkg", "type", sub, "method", ..., "kind", "provenance"]`) without needing
 //! a `.qll` evaluator.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 
 pub const MAX_MAD_ENTRIES: usize = 50_000;
@@ -29,6 +31,21 @@ pub struct MadEntry {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MadCatalog {
     pub entries: Vec<MadEntry>,
+    #[serde(skip)]
+    source_indices: Vec<usize>,
+    #[serde(skip)]
+    neutral_indices: Vec<usize>,
+    #[serde(skip)]
+    neutral_tails: BTreeSet<String>,
+    #[serde(skip)]
+    sink_by_tail: BTreeMap<String, Vec<usize>>,
+    #[serde(skip)]
+    dotted_sink_indices: Vec<usize>,
+}
+
+#[inline]
+fn member_tail(s: &str) -> &str {
+    s.rsplit(['.', ':']).next().unwrap_or(s)
 }
 
 impl MadCatalog {
@@ -71,6 +88,8 @@ impl MadCatalog {
             ("java.servlet/spring", "getHeaderNames", "remote"),
             ("java.servlet/spring", "getCookies", "remote"),
             ("java.servlet/spring", "getQueryString", "remote"),
+            ("aspnet", "QueryString", "remote"),
+            ("aspnet", "Request.Query", "remote"),
             ("java.servlet/spring", "getInputStream", "remote"),
             ("java.servlet/spring", "getReader", "remote"),
             ("aspnet", "Request.Query", "remote"),
@@ -338,7 +357,36 @@ impl MadCatalog {
             });
         }
 
+        cat.rebuild_index();
         cat
+    }
+
+    /// Rebuilds the internal O(log N) tail-indexed lookup tables for fast source/neutral/sink matching.
+    pub fn rebuild_index(&mut self) {
+        self.source_indices.clear();
+        self.neutral_indices.clear();
+        self.neutral_tails.clear();
+        self.sink_by_tail.clear();
+        self.dotted_sink_indices.clear();
+        for (idx, e) in self.entries.iter().enumerate() {
+            match e.entry_kind {
+                MadEntryKind::Source => self.source_indices.push(idx),
+                MadEntryKind::Neutral => {
+                    self.neutral_indices.push(idx);
+                    self.neutral_tails.insert(member_tail(&e.member_name).to_owned());
+                }
+                MadEntryKind::Sink => {
+                    self.sink_by_tail
+                        .entry(member_tail(&e.member_name).to_owned())
+                        .or_default()
+                        .push(idx);
+                    if e.member_name.contains('.') {
+                        self.dotted_sink_indices.push(idx);
+                    }
+                }
+                MadEntryKind::Summary => {}
+            }
+        }
     }
 
     /// Parses CodeQL Models-as-Data YAML (`extensions: ... extensible: sourceModel/sinkModel/summaryModel/neutralModel`).
@@ -394,11 +442,25 @@ impl MadCatalog {
                 }
             }
         }
+        if added > 0 {
+            self.rebuild_index();
+        }
         added
     }
 
     #[must_use]
     pub fn is_source_match(&self, snippet: &str, name: &str, qual: &str) -> bool {
+        if !self.source_indices.is_empty() {
+            return self.source_indices.iter().any(|&idx| {
+                let Some(e) = self.entries.get(idx) else {
+                    return false;
+                };
+                name == e.member_name
+                    || ends_with_sep(qual, "::", &e.member_name)
+                    || ends_with_sep(qual, ".", &e.member_name)
+                    || contains_bounded_pattern(snippet, &e.member_name)
+            });
+        }
         self.entries.iter().any(|e| {
             e.entry_kind == MadEntryKind::Source
                 && (name == e.member_name
@@ -410,6 +472,22 @@ impl MadCatalog {
 
     #[must_use]
     pub fn is_neutral_match(&self, name: &str, qual: &str) -> bool {
+        if !self.neutral_indices.is_empty() {
+            let n_tail = member_tail(name);
+            let q_tail = member_tail(qual);
+            if !self.neutral_tails.contains(n_tail) && !self.neutral_tails.contains(q_tail) {
+                return false;
+            }
+            return self.neutral_indices.iter().any(|&idx| {
+                let Some(e) = self.entries.get(idx) else {
+                    return false;
+                };
+                name == e.member_name
+                    || ends_with_sep(name, ".", &e.member_name)
+                    || ends_with_sep(qual, ".", &e.member_name)
+                    || ends_with_sep(qual, "::", &e.member_name)
+            });
+        }
         self.entries.iter().any(|e| {
             e.entry_kind == MadEntryKind::Neutral
                 && (name == e.member_name
@@ -433,7 +511,7 @@ impl MadCatalog {
         })
     }
 
-    /// Single-pass zero-allocation sink matcher returning all matching `security_kind` slices.
+    /// Single-pass indexed zero-allocation sink matcher returning all matching `security_kind` slices.
     pub fn for_each_matching_sink_kind<F: FnMut(&str)>(
         &self,
         name: &str,
@@ -441,6 +519,47 @@ impl MadCatalog {
         snippet: &str,
         mut on_match: F,
     ) {
+        if !self.sink_by_tail.is_empty() {
+            let n_tail = member_tail(name);
+            let q_tail = member_tail(qual);
+            if let Some(idxs) = self.sink_by_tail.get(n_tail) {
+                for &idx in idxs {
+                    if let Some(e) = self.entries.get(idx) {
+                        if name == e.member_name
+                            || ends_with_sep(name, ".", &e.member_name)
+                            || ends_with_sep(name, "::", &e.member_name)
+                            || ends_with_sep(qual, ".", &e.member_name)
+                            || ends_with_sep(qual, "::", &e.member_name)
+                        {
+                            on_match(e.security_kind.as_str());
+                        }
+                    }
+                }
+            }
+            if q_tail != n_tail {
+                if let Some(idxs) = self.sink_by_tail.get(q_tail) {
+                    for &idx in idxs {
+                        if let Some(e) = self.entries.get(idx) {
+                            if ends_with_sep(qual, ".", &e.member_name)
+                                || ends_with_sep(qual, "::", &e.member_name)
+                            {
+                                on_match(e.security_kind.as_str());
+                            }
+                        }
+                    }
+                }
+            }
+            if snippet.contains('.') {
+                for &idx in &self.dotted_sink_indices {
+                    if let Some(e) = self.entries.get(idx) {
+                        if contains_bounded_pattern(snippet, &e.member_name) {
+                            on_match(e.security_kind.as_str());
+                        }
+                    }
+                }
+            }
+            return;
+        }
         for e in &self.entries {
             if e.entry_kind != MadEntryKind::Sink {
                 continue;

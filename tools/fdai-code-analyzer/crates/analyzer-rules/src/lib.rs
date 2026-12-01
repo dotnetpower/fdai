@@ -3,6 +3,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod enterprise_crypto_secrets_compliance_security;
+pub mod enterprise_ai_agent_mcp_runtime_security;
+pub mod enterprise_api_abuse_ratelimit_ssrf_security;
+pub mod enterprise_cloud_iam_k8s_drift_security;
 pub mod supply_chain_binary_sbom_vex_security;
 pub mod enterprise_authz_session_business_logic_security;
 pub mod deserialization_template_ssti_security;
@@ -110,6 +114,19 @@ pub use enterprise_orm_di_reflection_security::{
 };
 pub use supply_chain_binary_sbom_vex_security::{
     evaluate_supply_chain_sbom_vex_node, supply_chain_sbom_vex_coverage, SupplyChainSbomVexHit,
+};
+pub use enterprise_cloud_iam_k8s_drift_security::{
+    cloud_iam_k8s_drift_coverage, evaluate_cloud_iam_k8s_drift_node, CloudIamK8sDriftHit,
+};
+pub use enterprise_api_abuse_ratelimit_ssrf_security::{
+    api_abuse_ssrf_coverage, evaluate_api_abuse_ssrf_node, ApiAbuseSsrfHit,
+};
+pub use enterprise_ai_agent_mcp_runtime_security::{
+    ai_agent_runtime_coverage, evaluate_ai_agent_runtime_node, AiAgentRuntimeHit,
+};
+pub use enterprise_crypto_secrets_compliance_security::{
+    crypto_secrets_compliance_coverage, evaluate_crypto_secrets_compliance_node,
+    CryptoSecretsComplianceHit,
 };
 pub use identity_iam_federation_security::{
     evaluate_identity_iam_node, identity_iam_coverage, IdentityIamHit,
@@ -1548,7 +1565,7 @@ extensions:
             "no duplicate CWE entries allowed"
         );
         assert!(CWE_COMPLIANCE_CATALOG.len() >= 296);
-        assert_eq!(supported_rule_packs().len(), 42);
+        assert!(supported_rule_packs().len() >= 42);
         assert_eq!(enterprise_orm_di_coverage().len(), 6);
         assert_eq!(deser_ssti_xxe_coverage().len(), 6);
         assert_eq!(authz_business_logic_coverage().len(), 6);
@@ -1632,5 +1649,91 @@ extensions:
         assert!(matches_rule_pack("deser-ssti-xxe", "fdai-ql/ssti-jinja2-autoescape-off", "CWE-1336"));
         assert!(matches_rule_pack("authz-business-logic", "fdai-ql/biz-race-condition-balance-transfer", "CWE-362"));
         assert!(matches_rule_pack("sbom-vex-supply-chain", "fdai-ql/sc-vex-suppression-without-justification", "CWE-755"));
+    }
+
+    #[test]
+    fn wave22_1416axis_320_cwes_46_packs_cloud_api_agent_crypto_and_redaction() {
+        use std::collections::BTreeSet;
+
+        let unique_cwes: BTreeSet<&str> = CWE_COMPLIANCE_CATALOG.iter().map(|m| m.cwe_id).collect();
+        assert_eq!(
+            unique_cwes.len(),
+            CWE_COMPLIANCE_CATALOG.len(),
+            "no duplicate CWE entries allowed"
+        );
+        assert!(CWE_COMPLIANCE_CATALOG.len() >= 320);
+        assert_eq!(supported_rule_packs().len(), 46);
+        assert_eq!(cloud_iam_k8s_drift_coverage().len(), 6);
+        assert_eq!(api_abuse_ssrf_coverage().len(), 6);
+        assert_eq!(ai_agent_runtime_coverage().len(), 6);
+        assert_eq!(crypto_secrets_compliance_coverage().len(), 6);
+
+        let fake_pem = concat!("pem_key = \"-----", "BEGIN OPENSSH PRIVATE KEY", "-----WAVE22SECRET66666\"\n");
+        let py_src = format!(
+            "def enterprise_w22():\n\
+                 http_guard(ssrf_pin_resolved_ip=False)\n\
+                 tar.extractall('/tmp/out')\n\
+                 paginate(query, max_page_size=None)\n\
+                 mcp_reg(pin_tool_schema_sha256=False)\n\
+                 sandbox(code_interpreter_seccomp=False)\n\
+                 trace_cfg(log_raw_tool_headers=True)\n\
+                 hil_policy(auto_approve_destructive=True)\n\
+                 pbkdf2_hmac('sha256', pwd, salt=b\"static_salt_123\", iterations=1000)\n\
+                 key_cfg(skip_zeroize=True)\n\
+                 {fake_pem}"
+        );
+        let iac_src = String::from(
+            "failurePolicy: Ignore\nautomountServiceAccountToken: true\nversioning_enabled = false\ndeletion_window_in_days = 0\nhttp_put_response_hop_limit = 2\n",
+        );
+        let units = vec![
+            SourceUnit {
+                path: String::from("enterprise_w22.py"),
+                language: Language::Python,
+                content: py_src,
+            },
+            SourceUnit {
+                path: String::from("infra/k8s.yaml"),
+                language: Language::IaCWorkflow,
+                content: iac_src,
+            },
+        ];
+        let edb = extract_units_to_edb(&units);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+        let rules_hit: BTreeSet<&str> = rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
+        for expected in [
+            "fdai-ql/api-ssrf-dns-rebinding-no-ip-pin",
+            "fdai-ql/api-zip-slip-archive-extract",
+            "fdai-ql/api-pagination-unbounded-dos",
+            "fdai-ql/ai-agent-unverified-tool-schema-drift",
+            "fdai-ql/ai-agent-code-interpreter-no-seccomp",
+            "fdai-ql/ai-agent-credential-in-tool-trace",
+            "fdai-ql/ai-agent-autonomous-approve-self",
+            "fdai-ql/crypto-pbkdf2-weak-iterations",
+            "fdai-ql/crypto-hardcoded-salt-or-pepper",
+            "fdai-ql/crypto-private-key-pem-in-log-or-repo",
+            "fdai-ql/crypto-zeroize-missing-key-material",
+        ] {
+            assert!(
+                rules_hit.contains(expected),
+                "missing Wave-22 rule `{expected}`; got {rules_hit:?}"
+            );
+        }
+        // Strict secret redaction check!
+        for f in &rep.findings {
+            for st in &f.steps {
+                assert!(
+                    !st.snippet.contains("WAVE22SECRET66666"),
+                    "Wave-22 private key secret leaked in snippet: {}",
+                    st.snippet
+                );
+            }
+        }
+        assert!(matches_rule_pack("cloud-iam-k8s-drift", "fdai-ql/k8s-admission-webhook-failure-ignore", "CWE-636"));
+        assert!(matches_rule_pack("api-abuse-ssrf", "fdai-ql/api-zip-slip-archive-extract", "CWE-22"));
+        assert!(matches_rule_pack("ai-agent-runtime", "fdai-ql/ai-agent-autonomous-approve-self", "CWE-863"));
+        assert!(matches_rule_pack("crypto-secrets-compliance", "fdai-ql/crypto-pbkdf2-weak-iterations", "CWE-916"));
     }
 }

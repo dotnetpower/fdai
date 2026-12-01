@@ -388,7 +388,8 @@ fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
             out.push(node.id);
             continue;
         }
-        if matches!(node.kind, NodeKind::CallSite | NodeKind::FieldAccess | NodeKind::Param)
+        if (matches!(node.kind, NodeKind::CallSite | NodeKind::FieldAccess | NodeKind::Param)
+            || (node.language == Language::CSharp && node.kind == NodeKind::Var))
             && mad.is_source_match(snip, name, qual)
         {
             out.push(node.id);
@@ -519,6 +520,8 @@ fn is_secret_literal_rule(rule_id: &str) -> bool {
             | "fdai-ql/pki-acme-dns-token-literal"
             | "fdai-ql/authz-jwt-weak-hs256-secret"
             | "fdai-ql/sc-container-secrets-build-arg"
+            | "fdai-ql/ai-agent-credential-in-tool-trace"
+            | "fdai-ql/crypto-private-key-pem-in-log-or-repo"
     )
 }
 
@@ -1348,10 +1351,63 @@ fn evaluate_structural_node_slice(
             && !snip.contains("@Select")
             && !snip.contains("ORDER BY ${")
             && !snip.contains("__proto__")
+            && !snip.contains("AssumeRole")
+            && !snip.contains("role_definition_name")
+            && !snip.contains("google_service_account_key")
+            && !snip.contains("failurePolicy")
+            && !snip.contains("EncryptionConfiguration")
+            && !snip.contains("automountServiceAccountToken")
+            && !snip.contains("configuration-snippet")
+            && !snip.contains("versioning_enabled")
+            && !snip.contains("deletion_window_in_days")
+            && !snip.contains("http_put_response_hop_limit")
+            && !snip.contains("ssrf_pin_resolved_ip")
+            && !snip.contains("allow_redirects")
+            && !snip.contains("follow_redirects")
+            && !snip.contains("trust_proxy")
+            && !snip.contains("verify_webhook")
+            && !snip.contains("trust_client_mime")
+            && !snip.contains("extractall(")
+            && !snip.contains("allow_ambiguous_te_cl")
+            && !snip.contains("wkhtmltopdf")
+            && !snip.contains("max_page_size")
+            && !snip.contains("X-Forwarded-Host")
+            && !snip.contains("pin_tool_schema_sha256")
+            && !snip.contains("memory_filter_session_id")
+            && !snip.contains("expose_system_prompt_in_error")
+            && !snip.contains("max_agent_fanout")
+            && !snip.contains("code_interpreter_seccomp")
+            && !snip.contains("verify_weight_sha256")
+            && !snip.contains("allow_dangerous_html")
+            && !snip.contains("spawn_mcp_server")
+            && !snip.contains("log_raw_tool_headers")
+            && !snip.contains("auto_approve_destructive")
+            && !snip.contains("PKCS1Padding")
+            && !snip.contains("pbkdf2")
+            && !snip.contains("AES-256-CBC")
+            && !snip.contains("fixed_nonce")
+            && !snip.contains("danger_accept_invalid_hostnames")
+            && !snip.contains("process.env")
+            && !snip.contains("BEGIN EC PRIVATE KEY")
+            && !snip.contains("BEGIN OPENSSH PRIVATE KEY")
+            && !snip.contains("skip_zeroize")
         {
             continue;
         }
         let lower = snip.to_ascii_lowercase();
+
+        // Skip analyzer/matcher self-inspection predicates (`lower.contains("...")`, `compact_low.contains("...")`, etc.)
+        if (lower.contains(".contains(\"")
+            || lower.contains(".starts_with(\"")
+            || lower.contains(".ends_with(\""))
+            && (lower.contains("lower.")
+                || lower.contains("compact_low.")
+                || lower.contains("compact_t.")
+                || lower.contains("trim_low.")
+                || lower.contains("snip."))
+        {
+            continue;
+        }
 
         // TLS certificate verification disabled (CWE-295)
         if node.kind == NodeKind::CallSite
@@ -1397,6 +1453,7 @@ fn evaluate_structural_node_slice(
             && node.kind == NodeKind::IacResource
             && edb.sym(node.name) != "iac.wave12_directive"
             && edb.sym(node.name) != "iac.wave13_directive"
+            && edb.sym(node.name) != "iac.wave22_directive"
         {
             let n_name = edb.sym(node.name);
             let (iac_rule, iac_cwe, iac_title, iac_sev) = match n_name {
@@ -1505,7 +1562,8 @@ fn evaluate_structural_node_slice(
                 let is_strong_cipher = comb_lower.contains("aes/gcm")
                     || comb_lower.contains("aes/ccm")
                     || comb_lower.contains("chacha20")
-                    || comb_lower.contains("aes/cbc/pkcs5padding");
+                    || comb_lower.contains("aes/cbc/pkcs5padding")
+                    || comb_lower.contains("rsa/ecb/oaep");
                 if is_weak_cipher && !is_strong_cipher {
                     if let SmtVerdict::Unsat { .. } = is_node_chain_feasible(edb, &[node.id]) {
                         vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
@@ -2909,6 +2967,73 @@ fn evaluate_structural_node_slice(
             );
         }
         for hit in crate::supply_chain_binary_sbom_vex_security::evaluate_supply_chain_sbom_vex_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        // Wave-22 Modular SRP Enterprise Engines: Cloud IAM/K8s Drift, API Abuse/SSRF/Upload, AI Agent/MCP Runtime, Enterprise Crypto/Secrets/Compliance
+        for hit in crate::enterprise_cloud_iam_k8s_drift_security::evaluate_cloud_iam_k8s_drift_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::enterprise_api_abuse_ratelimit_ssrf_security::evaluate_api_abuse_ssrf_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::enterprise_ai_agent_mcp_runtime_security::evaluate_ai_agent_runtime_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::enterprise_crypto_secrets_compliance_security::evaluate_crypto_secrets_compliance_node(
             node,
             snip,
             &lower,

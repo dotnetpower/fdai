@@ -41,10 +41,19 @@ else
   echo "==> [3/5] Pass '--owasp-java <dir>' or '--owasp-python <dir>' to run official OWASP scorecards"
 fi
 
-echo "==> [4/6] 48-Case Multi-Language Real-World Blind CVE Benchmark Suite"
+echo "==> [4a/7] 48-Case Multi-Language Real-World Blind CVE Benchmark Suite"
 "${BIN}" bench --realworld-cve
 
-echo "==> [5/6] CycloneDX 1.5, SPDX 2.3 & OpenVEX 0.2.0 NTIA SBOM/VEX Validation"
+echo "==> [4b/7] 64-Case Multi-File Interprocedural Blind CVE Benchmark Suite"
+"${BIN}" bench --multifile-cve
+
+DEFAULT_OSS_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/fdai-code-security/oss-corpus"
+if [ -d "${DEFAULT_OSS_DIR}" ]; then
+  echo "==> [4c/7] Real-World External OSS Corpus Blind Audit (${DEFAULT_OSS_DIR})"
+  "${BIN}" bench --oss-dir "${DEFAULT_OSS_DIR}"
+fi
+
+echo "==> [5/7] CycloneDX 1.5, SPDX 2.3 & OpenVEX 0.2.0 NTIA SBOM/VEX Validation"
 TMP_CDX="$(mktemp /tmp/fdai-sbom-XXXXXX.cdx.json)"
 TMP_SPDX="$(mktemp /tmp/fdai-sbom-XXXXXX.spdx.json)"
 TMP_VEX="$(mktemp /tmp/fdai-vex-XXXXXX.openvex.json)"

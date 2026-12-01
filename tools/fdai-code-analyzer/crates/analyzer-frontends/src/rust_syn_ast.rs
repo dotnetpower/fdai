@@ -141,7 +141,15 @@ fn expr_to_compact_str(expr: &Expr) -> String {
             )
         }
         Expr::Unary(u) => format!("!{}", expr_to_compact_str(&u.expr)),
-        Expr::MethodCall(mc) => format!("{}.{}(...)", expr_to_compact_str(&mc.receiver), mc.method),
+        Expr::MethodCall(mc) => {
+            let arg_s: Vec<String> = mc.args.iter().take(4).map(expr_to_compact_str).collect();
+            format!(
+                "{}.{}({})",
+                expr_to_compact_str(&mc.receiver),
+                mc.method,
+                arg_s.join(", ")
+            )
+        }
         Expr::Call(c) => format!("{}(...)", expr_to_compact_str(&c.func)),
         Expr::Paren(p) => expr_to_compact_str(&p.expr),
         Expr::Reference(r) => expr_to_compact_str(&r.expr),

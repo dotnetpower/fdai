@@ -842,6 +842,36 @@ fn extract_workflow_yaml(unit: &SourceUnit, file_id: SymId, edb: &mut CodeEdb, s
             );
         }
 
+        // Wave-21/22 IaC: Emit compact IacResource node for Cloud IAM/K8s Drift, Storage/KMS, IMDSv1, and Container Build Secrets
+        let is_wave22_iac = trim_low.contains("sts:assumerole")
+            || trim_low.contains("role_definition_name")
+            || trim_low.contains("google_service_account_key")
+            || compact_t.contains("failurepolicy:ignore")
+            || trim_low.contains("encryptionconfiguration")
+            || compact_t.contains("automountserviceaccounttoken:true")
+            || trim_low.contains("configuration-snippet")
+            || trim_low.contains("server-snippet")
+            || compact_t.contains("versioning_enabled=false")
+            || compact_t.contains("deletion_window_in_days=0")
+            || compact_t.contains("deletion_window_in_days=1")
+            || compact_t.contains("http_put_response_hop_limit=")
+            || trim_low.starts_with("add http://")
+            || trim_low.starts_with("add https://")
+            || trim_low.starts_with("arg ")
+            || trim_low.starts_with("env ");
+        if is_wave22_iac && !is_wave12_iac && !is_wave13_iac {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "iac.wave22_directive",
+                &format!("{}::L{line_no}::wave22_iac", unit.path),
+                "EnterpriseCloudIamK8sDirective",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
         // Untrusted GitHub Actions expression source (`github.event.*`)
         if trimmed.contains("${{")
             && (trimmed.contains("github.event.issue.")
@@ -1871,6 +1901,54 @@ fn is_external_stdlib_qualifier(callee_name: &str) -> bool {
     false
 }
 
+fn is_ubiquitous_trait_or_accessor_method(bare: &str) -> bool {
+    matches!(
+        bare,
+        "len"
+            | "is_empty"
+            | "as_str"
+            | "as_bytes"
+            | "as_ref"
+            | "clone"
+            | "to_string"
+            | "to_owned"
+            | "default"
+            | "fmt"
+            | "eq"
+            | "cmp"
+            | "hash"
+            | "iter"
+            | "into_iter"
+            | "push"
+            | "pop"
+            | "clear"
+            | "count"
+            | "estimated_bytes"
+            | "prefersReducedMotion"
+            | "get"
+            | "set"
+            | "index"
+            | "keys"
+            | "values"
+            | "items"
+            | "String"
+            | "Name"
+            | "Error"
+            | "Close"
+            | "Write"
+            | "Read"
+            | "Reset"
+            | "Next"
+            | "Header"
+            | "Status"
+            | "Bind"
+            | "Render"
+            | "JSON"
+            | "Copy"
+            | "Abort"
+    )
+}
+
 fn dir_of_path(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
@@ -1895,7 +1973,10 @@ fn dir_of_path(path: &str) -> &str {
 
         let mut matched_indices: Vec<usize> = if let Some(&q_idx) = fn_by_qual.get(&pc.callee_name) {
             vec![q_idx]
-        } else if is_external_stdlib_qualifier(&pc.callee_name) {
+        } else if is_external_stdlib_qualifier(&pc.callee_name)
+            || (is_ubiquitous_trait_or_accessor_method(&bare)
+                && fn_by_bare.get(&bare).is_some_and(|l| l.len() > 4))
+        {
             Vec::new()
         } else if pc.callee_name.contains("::") {
             // Type/module-qualified Rust/C++ call (`Foo::bar`): match only suffix-compatible qualified targets,

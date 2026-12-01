@@ -2409,6 +2409,199 @@ pub const CWE_COMPLIANCE_CATALOG: &[CweComplianceMeta] = &[
         fix_summary: "Enforce explicit max_tokens, top_k, timeout, and safety guardrail parameters on inference calls.",
         fix_example: "InferenceConfig { max_tokens: 2048, guardrail_fail_closed: true }",
     },
+    // Wave-22 Enterprise 100/100 Maturity Catalog (+24 unique CWEs -> 320 CLI / 324 Console CWEs)
+    CweComplianceMeta {
+        cwe_id: "CWE-760",
+        cwe_name: "Use of a One-Way Hash with a Predictable Salt",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Generate a unique >=16-byte CSPRNG salt per password or key derivation call.",
+        fix_example: "pbkdf2_hmac('sha256', pwd, os.urandom(16), 600_000)",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-202",
+        cwe_name: "Exposure of Sensitive Information Through Data Queries",
+        owasp_top10: "A01:2021-Broken Access Control",
+        cwe_top25_rank: None,
+        fix_summary: "Enforce strict column projection and tenant/session filters on all data and vector queries.",
+        fix_example: "query.filter(tenant_id == caller.tenant_id)",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-205",
+        cwe_name: "Observable Behavioral Discrepancy",
+        owasp_top10: "A07:2021-Identification and Authentication Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Return uniform status codes and timing across invalid-user and invalid-password paths.",
+        fix_example: "return Err(AuthError::InvalidCredentials);",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-210",
+        cwe_name: "Self-generated Error Message Containing Sensitive Information",
+        owasp_top10: "A05:2021-Security Misconfiguration",
+        cwe_top25_rank: None,
+        fix_summary: "Return opaque correlation IDs externally and log sanitized diagnostics internally.",
+        fix_example: "json!({ \"error\": \"internal_error\", \"trace_id\": trace_id })",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-213",
+        cwe_name: "Exposure of Sensitive Information Due to Incompatible Policies",
+        owasp_top10: "A01:2021-Broken Access Control",
+        cwe_top25_rank: None,
+        fix_summary: "Harmonize IAM, admission webhook, and cache key policies under fail-closed defaults.",
+        fix_example: "failurePolicy: Fail",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-221",
+        cwe_name: "Information Loss or Omission",
+        owasp_top10: "A09:2021-Security Logging and Monitoring Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Preserve structured audit provenance and coverage limits without silent truncation.",
+        fix_example: "audit.record(actor, action, digest)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-222",
+        cwe_name: "Truncation of Security-relevant Information",
+        owasp_top10: "A09:2021-Security Logging and Monitoring Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Never truncate hashes, signatures, or full authorization scopes before verification.",
+        fix_example: "assert_eq!(digest.len(), 64);",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-224",
+        cwe_name: "Obscured Security-relevant Information by Alternate Name",
+        owasp_top10: "A05:2021-Security Misconfiguration",
+        cwe_top25_rank: None,
+        fix_summary: "Canonicalize header, host, and path aliases prior to policy evaluation and caching.",
+        fix_example: "let canonical_host = allowlist.resolve(host)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-228",
+        cwe_name: "Improper Handling of Syntactically Invalid Structure",
+        owasp_top10: "A03:2021-Injection",
+        cwe_top25_rank: None,
+        fix_summary: "Reject malformed HTTP headers, JWTs, and archive entries fail-closed.",
+        fix_example: "http_parser.strict_rfc9112(true)",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-229",
+        cwe_name: "Improper Handling of Values",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Validate bounds, units, and types on all untrusted numeric and configuration values.",
+        fix_example: "let limit = req_limit.clamp(1, MAX_PAGE_SIZE);",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-230",
+        cwe_name: "Improper Handling of Missing Values",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Fail closed when required security headers, timestamps, or policy justifications are absent.",
+        fix_example: "let ts = header.ok_or(Err::MissingTimestamp)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-233",
+        cwe_name: "Improper Handling of Parameters",
+        owasp_top10: "A03:2021-Injection",
+        cwe_top25_rank: None,
+        fix_summary: "Bind typed request parameters explicitly and reject unexpected override fields.",
+        fix_example: "let payload: StrictDto = serde_json::from_str(body)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-234",
+        cwe_name: "Failure to Handle Missing Parameter",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Require explicit non-empty security parameters such as webhook tolerance and fanout caps.",
+        fix_example: "ensure!(tolerance_secs > 0 && tolerance_secs <= 300);",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-235",
+        cwe_name: "Improper Handling of Extra Parameters",
+        owasp_top10: "A03:2021-Injection",
+        cwe_top25_rank: None,
+        fix_summary: "Reject unknown/extra fields with deny_unknown_fields on security-sensitive DTOs.",
+        fix_example: "#[serde(deny_unknown_fields)] struct AuthReq { ... }",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-237",
+        cwe_name: "Improper Handling of Structural Elements",
+        owasp_top10: "A03:2021-Injection",
+        cwe_top25_rank: None,
+        fix_summary: "Validate AST, YAML, XML, and archive structural boundaries strictly before processing.",
+        fix_example: "tar.extractall(dest, filter='data')",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-238",
+        cwe_name: "Improper Handling of Incomplete Structural Elements",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Verify complete multipart, JSON, and certificate chains before accepting requests.",
+        fix_example: "verify_full_cert_chain(&chain, &root_store)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-240",
+        cwe_name: "Improper Handling of Inconsistent Structural Elements",
+        owasp_top10: "A03:2021-Injection",
+        cwe_top25_rank: None,
+        fix_summary: "Reject ambiguous Transfer-Encoding + Content-Length or conflicting Host headers.",
+        fix_example: "if has_te && has_cl { return StatusCode::BAD_REQUEST; }",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-245",
+        cwe_name: "J2EE Bad Practices: Direct Management of Connections",
+        owasp_top10: "A05:2021-Security Misconfiguration",
+        cwe_top25_rank: None,
+        fix_summary: "Use managed TLS connection pools with bounded timeouts and pinned certificates.",
+        fix_example: "DataSource ds = ManagedPool.createTlsPool(cfg);",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-246",
+        cwe_name: "J2EE Bad Practices: Direct Use of Sockets",
+        owasp_top10: "A05:2021-Security Misconfiguration",
+        cwe_top25_rank: None,
+        fix_summary: "Route outbound traffic through SSRF-guarded, IP-pinned TLS HTTP clients.",
+        fix_example: "ssrf_client.get_pinned(validated_url).await?",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-260",
+        cwe_name: "Password in Configuration File",
+        owasp_top10: "A07:2021-Identification and Authentication Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Inject runtime credentials from Key Vault/KMS or workload identity instead of static configs.",
+        fix_example: "let secret = vault.read_secret(\"db/password\").await?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-261",
+        cwe_name: "Weak Encoding for Password",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Hash passwords with Argon2id or PBKDF2-HMAC-SHA256 (>=600k iterations), never Base64/reversible encoding.",
+        fix_example: "argon2::Argon2::default().hash_password(pwd, &salt)",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-293",
+        cwe_name: "Using Referer Field for Authentication",
+        owasp_top10: "A07:2021-Identification and Authentication Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Authenticate requests with cryptographic tokens/mTLS and explicit CSRF nonces, never Referer/XFF.",
+        fix_example: "verify_csrf_token(&session, &req_token)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-303",
+        cwe_name: "Incorrect Implementation of Authentication Algorithm",
+        owasp_top10: "A07:2021-Identification and Authentication Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Pin exact JWT asymmetric algorithm (RS256/ES256/EdDSA) and prohibit HS256/none mixing.",
+        fix_example: "Validation::new(Algorithm::ES256)",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-309",
+        cwe_name: "Use of Password System for Primary Authentication",
+        owasp_top10: "A07:2021-Identification and Authentication Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Prefer federated OIDC workload identity, Passkeys/WebAuthn, and mTLS over static passwords.",
+        fix_example: "auth.require_federated_workload_identity()",
+    },
 ];
 
 /// Filters findings by `--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|secrets`.
@@ -2587,6 +2780,32 @@ pub fn matches_rule_pack(pack: &str, rule_id: &str, cwe_id: &str) -> bool {
                 || rule_id.contains("/sc-cargo-build-rs")
                 || rule_id.contains("/sc-vex-")
         }
+        "cloud-iam-k8s-drift" | "cloud-iam" | "k8s-drift" => {
+            rule_id.contains("/iam-aws-")
+                || rule_id.contains("/iam-azure-")
+                || rule_id.contains("/iam-gcp-")
+                || rule_id.contains("/k8s-admission-")
+                || rule_id.contains("/k8s-etcd-")
+                || rule_id.contains("/k8s-default-serviceaccount")
+                || rule_id.contains("/k8s-ingress-snippet")
+                || rule_id.contains("/cloud-s3-gcs-blob-versioning")
+                || rule_id.contains("/cloud-kms-key-deletion")
+                || rule_id.contains("/cloud-imds-v1-hop-limit")
+        }
+        "api-abuse-ssrf" | "api-abuse" => {
+            rule_id.contains("/api-ssrf-dns-rebinding")
+                || rule_id.contains("/api-ssrf-redirect-follow")
+                || rule_id.contains("/api-rate-limit-bypass")
+                || rule_id.contains("/api-webhook-missing")
+                || rule_id.contains("/api-file-upload-")
+                || rule_id.contains("/api-zip-slip-")
+                || rule_id.contains("/api-http-request-smuggling")
+                || rule_id.contains("/api-xxe-svg-pdf")
+                || rule_id.contains("/api-pagination-unbounded")
+                || rule_id.contains("/api-cache-poisoning")
+        }
+        "ai-agent-runtime" | "agent-runtime" => rule_id.contains("/ai-agent-"),
+        "crypto-secrets-compliance" | "crypto-compliance" => rule_id.contains("/crypto-"),
         "secrets" | "secret" => {
             rule_id.contains("secret")
                 || rule_id.contains("token-literal")
@@ -2594,13 +2813,14 @@ pub fn matches_rule_pack(pack: &str, rule_id: &str, cwe_id: &str) -> bool {
                 || rule_id.contains("signing-key")
                 || rule_id.contains("acme-dns-token")
                 || rule_id.contains("build-arg")
+                || rule_id.contains("credential-in-tool-trace")
                 || cwe_id.eq_ignore_ascii_case("CWE-798")
         }
         _ => true,
     }
 }
 
-/// Returns the canonical list of 42 supported CLI/Console rule packs.
+/// Returns the canonical list of 46 supported CLI/Console rule packs.
 #[must_use]
 pub fn supported_rule_packs() -> &'static [&'static str] {
     &[
@@ -2645,6 +2865,10 @@ pub fn supported_rule_packs() -> &'static [&'static str] {
         "deser-ssti-xxe",
         "authz-business-logic",
         "sbom-vex-supply-chain",
+        "cloud-iam-k8s-drift",
+        "api-abuse-ssrf",
+        "ai-agent-runtime",
+        "crypto-secrets-compliance",
         "secrets",
     ]
 }

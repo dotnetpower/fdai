@@ -414,7 +414,25 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
                     "language": f.language,
                     "pathId": f.path_id,
                     "stepCount": f.steps.len()
-                }
+                },
+                "fixes": [{
+                    "description": {
+                        "text": if f.fix_summary.is_empty() {
+                            format!("Apply defense-in-depth remediation for {} ({})", f.rule_id, f.cwe_id)
+                        } else {
+                            format!("{} — Example: {}", f.fix_summary, f.fix_example)
+                        }
+                    },
+                    "artifactChanges": [{
+                        "artifactLocation": { "uri": f.file },
+                        "replacements": [{
+                            "deletedRegion": {
+                                "startLine": f.line,
+                                "startColumn": f.col
+                            }
+                        }]
+                    }]
+                }]
             })
         })
         .chain(report.suppressed_findings.iter().map(|s| {
