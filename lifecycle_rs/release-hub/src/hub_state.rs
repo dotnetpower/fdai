@@ -24,6 +24,7 @@ pub const OCI_IMAGE_MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manif
 
 pub const CANDIDATE_DOCKER_TAGS: &[(&str, &[&str])] = &[
     ("clamav", &["clamav/clamav:stable", "clamav/clamav:latest"]),
+    ("console-v4", &["fdai-console-v4:distroless", "fdai-console-v4:latest", "fdai-console-v4:local"]),
     ("core-control-plane", &["fdai-core-control-plane:lite-release", "fdai-core-control-plane:latest", "fdai-core-control-plane:local"]),
     ("document-ingestion-api", &["fdai-document-ingestion-api:lite-release", "fdai-document-ingestion-api:latest", "fdai-document-ingestion-api:local"]),
     ("document-processing-worker", &["fdai-document-processing-worker:lite-release", "fdai-document-processing-worker:latest", "fdai-document-processing-worker:local"]),

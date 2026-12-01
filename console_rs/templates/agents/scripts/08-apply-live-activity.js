@@ -1,5 +1,6 @@
-    function applyLiveActivity(payload) {
+    function applyLiveActivity(payload, opts) {
       if (!isLiveModeNow()) return;
+      const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;
       const rawItems = data && typeof data === "object"
         ? (Array.isArray(data.items) ? data.items : (Array.isArray(data.events) ? data.events : null))
@@ -8,6 +9,9 @@
         applyNotMeasuredPanel("agent-activity", "activity_payload_missing");
         return;
       }
+      const nextSig = `${data.total_matching || rawItems.length}|${rawItems.slice(0, 6).map((x) => `${x.seq || x.id || ""}:${x.timestamp || ""}`).join(",")}`;
+      if (fromPulse && panelLastDataSig.get("agent-activity") === nextSig) return;
+      panelLastDataSig.set("agent-activity", nextSig);
 
       const items = rawItems;
       const tzLabel = getLocalTzLabel();
@@ -344,7 +348,9 @@
           : "실측 대기 (0건)"
       );
       renderActivityPanel();
-      tryResolvePendingDeepLink("agent-activity");
+      if (!fromPulse) {
+        tryResolvePendingDeepLink("agent-activity", opts);
+      }
     }
 
     let activityReqSeq = 0;
@@ -352,6 +358,8 @@
     async function probeActivityWithFilters(opts) {
       const live = window.fdaiV4Live;
       if (!live || !isLiveModeNow() || typeof live.fetchJson !== "function") return;
+      const fromPulse = Boolean(opts && opts.fromPulse);
+      if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
       if (activityAbortCtrl) {
         try { activityAbortCtrl.abort(); } catch (_e) {}
       }
@@ -365,7 +373,7 @@
         params.set("correlation_id", actState.corrFilter);
       }
       const res = await (async () => {
-        setPanelBusy("agent-activity", true);
+        if (!fromPulse) setPanelBusy("agent-activity", true);
         try {
           return await live.fetchJson(
             `/api/v4/agents/activity?${params.toString()}`,
@@ -374,24 +382,26 @@
         } catch (_err) {
           return { ok: false, status: 0, data: { reason: "network_unreachable" } };
         } finally {
-          setPanelBusy("agent-activity", false);
+          if (!fromPulse) setPanelBusy("agent-activity", false);
         }
       })();
       if ((ctrl && ctrl.signal.aborted) || mySeq !== activityReqSeq || myHydrate !== liveHydrateSeq || !isLiveModeNow()) return;
+      if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
       panelLastFetchedAt.set("agent-activity", Date.now());
       const ms = res.ok && res.data && (res.data.measurement_status || res.data.measurement_state);
       panelMeasurementState["agent-activity"] = ms || "not-measured";
       if (ms === "measured") {
         delete panelLastError["agent-activity"];
-        applyLiveActivity(res.data);
-        shimmerActivitySurface(Boolean(opts && opts.shimmerDelta));
+        applyLiveActivity(res.data, opts);
+        if (!fromPulse) shimmerActivitySurface(Boolean(opts && opts.shimmerDelta));
       } else {
         applyNotMeasuredPanel("agent-activity", (res.data && res.data.reason) || (res.ok ? "not-measured" : `http_${res.status}`));
       }
     }
 
-    function applyLiveSkills(payload) {
+    function applyLiveSkills(payload, opts) {
       if (!isLiveModeNow()) return;
+      const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;
       if (!data || typeof data !== "object") {
         applyNotMeasuredPanel("skills", "skills_payload_missing");
@@ -402,6 +412,9 @@
       const genericSkills = Array.isArray(data.skills)
         ? data.skills
         : (Array.isArray(data.items) ? data.items : []);
+      const nextSig = `${workflows.length}|${actionTypes.length}|${genericSkills.length}`;
+      if (fromPulse && panelLastDataSig.get("skills") === nextSig) return;
+      panelLastDataSig.set("skills", nextSig);
       const mapped = [];
 
       workflows.forEach((wf) => {
@@ -514,8 +527,10 @@
         `실측 연결 · 워크플로 ${workflows.length} · 실행 작업 ${actionTypes.length}`
       );
       renderSkillsPanel();
-      Shimmer.bg(document.getElementById("skillLiveBadge"), 950);
-      tryResolvePendingDeepLink("skills");
+      if (!fromPulse) {
+        Shimmer.bg(document.getElementById("skillLiveBadge"), 950);
+        tryResolvePendingDeepLink("skills", opts);
+      }
     }
 
     function updateCapFacetCounts() {
@@ -532,8 +547,9 @@
       setTxt("capEffMutCnt", CAPABILITIES.filter((c) => c.effect === "mutating").length);
     }
 
-    function applyLiveCapabilities(payload) {
+    function applyLiveCapabilities(payload, opts) {
       if (!isLiveModeNow()) return;
+      const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;
       const rawCaps = data && typeof data === "object"
         ? (Array.isArray(data.capabilities) ? data.capabilities : (Array.isArray(data.items) ? data.items : null))
@@ -542,6 +558,9 @@
         applyNotMeasuredPanel("capabilities", "capabilities_payload_missing");
         return;
       }
+      const nextSig = `${rawCaps.length}|${data.mutating_count || 0}`;
+      if (fromPulse && panelLastDataSig.get("capabilities") === nextSig) return;
+      panelLastDataSig.set("capabilities", nextSig);
       const mapped = rawCaps.map((c) => {
         const isMutating = String(c.side_effect_class || "read").toLowerCase() !== "read";
         const requiredRole = normalizeRoleName(c.required_role);
@@ -598,8 +617,10 @@
         `실측 연결됨 · 선언 ${CAPABILITIES.length}건 · 변경 수반 ${mutCount}건 · 실행 권한 부여: 0건`
       );
       renderCapabilitiesPanel();
-      Shimmer.bg(document.getElementById("capLiveBadge"), 950);
-      tryResolvePendingDeepLink("capabilities");
+      if (!fromPulse) {
+        Shimmer.bg(document.getElementById("capLiveBadge"), 950);
+        tryResolvePendingDeepLink("capabilities", opts);
+      }
     }
 
     async function probePanelEndpoint(panelId, opts) {
@@ -607,9 +628,12 @@
       const url = PANEL_API_MAP[panelId];
       if (!live || typeof live.fetchJson !== "function" || !url) return;
       if (!isLiveModeNow()) return;
-      const force = Boolean(opts && opts.force);
+      const fromPulse = Boolean(opts && opts.fromPulse);
+      if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
+      const force = Boolean(opts && opts.force) && !fromPulse;
+      const ttlMs = CATALOG_PANEL_IDS.has(panelId) ? CATALOG_FRESH_TTL_MS : PANEL_FRESH_TTL_MS;
       const lastAt = panelLastFetchedAt.get(panelId) || 0;
-      if (!force && panelMeasurementState[panelId] === "measured" && (Date.now() - lastAt) < PANEL_FRESH_TTL_MS) {
+      if (!force && panelMeasurementState[panelId] === "measured" && (Date.now() - lastAt) < ttlMs) {
         return;
       }
       const prevCtrl = panelAbortCtrls.get(panelId);
@@ -621,7 +645,7 @@
       const myPanelSeq = (panelReqSeq.get(panelId) || 0) + 1;
       panelReqSeq.set(panelId, myPanelSeq);
       const mySeq = liveHydrateSeq;
-      setPanelBusy(panelId, true);
+      if (!fromPulse) setPanelBusy(panelId, true);
       let res;
       try {
         res = await live.fetchJson(url, ctrl ? { signal: ctrl.signal } : undefined);
@@ -629,9 +653,10 @@
         res = { ok: false, status: 0, data: { reason: "network_unreachable" } };
       } finally {
         if (panelAbortCtrls.get(panelId) === ctrl) panelAbortCtrls.delete(panelId);
-        setPanelBusy(panelId, false);
+        if (!fromPulse) setPanelBusy(panelId, false);
       }
       if ((ctrl && ctrl.signal.aborted) || panelReqSeq.get(panelId) !== myPanelSeq || mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
+      if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
       panelLastFetchedAt.set(panelId, Date.now());
       const ms = res.ok && res.data && (res.data.measurement_status || res.data.measurement_state)
         ? (res.data.measurement_status || res.data.measurement_state)
@@ -644,26 +669,29 @@
       }
       delete panelLastError[panelId];
       if (panelId === "agents") {
-        applyLiveAgentsSummary(res.data);
-        if (!hoState.measured) probePanelEndpoint("handover");
+        applyLiveAgentsSummary(res.data, opts);
+        if (!fromPulse && !hoState.measured) probePanelEndpoint("handover");
       } else if (panelId === "pantheon") {
-        applyLiveAgentsSummary(res.data);
-        await fetchPantheonAgentLive(orgState.selected);
-        if (!hoState.measured) probePanelEndpoint("handover");
+        applyLiveAgentsSummary(res.data, opts);
+        if (!fromPulse) {
+          await fetchPantheonAgentLive(orgState.selected);
+          if (!hoState.measured) probePanelEndpoint("handover");
+        }
       } else if (panelId === "handover") {
-        applyLiveHandover(res.data);
+        applyLiveHandover(res.data, opts);
       } else if (panelId === "agent-activity") {
-        applyLiveActivity(res.data);
+        applyLiveActivity(res.data, opts);
       } else if (panelId === "skills") {
-        applyLiveSkills(res.data);
+        applyLiveSkills(res.data, opts);
       } else if (panelId === "capabilities") {
-        applyLiveCapabilities(res.data);
+        applyLiveCapabilities(res.data, opts);
       }
     }
 
     async function hydrateAgentsV4Live() {
       const live = window.fdaiV4Live;
       panelLastFetchedAt.clear();
+      panelLastDataSig.clear();
       lastAgentsSseSig = "";
       lastConstellationSig = "";
       if (!isLiveModeNow()) {
@@ -682,19 +710,24 @@
       resetToLiveBlankState();
       applyInitialAgentContext();
       renderActiveAgentPanel(activePanelId());
-      applyDeepLinkFromUrl({ focus: true, openDrawer: activePanelId() === "agents" });
+      const currentPanel = activePanelId();
+      const initialDeepItem = Sel.get();
+      if (initialDeepItem) {
+        applyDeepLinkFromUrl({
+          panel: currentPanel,
+          item: initialDeepItem,
+          focus: true,
+          openDrawer: currentPanel === "agents" && !shouldSuppressAutoInspector("agents", initialDeepItem)
+        });
+      }
       if (!live || typeof live.fetchJson !== "function") {
         ["agents", "handover", "agent-activity", "skills", "capabilities"].forEach((pid) => {
           applyNotMeasuredPanel(pid, "live_client_unavailable");
         });
         return;
       }
-      if (typeof live.getLastPulse === "function" && live.getLastPulse()) {
-        handleLivePulse(live.getLastPulse());
-      }
       // Lazy Hydration (R040): hydrate ONLY the active panel on initial load for fast TTI;
       // the remaining 5 panels hydrate on-demand when switched via handleRouteOrPanelSync.
-      const currentPanel = activePanelId();
       if (currentPanel === "agent-activity") {
         await probeActivityWithFilters();
       } else {
@@ -702,8 +735,13 @@
       }
       if (mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
       const deepItem = Sel.get();
-      if (deepItem) {
-        applyDeepLinkFromUrl({ panel: currentPanel, item: deepItem, focus: true, openDrawer: currentPanel === "agents" });
+      if (deepItem && !autoOpenedDeepLinkKeys.has(`${currentPanel}::${deepItem.toLowerCase()}`)) {
+        applyDeepLinkFromUrl({
+          panel: currentPanel,
+          item: deepItem,
+          focus: true,
+          openDrawer: currentPanel === "agents" && !shouldSuppressAutoInspector("agents", deepItem)
+        });
       }
       if (!agentsSseManualPaused) {
         openAgentsSse();

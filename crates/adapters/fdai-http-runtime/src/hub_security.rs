@@ -202,6 +202,14 @@ pub fn check_trusted_host(
     }
 }
 
+fn is_valid_download_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg.len() <= 64
+        && seg
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
 /// Enforce Entra RS256 JWT / Bearer authentication when remote mode is active.
 /// Returns `Ok(Some(principal))` if authenticated via Bearer token, `Ok(None)` if local/public,
 /// or `Err((status, reason))` if denied (fail-closed 401/403).
@@ -220,8 +228,27 @@ pub async fn enforce_hub_remote_auth(
         return Ok(None);
     }
     if is_release_hub && policy.public_catalog_export {
+        let mut parts = path.split('/');
+        let is_safe_download_path = path.starts_with("/v1/downloads/")
+            && !path.contains("..")
+            && !path.contains('%')
+            && matches!(
+                (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next()),
+                (Some(""), Some("v1"), Some("downloads"), Some(tool), Some(target), None)
+                    if is_valid_download_segment(tool) && is_valid_download_segment(target)
+            );
         let is_public_get = matches!(*method, Method::GET | Method::HEAD)
-            && matches!(path, "/v1/catalog/export" | "/v1/catalog/metadata" | "/v1/catalog/public-key");
+            && (matches!(
+                path,
+                "/v1/catalog/export"
+                    | "/v1/catalog/metadata"
+                    | "/v1/catalog/public-key"
+                    | "/install"
+                    | "/install.sh"
+                    | "/v1/downloads/manifest"
+                    | "/v1/downloads/manifest.sig"
+                    | "/v1/downloads/checksums.txt"
+            ) || is_safe_download_path);
         let is_public_intake = *method == Method::POST && path == "/v1/deployment-requests";
         if is_public_get || is_public_intake {
             return Ok(None);
@@ -357,5 +384,79 @@ impl HubPgLedger {
         PgWireClient::query_once(&self.cfg, "SELECT 1;")
             .await
             .is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn remote_policy(service_id: &str, public_catalog_export: bool) -> HubRemotePolicy {
+        HubRemotePolicy {
+            service_id: service_id.to_string(),
+            remote_origin: Some(String::from("https://hub.example.com")),
+            tenant_id: Some(String::from("00000000-0000-0000-0000-000000000000")),
+            spa_client_id: None,
+            operator_scope: None,
+            operator_ids: BTreeSet::new(),
+            public_catalog_export,
+            allowed_hosts: BTreeSet::new(),
+            redirect_hosts: BTreeSet::new(),
+            metrics_bearer: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_auth_allows_safe_release_hub_downloads_and_blocks_traversal_and_lifecycle_setup() {
+        let auth = OperatorAuthenticator::from_env_map(&std::collections::BTreeMap::new(), None).unwrap();
+        let headers = HeaderMap::new();
+        let rh_policy = remote_policy("release-hub", true);
+        let lh_policy = remote_policy("hub", true);
+
+        // Public GET on global Release Hub install/manifest/checksums/sig/binary is allowed
+        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/install", true).await.is_ok());
+        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/manifest", true).await.is_ok());
+        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/manifest.sig", true).await.is_ok());
+        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/checksums.txt", true).await.is_ok());
+        assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-hub/linux-x86_64", true).await.is_ok());
+
+        // Uppercase/non-slug bypasses, traversal, percent-encoding, and mutations fail closed with 401
+        assert_eq!(
+            enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/FDAI-HUB/linux-x86_64", true)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/..%2fetc/passwd", true)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::POST, "/install", true)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Lifecycle Hub /setup and /setup/api/* remain fail-closed in remote mode
+        assert_eq!(
+            enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, "/setup", false)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::POST, "/setup/api/actions", false)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
     }
 }

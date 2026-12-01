@@ -265,6 +265,8 @@
     "services/0163_branches__operator-service__versions__20261001_operator_entitlement_state_read.sql",
     "services/0105_branches__document-ingestion-api__versions__20260905_native_sharepoint_resync_state.sql",
     "services/0121_branches__isolated-executor__versions__20260912_executor_safeguard_bundle_read.sql",
-    "services/0122_branches__isolated-executor__versions__20260915_executor_human_access_read.sql"
+    "services/0122_branches__isolated-executor__versions__20260915_executor_human_access_read.sql",
+    "services/0166_branches__core-control-plane__versions__20261201_core_governed_telemetry.sql",
+    "services/0167_branches__core-control-plane__versions__20261201_core_telemetry_wave23.sql"
   ]
 }

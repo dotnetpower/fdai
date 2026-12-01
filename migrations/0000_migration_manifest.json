@@ -2056,13 +2056,29 @@
       "owner": "operator-service",
       "revision": "operator_dialogue_state_snapshot_20261028",
       "sql_blocks": 1
+    },
+    {
+      "down_revision": "20261031_core_saga_header_storage",
+      "fnv1a64": "0x55f1022ffaf89b69",
+      "kind": "service-migrations",
+      "owner": "core-control-plane",
+      "revision": "20261201_core_governed_telemetry",
+      "sql_blocks": 19
+    },
+    {
+      "down_revision": "20261201_core_governed_telemetry",
+      "fnv1a64": "0xd18672198d98ba79",
+      "kind": "service-migrations",
+      "owner": "core-control-plane",
+      "revision": "20261201_core_telemetry_wave23",
+      "sql_blocks": 23
     }
   ],
   "execution_order_manifest": "0000_execution_order.json",
   "schema": "sql_migration_ddl_manifest/v1",
-  "service_migrations_extracted": 165,
-  "tables_verified": 263,
-  "total_sql_files": 263,
-  "total_sql_statements": 487,
+  "service_migrations_extracted": 167,
+  "tables_verified": 265,
+  "total_sql_files": 265,
+  "total_sql_statements": 529,
   "workspace_prefix": "fdai"
 }

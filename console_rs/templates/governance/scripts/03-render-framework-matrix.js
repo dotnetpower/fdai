@@ -282,13 +282,27 @@
         activateRulesRail(btn.getAttribute("data-rule-rail") || "rules-all");
       });
     });
+    const syncRulesFacetUrl = () => {
+      if (applyingGovernanceUrlState || !window.FdaiUrlState || activeGovernancePanelId() !== "rules") return;
+      const g = (id) => document.getElementById(id)?.value || "all";
+      window.FdaiUrlState.set({
+        cat: g("govRuleCat") === "all" ? null : g("govRuleCat"),
+        sev: g("govRuleSev") === "all" ? null : g("govRuleSev"),
+        src: g("govRuleSrc") === "all" ? null : g("govRuleSrc"),
+        mode: g("govRuleMode") === "all" ? null : g("govRuleMode"),
+        act: g("govRuleActState") === "all" ? null : g("govRuleActState")
+      });
+    };
     ["govRuleSearch", "govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) {
         if (el.tagName === "INPUT") {
           el.addEventListener("input", govDebounce(renderRulesTable, 220));
         } else {
-          el.addEventListener("change", renderRulesTable);
+          el.addEventListener("change", () => {
+            syncRulesFacetUrl();
+            renderRulesTable();
+          });
         }
       }
     });
@@ -366,22 +380,36 @@
           framework: activeRail === "rules-subscription-shield" ? "subscription-shield" : ""
         });
       }
+      syncRulesFacetUrl();
       renderRulesTable();
     });
 
     document.getElementById("govRuleReset")?.addEventListener("click", () => {
       ["govRuleSearch"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = ""; });
       ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = "all"; });
+      syncRulesFacetUrl();
+      if (window.FdaiUrlState && activeGovernancePanelId() === "rules") window.FdaiUrlState.set({ q: null });
       renderRulesTable();
       document.getElementById("govRuleSearch")?.focus();
     });
+    const syncFwFilterUrl = () => {
+      if (applyingGovernanceUrlState || !window.FdaiUrlState || activeGovernancePanelId() !== "rules") return;
+      const d = document.getElementById("govFwDomainFilter")?.value || "all";
+      const t = document.getElementById("govFwTierFilter")?.value || "all";
+      const q = (document.getElementById("govFwSearch")?.value || "").trim();
+      window.FdaiUrlState.set({
+        fw_domain: d === "all" ? null : d,
+        fw_tier: t === "all" ? null : t,
+        fw_q: q || null
+      });
+    };
     ["govFwDomainFilter", "govFwTierFilter", "govFwSearch"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) {
         if (el.tagName === "INPUT") {
-          el.addEventListener("input", govDebounce(() => renderFrameworkMatrix(activeRail), 220));
+          el.addEventListener("input", govDebounce(() => { syncFwFilterUrl(); renderFrameworkMatrix(activeRail); }, 220));
         } else {
-          el.addEventListener("change", () => renderFrameworkMatrix(activeRail));
+          el.addEventListener("change", () => { syncFwFilterUrl(); renderFrameworkMatrix(activeRail); });
         }
       }
     });
@@ -799,6 +827,9 @@
       if (!btn) return;
       const hop = Number(btn.getAttribute("data-hop-btn") || "1");
       applyBlastHopSelection(hop);
+      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "blast-radius") {
+        window.FdaiUrlState.set({ hop: hop === 1 ? null : String(hop) }, { push: true });
+      }
     });
 
     /* ── 4b. Explicit Ontology & Architecture Graph-View Button Handlers ─── */
@@ -1044,6 +1075,9 @@
         document.querySelectorAll("#govPromoList [data-promo-id]").forEach((card) => {
           card.hidden = f !== "all" && card.getAttribute("data-promo-state") !== f;
         });
+        if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "promotion-gates") {
+          window.FdaiUrlState.set({ gate_state: f === "all" ? null : f }, { push: true });
+        }
       }
     });
     let promoRecallArmKey = "";

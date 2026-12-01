@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: c50e4c901f6e2f34d3c39bc7c81b59d72cee0901
-translation_revised: 2026-11-08
+translation_source_sha: 1730895c8b30490aa6a64543be45ec6e855223fb
+translation_revised: 2026-12-01
 ---
 # Lifecycle Hub Bootstrap
 
@@ -33,30 +33,28 @@ Hub 화면에는 Azure 토큰이나 Terraform 상태가 전달되지 않습니�
 
 ## 로컬 화면 시작
 
-Linux의 Python 3.12 이상과 로컬 브라우저가 필요합니다. 승인된 패키지 공급원에서 검토한
-Hub wheel과 선언된 의존성을 설치합니다. 독립적으로 신뢰한 Release 공개 키를 시작 명령에
-제공한 다음 아래 명령을 실행합니다.
+Pure-Rust `fdai-hub` 단일 바이너리가 Python이나 Node.js 없이 로컬 Bootstrap 화면(`/setup`)과
+API(`/setup/api/*`)를 직접 제공합니다. 단일 글로벌 Release Hub(`https://hub.msfdai.com`)에서
+빠르게 테스트를 시작하려면 한 줄 명령으로 검증된 바이너리를 설치해 실행할 수 있습니다.
 
 ```bash
-fdai-lifecycle-hub start \
-  --hub-public-key /trusted/release-hub-public.pem
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub
+fdai-hub start \
+  --runtime aks \
+  --database managed \
+  --region <azure-region> \
+  --release-hub https://hub.msfdai.com
 ```
 
-시작 명령은 기본 지역(`westus3`)과 월별 계획 한도(1500 USD)를 브라우저 밖에서 고정합니다.
-설치 책임자가 다른 값을 승인했다면 `--region`과 `--monthly-cost-ceiling`을 사용하세요.
-`FDAI_HUB_PUBLIC_KEY` 파일 경로 환경 변수로도 공개 키를 제공할 수 있습니다. 시작 명령은
-브라우저를 열기 전에 공개 키를 검증해 비공개로 보관합니다. 카탈로그 콘텐츠가 이 신뢰를
-제공하거나 바꿀 수 없습니다.
+설치 스크립트는 각 바이너리의 SHA-256 체크섬을 `X-FDAI-SHA256` 응답 헤더와
+`/v1/downloads/manifest` 양쪽과 교차 검증한 뒤에만 `$HOME/.local/bin`에 설치합니다.
+프로덕션 설치에서는 독립적으로 신뢰한 Ed25519 Release 공개 키를
+`--hub-public-key /trusted/release-hub-public.pem`(또는 `FDAI_HUB_PUBLIC_KEY`)으로 전달해야
+하며, 카탈로그 콘텐츠가 이 신뢰 루트를 대체할 수 없습니다.
 
-명령은 사용 가능한 IPv4 루프백 포트를 선택하고(`--strict-port`를 지정하지 않은 한 지정한 `--port`가 사용 중이면
-빈 포트로 자동 전환) 브라우저에서 `/setup`을 엽니다. `wslview`가 없는 WSL 환경에서는 `powershell.exe`를 통해
-Windows 기본 브라우저를 엽니다. 브라우저가 없는 헤드리스 또는 SSH 터미널에서는 서버가 종료되지 않고
-소유자 전용 `launch.url`(`0600`)을 저장하며, `--print-launch-url`을 지정하면 시작 URL을 출력합니다.
-`fdai-lifecycle-hub status`와 `fdai-lifecycle-hub stop`으로 로컬 세션 상태를 조회하거나 중지할 수 있습니다.
-원격 Hub 구성으로 이 로컬 모드를 활성화할 수 없습니다.
-
-이 소스 변경은 PyPI에 패키지를 게시하지 않습니다. 패키지 이름이나 로컬에서 빌드한 wheel만으로
-외부 패키지 인덱스에서 필요한 의존성 버전을 모두 구할 수 있다고 판단하지 않습니다.
+시작 명령은 `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
+`--mode production|test` 옵션을 지원하며 컴퓨팅과 PostgreSQL을 같은 Azure 리전에 배치합니다.
+원격 Hub 모드가 활성화되면 `/setup`과 `/setup/api/*`는 기본 차단(fail-closed) 상태를 유지합니다.
 
 ## 설치 완료
 
@@ -68,12 +66,14 @@ Windows 기본 브라우저를 엽니다. 브라우저가 없는 헤드리스 �
    변경할 수 없습니다. 구독을 바꾸려면 Bootstrap을 중지하고 Azure CLI에서 대상 구독을 선택한 후
    다시 시작하세요. 시작 명령에서 고정한 값을 바꾸려면 아직 적용하지 않은 설정을 초기화하고 검토한
    옵션으로 다시 시작하세요.
-3. **AKS** 또는 **Azure Container Apps(ACA)**만 선택한 다음 **FDAI Console 배포**를 선택합니다.
-   실행기는 충돌하지 않는 워크로드 이름을 자동으로 선택합니다. 두 선택 모두 서명된 Release Hub 이미지와
-   독립적으로 제공한 Ed25519 공개 키를 사용합니다. 실행기는 검증한 Release에 명시된 정확한 지원용
-   체크아웃을 가져옵니다. Terraform과 마이그레이션 지원 소스를 가져오는 것이 서비스 이미지 빌드 권한은
-   아닙니다. 명시적 소스 설치는 기존 배포 CLI에서 계속 사용할 수 있으며 브라우저 선택 항목은 아닙니다.
-   ACA Trial binding은 아직 제공되지 않으므로 키 없이 설치한 ACA는 관찰 전용으로 유지됩니다.
+3. **AKS** 또는 **Azure Container Apps(ACA)**와 동일 리전 PostgreSQL 호스팅 방식(**Managed
+   PostgreSQL Flexible Server** `postgres-flex` 또는 **설치형 PostgreSQL 16**
+   `postgres-aks`/`postgres-aca`)을 선택한 다음 **FDAI Console 배포**를 선택합니다. 서버는
+   런타임과 맞지 않는 DB 조합(`aks` + `postgres-aca`, `container-apps` + `postgres-aks`)을
+   차단하고, 15분 만료 기한이 적용된 다이제스트 기반 검토 계획을 생성하며, CSRF 토큰과 확인
+   문구 검증을 거쳐야 승인을 수락합니다. 두 런타임 모두 서명된 Release Hub 이미지와 독립적으로
+   제공한 Ed25519 공개 키를 사용합니다. 명시적 소스 설치는 기존 배포 CLI에서 계속 사용할 수
+   있으며 브라우저 선택 항목은 아닙니다.
 4. 15단계 수명 주기 목록과 진행률 표시줄이 고객 실행기의 실시간 체크포인트 및 하위 단계
    진행 상태를 표시합니다.
 5. 필요한 승인 지점을 검토합니다. 기본 `continuous` 모드에서는 준비 작업 승인 이후 리소스 삭제·교체가 없는

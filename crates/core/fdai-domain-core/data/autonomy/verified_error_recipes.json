@@ -1,0 +1,29 @@
+[
+  {
+    "error_code": "E0277",
+    "crate_hint": null,
+    "action_kind": "satisfy_trait_bound_or_derive",
+    "guidance_summary": "doc.rust-lang.org›error_codes — Error code E0277 ; You tried to use a type which doesn’t implement some trait in a place which expected that trait. Erroneous code example: In order to fix this error, verify that the type you’re using does implement the",
+    "source_url": "https://doc.rust-lang.org/error_codes/E0277.html",
+    "trust_score_0_100": 95,
+    "version_tag": "rustc-official"
+  },
+  {
+    "error_code": "E0277",
+    "crate_hint": null,
+    "action_kind": "satisfy_trait_bound_or_derive",
+    "guidance_summary": "Wrong span for E0277 error message \"trait bound is not satisfied\" #98645 — Wrong span for E0277 error message \"trait bound is not satisfied\" · Issue #98645 · rust-lang/rust",
+    "source_url": "https://github.com/rust-lang/rust/issues/98645",
+    "trust_score_0_100": 90,
+    "version_tag": "rustc-official"
+  },
+  {
+    "error_code": "E0599",
+    "crate_hint": null,
+    "action_kind": "check_trait_import_or_method_signature",
+    "guidance_summary": "github.com›rust-lang — Compiler incorrectly (and inconsistently) finds Iterator methods on i32 · Issue #84495 · rust-lang/rust",
+    "source_url": "https://github.com/rust-lang/rust/issues/84495",
+    "trust_score_0_100": 90,
+    "version_tag": "rustc-official"
+  }
+]

@@ -613,6 +613,14 @@
 
     document.getElementById("slArmCatalogRefreshBtn")?.addEventListener("click", () => refreshArmCatalog());
     document.getElementById("slArmAuthMode")?.addEventListener("change", () => {
+      const mode = getSelectedAuthMode();
+      if (location.pathname.replace(/\/+$/, "") === "/settings/models") {
+        const params = new URLSearchParams(location.search);
+        if (!mode || mode === "signed_in_user") params.delete("auth");
+        else params.set("auth", mode);
+        const qs = params.toString();
+        history.replaceState({ panelId: "settings-models" }, "", `${location.pathname}${qs ? `?${qs}` : ""}`);
+      }
       if (lastCatalogData) refreshArmCatalog();
     });
     document.getElementById("slArmAccountSelect")?.addEventListener("change", () => {

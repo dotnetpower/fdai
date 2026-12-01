@@ -1,4 +1,5 @@
 pub mod migrated;
+pub mod hub_downloads;
 pub mod hub_routes;
 pub mod hub_state;
 pub mod hub_stencil_routes;

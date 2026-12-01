@@ -1069,6 +1069,16 @@ fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<ProjectedRego
         observed.insert(String::from("inbound_security_rules"));
     }
 
+    // Observed Diagnostic Settings (only projected when explicitly observed, never fabricated).
+    if let Some(diag) = inner
+        .get("diagnostic_settings")
+        .or_else(|| arm.get("diagnosticSettings"))
+        .filter(|v| v.is_array())
+    {
+        props.insert(String::from("diagnostic_settings"), diag.clone());
+        observed.insert(String::from("diagnostic_settings"));
+    }
+
     let rego_input = json!({
         "resource": {
             "id": id,
@@ -2021,6 +2031,22 @@ mod tests {
             proj.rego_input["resource"]["props"]["identity_type"],
             "SystemAssigned"
         );
+
+        let kv_with_diag = json!({
+            "id": "scope-1/resource-group/rg-1/kv-1",
+            "name": "kv-1",
+            "type": "secret-store",
+            "properties": {
+                "tags": {},
+                "diagnostic_settings": [
+                    { "name": "audit-to-law", "workspaceId": "/subscriptions/sub-1/resourceGroups/rg-sec/providers/Microsoft.OperationalInsights/workspaces/law-1" }
+                ],
+                "properties": {}
+            }
+        });
+        let kv_proj = project_resource_for_rego("scope-1/resource-group/rg-1/kv-1", &kv_with_diag)
+            .expect("kv projection");
+        assert!(kv_proj.observed_props.contains("diagnostic_settings"));
     }
 
     #[tokio::test]

@@ -396,6 +396,18 @@
       return m ? delibT(m.ko, m.en) : String(kind || "");
     }
 
+    function normalizeDelibTargetRoute(raw) {
+      const s = String(raw || "").trim();
+      if (!s || !s.startsWith("/") || s.startsWith("//") || s.includes("#tab=")) return "";
+      if (s === "/governance/approvals" || s.startsWith("/governance/approvals?")) {
+        return s.replace("/governance/approvals", "/operations/hil-queue");
+      }
+      if (s === "/agents/deliberations" || s.startsWith("/agents/deliberations?")) {
+        return "/agents/agent-activity?view=deliberations";
+      }
+      return s;
+    }
+
     function delibBuildSampleData() {
       const nowIso = new Date().toISOString();
       const s1 = {
@@ -422,7 +434,7 @@
             detail_ko: "읽기 전용 분석 초안입니다. 운영자 명시 승인 전 실행되지 않습니다.",
             detail_en: "Read-only draft derived from deliberation. Never executes without human approval.",
             target_agent: "Var",
-            target_route: "/governance/approvals",
+            target_route: "/operations/hil-queue",
             read_only_draft: true
           }
         ],
@@ -748,7 +760,8 @@
       });
     }
 
-    function openDelibDrawer(mode, focusTurnIdx) {
+    function openDelibDrawer(mode, focusTurnIdx, opts) {
+      const options = opts || {};
       const bd = document.getElementById("delibDrawerBackdrop");
       const pol = document.getElementById("delibPolicyPanel");
       const run = document.getElementById("delibRunConfirm");
@@ -760,6 +773,10 @@
       const sub = document.getElementById("delibDrawerSub");
       const m = mode === "run" ? "run" : mode === "prompts" ? "prompts" : "policy";
       delibState.drawerMode = m;
+      delibState.pendingDtab = "";
+      if (!options.skipUrlSync) {
+        syncAgentUrlParams({ dtab: m });
+      }
       if (pol) pol.hidden = m !== "policy";
       if (run) run.hidden = m !== "run";
       if (prm) prm.hidden = m !== "prompts";
@@ -795,10 +812,15 @@
       else document.getElementById("delibPolEnabled")?.focus();
     }
 
-    function closeDelibDrawer() {
+    function closeDelibDrawer(opts) {
+      const options = opts || {};
       const bd = document.getElementById("delibDrawerBackdrop");
       const prevMode = delibState.drawerMode;
       delibState.drawerMode = "";
+      delibState.pendingDtab = "";
+      if (!options.skipUrlSync) {
+        syncAgentUrlParams({ dtab: null });
+      }
       if (bd) bd.hidden = true;
       document.getElementById("delibPolicyToggleBtn")?.setAttribute("aria-expanded", "false");
       document.getElementById("delibRunToggleBtn")?.setAttribute("aria-expanded", "false");
@@ -907,6 +929,13 @@
           isLiveLlm ? "live" : "neutral"
         ));
         const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+        const isV4Mode = turns.some((t) => t && t.fact_snapshot && t.fact_snapshot.deliberation_mode === "autonomous_research_groupchat_v4");
+        const isV3Mode = !isV4Mode && turns.some((t) => t && t.fact_snapshot && t.fact_snapshot.deliberation_mode === "autonomous_research_groupchat_v3");
+        if (isV4Mode) {
+          badgesEl.appendChild(delibMakeBadge(delibT("인과 · RAG · HOT v4", "Causal · RAG · HOT v4"), "live"));
+        } else if (isV3Mode) {
+          badgesEl.appendChild(delibMakeBadge(delibT("자율 리서치 그룹챗 v3", "Autonomous Research v3"), "neutral"));
+        }
         const parentId = lastTurn && lastTurn.fact_snapshot && lastTurn.fact_snapshot.parent_session_id;
         if (parentId && typeof parentId === "string") {
           const pLink = document.createElement("button");
@@ -985,6 +1014,46 @@
         sumBox.hidden = false;
         const summaryStr = delibPickBi(s.summary_ko, s.summary_en) || delibT("요약 없음", "No summary");
         if (sumText) sumText.textContent = summaryStr;
+      }
+
+      const hotBlock = document.getElementById("delibHotBlock");
+      const hotCard = document.getElementById("delibHotCard");
+      if (hotBlock && hotCard) {
+        const hotTurn = [...turns].reverse().find((t) => t && t.fact_snapshot && t.fact_snapshot.hot_meta);
+        const hm = hotTurn && hotTurn.fact_snapshot.hot_meta;
+        if (hm) {
+          hotBlock.hidden = false;
+          delibClearEl(hotCard);
+          const convPct = `${Math.round((Number(hm.recurrent_convergence) || 0) * 100)}%`;
+          // RT-DELIB-91: Prefer freshly settled live ROI Brier EMA over historical turn snapshot
+          const liveBrierVal = (delibState.roi && delibState.roi.hot_rolling_brier_ema != null)
+            ? Number(delibState.roi.hot_rolling_brier_ema).toFixed(4)
+            : (hotTurn.fact_snapshot.hot_rolling_brier_ema != null
+              ? Number(hotTurn.fact_snapshot.hot_rolling_brier_ema).toFixed(4)
+              : "—");
+          const dgCnt = Number(hotTurn.fact_snapshot.hot_downgrades_count || 0);
+          const digestShort = hm.receipt_digest ? String(hm.receipt_digest).slice(0, 12) : "—";
+          const items = [
+            { l: delibT("HOT 수렴도 (H2)", "HOT Convergence"), v: `${convPct} · ${hm.awareness_ignited ? delibT("점화됨", "Ignited") : delibT("보류", "Unignited")}` },
+            { l: delibT("좀비 습관 거부권", "Zombie Veto"), v: hm.hot_zombie_habit_veto ? delibT("발동 · 패러다임 전환", "Veto · Paradigm Shift") : delibT("정상", "Clear") },
+            { l: delibT("과신 감산 강등", "Overclaim Guard"), v: delibT(`${dgCnt}건`, `${dgCnt}`) },
+            { l: delibT("외부 Brier 오차", "External Brier"), v: `${liveBrierVal} · #${digestShort}` }
+          ];
+          items.forEach((it) => {
+            const box = document.createElement("div");
+            box.className = "delib-hot-card";
+            const sp = document.createElement("span");
+            sp.textContent = it.l;
+            const st = document.createElement("strong");
+            st.textContent = it.v;
+            if (hm.receipt_digest) st.setAttribute("data-ut-title", `HOT receipt_digest: ${hm.receipt_digest}`);
+            box.appendChild(sp);
+            box.appendChild(st);
+            hotCard.appendChild(box);
+          });
+        } else {
+          hotBlock.hidden = true;
+        }
       }
       const evList = Array.isArray(s.evidence_refs) ? s.evidence_refs : [];
       if (risksBlock) risksBlock.hidden = false;
@@ -1116,10 +1185,11 @@
             actBar.appendChild(copyBtn);
           }
 
-          if (a.target_route && String(a.target_route).startsWith("/")) {
+          const safeRoute = normalizeDelibTargetRoute(a.target_route);
+          if (safeRoute) {
             const link = document.createElement("a");
             link.className = "cs-btn cs-btn-sm";
-            link.href = a.target_route;
+            link.href = safeRoute;
             link.textContent = delibT(`${a.target_agent || "검토"} 화면 →`, `Open ${a.target_agent || "Review"} →`);
             actBar.appendChild(link);
           }
@@ -1280,13 +1350,16 @@
         }
 
         const displayNo = (Number(t.turn_index) || 0) + 1;
-        const kindCls = t.turn_kind === "opening"
-          ? " is-opening"
-          : t.turn_kind === "mention_response"
-            ? " is-mention-reply"
-            : t.turn_kind === "summary"
-              ? " is-summary"
-              : "";
+        const isOperatorTurn = !!(t && t.fact_snapshot && t.fact_snapshot.operator_intervention);
+        const kindCls = isOperatorTurn
+          ? " is-operator-msg"
+          : t.turn_kind === "opening"
+            ? " is-opening"
+            : t.turn_kind === "mention_response"
+              ? " is-mention-reply"
+              : t.turn_kind === "summary"
+                ? " is-summary"
+                : "";
         const li = document.createElement("li");
         li.className = `cs-delib-turn delib-turn-item${kindCls}`;
         li.id = `delibTurnIdx-${t.turn_index}`;
@@ -1317,10 +1390,12 @@
 
         const speaker = document.createElement("span");
         speaker.className = "cs-delib-turn-speaker";
-        speaker.textContent = t.speaker_agent || "Agent";
+        speaker.textContent = isOperatorTurn
+          ? delibT("운영자 · Var 중재", "Operator · Var Mediated")
+          : (t.speaker_agent || "Agent");
         head.appendChild(speaker);
 
-        if (agInfo && agInfo.shortRole) {
+        if (!isOperatorTurn && agInfo && agInfo.shortRole) {
           const role = document.createElement("span");
           role.className = "cs-delib-turn-meta";
           role.textContent = agInfo.shortRole;
@@ -1330,10 +1405,26 @@
         const kindTag = document.createElement("span");
         kindTag.className = "ag-tj-kind-tag";
         const isArbTurn = !!(t && t.fact_snapshot && t.fact_snapshot.conflict_arbitration);
-        kindTag.textContent = isArbTurn
-          ? delibT("Odin 이견 중재", "Conflict Arbitration")
-          : delibTurnKindLabel(t.turn_kind);
+        kindTag.textContent = isOperatorTurn
+          ? delibT("실시간 개입", "Live Intervention")
+          : isArbTurn
+            ? delibT("Odin 이견 중재", "Conflict Arbitration")
+            : delibTurnKindLabel(t.turn_kind);
         head.appendChild(kindTag);
+
+        const floorBids = t && t.fact_snapshot && Array.isArray(t.fact_snapshot.floor_bids) ? t.fact_snapshot.floor_bids : [];
+        if (floorBids.length > 0) {
+          const bidSummary = floorBids.slice(0, 3).map((b) => `${b.agent} ${Math.round((Number(b.urgency) || 0) * 100)}%`).join(" · ");
+          const bidPill = document.createElement("span");
+          bidPill.className = "cs-delib-bid-pill";
+          bidPill.textContent = delibT(`✋ 자율 입찰 (${bidSummary})`, `✋ Floor Bid (${bidSummary})`);
+          const winReason = delibPickBi(
+            t.fact_snapshot.winning_bid_reason_ko || (floorBids[0] && floorBids[0].reason_ko),
+            t.fact_snapshot.winning_bid_reason_en || (floorBids[0] && floorBids[0].reason_en)
+          );
+          if (winReason) bidPill.setAttribute("data-ut-title", winReason);
+          head.appendChild(bidPill);
+        }
 
         const paHead = t && t.fact_snapshot && t.fact_snapshot.prompt_audit;
         if (paHead && paHead.stance) {
@@ -1359,6 +1450,24 @@
           head.appendChild(escChip);
         }
 
+        const hotBind = t && t.fact_snapshot && t.fact_snapshot.hot_turn_binding;
+        if (hotBind) {
+          const hChip = document.createElement("span");
+          const dg = !!hotBind.subtractive_downgraded;
+          hChip.className = `cs-delib-hot-chip${dg ? " is-downgraded" : ""}`;
+          hChip.textContent = dg
+            ? delibT(`HOT 과신 강등 (Δ${Math.round((Number(hotBind.drift_linf) || 0) * 100)}%)`, `HOT Downgraded (Δ${Math.round((Number(hotBind.drift_linf) || 0) * 100)}%)`)
+            : delibT(`HOT H2 ${Math.round((Number(hotBind.h2_convergence) || 0) * 100)}%`, `HOT H2 ${Math.round((Number(hotBind.h2_convergence) || 0) * 100)}%`);
+          hChip.setAttribute(
+            "data-ut-title",
+            delibT(
+              `S1=${Math.round((Number(hotBind.s1_confidence) || 0) * 100)}% · H2=${Math.round((Number(hotBind.h2_convergence) || 0) * 100)}% · 감산 전용 검증`,
+              `S1=${Math.round((Number(hotBind.s1_confidence) || 0) * 100)}% · H2=${Math.round((Number(hotBind.h2_convergence) || 0) * 100)}% · Subtractive-only guard`
+            )
+          );
+          head.appendChild(hChip);
+        }
+
         const timeMeta = document.createElement("span");
         timeMeta.className = "cs-delib-turn-meta";
         timeMeta.style.marginLeft = "auto";
@@ -1370,7 +1479,10 @@
         if (t.reply_to_turn != null) {
           const parentTurn = turnByIdx.get(Number(t.reply_to_turn));
           if (parentTurn) {
-            const pText = delibPickBi(parentTurn.body_ko, parentTurn.body_en).replace(/\s+/g, " ").trim();
+            const pText = delibPickBi(parentTurn.body_ko, parentTurn.body_en)
+              .replace(/`([^`\n]+)`/g, "$1")
+              .replace(/\s+/g, " ")
+              .trim();
             const excerpt = pText.length > 68 ? `${pText.slice(0, 68)}…` : pText;
             const qBtn = document.createElement("button");
             qBtn.type = "button";
@@ -1426,10 +1538,11 @@
           const sumActs = document.createElement("div");
           sumActs.className = "delib-turn-mentions";
           artList.forEach((a) => {
-            if (a.target_route && String(a.target_route).startsWith("/")) {
+            const safeRoute = normalizeDelibTargetRoute(a.target_route);
+            if (safeRoute) {
               const lk = document.createElement("a");
               lk.className = "cs-btn cs-btn-sm";
-              lk.href = a.target_route;
+              lk.href = safeRoute;
               lk.textContent = delibT(
                 `${delibPickBi(a.title_ko, a.title_en)} (${a.target_agent || "검토"} →)`,
                 `${delibPickBi(a.title_ko, a.title_en)} (${a.target_agent || "Review"} →)`
@@ -1482,6 +1595,60 @@
         }
         foot.appendChild(rightBtns);
         bubble.appendChild(foot);
+
+        const delibResearchToolIcon = (toolName) => {
+          if (toolName === "query_causal_impact_do" || toolName === "query_counterfactual_blast_radius") {
+            return delibT("⚖️ 온톨로지 인과 추론", "⚖️ Causal Inference");
+          }
+          if (toolName === "query_governance_doc_rag") {
+            return delibT("📄 거버넌스 문서 RAG", "📄 Governance Doc RAG");
+          }
+          return delibT("🔍 DB 실측 조회", "🔍 Live DB Research");
+        };
+
+        const rTrace = t && t.fact_snapshot && Array.isArray(t.fact_snapshot.research_trace) ? t.fact_snapshot.research_trace : [];
+        if (rTrace.length > 0) {
+          const rDet = document.createElement("details");
+          rDet.className = "cs-delib-research-details";
+          const totalRows = rTrace.reduce((acc, x) => acc + (Number(x.row_count) || 0), 0);
+          const totalMs = rTrace.reduce((acc, x) => acc + (Number(x.elapsed_ms) || 0), 0);
+          const hasCausal = rTrace.some((x) => x.tool === "query_causal_impact_do" || x.tool === "query_counterfactual_blast_radius");
+          const hasRag = rTrace.some((x) => x.tool === "query_governance_doc_rag");
+          const prefixIcon = hasCausal ? "⚖️" : hasRag ? "📄" : "🔍";
+          const rSum = document.createElement("summary");
+          rSum.textContent = delibT(
+            `${prefixIcon} 읽기 전용 리서치 조회 ${rTrace.length}건 (${totalRows}건 발견 · ${totalMs}ms) ▾`,
+            `${prefixIcon} Read-only research queries (${rTrace.length} tools · ${totalRows} rows · ${totalMs}ms) ▾`
+          );
+          rDet.appendChild(rSum);
+          const rUl = document.createElement("ul");
+          rUl.className = "cs-delib-research-list";
+          rTrace.forEach((rt) => {
+            const rLi = document.createElement("li");
+            rLi.className = "cs-delib-research-item";
+            const headLine = document.createElement("strong");
+            const kindPrefix = delibResearchToolIcon(rt.tool);
+            headLine.textContent = `${kindPrefix} · ${delibPickBi(rt.summary_ko, rt.summary_en) || `${rt.tool} (${rt.row_count})`}`;
+            rLi.appendChild(headLine);
+            if (Array.isArray(rt.samples) && rt.samples.length > 0) {
+              const sUl = document.createElement("ul");
+              sUl.className = "cs-delib-research-samples";
+              rt.samples.slice(0, 6).forEach((sm) => {
+                const sLi = document.createElement("li");
+                const rawStr = String(sm);
+                const docMatch = rawStr.match(/^<untrusted_governance_doc[^>]*doc_id="([^"]*)"[^>]*authority_tier="([^"]*)"[^>]*>([\s\S]*)<\/untrusted_governance_doc>$/);
+                sLi.textContent = docMatch
+                  ? `📄 [${docMatch[1]} · ${docMatch[2]}] ${docMatch[3]}`
+                  : rawStr;
+                sUl.appendChild(sLi);
+              });
+              rLi.appendChild(sUl);
+            }
+            rUl.appendChild(rLi);
+          });
+          rDet.appendChild(rUl);
+          bubble.appendChild(rDet);
+        }
 
         const evRefs = Array.isArray(t.evidence_refs) ? t.evidence_refs : [];
         if (evRefs.length > 0) {
@@ -1621,6 +1788,7 @@
           btn.addEventListener("click", () => {
             if (delibState.selectedId === s.id) return;
             delibState.selectedId = s.id;
+            syncDelibUrl(s.id, { push: true });
             renderDeliberationsPane();
             loadDeliberationDetail(s.id);
           });
@@ -1637,6 +1805,12 @@
           loadDeliberationDetail(delibState.selectedId);
         }
       }
+      if (isLiveModeNow() && actState.view === "deliberations") {
+        ensureDelibSseStream();
+      } else {
+        closeDelibSseStream();
+      }
+      syncDelibInterveneComposerState();
       if (forceRender) {
         applyDomainI18nSync(document.getElementById("actPaneDeliberations"));
       }
@@ -1680,6 +1854,9 @@
           delibCacheSet(sessionId, sess);
           if (delibState.selectedId === sessionId) {
             renderDelibSessionDetail(sess);
+            if (delibState.drawerMode === "prompts") {
+              renderDelibPromptInspector(sess);
+            }
           }
         }
       } catch (_) {}
@@ -1736,6 +1913,11 @@
       } finally {
         delibState.loading = false;
         renderDeliberationsPane();
+        if (delibState.pendingDtab && actState.view === "deliberations") {
+          const dt = delibState.pendingDtab;
+          delibState.pendingDtab = "";
+          openDelibDrawer(dt, null, { skipUrlSync: true });
+        }
       }
     }
 
@@ -1802,27 +1984,36 @@
     document.querySelectorAll("[data-delib-cad-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
         delibState.cadFilter = btn.getAttribute("data-delib-cad-filter") || "all";
+        syncAgentUrlParams({ cad: delibState.cadFilter });
         renderDeliberationsPane();
       });
     });
 
     document.getElementById("delibShowCalibToggle")?.addEventListener("change", (ev) => {
       delibState.showCalibration = !!ev.currentTarget.checked;
+      syncAgentUrlParams({ calib: delibState.showCalibration ? "1" : null });
       renderDeliberationsPane();
     });
 
+    const debouncedDelibSearchSync = debounce(() => {
+      syncAgentUrlParams({ dq: delibState.searchQ.trim() });
+    }, 220);
     document.getElementById("delibSearchInput")?.addEventListener("input", (ev) => {
       delibState.searchQ = String(ev.currentTarget.value || "");
+      debouncedDelibSearchSync();
       renderDeliberationsPane();
     });
 
     const toggleBriefRail = (nextOpen) => {
       const wb = document.getElementById("delibWorkbench");
       const btn = document.getElementById("delibBriefToggleBtn");
-      delibState.briefOpen = typeof nextOpen === "boolean" ? nextOpen : !delibState.briefOpen;
+      const isNarrow = window.innerWidth <= 1180;
+      const currentlyOpen = wb
+        ? (isNarrow ? wb.classList.contains("is-brief-force-open") : !wb.classList.contains("is-brief-collapsed"))
+        : !!delibState.briefOpen;
+      delibState.briefOpen = typeof nextOpen === "boolean" ? nextOpen : !currentlyOpen;
       if (wb) {
-        const isNarrow = window.innerWidth <= 1180;
-        wb.classList.toggle("is-brief-collapsed", !delibState.briefOpen);
+        wb.classList.toggle("is-brief-collapsed", !isNarrow && !delibState.briefOpen);
         wb.classList.toggle("is-brief-force-open", isNarrow && delibState.briefOpen);
       }
       if (btn) btn.setAttribute("aria-expanded", String(delibState.briefOpen));
@@ -1869,6 +2060,12 @@
       if (bd && !bd.hidden) {
         e.preventDefault();
         closeDelibDrawer();
+        return;
+      }
+      const wb = document.getElementById("delibWorkbench");
+      if (wb && wb.classList.contains("is-brief-force-open")) {
+        e.preventDefault();
+        toggleBriefRail(false);
       }
     });
 
@@ -1927,13 +2124,175 @@
       });
     });
 
-    // Silent background refresh when live pulse ticks (zero flicker, visibility-guarded, 20s debounce)
+    // Silent background refresh when live pulse ticks (zero flicker, chat/overlay/input/visibility-guarded, 20s debounce)
     window.addEventListener("fdai:live-pulse", () => {
       if (document.hidden || !isLiveModeNow() || actState.view !== "deliberations") return;
+      if (isInteractiveOverlayOrInputBusy()) return;
       const now = Date.now();
       if (now - delibState.lastPulseRefreshAt < 20000) return;
       delibState.lastPulseRefreshAt = now;
       fetchDeliberationsOverview(false, { silent: true });
+    });
+
+    function closeDelibSseStream() {
+      if (delibState.streamEs) {
+        try { delibState.streamEs.close(); } catch (_) {}
+        delibState.streamEs = null;
+      }
+    }
+
+    function syncDelibInterveneComposerState() {
+      const input = document.getElementById("delibInterveneInput");
+      const btn = document.getElementById("delibInterveneBtn");
+      const live = isLiveModeNow();
+      const canSend = live && Boolean(delibState.selectedId) && !delibState.intervening;
+      if (input) {
+        input.disabled = !live || !delibState.selectedId;
+        input.placeholder = live
+          ? delibT(
+              "토론에 직접 참여하거나 @Njord · @Muninn · @Vidar 등으로 특정 에이전트에게 리서치 질문하세요...",
+              "Join the roundtable or @Njord / @Muninn / @Vidar to ask a live researched question..."
+            )
+          : delibT(
+              "Sample 모드에서는 읽기 전용 표본만 표시됩니다 (Live 모드에서 실시간 참여 가능)",
+              "Sample mode is read-only (switch to Live mode for real-time intervention)"
+            );
+      }
+      if (btn) btn.disabled = !canSend;
+    }
+
+    window.addEventListener("pagehide", closeDelibSseStream);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) closeDelibSseStream();
+      else if (isLiveModeNow() && actState.view === "deliberations") ensureDelibSseStream();
+    });
+    document.querySelectorAll("[data-act-view]").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (b.getAttribute("data-act-view") !== "deliberations") closeDelibSseStream();
+      });
+    });
+
+    function ensureDelibSseStream() {
+      if (!isLiveModeNow() || typeof EventSource !== "function") return;
+      if (delibState.streamEs && delibState.streamEs.readyState !== 2) return;
+      try {
+        const es = new EventSource("/api/v4/agents/deliberations/stream");
+        delibState.streamEs = es;
+        es.addEventListener("deliberation-update", (ev) => {
+          let msg = null;
+          try { msg = JSON.parse(ev.data || "{}"); } catch (_) { return; }
+          if (!msg || !msg.session_id) return;
+          const prog = document.getElementById("delibLiveProgress");
+          const progTxt = document.getElementById("delibLiveProgressText");
+          if (msg.event_kind === "deliberation_started" || msg.event_kind === "deliberation_bidding" || msg.event_kind === "deliberation_research") {
+            if (prog) prog.hidden = false;
+            if (progTxt) progTxt.textContent = delibPickBi(msg.detail_ko, msg.detail_en) || delibT("자율 리서치 토론 진행 중...", "Running autonomous research deliberation...");
+          } else if (msg.event_kind === "deliberation_turn" && msg.turn) {
+            if (prog && msg.status === "running") {
+              prog.hidden = false;
+              if (progTxt) progTxt.textContent = delibPickBi(msg.detail_ko, msg.detail_en) || "";
+            }
+            let cached = delibState.detailCache.get(msg.session_id);
+            if (!cached) {
+              cached = {
+                id: msg.session_id,
+                cadence: msg.cadence || "manual",
+                category: msg.category || "security",
+                title_ko: msg.title_ko || msg.session_id,
+                title_en: msg.title_en || msg.session_id,
+                summary_ko: "",
+                summary_en: "",
+                status: msg.status || "running",
+                total_tokens: msg.total_tokens || 0,
+                participants: [],
+                artifacts: [],
+                evidence_refs: [],
+                turns: []
+              };
+              delibCacheSet(msg.session_id, cached);
+            }
+            const tIdx = Number(msg.turn.turn_index);
+            const existingPos = (cached.turns || []).findIndex((x) => Number(x.turn_index) === tIdx);
+            if (existingPos >= 0) cached.turns[existingPos] = msg.turn;
+            else cached.turns.push(msg.turn);
+            if (msg.turn.speaker_agent && !cached.participants.includes(msg.turn.speaker_agent)) {
+              cached.participants.push(msg.turn.speaker_agent);
+            }
+            cached.total_tokens = Math.max(Number(cached.total_tokens) || 0, Number(msg.total_tokens) || 0);
+            if (actState.view === "deliberations" && (delibState.selectedId === msg.session_id || delibState.running || delibState.escalating)) {
+              delibState.selectedId = msg.session_id;
+              delibState.lastDetailSig = "";
+              renderDelibSessionDetail(cached, { force: true });
+              const vp = document.getElementById("delibChatViewport");
+              if (vp) vp.scrollTop = vp.scrollHeight;
+            }
+          } else if (msg.event_kind === "deliberation_completed") {
+            if (prog) prog.hidden = true;
+            // RT-DELIB-86: Invalidate streamed partial cache so final hot_meta & artifacts load immediately!
+            delibState.detailCache.delete(msg.session_id);
+            delibState.lastDetailSig = "";
+            fetchDeliberationsOverview(false, { silent: false });
+            if (delibState.selectedId === msg.session_id && isLiveModeNow()) {
+              loadDeliberationDetail(msg.session_id);
+            }
+          }
+        });
+        es.onerror = () => {
+          try { es.close(); } catch (_) {}
+          if (delibState.streamEs === es) delibState.streamEs = null;
+        };
+      } catch (_) {}
+    }
+
+    document.getElementById("delibInterveneForm")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const input = document.getElementById("delibInterveneInput");
+      const btn = document.getElementById("delibInterveneBtn");
+      const curId = delibState.selectedId;
+      const msgText = input ? String(input.value || "").trim() : "";
+      if (!isLiveModeNow()) {
+        showLocalToast(delibT("Live 모드에서 토론에 직접 참여할 수 있습니다.", "Switch to Live mode to intervene in a roundtable."));
+        return;
+      }
+      if (!curId || !msgText || delibState.intervening) return;
+      delibState.intervening = true;
+      if (btn) btn.disabled = true;
+      const prog = document.getElementById("delibLiveProgress");
+      const progTxt = document.getElementById("delibLiveProgressText");
+      if (prog) prog.hidden = false;
+      if (progTxt) progTxt.textContent = delibT(
+        "운영자 개입을 Var가 중재하여 담당 에이전트가 실시간 리서치 후 응답을 작성 중입니다...",
+        "Var is mediating your question — specialist agent is researching live data to reply..."
+      );
+      try {
+        const res = await fetch(`/api/v4/agents/deliberations/${encodeURIComponent(curId)}/intervene`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ message: msgText })
+        });
+        const resp = await res.json().catch(() => ({}));
+        if (res.ok && resp.data && resp.data.ok) {
+          if (input) input.value = "";
+          delibState.detailCache.delete(curId);
+          delibState.lastDetailSig = "";
+          await loadDeliberationDetail(curId);
+          const vp = document.getElementById("delibChatViewport");
+          if (vp) vp.scrollTop = vp.scrollHeight;
+          showLocalToast(delibT(
+            `${resp.data.target_agent || "에이전트"}가 리서치 후 토론에 응답했습니다.`,
+            `${resp.data.target_agent || "Agent"} researched and replied to your question.`
+          ));
+        } else {
+          const errCode = (resp && (resp.error || (resp.data && resp.data.error))) || `HTTP ${res.status}`;
+          showLocalToast(delibT(`토론 개입 실패: ${errCode}`, `Intervention failed: ${errCode}`));
+        }
+      } catch (_) {
+        showLocalToast(delibT("토론 개입 실패: 코어 서비스 연결을 확인하세요.", "Intervention failed: core unreachable."));
+      } finally {
+        delibState.intervening = false;
+        if (btn) btn.disabled = false;
+        if (prog) prog.hidden = true;
+      }
     });
 
     document.getElementById("delibScrollTopBtn")?.addEventListener("click", () => {

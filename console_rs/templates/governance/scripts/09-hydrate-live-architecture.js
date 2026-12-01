@@ -438,7 +438,14 @@
       if (!panel.dataset.blastFiltersWired) {
         panel.dataset.blastFiltersWired = "1";
         document.getElementById("blastAffSearch")?.addEventListener("input", govDebounce(() => { window.__govBlastVisibleLimit = 12; if (window.__govRenderBlastAffectedRows) window.__govRenderBlastAffectedRows(); }, 220));
-        document.getElementById("blastAffHopFilter")?.addEventListener("change", () => { window.__govBlastVisibleLimit = 12; if (window.__govRenderBlastAffectedRows) window.__govRenderBlastAffectedRows(); });
+        document.getElementById("blastAffHopFilter")?.addEventListener("change", () => {
+          window.__govBlastVisibleLimit = 12;
+          const hv = document.getElementById("blastAffHopFilter")?.value || "all";
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "blast-radius") {
+            window.FdaiUrlState.set({ aff_hop: hv === "all" ? null : hv });
+          }
+          if (window.__govRenderBlastAffectedRows) window.__govRenderBlastAffectedRows();
+        });
         panel.addEventListener("click", (ev) => {
           if (ev.target instanceof Element && ev.target.closest("[data-hop-btn]")) {
             window.setTimeout(() => { if (window.__govRenderBlastAffectedRows) window.__govRenderBlastAffectedRows(); }, 0);
@@ -792,9 +799,18 @@
         const draftPrefix = wf.origin === "operator-draft" ? "[내 초안] " : "";
         sel.appendChild(mkEl("option", { value: key }, hCleanParens(`${draftPrefix}${wfTitleKo} · ${modeShort} · ${steps.length}단계`)));
       });
-      const firstKey = matchedKey || Object.keys(LIVE_WF_TEMPLATES)[0];
+      const urlItem = window.FdaiUrlState ? String(window.FdaiUrlState.get().item || "").trim() : "";
+      const urlStepRaw = window.FdaiUrlState ? window.FdaiUrlState.get().step : null;
+      const firstKey = (urlItem && LIVE_WF_TEMPLATES[urlItem])
+        ? urlItem
+        : (Object.keys(LIVE_WF_TEMPLATES).find((k) => urlItem && (LIVE_WF_TEMPLATES[k].draftId === urlItem || LIVE_WF_TEMPLATES[k].definitionId === urlItem || LIVE_WF_TEMPLATES[k].rawName === urlItem))
+          || matchedKey
+          || Object.keys(LIVE_WF_TEMPLATES)[0]);
       sel.value = firstKey;
       applyWfTemplate(firstKey);
+      if (urlStepRaw != null && urlStepRaw !== "" && typeof window.__wfStudioApplyStepFromUrl === "function") {
+        window.__wfStudioApplyStepFromUrl(Number(urlStepRaw));
+      }
     }
 
     function hydrateLiveKnowledge(payload) {
@@ -950,7 +966,13 @@
           if (!kPanel.dataset.knowledgeFiltersWired) {
             kPanel.dataset.knowledgeFiltersWired = "1";
             document.getElementById("govKnowledgeSearch")?.addEventListener("input", govDebounce(() => window.__govRenderKnowledgeRows?.(), 220));
-            document.getElementById("govKnowledgeSrcFilter")?.addEventListener("change", () => window.__govRenderKnowledgeRows?.());
+            document.getElementById("govKnowledgeSrcFilter")?.addEventListener("change", () => {
+              const sv = document.getElementById("govKnowledgeSrcFilter")?.value || "all";
+              if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "knowledge") {
+                window.FdaiUrlState.set({ k_src: sv === "all" ? null : sv });
+              }
+              window.__govRenderKnowledgeRows?.();
+            });
           }
           renderKnowledgeRows();
         }

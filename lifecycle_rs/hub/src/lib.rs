@@ -1,4 +1,5 @@
 pub mod migrated;
+pub mod hub_bootstrap;
 pub mod hub_catalog;
 pub mod hub_routes;
 pub mod hub_state;
@@ -23,7 +24,13 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    hub_routes::build_lifecycle_hub_router().route(
+    build_service_axum_routes_with_bootstrap(hub_bootstrap::BootstrapDefaults::from_env())
+}
+
+pub fn build_service_axum_routes_with_bootstrap(
+    defaults: hub_bootstrap::BootstrapDefaults,
+) -> fdai_http_runtime::axum::Router {
+    hub_routes::build_lifecycle_hub_router_with_bootstrap(defaults).route(
         "/migrated/routes",
         fdai_http_runtime::axum::routing::get(|| async {
             let r = build_service_http_router();

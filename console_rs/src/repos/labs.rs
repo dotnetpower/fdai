@@ -1554,7 +1554,7 @@ pub async fn fetch_twin_target_blast_radius(
              FROM ontology_resource \
              WHERE object_type = 'Resource' \
              ORDER BY revision DESC, id ASC \
-             LIMIT 400",
+             LIMIT 4000",
         ),
         db.query_single_readonly(
             "SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000",

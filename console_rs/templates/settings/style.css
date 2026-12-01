@@ -18,10 +18,28 @@
       z-index: 30;
       margin: 0;
       padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 16px;
       background: color-mix(in srgb, var(--cs-card) 94%, transparent);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       border-bottom: 1px solid var(--cs-edge);
+    }
+    .content-wrap.sl-settings-wrap > .page-head.sl-sticky-head .page-head-copy {
+      min-width: 0;
+      flex: 1 1 200px;
+    }
+    .content-wrap.sl-settings-wrap > .page-head.sl-sticky-head .page-head-actions {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: nowrap;
+      max-width: 100%;
     }
     .content-wrap.sl-settings-wrap > .sl-unsaved-prompt {
       order: 4;
@@ -62,6 +80,9 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      flex: 0 0 auto;
+      flex-shrink: 0;
+      white-space: nowrap;
       font-weight: 600;
       border-color: var(--cs-edge);
       background: var(--cs-card);
@@ -605,14 +626,56 @@
       gap: 10px 16px;
     }
     .settings-body .card-head,
-    .settings-body .dirty-bar,
-    #slMemoryConfirmModal .card-head {
+    .settings-body .dirty-bar {
       display: flex;
       flex-direction: row;
       flex-wrap: wrap;
       align-items: flex-start;
       justify-content: space-between;
       gap: 10px 16px;
+    }
+    #slMemoryConfirmModal .card-head {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    #slMemModalTitle {
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow-wrap: anywhere;
+    }
+    #slMemModalCloseBtn {
+      flex: 0 0 auto;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-head > div:first-child {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    body[data-domain="settings_labs"] #fdaiDrawerClose {
+      flex: 0 0 auto;
+      flex-shrink: 0;
+    }
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-body,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .cs-float-drawer-body {
+      min-height: 0;
+      flex: 1 1 auto;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .cs-float-drawer-head .icon-btn,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .cs-float-drawer-head .cs-pin-btn {
+      flex-shrink: 0;
     }
     body[data-domain="settings_labs"] #fdaiFloatDrawer .cs-float-inline-head {
       display: flex;
@@ -707,8 +770,9 @@
     .sl-modal-scrim[hidden] { display: none; }
     .sl-modal-dialog {
       width: min(560px, 100%);
-      max-height: 85vh;
-      overflow: auto;
+      max-height: min(85vh, calc(100dvh - 32px));
+      overflow-y: auto;
+      overscroll-behavior: contain;
       background: var(--cs-card);
       border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius);
@@ -716,6 +780,34 @@
       display: grid;
       gap: 12px;
       box-shadow: var(--cs-card-lift);
+    }
+    #slProvisionPlanBox .table-wrap,
+    #slProvisionJobBox .table-wrap,
+    #slArmCatalogDetails .table-wrap {
+      max-height: 360px;
+      overflow: auto;
+      scrollbar-gutter: stable;
+    }
+    #slProvisionPlanBox thead th,
+    #slProvisionJobBox thead th,
+    #slArmCatalogDetails thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--cs-card);
+    }
+    #slProvisionPlanCloseBtn,
+    #slProvisionApplyBtn,
+    #slProvisionJobCancelBtn {
+      flex: 0 0 auto;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .sl-email-preview,
+    #slIamAzureTfPreview {
+      max-height: 320px;
+      overflow: auto;
+      overscroll-behavior: contain;
     }
     .sl-selectable {
       cursor: pointer;
@@ -931,22 +1023,31 @@
       .sl-venue-strip { gap: 6px 12px; }
     }
     @media (max-width: 1024px) {
-      .settings-2col.sl-unified-workspace {
+      .content-wrap.sl-settings-wrap > .page-head.sl-sticky-head {
+        padding: 8px 16px;
+      }
+      .sl-header-live-chip {
+        max-width: 200px;
+      }
+      .content-wrap.sl-settings-wrap > .settings-2col.sl-unified-workspace {
         grid-template-columns: minmax(0, 1fr);
         gap: 14px;
+        padding: 14px 16px 36px;
       }
       .sl-unified-workspace > .settings-nav {
         position: static;
         max-height: none;
         display: flex;
+        flex-direction: row;
         flex-wrap: wrap;
-        gap: 4px;
+        align-items: center;
+        gap: 6px;
         padding: 0 0 10px;
         border-right: 0;
         border-bottom: 1px solid var(--cs-edge);
       }
-      .sl-nav-search-wrap { flex: 1 0 100%; padding-bottom: 6px; }
-      .settings-nav-btn { width: auto; white-space: nowrap; flex: 0 0 auto; }
+      .sl-nav-search-wrap { flex: 1 0 100%; padding-bottom: 4px; }
+      .sl-unified-workspace > .settings-nav > .settings-nav-btn { width: auto; white-space: nowrap; flex: 0 0 auto; }
       .settings-nav-sep, .settings-nav-section-lbl { display: none; }
       .sl-2col-cards, .sl-radio-grid, .sl-infra-grid, .sl-t2-grid, .sl-collector-grid {
         grid-template-columns: minmax(0, 1fr);

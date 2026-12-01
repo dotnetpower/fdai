@@ -33,7 +33,11 @@
               ? safeInternalHref(ci.href)
               : (ci.tab === "trace" && c.corr
                 ? buildPanelItemUrl("trace", "trace:" + c.corr)
-                : (ci.tab === "audit" && ci.auditSeq ? buildPanelItemUrl("audit", "audit:" + ci.auditSeq) : buildPanelItemUrl(ci.tab || "audit", "")));
+                : (ci.tab === "audit" && ci.auditSeq
+                  ? buildPanelItemUrl("audit", "audit:" + ci.auditSeq)
+                  : (ci.tab === "audit" && c.corr
+                    ? buildPanelItemUrl("audit", "", { corr: c.corr })
+                    : buildPanelItemUrl(ci.tab || "audit", ""))));
             var tagTxt = ci.sourceTag || ci.source_tag || (ci.tab === "trace" ? "실행 추적" : (ci.tab === "audit" ? "감사 원장" : "온톨로지"));
             var tsTxt = ci.timestamp ? hzLocalClock(ci.timestamp) : "→";
             var cardChildren = [
@@ -145,12 +149,18 @@
     document.getElementById("evRcaCaseSelect").addEventListener("change", function (e) {
       rcaState.caseId = e.target.value;
       rcaState.selectedId = "root";
-      if (rcaState.caseId) setUrlSelectedItem("rca:" + rcaState.caseId);
+      if (rcaState.caseId) {
+        setUrlSelectedItem("rca:" + rcaState.caseId);
+        syncEvidenceUrlParams({ node: null });
+      }
       renderRca();
     });
     var rcaSearchEl = document.getElementById("evRcaCaseSearch");
     if (rcaSearchEl) {
-      var onRcaSearchDebounced = debounce(function () { renderRca(); }, 180);
+      var onRcaSearchDebounced = debounce(function () {
+        syncEvidenceUrlParams({ q: rcaState.q.trim() || null });
+        renderRca();
+      }, 180);
       rcaSearchEl.addEventListener("input", function (e) {
         rcaState.q = e.target.value;
         onRcaSearchDebounced();
@@ -159,6 +169,7 @@
         if (e.key === "Enter") {
           e.preventDefault();
           rcaState.q = e.target.value;
+          syncEvidenceUrlParams({ q: rcaState.q.trim() || null });
           renderRca();
         }
       });
@@ -166,6 +177,7 @@
     document.querySelectorAll("#evRcaCaseChips [data-rca-filter]").forEach(function (chip) {
       chip.addEventListener("click", function () {
         rcaState.filter = chip.getAttribute("data-rca-filter") || "all";
+        syncEvidenceUrlParams({ filter: rcaState.filter === "all" ? null : rcaState.filter });
         renderRca();
       });
     });
@@ -249,7 +261,11 @@
         });
       });
     }
-    document.getElementById("evRcaToggleExcluded").addEventListener("click", function () { rcaState.showExcluded = !rcaState.showExcluded; renderRca(); });
+    document.getElementById("evRcaToggleExcluded").addEventListener("click", function () {
+      rcaState.showExcluded = !rcaState.showExcluded;
+      syncEvidenceUrlParams({ excluded: rcaState.showExcluded ? null : "0" });
+      renderRca();
+    });
 
     /* 4. BROWSER EVIDENCE */
     var SAMPLE_ARTIFACTS = [
@@ -307,6 +323,7 @@
       document.getElementById("evBeSearch").value = "";
       document.getElementById("evBeRetention").value = "all";
       document.getElementById("evBeFinding").value = "all";
+      syncEvidenceUrlParams({ q: null, retention: null, finding: null, status: null, severity: null, actor: null });
       renderBrowserEvidence();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("browser-evidence");
       flashButtonFeedback(document.getElementById("evBeReset"), "초기화됨 ✓", 1300);
@@ -579,6 +596,7 @@
     }
 
     var onBeSearchDebounced = debounce(function () {
+      syncEvidenceUrlParams({ q: beState.q.trim() || null });
       renderBrowserEvidence();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("browser-evidence");
     }, 250);
@@ -590,17 +608,20 @@
       if (e.key === "Enter") {
         e.preventDefault();
         beState.q = e.target.value;
+        syncEvidenceUrlParams({ q: beState.q.trim() || null });
         renderBrowserEvidence();
         if (isEvidenceLiveMode()) hydrateEvidencePanel("browser-evidence");
       }
     });
     document.getElementById("evBeRetention").addEventListener("change", function (e) {
       beState.retention = e.target.value;
+      syncEvidenceUrlParams({ retention: beState.retention === "all" ? null : beState.retention });
       renderBrowserEvidence();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("browser-evidence");
     });
     document.getElementById("evBeFinding").addEventListener("change", function (e) {
       beState.finding = e.target.value;
+      syncEvidenceUrlParams({ finding: beState.finding === "all" ? null : beState.finding });
       renderBrowserEvidence();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("browser-evidence");
     });
@@ -1002,8 +1023,23 @@
         mk("a", {
           className: "insp-action-item",
           id: "evConvToAudit",
-          href: buildPanelItemUrl("audit", ""),
-          onClick: function (ev) { ev.preventDefault(); jumpToTab("audit"); }
+          href: item.corr ? buildPanelItemUrl("audit", "", { corr: item.corr }) : buildPanelItemUrl("audit", ""),
+          onClick: function (ev) {
+            ev.preventDefault();
+            if (item.corr) {
+              resetAuditFilters(true);
+              auditState.corr = item.corr;
+              jumpToTab("audit");
+              if (isEvidenceLiveMode()) {
+                fetchLiveAudit({ append: false, correlationId: item.corr });
+              } else {
+                renderAuditList();
+              }
+              showToast("선택한 대화의 연관 운영 이력을 필터링했습니다.");
+            } else {
+              jumpToTab("audit");
+            }
+          }
         }, [
           mk("span", { text: "관련 운영 이력 보기" }),
           mk("span", { text: "→" })
@@ -1037,6 +1073,7 @@
     }
 
     var onConvSearchDebounced = debounce(function () {
+      syncEvidenceUrlParams({ q: convState.q.trim() || null });
       renderConversations();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("conversation-search");
     }, 250);
@@ -1048,17 +1085,20 @@
       if (e.key === "Enter") {
         e.preventDefault();
         convState.q = e.target.value;
+        syncEvidenceUrlParams({ q: convState.q.trim() || null });
         renderConversations();
         if (isEvidenceLiveMode()) hydrateEvidencePanel("conversation-search");
       }
     });
     document.getElementById("evConvMode").addEventListener("change", function (e) {
       convState.mode = e.target.value;
+      syncEvidenceUrlParams({ mode: convState.mode === "terms" ? null : convState.mode });
       renderConversations();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("conversation-search");
     });
     document.getElementById("evConvRole").addEventListener("change", function (e) {
       convState.role = e.target.value;
+      syncEvidenceUrlParams({ role: convState.role === "all" ? null : convState.role });
       renderConversations();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("conversation-search");
     });
@@ -1069,10 +1109,12 @@
       convState.actor = "";
       convState.status = "";
       convState.severity = "";
+      convState.showCtx = false;
       setPanelDeepLinkNotice("conversation-search", null);
       document.getElementById("evConvSearch").value = "";
       document.getElementById("evConvMode").value = "terms";
       document.getElementById("evConvRole").value = "all";
+      syncEvidenceUrlParams({ q: null, mode: null, role: null, ctx: null, status: null, severity: null, actor: null });
       renderConversations();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("conversation-search");
       flashButtonFeedback(this, "초기화됨 ✓", 1300);
@@ -1082,7 +1124,11 @@
       var item = CONVERSATIONS.find(function (c) { return c.id === convState.selectedId; }) || CONVERSATIONS[0];
       copyPanelItemLink("conversation-search", item ? ("conv:" + item.id) : "", "대화 이력", this);
     });
-    document.getElementById("evConvToggleCtx").addEventListener("click", function () { convState.showCtx = !convState.showCtx; renderConversations(); });
+    document.getElementById("evConvToggleCtx").addEventListener("click", function () {
+      convState.showCtx = !convState.showCtx;
+      syncEvidenceUrlParams({ ctx: convState.showCtx ? "1" : null });
+      renderConversations();
+    });
 
     /* 6. REPORTS */
     var SAMPLE_REPORTS = [

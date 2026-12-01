@@ -459,11 +459,22 @@
       return `/${encodeURIComponent(panelId)}`;
     }
 
+    const CROSS_PANEL_FALLBACK_URLS = Object.freeze({
+      onboarding: "/operations/onboarding",
+      "llm-cost": "/overview/llm-cost",
+      github: "/governance/github",
+      ontology: "/governance/ontology",
+      audit: "/evidence/audit",
+      "trust-routing": "/governance/trust-routing",
+      live: "/operations/live",
+      dashboard: "/overview/dashboard",
+      handover: "/agents/handover"
+    });
     function buildCrossPanelUrl(panelId, itemId) {
       if (window.fdaiV4Selection?.buildItemUrl) {
         return window.fdaiV4Selection.buildItemUrl(panelId, itemId || null);
       }
-      const base = settingsPanelUrl(panelId);
+      const base = CROSS_PANEL_FALLBACK_URLS[panelId] || settingsPanelUrl(panelId);
       return itemId ? `${base}?item=${encodeURIComponent(String(itemId))}` : base;
     }
 
@@ -689,6 +700,42 @@
     const slItemRegistry = new Map();
     let lastLivePulsePayload = null;
     let pendingDeepLinkItemId = null;
+    const appliedDeepLinkKeys = new Set();
+    const panelPayloadSignatures = new Map();
+    const PULSE_REFRESHABLE_PANELS = new Set(["settings-diagnostics", "settings-environment", "settings-memory"]);
+    const PANEL_PULSE_COOLDOWN_MS = 60000;
+
+    function isSettingsChatOpen() {
+      if (typeof window.fdaiIsChatOpen === "function") {
+        try { return Boolean(window.fdaiIsChatOpen()); } catch (_e) {}
+      }
+      const sb = document.getElementById("fdaiChatSidebar");
+      return Boolean(sb && !sb.hidden && sb.getBoundingClientRect().width > 0);
+    }
+
+    function isAnySettingsOverlayOrDrawerOpen() {
+      const dr = document.getElementById("fdaiFloatDrawer");
+      if (dr && !dr.hidden && dr.getBoundingClientRect().width > 0) return true;
+      const modal = document.getElementById("slMemoryConfirmModal");
+      if (modal && !modal.hidden) return true;
+      const backdrop = document.getElementById("fdaiDrawerBackdrop");
+      if (backdrop && !backdrop.hidden) return true;
+      return false;
+    }
+
+    function computeStablePayloadSignature(data) {
+      if (!data || typeof data !== "object") return "";
+      const VOLATILE_KEYS = new Set([
+        "latency_ms", "db_latency_ms", "checked_at", "timestamp", "observed_epoch_ms",
+        "observed_at", "recorded_at", "uptime", "uptime_seconds", "rss_mb", "tick",
+        "generated_at", "server_time"
+      ]);
+      try {
+        return JSON.stringify(data, (k, v) => (VOLATILE_KEYS.has(k) ? undefined : v));
+      } catch (_e) {
+        return "";
+      }
+    }
     let currentSelectedItemId = null;
 
     function shimmerApi() {
@@ -946,6 +993,7 @@
     }
 
     let lastDrawerTriggerEl = null;
+    let lastOpenedDrawerItemId = "";
     let floatDrawerCloseObserverBound = false;
 
     function closeOpenFloatDrawerSilently() {
@@ -968,7 +1016,12 @@
       const obs = new MutationObserver(() => {
         const isOpen = !dr.hidden;
         if (wasOpen && !isOpen) {
-          // R056: Clear ?item= selection & restore focus to trigger row when floating drawer closes
+          // R056 + P0: Suppress deep-link auto-reopen, clear ?item= selection & restore focus
+          pendingDeepLinkItemId = null;
+          if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function" && lastOpenedDrawerItemId) {
+            window.fdaiMarkDeepLinkInspectorDismissed(getActivePanelId(), lastOpenedDrawerItemId);
+          }
+          lastOpenedDrawerItemId = "";
           markSelectedElement(null);
           if (window.fdaiV4Selection?.clearSelectedItem) {
             window.fdaiV4Selection.clearSelectedItem();
@@ -990,10 +1043,20 @@
     }
 
     function openSettingsItemDrawer(el, opts = {}) {
-      if (!el) return;
+      if (!el) return false;
       const itemId = (el.getAttribute("data-sl-item-id") || "").trim();
-      if (!itemId) return;
+      if (!itemId) return false;
+      const panelId = inferPanelFromItemId(itemId) || getActivePanelId();
+      const isAuto = Boolean(opts.auto || opts.fromPulse || opts.source === "deeplink" || opts.source === "background");
+      if (isAuto) {
+        if (opts.fromPulse) return false;
+        if (isSettingsChatOpen()) return false;
+        if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function" && window.fdaiIsDeepLinkInspectorSuppressed(panelId, itemId)) {
+          return false;
+        }
+      }
       lastDrawerTriggerEl = el;
+      lastOpenedDrawerItemId = itemId;
       markSelectedElement(el);
       if (window.fdaiV4Selection?.setSelectedItem) {
         window.fdaiV4Selection.setSelectedItem(itemId, { push: Boolean(opts.push) });
@@ -1001,7 +1064,6 @@
       if (opts.focus && window.fdaiV4Selection?.focusItemElement) {
         window.fdaiV4Selection.focusItemElement(el);
       }
-      const panelId = inferPanelFromItemId(itemId) || getActivePanelId();
       const panelTitle = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`)?.getAttribute("data-panel-title") || "설정";
       const base = slItemRegistry.get(itemId) || buildFallbackDrawerOpts(el, itemId);
       // R052 + R054 + R057: Normalize every settings item into the uniform 5-block drawer structure
@@ -1021,6 +1083,10 @@
       const drawerOpts = Object.assign({}, base, {
         itemId,
         triggerEl: el,
+        auto: isAuto,
+        source: opts.source || (isAuto ? "deeplink" : "user"),
+        userGesture: opts.userGesture === true,
+        fromPulse: Boolean(opts.fromPulse),
         body: slHumanize.cleanParens(base.body || ""),
         facts,
         techFacts,
@@ -1043,6 +1109,7 @@
         window.fdaiOpenFloatingDrawer(drawerOpts);
         ensureFloatDrawerCloseObserver();
       }
+      return true;
     }
 
     let dbWritesAllowed = null;
@@ -1141,13 +1208,49 @@
 
     const IAM_SUBTAB_STORAGE_KEY = "fdai-settings-iam-subtab";
     const VALID_IAM_SUBTABS = ["iam-actors", "iam-assignments", "iam-requests", "iam-azure", "iam-matrix"];
+    const IAM_SUBTAB_ALIASES = Object.freeze({
+      actors: "iam-actors",
+      users: "iam-actors",
+      roles: "iam-actors",
+      assignments: "iam-assignments",
+      stewards: "iam-assignments",
+      requests: "iam-requests",
+      inbox: "iam-requests",
+      azure: "iam-azure",
+      groups: "iam-azure",
+      matrix: "iam-matrix",
+      policies: "iam-matrix"
+    });
+    function normalizeIamSubtabKey(raw) {
+      const clean = String(raw || "").trim().toLowerCase();
+      if (!clean) return "";
+      if (VALID_IAM_SUBTABS.includes(clean)) return clean;
+      return IAM_SUBTAB_ALIASES[clean] || "";
+    }
+    function syncSettingsQueryParam(updates, opts) {
+      if (!updates || typeof updates !== "object") return;
+      const params = new URLSearchParams(location.search);
+      Object.entries(updates).forEach(([k, v]) => {
+        const s = v == null ? "" : String(v).trim();
+        if (!s) params.delete(k);
+        else params.set(k, s);
+      });
+      const qs = params.toString();
+      const nextUrl = `${location.pathname}${qs ? `?${qs}` : ""}`;
+      if (`${location.pathname}${location.search}${location.hash}` === nextUrl) return;
+      const state = { panelId: typeof getActivePanelId === "function" ? getActivePanelId() : "" };
+      if (opts?.push) history.pushState(state, "", nextUrl);
+      else history.replaceState(state, "", nextUrl);
+    }
     function getIamSubtabFromUrl() {
       const params = new URLSearchParams(location.search);
-      return [params.get("subtab"), params.get("tab")].find((key) => VALID_IAM_SUBTABS.includes(key)) || "";
+      return [params.get("tab"), params.get("subtab")]
+        .map(normalizeIamSubtabKey)
+        .find(Boolean) || "";
     }
     function activateIamSubtab(tabKey, opts) {
       cancelSettingsConfirmation?.();
-      const key = VALID_IAM_SUBTABS.includes(tabKey) ? tabKey : "iam-actors";
+      const key = normalizeIamSubtabKey(tabKey) || "iam-actors";
       document.querySelectorAll("[data-iam-subtab]").forEach((btn) => {
         const on = btn.getAttribute("data-iam-subtab") === key;
         btn.classList.toggle("is-active", on);
@@ -1159,6 +1262,12 @@
       });
       if (!opts?.skipPersist) {
         try { sessionStorage.setItem(IAM_SUBTAB_STORAGE_KEY, key); } catch (_e) {}
+      }
+      if (!opts?.skipUrlSync && location.pathname.replace(/\/+$/, "") === "/settings/iam") {
+        syncSettingsQueryParam(
+          { tab: key === "iam-actors" ? "" : key, subtab: "" },
+          { push: opts?.push !== false }
+        );
       }
     }
 
@@ -1298,10 +1407,16 @@
         }
         const memModal = document.getElementById("slMemoryConfirmModal");
         if (memModal && !memModal.hidden) return;
-        const blockingSurface = document.querySelector(
-          "#fdaiDrawerBackdrop:not([hidden]), #fdaiFloatDrawer:not([hidden]), #fdaiExplorer:not([hidden]), #settings-overlay:not([hidden]), #fdaiCmdPaletteBackdrop:not([hidden]), [role=\"dialog\"]:not([hidden])"
-        );
-        if (blockingSurface) return;
+        const hasVisibleBlockingSurface = Array.from(document.querySelectorAll(
+          "#fdaiDrawerBackdrop, #fdaiFloatDrawer, #fdaiExplorer, #settings-overlay, #fdaiCmdPaletteBackdrop, [role=\"dialog\"]"
+        )).some((el) => {
+          if (el.hidden || el.closest("[hidden]")) return false;
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        if (hasVisibleBlockingSurface) return;
         const activeEl = document.activeElement;
         if (activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName)) {
           activeEl.blur();

@@ -15,6 +15,9 @@
       document.getElementById("evAuditMode").value = "all";
       var sevEl = document.getElementById("evAuditSeverity");
       if (sevEl) sevEl.value = "all";
+      if (!skipLiveReload && activeEvidencePanelId() === "audit") {
+        syncEvidenceUrlParams({ q: null, window: null, agent: null, mode: null, severity: null, category: null, corr: null, status: null });
+      }
       saveEvidenceUiPrefs();
       renderAuditList();
       if (!skipLiveReload && isEvidenceLiveMode()) {
@@ -23,17 +26,35 @@
     }
 
     var onAuditSearchDebounced = debounce(function () {
+      if (activeEvidencePanelId() === "audit") {
+        syncEvidenceUrlParams({ q: auditState.q.trim() || null });
+      }
       renderAuditList();
       if (isEvidenceLiveMode()) {
         fetchLiveAudit({ append: false });
       }
     }, 250);
-    document.getElementById("evAuditSearch").addEventListener("input", function (e) {
+    var auditSearchInput = document.getElementById("evAuditSearch");
+    auditSearchInput.addEventListener("input", function (e) {
       auditState.q = e.target.value;
       onAuditSearchDebounced();
     });
+    auditSearchInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        auditState.q = auditSearchInput.value;
+        if (activeEvidencePanelId() === "audit") {
+          syncEvidenceUrlParams({ q: auditState.q.trim() || null });
+        }
+        renderAuditList();
+        if (isEvidenceLiveMode()) {
+          fetchLiveAudit({ append: false });
+        }
+      }
+    });
     document.getElementById("evAuditWindow").addEventListener("change", function (e) {
       auditState.win = e.target.value;
+      syncEvidenceUrlParams({ window: auditState.win === "all" ? null : auditState.win });
       saveEvidenceUiPrefs();
       renderAuditList();
       if (isEvidenceLiveMode()) {
@@ -42,6 +63,7 @@
     });
     document.getElementById("evAuditAgent").addEventListener("change", function (e) {
       auditState.agent = e.target.value;
+      syncEvidenceUrlParams({ agent: auditState.agent === "all" ? null : auditState.agent });
       renderAuditList();
       if (isEvidenceLiveMode()) {
         fetchLiveAudit({ append: false });
@@ -51,12 +73,14 @@
     if (auditSevSel) {
       auditSevSel.addEventListener("change", function (e) {
         auditState.sev = e.target.value;
+        syncEvidenceUrlParams({ severity: auditState.sev === "all" ? null : auditState.sev });
         saveEvidenceUiPrefs();
         renderAuditList();
       });
     }
     document.getElementById("evAuditMode").addEventListener("change", function (e) {
       auditState.mode = e.target.value;
+      syncEvidenceUrlParams({ mode: auditModeToUrlParam(auditState.mode) });
       saveEvidenceUiPrefs();
       renderAuditList();
       if (isEvidenceLiveMode()) {
@@ -66,6 +90,7 @@
     document.querySelectorAll("#evAuditChips [data-audit-cat]").forEach(function (chip) {
       chip.addEventListener("click", function () {
         auditState.cat = chip.getAttribute("data-audit-cat") || "all";
+        syncEvidenceUrlParams({ category: auditState.cat === "all" ? null : auditState.cat });
         saveEvidenceUiPrefs();
         renderAuditList();
         if (isEvidenceLiveMode()) {
@@ -84,6 +109,7 @@
           return;
         }
         auditState.cat = k || "all";
+        syncEvidenceUrlParams({ category: auditState.cat === "all" ? null : auditState.cat });
         renderAuditList();
         if (isEvidenceLiveMode()) {
           fetchLiveAudit({ append: false });
@@ -124,11 +150,15 @@
       });
     }
     function closeAuditDrawerAndClearUrl() {
+      var dismissedItem = getUrlSelectedItem() || (auditState.selectedSeq ? ("audit:" + auditState.selectedSeq) : "");
+      if (dismissedItem) {
+        markEvidenceDeepLinkDismissed("audit", dismissedItem);
+      }
       pinnedDeepLinkAuditRecord = null;
       setAuditDrawerOpen(false);
       clearUrlSelectedItem();
       renderAuditList();
-      if (isEvidenceLiveMode() && stalePanels.audit && !auditLiveMeta.loading) {
+      if (isEvidenceLiveMode() && stalePanels.audit && !auditLiveMeta.loading && !isEvidenceChatOpen()) {
         stalePanels.audit = false;
         fetchLiveAudit({ append: false, fromPulse: true });
       }
@@ -520,14 +550,22 @@
             ])
           ]),
           mk("div", { className: "wf-track" }, [
-            mk("div", {
-              className: "wf-bar",
-              style: { left: sp.left + "%", width: sp.width + "%", background: sp.color },
-              "data-ut-title": sp.name,
-              "data-ut-val": sp.offset + " · " + sp.status,
-              "data-ut-body": sp.body,
-              "data-ut-tone": spTone
-            })
+            (function () {
+              var rawLeft = Number(sp.left);
+              var clampedLeft = Number.isFinite(rawLeft) ? Math.max(0, Math.min(94, rawLeft)) : 0;
+              var rawWidth = Number(sp.width);
+              var clampedWidth = Number.isFinite(rawWidth)
+                ? Math.max(4, Math.min(rawWidth, Math.max(4, 100 - clampedLeft)))
+                : Math.min(18, Math.max(4, 100 - clampedLeft));
+              return mk("div", {
+                className: "wf-bar",
+                style: { left: clampedLeft + "%", width: clampedWidth + "%", background: sp.color },
+                "data-ut-title": sp.name,
+                "data-ut-val": sp.offset + " · " + sp.status,
+                "data-ut-body": sp.body,
+                "data-ut-tone": spTone
+              });
+            })()
           ]),
           mk("span", { className: "ev-wf-time" }, [
             mk("span", { className: "ev-wf-time-main", text: sp.offset }),
@@ -677,11 +715,12 @@
         mk("span", { text: "이 사건의 원인 분석 보기" }),
         mk("span", { text: "→" })
       ]);
+      var traceTargetLink = resolveTargetCrossLink(tr.target, "");
       linksHost.replaceChildren(
         auditLinkBtn,
         rcaLinkBtn,
-        mk("a", { className: "insp-action-item", href: buildPanelItemUrl("ontology", tr.target || "") }, [
-          mk("span", { text: "영향 리소스 관계도 보기" }),
+        mk("a", { className: "insp-action-item", href: traceTargetLink.href }, [
+          mk("span", { text: traceTargetLink.isRule ? "운영 규칙 카탈로그 보기" : "영향 리소스 관계도 보기" }),
           mk("span", { text: "→" })
         ]),
         mk("button", { type: "button", className: "insp-action-item", "data-open-chat-context": "" }, [
@@ -710,6 +749,7 @@
       traceState.id = e.target.value;
       if (!traceState.id) return;
       setUrlSelectedItem("trace:" + traceState.id);
+      syncEvidenceUrlParams({ span: null, corr: null });
       if (isEvidenceLiveMode()) {
         hydrateEvidencePanel("trace", traceState.id);
         showToast("실행 추적 데이터를 갱신했습니다.");
@@ -778,6 +818,7 @@
         setPanelDeepLinkNotice("trace", null);
         traceLookupResetBtn.hidden = true;
         clearUrlSelectedItem();
+        syncEvidenceUrlParams({ span: null, corr: null, q: null });
         if (isEvidenceLiveMode()) {
           traceState.id = "";
           hydrateEvidencePanel("trace");
@@ -1006,6 +1047,7 @@
       rcaState.filter = "all";
       var searchInput = document.getElementById("evRcaCaseSearch");
       if (searchInput) searchInput.value = "";
+      syncEvidenceUrlParams({ q: null, filter: null });
       renderRca();
     }
 
@@ -1123,6 +1165,7 @@
                 var selEl = document.getElementById("evRcaCaseSelect");
                 if (selEl) selEl.value = k;
                 setUrlSelectedItem("rca:" + k);
+                syncEvidenceUrlParams({ node: null });
                 renderRca();
               }
               return mk("button", {

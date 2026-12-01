@@ -225,6 +225,9 @@
       document.querySelectorAll("[data-doc-insp-pane]").forEach((pane) => {
         pane.hidden = pane.getAttribute("data-doc-insp-pane") !== tabKey;
       });
+      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
+        window.FdaiUrlState.set({ doc_tab: tabKey === "preview" ? null : tabKey });
+      }
     }
 
     document.getElementById("docInspTabs")?.addEventListener("click", (e) => {
@@ -942,6 +945,12 @@
       if (blkListEl) blkListEl.hidden = false;
       if (mdWrapEl) mdWrapEl.hidden = true;
       renderDocBlockList(0);
+      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
+        window.FdaiUrlState.set({
+          doc_mode: doc ? (isFork ? "fork" : "edit") : "new",
+          item: doc ? doc.id : (selGetItem() || null)
+        }, { push: true });
+      }
     }
 
     function closeDocEditor() {
@@ -951,6 +960,9 @@
       const editorPane = document.getElementById("govDocEditorPane");
       if (editorPane) editorPane.hidden = true;
       if (listPane) listPane.hidden = false;
+      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
+        window.FdaiUrlState.set({ doc_mode: null });
+      }
     }
 
     async function commitDocFromEditor() {
@@ -1357,6 +1369,9 @@
       document.querySelectorAll("#govDocWorkbench [data-doc-status-filter]").forEach((b) => {
         b.classList.toggle("is-active", b === btn);
       });
+      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
+        window.FdaiUrlState.set({ doc_status: activeDocStatusFilter === "all" ? null : activeDocStatusFilter }, { push: true });
+      }
       renderDocsTable();
     });
 

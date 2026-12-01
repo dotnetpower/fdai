@@ -404,6 +404,18 @@ pub fn resolve_route_target(raw_path: &str) -> Option<RouteStencilTarget> {
         return resolve_api_target(rest);
     }
 
+    if path.starts_with("/chat/sessions/") {
+        return Some(RouteStencilTarget::PanelPage {
+            panel_id: String::from("command-deck-chat"),
+        });
+    }
+
+    if path == "/agents/deliberations" || path.starts_with("/agents/deliberations/") {
+        return Some(RouteStencilTarget::PanelPage {
+            panel_id: String::from("agent-activity"),
+        });
+    }
+
     if let Some(suffix) = path.strip_prefix("/settings/") {
         let candidate = format!("settings-{suffix}");
         if domains::settings::panel_ids().contains(&candidate.as_str()) {
@@ -503,7 +515,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "roster" | "fleet" => Some("agents"),
                 "pantheon" => Some("pantheon"),
                 "handover" => Some("handover"),
-                "activity" | "agent-activity" => Some("agent-activity"),
+                "activity" | "agent-activity" | "deliberations" => Some("agent-activity"),
                 "skills" => Some("skills"),
                 "capabilities" => Some("capabilities"),
                 _ => None,

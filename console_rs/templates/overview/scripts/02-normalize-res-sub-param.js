@@ -43,20 +43,24 @@
         const activePanel = resolveActivePanelId();
         const sp = new URLSearchParams(location.search || "");
         if (activePanel !== "dashboard-v2") {
-          if (sp.has("sub") || sp.has("subscription") || sp.has("scope")) {
-            window.FdaiUrlState.set({
-              sub: resState.sub && resState.sub !== "all" ? resState.sub : null,
-              subscription: null,
-              scope: null,
-            });
+          const patch = {
+            sub: resState.sub && resState.sub !== "all" ? resState.sub : null,
+            subscription: null,
+            scope: null,
+          };
+          if (activePanel === "cost-governance") {
+            patch.budget = activeCostBudget && activeCostBudget !== "all" ? activeCostBudget : null;
           }
+          window.FdaiUrlState.set(patch);
           return;
         }
+        const curPage = Math.floor(liveResState.offset / Math.max(1, liveResState.limit)) + 1;
         const patch = {
           status: resState.status && resState.status !== "all" ? resState.status : null,
           sub: resState.sub && resState.sub !== "all" ? resState.sub : null,
           type: resState.type && resState.type !== "all" ? resState.type : null,
           q: resState.query && resState.query.trim() ? resState.query.trim() : null,
+          page: curPage > 1 ? String(curPage) : null,
         };
         if (sp.has("subscription")) patch.subscription = null;
         if (sp.has("scope")) patch.scope = null;
@@ -138,8 +142,18 @@
         if (sInp && sInp.value !== resState.query) sInp.value = resState.query;
         syncQuickStatusButtons();
         updateResActiveFilterChip();
-        if (changed) liveResState.offset = 0;
-        return { changed, hasUrlFilter };
+        const hasPage = sp.has("page");
+        if (hasPage) {
+          const parsedPage = Math.max(1, parseInt(sp.get("page") || "1", 10) || 1);
+          const nextOffset = (parsedPage - 1) * liveResState.limit;
+          if (liveResState.offset !== nextOffset) {
+            liveResState.offset = nextOffset;
+            changed = true;
+          }
+        } else if (changed || (resetMissing && liveResState.offset !== 0)) {
+          liveResState.offset = 0;
+        }
+        return { changed, hasUrlFilter: hasUrlFilter || hasPage };
       }
 
       document.querySelectorAll("[data-res-quick]").forEach((btn) => {
@@ -314,6 +328,7 @@
         if (!isLiveModeActive() || resPagingBusy || liveResState.offset <= 0) return;
         resPagingBusy = true;
         liveResState.offset = Math.max(0, liveResState.offset - liveResState.limit);
+        syncResFiltersToUrl();
         try { await hydrateActivePanel("dashboard-v2", { force: true }); } finally { resPagingBusy = false; }
       });
       document.getElementById("ovResNextBtn")?.addEventListener("click", async () => {
@@ -321,6 +336,7 @@
         if (liveResState.offset + liveResState.limit >= liveResState.filteredCount) return;
         resPagingBusy = true;
         liveResState.offset += liveResState.limit;
+        syncResFiltersToUrl();
         try { await hydrateActivePanel("dashboard-v2", { force: true }); } finally { resPagingBusy = false; }
       });
       document.getElementById("ovInspCopyLinkBtn")?.addEventListener("click", async (ev) => {
@@ -703,16 +719,29 @@
         svg.replaceChildren(frag);
       }
 
+      function syncOutcomeFiltersToUrl(usePush) {
+        if (!window.FdaiUrlState || typeof window.FdaiUrlState.set !== "function") return;
+        if (resolveActivePanelId() !== "operating-outcomes") return;
+        window.FdaiUrlState.set({
+          period: outPeriod && outPeriod !== "30d" ? outPeriod : null,
+          domain: outDomain && outDomain !== "all" ? outDomain : null,
+          q: String(outSearch || "").trim() || null,
+        }, { push: Boolean(usePush) });
+      }
+
       document.querySelectorAll("[data-out-period]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          outPeriod = btn.getAttribute("data-out-period") || "30d";
+          const nextPeriod = btn.getAttribute("data-out-period") || "30d";
+          const changed = outPeriod !== nextPeriod;
+          outPeriod = nextPeriod;
           document.querySelectorAll("[data-out-period]").forEach((b) => {
             const on = b === btn;
             b.classList.toggle("is-active", on);
             b.setAttribute("aria-pressed", String(on));
           });
+          syncOutcomeFiltersToUrl(changed);
           if (isLiveModeActive() && resolveActivePanelId() === "operating-outcomes") {
-            hydrateActivePanel("operating-outcomes");
+            hydrateActivePanel("operating-outcomes", { force: true });
           } else {
             renderOutcomeTrend();
           }
@@ -749,6 +778,7 @@
             b.setAttribute("aria-pressed", String(on));
           });
           saveOvViewPrefs({ outDomain });
+          syncOutcomeFiltersToUrl(!wasSameAll);
           updateOutcomeFilterChrome();
           if (isLiveModeActive()) {
             if (liveOutData) {
@@ -773,6 +803,7 @@
       }
       const debouncedOutcomeSearch = ovDebounce(() => {
         updateOutcomeFilterChrome();
+        syncOutcomeFiltersToUrl(false);
         if (isLiveModeActive()) {
           if (liveOutData) applyLiveOutcomes(liveOutData);
         } else {
@@ -789,6 +820,7 @@
           e.target.value = "";
           outSearch = "";
           updateOutcomeFilterChrome();
+          syncOutcomeFiltersToUrl(false);
           if (isLiveModeActive()) {
             if (liveOutData) applyLiveOutcomes(liveOutData);
           } else {
@@ -801,6 +833,7 @@
         if (inp) { inp.value = ""; inp.focus(); }
         outSearch = "";
         updateOutcomeFilterChrome();
+        syncOutcomeFiltersToUrl(false);
         if (isLiveModeActive()) {
           if (liveOutData) applyLiveOutcomes(liveOutData);
         } else {
@@ -819,6 +852,7 @@
           b.setAttribute("aria-pressed", String(on));
         });
         updateOutcomeFilterChrome();
+        syncOutcomeFiltersToUrl(false);
         if (isLiveModeActive()) hydrateActivePanel("operating-outcomes", { force: true });
         else renderOutcomeTrend();
       });
@@ -934,6 +968,7 @@
       document.querySelectorAll("[data-vert-key]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const key = btn.getAttribute("data-vert-key") || "resilience";
+          const changed = activeVerticalKey !== key;
           vertSelectSeq += 1;
           document.querySelectorAll("[data-vert-key]").forEach((b) => {
             const on = b === btn;
@@ -941,7 +976,11 @@
             b.setAttribute("aria-selected", String(on));
             b.setAttribute("aria-pressed", String(on));
           });
-          ovSetSelectedItem(`vertical:${key}`);
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ vertical: key !== "resilience" ? key : null, item: null }, { push: changed });
+          } else {
+            ovSetSelectedItem(`vertical:${key}`);
+          }
           renderVerticalDetail(key, true);
         });
       });
@@ -1199,14 +1238,18 @@
       document.querySelectorAll("[data-llm-range]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const r = btn.getAttribute("data-llm-range") || "30d";
+          const changed = activeLlmRange !== r;
           activeLlmRange = r;
           document.querySelectorAll("[data-llm-range]").forEach((b) => {
             const on = b === btn;
             b.classList.toggle("is-active", on);
             b.setAttribute("aria-pressed", String(on));
           });
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ range: r !== "30d" ? r : null }, { push: changed });
+          }
           if (isLiveModeActive()) {
-            hydrateActivePanel("llm-cost");
+            hydrateActivePanel("llm-cost", { force: true });
           } else {
             renderLlmRange(r);
           }

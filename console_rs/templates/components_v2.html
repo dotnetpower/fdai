@@ -114,7 +114,25 @@
     .cs-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     .v2-skip { position: fixed; left: 10px; top: -64px; z-index: 1200; padding: 8px 14px; border-radius: 6px; background: var(--v2-primary); color: var(--v2-primary-ink); font-size: 13px; font-weight: 700; transition: top 120ms ease; }
     .v2-skip:focus, .v2-skip:focus-visible { top: 8px; }
-    .inline-code, .cs-inline-code { font-family: var(--cs-font-mono); font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--cs-shade); border: 1px solid var(--cs-hairline); color: var(--cs-text); overflow-wrap: anywhere; }
+    .inline-code, .cs-inline-code, .chat-inline-code {
+      display: inline;
+      padding: 0.08em 0.42em;
+      margin: 0 0.08em;
+      border: 1px solid var(--cs-code-inline-border, color-mix(in srgb, var(--cs-text) 12%, transparent));
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-code-inline-bg, color-mix(in srgb, var(--cs-text) 4.8%, var(--cs-card)));
+      color: var(--cs-code-inline-fg, color-mix(in srgb, var(--sig-live-text) 32%, var(--cs-text)));
+      font-family: var(--cs-font-mono);
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+      font-variant-numeric: tabular-nums;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+      overflow-wrap: anywhere;
+      vertical-align: baseline;
+    }
     kbd { display: inline-flex; align-items: center; min-height: 20px; padding: 0 6px; border: 1px solid var(--cs-hairline-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--cs-card); color: var(--cs-text-soft); font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; }
     .mono { font-family: var(--cs-font-mono); font-size: 12px; }
     .v2-eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cs-text-faint); }

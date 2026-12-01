@@ -332,6 +332,9 @@
           } else {
             animateLineageCamera(0.64, 0.50, 3.10, 300);
           }
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "ontology") {
+            window.FdaiUrlState.set({ lin_lod: lod === 1 ? null : String(lod) }, { push: true });
+          }
         });
       });
       document.getElementById("linZoomInBtn")?.addEventListener("click", () => {
@@ -355,6 +358,17 @@
           if (aside && typeof window.fdaiOpenInlineInspector === "function") {
             window.fdaiOpenInlineInspector(aside, ev.currentTarget);
           }
+        }
+      });
+      document.getElementById("linInspCloseBtn")?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const aside = ev.currentTarget.closest(".lin-inspector")
+          || document.querySelector('.panel-view[data-panel-id="ontology"] .lin-inspector, body > .lin-inspector.is-float-open');
+        if (!aside) return;
+        if (typeof window.fdaiCloseInlineInspector === "function") {
+          window.fdaiCloseInlineInspector(aside);
+        } else {
+          aside.classList.remove("is-float-open");
         }
       });
       document.getElementById("linToggleAncestors")?.addEventListener("click", (e) => {
@@ -723,7 +737,14 @@
         if (panel && !panel.dataset.scopeFiltersWired) {
           panel.dataset.scopeFiltersWired = "1";
           document.getElementById("govScopeSearch")?.addEventListener("input", govDebounce(() => { window.__govScopeLimit = 12; window.__govRenderScopeRows?.(); }, 220));
-          document.getElementById("govScopeActionFilter")?.addEventListener("change", () => { window.__govScopeLimit = 12; window.__govRenderScopeRows?.(); });
+          document.getElementById("govScopeActionFilter")?.addEventListener("change", () => {
+            window.__govScopeLimit = 12;
+            const v = document.getElementById("govScopeActionFilter")?.value || "all";
+            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "scope") {
+              window.FdaiUrlState.set({ scope_action: v === "all" ? null : v });
+            }
+            window.__govRenderScopeRows?.();
+          });
         }
         window.__govRenderScopeRows = renderScopeRows;
         renderScopeRows();
@@ -901,7 +922,7 @@
             "data-gnode-lineage": n.resource_group || n.subscription || "—",
             "data-gnode-note": `${dname} · ${rtypeKo}`
           });
-          const left = mkEl("span", { style: "display:inline-flex;align-items:center;gap:6px;min-width:0" });
+          const left = mkEl("span", { className: "tree-node-label-wrap" });
           left.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rtype)), width: "15", height: "15", alt: "" }));
           left.appendChild(mkEl("span", null, truncateAsciiEllipsis(dname, 22)));
           btn.appendChild(left);

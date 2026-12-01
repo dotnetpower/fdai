@@ -126,15 +126,24 @@
       outline: 2px solid var(--sig-live);
       outline-offset: 2px;
     }
-    .inline-code {
+    .inline-code, .cs-inline-code, .chat-inline-code {
+      display: inline;
+      padding: 0.08em 0.42em;
+      margin: 0 0.08em;
+      border: 1px solid var(--cs-code-inline-border, color-mix(in srgb, var(--cs-text) 12%, transparent));
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-code-inline-bg, color-mix(in srgb, var(--cs-text) 4.8%, var(--cs-card)));
+      color: var(--cs-code-inline-fg, color-mix(in srgb, var(--sig-live-text) 32%, var(--cs-text)));
       font-family: var(--cs-font-mono);
-      font-size: 12px;
-      padding: 1px 6px;
-      border-radius: 4px;
-      background: var(--cs-shade);
-      border: 1px solid var(--cs-hairline);
-      color: var(--cs-text);
-      white-space: nowrap;
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+      font-variant-numeric: tabular-nums;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+      overflow-wrap: anywhere;
+      vertical-align: baseline;
     }
 
     /* Shell & Topbar */
@@ -1838,7 +1847,7 @@
                     <span class="status-pill pill-live">중단 조건 ✓</span>
                     <span class="status-pill pill-live">롤백 검증 ✓</span>
                     <span class="status-pill pill-live">Dry-Run ✓</span>
-                    <span class="status-pill pill-human">Var HIL 승인 대기</span>
+                    <span class="status-pill pill-human">담당자 승인 대기</span>
                   </div>
                 </div>
               </div>
@@ -1945,7 +1954,7 @@ az network nic show --name nic-prod-vm-01 \
                 <div class="specimen-title"><span>1. ChangeRiskBadge</span><span class="specimen-src">Standard · Normal · Emergency · Unauthorized</span></div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
                   <span class="status-pill pill-live">Standard · A2 · Auto</span>
-                  <span class="status-pill pill-human">Normal · A3 · Var HIL</span>
+                  <span class="status-pill pill-human">Normal · A3 · 담당자 승인</span>
                   <span class="status-pill pill-sre">Emergency · A3-E · Quorum 2</span>
                   <span class="status-pill pill-sec">Unauthorized · High</span>
                 </div>

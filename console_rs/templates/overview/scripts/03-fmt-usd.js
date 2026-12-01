@@ -288,11 +288,19 @@
           "hil-queue": "/operations/hil-queue",
           "code-security": "/operations/code-security",
           "configuration-baselines": "/operations/configuration-baselines",
+          "alert-quality": "/operations/alert-quality",
+          "conversation-delivery": "/operations/conversation-delivery",
           rules: "/governance/rules",
           ontology: "/governance/ontology",
           "promotion-gates": "/governance/promotion-gates",
+          "blast-radius": "/governance/blast-radius",
           audit: "/evidence/audit",
+          trace: "/evidence/trace",
+          "assurance-twin": "/labs/assurance-twin",
+          "settings-environment": "/settings/environment",
+          "settings-diagnostics": "/settings/diagnostics",
           "settings-integrations": "/settings/integrations",
+          "settings-models": "/settings/models",
         };
         const base = fallbackPaths[panelId] || `/${panelId || "overview"}`;
         const params = new URLSearchParams();
@@ -333,12 +341,39 @@
 
       let lastAppliedDeepLinkKey = "";
       const liveHydratedPanels = new Set();
+      const dismissedOverviewDeepLinks = new Set();
+      let currentHydrationFromPulse = false;
+
+      function isOverviewChatActive() {
+        if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
+        const sb = document.getElementById("fdaiChatSidebar");
+        if (sb && !sb.hidden) return true;
+        try {
+          const sp = new URLSearchParams(location.search || "");
+          const c = (sp.get("chat") || "").trim().toLowerCase();
+          if (c && c !== "0" && c !== "false") return true;
+        } catch (_e) {}
+        return false;
+      }
+
+      function markOverviewDeepLinkDismissed(panelId, itemId) {
+        const pid = panelId || resolveActivePanelId();
+        const item = itemId != null ? String(itemId).trim() : ovGetSelectedItem();
+        if (pid && item) {
+          dismissedOverviewDeepLinks.add(`${pid}::${item}`);
+          if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function") {
+            window.fdaiMarkDeepLinkInspectorDismissed(pid, item);
+          }
+        }
+      }
 
       function applyDeepLinkSelection(panelId, opts) {
         const targetId = ovGetSelectedItem();
         if (!targetId) return false;
         const activePanel = panelId || resolveActivePanelId();
         const fromHydration = Boolean(opts && opts.fromHydration);
+        const fromPulse = Boolean((opts && opts.fromPulse) || currentHydrationFromPulse);
+        if (fromPulse) return false;
         const liveMode = isLiveModeActive();
         if (fromHydration) liveHydratedPanels.add(activePanel);
         if (liveMode && !fromHydration && !liveHydratedPanels.has(activePanel)) {
@@ -346,6 +381,11 @@
         }
         const dedupKey = `${activePanel}::${targetId}::${liveMode ? "live" : "sample"}`;
         if (lastAppliedDeepLinkKey === dedupKey) return true;
+
+        const suppressOverlay = isOverviewChatActive()
+          || dismissedOverviewDeepLinks.has(`${activePanel}::${targetId}`)
+          || (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
+            && window.fdaiIsDeepLinkInspectorSuppressed(activePanel, targetId));
 
         if (activePanel === "dashboard-v2") {
           const list = activeResourceList();
@@ -368,11 +408,13 @@
           if (bandEl) bandEl.open = true;
           const el = Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select], #ovResourceWorkbench [data-res-row-id]"))
             .find((n) => (n.getAttribute("data-res-select") || n.getAttribute("data-res-row-id")) === matched.id);
-          if (el && window.fdaiV4Selection?.focusItemElement) {
-            window.fdaiV4Selection.focusItemElement(el);
-          }
-          if (typeof openResourceInspectorFloat === "function") {
-            openResourceInspectorFloat(el);
+          if (!suppressOverlay) {
+            if (el && window.fdaiV4Selection?.focusItemElement) {
+              window.fdaiV4Selection.focusItemElement(el);
+            }
+            if (typeof openResourceInspectorFloat === "function") {
+              openResourceInspectorFloat(el, { auto: true, source: "deeplink" });
+            }
           }
           lastAppliedDeepLinkKey = dedupKey;
           return true;
@@ -397,6 +439,11 @@
           }
           lastAppliedDeepLinkKey = dedupKey;
           return true;
+        }
+
+        if (suppressOverlay) {
+          lastAppliedDeepLinkKey = dedupKey;
+          return false;
         }
 
         const sec = document.querySelector(`.panel-view[data-panel-id="${activePanel}"]`);
@@ -818,6 +865,7 @@
         liveLlmData = null;
         livePanelResetDone.clear();
         liveHydratedPanels.clear();
+        if (typeof lastPanelDataSig !== "undefined" && lastPanelDataSig) lastPanelDataSig.clear();
         lastAppliedDeepLinkKey = "";
         if (typeof drawerLazyCache !== "undefined" && drawerLazyCache) drawerLazyCache.clear();
         lastHydratedUrl = "";

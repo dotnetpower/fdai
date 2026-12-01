@@ -158,9 +158,9 @@ def test_a_restriction_no_repair_copies_holds_instead_of_answering() -> None:
     ("utterance", "target", "reading"),
     (
         (
-            "bori 관련 리소스 보여줘",
-            ("resource_name_filter", "bori"),
-            (("restricts", "bori"), ("relates", "관련"), ("names", "리소스")),
+            "alpha 관련 리소스 보여줘",
+            ("resource_name_filter", "alpha"),
+            (("restricts", "alpha"), ("relates", "관련"), ("names", "리소스")),
         ),
         ("리소스 목록 보여줘", None, (("names", "리소스"), ("asks", "목록"))),
     ),

@@ -2,8 +2,8 @@
 title: 로컬 개발 빠른 시작
 description: 저장소를 복제한 뒤 FDAI 콘솔 웹, Release Hub, 9개 Pure-Rust 로컬 스택 및 선택적 Docker 데이터 스택을 실행하는 방법을 알아봅니다.
 translation_of: local-development-quickstart.md
-translation_source_sha: c3e223ab76a9655535939f4d1a25b834407a1a8c
-translation_revised: 2026-11-27
+translation_source_sha: 00acc11da90fd757a93b28966fd97cb8222e3bd1
+translation_revised: 2026-11-30
 ---
 
 # 로컬 개발 빠른 시작
@@ -292,4 +292,5 @@ Azure 조회를 활성화해도 로컬 서비스는 루프백 PostgreSQL(`127.0.
 | Entra 등록 및 App Role | [Entra 앱 등록](../runbooks/entra-app-registration-ko.md) |
 | 선택적 비공개 엔드포인트 VPN 접근 | [격리된 개발 접근](../../tools/dev-access/README.md) |
 | Azure 구독 배포 | [배포 빠른 시작](deploy-quickstart-ko.md) |
+| Pure-Rust 콘솔 Azure 호스팅 5종 비교(ACA, App Service Sidecar, VM, ACI) | [Azure에 FDAI 관리 콘솔 배포](azure-console-deployment-ko.md) |
 | 기여 및 검증 작업 흐름 | [기여](../../CONTRIBUTING.md) |

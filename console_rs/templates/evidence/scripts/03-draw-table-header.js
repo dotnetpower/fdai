@@ -876,7 +876,14 @@
       return rows;
     }
 
-    function setAuditDrawerOpen(open) {
+    function setAuditDrawerOpen(open, opts) {
+      opts = opts || {};
+      if (open && opts.autoDeepLink) {
+        var checkItem = opts.itemId || getUrlSelectedItem() || (auditState.selectedSeq ? ("audit:" + auditState.selectedSeq) : "");
+        if (!isEvidenceDeepLinkAutoOpenAllowed("audit", checkItem, opts)) {
+          return false;
+        }
+      }
       var wasOpen = !!auditState.drawerOpen;
       auditState.drawerOpen = !!open;
       var dr = document.getElementById("evAuditDrawer");
@@ -898,9 +905,14 @@
         if (closeBtn) {
           try { closeBtn.focus({ preventScroll: true }); } catch (_e) { closeBtn.focus(); }
         }
-      } else if (!auditState.drawerOpen && wasOpen && lastAuditFocusEl && lastAuditFocusEl.isConnected) {
-        try { lastAuditFocusEl.focus({ preventScroll: true }); } catch (_e) {}
-        lastAuditFocusEl = null;
+      } else if (!auditState.drawerOpen && wasOpen) {
+        if (activeEvidencePanelId() === "audit" && parseDeepLinkItem("audit", getUrlSelectedItem())) {
+          syncEvidenceUrlParams({ item: null });
+        }
+        if (lastAuditFocusEl && lastAuditFocusEl.isConnected) {
+          try { lastAuditFocusEl.focus({ preventScroll: true }); } catch (_e) {}
+          lastAuditFocusEl = null;
+        }
       }
     }
 
@@ -974,7 +986,9 @@
 
       var lineageLink = document.getElementById("evAuditOpenLineage");
       if (lineageLink) {
-        lineageLink.href = buildPanelItemUrl("ontology", rec.target || "");
+        var targetLink = resolveTargetCrossLink(rec.target, rec.ruleId);
+        lineageLink.href = targetLink.href;
+        lineageLink.textContent = evTr(targetLink.label);
       }
       var hilLink = document.getElementById("evAuditOpenHil");
       if (hilLink) {
@@ -1364,7 +1378,7 @@
               "data-ut-tone": "neutral"
             }, [
               mk("img", { src: safeAssetSrc(r.targetIcon || "/azure-icons/monitor.svg"), alt: "", "aria-hidden": "true" }),
-              targetDisplay
+              mk("span", { text: targetDisplay })
             ])
           ]),
           mk("td", null, [mk("span", { className: "aud-auth-pill", text: r.mode })]),
@@ -1387,6 +1401,7 @@
         var seq = Number(tr.getAttribute("data-audit-seq"));
         if (!Number.isFinite(seq)) return;
         auditState.selectedSeq = seq;
+        clearEvidenceDeepLinkDismissed("audit", "audit:" + seq);
         setAuditDrawerOpen(true);
         setUrlSelectedItem("audit:" + seq);
         renderAuditList();

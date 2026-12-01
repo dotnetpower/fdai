@@ -1,4 +1,25 @@
+    function parseDelibPathSessionId() {
+      const m = (location.pathname || "").match(/^\/agents\/deliberations\/([^/?#]+)\/?$/i);
+      return m ? decodeURIComponent(m[1]) : "";
+    }
+
+    function isDelibPathLocation() {
+      return /^\/agents\/deliberations(?:\/[^/?#]+)?\/?$/i.test(location.pathname || "");
+    }
+
+    function isDelibCanonicalRouteSupported() {
+      if (isDelibPathLocation()) return true;
+      const boot = window.__FDAI_V4_BOOTSTRAP__;
+      return Boolean(
+        boot && (
+          boot.deliberationCanonicalRoutes
+          || (boot.extra && boot.extra.deliberationCanonicalRoutes)
+        )
+      );
+    }
+
     function activePanelId() {
+      if (isDelibPathLocation()) return "agent-activity";
       if (typeof window.fdaiResolvePanelFromLocation === "function") {
         const resolved = window.fdaiResolvePanelFromLocation();
         if (resolved && PANEL_API_MAP[resolved]) return resolved;
@@ -8,6 +29,53 @@
       const parts = (location.pathname || "").replace(/\/+$/, "").split("/").filter(Boolean);
       if (parts[0] === "agents" && parts[1] && PANEL_API_MAP[parts[1]]) return parts[1];
       return "agents";
+    }
+
+    function syncAgentUrlParams(patch, opts) {
+      const options = opts || {};
+      try {
+        const url = new URL(location.href);
+        if (options.pathname) {
+          url.pathname = options.pathname;
+        }
+        Object.entries(patch || {}).forEach(([k, v]) => {
+          if (v == null || v === "" || v === "all" || v === false) {
+            url.searchParams.delete(k);
+          } else {
+            url.searchParams.set(k, String(v));
+          }
+        });
+        const nextUrl = `${url.pathname}${url.search}`;
+        const curUrl = `${location.pathname}${location.search}`;
+        if (nextUrl === curUrl) return;
+        const panelId = activePanelId();
+        if (options.push) {
+          history.pushState({ panelId }, "", nextUrl);
+        } else {
+          history.replaceState({ panelId }, "", nextUrl);
+        }
+      } catch (_e) {}
+    }
+
+    function syncDelibUrl(sessionId, opts) {
+      const options = opts || {};
+      const cleanId = String(sessionId || "").trim();
+      const useCanonicalPath = isDelibCanonicalRouteSupported();
+      const patch = Object.assign({}, options.extra || {});
+      if (useCanonicalPath) {
+        const nextPath = cleanId
+          ? `/agents/deliberations/${encodeURIComponent(cleanId)}`
+          : "/agents/deliberations";
+        patch.view = null;
+        patch.tab = null;
+        patch.delib = null;
+        syncAgentUrlParams(patch, { pathname: nextPath, push: Boolean(options.push) });
+      } else {
+        patch.view = "deliberations";
+        patch.tab = null;
+        patch.delib = cleanId || null;
+        syncAgentUrlParams(patch, { pathname: "/agents/agent-activity", push: Boolean(options.push) });
+      }
     }
 
     const Sel = {
@@ -59,8 +127,23 @@
         if (api && typeof api.buildItemUrl === "function") {
           return api.buildItemUrl(panelId, itemId, extra);
         }
-        const qs = itemId ? `?item=${encodeURIComponent(String(itemId))}` : "";
-        return `/${panelId}${qs}`;
+        const canonicalFallback = {
+          "hil-queue": "/operations/hil-queue",
+          approvals: "/operations/hil-queue",
+          audit: "/evidence/audit",
+          trace: "/evidence/trace",
+          rules: "/governance/rules",
+          ontology: "/governance/ontology",
+          "promotion-gates": "/governance/promotion-gates",
+          deliberations: "/agents/agent-activity?view=deliberations"
+        };
+        const base = canonicalFallback[panelId] || `/${panelId}`;
+        const url = new URL(base, location.origin);
+        if (itemId) url.searchParams.set("item", String(itemId));
+        Object.entries(extra || {}).forEach(([key, value]) => {
+          if (value != null && value !== "") url.searchParams.set(key, String(value));
+        });
+        return `${url.pathname}${url.search}`;
       },
       copyLink(panelId, itemId, label, triggerBtn) {
         const rel = this.buildUrl(panelId, itemId);
@@ -518,10 +601,53 @@
       );
     }
 
+    function isInteractiveOverlayOrInputBusy() {
+      if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
+      const chatSb = document.getElementById("fdaiChatSidebar");
+      if (chatSb && !chatSb.hidden) return true;
+      const dr = document.getElementById("fdaiDrawerBackdrop");
+      if (dr && !dr.hidden) return true;
+      const ddr = document.getElementById("delibDrawerBackdrop");
+      if (ddr && !ddr.hidden) return true;
+      const fdr = document.getElementById("fdaiFloatDrawer");
+      if (fdr && !fdr.hidden) return true;
+      if (document.querySelector(".wb-col-inspector.is-float-open")) return true;
+      const dwb = document.getElementById("delibWorkbench");
+      if (dwb && dwb.classList.contains("is-brief-force-open")) return true;
+      const ae = document.activeElement;
+      if (ae && ae instanceof HTMLElement) {
+        const tag = ae.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ae.isContentEditable) return true;
+      }
+      return false;
+    }
+
+    function shouldSuppressAutoInspector(panelId, itemId, opts) {
+      if (opts && (opts.fromPulse === true || opts.source === "background")) return true;
+      if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
+      const chatSb = document.getElementById("fdaiChatSidebar");
+      if (chatSb && !chatSb.hidden) return true;
+      try {
+        const sp = new URLSearchParams(location.search || "");
+        if (sp.has("chat")) return true;
+      } catch (_e) {}
+      if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
+          && window.fdaiIsDeepLinkInspectorSuppressed(panelId, itemId)) {
+        return true;
+      }
+      return false;
+    }
+
     let lastAgentDrawerTrigger = null;
     function closeSafeAgentDrawer(opts) {
       const bd = document.getElementById("fdaiDrawerBackdrop");
       if (!bd || bd.hidden) return;
+      const closedAgent = bd.getAttribute("data-drawer-agent") || "";
+      const closedObj = closedAgent ? AGENT_MAP[closedAgent] : null;
+      if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function") {
+        const tok = (closedObj && closedObj.id) || Sel.get() || closedAgent;
+        if (tok) window.fdaiMarkDeepLinkInspectorDismissed("agents", tok);
+      }
       bd.hidden = true;
       bd.removeAttribute("data-drawer-agent");
       if (!opts || opts.clearSelection !== false) {
@@ -540,6 +666,9 @@
 
     function openSafeAgentDrawer(a, opts) {
       if (!a) return;
+      if (opts && (opts.auto === true || opts.fromPulse === true || opts.source === "deeplink")) {
+        if (shouldSuppressAutoInspector("agents", a.id || a.name, opts)) return;
+      }
       lastAgentDrawerTrigger = (opts && opts.triggerEl instanceof HTMLElement)
         ? opts.triggerEl
         : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -789,10 +918,14 @@
       return body;
     }
 
-    function openDomainInspector(inspId, triggerEl) {
+    function openDomainInspector(inspId, triggerEl, opts) {
       const aside = document.getElementById(inspId);
-      if (aside && typeof window.fdaiOpenInlineInspector === "function") {
-        window.fdaiOpenInlineInspector(aside, triggerEl);
+      if (!aside) return;
+      if (opts && (opts.auto === true || opts.fromPulse === true || opts.source === "deeplink")) {
+        if (shouldSuppressAutoInspector(opts.panel || activePanelId(), opts.item, opts)) return;
+      }
+      if (typeof window.fdaiOpenInlineInspector === "function") {
+        window.fdaiOpenInlineInspector(aside, triggerEl, opts);
       }
     }
 

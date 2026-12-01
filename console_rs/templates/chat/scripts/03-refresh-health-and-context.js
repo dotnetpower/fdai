@@ -16,15 +16,35 @@
         }
         renderSampleSessions();
         if (turnsContainerEl && !turnsContainerEl.children.length) {
-          selectSampleScenario(getSampleScenarios()[0]);
+          const sp = new URLSearchParams(window.location.search || "");
+          const requestedSample = sp.get("sample") || "";
+          const scenarios = getSampleScenarios();
+          const matched = scenarios.find((s) => s.id === requestedSample) || scenarios[0];
+          selectSampleScenario(matched, { fromHistory: true });
         }
         return;
       }
 
+      const nowMs = Date.now();
+      if (
+        !forceRefresh &&
+        state.lastContext &&
+        state.contextSignature &&
+        nowMs - state.lastHealthRefreshAt < LIVE_PULSE_COOLDOWN_MS &&
+        state.lastHealthNode === state.selectedNode
+      ) {
+        return;
+      }
+      state.lastHealthRefreshAt = nowMs;
+      state.lastHealthNode = state.selectedNode;
+
       const myCtxSeq = ++state.contextLoadSeq;
       if (sampleBarEl) sampleBarEl.hidden = true;
-      if (readinessGridEl) readinessGridEl.setAttribute("aria-busy", "true");
-      if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = true;
+      const showBusyChrome = Boolean(forceRefresh || !state.lastContext);
+      if (showBusyChrome) {
+        if (readinessGridEl) readinessGridEl.setAttribute("aria-busy", "true");
+        if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = true;
+      }
       try {
         const fetchOpt = { force: Boolean(forceRefresh) };
         const requestedNode = state.selectedNode;
@@ -128,17 +148,28 @@
 
     async function copySessionDeepLink(triggerBtn) {
       const url = new URL(window.location.href);
-      if (state.activeSessionId) {
-        url.pathname = "/chat/sessions/" + encodeURIComponent(decodeSessionDeepId(state.activeSessionId));
+      const hasPersistedTurns = Boolean(turnsContainerEl && turnsContainerEl.children.length > 0);
+      const cleanSid = sanitizeSessionPathId(state.activeSessionId);
+      if (cleanSid && hasPersistedTurns) {
+        url.pathname = "/chat/sessions/" + encodeURIComponent(cleanSid);
         url.searchParams.delete("item");
         url.searchParams.delete("session");
+      } else {
+        url.pathname = "/chat";
+        url.searchParams.delete("item");
+        url.searchParams.delete("session");
+        url.hash = "";
       }
       const textToCopy = url.toString();
       try {
         if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") throw new Error("Clipboard API unavailable");
         await navigator.clipboard.writeText(textToCopy);
         if (triggerBtn) triggerBtn.classList.add("is-active");
-        showMicroToast("대화 고유 URL(/chat/sessions/…)을 복사했습니다");
+        showMicroToast(
+          cleanSid && hasPersistedTurns
+            ? "대화 고유 URL(/chat/sessions/…)을 복사했습니다"
+            : "새 대화이므로 기본 채팅 URL(/chat)을 복사했습니다",
+        );
         setTimeout(() => {
           if (triggerBtn) triggerBtn.classList.remove("is-active");
         }, 1600);
@@ -161,10 +192,12 @@
 
     modeSelectEl?.addEventListener("change", () => {
       saveChatPrefs();
+      syncChatUrlState({ mode: modeSelectEl.value === "operator" ? null : modeSelectEl.value }, { push: false });
       showMicroToast("답변 방식: " + (modeSelectEl.value === "discussion" ? "다중 관점 토론" : "단일 요약"));
     });
     tierSelectEl?.addEventListener("change", () => {
       saveChatPrefs();
+      syncChatUrlState({ tier: tierSelectEl.value === "auto" ? null : tierSelectEl.value }, { push: false });
       const labels = { auto: "자동 (자료 우선)", t1: "빠른 요약", t2: "심층 분석" };
       showMicroToast("분석 깊이: " + (labels[tierSelectEl.value] || tierSelectEl.value));
     });
@@ -172,41 +205,53 @@
 
     document.getElementById("cdToggleLeftBtn")?.addEventListener("click", (ev) => {
       if (window.innerWidth <= 820) {
-        workspaceEl?.classList.toggle("left-open-mobile");
+        const opened = workspaceEl?.classList.toggle("left-open-mobile");
         workspaceEl?.classList.remove("right-open-mobile");
         syncMobileScrim();
+        syncChatUrlState({ hist: opened ? "1" : null, insp_open: null }, { push: false });
       } else {
         const collapsed = workspaceEl?.classList.toggle("left-collapsed");
         ev.currentTarget.setAttribute("aria-pressed", String(!collapsed));
         saveChatPrefs();
+        syncChatUrlState({ hist: collapsed ? "0" : null }, { push: false });
       }
     });
 
     document.getElementById("cdToggleRightBtn")?.addEventListener("click", (ev) => {
       if (window.innerWidth <= 1280) {
-        workspaceEl?.classList.toggle("right-open-mobile");
+        const opened = workspaceEl?.classList.toggle("right-open-mobile");
         workspaceEl?.classList.remove("left-open-mobile");
         syncMobileScrim();
+        syncChatUrlState({ insp_open: opened ? "1" : null, hist: null }, { push: false });
       } else {
         const collapsed = workspaceEl?.classList.toggle("right-collapsed");
         ev.currentTarget.setAttribute("aria-pressed", String(!collapsed));
         saveChatPrefs();
+        syncChatUrlState({ insp_open: collapsed ? "0" : null }, { push: false });
       }
     });
 
-    closeLeftOverlayBtnEl?.addEventListener("click", () => closeMobileOverlays(true));
+    closeLeftOverlayBtnEl?.addEventListener("click", () => {
+      closeMobileOverlays(true);
+      syncChatUrlState({ hist: null }, { push: false });
+    });
     closeRightOverlayBtnEl?.addEventListener("click", () => {
       if (window.innerWidth <= 1280) {
         closeMobileOverlays(true);
+        syncChatUrlState({ insp_open: null }, { push: false });
       } else {
         workspaceEl?.classList.add("right-collapsed");
         syncOverlayAccessibility();
         saveChatPrefs();
+        syncChatUrlState({ insp_open: "0" }, { push: false });
         inputEl?.focus();
       }
     });
 
-    mobileScrimEl?.addEventListener("click", () => closeMobileOverlays(true));
+    mobileScrimEl?.addEventListener("click", () => {
+      closeMobileOverlays(true);
+      if (window.innerWidth <= 1280) syncChatUrlState({ insp_open: null, hist: null }, { push: false });
+    });
 
     function scopeMatchKey(value) {
       return String(value || "").trim().replace(/^rg:/i, "").toLowerCase();
@@ -262,31 +307,39 @@
       if (!options.some((s) => s.id === state.selectedNode)) {
         options.push({ id: state.selectedNode, label: state.selectedScopeLabel || state.selectedNode });
       }
-      select.replaceChildren(...options.map((s) => {
-        const option = el("option", "", s.label);
-        option.value = s.id;
-        return option;
-      }));
-      select.value = state.selectedNode;
+      const nextSig = JSON.stringify(options.map((s) => [s.id, s.label]));
+      if (nextSig !== state.scopeSelectSig || select.options.length !== options.length) {
+        state.scopeSelectSig = nextSig;
+        select.replaceChildren(...options.map((s) => {
+          const option = el("option", "", s.label);
+          option.value = s.id;
+          return option;
+        }));
+      }
+      if (select.value !== state.selectedNode) select.value = state.selectedNode;
     }
 
     function setChatScope(scopeValue, labelOverride, syncUrl) {
       const clean = String(scopeValue || "").trim();
       const isAll = !clean || ["active-scope", "all"].includes(clean.toLowerCase());
       const resolved = isAll ? { id: "active-scope", label: "" } : resolveChatScope(clean);
+      const prevNode = state.selectedNode;
+      const prevLabel = state.selectedScopeLabel;
       state.selectedNode = resolved.id;
       state.selectedScopeLabel = isAll ? "" : labelOverride || resolved.label;
+      const scopeChanged = prevNode !== state.selectedNode || prevLabel !== state.selectedScopeLabel;
       const friendlyLabel = isAll
         ? "전체 관측 범위"
         : shortResourceId(state.selectedScopeLabel);
       state.contextLabel = "AI 채팅 · " + friendlyLabel;
-      if (scopeLabelEl) scopeLabelEl.textContent = friendlyLabel;
+      if (scopeLabelEl && scopeLabelEl.textContent !== friendlyLabel) scopeLabelEl.textContent = friendlyLabel;
       if (inboundContextBarEl && inboundContextTextEl) {
         if (isAll) {
-          inboundContextBarEl.hidden = true;
+          if (!inboundContextBarEl.hidden) inboundContextBarEl.hidden = true;
         } else {
-          inboundContextTextEl.textContent = "연결된 조회 범위: " + friendlyLabel;
-          inboundContextBarEl.hidden = false;
+          const nextInboundText = "연결된 조회 범위: " + friendlyLabel;
+          if (inboundContextTextEl.textContent !== nextInboundText) inboundContextTextEl.textContent = nextInboundText;
+          if (inboundContextBarEl.hidden) inboundContextBarEl.hidden = false;
         }
       }
       if (syncUrl) {
@@ -307,8 +360,10 @@
           showMicroToast("조회 범위 주소를 갱신하지 못했습니다");
         }
       }
-      state.contextSignature = "";
-      syncQuickCrossLinks(state.lastEvidence?.citations || []);
+      if (scopeChanged) {
+        state.contextSignature = "";
+        syncQuickCrossLinks(state.lastEvidence?.citations || []);
+      }
       syncChatScopeSelect();
     }
 
@@ -319,22 +374,113 @@
       inputEl?.focus();
     });
 
-    function applyInboundQueryParams() {
+    function applyInboundQueryParams(opts) {
+      const fromHistory = Boolean(opts && opts.fromHistory);
       const sp = new URLSearchParams(window.location.search || "");
       const inboundScope =
         sp.get("context") || sp.get("scope") || sp.get("subscription") || sp.get("node") || "";
       const inboundLabel = sp.get("context_label") || sp.get("label") || "";
       setChatScope(inboundScope, inboundLabel, false);
-      const inboundPrompt = (sp.get("prompt") || sp.get("q") || "").trim();
-      if (inboundPrompt && inputEl) {
-        inputEl.value = inboundPrompt;
-        autoGrowTextarea();
-        syncSendButtonEmptyState();
-        if (inboundContextBarEl && inboundContextTextEl && inboundContextBarEl.hidden) {
-          inboundContextTextEl.textContent = "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.";
-          inboundContextBarEl.hidden = false;
+
+      // 1. Right inspector tab (?insp=evidence|context|lineage)
+      const urlInsp = (sp.get("insp") || "").trim();
+      if (VALID_INSP_TABS.has(urlInsp)) {
+        activateInspectorTab(urlInsp, { skipSave: true, syncUrl: false });
+      } else if (fromHistory) {
+        activateInspectorTab("evidence", { skipSave: true, syncUrl: false });
+      }
+
+      // 2. Right inspector & left history rail open/collapsed (?insp_open=0|1, ?hist=0|1)
+      const urlInspOpen = sp.get("insp_open");
+      if (urlInspOpen === "0" || urlInspOpen === "1") {
+        if (window.innerWidth <= 1280) {
+          workspaceEl?.classList.toggle("right-open-mobile", urlInspOpen === "1");
+          if (urlInspOpen === "1") workspaceEl?.classList.remove("left-open-mobile");
+          syncMobileScrim();
+        } else {
+          workspaceEl?.classList.toggle("right-collapsed", urlInspOpen === "0");
+          syncOverlayAccessibility();
+        }
+      } else if (fromHistory) {
+        if (window.innerWidth <= 1280) {
+          workspaceEl?.classList.remove("right-open-mobile");
+          syncMobileScrim();
+        } else {
+          workspaceEl?.classList.remove("right-collapsed");
+          syncOverlayAccessibility();
         }
       }
+
+      const urlHist = sp.get("hist");
+      if (urlHist === "0" || urlHist === "1") {
+        if (window.innerWidth <= 820) {
+          workspaceEl?.classList.toggle("left-open-mobile", urlHist === "1");
+          if (urlHist === "1") workspaceEl?.classList.remove("right-open-mobile");
+          syncMobileScrim();
+        } else {
+          workspaceEl?.classList.toggle("left-collapsed", urlHist === "0");
+          syncOverlayAccessibility();
+        }
+      } else if (fromHistory) {
+        if (window.innerWidth <= 820) {
+          workspaceEl?.classList.remove("left-open-mobile");
+          syncMobileScrim();
+        } else {
+          workspaceEl?.classList.remove("left-collapsed");
+          syncOverlayAccessibility();
+        }
+      }
+
+      // 3. Left history category filter (?filter=all|user|incidents|governance) & search (?search=)
+      const prevFilter = state.activeFilter;
+      const prevSearch = state.searchQuery;
+      const rawFilter = (sp.get("filter") || "").trim();
+      const nextFilter = VALID_FILTERS.has(rawFilter) ? rawFilter : "all";
+      if (rawFilter || fromHistory) {
+        state.activeFilter = nextFilter;
+        document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
+          p.classList.toggle("is-active", (p.getAttribute("data-filter") || "all") === nextFilter);
+        });
+      }
+      const hasSearchParam = sp.has("search");
+      const nextSearch = hasSearchParam ? String(sp.get("search") || "").trim() : "";
+      if (hasSearchParam || fromHistory) {
+        state.searchQuery = nextSearch;
+        if (sessionSearchEl && sessionSearchEl.value !== nextSearch) {
+          sessionSearchEl.value = nextSearch;
+        }
+      }
+
+      // 4. Response mode (?mode=operator|discussion) & analysis depth (?tier=auto|t1|t2)
+      const urlMode = (sp.get("mode") || "").trim();
+      if (modeSelectEl) {
+        if (VALID_MODES.has(urlMode)) modeSelectEl.value = urlMode;
+        else if (fromHistory) modeSelectEl.value = "operator";
+      }
+      const urlTier = (sp.get("tier") || "").trim();
+      if (tierSelectEl) {
+        if (VALID_TIERS.has(urlTier)) tierSelectEl.value = urlTier;
+        else if (fromHistory) tierSelectEl.value = "auto";
+      }
+
+      // 5. Inbound external prompt handoff (?prompt= or ?q=)
+      if (!fromHistory) {
+        const inboundPrompt = (sp.get("prompt") || sp.get("q") || "").trim();
+        if (inboundPrompt && inputEl) {
+          inputEl.value = inboundPrompt;
+          autoGrowTextarea();
+          syncSendButtonEmptyState();
+          if (inboundContextBarEl && inboundContextTextEl && inboundContextBarEl.hidden) {
+            inboundContextTextEl.textContent = "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.";
+            inboundContextBarEl.hidden = false;
+          }
+        }
+      }
+
+      return {
+        filterOrSearchChanged: prevFilter !== state.activeFilter || prevSearch !== state.searchQuery,
+        sampleId: (sp.get("sample") || "").trim(),
+      };
     }
 
     function syncScopeFromUrlOrEvent(detail) {
@@ -342,10 +488,13 @@
       const params = src.params && typeof src.params === "object" ? src.params : src;
       const nextScope =
         params.context || params.scope || params.subscription || params.node || params.resourceId || params.id || "";
+      const hasExplicitScopeKey =
+        "context" in params || "scope" in params || "subscription" in params || "node" in params || "resourceId" in params || "id" in params;
+      if (!nextScope && !hasExplicitScopeKey && state.selectedNode === "active-scope") return;
       if (!nextScope && !src.params) return;
       const previous = state.selectedNode;
       setChatScope(nextScope, params.context_label || params.label || params.name || "", false);
-      if (previous !== state.selectedNode && isLiveMode()) refreshHealthAndContext();
+      if (previous !== state.selectedNode && isLiveMode() && !isUserInteractingInChat()) refreshHealthAndContext();
     }
 
     document.getElementById("cdScopeBtn")?.addEventListener("click", () => {
@@ -414,10 +563,12 @@
     document.getElementById("cdFilterPills")?.addEventListener("click", (ev) => {
       const pill = ev.target instanceof Element ? ev.target.closest("[data-filter]") : null;
       if (!pill) return;
-      state.activeFilter = pill.getAttribute("data-filter") || "all";
+      const nextFilter = pill.getAttribute("data-filter") || "all";
+      state.activeFilter = VALID_FILTERS.has(nextFilter) ? nextFilter : "all";
       document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
         p.classList.toggle("is-active", p === pill);
       });
+      syncChatUrlState({ filter: state.activeFilter === "all" ? null : state.activeFilter }, { push: true });
       loadSessions(true);
     });
 
@@ -425,7 +576,10 @@
     sessionSearchEl?.addEventListener("input", () => {
       state.searchQuery = (sessionSearchEl.value || "").trim();
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => loadSessions(true), 220);
+      searchTimer = setTimeout(() => {
+        syncChatUrlState({ search: state.searchQuery || null }, { push: false });
+        loadSessions(true);
+      }, 220);
     });
 
     welcomeHeroEl?.addEventListener("click", (ev) => {
@@ -668,10 +822,12 @@
         if (window.innerWidth <= 820) {
           workspaceEl?.classList.add("left-open-mobile");
           syncMobileScrim();
+          syncChatUrlState({ hist: "1" }, { push: false });
         } else if (workspaceEl?.classList.contains("left-collapsed")) {
           workspaceEl.classList.remove("left-collapsed");
           document.getElementById("cdToggleLeftBtn")?.setAttribute("aria-pressed", "true");
           saveChatPrefs();
+          syncChatUrlState({ hist: null }, { push: false });
         }
         sessionSearchEl?.focus();
         sessionSearchEl?.select();
@@ -735,13 +891,38 @@
     window.addEventListener("fdai:live-pulse", (ev) => {
       if (!isLiveMode() || document.visibilityState === "hidden") return;
       const pulse = ev.detail || (window.fdaiV4Live && window.fdaiV4Live.getLastPulse && window.fdaiV4Live.getLastPulse());
-      if (pulse && pulse.measurement_status === "measured") {
-        if (state.streaming || welcomeHeroEl?.hidden) {
-          state.lastWelcomeSummary = pulse;
-          return;
-        }
-        applyMetricsToWelcome(pulse, { silent: true });
+      if (!pulse || pulse.measurement_status !== "measured") return;
+
+      // Always merge finite KPI metrics into memory without clobbering existing measured values
+      // (delta-only pulses such as { delta_audit: 5, delta_watermark: 3 } have no KPI counts).
+      const merged = mergeWelcomeMetrics(state.lastWelcomeSummary, pulse);
+      state.lastWelcomeSummary = merged;
+
+      const kpiSig = JSON.stringify([
+        merged.ontology_resources_total ?? null,
+        merged.incidents_total ?? merged.open_incidents ?? null,
+        merged.hil_pending ?? null,
+        merged.audits_total ?? null,
+      ]);
+
+      // Never disrupt active session view (/chat/sessions/<id>), turns, scroll, inspector,
+      // typing/streaming, open drawers/modals, or slash popover on background SSE pulses.
+      const onActiveThread = Boolean(
+        (turnsContainerEl && turnsContainerEl.children.length > 0) ||
+        welcomeHeroEl?.hidden ||
+        /^\/chat\/sessions\//.test(window.location.pathname || ""),
+      );
+      if (onActiveThread || isUserInteractingInChat()) {
+        return;
       }
+
+      // Data-signature dedup + cooldown guard for idle /chat welcome KPI pills only.
+      const nowMs = Date.now();
+      if (kpiSig === state.lastLivePulseSig) return;
+      if (nowMs - state.lastLivePulseAt < LIVE_PULSE_COOLDOWN_MS) return;
+      state.lastLivePulseSig = kpiSig;
+      state.lastLivePulseAt = nowMs;
+      applyMetricsToWelcome(merged, { silent: true });
     });
 
     function cleanupActiveResources() {
@@ -859,6 +1040,10 @@
       if (!isLiveMode() || state.streaming) return;
       const targetId = inboundSessionId();
       if (!targetId) return;
+      const expectedPath = "/chat/sessions/" + encodeURIComponent(targetId);
+      if (window.location.pathname !== expectedPath) {
+        syncChatSessionPath(targetId, { push: false, hash: INITIAL_CHAT_HASH });
+      }
       const alreadyRendered = targetId === state.activeSessionId && Boolean(turnsContainerEl && turnsContainerEl.children.length > 0);
       if (alreadyRendered) return;
       const match = state.sessions.find((s) => String(s.id) === targetId);
@@ -866,10 +1051,26 @@
     }
 
     function handleHistoryRestore() {
+      const nowMs = Date.now();
+      const curHref = String(window.location.href || "");
+      if (curHref === state.lastHistoryRestoreUrl && nowMs - state.lastHistoryRestoreAt < 150) {
+        return;
+      }
+      state.lastHistoryRestoreUrl = curHref;
+      state.lastHistoryRestoreAt = nowMs;
       const previousScope = state.selectedNode;
-      applyInboundQueryParams();
-      if (!isLiveMode()) return;
+      const delta = applyInboundQueryParams({ fromHistory: true }) || {};
+      syncActiveFilterBar();
+      if (!isLiveMode()) {
+        if (delta.filterOrSearchChanged) renderSampleSessions();
+        if (delta.sampleId) {
+          const match = getSampleScenarios().find((sc) => sc.id === delta.sampleId);
+          if (match && state.activeSessionId !== match.id) selectSampleScenario(match, { fromHistory: true });
+        }
+        return;
+      }
       if (previousScope !== state.selectedNode) refreshHealthAndContext();
+      if (delta.filterOrSearchChanged) loadSessions(true);
       const targetId = inboundSessionId();
       if (!targetId) {
         if ((turnsContainerEl && turnsContainerEl.children.length > 0) || !String(state.activeSessionId || "").startsWith("conv-")) {
@@ -877,10 +1078,15 @@
         }
         return;
       }
+      if (targetId === state.activeSessionId && turnsContainerEl && turnsContainerEl.children.length > 0) {
+        scrollToTurnHashIfPresent();
+        return;
+      }
       restoreInboundSession();
     }
 
     window.addEventListener("popstate", handleHistoryRestore);
+    window.addEventListener("hashchange", () => scrollToTurnHashIfPresent());
     window.addEventListener("fdai:selectionchange", (ev) => {
       if (ev?.detail?.source === "popstate") handleHistoryRestore();
     });
@@ -921,7 +1127,7 @@
         renderSampleSessions();
         const activeSample = getSampleScenarios().find((sc) => sc.id === state.activeSessionId) || getSampleScenarios()[0];
         if (activeSample && turnsContainerEl && turnsContainerEl.children.length) {
-          selectSampleScenario(activeSample);
+          selectSampleScenario(activeSample, { fromHistory: true });
         }
       }
       document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);

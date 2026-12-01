@@ -1401,6 +1401,22 @@
         const nextView = btn.getAttribute("data-act-view") || "swimlane";
         const wasSame = actState.view === nextView;
         actState.view = nextView;
+        if (nextView === "deliberations") {
+          syncDelibUrl(delibState.selectedId, { push: !wasSame });
+        } else {
+          syncAgentUrlParams(
+            {
+              view: nextView === "swimlane" ? null : nextView,
+              tab: null,
+              delib: null,
+              dtab: null,
+              cad: null,
+              calib: null,
+              dq: null
+            },
+            { pathname: "/agents/agent-activity", push: !wasSame }
+          );
+        }
         renderActivityPanel();
         const paneMap = {
           swimlane: document.getElementById("actPaneSwimlane"),
@@ -1481,6 +1497,7 @@
     });
     document.getElementById("actAgentSelect")?.addEventListener("change", (e) => {
       actState.agent = e.target.value || "all";
+      syncAgentUrlParams({ agent: actState.agent });
       actState.visibleLimit = 20;
       actState.logVisibleLimit = 40;
       Shimmer.bg(document.getElementById("actViewStatus"), 850);
@@ -1492,6 +1509,7 @@
     });
     document.getElementById("actCorrSelect")?.addEventListener("change", (e) => {
       actState.corrFilter = e.target.value || "all";
+      syncAgentUrlParams({ corr: actState.corrFilter });
       actState.visibleLimit = 20;
       if (actState.corrFilter !== "all") {
         actState.selectedCorr = actState.corrFilter;
@@ -1506,7 +1524,7 @@
     });
     const actSearch = document.getElementById("actSearchInput");
     const actClear = document.getElementById("actSearchClear");
-    const debouncedActSearch = debounce(() => renderActivityPanel(), 220);
+    const debouncedActSearch = debounce(() => { syncAgentUrlParams({ q: actState.q.trim() }); renderActivityPanel(); }, 220);
     actSearch?.addEventListener("input", () => {
       actState.q = actSearch.value;
       actState.visibleLimit = 12;
@@ -1516,11 +1534,13 @@
     });
     actClear?.addEventListener("click", () => {
       if (actSearch) { actSearch.value = ""; actState.q = ""; actClear.hidden = true; actSearch.focus(); }
+      syncAgentUrlParams({ q: null });
       renderActivityPanel();
     });
     document.querySelectorAll("[data-log-lane]").forEach((btn) => {
       btn.addEventListener("click", () => {
         actState.logLane = btn.getAttribute("data-log-lane") || "all";
+        syncAgentUrlParams({ lane: actState.logLane });
         document.querySelectorAll("[data-log-lane]").forEach((b) => {
           const on = b === btn;
           b.classList.toggle("is-active", on);

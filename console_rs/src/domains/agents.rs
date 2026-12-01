@@ -339,6 +339,11 @@ pub fn panel_ids() -> &'static [&'static str] {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/agents", get(page_agents))
+        .route("/agents/deliberations", get(page_agents_deliberations))
+        .route(
+            "/agents/deliberations/{session_id}",
+            get(page_agents_deliberations_one),
+        )
         .route("/api/v4/agents/summary", get(api_agents_summary))
         .route("/api/v4/agents/pantheon", get(api_agents_pantheon))
         .route("/api/v4/agents/pantheon/{slug}", get(api_agents_pantheon_one))
@@ -361,12 +366,20 @@ pub fn router() -> Router<AppState> {
             post(api_agents_deliberation_calibrate),
         )
         .route(
+            "/api/v4/agents/deliberations/stream",
+            get(api_agents_deliberation_stream),
+        )
+        .route(
             "/api/v4/agents/deliberations/{id}",
             get(api_agents_deliberation_one),
         )
         .route(
             "/api/v4/agents/deliberations/{id}/feedback",
             post(api_agents_deliberation_feedback),
+        )
+        .route(
+            "/api/v4/agents/deliberations/{id}/intervene",
+            post(api_agents_deliberation_intervene),
         )
 }
 
@@ -524,17 +537,23 @@ fn org_tree_snapshot() -> Value {
     })
 }
 
-async fn page_agents(State(state): State<AppState>) -> Response {
+fn render_agents_shell(
+    state: &AppState,
+    default_panel: &str,
+    deliberation_session_id: Option<&str>,
+) -> Response {
     let tpl = crate::template_loader::domain_html("agents");
     let html = finalize_v4_html(
         &tpl,
         "agents",
-        "agents",
+        default_panel,
         &state.operator_url,
         json!({
             "panels": PANELS,
             "pantheonCount": PANTHEON_CATALOG.len(),
             "sseStream": "/api/v4/agents/stream",
+            "deliberationCanonicalRoutes": true,
+            "deliberationSessionId": deliberation_session_id,
             "endpoints": {
                 "summary": "/api/v4/agents/summary",
                 "pantheon": "/api/v4/agents/pantheon",
@@ -546,6 +565,33 @@ async fn page_agents(State(state): State<AppState>) -> Response {
         }),
     );
     html_response(html)
+}
+
+async fn page_agents(State(state): State<AppState>) -> Response {
+    render_agents_shell(&state, "agents", None)
+}
+
+async fn page_agents_deliberations(State(state): State<AppState>) -> Response {
+    render_agents_shell(&state, "agent-activity", None)
+}
+
+async fn page_agents_deliberations_one(
+    State(state): State<AppState>,
+    AxumPath(session_id): AxumPath<String>,
+) -> Response {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_deliberation_id" }),
+        );
+    }
+    render_agents_shell(&state, "agent-activity", Some(trimmed))
 }
 
 fn is_db_measured(val: &Value) -> bool {
@@ -1882,6 +1928,31 @@ async fn core_json_request(
     Some((status, parsed))
 }
 
+fn normalize_deliberation_artifact_routes(val: &mut Value) {
+    match val {
+        Value::Object(map) => {
+            if let Some(Value::String(route)) = map.get_mut("target_route") {
+                if route == "/governance/approvals" {
+                    *route = String::from("/operations/hil-queue");
+                } else if route.starts_with("/governance/approvals?") {
+                    *route = route.replacen("/governance/approvals", "/operations/hil-queue", 1);
+                } else if route == "/agents/deliberations" || route.starts_with("/agents/deliberations?") {
+                    *route = String::from("/agents/agent-activity?view=deliberations");
+                }
+            }
+            for v in map.values_mut() {
+                normalize_deliberation_artifact_routes(v);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                normalize_deliberation_artifact_routes(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 async fn api_agents_deliberations(
     State(state): State<AppState>,
     Query(q): Query<DeliberationsListQuery>,
@@ -1895,8 +1966,9 @@ async fn api_agents_deliberations(
         path.push_str("&cadence=");
         path.push_str(&cad);
     }
-    if let Some((status, payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
+    if let Some((status, mut payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
         if status == 200 {
+            normalize_deliberation_artifact_routes(&mut payload);
             return json_no_store(
                 StatusCode::OK,
                 json!({
@@ -1945,7 +2017,10 @@ async fn api_agents_deliberation_one(
         );
     }
     let path = format!("/internal/deliberations/{trimmed}");
-    if let Some((status, payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
+    if let Some((status, mut payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
+        if status == 200 {
+            normalize_deliberation_artifact_routes(&mut payload);
+        }
         let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
         return json_no_store(
             code,
@@ -2011,6 +2086,183 @@ async fn api_agents_deliberation_feedback(
     if let Some((status, payload)) =
         core_json_request(&state.operator_url, "POST", &path, Some(payload_val), 15).await
     {
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+        return json_no_store(
+            code,
+            json!({
+                "source": "core-control-plane",
+                "measurement_status": if status == 200 { "measured" } else { "not-measured" },
+                "data": payload
+            }),
+        );
+    }
+    json_no_store(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({ "error": "core_deliberation_unavailable" }),
+    )
+}
+
+const MAX_DELIB_SSE_PROXY_LEASES: usize = 16;
+static DELIB_SSE_ACTIVE_LEASES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+struct DelibSseProxyLease;
+
+impl DelibSseProxyLease {
+    fn try_acquire() -> Option<Self> {
+        let mut cur = DELIB_SSE_ACTIVE_LEASES.load(std::sync::atomic::Ordering::Acquire);
+        loop {
+            if cur >= MAX_DELIB_SSE_PROXY_LEASES {
+                return None;
+            }
+            match DELIB_SSE_ACTIVE_LEASES.compare_exchange_weak(
+                cur,
+                cur + 1,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self),
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+}
+
+impl Drop for DelibSseProxyLease {
+    fn drop(&mut self) {
+        let _ = DELIB_SSE_ACTIVE_LEASES.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+struct LeaseGuardedBody<B> {
+    inner: B,
+    _lease: DelibSseProxyLease,
+}
+
+impl<B> hyper::body::Body for LeaseGuardedBody<B>
+where
+    B: hyper::body::Body + Unpin,
+{
+    type Data = B::Data;
+    type Error = B::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        std::pin::Pin::new(&mut self.inner).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+}
+
+async fn api_agents_deliberation_stream(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if !crate::upstream::is_loopback_base_url(&state.operator_url) {
+        let has_bearer = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer "));
+        if !has_bearer {
+            return json_no_store(
+                StatusCode::UNAUTHORIZED,
+                json!({ "error": "deliberation_stream_requires_authorization" }),
+            );
+        }
+    }
+    let Some(lease) = DelibSseProxyLease::try_acquire() else {
+        return json_no_store(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "deliberation_sse_capacity_reached" }),
+        );
+    };
+    let Some(base) = resolve_core_base_url(&state.operator_url) else {
+        return json_no_store(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "core_deliberation_unavailable" }),
+        );
+    };
+    let url = format!("{base}/internal/deliberations/stream");
+    let client = core_delib_http_client();
+    let Ok(req) = HyperRequest::builder()
+        .method("GET")
+        .uri(&url)
+        .header(header::ACCEPT, "text/event-stream")
+        .body(Full::new(Bytes::new()))
+    else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "stream_request_build_failed" }),
+        );
+    };
+    match tokio::time::timeout(Duration::from_secs(6), client.request(req)).await {
+        Ok(Ok(upstream)) if upstream.status().is_success() => {
+            let body = axum::body::Body::new(LeaseGuardedBody {
+                inner: upstream.into_body(),
+                _lease: lease,
+            });
+            axum::http::Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+                .header(header::CACHE_CONTROL, "no-store")
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .body(body)
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        _ => json_no_store(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "core_deliberation_stream_unavailable" }),
+        ),
+    }
+}
+
+async fn api_agents_deliberation_intervene(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+        return resp;
+    }
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_deliberation_id" }),
+        );
+    }
+    if body.len() > 16_384 {
+        return json_no_store(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({ "error": "payload_too_large" }),
+        );
+    }
+    let payload_val: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => {
+            return json_no_store(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "invalid_json" }),
+            );
+        }
+    };
+    let path = format!("/internal/deliberations/{trimmed}/intervene");
+    if let Some((status, mut payload)) =
+        core_json_request(&state.operator_url, "POST", &path, Some(payload_val), 50).await
+    {
+        if status == 200 {
+            normalize_deliberation_artifact_routes(&mut payload);
+        }
         let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
         return json_no_store(
             code,
@@ -2097,15 +2349,18 @@ async fn api_agents_deliberation_run(
             json!({ "ok": false, "error": "deliberation_payload_too_large" }),
         );
     }
-    if let Some((status, payload)) = core_json_request(
+    if let Some((status, mut payload)) = core_json_request(
         &state.operator_url,
         "POST",
         "/internal/deliberations/run",
         Some(body),
-        90,
+        150,
     )
     .await
     {
+        if status == 200 {
+            normalize_deliberation_artifact_routes(&mut payload);
+        }
         let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
         return json_no_store(code, payload);
     }

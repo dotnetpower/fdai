@@ -115,15 +115,40 @@
       display: flex;
       flex-direction: column;
       align-items: stretch;
+      flex: 0 0 auto;
       gap: 8px;
     }
     .aud-drawer-head-top {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
+      flex-wrap: nowrap;
+      gap: 10px;
       width: 100%;
+    }
+    .aud-drawer-head-top > :first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .aud-drawer-head-top > .toolbar-inline {
+      flex: 0 0 auto;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 6px;
+    }
+    #evAuditDrawerClose {
+      width: 32px;
+      min-width: 32px;
+      height: 32px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      line-height: 1;
+    }
+    #evAuditDrawer .aud-section-title.cs-dr-section-title {
+      font-size: 12px;
     }
     #evAuditDrawer .aud-drawer-head-copy {
       width: 100%;
@@ -247,7 +272,13 @@
       }
     }
     #evAuditDrawer .aud-drawer-body {
+      flex: 1 1 auto;
       min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+    }
+    #evAuditDrawer.aud-drawer {
+      max-width: calc(100vw - 24px);
     }
     #evAuditTable {
       min-width: 920px;
@@ -277,13 +308,23 @@
       min-width: 116px;
       white-space: nowrap;
     }
-    #evAuditTable .aud-auth-pill,
-    #evAuditTable .aud-res-chip {
+    #evAuditTable .aud-auth-pill {
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       vertical-align: middle;
+    }
+    #evAuditTable .aud-res-chip {
+      max-width: 100%;
+      vertical-align: middle;
+    }
+    #evAuditTable .aud-res-chip > span {
+      display: block;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     #evAuditDrawer.aud-drawer:not(.is-open) {
       display: none;
@@ -421,12 +462,10 @@
       border-color: var(--sig-live) !important;
       color: var(--sig-live-text) !important;
     }
-    /* R059: Sticky inspector & scroll containment across 2/3-pane workbenches and audit drawer */
+    /* R059: Scroll containment ONLY on true bounded overlay/drawer scroll containers (never on page-scrolling reports/browser-evidence bodies) */
     .aud-drawer-body,
     #evConvWb .wb-col-inspector,
-    #evRcaWb .cs-sticky-inspector,
-    #evBrowserWb .wb-col-center,
-    #evReportsWb .wb-col-center {
+    #evRcaWb .cs-sticky-inspector {
       overscroll-behavior: contain;
     }
     .ev-cross-links-row {
@@ -845,7 +884,10 @@
       gap: 10px;
       padding: 10px;
       align-content: start;
-      overflow-y: auto;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: visible;
+      overscroll-behavior: auto;
     }
     .ev-art-card {
       width: 100%;
@@ -1080,9 +1122,46 @@
     #evConvWb .wb-col-list,
     #evBrowserWb .wb-col-list,
     #evReportsWb .wb-col-list {
+      display: flex;
+      flex-direction: column;
       min-width: 0;
+      min-height: 0;
       max-width: 100%;
       overflow: hidden;
+    }
+    #evConvWb .wb-col-center,
+    #evBrowserWb .wb-col-center,
+    #evReportsWb .wb-col-center {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      max-width: 100%;
+    }
+    #evConvWb .wb-center-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: auto;
+    }
+    /* Reports & Browser-Evidence scroll on the main page canvas (#fdaiMain): never create inner overflow/overscroll wheel traps over text, charts, or tables */
+    #evBrowserWb .wb-col-center,
+    #evBrowserWb .wb-center-body,
+    #evReportsWb .wb-col-center,
+    #evReportsWb .wb-center-body {
+      overflow-y: visible;
+      overflow-x: visible;
+      overscroll-behavior: auto;
+    }
+    #evReportsWb .table-wrap,
+    #evBrowserWb .table-wrap {
+      overflow-y: visible;
+      overflow-x: auto;
+      overscroll-behavior: auto;
+    }
+    #evReportsWb .wb-list-body {
+      overflow-y: visible;
+      overscroll-behavior: auto;
     }
     #evConvWb .wb-list-head,
     #evConvWb .wb-list-body,
@@ -1091,11 +1170,16 @@
       max-width: 100%;
       overflow-x: hidden;
     }
-    #evConvWb .wb-list-body,
-    #evReportsWb .wb-list-body {
+    #evConvWb .wb-list-body {
       flex: 1 1 auto;
       min-height: 0;
       overflow-y: auto;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #evReportsWb .wb-list-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: visible;
       grid-template-columns: minmax(0, 1fr);
     }
     #evConvWb .wb-item,
@@ -1853,6 +1937,7 @@
       gap: 8px;
     }
     .ev-rca-queue-list {
+      min-height: 0;
       overflow-y: auto;
       display: grid;
       align-content: start;
@@ -2106,11 +2191,27 @@
         grid-column: 1 / -1;
       }
     }
+    @media (max-width: 1160px) {
+      .ev-rca-queue {
+        position: static;
+        top: auto;
+        max-height: 300px;
+      }
+    }
+    @container (max-width: 1120px) {
+      .ev-rca-queue {
+        position: static;
+        top: auto;
+        max-height: 300px;
+      }
+    }
     @media (max-width: 960px) {
       .ev-rca-layout {
         grid-template-columns: minmax(0, 1fr);
       }
       .ev-rca-queue {
+        position: static;
+        top: auto;
         max-height: 260px;
       }
       .ev-rca-gates {

@@ -3,9 +3,13 @@
 
     // Hoisted shared state & abort/observer handles (zero TDZ across all 6 panels, R099)
     const PANEL_FRESH_TTL_MS = 6000;
+    const CATALOG_FRESH_TTL_MS = 60000;
+    const CATALOG_PANEL_IDS = new Set(["pantheon", "handover", "skills", "capabilities"]);
     const panelAbortCtrls = new Map();
     const panelLastFetchedAt = new Map();
+    const panelLastDataSig = new Map();
     const panelReqSeq = new Map();
+    const autoOpenedDeepLinkKeys = new Set();
     let globalSubScope = (window.FdaiUrlState && (window.FdaiUrlState.getParam("sub") || window.FdaiUrlState.getParam("subscription"))) || "all";
     let themeObserver = null;
     let agentsSseState = "idle";
@@ -40,6 +44,9 @@
       calibration: null,
       escalating: false,
       escalateArmedUntil: 0,
+      intervening: false,
+      pendingDtab: "",
+      streamEs: null,
       selectedPreset: "recommended",
       selectedSessionCap: 6000,
       selectedMaxMentions: 4,

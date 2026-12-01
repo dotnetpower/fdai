@@ -246,7 +246,7 @@
       }
       const panel = document.querySelector('[data-sl-form-panel="settings-models"]');
       if (panel) evaluateFormPanel(panel);
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 
@@ -289,7 +289,7 @@
         }
         evaluateFormPanel(panel);
       }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 
@@ -412,7 +412,7 @@
                 ["저장 키", String(u.key || "settings:iam:user")]
               ],
               footerLinks: [
-                { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 이력 보기 →" }
+                { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 보기 →" }
               ]
             });
           });
@@ -467,7 +467,7 @@
                 ["최근 관측 ISO", String(a.last_seen || "—")]
               ],
               footerLinks: [
-                { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 이력 보기 →" }
+                { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 보기 →" }
               ]
             });
           });
@@ -720,7 +720,7 @@
         }
         inboxList.replaceChildren(frag);
       }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 
@@ -961,20 +961,27 @@
         const panel = document.querySelector('[data-sl-form-panel="settings-integrations"]');
         if (panel) evaluateFormPanel(panel);
       }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 
-    async function hydrateMemoryPanel() {
+    async function hydrateMemoryPanel(opts) {
+      const fromPulse = Boolean(opts?.fromPulse);
       if (!isLiveMode()) return null;
       captureSampleSnapshots();
       const res = await callSettingsApi("/api/v4/settings/memory", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res)) {
+        if (fromPulse) return null;
         renderMemoryUnmeasured(res.data?.reason || "메모 저장소 미연결");
         return res.data;
       }
+      const nextSig = computeStablePayloadSignature(res.data);
+      if (fromPulse && nextSig && panelPayloadSignatures.get("settings-memory") === nextSig) {
+        return res.data;
+      }
+      if (nextSig) panelPayloadSignatures.set("settings-memory", nextSig);
       if (typeof res.data.db_writes_allowed === "boolean") {
         syncReadonlyPills(res.data.db_writes_allowed);
       }
@@ -1288,7 +1295,7 @@
         }
         compBody.replaceChildren(frag);
       }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (!fromPulse && pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 

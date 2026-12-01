@@ -1,6 +1,12 @@
   (() => {
     "use strict";
 
+    // Capture initial /chat/sessions/<id>#turn-N synchronously during HTML parse BEFORE defer shell scripts
+    // can normalize location.pathname back to /chat.
+    const INITIAL_CHAT_PATH = String(window.location.pathname || "");
+    const INITIAL_CHAT_HASH = String(window.location.hash || "");
+    let initialChatPathConsumed = false;
+
     const CHAT_API = {
       health: "/api/v4/chat/health",
       sessions: "/api/v4/chat/sessions",
@@ -28,16 +34,30 @@
             return fb;
           }
           const routes = {
+            dashboard: "/overview/dashboard",
+            "cost-governance": "/overview/cost-governance",
             incidents: "/operations/incidents",
             "hil-queue": "/operations/hil-queue",
             live: "/operations/live",
+            "code-security": "/operations/code-security",
+            "change-requests": "/operations/change-requests",
+            "vulnerability-risk": "/operations/vulnerability-risk",
             rules: "/governance/rules",
             ontology: "/governance/ontology",
+            knowledge: "/governance/knowledge",
+            documents: "/governance/documents",
+            scope: "/governance/scope",
+            agents: "/agents/agents",
+            "agent-activity": "/agents/agent-activity",
             audit: "/evidence/audit",
             trace: "/evidence/trace",
+            reports: "/evidence/reports",
+            iam: "/settings/iam",
+            models: "/settings/models",
+            general: "/settings/general",
           };
           const tab = new URLSearchParams(url.hash.slice(1)).get("tab");
-          if (tab && routes[tab] && ["/operations", "/governance", "/evidence"].includes(url.pathname)) {
+          if (tab && routes[tab] && ["/overview", "/operations", "/governance", "/agents", "/evidence", "/settings"].includes(url.pathname)) {
             url.pathname = routes[tab];
             url.hash = "";
           } else if (routes[url.pathname.slice(1)]) {
@@ -143,10 +163,22 @@
     function inboundSessionId() {
       const m = String(window.location.pathname || "").match(/^\/chat\/sessions\/([^/?#]+)\/?$/);
       if (m && m[1]) {
+        initialChatPathConsumed = true;
         try {
           return sanitizeSessionPathId(decodeURIComponent(m[1]));
         } catch (_e) {
           return sanitizeSessionPathId(m[1]);
+        }
+      }
+      if (!initialChatPathConsumed) {
+        const mInit = INITIAL_CHAT_PATH.match(/^\/chat\/sessions\/([^/?#]+)\/?$/);
+        if (mInit && mInit[1]) {
+          initialChatPathConsumed = true;
+          try {
+            return sanitizeSessionPathId(decodeURIComponent(mInit[1]));
+          } catch (_e) {
+            return sanitizeSessionPathId(mInit[1]);
+          }
         }
       }
       const params = new URLSearchParams(window.location.search);
@@ -154,22 +186,84 @@
       return sanitizeSessionPathId(params.get("item") || params.get("session") || selected);
     }
 
-    function syncChatSessionPath(sessionId, opts) {
-      const clean = sanitizeSessionPathId(sessionId);
+    const VALID_INSP_TABS = new Set(["evidence", "context", "lineage"]);
+    const VALID_FILTERS = new Set(["all", "user", "incidents", "governance"]);
+    const VALID_MODES = new Set(["operator", "discussion"]);
+    const VALID_TIERS = new Set(["auto", "t1", "t2"]);
+
+    function syncChatUrlState(patch, opts) {
+      if (!patch || typeof patch !== "object") return;
       const usePush = Boolean(opts && opts.push);
       try {
         const u = new URL(window.location.href);
-        u.pathname = clean ? ("/chat/sessions/" + encodeURIComponent(clean)) : "/chat";
-        u.searchParams.delete("item");
-        u.searchParams.delete("session");
+        Object.entries(patch).forEach(([k, v]) => {
+          if (v === null || v === undefined || v === "") u.searchParams.delete(k);
+          else u.searchParams.set(k, String(v));
+        });
         const nextUrl = u.pathname + u.search + u.hash;
         const curUrl = window.location.pathname + window.location.search + window.location.hash;
         if (nextUrl === curUrl) return;
-        if (usePush) history.pushState({ sessionId: clean || null }, "", nextUrl);
-        else history.replaceState({ sessionId: clean || null }, "", nextUrl);
+        const nextState = Object.assign({}, history.state && typeof history.state === "object" ? history.state : {}, {
+          panelId: "command-deck-chat",
+        });
+        if (usePush) history.pushState(nextState, "", nextUrl);
+        else history.replaceState(nextState, "", nextUrl);
       } catch (_e) {
         // ignore URL sync error
       }
+    }
+
+    function syncChatSessionPath(sessionId, opts) {
+      const clean = sanitizeSessionPathId(sessionId);
+      const usePush = Boolean(opts && opts.push);
+      const restoreHash = opts && typeof opts.hash === "string" ? opts.hash : "";
+      const clearHash = Boolean(opts && opts.clearHash);
+      try {
+        const u = new URL(window.location.href);
+        const nextPath = clean ? ("/chat/sessions/" + encodeURIComponent(clean)) : "/chat";
+        const pathChanged = u.pathname !== nextPath;
+        u.pathname = nextPath;
+        u.searchParams.delete("item");
+        u.searchParams.delete("session");
+        if (clean || pathChanged) u.searchParams.delete("sample");
+        if (restoreHash) u.hash = restoreHash;
+        else if (clearHash || pathChanged) u.hash = "";
+        const nextUrl = u.pathname + u.search + u.hash;
+        const curUrl = window.location.pathname + window.location.search + window.location.hash;
+        if (nextUrl === curUrl) return;
+        const nextState = Object.assign({}, history.state && typeof history.state === "object" ? history.state : {}, {
+          panelId: "command-deck-chat",
+          sessionId: clean || null,
+        });
+        if (usePush) history.pushState(nextState, "", nextUrl);
+        else history.replaceState(nextState, "", nextUrl);
+      } catch (_e) {
+        // ignore URL sync error
+      }
+    }
+
+    function scrollToTurnHashIfPresent(explicitHash) {
+      const rawHash = typeof explicitHash === "string" && explicitHash ? explicitHash : String(window.location.hash || "");
+      const m = rawHash.match(/^#turn-(\d+)$/i);
+      if (!m || !turnsContainerEl) return false;
+      const idx = Number(m[1]);
+      let node = document.getElementById("turn-" + m[1]);
+      if (!node) {
+        const agentTurns = turnsContainerEl.querySelectorAll(".chat-turn-agent");
+        if (Number.isFinite(idx) && idx >= 0 && idx < agentTurns.length) {
+          node = agentTurns[idx];
+          if (node && !node.id) node.id = "turn-" + m[1];
+        }
+      }
+      if (!node) return false;
+      try {
+        node.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
+        node.classList.remove("ed-turn-highlight");
+        void node.offsetWidth;
+        node.classList.add("ed-turn-highlight");
+        window.setTimeout(() => node.classList.remove("ed-turn-highlight"), 2200);
+      } catch (_e) {}
+      return true;
     }
 
     function buildCrossUrl(panelId, itemId, fallbackHref) {
@@ -201,6 +295,12 @@
       scopesLoadSeq: 0,
       contextLoadSeq: 0,
       welcomeMetricsSig: "",
+      lastLivePulseAt: 0,
+      lastLivePulseSig: "",
+      lastHealthRefreshAt: 0,
+      lastHistoryRestoreUrl: "",
+      lastHistoryRestoreAt: 0,
+      scopeSelectSig: "",
       contextLabel: "AI 채팅 · 전체 관측 범위",
       sessions: [],
       sessionsSignature: "",
@@ -1010,23 +1110,68 @@
       }
     }
 
+    const LIVE_PULSE_COOLDOWN_MS = 10000;
+
+    function isUserInteractingInChat() {
+      if (state.streaming || state.pendingDelete || state.renamingSessionId) return true;
+      if (drawerBackdropEl && !drawerBackdropEl.hidden) return true;
+      if (slashPopoverEl && !slashPopoverEl.hidden) return true;
+      if (
+        document.querySelector(
+          ".fdai-agui-lightbox:not([hidden]), .fdai-support-modal:not([hidden]), .fdai-support-backdrop:not([hidden]), [role='dialog']:not([hidden])",
+        )
+      ) {
+        return true;
+      }
+      const active = document.activeElement;
+      if (active && (active === inputEl || active === sessionSearchEl)) return true;
+      if (active && active instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) {
+        if (workspaceEl && workspaceEl.contains(active)) return true;
+      }
+      if (inputEl && String(inputEl.value || "").trim().length > 0) return true;
+      return false;
+    }
+
+    function mergeWelcomeMetrics(base, patch) {
+      const merged = base && typeof base === "object" ? Object.assign({}, base) : {};
+      if (!patch || typeof patch !== "object") return merged;
+      const pickFinite = (val) => (val != null && val !== "" && Number.isFinite(Number(val)) ? Number(val) : null);
+      const res = pickFinite(patch.ontology_resources_total);
+      const incs = pickFinite(patch.incidents_total ?? patch.open_incidents);
+      const hil = pickFinite(patch.hil_pending);
+      const audits = pickFinite(patch.audits_total);
+      if (res != null) merged.ontology_resources_total = res;
+      if (incs != null) {
+        merged.incidents_total = incs;
+        merged.open_incidents = incs;
+      }
+      if (hil != null) merged.hil_pending = hil;
+      if (audits != null) merged.audits_total = audits;
+      if (patch.measurement_status) merged.measurement_status = patch.measurement_status;
+      return merged;
+    }
+
     function applyMetricsToWelcome(summary, opts) {
       if (!summary) return;
-      state.lastWelcomeSummary = summary;
+      const merged = mergeWelcomeMetrics(state.lastWelcomeSummary, summary);
+      state.lastWelcomeSummary = merged;
       const silent = Boolean(opts && opts.silent);
       const loc = chatNumberLocale();
       const en = chatIsEn();
-      const res = summary.ontology_resources_total;
-      const incs = summary.incidents_total ?? summary.open_incidents;
-      const hil = summary.hil_pending;
-      const audits = summary.audits_total;
+      const res = merged.ontology_resources_total;
+      const incs = merged.incidents_total ?? merged.open_incidents;
+      const hil = merged.hil_pending;
+      const audits = merged.audits_total;
+      if (res == null && incs == null && hil == null && audits == null) return;
       const nextSig = JSON.stringify([en, res ?? null, incs ?? null, hil ?? null, audits ?? null]);
       if (nextSig === state.welcomeMetricsSig) return;
       state.welcomeMetricsSig = nextSig;
 
       const setVal = (valId, valText) => {
         const vEl = document.getElementById(valId);
-        if (vEl && valText != null) vEl.textContent = String(valText);
+        if (vEl && valText != null && vEl.textContent !== String(valText)) {
+          vEl.textContent = String(valText);
+        }
       };
 
       if (res != null && Number.isFinite(Number(res))) {
@@ -1186,8 +1331,15 @@
       return shortResourceId(raw || "참고 자료");
     }
 
-    function activateInspectorTab(target, skipSave) {
-      const tabName = target || "evidence";
+    function activateInspectorTab(target, optsOrSkipSave) {
+      const opts =
+        typeof optsOrSkipSave === "boolean"
+          ? { skipSave: optsOrSkipSave, syncUrl: false }
+          : (optsOrSkipSave || {});
+      const skipSave = Boolean(opts.skipSave);
+      const shouldSyncUrl = opts.syncUrl !== false;
+      const tabName = VALID_INSP_TABS.has(target) ? target : "evidence";
+      const changed = state.activeInspTab !== tabName;
       state.activeInspTab = tabName;
       document.querySelectorAll("[data-insp-tab]").forEach((b) => {
         const active = b.getAttribute("data-insp-tab") === tabName;
@@ -1203,6 +1355,9 @@
         if (node) node.hidden = k !== tabName;
       });
       if (!skipSave) saveChatPrefs();
+      if (shouldSyncUrl && (changed || opts.forceUrl)) {
+        syncChatUrlState({ insp: tabName === "evidence" ? null : tabName }, { push: opts.push !== false });
+      }
     }
 
     function syncOverlayAccessibility() {
@@ -1296,11 +1451,13 @@
         workspaceEl?.classList.add("right-open-mobile");
         workspaceEl?.classList.remove("left-open-mobile");
         syncMobileScrim();
+        syncChatUrlState({ insp_open: "1" }, { push: false });
       } else {
         workspaceEl?.classList.remove("right-collapsed");
         document.getElementById("cdToggleRightBtn")?.setAttribute("aria-pressed", "true");
+        syncChatUrlState({ insp_open: null }, { push: false });
       }
-      activateInspectorTab("evidence");
+      activateInspectorTab("evidence", { push: false });
       const citeListEl = document.getElementById("inspCiteList");
       if (!citeListEl) return;
       let matchedBtn = null;

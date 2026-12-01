@@ -16,17 +16,23 @@
       customEmailTouched = false;
       syncCustomEmailVisibility({ focusInput: r.value === "custom" && r.checked });
     }));
+    function activateEmailPreviewMode(mode, opts) {
+      const next = mode === "text" ? "text" : "html";
+      document.querySelectorAll("[data-email-preview-mode]").forEach((b) => {
+        const on = b.getAttribute("data-email-preview-mode") === next;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      const h = document.getElementById("slEmailPreviewHtml"), t = document.getElementById("slEmailPreviewText");
+      if (h) h.hidden = next !== "html";
+      if (t) t.hidden = next !== "text";
+      if (!opts?.skipUrlSync && getActivePanelId() === "settings-integrations") {
+        syncSettingsQueryParam({ preview: next === "html" ? "" : next }, { push: opts?.push !== false });
+      }
+    }
     document.querySelectorAll("[data-email-preview-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const mode = btn.getAttribute("data-email-preview-mode");
-        document.querySelectorAll("[data-email-preview-mode]").forEach((b) => {
-          const on = b === btn;
-          b.classList.toggle("is-active", on);
-          b.setAttribute("aria-selected", String(on));
-        });
-        const h = document.getElementById("slEmailPreviewHtml"), t = document.getElementById("slEmailPreviewText");
-        if (h) h.hidden = mode !== "html";
-        if (t) t.hidden = mode !== "text";
+        activateEmailPreviewMode(btn.getAttribute("data-email-preview-mode") || "html");
       });
     });
 
@@ -101,7 +107,8 @@
     let lastDiagnosticsPayload = null;
     let diagProbeSeq = 0;
     let diagAbortController = null;
-    async function refreshDiagnosticsProbe(silent, externalSignal) {
+    async function refreshDiagnosticsProbe(silent, externalSignal, opts) {
+      const fromPulse = Boolean(opts?.fromPulse);
       const seq = ++diagProbeSeq;
       if (diagAbortController) {
         try { diagAbortController.abort(); } catch (_e) {}
@@ -117,7 +124,7 @@
       const ts = nowTime();
       const diagBody = document.querySelector('[data-panel-id="settings-diagnostics"] .settings-body');
       clearPanelRecoveryError(diagBody);
-      if (diagBody) diagBody.setAttribute("aria-busy", "true");
+      if (diagBody && !fromPulse) diagBody.setAttribute("aria-busy", "true");
       const ctrl = new AbortController();
       diagAbortController = ctrl;
       const onExternalAbort = () => { try { ctrl.abort(); } catch (_e) {} };
@@ -136,6 +143,7 @@
       if (res?.aborted) return null;
       if (!isLiveMode() || seq !== diagProbeSeq) return null;
       if (!res.ok || !res.data) {
+        if (fromPulse) return null;
         lastDiagnosticsPayload = null;
         renderDiagnosticsUnmeasured("진단 API 미연결 (미수집)");
         showPanelRecoveryError(
@@ -146,6 +154,12 @@
         if (!silent) toast(`진단 프로브 미연결 · ${ts}`);
         return;
       }
+      const nextSig = computeStablePayloadSignature(res.data);
+      if (fromPulse && nextSig && panelPayloadSignatures.get("settings-diagnostics") === nextSig) {
+        lastDiagnosticsPayload = res.data;
+        return res.data;
+      }
+      if (nextSig) panelPayloadSignatures.set("settings-diagnostics", nextSig);
       lastDiagnosticsPayload = res.data;
       const tsEl = document.getElementById("slDiagTimestamp");
       if (tsEl) tsEl.textContent = ts;
@@ -359,10 +373,10 @@
           offlineBadge.textContent = `부분 실측: 핵심 인프라 ${measuredInfraCnt}/${totalInfraCnt} 연결 · 로컬 서비스 0/6 미기동 (인프라 우선 표시)`;
         }
       }
-      if (svcDisc && !String(pendingDeepLinkItemId || "").startsWith("service:")) {
+      if (!fromPulse && svcDisc && !String(pendingDeepLinkItemId || "").startsWith("service:")) {
         svcDisc.open = !infraFirst;
       }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (!fromPulse && pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       if (!silent) {
         const tsElNow = document.getElementById("slDiagTimestamp");
         if (tsElNow) tsElNow.textContent = `${ts} KST · 방금 확인`;
@@ -394,9 +408,13 @@
       copyTextWithFeedback(ev.currentTarget, JSON.stringify(summary, null, 2), "마스킹된 지원 진단 요약을 클립보드에 복사했습니다 (시크릿·DSN 제외).");
     });
 
-    function filterMemory() {
+    function filterMemory(opts) {
       const sc = document.getElementById("slMemoryScope")?.value || "all";
-      const q = (document.getElementById("slMemorySearch")?.value || "").trim().toLowerCase();
+      const rawQ = (document.getElementById("slMemorySearch")?.value || "").trim();
+      const q = rawQ.toLowerCase();
+      if (!opts?.skipUrlSync && getActivePanelId() === "settings-memory") {
+        syncSettingsQueryParam({ scope: sc === "all" ? "" : sc, q: rawQ }, { push: false });
+      }
       const memRows = Array.from(document.querySelectorAll("[data-mem-row]"));
       const refRows = Array.from(document.querySelectorAll("[data-mem-ref-row]"));
       const rows = memRows.length > 0 ? memRows : refRows;
@@ -421,8 +439,8 @@
       const empty = document.getElementById("slMemoryEmpty");
       if (empty) empty.hidden = rows.length === 0 || vis > 0;
     }
-    document.getElementById("slMemoryScope")?.addEventListener("change", filterMemory);
-    document.getElementById("slMemorySearch")?.addEventListener("input", debounce(filterMemory, 220));
+    document.getElementById("slMemoryScope")?.addEventListener("change", () => filterMemory());
+    document.getElementById("slMemorySearch")?.addEventListener("input", debounce(() => filterMemory(), 220));
     document.getElementById("slMemoryResetBtn")?.addEventListener("click", () => {
       const s = document.getElementById("slMemoryScope"), q = document.getElementById("slMemorySearch");
       if (s) s.value = "all";
@@ -1135,19 +1153,26 @@
       applyBrowserPrefsToControls();
       const panel = document.querySelector('[data-sl-form-panel="settings-general"]');
       if (panel) evaluateFormPanel(panel);
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 
-    async function hydrateEnvironmentPanel() {
+    async function hydrateEnvironmentPanel(opts) {
+      const fromPulse = Boolean(opts?.fromPulse);
       if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v4/settings/environment", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
+        if (fromPulse) return null;
         renderEnvironmentUnmeasured(res.data?.reason || "데이터 소스 미연결");
         return res.data;
       }
+      const nextSig = computeStablePayloadSignature(res.data.data);
+      if (fromPulse && nextSig && panelPayloadSignatures.get("settings-environment") === nextSig) {
+        return res.data;
+      }
+      if (nextSig) panelPayloadSignatures.set("settings-environment", nextSig);
       const d = res.data.data;
       const venueEl = document.getElementById("slEnvVenue");
       if (venueEl) venueEl.textContent = slHumanize.env(d.venue);
@@ -1302,7 +1327,7 @@
         });
         lifeBody.replaceChildren(frag);
       }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (!fromPulse && pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 

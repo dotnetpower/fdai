@@ -82,10 +82,15 @@
     .panel-view .insp-summary,
     .panel-view .wb-center-title,
     .panel-view .wb-item-sub,
-    .panel-view .ops-tile-title,
     .panel-view .ops-inc-brief-row dd {
       word-break: keep-all;
       overflow-wrap: break-word;
+    }
+    .panel-view .ops-tile-title {
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      min-width: 0;
+      max-width: 100%;
     }
     .panel-view .ops-mono,
     .panel-view .cell-mono,
@@ -96,20 +101,35 @@
     }
     .panel-view .card-head,
     .panel-view .ops-tile-head,
-    .panel-view .wb-center-head,
-    #fdaiDrawerPanel .drawer-head,
-    .ops-modal-head {
+    .panel-view .wb-center-head {
       flex-wrap: wrap;
       gap: 8px;
     }
     .panel-view .card-head > :first-child,
     .panel-view .ops-tile-head > :first-child,
-    .panel-view .wb-center-head > :first-child,
-    #fdaiDrawerPanel .adv-drawer-title-block,
-    .ops-modal-head > :first-child {
-      flex: 1 0 100%;
+    .panel-view .wb-center-head > :first-child {
+      flex: 1 1 240px;
       min-width: 0;
       overflow-wrap: anywhere;
+    }
+    #fdaiDrawerPanel .drawer-head {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    #fdaiDrawerPanel .adv-drawer-title-block,
+    #fdaiDrawerPanel .drawer-head > :first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    #fdaiDrawerPanel .drawer-head > .icon-btn,
+    #fdaiDrawerPanel .drawer-head > button:last-child {
+      flex: 0 0 auto;
+      align-self: flex-start;
+      margin-left: auto;
     }
     .panel-view .cs-code-pre,
     .panel-view .cs-code-pre code,
@@ -436,6 +456,9 @@
     .ops-tile-wall[data-view="queue"] { grid-template-columns: minmax(0, 1fr); }
     .ops-tile {
       width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
       text-align: left;
       padding: 13px 14px;
       border: 1px solid var(--cs-hairline);
@@ -447,10 +470,11 @@
       gap: 8px;
       cursor: pointer;
     }
+    .ops-tile > * { min-width: 0; max-width: 100%; }
     .ops-tile:hover { border-color: var(--cs-text-soft); background: var(--cs-bg); }
     .ops-tile:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
-    .ops-tile-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
-    .ops-tile-title { font-size: 13.5px; font-weight: 700; color: var(--cs-text); overflow-wrap: anywhere; }
+    .ops-tile-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+    .ops-tile-title { font-size: 13.5px; font-weight: 700; color: var(--cs-text); min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
     .ops-tile-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--cs-text-soft); }
     .ops-stage-dots { display: inline-flex; align-items: center; gap: 4px; }
     .ops-stage-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cs-hairline); display: inline-block; }
@@ -1154,25 +1178,51 @@
     .ops-modal-card {
       width: min(640px, 100%);
       max-height: min(88vh, 820px);
-      overflow-y: auto;
+      overflow: hidden;
       border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius);
       background: var(--cs-card);
       color: var(--cs-text);
       box-shadow: var(--cs-shadow-lg);
-      display: grid;
+      display: flex;
+      flex-direction: column;
+    }
+    .ops-modal-card > form {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden;
     }
     .ops-modal-head {
+      flex: 0 0 auto;
       padding: 15px 18px;
       border-bottom: 1px solid var(--cs-hairline-soft);
       display: flex;
+      flex-wrap: nowrap;
       align-items: flex-start;
       justify-content: space-between;
       gap: 12px;
+      background: var(--cs-card);
+    }
+    .ops-modal-head > :first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-wrap: break-word;
+    }
+    .ops-modal-head > .icon-btn,
+    .ops-modal-head > button:last-child {
+      flex: 0 0 auto;
+      align-self: flex-start;
+      margin-left: auto;
     }
     .ops-modal-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
       padding: 16px 18px;
       display: grid;
+      align-content: start;
       gap: 12px;
     }
     .ops-modal-grid {
@@ -1188,6 +1238,7 @@
       color: var(--cs-text);
     }
     .ops-modal-foot {
+      flex: 0 0 auto;
       padding: 13px 18px;
       border-top: 1px solid var(--cs-hairline-soft);
       display: flex;
@@ -1219,6 +1270,16 @@
       overflow: hidden;
       box-shadow: var(--cs-card-lift);
       min-height: 540px;
+    }
+    .ops-facet-3col > .facet-rail {
+      min-width: 0;
+      min-height: 0;
+      max-height: calc(100vh - 160px);
+      overflow-y: auto;
+    }
+    .ops-facet-3col > .facet-main {
+      min-width: 0;
+      min-height: 0;
     }
     .ops-code-block {
       margin: 0;
@@ -1285,15 +1346,144 @@
     }
     .cs-mini-tag.is-kev { border-color: color-mix(in srgb, var(--sig-sec) 42%, transparent); color: var(--sig-sec); background: color-mix(in srgb, var(--sig-sec) 10%, transparent); }
     .cs-mini-tag.is-corroborated { border-color: color-mix(in srgb, var(--sig-live) 38%, transparent); color: var(--sig-live); background: color-mix(in srgb, var(--sig-live) 10%, transparent); }
-    .cs-hero-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .cs-hero-card { gap: 10px; }
+    .cs-hero-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+    .cs-hero-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.45;
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+      word-break: keep-all;
+    }
     .cs-hero-meta {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      padding: 7px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
       font-size: 12px;
       color: var(--cs-text-soft);
+      min-width: 0;
+    }
+    .cs-hero-path {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+      word-break: normal;
+    }
+    .cs-hero-copy-btn {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .cs-hero-summary {
+      margin: 0;
+      padding-top: 8px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--cs-text-soft);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    .cs-reach-card { gap: 12px; }
+    .cs-reach-section {
+      display: grid;
+      gap: 7px;
+      padding-top: 10px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      min-width: 0;
+    }
+    .cs-reach-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .cs-reach-sec-lbl {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cs-text-soft);
+    }
+    .cs-wl-list {
+      display: grid;
+      gap: 5px;
+      min-width: 0;
+    }
+    .cs-wl-chip {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 9px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      text-decoration: none;
+      font-size: 12px;
+      min-width: 0;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .cs-wl-chip:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-edge);
+    }
+    .cs-wl-chip-icon {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+      object-fit: contain;
+    }
+    .cs-wl-chip-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cs-wl-chip-type {
+      flex: 0 0 auto;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+    }
+    .cs-wl-toggle-btn {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .cs-guard-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+    }
+    .cs-guard-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-badge);
+      background: var(--cs-shade);
+      color: var(--cs-text);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .cs-guard-empty {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--cs-text-soft);
+      padding: 2px 0;
     }
     .cs-sla-wrap { display: grid; gap: 5px; margin-top: 2px; }
     .cs-sla-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--cs-text-soft); }
@@ -1662,7 +1852,7 @@
     .wb-3pane[data-ops-wb="incidents"] > .wb-col-list {
       min-width: 0;
       max-width: 100%;
-      min-height: 580px;
+      min-height: min(520px, calc(100vh - 160px));
       max-height: calc(100vh - 150px);
       overflow: hidden;
       display: flex;
@@ -1765,16 +1955,20 @@
       max-height: 280px;
       overflow: auto;
     }
-    .wb-3pane[data-ops-wb] > .wb-col-list,
+    .wb-3pane[data-ops-wb] > .wb-col-list {
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      z-index: 2;
+    }
     .wb-3pane[data-ops-wb] > .wb-col-center {
       min-width: 0;
       min-height: 0;
       overflow-x: hidden;
       overflow-y: auto;
       position: relative;
+      z-index: 1;
     }
-    .wb-3pane[data-ops-wb] > .wb-col-list { z-index: 2; }
-    .wb-3pane[data-ops-wb] > .wb-col-center { z-index: 1; }
     .wb-3pane[data-ops-wb] .wb-item {
       width: 100%;
       min-width: 0;

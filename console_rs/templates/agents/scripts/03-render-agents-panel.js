@@ -48,13 +48,13 @@
               type: "button",
               className: `ag-sort-btn${agState.sort === "org" ? " is-active" : ""}`,
               text: "조직순",
-              onClick: () => { agState.sort = "org"; writeSessionPref("fdai:agents:sort", "org"); renderAgentsPanel(); }
+              onClick: () => { agState.sort = "org"; writeSessionPref("fdai:agents:sort", "org"); syncAgentUrlParams({ sort: null }); renderAgentsPanel(); }
             }),
             createEl("button", {
               type: "button",
               className: `ag-sort-btn${agState.sort === "activity" ? " is-active" : ""}`,
               text: "활성순",
-              onClick: () => { agState.sort = "activity"; writeSessionPref("fdai:agents:sort", "activity"); renderAgentsPanel(); }
+              onClick: () => { agState.sort = "activity"; writeSessionPref("fdai:agents:sort", "activity"); syncAgentUrlParams({ sort: "activity" }); renderAgentsPanel(); }
             })
           )
         );
@@ -455,6 +455,7 @@
     document.querySelectorAll("[data-ag-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
         agState.view = btn.getAttribute("data-ag-view") || "constellation";
+        syncAgentUrlParams({ view: agState.view === "constellation" ? null : agState.view }, { push: true });
         syncAgViewTabs();
         renderAgentsPanel();
       });
@@ -463,6 +464,7 @@
       btn.addEventListener("click", () => {
         const nextSt = btn.getAttribute("data-ag-status") || "all";
         agState.status = (nextSt !== "all" && agState.status === nextSt) ? "all" : nextSt;
+        syncAgentUrlParams({ status: agState.status });
         syncAgStatusButtons();
         renderAgentsPanel();
       });
@@ -475,7 +477,7 @@
     });
     const agSearch = document.getElementById("agSearchInput");
     const agClear = document.getElementById("agSearchClear");
-    const debouncedAgSearch = debounce(() => renderAgentsPanel(), 220);
+    const debouncedAgSearch = debounce(() => { syncAgentUrlParams({ q: agState.q.trim() }); renderAgentsPanel(); }, 220);
     agSearch?.addEventListener("input", () => {
       agState.q = agSearch.value;
       if (agClear) agClear.hidden = !agState.q;
@@ -483,10 +485,12 @@
     });
     agClear?.addEventListener("click", () => {
       if (agSearch) { agSearch.value = ""; agState.q = ""; agClear.hidden = true; agSearch.focus(); }
+      syncAgentUrlParams({ q: null });
       renderAgentsPanel();
     });
     document.getElementById("agLayerSelect")?.addEventListener("change", (e) => {
       agState.layer = e.target.value || "all";
+      syncAgentUrlParams({ layer: agState.layer });
       renderAgentsPanel();
     });
     const constSvgEl = document.getElementById("agConstellationSvg");
@@ -731,6 +735,7 @@
     document.querySelectorAll("[data-org-branch]").forEach((btn) => {
       btn.addEventListener("click", () => {
         orgState.branch = btn.getAttribute("data-org-branch") || "all";
+        syncAgentUrlParams({ branch: orgState.branch });
         document.querySelectorAll("[data-org-branch]").forEach((b) => {
           const on = b.getAttribute("data-org-branch") === orgState.branch;
           b.classList.toggle("is-active", on);
@@ -753,6 +758,7 @@
     const orgSearchInput = document.getElementById("orgResourceSearch");
     const orgSearchClear = document.getElementById("orgResourceClear");
     const debouncedOrgSearch = debounce(() => {
+      syncAgentUrlParams({ q: orgState.q.trim() });
       const q = orgState.q.trim().toLowerCase();
       if (q) {
         const hit = AGENTS.find((a) => matchesOrgQuery(a, q));
@@ -774,6 +780,7 @@
     });
     orgSearchClear?.addEventListener("click", () => {
       if (orgSearchInput) { orgSearchInput.value = ""; orgState.q = ""; orgSearchClear.hidden = true; orgSearchInput.focus(); }
+      syncAgentUrlParams({ q: null });
       highlightOrgNode(orgState.selected);
     });
 

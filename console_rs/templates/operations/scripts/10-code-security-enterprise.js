@@ -103,6 +103,7 @@
       if (csEntActiveTab === "supply-chain") renderCsEntSupplyChainView();
       if (csEntActiveTab === "governance") renderCsEntGovernanceView();
     }
+    window.fdaiSwitchCsEntTab = switchCsEntTab;
 
     document.getElementById("csEntSubtabs")?.addEventListener("click", (ev) => {
       const btn = ev.target instanceof Element ? ev.target.closest("[data-cs-ent-tab]") : null;
@@ -160,14 +161,15 @@
         showToast(csEntT("스캔할 저장소를 먼저 선택하거나 등록하세요.", "Select or register a repository first."));
         return;
       }
-      const ok = await confirmOpsAction(
-        csEntT(
-          `[${targetRepo}] 저장소의 '${gitRef || "HEAD"}' 커밋을 읽기 전용으로 결정론적 스캔(Trivy · Pure-Rust SBOM · 시크릿 · 온톨로지 도달성)하시겠습니까?`,
-          `Run a read-only deterministic scan on [${targetRepo}] @ '${gitRef || "HEAD"}'?`
+      const ok = await confirmOpsAction({
+        button: triggerBtn || document.getElementById("csRunLiveScanBtn"),
+        target: `${targetRepo} @ ${gitRef || "HEAD"}`,
+        impact: csEntT(
+          `[${targetRepo}] 저장소의 '${gitRef || "HEAD"}' 커밋을 읽기 전용으로 다중 스캔(fdai-code-analyzer 심층 의미 분석 · Pure-Rust SAST/Secrets/IaC · Trivy SCA/SBOM)하고 PostgreSQL에 기록합니다.`,
+          `Run a read-only deterministic scan on [${targetRepo}] @ '${gitRef || "HEAD"}' and persist receipts/SBOM to PostgreSQL.`
         ),
-        triggerBtn || document.getElementById("csRunLiveScanBtn"),
-        csEntT("스캔 실행 확인", "Confirm Scan")
-      );
+        liveOnly: true,
+      });
       if (!ok) return;
       csEntScanInFlight = true;
       if (triggerBtn) triggerBtn.disabled = true;
@@ -257,11 +259,15 @@
                 showToast(csEntT("저장소 ID를 입력하세요.", "Enter a repository ID."));
                 return;
               }
-              const ok = await confirmOpsAction(
-                csEntT(`[${rid}] 저장소를 코드 보안 스캔 대상으로 등록하시겠습니까?`, `Register [${rid}] for code security scanning?`),
-                regBtn,
-                csEntT("등록 확인", "Confirm Register")
-              );
+              const ok = await confirmOpsAction({
+                button: regBtn,
+                target: rid,
+                impact: csEntT(
+                  `[${rid}] 저장소를 코드 보안 읽기 전용 스캔 대상으로 등록합니다.`,
+                  `Register [${rid}] as a read-only code security scan repository.`
+                ),
+                liveOnly: true,
+              });
               if (!ok) return;
               regBtn.disabled = true;
               try {
@@ -303,7 +309,14 @@
               "div",
               { className: "cs-ent-list-row" },
               domEl("div", null, domEl("strong", { text: s.label || s.scanner_id }), domEl("div", { className: "ops-muted ops-mono", text: s.binary_path || csEntT("미설치 (커버리지 영수증에 정직 표기)", "Not installed (reported honestly)") })),
-              domEl("span", { className: `cs-badge tone-${s.installed ? "live" : "neutral"}`, text: s.installed ? csEntT("설치됨", "Installed") : csEntT("미설치", "Missing") })
+              domEl("span", {
+                className: `cs-badge tone-${s.installed ? "live" : "neutral"}`,
+                text: s.built_in
+                  ? csEntT("내장 엔진", "Built-in")
+                  : s.installed
+                  ? csEntT("설치됨", "Installed")
+                  : csEntT("미설치", "Missing"),
+              })
             )
           )
         : [mkEmptyBox(csEntT("스캐너 인벤토리 미수집", "Scanner inventory unmeasured"), csEntT("라이브 모드에서 로컬 스캐너 상태를 조회합니다.", "Available in Live mode."))];
@@ -376,7 +389,7 @@
         domEl(
           "section",
           { className: "surface-card" },
-          domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: csEntT("결정론적 스캐너 인벤토리", "Deterministic Scanner Inventory") }), domEl("p", { className: "card-desc", text: csEntT("미설치 스캐너는 0건 안전으로 위장하지 않고 부분 커버리지로 기록됩니다.", "Missing scanners are never reported as clean; coverage stays honestly incomplete.") }))),
+          domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: csEntT("결정론적 스캐너 인벤토리", "Deterministic Scanner Inventory") }), domEl("p", { className: "card-desc", text: csEntT("fdai-code-analyzer(CodeQL 대체 IFDS·SMT 엔진) · 오프라인 FDAI 규칙 카탈로그 · CodeQL CLI 미번들(SARIF 2.1.0 수용) · 미설치 스캐너는 부분 커버리지로 정직 기록됩니다.", "fdai-code-analyzer (CodeQL-replacement IFDS/SMT engine) · Offline FDAI rule catalog · Zero CodeQL CLI bundling (SARIF 2.1.0 import) · Missing scanners stay honestly incomplete.") }))),
           domEl("div", { className: "cs-ent-list" }, ...scannerNodes)
         )
       );
@@ -399,11 +412,144 @@
           : mkEmptyBox(csEntT("실행된 스캔 이력 없음", "No scan runs yet"), csEntT("저장소를 선택하고 '즉시 스캔 실행'을 눌러 첫 커버리지 영수증과 SBOM을 생성하세요.", "Trigger a live scan to generate the first coverage receipt and SBOM."))
       );
 
-      rootEl.replaceChildren(grid, historyCard);
+      const sarifRepoInput = domEl("input", {
+        type: "text",
+        className: "cs-input",
+        value: repos[0]?.repo_id || "fdai",
+        attrs: { placeholder: csEntT("대상 저장소 ID (예: fdai)", "Target repo_id (e.g. fdai)"), "aria-label": "SARIF 대상 저장소 ID" },
+      });
+      const sarifShaInput = domEl("input", {
+        type: "text",
+        className: "cs-input",
+        attrs: { placeholder: csEntT("커밋 SHA (선택)", "Commit SHA (optional)"), "aria-label": "SARIF 커밋 SHA" },
+      });
+      const sarifTextArea = domEl("textarea", {
+        className: "cs-input ops-mono",
+        style: "width:100%;min-height:84px;resize:vertical;margin-top:8px",
+        attrs: {
+          placeholder: csEntT(
+            "fdai-code-analyzer / CodeQL / GitHub Actions CI에서 생성된 SARIF 2.1.0 JSON을 붙여넣으세요...",
+            "Paste SARIF 2.1.0 JSON from fdai-code-analyzer, CodeQL, or GitHub Actions CI..."
+          ),
+          "aria-label": "SARIF 2.1.0 JSON",
+        },
+      });
+      const sarifFileInput = domEl("input", {
+        type: "file",
+        className: "cs-input",
+        attrs: { accept: ".sarif,.json", "aria-label": "SARIF 2.1.0 파일 선택" },
+        on: {
+          change: (ev) => {
+            const file = ev.target?.files?.[0];
+            if (!file) return;
+            if (file.size > 2 * 1024 * 1024) {
+              showToast(
+                csEntT("파일 크기 초과", "File too large"),
+                csEntT("SARIF 파일은 최대 2MB까지만 가져올 수 있습니다.", "SARIF payload must be <= 2MB."),
+                "warn"
+              );
+              ev.target.value = "";
+              return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+              sarifTextArea.value = String(reader.result || "");
+            };
+            reader.readAsText(file);
+          },
+        },
+      });
+      const sarifSubmitBtn = domEl("button", {
+        type: "submit",
+        className: "cs-btn",
+        text: csEntT("SARIF 2.1.0 가져오기", "Import SARIF 2.1.0"),
+      });
+      const sarifForm = domEl(
+        "form",
+        {
+          on: {
+            submit: async (ev) => {
+              ev.preventDefault();
+              if (!isLiveDataMode()) {
+                showToast(csEntT("샘플 모드 안내", "Sample mode"), csEntT("SARIF 가져오기는 라이브 모드에서 동작합니다.", "SARIF import requires Live mode."), "info");
+                return;
+              }
+              const repoId = sarifRepoInput.value.trim();
+              const sarifJson = sarifTextArea.value.trim();
+              if (!repoId || !sarifJson) {
+                showToast(csEntT("입력 확인", "Input required"), csEntT("저장소 ID와 SARIF 2.1.0 JSON 본문을 입력하세요.", "Enter repo_id and SARIF 2.1.0 JSON."), "warn");
+                return;
+              }
+              if (new Blob([sarifJson]).size > 2 * 1024 * 1024) {
+                showToast(csEntT("페이로드 초과", "Payload too large"), csEntT("SARIF 본문은 2MB 이하만 허용됩니다.", "SARIF payload must be <= 2MB."), "warn");
+                return;
+              }
+              sarifSubmitBtn.disabled = true;
+              try {
+                const res = await fetch("/api/v4/operations/code-security/import-sarif", {
+                  method: "POST",
+                  headers: csEntWriteHeaders(),
+                  body: JSON.stringify({
+                    repo_id: repoId,
+                    commit_sha: sarifShaInput.value.trim() || null,
+                    sarif_json: sarifJson,
+                  }),
+                });
+                const j = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                  showToast(csEntT("SARIF 가져오기 실패", "SARIF import failed"), j?.message || `HTTP ${res.status}`, "danger");
+                } else {
+                  const d = j?.data || {};
+                  showToast(
+                    csEntT("SARIF 2.1.0 가져오기 완료", "SARIF 2.1.0 imported"),
+                    `${d.tool_name || "SARIF"} · ${d.accepted_count ?? 0}건 수락 (${d.rejected_count ?? 0}건 거부)`,
+                    "live"
+                  );
+                  sarifTextArea.value = "";
+                  sarifFileInput.value = "";
+                  await refreshCodeSecurityLive();
+                }
+              } catch (err) {
+                showToast(csEntT("SARIF 가져오기 오류", "SARIF import error"), String(err?.message || err), "danger");
+              } finally {
+                sarifSubmitBtn.disabled = false;
+              }
+            },
+          },
+        },
+        domEl("div", { className: "cs-ent-form-grid" }, sarifRepoInput, sarifShaInput, sarifFileInput, sarifSubmitBtn),
+        sarifTextArea
+      );
+      const sarifCard = domEl(
+        "section",
+        { className: "surface-card", style: "margin-top:12px" },
+        domEl(
+          "div",
+          { className: "card-head" },
+          domEl(
+            "div",
+            null,
+            domEl("h3", { className: "card-title", text: csEntT("외부 SARIF 2.1.0 가져오기 (CodeQL · GitHub Actions · CI)", "Import External SARIF 2.1.0 (CodeQL · GitHub Actions · CI)") }),
+            domEl("p", {
+              className: "card-desc",
+              text: csEntT(
+                "CodeQL CLI를 로컬 번들링하지 않고 외부 CI에서 생성된 표준 SARIF 2.1.0 결과를 라이선스 안전하게 통합합니다.",
+                "Ingests standard SARIF 2.1.0 output from CodeQL or external CI without bundling proprietary engines."
+              ),
+            })
+          )
+        ),
+        sarifForm
+      );
+
+      rootEl.replaceChildren(grid, sarifCard, historyCard);
     }
 
     async function fetchAndRenderSbom(queryStr) {
       csEntSbomQuery = queryStr || "";
+      if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ sbom_q: csEntSbomQuery || null });
+      }
       if (!isLiveDataMode()) {
         renderCsEntSupplyChainView();
         return;
@@ -434,7 +580,11 @@
       const rootEl = document.getElementById("csEntViewSupplyChain");
       if (!rootEl) return;
       const sbom = CS_ENTERPRISE_STATE?.sbom_summary || {};
-      const comps = Array.isArray(sbom.components) ? sbom.components : [];
+      const qLow = String(csEntSbomQuery || "").trim().toLowerCase();
+      const rawComps = Array.isArray(sbom.components) ? sbom.components : [];
+      const comps = qLow
+        ? rawComps.filter((c) => `${c.name || ""} ${c.purl || ""} ${c.license_spdx || ""} ${(c.vulnerability_ids || []).join(" ")}`.toLowerCase().includes(qLow))
+        : rawComps;
 
       const qInput = domEl("input", {
         className: "cs-input",
@@ -510,13 +660,20 @@
         showToast(csEntT("라이브 모드에서만 수정 팩과 정책 게이트를 실행할 수 있습니다.", "Switch to Live mode to generate remediation packs."));
         return;
       }
-      const ok = await confirmOpsAction(
-        mode === "export"
-          ? csEntT(`[${groupId}] 수정 팩을 외부 코딩 에이전트(${providerId || "미지정"})로 내보내시겠습니까? (미승인 제공자는 Fail-Closed 차단)`, `Export [${groupId}] remediation pack to provider (${providerId || "none"})? Unapproved providers fail closed.`)
-          : csEntT(`[${groupId}] Fix Group의 모의 실행 수정 팩과 7대 안전장치 패치 PR 초안을 생성하시겠습니까?`, `Generate dry-run remediation pack and 7-safeguard patch PR draft for [${groupId}]?`),
-        triggerBtn,
-        csEntT("실행 확인", "Confirm")
-      );
+      const ok = await confirmOpsAction({
+        button: triggerBtn,
+        target: `${groupId}${providerId ? ` → ${providerId}` : ""}`,
+        impact: mode === "export"
+          ? csEntT(
+              `[${groupId}] 수정 팩을 외부 코딩 에이전트(${providerId || "미지정"})로 내보내기 정책 게이트를 검증합니다(미승인 제공자는 Fail-Closed 차단).`,
+              `Evaluate fail-closed export gate for [${groupId}] remediation pack to provider (${providerId || "none"}).`
+            )
+          : csEntT(
+              `[${groupId}] Fix Group의 모의 실행 수정 팩과 7대 안전장치 패치 PR 초안을 생성합니다.`,
+              `Generate dry-run remediation pack and 7-safeguard patch PR draft for [${groupId}].`
+            ),
+        liveOnly: true,
+      });
       if (!ok) return;
       if (triggerBtn) triggerBtn.disabled = true;
       try {
@@ -590,11 +747,15 @@
                 showToast(csEntT("라이브 모드에서 정책을 변경할 수 있습니다.", "Switch to Live mode to update policy."));
                 return;
               }
-              const ok = await confirmOpsAction(
-                csEntT(`PR 게이트 정책을 '${modeSel.value}' 모드로 변경하시겠습니까?`, `Update PR Gate policy to '${modeSel.value}' mode?`),
-                savePolBtn,
-                csEntT("정책 변경 확인", "Confirm Policy")
-              );
+              const ok = await confirmOpsAction({
+                button: savePolBtn,
+                target: `code_security_policy (${modeSel.value})`,
+                impact: csEntT(
+                  `PR 게이트 정책을 '${modeSel.value}' 모드로 저장합니다.`,
+                  `Save PR Gate policy mode as '${modeSel.value}'.`
+                ),
+                liveOnly: true,
+              });
               if (!ok) return;
               savePolBtn.disabled = true;
               try {
@@ -716,34 +877,163 @@
       rootEl.replaceChildren(polCard, fgCard, packCard);
     }
 
-    // Inspector Enterprise Extension Cards (Code-to-Cloud Reachability + Triage/TTL + Fix Group Pack)
+    function csEntParseWorkloadEntry(raw) {
+      const s = String(raw || "").trim();
+      const m = s.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+      const name = (m ? m[1] : s).trim();
+      const rawType = (m ? m[2] : "").trim();
+      const shortType = (() => {
+        const low = rawType.toLowerCase();
+        if (!low) return csEntT("리소스", "Resource");
+        if (low.includes("container-app") || low.includes("containerapps")) return csEntT("컨테이너 앱", "Container App");
+        if (low.includes("containergroups") || low.includes("container-instance")) return csEntT("컨테이너 인스턴스", "Container Instance");
+        if (low.includes("kubernetes-cluster") || low.includes("managedclusters") || low === "compute.aks") return csEntT("AKS 클러스터", "AKS Cluster");
+        if (low.includes("node-pool") || low.includes("agentpool")) return csEntT("AKS 노드 풀", "AKS Node Pool");
+        if (low.includes("vm-scale-set") || low.includes("vmss")) return csEntT("VM 확장 집합", "VMSS");
+        if (low.includes("compute.vm") || low.includes("virtualmachines")) return csEntT("가상 머신", "VM");
+        if (low.includes("registry") || low.includes("acr")) return csEntT("컨테이너 레지스트리", "ACR");
+        if (low.includes("postgres")) return "PostgreSQL";
+        if (low.includes("storage")) return csEntT("스토리지", "Storage");
+        if (low.includes("gateway") || low.includes("frontdoor")) return csEntT("게이트웨이 · WAF", "Gateway · WAF");
+        if (low.includes("web")) return csEntT("웹 앱", "Web App");
+        return typeof hRes === "function" ? hRes(rawType) : rawType;
+      })();
+      return { name, rawType, shortType };
+    }
+
+    function csEntGuardLabel(rawGuard) {
+      const g = String(rawGuard || "").trim();
+      const low = g.toLowerCase();
+      if (low === "unless:waf_active_protection") return csEntT("WAF 활성 보호", "WAF Active Protection");
+      if (low === "unless:private_vnet_isolated") return csEntT("사설 VNet 격리", "Private VNet Isolated");
+      if (low === "unless:not_deployed_in_observed_ontology") return csEntT("관측 온톨로지 미배포", "Not Deployed in Observed Ontology");
+      return g.replace(/^unless:/i, "");
+    }
+
+    // Inspector Enterprise Extension Cards (Runtime Reachability + Triage/TTL + Fix Group Pack)
     window.fdaiBuildCsEnterpriseInspectorCards = function fdaiBuildCsEnterpriseInspectorCards(cur) {
       if (!cur) return [];
       const reach = cur.reachability || {};
       const reachLabel = csEntReachLabel(reach.exposure_label);
       const reachTone = csEntReachTone(reach.exposure_label);
-      const workloads = Array.isArray(reach.matched_workloads) && reach.matched_workloads.length
-        ? reach.matched_workloads.join(", ")
-        : csEntT("실측 온톨로지 매칭 워크로드 없음", "No deployed workload matched in live ontology");
-      const guards = Array.isArray(reach.unless_guards) && reach.unless_guards.length
-        ? reach.unless_guards.join(", ")
-        : csEntT("완화 가드 없음", "None");
+      const rawWorkloads = Array.isArray(reach.matched_workloads)
+        ? reach.matched_workloads.filter((w) => String(w || "").trim())
+        : [];
+      const parsedWorkloads = rawWorkloads.map(csEntParseWorkloadEntry);
+      const rawGuards = Array.isArray(reach.unless_guards)
+        ? reach.unless_guards.filter((g) => String(g || "").trim())
+        : [];
+
+      // Full-width Section 1: Deployed Azure Workloads (top 4 chips + expand/collapse toggle)
+      const INITIAL_WL_COUNT = 4;
+      let wlExpanded = false;
+      const wlChipsWrap = domEl("div", { className: "cs-wl-list" });
+      const mkWlChip = (wl) => {
+        const icoSrc = typeof iconForResourceType === "function"
+          ? iconForResourceType(wl.rawType || wl.name)
+          : "/azure-icons/container-apps.svg";
+        return domEl(
+          "a",
+          {
+            className: "cs-wl-chip",
+            href: buildPanelItemUrl("ontology", wl.name),
+            attrs: { title: `${wl.name}${wl.rawType ? ` (${wl.rawType})` : ""}` },
+          },
+          domEl("img", { className: "cs-wl-chip-icon", attrs: { src: icoSrc, alt: "" } }),
+          domEl("span", { className: "cs-wl-chip-name ops-mono", text: wl.name }),
+          domEl("span", { className: "cs-wl-chip-type", text: wl.shortType })
+        );
+      };
+      const wlToggleBtn = parsedWorkloads.length > INITIAL_WL_COUNT
+        ? domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm cs-wl-toggle-btn",
+            attrs: { "aria-expanded": "false", "data-no-float-open": "true" },
+            text: `+ ${parsedWorkloads.length - INITIAL_WL_COUNT}${csEntT("개 더 보기", " more")}`,
+          })
+        : null;
+      const renderWlChips = () => {
+        if (!parsedWorkloads.length) {
+          wlChipsWrap.replaceChildren(
+            domEl("div", {
+              className: "cs-guard-empty",
+              text: csEntT("실측 온톨로지 매칭 워크로드 없음", "No deployed workload matched in live ontology"),
+            })
+          );
+          return;
+        }
+        const visible = wlExpanded ? parsedWorkloads : parsedWorkloads.slice(0, INITIAL_WL_COUNT);
+        wlChipsWrap.replaceChildren(...visible.map(mkWlChip));
+        if (wlToggleBtn) {
+          wlToggleBtn.setAttribute("aria-expanded", String(wlExpanded));
+          wlToggleBtn.textContent = wlExpanded
+            ? csEntT("접기", "Collapse")
+            : `+ ${parsedWorkloads.length - INITIAL_WL_COUNT}${csEntT("개 더 보기", " more")}`;
+        }
+      };
+      if (wlToggleBtn) {
+        wlToggleBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          wlExpanded = !wlExpanded;
+          renderWlChips();
+        });
+      }
+      renderWlChips();
+
+      const wlSection = domEl(
+        "div",
+        { className: "cs-reach-section" },
+        domEl(
+          "div",
+          { className: "cs-reach-sec-head" },
+          domEl("span", {
+            className: "cs-reach-sec-lbl",
+            text: `${csEntT("배포된 Azure 워크로드", "Deployed Azure Workloads")} (${parsedWorkloads.length}${csEntT("개", "")})`,
+          }),
+          wlToggleBtn
+        ),
+        wlChipsWrap
+      );
+
+      // Full-width Section 2: Mitigation Guards (compact 1-line neutral row when empty, chips when present)
+      const guardSection = domEl(
+        "div",
+        { className: "cs-reach-section" },
+        domEl(
+          "div",
+          { className: "cs-reach-sec-head" },
+          domEl("span", {
+            className: "cs-reach-sec-lbl",
+            text: csEntT("완화 조건 · 예외 가드", "Mitigation · Exception Guards"),
+          })
+        ),
+        rawGuards.length
+          ? domEl(
+              "div",
+              { className: "cs-guard-row" },
+              ...rawGuards.map((g) => domEl("span", { className: "cs-guard-chip", text: csEntGuardLabel(g), attrs: { title: g } }))
+            )
+          : domEl("div", {
+              className: "cs-guard-empty",
+              text: csEntT("등록된 완화 가드 없음", "No active mitigation guards"),
+            })
+      );
 
       const reachCard = domEl(
         "div",
-        { className: "insp-card" },
+        { className: "insp-card cs-reach-card" },
         domEl(
           "div",
           { className: "ops-tile-head" },
-          domEl("div", { className: "insp-title", text: csEntT("Code-to-Cloud 런타임 도달성 · 5축 우선순위", "Code-to-Cloud Runtime Reachability · 5-Axis Priority") }),
+          domEl("div", { className: "insp-title", text: csEntT("런타임 도달성 · 우선순위", "Runtime Reachability · Priority") }),
           mkBadge(reachTone, reachLabel, true)
         ),
         mkKvGrid([
-          [csEntT("엔터프라이즈 우선순위 / 위험 점수", "Enterprise Priority / Risk"), `${cur.enterprisePriority || cur.prio} · ${cur.riskScore100 != null ? `${cur.riskScore100}/100` : "—"}`],
-          [csEntT("Fix Group / 현재 판정", "Fix Group / Triage"), `${cur.fixGroupId || "—"} · ${csEntTriageLabel(cur.triageState)}`],
-          [csEntT("배포된 Azure 워크로드", "Matched Azure Workloads"), workloads],
-          [csEntT("완화 가드 (unless)", "Mitigation Guards"), guards],
-        ])
+          [csEntT("우선순위 · 위험 점수", "Priority · Risk Score"), `${cur.enterprisePriority || cur.prio} · ${cur.riskScore100 != null ? `${cur.riskScore100}/100` : "—"}`],
+          [csEntT("수정 그룹 · 판정 상태", "Fix Group · Triage"), `${cur.fixGroupId || "—"} · ${csEntTriageLabel(cur.triageState)}`],
+        ]),
+        wlSection,
+        guardSection
       );
 
       // Triage & TTL Exception Form (2-step confirmed)
@@ -809,11 +1099,16 @@
                 showToast(csEntT("요청자와 승인자는 서로 다른 ID여야 합니다.", "Approver ID must differ from the requesting operator."));
                 return;
               }
-              const ok = await confirmOpsAction(
-                csEntT(`[${cur.id}] 이슈를 '${csEntTriageLabel(decision)}' 상태로 기록하시겠습니까?`, `Record triage '${decision}' for [${cur.id}]?`),
-                saveAdjBtn,
-                csEntT("판정 확정", "Confirm Triage")
-              );
+              const ok = await confirmOpsAction({
+                button: saveAdjBtn,
+                target: `${cur.id} → ${csEntTriageLabel(decision)}`,
+                impact: csEntT(
+                  `[${cur.id}] 이슈를 '${csEntTriageLabel(decision)}' 상태로 감사 원장에 기록합니다.`,
+                  `Persist triage decision '${decision}' for [${cur.id}] to the audit ledger.`
+                ),
+                reason: rationale,
+                liveOnly: true,
+              });
               if (!ok) return;
               saveAdjBtn.disabled = true;
               try {
@@ -852,7 +1147,7 @@
       const triageCard = domEl(
         "div",
         { className: "insp-card" },
-        domEl("div", { className: "insp-title", text: csEntT("Triage 판정 · TTL 예외 · 수정 팩 (승인자 ≠ 실행자)", "Triage · TTL Exception · Remediation Pack") }),
+        domEl("div", { className: "insp-title", text: csEntT("판정 · 예외 관리 · 수정 팩 (승인자 ≠ 실행자)", "Triage · Exception · Remediation Pack (Approver ≠ Executor)") }),
         triageForm
       );
 
@@ -878,7 +1173,10 @@
         }
       }
       if (csEntActiveTab === "repos-scans") renderCsEntReposScansView();
-      if (csEntActiveTab === "supply-chain") renderCsEntSupplyChainView();
+      if (csEntActiveTab === "supply-chain") {
+        if (csEntSbomQuery) fetchAndRenderSbom(csEntSbomQuery);
+        else renderCsEntSupplyChainView();
+      }
       if (csEntActiveTab === "governance") renderCsEntGovernanceView();
     };
 

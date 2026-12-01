@@ -538,6 +538,9 @@
                 return [String(o.id || "all"), cleanLbl];
               })
             : [["all", `전체 실측 스코프 (분석 실행 ${fmtNum(sum.total_runs)}회)`]];
+          if (activeCostBudget && activeCostBudget !== "all" && !pairs.some(([val]) => val === activeCostBudget)) {
+            pairs.push([activeCostBudget, `스코프: ${activeCostBudget}`]);
+          }
           restoreSelectOptions(budgetSel, pairs, activeCostBudget);
           activeCostBudget = budgetSel.value || "all";
         }

@@ -203,7 +203,8 @@
     if (clean === "/evidence") return "audit";
     if (clean === "/settings") return "settings-general";
     if (clean === "/labs") return "labs";
-    if (clean === "/chat") return "command-deck-chat";
+    if (clean === "/chat" || clean.startsWith("/chat/sessions/")) return "command-deck-chat";
+    if (clean === "/agents/deliberations" || clean.startsWith("/agents/deliberations/")) return "agent-activity";
     if (clean.startsWith("/settings/")) return `settings-${clean.slice("/settings/".length)}`;
     if (clean.startsWith("/labs/")) return clean.slice("/labs/".length);
     const parts = clean.slice(1).split("/").filter(Boolean);
@@ -254,9 +255,14 @@
             }
           }
         });
-        if (!changed) return;
+        const targetPath = (opts && typeof opts.pathname === "string" && opts.pathname.startsWith("/"))
+          ? opts.pathname
+          : location.pathname;
+        const pathChanged = targetPath !== location.pathname;
+        if (!changed && !pathChanged) return;
         const qs = sp.toString();
-        const nextUrl = qs ? `${location.pathname}?${qs}` : location.pathname;
+        const safeHash = (location.hash && !/^#tab=/i.test(location.hash)) ? location.hash : "";
+        const nextUrl = `${qs ? `${targetPath}?${qs}` : targetPath}${safeHash}`;
         const usePush = Boolean(opts && opts.push);
         if (usePush) history.pushState({ panelId: panelFromLocation(), query: qs }, "", nextUrl);
         else history.replaceState({ panelId: panelFromLocation(), query: qs }, "", nextUrl);
@@ -287,6 +293,14 @@
       const shouldResetSamePanelQuery = !replace && samePanel && Boolean(location.search);
       activatePanel(panelId);
       let urlStateReset = false;
+      const isChatSessionPath =
+        panelId === "command-deck-chat" &&
+        /^\/chat\/sessions\/[^/?#]+\/?$/.test(location.pathname || "");
+      const isAgentDelibPath =
+        panelId === "agent-activity" &&
+        /^\/agents\/deliberations(?:\/[^/?#]+)?\/?$/.test(location.pathname || "");
+      const preserveChatTurnHash =
+        panelId === "command-deck-chat" && /^#turn-\d+$/i.test(location.hash || "");
       if (IS_STATIC_MOCK) {
         const nextHash = `#tab=${panelId}`;
         if (location.hash !== nextHash) {
@@ -295,9 +309,12 @@
             else history.pushState({ panelId }, "", nextHash);
           } catch (_e) { location.hash = nextHash; }
         }
-      } else if (location.pathname !== targetUrl || location.hash || shouldResetSamePanelQuery) {
+      } else if ((isChatSessionPath || isAgentDelibPath) && replace) {
+        // Preserve canonical subpath deep links (/chat/sessions/<id>#turn-N, /agents/deliberations/<id>) during initial shell boot
+      } else if (location.pathname !== targetUrl || (location.hash && !preserveChatTurnHash) || shouldResetSamePanelQuery) {
         const preserveSearch = Boolean(replace) && Boolean(location.search);
-        const nextUrl = preserveSearch ? `${targetUrl}${location.search}` : targetUrl;
+        const nextHash = preserveChatTurnHash ? location.hash : "";
+        const nextUrl = `${preserveSearch ? `${targetUrl}${location.search}` : targetUrl}${nextHash}`;
         const prevSearch = location.search;
         try {
           if (replace) history.replaceState({ panelId }, "", nextUrl);
@@ -619,17 +636,19 @@
     });
   }
 
+  let lastLiveMenuBadgesSig = "";
   window.addEventListener("fdai:live-pulse", (ev) => {
     const p = ev && ev.detail;
     if (!p || typeof p !== "object") return;
+    const next = {};
     if (p.measurement_status === "measured") {
-      const next = {};
       if (typeof p.open_incidents === "number" && p.open_incidents > 0) next.incidents = String(p.open_incidents);
       if (typeof p.hil_pending === "number" && p.hil_pending > 0) next["hil-queue"] = String(p.hil_pending);
-      liveMenuBadges = next;
-    } else {
-      liveMenuBadges = {};
     }
+    const nextSig = JSON.stringify(next);
+    if (nextSig === lastLiveMenuBadgesSig) return;
+    lastLiveMenuBadgesSig = nextSig;
+    liveMenuBadges = next;
     if (isShellLiveMode()) renderExplorerContents();
   });
 
@@ -1182,6 +1201,21 @@
     if (inspPane) {
       const surfaceMode = chatFullscreen ? "fullscreen" : "sidebar";
       const visOn = window.fdaiChatVisuals ? window.fdaiChatVisuals.isEnabled(surfaceMode) : chatFullscreen;
+      const pulseForSig = liveMode && window.fdaiV4Live && typeof window.fdaiV4Live.getLastPulse === "function" ? window.fdaiV4Live.getLastPulse() : null;
+      const nextInspSig = JSON.stringify([
+        liveMode,
+        surfaceMode,
+        visOn,
+        currentPanelTitle,
+        pulseForSig ? pulseForSig.measurement_status : "",
+        pulseForSig ? pulseForSig.ontology_resources_total : null,
+        pulseForSig ? pulseForSig.open_incidents : null,
+        pulseForSig ? pulseForSig.hil_pending : null,
+      ]);
+      if (o.fromPulse && inspPane.dataset.fdaiInspSig === nextInspSig) {
+        return;
+      }
+      inspPane.dataset.fdaiInspSig = nextInspSig;
       const visToggleRow = `
             <div class="insp-kv insp-kv-toggle">
               <span>시각화 응답</span>
@@ -1599,11 +1633,60 @@
   let shellStreamAbortController = null;
   const shellPromptQueue = [];
 
-  function appendUserAndAgentTurn(text) {
+  function inferFocusEntityKind(panelId, title, itemId) {
+    const p = String(panelId || "").toLowerCase();
+    const t = String(title || "").toLowerCase();
+    const id = String(itemId || "").toLowerCase();
+    if (p === "rules" || p === "change-policies" || t.includes("t0_opa_eval") || t.includes("*.rego") || t.includes("정책·보안 일괄 점검")) return "policy_evaluation";
+    if (t.includes("삭제 감지") || t.includes("resource_deleted")) return "deleted_resource";
+    if (p === "hil-queue" || id.startsWith("hil:") || id.startsWith("hil-")) return "hil_approval";
+    if (p === "incidents" || id.startsWith("inc:") || id.startsWith("inc-")) return "incident";
+    if (p === "code-security" || p === "vulnerability-risk" || id.startsWith("cve-") || id.startsWith("cs-")) return "code_finding";
+    if (p === "audit" || p === "trace" || p === "rca" || id.startsWith("audit:") || id.startsWith("audit-")) return "audit_event";
+    if (t.includes("azure-monitor-metrics") || t.includes("관측 소스")) return "observer_source";
+    return "azure_resource";
+  }
+
+  function sanitizeClientFocusContext(fc) {
+    if (!fc || typeof fc !== "object") return null;
+    const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+    const seqNum = Number(fc.audit_seq);
+    return {
+      source_domain: clean(fc.source_domain, 48),
+      source_panel: clean(fc.source_panel, 64),
+      entity_kind: clean(fc.entity_kind, 48),
+      entity_id: clean(fc.entity_id, 180),
+      audit_seq: Number.isFinite(seqNum) && seqNum > 0 ? Math.floor(seqNum) : null,
+      event_type: clean(fc.event_type, 96),
+      actor: clean(fc.actor, 80),
+      display_title: clean(fc.display_title, 180),
+      observed_at: clean(fc.observed_at, 64),
+      raw_reason: clean(fc.raw_reason, 260),
+    };
+  }
+
+  function setChatFocusIndicator(focusContext) {
+    const host = document.getElementById("chatContextBadge") || document.querySelector(".chat-sidebar-head .cs-badge, .chat-ctx-pill");
+    if (!host) return;
+    if (focusContext && focusContext.display_title) {
+      if (!host.dataset.origLabel) host.dataset.origLabel = host.textContent || "";
+      const shortTitle = focusContext.display_title.slice(0, 34);
+      const seqTxt = focusContext.audit_seq ? ` #${focusContext.audit_seq}` : "";
+      host.textContent = `참조: ${shortTitle}${seqTxt}`;
+      host.setAttribute("title", `${focusContext.entity_kind || "context"} · ${focusContext.display_title}`);
+    } else if (host.dataset.origLabel) {
+      host.textContent = host.dataset.origLabel;
+      delete host.dataset.origLabel;
+    }
+  }
+
+  function appendUserAndAgentTurn(text, extraOpts) {
     const inner = document.getElementById("chatTranscriptInner");
     const scroller = document.getElementById("chatTranscript");
     const busy = document.getElementById("chatBusyControls");
     if (!inner) return;
+    const focusContext = sanitizeClientFocusContext(extraOpts && typeof extraOpts.focusContext === "object" ? extraOpts.focusContext : null);
+    setChatFocusIndicator(focusContext);
     const attachedFiles = stagedFile ? [stagedFile] : [];
     stagedFile = null;
     const chip = document.getElementById("chatAttachmentChip");
@@ -1614,7 +1697,7 @@
       const busyModeVal = busySel ? busySel.value : "queue";
       if (isBusy && shellStreamAbortController) {
         if (busyModeVal === "queue") {
-          shellPromptQueue.push(text);
+          shellPromptQueue.push({ text, focusContext });
           showToast(`대기열에 질의를 예약했습니다 (${shellPromptQueue.length}건 대기 중).`);
           return;
         }
@@ -1644,6 +1727,7 @@
           selectedNode: currentPanelId || "active-scope",
           busyMode: busyModeVal,
           attachments: attachedFiles,
+          focusContext,
           includeVisuals: window.fdaiChatVisuals
             ? window.fdaiChatVisuals.isEnabled(chatFullscreen ? "fullscreen" : "sidebar")
             : chatFullscreen,
@@ -1666,8 +1750,12 @@
             if (busy) busy.hidden = true;
             if (sendBtn) sendBtn.hidden = false;
             if (shellPromptQueue.length > 0) {
-              const nextQ = shellPromptQueue.shift();
-              if (nextQ) window.setTimeout(() => appendUserAndAgentTurn(nextQ), 60);
+              const nextItem = shellPromptQueue.shift();
+              if (nextItem) {
+                const nextText = typeof nextItem === "string" ? nextItem : nextItem.text;
+                const nextFocus = typeof nextItem === "object" ? nextItem.focusContext : null;
+                if (nextText) window.setTimeout(() => appendUserAndAgentTurn(nextText, { focusContext: nextFocus }), 60);
+              }
             }
           }
         });
@@ -1839,11 +1927,11 @@
         <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="전체 메뉴 빠른 이동">
           <div class="cmd-head">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cmd-input" id="fdaiCmdInput" placeholder="63개 메뉴 중 이동할 화면 검색 (예: 온톨로지, 승인, GPU, 감사, 설정)..." aria-label="메뉴 빠른 검색">
+            <input type="search" class="cmd-input" id="fdaiCmdInput" placeholder="전체 메뉴에서 이동할 화면 검색 (예: 온톨로지, 승인, GPU, 감사, 설정)..." aria-label="메뉴 빠른 검색">
             <button type="button" class="icon-btn" id="fdaiCmdClose" aria-label="닫기">${ICONS.close}</button>
           </div>
           <div class="cmd-list" id="fdaiCmdList"></div>
-          <div class="cmd-foot"><span>Enter: 바로 이동 · Esc: 닫기</span><span>채팅 토글: Ctrl+J</span></div>
+          <div class="cmd-foot"><span>↑/↓ 선택 · Enter: 바로 이동 · Esc: 닫기</span><span>채팅 토글: Ctrl+J</span></div>
         </div>
       `;
       document.body.appendChild(bd);
@@ -1855,20 +1943,39 @@
       if (isStencilPanelEnabled("command-deck-chat")) {
         allItems.push({ dom: "chat", domLbl: "AI 채팅", file: "/chat", id: "command-deck-chat", label: "AI 채팅 (우측 사이드바 · 3단 전체화면)" });
       }
+      if (inp) {
+        inp.setAttribute("placeholder", `${allItems.length}개 메뉴 중 이동할 화면 검색 (예: 온톨로지, 승인, GPU, 감사, 설정)...`);
+      }
+      let activeIdx = 0;
+      const syncActiveRow = () => {
+        const rows = Array.from(document.querySelectorAll("#fdaiCmdList .cmd-row"));
+        if (!rows.length) return;
+        activeIdx = Math.max(0, Math.min(activeIdx, rows.length - 1));
+        rows.forEach((r, i) => {
+          const on = i === activeIdx;
+          r.classList.toggle("is-active", on);
+          r.setAttribute("aria-selected", on ? "true" : "false");
+          if (on) r.scrollIntoView({ block: "nearest" });
+        });
+      };
       const renderList = () => {
         const q = (inp?.value || "").trim().toLowerCase();
         const list = document.getElementById("fdaiCmdList");
         if (!list) return;
-        const matched = allItems.filter((x) => !q || `${x.domLbl} ${x.label} ${x.id}`.toLowerCase().includes(q)).slice(0, 14);
+        const matched = allItems.filter((x) => !q || `${x.domLbl} ${x.label} ${x.id} ${panelUrl(x.id)}`.toLowerCase().includes(q));
+        activeIdx = 0;
         list.innerHTML = matched.map((x, idx) => `
-          <button type="button" class="cmd-row${idx === 0 ? " is-active" : ""}" data-cmd-dom="${x.dom}" data-cmd-file="${x.file}" data-cmd-id="${x.id}">
+          <button type="button" class="cmd-row${idx === 0 ? " is-active" : ""}" data-cmd-dom="${x.dom}" data-cmd-file="${x.file}" data-cmd-id="${x.id}" aria-selected="${idx === 0 ? "true" : "false"}">
             <span><strong>${x.label}</strong></span>
             <span class="cs-badge tone-neutral">${x.domLbl}</span>
           </button>
         `).join("") || `<div style="padding:16px;text-align:center;color:var(--cs-text-soft);font-size:13px">일치하는 메뉴가 없습니다.</div>`;
-        list.querySelectorAll("[data-cmd-id]").forEach((btn) => {
+        list.querySelectorAll("[data-cmd-id]").forEach((btn, idx) => {
+          btn.addEventListener("mouseenter", () => {
+            activeIdx = idx;
+            syncActiveRow();
+          });
           btn.addEventListener("click", () => {
-            const dom = btn.getAttribute("data-cmd-dom");
             const file = btn.getAttribute("data-cmd-file");
             const id = btn.getAttribute("data-cmd-id");
             bd.hidden = true;
@@ -1879,9 +1986,19 @@
       };
       inp?.addEventListener("input", renderList);
       inp?.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          const first = document.querySelector("#fdaiCmdList .cmd-row");
-          if (first) first.click();
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          activeIdx += 1;
+          syncActiveRow();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          activeIdx = Math.max(0, activeIdx - 1);
+          syncActiveRow();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          const rows = document.querySelectorAll("#fdaiCmdList .cmd-row");
+          const target = rows[activeIdx] || rows[0];
+          if (target) target.click();
         }
       });
       renderList();
@@ -1983,6 +2100,13 @@
         if (pop && !pop.hidden && !wrap.contains(e.target)) {
           pop.hidden = true;
           btn?.setAttribute("aria-expanded", "false");
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && pop && !pop.hidden) {
+          pop.hidden = true;
+          btn?.setAttribute("aria-expanded", "false");
+          btn?.focus();
         }
       });
     }
@@ -3544,10 +3668,52 @@
     asideEl.removeAttribute("data-float-portaled");
   }
 
+  function isShellChatOpen() {
+    if (activeDomain === "chat") return true;
+    const sb = document.getElementById("fdaiChatSidebar");
+    return Boolean(chatOpen || (sb && !sb.hidden));
+  }
+  window.fdaiIsChatOpen = isShellChatOpen;
+
+  let lastShellUserGestureAt = 0;
+  document.addEventListener("pointerdown", () => { lastShellUserGestureAt = Date.now(); }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") lastShellUserGestureAt = Date.now();
+  }, true);
+  const dismissedDeepLinkInspectorKeys = new Set();
+  function currentDeepLinkSuppressKey() {
+    const pid = panelFromLocation() || currentPanelId || "";
+    const item = getSelectedItemFromUrl() || "";
+    return pid && item ? `${pid}::${item}` : "";
+  }
+  function isRecentUserGesture(opts) {
+    if (opts && opts.userGesture === true) return true;
+    if (opts && (opts.auto === true || opts.source === "background" || opts.source === "deeplink" || opts.fromPulse === true)) {
+      return false;
+    }
+    return Date.now() - lastShellUserGestureAt < 800;
+  }
+  window.fdaiIsDeepLinkInspectorSuppressed = (panelId, itemId) => {
+    if (isShellChatOpen()) return true;
+    const pid = panelId || panelFromLocation() || currentPanelId || "";
+    const item = itemId != null ? String(itemId).trim() : (getSelectedItemFromUrl() || "");
+    if (!pid || !item) return false;
+    return dismissedDeepLinkInspectorKeys.has(`${pid}::${item}`);
+  };
+  window.fdaiMarkDeepLinkInspectorDismissed = (panelId, itemId) => {
+    const pid = panelId || panelFromLocation() || currentPanelId || "";
+    const item = itemId != null ? String(itemId).trim() : (getSelectedItemFromUrl() || "");
+    if (pid && item) dismissedDeepLinkInspectorKeys.add(`${pid}::${item}`);
+  };
+
   function closeFloatingDrawer(skipRelease) {
     const scrim = document.getElementById("fdaiFloatDrawerScrim");
     const drawer = document.getElementById("fdaiFloatDrawer");
     const wasOpen = Boolean((drawer && !drawer.hidden) || activeInlineInspector);
+    if (wasOpen) {
+      const suppressKey = currentDeepLinkSuppressKey();
+      if (suppressKey) dismissedDeepLinkInspectorKeys.add(suppressKey);
+    }
     if (activeFloatItemId) {
       activeFloatItemId = null;
       setSelectedItemInUrl(null, { clearCompat: false });
@@ -3572,8 +3738,18 @@
     lastFloatDrawerTrigger?.focus?.();
     lastFloatDrawerTrigger = null;
   }
-  function openInlineInspector(asideEl, triggerEl) {
-    if (!asideEl) return;
+  function openInlineInspector(asideEl, triggerEl, opts) {
+    if (!asideEl) return false;
+    const userGesture = isRecentUserGesture(opts);
+    const suppressKey = currentDeepLinkSuppressKey();
+    // Never let background hydration, SSE live-pulse, or deep-link auto-open steal focus from an open chat sidebar
+    // or reopen an inspector the operator already dismissed.
+    if (!userGesture) {
+      if (isShellChatOpen()) return false;
+      if (suppressKey && dismissedDeepLinkInspectorKeys.has(suppressKey)) return false;
+    } else if (suppressKey) {
+      dismissedDeepLinkInspectorKeys.delete(suppressKey);
+    }
     if (chatOpen) toggleChatSidebar(false);
     if (activeInlineInspector && activeInlineInspector !== asideEl) {
       activeInlineInspector.classList.remove("is-float-open");
@@ -3590,6 +3766,7 @@
     asideEl.classList.add("is-float-open");
     asideEl.scrollTop = 0;
     syncInspectorPinState();
+    return true;
   }
   window.fdaiOpenInlineInspector = openInlineInspector;
   window.fdaiToggleInspectorPin = toggleInspectorPin;
@@ -3759,6 +3936,14 @@
   let activeFloatItemId = null;
 
   function openFloatingDrawer(opts = {}) {
+    const userGesture = isRecentUserGesture(opts);
+    const suppressKey = currentDeepLinkSuppressKey();
+    if (!userGesture) {
+      if (isShellChatOpen()) return false;
+      if (suppressKey && dismissedDeepLinkInspectorKeys.has(suppressKey)) return false;
+    } else if (suppressKey) {
+      dismissedDeepLinkInspectorKeys.delete(suppressKey);
+    }
     if (chatOpen) toggleChatSidebar(false);
     lastFloatDrawerTrigger = opts.triggerEl || document.activeElement;
     if (opts.itemId) {
@@ -3812,9 +3997,19 @@
       });
       document.getElementById("fdaiFloatDrawerDismiss")?.addEventListener("click", () => closeFloatingDrawer(false));
       document.getElementById("fdaiFloatDrawerAsk")?.addEventListener("click", () => {
+        const focusContext = opts.focusContext && typeof opts.focusContext === "object"
+          ? opts.focusContext
+          : {
+              source_domain: activeDomain || "",
+              source_panel: currentPanelId || "",
+              entity_kind: inferFocusEntityKind(currentPanelId, opts.title, activeFloatItemId),
+              entity_id: activeFloatItemId || "",
+              display_title: opts.title || "",
+              raw_reason: opts.rawReason || "",
+            };
         closeFloatingDrawer(false);
         toggleChatSidebar(true);
-        appendUserAndAgentTurn(askPrompt);
+        appendUserAndAgentTurn(askPrompt, { focusContext });
       });
     }
     scrim.hidden = false;
@@ -3833,6 +4028,10 @@
     }
   }
   window.fdaiSetInlineInspectorContent = setInlineInspectorContent;
+  window.fdaiAskChatWithContext = (promptText, focusContext) => {
+    toggleChatSidebar(true);
+    appendUserAndAgentTurn(promptText, { focusContext });
+  };
 
   // Shared Table Sorting & Formula-Safe UTF-8 BOM CSV Export
   function csvSafeCell(raw) {
@@ -4033,12 +4232,16 @@
 
 
   window.addEventListener("popstate", () => {
+    dismissedDeepLinkInspectorKeys.clear();
     closeFloatingDrawer();
     const pid = panelFromLocation();
     if (pid && document.querySelector(`.panel-view[data-panel-id="${pid}"]`)) {
       activatePanel(pid);
       window.dispatchEvent(new CustomEvent("fdai:panelchange", { detail: { panelId: pid, url: location.pathname } }));
     }
+    window.dispatchEvent(new CustomEvent("fdai:urlstatechange", {
+      detail: { params: FdaiUrlState.get(), url: `${location.pathname}${location.search}${location.hash}`, source: "popstate" }
+    }));
     window.dispatchEvent(new CustomEvent("fdai:selectionchange", {
       detail: { itemId: getSelectedItemFromUrl() || null, panelId: pid || currentPanelId, url: location.href, source: "popstate" }
     }));

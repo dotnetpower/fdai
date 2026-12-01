@@ -377,6 +377,13 @@
       });
     }
 
+    function openWorkflowInspectorPanel(triggerEl) {
+      const aside = document.querySelector('.panel-view[data-panel-id="workflow-builder"] [data-float-inspector="panel"], .panel-view[data-panel-id="workflow-builder"] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
+      if (aside && typeof window.fdaiOpenInlineInspector === "function") {
+        window.fdaiOpenInlineInspector(aside, triggerEl || null);
+      }
+    }
+
     function renderWorkflowDagSvg(model) {
       const svg = document.getElementById("wfDynamicSvg");
       if (!svg || !model) return;
@@ -479,6 +486,10 @@
           ev?.stopPropagation?.();
           wfStudioState.selectedIdx = nd.idx;
           syncWorkflowStudioUi(true);
+          openWorkflowInspectorPanel(g);
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "workflow-builder") {
+            window.FdaiUrlState.set({ step: nd.idx === 0 ? null : String(nd.idx) });
+          }
         };
         g.addEventListener("click", onPick);
         g.addEventListener("keydown", (ev) => {
@@ -511,6 +522,10 @@
       trigBtn.addEventListener("click", () => {
         wfStudioState.selectedIdx = -1;
         syncWorkflowStudioUi(true);
+        openWorkflowInspectorPanel(trigBtn);
+        if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "workflow-builder") {
+          window.FdaiUrlState.set({ step: "-1" });
+        }
       });
       tree.appendChild(trigBtn);
 
@@ -530,6 +545,10 @@
         btn.addEventListener("click", () => {
           wfStudioState.selectedIdx = idx;
           syncWorkflowStudioUi(true);
+          openWorkflowInspectorPanel(btn);
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "workflow-builder") {
+            window.FdaiUrlState.set({ step: idx === 0 ? null : String(idx) });
+          }
         });
         tree.appendChild(btn);
       });
@@ -576,6 +595,7 @@
       wfStudioState.selectedIdx = wfStudioState.steps.length - 1;
       localWorkflowDraftActive = true;
       syncWorkflowStudioUi(true);
+      openWorkflowInspectorPanel(document.getElementById("wfOpenInspectorBtn"));
       focusWorkflowStepTarget(wfStudioState.selectedIdx);
     }
 
@@ -1068,6 +1088,21 @@
       panel.querySelectorAll("[data-wf-add-kind]").forEach((btn) => {
         btn.addEventListener("click", () => addWorkflowStep(btn.getAttribute("data-wf-add-kind") || "gate"));
       });
+      document.getElementById("wfOpenInspectorBtn")?.addEventListener("click", (ev) => openWorkflowInspectorPanel(ev.currentTarget));
+      panel.querySelector("[data-yaml-toggle]")?.addEventListener("click", () => {
+        window.setTimeout(() => {
+          const yEl = document.getElementById("wfYamlPreview");
+          if (!applyingGovernanceUrlState && yEl && window.FdaiUrlState && activeGovernancePanelId() === "workflow-builder") {
+            window.FdaiUrlState.set({ yaml: !yEl.hidden ? "1" : null });
+          }
+        }, 0);
+      });
+      window.__wfStudioApplyStepFromUrl = (stepNum) => {
+        const maxIdx = (wfStudioState.steps || []).length - 1;
+        if (!Number.isFinite(stepNum) || stepNum < -1 || stepNum > maxIdx) return;
+        wfStudioState.selectedIdx = stepNum;
+        syncWorkflowStudioUi(true);
+      };
       document.getElementById("wfSaveDraftBtn")?.addEventListener("click", () => saveWorkflowDraftToLedger());
       document.getElementById("wfDeleteDraftBtn")?.addEventListener("click", (ev) => deleteWorkflowDraftFromLedger(ev.currentTarget));
       document.getElementById("wfCopyYamlBtn")?.addEventListener("click", async () => {

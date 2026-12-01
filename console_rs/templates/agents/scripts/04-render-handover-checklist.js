@@ -133,7 +133,7 @@
 
     const hoSearch = document.getElementById("hoSearchInput");
     const hoClear = document.getElementById("hoSearchClear");
-    const debouncedHoSearch = debounce(() => renderHandoverTable(), 220);
+    const debouncedHoSearch = debounce(() => { syncAgentUrlParams({ q: hoState.q.trim() }); renderHandoverTable(); }, 220);
     hoSearch?.addEventListener("input", () => {
       hoState.q = hoSearch.value;
       if (hoClear) hoClear.hidden = !hoState.q;
@@ -141,16 +141,19 @@
     });
     hoClear?.addEventListener("click", () => {
       if (hoSearch) { hoSearch.value = ""; hoState.q = ""; hoClear.hidden = true; hoSearch.focus(); }
+      syncAgentUrlParams({ q: null });
       renderHandoverTable();
     });
     document.getElementById("hoFilterSelect")?.addEventListener("change", (e) => {
       hoState.filter = e.target.value || "all";
+      syncAgentUrlParams({ filter: hoState.filter });
       renderHandoverTable();
     });
     document.getElementById("hoQuickBusFactor")?.addEventListener("click", () => {
       hoState.filter = hoState.filter === "risk" ? "all" : "risk";
       const sel = document.getElementById("hoFilterSelect");
       if (sel) sel.value = hoState.filter;
+      syncAgentUrlParams({ filter: hoState.filter });
       renderHandoverTable();
       const riskCount = AGENTS.filter((a) => isBusFactorRiskAgent(a)).length;
       showLocalToast(

@@ -991,7 +991,7 @@
                 updateResourceInspector(r, true);
                 tbody.querySelectorAll("tr.is-active").forEach((row) => row.classList.remove("is-active"));
                 tr.classList.add("is-active");
-                openResourceInspectorFloat(tr);
+                openResourceInspectorFloat(tr, { userGesture: true });
               });
               tr.addEventListener("keydown", (ev) => {
                 if (ev.key === "Enter" || ev.key === " ") {
@@ -999,7 +999,7 @@
                   updateResourceInspector(r, true);
                   tbody.querySelectorAll("tr.is-active").forEach((row) => row.classList.remove("is-active"));
                   tr.classList.add("is-active");
-                  openResourceInspectorFloat(tr);
+                  openResourceInspectorFloat(tr, { userGesture: true });
                 }
               });
 
@@ -1039,14 +1039,35 @@
 
       let lastResInspectorOpenAt = 0;
 
-      function openResourceInspectorFloat(triggerEl) {
+      function openResourceInspectorFloat(triggerEl, opts) {
         const aside = document.getElementById("ovResInspector");
-        if (!aside) return;
+        if (!aside) return false;
+        const o = opts || {};
+        const curItem = ovGetSelectedItem();
+        if (!o.userGesture) {
+          if (typeof isOverviewChatActive === "function" && isOverviewChatActive()) return false;
+          if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
+            && window.fdaiIsDeepLinkInspectorSuppressed("dashboard-v2", curItem)) {
+            return false;
+          }
+        } else if (curItem && typeof dismissedOverviewDeepLinks !== "undefined") {
+          dismissedOverviewDeepLinks.delete(`dashboard-v2::${curItem}`);
+        }
         lastResInspectorOpenAt = Date.now();
         if (typeof window.fdaiOpenInlineInspector === "function") {
-          window.fdaiOpenInlineInspector(aside, triggerEl || lastResTriggerEl || undefined);
+          return window.fdaiOpenInlineInspector(aside, triggerEl || lastResTriggerEl || undefined, o) !== false;
         }
+        return false;
       }
+
+      document.getElementById("ovInspOpenDrawerBtn")?.addEventListener("click", () => {
+        const aside = document.getElementById("ovResInspector");
+        if (aside && aside.classList.contains("is-float-open") && typeof window.fdaiCloseFloatingDrawer === "function") {
+          window.requestAnimationFrame(() => {
+            window.fdaiCloseFloatingDrawer(true);
+          });
+        }
+      });
 
       document.addEventListener("click", (ev) => {
         if (!(ev.target instanceof Element)) return;
@@ -1074,7 +1095,7 @@
           const liveBtn = Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select]"))
             .find((el) => el.getAttribute("data-res-select") === id) || btn;
           lastResTriggerEl = liveBtn;
-          openResourceInspectorFloat(liveBtn);
+          openResourceInspectorFloat(liveBtn, { userGesture: true });
         }
       });
 
@@ -1128,6 +1149,9 @@
           const sameView = resState.view === nextView;
           resState.view = nextView;
           saveOvViewPrefs({ resView: nextView });
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ view: nextView !== "cluster" ? nextView : null }, { push: !sameView });
+          }
           resViewSwitchSeq += 1;
           document.querySelectorAll("[data-res-view]").forEach((b) => {
             const on = b === btn;
@@ -1155,7 +1179,13 @@
 
       document.querySelectorAll("[data-res-lens]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          resState.lens = btn.getAttribute("data-res-lens") || "resource";
+          const nextLens = btn.getAttribute("data-res-lens") || "resource";
+          const changedLens = resState.lens !== nextLens;
+          resState.lens = nextLens;
+          saveOvViewPrefs({ resLens: nextLens });
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ lens: nextLens !== "resource" ? nextLens : null }, { push: changedLens });
+          }
           document.querySelectorAll("[data-res-lens]").forEach((b) => {
             const on = b === btn;
             b.classList.toggle("is-active", on);

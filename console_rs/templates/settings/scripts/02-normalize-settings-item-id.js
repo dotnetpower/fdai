@@ -22,28 +22,35 @@
       return unique(matches);
     }
 
-    function applyDeepLinkSelection(rawItemId) {
+    function applyDeepLinkSelection(rawItemId, opts = {}) {
+      if (opts?.fromPulse) return false;
       let targetId = String(rawItemId || "").trim().toLowerCase();
       if (!targetId) return false;
       if (targetId === "general:display") targetId = "general:theme";
       else if (targetId === "general:preferences") targetId = "general:answer-detail";
       const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
       if (!activePanel) return false;
+      const activePanelId = activePanel.getAttribute("data-panel-id") || getActivePanelId();
+      const dedupeKey = `${activePanelId}::${targetId}`;
+      if (!opts?.force && appliedDeepLinkKeys.has(dedupeKey)) {
+        pendingDeepLinkItemId = null;
+        return true;
+      }
       const el = findSettingsDeepLinkItem(activePanel, targetId);
       if (!el) return false;
       const subpanel = el.closest("[data-iam-subpanel]");
       if (subpanel) {
-        activateIamSubtab(subpanel.getAttribute("data-iam-subpanel"), { skipPersist: true });
+        activateIamSubtab(subpanel.getAttribute("data-iam-subpanel"), { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("actor:") || targetId.startsWith("user:")) {
-        activateIamSubtab("iam-actors", { skipPersist: true });
+        activateIamSubtab("iam-actors", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("steward:")) {
-        activateIamSubtab("iam-assignments", { skipPersist: true });
+        activateIamSubtab("iam-assignments", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("iam-req:")) {
-        activateIamSubtab("iam-requests", { skipPersist: true });
+        activateIamSubtab("iam-requests", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("azure-group:") || targetId.startsWith("human-role:")) {
-        activateIamSubtab("iam-azure", { skipPersist: true });
+        activateIamSubtab("iam-azure", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("iam-policy:")) {
-        activateIamSubtab("iam-matrix", { skipPersist: true });
+        activateIamSubtab("iam-matrix", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("service:")) {
         const disc = document.getElementById("slDiagServicesDisclosure");
         if (disc) disc.open = true;
@@ -54,7 +61,19 @@
         anc.open = true;
         anc = anc.parentElement ? anc.parentElement.closest("details") : null;
       }
-      openSettingsItemDrawer(el, { focus: true, push: false });
+      // Consume once so background re-hydrations never re-open the drawer
+      appliedDeepLinkKeys.add(dedupeKey);
+      pendingDeepLinkItemId = null;
+      const rawItemExact = (el.getAttribute("data-sl-item-id") || targetId).trim();
+      const suppressed = isSettingsChatOpen()
+        || (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
+          && (window.fdaiIsDeepLinkInspectorSuppressed(activePanelId, rawItemExact)
+            || window.fdaiIsDeepLinkInspectorSuppressed(activePanelId, targetId)));
+      if (suppressed) {
+        markSelectedElement(el);
+        return true;
+      }
+      openSettingsItemDrawer(el, { focus: true, push: false, auto: true, source: "deeplink" });
       return true;
     }
 
@@ -69,7 +88,7 @@
       // never when the selectable rows themselves live inside a <details><div class="disc-body"> (e.g., diagnostics 6-service table, IAM human-role table).
       const discBody = ev.target?.closest?.(".disc-body");
       if (discBody && itemEl.contains(discBody)) return;
-      openSettingsItemDrawer(itemEl, { focus: false, push: true });
+      openSettingsItemDrawer(itemEl, { focus: false, push: true, userGesture: true, source: "user" });
     });
     document.addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -78,7 +97,7 @@
       const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] .sl-selectable[data-sl-item-id]");
       if (!itemEl || ev.target !== itemEl) return;
       ev.preventDefault();
-      openSettingsItemDrawer(itemEl, { focus: false, push: true });
+      openSettingsItemDrawer(itemEl, { focus: false, push: true, userGesture: true, source: "user" });
     });
 
     function getHashTab() {
@@ -96,10 +115,72 @@
     }
 
     function normalizeSettingsPanelUrl(panelId, replace, preserveSearch) {
-      const nextUrl = settingsPanelUrl(panelId) + (preserveSearch ? location.search : "");
+      let queryStr = "";
+      if (preserveSearch) {
+        queryStr = location.search;
+      } else {
+        const ret = new URLSearchParams(location.search).get("return");
+        if (ret) {
+          const p = new URLSearchParams();
+          p.set("return", ret);
+          queryStr = `?${p.toString()}`;
+        }
+      }
+      const nextUrl = settingsPanelUrl(panelId) + queryStr;
       if (`${location.pathname}${location.search}${location.hash}` === nextUrl) return;
       if (replace) history.replaceState({ panelId }, "", nextUrl);
       else history.pushState({ panelId }, "", nextUrl);
+    }
+
+    function restorePanelViewStateFromUrl(panelId) {
+      const params = new URLSearchParams(location.search);
+      if (panelId === "settings-iam") {
+        const urlSubtab = getIamSubtabFromUrl();
+        activateIamSubtab(urlSubtab || "iam-actors", { skipUrlSync: true, skipPersist: true });
+        if (params.has("subtab") && urlSubtab) {
+          syncSettingsQueryParam({ tab: urlSubtab === "iam-actors" ? "" : urlSubtab, subtab: "" }, { push: false });
+        }
+        const roleEl = document.getElementById("slIamRoleFilter");
+        const searchEl = document.getElementById("slIamUserSearch");
+        const urlRole = (params.get("role") || "").trim();
+        const urlQ = params.get("q") || "";
+        if (roleEl) {
+          roleEl.value = Array.from(roleEl.options).some((o) => o.value === urlRole) ? urlRole : "all";
+        }
+        if (searchEl) searchEl.value = urlQ;
+        applyIamRoleFilter({ skipUrlSync: true });
+      } else if (panelId === "settings-environment") {
+        const f = document.getElementById("slCollectorFilter");
+        const s = document.getElementById("slCollectorSearch");
+        const urlCol = (params.get("collector") || "").trim();
+        const urlQ = params.get("q") || "";
+        if (f) {
+          f.value = Array.from(f.options).some((o) => o.value === urlCol) ? urlCol : "all";
+        }
+        if (s) s.value = urlQ;
+        filterCollectors({ skipUrlSync: true });
+      } else if (panelId === "settings-integrations") {
+        const preview = (params.get("preview") || "").trim().toLowerCase();
+        if (typeof activateEmailPreviewMode === "function") {
+          activateEmailPreviewMode(preview === "text" ? "text" : "html", { skipUrlSync: true });
+        }
+      } else if (panelId === "settings-memory") {
+        const scEl = document.getElementById("slMemoryScope");
+        const qEl = document.getElementById("slMemorySearch");
+        const urlScope = (params.get("scope") || "").trim();
+        const urlQ = params.get("q") || "";
+        if (scEl) {
+          scEl.value = Array.from(scEl.options).some((o) => o.value === urlScope) ? urlScope : "all";
+        }
+        if (qEl) qEl.value = urlQ;
+        if (typeof filterMemory === "function") filterMemory({ skipUrlSync: true });
+      } else if (panelId === "settings-models") {
+        const authEl = document.getElementById("slArmAuthMode");
+        const urlAuth = (params.get("auth") || "").trim();
+        if (authEl) {
+          authEl.value = Array.from(authEl.options).some((o) => o.value === urlAuth) ? urlAuth : "signed_in_user";
+        }
+      }
     }
 
     function getActivePanelId() {
@@ -188,7 +269,8 @@
         const p = parsed.pathname || "/";
         if (!p.startsWith("/") || p.startsWith("//")) return "";
         if (p === "/settings" || p.startsWith("/settings/")) return "";
-        return `${p}${parsed.search}${parsed.hash}`;
+        const safeHash = parsed.hash && !parsed.hash.startsWith("#tab=") ? parsed.hash : "";
+        return `${p}${parsed.search}${safeHash}`;
       } catch (_e) {
         return "";
       }
@@ -214,7 +296,7 @@
         if (stored) return stored;
       } catch (_e) {}
       const refReturn = sanitizeReturnUrl(document.referrer || "");
-      return refReturn || "/overview";
+      return refReturn || "/overview/dashboard";
     }
 
     let pendingNavTarget = null;
@@ -1275,8 +1357,9 @@
     });
 
     let slCollectorExpanded = false;
-    function filterCollectors() {
+    function filterCollectors(opts) {
       const q = (document.getElementById("slCollectorSearch")?.value || "").trim().toLowerCase();
+      const rawQ = (document.getElementById("slCollectorSearch")?.value || "").trim();
       const st = document.getElementById("slCollectorFilter")?.value || "all";
       const rows = Array.from(document.querySelectorAll("[data-collector-row]"));
       const isFiltering = Boolean(q) || st !== "all";
@@ -1316,13 +1399,16 @@
       }
       const empty = document.getElementById("slCollectorEmpty");
       if (empty) empty.hidden = rows.length === 0 || vis > 0;
+      if (!opts?.skipUrlSync && getActivePanelId() === "settings-environment") {
+        syncSettingsQueryParam({ collector: st === "all" ? "" : st, q: rawQ }, { push: false });
+      }
     }
     document.getElementById("slCollectorMoreBtn")?.addEventListener("click", () => {
       slCollectorExpanded = !slCollectorExpanded;
-      filterCollectors();
+      filterCollectors({ skipUrlSync: true });
     });
-    document.getElementById("slCollectorSearch")?.addEventListener("input", debounce(filterCollectors, 220));
-    document.getElementById("slCollectorFilter")?.addEventListener("change", filterCollectors);
+    document.getElementById("slCollectorSearch")?.addEventListener("input", debounce(() => filterCollectors(), 220));
+    document.getElementById("slCollectorFilter")?.addEventListener("change", () => filterCollectors());
     document.getElementById("slCollectorResetBtn")?.addEventListener("click", () => {
       const s = document.getElementById("slCollectorSearch");
       const f = document.getElementById("slCollectorFilter");
@@ -1359,9 +1445,21 @@
 
     const validateT2Btn = document.getElementById("slValidateT2Btn");
     validateT2Btn?.addEventListener("click", () => runWithSubmitLock(validateT2Btn, async () => {
-      const primary = (document.getElementById("slT2Primary")?.value || "").trim();
-      const secondary = (document.getElementById("slT2Secondary")?.value || "").trim();
+      const primaryEl = document.getElementById("slT2Primary");
+      const secondaryEl = document.getElementById("slT2Secondary");
+      const primary = (primaryEl?.value || "").trim();
+      const secondary = (secondaryEl?.value || "").trim();
       const statusEl = document.getElementById("slT2PairStatus");
+      if (!primary || !secondary || !primary.includes(":") || !secondary.includes(":")) {
+        const msg = "심층 추론 주 모델(T2)과 독립 교차 검증 모델을 모두 선택한 뒤 검증을 실행하세요.";
+        if (statusEl) {
+          statusEl.classList.add("sl-hint-err");
+          statusEl.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(msg) : msg;
+        }
+        toast(msg);
+        (!primary ? primaryEl : secondaryEl)?.focus();
+        return;
+      }
       if (!isLiveMode()) {
         const pPub = primary.includes(":") ? primary.split(":")[0] : "";
         const sPub = secondary.includes(":") ? secondary.split(":")[0] : "";
@@ -1411,13 +1509,17 @@
       copyTextWithFeedback(ev.currentTarget, draft, "T2 혼합 모델 정책 PR 초안을 클립보드에 복사했습니다.");
     });
 
-    function applyIamRoleFilter() {
+    function applyIamRoleFilter(opts) {
       const sel = document.getElementById("slIamRoleFilter");
       const searchEl = document.getElementById("slIamUserSearch");
       const resetBtn = document.getElementById("slIamUserResetBtn");
       const val = sel ? sel.value : "all";
-      const q = (searchEl?.value || "").trim().toLowerCase();
+      const rawQ = (searchEl?.value || "").trim();
+      const q = rawQ.toLowerCase();
       if (resetBtn) resetBtn.hidden = (val === "all" && !q);
+      if (!opts?.skipUrlSync && getActivePanelId() === "settings-iam") {
+        syncSettingsQueryParam({ role: val === "all" ? "" : val, q: rawQ }, { push: false });
+      }
       const tbody = document.getElementById("slIamUserTbody") || document.querySelector("#slIamUserTable tbody");
       if (!tbody) return;
       const existingEmpty = document.getElementById("slIamRoleEmptyRow");
@@ -1461,8 +1563,8 @@
         tbody.appendChild(tr);
       }
     }
-    document.getElementById("slIamRoleFilter")?.addEventListener("change", applyIamRoleFilter);
-    document.getElementById("slIamUserSearch")?.addEventListener("input", debounce(applyIamRoleFilter, 220));
+    document.getElementById("slIamRoleFilter")?.addEventListener("change", () => applyIamRoleFilter());
+    document.getElementById("slIamUserSearch")?.addEventListener("input", debounce(() => applyIamRoleFilter(), 220));
     document.getElementById("slIamUserResetBtn")?.addEventListener("click", () => {
       const sel = document.getElementById("slIamRoleFilter");
       const searchEl = document.getElementById("slIamUserSearch");

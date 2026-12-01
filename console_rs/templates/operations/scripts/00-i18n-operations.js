@@ -61,6 +61,22 @@
     "서명 내보내기 완료": "Signed Exported",
     "안전 패치 PR 제안됨": "Safe Patch PR Proposed",
     "재스캔 검증 완료": "Verified Fixed",
+    "정책 규칙 번들 (OPA/Rego)": "Policy Rule Bundle (OPA/Rego)",
+    "정책·보안 일괄 점검": "Policy & Security Batch Evaluation",
+    "승인 완료 · 실행 대기": "Approved · Ready to Execute",
+    "운영 규칙에서 보기 →": "View in Operating Rules →",
+    "런타임 도달성 · 우선순위": "Runtime Reachability · Priority",
+    "우선순위 · 위험 점수": "Priority · Risk Score",
+    "수정 그룹 · 판정 상태": "Fix Group · Triage",
+    "완화 조건 · 예외 가드": "Mitigation · Exception Guards",
+    "등록된 완화 가드 없음": "No active mitigation guards",
+    "판정 · 예외 관리 · 수정 팩 (승인자 ≠ 실행자)": "Triage · Exception · Remediation Pack (Approver ≠ Executor)",
+    "상대 파일 위치": "Relative File Path",
+    "원본 스캔 경로": "Raw Scan Path",
+    "WAF 활성 보호": "WAF Active Protection",
+    "사설 VNet 격리": "Private VNet Isolated",
+    "관측 온톨로지 미배포": "Not Deployed in Observed Ontology",
+    "접기": "Collapse",
     // Page title & domain shell
     "FDAI 운영 콘솔 · 운영": "FDAI Operations Console · Operations",
     "운영 (20개 운영 화면)": "Operations (20 operational views)",
@@ -1923,6 +1939,26 @@
   };
 
   const RULES = [
+    // Humanized T0 OPA/Rego batch policy evaluation title & detail
+    [
+      /^정책·보안 일괄 점검 · (\d+)개 평가 \(위반 (\d+)(?: · 신규 \+(\d+)\/해소 -(\d+))?\)$/,
+      (_, resCnt, openCnt, plusCnt, minusCnt) =>
+        plusCnt != null
+          ? `Policy & Security Batch Evaluation · ${resCnt} evaluated (${openCnt} open · +${plusCnt}/-${minusCnt})`
+          : `Policy & Security Batch Evaluation · ${resCnt} evaluated (${openCnt} open)`,
+    ],
+    [
+      /^준수 (\d+)건 · 근거 부족 보류 (\d+)건$/,
+      (_, comp, abst) => `${comp} compliant · ${abst} abstained (insufficient evidence)`,
+    ],
+    [
+      /^배포된 Azure 워크로드 \((\d+)개\)$/,
+      (_, n) => `Deployed Azure Workloads (${n})`,
+    ],
+    [
+      /^\+ (\d+)개 더 보기$/,
+      (_, n) => `+ ${n} more`,
+    ],
     // Rust repo dynamic PostgreSQL direct query alert
     [
       /^PostgreSQL 직접 쿼리 도구 접속 감지 \((.+?) · (.+?)\)$/,

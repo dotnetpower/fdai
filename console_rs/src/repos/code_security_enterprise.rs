@@ -8,7 +8,7 @@
 //! - Audited Triage/TTL Exceptions, Fix Groups, SBOM/VEX Blast-Radius, and PR Gate Governance.
 #![deny(clippy::all)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,7 +18,12 @@ use fdai_domain_core::code_security_enterprise::{
     build_fix_groups_and_evaluate_export, compute_enterprise_priority, compute_scan_diff_and_coverage,
     deterministic_hex_digest, evaluate_code_to_cloud_reachability, evaluate_pr_gate_and_patch_safeguards,
     evaluate_sbom_license_policy, mask_and_classify_secret, validate_adjudication_transition,
-    AdjudicationRequest, EnterpriseIssueSummary, OntologyWorkloadRef, PrGatePolicy, ScannerLaneStatus,
+    AdjudicationRequest, EnterpriseIssueSummary, OntologyWorkloadRef, PrGatePolicy,
+    ReachabilityAssessment, ScannerLaneStatus,
+};
+use fdai_domain_core::code_security_rules::{
+    canonical_weakness_class, detect_language, is_skippable_scan_path,
+    merge_and_corroborate_findings, parse_sarif_2_1_0, scan_file_deterministic, RuleFinding,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -27,10 +32,12 @@ use tokio::sync::Semaphore;
 
 use crate::db::{cell_i64, cell_str, DbHandle};
 
-const MAX_SCAN_FILES: usize = 350;
+const MAX_SCAN_FILES: usize = 1500;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_SBOM_COMPONENTS: usize = 300;
-const MAX_SCAN_ISSUES: usize = 250;
+const MAX_SCAN_ISSUES: usize = 350;
+const MAX_SARIF_IMPORT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ANALYZER_OUTPUT_BYTES: usize = 5 * 1024 * 1024;
 const MAX_CONCURRENT_CODE_SCANS: usize = 2;
 
 static CODE_SCAN_SEM: OnceLock<Semaphore> = OnceLock::new();
@@ -113,6 +120,16 @@ pub struct RemediationPackRequest {
     pub actor_oid: Option<String>,
     #[serde(default)]
     pub approver_oid: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ImportSarifRequest {
+    pub repo_id: String,
+    #[serde(default)]
+    pub commit_sha: Option<String>,
+    pub sarif_json: String,
+    #[serde(default)]
+    pub actor_oid: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -295,23 +312,81 @@ pub fn load_approved_export_providers(repo_root: &Path) -> (Vec<String>, String)
     (providers, state)
 }
 
-/// Inspects which deterministic scanner binaries are actually installed on the local host.
+/// Resolves the standalone Pure-Rust `fdai-code-analyzer` deep semantic engine binary.
+/// Checks read-only system paths first, then the verified non-symlink workspace release binary
+/// inside `repo_root/tools/fdai-code-analyzer/target/release/fdai-code-analyzer`, then `$HOME/.local/bin` / `PATH`.
+fn resolve_fdai_code_analyzer_binary(repo_root: &Path) -> Option<(String, bool)> {
+    for sys_path in [
+        "/usr/local/bin/fdai-code-analyzer",
+        "/usr/bin/fdai-code-analyzer",
+    ] {
+        if Path::new(sys_path).is_file() {
+            return Some((sys_path.to_string(), true));
+        }
+    }
+    let analyzer_local = repo_root
+        .join("tools")
+        .join("fdai-code-analyzer")
+        .join("target")
+        .join("release")
+        .join("fdai-code-analyzer");
+    if std::fs::symlink_metadata(&analyzer_local)
+        .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+        && analyzer_local
+            .canonicalize()
+            .ok()
+            .zip(repo_root.canonicalize().ok())
+            .is_some_and(|(bin_c, root_c)| bin_c.starts_with(&root_c))
+    {
+        return Some((analyzer_local.to_string_lossy().into_owned(), true));
+    }
+    find_binary("fdai-code-analyzer", &[]).map(|p| (p, false))
+}
+
+/// Inspects which deterministic scanner binaries and built-in engines are available on the local host.
 #[must_use]
 pub fn detect_installed_scanners() -> Vec<Value> {
+    detect_installed_scanners_with_root(Path::new("."))
+}
+
+/// Inspects available built-in engines, workspace-built `fdai-code-analyzer`, and external binaries.
+#[must_use]
+pub fn detect_installed_scanners_with_root(repo_root: &Path) -> Vec<Value> {
     let candidates = [
-        ("trivy", "Trivy (SCA · Secret · IaC · SBOM)", &["/usr/local/bin/trivy", "/usr/bin/trivy"][..]),
-        ("semgrep", "Semgrep (SAST)", &["/home/moonchoi/.local/bin/semgrep", "/usr/local/bin/semgrep", "/usr/bin/semgrep"][..]),
-        ("opengrep", "Opengrep (SAST)", &["/usr/local/bin/opengrep", "/home/moonchoi/.local/bin/opengrep"][..]),
-        ("gitleaks", "Gitleaks (Secrets)", &["/usr/local/bin/gitleaks", "/home/moonchoi/.local/bin/gitleaks"][..]),
-        ("osv-scanner", "OSV-Scanner (SCA)", &["/usr/local/bin/osv-scanner", "/home/moonchoi/.local/bin/osv-scanner"][..]),
-        ("syft", "Syft (SBOM CycloneDX)", &["/usr/local/bin/syft", "/home/moonchoi/.local/bin/syft"][..]),
-        ("fdai-rust-deterministic", "FDAI Pure-Rust Deterministic Engine (Secret · IaC · Manifest SBOM)", &[][..]),
+        ("fdai-code-analyzer", "FDAI Code Analyzer · CodeQL 대체 심층 의미 엔진 (IFDS · WCOJ · SMT Veto · 8-Lang AST · MaD)", &["/usr/local/bin/fdai-code-analyzer", "/usr/bin/fdai-code-analyzer"][..]),
+        ("fdai-rust-sast", "FDAI Pure-Rust SAST Engine (CWE-78 · 79 · 89 · 95 · 295 · 328 · 502 · 918 · 22)", &[][..]),
+        ("fdai-rust-secrets", "FDAI Pure-Rust Secrets Engine (Gitleaks-Style + Shannon Entropy)", &[][..]),
+        ("fdai-rust-iac", "FDAI Pure-Rust IaC & CI/CD Engine (K8s · Terraform · Docker · GHA)", &[][..]),
+        ("sarif-import", "SARIF 2.1.0 Importer (fdai-code-analyzer · CodeQL · GitHub Actions · CI)", &[][..]),
+        ("trivy", "Trivy (SCA · Secret · Misconfig · License · SBOM)", &["/usr/local/bin/trivy", "/usr/bin/trivy"][..]),
+        ("gitleaks", "Gitleaks (External Secrets Binary)", &["/usr/local/bin/gitleaks", "/usr/bin/gitleaks"][..]),
+        ("osv-scanner", "OSV-Scanner (External SCA Binary)", &["/usr/local/bin/osv-scanner", "/usr/bin/osv-scanner"][..]),
+        ("syft", "Syft (SBOM CycloneDX)", &["/usr/local/bin/syft", "/usr/bin/syft"][..]),
     ];
 
     candidates
         .iter()
         .map(|(id, label, paths)| {
-            let found = if *id == "fdai-rust-deterministic" {
+            if *id == "fdai-code-analyzer" {
+                let resolved = resolve_fdai_code_analyzer_binary(repo_root);
+                let found = resolved.as_ref().map(|(p, _)| p.clone());
+                let is_builtin = resolved.as_ref().is_some_and(|(_, b)| *b);
+                return json!({
+                    "scanner_id": id,
+                    "label": label,
+                    "installed": found.is_some(),
+                    "built_in": is_builtin,
+                    "binary_path": found,
+                    "engine_version": "fdai-code-analyzer/0.1.0",
+                    "rule_pack_version": "default-mad-v1",
+                    "status": if found.is_some() { "ready" } else { "not_installed" }
+                });
+            }
+            let is_builtin = matches!(
+                *id,
+                "fdai-rust-sast" | "fdai-rust-secrets" | "fdai-rust-iac" | "sarif-import"
+            );
+            let found = if is_builtin {
                 Some(String::from("built-in"))
             } else {
                 find_binary(id, paths)
@@ -320,7 +395,10 @@ pub fn detect_installed_scanners() -> Vec<Value> {
                 "scanner_id": id,
                 "label": label,
                 "installed": found.is_some(),
+                "built_in": is_builtin,
                 "binary_path": found,
+                "engine_version": if is_builtin { "fdai-aspm-2.0" } else { "external" },
+                "rule_pack_version": if is_builtin { "2026.12" } else { "catalog-synced" },
                 "status": if found.is_some() { "ready" } else { "not_installed" }
             })
         })
@@ -328,9 +406,16 @@ pub fn detect_installed_scanners() -> Vec<Value> {
 }
 
 fn find_binary(name: &str, explicit_paths: &[&str]) -> Option<String> {
+    // Check read-only system locations FIRST to prevent user-writable `$HOME/.local/bin` hijacking.
     for p in explicit_paths {
         if Path::new(p).is_file() {
             return Some((*p).to_string());
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let user_local = Path::new(&home).join(".local").join("bin").join(name);
+        if user_local.is_file() {
+            return Some(user_local.to_string_lossy().to_string());
         }
     }
     if let Ok(path_env) = std::env::var("PATH") {
@@ -342,6 +427,31 @@ fn find_binary(name: &str, explicit_paths: &[&str]) -> Option<String> {
         }
     }
     None
+}
+
+fn recompute_corroborated_priority(
+    ex_map: &mut Map<String, Value>,
+    reach: &ReachabilityAssessment,
+) {
+    let sev = ex_map
+        .get("severity")
+        .and_then(Value::as_str)
+        .unwrap_or("medium");
+    let conf = ex_map
+        .get("confidence")
+        .and_then(Value::as_str)
+        .unwrap_or("corroborated");
+    let kev = ex_map
+        .get("known_exploited")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let epss = ex_map.get("epss_score").and_then(Value::as_f64);
+    let prio = compute_enterprise_priority(sev, conf, kev, epss, reach);
+    ex_map.insert("priority".to_string(), json!(prio.priority));
+    ex_map.insert("enterprise_priority".to_string(), json!(prio.priority));
+    ex_map.insert("sla_due_days".to_string(), json!(prio.sla_due_days));
+    ex_map.insert("risk_score_100".to_string(), json!(prio.risk_score_100));
+    ex_map.insert("priority_rationale".to_string(), json!(prio.rationale));
 }
 
 /// Fetches live Azure/Kubernetes workloads from `ontology_resource` for Code-to-Cloud reachability.
@@ -795,37 +905,107 @@ pub async fn run_deterministic_scan(
 
     // 3. Execute real installed deterministic lanes (bounded & read-only).
     let mut lane_statuses: Vec<ScannerLaneStatus> = Vec::new();
+    let mut rule_findings: Vec<RuleFinding> = Vec::new();
     let mut raw_issues: Vec<Value> = Vec::new();
     let mut sbom_rows: Vec<Value> = Vec::new();
     let mut secrets_count: usize = 0;
 
-    // 3a. Pure-Rust Deterministic Engine (Secret + IaC + Manifest SBOM).
-    let (rust_issues, rust_sbom, rust_secrets) =
+    // 3a. Pure-Rust Deterministic Engine (SAST + Secrets + IaC/CI + Manifest SBOM).
+    let (rust_findings, rust_sbom, rust_secrets, files_scanned, files_limit_reached) =
         run_pure_rust_deterministic_lane(&scan_dir, repo_id, &commit_sha, &forbidden_licenses);
     secrets_count += rust_secrets;
+    let rust_sast_cnt = rust_findings.iter().filter(|f| f.category == "sast").count();
+    let rust_sec_cnt = rust_findings.iter().filter(|f| f.category == "secret").count();
+    let rust_iac_cnt = rust_findings.iter().filter(|f| f.category == "iac").count();
     lane_statuses.push(ScannerLaneStatus {
-        scanner_id: String::from("fdai-rust-deterministic"),
+        scanner_id: String::from("fdai-rust-sast"),
         installed: true,
         succeeded: true,
-        findings_count: rust_issues.len(),
+        findings_count: rust_sast_cnt,
         reason_code: None,
     });
-    raw_issues.extend(rust_issues);
+    lane_statuses.push(ScannerLaneStatus {
+        scanner_id: String::from("fdai-rust-secrets"),
+        installed: true,
+        succeeded: true,
+        findings_count: rust_sec_cnt,
+        reason_code: None,
+    });
+    lane_statuses.push(ScannerLaneStatus {
+        scanner_id: String::from("fdai-rust-iac"),
+        installed: true,
+        succeeded: true,
+        findings_count: rust_iac_cnt,
+        reason_code: None,
+    });
+    rule_findings.extend(rust_findings);
     sbom_rows.extend(rust_sbom);
 
-    // 3b. Trivy (`trivy fs --format json --scanners vuln,secret,license --quiet`) if installed.
+    // 3b. FDAI Deep Semantic IFDS/WCOJ/SMT CodeQL-Replacement Analyzer (`tools/fdai-code-analyzer`).
+    // Replaces external Python Semgrep with zero-CVE Pure-Rust 8-language AST/IFDS/SMT analysis.
+    let analyzer_bin = resolve_fdai_code_analyzer_binary(repo_root).map(|(p, _)| p);
+    if let Some(bin_path) = analyzer_bin {
+        match run_fdai_code_analyzer_lane(&bin_path, repo_root, &scan_dir, repo_id, &commit_sha)
+            .await
+        {
+            Ok(deep_findings) => {
+                lane_statuses.push(ScannerLaneStatus {
+                    scanner_id: String::from("fdai-code-analyzer"),
+                    installed: true,
+                    succeeded: true,
+                    findings_count: deep_findings.len(),
+                    reason_code: None,
+                });
+                rule_findings.extend(deep_findings);
+            }
+            Err(reason) => {
+                lane_statuses.push(ScannerLaneStatus {
+                    scanner_id: String::from("fdai-code-analyzer"),
+                    installed: true,
+                    succeeded: false,
+                    findings_count: 0,
+                    reason_code: Some(reason),
+                });
+            }
+        }
+    } else {
+        lane_statuses.push(ScannerLaneStatus {
+            scanner_id: String::from("fdai-code-analyzer"),
+            installed: false,
+            succeeded: false,
+            findings_count: 0,
+            reason_code: Some(String::from("not_installed")),
+        });
+    }
+
+    // Corroborate multi-producer findings (Pure-Rust SAST/Secrets/IaC + Semgrep/Opengrep + Deep Semantic IFDS)
+    // BEFORE appending bulk Trivy SCA advisories so SAST/IaC/Secret findings are never crowded out.
+    let mut truncated_findings_count: usize = 0;
+    let corroborated_rules = merge_and_corroborate_findings(rule_findings);
+    if corroborated_rules.len() > 150 {
+        truncated_findings_count += corroborated_rules.len() - 150;
+    }
+    for rf in corroborated_rules.into_iter().take(150) {
+        raw_issues.push(rf.to_json("live-scan"));
+    }
+
+    // 3c. Trivy (`trivy fs --format json --scanners vuln,secret,misconfig,license --quiet`) if installed.
     if let Some(trivy_bin) = find_binary("trivy", &["/usr/local/bin/trivy", "/usr/bin/trivy"]) {
         match run_trivy_fs_lane(&trivy_bin, &scan_dir, repo_id, &commit_sha, &forbidden_licenses).await {
             Ok((t_issues, t_sbom, t_secrets)) => {
                 secrets_count += t_secrets;
+                let t_len = t_issues.len();
+                if t_len > 200 {
+                    truncated_findings_count += t_len - 200;
+                }
                 lane_statuses.push(ScannerLaneStatus {
                     scanner_id: String::from("trivy"),
                     installed: true,
                     succeeded: true,
-                    findings_count: t_issues.len(),
+                    findings_count: t_len,
                     reason_code: None,
                 });
-                raw_issues.extend(t_issues);
+                raw_issues.extend(t_issues.into_iter().take(200));
                 sbom_rows.extend(t_sbom);
             }
             Err(reason) => {
@@ -848,12 +1028,10 @@ pub async fn run_deterministic_scan(
         });
     }
 
-    // 3c. Honest availability accounting for remaining standard enterprise lanes (never fabricate!).
+    // 3d. Honest availability accounting for optional external binaries (never fabricate!).
     for (id, paths) in [
-        ("semgrep", &["/home/moonchoi/.local/bin/semgrep", "/usr/local/bin/semgrep"][..]),
-        ("opengrep", &["/usr/local/bin/opengrep", "/home/moonchoi/.local/bin/opengrep"][..]),
-        ("gitleaks", &["/usr/local/bin/gitleaks", "/home/moonchoi/.local/bin/gitleaks"][..]),
-        ("osv-scanner", &["/usr/local/bin/osv-scanner", "/home/moonchoi/.local/bin/osv-scanner"][..]),
+        ("gitleaks", &["/usr/local/bin/gitleaks", "/usr/bin/gitleaks"][..]),
+        ("osv-scanner", &["/usr/local/bin/osv-scanner", "/usr/bin/osv-scanner"][..]),
     ] {
         let installed = find_binary(id, paths).is_some();
         lane_statuses.push(ScannerLaneStatus {
@@ -869,15 +1047,18 @@ pub async fn run_deterministic_scan(
         });
     }
 
-    // 4. Deduplicate issues, join Code-to-Cloud reachability & compute 5-axis priority.
+    // 4. Deduplicate & corroborate across JSON producers (e.g., fdai-rust-secrets + Trivy),
+    //    join Code-to-Cloud reachability & compute 5-axis priority.
     let mut seen_fp: BTreeSet<String> = BTreeSet::new();
+    let mut loc_class_idx: BTreeMap<String, usize> = BTreeMap::new();
     let mut curr_fps: Vec<String> = Vec::new();
     let mut deduped_issues: Vec<Value> = Vec::new();
     let reach_repo = evaluate_code_to_cloud_reachability(repo_id, None, &workloads);
 
     for mut item in raw_issues {
         if deduped_issues.len() >= MAX_SCAN_ISSUES {
-            break;
+            truncated_findings_count += 1;
+            continue;
         }
         let fp = item
             .get("fingerprint")
@@ -886,6 +1067,82 @@ pub async fn run_deterministic_scan(
             .to_string();
         if fp.is_empty() || !seen_fp.insert(fp.clone()) {
             continue;
+        }
+        let fpath = item
+            .get("file_path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .replace('\\', "/");
+        let sline = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
+        let wclass = canonical_weakness_class(
+            item.get("weakness_class").and_then(Value::as_str).unwrap_or(""),
+        );
+        let rule_id = item
+            .get("rule_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let loc_key = if !fpath.is_empty() && sline > 0 && !wclass.is_empty() {
+            if wclass == "vulnerable_dependency" {
+                let adv = item
+                    .get("advisory_ids")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+                    .unwrap_or(&rule_id)
+                    .to_ascii_lowercase();
+                let pkg_k = item
+                    .get("package_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                Some(format!("{fpath}|{sline}|{wclass}|{adv}|{pkg_k}"))
+            } else {
+                Some(format!("{fpath}|{sline}|{wclass}"))
+            }
+        } else {
+            None
+        };
+        if let Some(ref lk) = loc_key {
+            if let Some(&existing_i) = loc_class_idx.get(lk) {
+                if let Some(Value::Object(ref mut ex_map)) = deduped_issues.get_mut(existing_i) {
+                    let new_prods: Vec<String> = item
+                        .get("producers")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(ToOwned::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut merged_prods: Vec<String> = ex_map
+                        .get("producers")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(ToOwned::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for p in new_prods {
+                        if !merged_prods.iter().any(|ep| ep.eq_ignore_ascii_case(&p)) {
+                            merged_prods.push(p);
+                        }
+                    }
+                    let promoted_corroborated = merged_prods.len() >= 2
+                        && ex_map.get("confidence").and_then(Value::as_str) == Some("reported");
+                    if promoted_corroborated {
+                        ex_map.insert("confidence".to_string(), json!("corroborated"));
+                    }
+                    ex_map.insert("producers".to_string(), json!(merged_prods));
+                    if promoted_corroborated {
+                        recompute_corroborated_priority(ex_map, &reach_repo);
+                    }
+                }
+                continue;
+            }
         }
         curr_fps.push(fp);
         let pkg = item.get("package_name").and_then(Value::as_str);
@@ -925,6 +1182,9 @@ pub async fn run_deterministic_scan(
                 }),
             );
         }
+        if let Some(lk) = loc_key {
+            loc_class_idx.insert(lk, deduped_issues.len());
+        }
         deduped_issues.push(item);
     }
 
@@ -954,16 +1214,21 @@ pub async fn run_deterministic_scan(
 
     let diff_cov = compute_scan_diff_and_coverage(&prev_fps, &curr_fps, &lane_statuses);
     let duration_ms = started.elapsed().as_millis() as i64;
-    let status = if diff_cov.coverage_complete {
+    let effective_coverage_complete =
+        diff_cov.coverage_complete && !files_limit_reached && truncated_findings_count == 0;
+    let status = if effective_coverage_complete {
         "completed"
     } else {
         "partial"
     };
 
     let coverage_receipt = json!({
-        "coverage_complete": diff_cov.coverage_complete,
+        "coverage_complete": effective_coverage_complete,
         "missing_scanners": diff_cov.missing_scanners,
         "failed_scanners": diff_cov.failed_scanners,
+        "files_scanned": files_scanned,
+        "files_limit_reached": files_limit_reached,
+        "truncated_findings_count": truncated_findings_count,
         "lanes": lane_statuses.iter().map(|l| json!({
             "scanner_id": l.scanner_id,
             "installed": l.installed,
@@ -994,7 +1259,7 @@ pub async fn run_deterministic_scan(
         pg_quote_literal(&trigger_kind),
         pg_quote_literal(status),
         pg_quote_literal(&prepared_digest),
-        if diff_cov.coverage_complete { "TRUE" } else { "FALSE" },
+        if effective_coverage_complete { "TRUE" } else { "FALSE" },
         pg_quote_literal(&coverage_receipt.to_string()),
         pg_quote_literal(&diff_summary.to_string()),
         deduped_issues.len(),
@@ -1207,7 +1472,7 @@ async fn run_trivy_fs_lane(
 ) -> Result<(Vec<Value>, Vec<Value>, usize), String> {
     let run_once = |scanners: &'static str| async move {
         tokio::time::timeout(
-            Duration::from_secs(18),
+            Duration::from_secs(28),
             Command::new(trivy_bin)
                 .arg("fs")
                 .arg("--format")
@@ -1217,7 +1482,7 @@ async fn run_trivy_fs_lane(
                 .arg("--skip-db-update")
                 .arg("--skip-java-db-update")
                 .arg("--skip-dirs")
-                .arg("target,.git,node_modules,_archive,.venv,.venv-312")
+                .arg("target,.git,node_modules,_archive,.venv,.venv-312,rule-catalog,docs,site,mocks,eval,benchmarks_rs,tests")
                 .arg("--quiet")
                 .arg("--offline-scan")
                 .arg(scan_dir)
@@ -1226,7 +1491,7 @@ async fn run_trivy_fs_lane(
         .await
     };
 
-    let primary = run_once("vuln,secret,license").await;
+    let primary = run_once("vuln,secret,misconfig,license").await;
     let out = match primary {
         Ok(Ok(o)) if o.status.success() && !o.stdout.is_empty() => o,
         _ => {
@@ -1335,6 +1600,57 @@ async fn run_trivy_fs_lane(
                 }
             }
 
+            if let Some(misconfigs) = target.get("Misconfigurations").and_then(Value::as_array) {
+                for m in misconfigs.iter().take(60) {
+                    let status = m.get("Status").and_then(Value::as_str).unwrap_or("FAIL");
+                    if status.eq_ignore_ascii_case("PASS") {
+                        continue;
+                    }
+                    let mid = m
+                        .get("ID")
+                        .and_then(Value::as_str)
+                        .unwrap_or("TRIVY-MISCONFIG");
+                    let title = m
+                        .get("Title")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(mid);
+                    let sev = m
+                        .get("Severity")
+                        .and_then(Value::as_str)
+                        .unwrap_or("medium")
+                        .to_ascii_lowercase();
+                    let line = m
+                        .pointer("/CauseMetadata/StartLine")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(1)
+                        .max(1);
+                    let fp = deterministic_hex_digest(&[
+                        repo_id,
+                        target_path,
+                        mid,
+                        &line.to_string(),
+                    ]);
+                    issues.push(json!({
+                        "issue_id": format!("CS-TRIVY-CFG-{}", short_digest_id(&fp)),
+                        "fingerprint": fp,
+                        "repo": repo_id,
+                        "commit_sha": commit_sha,
+                        "rule_id": mid,
+                        "weakness_class": "insecure_configuration",
+                        "title": format!("[Trivy config] {mid}: {title} ({target_path}:{line})"),
+                        "file_path": target_path,
+                        "start_line": line,
+                        "severity": sev,
+                        "confidence": "reported",
+                        "known_exploited": false,
+                        "producers": ["Trivy config"],
+                        "language": detect_language(target_path),
+                        "observed_at": "live-scan"
+                    }));
+                }
+            }
+
             if let Some(lics) = target.get("Licenses").and_then(Value::as_array) {
                 for l in lics.iter().take(60) {
                     let pkg = l.get("PkgName").and_then(Value::as_str).unwrap_or("package");
@@ -1360,15 +1676,16 @@ async fn run_trivy_fs_lane(
     Ok((issues, sbom, secrets_count))
 }
 
-/// Pure-Rust bounded read-only lane: extracts real SBOM packages from `Cargo.lock` / `package.json` /
-/// `pyproject.toml` and scans IaC/K8s/Dockerfiles + high-signal secret patterns (zero plaintext stored).
+/// Pure-Rust bounded read-only lane: extracts real SBOM packages from `Cargo.lock` and runs
+/// `fdai_domain_core::code_security_rules` (Secrets + IaC/CI + Core SAST CWE rules) with zero
+/// plaintext secret leakage, deterministic sorted BFS traversal, and strict symlink protection.
 fn run_pure_rust_deterministic_lane(
     scan_dir: &Path,
     repo_id: &str,
     commit_sha: &str,
     forbidden_licenses: &[String],
-) -> (Vec<Value>, Vec<Value>, usize) {
-    let mut issues: Vec<Value> = Vec::new();
+) -> (Vec<RuleFinding>, Vec<Value>, usize, usize, bool) {
+    let mut findings: Vec<RuleFinding> = Vec::new();
     let mut sbom: Vec<Value> = Vec::new();
     let mut secrets_count: usize = 0;
 
@@ -1420,153 +1737,356 @@ fn run_pure_rust_deterministic_lane(
         }
     }
 
-    // 2. Bounded read-only walk for IaC misconfigurations AND source/config secret leakage.
-    // Strictly skips every symlink (file or directory) to prevent symlink-escape attacks.
-    let mut stack: Vec<PathBuf> = vec![scan_dir.to_path_buf()];
+    // 2. Bounded deterministic BFS (VecDeque) read-only walk for SAST, Secrets, and IaC/CI rules.
+    // Ensures balanced subsystem coverage and strictly skips every symlink.
+    let mut queue: VecDeque<PathBuf> = VecDeque::from([scan_dir.to_path_buf()]);
     let mut visited: usize = 0;
-    while let Some(dir) = stack.pop() {
-        if visited >= MAX_SCAN_FILES || issues.len() >= 100 {
+    let mut files_limit_reached = false;
+    while let Some(dir) = queue.pop_front() {
+        if visited >= MAX_SCAN_FILES {
+            files_limit_reached = true;
             break;
         }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        if findings.len() >= 150 {
+            break;
+        }
+        let Ok(read_dir) = std::fs::read_dir(&dir) else {
             continue;
         };
-        for entry in entries.flatten() {
-            if visited >= MAX_SCAN_FILES || issues.len() >= 100 {
+        let mut entries: Vec<PathBuf> = read_dir.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if visited >= MAX_SCAN_FILES {
+                files_limit_reached = true;
                 break;
             }
-            let path = entry.path();
+            if findings.len() >= 150 {
+                break;
+            }
             let Ok(sym_meta) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
             if sym_meta.file_type().is_symlink() {
                 continue;
             }
-            let fname = entry.file_name().to_string_lossy().to_string();
-            if (fname.starts_with('.') && !fname.starts_with(".env"))
+            let fname = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let allow_hidden = fname == ".github" || fname.starts_with(".env");
+            if (fname.starts_with('.') && !allow_hidden)
                 || matches!(
                     fname.as_str(),
-                    "target" | "node_modules" | "_archive" | "dist" | "build" | "__pycache__"
+                    "target"
+                        | "node_modules"
+                        | "_archive"
+                        | "dist"
+                        | "build"
+                        | "__pycache__"
+                        | "site"
+                        | "docs"
+                        | "mocks"
+                        | "eval"
+                        | "benchmarks_rs"
+                        | "rule-catalog"
                 )
             {
                 continue;
             }
             if sym_meta.is_dir() {
-                if stack.len() < 80 {
-                    stack.push(path);
+                if queue.len() < 400 {
+                    queue.push_back(path);
                 }
                 continue;
             }
             let lower = fname.to_ascii_lowercase();
-            let is_iac = lower.ends_with(".tf")
-                || lower.ends_with(".yaml")
-                || lower.ends_with(".yml")
-                || lower == "dockerfile"
-                || lower.ends_with(".dockerfile");
-            let is_source_or_cfg = lower.ends_with(".rs")
+            let is_supported = lower.ends_with(".rs")
                 || lower.ends_with(".py")
                 || lower.ends_with(".ts")
                 || lower.ends_with(".tsx")
                 || lower.ends_with(".js")
+                || lower.ends_with(".jsx")
+                || lower.ends_with(".mjs")
+                || lower.ends_with(".go")
+                || lower.ends_with(".java")
+                || lower.ends_with(".tf")
+                || lower.ends_with(".tfvars")
+                || lower.ends_with(".yaml")
+                || lower.ends_with(".yml")
                 || lower.ends_with(".json")
                 || lower.ends_with(".toml")
+                || lower.ends_with(".sh")
+                || lower == "dockerfile"
+                || lower.ends_with(".dockerfile")
+                || lower.starts_with("dockerfile.")
                 || lower.starts_with(".env");
-            if !is_iac && !is_source_or_cfg {
+            if !is_supported || sym_meta.len() > MAX_FILE_BYTES {
                 continue;
             }
-            if sym_meta.len() > MAX_FILE_BYTES {
+            let rel = path
+                .strip_prefix(scan_dir)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| fname.clone());
+            if is_skippable_scan_path(&rel) {
                 continue;
             }
             visited += 1;
             let Ok(content) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let rel = path
-                .strip_prefix(scan_dir)
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| fname.clone());
-            if rel.contains("tests/") || rel.contains("fixtures/") || rel.contains("examples/") {
-                continue;
-            }
-            for (idx, line) in content.lines().enumerate() {
-                let l_trim = line.trim();
-                if l_trim.starts_with('#') || l_trim.starts_with("//") {
-                    continue;
+            let file_hits = scan_file_deterministic(repo_id, commit_sha, &rel, &content);
+            for hit in file_hits {
+                if hit.category == "secret" {
+                    secrets_count += 1;
                 }
-                let l_low = l_trim.to_ascii_lowercase();
-                if is_iac
-                    && (l_low.contains("privileged: true") || l_low.contains("allowprivilegeescalation: true"))
-                {
-                    let fp = deterministic_hex_digest(&[repo_id, &rel, "k8s-privileged", &(idx + 1).to_string()]);
-                    issues.push(json!({
-                        "issue_id": format!("CS-IAC-{}", short_digest_id(&fp)),
-                        "fingerprint": fp,
-                        "repo": repo_id,
-                        "commit_sha": commit_sha,
-                        "rule_id": "fdai.iac.k8s.privileged-container",
-                        "weakness_class": "container-privilege-escalation",
-                        "title": format!("Kubernetes 특권 컨테이너 설정 ({rel}:{})", idx + 1),
-                        "file_path": rel,
-                        "start_line": (idx + 1) as i64,
-                        "severity": "high",
-                        "confidence": "reported",
-                        "known_exploited": false,
-                        "producers": ["fdai-rust-deterministic"],
-                        "language": "Kubernetes/IaC",
-                        "observed_at": "live-scan"
-                    }));
-                } else if l_trim.contains("BEGIN RSA PRIVATE KEY")
-                    || l_trim.contains("BEGIN PRIVATE KEY")
-                    || l_trim.contains("BEGIN EC PRIVATE KEY")
-                    || l_low.contains("accountkey=")
-                    || l_low.contains("ghp_")
-                    || l_low.contains("github_pat_")
-                    || l_low.contains("akia")
-                {
-                    let secret_cand = if l_trim.contains("PRIVATE KEY") {
-                        Some(("fdai.secret.private-key-pem", l_trim))
-                    } else if l_low.contains("accountkey=") && l_trim.len() >= 32 {
-                        Some(("fdai.secret.azure-storage-key", l_trim))
-                    } else {
-                        l_trim
-                            .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '=' | ':' | ','))
-                            .find(|tok| {
-                                (tok.starts_with("ghp_") && tok.len() >= 24)
-                                    || (tok.starts_with("github_pat_") && tok.len() >= 30)
-                                    || (tok.starts_with("AKIA") && tok.len() == 20)
-                            })
-                            .map(|tok| ("fdai.secret.token-literal", tok))
-                    };
-                    if let Some((rule_id, raw_tok)) = secret_cand {
-                        let masked = mask_and_classify_secret(rule_id, raw_tok);
-                        secrets_count += 1;
-                        let fp = deterministic_hex_digest(&[repo_id, &rel, rule_id, &(idx + 1).to_string()]);
-                        issues.push(json!({
-                            "issue_id": format!("CS-SEC-{}", short_digest_id(&fp)),
-                            "fingerprint": fp,
-                            "repo": repo_id,
-                            "commit_sha": commit_sha,
-                            "rule_id": rule_id,
-                            "weakness_class": "hardcoded-secret",
-                            "title": format!("하드코딩 시크릿 의심 ({}) · {}", masked.secret_kind, masked.masked_preview),
-                            "file_path": rel,
-                            "start_line": (idx + 1) as i64,
-                            "severity": "critical",
-                            "confidence": "reported",
-                            "known_exploited": false,
-                            "active_secret": masked.requires_live_validity_check,
-                            "requires_keyvault_rotation_hil": masked.requires_keyvault_rotation_hil,
-                            "producers": ["fdai-rust-deterministic"],
-                            "language": "Secrets",
-                            "observed_at": "live-scan"
-                        }));
-                    }
+                findings.push(hit);
+                if findings.len() >= 150 {
+                    break;
                 }
             }
         }
     }
 
-    (issues, sbom, secrets_count)
+    (findings, sbom, secrets_count, visited, files_limit_reached)
+}
+
+/// Runs the standalone Pure-Rust `fdai-code-analyzer` deep semantic IFDS/WCOJ/SMT engine
+/// (read-only, bounded timeout/RSS/output, SARIF 2.1.0 with `codeFlows` ingested via `parse_sarif_2_1_0`).
+async fn run_fdai_code_analyzer_lane(
+    bin_path: &str,
+    repo_root: &Path,
+    scan_dir: &Path,
+    repo_id: &str,
+    commit_sha: &str,
+) -> Result<Vec<RuleFinding>, String> {
+    let mut cmd = Command::new(bin_path);
+    cmd.arg("scan")
+        .arg("--format")
+        .arg("sarif")
+        .arg("--max-rss-mb")
+        .arg("1024")
+        .arg("--timeout-ms")
+        .arg("30000");
+
+    let mad_path = repo_root.join("tools/fdai-code-analyzer/rules/default-mad.yml");
+    if std::fs::symlink_metadata(&mad_path)
+        .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+    {
+        cmd.arg("--mad").arg(&mad_path);
+    }
+    cmd.arg("--").arg(scan_dir);
+
+    let out = tokio::time::timeout(Duration::from_secs(45), cmd.output())
+        .await
+        .map_err(|_| String::from("fdai_code_analyzer_timeout"))?
+        .map_err(|_| String::from("fdai_code_analyzer_exec_failed"))?;
+
+    if !out.status.success() && out.stdout.is_empty() {
+        return Err(String::from("fdai_code_analyzer_nonzero_exit"));
+    }
+    if out.stdout.len() > MAX_ANALYZER_OUTPUT_BYTES {
+        return Err(String::from("fdai_code_analyzer_output_too_large"));
+    }
+    let sarif_text =
+        String::from_utf8(out.stdout).map_err(|_| String::from("fdai_code_analyzer_utf8_error"))?;
+    let summary = parse_sarif_2_1_0(&sarif_text, repo_id, commit_sha, 200)?;
+    let filtered: Vec<RuleFinding> = summary
+        .findings
+        .into_iter()
+        .filter(|f| !is_skippable_scan_path(&f.file_path))
+        .map(|mut f| {
+            f.category = String::from("sast");
+            f
+        })
+        .collect();
+    Ok(filtered)
+}
+
+/// Imports an external SARIF 2.1.0 report (e.g., CodeQL, GitHub Actions, CI) into
+/// `code_security_scan_run` with reachability enrichment and 5-axis enterprise priority,
+/// without executing or bundling any third-party scanner engine.
+pub async fn import_sarif_report(
+    db: &DbHandle,
+    req: &ImportSarifRequest,
+) -> Result<Value, String> {
+    let repo_id = req.repo_id.trim();
+    if !is_safe_identifier(repo_id) {
+        return Err(String::from("invalid_repo_id"));
+    }
+    if req.sarif_json.trim().is_empty() {
+        return Err(String::from("empty_sarif_payload"));
+    }
+    if req.sarif_json.len() > MAX_SARIF_IMPORT_BYTES {
+        return Err(String::from("sarif_payload_too_large"));
+    }
+    let _scan_permit = code_scan_semaphore()
+        .try_acquire()
+        .map_err(|_| String::from("scan_capacity_busy"))?;
+    let commit_sha = req
+        .commit_sha
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && is_safe_git_ref(s))
+        .unwrap_or("sarif-import");
+    let actor = req
+        .actor_oid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("operator");
+
+    let started = Instant::now();
+    let parsed = parse_sarif_2_1_0(&req.sarif_json, repo_id, commit_sha, 250)?;
+    let workloads = fetch_live_ontology_workloads(db).await;
+    let reach_repo = evaluate_code_to_cloud_reachability(repo_id, None, &workloads);
+    let prev_fps = fetch_latest_run_fingerprints(db, repo_id).await;
+
+    let merged = merge_and_corroborate_findings(parsed.findings);
+    let mut curr_fps: Vec<String> = Vec::new();
+    let mut issues_json: Vec<Value> = Vec::new();
+    let mut secrets_count: usize = 0;
+
+    for rf in merged {
+        if rf.active_secret {
+            secrets_count += 1;
+        }
+        curr_fps.push(rf.fingerprint.clone());
+        let prio = compute_enterprise_priority(&rf.severity, &rf.confidence, false, None, &reach_repo);
+        let mut item = rf.to_json("live-scan");
+        if let Value::Object(ref mut map) = item {
+            map.insert("priority".to_string(), json!(prio.priority));
+            map.insert("sla_due_days".to_string(), json!(prio.sla_due_days));
+            map.insert("risk_score_100".to_string(), json!(prio.risk_score_100));
+            map.insert("priority_rationale".to_string(), json!(prio.rationale));
+            map.insert(
+                "reachability".to_string(),
+                json!({
+                    "deployed": reach_repo.deployed,
+                    "internet_exposed": reach_repo.internet_exposed,
+                    "waf_mitigated": reach_repo.waf_mitigated,
+                    "matched_workloads": reach_repo.matched_workloads,
+                    "exposure_label": reach_repo.exposure_label,
+                    "unless_guards": reach_repo.unless_guards
+                }),
+            );
+        }
+        issues_json.push(item);
+    }
+
+    let lane_statuses = vec![ScannerLaneStatus {
+        scanner_id: format!("sarif:{}", parsed.tool_name.to_ascii_lowercase()),
+        installed: true,
+        succeeded: true,
+        findings_count: issues_json.len(),
+        reason_code: None,
+    }];
+    let diff_cov = compute_scan_diff_and_coverage(&prev_fps, &curr_fps, &lane_statuses);
+    let prepared_digest = deterministic_hex_digest(&[
+        repo_id,
+        commit_sha,
+        &parsed.tool_name,
+        &parsed.sarif_version,
+        &issues_json.len().to_string(),
+        &parsed.rejected_count.to_string(),
+    ]);
+    let run_id = format!(
+        "sarif-{}-{}-{}",
+        repo_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .take(16)
+            .collect::<String>(),
+        now_epoch_ms(),
+        short_digest_id(&prepared_digest),
+    );
+    let duration_ms = started.elapsed().as_millis() as i64;
+    let coverage_complete = parsed.rejected_count == 0;
+    let run_status = if coverage_complete { "completed" } else { "partial" };
+    let coverage_receipt = json!({
+        "source_kind": "sarif_import",
+        "coverage_complete": coverage_complete,
+        "missing_scanners": [],
+        "failed_scanners": [],
+        "truncated_findings_count": parsed.rejected_count,
+        "sarif_import": {
+            "tool_name": parsed.tool_name,
+            "sarif_version": parsed.sarif_version,
+            "total_raw_results": parsed.total_raw_results,
+            "accepted_count": parsed.accepted_count,
+            "rejected_count": parsed.rejected_count
+        },
+        "lanes": [{
+            "scanner_id": format!("sarif:{}", parsed.tool_name),
+            "installed": true,
+            "succeeded": true,
+            "findings_count": issues_json.len(),
+            "reason_code": if coverage_complete { Value::Null } else { json!("partial_rejected_or_capped") }
+        }]
+    });
+    let diff_summary = json!({
+        "new_count": diff_cov.new_count,
+        "fixed_count": diff_cov.fixed_count,
+        "persisting_count": diff_cov.persisting_count,
+        "previous_count": prev_fps.len(),
+        "current_count": curr_fps.len()
+    });
+
+    // Ensure FK parent row exists in code_security_repository before inserting scan_run.
+    let ensure_repo_sql = format!(
+        "INSERT INTO code_security_repository \
+         (repo_id, display_name, scm_provider, remote_url, local_path, default_branch, exposure_tier) \
+         VALUES ({}, {}, 'github', '', '', 'main', 'internal') \
+         ON CONFLICT (repo_id) DO NOTHING;",
+        pg_quote_literal(repo_id),
+        pg_quote_literal(repo_id),
+    );
+    db.execute_code_security_dml(&ensure_repo_sql).await?;
+
+    let insert_run_sql = format!(
+        "INSERT INTO code_security_scan_run \
+         (run_id, repo_id, commit_sha, git_ref, trigger_kind, status, prepared_digest, \
+          coverage_complete, coverage_receipt, diff_summary, issues_count, sbom_count, \
+          secrets_count, issues_json, duration_ms, actor_oid, started_at, completed_at) \
+         VALUES ({}, {}, {}, {}, 'manual', {}, {}, {}, {}::jsonb, {}::jsonb, {}, 0, {}, {}::jsonb, {}, {}, NOW(), NOW());",
+        pg_quote_literal(&run_id),
+        pg_quote_literal(repo_id),
+        pg_quote_literal(commit_sha),
+        pg_quote_literal(commit_sha),
+        pg_quote_literal(run_status),
+        pg_quote_literal(&prepared_digest),
+        if coverage_complete { "TRUE" } else { "FALSE" },
+        pg_quote_literal(&coverage_receipt.to_string()),
+        pg_quote_literal(&diff_summary.to_string()),
+        issues_json.len(),
+        secrets_count,
+        pg_quote_literal(&Value::Array(issues_json.clone()).to_string()),
+        duration_ms,
+        pg_quote_literal(actor),
+    );
+    db.execute_code_security_dml(&insert_run_sql).await?;
+
+    let upd_repo_sql = format!(
+        "UPDATE code_security_repository \
+         SET last_scan_run_id = {}, last_commit_sha = {}, last_scanned_at = NOW(), updated_at = NOW() \
+         WHERE repo_id = {};",
+        pg_quote_literal(&run_id),
+        pg_quote_literal(commit_sha),
+        pg_quote_literal(repo_id),
+    );
+    let _ = db.execute_code_security_dml(&upd_repo_sql).await;
+
+    Ok(json!({
+        "run_id": run_id,
+        "repo_id": repo_id,
+        "commit_sha": commit_sha,
+        "tool_name": parsed.tool_name,
+        "sarif_version": parsed.sarif_version,
+        "total_raw_results": parsed.total_raw_results,
+        "accepted_count": parsed.accepted_count,
+        "rejected_count": parsed.rejected_count,
+        "issues_count": issues_json.len(),
+        "duration_ms": duration_ms
+    }))
 }
 
 /// Records an audited Triage adjudication (`triaged`, `in_progress`, `fix_claimed`, `false_positive`,
@@ -2093,11 +2613,44 @@ pub async fn enrich_and_build_enterprise_posture(
         })
         .unwrap_or_default();
 
-    // Merge issues discovered by Pure-Rust scan runs into code_issues (dedup by issue_id).
+    // Merge issues from the LATEST scan run per (repo_id, source_channel) so fixed issues from
+    // superseded local scans are never resurrected while external SARIF imports (e.g. CodeQL)
+    // remain visible alongside local multi-scanner scans and corroborate overlapping locations.
     let mut existing_ids: BTreeSet<String> = code_issues
         .iter()
         .filter_map(|v| v.get("issue_id").and_then(Value::as_str).map(ToOwned::to_owned))
         .collect();
+    let mut loc_idx: BTreeMap<String, usize> = BTreeMap::new();
+    for (idx, item) in code_issues.iter().enumerate() {
+        let rp = item.get("repo").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+        let fp = item.get("file_path").and_then(Value::as_str).unwrap_or("").replace('\\', "/");
+        let ln = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
+        let wc = canonical_weakness_class(
+            item.get("weakness_class").and_then(Value::as_str).unwrap_or(""),
+        );
+        if !rp.is_empty() && !fp.is_empty() && ln > 0 && !wc.is_empty() {
+            let key = if wc == "vulnerable_dependency" {
+                let adv = item
+                    .get("advisory_ids")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+                    .or_else(|| item.get("rule_id").and_then(Value::as_str))
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let pkg_k = item
+                    .get("package_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                format!("{rp}|{fp}|{ln}|{wc}|{adv}|{pkg_k}")
+            } else {
+                format!("{rp}|{fp}|{ln}|{wc}")
+            };
+            loc_idx.insert(key, idx);
+        }
+    }
+    let mut seen_channels: BTreeSet<(String, String)> = BTreeSet::new();
     let mut scan_runs: Vec<Value> = Vec::new();
     if let Ok(runs) = runs_res {
         for r in &runs.rows {
@@ -2105,18 +2658,98 @@ pub async fn enrich_and_build_enterprise_posture(
             let repo_id = cell_str(r, 1);
             let commit_sha = cell_str(r, 2);
             let started_at = cell_str(r, 16);
-            if let Some(arr) = parse_json_cell(r, 13).as_array() {
-                for item in arr {
-                    let iid = item.get("issue_id").and_then(Value::as_str).unwrap_or("");
-                    if !iid.is_empty() && existing_ids.insert(iid.to_string()) {
-                        let mut cloned = item.clone();
-                        if let Value::Object(ref mut m) = cloned {
-                            if m.get("observed_at").and_then(Value::as_str) == Some("live-scan") {
-                                m.insert("observed_at".to_string(), json!(started_at));
-                            }
-                            m.insert("scan_run_id".to_string(), json!(run_id));
+            let cov_receipt = parse_json_cell(r, 8);
+            let channel = if let Some(tool) = cov_receipt
+                .pointer("/sarif_import/tool_name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                format!("sarif:{}", tool.to_ascii_lowercase())
+            } else {
+                String::from("local_scan")
+            };
+            let is_latest_for_channel =
+                seen_channels.insert((repo_id.to_ascii_lowercase(), channel));
+            if is_latest_for_channel {
+                if let Some(arr) = parse_json_cell(r, 13).as_array() {
+                    for item in arr {
+                        let iid = item.get("issue_id").and_then(Value::as_str).unwrap_or("");
+                        if iid.is_empty() {
+                            continue;
                         }
-                        code_issues.push(cloned);
+                        let rp = item.get("repo").and_then(Value::as_str).unwrap_or(&repo_id).to_ascii_lowercase();
+                        let fp = item.get("file_path").and_then(Value::as_str).unwrap_or("").replace('\\', "/");
+                        let ln = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
+                        let wc = canonical_weakness_class(
+                            item.get("weakness_class").and_then(Value::as_str).unwrap_or(""),
+                        );
+                        let loc_key = if !rp.is_empty() && !fp.is_empty() && ln > 0 && !wc.is_empty() {
+                            if wc == "vulnerable_dependency" {
+                                let adv = item
+                                    .get("advisory_ids")
+                                    .and_then(Value::as_array)
+                                    .and_then(|a| a.first())
+                                    .and_then(Value::as_str)
+                                    .or_else(|| item.get("rule_id").and_then(Value::as_str))
+                                    .unwrap_or("")
+                                    .to_ascii_lowercase();
+                                let pkg_k = item
+                                    .get("package_name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_ascii_lowercase();
+                                Some(format!("{rp}|{fp}|{ln}|{wc}|{adv}|{pkg_k}"))
+                            } else {
+                                Some(format!("{rp}|{fp}|{ln}|{wc}"))
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(ref lk) = loc_key {
+                            if let Some(&ex_idx) = loc_idx.get(lk) {
+                                if let Some(Value::Object(ref mut ex_map)) = code_issues.get_mut(ex_idx) {
+                                    let new_prods: Vec<String> = item
+                                        .get("producers")
+                                        .and_then(Value::as_array)
+                                        .map(|a| a.iter().filter_map(Value::as_str).map(ToOwned::to_owned).collect())
+                                        .unwrap_or_default();
+                                    let mut merged_prods: Vec<String> = ex_map
+                                        .get("producers")
+                                        .and_then(Value::as_array)
+                                        .map(|a| a.iter().filter_map(Value::as_str).map(ToOwned::to_owned).collect())
+                                        .unwrap_or_default();
+                                    for p in new_prods {
+                                        if !merged_prods.iter().any(|ep| ep.eq_ignore_ascii_case(&p)) {
+                                            merged_prods.push(p);
+                                        }
+                                    }
+                                    let promoted_corroborated = merged_prods.len() >= 2
+                                        && ex_map.get("confidence").and_then(Value::as_str) == Some("reported");
+                                    if promoted_corroborated {
+                                        ex_map.insert("confidence".to_string(), json!("corroborated"));
+                                    }
+                                    ex_map.insert("producers".to_string(), json!(merged_prods));
+                                    if promoted_corroborated {
+                                        let reach = evaluate_code_to_cloud_reachability(&repo_id, None, &workloads);
+                                        recompute_corroborated_priority(ex_map, &reach);
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                        if existing_ids.insert(iid.to_string()) {
+                            let mut cloned = item.clone();
+                            if let Value::Object(ref mut m) = cloned {
+                                if m.get("observed_at").and_then(Value::as_str) == Some("live-scan") {
+                                    m.insert("observed_at".to_string(), json!(started_at));
+                                }
+                                m.insert("scan_run_id".to_string(), json!(run_id));
+                            }
+                            if let Some(lk) = loc_key {
+                                loc_idx.insert(lk, code_issues.len());
+                            }
+                            code_issues.push(cloned);
+                        }
                     }
                 }
             }
@@ -2129,7 +2762,7 @@ pub async fn enrich_and_build_enterprise_posture(
                 "status": cell_str(r, 5),
                 "prepared_digest": cell_str(r, 6),
                 "coverage_complete": cell_str(r, 7) == "t",
-                "coverage_receipt": parse_json_cell(r, 8),
+                "coverage_receipt": cov_receipt,
                 "diff_summary": parse_json_cell(r, 9),
                 "issues_count": cell_i64(r, 10).unwrap_or(0),
                 "sbom_count": cell_i64(r, 11).unwrap_or(0),
@@ -2404,6 +3037,9 @@ pub async fn enrich_and_build_enterprise_posture(
             "fail_closed": approved_providers.is_empty()
         }),
     );
-    env.insert("scanner_inventory".to_string(), json!(detect_installed_scanners()));
+    env.insert(
+        "scanner_inventory".to_string(),
+        json!(detect_installed_scanners_with_root(repo_root)),
+    );
     Value::Object(env)
 }

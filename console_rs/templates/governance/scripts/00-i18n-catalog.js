@@ -61,6 +61,7 @@
     "Loki (카오스·복원력 검증)": "Loki (Chaos & Resilience Verification)",
     "초안 저장 (Shadow)": "Save Draft (Shadow)",
     "단계 추가": "Add Step",
+    "단계 편집기": "Step Editor",
     "7대 안전장치 정적 검증": "7-Safeguard Static Check",
     "현재 워크플로 단계": "Current Workflow Steps",
     "선택 단계 편집": "Edit Selected Step",

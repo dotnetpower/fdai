@@ -615,7 +615,19 @@
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
             text: "AI 채팅으로 영향 검토 →",
-            on: { click: () => openChatWithPrompt(`${hilHeading} 승인 요청(${hilShortId})의 영향 범위와 안전장치 검증 상태를 설명해 줘.`) },
+            on: {
+              click: () => openChatWithPrompt(
+                `${hilHeading} 승인 요청(${hilShortId})의 영향 범위와 안전장치 검증 상태를 설명해 줘.`,
+                {
+                  source_domain: "operations",
+                  source_panel: "hil-queue",
+                  entity_kind: "hil_approval",
+                  entity_id: String(cur.id || cur.rawKey || hilShortId || ""),
+                  actor: "Var",
+                  display_title: `${hilHeading} (${hilShortId})`,
+                }
+              ),
+            },
           }),
           domEl("button", {
             type: "button",
@@ -773,7 +785,7 @@
       if (r.includes("gitleaks") || r.includes("secret") || p.includes("gitleaks")) {
         return { kind: "secret", label: "시크릿 점검", heading: "시크릿 노출 의심" };
       }
-      if (r.includes("insecure_configuration") || r.includes("misconfig") || p.includes("trivy config")) {
+      if (r.includes("insecure_configuration") || r.includes("misconfig") || r.includes(".iac.") || p.includes("trivy config") || p.includes("fdai-rust-iac")) {
         return { kind: "config", label: "IaC · 보안 설정", heading: "보안 설정 기준 위반" };
       }
       if (r.includes("vulnerable_dependency")) {
@@ -807,7 +819,11 @@
       };
       return m[String(fact || "").toLowerCase()] || String(fact || "");
     }
-    function openChatWithPrompt(questionText) {
+    function openChatWithPrompt(questionText, focusContext) {
+      if (focusContext && typeof window.fdaiAskChatWithContext === "function") {
+        window.fdaiAskChatWithContext(questionText, focusContext);
+        return true;
+      }
       if (typeof window.fdaiOpenChatWithPrompt === "function") {
         window.fdaiOpenChatWithPrompt(questionText);
         return true;
@@ -846,6 +862,28 @@
         setHubBadge("hubBadgeCodeSecurity", String(critHigh), `치명·높음 ${critHigh}건`);
       }
     }
+    function normalizeCodeSecDisplayPath(rawPath) {
+      let s = String(rawPath || "").trim();
+      if (!s) return "";
+      s = s.replace(/\\/g, "/");
+      s = s.replace(/^(?:\.\/|\/)?(?:\.fdai\/)?code-security-work\/sources\/[0-9a-f]{7,64}\//i, "");
+      s = s.replace(/^(?:\.\/|\/)?sources\/[0-9a-f]{16,64}\//i, "");
+      s = s.replace(/^\.\//, "");
+      return s;
+    }
+    function normalizeCodeSecTextPaths(rawText) {
+      return String(rawText || "")
+        .replace(/(?:\.fdai\/)?code-security-work\/sources\/[0-9a-f]{7,64}\//gi, "")
+        .replace(/\bsources\/[0-9a-f]{16,64}\//gi, "");
+    }
+    function sanitizeCodeSecTitle(rawTitle) {
+      let s = String(rawTitle || "");
+      s = s.replace(/·\s*(?:\\r\\n|\\r|\\n|r\\n-?|[\r\n\t])+\s*\*\*\*\[REDACTED/gi, "· ***[REDACTED");
+      s = s.replace(/(?:\\r\\n|\\r|\\n|r\\n-?|[\r\n\t])+/g, " ");
+      s = s.replace(/\s{2,}/g, " ").trim();
+      return normalizeCodeSecTextPaths(s);
+    }
+
     function renderCodeSecurityInspector(cur) {
       const insp = document.getElementById("csInspectorPane");
       if (!insp) return;
@@ -864,12 +902,45 @@
       const cat = csCategoryInfo(cur.ruleId, cur.weaknessClass, cur.producers || cur.tool);
       const producers = Array.isArray(cur.producers) && cur.producers.length ? cur.producers : [cur.tool || "스캐너 미기재"];
       const isCorroborated = String(cur.confidence || "").toLowerCase() === "corroborated" || producers.length > 1;
-      const locLabel = cur.filePath
+      const rawLocLabel = cur.filePath
         ? (cur.startLine ? `${cur.filePath}:${cur.startLine}` : cur.filePath)
         : (cur.path || "위치 정보 미수집");
+      const cleanFilePath = normalizeCodeSecDisplayPath(cur.filePath);
+      const cleanLocLabel = cleanFilePath
+        ? (cur.startLine ? `${cleanFilePath}:${cur.startLine}` : cleanFilePath)
+        : normalizeCodeSecDisplayPath(cur.path || "위치 정보 미수집");
+      const locLabel = cleanLocLabel;
+      const cleanTitle = sanitizeCodeSecTitle(cur.humanTitle || cur.title || cur.id);
       const shortCommit = cur.commitSha ? String(cur.commitSha).slice(0, 8) : "";
 
-      // 1. Hero Header Card
+      const cleanHeading = (() => {
+        const h = String(cat.heading || "").trim();
+        const low = h.toLowerCase();
+        if (low === "vulnerable dependency" || low === "vulnerable-dependency" || low === "vulnerable_dependency") {
+          return "취약한 패키지 의존성";
+        }
+        return h || "보안 취약점";
+      })();
+      const producerDisplay = producers
+        .map((p) => (String(p).toLowerCase() === "trivy" ? "Trivy" : p))
+        .join(", ");
+
+      // Concise, non-redundant summary line inside Hero Card (removes duplicate gray summary box)
+      const heroSummaryText = (() => {
+        if (cat.kind === "secret") {
+          return `${producerDisplay}가 민감 자격 증명 패턴을 탐지했습니다. 원문은 자동 마스킹되었으며 키 폐기·회전 및 안전 저장소 이관 검토가 필요합니다.`;
+        }
+        if (cat.kind === "config") {
+          return `${producerDisplay}가 보안 기준선 위반 구성을 탐지했습니다. 추가 접근 경로가 미확정인 항목은 보수적으로 '${cur.sevLabel}' 등급을 유지합니다.`;
+        }
+        const pkgPart = cur.packageName ? `'${cur.packageName}' 패키지에서 ` : "";
+        const cvssPart = typeof cur.cvssScore === "number" ? ` (CVSS ${cur.cvssScore.toFixed(1)})` : "";
+        const kevPart = cur.knownExploited ? "악용 확인(KEV)" : "KEV 미확인";
+        const duePart = cur.dueDays != null ? `권장 기한 D-${cur.dueDays}` : "조치 기한 미지정";
+        return `${producerDisplay}가 ${pkgPart}${cleanHeading} 취약점${cvssPart}을 탐지했습니다 · ${duePart} · ${kevPart}.`;
+      })();
+
+      // 1. Hero Header Card (clean relative path + single-row copy button + concise inline summary)
       const heroBadges = [
         mkBadge(cur.tone, `${cur.sevLabel} · ${cur.prio}`, true),
         domEl("span", { className: "cs-mini-tag", text: cat.label }),
@@ -883,17 +954,17 @@
       if (isCorroborated) {
         heroBadges.push(domEl("span", { className: "cs-mini-tag is-corroborated", text: "다중 스캐너 교차 검증" }));
       }
-      const copyPathBtn = cur.filePath
+      const copyPathBtn = cleanFilePath
         ? domEl("button", {
             type: "button",
-            className: "cs-btn cs-btn-sm",
+            className: "cs-btn cs-btn-sm cs-hero-copy-btn",
             text: "경로 복사",
             on: {
               click: (ev) => {
                 const b = ev.currentTarget;
-                navigator.clipboard?.writeText(locLabel).then(
-                  () => { flashBtnFeedback(b, "복사됨 ✓", 1800); showToast(`파일 경로를 복사했습니다: ${locLabel}`); },
-                  () => showToast(locLabel)
+                navigator.clipboard?.writeText(cleanLocLabel).then(
+                  () => { flashBtnFeedback(b, "복사됨 ✓", 1800); showToast(`파일 경로를 복사했습니다: ${cleanLocLabel}`); },
+                  () => showToast(cleanLocLabel)
                 );
               },
             },
@@ -902,23 +973,25 @@
 
       const heroCard = domEl(
         "div",
-        { className: "insp-card" },
+        { className: "insp-card cs-hero-card" },
         domEl(
           "div",
           { className: "ops-tile-head" },
           domEl("div", { className: "cs-hero-badges" }, ...heroBadges),
           mkCopyLinkBtn("code-security", cur.id)
         ),
-        domEl("strong", { style: "font-size:15px;line-height:1.4;color:var(--cs-text)", text: cur.humanTitle || cur.title }),
+        domEl("strong", { className: "cs-hero-title", text: cleanTitle }),
         domEl(
           "div",
           { className: "cs-hero-meta" },
           domEl("span", {
-            className: "ops-mono",
-            text: `${cur.repo}${shortCommit ? ` @ ${shortCommit}` : ""} · ${locLabel}`,
+            className: "ops-mono cs-hero-path",
+            attrs: { title: cleanLocLabel },
+            text: `${cur.repo}${shortCommit ? ` @ ${shortCommit}` : ""} · ${cleanLocLabel}`,
           }),
           copyPathBtn
-        )
+        ),
+        domEl("p", { className: "cs-hero-summary", text: heroSummaryText })
       );
 
       // 2. 2x2 Scorecard + Optional SLA bar
@@ -929,7 +1002,7 @@
           : `${cur.sevLabel} (${cur.prio})`);
       const pkgVal = cur.packageName
         ? (cur.packageInferred ? `${cur.packageName} (코드 컨텍스트 추출)` : cur.packageName)
-        : (cat.kind === "dependency" ? "세부 패키지명 미수집" : locLabel);
+        : (cat.kind === "dependency" ? "세부 패키지명 미수집" : cleanLocLabel);
       const scannerVal = `${producers.join(", ")} · ${isCorroborated ? "교차 검증됨" : (String(cur.confidence || "").toLowerCase() === "reported" ? "단일 보고" : hMode(cur.confidence || "단일 보고"))}`;
       const slaVal = cur.dueDays != null
         ? `D-${cur.dueDays} · KEV ${cur.knownExploited ? "확인됨" : "미확인"}`
@@ -1083,7 +1156,8 @@
         flowSteps.forEach((fs, idx) => {
           if (idx > 0) trailNodes.push(domEl("span", { text: "→" }));
           const tag = fs.kind === "source" ? "출처" : fs.kind === "sink" ? "탐지 지점" : String(fs.kind || "단계");
-          const where = fs.line ? `${fs.path}:${fs.line}` : fs.path;
+          const cleanFsPath = normalizeCodeSecDisplayPath(fs.path);
+          const where = fs.line ? `${cleanFsPath}:${fs.line}` : cleanFsPath;
           trailNodes.push(domEl("span", { className: "cs-flow-node", text: `${tag} · ${where}` }));
         });
         remNodes.push(
@@ -1122,8 +1196,12 @@
       );
 
       // 5. Action Bridge Card
-      const advPrimary = (Array.isArray(cur.advisoryIds) && cur.advisoryIds[0]) || cur.id;
-      const aiPrompt = `${cur.repo} 저장소의 ${locLabel}에서 탐지된 ${cur.humanTitle || cur.title} (${cur.sevLabel} · ${cur.prio}, ${advPrimary})의 실제 영향 범위와 안전한 패치 방법을 알려줘.`;
+      const cveFromRule = /^(?:CVE|GHSA)-/i.test(String(cur.ruleId || "").trim()) ? String(cur.ruleId).trim() : "";
+      const advPrimary = (Array.isArray(cur.advisoryIds) && cur.advisoryIds[0]) || cveFromRule || cur.id;
+      const aiPrompt = `${cur.repo} 저장소의 ${cleanLocLabel}에서 탐지된 ${cleanTitle} (${cur.sevLabel} · ${cur.prio}, ${advPrimary})의 실제 영향 범위와 안전한 패치 방법을 알려줘.`;
+      const focusDisplayTitle = advPrimary && !cleanTitle.includes(advPrimary)
+        ? `${advPrimary} · ${cleanTitle}`
+        : cleanTitle;
       const actionCard = domEl(
         "div",
         { className: "insp-card" },
@@ -1134,17 +1212,27 @@
           type: "button",
           className: "cs-btn cs-btn-sm",
           text: "AI에게 이 취약점 패치·영향 질문 →",
-          on: { click: () => openChatWithPrompt(aiPrompt) },
+          on: {
+            click: () => openChatWithPrompt(aiPrompt, {
+              source_domain: "operations",
+              source_panel: "code-security",
+              entity_kind: "code_finding",
+              entity_id: String(cur.id || advPrimary || ""),
+              display_title: focusDisplayTitle,
+              raw_reason: String(advPrimary || cur.ruleId || cur.weaknessClass || ""),
+            }),
+          },
         })
       );
 
-      // 6. Collapsible Technical Details
+      // 6. Collapsible Technical Details (preserves raw full path for audit provenance)
       const techRows = [
         ["이슈 식별자", cur.id],
         ["권고 / CVE ID", Array.isArray(cur.advisoryIds) && cur.advisoryIds.length ? cur.advisoryIds.join(", ") : "—"],
         ["CWE 분류", Array.isArray(cur.cweIds) && cur.cweIds.length ? cur.cweIds.join(", ") : "—"],
         ["규칙 ID", cur.ruleId || cur.weaknessClass || "—"],
-        ["파일 · 줄 위치", locLabel],
+        ["상대 파일 위치", cleanLocLabel],
+        ...(rawLocLabel && rawLocLabel !== cleanLocLabel ? [["원본 스캔 경로", rawLocLabel]] : []),
         ["스캔 커밋 SHA", cur.commitSha || "—"],
         ["정규화 우선순위 / 원시 우선순위", cur.rawPriority && cur.rawPriority !== cur.prio ? `${cur.prio} (원시 스캐너: ${cur.rawPriority})` : cur.prio],
         ["심각도 판정 근거", cur.severityRationale || "—"],
@@ -1157,7 +1245,6 @@
       replaceInspectorBody(
         insp,
         heroCard,
-        mkSummaryCard(cur.reason),
         ...entCards,
         ...scoreChildren,
         codeCard,
@@ -1231,11 +1318,12 @@
       const frag = document.createDocumentFragment();
       pageRows.forEach((it) => {
         const isActive = it.id === selectedCsId;
-        const titleText = it.humanTitle || it.title;
+        const titleText = sanitizeCodeSecTitle(it.humanTitle || it.title);
         const pkgDup = it.packageName && titleText.includes(it.packageName);
-        const locSub = it.filePath
-          ? `${it.repo} · ${it.filePath}${it.startLine ? `:${it.startLine}` : ""}${it.packageName && !pkgDup ? ` · ${it.packageName}` : ""}`
-          : `${it.repo}/${it.path}`;
+        const rowCleanPath = normalizeCodeSecDisplayPath(it.filePath);
+        const locSub = rowCleanPath
+          ? `${it.repo} · ${rowCleanPath}${it.startLine ? `:${it.startLine}` : ""}${it.packageName && !pkgDup ? ` · ${it.packageName}` : ""}`
+          : `${it.repo}/${normalizeCodeSecDisplayPath(it.path)}`;
         const titleChips = [];
         if (it.knownExploited) titleChips.push(domEl("span", { className: "cs-mini-tag is-kev", text: "KEV" }));
         if (String(it.confidence || "").toLowerCase() === "corroborated") titleChips.push(domEl("span", { className: "cs-mini-tag is-corroborated", text: "교차검증" }));

@@ -375,7 +375,36 @@
     /* =====================================================================
        DEEP-LINK RESTORATION (?item=<id>, ?review=<id>, ?q=<text>) AFTER HYDRATION
        ===================================================================== */
+    const autoOpenedDeepLinkKeys = new Set();
+
+    function resetAutoOpenedDeepLinkForPanel(pid) {
+      const prefix = `${pid || ""}::`;
+      Array.from(autoOpenedDeepLinkKeys).forEach((k) => {
+        if (!pid || k.startsWith(prefix)) autoOpenedDeepLinkKeys.delete(k);
+      });
+    }
+
+    function canAutoOpenDeepLink(pid, item, opts) {
+      if (opts && (opts.fromPulse || opts.skipFocus || opts.skipAutoOpen)) return false;
+      if (isLabChatOpen()) return false;
+      const cleanItem = String(item || "").trim();
+      if (!cleanItem) return false;
+      if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
+        && window.fdaiIsDeepLinkInspectorSuppressed(pid, cleanItem)) {
+        return false;
+      }
+      const key = `${pid}::${cleanItem}`;
+      if (autoOpenedDeepLinkKeys.has(key)) return false;
+      autoOpenedDeepLinkKeys.add(key);
+      return true;
+    }
+
     function restoreLabDeepLink(pid, opts) {
+      if (typeof lastLabUrlItemSig !== "undefined") {
+        lastLabUrlItemSig = `${pid}|${requestedLabItem(pid)}|${labUrlParam("q")}`;
+      }
+      applyLabUrlFiltersToDom(pid);
+      if (pid === "labs" && typeof filterSummaryRuns === "function") filterSummaryRuns();
       const query = labUrlParam("q");
       const searches = {
         "assurance-twin": ["slTwinSearch", filterTwinRows],
@@ -383,9 +412,11 @@
         "context-selection-comparisons": ["slAbSearch", filterAbRows]
       };
       const search = searches[pid];
-      if (search && new URLSearchParams(location.search).has("q")) {
-        const input = document.getElementById(search[0]);
-        if (input) input.value = query;
+      if (search) {
+        if (new URLSearchParams(location.search).has("q")) {
+          const input = document.getElementById(search[0]);
+          if (input) input.value = query;
+        }
         search[1]();
       }
       const selectors = {
@@ -421,13 +452,17 @@
       }
       if (!item && !query) item = opts?.fallbackItem || "";
       if (!item && !query) return false;
-      const selected = Boolean(item && applyDeepLinkForPanel(pid, item, opts));
+      const allowAutoOpen = canAutoOpenDeepLink(pid, item || query, opts);
+      const effectiveOpts = { ...(opts || {}), allowAutoOpen };
+      const selected = Boolean(item && applyDeepLinkForPanel(pid, item, effectiveOpts));
       const panel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
       if (panel) panel.dataset.deepLinkStatus = selected ? "selected" : "not-found";
-      if (selected && (requestedLabItem(pid) || query) && !opts?.skipFocus
+      if (selected && allowAutoOpen && (requestedLabItem(pid) || query)
         && typeof window.fdaiOpenInlineInspector === "function") {
         const inspector = panel?.querySelector('[data-float-inspector="panel"]');
-        if (inspector) window.fdaiOpenInlineInspector(inspector);
+        if (inspector) {
+          window.fdaiOpenInlineInspector(inspector, null, { auto: true, source: "deeplink" });
+        }
       }
       if (!selected) {
         if (panel) panel.querySelectorAll('.is-selected, .sl-row-selected, [aria-selected="true"]').forEach((element) => {
@@ -441,7 +476,9 @@
         if (summaries[pid]) setTxt(summaries[pid], "요청한 항목 또는 검색어에 일치하는 기록이 없습니다.");
         const backdrop = document.getElementById("fdaiDrawerBackdrop");
         if (backdrop) backdrop.hidden = true;
-        if (!(opts && opts.skipFocus)) toast("요청한 항목 또는 검색어에 일치하는 실험실 기록이 없습니다.");
+        if (!(opts && (opts.skipFocus || opts.fromPulse)) && !isLabChatOpen()) {
+          toast("요청한 항목 또는 검색어에 일치하는 실험실 기록이 없습니다.");
+        }
       }
       return selected;
     }
@@ -449,6 +486,7 @@
     function applyDeepLinkForPanel(pid, itemId, opts) {
       const clean = String(itemId || "").trim();
       const doFocus = !(opts && opts.skipFocus);
+      const canOpenOverlay = doFocus && opts?.allowAutoOpen !== false && !isLabChatOpen();
       if (!clean) return false;
 
       if (pid === "labs") {
@@ -463,9 +501,9 @@
           r.classList.toggle("is-selected", on);
           r.setAttribute("aria-selected", String(on));
         });
-        if (doFocus) Sel.focus(tr);
+        if (doFocus && !isLabChatOpen()) Sel.focus(tr);
         const run = activeSummaryRunsMap[tr.getAttribute("data-run-id")];
-        if (run && doFocus) openSummaryRunDrawer(run, tr, { skipUrl: true });
+        if (run && canOpenOverlay) openSummaryRunDrawer(run, tr, { skipUrl: true });
         return true;
       }
 
@@ -482,8 +520,8 @@
             r.classList.toggle("is-selected", on);
             r.setAttribute("aria-selected", String(on));
           });
-          if (doFocus) {
-            Sel.focus(tr);
+          if (doFocus && !isLabChatOpen()) Sel.focus(tr);
+          if (canOpenOverlay) {
             const trItem = activeAksTransitionsMap[tr.getAttribute("data-trans-id")];
             if (trItem) openAksTransitionDrawer(trItem, tr, { skipUrl: true });
           }
@@ -500,8 +538,8 @@
             r.classList.toggle("is-selected", on);
             r.setAttribute("aria-selected", String(on));
           });
-          if (doFocus) {
-            Sel.focus(tr);
+          if (doFocus && !isLabChatOpen()) Sel.focus(tr);
+          if (canOpenOverlay) {
             const sig = activeAksSignalsMap[sname];
             if (sig) openAksSignalDrawer(sig, tr, { skipUrl: true });
           }
@@ -517,10 +555,8 @@
           node.setAttribute("aria-selected", String(on));
         });
         const resolvedNode = nodeEl.getAttribute("data-topo-node") || clean;
-        if (doFocus) {
-          Sel.focus(nodeEl);
-          openNodeDrawer(resolvedNode, nodeEl, { skipUrl: true });
-        }
+        if (doFocus && !isLabChatOpen()) Sel.focus(nodeEl);
+        if (canOpenOverlay) openNodeDrawer(resolvedNode, nodeEl, { skipUrl: true });
         return true;
       }
 

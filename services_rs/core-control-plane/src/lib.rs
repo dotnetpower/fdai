@@ -9,7 +9,9 @@ pub mod pantheon_deliberation;
 pub mod pg_direct_access_guard;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
+pub mod telemetry_gateway;
 pub mod telemetry_series_collector;
+pub mod telemetry_wave23_extensions;
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;
@@ -79,6 +81,7 @@ pub fn build_service_axum_routes_with_deliberation(
     let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
     let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
     let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();
+    let telemetry_gateway_state = telemetry_gateway::TelemetryGatewayState::from_env();
     fdai_http_runtime::axum::Router::new()
         .route(
             "/migrated/routes",
@@ -117,6 +120,12 @@ pub fn build_service_axum_routes_with_deliberation(
             deliberation_state,
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
+        .merge(telemetry_gateway::build_telemetry_gateway_routes(
+            telemetry_gateway_state.clone(),
+        ))
+        .merge(telemetry_wave23_extensions::build_telemetry_wave23_routes(
+            telemetry_gateway_state,
+        ))
         .merge(telemetry_series_collector::build_telemetry_and_storage_routes())
 }
 

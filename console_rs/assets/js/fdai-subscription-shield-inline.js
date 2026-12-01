@@ -280,7 +280,7 @@
         <div class="fdai-shield-title-wrap">
           <h3 class="fdai-shield-title">구독 전역 철통방어 · 공격경로(Attack-Path) &amp; Choke Point</h3>
           <span class="cs-badge ${gb.tone}"><span class="cs-dot"></span>${esc(gb.label)}</span>
-          <span class="cs-badge tone-live"><span class="cs-dot"></span>Shadow 모드 · HIL 승인 필수</span>
+          <span class="cs-badge tone-live"><span class="cs-dot"></span>Shadow 모드 · 담당자 승인 필수</span>
         </div>
         <div class="fdai-shield-title-wrap">
           <button type="button" class="cs-btn cs-btn-sm" data-shield-action="toggle-catalog" aria-expanded="${st.catalogExpanded ? "true" : "false"}">

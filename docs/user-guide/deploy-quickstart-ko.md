@@ -2,7 +2,7 @@
 title: 배포 빠른 시작
 description: 서명된 Release Hub 이미지, 명시적 소스 빌드 또는 서명된 오프라인 패키지로 FDAI를 배포합니다.
 translation_of: deploy-quickstart.md
-translation_source_sha: 08cbe6baa5d4037d224b300ff8eb3e1d626c35f9
+translation_source_sha: a46933547a227063a1901089897382e3221849d3
 translation_revised: 2026-11-30
 ---
 
@@ -374,6 +374,7 @@ Azure 관리 및 데이터 플레인 엔드포인트에는 Azure 네트워크 �
 
 | 알아볼 내용 | 참조 문서 |
 |------------|-----------|
+| Pure-Rust 콘솔 Azure 호스팅 5종 비교(ACA, App Service Sidecar, VM, ACI) | [Azure에 FDAI 관리 콘솔 배포](azure-console-deployment-ko.md) |
 | 단일 명령 소스 배포와 사용권 | [단일 명령 소스 배포](../roadmap/deployment/source-deployment-ko.md) |
 | 전체 배포 토폴로지 | [배포와 온보딩](../roadmap/deployment/deploy-and-onboard-ko.md) |
 | 연결 및 폐쇄망 실행 프로필 | [프로비저닝 실행 프로필](../roadmap/deployment/provisioning-execution-profiles-ko.md) |

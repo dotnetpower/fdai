@@ -1,5 +1,8 @@
 //! Complete Axum 0.8 router for Lifecycle Hub.
 
+use crate::hub_bootstrap::{
+    build_bootstrap_routes_with_defaults, BootstrapDefaults,
+};
 use crate::hub_catalog::{
     adopt_export_into_state, build_update_status_payload, compute_catalog_diff,
     fetch_and_verify_tuf_metadata, fetch_http_get_bounded, fetch_release_hub_catalog_preview,
@@ -1492,12 +1495,24 @@ async fn handle_stencil_reconcile_post(
 }
 
 pub fn build_lifecycle_hub_router_with_state(state: Arc<LifecycleHubState>) -> Router {
+    build_lifecycle_hub_router_with_state_and_bootstrap(state, BootstrapDefaults::from_env())
+}
+
+pub fn build_lifecycle_hub_router_with_bootstrap(defaults: BootstrapDefaults) -> Router {
+    build_lifecycle_hub_router_with_state_and_bootstrap(LifecycleHubState::open_from_env(), defaults)
+}
+
+pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
+    state: Arc<LifecycleHubState>,
+    defaults: BootstrapDefaults,
+) -> Router {
     Router::new()
         .route("/healthz", get(handle_healthz).head(handle_healthz))
         .route("/readyz", get(handle_readyz).head(handle_readyz))
         .route("/metrics", get(handle_metrics))
         .route("/v1/hub/public-key", get(handle_hub_public_key))
         .route("/v1/setup/status", get(handle_setup_status))
+        .merge(build_bootstrap_routes_with_defaults(Arc::clone(&state), defaults))
         .route("/auth/config", get(handle_auth_config))
         .route("/auth/session", get(handle_auth_session))
         .route("/auth/entra/login", post(handle_entra_login))

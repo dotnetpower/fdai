@@ -1,9 +1,10 @@
     async function hydratePanelById(pid, opts) {
       if (!isLiveMode() || !pid || !SETTINGS_IDS.has(pid)) return;
       const force = Boolean(opts?.force);
+      const fromPulse = Boolean(opts?.fromPulse);
       const lastAt = panelHydratedAt.get(pid) || 0;
       if (!force && lastAt > 0 && (Date.now() - lastAt) < PANEL_FRESH_TTL_MS) {
-        if (pendingDeepLinkItemId && pid === getActivePanelId() && applyDeepLinkSelection(pendingDeepLinkItemId)) {
+        if (!fromPulse && pendingDeepLinkItemId && pid === getActivePanelId() && applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false })) {
           pendingDeepLinkItemId = null;
         }
         reapplySelectedHighlight();
@@ -24,28 +25,30 @@
       const job = (async () => {
         activePanelFetchSignal = ctrl.signal;
         const panelBody = document.querySelector(`.panel-view[data-panel-id="${pid}"] .settings-body`);
-        if (panelBody) panelBody.setAttribute("aria-busy", "true");
+        if (panelBody && !fromPulse) panelBody.setAttribute("aria-busy", "true");
         try {
           if (pid === "settings-general") await hydrateGeneralPanel();
-          else if (pid === "settings-environment") await hydrateEnvironmentPanel();
+          else if (pid === "settings-environment") await hydrateEnvironmentPanel({ fromPulse });
           else if (pid === "settings-models") await hydrateModelsPanel();
           else if (pid === "settings-runtime") await hydrateRuntimePanel();
           else if (pid === "settings-iam") {
             await Promise.allSettled([hydrateIamPanel(), hydrateAzureIamGroups()]);
           }
           else if (pid === "settings-integrations") await hydrateIntegrationsPanel();
-          else if (pid === "settings-diagnostics") await refreshDiagnosticsProbe(true, ctrl.signal);
-          else if (pid === "settings-memory") await hydrateMemoryPanel();
+          else if (pid === "settings-diagnostics") await refreshDiagnosticsProbe(true, ctrl.signal, { fromPulse });
+          else if (pid === "settings-memory") await hydrateMemoryPanel({ fromPulse });
           if (!ctrl.signal.aborted) {
             panelHydratedAt.set(pid, Date.now());
-            if (pendingDeepLinkItemId && pid === getActivePanelId() && applyDeepLinkSelection(pendingDeepLinkItemId)) {
+            if (!fromPulse && pendingDeepLinkItemId && pid === getActivePanelId() && applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false })) {
               pendingDeepLinkItemId = null;
             }
             reapplySelectedHighlight();
           }
         } finally {
-          enhanceSettingsCode();
-          annotateSettingsActions();
+          if (!fromPulse) {
+            enhanceSettingsCode();
+            annotateSettingsActions();
+          }
           if (activePanelFetchSignal === ctrl.signal) {
             activePanelFetchSignal = null;
           }
@@ -113,6 +116,8 @@
     }
 
     let lastAppliedPulseTick = null;
+    let lastAppliedPulseSig = "";
+    let lastAppliedPulseAt = 0;
     let lastDeltaRefreshAt = 0;
     let lastLivePulseRxMs = 0;
     let lastLiveClockStr = "";
@@ -146,21 +151,30 @@
     }
 
     function hasActiveUserInteraction(panelId) {
+      if (isSettingsChatOpen() || isAnySettingsOverlayOrDrawerOpen()) {
+        return true;
+      }
       if (document.querySelector(".sl-action-confirm, [data-mem-del-confirm]:not([hidden]), #slGeneralDefaultsConfirm:not([hidden]), #slUnsavedPrompt:not([hidden])")) {
         return true;
       }
       if (panelId && (isFormPanelDirty(panelId) || isPanelSaveInFlight(panelId))) {
         return true;
       }
-      const panelEl = panelId ? document.querySelector(`.panel-view[data-panel-id="${panelId}"]`) : null;
       const activeEl = document.activeElement;
-      if (panelEl && activeEl && panelEl.contains(activeEl) && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName)) {
+      if (activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName)) {
         return true;
       }
       if (panelId === "settings-iam") {
         const hasDraftReason = Array.from(document.querySelectorAll("#slIamInboxList [data-iam-reason]"))
           .some((el) => (el.value || "").trim().length > 0);
         if (hasDraftReason) return true;
+        const hasUserDraft = ["slIamUserSubject", "slIamUserReason", "slIamStewardTarget", "slIamStewardReason", "slIamReqReason"]
+          .some((id) => (document.getElementById(id)?.value || "").trim().length > 0);
+        if (hasUserDraft) return true;
+      }
+      if (panelId === "settings-memory") {
+        const hasMemDraft = (document.getElementById("slMemCreateBody")?.value || "").trim().length > 0;
+        if (hasMemDraft) return true;
       }
       return false;
     }
@@ -189,10 +203,17 @@
 
     function applyLivePulse(payload) {
       if (!payload || !isLiveMode() || document.hidden) return;
+      const nowMs = Date.now();
+      const pulseSig = payload.tick != null
+        ? `t:${payload.tick}`
+        : `e:${payload.observed_epoch_ms ?? ""}:${payload.audit_latest_seq ?? ""}:${payload.journal_watermark ?? ""}:${payload.delta_audit ?? 0}:${payload.delta_watermark ?? 0}`;
       if (payload.tick != null && payload.tick === lastAppliedPulseTick) return;
+      if (pulseSig === lastAppliedPulseSig && (nowMs - lastAppliedPulseAt) < 1000) return;
       lastAppliedPulseTick = payload.tick ?? null;
+      lastAppliedPulseSig = pulseSig;
+      lastAppliedPulseAt = nowMs;
       lastLivePulsePayload = payload;
-      lastLivePulseRxMs = Date.now();
+      lastLivePulseRxMs = nowMs;
       lastLiveClockStr = nowTime(lastLivePulseRxMs);
       ensureRelativeClockTicker();
 
@@ -228,17 +249,20 @@
 
       const activePid = getActivePanelId();
       const hasDelta = Boolean((payload.delta_audit || 0) > 0 || (payload.delta_watermark || 0) > 0);
-      if (measured) {
-        shimmerActivePanel(activePid, hasDelta);
+      // P0: Never re-hydrate or shimmer settings panels when chat/drawer/modal is open or user is editing,
+      // and never auto-rehydrate form/config panels on SSE ticks (60s cooldown for read-only telemetry only).
+      if (!measured || !hasDelta || hasActiveUserInteraction(activePid)) {
+        return;
       }
-      if (measured && hasDelta && (Date.now() - lastDeltaRefreshAt) > 4000 && !hasActiveUserInteraction(activePid)) {
-        lastDeltaRefreshAt = Date.now();
-        hydratePanelById(activePid)
-          .then(() => {
-            if (isLiveMode()) shimmerActivePanel(activePid, true);
-          })
-          .catch(() => {});
+      if (!PULSE_REFRESHABLE_PANELS.has(activePid)) {
+        return;
       }
+      const lastPanelAt = panelHydratedAt.get(activePid) || 0;
+      if ((nowMs - lastDeltaRefreshAt) < PANEL_PULSE_COOLDOWN_MS || (nowMs - lastPanelAt) < PANEL_PULSE_COOLDOWN_MS) {
+        return;
+      }
+      lastDeltaRefreshAt = nowMs;
+      hydratePanelById(activePid, { fromPulse: true }).catch(() => {});
     }
 
     window.addEventListener("fdai:live-pulse", (ev) => {
@@ -394,31 +418,6 @@
       const pid = ev?.detail?.panelId;
       if (pid && SETTINGS_IDS.has(pid)) {
         hydratePanelById(pid).catch(() => {});
-      }
-    });
-
-    // R060: Accurate browser back/forward restoration for panel, IAM subtab, ?item= deep-link & drawer
-    window.addEventListener("popstate", () => {
-      const tab = getHashTab();
-      const selItem = new URLSearchParams(location.search).get("item") || "";
-      const targetTab = SETTINGS_IDS.has(tab) ? tab : (inferPanelFromItemId(selItem) || "settings-general");
-      pendingDeepLinkItemId = selItem || null;
-      activateLocalPanel(targetTab);
-      normalizeSettingsPanelUrl(targetTab, true, true);
-      const subtab = getIamSubtabFromUrl();
-      if (targetTab === "settings-iam") activateIamSubtab(subtab || "iam-actors", { skipPersist: true });
-      if (selItem) {
-        pendingDeepLinkItemId = selItem;
-        if (!applyDeepLinkSelection(selItem) && isLiveMode()) {
-          hydratePanelById(targetTab).then(() => {
-            if (!applyDeepLinkSelection(selItem)) toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
-          }).catch(() => toast("딥링크 항목을 불러오지 못했습니다."));
-        }
-      } else {
-        pendingDeepLinkItemId = null;
-        closeOpenFloatDrawerSilently();
-        markSelectedElement(null);
-        syncSettingsChatContext(null);
       }
     });
 
@@ -1129,11 +1128,6 @@
       applyBrowserPrefsToControls();
       syncThemeButtonsFromDom();
       syncEmailRecipientPreview();
-      // R049: Restore persisted IAM subtab selection across reloads (deep-link overrides below)
-      try {
-        const savedSubtab = sessionStorage.getItem(IAM_SUBTAB_STORAGE_KEY);
-        if (savedSubtab) activateIamSubtab(savedSubtab, { skipPersist: true });
-      } catch (_e) {}
       if (isLiveMode()) {
         applyLiveUnmeasuredBaseline();
       }
@@ -1150,8 +1144,7 @@
         : (inferredFromItem || "settings-general");
       const resolved = activateLocalPanel(startTab);
       normalizeSettingsPanelUrl(resolved, true, true);
-      const initialSubtab = getIamSubtabFromUrl();
-      if (resolved === "settings-iam" && initialSubtab) activateIamSubtab(initialSubtab, { skipPersist: true });
+      restorePanelViewStateFromUrl(resolved);
       window.setTimeout(() => {
         enhanceSettingsCode();
         annotateSettingsActions();
@@ -1161,23 +1154,59 @@
           // Lazy hydration: load only the active panel at boot to minimize initial TTI and API fan-out
           hydratePanelById(resolved, { force: true })
             .then(() => {
-              if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId)) {
+              restorePanelViewStateFromUrl(resolved);
+              if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false })) {
                 toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
+                pendingDeepLinkItemId = null;
               }
             })
             .catch(() => toast("딥링크 항목을 불러오지 못했습니다."));
         } else {
           restoreSampleSnapshots();
-          if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId)) {
+          restorePanelViewStateFromUrl(resolved);
+          if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false })) {
             toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
+            pendingDeepLinkItemId = null;
           }
         }
-        if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
-          window.fdaiV4Live.onPulse(applyLivePulse);
-        }
+        // Single SSE subscription via window "fdai:live-pulse" listener above (no duplicate onPulse binding).
+        const bootPulse = window.fdaiV4Live?.getLastPulse?.();
+        if (bootPulse) applyLivePulse(bootPulse);
         applyBrowserPrefsToControls();
         syncThemeButtonsFromDom();
       }, 20);
+    });
+
+    // Authoritative browser back/forward restoration (panel, subtab/filter query state, and ?item= deep-link)
+    window.addEventListener("popstate", () => {
+      const targetTab = getHashTab();
+      const urlItem = new URLSearchParams(location.search).get("item") || "";
+      const targetPanel = SETTINGS_IDS.has(targetTab) ? targetTab : (inferPanelFromItemId(urlItem) || "settings-general");
+      const prevPanel = getActivePanelId();
+      const resolved = activateLocalPanel(targetPanel);
+      restorePanelViewStateFromUrl(resolved);
+      if (!urlItem) {
+        pendingDeepLinkItemId = null;
+        markSelectedElement(null);
+        closeOpenFloatDrawerSilently();
+        syncSettingsChatContext(null);
+      } else {
+        appliedDeepLinkKeys.delete(`${resolved}::${urlItem.trim().toLowerCase()}`);
+        pendingDeepLinkItemId = urlItem;
+        if (resolved !== prevPanel) {
+          markSelectedElement(null);
+        }
+      }
+      if (isLiveMode()) {
+        hydratePanelById(resolved)
+          .then(() => {
+            restorePanelViewStateFromUrl(resolved);
+            if (urlItem) applyDeepLinkSelection(urlItem, { force: true, fromPulse: false });
+          })
+          .catch(() => {});
+      } else if (urlItem) {
+        applyDeepLinkSelection(urlItem, { force: true, fromPulse: false });
+      }
     });
 
     window.addEventListener("fdai:locale-change", (ev) => {

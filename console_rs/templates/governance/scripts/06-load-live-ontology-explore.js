@@ -1449,6 +1449,9 @@
       document.getElementById("fdaiOntologyKgFocusToggle")?.addEventListener("click", () => {
         if (!isGovernanceLiveMode() || !liveOntologyGraphData) return;
         liveKgFocusMode = liveKgFocusMode === "ego" ? "all" : "ego";
+        if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "ontology") {
+          window.FdaiUrlState.set({ kg_focus: liveKgFocusMode === "ego" ? "ego" : null });
+        }
         renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
       });
       document.getElementById("fdaiOntologyKgOpenInsp")?.addEventListener("click", (ev) => {
@@ -1582,6 +1585,9 @@
             b.classList.toggle("is-active", on);
             b.setAttribute("aria-selected", String(on));
           });
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "ontology") {
+            window.FdaiUrlState.set({ lin_tab: liveLineageActiveTab === "transform" ? null : liveLineageActiveTab });
+          }
           renderLineageInspectorTab();
         });
       });

@@ -15,13 +15,13 @@
                   <div class="sl-venue-item"><span>감사 기록</span><strong class="cell-mono" id="slIamAuditTotal">—</strong></div>
                 </div>
                 <div class="cs-subtabs" role="tablist" aria-label="사용자 및 권한 세부 탭" id="slIamSubtabs">
-                  <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" data-iam-subtab="iam-actors">사용자 · 역할 관리</button>
-                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" data-iam-subtab="iam-assignments">15-에이전트 담당자</button>
-                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" data-iam-subtab="iam-requests">권한 요청 · 인박스</button>
-                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" data-iam-subtab="iam-azure">Azure IAM 권한 그룹</button>
-                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" data-iam-subtab="iam-matrix">권한 매트릭스 · 불변식</button>
+                  <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" aria-controls="slIamPanel-actors" data-iam-subtab="iam-actors">사용자 · 역할 관리</button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-assignments" data-iam-subtab="iam-assignments">15-에이전트 담당자</button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-requests" data-iam-subtab="iam-requests">권한 요청 · 인박스</button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-azure" data-iam-subtab="iam-azure">Azure IAM 권한 그룹</button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-matrix" data-iam-subtab="iam-matrix">권한 매트릭스 · 불변식</button>
                 </div>
-                <div data-iam-subpanel="iam-matrix" style="display:grid;gap:14px" hidden>
+                <div id="slIamPanel-matrix" role="tabpanel" data-iam-subpanel="iam-matrix" style="display:grid;gap:14px" hidden>
                 <div class="settings-group sl-readonly-group">
                   <div class="insp-title">잠금 보호 권한 분리 규칙 (해제 불가)</div>
                   <div class="settings-row" data-sl-item-id="iam-policy:approver-executor-split">
@@ -49,7 +49,7 @@
                   </div>
                 </div>
                 </div>
-                <div data-iam-subpanel="iam-azure" style="display:grid;gap:14px" hidden>
+                <div id="slIamPanel-azure" role="tabpanel" data-iam-subpanel="iam-azure" style="display:grid;gap:14px" hidden>
                 <div class="settings-group" id="slIamAzureGroupsSection">
                   <div class="card-head">
                     <div>
@@ -155,7 +155,7 @@ dev_gateway_executor_iam_group = "operator"
                   </div>
                 </div>
                 </div>
-                <div data-iam-subpanel="iam-actors" style="display:grid;gap:14px">
+                <div id="slIamPanel-actors" role="tabpanel" data-iam-subpanel="iam-actors" style="display:grid;gap:14px">
                 <div class="settings-group" id="slIamAssignUserCard">
                   <div class="card-head">
                     <div>
@@ -243,7 +243,7 @@ dev_gateway_executor_iam_group = "operator"
                     </div>
                 </div>
                 </div>
-                <div data-iam-subpanel="iam-assignments" style="display:grid;gap:14px" hidden>
+                <div id="slIamPanel-assignments" role="tabpanel" data-iam-subpanel="iam-assignments" style="display:grid;gap:14px" hidden>
                 <div class="settings-group" id="slIamAssignStewardCard">
                   <div class="card-head">
                     <div>
@@ -325,7 +325,7 @@ dev_gateway_executor_iam_group = "operator"
                   </div>
                 </div>
                 </div>
-                <div data-iam-subpanel="iam-requests" style="display:grid;gap:14px" hidden>
+                <div id="slIamPanel-requests" role="tabpanel" data-iam-subpanel="iam-requests" style="display:grid;gap:14px" hidden>
                 <div class="settings-group" id="slIamNewReqCard">
                   <div class="card-head">
                     <div>
