@@ -385,10 +385,31 @@
     });
 
     document.getElementById("govRuleReset")?.addEventListener("click", () => {
-      ["govRuleSearch"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = ""; });
-      ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = "all"; });
+      ["govRuleSearch", "govFwSearch", "govSecCveSearch"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+      });
+      ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState", "govFwDomainFilter", "govFwTierFilter", "govSecCveSev", "govSecCveExploit"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = "all";
+      });
+      window.__govShieldFamilyFilter = "all";
+      document.querySelectorAll("#govRulesQuickChips [data-rule-quick]").forEach((btn) => {
+        const isAll = btn.getAttribute("data-rule-quick") === "all";
+        btn.classList.toggle("is-active", isAll);
+        btn.setAttribute("aria-pressed", String(isAll));
+      });
+      if (typeof activeRail === "string" && activeRail !== "rules-all" && typeof activateRulesRail === "function") {
+        activateRulesRail("rules-all");
+      }
       syncRulesFacetUrl();
-      if (window.FdaiUrlState && activeGovernancePanelId() === "rules") window.FdaiUrlState.set({ q: null });
+      if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
+        window.FdaiUrlState.set({
+          q: null, cat: null, sev: null, src: null, mode: null, act: null,
+          framework: null, fw_q: null, fw_domain: null, fw_tier: null,
+          shield_family: null, sec_q: null, sec_sev: null, sec_exp: null
+        });
+      }
       renderRulesTable();
       document.getElementById("govRuleSearch")?.focus();
     });

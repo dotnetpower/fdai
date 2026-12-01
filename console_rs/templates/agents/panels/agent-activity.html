@@ -13,10 +13,16 @@
         <button type="button" class="cs-subtab" data-act-step-mode="multi" aria-pressed="false">멀티스텝만</button>
       </div>
       <select class="cs-select" id="actAgentSelect" aria-label="에이전트 15명 필터" data-act-non-delib></select>
+      <select class="cs-select" id="actStatusSelect" aria-label="작업 상태 필터" data-act-non-delib>
+        <option value="all">상태: 전체</option>
+        <option value="ok">완료 · 정상</option>
+        <option value="pending">승인 대기 · 검토</option>
+        <option value="attention">주의 · 차단</option>
+      </select>
       <select class="cs-select" id="actCorrSelect" aria-label="작업 묶음 필터" hidden data-act-non-delib></select>
       <div class="search-wrap" data-act-non-delib>
         <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-        <input type="search" class="cs-input search-input" id="actSearchInput" placeholder="작업, 리소스, 규칙 검색..." aria-label="작업 이력 검색">
+        <input type="search" class="cs-input search-input" id="actSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="작업, 리소스, 규칙 검색..." aria-label="작업 이력 검색">
         <button type="button" class="search-clear" id="actSearchClear" aria-label="검색어 지우기" hidden>×</button>
       </div>
     </div>
@@ -97,12 +103,17 @@
           <div class="ag-tj-eyebrow" id="actTjEyebrow">
             <span>작업 흐름</span>
             <code id="actTjCorrCode">—</code>
+            <button type="button" class="cs-btn cs-btn-sm" id="actCopyCorrBtn" aria-label="추적 ID 복사" title="추적 ID 클립보드 복사" style="min-height:22px;padding:1px 7px;font-size:12px" hidden>복사</button>
+            <a class="cs-btn cs-btn-sm" id="actTraceDirectLink" href="/evidence/trace" aria-label="실행 추적에서 추적 ID 열기" style="min-height:22px;padding:1px 7px;font-size:12px;text-decoration:none" hidden>추적 열기 →</a>
           </div>
           <h3 id="actSwimTitle">실측 활동 이력 확인 중...</h3>
           <p class="ag-tj-hero-sub" id="actSwimSub">좌측 목록에서 작업 묶음을 선택하면 에이전트 협업 경로, 4대 지표, 흐름 맵 및 단계별 입력·출력·판정 근거를 확인할 수 있습니다.</p>
         </div>
         <div class="ag-filter-row">
           <span class="cs-badge tone-neutral" id="actSwimBadge"><span class="cs-dot"></span>미측정</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportCsvBtn" aria-label="작업 흐름 목록 CSV 내보내기">CSV 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportJsonlBtn" aria-label="작업 흐름 목록 JSONL 내보내기">JSONL 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="actChecklistBtn" aria-label="현재 작업을 운영 체크리스트에 추가">체크리스트 추가</button>
           <button type="button" class="cs-btn cs-btn-sm" id="actOpenStepDetailBtn">단계 상세 →</button>
         </div>
       </header>
@@ -150,6 +161,7 @@
         <button type="button" class="ag-pill-btn" data-log-lane="judge">판정·승인</button>
         <button type="button" class="ag-pill-btn" data-log-lane="audit">실행·감사</button>
         <button type="button" class="ag-pill-btn is-active" id="actIncludeScansBtn" aria-pressed="true">감시 스캔 포함 (ARM/ARG)</button>
+        <span id="actLogColPickerSlot" class="ag-col-picker-slot"></span>
         <button type="button" class="cs-btn cs-btn-sm" id="actExportCsvBtn" aria-label="실시간 작업 로그 CSV 내보내기">CSV 내보내기</button>
         <button type="button" class="cs-btn cs-btn-sm" id="actLogPauseBtn" aria-pressed="false">스트림 일시정지</button>
       </div>
@@ -158,12 +170,12 @@
       <table class="cs-table ag-log-table" aria-label="실시간 이벤트 버스 로그 표">
         <thead>
           <tr>
-            <th data-sortable="time" tabindex="0" aria-sort="descending">발생 시각</th>
-            <th data-sortable="agent" tabindex="0" aria-sort="none">에이전트</th>
-            <th data-sortable="action" tabindex="0" aria-sort="none">수행 작업</th>
-            <th data-sortable="target" tabindex="0" aria-sort="none">대상 · 사건 요약</th>
-            <th data-sortable="status" tabindex="0" aria-sort="none">상태 · 모드</th>
-            <th data-sortable="corr" tabindex="0" aria-sort="none">작업 묶음</th>
+            <th scope="col" data-sortable="time" tabindex="0" aria-sort="descending">발생 시각</th>
+            <th scope="col" data-sortable="agent" tabindex="0" aria-sort="none">에이전트</th>
+            <th scope="col" data-sortable="action" tabindex="0" aria-sort="none">수행 작업</th>
+            <th scope="col" data-sortable="target" tabindex="0" aria-sort="none">대상 · 사건 요약</th>
+            <th scope="col" data-sortable="status" tabindex="0" aria-sort="none">상태 · 모드</th>
+            <th scope="col" data-sortable="corr" tabindex="0" aria-sort="none">작업 묶음</th>
           </tr>
         </thead>
         <tbody id="actLiveLogBody"></tbody>
@@ -199,14 +211,14 @@
           <strong style="font-size:13px">토론 이력</strong>
           <div class="delib-list-head-right">
             <label class="delib-calib-toggle" data-ut-title="예산 실측(캘리브레이션) 드라이런 기록 함께 보기">
-              <input type="checkbox" id="delibShowCalibToggle">
+              <input type="checkbox" id="delibShowCalibToggle" aria-label="교정용 샘플 토론 표시">
               <span>실측 포함</span>
             </label>
             <span style="font-size:12px;color:var(--cs-text-soft)" id="delibCountLabel">확인 중</span>
           </div>
         </div>
         <div class="delib-list-filters">
-          <input type="search" class="cs-input delib-search-input" id="delibSearchInput" placeholder="제목·에이전트 검색..." aria-label="토론 제목 및 에이전트 검색">
+          <input type="search" class="cs-input delib-search-input" id="delibSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="제목·에이전트 검색..." aria-label="토론 제목 및 에이전트 검색">
           <div class="cs-quick-chips" role="group" aria-label="토론 주기 필터">
             <button type="button" class="cs-quick-chip is-active" data-delib-cad-filter="all" aria-pressed="true">전체</button>
             <button type="button" class="cs-quick-chip" data-delib-cad-filter="morning" aria-pressed="false">오전</button>
@@ -226,6 +238,10 @@
               <div class="delib-detail-badges" id="delibDetailBadges"></div>
               <div class="delib-head-right-tools">
                 <div class="delib-round-jumps" id="delibRoundJumps" role="group" aria-label="라운드 빠른 이동"></div>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibToggleAllMsgsBtn" aria-pressed="false" aria-label="긴 토론 메시지 전체 펼치기 또는 접기">전체 펼치기</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibCopyMdBtn" aria-label="심의 타임라인 마크다운 요약 복사">마크다운 요약 복사</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibScratchpadBtn" aria-label="심의 요약을 메모장에 스냅샷 추가">메모장에 스냅샷 추가</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibChecklistBtn" aria-label="심의 후속 조치를 운영 체크리스트에 추가">후속 조치 체크리스트 추가</button>
                 <button type="button" class="cs-btn cs-btn-sm" id="delibAllPromptsBtn" aria-controls="delibDrawerPanel">전체 프롬프트</button>
                 <button type="button" class="cs-btn cs-btn-sm" id="delibBriefToggleBtn" aria-expanded="true" aria-controls="delibBriefRail">요약 · 참고 자료</button>
               </div>
@@ -243,13 +259,14 @@
           <span id="delibLiveProgressText">판테온 에이전트들이 토론을 진행하고 있습니다...</span>
         </div>
 
-        <button type="button" class="delib-new-notice" id="delibNewNoticeBtn" hidden></button>
+        <button type="button" class="delib-new-notice" id="delibNewNoticeBtn" aria-label="새 토론 발언으로 이동" hidden></button>
 
         <div class="cs-delib-chat-stream" id="delibChatViewport" role="region" aria-label="참여 에이전트 그룹 토론 대화방">
+          <div class="sr-only" id="delibStatusLiveRegion" role="status" aria-live="polite"></div>
           <ol class="delib-turn-list" id="delibTurnList"></ol>
         </div>
 
-        <form class="delib-intervene-bar" id="delibInterveneForm" aria-label="운영자 실시간 토론 참여 및 @멘션 질문">
+        <form class="delib-intervene-bar" id="delibInterveneForm" novalidate aria-label="운영자 실시간 토론 참여 및 @멘션 질문">
           <input type="text" class="cs-input delib-intervene-input" id="delibInterveneInput" maxlength="320" placeholder="토론에 직접 참여하거나 @Njord · @Muninn · @Vidar 등으로 특정 에이전트에게 리서치 질문하세요..." aria-label="운영자 토론 참여 메시지">
           <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="delibInterveneBtn">토론 참여 · 전송</button>
         </form>
@@ -357,7 +374,7 @@
               </label>
               <label class="delib-inline-field delib-inline-field-grow">
                 <span>선택 메모 (운영 초점 · 비밀값 입력 금지)</span>
-                <input type="text" class="cs-input" id="delibRunHint" maxlength="160" placeholder="예: PostgreSQL 스케일인 비용 및 고가용성 검토">
+                <input type="text" class="cs-input" id="delibRunHint" maxlength="160" placeholder="예: PostgreSQL 스케일인 비용 및 고가용성 검토" aria-label="1회 토론 선택 메모">
               </label>
             </div>
             <div class="ag-filter-row">
@@ -374,18 +391,18 @@
                 <div class="delib-sec-head">
                   <h4>1. 운영 주기 및 상황 트리거</h4>
                   <label class="delib-switch-label">
-                    <input type="checkbox" id="delibPolEnabled" checked>
+                    <input type="checkbox" id="delibPolEnabled" checked aria-label="자율 토론 활성화">
                     <span>자율 토론 활성화</span>
                   </label>
                 </div>
                 <div class="delib-cadence-rows">
                   <div class="delib-cadence-row">
-                    <label class="delib-switch-label"><input type="checkbox" id="delibCadMorningEn" checked><strong>오전 토론</strong></label>
+                    <label class="delib-switch-label"><input type="checkbox" id="delibCadMorningEn" checked aria-label="오전 토론 활성화"><strong>오전 토론</strong></label>
                     <span class="delib-cad-desc">매일 브리핑</span>
                     <input type="time" class="cs-input delib-time-input" id="delibCadMorningTime" value="08:30" aria-label="오전 토론 시각">
                   </div>
                   <div class="delib-cadence-row">
-                    <label class="delib-switch-label"><input type="checkbox" id="delibCadWeeklyEn" checked><strong>주간 토론</strong></label>
+                    <label class="delib-switch-label"><input type="checkbox" id="delibCadWeeklyEn" checked aria-label="주간 토론 활성화"><strong>주간 토론</strong></label>
                     <select class="cs-select delib-day-select" id="delibCadWeeklyDay" aria-label="주간 토론 요일">
                       <option value="1">월요일</option>
                       <option value="2">화요일</option>
@@ -398,12 +415,12 @@
                     <input type="time" class="cs-input delib-time-input" id="delibCadWeeklyTime" value="10:00" aria-label="주간 토론 시각">
                   </div>
                   <div class="delib-cadence-row">
-                    <label class="delib-switch-label"><input type="checkbox" id="delibCadMonthlyEn" checked><strong>월간 토론</strong></label>
+                    <label class="delib-switch-label"><input type="checkbox" id="delibCadMonthlyEn" checked aria-label="월간 토론 활성화"><strong>월간 토론</strong></label>
                     <label class="delib-inline-num"><span>매월</span><input type="number" class="cs-input delib-num-input" id="delibCadMonthlyDay" min="1" max="28" value="1" aria-label="월간 토론 일자"><span>일</span></label>
                     <input type="time" class="cs-input delib-time-input" id="delibCadMonthlyTime" value="14:00" aria-label="월간 토론 시각">
                   </div>
                   <div class="delib-cadence-row delib-cadence-situational">
-                    <label class="delib-switch-label"><input type="checkbox" id="delibCadSitEn" checked><strong>상황 대응 토론</strong></label>
+                    <label class="delib-switch-label"><input type="checkbox" id="delibCadSitEn" checked aria-label="상황 대응 토론 활성화"><strong>상황 대응 토론</strong></label>
                     <label class="delib-inline-num"><span>알림 미응답</span><input type="number" class="cs-input delib-num-input" id="delibCadSitWait" min="5" max="120" value="15" aria-label="알림 미응답 대기 시간(분)"><span>분 경과 시</span></label>
                     <label class="delib-inline-num"><span>쿨다운</span><input type="number" class="cs-input delib-num-input" id="delibCadSitCooldown" min="15" max="360" value="60" aria-label="상황 대응 쿨다운(분)"><span>분</span></label>
                   </div>
@@ -415,20 +432,20 @@
                 <div class="delib-sec-head">
                   <h4>2. 허용 주제 영역 및 실행 범위</h4>
                   <label class="delib-switch-label">
-                    <input type="checkbox" id="delibPolMentionsEn" checked>
+                    <input type="checkbox" id="delibPolMentionsEn" checked aria-label="Odin 중재 멘션 사실 조회 허용">
                     <span>Odin 중재 @멘션 사실 조회 허용</span>
                   </label>
                 </div>
                 <div class="delib-cat-checks" role="group" aria-label="토론 주제 영역 선택">
-                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="security" checked><span>보안 · 취약점 · 해킹 차단</span></label>
-                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="resilience" checked><span>안정성 · 신뢰성 · 장애 예방</span></label>
-                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="cost" checked><span>비용 · FinOps · 스케일 검토</span></label>
-                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="distillation" checked><span>문서 증류 · 런북 정리</span></label>
-                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="improvement" checked><span>FDAI 기능 · 규칙 개선</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="security" checked aria-label="보안 취약점 해킹 차단 주제 허용"><span>보안 · 취약점 · 해킹 차단</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="resilience" checked aria-label="안정성 신뢰성 장애 예방 주제 허용"><span>안정성 · 신뢰성 · 장애 예방</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="cost" checked aria-label="비용 FinOps 스케일 검토 주제 허용"><span>비용 · FinOps · 스케일 검토</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="distillation" checked aria-label="문서 증류 런북 정리 주제 허용"><span>문서 증류 · 런북 정리</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="improvement" checked aria-label="FDAI 기능 규칙 개선 주제 허용"><span>FDAI 기능 · 규칙 개선</span></label>
                 </div>
                 <label class="delib-field-stack">
                   <span>운영자 집중 관심 주제 메모 (선택 · 비밀값 입력 금지)</span>
-                  <input type="text" class="cs-input" id="delibPolFocusNote" maxlength="200" placeholder="예: 프로덕션 PostgreSQL HA 및 외부 노출 NSG 규칙 우선 점검">
+                  <input type="text" class="cs-input" id="delibPolFocusNote" maxlength="200" placeholder="예: 프로덕션 PostgreSQL HA 및 외부 노출 NSG 규칙 우선 점검" aria-label="운영자 집중 관심 주제 메모">
                 </label>
                 <div class="delib-usage-summary" id="delibUsageSummary">
                   <div class="delib-usage-row"><span>일간 사용량</span><strong id="delibDailyUsageText">—</strong></div>
@@ -472,15 +489,15 @@
               <div class="delib-custom-inputs">
                 <label class="delib-inline-field">
                   <span>일간 한도 (토큰)</span>
-                  <input type="number" class="cs-input" id="delibDailyLimitInput" min="4000" max="30000000" step="1000" value="18000">
+                  <input type="number" class="cs-input" id="delibDailyLimitInput" min="4000" max="30000000" step="1000" value="18000" aria-label="일간 토큰 한도">
                 </label>
                 <label class="delib-inline-field">
                   <span>월간 한도 (토큰)</span>
-                  <input type="number" class="cs-input" id="delibMonthlyLimitInput" min="40000" max="30000000" step="5000" value="195000">
+                  <input type="number" class="cs-input" id="delibMonthlyLimitInput" min="40000" max="30000000" step="5000" value="195000" aria-label="월간 토큰 한도">
                 </label>
                 <label class="delib-inline-field">
                   <span>상황 대응 비상 예비율 (%)</span>
-                  <input type="number" class="cs-input" id="delibReservePctInput" min="10" max="40" step="5" value="20">
+                  <input type="number" class="cs-input" id="delibReservePctInput" min="10" max="40" step="5" value="20" aria-label="상황 대응 비상 예비율">
                 </label>
                 <div class="delib-save-actions">
                   <span class="delib-save-status" id="delibPolicyStatus" role="status" aria-live="polite"></span>
@@ -491,22 +508,22 @@
                 <div class="delib-sec-head">
                   <h4>4. 상위 모델 자동 승격 · 혼합 모델 교차 검증</h4>
                   <label class="delib-switch-label">
-                    <input type="checkbox" id="delibEscEnabled" checked>
+                    <input type="checkbox" id="delibEscEnabled" checked aria-label="상위 모델 자동 승격 활성화">
                     <span>자동 승격 활성화</span>
                   </label>
                 </div>
                 <div class="delib-esc-row">
                   <label class="delib-switch-label">
-                    <input type="checkbox" id="delibEscMixed" checked>
+                    <input type="checkbox" id="delibEscMixed" checked aria-label="비평 턴 이종 모델 교차 검증 활성화">
                     <span>비평 턴 이종 모델 교차 검증 (Mixed-Model Critic)</span>
                   </label>
                   <label class="delib-switch-label">
-                    <input type="checkbox" id="delibEscConflict" checked>
+                    <input type="checkbox" id="delibEscConflict" checked aria-label="이견 발생 시 Odin 상위 모델 중재 활성화">
                     <span>이견 발생 시 Round 4 Odin 상위 모델 중재</span>
                   </label>
                   <label class="delib-inline-field">
                     <span>상위 모델 최대 예산 비중 (%)</span>
-                    <input type="number" class="cs-input" id="delibEscMaxPct" min="10" max="60" step="5" value="35">
+                    <input type="number" class="cs-input" id="delibEscMaxPct" min="10" max="60" step="5" value="35" aria-label="상위 모델 최대 예산 비중">
                   </label>
                 </div>
               </div>
@@ -514,12 +531,12 @@
                 <table class="cs-table delib-calib-table" id="delibCalibSamplesTable" aria-label="4대 주기 실측 토큰 측정표">
                   <thead>
                     <tr>
-                      <th>주기</th>
-                      <th>주제</th>
-                      <th>합계 토큰</th>
-                      <th>@멘션</th>
-                      <th>소요 시간</th>
-                      <th>추정 비용</th>
+                      <th scope="col">주기</th>
+                      <th scope="col">주제</th>
+                      <th scope="col">합계 토큰</th>
+                      <th scope="col">@멘션</th>
+                      <th scope="col">소요 시간</th>
+                      <th scope="col">추정 비용</th>
                     </tr>
                   </thead>
                   <tbody id="delibCalibSamplesBody"></tbody>

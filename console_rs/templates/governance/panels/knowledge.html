@@ -41,7 +41,7 @@
       <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
         <div class="search-wrap" style="min-width:220px;flex:1 1 260px">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="govKnowledgeSearch" placeholder="문서명 · 규칙 · 온톨로지 대상 검색..." aria-label="통합 지식 문서 검색">
+          <input type="search" class="cs-input search-input" id="govKnowledgeSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="문서명 · 규칙 · 온톨로지 대상 검색..." aria-label="통합 지식 문서 검색">
         </div>
         <select class="cs-select" id="govKnowledgeSrcFilter" aria-label="지식 원본 필터" style="height:32px;min-height:32px;font-size:12.5px">
           <option value="all">원본: 전체</option>
@@ -52,7 +52,7 @@
       <div id="govKnowledgeActiveFilters" class="cs-active-filters" hidden></div>
       <div class="table-wrap">
         <table class="cs-table" id="tbl-knowledge" data-sortable aria-label="최근 자주 인용된 지식 문서 및 온톨로지 연결">
-          <thead><tr><th>문서 · 런북</th><th>원본</th><th>24h 인용</th><th>연결된 온톨로지 · 규칙</th><th>신선도</th></tr></thead>
+          <thead><tr><th scope="col">문서 · 런북</th><th scope="col">원본</th><th scope="col">24h 인용</th><th scope="col">연결된 온톨로지 · 규칙</th><th scope="col">신선도</th></tr></thead>
           <tbody>
             <tr>
               <td class="cell-strong">ops-runbooks/aks-oomkill.md</td>

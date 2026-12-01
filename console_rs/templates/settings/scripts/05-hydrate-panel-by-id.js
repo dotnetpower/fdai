@@ -17,7 +17,7 @@
       abortInactivePanelRequests(pid);
       const prevCtrl = panelAbortControllers.get(pid);
       if (prevCtrl) {
-        try { prevCtrl.abort(); } catch (_e) {}
+        try { prevCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
       }
       const ctrl = new AbortController();
       panelAbortControllers.set(pid, ctrl);
@@ -29,12 +29,23 @@
         try {
           if (pid === "settings-general") await hydrateGeneralPanel();
           else if (pid === "settings-environment") await hydrateEnvironmentPanel({ fromPulse });
+          else if (pid === "settings-provision") {
+            if (window.fdaiSettingsProvision?.hydrate) {
+              await window.fdaiSettingsProvision.hydrate({ signal: ctrl.signal, fromPulse });
+            }
+          }
           else if (pid === "settings-models") await hydrateModelsPanel();
           else if (pid === "settings-runtime") await hydrateRuntimePanel();
           else if (pid === "settings-iam") {
             await Promise.allSettled([hydrateIamPanel(), hydrateAzureIamGroups()]);
           }
-          else if (pid === "settings-integrations") await hydrateIntegrationsPanel();
+          else if (pid === "settings-integrations") {
+            const jobs = [hydrateIntegrationsPanel()];
+            if (window.fdaiSettingsDelivery?.hydrate) {
+              jobs.push(window.fdaiSettingsDelivery.hydrate({ signal: ctrl.signal, fromPulse }));
+            }
+            await Promise.allSettled(jobs);
+          }
           else if (pid === "settings-diagnostics") await refreshDiagnosticsProbe(true, ctrl.signal, { fromPulse });
           else if (pid === "settings-memory") await hydrateMemoryPanel({ fromPulse });
           if (!ctrl.signal.aborted) {
@@ -78,6 +89,9 @@
         const liveCards = document.querySelectorAll('#slCollectorList [data-collector-status="live"]');
         const cap = isDelta ? liveCards.length : Math.min(liveCards.length, 3);
         for (let i = 0; i < cap; i++) sh.bg(liveCards[i], 1100);
+      } else if (panelId === "settings-provision") {
+        sh.border(document.getElementById("slProvCoverageStrip"), 1150);
+        sh.pulse(document.getElementById("slProvStageStatus"), 1150);
       } else if (panelId === "settings-diagnostics") {
         sh.border(document.getElementById("slDiagVenueStrip"), 1150);
         sh.pulse(document.getElementById("slDiagLivePulse"), 1150);
@@ -190,9 +204,13 @@
 
     window.addEventListener("pagehide", () => {
       stopRelativeClockTicker();
+      if (relativeClockTimer) {
+        window.clearInterval(relativeClockTimer);
+        relativeClockTimer = null;
+      }
       abortInactivePanelRequests(null);
       if (diagAbortController) {
-        try { diagAbortController.abort(); } catch (_e) {}
+        try { diagAbortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
         diagAbortController = null;
       }
       document.querySelectorAll("[data-sl-form-panel]").forEach((p) => cancelPanelAutoSave(p));
@@ -372,7 +390,7 @@
       if (!isLiveMode()) stopRelativeClockTicker();
       abortInactivePanelRequests(null);
       if (diagAbortController) {
-        try { diagAbortController.abort(); } catch (_e) {}
+        try { diagAbortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
         diagAbortController = null;
       }
       cancelSettingsConfirmation?.();
@@ -1206,6 +1224,19 @@
           .catch(() => {});
       } else if (urlItem) {
         applyDeepLinkSelection(urlItem, { force: true, fromPulse: false });
+      }
+    });
+
+    window.addEventListener("fdai:timezone-change", () => {
+      if (lastLivePulseRxMs) {
+        lastLiveClockStr = nowTime(lastLivePulseRxMs);
+        refreshRelativeClockLabels();
+      } else {
+        const ts = nowTime();
+        const envChecked = document.getElementById("slEnvCheckedAt");
+        if (envChecked) envChecked.textContent = ts;
+        const diagTs = document.getElementById("slDiagTimestamp");
+        if (diagTs) diagTs.textContent = ts;
       }
     });
 

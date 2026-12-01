@@ -1697,7 +1697,9 @@ pub async fn delete_persisted_chat_session(db: &DbHandle, session_id: &str) {
 
 static NETWORK_POSTURE_CACHE: OnceLock<RwLock<Option<(Instant, NetworkDeepPostureReport)>>> =
     OnceLock::new();
-const NETWORK_POSTURE_TTL: Duration = Duration::from_secs(45);
+const NETWORK_POSTURE_TTL: Duration = Duration::from_secs(120);
+static ARG_HEALTH_CACHE: OnceLock<RwLock<Option<(Instant, String, Value)>>> = OnceLock::new();
+const ARG_HEALTH_TTL: Duration = Duration::from_secs(120);
 const MAX_CONCURRENT_ARG_PROBES: usize = 4;
 const MAX_ARG_STDOUT_BYTES: usize = 524_288;
 const MAX_MEMORY_PAYLOAD_BYTES: usize = 131_072;
@@ -1775,12 +1777,19 @@ pub async fn query_network_deep_posture(db: &DbHandle) -> Option<NetworkDeepPost
 }
 
 /// Optional read-only Azure Resource Graph (ARG) KQL live cross-check via local `az graph query`
-/// with strict KQL safety validation, bounded concurrency (`MAX_CONCURRENT_ARG_PROBES`),
-/// stdout byte cap (`MAX_ARG_STDOUT_BYTES`), and a 4s timeout.
+/// with strict KQL safety validation, 120s TTL cache, bounded concurrency (`MAX_CONCURRENT_ARG_PROBES`),
+/// stdout byte cap (`MAX_ARG_STDOUT_BYTES`), and a 2.5s timeout.
 pub async fn query_azure_resource_graph_readonly(kql: &str) -> Option<Value> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     if !is_safe_readonly_arg_kql(kql) {
         return None;
+    }
+    let kql_owned = kql.trim().to_string();
+    let cache = ARG_HEALTH_CACHE.get_or_init(|| RwLock::new(None));
+    if let Some((cached_at, cached_kql, cached_val)) = cache.read().await.as_ref() {
+        if cached_at.elapsed() < ARG_HEALTH_TTL && cached_kql == &kql_owned {
+            return Some(cached_val.clone());
+        }
     }
     static ACTIVE_ARG_PROBES: AtomicUsize = AtomicUsize::new(0);
     struct ArgLease;
@@ -1794,9 +1803,8 @@ pub async fn query_azure_resource_graph_readonly(kql: &str) -> Option<Value> {
         return None;
     }
     let _lease = ArgLease;
-    let kql_owned = kql.trim().to_string();
     let out = tokio::time::timeout(
-        Duration::from_secs(4),
+        Duration::from_millis(2500),
         tokio::process::Command::new("az")
             .args([
                 "graph",
@@ -1816,12 +1824,14 @@ pub async fn query_azure_resource_graph_readonly(kql: &str) -> Option<Value> {
     if !out.status.success() || out.stdout.len() > MAX_ARG_STDOUT_BYTES {
         return None;
     }
-    serde_json::from_slice::<Value>(&out.stdout).ok()
+    let parsed = serde_json::from_slice::<Value>(&out.stdout).ok()?;
+    *cache.write().await = Some((Instant::now(), kql_owned, parsed.clone()));
+    Some(parsed)
 }
 
 const MAX_CONCURRENT_K8S_PROBES: usize = 3;
 const MAX_K8S_STDOUT_BYTES: usize = 1_048_576;
-const K8S_POSTURE_CACHE_TTL_SECS: u64 = 30;
+const K8S_POSTURE_CACHE_TTL_SECS: u64 = 180;
 
 /// Strict CLI argument token validator: blocks leading `-` (flag injection), control chars, and whitespace.
 fn is_safe_cli_arg_token(raw: &str) -> bool {
@@ -1835,245 +1845,307 @@ fn is_safe_cli_arg_token(raw: &str) -> bool {
 
 static K8S_POSTURE_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, K8sWorkloadPostureReport)>>> =
     OnceLock::new();
+static K8S_REFRESH_IN_FLIGHT: OnceLock<std::sync::atomic::AtomicBool> = OnceLock::new();
 
-/// Read-only Kubernetes Workload & AKS PowerState probe:
-/// 1) Reads PostgreSQL `kubernetes_lifecycle_cursor` & `kubernetes_lifecycle_observation`.
-/// 2) Queries read-only `az aks list` for live `powerState` (`Running` vs `Stopped`).
-/// 3) For `Running` clusters, runs strictly whitelisted read-only `kubectl get pods,deployments,services,events -A -o json`
-///    (validated via `is_safe_readonly_kubectl_command`, zero mutations, `execution_authority = false`).
-pub async fn query_k8s_workloads_readonly(db: &DbHandle) -> Option<K8sWorkloadPostureReport> {
+async fn fetch_k8s_posture_from_db_fast(db: &DbHandle) -> Option<K8sWorkloadPostureReport> {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let cache = K8S_POSTURE_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
-    {
-        let guard = cache.lock().await;
-        if let Some((ts, cached)) = guard.as_ref() {
-            if ts.elapsed().as_secs() < K8S_POSTURE_CACHE_TTL_SECS {
-                return Some(cached.clone());
-            }
-        }
-    }
-
-    static ACTIVE_K8S_PROBES: AtomicUsize = AtomicUsize::new(0);
-    struct K8sLease;
-    impl Drop for K8sLease {
-        fn drop(&mut self) {
-            ACTIVE_K8S_PROBES.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
-    if ACTIVE_K8S_PROBES.fetch_add(1, Ordering::SeqCst) >= MAX_CONCURRENT_K8S_PROBES {
-        ACTIVE_K8S_PROBES.fetch_sub(1, Ordering::SeqCst);
+    if !db.is_configured() {
         return None;
     }
-    let _lease = K8sLease;
-
-    // 1. PostgreSQL observer cursor & observation counts (read-only)
+    let cur_sql = "SELECT cluster_ref, COALESCE(limitation, ''), \
+                   COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+                   FROM kubernetes_lifecycle_cursor LIMIT 32";
+    let cnt_sql = "SELECT count(*) FROM kubernetes_lifecycle_observation";
+    let aks_sql = "SELECT COALESCE(properties->>'name', id), \
+                          COALESCE(properties->>'resourceGroup', split_part(id, '/', 3)), \
+                          COALESCE(properties->'properties'->>'state', 'Unknown'), \
+                          COALESCE(properties->'properties'->>'powerState', properties->'properties'->'powerState'->>'code', 'Unknown'), \
+                          COALESCE(properties->'properties'->>'kubernetesVersion', properties->'properties'->>'currentKubernetesVersion', '') \
+                   FROM ontology_resource \
+                   WHERE object_type = 'Resource' AND COALESCE(properties->>'type', '') = 'kubernetes-cluster' \
+                   LIMIT 16";
+    let (cur_res, cnt_res, aks_res) = tokio::join!(
+        db.query_single_readonly(cur_sql),
+        db.query_single_readonly(cnt_sql),
+        db.query_single_readonly(aks_sql),
+    );
     let mut cursor_map: BTreeMap<String, (String, String)> = BTreeMap::new();
-    let mut obs_count_total = 0_usize;
-    if db.is_configured() {
-        let cur_sql = "SELECT cluster_ref, COALESCE(limitation, ''), \
-                       COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-                       FROM kubernetes_lifecycle_cursor LIMIT 32";
-        if let Ok(tbl) = db.query_single_readonly(cur_sql).await {
-            for row in &tbl.rows {
-                let cref = cell_str(row, 0);
-                let lim = cell_str(row, 1);
-                let upd = cell_str(row, 2);
-                if let Some(cname) = cref.rsplit('/').next() {
-                    if !cname.is_empty() {
-                        cursor_map.insert(cname.to_ascii_lowercase(), (lim, upd));
-                    }
+    if let Ok(tbl) = cur_res {
+        for row in &tbl.rows {
+            let cref = cell_str(row, 0);
+            let lim = cell_str(row, 1);
+            let upd = cell_str(row, 2);
+            if let Some(cname) = cref.rsplit('/').next() {
+                if !cname.is_empty() {
+                    cursor_map.insert(cname.to_ascii_lowercase(), (lim, upd));
                 }
             }
         }
-        if let Ok(cnt_tbl) = db
-            .query_single_readonly("SELECT count(*) FROM kubernetes_lifecycle_observation")
-            .await
-        {
-            if let Some(row) = cnt_tbl.rows.first() {
-                obs_count_total = cell_i64(row, 0).unwrap_or(0).max(0) as usize;
-            }
-        }
     }
-
+    let obs_count_total = cnt_res
+        .ok()
+        .and_then(|t| t.rows.first().cloned())
+        .map(|row| cell_i64(&row, 0).unwrap_or(0).max(0) as usize)
+        .unwrap_or(0);
     let mut report = K8sWorkloadPostureReport::default();
     let mut id_set: BTreeSet<String> = BTreeSet::new();
-
-    // 2. Live read-only AKS powerState list (`az aks list`) with 5s timeout
-    let az_out = tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio::process::Command::new("az")
-            .args([
-                "aks",
-                "list",
-                "--query",
-                "[].{name:name,rg:resourceGroup,power:powerState.code,prov:provisioningState,ver:currentKubernetesVersion}",
-                "-o",
-                "json",
-            ])
-            .output(),
-    )
-    .await
-    .ok()
-    .and_then(Result::ok);
-
-    if let Some(out) = az_out {
-        if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
-            if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&out.stdout) {
-                for c in arr.iter().take(16) {
-                    let name = c.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    if name.is_empty() {
-                        continue;
-                    }
-                    let rg = c.get("rg").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    let power = c
-                        .get("power")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Unknown")
-                        .trim()
-                        .to_string();
-                    let prov = c
-                        .get("prov")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Unknown")
-                        .trim()
-                        .to_string();
-                    let ver = c.get("ver").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    let (lim, upd) = cursor_map
-                        .get(&name.to_ascii_lowercase())
-                        .cloned()
-                        .unwrap_or_default();
-                    id_set.insert(name.clone());
-                    if !rg.is_empty() {
-                        id_set.insert(rg.clone());
-                    }
-                    report.clusters.push(AksClusterPowerStatus {
-                        name,
-                        resource_group: rg,
-                        power_state: power,
-                        provisioning_state: prov,
-                        k8s_version: ver,
-                        observer_limitation: lim,
-                        observer_observations_count: obs_count_total,
-                        observer_updated_at: upd,
-                    });
-                }
-            }
-        }
-    }
-
-    // Fallback: if `az aks list` was unavailable, synthesize cluster list from ontology_resource + cursor
-    if report.clusters.is_empty() && db.is_configured() {
-        let aks_sql = "SELECT COALESCE(properties->>'name', id), \
-                              COALESCE(properties->>'resourceGroup', split_part(id, '/', 3)), \
-                              COALESCE(properties->'properties'->>'state', 'Unknown') \
-                       FROM ontology_resource \
-                       WHERE object_type = 'Resource' AND COALESCE(properties->>'type', '') = 'kubernetes-cluster' \
-                       LIMIT 16";
-        if let Ok(tbl) = db.query_single_readonly(aks_sql).await {
-            for row in &tbl.rows {
-                let name = cell_str(row, 0);
-                let rg = cell_str(row, 1);
-                let prov = cell_str(row, 2);
-                if name.is_empty() {
-                    continue;
-                }
-                let (lim, upd) = cursor_map
-                    .get(&name.to_ascii_lowercase())
-                    .cloned()
-                    .unwrap_or_default();
-                id_set.insert(name.clone());
-                if !rg.is_empty() {
-                    id_set.insert(rg.clone());
-                }
-                report.clusters.push(AksClusterPowerStatus {
-                    name,
-                    resource_group: rg,
-                    power_state: String::from("Unknown"),
-                    provisioning_state: prov,
-                    k8s_version: String::new(),
-                    observer_limitation: lim,
-                    observer_observations_count: obs_count_total,
-                    observer_updated_at: upd,
-                });
-            }
-        }
-    }
-
-    // 3. For `Running` clusters (up to 2), inspect live pods/deployments/services/events read-only
-    const READONLY_KUBECTL_CMD: &str = "kubectl get pods,deployments,services,events -A -o json";
-    if is_safe_readonly_kubectl_command(READONLY_KUBECTL_CMD) {
-        let running_targets: Vec<(String, String)> = report
-            .clusters
-            .iter()
-            .filter(|c| c.power_state.eq_ignore_ascii_case("Running"))
-            .take(2)
-            .map(|c| (c.name.clone(), c.resource_group.clone()))
-            .collect();
-
-        for (cname, rg) in running_targets {
-            if !is_safe_cli_arg_token(&cname) {
+    if let Ok(tbl) = aks_res {
+        for row in &tbl.rows {
+            let name = cell_str(row, 0);
+            let rg = cell_str(row, 1);
+            let prov = cell_str(row, 2);
+            let power = cell_str(row, 3);
+            let ver = cell_str(row, 4);
+            if name.is_empty() {
                 continue;
             }
-            let local_out = tokio::time::timeout(
-                Duration::from_secs(4),
-                tokio::process::Command::new("kubectl")
-                    .args([
-                        "--context",
-                        &cname,
-                        "get",
-                        "pods,deployments,services,events",
-                        "-A",
-                        "-o",
-                        "json",
-                        "--request-timeout=3s",
-                    ])
-                    .output(),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok);
+            let (lim, upd) = cursor_map
+                .get(&name.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_default();
+            id_set.insert(name.clone());
+            if !rg.is_empty() {
+                id_set.insert(rg.clone());
+            }
+            report.clusters.push(AksClusterPowerStatus {
+                name,
+                resource_group: rg,
+                power_state: if power.is_empty() { String::from("Unknown") } else { power },
+                provisioning_state: if prov.is_empty() { String::from("Unknown") } else { prov },
+                k8s_version: ver,
+                observer_limitation: lim,
+                observer_observations_count: obs_count_total,
+                observer_updated_at: upd,
+            });
+        }
+    }
+    for id in id_set {
+        if !report.observed_identifiers.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
+            report.observed_identifiers.push(id);
+        }
+    }
+    report.execution_authority = false;
+    if report.clusters.is_empty() && report.pods.is_empty() {
+        None
+    } else {
+        Some(report)
+    }
+}
 
-            let mut parsed_ok = false;
-            if let Some(out) = local_out {
-                if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
-                    if let Ok(val) = serde_json::from_slice::<Value>(&out.stdout) {
-                        parse_kubectl_list_json(&cname, &val, &mut report);
-                        report.live_k8s_probed = true;
-                        parsed_ok = true;
+fn spawn_k8s_posture_background_refresh(db: DbHandle) {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let in_flight = K8S_REFRESH_IN_FLIGHT.get_or_init(|| AtomicBool::new(false));
+    if in_flight
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    tokio::spawn(async move {
+        struct InFlightGuard(&'static AtomicBool);
+        impl Drop for InFlightGuard {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _in_flight_guard = InFlightGuard(in_flight);
+
+        static ACTIVE_K8S_PROBES: AtomicUsize = AtomicUsize::new(0);
+        struct K8sLease;
+        impl Drop for K8sLease {
+            fn drop(&mut self) {
+                ACTIVE_K8S_PROBES.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        if ACTIVE_K8S_PROBES.fetch_add(1, Ordering::SeqCst) >= MAX_CONCURRENT_K8S_PROBES {
+            ACTIVE_K8S_PROBES.fetch_sub(1, Ordering::SeqCst);
+            return;
+        }
+        let _lease = K8sLease;
+
+        // 1. PostgreSQL observer cursor & observation counts (read-only)
+        let mut cursor_map: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let mut obs_count_total = 0_usize;
+        if db.is_configured() {
+            let cur_sql = "SELECT cluster_ref, COALESCE(limitation, ''), \
+                           COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+                           FROM kubernetes_lifecycle_cursor LIMIT 32";
+            let cnt_sql = "SELECT count(*) FROM kubernetes_lifecycle_observation";
+            let (cur_res, cnt_res) = tokio::join!(
+                db.query_single_readonly(cur_sql),
+                db.query_single_readonly(cnt_sql),
+            );
+            if let Ok(tbl) = cur_res {
+                for row in &tbl.rows {
+                    let cref = cell_str(row, 0);
+                    let lim = cell_str(row, 1);
+                    let upd = cell_str(row, 2);
+                    if let Some(cname) = cref.rsplit('/').next() {
+                        if !cname.is_empty() {
+                            cursor_map.insert(cname.to_ascii_lowercase(), (lim, upd));
+                        }
                     }
                 }
             }
-            if !parsed_ok && is_safe_cli_arg_token(&rg) {
-                let invoke_out = tokio::time::timeout(
-                    Duration::from_secs(6),
-                    tokio::process::Command::new("az")
+            if let Ok(cnt_tbl) = cnt_res {
+                if let Some(row) = cnt_tbl.rows.first() {
+                    obs_count_total = cell_i64(row, 0).unwrap_or(0).max(0) as usize;
+                }
+            }
+        }
+
+        let mut report = K8sWorkloadPostureReport::default();
+        let mut id_set: BTreeSet<String> = BTreeSet::new();
+
+        // 2. Live read-only AKS powerState list (`az aks list`) with 4s timeout (background only)
+        let az_out = tokio::time::timeout(
+            Duration::from_secs(4),
+            tokio::process::Command::new("az")
+                .args([
+                    "aks",
+                    "list",
+                    "--query",
+                    "[].{name:name,rg:resourceGroup,power:powerState.code,prov:provisioningState,ver:currentKubernetesVersion}",
+                    "-o",
+                    "json",
+                ])
+                .output(),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok);
+
+        if let Some(out) = az_out {
+            if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
+                if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&out.stdout) {
+                    for c in arr.iter().take(16) {
+                        let name = c.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let rg = c.get("rg").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let power = c
+                            .get("power")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Unknown")
+                            .trim()
+                            .to_string();
+                        let prov = c
+                            .get("prov")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Unknown")
+                            .trim()
+                            .to_string();
+                        let ver = c.get("ver").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let (lim, upd) = cursor_map
+                            .get(&name.to_ascii_lowercase())
+                            .cloned()
+                            .unwrap_or_default();
+                        id_set.insert(name.clone());
+                        if !rg.is_empty() {
+                            id_set.insert(rg.clone());
+                        }
+                        report.clusters.push(AksClusterPowerStatus {
+                            name,
+                            resource_group: rg,
+                            power_state: power,
+                            provisioning_state: prov,
+                            k8s_version: ver,
+                            observer_limitation: lim,
+                            observer_observations_count: obs_count_total,
+                            observer_updated_at: upd,
+                        });
+                    }
+                }
+            }
+        }
+
+        if report.clusters.is_empty() {
+            if let Some(db_fast) = fetch_k8s_posture_from_db_fast(&db).await {
+                let cache = K8S_POSTURE_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+                let mut guard = cache.lock().await;
+                *guard = Some((std::time::Instant::now(), db_fast));
+            }
+            return;
+        }
+
+        // 3. For `Running` clusters (up to 2), inspect live pods/deployments/services/events read-only
+        const READONLY_KUBECTL_CMD: &str = "kubectl get pods,deployments,services,events -A -o json";
+        if is_safe_readonly_kubectl_command(READONLY_KUBECTL_CMD) {
+            let running_targets: Vec<(String, String)> = report
+                .clusters
+                .iter()
+                .filter(|c| c.power_state.eq_ignore_ascii_case("Running"))
+                .take(2)
+                .map(|c| (c.name.clone(), c.resource_group.clone()))
+                .collect();
+
+            for (cname, rg) in running_targets {
+                if !is_safe_cli_arg_token(&cname) {
+                    continue;
+                }
+                let local_out = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    tokio::process::Command::new("kubectl")
                         .args([
-                            "aks",
-                            "command",
-                            "invoke",
-                            "-g",
-                            &rg,
-                            "-n",
+                            "--context",
                             &cname,
-                            "--command",
-                            READONLY_KUBECTL_CMD,
+                            "get",
+                            "pods,deployments,services,events",
+                            "-A",
                             "-o",
                             "json",
+                            "--request-timeout=3s",
                         ])
                         .output(),
                 )
                 .await
                 .ok()
                 .and_then(Result::ok);
-                if let Some(out) = invoke_out {
+
+                let mut parsed_ok = false;
+                if let Some(out) = local_out {
                     if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
-                        if let Ok(env_json) = serde_json::from_slice::<Value>(&out.stdout) {
-                            if let Some(logs_str) = env_json.get("logs").and_then(Value::as_str) {
-                                if let Ok(val) = serde_json::from_str::<Value>(logs_str) {
-                                    parse_kubectl_list_json(&cname, &val, &mut report);
-                                    report.live_k8s_probed = true;
+                        if let Ok(val) = serde_json::from_slice::<Value>(&out.stdout) {
+                            parse_kubectl_list_json(&cname, &val, &mut report);
+                            report.live_k8s_probed = true;
+                            parsed_ok = true;
+                        }
+                    }
+                }
+                if !parsed_ok && is_safe_cli_arg_token(&rg) {
+                    let invoke_out = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        tokio::process::Command::new("az")
+                            .args([
+                                "aks",
+                                "command",
+                                "invoke",
+                                "-g",
+                                &rg,
+                                "-n",
+                                &cname,
+                                "--command",
+                                READONLY_KUBECTL_CMD,
+                                "-o",
+                                "json",
+                            ])
+                            .output(),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                    if let Some(out) = invoke_out {
+                        if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
+                            if let Ok(env_json) = serde_json::from_slice::<Value>(&out.stdout) {
+                                if let Some(logs_str) = env_json.get("logs").and_then(Value::as_str) {
+                                    if let Ok(val) = serde_json::from_str::<Value>(logs_str) {
+                                        parse_kubectl_list_json(&cname, &val, &mut report);
+                                        report.live_k8s_probed = true;
+                                    }
                                 }
                             }
                         }
@@ -2081,23 +2153,48 @@ pub async fn query_k8s_workloads_readonly(db: &DbHandle) -> Option<K8sWorkloadPo
                 }
             }
         }
-    }
 
-    for id in id_set {
-        if !report.observed_identifiers.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
-            report.observed_identifiers.push(id);
+        for id in id_set {
+            if !report.observed_identifiers.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
+                report.observed_identifiers.push(id);
+            }
         }
-    }
-    report.execution_authority = false;
+        report.execution_authority = false;
 
-    if report.clusters.is_empty() && report.pods.is_empty() {
-        return None;
+        if !report.clusters.is_empty() || !report.pods.is_empty() {
+            let cache = K8S_POSTURE_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+            let mut guard = cache.lock().await;
+            *guard = Some((std::time::Instant::now(), report));
+        }
+    });
+}
+
+/// Read-only Kubernetes Workload & AKS PowerState probe (DB-First + Stale-While-Revalidate):
+/// Returns fresh cached live probe or sub-20ms PostgreSQL snapshot immediately on the chat hot path,
+/// while refreshing `az aks list` / read-only `kubectl` asynchronously in single-flight background
+/// so chat turns never block 3.5-25s on external CLI processes (`execution_authority = false`).
+pub async fn query_k8s_workloads_readonly(db: &DbHandle) -> Option<K8sWorkloadPostureReport> {
+    let cache = K8S_POSTURE_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    let stale_fallback = {
+        let guard = cache.lock().await;
+        if let Some((ts, cached)) = guard.as_ref() {
+            if ts.elapsed().as_secs() < K8S_POSTURE_CACHE_TTL_SECS {
+                return Some(cached.clone());
+            }
+            Some(cached.clone())
+        } else {
+            None
+        }
+    };
+
+    // Trigger single-flight background live CLI refresh without blocking the user chat turn.
+    spawn_k8s_posture_background_refresh(db.clone());
+
+    if let Some(stale) = stale_fallback {
+        return Some(stale);
     }
-    {
-        let mut guard = cache.lock().await;
-        *guard = Some((std::time::Instant::now(), report.clone()));
-    }
-    Some(report)
+
+    fetch_k8s_posture_from_db_fast(db).await
 }
 
 const MAX_CONCURRENT_SUPPORT_PROBES: usize = 3;
@@ -3923,9 +4020,12 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     })
 }
 
+static CATALOG_SNAPSHOT_CACHE: OnceLock<RwLock<Option<(Instant, CatalogSnapshot)>>> =
+    OnceLock::new();
+
 /// Load the complete finite ontology catalog observed in PostgreSQL at one snapshot
 /// (all observed resource types, resource groups, locations, link types, total count).
-/// Reuses the in-memory `CHAT_SNAPSHOT_CACHE` when fresh (<60s) for sub-millisecond lookups.
+/// Reuses `CHAT_SNAPSHOT_CACHE` or `CATALOG_SNAPSHOT_CACHE` when fresh (<60s) for sub-millisecond lookups.
 pub async fn fetch_full_catalog_snapshot(db: &DbHandle) -> Option<CatalogSnapshot> {
     if let Some(cached) = chat_snapshot_cache()
         .read()
@@ -3962,6 +4062,13 @@ pub async fn fetch_full_catalog_snapshot(db: &DbHandle) -> Option<CatalogSnapsho
             observed_link_types: cached.cached_link_types,
             observed_rule_ids,
         });
+    }
+
+    let cat_cache = CATALOG_SNAPSHOT_CACHE.get_or_init(|| RwLock::new(None));
+    if let Some((cached_at, snap)) = cat_cache.read().await.as_ref() {
+        if cached_at.elapsed() < CHAT_SNAPSHOT_TTL {
+            return Some(snap.clone());
+        }
     }
 
     let type_loc_sql = "SELECT 'type' AS kind, COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS label, count(*) AS cnt \
@@ -4032,7 +4139,7 @@ pub async fn fetch_full_catalog_snapshot(db: &DbHandle) -> Option<CatalogSnapsho
     } else {
         format_iso_utc_to_kst(&snap_utc)
     };
-    Some(CatalogSnapshot {
+    let snapshot = CatalogSnapshot {
         snapshot_kst,
         total_resources,
         observed_resource_types,
@@ -4040,7 +4147,9 @@ pub async fn fetch_full_catalog_snapshot(db: &DbHandle) -> Option<CatalogSnapsho
         observed_locations,
         observed_link_types,
         observed_rule_ids: Vec::new(),
-    })
+    };
+    *cat_cache.write().await = Some((Instant::now(), snapshot.clone()));
+    Some(snapshot)
 }
 
 pub async fn query_chat_evidence(
@@ -5525,6 +5634,101 @@ pub async fn query_chat_evidence_with_form(
                             score += 3;
                         }
                         scored.push((score, candidate));
+                    }
+                }
+            }
+        }
+
+        // Also include latest Pure-Rust `code_security_scan_run` issues (`fdai-code-analyzer` / `fdai-sca`)
+        // so AI Chat answers reflect live local Deep SAST & Reachable SCA findings alongside legacy state_kv.
+        if wants_cs {
+            let scan_run_sql = "SELECT DISTINCT ON (repo_id) repo_id, issues_json::text, \
+                                to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                                FROM code_security_scan_run ORDER BY repo_id, started_at DESC LIMIT 6";
+            if let Ok(sr) = db.query_single_readonly(scan_run_sql).await {
+                for row in &sr.rows {
+                    let repo_name = cell_str(row, 0);
+                    let updated_at = cell_str(row, 2);
+                    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&cell_str(row, 1)) else {
+                        continue;
+                    };
+                    for iss in items.iter().take(200) {
+                        let Some(obj) = iss.as_object() else {
+                            continue;
+                        };
+                        let get_s = |keys: &[&str]| -> String {
+                            for k in keys {
+                                if let Some(s) = obj.get(*k).and_then(Value::as_str) {
+                                    let t = s.trim();
+                                    if !t.is_empty() {
+                                        return t.to_string();
+                                    }
+                                }
+                            }
+                            String::new()
+                        };
+                        let issue_id = get_s(&["issue_id", "id"]);
+                        if !issue_id.is_empty()
+                            && !seen_issue_ids.insert(issue_id.to_ascii_lowercase())
+                        {
+                            continue;
+                        }
+                        let mut advisory_ids: Vec<String> = obj
+                            .get("advisory_ids")
+                            .and_then(Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let rule_id = get_s(&["rule_id", "rule"]);
+                        if (rule_id.starts_with("CVE-")
+                            || rule_id.starts_with("GHSA-")
+                            || rule_id.starts_with("RUSTSEC-"))
+                            && !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&rule_id))
+                        {
+                            advisory_ids.insert(0, rule_id.clone());
+                        }
+                        let code_reach = get_s(&["code_reachability"]);
+                        let mut title = get_s(&["title", "summary"]);
+                        if !code_reach.is_empty() && !title.contains(&code_reach) {
+                            title = format!("{title} [{code_reach}]");
+                        }
+                        let fixed_version = get_s(&["fixed_version", "patched_version"]);
+                        let remediation = if !fixed_version.is_empty() {
+                            format!("권고 패치 버전 {fixed_version} 이상으로 업그레이드 후 재스캔 검증")
+                        } else {
+                            get_s(&["priority_rationale"])
+                        };
+                        let candidate = ChatCodeSecurityRow {
+                            repo: repo_name.clone(),
+                            issue_id,
+                            rule_id,
+                            severity: get_s(&["severity"]),
+                            priority: get_s(&["priority"]),
+                            package_name: get_s(&["package_name", "package"]),
+                            package_version: get_s(&["installed_version", "package_version"]),
+                            fixed_version,
+                            file_path: get_s(&["file_path", "path"]),
+                            line: obj.get("start_line").and_then(Value::as_i64),
+                            advisory_ids,
+                            title,
+                            remediation,
+                            updated_at: updated_at.clone(),
+                        };
+                        let mut score = score_finding(&candidate);
+                        if code_reach == "reachable" {
+                            score += 12;
+                        }
+                        if matches!(candidate.severity.to_ascii_lowercase().as_str(), "critical" | "p0") {
+                            score += 5;
+                        } else if matches!(candidate.severity.to_ascii_lowercase().as_str(), "high" | "p1") {
+                            score += 3;
+                        }
+                        scored.push((score.max(1), candidate));
                     }
                 }
             }

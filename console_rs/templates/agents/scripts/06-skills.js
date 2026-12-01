@@ -67,6 +67,7 @@
     const skillState = {
       facet: "all",
       kind: "all",
+      risk: "all",
       category: "all",
       agent: "all",
       q: "",
@@ -74,6 +75,18 @@
       visibleLimit: 12,
       measured: false
     };
+
+    function inferSkillRiskTier(sk) {
+      if (!sk) return "A0";
+      const explicit = String(sk.riskTier || sk.risk_class || sk.riskClass || "").trim().toUpperCase();
+      if (/^A[0-4]$/.test(explicit)) return explicit;
+      const raw = `${sk.id || ""} ${sk.summary || ""} ${sk.kind || ""}`.toLowerCase();
+      if (raw.includes("delete") || raw.includes("destroy") || raw.includes("purge") || raw.includes("a4")) return "A4";
+      if (raw.includes("chaos") || raw.includes("rehearse") || raw.includes("fault") || raw.includes("mutate") || raw.includes("restart") || raw.includes("a3")) return "A3";
+      if (raw.includes("propose") || raw.includes("scale") || raw.includes("workflow") || raw.includes("a2")) return "A2";
+      if (raw.includes("tag") || raw.includes("notify") || raw.includes("ticket") || raw.includes("a1")) return "A1";
+      return "A0";
+    }
 
     function updateSkillFacetCounts() {
       const liveMode = isLiveModeNow();
@@ -86,6 +99,22 @@
       setTxt("skillKindAllCnt", SKILLS.length);
       setTxt("skillKindWfCnt", SKILLS.filter((s) => (s.kind || (String(s.id || "").startsWith("workflow:") ? "workflow" : "action_type")) === "workflow").length);
       setTxt("skillKindAtCnt", SKILLS.filter((s) => (s.kind || (String(s.id || "").startsWith("workflow:") ? "workflow" : "action_type")) === "action_type").length);
+      setTxt("skillRiskAllCnt", SKILLS.length);
+      let readOnlyCnt = 0;
+      ["A0", "A1", "A2", "A3", "A4"].forEach((tier) => {
+        const c = SKILLS.filter((s) => inferSkillRiskTier(s) === tier).length;
+        if (tier === "A0") readOnlyCnt = c;
+        setTxt(`skillRisk${tier}Cnt`, c);
+      });
+      const riskSummaryEl = document.getElementById("skillRiskSummaryLine");
+      if (riskSummaryEl) {
+        const gatedCnt = Math.max(0, SKILLS.length - readOnlyCnt);
+        setBadgeTextSafe(
+          riskSummaryEl,
+          measured ? (gatedCnt > 0 ? "human" : "live") : "neutral",
+          measured ? `읽기(A0) ${readOnlyCnt} · 승인경계(A1~A4) ${gatedCnt}` : "위험등급 미측정"
+        );
+      }
 
       const catSel = document.getElementById("skillCategoryFilter");
       if (catSel) {
@@ -152,12 +181,14 @@
       const list = SKILLS.filter((sk) => {
         const kind = sk.kind || (String(sk.id || "").startsWith("workflow:") ? "workflow" : "action_type");
         const catLabel = sk.categoryLabel || H.category(sk.publisher);
+        const riskTier = inferSkillRiskTier(sk);
         if (skillState.facet !== "all" && sk.status !== skillState.facet) return false;
         if (skillState.kind !== "all" && kind !== skillState.kind) return false;
+        if (skillState.risk !== "all" && riskTier !== skillState.risk) return false;
         if (skillState.category !== "all" && catLabel !== skillState.category) return false;
         if (skillState.agent !== "all" && !sk.allowedAgents.includes(skillState.agent)) return false;
         if (!q) return true;
-        return `${sk.id} ${sk.displayTitle || ""} ${catLabel} ${sk.summary} ${sk.allowedAgents.join(" ")} ${sk.requiredTools.join(" ")}`.toLowerCase().includes(q);
+        return `${sk.id} ${sk.displayTitle || ""} ${catLabel} ${riskTier} ${sk.summary} ${sk.allowedAgents.join(" ")} ${sk.requiredTools.join(" ")}`.toLowerCase().includes(q);
       });
       if (list.length > 0 && !list.some((s) => s.id === skillState.selected)) {
         skillState.selected = list[0].id;
@@ -249,10 +280,10 @@
               }
             },
               createEl("div", { className: "ag-cat-row-head" },
-                createEl("strong", { attrs: { title: displayTitle }, text: displayTitle }),
+                createEl("strong", { attrs: { title: displayTitle } }, renderHighlightedNode(displayTitle, skillState.q)),
                 createStatusInlineEl(sk.tone, sk.statusLabel)
               ),
-              createEl("div", { className: "ag-cat-row-sub", attrs: { title: sk.summary }, text: sk.summary }),
+              createEl("div", { className: "ag-cat-row-sub", attrs: { title: sk.summary } }, renderHighlightedNode(sk.summary, skillState.q)),
               createEl("div", { className: "ag-cat-row-foot" },
                 agentsRow,
                 createEl("span", { text: catLabel })
@@ -313,6 +344,24 @@
         type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyShaBtn", text: "검증 해시 복사",
         onClick: (ev) => copyText(sk.sha256, "도구 검증 해시", ev.currentTarget)
       });
+      const copySkillJsonBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyJsonBtn",
+        attrs: { "aria-label": `${sk.id} 스키마 및 권한 요약 JSON 복사` },
+        text: "스키마 · 권한 JSON 복사",
+        onClick: (ev) => {
+          const payload = {
+            id: sk.id, version: sk.version, publisher: sk.publisher,
+            status: sk.status, riskTier: inferSkillRiskTier(sk),
+            allowedAgents: sk.allowedAgents || [], requiredTools: sk.requiredTools || [],
+            missingTools: sk.missingTools || [], schema: sk.schema || {}
+          };
+          if (typeof window.fdaiCopyJson === "function") {
+            window.fdaiCopyJson(payload, ev.currentTarget);
+          } else {
+            copyText(JSON.stringify(payload, null, 2), "도구 스키마 · 권한 JSON", ev.currentTarget);
+          }
+        }
+      });
 
       const techRows = [
         ["도구 원본 ID", sk.id],
@@ -341,6 +390,7 @@
           ),
           createSummaryCallout(sk.summary),
           createKvGridEl([
+            ["위험등급", createBadgeEl(inferSkillRiskTier(sk) === "A0" ? "live" : (inferSkillRiskTier(sk) === "A4" || inferSkillRiskTier(sk) === "A3" ? "sec" : "human"), `${inferSkillRiskTier(sk)} · ${inferSkillRiskTier(sk) === "A0" ? "읽기 전용" : "쓰기/승인 경계"}`)],
             ["실행 권한", "권한 부여 없음"],
             ["권한 승격", "해당 없음 (진단 전용)"],
             ["허용 에이전트", `${sk.allowedAgents.length}명`],
@@ -364,6 +414,33 @@
             createEl("span", { text: "→" })
           ),
           createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-top:6px" },
+            copySkillJsonBtn,
+            createEl("button", {
+              type: "button", className: "cs-btn cs-btn-sm",
+              attrs: { "aria-label": `${sk.id} 스냅샷을 메모장에 추가` },
+              text: "메모장에 스냅샷 추가",
+              onClick: (ev) => {
+                const body = [
+                  `- 도구 ID: \`${sk.id}\` (v${sk.version})`,
+                  `- 위험등급: ${inferSkillRiskTier(sk)}`,
+                  `- 허용 에이전트: ${(sk.allowedAgents || []).join(", ") || "—"}`,
+                  `- 요약: ${sk.summary || "—"}`
+                ].join("\n");
+                appendAgentsScratchpad(`도구 스냅샷: ${sk.displayTitle || sk.id}`, body, ev.currentTarget);
+              }
+            }),
+            createEl("button", {
+              type: "button", className: "cs-btn cs-btn-sm",
+              attrs: { "aria-label": `${sk.id} 고위험 점검 체크리스트 추가` },
+              text: "고위험 점검 체크리스트 추가",
+              onClick: (ev) => {
+                addAgentsChecklistItem(
+                  `[도구·스킬] ${sk.displayTitle || sk.id} (${inferSkillRiskTier(sk)}) 권한 점검`,
+                  `허용 에이전트: ${(sk.allowedAgents || []).join(", ") || "—"} · 누락 도구: ${(sk.missingTools || []).join(", ") || "없음"}`,
+                  ev.currentTarget
+                );
+              }
+            }),
             createCopyLinkBtn("skills", sk.id, "도구(스킬) 고유 링크")
           )
         )
@@ -385,6 +462,20 @@
         skillState.visibleLimit = 20;
         syncAgentUrlParams({ kind: skillState.kind });
         document.querySelectorAll("[data-skill-kind]").forEach((b) => b.classList.toggle("is-active", b === btn));
+        renderSkillsPanel();
+      });
+    });
+    document.querySelectorAll("[data-skill-risk]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextRisk = btn.getAttribute("data-skill-risk") || "all";
+        skillState.risk = (nextRisk !== "all" && skillState.risk === nextRisk) ? "all" : nextRisk;
+        skillState.visibleLimit = 20;
+        syncAgentUrlParams({ risk: skillState.risk === "all" ? null : skillState.risk });
+        document.querySelectorAll("[data-skill-risk]").forEach((b) => {
+          const on = b.getAttribute("data-skill-risk") === skillState.risk;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
         renderSkillsPanel();
       });
     });
@@ -413,6 +504,18 @@
       if (skSearch) { skSearch.value = ""; skillState.q = ""; skillState.visibleLimit = 12; skClear.hidden = true; skSearch.focus(); }
       syncAgentUrlParams({ q: null });
       renderSkillsPanel();
+    });
+    document.getElementById("skillExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const list = SKILLS.map((sk) => ({
+        id: sk.id, version: sk.version, publisher: sk.publisher,
+        status: sk.status, risk_tier: inferSkillRiskTier(sk),
+        allowed_agents: sk.allowedAgents || [], required_tools: sk.requiredTools || [],
+        missing_tools: sk.missingTools || []
+      }));
+      exportJsonlSafe("fdai-agent-skills.jsonl", list);
+      pushAgentsActivity("skills.export.jsonl", `${list.length}건`);
+      flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
+      showLocalToast(`에이전트 도구 카탈로그 ${list.length}건을 JSONL로 내보냈습니다.`);
     });
 
     /* =======================================================================
@@ -517,17 +620,36 @@
       }
     ];
 
-    const capState = { cat: "all", effect: "all", role: "all", agent: "all", status: "all", q: "", selected: CAPABILITIES[0].id, visibleLimit: 10, measured: false };
+    const capState = { cat: "all", effect: "all", promo: "all", role: "all", agent: "all", status: "all", q: "", selected: CAPABILITIES[0].id, visibleLimit: 10, measured: false };
 
     function renderCapabilitiesPanel() {
       const liveMode = isLiveModeNow();
       const measured = !liveMode || capState.measured;
+
+      const setPromoCnt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "—"; };
+      const isEnforceCap = (c) => {
+        const m = `${c.defaultMode || ""} ${c.promotionStage || ""}`.toLowerCase();
+        return m.includes("enforce") && !m.includes("미승격");
+      };
+      const enforceCount = CAPABILITIES.filter(isEnforceCap).length;
+      const shadowCount = CAPABILITIES.length - enforceCount;
+      setPromoCnt("capPromoAllCnt", CAPABILITIES.length);
+      const enfEl = document.getElementById("capPromoEnforceCnt");
+      if (enfEl) enfEl.textContent = measured && CAPABILITIES.length > 0 ? `${enforceCount} (${fmtAgentsPct(enforceCount, CAPABILITIES.length)})` : "—";
+      const shEl = document.getElementById("capPromoShadowCnt");
+      if (shEl) shEl.textContent = measured && CAPABILITIES.length > 0 ? `${shadowCount} (${fmtAgentsPct(shadowCount, CAPABILITIES.length)})` : "—";
 
       const q = capState.q.trim().toLowerCase();
       const list = CAPABILITIES.filter((c) => {
         if (!matchesCapabilityFilters(c)) return false;
         if (capState.cat !== "all" && c.category !== capState.cat) return false;
         if (capState.effect !== "all" && c.effect !== capState.effect) return false;
+        if (capState.promo !== "all") {
+          const modeRaw = `${c.defaultMode || ""} ${c.promotionStage || ""}`.toLowerCase();
+          const isEnforce = modeRaw.includes("enforce") && !modeRaw.includes("미승격");
+          if (capState.promo === "enforce" && !isEnforce) return false;
+          if (capState.promo === "shadow" && isEnforce) return false;
+        }
         if (capState.role !== "all" && c.requiredRole !== capState.role) return false;
         if (!q) return true;
         return `${c.id} ${c.name} ${c.summary} ${c.category} ${c.requiredRole}`.toLowerCase().includes(q);
@@ -750,7 +872,7 @@
         techDetails,
         createEl("div", { className: "insp-card" },
           createEl("div", { className: "insp-title", text: "연계 메뉴 · 공유" }),
-          createEl("a", { className: "insp-action-item", href: Sel.buildUrl("promotion-gates", cap.id) },
+          createEl("a", { className: "insp-action-item", href: `/governance/promotion-gates?item=${encodeURIComponent(cap.id)}` },
             createEl("span", { text: "자동화 승격 심사 보기" }),
             createEl("span", { text: "→" })
           ),
@@ -759,6 +881,36 @@
             createEl("span", { text: "→" })
           ),
           createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+            createEl("button", {
+              type: "button", className: "cs-btn cs-btn-sm",
+              attrs: { "aria-label": `${cap.name} 요약 마크다운 복사` },
+              text: "기능 요약 마크다운 복사",
+              onClick: (ev) => {
+                const md = [
+                  `## ${cap.name} (\`${cap.id}\`)`,
+                  `- 운영 영역: ${H.category(cap.rawCategory || cap.category)}`,
+                  `- 변경 영향: ${cap.effectLabel}`,
+                  `- 기본 모드: ${H.modeShort(cap.defaultMode)}`,
+                  `- 필요 권한: ${H.role(cap.requiredRole)}`,
+                  `- 참여 에이전트: ${(cap.agents || []).join(", ") || "—"}`,
+                  `- 요약: ${cap.summary || "—"}`
+                ].join("\n");
+                copyText(md, `${cap.name} 마크다운 요약`, ev.currentTarget);
+                pushAgentsActivity("capabilities.copy_markdown", cap.id);
+              }
+            }),
+            createEl("button", {
+              type: "button", className: "cs-btn cs-btn-sm",
+              attrs: { "aria-label": `${cap.name} 승급 검토 체크리스트 추가` },
+              text: "승급 검토 체크리스트 추가",
+              onClick: (ev) => {
+                addAgentsChecklistItem(
+                  `[지원 기능] ${cap.name} (${H.modeShort(cap.defaultMode)}) 승급 검토`,
+                  `ID: ${cap.id} · 변경 영향: ${cap.effectLabel} · 필요 권한: ${H.role(cap.requiredRole)}`,
+                  ev.currentTarget
+                );
+              }
+            }),
             createCopyLinkBtn("capabilities", cap.id, "지원 기능 고유 링크")
           )
         )
@@ -793,6 +945,20 @@
         renderCapabilitiesPanel();
       });
     });
+    document.querySelectorAll("[data-cap-promo]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextPromo = btn.getAttribute("data-cap-promo") || "all";
+        capState.promo = (nextPromo !== "all" && capState.promo === nextPromo) ? "all" : nextPromo;
+        capState.visibleLimit = 10;
+        syncAgentUrlParams({ promo: capState.promo === "all" ? null : capState.promo });
+        document.querySelectorAll("[data-cap-promo]").forEach((b) => {
+          const on = b.getAttribute("data-cap-promo") === capState.promo;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        renderCapabilitiesPanel();
+      });
+    });
     document.getElementById("capEffectFilter")?.addEventListener("change", (e) => {
       capState.effect = e.target.value || "all";
       capState.visibleLimit = 10;
@@ -815,10 +981,33 @@
       if (capClear) capClear.hidden = !capState.q;
       debouncedCapSearch();
     });
+    capSearch?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && capSearch.value) {
+        e.preventDefault();
+        capSearch.value = "";
+        capState.q = "";
+        capState.visibleLimit = 10;
+        if (capClear) capClear.hidden = true;
+        syncAgentUrlParams({ q: null });
+        renderCapabilitiesPanel();
+      }
+    });
     capClear?.addEventListener("click", () => {
       if (capSearch) { capSearch.value = ""; capState.q = ""; capState.visibleLimit = 10; capClear.hidden = true; capSearch.focus(); }
       syncAgentUrlParams({ q: null });
       renderCapabilitiesPanel();
+    });
+    document.getElementById("capExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const list = CAPABILITIES.map((c) => ({
+        id: c.id, name: c.name, category: c.category,
+        effect: c.effect, required_role: c.requiredRole,
+        default_mode: c.defaultMode, promotion_stage: c.promotionStage || "",
+        agents: c.agents || []
+      }));
+      exportJsonlSafe("fdai-agent-capabilities.jsonl", list);
+      pushAgentsActivity("capabilities.export.jsonl", `${list.length}건`);
+      flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
+      showLocalToast(`지원 기능 카탈로그 ${list.length}건을 JSONL로 내보냈습니다.`);
     });
 
     let pendingDeepLinkItem = "";
@@ -834,8 +1023,22 @@
 
     function matchesActivityFilters(tr) {
       const status = actState.status.toLowerCase();
-      if (status !== "all" && ![tr.status, tr.outcome, ...tr.steps.map((s) => s.outcome)]
-        .some((value) => String(value || "").toLowerCase() === status)) return false;
+      if (status !== "all") {
+        const vals = [tr.status, tr.outcome, tr.tone, ...(tr.steps || []).map((s) => `${s.outcome || ""} ${s.result || ""} ${s.tone || ""}`)]
+          .map((value) => String(value || "").toLowerCase());
+        if (status === "ok") {
+          const okHit = tr.tone === "live" || vals.some((v) => v.includes("ok") || v.includes("완료") || v.includes("정상") || v.includes("pass"));
+          if (!okHit) return false;
+        } else if (status === "pending") {
+          const pendHit = tr.tone === "human" || vals.some((v) => v.includes("hil") || v.includes("대기") || v.includes("pending") || v.includes("review") || v.includes("검토"));
+          if (!pendHit) return false;
+        } else if (status === "attention") {
+          const attHit = tr.tone === "sre" || tr.tone === "sec" || vals.some((v) => v.includes("deny") || v.includes("abstain") || v.includes("block") || v.includes("fail") || v.includes("차단") || v.includes("주의") || v.includes("높음") || v.includes("긴급"));
+          if (!attHit) return false;
+        } else if (!vals.some((v) => v === status)) {
+          return false;
+        }
+      }
       if (globalSubScope === "all") return true;
       const scope = globalSubScope.toLowerCase().replace(/\/+$/, "");
       return tr.steps.some((s) => {
@@ -1260,9 +1463,11 @@
 
       if (panel === "agents") {
         agState.view = ["constellation", "table", "cards"].includes(rawView) ? rawView : "constellation";
-        agState.status = ["all", "working", "watching", "idle", "unobserved"].includes(status) ? status : "all";
+        agState.status = ["all", "active", "working", "watching", "idle", "unobserved"].includes(status) ? status : "all";
         const rawLayer = (searchParams.get("layer") || "all").toLowerCase();
         agState.layer = ["all", "governance", "pipeline", "domain"].includes(rawLayer) ? rawLayer : "all";
+        const rawRole = (searchParams.get("role") || "all").toLowerCase();
+        agState.roleGroup = ["all", "observe", "reason", "safety", "execute", "audit"].includes(rawRole) ? rawRole : "all";
         const rawSort = (searchParams.get("sort") || "").toLowerCase();
         if (rawSort === "org" || rawSort === "activity") agState.sort = rawSort;
         agState.q = q;
@@ -1274,6 +1479,7 @@
         if (agLayerEl) agLayerEl.value = agState.layer;
         if (typeof syncAgViewTabs === "function") syncAgViewTabs();
         if (typeof syncAgStatusButtons === "function") syncAgStatusButtons();
+        if (typeof syncAgRoleGroupButtons === "function") syncAgRoleGroupButtons();
       } else if (panel === "pantheon") {
         const rawBranch = (searchParams.get("branch") || "all").toLowerCase();
         orgState.branch = ["all", "forseti", "thor", "staff"].includes(rawBranch) ? rawBranch : "all";
@@ -1291,7 +1497,7 @@
         hoState.agent = name;
         hoState.q = q;
         const rawHoFilter = (searchParams.get("filter") || status || "all").toLowerCase();
-        hoState.filter = ["all", "risk", "complete", "custom"].includes(rawHoFilter) ? rawHoFilter : "all";
+        hoState.filter = ["all", "risk", "unassigned", "safe", "proposal", "complete", "custom"].includes(rawHoFilter) ? rawHoFilter : "all";
         const hoSearchEl = document.getElementById("hoSearchInput");
         if (hoSearchEl) hoSearchEl.value = hoState.q;
         const hoClearEl = document.getElementById("hoSearchClear");
@@ -1302,6 +1508,8 @@
         actState.agent = name;
         actState.q = q;
         actState.status = status;
+        const actStatusEl = document.getElementById("actStatusSelect");
+        if (actStatusEl) actStatusEl.value = ["all", "ok", "pending", "attention"].includes(actState.status) ? actState.status : "all";
         const rawCorr = (searchParams.get("corr") || "all").trim();
         actState.corrFilter = rawCorr || "all";
         const rawLane = (searchParams.get("lane") || "all").trim().toLowerCase();
@@ -1375,6 +1583,8 @@
         skillState.facet = ["all", "eligible", "diagnose", "blocked"].includes(status) ? status : "all";
         const rawKind = (searchParams.get("kind") || "all").toLowerCase();
         skillState.kind = ["all", "workflow", "action_type"].includes(rawKind) ? rawKind : "all";
+        const rawRisk = (searchParams.get("risk") || "all").toUpperCase();
+        skillState.risk = ["ALL", "A0", "A1", "A2", "A3", "A4"].includes(rawRisk) ? (rawRisk === "ALL" ? "all" : rawRisk) : "all";
         skillState.category = searchParams.get("cat") || "all";
         const skSearchEl = document.getElementById("skillSearchInput");
         if (skSearchEl) skSearchEl.value = skillState.q;
@@ -1384,12 +1594,24 @@
         if (skCatEl) skCatEl.value = skillState.category;
         document.querySelectorAll("[data-skill-facet]").forEach((b) => b.classList.toggle("is-active", (b.getAttribute("data-skill-facet") || "all") === skillState.facet));
         document.querySelectorAll("[data-skill-kind]").forEach((b) => b.classList.toggle("is-active", (b.getAttribute("data-skill-kind") || "all") === skillState.kind));
+        document.querySelectorAll("[data-skill-risk]").forEach((b) => {
+          const on = (b.getAttribute("data-skill-risk") || "all") === skillState.risk;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
       } else if (panel === "capabilities") {
         capState.agent = name;
         capState.q = q;
         capState.status = status;
         capState.cat = searchParams.get("cat") || "all";
         capState.effect = searchParams.get("effect") || "all";
+        const rawPromo = (searchParams.get("promo") || "all").toLowerCase();
+        capState.promo = ["all", "shadow", "enforce"].includes(rawPromo) ? rawPromo : "all";
+        document.querySelectorAll("[data-cap-promo]").forEach((b) => {
+          const on = (b.getAttribute("data-cap-promo") || "all") === capState.promo;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
         capState.role = searchParams.get("role") || "all";
         const capSearchEl = document.getElementById("capSearchInput");
         if (capSearchEl) capSearchEl.value = capState.q;

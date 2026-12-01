@@ -32,7 +32,7 @@ use crate::{
 #[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_OPERATIONS;
 
-const PANELS: [&str; 20] = [
+const PANELS: [&str; 15] = [
     "live",
     "gpu",
     "incidents",
@@ -42,17 +42,12 @@ const PANELS: [&str; 20] = [
     "hil-queue",
     "alert-quality",
     "detection-readiness",
-    "conversation-delivery",
     "workflow-apps",
-    "automation-blueprints",
     "processes",
     "scheduler-runs",
     "background-tasks",
-    "scheduled-continuations",
-    "provision",
     "change-requests",
     "change-calendar",
-    "onboarding",
 ];
 
 const API_ENDPOINTS: [&str; 22] = [
@@ -117,6 +112,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v4/operations/gpu", get(api_operations_gpu))
         .route("/api/v4/operations/security", get(api_operations_security))
         .route(
+            "/api/v4/operations/code-security/issues/{issue_id}/source-context",
+            get(api_code_security_source_context),
+        )
+        .route(
             "/api/v4/operations/code-security/repositories",
             get(api_cs_list_repositories).post(api_cs_register_repository),
         )
@@ -129,6 +128,50 @@ pub fn router() -> Router<AppState> {
             post(api_cs_import_sarif).layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
         )
         .route(
+            "/api/v4/operations/code-security/osv-db/refresh",
+            post(api_cs_refresh_osv_db),
+        )
+        .route(
+            "/api/v4/operations/code-security/scan-image",
+            post(api_cs_scan_container_image).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/cwe-coverage",
+            get(api_cs_cwe_coverage),
+        )
+        .route(
+            "/api/v4/operations/code-security/framework-scorecard",
+            get(api_cs_framework_scorecard),
+        )
+        .route(
+            "/api/v4/operations/code-security/compliance-summary",
+            get(api_cs_compliance_summary),
+        )
+        .route(
+            "/api/v4/operations/code-security/compare-images",
+            post(api_cs_compare_images).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-attack-paths",
+            get(api_cs_hot_attack_paths),
+        )
+        .route(
+            "/api/v4/operations/code-security/counterfactual-remediation",
+            post(api_cs_counterfactual_remediation).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-calibration",
+            get(api_cs_hot_calibration),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-settle",
+            post(api_cs_hot_settle).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-attack-path-drift",
+            post(api_cs_hot_attack_path_drift).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
             "/api/v4/operations/code-security/issues/{issue_id}/adjudicate",
             post(api_cs_adjudicate_issue),
         )
@@ -139,6 +182,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/operations/code-security/sbom",
             get(api_cs_query_sbom),
+        )
+        .route(
+            "/api/v4/operations/code-security/sbom/export",
+            get(api_cs_export_sbom_cyclonedx),
         )
         .route(
             "/api/v4/operations/code-security/policy",
@@ -2087,6 +2134,59 @@ async fn api_operations_gpu(State(state): State<AppState>, headers: HeaderMap) -
     )
 }
 
+#[derive(Deserialize)]
+struct SourceContextQuery {
+    step: Option<usize>,
+    line: Option<usize>,
+    radius: Option<usize>,
+}
+
+async fn api_code_security_source_context(
+    State(state): State<AppState>,
+    AxumPath(issue_id): AxumPath<String>,
+    Query(query): Query<SourceContextQuery>,
+) -> Response {
+    static SOURCE_REQUESTS: OnceLock<Semaphore> = OnceLock::new();
+    let unavailable = |status, reason: &str| json_no_store_response(status, json!({
+        "measurement_status": "not-measured", "reason": reason, "execution_authority": false
+    }));
+    let Ok(_permit) = SOURCE_REQUESTS.get_or_init(|| Semaphore::new(4)).try_acquire() else {
+        return unavailable(StatusCode::TOO_MANY_REQUESTS, "source_request_capacity_exceeded");
+    };
+    if !state.db.is_configured() {
+        return unavailable(StatusCode::SERVICE_UNAVAILABLE, "source_database_unavailable");
+    }
+    let payload = ops_repo::fetch_security_with_root(&state.db, &state.workspace_root).await;
+    if payload.get("measurement_status").and_then(Value::as_str) != Some("measured") {
+        return unavailable(StatusCode::SERVICE_UNAVAILABLE, "source_findings_unavailable");
+    }
+    let Some(issue) = payload.get("code_security_issues").and_then(Value::as_array)
+        .and_then(|issues| issues.iter().find(|it| it.get("issue_id").and_then(Value::as_str) == Some(&issue_id))) else {
+        return unavailable(StatusCode::NOT_FOUND, "source_issue_not_found");
+    };
+    let repos = cs_ent::list_repositories(&state.db).await;
+    let root = repos.iter().find(|repo| repo.get("repo_id") == issue.get("repo"))
+        .and_then(|repo| repo.get("local_path")).and_then(Value::as_str).filter(|path| !path.is_empty());
+    let result = if let Some(root) = root {
+        crate::code_security_source::read_source_context(
+            std::path::Path::new(root), issue, query.step, query.line, query.radius.unwrap_or(12),
+        ).await
+    } else {
+        let workspace = state.workspace_root.clone();
+        let issue = issue.clone();
+        tokio::task::spawn_blocking(move || crate::code_security_snapshot::read_retained_snapshot(
+            &workspace, &issue, query.step, query.line, query.radius.unwrap_or(12),
+        )).await.unwrap_or_else(|_| Err("source_snapshot_read_task_failed".into()))
+    };
+    match result {
+        Ok(context) => json_no_store_response(StatusCode::OK, json!({"data": context})),
+        Err(reason) => {
+            eprintln!("code_security_source_unavailable reason={reason}");
+            unavailable(StatusCode::UNPROCESSABLE_ENTITY, &reason)
+        }
+    }
+}
+
 async fn api_operations_security(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2359,16 +2459,19 @@ async fn api_cs_import_sarif(
         );
     }
     match cs_ent::import_sarif_report(&state.db, &req).await {
-        Ok(val) => json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "imported": true,
-                "observed_unix_ms": now_unix_ms(),
-                "data": val
-            }),
-        ),
+        Ok(val) => {
+            cs_ent::invalidate_hot_ontology_cache();
+            json_no_store_response(
+                StatusCode::OK,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "imported": true,
+                    "observed_unix_ms": now_unix_ms(),
+                    "data": val
+                }),
+            )
+        }
         Err(err) => {
             let status = if err == "scan_capacity_busy" {
                 StatusCode::TOO_MANY_REQUESTS
@@ -2397,6 +2500,240 @@ async fn api_cs_import_sarif(
     }
 }
 
+async fn api_cs_refresh_osv_db(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let _verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    match cs_ent::refresh_offline_osv_db(&state.workspace_root).await {
+        Ok(val) => json_no_store_response(
+            StatusCode::OK,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "observed_unix_ms": now_unix_ms(),
+                "data": val
+            }),
+        ),
+        Err(err) => {
+            let status = if err == "scan_capacity_busy" || err == "osv_refresh_already_running" {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "refreshed": false,
+                    "error": err,
+                    "message": format!("OSV 오프라인 DB 갱신 실패: {err}")
+                }),
+            )
+        }
+    }
+}
+
+async fn api_cs_cwe_coverage() -> Response {
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "observed_unix_ms": now_unix_ms(),
+            "data": cs_ent::cwe_coverage_catalog_json()
+        }),
+    )
+}
+
+async fn api_cs_framework_scorecard() -> Response {
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "observed_unix_ms": now_unix_ms(),
+            "data": cs_ent::security_framework_scorecard_json()
+        }),
+    )
+}
+
+async fn api_cs_compliance_summary(State(state): State<AppState>) -> Response {
+    let summary = cs_ent::compliance_summary_json(&state.db).await;
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "data": summary
+        }),
+    )
+}
+
+async fn api_cs_compare_images(Json(body): Json<Value>) -> Response {
+    let Some(base) = body.get("base") else {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "missing 'base' image scan report object" }),
+        );
+    };
+    let Some(head) = body.get("head") else {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "missing 'head' image scan report object" }),
+        );
+    };
+    let diff = cs_ent::compare_container_image_reports_json(base, head);
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "data": diff
+        }),
+    )
+}
+
+async fn api_cs_hot_attack_paths(State(state): State<AppState>) -> Response {
+    let (report, cache_hit) = cs_ent::evaluate_live_hot_ontology_security_cached(&state.db).await;
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "data": {
+                "cache_hit": cache_hit,
+                "attack_paths": report.attack_paths,
+                "crown_jewel_blast_radius": report.crown_jewel_blast_radius,
+                "verdicts_sample": report.verdicts.iter().take(25).collect::<Vec<_>>(),
+                "counterfactual_remediations": report.counterfactual_remediations,
+                "min_cut_bundles": report.min_cut_bundles,
+                "calibration": report.calibration,
+                "execution_authority": false,
+                "self_reward": 0.0,
+                "phenomenal_consciousness_proven": false
+            }
+        }),
+    )
+}
+
+async fn api_cs_counterfactual_remediation(
+    State(state): State<AppState>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let val = body.map(|Json(v)| v);
+    let data = cs_ent::evaluate_counterfactual_remediation_json(&state.db, val.as_ref()).await;
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "data": data
+        }),
+    )
+}
+
+async fn api_cs_hot_calibration(State(state): State<AppState>) -> Response {
+    let (report, cache_hit) = cs_ent::evaluate_live_hot_ontology_security_cached(&state.db).await;
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "data": report.calibration,
+            "cache_hit": cache_hit
+        }),
+    )
+}
+
+async fn api_cs_hot_settle(Json(body): Json<Value>) -> Response {
+    let data = cs_ent::evaluate_hot_external_settlement_json(&body);
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "data": data
+        }),
+    )
+}
+
+async fn api_cs_hot_attack_path_drift(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Response {
+    let data = cs_ent::evaluate_hot_attack_path_drift_json(&state.db, &body).await;
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "data": data
+        }),
+    )
+}
+
+async fn api_cs_export_sbom_cyclonedx(
+    State(state): State<AppState>,
+    Query(q): Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    let repo_filter = q.get("repo").map(String::as_str);
+    let fmt = q
+        .get("format")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| String::from("cyclonedx"));
+    let doc = if fmt == "spdx" || fmt == "spdx-2.3" {
+        cs_ent::export_sbom_spdx_2_3_json(&state.db, repo_filter).await
+    } else {
+        cs_ent::export_sbom_cyclonedx_json(&state.db, repo_filter).await
+    };
+    json_no_store_response(StatusCode::OK, doc)
+}
+
+async fn api_cs_scan_container_image(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(mut body): Json<cs_ent::ScanContainerImageRequest>,
+) -> Response {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    body.actor_oid = Some(verified_actor);
+    match cs_ent::run_container_image_scan(&state.db, &state.workspace_root, &body).await {
+        Ok(val) => json_no_store_response(
+            StatusCode::OK,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "observed_unix_ms": now_unix_ms(),
+                "data": val
+            }),
+        ),
+        Err(err) => {
+            let status = if err == "scan_capacity_busy" {
+                StatusCode::TOO_MANY_REQUESTS
+            } else if err.starts_with("invalid_") || err.starts_with("unsupported_") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "error": err,
+                    "message": "컨테이너 이미지 심층 스캔을 완료하지 못했습니다."
+                }),
+            )
+        }
+    }
+}
+
 async fn api_cs_adjudicate_issue(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2409,17 +2746,20 @@ async fn api_cs_adjudicate_issue(
     };
     req.actor_oid = Some(verified_actor);
     match cs_ent::record_adjudication(&state.db, &issue_id, &req).await {
-        Ok(val) => json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "recorded": true,
-                "approver_executor_separated": true,
-                "observed_unix_ms": now_unix_ms(),
-                "data": val
-            }),
-        ),
+        Ok(val) => {
+            cs_ent::invalidate_hot_ontology_cache();
+            json_no_store_response(
+                StatusCode::OK,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "recorded": true,
+                    "approver_executor_separated": true,
+                    "observed_unix_ms": now_unix_ms(),
+                    "data": val
+                }),
+            )
+        }
         Err(err) => {
             let status = if err.starts_with("db_") || err.starts_with("non_loopback") || err.starts_with("pg_") {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -2905,8 +3245,8 @@ mod tests {
     }
 
     #[test]
-    fn operations_registers_all_20_panels() {
-        assert_eq!(panel_ids().len(), 20);
+    fn operations_registers_all_15_panels() {
+        assert_eq!(panel_ids().len(), 15);
         let mut unique = std::collections::BTreeSet::new();
         for panel in panel_ids() {
             assert!(unique.insert(*panel), "duplicate panel id: {panel}");
@@ -2914,7 +3254,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn operations_page_renders_all_20_panels_without_legacy_links() -> Result<(), String> {
+    async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<(), String> {
         let app = build_router(offline_state());
         let req = Request::builder()
             .uri("/operations")
@@ -2932,6 +3272,16 @@ mod tests {
         for panel in panel_ids() {
             let marker = format!("data-panel-id=\"{panel}\"");
             assert!(html.contains(&marker), "missing panel section {marker}");
+        }
+        for retired in [
+            "provision",
+            "onboarding",
+            "conversation-delivery",
+            "automation-blueprints",
+            "scheduled-continuations",
+        ] {
+            let marker = format!("data-panel-id=\"{retired}\"");
+            assert!(!html.contains(&marker), "retired panel section should be removed: {marker}");
         }
         assert!(!html.contains("mockup-evidence.html"));
         assert!(!html.contains("mockup-governance.html"));
@@ -4169,14 +4519,46 @@ mod tests {
         let res_sarif_bad = app.clone().oneshot(req_sarif_bad).await.unwrap();
         assert_eq!(res_sarif_bad.status(), StatusCode::BAD_REQUEST);
 
-        // 1d. Built-in Pure-Rust SAST/Secrets/IaC, fdai-code-analyzer, and SARIF importer appear in scanner inventory (no Semgrep)
+        // 1d. Built-in Pure-Rust SAST/Secrets/IaC, fdai-code-analyzer, fdai-sca, and SARIF importer appear in scanner inventory (no Semgrep)
         let inv = cs_ent::detect_installed_scanners_with_root(&root);
         assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-code-analyzer")));
+        assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-sca")));
+        assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-image-scanner")));
         assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-sast")));
         assert!(!inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("semgrep")));
         assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-secrets")));
         assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("fdai-rust-iac")));
         assert!(inv.iter().any(|s| s.get("scanner_id").and_then(Value::as_str) == Some("sarif-import")));
+
+        // 1e. OSV DB refresh & container image scan reject unauthenticated requests with 401
+        let req_osv_unauth = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/osv-db/refresh")
+            .body(Body::empty())
+            .unwrap();
+        let res_osv_unauth = app.clone().oneshot(req_osv_unauth).await.unwrap();
+        assert_eq!(res_osv_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let req_img_unauth = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/scan-image")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"image_target": "docker://alpine:3.20"}).to_string()))
+            .unwrap();
+        let res_img_unauth = app.clone().oneshot(req_img_unauth).await.unwrap();
+        assert_eq!(res_img_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 1f. Container image scan rejects path traversal targets with 400
+        let req_img_trav = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/scan-image")
+            .header("content-type", "application/json")
+            .header("x-fdai-operator", "alice")
+            .header("x-requested-with", "XMLHttpRequest")
+            .body(Body::from(json!({"image_target": "/tmp/../etc/passwd"}).to_string()))
+            .unwrap();
+        let res_img_trav = app.clone().oneshot(req_img_trav).await.unwrap();
+        assert_eq!(res_img_trav.status(), StatusCode::BAD_REQUEST);
 
         // 2. accepted_risk without TTL rejected with 400
         let req_ttl = Request::builder()

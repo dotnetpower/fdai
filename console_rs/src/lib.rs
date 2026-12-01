@@ -2,6 +2,9 @@
 
 #![recursion_limit = "256"]
 
+pub mod code_security_context;
+pub mod code_security_source;
+pub mod code_security_snapshot;
 pub mod assets;
 pub mod db;
 pub mod domains;
@@ -568,6 +571,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/api/v4/meta", get(api_meta))
+        .route("/api/v4/health/diagnostics", get(api_health_diagnostics))
+        .route("/api/v4/health/metrics", get(api_health_metrics))
+        .route("/api/v4/console/search", get(api_console_search))
+        .route("/api/v4/console/capabilities", get(api_console_capabilities))
+        .route("/api/v4/console/routes", get(api_console_routes))
+        .route("/api/v4/console/changelog", get(api_console_changelog))
         .route("/api/v4/live/pulse", get(api_live_pulse_stream))
         // Legacy mockup path redirects so zero links ever 404
         .route("/mockup-overview.html", get(|| async { Redirect::temporary("/overview") }))
@@ -624,6 +633,298 @@ async fn readyz(State(state): State<AppState>) -> Response {
             "total_panels": domains::all_panel_ids().len(),
             "enabled_panels": state.stencil.enabled_panels.len(),
             "stencil": state.stencil.to_bootstrap_json()
+        })),
+    )
+        .into_response()
+}
+
+static CONSOLE_STARTED_EPOCH_SECS: OnceLock<u64> = OnceLock::new();
+
+fn console_started_epoch_secs() -> u64 {
+    *CONSOLE_STARTED_EPOCH_SECS.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    })
+}
+
+async fn api_health_diagnostics(State(state): State<AppState>) -> Response {
+    let now_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let started_s = console_started_epoch_secs();
+    let db_snap = state.db.health_snapshot().await;
+    (
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(json!({
+            "status": "ok",
+            "service": "fdai-console-v4",
+            "engine": "pure-rust-axum",
+            "uptime_seconds": now_s.saturating_sub(started_s),
+            "domains_registered": 8,
+            "total_panels": domains::all_panel_ids().len(),
+            "enabled_panels": state.stencil.enabled_panels.len(),
+            "active_sse_leases": state.active_sse.load(Ordering::SeqCst),
+            "db_configured": db_snap.configured,
+            "db_reachable": db_snap.reachable,
+            "metrics_endpoint": "/api/v4/health/metrics",
+            "search_endpoint": "/api/v4/console/search",
+            "capabilities_endpoint": "/api/v4/console/capabilities",
+            "wave_capabilities": [
+                "saved-views",
+                "column-picker",
+                "secret-redacted-json-copy",
+                "diagnostics-console",
+                "prometheus-metrics",
+                "notification-center",
+                "universal-search",
+                "jsonl-executive-export",
+                "font-scale-accessibility",
+                "workspace-profile-backup",
+                "operator-scratchpad",
+                "focus-mode"
+            ],
+            "settings_writes_allowed": std::env::var("FDAI_CONSOLE_V4_ALLOW_DB_WRITES")
+                .ok()
+                .as_deref()
+                == Some("1")
+        })),
+    )
+        .into_response()
+}
+
+async fn api_health_metrics(State(state): State<AppState>) -> Response {
+    let now_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let uptime_s = now_s.saturating_sub(console_started_epoch_secs());
+    let db_snap = state.db.health_snapshot().await;
+    let body = format!(
+        "# HELP fdai_console_uptime_seconds Console v4 process uptime in seconds.\n\
+         # TYPE fdai_console_uptime_seconds gauge\n\
+         fdai_console_uptime_seconds {uptime_s}\n\
+         # HELP fdai_console_domains_total Registered top-level console domains.\n\
+         # TYPE fdai_console_domains_total gauge\n\
+         fdai_console_domains_total 8\n\
+         # HELP fdai_console_panels_total Registered canonical console panels.\n\
+         # TYPE fdai_console_panels_total gauge\n\
+         fdai_console_panels_total {}\n\
+         # HELP fdai_console_active_sse_leases Active SSE stream leases.\n\
+         # TYPE fdai_console_active_sse_leases gauge\n\
+         fdai_console_active_sse_leases {}\n\
+         # HELP fdai_console_db_reachable Whether local PostgreSQL state store is reachable (1/0).\n\
+         # TYPE fdai_console_db_reachable gauge\n\
+         fdai_console_db_reachable {}\n",
+        domains::all_panel_ids().len(),
+        state.active_sse.load(Ordering::SeqCst),
+        if db_snap.reachable == Some(true) { 1 } else { 0 }
+    );
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+#[derive(serde::Deserialize, Default)]
+struct ConsoleSearchQuery {
+    q: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn api_console_search(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<ConsoleSearchQuery>,
+) -> Response {
+    let raw_q = query.q.unwrap_or_default();
+    let trimmed: String = raw_q.trim().chars().take(128).collect();
+    let q_low = trimmed.to_ascii_lowercase();
+    let limit = query.limit.unwrap_or(12).clamp(1, 30);
+
+    let mut matches: Vec<serde_json::Value> = Vec::new();
+    for dom in state.stencil.filtered_domain_manifest() {
+        let dom_id = dom.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        if let Some(panels) = dom.get("panels").and_then(|v| v.as_array()) {
+            for pv in panels {
+                let Some(pid) = pv.as_str() else { continue };
+                let path = shell::canonical_panel_path(pid);
+                if q_low.is_empty()
+                    || pid.to_ascii_lowercase().contains(&q_low)
+                    || dom_id.to_ascii_lowercase().contains(&q_low)
+                    || path.to_ascii_lowercase().contains(&q_low)
+                {
+                    matches.push(json!({
+                        "kind": "panel",
+                        "id": pid,
+                        "domain": dom_id,
+                        "path": path
+                    }));
+                    if matches.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+        if matches.len() >= limit {
+            break;
+        }
+    }
+
+    (
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(json!({
+            "query": trimmed,
+            "count": matches.len(),
+            "limit": limit,
+            "items": matches
+        })),
+    )
+        .into_response()
+}
+
+async fn api_console_capabilities(State(state): State<AppState>) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(json!({
+            "service": "fdai-console-v4",
+            "engine": "pure-rust-axum",
+            "python_free": true,
+            "domains_registered": 8,
+            "total_panels": domains::all_panel_ids().len(),
+            "enabled_panels": state.stencil.enabled_panels.len(),
+            "endpoints": {
+                "healthz": "/healthz",
+                "readyz": "/readyz",
+                "diagnostics": "/api/v4/health/diagnostics",
+                "metrics": "/api/v4/health/metrics",
+                "search": "/api/v4/console/search",
+                "capabilities": "/api/v4/console/capabilities",
+                "routes": "/api/v4/console/routes",
+                "changelog": "/api/v4/console/changelog",
+                "live_pulse": "/api/v4/live/pulse"
+            },
+            "security_headers": [
+                "cache-control: no-store",
+                "x-content-type-options: nosniff",
+                "x-frame-options: SAMEORIGIN",
+                "referrer-policy: strict-origin-when-cross-origin",
+                "permissions-policy: camera=(), microphone=(), geolocation=()"
+            ],
+            "features": [
+                "command-palette-actions-27",
+                "saved-views",
+                "column-picker",
+                "secret-redacted-json-jsonl-export",
+                "executive-brief-markdown",
+                "notification-center-dedup",
+                "diagnostics-console",
+                "prometheus-metrics",
+                "universal-search",
+                "workspace-profile-backup-restore",
+                "operator-scratchpad",
+                "focus-presentation-mode",
+                "font-scale-accessibility",
+                "compact-density",
+                "dark-light-theme",
+                "multi-tab-broadcast-sync",
+                "shift-handover-bundle",
+                "timezone-kst-utc-toggle",
+                "high-contrast-aaa",
+                "on-call-war-room",
+                "runbook-checklist",
+                "storage-doctor",
+                "clipboard-history-redacted"
+            ]
+        })),
+    )
+        .into_response()
+}
+
+async fn api_console_changelog() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(json!({
+            "service": "fdai-console-v4",
+            "latest_wave": 7,
+            "total_verified_upgrades": 760,
+            "waves": [
+                { "wave": 1, "items": 112, "focus": "Core UX, >=12px, solid hairlines, shortcuts, safe CSV, Permissions-Policy" },
+                { "wave": 2, "items": 108, "focus": "Diagnostics console, API latency p50, secret-redacted JSON copy, density, pin bookmarks" },
+                { "wave": 3, "items": 108, "focus": "Saved Views, column picker, safe DOM highlight, theme toggle, Prometheus /metrics" },
+                { "wave": 4, "items": 108, "focus": "Universal search API, dedup Notification Center, font scale, JSONL & Executive Brief" },
+                { "wave": 5, "items": 108, "focus": "Capabilities API, workspace backup/restore, Operator Scratchpad, Focus Mode, perf" },
+                { "wave": 6, "items": 108, "focus": "Routes catalog API (66/66), BroadcastChannel multi-tab sync, Shift Handover, KST/UTC, AAA contrast" },
+                { "wave": 7, "items": 108, "focus": "Changelog API, On-Call War Room bar, Runbook Checklist, Storage Doctor, Clipboard History, 66/66 Playwright E2E" }
+            ],
+            "security_guarantees": [
+                "zero_non_test_unwrap",
+                "zero_inline_onclick",
+                "zero_open_redirect_saved_views",
+                "csv_formula_injection_defense",
+                "secret_redacted_exports_and_clipboard"
+            ]
+        })),
+    )
+        .into_response()
+}
+
+async fn api_console_routes(State(state): State<AppState>) -> Response {
+    let mut routes: Vec<serde_json::Value> = Vec::new();
+    for dom in state.stencil.filtered_domain_manifest() {
+        let dom_id = dom.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        if let Some(panels) = dom.get("panels").and_then(|v| v.as_array()) {
+            for pv in panels {
+                if let Some(pid) = pv.as_str() {
+                    routes.push(json!({
+                        "domain": dom_id,
+                        "panel_id": pid,
+                        "canonical_path": shell::canonical_panel_path(pid)
+                    }));
+                }
+            }
+        }
+    }
+    (
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(json!({
+            "service": "fdai-console-v4",
+            "total_routes": routes.len(),
+            "routes": routes,
+            "migrated_redirects": [
+                { "from": "/operations/provision", "to": "/settings/provision", "status": 308 },
+                { "from": "/operations/onboarding", "to": "/settings/provision?view=onboarding", "status": 308 },
+                { "from": "/operations/conversation-delivery", "to": "/settings/integrations?tab=delivery", "status": 308 },
+                { "from": "/operations/automation-blueprints", "to": "/governance/automation-blueprints", "status": 308 },
+                { "from": "/operations/scheduled-continuations", "to": "/operations/workflow-apps", "status": 308 }
+            ]
         })),
     )
         .into_response()
@@ -909,11 +1210,151 @@ mod tests {
     }
 
     #[test]
-    fn all_68_panels_are_registered_without_duplicates() {
+    fn all_66_panels_are_registered_without_duplicates() {
         let ids = domains::all_panel_ids();
-        assert_eq!(ids.len(), 69);
+        assert_eq!(ids.len(), 66);
         let uniq: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
-        assert_eq!(uniq.len(), 69);
+        assert_eq!(uniq.len(), 66);
+    }
+
+    #[tokio::test]
+    async fn health_diagnostics_endpoint_exposes_runtime_snapshot_with_security_headers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+        let req = Request::builder()
+            .uri("/api/v4/health/diagnostics")
+            .body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let val: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(val["status"], "ok");
+        assert_eq!(val["domains_registered"], 8);
+        assert_eq!(val["total_panels"], 66);
+        assert_eq!(val["metrics_endpoint"], "/api/v4/health/metrics");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn health_metrics_endpoint_emits_prometheus_text_format()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+        let req = Request::builder()
+            .uri("/api/v4/health/metrics")
+            .body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/plain; version=0.0.4; charset=utf-8")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let text = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(text.contains("fdai_console_domains_total 8"));
+        assert!(text.contains("fdai_console_panels_total 66"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn console_search_endpoint_matches_panels_and_enforces_bounds()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+        let req = Request::builder()
+            .uri("/api/v4/console/search?q=provision&limit=5")
+            .body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let val: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(val["query"], "provision");
+        let items = val["items"].as_array().ok_or("missing items")?;
+        assert!(items.iter().any(|it| it["id"] == "settings-provision" && it["path"] == "/settings/provision"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn console_capabilities_endpoint_describes_runtime_and_security_contract()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+        let req = Request::builder()
+            .uri("/api/v4/console/capabilities")
+            .body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let val: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(val["service"], "fdai-console-v4");
+        assert_eq!(val["python_free"], true);
+        assert_eq!(val["domains_registered"], 8);
+        assert_eq!(val["total_panels"], 66);
+        assert_eq!(val["endpoints"]["metrics"], "/api/v4/health/metrics");
+        assert_eq!(val["endpoints"]["routes"], "/api/v4/console/routes");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn console_routes_endpoint_lists_all_66_canonical_paths()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+        let req = Request::builder()
+            .uri("/api/v4/console/routes")
+            .body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let val: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(val["total_routes"], 66);
+        let arr = val["routes"].as_array().ok_or("missing routes array")?;
+        assert_eq!(arr.len(), 66);
+        assert!(arr.iter().any(|r| r["panel_id"] == "settings-provision" && r["canonical_path"] == "/settings/provision"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn console_changelog_endpoint_reports_platform_waves_and_guards()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+        let req = Request::builder()
+            .uri("/api/v4/console/changelog")
+            .body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let val: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(val["latest_wave"], 7);
+        assert_eq!(val["waves"].as_array().map(|a| a.len()), Some(7));
+        Ok(())
     }
 
     #[tokio::test]
@@ -940,6 +1381,11 @@ mod tests {
             ("/rules?framework=mcsb", "/governance/rules?framework=mcsb"),
             ("/audit", "/evidence/audit"),
             ("/settings-general", "/settings/general"),
+            ("/operations/provision", "/settings/provision"),
+            ("/operations/onboarding", "/settings/provision?view=onboarding"),
+            ("/operations/conversation-delivery", "/settings/integrations?tab=delivery"),
+            ("/operations/automation-blueprints", "/governance/automation-blueprints"),
+            ("/operations/scheduled-continuations", "/operations/workflow-apps"),
         ] {
             let req_res = Request::builder().uri(legacy).body(Body::empty());
             assert!(req_res.is_ok(), "failed request build for {legacy}");

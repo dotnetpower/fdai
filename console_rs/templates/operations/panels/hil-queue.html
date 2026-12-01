@@ -5,7 +5,7 @@
                   <h3 class="card-title">연결 설정이 필요한 비공개 클러스터가 있습니다</h3>
                   <p class="card-desc" id="hilPrivateAksSummary">외부에서 직접 접속할 수 없는 클러스터가 발견되었습니다. 연결 방식을 선택해 승인 요청을 보내면 이 목록에 등록됩니다.</p>
                 </div>
-                <a class="seg-btn is-active" href="/operations/provision">연결 방식 선택하러 가기 →</a>
+                <a class="seg-btn is-active" href="/settings/provision">연결 방식 선택하러 가기 →</a>
               </div>
             </div>
             <section class="wb-3pane" data-ops-wb="hil-queue" aria-label="승인 요청 3단 워크벤치">
@@ -13,7 +13,7 @@
                 <div class="wb-list-head">
                   <div class="search-wrap" style="width:100%">
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" style="width:100%" placeholder="승인 ID, 리소스, 조치 검색 (/)" aria-label="승인 요청 검색" id="hilSearchInput">
+                    <input type="search" class="cs-input search-input" style="width:100%" maxlength="200" autocomplete="off" spellcheck="false" placeholder="승인 ID, 리소스, 조치 검색 (/)" aria-label="승인 요청 검색" id="hilSearchInput">
                     <button type="button" class="search-clear" id="hilSearchClear" aria-label="승인 검색어 지우기" hidden>×</button>
                   </div>
                   <div class="wb-filter-chips" role="group" aria-label="승인 상태 필터" id="hilFilterChips">
@@ -24,7 +24,10 @@
                   </div>
                   <div class="ops-wb-list-status">
                     <span id="hilListCount">표시 4 / 전체 4 · 만료 임박순</span>
-                    <span>↑/↓ 키 이동</span>
+                    <div class="toolbar-inline" style="gap:4px">
+                      <button type="button" class="cs-btn cs-btn-sm" id="hilExportJsonlBtn" data-no-float-open="true">JSONL</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="hilSortToggleBtn" data-hil-sort="ttl" data-no-float-open="true" aria-label="승인 요청 정렬 전환">정렬: 만료 임박순</button>
+                    </div>
                   </div>
                 </div>
                 <div class="wb-list-body" id="hilListBody" role="listbox" aria-label="승인 요청 목록"></div>

@@ -104,10 +104,13 @@
             { label: "즉시 회수(Recall) 최우선", color: "var(--sig-live)" },
             { label: "운영 이력 2단계 기록", color: "var(--sig-auto)" },
           ]));
+          const guardItem = (triggerEl.getAttribute("data-drawer-item-id") || "").trim();
+          const guardAuditHref = ovBuildItemUrl("audit", guardItem || "");
+          const guardRulesHref = ovBuildItemUrl("rules", guardItem || "");
           rich.appendChild(drActionsSection([
-            { label: "운영 이력에서 가드 평가 근거 확인", href: triggerEl.getAttribute("data-drawer-href") || "/evidence/audit" },
+            { label: "운영 규칙 정책에서 가드 기준 확인", href: guardRulesHref },
+            { label: "운영 이력에서 가드 평가 근거 확인", href: guardAuditHref },
             { label: "자동화 승격 심사 게이트 검토", href: "/governance/promotion-gates" },
-            { label: "승인 대기열 및 운영자 개입 확인", href: "/operations/hil-queue" },
           ]));
           mountRichDrawerSlot(rich, false);
           return;
@@ -1003,9 +1006,13 @@
         const activePanel = resolveActivePanelId();
 
         // 1. Dashboard: ?window=, ?chart= (or ?view=)
+        if (activePanel === "verticals" && typeof applyVerticalDomainFilter === "function") {
+          const rawVdom = (sp.get("vdom") || "").trim();
+          applyVerticalDomainFilter(rawVdom || (resetMissing ? "all" : ""), { fromUrl: true });
+        }
         if (activePanel === "dashboard") {
           const rawWin = (sp.get("window") || "").trim();
-          const nextWin = ["1m", "15m", "1h", "24h"].includes(rawWin) ? rawWin : (resetMissing ? "15m" : null);
+          const nextWin = ["1m", "15m", "1h", "24h", "7d", "30d"].includes(rawWin) ? rawWin : (resetMissing ? "15m" : null);
           if (nextWin && activeDashWindow !== nextWin) {
             activeDashWindow = nextWin;
             changed = true;
@@ -1223,6 +1230,49 @@
       } else {
         restoreSampleSnapshot();
       }
+      /* C100-026 + W2-025: Keyboard (Enter/Space) drilldown for dashboard KPI cards & control-assurance guard rows */
+      document.querySelectorAll('.panel-view[data-panel-id="dashboard"] .kpi-card, .panel-view[data-panel-id="control-assurance"] .ov-guard-row').forEach((card) => {
+        card.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            card.click();
+          }
+        });
+      });
+      /* W2-030: Inline retry button in live banner */
+      document.getElementById("ovLiveInlineRetryBtn")?.addEventListener("click", () => {
+        hydrateActivePanel(undefined, { force: true });
+      });
+      /* W4-025 + W7-021: Sync overview periodic refresh with fdai:refresh-interval-change & pagehide cleanup */
+      let ovCustomRefreshTimer = null;
+      const clearOvCustomRefreshTimer = () => {
+        if (ovCustomRefreshTimer) {
+          window.clearInterval(ovCustomRefreshTimer);
+          ovCustomRefreshTimer = null;
+        }
+      };
+      window.addEventListener("pagehide", clearOvCustomRefreshTimer);
+      window.addEventListener("fdai:refresh-interval-change", (ev) => {
+        clearOvCustomRefreshTimer();
+        const rawMs = ev && ev.detail ? (ev.detail.ms ?? ev.detail.intervalMs ?? 0) : 0;
+        const ms = Number(rawMs);
+        if (Number.isFinite(ms) && ms >= 5000) {
+          ovCustomRefreshTimer = window.setInterval(() => {
+            if (!document.hidden && isLiveModeActive() && !isOverviewChatActive()) {
+              hydrateActivePanel(undefined, { silent: true });
+            }
+          }, ms);
+        }
+      });
+
+      /* W6-022: Re-render KST/UTC timestamps immediately on fdai:timezone-change */
+      window.addEventListener("fdai:timezone-change", () => {
+        ovRefreshAllTimestamps();
+        if (resolveActivePanelId() === "dashboard" && typeof ovScatterGl?.renderAll === "function") {
+          ovScatterGl.renderAll(false);
+        }
+      });
+
       window.addEventListener("DOMContentLoaded", () => {
         if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
           window.fdaiV4Live.onPulse(handleLivePulse);

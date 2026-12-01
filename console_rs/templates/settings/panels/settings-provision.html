@@ -1,0 +1,146 @@
+          <section class="panel-view" data-panel-id="settings-provision" data-hub-root="settings-provision" data-panel-title="배포 · 초기 설정" data-panel-summary="3대 배포 경로(Hub · 소스 빌드 · 오프라인), 7단계 배포 재생 현황, 비공개 클러스터 연결 및 초기 설정 체크리스트" hidden>
+              <div class="settings-body sl-body-wide">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">배포 관리 · 초기 설정</h3>
+                    <p class="card-desc">Hub 서명 이미지 · 소스 빌드(--source) · 서명 오프라인 패키지 배포 재생 근거와 초기 설정 준비 상태를 확인합니다.</p>
+                  </div>
+                  <div class="toolbar-inline">
+                    <button type="button" class="cs-btn cs-btn-sm" id="slProvCopyJsonBtn" aria-label="배포 단계 요약 JSON 복사">요약 JSON 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slProvExportJsonlBtn" aria-label="배포·초기설정 체크리스트 JSONL 내보내기">JSONL 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slProvPrintBtn" aria-label="배포 및 초기 설정 현황 인쇄">인쇄</button>
+                    <div class="seg-group" role="tablist" aria-label="배포 · 초기 설정 하위 보기" id="slProvSectionTabs">
+                      <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-prov-section="provision">배포 관리</button>
+                      <button type="button" role="tab" class="seg-btn" aria-selected="false" data-prov-section="onboarding">초기 설정 체크리스트</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div data-prov-section-panel="provision">
+                  <div class="sl-venue-strip" id="slProvCoverageStrip" role="status" aria-live="polite">
+                    <div class="sl-venue-item"><span>배포 근거 스트림</span><strong id="slProvStreamState">미측정</strong></div>
+                    <div class="sl-venue-item"><span>실행 ID</span><strong class="cell-mono" id="slProvRunId">—</strong></div>
+                    <div class="sl-venue-item"><span>전체 진행률</span><strong id="slProvProgressSummary">미측정</strong></div>
+                    <div class="sl-venue-item"><span>실행 경계</span><strong>조회 전용 · 재생 근거</strong></div>
+                  </div>
+
+                  <div class="sl-prov-path-grid" id="slProvPathGrid" role="radiogroup" aria-label="FDAI 3대 배포 경로">
+                    <button type="button" class="sl-prov-path-card is-selected" data-prov-path="hub" aria-checked="true" role="radio" data-ut-title="1. Hub 서명 이미지 (기본)" data-ut-val="공개키 서명 + 다이제스트 고정" data-ut-meta="실패 시 임의 소스 빌드 우회 금지" data-ut-tone="live">
+                      <div class="sl-icon-pair">
+                        <img class="sl-az-ico" src="/azure-icons/container-apps.svg" alt="" loading="lazy" decoding="async">
+                        <div><strong>1. Hub 서명 이미지 (기본)</strong></div>
+                      </div>
+                      <span class="wb-item-sub">hub.msfdai.com 공개키 서명 + 다이제스트 고정 이미지 배포</span>
+                      <span class="cs-badge tone-live" id="slProvHubCardBadge"><span class="cs-dot"></span>서명 다이제스트 검증됨</span>
+                    </button>
+                    <button type="button" class="sl-prov-path-card" data-prov-path="source" aria-checked="false" role="radio" data-ut-title="2. 로컬 소스 빌드 (--source)" data-ut-val="Hub 독립 1줄 배포" data-ut-meta="기본 30일 Trial · 키 선택 시 전체 권한" data-ut-tone="neutral">
+                      <div class="sl-icon-pair">
+                        <img class="sl-az-ico" src="/azure-icons/container-registry.svg" alt="" loading="lazy" decoding="async">
+                        <div><strong>2. 로컬 소스 빌드 (--source)</strong></div>
+                      </div>
+                      <span class="wb-item-sub">Hub 독립적 1줄 소스 배포 (기본 30일 Trial · 키 선택 시 전체 권한)</span>
+                      <span class="cs-badge tone-neutral"><span class="cs-dot"></span>명시적 --source 전용</span>
+                    </button>
+                    <button type="button" class="sl-prov-path-card" data-prov-path="offline" aria-checked="false" role="radio" data-ut-title="3. 서명 오프라인 패키지" data-ut-val="폐쇄망 서명 번들" data-ut-meta="반입 체크섬 검증 후 배포" data-ut-tone="neutral">
+                      <div class="sl-icon-pair">
+                        <img class="sl-az-ico" src="/azure-icons/storage-account.svg" alt="" loading="lazy" decoding="async">
+                        <div><strong>3. 서명 오프라인 패키지</strong></div>
+                      </div>
+                      <span class="wb-item-sub">폐쇄망 환경용 서명 번들 반입 및 무결성 체크섬 검증</span>
+                      <span class="cs-badge tone-neutral"><span class="cs-dot"></span>폐쇄망 지원</span>
+                    </button>
+                  </div>
+
+                  <div class="sl-prov-split">
+                    <div class="settings-group">
+                      <div class="card-head">
+                        <div>
+                          <div class="insp-title" id="slProvPathTitle">Hub 서명 이미지 · 7단계 배포 재생 현황</div>
+                          <p class="card-desc" id="slProvPathDesc">다이제스트 검증 후 실패 시 임의로 소스 빌드로 우회하지 않습니다.</p>
+                        </div>
+                        <div class="toolbar-inline">
+                          <span class="cs-badge tone-neutral" id="slProvStageStatus"><span class="cs-dot"></span>미측정</span>
+                          <div class="seg-group" role="tablist" aria-label="배포 근거 탭" id="slProvEvidenceTabs">
+                            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-prov-tab="stages">단계 진행</button>
+                            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-prov-tab="readiness">준비 상태</button>
+                            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-prov-tab="resources">생성 리소스</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="sl-meter-track" id="slProvProgressTrack" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="배포 전체 진행률">
+                        <div class="sl-meter-fill" id="slProvProgressFill" style="width:0%"></div>
+                      </div>
+                      <div id="slProvTabBody" class="sl-prov-tab-body"></div>
+                    </div>
+
+                    <div class="sl-prov-side-col">
+                      <div class="settings-group" id="slPrivateAksCard" aria-label="비공개 클러스터 연결 설정 및 관리자 승인 요청">
+                        <div class="card-head">
+                          <div>
+                            <div class="insp-title">비공개 클러스터 연결 설정</div>
+                            <p class="card-desc">외부에서 직접 접속할 수 없는 클러스터의 수집 방식을 선택하고 관리자 승인 요청을 보냅니다.</p>
+                          </div>
+                          <div class="toolbar-inline">
+                            <span class="cs-badge tone-neutral" id="slPrivAksStatusBadge"><span class="cs-dot"></span>확인 중</span>
+                            <button type="button" class="cs-btn cs-btn-sm" id="slPrivAksRefreshBtn">새로고침</button>
+                          </div>
+                        </div>
+                        <div id="slPrivAksClusterList" class="sl-prov-cluster-list"></div>
+                      </div>
+
+                      <div class="settings-group" id="slProvSummaryPane" aria-label="배포 요약 및 최근 완료 프로브">
+                        <div class="card-head">
+                          <div class="insp-title">배포 요약 · 최근 완료 프로브</div>
+                        </div>
+                        <div id="slProvSummaryBody" class="sl-prov-summary-body"></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div data-prov-section-panel="onboarding" hidden>
+                  <div class="sl-prov-split">
+                    <div class="settings-group">
+                      <div class="card-head">
+                        <div>
+                          <div class="insp-title">초기 설정 단계별 체크리스트</div>
+                          <p class="card-desc">각 항목의 준비 완료 여부를 점검할 수 있습니다. 미구성 항목은 해당 설정 화면으로 바로 이동합니다.</p>
+                        </div>
+                        <div class="toolbar-inline">
+                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbSendChecklistBtn" aria-label="미완료 초기 설정 항목을 운영 체크리스트로 일괄 전송">미완료 체크리스트 일괄 전송</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbCopyMdBtn" aria-label="초기 설정 체크리스트 마크다운 요약 복사">마크다운 요약 복사</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbIncompleteToggleBtn" aria-pressed="false">미완료만 보기</button>
+                          <span class="cs-badge tone-neutral" id="slOnbStatusBadge"><span class="cs-dot"></span>미측정</span>
+                        </div>
+                      </div>
+                      <div class="sl-meter-track" id="slOnbProgressTrack" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="초기 설정 완료율">
+                        <div class="sl-meter-fill" id="slOnbProgressFill" style="width:0%"></div>
+                      </div>
+                      <div id="slOnbChecklist" class="sl-onb-checklist"></div>
+                    </div>
+
+                    <div class="sl-prov-side-col">
+                      <div class="settings-group" aria-label="초기 설정 프로브 요약 및 누락 RBAC">
+                        <div class="card-head">
+                          <div>
+                            <div class="insp-title">준비 상태 요약 · 누락 권한</div>
+                            <p class="card-desc" id="slOnbProbeModeDesc">프로브 상태: 확인 중</p>
+                          </div>
+                        </div>
+                        <div class="insp-kv"><span>완료율</span><strong class="cell-mono" id="slOnbPercentText">미측정</strong></div>
+                        <div class="insp-kv"><span>확인된 리소스</span><strong class="cell-mono" id="slOnbPresentRes">미측정</strong></div>
+                        <div class="insp-kv"><span>누락 리소스</span><strong class="cell-mono" id="slOnbMissingRes">미측정</strong></div>
+                        <div class="insp-kv"><span>누락 RBAC 역할</span><strong class="cell-mono" id="slOnbMissingRole">미측정</strong></div>
+                        <div class="sl-onb-tuple-card" id="slOnbMissingTupleCard"></div>
+                        <div class="sl-quick-links">
+                          <a class="sl-quick-link" href="/settings/iam"><span>IAM 접근 권한 요청 열기</span><span>→</span></a>
+                          <a class="sl-quick-link" href="/settings/environment"><span>실행 환경 · 수집기 보기</span><span>→</span></a>
+                          <button type="button" class="sl-quick-link" id="slOnbJumpProvisionBtn"><span>배포 관리에서 리소스 확인</span><span>→</span></button>
+                          <button type="button" class="sl-quick-link" data-open-chat-context><span>초기 설정 점검 AI 질문</span><span>→</span></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+          </section>

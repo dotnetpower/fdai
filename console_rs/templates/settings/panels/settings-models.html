@@ -11,7 +11,14 @@
                   </div>
                 </div>
                 <div class="settings-group">
-                  <div class="insp-title">단계별 AI 라우팅 및 교차 검증 보호 규칙</div>
+                  <div class="card-head">
+                    <div class="insp-title">단계별 AI 라우팅 및 교차 검증 보호 규칙</div>
+                    <div class="toolbar-inline" id="slModelsRoutingChips" role="status" aria-live="polite">
+                      <span class="cs-badge tone-live" id="slModelsChipT0"><span class="cs-dot"></span>T0 규칙 우선</span>
+                      <span class="cs-badge tone-neutral" id="slModelsChipT1"><span class="cs-dot"></span>T1 자동 선택</span>
+                      <span class="cs-badge tone-human" id="slModelsChipT2"><span class="cs-dot"></span>T2 공급자 분리</span>
+                    </div>
+                  </div>
                   <div class="cs-stepper sl-tier-stepper" role="list" aria-label="AI 라우팅 3단계 흐름">
                     <span class="cs-step is-done" role="listitem" data-ut-title="T0 결정론적 규칙·정책" data-ut-body="반복 운영 판단을 AI 호출 없이 규칙·정책 엔진으로 즉시 처리합니다." data-ut-tone="live"><span class="sl-a11y-glyph" aria-hidden="true">✓</span>1. T0 규칙 우선</span>
                     <span class="cs-step-sep" aria-hidden="true">→</span>
@@ -83,16 +90,29 @@
                       <button type="button" class="cs-switch" role="switch" aria-checked="false" aria-label="주기적 T1 속도 측정 활성화" id="slT1ProbeEnabledSwitch"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
                     </div>
                   </div>
-                  <div class="table-wrap" style="margin-top:10px">
-                    <table class="data-table">
+                  <div class="card-head" style="margin-top:6px">
+                    <div class="wb-item-sub" id="slT1ProbeFeedback" role="status" aria-live="polite">열 제목을 클릭하면 T1 속도 측정 결과를 정렬할 수 있습니다.</div>
+                    <div class="toolbar-inline">
+                      <span class="cs-badge tone-neutral" id="slT1FastestChip" hidden><span class="cs-dot"></span>최저 지연: —</span>
+                      <div class="sl-col-picker-wrap">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slT1ColPickerBtn" aria-expanded="false" aria-controls="slT1ColPickerMenu">컬럼 선택</button>
+                        <div class="sl-col-picker-menu" id="slT1ColPickerMenu" role="menu" hidden></div>
+                      </div>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slT1ExportCsvBtn" aria-label="T1 속도 측정 결과 CSV 내보내기">T1 결과 CSV</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slT1ExportJsonlBtn" aria-label="T1 속도 측정 결과 JSONL 내보내기">T1 결과 JSONL</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slT1AddChecklistBtn" aria-label="지연 초과 모델 점검 항목 체크리스트 추가">지연 점검 체크리스트 추가</button>
+                    </div>
+                  </div>
+                  <div class="table-wrap" style="margin-top:6px">
+                    <table class="data-table" id="slT1LatencyTable" aria-label="T1 모델 속도 측정 결과 표">
                       <thead>
                         <tr>
-                          <th>T1 배포</th>
-                          <th>계열 · 구분</th>
-                          <th>TTFT p50</th>
-                          <th>총 지연 p50 / p95</th>
-                          <th>표본</th>
-                          <th>상태 · 선택</th>
+                          <th scope="col" data-t1-sort="deployment" aria-sort="none"><button type="button" class="sl-sort-btn">T1 배포</button></th>
+                          <th scope="col" data-t1-sort="family" aria-sort="none"><button type="button" class="sl-sort-btn">계열 · 구분</button></th>
+                          <th scope="col" data-t1-sort="ttft" aria-sort="ascending"><button type="button" class="sl-sort-btn">TTFT p50</button></th>
+                          <th scope="col" data-t1-sort="total" aria-sort="none"><button type="button" class="sl-sort-btn">총 지연 p50 / p95</button></th>
+                          <th scope="col" data-t1-sort="samples" aria-sort="none"><button type="button" class="sl-sort-btn">표본</button></th>
+                          <th scope="col">상태 · 선택</th>
                         </tr>
                       </thead>
                       <tbody id="slT1LatencyTbody">
@@ -154,14 +174,14 @@
                     </div>
                     <div class="wb-item-sub" id="slProvisionPlanWarnings" style="margin-bottom:8px"></div>
                     <div class="table-wrap">
-                      <table class="data-table">
+                      <table class="data-table" aria-label="배포 생성 사전 검증 계획 표">
                         <thead>
                           <tr>
-                            <th>배포 이름</th>
-                            <th>공급자 · 모델</th>
-                            <th>계층</th>
-                            <th>버전</th>
-                            <th>SKU · TPM</th>
+                            <th scope="col">배포 이름</th>
+                            <th scope="col">공급자 · 모델</th>
+                            <th scope="col">계층</th>
+                            <th scope="col">버전</th>
+                            <th scope="col">SKU · TPM</th>
                           </tr>
                         </thead>
                         <tbody id="slProvisionPlanTbody"></tbody>
@@ -177,14 +197,14 @@
                       <button type="button" class="cs-btn cs-btn-sm" id="slProvisionJobCancelBtn" hidden>작업 취소</button>
                     </div>
                     <div class="table-wrap">
-                      <table class="data-table">
+                      <table class="data-table" aria-label="자동 배포 작업 진행 현황 표">
                         <thead>
                           <tr>
-                            <th>배포 이름</th>
-                            <th>공급자 · 계층</th>
-                            <th>ARM 상태</th>
-                            <th>OK 프로브 검증</th>
-                            <th>결과</th>
+                            <th scope="col">배포 이름</th>
+                            <th scope="col">공급자 · 계층</th>
+                            <th scope="col">ARM 상태</th>
+                            <th scope="col">OK 프로브 검증</th>
+                            <th scope="col">결과</th>
                           </tr>
                         </thead>
                         <tbody id="slProvisionJobTbody"></tbody>
@@ -198,15 +218,15 @@
                     </summary>
                     <div class="disc-body">
                       <div class="table-wrap">
-                        <table class="data-table">
+                        <table class="data-table" aria-label="Azure AI 모델 실시간 카탈로그 및 할당량 표">
                           <thead>
                             <tr>
-                              <th>공급자 · 모델</th>
-                              <th>계층 · 분류</th>
-                              <th>버전</th>
-                              <th>가용 할당량</th>
-                              <th>상태</th>
-                              <th>작업</th>
+                              <th scope="col">공급자 · 모델</th>
+                              <th scope="col">계층 · 분류</th>
+                              <th scope="col">버전</th>
+                              <th scope="col">가용 할당량</th>
+                              <th scope="col">상태</th>
+                              <th scope="col">작업</th>
                             </tr>
                           </thead>
                           <tbody id="slArmCatalogBody">
@@ -252,11 +272,11 @@
                     </label>
                     <label class="sl-field-stack" for="slModelAddFamilyCustom" id="slModelAddFamilyCustomWrap" hidden>
                       <span>직접 입력 모델명</span>
-                      <input type="text" class="cs-input" id="slModelAddFamilyCustom" placeholder="예: claude-sonnet-4.6" aria-label="직접 입력 모델명">
+                      <input type="text" class="cs-input" id="slModelAddFamilyCustom" maxlength="200" placeholder="예: claude-sonnet-4.6" aria-label="직접 입력 모델명">
                     </label>
                     <label class="sl-field-stack" for="slModelAddDeploymentName">
                       <span>배포 이름 (Deployment)</span>
-                      <input type="text" class="cs-input" id="slModelAddDeploymentName" value="claude-sonnet-4.5-verifier" placeholder="예: claude-sonnet-4.5-verifier" aria-label="모델 배포 이름">
+                      <input type="text" class="cs-input" id="slModelAddDeploymentName" maxlength="200" value="claude-sonnet-4.5-verifier" placeholder="예: claude-sonnet-4.5-verifier" aria-label="모델 배포 이름">
                     </label>
                     <label class="sl-field-stack" for="slModelAddTier">
                       <span>모델 계층</span>
@@ -303,15 +323,15 @@
                 </div>
                 <div class="settings-group">
                   <div class="card-head">
-                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/azure-openai.svg" alt=""><div class="insp-title" id="slModelsCatalogTitle">승인된 Azure OpenAI · 교차 검증 모델 카탈로그 (4종)</div></div>
+                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/azure-openai.svg" alt="" loading="lazy" decoding="async"><div class="insp-title" id="slModelsCatalogTitle">승인된 Azure OpenAI · 교차 검증 모델 카탈로그 (4종)</div></div>
                     <div class="toolbar-inline">
                       <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slValidateT2Btn">교차 검증 규칙 확인</button>
                       <button type="button" class="cs-btn cs-btn-sm" id="slCopyT2DraftBtn">변경 요청 초안 복사</button>
                     </div>
                   </div>
                   <div class="table-wrap">
-                    <table class="cs-table" id="slModelsCatalogTable">
-                      <thead><tr><th data-sortable tabindex="0" aria-sort="none">배포 이름</th><th data-sortable tabindex="0" aria-sort="none">공급자 · 단계</th><th data-sortable tabindex="0" aria-sort="none">처리 등급 · 한도</th><th data-sortable="num" tabindex="0" aria-sort="none">응답 / 호출</th><th data-sortable tabindex="0" aria-sort="none">담당 역할</th><th data-sortable tabindex="0" aria-sort="none">상태</th><th>적용 · 관리</th></tr></thead>
+                    <table class="cs-table" id="slModelsCatalogTable" aria-label="승인된 AI 모델 배포 카탈로그 표">
+                      <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">배포 이름</th><th scope="col" data-sortable tabindex="0" aria-sort="none">공급자 · 단계</th><th scope="col" data-sortable tabindex="0" aria-sort="none">처리 등급 · 한도</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">응답 / 호출</th><th scope="col" data-sortable tabindex="0" aria-sort="none">담당 역할</th><th scope="col" data-sortable tabindex="0" aria-sort="none">상태</th><th scope="col">적용 · 관리</th></tr></thead>
                       <tbody id="slModelsCatalogBody">
                         <tr class="sl-selectable" data-sl-item-id="model:gpt-4.1-mini-kr" tabindex="0"><td class="cell-strong">대화 내레이터 · 요약 (gpt-4.1-mini-kr)</td><td class="cell-muted">Azure OpenAI · 경량 (T1)</td><td class="cell-mono">글로벌 표준 · 분당 150K 토큰</td><td class="cell-mono">310 ms</td><td>대화 내레이터 · 요약</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t1="gpt-4.1-mini-kr">T1 적용</button></td></tr>
                         <tr class="sl-selectable" data-sl-item-id="model:gpt-5-reasoning-kr" tabindex="0"><td class="cell-strong">원인 분석 심층 추론 (gpt-5-reasoning-kr)</td><td class="cell-muted">Azure OpenAI · 심층 주 모델</td><td class="cell-mono">글로벌 표준 · 분당 120K 토큰</td><td class="cell-mono">1,240 ms</td><td>근본 원인 분석</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2p="openai:gpt-5-reasoning">T2 주</button></td></tr>

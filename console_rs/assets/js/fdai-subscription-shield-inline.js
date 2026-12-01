@@ -1,6 +1,6 @@
-/* FDAI Console — Subscription-Wide Security Shield & Choke Point Inline Widget
+/* FDAI Console — Subscription-Wide Security Guard & Choke Point Inline Widget
  * Integrates subscription-wide multi-hop attack-path alerts and minimal Choke Point
- * recommendations into existing Operations (vulnerability-risk / hil-queue / code-security)
+ * recommendations into existing Operations (vulnerability-risk / hil-queue)
  * and Governance (rules / blast-radius) panels without adding any 9th top-level rail menu.
  *
  * UI Invariants:
@@ -15,7 +15,6 @@
 
   const TARGET_PANELS = new Set([
     "vulnerability-risk",
-    "code-security",
     "hil-queue",
     "rules",
     "blast-radius",
@@ -60,7 +59,7 @@
     if (g === "ACTIVE_THREAT") return { tone: "tone-sec", label: "능동 위협 감지" };
     if (g === "CRITICAL_EXPOSURE") return { tone: "tone-sec", label: "치명 노출" };
     if (g === "ELEVATED_RISK") return { tone: "tone-human", label: "주의 필요" };
-    if (g === "HARDENED" || g === "IRONCLAD") return { tone: "tone-live", label: g === "IRONCLAD" ? "철통방어 (IRONCLAD)" : "강화됨" };
+    if (g === "HARDENED" || g === "IRONCLAD") return { tone: "tone-live", label: g === "IRONCLAD" ? "보안 기준 충족" : "강화됨" };
     if (g === "ABSTAINED") return { tone: "tone-human", label: "증적 신선도 기권" };
     return { tone: "tone-human", label: "미측정 (not-measured)" };
   }
@@ -68,7 +67,7 @@
   async function fetchJson(url, slotKey) {
     const prev = st.inFlight.get(slotKey);
     if (prev) {
-      try { prev.abort(); } catch (_e) {}
+      try { prev.abort(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-subscription-shield-inline", _e); }
     }
     const ctrl = new AbortController();
     st.inFlight.set(slotKey, ctrl);
@@ -278,7 +277,7 @@
     return `
       <div class="fdai-shield-head">
         <div class="fdai-shield-title-wrap">
-          <h3 class="fdai-shield-title">구독 전역 철통방어 · 공격경로(Attack-Path) &amp; Choke Point</h3>
+          <h3 class="fdai-shield-title">구독 보안 가드 · 공격 경로 및 핵심 차단점</h3>
           <span class="cs-badge ${gb.tone}"><span class="cs-dot"></span>${esc(gb.label)}</span>
           <span class="cs-badge tone-live"><span class="cs-dot"></span>Shadow 모드 · 담당자 승인 필수</span>
         </div>
@@ -308,7 +307,7 @@
         host = document.createElement("section");
         host.className = "fdai-shield-card";
         host.setAttribute("data-fdai-subscription-shield", pid);
-        host.setAttribute("aria-label", "구독 전역 철통방어 공격경로 및 Choke Point");
+        host.setAttribute("aria-label", "구독 보안 가드 공격 경로 및 핵심 차단점");
         panel.appendChild(host);
       }
       host.innerHTML = renderCardHtml();

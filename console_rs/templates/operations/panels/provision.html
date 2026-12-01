@@ -10,17 +10,17 @@
 
             <div class="ops-path-grid ops-prov-path-row" id="provPathGrid" role="radiogroup" aria-label="FDAI 3대 배포 경로">
               <button type="button" class="ops-path-card is-selected" data-prov-path="hub" aria-checked="true" role="radio" data-ut-title="1. Hub 서명 이미지 (기본)" data-ut-val="공개키 서명 + 다이제스트 고정" data-ut-meta="실패 시 임의 소스 빌드 우회 금지" data-ut-tone="live">
-                <div class="ops-inline-flex"><img class="ops-ico" src="/azure-icons/container-apps.svg" alt=""><strong>1. Hub 서명 이미지 (기본)</strong></div>
+                <div class="ops-inline-flex"><img class="ops-ico" src="/azure-icons/container-apps.svg" alt="" loading="lazy" decoding="async"><strong>1. Hub 서명 이미지 (기본)</strong></div>
                 <span class="ops-muted">hub.msfdai.com 공개키 서명 + 다이제스트 고정 이미지 배포</span>
                 <span class="cs-badge tone-live" id="provHubCardBadge"><span class="cs-dot"></span>서명 다이제스트 검증됨</span>
               </button>
               <button type="button" class="ops-path-card" data-prov-path="source" aria-checked="false" role="radio" data-ut-title="2. 로컬 소스 빌드 (--source)" data-ut-val="Hub 독립 1줄 배포" data-ut-meta="기본 30일 Trial · 키 선택 시 전체 권한" data-ut-tone="neutral">
-                <div class="ops-inline-flex"><img class="ops-ico" src="/azure-icons/container-registry.svg" alt=""><strong>2. 로컬 소스 빌드 (--source)</strong></div>
+                <div class="ops-inline-flex"><img class="ops-ico" src="/azure-icons/container-registry.svg" alt="" loading="lazy" decoding="async"><strong>2. 로컬 소스 빌드 (--source)</strong></div>
                 <span class="ops-muted">Hub 독립적 1줄 소스 배포 (기본 30일 Trial · 키 선택 시 전체 권한)</span>
                 <span class="cs-badge tone-neutral"><span class="cs-dot"></span>명시적 --source 전용</span>
               </button>
               <button type="button" class="ops-path-card" data-prov-path="offline" aria-checked="false" role="radio" data-ut-title="3. 서명 오프라인 패키지" data-ut-val="폐쇄망 서명 번들" data-ut-meta="반입 체크섬 검증 후 배포" data-ut-tone="neutral">
-                <div class="ops-inline-flex"><img class="ops-ico" src="/azure-icons/storage-account.svg" alt=""><strong>3. 서명 오프라인 패키지</strong></div>
+                <div class="ops-inline-flex"><img class="ops-ico" src="/azure-icons/storage-account.svg" alt="" loading="lazy" decoding="async"><strong>3. 서명 오프라인 패키지</strong></div>
                 <span class="ops-muted">폐쇄망 환경용 서명 번들 반입 및 무결성 체크섬 검증</span>
                 <span class="cs-badge tone-neutral"><span class="cs-dot"></span>폐쇄망 지원</span>
               </button>

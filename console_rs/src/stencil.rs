@@ -494,15 +494,15 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "hil-queue" => Some("hil-queue"),
                 "alert-quality" => Some("alert-quality"),
                 "detection-readiness" => Some("detection-readiness"),
-                "conversation-delivery" => Some("conversation-delivery"),
+                "conversation-delivery" => Some("settings-integrations"),
                 "workflow-apps" | "automation" => Some("workflow-apps"),
                 "automation-blueprints" => Some("automation-blueprints"),
                 "processes" => Some("processes"),
                 "scheduler-runs" => Some("scheduler-runs"),
                 "background-tasks" => Some("background-tasks"),
-                "scheduled-continuations" => Some("scheduled-continuations"),
-                "provision" => Some("provision"),
-                "onboarding" => Some("onboarding"),
+                "scheduled-continuations" => Some("workflow-apps"),
+                "provision" => Some("settings-provision"),
+                "onboarding" => Some("settings-provision"),
                 _ => None,
             };
             Some(RouteStencilTarget::ApiEndpoint {
@@ -581,6 +581,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
             let panel = match seg {
                 "general" => Some("settings-general"),
                 "environment" => Some("settings-environment"),
+                "provision" => Some("settings-provision"),
                 "models" => Some("settings-models"),
                 "runtime" => Some("settings-runtime"),
                 "iam" => Some("settings-iam"),
@@ -607,10 +608,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unscoped_enables_all_68_panels() {
+    fn unscoped_enables_all_66_panels() {
         let p = StencilPolicy::unscoped();
         assert!(!p.active);
-        assert_eq!(p.enabled_panels.len(), 69);
+        assert_eq!(p.enabled_panels.len(), 66);
         assert!(p.disabled_panels.is_empty());
         assert!(p.is_panel_enabled("labs"));
         assert!(p.is_panel_enabled("agent-gateway"));

@@ -533,7 +533,7 @@
         var nextPath = canonicalPanelPath(tabId);
         try {
           history.pushState({ panelId: tabId }, "", nextPath + savedSearch);
-        } catch (_e) {}
+        } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
         if (btn) btn.click();
       }
       if (opts.itemId) {
@@ -808,7 +808,7 @@
     ];
 
     var AUDIT_RECORDS = [];
-    var auditState = { selectedSeq: null, drawerOpen: false, cat: "all", q: "", win: "all", agent: "all", mode: "all", sev: "all", status: "", corr: "", sortKey: "time", sortDir: "desc" };
+    var auditState = { selectedSeq: null, drawerOpen: false, cat: "all", q: "", win: "all", agent: "all", mode: "all", sev: "all", status: "", corr: "", pageSize: 25, sortKey: "time", sortDir: "desc" };
     var lastAuditFocusEl = null;
 
     function activeAuditFilterCount() {
@@ -829,7 +829,7 @@
       if (!resetBtn) return;
       var cnt = activeAuditFilterCount();
       resetBtn.classList.toggle("aud-reset-active", cnt > 0);
-      resetBtn.textContent = cnt > 0 ? ("초기화 (" + cnt + ")") : "초기화";
+      resetBtn.textContent = evTr(cnt > 0 ? ("필터 초기화 (" + cnt + ")") : "필터 초기화");
     }
 
     function auditSeverityBucket(r) {
@@ -903,14 +903,14 @@
       if (auditState.drawerOpen && !wasOpen) {
         var closeBtn = document.getElementById("evAuditDrawerClose");
         if (closeBtn) {
-          try { closeBtn.focus({ preventScroll: true }); } catch (_e) { closeBtn.focus(); }
+          try { closeBtn.focus({ preventScroll: true }); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); closeBtn.focus(); }
         }
       } else if (!auditState.drawerOpen && wasOpen) {
         if (activeEvidencePanelId() === "audit" && parseDeepLinkItem("audit", getUrlSelectedItem())) {
           syncEvidenceUrlParams({ item: null });
         }
         if (lastAuditFocusEl && lastAuditFocusEl.isConnected) {
-          try { lastAuditFocusEl.focus({ preventScroll: true }); } catch (_e) {}
+          try { lastAuditFocusEl.focus({ preventScroll: true }); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
           lastAuditFocusEl = null;
         }
       }
@@ -966,7 +966,7 @@
       var targetKo = rec.targetLabel || (rec.target ? hzResourceType(rec.target) : "대상 미지정");
       var ruleKo = rec.ruleLabel || (rec.ruleId ? hzRuleId(rec.ruleId) : "");
       var remKo = rec.remediationLabel || (rec.actionType ? hzRemediationAction(rec.actionType) : rec.actionLabel || "");
-      var timeKo = hzTimestamp(rec.time);
+      var timeKo = safeFormatTimezone(rec.time, "full");
       document.getElementById("evAuditTitle").textContent = rec.title;
       document.getElementById("evAuditSub").textContent = timeKo + " · " + rec.actorRole;
       setBadge(document.getElementById("evAuditBadge"), rec.tone, rec.status);
@@ -980,7 +980,7 @@
         makeKvCell("발동 규칙", ruleKo || "규칙 미매칭"),
         makeKvCell("제안 · 수행 조치", remKo || rec.status),
         makeKvCell("심각도 · 실행 방식", rec.risk + " · " + rec.mode),
-        makeKvCell("발생 시각 (로컬)", timeKo)
+        makeKvCell("발생 시각 (" + getActiveEvidenceTz() + ")", timeKo)
       ];
       document.getElementById("evAudit5w1h").replaceChildren.apply(document.getElementById("evAudit5w1h"), kvCells);
 
@@ -1241,6 +1241,7 @@
       var countEl = document.getElementById("evAuditCount");
       var tbody = document.getElementById("evAuditTbody");
       if (isEvidenceLiveMode() && livePanelStatus.audit === "loading") {
+        setPanelBusy("audit", true);
         countEl.textContent = "PostgreSQL 운영 이력 불러오는 중...";
         tbody.replaceChildren(
           mk("tr", null, [
@@ -1252,6 +1253,7 @@
         clearAuditDetail("감사 기록 불러오는 중...", "PostgreSQL 운영 이력에서 실측 데이터를 조회하고 있습니다.");
         return;
       }
+      setPanelBusy("audit", false);
       if (isEvidenceLiveMode() && livePanelStatus.audit === "not-measured") {
         var reasonTxt = livePanelReason.audit || "실시간 원천에 연결되지 않았습니다.";
         countEl.textContent = "미측정 · " + reasonTxt;
@@ -1285,9 +1287,19 @@
           leadTxtEl.textContent = "현재 조건과 일치하는 감사 기록이 없습니다.";
         }
       }
+      var chainBadgeEl = document.getElementById("evAuditChainBadge");
+      if (chainBadgeEl) {
+        if (liveBridgeState.integrity === "not-measured") {
+          setBadge(chainBadgeEl, "neutral", "해시 체인 미측정");
+        } else if (liveBridgeState.integrityAlert) {
+          setBadge(chainBadgeEl, "sec", "해시 체인 점검 필요");
+        } else {
+          setBadge(chainBadgeEl, "live", "해시 체인 무결성 검증됨");
+        }
+      }
       if (leadMetaEl) {
         var totalAll = isEvidenceLiveMode() && auditLiveMeta.totalCount > 0 ? auditLiveMeta.totalCount : AUDIT_RECORDS.length;
-        var verClock = lastAuditVerifiedAt ? ("검증 " + lastAuditVerifiedAt + " (KST) · ") : "";
+        var verClock = lastAuditVerifiedAt ? ("검증 " + lastAuditVerifiedAt + " (" + getActiveEvidenceTz() + ") · ") : "";
         var intTxt = liveBridgeState.integrity === "not-measured"
           ? "무결성 미측정"
           : (liveBridgeState.integrityAlert ? "무결성 점검 필요" : "결손 0건");
@@ -1328,11 +1340,17 @@
       var frag = document.createDocumentFragment();
       var lastGroup = "";
       var showDateGroups = (auditState.sortKey || "time") === "time";
+      var activeTzLabel = getActiveEvidenceTz();
       list.forEach(function (r) {
-        if (showDateGroups && r.dateGroup !== lastGroup) {
-          lastGroup = r.dateGroup;
-          frag.appendChild(mk("tr", { className: "aud-date-row" }, [mk("td", { colspan: "6", text: r.dateGroup })]));
+        var rowDateGroup = r.time && parseIsoDateSafe(r.time)
+          ? (hzLocalDate(r.time) + " (실측 원장 · " + activeTzLabel + ")")
+          : r.dateGroup;
+        if (showDateGroups && rowDateGroup !== lastGroup) {
+          lastGroup = rowDateGroup;
+          frag.appendChild(mk("tr", { className: "aud-date-row" }, [mk("td", { colspan: "6", text: rowDateGroup })]));
         }
+        var rowClock = (r.time && parseIsoDateSafe(r.time)) ? hzLocalClock(r.time) : r.shortTime;
+        var rowFullTime = safeFormatTimezone(r.time, "full");
         var active = r.seq === auditState.selectedSeq && auditState.drawerOpen;
         var avatar = r.agentIcon
           ? mk("img", { className: "aud-actor-avatar", src: safeAssetSrc(r.agentIcon), alt: "", "aria-hidden": "true" })
@@ -1343,8 +1361,19 @@
         var displaySub = trSub.length > 96 ? (trSub.slice(0, 95) + "…") : trSub;
         var trTitle = evTr(r.title);
         var showSub = !!(displaySub && displaySub !== trTitle && displaySub.indexOf(trTitle) !== 0);
-        var sumChildren = [mk("span", { className: "aud-summary-title", text: r.title })];
-        if (showSub) sumChildren.push(mk("span", { className: "aud-summary-sub", text: displaySub }));
+        var auditQ = (auditState.q || "").trim();
+        var titleSpan = mk("span", { className: "aud-summary-title" });
+        safeHighlightText(titleSpan, r.title, auditQ, "terms");
+        var sumChildren = [titleSpan];
+        if (showSub) {
+          var subSpan = mk("span", { className: "aud-summary-sub" });
+          safeHighlightText(subSpan, displaySub, auditQ, "terms");
+          sumChildren.push(subSpan);
+        }
+        var actorSpan = mk("span", { className: "aud-actor-name" });
+        safeHighlightText(actorSpan, r.actor, auditQ, "terms");
+        var targetSpan = mk("span");
+        safeHighlightText(targetSpan, targetDisplay, auditQ, "terms");
         var tr = mk("tr", {
           className: "aud-row" + (active ? " is-selected" : ""),
           tabIndex: 0,
@@ -1356,16 +1385,16 @@
         }, [
           mk("td", {
             className: "aud-time-cell",
-            "data-ut-title": "기록 시각",
-            "data-ut-val": r.shortTime,
-            "data-ut-body": hzTimestamp(r.time) + " · " + r.actorRole,
+            "data-ut-title": "기록 시각 (" + activeTzLabel + ")",
+            "data-ut-val": rowClock,
+            "data-ut-body": rowFullTime + " · " + r.actorRole,
             "data-ut-tone": "neutral",
-            text: r.shortTime
+            text: rowClock
           }),
           mk("td", null, [
             mk("div", { className: "aud-actor-cell" }, [
               avatar,
-              mk("span", { className: "aud-actor-name", text: r.actor })
+              actorSpan
             ])
           ]),
           mk("td", null, [mk("div", { className: "aud-summary-cell" }, sumChildren)]),
@@ -1378,7 +1407,7 @@
               "data-ut-tone": "neutral"
             }, [
               mk("img", { src: safeAssetSrc(r.targetIcon || "/azure-icons/monitor.svg"), alt: "", "aria-hidden": "true" }),
-              mk("span", { text: targetDisplay })
+              targetSpan
             ])
           ]),
           mk("td", null, [mk("span", { className: "aud-auth-pill", text: r.mode })]),
@@ -1387,6 +1416,9 @@
         frag.appendChild(tr);
       });
       tbody.replaceChildren(frag);
+      if (evColPickerInstances.evAuditTable && typeof evColPickerInstances.evAuditTable.apply === "function") {
+        evColPickerInstances.evAuditTable.apply();
+      }
 
       var selected = list.find(function (r) { return r.seq === auditState.selectedSeq; }) || list[0];
       renderAuditDetail(selected);

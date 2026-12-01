@@ -54,8 +54,15 @@ scanners:
     max_output_bytes: 5000000
   fdai-code-analyzer:
     producer: fdai-code-analyzer
-    argv: ["scan", "--format", "sarif", "--mad", "{rules}", "--", "{source}"]
-    mounts: [rules]
+    argv: ["scan", "--format", "sarif", "--sca", "--osv-db", "{cache}", "--mad", "{rules}", "--", "{source}"]
+    mounts: [rules, cache]
+    success_exit_codes: [0]
+    timeout_seconds: 600
+    max_output_bytes: 5000000
+  fdai-image-scanner:
+    producer: fdai-image-scanner
+    argv: ["scan-image", "--format", "sarif", "--osv-db", "{cache}", "--", "{source}"]
+    mounts: [cache]
     success_exit_codes: [0]
     timeout_seconds: 600
     max_output_bytes: 5000000

@@ -18,6 +18,10 @@
       </div>
       <div class="toolbar-inline">
         <span class="cs-badge tone-live" id="archSummaryBadge"><span class="cs-dot"></span>실측 토폴로지 동기화 중</span>
+        <button type="button" class="cs-btn cs-btn-sm" id="archFocusModeBtn" data-gov-focus-toggle aria-pressed="false" aria-label="시스템 구성도 집중 모드 풀화면 전환">집중 모드</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="archSaveViewBtn" aria-label="현재 시스템 구성도 레이어 조합 보기 저장">보기 저장</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="archCopyMdBtn" aria-label="시스템 구성도 요소 목록 마크다운 요약 복사">마크다운 요약</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="archCopySummaryJsonBtn" aria-label="시스템 구성도 요약 JSON 안전 복사">요약 JSON 복사</button>
         <a class="cs-btn cs-btn-sm" href="/governance/ontology">온톨로지에서 관계 보기 →</a>
       </div>
     </div>
@@ -31,18 +35,18 @@
             <div class="cs-res-combo">
               <div class="search-wrap" style="min-width:240px;width:100%">
                 <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                <input type="search" class="cs-input search-input" id="archResSearch" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="archResListbox" autocomplete="off" placeholder="구성도 실측 리소스 · 유형 · 리소스 그룹 검색..." aria-label="시스템 구성도 실측 리소스 검색">
+                <input type="search" class="cs-input search-input" id="archResSearch" maxlength="200" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="archResListbox" autocomplete="off" spellcheck="false" placeholder="구성도 실측 리소스 · 유형 · 리소스 그룹 검색..." aria-label="시스템 구성도 실측 리소스 검색">
               </div>
               <div class="cs-res-listbox" id="archResListbox" role="listbox" aria-label="구성도 리소스 검색 결과" hidden></div>
             </div>
             <span class="cs-badge tone-live" id="archResSearchCount" hidden></span>
-            <details class="gov-filter-popover">
-              <summary>연결 필터 ▾</summary>
-              <div class="gov-filter-popover-menu onto-kg-filters" role="group" aria-label="구성도 연결 필터">
-                <label><input type="checkbox" checked data-svg-edge-filter="traffic" aria-label="트래픽 연결선 표시">트래픽</label>
-                <label><input type="checkbox" checked data-svg-edge-filter="pe" aria-label="Private Link 연결선 표시">Private Link</label>
-                <label><input type="checkbox" checked data-svg-edge-filter="peering" aria-label="VNet Peering 연결선 표시">VNet Peering</label>
-                <label><input type="checkbox" checked data-svg-edge-filter="security" aria-label="보안 및 DNS 연결선 표시">보안 · DNS</label>
+            <details class="gov-filter-popover" id="archLayerFilterPopover">
+              <summary aria-haspopup="menu" aria-label="구성도 연결 레이어 필터 열기">연결 필터 ▾</summary>
+              <div class="gov-filter-popover-menu onto-kg-filters" role="menu" aria-label="구성도 연결 필터 (방향키로 이동, 스페이스로 토글)">
+                <label role="menuitemcheckbox" aria-checked="true" tabindex="0"><input type="checkbox" checked data-svg-edge-filter="traffic" aria-label="트래픽 연결선 표시">트래픽</label>
+                <label role="menuitemcheckbox" aria-checked="true" tabindex="0"><input type="checkbox" checked data-svg-edge-filter="pe" aria-label="Private Link 연결선 표시">Private Link</label>
+                <label role="menuitemcheckbox" aria-checked="true" tabindex="0"><input type="checkbox" checked data-svg-edge-filter="peering" aria-label="VNet Peering 연결선 표시">VNet Peering</label>
+                <label role="menuitemcheckbox" aria-checked="true" tabindex="0"><input type="checkbox" checked data-svg-edge-filter="security" aria-label="보안 및 DNS 연결선 표시">보안 · DNS</label>
               </div>
             </details>
             <div class="toolbar-inline">
@@ -94,6 +98,7 @@
           <div class="insp-title">연계 뷰</div>
           <a class="insp-action-item" href="/governance/ontology"><span>온톨로지 인스턴스·타임라인 열기</span><span>→</span></a>
           <a class="insp-action-item" href="/governance/blast-radius"><span>변경 영향 반경 시뮬레이션</span><span>→</span></a>
+          <button type="button" class="insp-action-item" id="archChecklistBtn" aria-label="선택 구성도 경고 노드를 운영 체크리스트에 등록"><span>경고 노드 체크리스트 추가</span><span>→</span></button>
         </div>
       </aside>
     </div>

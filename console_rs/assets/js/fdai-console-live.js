@@ -21,15 +21,17 @@
     "hil-queue": { domain: "operations", endpoint: "/api/v4/operations/hil-queue", virtualized: false },
     "alert-quality": { domain: "operations", endpoint: "/api/v4/operations/alert-quality", virtualized: false },
     "detection-readiness": { domain: "operations", endpoint: "/api/v4/operations/detection-readiness", virtualized: false },
-    "conversation-delivery": { domain: "operations", endpoint: "/api/v4/operations/conversation-delivery", virtualized: false },
+    "conversation-delivery": { domain: "settings", endpoint: "/api/v4/operations/conversation-delivery", virtualized: false },
     "workflow-apps": { domain: "operations", endpoint: "/api/v4/operations/workflow-apps", virtualized: false },
-    "automation-blueprints": { domain: "operations", endpoint: "/api/v4/operations/automation-blueprints", virtualized: false },
+    "automation-blueprints": { domain: "governance", endpoint: "/api/v4/operations/automation-blueprints", virtualized: false },
     "processes": { domain: "operations", endpoint: "/api/v4/operations/processes", virtualized: false },
     "scheduler-runs": { domain: "operations", endpoint: "/api/v4/operations/scheduler-runs", virtualized: false },
     "background-tasks": { domain: "operations", endpoint: "/api/v4/operations/background-tasks", virtualized: false },
     "scheduled-continuations": { domain: "operations", endpoint: "/api/v4/operations/scheduled-continuations", virtualized: false },
-    "provision": { domain: "operations", endpoint: "/api/v4/operations/provision", virtualized: false },
-    "onboarding": { domain: "operations", endpoint: "/api/v4/operations/onboarding", virtualized: false },
+    "provision": { domain: "settings", endpoint: "/api/v4/operations/provision", virtualized: false },
+    "onboarding": { domain: "settings", endpoint: "/api/v4/operations/onboarding", virtualized: false },
+    "change-requests": { domain: "operations", endpoint: "/api/v4/changes/requests", virtualized: false },
+    "change-calendar": { domain: "operations", endpoint: "/api/v4/changes/calendar", virtualized: false },
     "agents": { domain: "agents", endpoint: "/api/v4/agents/summary", virtualized: false },
     "pantheon": { domain: "agents", endpoint: "/api/v4/agents/pantheon", virtualized: false },
     "handover": { domain: "agents", endpoint: "/api/v4/agents/handover", virtualized: false },
@@ -57,6 +59,7 @@
     "reports": { domain: "evidence", endpoint: "/api/v4/evidence/reports", virtualized: false },
     "settings-general": { domain: "settings", endpoint: "/api/v4/settings/general", virtualized: false },
     "settings-environment": { domain: "settings", endpoint: "/api/v4/settings/environment", virtualized: false },
+    "settings-provision": { domain: "settings", endpoint: "/api/v4/operations/provision", virtualized: false },
     "settings-models": { domain: "settings", endpoint: "/api/v4/settings/models", virtualized: false },
     "settings-runtime": { domain: "settings", endpoint: "/api/v4/settings/runtime", virtualized: false },
     "settings-iam": { domain: "settings", endpoint: "/api/v4/settings/iam", virtualized: false },
@@ -108,6 +111,48 @@
   const inflightGetMap = new Map();
   const shortGetCache = new Map();
   const SHORT_GET_TTL_MS = 1500;
+  const activeSseSet = new Set();
+
+  // Global diagnostic ring-buffer (C100-018) shared across all 8 domains
+  const diagErrors = [];
+  window.__fdaiLastLiveErrors = diagErrors;
+  window.__fdaiReportDiag = function fdaiReportDiag(scope, err) {
+    try {
+      const msg = err && typeof err === "object" && err.message ? String(err.message) : String(err || "unknown");
+      diagErrors.push({ ts: new Date().toISOString(), scope: String(scope || "console"), message: msg.slice(0, 240) });
+      if (diagErrors.length > 20) diagErrors.shift();
+    } catch (_e) {
+      // Diagnostic logging must never throw
+    }
+  };
+
+  if (typeof window !== "undefined" && !window.__fdaiSseCleanupWired) {
+    window.__fdaiSseCleanupWired = true;
+    window.addEventListener("pagehide", () => {
+      for (const es of activeSseSet) {
+        try { es.close(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
+      }
+      activeSseSet.clear();
+    });
+  }
+
+  // Global API latency telemetry tracker (W2-003)
+  const perfSamples = [];
+  const perfStats = { samples: perfSamples, slowCount: 0, lastMs: 0, maxMs: 0, p50Ms: 0 };
+  window.__fdaiPerfMetrics = perfStats;
+  function recordApiLatency(url, ms, status) {
+    const dur = Math.max(0, Math.round(Number(ms) || 0));
+    perfStats.lastMs = dur;
+    if (dur > perfStats.maxMs) perfStats.maxMs = dur;
+    if (dur >= 3000) {
+      perfStats.slowCount += 1;
+      window.__fdaiReportDiag("slow-api", `${url} took ${dur}ms (status=${status})`);
+    }
+    perfSamples.push({ ts: Date.now(), url: String(url || "").slice(0, 120), ms: dur, status: Number(status) || 0 });
+    if (perfSamples.length > 50) perfSamples.shift();
+    const sorted = perfSamples.map((s) => s.ms).sort((a, b) => a - b);
+    perfStats.p50Ms = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+  }
 
   async function fetchJsonSafe(url, opts) {
     const o = opts || {};
@@ -123,9 +168,20 @@
       }
     }
     const runner = (async () => {
+      const startedAt = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+      let timeoutId = null;
+      let localCtrl = null;
+      const fetchOpts = Object.assign({ headers: { Accept: "application/json" } }, o);
+      if (!fetchOpts.signal && typeof AbortController === "function" && Number(o.timeoutMs) > 0) {
+        localCtrl = new AbortController();
+        fetchOpts.signal = localCtrl.signal;
+        timeoutId = window.setTimeout(() => localCtrl.abort(), Number(o.timeoutMs));
+      }
       try {
-        const resp = await fetch(url, Object.assign({ headers: { Accept: "application/json" } }, o));
+        const resp = await fetch(url, fetchOpts);
         const data = await resp.json().catch(() => null);
+        const elapsed = (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()) - startedAt;
+        recordApiLatency(url, elapsed, resp.status);
         const res = { ok: resp.ok, status: resp.status, data };
         if (cacheable && res.ok) {
           shortGetCache.set(url, { ts: Date.now(), res });
@@ -135,9 +191,15 @@
           }
         }
         return res;
-      } catch (_err) {
+      } catch (err) {
+        const elapsed = (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()) - startedAt;
+        recordApiLatency(url, elapsed, 0);
+        if (!err || err.name !== "AbortError") {
+          window.__fdaiReportDiag("live-fetch", `${url}: ${err && err.message ? err.message : err}`);
+        }
         return { ok: false, status: 0, data: null };
       } finally {
+        if (timeoutId) window.clearTimeout(timeoutId);
         if (cacheable) inflightGetMap.delete(url);
       }
     })();
@@ -251,14 +313,24 @@
     if (typeof window.EventSource !== "function") return null;
     try {
       const es = new EventSource(url);
+      activeSseSet.add(es);
+      const origClose = es.close.bind(es);
+      es.close = () => {
+        activeSseSet.delete(es);
+        return origClose();
+      };
       let frameIndex = 0;
       let lastRaw = null;
+      let backoffMs = 1500;
       const trackFrameSignal = (ev) => {
+        backoffMs = 1500;
         frameIndex += 1;
         let parsed = ev.data;
         try {
           parsed = JSON.parse(ev.data);
-        } catch (_e) {}
+        } catch (err) {
+          window.__fdaiReportDiag("sse-parse", err);
+        }
         const sig = inferDomainSseSignal(parsed, ev.data, frameIndex, lastRaw);
         lastRaw = ev.data;
         recordSseSignal({
@@ -281,11 +353,14 @@
           onMessage(parsed, ev);
         };
       }
-      if (typeof onError === "function") {
-        es.onerror = onError;
-      }
+      es.onerror = (ev) => {
+        backoffMs = Math.min(15000, backoffMs * 2);
+        window.__fdaiReportDiag("sse-error", `${url} (next_backoff=${backoffMs}ms)`);
+        if (typeof onError === "function") onError(ev);
+      };
       return es;
-    } catch (_err) {
+    } catch (err) {
+      window.__fdaiReportDiag("sse-open", err);
       return null;
     }
   }
@@ -459,7 +534,7 @@
           globalLastSignalSec = sec;
         }
       }
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
   }
 
   function savePulseWaveToSession() {
@@ -472,7 +547,7 @@
         .sort((a, b) => a.sec - b.sec)
         .slice(-PULSE_WAVE_BUCKETS);
       window.sessionStorage.setItem(PULSE_WAVE_STORAGE_KEY, JSON.stringify(rows));
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
   }
 
   loadPulseWaveFromSession();
@@ -833,7 +908,7 @@
 
   function stopHeartbeatScrollLoop() {
     if (globalWaveRafId) {
-      try { window.cancelAnimationFrame(globalWaveRafId); } catch (_e) {}
+      try { window.cancelAnimationFrame(globalWaveRafId); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
       globalWaveRafId = 0;
     }
   }
@@ -1403,7 +1478,7 @@
   }
   function writeBrowserPrefs(patch) {
     const next = Object.assign({}, readBrowserPrefs(), patch || {});
-    try { localStorage.setItem(BROWSER_PREFS_KEY, JSON.stringify(next)); } catch (_e) {}
+    try { localStorage.setItem(BROWSER_PREFS_KEY, JSON.stringify(next)); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
     applyBrowserPrefs(next);
     window.dispatchEvent(new CustomEvent("fdai:browser-prefs-change", { detail: next }));
     return next;
@@ -1756,7 +1831,7 @@
   function stopGlobalLivePulse() {
     stopHeartbeatScrollLoop();
     if (globalPulseEs) {
-      try { globalPulseEs.close(); } catch (_e) {}
+      try { globalPulseEs.close(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
       globalPulseEs = null;
     }
     if (globalAgeTimer) {
@@ -1814,9 +1889,9 @@
           }
           window.dispatchEvent(new CustomEvent("fdai:live-pulse", { detail: payload }));
           for (const cb of pulseListeners) {
-            try { cb(payload); } catch (_err) {}
+            try { cb(payload); } catch (_err) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _err); }
           }
-        } catch (_parseErr) {}
+        } catch (_parseErr) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _parseErr); }
       });
       es.onerror = () => {
         globalPulseErrorCount += 1;
@@ -1834,14 +1909,14 @@
           renderGlobalPulsePill();
         }, 1000);
       }
-    } catch (_err) {}
+    } catch (_err) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _err); }
   }
 
   function onPulse(cb) {
     if (typeof cb !== "function") return () => {};
     pulseListeners.add(cb);
     if (globalLastPulse) {
-      try { cb(globalLastPulse); } catch (_err) {}
+      try { cb(globalLastPulse); } catch (_err) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _err); }
     }
     return () => { pulseListeners.delete(cb); };
   }
@@ -1965,7 +2040,7 @@
         if (typeof parsed.catalogCursor === "number" && Number.isFinite(parsed.catalogCursor)) {
           catalogCursor = Math.max(0, parsed.catalogCursor % GLOBAL_TICKER_STATIC_CATALOG.length);
         }
-      } catch (_e) {}
+      } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
     }
 
     function persistState() {
@@ -1978,7 +2053,7 @@
             catalogCursor,
           })
         );
-      } catch (_e) {}
+      } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
     }
 
     function toneClassFor(msg) {
@@ -2473,16 +2548,16 @@
             return;
           }
         }
-      } catch (_e) {}
+      } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
       try {
         const data = await fetchJsonSafe("/api/v4/overview/dashboard?subscription=all&window=15m");
         if (data && data.measurement_status !== "error") {
           try {
             window.sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
-          } catch (_e) {}
+          } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
           if (!dashboardIngested) ingestDashboardData(data);
         }
-      } catch (_err) {}
+      } catch (_err) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _err); }
     }
 
     function init() {
@@ -2540,7 +2615,7 @@
     window.addEventListener("fdai:locale-change", () => {
       try {
         renderGlobalPulsePill();
-      } catch (_e) {}
+      } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
       hydrateGlobalSubscriptionSelects().catch(() => {});
     });
     window.addEventListener("fdai:data-mode-change", () => {

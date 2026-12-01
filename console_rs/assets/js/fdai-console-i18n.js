@@ -1294,7 +1294,7 @@
     ["전체 규칙", "All Rules"],
     ["수집 코퍼스", "Collected Corpus"],
     ["보안 규칙 전용", "Security Rules Only"],
-    ["구독 철통방어", "Subscription Shield"],
+    ["구독 보안 가드", "Subscription Security Guard"],
     ["승인 · 정책 차단", "Approval & Policy Blocks"],
     ["실행 · 롤백 복구", "Execution & Rollback Recovery"],
     ["원장 무결성", "Ledger Integrity"],
@@ -1708,7 +1708,7 @@
     [/^탐지\s*규칙\s*카탈로그\s*·\s*(.+)$/, (_, rest) => `Detection Rule Catalog · ${translateKoToEn(rest)}`],
     [/^보안\s*규칙\s*전용\s*\(([0-9,]+)건\)$/, (_, n) => `Security Rules Only (${n})`],
     [/^수집\s*코퍼스\s*\(([0-9,]+)건\)$/, (_, n) => `Collected Corpus (${n})`],
-    [/^구독\s*철통방어\s*\((\d+)건\s*·\s*절대\s*잠금\s*(\d+)종\)$/, (_, a, b) => `Subscription Shield (${a} · ${b} locked)`],
+    [/^구독\s*보안\s*가드\s*\((\d+)건\s*·\s*절대\s*잠금\s*(\d+)종\)$/, (_, a, b) => `Subscription Security Guard (${a} · ${b} locked)`],
     [/^전체\s*규칙\s*([0-9,]+)건\s*중\s*보안\s*규칙\s*([0-9,]+)건\s*\(([0-9.]+%)\)\s*·\s*감사일자\(KST\)\s*(\d{4}-\d{2}-\d{2})$/, (_, a, b, p, d) => `${b} of ${a} rules are security rules (${p}) · Audit Date (KST) ${d}`],
     [/^전체\s*([0-9,]+)건\s*중\s*([0-9.]+%)$/, (_, a, p) => `${p} of ${a} total`],
     [/^(.+?)\s*·\s*(\d+)문항$/, (_, name, n) => `${translateKoToEn(name)} · ${n} questions`],
@@ -2263,7 +2263,7 @@
       if (parsed && (parsed.lang === "en" || parsed.lang === "ko")) {
         return parsed.lang;
       }
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
     const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();
     return docLang === "en" || docLang.startsWith("en-") ? "en" : "ko";
   }
@@ -2537,7 +2537,7 @@
       );
       // Trigger canvas charts (dashboard telemetry, heatmaps, timelines) to repaint in the new locale.
       window.requestAnimationFrame(() => {
-        try { window.dispatchEvent(new Event("resize")); } catch (_e) {}
+        try { window.dispatchEvent(new Event("resize")); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
       });
     }
     return resolved;
@@ -2552,7 +2552,7 @@
         const cur = JSON.parse(localStorage.getItem(BROWSER_PREFS_KEY) || "{}");
         cur.lang = resolved;
         localStorage.setItem(BROWSER_PREFS_KEY, JSON.stringify(cur));
-      } catch (_e) {}
+      } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
     }
     return applyLocale(resolved, document);
   }
@@ -2656,11 +2656,11 @@
     if (lang === "en") {
       window.setTimeout(() => {
         applyLocale("en", document);
-        try { window.dispatchEvent(new Event("resize")); } catch (_e) {}
+        try { window.dispatchEvent(new Event("resize")); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
       }, 80);
       window.setTimeout(() => {
         applyLocale("en", document);
-        try { window.dispatchEvent(new Event("resize")); } catch (_e) {}
+        try { window.dispatchEvent(new Event("resize")); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
       }, 320);
     }
   }

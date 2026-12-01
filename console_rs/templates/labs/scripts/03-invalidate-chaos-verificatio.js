@@ -79,13 +79,80 @@
       }, 350);
     }
 
+    const CHAOS_NODE_LABELS = {
+      gateway: "에지 · 로드밸런서",
+      orders: "컴퓨트 · AKS 워크로드",
+      postgres: "데이터베이스 · 스토리지",
+      redis: "네트워크 · 캐시"
+    };
+
+    function renderChaosImpactPreview(scenarioKey) {
+      const key = scenarioKey || chaosScenarioEl?.value || "oom";
+      const eff = SAMPLE_CHAOS_EFFECTS[key] || SAMPLE_CHAOS_EFFECTS.oom;
+      if (!eff) return;
+      const nodeNames = Object.keys(eff.affected || {}).map((k) => CHAOS_NODE_LABELS[k] || k);
+      setTxt("slChaosImpactNodes", nodeNames.length ? `영향 노드 ${nodeNames.length}개 · ${nodeNames.join(", ")}` : "대상 노드 대기");
+      const sloHint = eff.slo2 && eff.slo2[2] ? eff.slo2[2] : (eff.slo1 && eff.slo1[2] ? eff.slo1[2] : "");
+      setTxt("slChaosImpactDetail", `예상 시연: ${eff.label} · ${sloHint} · 제안 조치: ${eff.action || "자동 복구"} (브라우저 시연 전용)`);
+    }
+
     chaosScenarioEl?.addEventListener("change", () => {
       if (isLabLiveMode()) return;
       const val = chaosScenarioEl.value || "oom";
+      renderChaosImpactPreview(val);
       if (getActivePanelId() === "aks-commerce") {
         setLabUrlParams({ chaos: val === "oom" ? null : val });
       }
       invalidateChaosVerification("장애 시나리오가 변경되었습니다. 안전을 위해 1단계 [사전 검증]을 다시 실행하세요.");
+    });
+
+    document.getElementById("slAksSignalCsvBtn")?.addEventListener("click", (ev) => {
+      exportTableToCsv("slAksSignalTable", "aks-signals", ev.currentTarget);
+    });
+    document.getElementById("slAksTransCsvBtn")?.addEventListener("click", (ev) => {
+      exportTableToCsv("slAksTransTable", "aks-transitions", ev.currentTarget);
+    });
+    document.getElementById("slAksTransJsonlBtn")?.addEventListener("click", (ev) => {
+      const nodeRecords = Array.from(document.querySelectorAll("#slAksTopo [data-topo-node]")).map((el) => ({
+        record_type: "aks_workload_node",
+        service_scenario: activeAksService || "order-fulfillment",
+        node: el.getAttribute("data-topo-node") || "",
+        title: el.querySelector("strong")?.textContent?.trim() || "",
+        status: el.querySelector("[data-node-badge]")?.textContent?.trim() || "미측정",
+        metric: el.querySelector("[data-node-metric]")?.textContent?.trim() || "미측정"
+      }));
+      const transRecords = Object.values(activeAksTransitionsMap || {}).map((it) => Object.assign({ record_type: "aks_state_transition" }, it));
+      labExportJsonl([...nodeRecords, ...transRecords], "aks-workloads", ev.currentTarget);
+    });
+    labAttachColumnPicker("slAksSignalTable", "slAksSignalColPickerBtn");
+    labAttachColumnPicker("slAksTransTable", "slAksTransColPickerBtn");
+
+    document.getElementById("slAksChecklistBtn")?.addEventListener("click", (ev) => {
+      const scenarioKey = chaosScenarioEl?.value || "oom";
+      const eff = SAMPLE_CHAOS_EFFECTS[scenarioKey] || SAMPLE_CHAOS_EFFECTS.oom;
+      const modeTag = isLabLiveMode() ? "Live 관측" : "Sample 시나리오";
+      labAddChecklistItem(
+        `[AKS 데모] ${activeAksService || "order-fulfillment"} 장애 대응 점검`,
+        `${modeTag} · ${eff ? eff.label : scenarioKey} · 자동 복구 300초 상한 확인`,
+        ev.currentTarget,
+        "aks-commerce"
+      );
+    });
+
+    document.getElementById("slChaosResetBtn")?.addEventListener("click", (ev) => {
+      if (isLabLiveMode()) {
+        toast("Live는 읽기 전용입니다. Sample 모드에서만 시나리오를 초기화할 수 있습니다.");
+        return;
+      }
+      if (chaosScenarioEl && Array.from(chaosScenarioEl.options).some((o) => o.value === "oom")) {
+        chaosScenarioEl.value = "oom";
+      }
+      if (getActivePanelId() === "aks-commerce") {
+        setLabUrlParams({ chaos: null });
+      }
+      invalidateChaosVerification("시나리오와 모의훈련 화면을 기본 기준선으로 초기화했습니다. 1단계 [사전 검증]부터 다시 시작할 수 있습니다.");
+      renderChaosImpactPreview("oom");
+      flashButtonMicroFeedback(ev.currentTarget, "초기화됨 ✓", 1200);
     });
 
     step1?.addEventListener("click", () => {
@@ -1008,15 +1075,68 @@
       list.replaceChildren(frag);
     }
 
+    let convFailFirst = false;
+
+    function setConvFailFirstMode(enabled, opts) {
+      convFailFirst = Boolean(enabled);
+      const btn = document.getElementById("slConvFailFirstBtn");
+      if (btn) {
+        btn.classList.toggle("is-active", convFailFirst);
+        btn.setAttribute("aria-pressed", String(convFailFirst));
+      }
+      if (!(opts && opts.skipUrl) && getActivePanelId() === "conversation-assurance") {
+        setLabUrlParams({ sort: convFailFirst ? "fail-first" : null });
+      }
+      if (!(opts && opts.skipFilter)) filterConv();
+    }
+
+    function applyConvFailFirstOrder() {
+      const tbody = document.querySelector("#slConvTable tbody");
+      if (!tbody) return;
+      const rows = Array.from(tbody.querySelectorAll("tr[data-conv-id]"));
+      if (rows.length < 2) return;
+      rows.forEach((r, idx) => {
+        if (!r.dataset.slOrigIdx) r.dataset.slOrigIdx = String(idx);
+      });
+      const rank = (v) => (v === "fail" ? 0 : ((v === "review" || v === "abstain") ? 1 : 2));
+      rows.sort((a, b) => {
+        if (convFailFirst) {
+          const d = rank(a.getAttribute("data-conv-verdict") || "") - rank(b.getAttribute("data-conv-verdict") || "");
+          if (d !== 0) return d;
+        }
+        return Number(a.dataset.slOrigIdx || 0) - Number(b.dataset.slOrigIdx || 0);
+      });
+      const frag = document.createDocumentFragment();
+      rows.forEach((r) => frag.appendChild(r));
+      tbody.replaceChildren(frag);
+    }
+
+    function syncConvVerdictChipsDom(verdict) {
+      const chipVal = verdict === "review" ? "abstain" : (["all", "pass", "fail", "abstain"].includes(verdict) ? verdict : "all");
+      document.querySelectorAll("#slConvVerdictChips [data-conv-chip]").forEach((btn) => {
+        const on = btn.getAttribute("data-conv-chip") === chipVal;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", String(on));
+      });
+    }
+
     function filterConv() {
       const q = (document.getElementById("slConvSearch")?.value || "").trim().toLowerCase();
       const v = document.getElementById("slConvFilter")?.value || "all";
+      syncConvVerdictChipsDom(v);
+      if (convFailFirst) applyConvFailFirstOrder();
       const rows = Array.from(document.querySelectorAll("#slConvTable tbody tr[data-conv-id]"));
       const matched = [];
       rows.forEach((tr) => {
         delete tr.dataset.slCapped;
-        const ok = (!q || (tr.textContent || "").toLowerCase().includes(q)) && (v === "all" || tr.getAttribute("data-conv-verdict") === v);
+        const rowVerdict = tr.getAttribute("data-conv-verdict") || "";
+        const verdictMatch = v === "all"
+          || rowVerdict === v
+          || ((v === "review" || v === "abstain") && (rowVerdict === "review" || rowVerdict === "abstain"));
+        const ok = (!q || (tr.textContent || "").toLowerCase().includes(q)) && verdictMatch;
         tr.hidden = !ok;
+        const titleCell = tr.children[0];
+        if (titleCell) labHighlightText(titleCell, ok ? q : "");
         if (ok) matched.push(tr);
       });
       const activeCnt = (q ? 1 : 0) + (v !== "all" ? 1 : 0);
@@ -1050,7 +1170,24 @@
     document.getElementById("slConvFilter")?.addEventListener("change", () => {
       tableExpandedState.conv = false;
       const v = document.getElementById("slConvFilter")?.value || "all";
+      syncConvVerdictChipsDom(v);
       if (getActivePanelId() === "conversation-assurance") setLabUrlParams({ verdict: v === "all" ? null : v });
+      filterConv();
+    });
+    document.getElementById("slConvVerdictChips")?.addEventListener("click", (ev) => {
+      const btn = ev.target instanceof Element ? ev.target.closest("[data-conv-chip]") : null;
+      if (!btn) return;
+      const chip = btn.getAttribute("data-conv-chip") || "all";
+      const selVal = chip === "abstain" ? "review" : chip;
+      const filterSel = document.getElementById("slConvFilter");
+      if (filterSel && Array.from(filterSel.options).some((o) => o.value === selVal)) {
+        filterSel.value = selVal;
+      }
+      syncConvVerdictChipsDom(chip);
+      tableExpandedState.conv = false;
+      if (getActivePanelId() === "conversation-assurance") {
+        setLabUrlParams({ verdict: chip === "all" ? null : chip });
+      }
       filterConv();
     });
     const resetConvFilters = () => {
@@ -1058,16 +1195,49 @@
       const s = document.getElementById("slConvSearch"), f = document.getElementById("slConvFilter");
       if (s) s.value = "";
       if (f) f.value = "all";
+      syncConvVerdictChipsDom("all");
       tableExpandedState.conv = false;
       if (getActivePanelId() === "conversation-assurance") setLabUrlParams({ verdict: null, q: null });
       filterConv();
       toast("대화 목록의 검색어와 필터를 초기화했습니다.");
     };
+    document.getElementById("slConvFailFirstBtn")?.addEventListener("click", () => {
+      setConvFailFirstMode(!convFailFirst);
+      if (!convFailFirst) applyConvFailFirstOrder();
+      toast(convFailFirst ? "실패 케이스 우선 정렬을 적용했습니다." : "기본 순서 정렬로 복원했습니다.");
+    });
     document.getElementById("slConvResetBtn")?.addEventListener("click", resetConvFilters);
     document.getElementById("slConvActiveFilterBtn")?.addEventListener("click", resetConvFilters);
     document.getElementById("slConvCsvBtn")?.addEventListener("click", (ev) => {
       exportTableToCsv("slConvTable", "conversation-assurance", ev.currentTarget);
     });
+    document.getElementById("slConvJsonlBtn")?.addEventListener("click", (ev) => {
+      const records = Object.entries(activeConvCasesMap || {}).map(([id, c]) => ({
+        case_id: id,
+        label: c.displayLabel || c.id || id,
+        agent: c.agentName || "",
+        verdict: c.badge || "",
+        meta: c.meta || "",
+        question: c.q || "",
+        rubric: c.r || []
+      }));
+      labExportJsonl(records.length ? records : "#slConvTable", "conversation-assurance", ev.currentTarget);
+    });
+    document.getElementById("slConvChecklistBtn")?.addEventListener("click", (ev) => {
+      const cases = Object.values(activeConvCasesMap || {});
+      const failedOrAbstain = cases.filter((c) => {
+        const b = String(c.badge || "");
+        return b.includes("실패") || b.includes("검토") || b.includes("기권") || c.cls === "tone-sec" || c.cls === "tone-sre";
+      });
+      const detail = failedOrAbstain.length > 0
+        ? `실패/검토 ${failedOrAbstain.length}건 우선 개선 (${failedOrAbstain.slice(0, 2).map((c) => c.displayLabel || c.id).join(", ")})`
+        : `전체 ${cases.length}건 대화 품질 경계 유지 점검`;
+      labAddChecklistItem("[대화 품질] 실패·검토 시나리오 점검", detail, ev.currentTarget, "conversation-assurance");
+    });
+    document.getElementById("slConvPrintBtn")?.addEventListener("click", () => {
+      labPrintView();
+    });
+    labAttachColumnPicker("slConvTable", "slConvColPickerBtn");
 
     let activeConvCasesMap = {};
 
@@ -1102,7 +1272,12 @@
       activeConvId = cid;
       const d = activeConvCasesMap[cid];
       setTxt("slConvDetailId", d.id);
-      setTxt("slConvDetailMeta", d.meta);
+      const convMetaEl = document.getElementById("slConvDetailMeta");
+      if (convMetaEl && d.recordedAt) {
+        labStampTzEl(convMetaEl, d.recordedAt, `${d.agentName || "Bragi"} · 평가 시각 `, "");
+      } else {
+        setTxt("slConvDetailMeta", d.meta);
+      }
       setBadge(document.getElementById("slConvDetailBadge"), d.cls, d.badge);
       setTxt("slConvQuestion", d.q);
       setTxt("slConvAgentLbl", d.agent);

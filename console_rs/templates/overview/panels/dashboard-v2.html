@@ -22,6 +22,10 @@
             <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="hex">육각 밀집 맵</button>
             <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="list">목록</button>
           </div>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovResChecklistBtn" aria-label="이상 리소스 체크리스트 추가" data-ut-title="이상 리소스 체크리스트 등록" data-ut-body="현재 선택되었거나 이상 상태인 리소스를 대응 런북 체크리스트에 원클릭 추가합니다.">체크리스트 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovResCopyJsonBtn" aria-label="리소스 현황 요약 JSON 복사" data-ut-title="리소스 요약 JSON 복사 (시크릿 자동 마스킹)" data-ut-body="현재 필터 조건의 리소스 요약 JSON을 클립보드에 안전하게 복사합니다.">JSON 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovResJsonlBtn" aria-label="리소스 목록 JSONL 내보내기" data-ut-title="리소스 JSONL 내보내기 (조회 전용)" data-ut-body="현재 필터 조건의 리소스 목록을 줄 단위 JSONL 파일로 내려받습니다.">JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovResCsvQuickBtn" aria-label="리소스 목록 CSV 내보내기" data-ut-title="리소스 CSV 내보내기 (조회 전용)" data-ut-body="현재 필터 조건의 리소스 목록을 CSV 파일로 내려받습니다.">CSV 내보내기</button>
           <div class="cs-action-menu" data-no-float-open>
             <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn aria-haspopup="menu" aria-expanded="false" data-ut-title="목록 보기 · 내보내기 작업 (조회 전용)" data-ut-body="CSV 내보내기, 그룹 펼치기/접기, 필터 초기화 등 읽기 전용 화면 도구를 엽니다.">작업 ▾</button>
             <div class="cs-action-menu-pop" role="menu" hidden>
@@ -45,6 +49,17 @@
           <button type="button" class="seg-btn" aria-pressed="false" data-res-lens="observation">관측 신선도</button>
         </div>
         <span class="cs-status-inline" id="ovResLensBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>렌즈: 리소스 종합 상태</span></span>
+      </div>
+
+      <!-- Quick Resource Type Filter Chips -->
+      <div class="toolbar-inline" role="group" aria-label="리소스 유형 빠른 필터" id="ovResTypeChips" data-no-float-open style="flex-wrap:wrap;gap:6px">
+        <button type="button" class="seg-btn is-active" aria-pressed="true" data-res-type-chip="all">전체 유형</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="aks">Kubernetes (AKS)</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="db">데이터베이스 · 캐시</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="network">네트워크 · 방화벽</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="security">보안 · Key Vault</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="storage">스토리지 · 디스크</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="telemetry">모니터링 · 수집기</button>
       </div>
 
       <!-- Subscription / Type / Status / Search Filters -->
@@ -74,7 +89,7 @@
         </select>
         <div class="search-wrap">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="ovResSearch" placeholder="리소스명, 그룹, 유형 검색..." aria-label="리소스 검색">
+          <input type="search" class="cs-input search-input" id="ovResSearch" maxlength="200" placeholder="리소스명, 그룹, 유형 검색..." aria-label="리소스 검색" autocomplete="off" spellcheck="false">
           <button type="button" class="search-clear" id="ovResSearchClear" aria-label="리소스 검색어 지우기" hidden>×</button>
         </div>
         <button type="button" class="ov-active-filter-chip" id="ovResActiveFilterChip" hidden data-ut-title="적용 중인 필터 초기화 (되돌리기 지원)" data-ut-body="현재 적용된 구독·유형·상태·검색어 필터를 모두 해제합니다. 8초 내 되돌리기 버튼으로 복구할 수 있습니다.">필터 0개 · 초기화 ×</button>
@@ -97,6 +112,16 @@
       <div id="ovResHexPane" hidden></div>
       <!-- View 3: Resource List Table -->
       <div id="ovResListPane" class="table-wrap" hidden></div>
+      <div class="cs-empty-state" id="ovResEmptyRecovery" role="status" aria-live="polite" hidden>
+        <div class="cs-empty-state-head">
+          <h4 class="cs-empty-state-title">현재 필터 조건과 일치하는 리소스가 없습니다</h4>
+          <span class="cs-badge"><span class="cs-dot"></span>0건 일치</span>
+        </div>
+        <p class="cs-empty-state-desc">구독, 리소스 유형, 상태 또는 검색어 조건을 완화하면 관측 리소스를 다시 확인할 수 있습니다.</p>
+        <div class="cs-empty-state-actions">
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovResEmptyResetBtn">필터 초기화</button>
+        </div>
+      </div>
 
       <!-- Uncollected Recovery CTA (flat hairline subpanel, zero double card) -->
       <div class="cs-subpanel" role="note" data-no-float-open>
@@ -116,7 +141,7 @@
     <!-- Sticky Right 6-Axis Inspector (flattened subpanels, zero nested card borders, non-blocking scrim) -->
     <aside class="ov-inspector-card cs-sticky-inspector" aria-label="6축 리소스 기록 상태 인스펙터" id="ovResInspector" data-float-scrim="none">
       <div class="ov-icon-row">
-        <img class="ov-az-ico-lg" id="ovInspIcon" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true">
+        <img class="ov-az-ico-lg" id="ovInspIcon" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true" loading="lazy" decoding="async">
         <div class="ov-res-chip-copy">
           <h3 class="card-title" id="ovInspName">prod-aks-02</h3>
           <span class="ov-res-chip-meta cell-mono" id="ovInspType">Microsoft.ContainerService/managedClusters</span>

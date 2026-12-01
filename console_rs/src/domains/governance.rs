@@ -520,7 +520,7 @@ fn mutation_idempotency_key(headers: &HeaderMap, prefix: &str) -> String {
 #[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_GOVERNANCE;
 
-const PANELS: [&str; 14] = [
+const PANELS: [&str; 15] = [
     "rules",
     "trust-routing",
     "ontology",
@@ -530,6 +530,7 @@ const PANELS: [&str; 14] = [
     "promotion-gates",
     "change-policies",
     "workflow-builder",
+    "automation-blueprints",
     "knowledge",
     "github",
     "gitlab",
@@ -4325,9 +4326,9 @@ mod tests {
     }
 
     #[test]
-    fn governance_panel_manifest_has_exact_14_panels() {
+    fn governance_panel_manifest_has_exact_15_panels() {
         let ids = panel_ids();
-        assert_eq!(ids.len(), 14);
+        assert_eq!(ids.len(), 15);
         for required in [
             "rules",
             "trust-routing",
@@ -4338,6 +4339,7 @@ mod tests {
             "promotion-gates",
             "change-policies",
             "workflow-builder",
+            "automation-blueprints",
             "knowledge",
             "github",
             "gitlab",

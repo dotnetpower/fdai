@@ -1132,15 +1132,17 @@
               const lbl = mkEl("label", {
                 style: "display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--cs-hairline);border-radius:3px;background:var(--cs-bg);font-size:12.5px;line-height:1.45;cursor:pointer"
               });
+              const choiceLabel = isEn ? (ch.title_en || ch.title_ko || ch.code) : (ch.title_ko || ch.title_en || ch.code);
               const inp = mkEl("input", {
                 type: inputType,
                 name: groupName,
                 value: String(ch.code || ""),
+                "aria-label": String(choiceLabel || ch.code || ""),
                 style: "margin-top:3px;flex:0 0 auto"
               });
               if (savedChoices.has(String(ch.code || ""))) inp.checked = true;
               lbl.appendChild(inp);
-              lbl.appendChild(mkEl("span", null, isEn ? (ch.title_en || ch.title_ko || ch.code) : (ch.title_ko || ch.title_en || ch.code)));
+              lbl.appendChild(mkEl("span", null, choiceLabel));
               ivChoicesEl.appendChild(lbl);
             });
           }
@@ -1309,6 +1311,105 @@
       if (typeof syncRuleQuickChipsAndFilterBadge === "function") {
         syncRuleQuickChipsAndFilterBadge();
       }
+      const sevSelEl = document.getElementById("govRuleSev");
+      if (sevSelEl && sevSelEl.options.length >= 5) {
+        const hasLoadedRules = RULES.length > 0 || rulesSourceMode !== "live";
+        if (hasLoadedRules) {
+          const sevCounts = { "긴급": 0, "높음": 0, "보통": 0, "낮음": 0 };
+          RULES.forEach((r) => {
+            if (Object.prototype.hasOwnProperty.call(sevCounts, r.severity)) sevCounts[r.severity] += 1;
+          });
+          sevSelEl.options[0].textContent = `심각도: 전체 (${RULES.length})`;
+          sevSelEl.options[1].textContent = `긴급 (Critical · ${sevCounts["긴급"]})`;
+          sevSelEl.options[2].textContent = `높음 (High · ${sevCounts["높음"]})`;
+          sevSelEl.options[3].textContent = `보통 (Medium · ${sevCounts["보통"]})`;
+          sevSelEl.options[4].textContent = `낮음 (Low · ${sevCounts["낮음"]})`;
+        } else {
+          sevSelEl.options[0].textContent = "심각도: 전체";
+          sevSelEl.options[1].textContent = "긴급 (Critical)";
+          sevSelEl.options[2].textContent = "높음 (High)";
+          sevSelEl.options[3].textContent = "보통 (Medium)";
+          sevSelEl.options[4].textContent = "낮음 (Low)";
+        }
+      }
+      const copyJsonBtn = document.getElementById("inspRuleCopyJsonBtn");
+      if (copyJsonBtn && !copyJsonBtn.dataset.govJsonWired) {
+        copyJsonBtn.dataset.govJsonWired = "1";
+        copyJsonBtn.addEventListener("click", () => {
+          const curRule = RULES.find((r) => r.id === selectedRuleId) || RULES[0] || null;
+          if (!curRule) return;
+          govCopyJsonSafe({
+            rule_id: curRule.id,
+            title: curRule.title,
+            category: curRule.category,
+            severity: curRule.severity,
+            source: curRule.source,
+            resource_type: curRule.resLabel,
+            enabled: curRule.enabled,
+            mode: curRule.mode,
+            mandatory_active: Boolean(curRule.mandatoryActive),
+            summary: curRule.summary || ""
+          }, "규칙 정책 JSON", copyJsonBtn);
+        });
+      }
+      const ruleChkBtn = document.getElementById("inspRuleChecklistBtn");
+      if (ruleChkBtn && !ruleChkBtn.dataset.govChkWired) {
+        ruleChkBtn.dataset.govChkWired = "1";
+        ruleChkBtn.addEventListener("click", () => {
+          const curRule = RULES.find((r) => r.id === selectedRuleId) || RULES[0] || null;
+          if (!curRule) return;
+          govAddChecklistItem(
+            `[규칙 점검] ${curRule.id} · ${curRule.titleKo || curRule.title}`,
+            { rule_id: curRule.id, severity: curRule.severity, mode: curRule.mode, findings_24h: curRule.findings24h ?? null },
+            ruleChkBtn
+          );
+        });
+      }
+      govAttachColumnPicker("tbl-rules", "govRulesColPickerHost", "fdai:gov:cols:rules");
+      const saveRulesViewBtn = document.getElementById("govRulesSaveViewBtn");
+      if (saveRulesViewBtn && !saveRulesViewBtn.dataset.govSaveViewWired) {
+        saveRulesViewBtn.dataset.govSaveViewWired = "1";
+        saveRulesViewBtn.addEventListener("click", () => {
+          const curTitle = document.getElementById("govRulesCenterTitle")?.textContent || "운영 규칙 보기";
+          govSaveCurrentView("governance:rules", curTitle, saveRulesViewBtn);
+        });
+      }
+      const rulesJsonlBtn = document.getElementById("govRulesJsonlBtn");
+      if (rulesJsonlBtn && !rulesJsonlBtn.dataset.govJsonlWired) {
+        rulesJsonlBtn.dataset.govJsonlWired = "1";
+        rulesJsonlBtn.addEventListener("click", () => {
+          const recs = RULES.map((r) => ({
+            rule_id: r.id,
+            title: r.titleKo || r.title,
+            category: r.category,
+            severity: r.severity,
+            source: r.source,
+            resource_type: r.resLabel,
+            enabled: Boolean(r.enabled),
+            mode: r.mode,
+            mandatory_active: Boolean(r.mandatoryActive),
+            findings_24h: r.findings24h ?? null
+          }));
+          govExportJsonlSafe(recs, "governance-rules.jsonl", rulesJsonlBtn);
+        });
+      }
+      const rulesBriefBtn = document.getElementById("govRulesBriefBtn");
+      if (rulesBriefBtn && !rulesBriefBtn.dataset.govBriefWired) {
+        rulesBriefBtn.dataset.govBriefWired = "1";
+        rulesBriefBtn.addEventListener("click", () => {
+          const enabledCnt = RULES.filter((r) => r.enabled).length;
+          const activeRate = RULES.length > 0 ? govFormatPercent((enabledCnt / RULES.length) * 100, 1) : "미측정";
+          const critCnt = RULES.filter((r) => r.severity === "긴급").length;
+          const highCnt = RULES.filter((r) => r.severity === "높음").length;
+          const md = [
+            `## 운영 규칙 요약 브리핑 (${document.getElementById("govRulesCenterTitle")?.textContent || "전체 규칙"})`,
+            `- 로드된 규칙: ${govFormatNumber(RULES.length)}건 (활성 ${govFormatNumber(enabledCnt)}건 · 활성/준수율 ${activeRate})`,
+            `- 심각도 분포: 긴급(Critical) ${govFormatNumber(critCnt)}건 · 높음(High) ${govFormatNumber(highCnt)}건`,
+            `- 모드 구분: ${rulesSourceMode === "live" ? "Live 실측 원장" : "Sample 표본"}`
+          ].join("\n");
+          govCopyMarkdownSafe(md, "운영 규칙 요약 브리핑", rulesBriefBtn);
+        });
+      }
 
       const totalDisplay = rulesSourceMode === "live"
         ? (rulesLiveTotal != null ? rulesLiveTotal : RULES.length)
@@ -1387,7 +1488,9 @@
           tabindex: "0"
         });
         const tdTitle = mkEl("td");
-        tdTitle.appendChild(mkEl("span", { className: "gov-rule-title" }, r.titleKo || r.title));
+        const titleSpan = mkEl("span", { className: "gov-rule-title" });
+        govHighlightInto(titleSpan, r.titleKo || r.title, q);
+        tdTitle.appendChild(titleSpan);
         const subId = mkEl("span", { className: "gov-rule-id", title: String(r.id || "") });
         const humanRuleSub = (rawId, rawRes) => {
           const s = String(rawId || "").trim();

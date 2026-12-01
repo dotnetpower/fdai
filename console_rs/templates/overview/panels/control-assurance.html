@@ -6,6 +6,8 @@
       <strong>필수 결정론적 안전 가드 4/4 통과 · 안전 정책 위반 0건 · 승인 요청 12건 검토 대기</strong>
     </div>
     <div class="toolbar-inline">
+      <button type="button" class="cs-btn cs-btn-sm" id="ovCtrlChecklistBtn" aria-label="미충족 통제 항목 체크리스트 등록" data-ut-title="미충족 통제 체크리스트 추가" data-ut-body="임계치 미충족·추적 중 안전 통제 항목을 런북 체크리스트에 원클릭 등록합니다.">체크리스트 추가</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="ovCtrlScratchpadBtn" aria-label="통제 요약 메모장 스냅샷 추가" data-ut-title="통제 요약 메모장 추가" data-ut-body="안전 통제 현황과 6대 가드 평가 요약을 운영자 메모장에 스냅샷으로 추가합니다.">메모장 추가</button>
       <a class="cs-btn cs-btn-sm cs-btn-accent" href="/operations/hil-queue">승인 요청 검토하기 →</a>
       <a class="cs-btn cs-btn-sm" href="/governance/promotion-gates">자동화 적용 심사 →</a>
     </div>
@@ -45,7 +47,15 @@
           <h3 class="card-title">6대 결정론적 안전 가드 임계값 매트릭스</h3>
           <p class="card-desc">가드 행을 클릭하면 실측 근거와 기술 상세를 드로어로 확인할 수 있습니다.</p>
         </div>
-        <span class="cs-status-inline" id="ovCtrlGuardMeta"><span class="cs-dot" style="background:var(--sig-live)"></span><span>미측정 1건 분리</span></span>
+        <div class="toolbar-inline">
+          <div class="search-wrap" style="min-width:170px">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" id="ovCtrlGuardSearch" maxlength="200" placeholder="통제 축 · 가드 검색 (Esc 초기화)..." aria-label="통제 축 및 안전 가드 검색" autocomplete="off" spellcheck="false">
+            <button type="button" class="search-clear" id="ovCtrlGuardSearchClear" aria-label="통제 축 검색어 지우기" hidden>×</button>
+          </div>
+          <button type="button" class="seg-btn" id="ovCtrlUnmetChip" aria-pressed="false" data-ut-title="미충족 항목만 보기" data-ut-body="임계치 미충족·추적 중·미측정 안전 가드만 필터링해 표시합니다.">미충족 항목만 보기</button>
+          <span class="cs-status-inline" id="ovCtrlGuardMeta" role="status" aria-live="polite"><span class="cs-dot" style="background:var(--sig-live)"></span><span>미측정 1건 분리</span></span>
+        </div>
       </div>
 
       <div class="ov-guard-list">
@@ -133,13 +143,13 @@
         <div class="ov-fact-list">
           <a class="ov-fact-link" href="/operations/hil-queue"><span>1. 담당자 승인 요청 대기</span><span class="cs-badge tone-human" id="ovCtrlHilCount">12건 →</span></a>
           <a class="ov-fact-link" href="/governance/promotion-gates"><span>2. 승격 심사 차단 항목</span><span class="cs-badge tone-sre">1건 →</span></a>
-          <button type="button" class="ov-fact-link" data-drawer-item-id="guard:unattributed_effect_guard" data-drawer-title="미귀속 상태 변경 2건" data-drawer-meta="미귀속 변경 추적 · 추적 중" data-drawer-facts="상태|추적 중 (97.2%);임계치|>= 98.0%;미귀속 건수|2건;담당|Saga(감사 기록)" data-drawer-body="귀속 정보가 누락된 변경 이벤트 2건을 감사 기록과 대조해 보강 중입니다." data-drawer-href="/evidence/audit" data-drawer-href-label="감사 로그에서 추적 →"><span>3. 미귀속 변경 재검증</span><span class="cs-badge tone-sre">2건</span></button>
+          <button type="button" class="ov-fact-link" data-drawer-item-id="guard:unattributed_effect_guard:sidebar" data-drawer-title="미귀속 상태 변경 2건" data-drawer-meta="미귀속 변경 추적 · 추적 중" data-drawer-facts="상태|추적 중 (97.2%);임계치|>= 98.0%;미귀속 건수|2건;담당|Saga(감사 기록)" data-drawer-body="귀속 정보가 누락된 변경 이벤트 2건을 감사 기록과 대조해 보강 중입니다." data-drawer-href="/evidence/audit" data-drawer-href-label="감사 로그에서 추적 →"><span>3. 미귀속 변경 재검증</span><span class="cs-badge tone-sre">2건</span></button>
         </div>
       </div>
 
       <div class="ov-inspector-card">
         <div class="insp-title">
-          <span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/loki.svg" alt="" aria-hidden="true"><span>카오스 복원력 검증 (Loki)</span></span>
+          <span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/loki.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>카오스 복원력 검증 (Loki)</span></span>
         </div>
         <div class="insp-kv"><span>최근 14일 실험</span><strong>8건</strong></div>
         <div class="insp-kv"><span>롤백 검증 완료</span><strong>8 / 8 (100%)</strong></div>

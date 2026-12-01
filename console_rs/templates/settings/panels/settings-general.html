@@ -5,7 +5,10 @@
                     <h3 class="card-title">일반 설정</h3>
                     <p class="card-desc">브라우저 표시 환경과 계정별 응답 선호·브리핑 구독을 분리해 관리합니다.</p>
                   </div>
-                  <span class="cs-status-inline tone-live" id="slGeneralStatusBadge"><span class="cs-dot"></span>편집 가능</span>
+                  <div class="toolbar-inline">
+                    <button type="button" class="cs-btn cs-btn-sm" id="slGeneralCopyJsonBtn" aria-label="현재 표시 환경설정 JSON 복사">설정 JSON 복사</button>
+                    <span class="cs-status-inline tone-live" id="slGeneralStatusBadge"><span class="cs-dot"></span>편집 가능</span>
+                  </div>
                 </div>
                 <div class="settings-group" data-sl-section="general:display">
                   <div class="card-head">
@@ -16,10 +19,67 @@
                     </div>
                   </div>
                   <div class="settings-row" data-sl-item-id="general:theme">
-                    <div><strong>화면 테마</strong><div class="wb-item-sub">라이트 또는 다크 화면 테마를 즉시 전환합니다.</div></div>
+                    <div><strong>화면 테마</strong><div class="wb-item-sub">라이트, 다크 또는 시스템 화면 테마를 즉시 전환합니다.</div></div>
                     <div class="seg-group" role="group" aria-label="테마 선택">
                       <button type="button" class="seg-btn is-active" data-sl-theme="light">라이트</button>
                       <button type="button" class="seg-btn" data-sl-theme="dark">다크</button>
+                      <button type="button" class="seg-btn" data-sl-theme="system">시스템</button>
+                    </div>
+                  </div>
+                  <div class="settings-row" data-sl-item-id="general:density">
+                    <div><strong>보기 밀도</strong><div class="wb-item-sub">카드와 테이블의 행 간격을 기본 또는 조밀 모드로 전환합니다.</div></div>
+                    <div class="seg-group" role="group" aria-label="보기 밀도 선택">
+                      <button type="button" class="seg-btn is-active" data-sl-density="comfortable">기본</button>
+                      <button type="button" class="seg-btn" data-sl-density="compact">조밀</button>
+                    </div>
+                  </div>
+                  <div class="settings-row" data-sl-item-id="general:font-scale">
+                    <div><strong>폰트 스케일</strong><div class="wb-item-sub">콘솔 전체 본문과 표의 글꼴 크기를 즉시 확대·복원합니다.</div></div>
+                    <div class="seg-group" role="group" aria-label="폰트 스케일 선택">
+                      <button type="button" class="seg-btn is-active" data-sl-font-scale="100">100%</button>
+                      <button type="button" class="seg-btn" data-sl-font-scale="110">110%</button>
+                      <button type="button" class="seg-btn" data-sl-font-scale="120">120%</button>
+                    </div>
+                  </div>
+                  <div class="settings-row" data-sl-item-id="general:contrast">
+                    <div><strong>고대비 모드</strong><div class="wb-item-sub">경계선과 텍스트 대비를 높여 가독성을 강화합니다.</div></div>
+                    <div class="seg-group" role="group" aria-label="고대비 모드 선택">
+                      <button type="button" class="seg-btn is-active" data-sl-contrast="standard">표준</button>
+                      <button type="button" class="seg-btn" data-sl-contrast="high">고대비</button>
+                    </div>
+                  </div>
+                  <div class="settings-row" data-sl-item-id="general:display-timezone">
+                    <div><strong>표시 시간대</strong><div class="wb-item-sub">점검·배포·전송·감사 시각을 KST 또는 UTC 기준으로 즉시 전환합니다.</div></div>
+                    <div class="seg-group" role="group" aria-label="표시 시간대 선택">
+                      <button type="button" class="seg-btn is-active" data-sl-tz-mode="Asia/Seoul">KST (Asia/Seoul)</button>
+                      <button type="button" class="seg-btn" data-sl-tz-mode="UTC">UTC</button>
+                    </div>
+                  </div>
+                  <div class="settings-row" data-sl-item-id="general:refresh-interval">
+                    <div><strong>자동 새로고침 주기</strong><div class="wb-item-sub">실시간 조회 패널의 자동 갱신 주기를 조정하거나 일시정지합니다.</div></div>
+                    <div class="seg-group" role="group" aria-label="자동 새로고침 주기 선택">
+                      <button type="button" class="seg-btn" data-sl-refresh-sec="15">15s</button>
+                      <button type="button" class="seg-btn is-active" data-sl-refresh-sec="30">30s</button>
+                      <button type="button" class="seg-btn" data-sl-refresh-sec="60">60s</button>
+                      <button type="button" class="seg-btn" data-sl-refresh-sec="0">일시정지</button>
+                    </div>
+                  </div>
+                  <div class="settings-row" data-sl-item-id="general:workspace-profile">
+                    <div><strong>워크스페이스 환경설정 백업 · 가져오기</strong><div class="wb-item-sub">현재 브라우저 표시 환경설정 프로파일을 JSON 파일로 백업하거나 복원합니다.</div></div>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGeneralExportProfileBtn" aria-label="워크스페이스 환경설정 백업 (.json)">환경설정 백업 (.json)</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGeneralImportProfileBtn" aria-label="워크스페이스 환경설정 가져오기">환경설정 가져오기</button>
+                      <input type="file" id="slGeneralImportProfileFile" accept="application/json,.json" hidden aria-label="환경설정 JSON 파일 선택">
+                    </div>
+                  </div>
+                  <div class="settings-row" data-sl-item-id="general:storage-doctor">
+                    <div>
+                      <strong>브라우저 스토리지 진단 · 임시 캐시 정리</strong>
+                      <div class="wb-item-sub" id="slStorageDoctorSummary" role="status" aria-live="polite">로컬 스토리지 사용량과 임시 캐시 상태를 점검합니다.</div>
+                    </div>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn cs-btn-sm" id="slStorageDoctorScanBtn" aria-label="브라우저 스토리지 진단 실행">스토리지 진단</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slStorageDoctorCleanBtn" aria-label="브라우저 임시 캐시 정리">임시 캐시 정리</button>
                     </div>
                   </div>
                   <div class="settings-row" data-sl-item-id="general:locale">

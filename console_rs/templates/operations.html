@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/assets/fdai-console-shared.css">
   <style>
 /* @include: operations/style.css */
+/* @include: components/code-security-workbench.css */
   </style>
 </head>
 <body data-domain="operations" data-domain-label="운영" data-open-chat-default="false">
@@ -58,21 +59,12 @@
           <nav class="hub-tabs" role="tablist" aria-label="운영 메뉴 허브">
             <button type="button" role="tab" class="hub-tab is-active" aria-selected="true" data-hub-trigger="live"><span>실시간 모니터링</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="incidents"><span>장애 대응</span><span class="cs-badge tone-sre" id="hubBadgeIncidents" aria-label="진행 중 3건">3</span></button>
-            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="code-security"><span>코드 보안</span><span class="cs-badge tone-sec" id="hubBadgeCodeSecurity" aria-label="치명·높음 4건">4</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="hil-queue"><span>승인 요청</span><span class="cs-badge tone-human" id="hubBadgeHilQueue" aria-label="대기 중 3건">3</span></button>
+            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="code-security"><span>보안 · 취약점</span><span class="cs-badge tone-sec" id="hubBadgeCodeSecurity" aria-label="치명·높음 4건">4</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="workflow-apps"><span>자동화 실행</span></button>
-            <span class="hub-tabs-sep" aria-hidden="true"></span>
-            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="provision"><span>배포 관리</span><span class="tab-count" aria-label="하위 메뉴 3개">3</span></button>
-            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="onboarding"><span>초기 설정</span></button>
+            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="change-requests"><span>변경 관리</span></button>
+            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="alert-quality"><span>알림 · 탐지 품질</span></button>
           </nav>
-
-          <div class="subtab-bar" data-subtab-group="provision" hidden>
-            <div class="seg-group" role="tablist" aria-label="배포 · 변경 관리 하위 탭">
-              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="provision" data-hub-owner="provision" data-panel-title="배포 관리">배포 관리</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="change-requests" data-hub-owner="provision" data-panel-title="변경 요청 관리">변경 요청 관리</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="change-calendar" data-hub-owner="provision" data-panel-title="변경 캘린더 · 프리즈">변경 캘린더 · 프리즈</button>
-            </div>
-          </div>
 
           <div class="subtab-bar" data-subtab-group="live">
             <div class="seg-group" role="tablist" aria-label="실시간 모니터링 하위 탭">
@@ -81,28 +73,30 @@
             </div>
           </div>
           <div class="subtab-bar" data-subtab-group="code-security" hidden>
-            <div class="seg-group" role="tablist" aria-label="코드 보안 하위 탭">
+            <div class="seg-group" role="tablist" aria-label="보안 · 취약점 하위 탭">
               <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="code-security" data-hub-owner="code-security" data-panel-title="코드 보안">코드 보안</button>
               <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="vulnerability-risk" data-hub-owner="code-security" data-panel-title="취약점 · 위험 예측">취약점 · 위험 예측</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="configuration-baselines" data-hub-owner="code-security" data-panel-title="설정 기준 관리">설정 기준 관리</button>
-            </div>
-          </div>
-          <div class="subtab-bar" data-subtab-group="hil-queue" hidden>
-            <div class="seg-group" role="tablist" aria-label="승인 및 알림 품질 하위 탭">
-              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="hil-queue" data-hub-owner="hil-queue" data-panel-title="승인 요청">승인 요청</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="alert-quality" data-hub-owner="hil-queue" data-panel-title="알림 품질">알림 품질</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="detection-readiness" data-hub-owner="hil-queue" data-panel-title="탐지 커버리지">탐지 커버리지</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="conversation-delivery" data-hub-owner="hil-queue" data-panel-title="알림 전송 이력">알림 전송 이력</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="configuration-baselines" data-hub-owner="code-security" data-panel-title="설정 기준선">설정 기준선</button>
             </div>
           </div>
           <div class="subtab-bar" data-subtab-group="workflow-apps" hidden>
             <div class="seg-group" role="tablist" aria-label="자동화 실행 하위 탭">
               <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="workflow-apps" data-hub-owner="workflow-apps" data-panel-title="자동화 실행">자동화 실행</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="automation-blueprints" data-hub-owner="workflow-apps" data-panel-title="자동화 템플릿">자동화 템플릿</button>
               <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="processes" data-hub-owner="workflow-apps" data-panel-title="실행 중인 작업">실행 중인 작업</button>
               <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="scheduler-runs" data-hub-owner="workflow-apps" data-panel-title="정기 작업 이력">정기 작업 이력</button>
               <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="background-tasks" data-hub-owner="workflow-apps" data-panel-title="백그라운드 작업">백그라운드 작업</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="scheduled-continuations" data-hub-owner="workflow-apps" data-panel-title="예약된 후속 점검">예약된 후속 점검</button>
+            </div>
+          </div>
+          <div class="subtab-bar" data-subtab-group="change-requests" hidden>
+            <div class="seg-group" role="tablist" aria-label="변경 관리 하위 탭">
+              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="change-requests" data-hub-owner="change-requests" data-panel-title="변경 요청 관리">변경 요청 관리</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="change-calendar" data-hub-owner="change-requests" data-panel-title="변경 캘린더 · 프리즈">변경 캘린더 · 프리즈</button>
+            </div>
+          </div>
+          <div class="subtab-bar" data-subtab-group="alert-quality" hidden>
+            <div class="seg-group" role="tablist" aria-label="알림 · 탐지 품질 하위 탭">
+              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="alert-quality" data-hub-owner="alert-quality" data-panel-title="알림 품질">알림 품질</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="detection-readiness" data-hub-owner="alert-quality" data-panel-title="탐지 커버리지">탐지 커버리지</button>
             </div>
           </div>
 
@@ -133,35 +127,10 @@
           <!-- ==================== 8. DETECTION-READINESS (탐지 커버리지 매트릭스) ==================== -->
 <!-- @include: operations/panels/detection-readiness.html -->
 
-          <!-- ==================== 9. CONVERSATION-DELIVERY (알림 전송 이력) ==================== -->
-<!-- @include: operations/panels/conversation-delivery.html -->
-
-          <!-- ==================== 10. WORKFLOW-APPS (자동화 실행: 칸반 ↔ 스케줄) ==================== -->
+          <!-- ==================== 9. WORKFLOW-APPS (자동화 실행: 칸반 ↔ 스케줄) ==================== -->
 <!-- @include: operations/panels/workflow-apps.html -->
 
-          <!-- ==================== 11. AUTOMATION-BLUEPRINTS (자동화 템플릿 카탈로그) ==================== -->
-          <section class="panel-view" data-panel-id="automation-blueprints" data-hub-root="workflow-apps" data-panel-title="자동화 템플릿" data-panel-summary="검증된 자동화 템플릿 카드 카탈로그, 격리 프로필 및 추정 비용 확인" hidden>
-            <div class="ops-inline-bar" style="justify-content:space-between;gap:10px 16px">
-              <div>
-                <h3 class="card-title" style="margin:0">자동화 템플릿 · 승격 후보 카탈로그</h3>
-                <p class="card-desc" style="margin:2px 0 0">반복 운영 패턴에서 도출된 자동화 후보입니다. 모의 실행 (Shadow) 검증과 승인 후에만 승격됩니다.</p>
-              </div>
-              <div class="toolbar-inline" style="flex-wrap:wrap">
-                <div class="search-wrap" style="min-width:210px">
-                  <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                  <input type="search" class="cs-input search-input" style="width:100%" id="bpSearchInput" placeholder="템플릿 의도, 허용 도구 검색..." aria-label="자동화 템플릿 검색">
-                </div>
-                <select class="cs-select" id="bpStateFilter" aria-label="템플릿 상태 필터">
-                  <option value="all">상태: 전체 (4)</option>
-                  <option value="materialized">승격 완료 (2)</option>
-                  <option value="draft">초안 · 모의 실행 (2)</option>
-                </select>
-              </div>
-            </div>
-            <div class="ops-card-grid-3" id="bpCardGrid"></div>
-          </section>
-
-          <!-- ==================== 12. PROCESSES (실행 중인 작업: 실행 DAG + 조사·계획실) ==================== -->
+          <!-- ==================== 10. PROCESSES (실행 중인 작업: 실행 DAG + 조사·계획실) ==================== -->
           <section class="panel-view" data-panel-id="processes" data-hub-root="workflow-apps" data-panel-title="실행 중인 작업" data-panel-summary="장기 운영 프로세스 인스턴스의 5단계 실행 흐름(DAG), 조사실 예산 및 계획실 후보 비교" hidden>
             <section class="split-2to1" aria-label="실행 중인 작업 목록 및 실행 DAG">
               <div class="surface-card">
@@ -193,6 +162,8 @@
                 <option value="local-analyzer">local-analyzer</option>
                 <option value="observation-campaign">observation-campaign</option>
               </select>
+              <button type="button" class="wb-chip" id="schedFailedOnlyBtn" aria-pressed="false" data-sched-failed-only="false">실패 · 지연만</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="schedExportJsonlBtn" data-no-float-open="true">JSONL 내보내기</button>
               <span class="cs-badge tone-live" id="schedSourceBadge"><span class="cs-dot"></span>출처: postgres-scheduler · 저장소: 영구(Durable)</span>
               <span class="ops-muted" id="schedMetricsSummary">발행 성공률 98.4% · 중앙 완료 1.2s · p95 4.8s</span>
             </div>
@@ -213,44 +184,15 @@
           <!-- ==================== 14. BACKGROUND-TASKS (백그라운드 작업) ==================== -->
 <!-- @include: operations/panels/background-tasks.html -->
 
-          <!-- ==================== 15. SCHEDULED-CONTINUATIONS (예약된 후속 점검) ==================== -->
-          <section class="panel-view" data-panel-id="scheduled-continuations" data-hub-root="workflow-apps" data-panel-title="예약된 후속 점검" data-panel-summary="승인 조치 후 효과 재검증 예약, 만료 시각 및 SHA-256 결과 다이제스트 추적" hidden>
-            <div class="surface-card">
-              <div class="card-head">
-                <div>
-                  <h3 class="card-title">예약된 후속 점검 앵커</h3>
-                  <p class="card-desc" id="contFilterSummary">조치 완료 후 재발 여부를 독립 관측으로 재검증하며, 만료된 예약은 자동 회수됩니다.</p>
-                </div>
-                <div class="wb-filter-chips" id="contFilterChips" role="group" aria-label="후속 점검 상태 필터">
-                  <button type="button" class="wb-chip is-active" aria-pressed="true" data-cont-state="all">전체 (4)</button>
-                  <button type="button" class="wb-chip" aria-pressed="false" data-cont-state="active">예약 활성 (3)</button>
-                  <button type="button" class="wb-chip" aria-pressed="false" data-cont-state="expired">만료 회수 (1)</button>
-                </div>
-              </div>
-              <div class="table-wrap">
-                <table class="cs-table" id="contTable" data-sortable>
-                  <thead><tr><th data-sort-key="id">앵커 ID · 작업</th><th data-sort-key="scope">관측 범위 · 원점</th><th data-sort-key="state">상태</th><th data-sort-key="expires">만료 예정</th><th data-sort-key="digest">결과 다이제스트</th><th>상세</th></tr></thead>
-                  <tbody id="contTableBody"></tbody>
-                </table>
-              </div>
-            </div>
-          </section>
-
-          <!-- ==================== 16. PROVISION (배포 관리: 3대 배포 경로 + 2:1 위자드) ==================== -->
-<!-- @include: operations/panels/provision.html -->
-
-          <!-- ==================== 16b. CHANGE REQUESTS (변경 요청 관리) ==================== -->
+          <!-- ==================== 15. CHANGE REQUESTS (변경 요청 관리) ==================== -->
 <!-- @include: operations/panels/change-requests.html -->
 
-          <!-- ==================== 16c. CHANGE CALENDAR & FREEZE (변경 캘린더 · 프리즈) ==================== -->
+          <!-- ==================== 16. CHANGE CALENDAR & FREEZE (변경 캘린더 · 프리즈) ==================== -->
 <!-- @include: operations/panels/change-calendar.html -->
-
-          <!-- ==================== 17. ONBOARDING (초기 설정: 2:1 체크리스트 토글 + 진행률) ==================== -->
-<!-- @include: operations/panels/onboarding.html -->
 
           <footer class="footer-note" role="note">
             <span>측정 원칙: 미수집 데이터는 0으로 대체하지 않음 · 정책 위반 허용치 = 0 · 승인자 ≠ 실행자 분리</span>
-            <span>운영 (20개 운영 화면)</span>
+            <span>운영 (7개 메뉴 · 15개 화면)</span>
           </footer>
         </div>
       </main>
@@ -291,6 +233,7 @@
 /* @include: operations/scripts/01-toast-timer.js */
 /* @include: operations/scripts/02-mk-copy-link-btn.js */
 /* @include: operations/scripts/03-incidents.js */
+/* @include: components/code-security-workbench.js */
 /* @include: operations/scripts/04-filtered-hil.js */
 /* @include: operations/scripts/05-sync-vuln-risk-counts.js */
 /* @include: operations/scripts/06-sched-lanes.js */
@@ -305,6 +248,10 @@
     let changePanelsLoaded = false;
     let chgLoadSeq = 0;
     let chgAbortCtrl = null;
+    let chgTypeFilter = (new URLSearchParams(location.search).get("type") || "all").trim().toLowerCase() || "all";
+    let lastChgReqItems = [];
+    let lastChgReqMeasured = false;
+    let lastChgDryRunText = "";
     const chgEl = (tag, cls, text) => {
       const n = document.createElement(tag);
       if (cls) n.className = cls;
@@ -322,6 +269,8 @@
     };
     const renderChgRequestsList = (host, items, measured) => {
       if (!host) return;
+      lastChgReqItems = Array.isArray(items) ? items : [];
+      lastChgReqMeasured = Boolean(measured);
       if (!measured) {
         renderChgNoticeCard(
           host,
@@ -342,10 +291,23 @@
         );
         return;
       }
+      const filteredItems = chgTypeFilter === "all"
+        ? items
+        : items.filter((it) => String(it.change_model || "normal").trim().toLowerCase() === chgTypeFilter);
+      if (filteredItems.length === 0) {
+        renderChgNoticeCard(
+          host,
+          `선택한 유형(${chgTypeFilter}) 변경 요청 없음`,
+          `No ${chgTypeFilter} change requests`,
+          "선택한 변경 유형 필터에 해당하는 변경 요청이 없습니다. '전체'를 선택해 모든 변경 요청을 확인하세요.",
+          "No change requests match the selected change model filter. Select 'All' to view every request."
+        );
+        return;
+      }
       const deepItem = (new URLSearchParams(location.search).get("item") || "").trim().toLowerCase();
       let matchedCard = null;
       const frag = document.createDocumentFragment();
-      items.slice(0, 25).forEach((it) => {
+      filteredItems.slice(0, 25).forEach((it) => {
         const card = chgEl("div", "insp-card");
         const cid = String(it.change_id || "");
         if (cid) card.setAttribute("data-chg-id", cid);
@@ -371,11 +333,41 @@
       });
       host.replaceChildren(frag);
       if (matchedCard) {
-        try { matchedCard.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) {}
+        try { matchedCard.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
     };
+    document.querySelectorAll("#chgTypeFilterChips [data-chg-type]").forEach((btn) => {
+      const tKey = (btn.getAttribute("data-chg-type") || "all").toLowerCase();
+      const initOn = tKey === chgTypeFilter;
+      btn.classList.toggle("is-active", initOn);
+      btn.setAttribute("aria-pressed", String(initOn));
+      btn.addEventListener("click", () => {
+        chgTypeFilter = tKey;
+        document.querySelectorAll("#chgTypeFilterChips [data-chg-type]").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        if (typeof window.fdaiOpsUrlSet === "function") {
+          window.fdaiOpsUrlSet({ type: chgTypeFilter === "all" ? null : chgTypeFilter });
+        }
+        renderChgRequestsList(document.getElementById("chgReqListBody"), lastChgReqItems, lastChgReqMeasured);
+      });
+    });
     const renderChgCalendarWindows = (host, windows, measured) => {
       if (!host) return;
+      const conflictBadge = document.getElementById("chgConflictSummaryBadge");
+      if (conflictBadge) {
+        if (!measured) {
+          conflictBadge.className = "cs-badge tone-neutral";
+          conflictBadge.replaceChildren(chgEl("span", "cs-dot"), document.createTextNode(chgT("충돌 미측정", "Conflicts not measured")));
+        } else {
+          const list = Array.isArray(windows) ? windows : [];
+          const conflictCnt = list.filter((w) => w.active && (w.window_kind === "blackout" || w.window_kind === "freeze" || w.has_conflict)).length;
+          conflictBadge.className = `cs-badge tone-${conflictCnt > 0 ? "sre" : "live"}`;
+          conflictBadge.replaceChildren(chgEl("span", "cs-dot"), document.createTextNode(chgT(`충돌·동결 ${conflictCnt}건`, `${conflictCnt} freeze/conflict(s)`)));
+        }
+      }
       if (!measured) {
         renderChgNoticeCard(
           host,
@@ -415,12 +407,19 @@
         badge.appendChild(document.createTextNode(`${w.window_kind || "window"}${w.active ? "" : " (inactive)"}`));
         head.appendChild(badge);
         card.appendChild(head);
-        card.appendChild(chgEl("p", "card-sub ops-mono", `${w.scope_pattern || "*"} · ${w.start_utc || "—"} → ${w.end_utc || "—"} (${w.timezone || "UTC"})`));
+        const fmtChgTz = (iso) => {
+          if (!iso) return "—";
+          if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
+            try { return String(window.fdaiTimezone.format(iso) || iso); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
+          }
+          return String(iso);
+        };
+        card.appendChild(chgEl("p", "card-sub ops-mono", `${w.scope_pattern || "*"} · ${fmtChgTz(w.start_utc)} → ${fmtChgTz(w.end_utc)} (${w.timezone || "UTC"})`));
         frag.appendChild(card);
       });
       host.replaceChildren(frag);
       if (matchedWin) {
-        try { matchedWin.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) {}
+        try { matchedWin.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
     };
     const renderChgUnauthorized = (host, badgeEl, items, measured) => {
@@ -452,7 +451,7 @@
       if (pid !== "change-requests" && pid !== "change-calendar") return;
       changePanelsLoaded = true;
       if (chgAbortCtrl) {
-        try { chgAbortCtrl.abort(); } catch (_e) {}
+        try { chgAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
       chgAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const myChgSeq = ++chgLoadSeq;
@@ -516,6 +515,7 @@
       if (!box || !currentPre) return;
       box.hidden = false;
       const content = String(text ?? "");
+      lastChgDryRunText = content;
       const host = currentPre.closest(".cs-code-block") || currentPre;
       const blockTitle = window.fdaiV4I18n?.t("Dry-Run 사전 검증 결과", "Dry-Run Pre-Flight Result") || "Dry-Run 사전 검증 결과";
       if (window.fdaiCodeHighlight?.createBlock) {
@@ -543,6 +543,156 @@
       } else {
         currentPre.textContent = content;
       }
+    }
+
+    const chgSaveViewBtn = document.getElementById("chgSaveViewBtn");
+    if (chgSaveViewBtn) {
+      chgSaveViewBtn.addEventListener("click", () => {
+        const label = chgT(`변경 관리 (${chgTypeFilter})`, `Change Management (${chgTypeFilter})`);
+        if (window.fdaiSavedViews && typeof window.fdaiSavedViews.save === "function") {
+          try { window.fdaiSavedViews.save("operations:change-requests", label, { type: chgTypeFilter }); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
+        } else {
+          try {
+            const cur = JSON.parse(window.localStorage.getItem("fdai-ops-saved-views") || "[]");
+            cur.unshift({ scope: "operations:change-requests", label, params: { type: chgTypeFilter }, savedAt: new Date().toISOString() });
+            window.localStorage.setItem("fdai-ops-saved-views", JSON.stringify(cur.slice(0, 20)));
+          } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
+        }
+        const orig = chgSaveViewBtn.textContent;
+        chgSaveViewBtn.textContent = chgT("저장됨 ✓", "Saved ✓");
+        setTimeout(() => { chgSaveViewBtn.textContent = orig; }, 1600);
+      });
+    }
+    const chgCopyMdBtn = document.getElementById("chgCopyMdBtn");
+    if (chgCopyMdBtn) {
+      chgCopyMdBtn.addEventListener("click", async () => {
+        const rows = chgTypeFilter === "all"
+          ? lastChgReqItems
+          : lastChgReqItems.filter((it) => String(it.change_model || "normal").trim().toLowerCase() === chgTypeFilter);
+        const md = [
+          `## Change Requests (${chgTypeFilter} · ${rows.length})`,
+          ...(rows.length
+            ? rows.slice(0, 25).map((it) => `- **${it.change_id || "—"}** [${it.change_model || "normal"} / ${it.state || "—"} / ${it.risk_tier || "—"}] ${it.summary || it.target_scope || ""}`)
+            : ["- (No change requests)"]),
+        ].join("\n");
+        try {
+          if (typeof window.fdaiCopyText === "function") await window.fdaiCopyText(md, "변경 요약 마크다운");
+          else if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(md);
+          const orig = chgCopyMdBtn.textContent;
+          chgCopyMdBtn.textContent = chgT("복사됨 ✓", "Copied ✓");
+          setTimeout(() => { chgCopyMdBtn.textContent = orig; }, 1600);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("operations", _e);
+        }
+      });
+    }
+    const chgExportCsvBtn = document.getElementById("chgExportCsvBtn");
+    if (chgExportCsvBtn) {
+      chgExportCsvBtn.addEventListener("click", () => {
+        const rows = chgTypeFilter === "all"
+          ? lastChgReqItems
+          : lastChgReqItems.filter((it) => String(it.change_model || "normal").trim().toLowerCase() === chgTypeFilter);
+        const header = ["change_id", "change_model", "state", "risk_tier", "promotion_mode", "target_scope", "requested_by", "summary"];
+        const lines = [
+          header.join(","),
+          ...rows.map((it) => header.map((k) => `"${String(it?.[k] ?? "").replace(/"/g, '""')}"`).join(",")),
+        ];
+        const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "fdai-change-requests.csv";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const orig = chgExportCsvBtn.textContent;
+        chgExportCsvBtn.textContent = chgT("내보냄 ✓", "Exported ✓");
+        setTimeout(() => { chgExportCsvBtn.textContent = orig; }, 1600);
+      });
+    }
+    const chgExportJsonlBtn = document.getElementById("chgExportJsonlBtn");
+    if (chgExportJsonlBtn) {
+      chgExportJsonlBtn.addEventListener("click", () => {
+        const rows = chgTypeFilter === "all"
+          ? lastChgReqItems
+          : lastChgReqItems.filter((it) => String(it.change_model || "normal").trim().toLowerCase() === chgTypeFilter);
+        try {
+          if (typeof window.fdaiExportJsonl === "function") {
+            window.fdaiExportJsonl(rows, "fdai-change-requests.jsonl");
+          } else {
+            const text = rows.map((r) => JSON.stringify(r)).join("\n");
+            const blob = new Blob([text + (text ? "\n" : "")], { type: "application/x-ndjson;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "fdai-change-requests.jsonl";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+          const orig = chgExportJsonlBtn.textContent;
+          chgExportJsonlBtn.textContent = chgT("내보냄 ✓", "Exported ✓");
+          setTimeout(() => { chgExportJsonlBtn.textContent = orig; }, 1600);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("operations", _e);
+        }
+      });
+    }
+    const chgChecklistBtn = document.getElementById("chgChecklistBtn");
+    if (chgChecklistBtn) {
+      chgChecklistBtn.addEventListener("click", () => {
+        const label = chgT(`변경 사전점검 (${chgTypeFilter} · 5대 게이트 확인)`, `Change Pre-Flight Check (${chgTypeFilter} · 5-Gate Verification)`);
+        try {
+          if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.add === "function") {
+            window.fdaiRunbookChecklist.add({ domain: "operations", panel: "change-requests", title: label, at: new Date().toISOString() });
+          } else {
+            const key = "fdai-ops-runbook-checklist";
+            const cur = JSON.parse(window.localStorage.getItem(key) || "[]");
+            cur.unshift({ domain: "operations", panel: "change-requests", title: label, done: false, at: new Date().toISOString() });
+            window.localStorage.setItem(key, JSON.stringify(cur.slice(0, 50)));
+          }
+          const orig = chgChecklistBtn.textContent;
+          chgChecklistBtn.textContent = chgT("체크리스트 추가됨 ✓", "Added to Checklist ✓");
+          setTimeout(() => { chgChecklistBtn.textContent = orig; }, 1600);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("operations", _e);
+        }
+      });
+    }
+    const chgPrintViewBtn = document.getElementById("chgPrintViewBtn");
+    if (chgPrintViewBtn) {
+      chgPrintViewBtn.addEventListener("click", () => {
+        try {
+          window.fdaiPushActivity?.({ domain: "operations", action: "change_print_view", detail: chgTypeFilter, at: new Date().toISOString() });
+          if (typeof window.fdaiPrintView === "function") {
+            window.fdaiPrintView({ title: chgT("변경 관리 리포트", "Change Management Report") });
+          } else {
+            window.print();
+          }
+        } catch (_e) {
+          window.__fdaiReportDiag?.("operations", _e);
+        }
+      });
+    }
+
+    const dryRunCopyBtn = document.getElementById("chgDryRunCopyBtn");
+    if (dryRunCopyBtn) {
+      dryRunCopyBtn.addEventListener("click", async () => {
+        const txt = lastChgDryRunText || document.getElementById("chgDryRunResultPre")?.textContent || "";
+        if (!txt) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(txt);
+          }
+          const orig = dryRunCopyBtn.textContent;
+          dryRunCopyBtn.textContent = chgT("복사됨 ✓", "Copied ✓");
+          setTimeout(() => { dryRunCopyBtn.textContent = orig; }, 1600);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("operations", _e);
+        }
+      });
     }
 
     const dryRunBtn = document.getElementById("chgDryRunBtn");

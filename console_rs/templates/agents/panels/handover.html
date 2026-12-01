@@ -2,6 +2,8 @@
   <div class="stat-strip" aria-label="담당자 · 인수인계 핵심 요약">
     <span class="stat-pill" style="cursor:default"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">담당자 배정</span><span class="stat-pill-v" id="hoStatAssigned">미측정</span></span>
     <button type="button" class="stat-pill" id="hoQuickBusFactor" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">단독 담당 위험</span><span class="stat-pill-v" id="hoStatRisk">미측정</span></button>
+    <button type="button" class="cs-btn cs-btn-sm" id="hoShiftPkgBtn" aria-label="교대 핸드오버 패키지 마크다운 다운로드">교대 핸드오버 패키지 (.md)</button>
+    <button type="button" class="cs-btn cs-btn-sm" id="hoBulkChecklistBtn" aria-label="미배정 스튜어드 항목을 운영 체크리스트에 일괄 추가">미배정 일괄 체크리스트 추가</button>
     <span class="cs-status-inline" id="hoFilterSummary" role="status" style="margin-left:auto"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>담당자 현황 확인 중</span>
   </div>
   <div class="ag-ho-diff-bar" id="hoDirtyBar" hidden>
@@ -30,16 +32,18 @@
         <div class="ag-filter-row">
           <div class="search-wrap">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="hoSearchInput" placeholder="에이전트, 주·백업 담당자 검색..." aria-label="담당자 매핑 검색">
+            <input type="search" class="cs-input search-input" id="hoSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="에이전트, 주·백업 담당자 검색..." aria-label="담당자 매핑 검색">
             <button type="button" class="search-clear" id="hoSearchClear" aria-label="검색어 지우기" hidden>×</button>
           </div>
           <select class="cs-select" id="hoFilterSelect" aria-label="단독 담당 위험 필터">
             <option value="all">필터: 전체 (15)</option>
             <option value="risk">단독 담당 위험만</option>
+            <option value="unassigned">미배정 담당자만</option>
             <option value="safe">백업 완비(2인 이상)</option>
             <option value="proposal">변경 제안 대기 있음</option>
           </select>
           <button type="button" class="ag-pill-btn" id="hoFilterResetBtn" hidden>필터 해제 ×</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="hoCopyEscBtn" aria-label="에스컬레이션 요약 클립보드 복사">에스컬레이션 요약 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" id="hoExportCsvBtn" aria-label="담당자 매핑 CSV 내보내기">CSV 내보내기</button>
         </div>
       </div>
@@ -53,15 +57,15 @@
         <div class="ag-inline-edit-fields">
           <label class="ag-field-stack">
             <span>주 담당자 (Primary)</span>
-            <input type="text" class="cs-input" id="hoEditPrimary" maxlength="80" placeholder="예: 김관측 (SRE-A)">
+            <input type="text" class="cs-input" id="hoEditPrimary" maxlength="80" placeholder="예: 김관측 (SRE-A)" aria-label="주 담당자 이름">
           </label>
           <label class="ag-field-stack">
             <span>백업 담당자 (Backup)</span>
-            <input type="text" class="cs-input" id="hoEditBackup" maxlength="80" placeholder="예: SRE 온콜 B팀">
+            <input type="text" class="cs-input" id="hoEditBackup" maxlength="80" placeholder="예: SRE 온콜 B팀" aria-label="백업 담당자 이름">
           </label>
           <label class="ag-field-stack">
             <span>에스컬레이션 기준</span>
-            <select class="cs-select" id="hoEditSla">
+            <select class="cs-select" id="hoEditSla" aria-label="에스컬레이션 기준 선택">
               <option value="15분 내 2차 호출">15분 내 2차 호출</option>
               <option value="30분 내 백업 전환">30분 내 백업 전환</option>
               <option value="즉시 동시 알림">즉시 동시 알림</option>
@@ -80,12 +84,12 @@
         <table class="cs-table ag-ho-table" aria-label="15개 에이전트 주 백업 담당자 매핑 표">
           <thead>
             <tr>
-              <th data-sortable="agent" tabindex="0" aria-sort="none">에이전트</th>
-              <th data-sortable="primary" tabindex="0" aria-sort="none">주 담당자</th>
-              <th data-sortable="backup" tabindex="0" aria-sort="none">백업 담당자</th>
-              <th data-sortable="risk" tabindex="0" aria-sort="none">단독 담당 위험</th>
-              <th data-sortable="sla" tabindex="0" aria-sort="none">에스컬레이션 · 제안</th>
-              <th>조치</th>
+              <th scope="col" data-sortable="agent" tabindex="0" aria-sort="none">에이전트</th>
+              <th scope="col" data-sortable="primary" tabindex="0" aria-sort="none">주 담당자</th>
+              <th scope="col" data-sortable="backup" tabindex="0" aria-sort="none">백업 담당자</th>
+              <th scope="col" data-sortable="risk" tabindex="0" aria-sort="none">단독 담당 위험</th>
+              <th scope="col" data-sortable="sla" tabindex="0" aria-sort="none">에스컬레이션 · 제안</th>
+              <th scope="col">조치</th>
             </tr>
           </thead>
           <tbody id="hoTableBody"></tbody>
@@ -107,9 +111,14 @@
       </label>
       <div class="ag-ho-findings-box" id="hoAgentFindingsBox" aria-label="선택 에이전트 커버리지 진단"></div>
       <div class="ag-check-progress">
-        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--cs-text-soft)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--cs-text-soft)">
           <span id="hoProgressMeta">실측 프로젝션 확인 중</span>
-          <strong id="hoProgressPct">—</strong>
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <button type="button" class="ag-pill-btn" id="hoIncompleteOnlyBtn" aria-pressed="false" aria-label="미완료 체크리스트 항목만 보기" style="min-height:24px;padding:1px 8px;font-size:12px">미완료만 보기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="hoCopyMdBtn" aria-label="인수인계 마크다운 요약 복사" style="min-height:24px;padding:1px 8px;font-size:12px">마크다운 요약 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="hoPrintBtn" aria-label="인수인계 체크리스트 인쇄" style="min-height:24px;padding:1px 8px;font-size:12px">인쇄</button>
+            <strong id="hoProgressPct">—</strong>
+          </span>
         </div>
         <div class="ag-progress-track"><div class="ag-progress-fill" id="hoProgressFill" style="width:0%"></div></div>
       </div>

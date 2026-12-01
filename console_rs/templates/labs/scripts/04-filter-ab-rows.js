@@ -37,6 +37,17 @@
       filterAbRows();
     }, 220);
     document.getElementById("slAbSearch")?.addEventListener("input", debouncedFilterAb);
+    document.getElementById("slAbSearch")?.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      const inp = ev.currentTarget;
+      if (!inp || !inp.value) return;
+      ev.preventDefault();
+      inp.value = "";
+      tableExpandedState.ab = false;
+      if (getActivePanelId() === "context-selection-comparisons") setLabUrlParams({ q: null });
+      filterAbRows();
+      toast("검색어를 초기화했습니다.");
+    });
     document.getElementById("slAbFilter")?.addEventListener("change", () => {
       tableExpandedState.ab = false;
       const st = document.getElementById("slAbFilter")?.value || "all";
@@ -57,6 +68,75 @@
     document.getElementById("slAbActiveFilterBtn")?.addEventListener("click", resetAbFilters);
     document.getElementById("slAbCsvBtn")?.addEventListener("click", (ev) => {
       exportTableToCsv("slAbTable", "context-comparisons", ev.currentTarget);
+    });
+    document.getElementById("slAbJsonlBtn")?.addEventListener("click", (ev) => {
+      const records = Object.entries(activeAbRunsMap || {}).map(([id, d]) => ({
+        comparison_id: id,
+        title: d.title || d.displayLabel || id,
+        verdict: d.badge || "",
+        base_policy: d.baseDisplayName || d.baseName || "",
+        cand_policy: d.candDisplayName || d.candName || "",
+        acc_delta: d.accDelta || "미측정",
+        tok_delta: d.tokDelta || "미측정",
+        miss_delta: d.missDelta || "미측정",
+        overlap: d.overlap || "—",
+        omissions: d.omissions || "—"
+      }));
+      labExportJsonl(records.length ? records : "#slAbTable", "context-comparisons", ev.currentTarget);
+    });
+    document.getElementById("slAbCopyJsonBtn")?.addEventListener("click", (ev) => {
+      const selected = activeAbRunId ? activeAbRunsMap[activeAbRunId] : null;
+      const payload = {
+        panel: "context-selection-comparisons",
+        mode: isLabLiveMode() ? "live" : "sample",
+        selected_id: activeAbRunId || null,
+        selected: selected || null,
+        total_comparisons: Object.keys(activeAbRunsMap).length
+      };
+      labCopyJson(payload, ev.currentTarget, "참조 정보 비교 결과 JSON을 복사했습니다.");
+    });
+    document.getElementById("slAbCopyMdBtn")?.addEventListener("click", (ev) => {
+      const selected = activeAbRunId ? activeAbRunsMap[activeAbRunId] : null;
+      const lines = [
+        `## 참조 정보 선택 정책 비교 (${isLabLiveMode() ? "Live" : "Sample"})`,
+        `- 비교 항목: ${selected ? (selected.title || selected.displayLabel || activeAbRunId) : (document.getElementById("slAbTitle")?.textContent?.trim() || "미측정")}`,
+        `- 판정: ${document.getElementById("slAbBadge")?.textContent?.trim() || "미측정"}`,
+        "",
+        "| 지표 | 기준 정책 (A) | 후보 정책 (B) | 변화 요약 |",
+        "| --- | --- | --- | --- |",
+        `| 핵심 근거 정확도 | ${document.getElementById("slAbBaseAcc")?.textContent?.trim() || "미측정"} | ${document.getElementById("slAbCandAcc")?.textContent?.trim() || "미측정"} | ${document.getElementById("slAbKpiAcc")?.textContent?.trim() || "미측정"} |`,
+        `| 투입 토큰 수 | ${document.getElementById("slAbBaseTok")?.textContent?.trim() || "미측정"} | ${document.getElementById("slAbCandTok")?.textContent?.trim() || "미측정"} | ${document.getElementById("slAbKpiTok")?.textContent?.trim() || "미측정"} |`,
+        `| 응답 지연 | ${document.getElementById("slAbBaseLat")?.textContent?.trim() || "—"} | ${document.getElementById("slAbCandLat")?.textContent?.trim() || "—"} | — |`,
+        `| 누락 관계 수 | ${document.getElementById("slAbBaseMiss")?.textContent?.trim() || "—"} | ${document.getElementById("slAbCandMiss")?.textContent?.trim() || "—"} | ${document.getElementById("slAbKpiMiss")?.textContent?.trim() || "미측정"} |`,
+        "",
+        `- 근거 겹침률: ${document.getElementById("slAbOverlap")?.textContent?.trim() || "—"} · 누락 항목: ${document.getElementById("slAbOmissions")?.textContent?.trim() || "—"}`
+      ];
+      labCopyText(lines.join("\n"), ev.currentTarget, "참조 정보 비교 마크다운 요약");
+      labPushActivity("copy-markdown", activeAbRunId || "summary", "context-selection-comparisons");
+    });
+    document.getElementById("slAbChecklistBtn")?.addEventListener("click", (ev) => {
+      const titleTxt = document.getElementById("slAbTitle")?.textContent?.trim() || "참조 정보 비교";
+      const tokTxt = document.getElementById("slAbKpiTok")?.textContent?.trim() || "미측정";
+      const missTxt = document.getElementById("slAbKpiMiss")?.textContent?.trim() || "미측정";
+      labAddChecklistItem(
+        `[참조 비교] ${titleTxt} 개선 과제`,
+        `토큰 변화: ${tokTxt} · 근거 누락: ${missTxt}`,
+        ev.currentTarget,
+        "context-selection-comparisons"
+      );
+    });
+
+    document.getElementById("slAbScratchpadBtn")?.addEventListener("click", (ev) => {
+      const titleTxt = document.getElementById("slAbTitle")?.textContent?.trim() || "참조 정보 비교";
+      const badgeTxt = document.getElementById("slAbBadge")?.textContent?.trim() || "미측정";
+      const accTxt = document.getElementById("slAbKpiAcc")?.textContent?.trim() || "미측정";
+      const tokTxt = document.getElementById("slAbKpiTok")?.textContent?.trim() || "미측정";
+      const missTxt = document.getElementById("slAbKpiMiss")?.textContent?.trim() || "미측정";
+      labAppendScratchpadSnapshot(
+        `참조 정보 비교 · ${titleTxt}`,
+        `판정: ${badgeTxt} | 정확도: ${accTxt} | 토큰: ${tokTxt} | 누락: ${missTxt}`,
+        ev.currentTarget
+      );
     });
 
     let activeAbRunsMap = {};
@@ -109,6 +189,25 @@
       return { isUnmeasured, isZeroDeterministic };
     }
 
+    function syncAbDiffRowHighlights(d) {
+      const pairs = [
+        ["acc", d?.baseAcc, d?.candAcc],
+        ["tok", d?.baseTok, d?.candTok],
+        ["lat", d?.baseLat, d?.candLat],
+        ["miss", d?.baseMiss, d?.candMiss]
+      ];
+      pairs.forEach(([metric, aVal, bVal]) => {
+        const aNorm = String(aVal ?? "").trim();
+        const bNorm = String(bVal ?? "").trim();
+        const unmeasured = !d || !aNorm || !bNorm || aNorm === "—" || bNorm === "—" || aNorm === "미측정" || bNorm === "미측정";
+        const changed = !unmeasured && aNorm !== bNorm;
+        document.querySelectorAll(`.sl-diff-row[data-diff-metric="${metric}"]`).forEach((row) => {
+          row.classList.toggle("is-diff-changed", changed);
+          row.classList.toggle("is-diff-same", !changed);
+        });
+      });
+    }
+
     function clearAbDetail(reasonMsg) {
       activeAbRunId = null;
       setTxt("slAbTitle", "참조 정보 선택 정책 비교 (A/B)");
@@ -126,6 +225,7 @@
       setTxt("slAbCandTok", "미측정");
       setTxt("slAbCandLat", "—");
       setTxt("slAbCandMiss", "—");
+      syncAbDiffRowHighlights(null);
       syncTokenTrackState("slAbBaseTrack", "slAbBaseBar", "slAbBaseBarNote", "미측정", "0%");
       syncTokenTrackState("slAbCandTrack", "slAbCandBar", "slAbCandBarNote", "미측정", "0%");
       const baseWrap = document.getElementById("slAbBaseBarWrap");
@@ -188,9 +288,16 @@
       }
       setTxt("slAbCandLat", d.candLat);
       setTxt("slAbCandMiss", d.candMiss);
+      syncAbDiffRowHighlights(d);
       setTxt("slAbOverlap", d.overlap);
       setTxt("slAbOmissions", d.omissions);
-      setTxt("slAbSavedSrc", d.savedSrc);
+      const savedSrcEl = document.getElementById("slAbSavedSrc");
+      const cmpIso = d.recordedAt || d.evaluatedAt || d.timestamp || "";
+      if (savedSrcEl && cmpIso) {
+        labStampTzEl(savedSrcEl, cmpIso, `${d.savedSrc || "비교 스냅샷"} · `, "");
+      } else {
+        setTxt("slAbSavedSrc", d.savedSrc);
+      }
       renderTechList(document.getElementById("slAbTechList"), [
         ["평가 식별자", rid],
         ["원본 기준 정책 키", d.baseName],
@@ -538,6 +645,7 @@
           ["상태", false]
         ].forEach(([h, isNum]) => {
           const th = document.createElement("th");
+          th.scope = "col";
           if (isNum) th.className = "sl-table-num";
           th.textContent = h;
           tr.appendChild(th);
@@ -590,6 +698,27 @@
     /* =====================================================================
        SAMPLE MODE RENDERERS (Restored cleanly ONLY when Sample mode active)
        ===================================================================== */
+    function updateConvChipsAndSummary(total, passCnt, reviewCnt, failCnt) {
+      const p = Number(passCnt || 0);
+      const r = Number(reviewCnt || 0);
+      const f = Number(failCnt || 0);
+      const t = Number(total || 0);
+      const chipMap = {
+        all: `전체 (${t})`,
+        pass: `통과 (${p})`,
+        fail: `실패 (${f})`,
+        abstain: `기권 · 검토 (${r})`
+      };
+      document.querySelectorAll("#slConvVerdictChips [data-conv-chip]").forEach((btn) => {
+        const key = btn.getAttribute("data-conv-chip") || "all";
+        if (chipMap[key]) btn.textContent = chipMap[key];
+      });
+      setTxt("slConvPassRate", t > 0 ? labFormatPercent((p / t) * 100, 1) : "미측정");
+      setTxt("slConvPassNum", labFormatNumber(p, 0));
+      setTxt("slConvFailNum", labFormatNumber(f, 0));
+      setTxt("slConvAbstainNum", labFormatNumber(r, 0));
+    }
+
     function renderConvCasesTable(casesList, passCnt, reviewCnt, failCnt, cardTitle) {
       setTxt("slConvCardTitle", cardTitle);
       const nextCases = {};
@@ -602,9 +731,10 @@
         if (filterSel && filterSel.options.length >= 4) {
           filterSel.options[0].textContent = "판정: 전체 (0)";
           filterSel.options[1].textContent = "통과 (0)";
-          filterSel.options[2].textContent = "검토 필요 (0)";
+          filterSel.options[2].textContent = "검토 · 기권 (0)";
           filterSel.options[3].textContent = "실패 (0)";
         }
+        updateConvChipsAndSummary(0, 0, 0, 0);
         setTxt("slConvCount", "표시: 0 / 0 케이스");
         const empty = document.getElementById("slConvEmpty");
         if (empty) empty.hidden = true;
@@ -619,12 +749,13 @@
         const hasIsoInMeta = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(rawMeta);
         const localizedMeta = hasIsoInMeta
           ? H.localizeIsoTimestamps(rawMeta)
-          : (c.recorded_at ? `${rawMeta ? `${rawMeta} · ` : ""}${H.timestamp(c.recorded_at)} (KST)` : (rawMeta || "—"));
+          : (c.recorded_at ? `${rawMeta ? `${rawMeta} · ` : ""}${labFormatTimestamp(c.recorded_at)}` : (rawMeta || "—"));
         nextCases[cid] = {
           id: `${displayLbl} · ${c.agent || "Bragi"}`,
           displayLabel: displayLbl,
           agentName: c.agent || "Bragi",
           meta: localizedMeta,
+          recordedAt: c.recorded_at || "",
           badge: c.verdict_badge || "실측",
           cls: c.verdict_tone || "tone-live",
           q: c.question || "—",
@@ -677,9 +808,10 @@
       if (filterSel && filterSel.options.length >= 4) {
         filterSel.options[0].textContent = `판정: 전체 (${casesList.length})`;
         filterSel.options[1].textContent = `통과 (${passCnt})`;
-        filterSel.options[2].textContent = `검토 필요 (${reviewCnt})`;
+        filterSel.options[2].textContent = `검토 · 기권 (${reviewCnt})`;
         filterSel.options[3].textContent = `실패 (${failCnt})`;
       }
+      updateConvChipsAndSummary(casesList.length, passCnt, reviewCnt, failCnt);
       filterConv();
       const firstRow = tbody.querySelector("tr[data-conv-id]");
       if (firstRow) selectConvRow(firstRow, { skipUrl: true });
@@ -739,6 +871,7 @@
           overlap: item.overlap || "—",
           omissions: item.omissions || "—",
           savedSrc: item.saved_src || "—",
+          recordedAt: item.recorded_at || item.evaluated_at || item.timestamp || "",
           rawPolicyPair: item.policy_pair || "—"
         };
         const tr = document.createElement("tr");
@@ -1014,6 +1147,14 @@
       renderForecastHeatmapGrid(SAMPLE_HM_DATA, false);
       setTxt("slForecastOutcomeTitle", "예측 결과 분포 및 미탐 · 오탐 원인 분해 (172건 · Sample)");
       renderForecastOutcomes(SAMPLE_FORECAST_OUTCOMES);
+      if (typeof renderForecastMetricsTable === "function") {
+        renderForecastMetricsTable([
+          { mechanism: "ewma-0.2", display_label: "신뢰도 0.20 구간 (EWMA)", total: 24, passed: 23, pass_rate_pct: 95.8 },
+          { mechanism: "ewma-0.5", display_label: "신뢰도 0.50 구간 (EWMA)", total: 58, passed: 55, pass_rate_pct: 94.8 },
+          { mechanism: "ewma-0.8", display_label: "신뢰도 0.80 구간 (EWMA)", total: 90, passed: 84, pass_rate_pct: 93.3 },
+          { mechanism: "ewma-0.95", display_label: "신뢰도 0.95+ 극단 구간", total: 0, passed: 0, pass_rate_pct: null }
+        ]);
+      }
     };
 
     SAMPLE_RENDERERS["conversation-assurance"] = () => {
@@ -1038,6 +1179,7 @@
           ["상태", false]
         ].forEach(([h, isNum]) => {
           const th = document.createElement("th");
+          th.scope = "col";
           if (isNum) th.className = "sl-table-num";
           th.textContent = h;
           tr.appendChild(th);
@@ -1095,7 +1237,111 @@
     /* =====================================================================
        XSS-SAFE LIVE HYDRATORS (All 6 Panels: Zero fallback to Sample data)
        ===================================================================== */
+    let lastLabsSummaryData = null;
+
+    document.getElementById("slLabsFocusModeBtn")?.addEventListener("click", (ev) => {
+      labToggleFocusMode(ev.currentTarget);
+    });
+
+    document.getElementById("slLabsScratchpadBtn")?.addEventListener("click", (ev) => {
+      const statusTxt = document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정";
+      const resTxt = document.getElementById("slIsoResCount")?.textContent?.trim() || "미측정";
+      const batchTxt = document.getElementById("slIsoBatchCount")?.textContent?.trim() || "미측정";
+      labAppendScratchpadSnapshot(
+        "실험실 개요 상태 스냅샷",
+        `모드: ${isLabLiveMode() ? "Live" : "Sample"} | 상태: ${statusTxt} | 관측 리소스: ${resTxt} | 전환 배치: ${batchTxt} | 운영 변이 0건`,
+        ev.currentTarget
+      );
+    });
+
+    document.getElementById("slLabsCopyMdBtn")?.addEventListener("click", (ev) => {
+      const cards = Array.from(document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]"));
+      const lines = [
+        `## FDAI 개발 전용 실험실 상태 요약 (${isLabLiveMode() ? "Live" : "Sample"})`,
+        `- 격리 경계: lab-sandbox · 운영 변이 0건`,
+        `- 요약 상태: ${document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정"}`,
+        "",
+        "| 실험 모듈 | 상태 | 핵심 지표 |",
+        "| --- | --- | --- |",
+        ...cards.map((card) => {
+          const title = card.querySelector("strong")?.textContent?.trim() || "-";
+          const st = card.querySelector(".sl-launcher-head .cs-status-inline, .sl-launcher-head .cs-badge")?.textContent?.trim() || "미측정";
+          const met = card.querySelector(".sl-launcher-metric strong")?.textContent?.trim() || "미측정";
+          return `| ${title} | ${st} | ${met} |`;
+        })
+      ];
+      labCopyText(lines.join("\n"), ev.currentTarget, "실험실 마크다운 요약");
+      labPushActivity("copy-markdown", `${cards.length}개 모듈 요약`, "labs");
+    });
+
+    document.getElementById("slLabsExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const nowIso = new Date().toISOString();
+      const moduleRecords = Array.from(document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]")).map((card) => ({
+        record_type: "lab_module_snapshot",
+        captured_at: nowIso,
+        mode: isLabLiveMode() ? "live" : "sample",
+        isolation_scope: "lab-sandbox",
+        side_effects: 0,
+        module: card.getAttribute("data-sl-nav") || "",
+        title: card.querySelector("strong")?.textContent?.trim() || "",
+        status: card.querySelector(".sl-launcher-head .cs-status-inline, .sl-launcher-head .cs-badge")?.textContent?.trim() || "미측정",
+        metric: card.querySelector(".sl-launcher-metric strong")?.textContent?.trim() || "미측정"
+      }));
+      labExportJsonl(moduleRecords, "labs-overview-snapshot", ev.currentTarget);
+    });
+
+    document.getElementById("slLabsBriefingBtn")?.addEventListener("click", () => {
+      const statusTxt = document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정";
+      updateLabChatContext("실험실 개요", "전체 격리 실험실 브리핑", `${statusTxt} · lab-sandbox · 운영 변이 0건`);
+      labPushActivity("labs-briefing", statusTxt, "labs");
+    });
+
+    document.getElementById("slLabsChecklistBtn")?.addEventListener("click", (ev) => {
+      const statusTxt = document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정";
+      labAddChecklistItem(
+        "[실험실 개요] 격리 검증 항목 점검",
+        `${isLabLiveMode() ? "Live" : "Sample"} · ${statusTxt} · lab-sandbox 운영 변이 0건 확인`,
+        ev.currentTarget,
+        "labs"
+      );
+    });
+
+    document.getElementById("slLabsSaveViewBtn")?.addEventListener("click", (ev) => {
+      labSaveCurrentView(ev.currentTarget);
+    });
+
+    document.getElementById("slLabsCopySummaryJsonBtn")?.addEventListener("click", (ev) => {
+      const modules = Array.from(document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]")).map((card) => ({
+        module: card.getAttribute("data-sl-nav") || "",
+        title: card.querySelector("strong")?.textContent?.trim() || "",
+        status: card.querySelector(".sl-launcher-head .cs-status-inline, .sl-launcher-head .cs-badge")?.textContent?.trim() || "미측정",
+        metric: card.querySelector(".sl-launcher-metric strong")?.textContent?.trim() || "미측정"
+      }));
+      const payload = {
+        domain: "labs",
+        mode: isLabLiveMode() ? "live" : "sample",
+        captured_at: new Date().toISOString(),
+        isolation_scope: "lab-sandbox",
+        side_effects: 0,
+        summary_status: document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정",
+        modules,
+        raw_summary: lastLabsSummaryData
+      };
+      labCopyJson(payload, ev.currentTarget, "전체 실험실 상태 요약 JSON을 복사했습니다.");
+    });
+
     LAB_HYDRATORS["labs"] = (data) => {
+      lastLabsSummaryData = data || null;
+      const hintEl = document.getElementById("slSummaryEndpointHint");
+      const verifiedIso = data.verified_at || data.recorded_at || data.updated_at || new Date().toISOString();
+      if (hintEl) {
+        setBadge(hintEl, "tone-live", `최근 검증 · ${labFormatTimestamp(verifiedIso)}`);
+        const txtNode = document.createElement("span");
+        labStampTzEl(txtNode, verifiedIso, "최근 검증 · ", "");
+        const dot = document.createElement("span");
+        dot.className = "cs-dot";
+        hintEl.replaceChildren(dot, txtNode);
+      }
       if (typeof data.transition_batch_count === "number") {
         setPlainBadge(
           document.getElementById("slLauncherCountBadge"),
@@ -1169,7 +1415,10 @@
       );
       setTxt("slAksRollbackLabel", "실측 전환 · 배치");
       if (typeof data.transition_count === "number" && typeof data.transition_batch_count === "number") {
-        setTxt("slAksRollbackStat", `실측 전환 ${data.transition_count}건 · 배치 ${data.transition_batch_count}건 (격리 100%)`);
+        setTxt(
+          "slAksRollbackStat",
+          `실측 전환 ${labFormatNumber(data.transition_count, 0)}건 · 배치 ${labFormatNumber(data.transition_batch_count, 0)}건 (격리 ${labFormatPercent(100, 0)})`
+        );
       } else {
         setTxt("slAksRollbackStat", "미측정");
       }
@@ -1225,10 +1474,10 @@
       setTxt("slSlo2Title", "전환 근거 완전성 SLO");
       if (data.slo && typeof data.slo === "object") {
         setPlainBadge(document.getElementById("slSlo1Badge"), data.slo.slo1_status_tone || "tone-neutral", data.slo.slo1_status_label || "미측정");
-        const slo1Pct = Number.isFinite(data.slo.availability_pct) ? `${data.slo.availability_pct.toFixed(1)}%` : "미측정";
+        const slo1Pct = Number.isFinite(data.slo.availability_pct) ? labFormatPercent(data.slo.availability_pct, 1) : "미측정";
         setSloDisplay("slSlo1Primary", "slSlo1Val", slo1Pct, data.slo.slo1_label || "데이터 없음 (미수집)");
         setPlainBadge(document.getElementById("slSlo2Badge"), data.slo.slo2_status_tone || "tone-neutral", data.slo.slo2_status_label || "미측정");
-        const slo2Pct = Number.isFinite(data.slo.completeness_pct) ? `${data.slo.completeness_pct.toFixed(1)}%` : "미측정";
+        const slo2Pct = Number.isFinite(data.slo.completeness_pct) ? labFormatPercent(data.slo.completeness_pct, 1) : "미측정";
         setSloDisplay("slSlo2Primary", "slSlo2Val", slo2Pct, data.slo.slo2_label || "데이터 없음 (미수집)");
         const gapEl = document.getElementById("slAksGapNote");
         if (gapEl) {

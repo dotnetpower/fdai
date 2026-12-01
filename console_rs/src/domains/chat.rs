@@ -159,6 +159,8 @@ fn merge_upstream_usage(base: Option<Value>, extra: Option<Value>) -> Option<Val
                     "prompt_tokens",
                     "output_tokens",
                     "completion_tokens",
+                    "cached_tokens",
+                    "reasoning_tokens",
                     "total_tokens",
                 ] {
                     let bv = bo.get(key).and_then(Value::as_u64);
@@ -176,10 +178,137 @@ fn merge_upstream_usage(base: Option<Value>, extra: Option<Value>) -> Option<Val
                 ) {
                     bo.insert(String::from("cost_usd"), json!(bc + ec));
                 }
+                if let Some(extra_calls) = eo.get("calls").and_then(Value::as_array) {
+                    let mut merged_calls = bo
+                        .get("calls")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    merged_calls.extend(extra_calls.iter().cloned());
+                    bo.insert(String::from("calls"), Value::Array(merged_calls));
+                }
             }
             Some(b)
         }
     }
+}
+
+fn aggregate_turn_telemetry_from_trajectory(trajectory: &[Value]) -> (Option<Value>, Vec<Value>) {
+    let mut total_in: u64 = 0;
+    let mut total_out: u64 = 0;
+    let mut total_cached: u64 = 0;
+    let mut total_reasoning: u64 = 0;
+    let mut has_in = false;
+    let mut has_out = false;
+    let mut has_cached = false;
+    let mut has_reasoning = false;
+    let mut calls: Vec<Value> = Vec::new();
+
+    for step in trajectory {
+        let Some(obj) = step.as_object() else {
+            continue;
+        };
+        let phase = obj.get("phase").and_then(Value::as_str).unwrap_or("");
+        let title = obj.get("title").and_then(Value::as_str).unwrap_or(phase);
+        let step_no = obj.get("step").and_then(Value::as_u64).unwrap_or(0);
+        let dur_ms = obj.get("duration_ms").and_then(Value::as_u64);
+        let model = obj
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let usage = obj.get("usage").and_then(Value::as_object);
+        if let Some(u) = usage {
+            let tin = u
+                .get("input_tokens")
+                .or_else(|| u.get("prompt_tokens"))
+                .and_then(Value::as_u64);
+            let tout = u
+                .get("output_tokens")
+                .or_else(|| u.get("completion_tokens"))
+                .and_then(Value::as_u64);
+            let tcached = u.get("cached_tokens").and_then(Value::as_u64);
+            let treasoning = u.get("reasoning_tokens").and_then(Value::as_u64);
+            if let Some(v) = tin {
+                total_in = total_in.saturating_add(v);
+                has_in = true;
+            }
+            if let Some(v) = tout {
+                total_out = total_out.saturating_add(v);
+                has_out = true;
+            }
+            if let Some(v) = tcached {
+                total_cached = total_cached.saturating_add(v);
+                has_cached = true;
+            }
+            if let Some(v) = treasoning {
+                total_reasoning = total_reasoning.saturating_add(v);
+                has_reasoning = true;
+            }
+            if let Some(sub_calls) = u.get("calls").and_then(Value::as_array) {
+                if !sub_calls.is_empty() {
+                    for sc in sub_calls {
+                        let mut item = sc.clone();
+                        if let Some(so) = item.as_object_mut() {
+                            so.entry("step".to_string()).or_insert_with(|| json!(step_no));
+                            so.entry("phase".to_string()).or_insert_with(|| json!(phase));
+                            so.entry("title".to_string()).or_insert_with(|| json!(title));
+                        }
+                        calls.push(item);
+                    }
+                    continue;
+                }
+            }
+            if model.is_some() || tin.is_some() || tout.is_some() {
+                calls.push(json!({
+                    "step": step_no,
+                    "phase": phase,
+                    "title": title,
+                    "model": model,
+                    "duration_ms": dur_ms,
+                    "input_tokens": tin,
+                    "output_tokens": tout,
+                    "cached_tokens": tcached,
+                    "reasoning_tokens": treasoning,
+                    "total_tokens": u.get("total_tokens").and_then(Value::as_u64).or_else(|| {
+                        match (tin, tout) {
+                            (Some(i), Some(o)) => Some(i.saturating_add(o)),
+                            _ => None,
+                        }
+                    })
+                }));
+            }
+        } else if let Some(m) = model {
+            calls.push(json!({
+                "step": step_no,
+                "phase": phase,
+                "title": title,
+                "model": m,
+                "duration_ms": dur_ms
+            }));
+        }
+    }
+
+    let agg_usage = if has_in || has_out {
+        let mut map = serde_json::Map::new();
+        map.insert(String::from("input_tokens"), json!(total_in));
+        map.insert(String::from("output_tokens"), json!(total_out));
+        if has_cached {
+            map.insert(String::from("cached_tokens"), json!(total_cached));
+        }
+        if has_reasoning {
+            map.insert(String::from("reasoning_tokens"), json!(total_reasoning));
+        }
+        map.insert(
+            String::from("total_tokens"),
+            json!(total_in.saturating_add(total_out)),
+        );
+        Some(Value::Object(map))
+    } else {
+        None
+    };
+
+    (agg_usage, calls)
 }
 
 #[cfg(test)]
@@ -229,6 +358,8 @@ struct StoredChatTurn {
     source: String,
     policy_guard: String,
     model: Option<String>,
+    usage: Option<Value>,
+    model_calls: Vec<Value>,
     elapsed_ms: u64,
     recorded_at_iso: String,
     recorded_at_kst: String,
@@ -339,6 +470,8 @@ fn serialize_stored_session(sess: &StoredChatSession) -> Value {
                 "source": t.source,
                 "policy_guard": t.policy_guard,
                 "model": t.model,
+                "usage": t.usage,
+                "model_calls": t.model_calls,
                 "elapsed_ms": t.elapsed_ms,
                 "recorded_at": t.recorded_at_iso,
                 "recorded_at_kst": t.recorded_at_kst,
@@ -548,6 +681,8 @@ async fn persist_chat_turn(
                                 source: t.get("source").and_then(Value::as_str).unwrap_or("postgres-state-kv").to_string(),
                                 policy_guard: t.get("policy_guard").and_then(Value::as_str).unwrap_or("read_only_enforced").to_string(),
                                 model: t.get("model").and_then(Value::as_str).map(String::from),
+                                usage: t.get("usage").filter(|v| v.is_object()).cloned(),
+                                model_calls: t.get("model_calls").and_then(Value::as_array).cloned().unwrap_or_default(),
                                 elapsed_ms: t.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0),
                                 recorded_at_iso: t.get("recorded_at").and_then(Value::as_str).unwrap_or("").to_string(),
                                 recorded_at_kst: t.get("recorded_at_kst").and_then(Value::as_str).unwrap_or("").to_string(),
@@ -657,6 +792,7 @@ async fn persist_chat_turn(
             .unwrap_or_else(|| req.context.clone());
         session.context = focus_summary_for_history.clone();
         session.selected_node = req.selected_node.clone();
+        let (agg_usage, agg_model_calls) = aggregate_turn_telemetry_from_trajectory(trajectory);
         session.turns.push(StoredChatTurn {
             turn_index,
             request_id: req.request_id.clone(),
@@ -670,6 +806,8 @@ async fn persist_chat_turn(
             source: source.to_string(),
             policy_guard: policy_guard.to_string(),
             model: model.map(String::from),
+            usage: agg_usage,
+            model_calls: agg_model_calls,
             elapsed_ms,
             recorded_at_iso: now_iso,
             recorded_at_kst: now_kst,
@@ -693,8 +831,11 @@ async fn persist_chat_turn(
         (turn_index, snap)
     };
 
-    if let Some(dbh) = db {
-        upsert_persisted_chat_session(dbh, &sid, &snapshot_to_persist).await;
+    if let Some(dbh) = db.filter(|d| d.is_configured()).cloned() {
+        let sid_bg = sid.clone();
+        tokio::spawn(async move {
+            upsert_persisted_chat_session(&dbh, &sid_bg, &snapshot_to_persist).await;
+        });
     }
     (sid, turn_index)
 }
@@ -3015,6 +3156,24 @@ async fn api_chat_stream(
     let state_bg = state.clone();
     let store_bg = Arc::clone(&store);
     tokio::spawn(async move {
+        // Emit early meta immediately so browser gets <5ms TTFB and trace IDs before any DB/history I/O
+        let early_meta = json!({
+            "request_id": req.request_id,
+            "session_id": req.session_id,
+            "mode": req.mode,
+            "tier": req.tier,
+            "context": req.context,
+            "selected_node": req.selected_node,
+            "read_only_boundary": true,
+            "unmeasured_never_zero": true
+        });
+        if tx
+            .send(make_sse_event("meta", &early_meta))
+            .await
+            .is_err()
+        {
+            return;
+        }
         let hist_ctx = load_session_history_context(&store_bg, &state_bg.db, &req.session_id).await;
         let history_turns = hist_ctx.turn_count;
         let mut conv_kind = classify_conversational_kind(&req.prompt);
@@ -3056,41 +3215,26 @@ async fn api_chat_stream(
             && !is_slash_cmd
             && !is_pure_self_knowledge
             && !conv_kind.skips_db_lookup()
+            && !can_skip_semantic_question_form(&req)
             && state_bg.db.is_configured();
 
-        // Emit early meta + status immediately so browser gets <5ms TTFB and trace IDs
-        let early_meta = json!({
-            "request_id": req.request_id,
-            "session_id": req.session_id,
-            "mode": req.mode,
-            "tier": req.tier,
-            "context": req.context,
-            "selected_node": req.selected_node,
-            "read_only_boundary": true,
-            "unmeasured_never_zero": true
-        });
-        if tx
-            .send(make_sse_event("meta", &early_meta))
-            .await
-            .is_err()
-        {
-            return;
-        }
         let status_label = if is_pure_self_knowledge {
             "FDAI 증류 제품 지식(L0-Meta) · 최신 문서 변경 여부 확인 중…"
-        } else {
+        } else if should_compile_form {
             "질문 의도 · 온톨로지 카탈로그 매핑 확인 중…"
+        } else {
+            "온톨로지 · 운영 원장 실측 조회 준비 중…"
         };
         let _ = tx
             .send(make_sse_event("status", &json!({ "label": status_label })))
             .await;
 
-        let (catalog_snap, semantic_form) = if should_compile_form {
+        let (catalog_snap, semantic_form, qf_receipt) = if should_compile_form {
             let cat = tokio::select! {
                 _ = tx.closed() => return,
                 c = fetch_full_catalog_snapshot(&state_bg.db) => c,
             };
-            let form = if let Some(ref c) = cat {
+            let receipt = if let Some(ref c) = cat {
                 tokio::select! {
                     _ = tx.closed() => return,
                     f = fetch_semantic_question_form(
@@ -3104,9 +3248,10 @@ async fn api_chat_stream(
             } else {
                 None
             };
-            (cat, form)
+            let form = receipt.as_ref().and_then(|r| r.form.clone());
+            (cat, form, receipt)
         } else {
-            (None, None)
+            (None, None, None)
         };
         if let Some(ref form) = semantic_form {
             if form.goal == "mutation_request" {
@@ -3145,11 +3290,11 @@ async fn api_chat_stream(
                         || semantic_form.as_ref().map_or(true, |f| f.is_operational))));
         let intent_ms = u64::try_from(t_intent.elapsed().as_millis()).unwrap_or(0);
 
-        let early_intent = json!({
+        let mut early_intent = json!({
             "step": 1,
-            "total": if conv_kind.skips_db_lookup() { 2 } else { 5 },
+            "total": if conv_kind.skips_db_lookup() || !should_query_db { 2 } else { 5 },
             "phase": "intent",
-            "title": if conv_kind.skips_db_lookup() {
+            "title": if conv_kind.skips_db_lookup() || !should_query_db {
                 "질문 의도 · 대화 맥락 확인"
             } else {
                 "질문 의도 · 조회 범위 확인"
@@ -3182,6 +3327,14 @@ async fn api_chat_stream(
                 "read_only_boundary": true
             }
         });
+        if let (Some(obj), Some(rec)) = (early_intent.as_object_mut(), qf_receipt.as_ref()) {
+            if let Some(ref m) = rec.model {
+                obj.insert(String::from("model"), Value::String(m.clone()));
+            }
+            if let Some(ref u) = rec.usage {
+                obj.insert(String::from("usage"), u.clone());
+            }
+        }
         if tx
             .send(make_sse_event("trajectory", &early_intent))
             .await
@@ -3424,6 +3577,29 @@ async fn api_chat_stream(
                 {
                     return;
                 }
+            } else {
+                let gen_running = json!({
+                    "step": 2,
+                    "total": 2,
+                    "phase": "generation",
+                    "title": "실시간 답변 출력",
+                    "status": "running",
+                    "summary": "Bragi 답변 작성 중…"
+                });
+                if tx
+                    .send(make_sse_event("trajectory", &gen_running))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                if tx
+                    .send(make_sse_event("status", &json!({ "label": "Bragi 답변 작성 중…" })))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
             }
         }
 
@@ -3461,8 +3637,8 @@ async fn api_chat_stream(
                     model: Some(String::from("fdai-t0-self-knowledge")),
                     source: Some(String::from("fdai-l0-meta-self-knowledge")),
                     usage: Some(json!({
-                        "prompt_tokens": 0,
-                        "completion_tokens": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
                         "total_tokens": 0,
                         "cost_usd": 0.0,
                         "tier": "t0"
@@ -3497,8 +3673,8 @@ async fn api_chat_stream(
                     model: Some(String::from("fdai-t0-deterministic-engine")),
                     source: Some(String::from("fdai-t0-fast-path")),
                     usage: Some(json!({
-                        "prompt_tokens": 0,
-                        "completion_tokens": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
                         "total_tokens": 0,
                         "cost_usd": 0.0,
                         "tier": "t0"
@@ -3594,6 +3770,16 @@ async fn api_chat_stream(
             history_turns,
             Some(timings),
         );
+        if let Some(ref rec) = qf_receipt {
+            if let Some(first_step) = bundle.trajectory.first_mut().and_then(Value::as_object_mut) {
+                if let Some(ref m) = rec.model {
+                    first_step.insert(String::from("model"), Value::String(m.clone()));
+                }
+                if let Some(ref u) = rec.usage {
+                    first_step.insert(String::from("usage"), u.clone());
+                }
+            }
+        }
         attach_l0_meta_citations_to_bundle(
             &mut bundle,
             &meta_citations,
@@ -3869,14 +4055,15 @@ async fn api_chat_messages(
     } else {
         build_closed_evidence_pack(&sk_hits)
     };
-    let (catalog_snap, semantic_form) = if !req.mutation_blocked
+    let (catalog_snap, semantic_form, qf_receipt) = if !req.mutation_blocked
         && !is_slash_cmd
         && !is_pure_self_knowledge
         && !conv_kind.skips_db_lookup()
+        && !can_skip_semantic_question_form(&req)
         && state.db.is_configured()
     {
         let cat = fetch_full_catalog_snapshot(&state.db).await;
-        let form = if let Some(ref c) = cat {
+        let receipt = if let Some(ref c) = cat {
             fetch_semantic_question_form(
                 &state.upstream,
                 &auth,
@@ -3888,9 +4075,10 @@ async fn api_chat_messages(
         } else {
             None
         };
-        (cat, form)
+        let form = receipt.as_ref().and_then(|r| r.form.clone());
+        (cat, form, receipt)
     } else {
-        (None, None)
+        (None, None, None)
     };
     if let Some(ref form) = semantic_form {
         if form.goal == "mutation_request" {
@@ -4073,8 +4261,8 @@ async fn api_chat_messages(
             model: Some(String::from("fdai-t0-self-knowledge")),
             source: Some(String::from("fdai-l0-meta-self-knowledge")),
             usage: Some(json!({
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
                 "total_tokens": 0,
                 "cost_usd": 0.0,
                 "tier": "t0"
@@ -4099,8 +4287,8 @@ async fn api_chat_messages(
             model: Some(String::from("fdai-t0-deterministic-engine")),
             source: Some(String::from("fdai-t0-fast-path")),
             usage: Some(json!({
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
                 "total_tokens": 0,
                 "cost_usd": 0.0,
                 "tier": "t0"
@@ -4182,6 +4370,16 @@ async fn api_chat_messages(
         history_turns,
         Some(timings),
     );
+    if let Some(ref rec) = qf_receipt {
+        if let Some(first_step) = bundle.trajectory.first_mut().and_then(Value::as_object_mut) {
+            if let Some(ref m) = rec.model {
+                first_step.insert(String::from("model"), Value::String(m.clone()));
+            }
+            if let Some(ref u) = rec.usage {
+                first_step.insert(String::from("usage"), u.clone());
+            }
+        }
+    }
     attach_l0_meta_citations_to_bundle(
         &mut bundle,
         &meta_citations,
@@ -4661,16 +4859,49 @@ async fn relay_upstream_chat_stream(
         .0
 }
 
+/// Skip the extra upstream LLM `/chat/question-form` round-trip (4-5s) when the operator's
+/// target record or deterministic tier is already explicitly bound (`t0`/`t1`, live focus context,
+/// or explicit operational record IDs like `INC-1001`, `CVE-2024-*`, `CS-*`, `CHG-*`, `APR-*`).
+fn can_skip_semantic_question_form(req: &ParsedStreamRequest) -> bool {
+    if req.tier.eq_ignore_ascii_case("t0") || req.tier.eq_ignore_ascii_case("t1") {
+        return true;
+    }
+    if req.focus_context.is_some() {
+        return true;
+    }
+    let upper = req.prompt.to_ascii_uppercase();
+    for prefix in ["INC-", "CVE-", "CS-", "CHG-", "APR-", "RULE-"] {
+        if let Some(pos) = upper.find(prefix) {
+            let after = &upper[pos + prefix.len()..];
+            if after
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+struct SemanticQuestionFormReceipt {
+    form: Option<SemanticQuestionForm>,
+    model: Option<String>,
+    usage: Option<Value>,
+}
+
 /// Call upstream operator-service `POST /chat/question-form` to compile ANY operator
 /// natural-language question into a schema-validated `SemanticQuestionForm` grounded in the
-/// complete observed PostgreSQL ontology catalog (bounded 6s timeout, graceful fallback on error).
+/// complete observed PostgreSQL ontology catalog (bounded 2.5s timeout, graceful fallback on error).
+/// Always preserves actual upstream `model` and `usage` telemetry whenever the LLM was invoked.
 async fn fetch_semantic_question_form(
     upstream: &crate::upstream::UpstreamClient,
     auth: &SafeAuthHeaders,
     prompt: &str,
     catalog: &CatalogSnapshot,
     history_summary: &str,
-) -> Option<SemanticQuestionForm> {
+) -> Option<SemanticQuestionFormReceipt> {
     let base_url = upstream.base_url();
     let full_url = format!("{}/chat/question-form", base_url.trim_end_matches('/'));
     let uri = full_url.parse::<Uri>().ok()?;
@@ -4695,25 +4926,40 @@ async fn fetch_semantic_question_form(
         builder = builder.header("x-fdai-local-session", sess.as_str());
     }
     let req = builder.body(Full::new(Bytes::from(payload.to_string()))).ok()?;
-    let resp = tokio::time::timeout(Duration::from_secs(6), shared_http_client().request(req))
-        .await
-        .ok()?
-        .ok()?;
+    let resp = tokio::time::timeout(
+        Duration::from_millis(2500),
+        shared_http_client().request(req),
+    )
+    .await
+    .ok()?
+    .ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    let bytes = tokio::time::timeout(Duration::from_secs(4), resp.into_body().collect())
+    let bytes = tokio::time::timeout(Duration::from_millis(1500), resp.into_body().collect())
         .await
         .ok()?
         .ok()?
         .to_bytes();
     let v: Value = serde_json::from_slice(&bytes).ok()?;
-    if !v.get("available").and_then(Value::as_bool).unwrap_or(false) {
+    let model = v
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let usage = v.get("usage").filter(|u| u.is_object()).cloned();
+    let form = if v.get("available").and_then(Value::as_bool).unwrap_or(false) {
+        v.get("form")
+            .and_then(|fv| serde_json::to_string(fv).ok())
+            .and_then(|raw| parse_and_validate_question_form(&raw, catalog))
+    } else {
+        None
+    };
+    if form.is_none() && model.is_none() && usage.is_none() {
         return None;
     }
-    let form_val = v.get("form")?;
-    let raw_form = serde_json::to_string(form_val).ok()?;
-    parse_and_validate_question_form(&raw_form, catalog)
+    Some(SemanticQuestionFormReceipt { form, model, usage })
 }
 
 /// Bounded Read-Only Autonomous Investigation Tools bundle executed alongside primary DB evidence.
@@ -4732,9 +4978,9 @@ fn wants_deep_network_tool(prompt: &str) -> bool {
     let lc = prompt.to_ascii_lowercase();
     [
         "네트워크", "방화벽", "서브넷", "피어링", "인바운드", "포트", "프라이빗", "엔드포인트",
-        "대역", "보안 그룹", "헬스", "서비스 상태", "점검", "추론", "예측", "리스크", "장애",
+        "대역", "보안 그룹", "경로 테이블", "라우팅",
         "network", "vnet", "cidr", "subnet", "peering", "nsg", "firewall", "private endpoint",
-        "inbound", "ssh", "rdp", "health", "overlap",
+        "inbound", "ssh", "rdp", "overlap", "route table",
     ]
     .iter()
     .any(|k| prompt.contains(k) || lc.contains(k))
@@ -4768,32 +5014,39 @@ async fn run_autonomous_readonly_investigation_tools(
                    | project name, resourceGroup, state=tostring(properties.availabilityState), \
                      reason=tostring(properties.reasonType), occurredTime=tostring(properties.occurredTime)";
 
-    let t_tools = Instant::now();
-    let (net_opt, k8s_opt, mem_val, arg_opt) = tokio::join!(
+    let ((net_opt, net_ms), (k8s_opt, k8s_ms), mem_val, (arg_opt, arg_ms)) = tokio::join!(
         async {
             if run_net {
-                query_network_deep_posture(db).await
+                let t0 = Instant::now();
+                let r = query_network_deep_posture(db).await;
+                let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(1).max(1);
+                (r, ms)
             } else {
-                None
+                (None, 0_u64)
             }
         },
         async {
             if run_k8s {
-                query_k8s_workloads_readonly(db).await
+                let t0 = Instant::now();
+                let r = query_k8s_workloads_readonly(db).await;
+                let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(1).max(1);
+                (r, ms)
             } else {
-                None
+                (None, 0_u64)
             }
         },
         load_safe_versioned_memory(db),
         async {
             if run_arg {
-                query_azure_resource_graph_readonly(arg_kql).await
+                let t0 = Instant::now();
+                let r = query_azure_resource_graph_readonly(arg_kql).await;
+                let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(1).max(1);
+                (r, ms)
             } else {
-                None
+                (None, 0_u64)
             }
         }
     );
-    let tool_ms = u64::try_from(t_tools.elapsed().as_millis()).unwrap_or(1).max(1);
 
     if let Some(ref k8s) = k8s_opt {
         for id in &k8s.observed_identifiers {
@@ -4816,7 +5069,7 @@ async fn run_autonomous_readonly_investigation_tools(
             "tool": "k8s_workload_readonly_probe",
             "title": "AKS PowerState · Kubernetes 워크로드 실측 점검",
             "status": "done",
-            "duration_ms": tool_ms,
+            "duration_ms": k8s_ms,
             "summary": format!(
                 "AKS 클러스터 {}개 (Running {} · Stopped {}) · Pod {}개 (이상 {}개) · Warning 이벤트 {}건",
                 k8s.clusters.len(),
@@ -4826,7 +5079,7 @@ async fn run_autonomous_readonly_investigation_tools(
                 bad_pods,
                 k8s.warning_events.len()
             ),
-            "query": "kubernetes_lifecycle_cursor + az aks list(powerState) + read-only kubectl get pods,deployments,services,events"
+            "query": "kubernetes_lifecycle_cursor + ontology_resource(aks) + background read-only az/kubectl cache"
         }));
     }
     out.k8s_report = k8s_opt;
@@ -4841,7 +5094,7 @@ async fn run_autonomous_readonly_investigation_tools(
             "tool": "network_deep_posture_analyzer",
             "title": "네트워크 · CIDR · NSG · PE 결정론적 심층 분석",
             "status": "done",
-            "duration_ms": tool_ms,
+            "duration_ms": net_ms,
             "summary": format!(
                 "VNet {}건(CIDR 겹침 {}쌍 · 피어링 {}/{}) · 서브넷 {}건 · NSG {}건(SSH/RDP 인터넷 개방 {}건) · PE {}건(실패 {} · 연결끊김 {} · 타구독 {})",
                 net.vnets_total,
@@ -4886,7 +5139,7 @@ async fn run_autonomous_readonly_investigation_tools(
                 "tool": "azure_resource_graph_readonly",
                 "title": "라이브 Azure Resource Graph Health KQL 조회",
                 "status": "done",
-                "duration_ms": tool_ms,
+                "duration_ms": arg_ms,
                 "summary": format!("실시간 Resource Health 비정상 {}건 교차 확인", rows.len()),
                 "query": arg_kql
             }));
@@ -4973,13 +5226,24 @@ fn build_session_insight(
         "ontology_forecast" => "온톨로지 · 추세 기반 예측",
         _ => "실측 관측 사실",
     };
+    let verify_ko = match v_status {
+        "v_claim_passed" | "verified" => "근거 대조 통과",
+        "v_claim_retried_passed" => "재확인 보완 통과",
+        "fail_closed_verified_evidence" => "확인된 자료 요약 적용",
+        "denied_read_only" => "조회 전용 차단",
+        "l0_meta_grounded" => "내장 지식 근거 확인",
+        "l0_meta_grounded_ops_unavailable" => "내장 지식 안내 (원장 미연결)",
+        _ => "실측 확인",
+    };
+    let tool_summary_ko = if !tools.tool_cards.is_empty() {
+        format!("보조 분석 도구 {}건", tools.tool_cards.len())
+    } else if ev.is_some() {
+        String::from("온톨로지 원장 직접 조회")
+    } else {
+        String::from("도구 실행 없음")
+    };
     json!({
-        "headline": format!(
-            "{} · 검증 {} · 자율 도구 {}건",
-            epistemic_ko,
-            v_status,
-            tools.tool_cards.len() + usize::from(ev.is_some())
-        ),
+        "headline": format!("{epistemic_ko} · {verify_ko} · {tool_summary_ko}"),
         "epistemic_mode": epistemic_mode,
         "verification_status": v_status,
         "tools_executed": tools.tool_cards,
@@ -7415,7 +7679,19 @@ fn extract_done_fields(
         .get("source")
         .and_then(Value::as_str)
         .map(String::from);
-    let usage = done_val.get("usage").filter(|v| v.is_object()).cloned();
+    let mut usage = done_val.get("usage").filter(|v| v.is_object()).cloned();
+    if let Some(calls) = done_val.get("model_calls").and_then(Value::as_array) {
+        if !calls.is_empty() {
+            match usage.as_mut().and_then(Value::as_object_mut) {
+                Some(uo) => {
+                    uo.insert(String::from("calls"), Value::Array(calls.clone()));
+                }
+                None => {
+                    usage = Some(json!({ "calls": calls }));
+                }
+            }
+        }
+    }
     let verification = done_val.get("verification").cloned();
 
     UpstreamStreamResult {
@@ -7857,7 +8133,6 @@ fn build_chat_trajectory_with_timings(
             .total_ms
             .saturating_sub(intent_ms)
             .max(timing.generation_ms);
-        let est_tokens = (req.prompt.chars().count() / 3).saturating_add(24);
         let input_preview: String = req.prompt.trim().chars().take(120).collect();
         let step1_summary = format!(
             "'{intent_label}' 대화 분류 · 이전 대화 {history_turns}건 반영 · 원장 조회 생략"
@@ -7879,7 +8154,6 @@ fn build_chat_trajectory_with_timings(
                     "tier": req.tier,
                     "mode": req.mode,
                     "history_turns": history_turns,
-                    "estimated_tokens": est_tokens,
                     "user_prompt": req.prompt
                 },
                 "details": {
@@ -7901,7 +8175,7 @@ fn build_chat_trajectory_with_timings(
                 "status": "done",
                 "duration_ms": gen_ms,
                 "input": format!("의도: {intent_label} · 이전 대화 {history_turns}건"),
-                "model": mode_label,
+                "model_route": mode_label,
                 "output": step2_summary,
                 "summary": step2_summary,
                 "details": {
@@ -8036,11 +8310,6 @@ fn build_chat_trajectory_with_timings(
             req.context, req.selected_node, measurement_state
         )
     };
-    let estimated_tokens = (system_prompt.chars().count()
-        + grounding_context.chars().count()
-        + req.prompt.chars().count())
-        / 3
-        + 32;
     let model_route = if req.mutation_blocked {
         "안전 정책 가드 (변경 차단)"
     } else if source_name == "operator-service" {
@@ -8078,7 +8347,7 @@ fn build_chat_trajectory_with_timings(
         req.context
     );
     let step4_summary = format!(
-        "{model_route} · 추정 입력 약 {estimated_tokens} 토큰 · 이전 대화 {history_turns}건 반영"
+        "{model_route} · 이전 대화 {history_turns}건 반영 · 실측 자료 정리 완료"
     );
     let step5_summary = format!(
         "참고 출처 {citation_count}건 연결 · {chunk_count}개 구간 실시간 출력 완료"
@@ -8144,7 +8413,7 @@ fn build_chat_trajectory_with_timings(
             "status": "done",
             "duration_ms": prompt_ms,
             "input": format!("실측 자료 + 이전 대화 {history_turns}건 조합"),
-            "model": model_route,
+            "model_route": model_route,
             "output": step4_summary,
             "summary": step4_summary,
             "prompt": {
@@ -8152,7 +8421,6 @@ fn build_chat_trajectory_with_timings(
                 "tier": req.tier,
                 "mode": req.mode,
                 "history_turns": history_turns,
-                "estimated_tokens": estimated_tokens,
                 "system_prompt": system_prompt,
                 "grounding_context": grounding_context,
                 "user_prompt": req.prompt
@@ -8166,7 +8434,7 @@ fn build_chat_trajectory_with_timings(
             "status": "done",
             "duration_ms": gen_dur_ms,
             "input": format!("{model_route} · 근거 인용 {citation_count}건"),
-            "model": model_route,
+            "model_route": model_route,
             "output": step5_summary,
             "summary": step5_summary,
             "details": {
@@ -8726,6 +8994,8 @@ fn build_chat_sse_events_from_bundle_with_opts(
         })
     };
 
+    let (agg_usage, agg_model_calls) = aggregate_turn_telemetry_from_trajectory(trajectory);
+    let final_usage = agg_usage.or_else(|| upstream.usage.clone());
     events.push(make_sse_event(
         "done",
         &json!({
@@ -8746,7 +9016,8 @@ fn build_chat_sse_events_from_bundle_with_opts(
             "chunk_count": chunk_count,
             "elapsed_ms": bundle.elapsed_ms,
             "trajectory_count": trajectory.len(),
-            "usage": upstream.usage,
+            "usage": final_usage,
+            "model_calls": agg_model_calls,
             "verification": verification
         }),
     ));

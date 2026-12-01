@@ -1671,7 +1671,7 @@ fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value {
     let is_secret_rule = rule_id.to_ascii_lowercase().contains("gitleaks")
         || rule_id.to_ascii_lowercase().contains("secret");
     let redacted = ctx.get("redacted").and_then(Value::as_bool).unwrap_or(false);
-    if is_secret_rule && !redacted {
+    if is_secret_rule {
         return json!({
             "start_line": ctx.get("start_line").cloned().unwrap_or(Value::Null),
             "highlight_start": ctx.get("highlight_start").cloned().unwrap_or(Value::Null),
@@ -1680,6 +1680,31 @@ fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value {
             "lines": []
         });
     }
+    let normalized;
+    let ctx = if ctx.get("lines").and_then(Value::as_array).is_none() {
+        let Some(line) = ctx.get("line").and_then(Value::as_u64)
+            .and_then(|line| usize::try_from(line).ok()).filter(|line| *line > 0) else {
+            return Value::Null;
+        };
+        let Some(snippet) = ctx.get("snippet").and_then(Value::as_str) else {
+            return Value::Null;
+        };
+        let numbered = match crate::code_security_context::numbered_snippet_lines(line, snippet) {
+            Ok(lines) => lines,
+            Err(reason) => {
+                eprintln!("code_security_context_invalid reason={reason}");
+                return Value::Null;
+            }
+        };
+        normalized = json!({
+            "start_line": line, "highlight_start": line, "highlight_end": line,
+            "redacted": redacted,
+            "lines": numbered.into_iter().map(|(number, text)| json!({"number": number, "text": text})).collect::<Vec<_>>()
+        });
+        &normalized
+    } else {
+        ctx
+    };
     let hi_start = ctx.get("highlight_start").and_then(Value::as_i64);
     let compact_lines: Vec<Value> = ctx
         .get("lines")
@@ -1687,20 +1712,14 @@ fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value {
         .map(|arr| {
             arr.iter()
                 .filter(|ln| match (hi_start, ln.get("number").and_then(Value::as_i64)) {
-                    (Some(hs), Some(num)) => (num - hs).abs() <= 3,
+                    (Some(hs), Some(num)) => num.abs_diff(hs) <= 3,
                     _ => true,
                 })
                 .take(7)
                 .map(|ln| {
                     let num = ln.get("number").cloned().unwrap_or(Value::Null);
                     let raw_txt = ln.get("text").and_then(Value::as_str).unwrap_or("");
-                    let trimmed: String = if raw_txt.chars().count() > 140 {
-                        let mut s: String = raw_txt.chars().take(139).collect();
-                        s.push('…');
-                        s
-                    } else {
-                        raw_txt.to_string()
-                    };
+                    let trimmed = fdai_domain_core::code_security_rules::redact_secrets_in_text(raw_txt);
                     json!({ "number": num, "text": trimmed })
                 })
                 .collect()
@@ -1713,6 +1732,41 @@ fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value {
         "redacted": redacted,
         "lines": compact_lines
     })
+}
+
+#[cfg(test)]
+mod code_security_context_tests {
+    use super::*;
+
+    #[test]
+    fn code_security_context_legacy_multiline_and_canonical_are_consistent() {
+        let legacy = json!({"line": 17, "snippet": "first\n\nthird"});
+        let normalized = sanitize_code_context(Some(&legacy), "fdai.rust.sql-format-string");
+        assert_eq!(normalized["lines"], json!([
+            {"number": 17, "text": "first"}, {"number": 18, "text": ""}, {"number": 19, "text": "third"}
+        ]));
+        assert_eq!(sanitize_code_context(Some(&normalized), "rule"), normalized);
+    }
+
+    #[test]
+    fn code_security_context_legacy_masks_secrets_and_rejects_bad_locations() {
+        let secret = json!({"line": 4, "snippet": "sensitive_value"});
+        assert_eq!(sanitize_code_context(Some(&secret), "gitleaks")["lines"], json!([]));
+        for line in [-1, 0] {
+            assert!(sanitize_code_context(Some(&json!({"line": line, "snippet": "text"})), "rule").is_null());
+        }
+        let claimed_mask = json!({"redacted": true, "lines": [{"number": 1, "text": "sensitive_value"}]});
+        assert_eq!(sanitize_code_context(Some(&claimed_mask), "gitleaks")["lines"], json!([]));
+        let extremes = json!({"highlight_start": i64::MAX, "lines": [{"number": i64::MIN, "text": "text"}]});
+        assert_eq!(sanitize_code_context(Some(&extremes), "rule")["lines"], json!([]));
+    }
+
+    #[test]
+    fn code_security_context_preserves_long_source_lines() {
+        let text = "value".repeat(80);
+        let raw = json!({"highlight_start": 2, "lines": [{"number": 2, "text": text}]});
+        assert_eq!(sanitize_code_context(Some(&raw), "rule")["lines"][0]["text"], text);
+    }
 }
 
 fn sort_code_issues_by_enterprise_risk(code_issues: &mut [Value]) {
@@ -2063,6 +2117,20 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
     )
     .await;
 
+    for issue in &mut code_issues {
+        let mut rule = issue.get("rule_id").and_then(Value::as_str).unwrap_or("").to_owned();
+        if issue.get("active_secret").and_then(Value::as_bool) == Some(true)
+            || issue.get("weakness_class").and_then(Value::as_str).is_some_and(|s| s.contains("secret"))
+            || issue.get("producers").and_then(Value::as_array).is_some_and(|list| list.iter()
+                .any(|p| p.as_str().is_some_and(|s| s.eq_ignore_ascii_case("gitleaks"))))
+        {
+            rule.push_str(" secret");
+        }
+        let context = sanitize_code_context(issue.get("code_context"), &rule);
+        if let Some(fields) = issue.as_object_mut() {
+            fields.insert("code_context".into(), context);
+        }
+    }
     sort_code_issues_by_enterprise_risk(&mut code_issues);
 
     // Recompute severity counts after merging live Pure-Rust scan runs.

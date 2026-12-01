@@ -1693,7 +1693,221 @@
     "운영 규칙 카탈로그 →": "Rules Catalog →",
     "운영 규칙 카탈로그 보기": "View Operational Rules Catalog",
     "선택한 대화의 연관 운영 이력을 필터링했습니다.": "Filtered operational ledger for the selected conversation.",
-    "운영 규칙 카탈로그 미측정": "Operational rules catalog not measured"
+    "운영 규칙 카탈로그 미측정": "Operational rules catalog not measured",
+    /* ===== C100-069..079 Evidence Domain Upgrades ===== */
+    "해시 체인 확인 중": "Checking hash chain",
+    "해시 체인 무결성 상태": "Hash Chain Integrity Status",
+    "변경 불가 운영 원장의 SHA-256 해시 체인 연속성과 결손 여부를 표시합니다.":
+      "Displays SHA-256 hash-chain continuity and gap status for the immutable operational ledger.",
+    "해시 체인 미측정": "Hash chain not measured",
+    "해시 체인 점검 필요": "Hash chain check required",
+    "해시 체인 무결성 검증됨": "Hash chain verified",
+    "적용된 검색어·기간·행위자·권한·결과 필터를 모두 해제하고 기본 목록을 표시합니다. (원장 미변경)":
+      "Clears all active search, time window, actor, authority, and result filters. (Ledger unchanged)",
+    "JSON 복사": "Copy JSON",
+    "감사 레코드 JSON 복사": "Copy Audit Record JSON",
+    "감사 레코드 JSON 원클릭 복사": "One-Click Copy Audit Record JSON",
+    "선택한 감사 레코드의 원본 JSON과 SHA-256 해시 정보를 클립보드에 복사합니다. (원장 미변경)":
+      "Copies the selected audit record raw JSON and SHA-256 hash details to the clipboard. (Ledger unchanged)",
+    "선택한 1건의 원본 원장 레코드와 해시 정보를 클립보드에 복사합니다. (읽기 전용)":
+      "Copies the selected raw ledger record and hash details to the clipboard. (Read-only)",
+    "헌법 제3조 · 상관관계 ≠ 인과관계": "Constitution Art. 3 · Correlation ≠ Causation",
+    "인과 사슬로 검증된 가설과 동시 발생 상관 신호를 명확히 구분해 표기합니다.":
+      "Clearly separates verified causal hypotheses from co-occurring correlation signals.",
+    "상관 ≠ 인과 검증": "Correlation ≠ Causation Check",
+    "인과 가설 검증됨 · 상관≠인과": "Causal Hypothesis Verified · Corr ≠ Causation",
+    "정책 가설 · 인과 검증 중": "Policy Hypothesis · Causal Verification Pending",
+    "상관 신호 관측 · 인과 미확정(보류)": "Correlation Signal Only · Causation Unproven (Abstained)",
+    "인과 가설 (채택)": "Causal Hypothesis (Adopted)",
+    "상관 신호 (반증 기각)": "Correlation Signal (Refuted)",
+    "상관·후보 가설 (보류)": "Correlation / Candidate Hypothesis (Abstained)",
+    "상관 신호 · 원인 제외": "Correlation Signal · Excluded",
+    "관련 장애 대응 화면 보기": "Open Related Incident Response",
+    "연관 감사 로그 필터링 보기": "Filter Related Audit Logs",
+    "연관 실행 추적(Trace) 열기": "Open Related Execution Trace",
+    "수집 실패 · 미측정 사유": "Capture Failure / Not-Measured Reason",
+    "수집 실패 · 보류 사유": "Capture Failure / Withheld Reason",
+    "일부 항목 미수집 · 미측정 안내": "Partial Uncollected / Not-Measured Notice",
+    "웹 수집 실행 실패": "Web capture execution failed",
+    "수집 시각 미측정": "Capture timestamp not measured",
+    "원본 채팅 세션 열기": "Open Source Chat Session",
+    "선택한 대화 이력의 원본 채팅 세션(/chat/sessions/...)으로 이동합니다.":
+      "Opens the original chat session (/chat/sessions/...) for the selected conversation record.",
+    "세션 열기 →": "Open Session →",
+    "원본 채팅 세션 바로 열기": "Open Source Chat Session",
+    "요약 운영 보고서 PDF를 생성하고 있습니다. 완료될 때까지 잠시 기다려 주세요...":
+      "Generating executive summary PDF report. Please wait until completion...",
+    "상세 운영 보고서 PDF를 생성하고 있습니다. 완료될 때까지 잠시 기다려 주세요...":
+      "Generating detailed operational PDF report. Please wait until completion...",
+    "PDF 생성 요청이 완료되지 못했습니다. 잠시 후 다시 시도해 주세요.":
+      "The PDF generation request did not complete. Please retry shortly.",
+    "PDF 생성에 실패했습니다. 다시 시도해 주세요.":
+      "Failed to generate PDF. Please retry.",
+    /* ===== Wave 2 (W2-065..075) Evidence Domain Upgrades ===== */
+    "표시 건수 선택": "Select page size",
+    "표시: 25건": "Show: 25",
+    "표시: 50건": "Show: 50",
+    "표시: 100건": "Show: 100",
+    "해시 체인 검증 요약 JSON 복사": "Copy Hash-Chain Summary JSON",
+    "해시 체인 검증 요약 JSON을 클립보드에 복사했습니다.": "Copied hash-chain verification summary JSON to clipboard.",
+    "스팬 목록 CSV 내보내기": "Export Spans CSV",
+    "내보낼 실행 추적 스팬이 없습니다.": "No execution trace spans available to export.",
+    "병목": "Bottleneck",
+    "인과 근거 건수 요약": "Causal Evidence Count Summary",
+    "현재 선택된 원인 분석 사건에 연결된 인과 단계 및 근거 인용 건수를 표시합니다.":
+      "Shows the number of causal steps and evidence citations linked to the selected RCA case.",
+    "근거 집계 중": "Counting evidence",
+    "원인 분석 요약 마크다운 복사": "Copy RCA Summary Markdown",
+    "선택한 원인 분석 사건의 인과 사슬·검증 게이트·근거 요약을 마크다운으로 클립보드에 복사합니다. (읽기 전용)":
+      "Copies the selected RCA causal chain, verification gates, and evidence summary as Markdown. (Read-only)",
+    "요약 MD 복사": "Copy Summary MD",
+    "복사할 원인 분석 사건이 없습니다.": "No RCA case available to copy.",
+    "원인 분석 요약 마크다운을 클립보드에 복사했습니다.": "Copied RCA summary Markdown to clipboard.",
+    "신선도 미측정": "Freshness not measured",
+    "수집 신선도: ": "Capture freshness: ",
+    "방금 전": "Just now",
+    "대화 검색 결과 CSV 내보내기": "Export Conversation Search CSV",
+    "현재 검색·필터 조건에 일치하는 대화 이력 목록을 CSV 파일로 로컬 저장합니다. (읽기 전용)":
+      "Saves the matching conversation search results locally as a CSV file. (Read-only)",
+    "CSV 내보내기": "Export CSV",
+    "내보낼 대화 검색 결과가 없습니다.": "No conversation search results to export.",
+    "대화 검색어를 초기화했습니다.": "Cleared conversation search query.",
+    "보고서 언어 선택": "Select report language",
+    "언어: 한국어 (KO)": "Language: Korean (KO)",
+    "언어: English (EN)": "Language: English (EN)",
+    "보고서 메타데이터 JSON 복사": "Copy Report Metadata JSON",
+    "보고서 메타데이터 JSON을 클립보드에 복사했습니다.": "Copied report metadata JSON to clipboard.",
+    "보고서 언어를 English (EN)로 전환했습니다.": "Switched report language to English (EN).",
+    "보고서 언어를 한국어 (KO)로 전환했습니다.": "Switched report language to Korean (KO).",
+    /* ===== Wave 3 (W3-065..075) Evidence Domain Upgrades ===== */
+    "보기 저장": "Save View",
+    "현재 감사 로그 보기 저장": "Save Current Audit Log View",
+    "현재 적용된 검색어·기간·주체·중요도·표시 건수 조합을 저장된 보기로 보관합니다.":
+      "Saves the active search, window, actor, severity, and page-size filter combination as a saved view.",
+    "테이블 컬럼 표시 설정": "Configure Table Columns",
+    "감사 로그 테이블에서 표시하거나 숨길 열을 선택합니다.":
+      "Choose which columns to show or hide in the audit log table.",
+    "감사 테이블 컬럼 선택": "Select audit table columns",
+    "감사 로그 테이블 컬럼 표시 옵션": "Audit log table column visibility options",
+    "컬럼 ▾": "Columns ▾",
+    "최소 1개 이상의 열은 표시되어야 합니다.": "At least one column must remain visible.",
+    "MD 복사": "Copy MD",
+    "감사 레코드 마크다운 요약 복사": "Copy Audit Record Markdown Summary",
+    "선택한 감사 레코드의 핵심 요약과 무결성 정보를 마크다운으로 클립보드에 복사합니다. (원장 미변경)":
+      "Copies the selected audit record summary and integrity details as Markdown. (Ledger unchanged)",
+    "느린 단계만 필터링": "Filter Slow Steps Only",
+    "단계 소요 시간이 500ms를 초과하는 병목 의심 단계만 필터링해 확인합니다.":
+      "Shows only steps whose duration exceeds 500ms to highlight potential bottlenecks.",
+    "느린 단계만 (>500ms)": "Slow Steps Only (>500ms)",
+    "500ms를 초과한 느린 단계가 없습니다": "No slow steps exceeding 500ms",
+    "느린 단계 0건": "0 slow steps",
+    "현재 추적의 모든 단계가 500ms 이하이거나 개별 지연 시간이 미측정 상태입니다.":
+      "All steps in this trace completed within 500ms or lack measured individual durations.",
+    "전체 단계 보기": "Show All Steps",
+    "500ms 초과 느린 단계만 표시합니다.": "Showing only steps slower than 500ms.",
+    "전체 실행 단계를 표시합니다.": "Showing all execution steps.",
+    "스팬 테이블 컬럼 선택": "Select Span Table Columns",
+    "실행 단계 목록 표에서 표시하거나 숨길 열을 선택합니다.":
+      "Choose which columns to show or hide in the execution span table.",
+    "스팬 테이블 컬럼 표시 옵션": "Span table column visibility options",
+    "원인 분석 보기 저장": "Save RCA View",
+    "현재 선택된 RCA 필터·검색어·제외 이벤트 표시 설정을 저장된 보기로 보관합니다.":
+      "Saves the active RCA filter, query, and excluded-event visibility settings as a saved view.",
+    "대화 검색 조건 보기 저장": "Save Conversation Search View",
+    "현재 대화 검색어·일치 방식·역할 필터 조건을 저장된 보기로 보관합니다.":
+      "Saves the current conversation query, match mode, and role filters as a saved view.",
+    "최근 생성: ": "Last generated: ",
+    /* ===== Wave 4 (W4-065..075) Evidence Domain Upgrades ===== */
+    "감사 원장 JSONL 내보내기": "Export Audit Ledger JSONL",
+    "스팬 목록 JSONL 내보내기": "Export Spans JSONL",
+    "Executive Brief MD": "Executive Brief MD",
+    "RCA Executive Brief 마크다운 내보내기": "Export RCA Executive Brief Markdown",
+    "선택한 원인 분석 사건의 임원 보고용 Executive Brief(상관≠인과 판정·핵심 인과·근거 요약)를 Markdown으로 저장합니다. (읽기 전용)":
+      "Saves an executive brief Markdown report (Art. 3 correlation vs. causation verdict, causal chain, and evidence summary). (Read-only)",
+    "RCA Executive Brief 마크다운을 내보냈습니다.": "Exported RCA Executive Brief Markdown.",
+    "Executive Brief 마크다운을 내보냈습니다.": "Exported Executive Brief Markdown.",
+    "JSONL 내보내기": "Export JSONL",
+    "웹 수집 아티팩트 JSONL 내보내기": "Export Browser Artifacts JSONL",
+    "현재 필터 조건의 웹 수집 아티팩트 메타데이터와 3종 지문 검증 결과를 JSONL 파일로 저장합니다. (원문 비노출)":
+      "Saves filtered browser artifact metadata and 3-digest verification results as JSONL. (Raw HTML withheld)",
+    "내보낼 웹 수집 아티팩트가 없습니다.": "No browser evidence artifacts available to export.",
+    "대화 검색 결과 JSONL 내보내기": "Export Conversation Search JSONL",
+    "현재 검색·필터 조건에 일치하는 대화 이력 목록을 JSONL 파일로 로컬 저장합니다. (읽기 전용)":
+      "Saves matching conversation search results locally as a JSONL file. (Read-only)",
+    "JSONL 파일을 내보냈습니다.": "Exported JSONL file.",
+    "내보낼 데이터가 없습니다.": "No data available to export.",
+    "운영 보고서 PDF 생성 완료": "Operational Report PDF Ready",
+    "운영 보고서 PDF 생성 실패": "Operational Report PDF Failed",
+    "인과 가설 검증됨 (헌법 제3조: 상관≠인과 충족)": "Causal Hypothesis Verified (Art. 3: Correlation ≠ Causation met)",
+    /* ===== Wave 5 (W5-065..075) Evidence Domain Upgrades ===== */
+    "인쇄": "Print",
+    "감사 로그 인쇄": "Print Audit Log",
+    "현재 필터링된 감사 로그 화면을 인쇄 또는 PDF로 출력합니다. (읽기 전용)":
+      "Prints or saves the currently filtered audit log view as PDF. (Read-only)",
+    "이 환경에서는 인쇄 기능을 호출할 수 없습니다.": "Printing is unavailable in this environment.",
+    "집중 모드": "Focus Mode",
+    "집중 모드 해제": "Exit Focus Mode",
+    "실행 추적 집중 모드 전환": "Toggle Execution Trace Focus Mode",
+    "사이드 탐색을 숨기고 실행 추적 워터폴을 풀폭으로 넓혀 확인합니다.":
+      "Hides side navigation to expand the execution trace waterfall to full width.",
+    "집중 모드를 활성화했습니다.": "Focus mode enabled.",
+    "집중 모드를 해제했습니다.": "Focus mode disabled.",
+    "메모장 추가": "Add to Scratchpad",
+    "메모장에 스냅샷 추가": "Add Snapshot to Scratchpad",
+    "메모장에 감사 스냅샷 추가": "Add Audit Snapshot to Scratchpad",
+    "선택한 감사 레코드의 핵심 요약과 무결성 지문을 운영 메모장에 스냅샷으로 추가합니다.":
+      "Appends the selected audit record summary and integrity fingerprint as a scratchpad snapshot.",
+    "메모장에 RCA 스냅샷 추가": "Add RCA Snapshot to Scratchpad",
+    "현재 선택된 원인 분석 요약과 인과 판정 근거를 운영 메모장에 스냅샷으로 추가합니다.":
+      "Appends the selected RCA summary and causal verification evidence as a scratchpad snapshot.",
+    "추가할 감사 기록이 없습니다.": "No audit record available to add.",
+    "추가할 원인 분석 사건이 없습니다.": "No RCA case available to add.",
+    "추가할 보고서가 없습니다.": "No report available to add.",
+    "추가됨 ✓": "Added ✓",
+    "아티팩트 크기": "Artifact Size",
+    /* ===== Wave 6 (W6-065..075) Evidence Domain Upgrades ===== */
+    "교대 핸드오버 (.md)": "Shift Handover (.md)",
+    "교대 핸드오버 패키지 (.md)": "Shift Handover Package (.md)",
+    "교대 핸드오버 패키지 마크다운 다운로드": "Download Shift Handover Package Markdown",
+    "현재 운영 보고서·진행 장애·승인 대기·무결성 요약을 교대 인수인계용 Markdown 패키지로 즉시 저장합니다. (읽기 전용)":
+      "Saves the current operational report, active incidents, pending approvals, and integrity summary as a shift handover Markdown package. (Read-only)",
+    "교대 핸드오버 패키지(.md)를 다운로드했습니다.": "Downloaded shift handover package (.md).",
+    "표시 시간대를 UTC 기준으로 전환했습니다.": "Switched display timezone to UTC.",
+    "표시 시간대를 KST(한국 표준시) 기준으로 전환했습니다.": "Switched display timezone to KST (Asia/Seoul).",
+    "시작 · 종료 시각": "Start / End Time",
+    /* ===== Wave 7 (W7-065..075) Evidence Domain Upgrades ===== */
+    "체크리스트": "Checklist",
+    "체크리스트 추가": "Add to Checklist",
+    "체크리스트 등록": "Register to Checklist",
+    "감사 결손·주의 항목 체크리스트 추가": "Add Audit Gap/Caution to Checklist",
+    "현재 원장 무결성 경고 또는 주의·차단 감사 항목을 운영 체크리스트에 등록합니다.":
+      "Adds the current ledger integrity alert or caution/blocked audit item to the runbook checklist.",
+    "감사 레코드 체크리스트 바로 추가": "Add Audit Record to Checklist",
+    "운영 체크리스트로 바로 추가": "Add Directly to Runbook Checklist",
+    "선택한 감사 레코드(#시퀀스·대상·지문)를 운영 체크리스트 후속 점검 항목으로 추가합니다.":
+      "Adds the selected audit record (#seq, target, fingerprint) as a runbook follow-up checklist item.",
+    "병목 체크리스트": "Bottleneck Checklist",
+    "병목 스팬 조사 체크리스트 추가": "Add Bottleneck Span Investigation to Checklist",
+    "현재 실행 추적의 최대 지연 병목 스팬(또는 선택 단계)을 운영 체크리스트 조사 항목으로 원클릭 등록합니다.":
+      "Adds the peak-latency bottleneck span (or selected step) to the runbook checklist in one click.",
+    "후속 체크리스트": "Follow-up Checklist",
+    "원인 분석 후속 조치 체크리스트 추가": "Add RCA Follow-up to Checklist",
+    "현재 원인 분석 사건의 후속 검증 및 조치 항목을 운영 체크리스트에 추가합니다.":
+      "Adds follow-up verification and action items for the selected RCA case to the runbook checklist.",
+    "웹 수집 실패·점검 항목 체크리스트 등록": "Register Browser Capture Issue to Checklist",
+    "선택한 웹 수집 아티팩트의 수집 실패·지문 누락·인젝션 차단 점검 항목을 운영 체크리스트에 등록합니다.":
+      "Registers capture failure, missing digests, or injection-block review items to the runbook checklist.",
+    "추적 체크리스트": "Track Checklist",
+    "중요 대화 추적 체크리스트 추가": "Add Important Conversation Tracking to Checklist",
+    "선택한 대화 이력의 후속 추적 항목을 운영 체크리스트에 추가합니다.":
+      "Adds a follow-up tracking item for the selected conversation to the runbook checklist.",
+    "보고서 검토 체크리스트 추가": "Add Report Review to Checklist",
+    "체크리스트에 추가할 감사 항목이 없습니다.": "No audit item available to add to checklist.",
+    "체크리스트에 추가할 실행 추적 스팬이 없습니다.": "No trace span available to add to checklist.",
+    "체크리스트에 추가할 원인 분석 사건이 없습니다.": "No RCA case available to add to checklist.",
+    "체크리스트에 등록할 웹 수집 아티팩트가 없습니다.": "No browser artifact available to register to checklist.",
+    "체크리스트에 추가할 대화 이력이 없습니다.": "No conversation record available to add to checklist.",
+    "체크리스트에 추가할 보고서가 없습니다.": "No report available to add to checklist."
   };
 
   var EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1706,6 +1920,31 @@
   /* Dynamic pattern rules: never hardcode individual counts/IDs/variables */
   var RULES = [
     /* Subscriptions & Scopes */
+    [/^필터링된 감사 원장 (\d+)건\(해시 체인 검증 메타 포함\)을 JSONL로 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " filtered audit ledger entries (with hash-chain metadata) as JSONL."; }],
+    [/^실행 추적 스팬 (\d+)건을 JSONL로 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " execution trace spans as JSONL."; }],
+    [/^웹 수집 아티팩트 (\d+)건을 JSONL로 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " browser evidence artifacts as JSONL."; }],
+    [/^대화 검색 결과 (\d+)건을 JSONL로 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " conversation search results as JSONL."; }],
+    [/^운영 체크리스트에 추가했습니다: (.+)$/, function (_m, ttl) { return "Added to runbook checklist: " + subTr(ttl); }],
+    [/^메모장에 스냅샷을 추가했습니다: (.+)$/, function (_m, ttl) { return "Added snapshot to scratchpad: " + subTr(ttl); }],
+    [/^현재 필터 보기를 저장했습니다: (.+)$/, function (_m, lbl) { return "Saved current view: " + subTr(lbl); }],
+    [/^감사 레코드\(#(\d+)\) 마크다운 요약을 클립보드에 복사했습니다\.$/, function (_m, seq) { return "Copied audit record (#" + seq + ") Markdown summary to clipboard."; }],
+    [/^감사 로그 표시 건수를 (\d+)건으로 변경했습니다\.$/, function (_m, n) { return "Changed audit log page size to " + n + " items."; }],
+    [/^이전 기록 (\d+)건 불러오는 중\.\.\.$/, function (_m, n) { return "Loading previous " + n + " records..."; }],
+    [/^이전 기록 (\d+)건 더 보기$/, function (_m, n) { return "Load " + n + " older records"; }],
+    [/^일부 운영 이력 조회에 실패했습니다 \((.+)\)\. 기존 표시 목록은 유지됩니다\.$/, function (_m, r) { return "Partial audit log fetch failed (" + subTr(r) + "). Existing rows are preserved."; }],
+    [/^실행 추적 스팬 (\d+)건을 CSV로 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " execution trace spans as CSV."; }],
+    [/^대화 검색 결과 (\d+)건을 CSV로 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " conversation search results as CSV."; }],
+    [/^최대 지연 · (.+)$/, function (_m, ms) { return "Peak latency · " + ms; }],
+    [/^인과 근거 (\d+)건 · (\d+)단계 \(제외 (\d+)건\)$/, function (_m, c, n, ex) { return c + " evidence · " + n + " steps (" + ex + " excluded)"; }],
+    [/^필터 초기화 \((\d+)\)$/, function (_m, n) { return "Reset Filters (" + n + ")"; }],
+    [/^(\d+)분 전$/, function (_m, n) { return n + "m ago"; }],
+    [/^(\d+)시간 전$/, function (_m, n) { return n + "h ago"; }],
+    [/^(\d+)일 전$/, function (_m, n) { return n + "d ago"; }],
+    [/^감사 레코드\(#(\d+)\) JSON을 클립보드에 복사했습니다\.$/, function (_m, seq) { return "Copied audit record (#" + seq + ") JSON to clipboard."; }],
+    [/^(.+) PDF 다운로드가 완료되었습니다 \((.+)\)\.$/, function (_m, kind, fn) { return subTr(kind) + " PDF download completed (" + fn + ")."; }],
+    [/^PDF 생성에 실패했습니다 \((.+)\)\. 네트워크 및 메모리 상태를 확인한 뒤 다시 시도해 주세요\.$/, function (_m, msg) { return "PDF generation failed (" + subTr(msg) + "). Check network/memory status and retry."; }],
+    [/^미수집 지문: (.+) \(0 또는 가상값으로 대체하지 않음\)$/, function (_m, cols) { return "Uncollected digests: " + subTr(cols) + " (never substituted with 0 or placeholder)"; }],
+    [/^사유: (.+)$/, function (_m, r) { return "Reason: " + subTr(r); }],
     [/^구독 ([0-9a-fA-F]+)…([0-9a-fA-F]+)$/, function (_m, h, t) { return "Subscription " + h + "…" + t; }],
     [/^구독 (.+)$/, function (_m, rest) { return "Subscription " + subTr(rest); }],
     [/^전체 연결 범위 \((\d[\d,]*)개 리소스\)$/, function (_m, n) { return "All Connected Scopes (" + n + " resources)"; }],

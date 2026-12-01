@@ -28,6 +28,7 @@
         <span class="ev-lead-summary-main">
           <span class="cs-dot" style="background:var(--sig-live)"></span>
           <span id="evAuditLeadText">실시간 운영 이력 연결 확인 중...</span>
+          <span class="cs-badge tone-neutral" id="evAuditChainBadge" data-ut-title="해시 체인 무결성 상태" data-ut-body="변경 불가 운영 원장의 SHA-256 해시 체인 연속성과 결손 여부를 표시합니다." data-ut-tone="live"><span class="cs-dot"></span>해시 체인 확인 중</span>
         </span>
         <span class="ev-lead-summary-meta">
           <span id="evAuditLeadMeta">초기 25건 표시 · 로컬 시각(KST)</span>
@@ -45,7 +46,7 @@
         <div class="aud-toolbar-left">
           <div class="search-wrap">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" style="width:100%" id="evAuditSearch" placeholder="리소스, 사건 내용, 담당 주체 검색..." aria-label="감사 로그 검색">
+            <input type="search" class="cs-input search-input" style="width:100%" id="evAuditSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스, 사건 내용, 담당 주체 검색..." aria-label="감사 로그 검색">
           </div>
           <select class="cs-select" id="evAuditWindow" aria-label="기간 필터">
             <option value="all">기간: 전체</option>
@@ -68,18 +69,33 @@
             <option value="attention">승인 · 주의</option>
             <option value="normal">일반 · 기록</option>
           </select>
+          <select class="cs-select" id="evAuditPageSize" aria-label="표시 건수 선택">
+            <option value="25" selected>표시: 25건</option>
+            <option value="50">표시: 50건</option>
+            <option value="100">표시: 100건</option>
+          </select>
         </div>
         <div class="aud-toolbar-right">
-          <button type="button" class="cs-btn cs-btn-sm" id="evAuditReset" aria-label="감사 로그 필터 초기화" data-ut-title="감사 로그 필터 초기화" data-ut-body="적용된 검색어·기간·권한·주체·중요도 필터를 모두 해제하고 기본 목록을 표시합니다. (원장 미변경)" data-ut-tone="neutral">초기화</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evAuditAddChecklist" aria-label="감사 결손·주의 항목 체크리스트 추가" data-ut-title="감사 결손·주의 항목 체크리스트 추가" data-ut-body="현재 원장 무결성 경고 또는 주의·차단 감사 항목을 운영 체크리스트에 등록합니다." data-ut-tone="neutral">체크리스트 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evAuditPrintBtn" aria-label="감사 로그 인쇄" data-ut-title="감사 로그 인쇄" data-ut-body="현재 필터링된 감사 로그 화면을 인쇄 또는 PDF로 출력합니다. (읽기 전용)" data-ut-tone="neutral">인쇄</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evAuditSaveView" aria-label="현재 감사 로그 보기 저장" data-ut-title="현재 감사 로그 보기 저장" data-ut-body="현재 적용된 검색어·기간·주체·중요도·표시 건수 조합을 저장된 보기로 보관합니다." data-ut-tone="neutral">보기 저장</button>
+          <div class="ev-col-picker-wrap" id="evAuditColPickerWrap">
+            <button type="button" class="cs-btn cs-btn-sm" id="evAuditColPickerBtn" aria-label="감사 테이블 컬럼 선택" aria-haspopup="true" aria-expanded="false" aria-controls="evAuditColPickerPop" data-ut-title="테이블 컬럼 표시 설정" data-ut-body="감사 로그 테이블에서 표시하거나 숨길 열을 선택합니다." data-ut-tone="neutral">컬럼 ▾</button>
+            <div class="ev-col-picker-pop" id="evAuditColPickerPop" role="group" aria-label="감사 로그 테이블 컬럼 표시 옵션" hidden></div>
+          </div>
+          <button type="button" class="cs-btn cs-btn-sm" id="evAuditReset" aria-label="감사 로그 필터 초기화" data-ut-title="감사 로그 필터 초기화" data-ut-body="적용된 검색어·기간·행위자·권한·결과 필터를 모두 해제하고 기본 목록을 표시합니다. (원장 미변경)" data-ut-tone="neutral">필터 초기화</button>
           <div class="cs-action-menu" id="evAuditExportMenu">
             <button type="button" class="cs-btn cs-btn-sm" id="evAuditExportMenuBtn" aria-label="감사 로그 내보내기 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evAuditExportMenuPop" data-ut-title="감사 증적 파일 내보내기" data-ut-body="현재 필터 조건의 감사 기록을 SHA-256 해시와 함께 CSV 또는 JSON 파일로 로컬 저장합니다. (읽기 전용)" data-ut-tone="neutral">내보내기 ▾</button>
             <div class="cs-action-menu-pop" id="evAuditExportMenuPop" role="menu" aria-label="감사 로그 내보내기 옵션" hidden>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditExportCsv">CSV 표 내보내기</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditExportJson">감사 증적 JSON 번들</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditExportJsonl">감사 원장 JSONL 내보내기</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditCopyChainJson">해시 체인 검증 요약 JSON 복사</button>
             </div>
           </div>
         </div>
       </div>
+      <div class="ev-partial-retry-bar" id="evAuditPartialRetry" role="status" aria-live="polite" hidden></div>
 
       <div class="aud-subbar">
         <div class="wb-filter-chips" role="group" aria-label="감사 카테고리 필터" id="evAuditChips">
@@ -131,6 +147,10 @@
           <span class="aud-auth-pill" id="evAuditAuthPill">—</span>
         </div>
         <div class="toolbar-inline" style="flex-shrink:0">
+          <button type="button" class="cs-btn cs-btn-sm" id="evAuditDrawerChecklist" aria-label="감사 레코드 체크리스트 바로 추가" data-ut-title="운영 체크리스트로 바로 추가" data-ut-body="선택한 감사 레코드(#시퀀스·대상·지문)를 운영 체크리스트 후속 점검 항목으로 추가합니다." data-ut-tone="neutral">체크리스트</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evAuditScratchpad" aria-label="메모장에 스냅샷 추가" data-ut-title="메모장에 감사 스냅샷 추가" data-ut-body="선택한 감사 레코드의 핵심 요약과 무결성 지문을 운영 메모장에 스냅샷으로 추가합니다." data-ut-tone="neutral">메모장 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evAuditCopyMd" aria-label="감사 레코드 마크다운 요약 복사" data-ut-title="감사 레코드 마크다운 요약 복사" data-ut-body="선택한 감사 레코드의 핵심 요약과 무결성 정보를 마크다운으로 클립보드에 복사합니다. (원장 미변경)" data-ut-tone="neutral">MD 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evAuditCopyJson" aria-label="감사 레코드 JSON 복사" data-ut-title="감사 레코드 JSON 원클릭 복사" data-ut-body="선택한 감사 레코드의 원본 JSON과 SHA-256 해시 정보를 클립보드에 복사합니다. (원장 미변경)" data-ut-tone="neutral">JSON 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" id="evAuditCopyLink" aria-label="현재 감사 기록 고유 링크 복사" data-ut-title="감사 기록 고유 URL 복사" data-ut-body="선택한 감사 시퀀스로 바로 열리는 딥링크를 클립보드에 복사합니다. (원장 미변경)" data-ut-tone="neutral">링크 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" id="evAuditDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="감사 상세 패널을 닫고 목록 보기로 돌아갑니다." data-ut-tone="neutral">✕</button>
         </div>
@@ -211,7 +231,10 @@
             <div class="aud-crypto-kv">
               <div class="aud-crypto-kv-head">
                 <span>원본 JSON 원장 레코드 (재생 가능)</span>
-                <button type="button" class="cs-btn cs-btn-sm" id="evAuditDownloadSingleJson" data-ut-title="단건 감사 JSON 저장" data-ut-body="선택한 1건의 원본 원장 레코드와 해시 정보를 JSON 파일로 로컬 저장합니다. (읽기 전용)" data-ut-tone="neutral">단건 JSON 저장</button>
+                <div class="toolbar-inline">
+                  <button type="button" class="cs-btn cs-btn-sm" id="evAuditCopyJsonInline" data-ut-title="감사 레코드 JSON 복사" data-ut-body="선택한 1건의 원본 원장 레코드와 해시 정보를 클립보드에 복사합니다. (읽기 전용)" data-ut-tone="neutral">JSON 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="evAuditDownloadSingleJson" data-ut-title="단건 감사 JSON 저장" data-ut-body="선택한 1건의 원본 원장 레코드와 해시 정보를 JSON 파일로 로컬 저장합니다. (읽기 전용)" data-ut-tone="neutral">단건 JSON 저장</button>
+                </div>
               </div>
               <div class="ev-code-host" id="evAuditJsonBlockHost">
                 <pre class="ev-json-pre cs-code-pre ed-hl" id="evAuditJsonPre" data-code-lang="json" tabindex="0"><code>{}</code></pre>

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use analyzer_rules::{AnalysisReport, AnalyzerFinding};
+use analyzer_sca::{ScaFinding, ScaReport};
 use serde_json::{json, Value};
 
 fn build_code_flows(finding: &AnalyzerFinding) -> Value {
@@ -38,8 +39,215 @@ fn build_code_flows(finding: &AnalyzerFinding) -> Value {
 }
 
 /// Converts an `AnalysisReport` into standards-compliant SARIF 2.1.0 JSON.
+#[cfg(test)]
 #[must_use]
 pub fn report_to_sarif(report: &AnalysisReport) -> Value {
+    report_to_sarif_with_sca(report, None)
+}
+
+fn sca_level(sev: &str) -> &'static str {
+    match sev {
+        "critical" | "high" => "error",
+        "medium" => "warning",
+        _ => "note",
+    }
+}
+
+fn build_sca_code_flows(f: &ScaFinding) -> Value {
+    if f.reachable_sites.is_empty() {
+        return Value::Array(Vec::new());
+    }
+    let mut locations: Vec<Value> = Vec::with_capacity(f.reachable_sites.len() + 1);
+    locations.push(json!({
+        "executionOrder": 1,
+        "location": {
+            "physicalLocation": {
+                "artifactLocation": { "uri": f.lockfile_path },
+                "region": { "startLine": f.lockfile_line.max(1) }
+            },
+            "message": {
+                "text": format!("[source:lockfile] {}@{}", f.package_name, f.installed_version)
+            }
+        }
+    }));
+    for (idx, site) in f.reachable_sites.iter().enumerate() {
+        locations.push(json!({
+            "executionOrder": idx + 2,
+            "location": {
+                "physicalLocation": {
+                    "artifactLocation": { "uri": site.file },
+                    "region": {
+                        "startLine": site.line.max(1),
+                        "snippet": { "text": site.snippet }
+                    }
+                },
+                "message": {
+                    "text": format!("[sink:import] {}", site.snippet)
+                }
+            }
+        }));
+    }
+    json!([{
+        "threadFlows": [{
+            "locations": locations
+        }]
+    }])
+}
+
+struct ScaRuleMeta<'a> {
+    summary: &'a str,
+    severity: &'a str,
+    cvss: Option<f64>,
+    cwes: &'a [String],
+}
+
+fn build_sca_run(sca: &ScaReport) -> Value {
+    let mut rule_map: BTreeMap<&str, ScaRuleMeta<'_>> = BTreeMap::new();
+    for f in &sca.findings {
+        rule_map.entry(f.rule_id.as_str()).or_insert(ScaRuleMeta {
+            summary: f.summary.as_str(),
+            severity: f.severity.as_str(),
+            cvss: f.cvss_score,
+            cwes: f.cwe_ids.as_slice(),
+        });
+    }
+
+    let rules_json: Vec<Value> = rule_map
+        .into_iter()
+        .map(|(rule_id, meta)| {
+            let mut tags = vec![String::from("security"), String::from("sca")];
+            for cwe in meta.cwes {
+                tags.push(format!("external/cwe/{}", cwe.to_ascii_lowercase()));
+            }
+            let sec_sev = meta.cvss.unwrap_or(match meta.severity {
+                "critical" => 9.5,
+                "high" => 7.8,
+                "medium" => 5.5,
+                _ => 2.5,
+            });
+            json!({
+                "id": rule_id,
+                "name": meta.summary,
+                "shortDescription": { "text": meta.summary },
+                "defaultConfiguration": { "level": sca_level(meta.severity) },
+                "properties": {
+                    "tags": tags,
+                    "security-severity": format!("{sec_sev:.1}")
+                }
+            })
+        })
+        .collect();
+
+    let results_json: Vec<Value> = sca
+        .findings
+        .iter()
+        .map(|f| {
+            let reach_tag = f.code_reachability.as_str();
+            let fix_note = f
+                .fixed_version
+                .as_deref()
+                .map(|v| format!(" (fix: {v})"))
+                .unwrap_or_default();
+            let msg = format!(
+                "{}: {} ({}) [{}]{} — {}",
+                f.rule_id, f.package_name, f.installed_version, reach_tag, fix_note, f.summary
+            );
+            let mut obj = json!({
+                "ruleId": f.rule_id,
+                "level": sca_level(&f.severity),
+                "message": { "text": msg },
+                "locations": [{
+                    "physicalLocation": {
+                        "artifactLocation": { "uri": f.lockfile_path },
+                        "region": { "startLine": f.lockfile_line.max(1) }
+                    }
+                }],
+                "properties": {
+                    "weaknessClass": "vulnerable_dependency",
+                    "severity": f.severity,
+                    "cvssScore": f.cvss_score,
+                    "packageName": f.package_name,
+                    "installedVersion": f.installed_version,
+                    "fixedVersion": f.fixed_version,
+                    "purl": f.purl,
+                    "ecosystem": f.ecosystem,
+                    "advisoryIds": f.aliases,
+                    "cwe": f.cwe_ids,
+                    "direct": f.direct,
+                    "codeReachability": reach_tag
+                }
+            });
+            let cf = build_sca_code_flows(f);
+            if cf.as_array().is_some_and(|a| !a.is_empty()) {
+                if let Value::Object(ref mut m) = obj {
+                    m.insert(String::from("codeFlows"), cf);
+                }
+            }
+            obj
+        })
+        .collect();
+
+    let notifications: Vec<Value> = sca
+        .coverage_limits
+        .iter()
+        .map(|cl| {
+            json!({
+                "descriptor": { "id": cl.code },
+                "level": "warning",
+                "message": { "text": cl.detail }
+            })
+        })
+        .collect();
+
+    let sbom_sample: Vec<Value> = sca
+        .sbom_components
+        .iter()
+        .take(500)
+        .map(|c| {
+            json!({
+                "purl": c.purl,
+                "name": c.name,
+                "version": c.version,
+                "ecosystem": c.ecosystem,
+                "license_spdx": c.license_spdx,
+                "license_forbidden": c.license_forbidden,
+                "direct": c.direct,
+                "vex_status": c.vex_status,
+                "vulnerability_ids": c.vulnerability_ids
+            })
+        })
+        .collect();
+
+    json!({
+        "tool": {
+            "driver": {
+                "name": "fdai-sca",
+                "version": env!("CARGO_PKG_VERSION"),
+                "informationUri": "https://github.com/dotnetpower/fdai",
+                "rules": rules_json
+            }
+        },
+        "invocations": [{
+            "executionSuccessful": sca.osv_db_loaded,
+            "toolExecutionNotifications": notifications,
+            "properties": {
+                "osvDbLoaded": sca.osv_db_loaded,
+                "osvEcosystems": sca.osv_ecosystems,
+                "osvAdvisoriesScanned": sca.osv_advisories_scanned,
+                "lockfilesParsed": sca.lockfiles_parsed,
+                "totalDependencies": sca.total_dependencies,
+                "reachableFindingsCount": sca.reachable_findings_count,
+                "elapsedMs": sca.elapsed_ms,
+                "sbomComponents": sbom_sample
+            }
+        }],
+        "results": results_json
+    })
+}
+
+/// Converts an `AnalysisReport` plus optional `ScaReport` into a multi-run SARIF 2.1.0 document.
+#[must_use]
+pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>) -> Value {
     let mut rule_map: BTreeMap<&str, (&str, &str, &str)> = BTreeMap::new();
     for f in &report.findings {
         rule_map
@@ -50,10 +258,13 @@ pub fn report_to_sarif(report: &AnalysisReport) -> Value {
     let rules_json: Vec<Value> = rule_map
         .into_iter()
         .map(|(rule_id, (cwe_id, title, severity))| {
+            let cwe_num = cwe_id.trim_start_matches("CWE-");
+            let help_uri = format!("https://cwe.mitre.org/data/definitions/{cwe_num}.html");
             json!({
                 "id": rule_id,
                 "name": title,
                 "shortDescription": { "text": title },
+                "helpUri": help_uri,
                 "defaultConfiguration": { "level": severity },
                 "properties": {
                     "tags": ["security", format!("external/cwe/{}", cwe_id.to_ascii_lowercase())],
@@ -67,6 +278,18 @@ pub fn report_to_sarif(report: &AnalysisReport) -> Value {
         .findings
         .iter()
         .map(|f| {
+            let line_hash = analyzer_sca::osv::sha256_hex_bytes(
+                format!("{}|{}|{}", f.rule_id, f.file, f.line).as_bytes(),
+            );
+            let fixes = if f.fix_summary.is_empty() {
+                Value::Array(Vec::new())
+            } else {
+                json!([{
+                    "description": {
+                        "text": format!("{} Example: {}", f.fix_summary, f.fix_example)
+                    }
+                }])
+            };
             json!({
                 "ruleId": f.rule_id,
                 "level": f.severity,
@@ -81,18 +304,70 @@ pub fn report_to_sarif(report: &AnalysisReport) -> Value {
                     }
                 }],
                 "partialFingerprints": {
+                    "primaryLocationLineHash": format!("{}:1", &line_hash[..16]),
                     "fdaiPathId": f.path_id,
                     "fdaiFindingId": f.finding_id
                 },
                 "codeFlows": build_code_flows(f),
+                "fixes": fixes,
                 "properties": {
                     "cwe": f.cwe_id,
+                    "owaspTop10": f.owasp_top10,
+                    "cweTop25Rank": f.cwe_top25_rank,
+                    "fixSummary": f.fix_summary,
+                    "fixExample": f.fix_example,
+                    "hotMonitor": {
+                        "fokScore": f.hot_meta.fok_score,
+                        "edgeCompleteness": f.hot_meta.edge_completeness,
+                        "totActive": f.hot_meta.tot_active,
+                        "recommendedSweeps": f.hot_meta.recommended_sweeps,
+                        "sweepsExecuted": f.hot_meta.sweeps_executed,
+                        "totResweepCorroborated": f.hot_meta.tot_resweep_corroborated,
+                        "competingSanitizerDetected": f.hot_meta.competing_sanitizer_detected,
+                        "recurrentConvergence": f.hot_meta.recurrent_convergence,
+                        "awarenessIgnited": f.hot_meta.awareness_ignited,
+                        "misrepresentationBlocked": f.hot_meta.misrepresentation_blocked,
+                        "calibratedConfidence": f.hot_meta.calibrated_confidence,
+                        "receiptDigest": f.hot_meta.receipt_digest,
+                        "executionAuthority": false,
+                        "selfReward": 0.0,
+                        "phenomenalConsciousnessProven": false
+                    },
                     "language": f.language,
                     "pathId": f.path_id,
                     "stepCount": f.steps.len()
                 }
             })
         })
+        .chain(report.suppressed_findings.iter().map(|s| {
+            let line_hash = analyzer_sca::osv::sha256_hex_bytes(
+                format!("{}|{}|{}", s.rule_id, s.file, s.line).as_bytes(),
+            );
+            json!({
+                "ruleId": s.rule_id,
+                "level": "note",
+                "message": { "text": format!("[SUPPRESSED] {} ({}) — {}", s.rule_id, s.cwe_id, s.reason) },
+                "locations": [{
+                    "physicalLocation": {
+                        "artifactLocation": { "uri": s.file },
+                        "region": { "startLine": s.line }
+                    }
+                }],
+                "partialFingerprints": {
+                    "primaryLocationLineHash": format!("{}:1", &line_hash[..16]),
+                    "fdaiFindingId": s.finding_id
+                },
+                "suppressions": [{
+                    "kind": s.kind,
+                    "status": "accepted",
+                    "justification": s.reason
+                }],
+                "properties": {
+                    "cwe": s.cwe_id,
+                    "suppressed": true
+                }
+            })
+        }))
         .collect();
 
     let notifications: Vec<Value> = report
@@ -113,37 +388,103 @@ pub fn report_to_sarif(report: &AnalysisReport) -> Value {
         .any(|cl| cl.code.starts_with("budget."));
     let execution_ok = !budget_exceeded;
 
+    let mut runs = vec![json!({
+        "tool": {
+            "driver": {
+                "name": "fdai-code-analyzer",
+                "version": "0.1.0",
+                "informationUri": "https://github.com/dotnetpower/fdai",
+                "rules": rules_json
+            }
+        },
+        "invocations": [{
+            "executionSuccessful": execution_ok,
+            "toolExecutionNotifications": notifications,
+            "properties": {
+                "partialAnalysis": budget_exceeded,
+                "edbDigest": report.edb_digest,
+                "totalNodes": report.total_nodes,
+                "totalEdges": report.total_edges,
+                "totalFunctions": report.total_functions,
+                "vetoedBySmtCount": report.vetoed_by_smt_count,
+                "stage1PrunedAvgPct": report.stage1_pruned_avg_pct,
+                "summaryCacheHits": report.summary_cache_hits,
+                "summaryCacheMisses": report.summary_cache_misses,
+                "peakRssBytes": report.peak_rss_bytes,
+                "elapsedMs": report.elapsed_ms,
+                "coverageLimitCount": report.coverage_limits.len(),
+                "hotSummary": report.hot_summary
+            }
+        }],
+        "results": results_json
+    })];
+    if let Some(sca_rep) = sca {
+        runs.push(build_sca_run(sca_rep));
+    }
+
     json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{
-            "tool": {
-                "driver": {
-                    "name": "fdai-code-analyzer",
-                    "version": "0.1.0",
-                    "informationUri": "https://github.com/dotnetpower/fdai",
-                    "rules": rules_json
-                }
-            },
-            "invocations": [{
-                "executionSuccessful": execution_ok,
-                "toolExecutionNotifications": notifications,
-                "properties": {
-                    "partialAnalysis": budget_exceeded,
-                    "edbDigest": report.edb_digest,
-                    "totalNodes": report.total_nodes,
-                    "totalEdges": report.total_edges,
-                    "totalFunctions": report.total_functions,
-                    "vetoedBySmtCount": report.vetoed_by_smt_count,
-                    "stage1PrunedAvgPct": report.stage1_pruned_avg_pct,
-                    "summaryCacheHits": report.summary_cache_hits,
-                    "summaryCacheMisses": report.summary_cache_misses,
-                    "peakRssBytes": report.peak_rss_bytes,
-                    "elapsedMs": report.elapsed_ms,
-                    "coverageLimitCount": report.coverage_limits.len()
-                }
-            }],
-            "results": results_json
-        }]
+        "runs": runs
     })
+}
+
+fn xml_escape(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Serializes SAST + optional SCA findings into JUnit XML for CI/CD systems
+/// (Azure DevOps, Jenkins, GitLab CI).
+#[must_use]
+pub fn report_to_junit_xml(report: &AnalysisReport, sca: Option<&ScaReport>) -> String {
+    let sca_count = sca.map_or(0, |s| s.findings.len());
+    let total = report.findings.len() + sca_count;
+    let mut xml = String::with_capacity(2048);
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str(&format!(
+        "<testsuites name=\"fdai-code-analyzer\" tests=\"{}\" failures=\"{total}\">\n",
+        total.max(1)
+    ));
+    xml.push_str(&format!(
+        "  <testsuite name=\"fdai-sast-sca\" tests=\"{}\" failures=\"{total}\">\n",
+        total.max(1)
+    ));
+    if total == 0 {
+        xml.push_str("    <testcase classname=\"fdai.security\" name=\"zero-findings-gate\" />\n");
+    } else {
+        for f in &report.findings {
+            xml.push_str(&format!(
+                "    <testcase classname=\"{}\" name=\"{}:{}:{}\">\n      <failure message=\"{}\" type=\"{}\">{}</failure>\n    </testcase>\n",
+                xml_escape(&f.rule_id),
+                xml_escape(&f.file),
+                f.line,
+                xml_escape(&f.cwe_id),
+                xml_escape(&f.title),
+                xml_escape(&f.severity),
+                xml_escape(&format!("{} | Fix: {}", f.message, f.fix_summary))
+            ));
+        }
+        if let Some(sca_rep) = sca {
+            for f in &sca_rep.findings {
+                let kev_tag = if f.is_kev { " [CISA-KEV]" } else { "" };
+                xml.push_str(&format!(
+                    "    <testcase classname=\"sca.{}\" name=\"{}@{}:{}\">\n      <failure message=\"{}{}\" type=\"{}\">{}</failure>\n    </testcase>\n",
+                    xml_escape(&f.ecosystem),
+                    xml_escape(&f.package_name),
+                    xml_escape(&f.installed_version),
+                    xml_escape(&f.rule_id),
+                    xml_escape(&f.rule_id),
+                    kev_tag,
+                    xml_escape(&f.severity),
+                    xml_escape(&f.summary)
+                ));
+            }
+        }
+    }
+    xml.push_str("  </testsuite>\n</testsuites>\n");
+    xml
 }

@@ -19,6 +19,7 @@
     }
 
     function renderPanelNotMeasured(panelId, reason) {
+      setPanelBusy(panelId, false);
       var rTxt = reason || "백엔드 또는 DB 응답을 확인할 수 없습니다.";
       livePanelStatus[panelId] = "not-measured";
       livePanelReason[panelId] = rTxt;
@@ -194,7 +195,7 @@
     }
 
     function fmtNum(n) {
-      return Number(n || 0).toLocaleString("ko-KR");
+      return safeFormatNumber(n);
     }
 
     function looksLikeMachineKey(str) {
@@ -431,6 +432,32 @@
 
     var auditFetchSeq = 0;
 
+    function setAuditPartialRetryBanner(msg, onRetry) {
+      var bar = document.getElementById("evAuditPartialRetry");
+      if (!bar) return;
+      if (!msg) {
+        bar.hidden = true;
+        bar.replaceChildren();
+        return;
+      }
+      var kids = [
+        mk("span", { className: "ev-pdf-status-main" }, [
+          mk("span", { className: "cs-dot", style: { background: "var(--sig-human)" } }),
+          mk("span", { text: evTr(msg) })
+        ])
+      ];
+      if (typeof onRetry === "function") {
+        kids.push(mk("button", {
+          type: "button",
+          className: "cs-btn cs-btn-sm cs-btn-accent",
+          text: evTr("다시 시도"),
+          onClick: onRetry
+        }));
+      }
+      bar.replaceChildren.apply(bar, kids);
+      bar.hidden = false;
+    }
+
     function fetchLiveAudit(opts) {
       opts = opts || {};
       if (!isEvidenceLiveMode()) return;
@@ -438,7 +465,8 @@
       auditLiveMeta.loading = true;
       var mySeq = ++auditFetchSeq;
       var qTrim = (auditState.q || "").trim();
-      var params = ["limit=25"];
+      var reqLimit = ([25, 50, 100].indexOf(Number(auditState.pageSize)) !== -1) ? Number(auditState.pageSize) : 25;
+      var params = ["limit=" + reqLimit];
       if (opts.beforeSeq) params.push("before_seq=" + encodeURIComponent(String(opts.beforeSeq)));
       if (opts.correlationId || auditState.corr) params.push("correlation_id=" + encodeURIComponent(String(opts.correlationId || auditState.corr)));
       if (qTrim) params.push("q=" + encodeURIComponent(qTrim));
@@ -448,6 +476,12 @@
       if (modeParam) params.push("mode=" + encodeURIComponent(modeParam));
       if (auditState.win && auditState.win !== "all") params.push("window=" + encodeURIComponent(auditState.win));
       var url = "/api/v4/evidence/audit?" + params.join("&");
+      var moreBtnStart = document.getElementById("evAuditLoadMore");
+      if (opts.append && moreBtnStart) {
+        moreBtnStart.disabled = true;
+        moreBtnStart.setAttribute("aria-busy", "true");
+        moreBtnStart.textContent = evTr("이전 기록 " + reqLimit + "건 불러오는 중...");
+      }
       if (!opts.fromPulse) setPanelBusy("audit", true);
       liveFetchJson(url, opts.append ? "audit-append" : "audit").then(function (res) {
         if (mySeq !== auditFetchSeq) return;
@@ -455,14 +489,25 @@
         auditLiveMeta.loading = false;
         if ((res && res.aborted) || !isEvidenceLiveMode()) return;
         var moreBtn = document.getElementById("evAuditLoadMore");
-        if (moreBtn) moreBtn.textContent = "이전 기록 25건 더 보기";
+        if (moreBtn) {
+          moreBtn.removeAttribute("aria-busy");
+          moreBtn.textContent = evTr("이전 기록 " + reqLimit + "건 더 보기");
+        }
         if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
           if (moreBtn) moreBtn.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
-          if (!opts.append && !opts.fromPulse) {
-            renderPanelNotMeasured("audit", (res && res.data && res.data.reason) || "운영 이력 API 응답 없음");
+          var errReason = (res && res.data && res.data.reason) || "운영 이력 API 응답 없음";
+          if (opts.append || AUDIT_RECORDS.length > 0) {
+            setAuditPartialRetryBanner(
+              "일부 운영 이력 조회에 실패했습니다 (" + errReason + "). 기존 표시 목록은 유지됩니다.",
+              function () { setAuditPartialRetryBanner("", null); fetchLiveAudit(opts); }
+            );
+          } else if (!opts.fromPulse) {
+            setAuditPartialRetryBanner("", null);
+            renderPanelNotMeasured("audit", errReason);
           }
           return;
         }
+        setAuditPartialRetryBanner("", null);
         var isDbFiltered = res.data.source === "postgres-direct";
         auditLiveMeta.serverQuery = isDbFiltered ? qTrim.toLowerCase() : "";
         auditLiveMeta.serverAgent = (isDbFiltered && auditState.agent && auditState.agent !== "all") ? auditState.agent : "";
@@ -683,12 +728,32 @@
       var mappedSpans = spans.map(function (sp, idx) {
         var ep = Number(sp.epoch_s || minEpoch);
         var rel = Math.max(0, ep - minEpoch);
+        var rawDurMs = Number(
+          sp.duration_ms != null ? sp.duration_ms
+            : (sp.latency_ms != null ? sp.latency_ms
+              : (sp.elapsed_ms != null ? sp.elapsed_ms
+                : (sp.entry && sp.entry.duration_ms != null ? sp.entry.duration_ms : NaN)))
+        );
+        if (!Number.isFinite(rawDurMs) && idx > 0) {
+          var prevD = parseIsoDateSafe(pickEventTimestamp(spans[idx - 1]));
+          var curD = parseIsoDateSafe(pickEventTimestamp(sp));
+          if (prevD && curD) {
+            var deltaMs = curD.getTime() - prevD.getTime();
+            if (Number.isFinite(deltaMs) && deltaMs >= 0 && deltaMs <= 86400000) {
+              rawDurMs = deltaMs;
+            }
+          }
+        }
+        var durationMs = (Number.isFinite(rawDurMs) && rawDurMs >= 0) ? Math.round(rawDurMs) : null;
+        var latencyLabel = durationMs !== null ? safeFormatDurationMs(durationMs) : "";
         var leftPct = spans.length === 1
-          ? 8
-          : (totalSec > 0 ? Math.min(82, Math.round((rel / totalSec) * 80)) : Math.min(80, idx * Math.floor(80 / Math.max(1, spans.length))));
+          ? 6
+          : (totalSec > 0 ? Math.min(76, Math.round((rel / totalSec) * 74)) : Math.min(74, idx * Math.floor(74 / Math.max(1, spans.length))));
         var widthPct = spans.length === 1
-          ? 32
-          : Math.max(12, Math.min(28, Math.floor(90 / Math.max(1, spans.length))));
+          ? 28
+          : (durationMs !== null && totalSec > 0
+            ? Math.max(6, Math.min(34, Math.round((durationMs / (totalSec * 1000)) * 74)))
+            : Math.max(10, Math.min(24, Math.floor(82 / Math.max(1, spans.length)))));
         var stageKey = sp.lifecycle_stage || (function () {
           var kd = String(sp.kind || "").toLowerCase();
           if (kd.indexOf("verify") !== -1 || kd.indexOf("effect") !== -1) return "verify";
@@ -728,13 +793,17 @@
           rawStepId: sp.step_id || "",
           stepLabel: stepLabelKo,
           recordedAt: spTime,
+          startedAt: sp.started_at || spTime,
+          endedAt: sp.ended_at || (durationMs !== null && parseIsoDateSafe(spTime) ? new Date(parseIsoDateSafe(spTime).getTime() + durationMs).toISOString() : spTime),
           actor: actorKo,
           icon: safeAssetSrc(sp.agent_icon || "/agent-icons/odin.svg"),
           left: leftPct,
           width: widthPct,
           color: toneColor,
           offset: formatTraceOffsetKo(rel),
-          dur: stepLabelKo || "즉시 기록",
+          durationMs: durationMs,
+          latencyLabel: latencyLabel,
+          dur: latencyLabel || stepLabelKo || "즉시 기록",
           tier: (sp.mode_label_ko || "감시 전용") + " · " + decisionTier + " · " + sourceKo,
           status: sp.status || "기록 완료",
           lineageKey: stageKey,
@@ -1286,9 +1355,15 @@
           finalHost: a.canonical_final_url || a.canonical_source_url || "-",
           redirectPolicy: (a.canonical_source_url === a.canonical_final_url) ? "리다이렉트 없음" : "리다이렉트 기록됨",
           policy: (a.policy_id || "policy") + "@v" + (a.policy_version || 1),
-          captured: hzTimestamp(a.captured_at || pickEventTimestamp(a)),
+          capturedRaw: a.captured_at || pickEventTimestamp(a) || "",
+          captured: hzKstTimestamp(a.captured_at || pickEventTimestamp(a)),
+          sizeBytes: (a.size_bytes != null ? Number(a.size_bytes)
+            : (a.byte_size != null ? Number(a.byte_size)
+              : (a.content_length != null ? Number(a.content_length)
+                : (a.artifact_size_bytes != null ? Number(a.artifact_size_bytes) : null)))),
+          failureReason: String(a.failure_reason || a.error_reason || a.capture_error || a.withheld_reason || (String(a.status || "").toLowerCase() === "failed" ? "웹 수집 실행 실패" : "")).trim(),
           retention: held ? "held" : "retained",
-          retentionLabel: held ? "자동 삭제 중지 (법적 보류)" : ("정상 보관 (만료 " + hzTimestamp(a.expires_at) + ")"),
+          retentionLabel: held ? "자동 삭제 중지 (법적 보류)" : ("정상 보관 (만료 " + hzKstTimestamp(a.expires_at) + ")"),
           finding: inj > 0 ? "present" : "clear",
           injectionCount: inj,
           tone: inj > 0 ? "sec" : (held ? "human" : "live"),
@@ -1372,6 +1447,7 @@
             };
         return {
           id: cid,
+          sessionId: c.session_id || c.conversation_id || cid,
           distinctChip: "전달 #" + (idx + 1),
           title: summaryTxt,
           channel: c.channel_label || c.channel_kind || "웹 콘솔",
@@ -1500,6 +1576,7 @@
       try {
         return new URLSearchParams(location.search || "");
       } catch (_e) {
+        window.__fdaiReportDiag?.("evidence", _e);
         return new URLSearchParams();
       }
     }

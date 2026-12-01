@@ -171,7 +171,13 @@
       }
       renderDocsTable();
     });
-    document.getElementById("govDocSearch")?.addEventListener("input", govDebounce(renderDocsTable, 220));
+    document.getElementById("govDocSearch")?.addEventListener("input", govDebounce(() => {
+      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
+        const qv = (document.getElementById("govDocSearch")?.value || "").trim();
+        window.FdaiUrlState.set({ q: qv || null });
+      }
+      renderDocsTable();
+    }, 220));
     document.getElementById("govDocTbody")?.addEventListener("click", (e) => {
       const target = e.target;
       if (!(target instanceof Element)) return;
@@ -187,7 +193,25 @@
     bindRowKeyboardActivation("govDocTbody", "[data-select-doc]");
     renderDocsTable();
 
-    /* ── 7b. Ontology Canvas 2D Keyboard Zoom Shortcuts (+ / - / 0) ───────── */
+    /* ── 7b. Ontology Canvas Keyboard Zoom Shortcuts (+ / - / 0 / f) ───────── */
+    function triggerActiveOntologyZoomFit() {
+      const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+      if (!panel || panel.hidden) return false;
+      const activeView = panel.getAttribute("data-active-graph-view") || "instance";
+      let targetBtn = null;
+      if (activeView === "knowledge") targetBtn = document.getElementById("fdaiOntologyKgFit");
+      else if (activeView === "lineage") targetBtn = document.getElementById("linZoomFitBtn");
+      else if (activeView === "semantic") targetBtn = document.getElementById("ontoSemanticZoomFit");
+      else {
+        const pane = panel.querySelector(`[data-graph-view-pane="${CSS.escape(activeView)}"]`);
+        targetBtn = pane?.querySelector('[data-svg-zoom="reset"]') || null;
+      }
+      if (targetBtn) {
+        targetBtn.click();
+        return true;
+      }
+      return false;
+    }
     document.getElementById("fdaiOntologyKgCanvas")?.addEventListener("keydown", (e) => {
       if (e.key === "+" || e.key === "=") {
         e.preventDefault();
@@ -195,9 +219,18 @@
       } else if (e.key === "-") {
         e.preventDefault();
         document.getElementById("fdaiOntologyKgZoomOut")?.click();
-      } else if (e.key === "0") {
+      } else if (e.key === "0" || e.key === "f" || e.key === "F") {
         e.preventDefault();
         document.getElementById("fdaiOntologyKgFit")?.click();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (activeGovernancePanelId() !== "ontology") return;
+      const t = e.target;
+      if (t instanceof Element && (t.closest("input, textarea, select, [contenteditable='true']") || t.isContentEditable)) return;
+      if (e.key === "0" || e.key === "f" || e.key === "F") {
+        if (triggerActiveOntologyZoomFit()) e.preventDefault();
       }
     });
 
@@ -277,6 +310,7 @@
       "promotion-gates": "/api/v4/governance/promotion-gates",
       "change-policies": "/api/v4/changes/policies",
       "workflow-builder": "/api/v4/governance/workflows",
+      "automation-blueprints": "/api/v4/operations/automation-blueprints",
       "knowledge": "/api/v4/governance/knowledge",
       "github": "/api/v4/governance/knowledge/github",
       "gitlab": "/api/v4/governance/knowledge/gitlab",
@@ -518,7 +552,7 @@
           condition: String(raw.check_logic_body || raw.condition || raw.expression || `rule_id: ${id}\nseverity: ${sev}\nmandatory_active: ${mandatory}`),
           actState: "",
           actActors: String(raw.activation_updated_by || "system-policy"),
-          actAt: String(raw.activation_updated_at || "PostgreSQL 실DB 동기화"),
+          actAt: raw.activation_updated_at ? hTimestamp(raw.activation_updated_at) : "PostgreSQL 실DB 동기화",
           history: [
             {
               title: mandatory ? "Critical/High 필수 활성화 자동 적용" : (enabled ? "DB 활성 규칙 로드" : "DB 비활성 규칙 로드"),
@@ -700,7 +734,7 @@
         observationEvidence: raw.observation_evidence || rule.observationEvidence || null,
         condition: String(raw.check_logic_body || raw.condition || rule.condition || ""),
         actActors: String(raw.activation_updated_by || "system-policy"),
-        actAt: String(raw.activation_updated_at || "PostgreSQL 실DB 동기화"),
+        actAt: raw.activation_updated_at ? hTimestamp(raw.activation_updated_at) : "PostgreSQL 실DB 동기화",
         detailLoaded: true
       };
       ruleDetailCache.set(rule.id, patch);
@@ -1122,15 +1156,17 @@
               const lbl = mkEl("label", {
                 style: "display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--cs-hairline);border-radius:3px;background:var(--cs-bg);font-size:12.5px;line-height:1.45;cursor:pointer"
               });
+              const choiceLabel = isEn ? (ch.title_en || ch.title_ko || ch.code) : (ch.title_ko || ch.title_en || ch.code);
               const inp = mkEl("input", {
                 type: "radio",
                 name: groupName,
                 value: String(ch.code || ""),
+                "aria-label": String(choiceLabel || ch.code || ""),
                 style: "margin-top:3px;flex:0 0 auto"
               });
               if (savedChoices.has(String(ch.code || ""))) inp.checked = true;
               lbl.appendChild(inp);
-              lbl.appendChild(mkEl("span", null, isEn ? (ch.title_en || ch.title_ko || ch.code) : (ch.title_ko || ch.title_en || ch.code)));
+              lbl.appendChild(mkEl("span", null, choiceLabel));
               ivChoicesEl.appendChild(lbl);
             });
           }
@@ -1376,7 +1412,7 @@
 
       const htr = mkEl("tr");
       ["CVE ID · 취약점명", "심각도 · CVSS", "악용 상태 · SLA", "대상 제품", "런타임 매칭"].forEach((lbl) => {
-        htr.appendChild(mkEl("th", {}, lbl));
+        htr.appendChild(mkEl("th", { scope: "col" }, lbl));
       });
       thead.appendChild(htr);
 

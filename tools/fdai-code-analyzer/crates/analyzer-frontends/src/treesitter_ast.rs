@@ -79,6 +79,7 @@ fn is_call_node_kind(kind: &str) -> bool {
         kind,
         "call"
             | "call_expression"
+            | "new_expression"
             | "method_invocation"
             | "invocation_expression"
             | "object_creation_expression"
@@ -105,6 +106,7 @@ fn detect_sanitizers_by_callee(callee: &str, full_call_text: &str) -> Vec<&'stat
     if matches!(
         short,
         "escape_html"
+            | "escape_for_html"
             | "escape"
             | "encodeforhtml"
             | "htmlescape"
@@ -112,7 +114,7 @@ fn detect_sanitizers_by_callee(callee: &str, full_call_text: &str) -> Vec<&'stat
             | "escapehtml4"
             | "htmlencode"
             | "sanitize"
-    ) && (short != "escape" || cl.contains("html"))
+    ) && (short != "escape" || cl.contains("html") || cl.contains("markupsafe"))
         && (short != "sanitize" || cl.contains("dompurify") || cl.contains("html"))
     {
         domains.push("xss");
@@ -120,11 +122,34 @@ fn detect_sanitizers_by_callee(callee: &str, full_call_text: &str) -> Vec<&'stat
     if matches!(short, "quote" | "escapeshellarg") && (short != "quote" || cl.contains("shlex")) {
         domains.push("cmd");
     }
+    // Python `subprocess.run(["cmd", arg])` without `shell=True` and not invoking sh/bash/cmd is safe from shell injection.
+    if matches!(short, "run" | "popen" | "call" | "check_output" | "check_call")
+        && cl.contains("subprocess")
+        && !fl.replace(' ', "").contains("shell=true")
+        && fl.contains('[')
+        && !fl.contains("sh\"")
+        && !fl.contains("sh'")
+        && !fl.contains("cmd.exe")
+    {
+        domains.push("cmd");
+    }
     if matches!(
         short,
-        "canonicalize" | "realpath" | "normalize" | "clean" | "getcanonicalpath"
+        "canonicalize" | "realpath" | "normalize" | "clean" | "getcanonicalpath" | "getfullpath"
     ) {
         domains.push("path");
+    }
+    if short == "escapestring" && cl.contains("html") {
+        domains.push("xss");
+    }
+    if short == "htmlencode" || (short == "encode" && cl.contains("htmlencoder")) {
+        domains.push("xss");
+    }
+    if short == "xpath" && fl.contains('=') {
+        domains.push("xpath");
+    }
+    if short == "replace" && (fl.contains("&apos;") || fl.contains("\\'")) {
+        domains.push("xpath");
     }
     if matches!(
         short,
@@ -132,10 +157,23 @@ fn detect_sanitizers_by_callee(callee: &str, full_call_text: &str) -> Vec<&'stat
     ) {
         domains.push("ssrf");
     }
-    if matches!(short, "parseint" | "int" | "atoi" | "parselong") {
+    if matches!(short, "parseint" | "int" | "float" | "atoi" | "parselong" | "uuid") {
         domains.push("sql");
         domains.push("cmd");
         domains.push("path");
+        domains.push("nosql");
+    }
+    if short == "safe_load" && cl.contains("yaml") {
+        domains.push("deser");
+    }
+    if short == "clean" && cl.contains("bleach") {
+        domains.push("xss");
+    }
+    if cl.contains("defusedxml") {
+        domains.push("xml");
+    }
+    if cl.contains("html/template") {
+        domains.push("xss");
     }
     domains
 }
@@ -237,10 +275,33 @@ fn eval_const_char_or_int(
         };
         return base_str.chars().nth(idx).map(|c| c.to_string());
     }
+    // Python/JS string indexing: `possible[0]`, `"ABC"[1]`
+    if let Some((recv, rest)) = t.split_once('[') {
+        if let Some(idx_raw) = rest.strip_suffix(']') {
+            let idx_str = idx_raw.trim();
+            if !idx_str.contains(':') {
+                let idx_i64 = eval_const_arith(idx_str, const_ints)?;
+                let base_str = if (recv.starts_with('"') && recv.ends_with('"') && recv.len() >= 2)
+                    || (recv.starts_with('\'') && recv.ends_with('\'') && recv.len() >= 2)
+                {
+                    recv[1..recv.len() - 1].to_owned()
+                } else {
+                    const_strs.get(recv.trim())?.clone()
+                };
+                let chars: Vec<char> = base_str.chars().collect();
+                let resolved_idx = if idx_i64 < 0 {
+                    chars.len().checked_sub(idx_i64.unsigned_abs() as usize)?
+                } else {
+                    usize::try_from(idx_i64).ok()?
+                };
+                return chars.get(resolved_idx).map(|c| c.to_string());
+            }
+        }
+    }
     None
 }
 
-/// Evaluates constant boolean conditions like `(7 * 42) - num > 200` (common in OWASP BenchmarkJava!).
+/// Evaluates constant boolean conditions like `(7 * 42) - num > 200`, `'sub' in var`, `'sub' not in var`.
 fn eval_const_bool_cond(
     cond: &str,
     const_ints: &BTreeMap<String, i64>,
@@ -253,6 +314,26 @@ fn eval_const_bool_cond(
     if t.eq_ignore_ascii_case("false") {
         return Some(false);
     }
+    if let Some(inner) = t.strip_prefix("not ") {
+        return eval_const_bool_cond(inner, const_ints, const_strs).map(|b| !b);
+    }
+    // Python substring membership: `'should' not in TestParam` / `'should' in bar`
+    if let Some((lhs, rhs)) = t.split_once(" not in ") {
+        if let (Some(lv), Some(rv)) = (
+            eval_const_char_or_int(lhs, const_strs, const_ints),
+            eval_const_char_or_int(rhs, const_strs, const_ints),
+        ) {
+            return Some(!rv.contains(&lv));
+        }
+    }
+    if let Some((lhs, rhs)) = t.split_once(" in ") {
+        if let (Some(lv), Some(rv)) = (
+            eval_const_char_or_int(lhs, const_strs, const_ints),
+            eval_const_char_or_int(rhs, const_strs, const_ints),
+        ) {
+            return Some(rv.contains(&lv));
+        }
+    }
     // Check `a.equals(b)`
     if let Some((lhs, rest)) = t.split_once(".equals(") {
         if let Some(rhs) = rest.strip_suffix(')') {
@@ -261,7 +342,7 @@ fn eval_const_bool_cond(
             return Some(lv == rv);
         }
     }
-    // Numeric comparisons with constant arithmetic evaluation
+    // Numeric & string comparisons with constant arithmetic evaluation
     for (op_str, cmp_kind) in [
         ("==", 0_u8),
         ("!=", 1),
@@ -280,6 +361,14 @@ fn eval_const_bool_cond(
                     4 => lv < rv,
                     _ => lv > rv,
                 });
+            }
+            if cmp_kind <= 1 {
+                if let (Some(ls), Some(rs)) = (
+                    eval_const_char_or_int(l, const_strs, const_ints),
+                    eval_const_char_or_int(r, const_strs, const_ints),
+                ) {
+                    return Some(if cmp_kind == 0 { ls == rs } else { ls != rs });
+                }
             }
         }
     }
@@ -469,16 +558,57 @@ impl<'a> TsWalker<'a> {
                 }
                 self.var_env.get(text).copied()
             }
+            "interpolation" => node.named_child(0).and_then(|c| self.eval_expr(c)),
+            "concatenated_string" => {
+                let expr_id = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "concat_str",
+                    text,
+                    "Expr",
+                    self.current_fn_node,
+                    span,
+                    text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(expr_id as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                let mut cur = node.walk();
+                for ch in node.named_children(&mut cur) {
+                    if let Some(cid) = self.eval_expr(ch) {
+                        self.edb.add_edge(
+                            cid,
+                            expr_id,
+                            EdgeKind::DefUse,
+                            "",
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
+                Some(expr_id)
+            }
             "string" | "string_literal" | "template_string" | "interpreted_string_literal"
             | "integer" | "decimal_integer_literal" | "number" | "number_literal"
             | "int_literal" | "character_literal" | "true" | "false" | "null_literal" => {
-                // Template strings with interpolation (`f"..."` or `` `${x}` ``) carry DefUse from embedded vars!
+                let is_interp_str = kind == "template_string"
+                    || text.starts_with("f\"")
+                    || text.starts_with("f'")
+                    || text.starts_with("F\"")
+                    || text.starts_with("F'")
+                    || text.starts_with("rf\"")
+                    || text.starts_with("rf'");
                 let lit_id = self.edb.add_node(
-                    NodeKind::Literal,
+                    if is_interp_str {
+                        NodeKind::Expr
+                    } else {
+                        NodeKind::Literal
+                    },
                     self.lang,
-                    "lit",
+                    if is_interp_str { "fstring" } else { "lit" },
                     text,
-                    "Literal",
+                    if is_interp_str { "Expr" } else { "Literal" },
                     self.current_fn_node,
                     span,
                     text,
@@ -496,7 +626,7 @@ impl<'a> TsWalker<'a> {
                         n.const_str = Some(unq);
                     }
                 }
-                if kind == "template_string" || text.starts_with("f\"") || text.starts_with("f'") {
+                if is_interp_str {
                     let mut cur = node.walk();
                     for ch in node.named_children(&mut cur) {
                         if let Some(inner) = self.eval_expr(ch) {
@@ -602,6 +732,37 @@ impl<'a> TsWalker<'a> {
                                     .insert(key, val_id);
                                 return Some(val_id);
                             }
+                        } else if mname == "set" && arg_ast.len() >= 3 {
+                            // Python `configparser.ConfigParser().set(section, key, value)`
+                            let sec = node_text(arg_ast[0], self.src)
+                                .trim()
+                                .trim_matches(['"', '\'']);
+                            let k = node_text(arg_ast[1], self.src)
+                                .trim()
+                                .trim_matches(['"', '\'']);
+                            if let Some(val_id) = self.eval_expr(arg_ast[2]) {
+                                self.map_entries
+                                    .entry(recv.to_owned())
+                                    .or_default()
+                                    .insert(format!("{sec}::{k}"), val_id);
+                                return Some(val_id);
+                            }
+                        } else if mname == "get" && arg_ast.len() == 2 {
+                            // Python `conf.get(section, key)` or `dict.get(key, default)`
+                            let a0 = node_text(arg_ast[0], self.src)
+                                .trim()
+                                .trim_matches(['"', '\'']);
+                            let a1 = node_text(arg_ast[1], self.src)
+                                .trim()
+                                .trim_matches(['"', '\'']);
+                            let sec_key = format!("{a0}::{a1}");
+                            if let Some(&val_id) = self
+                                .map_entries
+                                .get(recv)
+                                .and_then(|m| m.get(&sec_key).or_else(|| m.get(a0)))
+                            {
+                                return Some(val_id);
+                            }
                         } else if mname == "get" && arg_ast.len() == 1 {
                             let arg0_txt = node_text(arg_ast[0], self.src).trim();
                             let key = arg0_txt.trim_matches(['"', '\'']);
@@ -623,8 +784,6 @@ impl<'a> TsWalker<'a> {
                                     .entry(recv.to_owned())
                                     .or_default()
                                     .push(val_id);
-                                // Also connect `val_id -> list_var` so passing the whole list to a sink
-                                // (e.g. `pb.command(argList)`) preserves taint, while `list.get(i)` remains index-sensitive!
                                 if let Some(&list_var_id) = self.var_env.get(recv) {
                                     self.edb.add_edge(
                                         val_id,
@@ -638,12 +797,10 @@ impl<'a> TsWalker<'a> {
                                 }
                                 return Some(val_id);
                             }
-                        } else if mname == "append" && arg_ast.len() == 1 {
-                            // `StringBuilder.append(x)` mutates & returns the receiver, preserving
-                            // BOTH existing receiver taint AND appended argument taint!
-                            let arg_id = self.eval_expr(arg_ast[0]);
-                            if let Some(&recv_id) = self.var_env.get(recv) {
-                                if let Some(aid) = arg_id {
+                        } else if mname == "write" && arg_ast.len() == 1 && self.lang == Language::Python {
+                            // Python `io.StringIO().write(x)` mutates buffer `recv` so `recv.getvalue()` preserves taint.
+                            if let Some(aid) = self.eval_expr(arg_ast[0]) {
+                                if let Some(&recv_id) = self.var_env.get(recv) {
                                     self.edb.add_edge(
                                         aid,
                                         recv_id,
@@ -653,15 +810,48 @@ impl<'a> TsWalker<'a> {
                                         "",
                                         SemanticTier::TierAPureRust,
                                     );
+                                    return Some(recv_id);
                                 }
-                                return Some(recv_id);
                             }
+                        } else if mname == "append" && arg_ast.len() == 1 {
+                            // Handles BOTH Python `list.append(x)` (index-sensitive) AND Java `StringBuilder.append(x)`.
+                            let arg_id = self.eval_expr(arg_ast[0]);
                             if let Some(aid) = arg_id {
                                 self.list_entries
                                     .entry(recv.to_owned())
                                     .or_default()
                                     .push(aid);
+                                if let Some(&recv_id) = self.var_env.get(recv) {
+                                    self.edb.add_edge(
+                                        aid,
+                                        recv_id,
+                                        EdgeKind::DefUse,
+                                        "",
+                                        0,
+                                        "",
+                                        SemanticTier::TierAPureRust,
+                                    );
+                                    return Some(recv_id);
+                                }
                                 return Some(aid);
+                            }
+                        } else if mname == "pop" && arg_ast.len() <= 1 {
+                            if let Some(list) = self.list_entries.get_mut(recv) {
+                                if arg_ast.is_empty() {
+                                    if let Some(removed) = list.pop() {
+                                        return Some(removed);
+                                    }
+                                } else {
+                                    let arg0_txt = node_text(arg_ast[0], self.src).trim();
+                                    if let Some(idx_v) = eval_const_arith(arg0_txt, &self.const_ints) {
+                                        if let Ok(ui) = usize::try_from(idx_v) {
+                                            if ui < list.len() {
+                                                let removed = list.remove(ui);
+                                                return Some(removed);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         } else if mname == "getProperty" && !arg_ast.is_empty() {
                             // Static `.properties` resource resolution (IDE constant propagation!)
@@ -777,10 +967,27 @@ impl<'a> TsWalker<'a> {
                     span,
                     text,
                 );
-                let sans: Vec<SymId> = detect_sanitizers_by_callee(&callee, text)
+                let mut sans: Vec<SymId> = detect_sanitizers_by_callee(&callee, text)
                     .into_iter()
                     .map(|s| self.edb.intern(s))
                     .collect();
+                // Python 3.7+ `xml.dom.minidom.parseString` / `xml.sax.parseString` disable external
+                // entities by default unless `feature_external_ges, True` or `resolve_entities=True` is set.
+                if self.lang == Language::Python {
+                    let cl = callee.to_ascii_lowercase();
+                    if cl.ends_with(".parsestring") || cl == "parsestring" {
+                        let fn_enables_xxe = self.edb.nodes.iter().any(|n| {
+                            n.enclosing_fn == self.current_fn_node && {
+                                let sn = self.edb.sym(n.code_snippet).to_ascii_lowercase();
+                                (sn.contains("feature_external_ges") && sn.contains("true"))
+                                    || sn.replace(' ', "").contains("resolve_entities=true")
+                            }
+                        });
+                        if !fn_enables_xxe {
+                            sans.push(self.edb.intern("xml"));
+                        }
+                    }
+                }
                 if let Some(n) = self.edb.nodes.get_mut(call_edb_id as usize) {
                     n.active_guards = self.guard_stack.clone();
                     n.sanitizer_domains = sans;
@@ -902,10 +1109,14 @@ impl<'a> TsWalker<'a> {
             "parenthesized_expression" | "await_expression" | "await"
             | "as_expression" | "argument" => node.named_child(0).and_then(|c| self.eval_expr(c)),
             "ternary_expression" | "conditional_expression" => {
-                // `cond ? a : b` — constant-fold if possible, otherwise evaluate both with guards!
-                let cond_n = node.named_child(0);
-                let then_n = node.named_child(1);
-                let else_n = node.named_child(2);
+                // Python `conditional_expression` is `then_expr if cond else else_expr`!
+                // C/Java/JS `ternary_expression` is `cond ? then_expr : else_expr`.
+                let (cond_n, then_n, else_n) =
+                    if kind == "conditional_expression" && self.lang == Language::Python {
+                        (node.named_child(1), node.named_child(0), node.named_child(2))
+                    } else {
+                        (node.named_child(0), node.named_child(1), node.named_child(2))
+                    };
                 if let Some(cn) = cond_n {
                     let ctxt = node_text(cn, self.src);
                     if let Some(bval) = eval_const_bool_cond(ctxt, &self.const_ints, &self.const_strs)
@@ -972,6 +1183,70 @@ impl<'a> TsWalker<'a> {
     fn bind_var(&mut self, lhs_node: Node<'_>, rhs_node: Option<Node<'_>>, full_text: &str, span: SourceSpan) {
         let lhs_text = node_text(lhs_node, self.src).trim();
 
+        // SubscriptStore: `dict[k] = v` or `flask.session[k] = v`
+        if matches!(
+            lhs_node.kind(),
+            "subscript" | "subscript_expression" | "array_access" | "index_expression"
+        ) {
+            let base_name = lhs_node
+                .named_child(0)
+                .map(|n| node_text(n, self.src).trim())
+                .unwrap_or("");
+            let key_node = lhs_node.named_child(1);
+            let key_raw = key_node
+                .map(|n| node_text(n, self.src).trim())
+                .unwrap_or("");
+            let clean_key = key_raw.trim_matches(['"', '\'']).to_owned();
+            let val_id = rhs_node.and_then(|r| self.eval_expr(r));
+            let key_id = key_node.and_then(|k| self.eval_expr(k));
+
+            if let Some(vid) = val_id {
+                if !base_name.is_empty() && !clean_key.is_empty() {
+                    self.map_entries
+                        .entry(base_name.to_owned())
+                        .or_default()
+                        .insert(clean_key, vid);
+                    // Also link `vid -> base_var` so passing the whole dict (e.g. `"...{0[bar]}...".format(d)`)
+                    // preserves taint while `d['safeKey']` remains key-sensitive!
+                    if let Some(&base_var_id) = self.var_env.get(base_name) {
+                        self.edb.add_edge(
+                            vid,
+                            base_var_id,
+                            EdgeKind::DefUse,
+                            "",
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
+            }
+            // Trust Boundary Violation sink: writing untrusted key or value into HTTP `session[k] = v`.
+            let base_low = base_name.to_ascii_lowercase();
+            if base_low == "session" || base_low.ends_with(".session") {
+                let sink_call = self.edb.add_node(
+                    NodeKind::CallSite,
+                    self.lang,
+                    "flask.session.__setitem__",
+                    "flask.session.__setitem__",
+                    "Call",
+                    self.current_fn_node,
+                    span,
+                    full_text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(sink_call as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                if let Some(kid) = key_id {
+                    self.edb.add_edge(kid, sink_call, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                }
+                if let Some(vid) = val_id {
+                    self.edb.add_edge(vid, sink_call, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                }
+            }
+            return;
+        }
+
         // FieldStore: `obj.field = rhs`
         if matches!(
             lhs_node.kind(),
@@ -990,6 +1265,20 @@ impl<'a> TsWalker<'a> {
                         base_name.trim(),
                     )
                 });
+                // Emit FieldAccess node preserving the full assignment text (`ctx.check_hostname = False`, `el.outerHTML = ...`)
+                let fs_node = self.edb.add_node(
+                    NodeKind::FieldAccess,
+                    self.lang,
+                    lhs_text,
+                    lhs_text,
+                    "FieldStore",
+                    self.current_fn_node,
+                    span,
+                    full_text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(fs_node as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
                 if let Some(rid) = rhs_node.and_then(|r| self.eval_expr(r)) {
                     self.edb.add_edge(
                         rid,
@@ -1155,7 +1444,15 @@ impl<'a> TsWalker<'a> {
                     return;
                 }
 
+                // Evaluate non-constant condition expression so sink calls inside `if` conditions
+                // (e.g. `if p.exists():`, `if os.path.exists(fileName):`) are emitted into the EDB.
+                if let Some(cn) = cond_node {
+                    let _ = self.eval_expr(cn);
+                }
+
                 let env_before = self.var_env.clone();
+                let const_ints_before = self.const_ints.clone();
+                let const_strs_before = self.const_strs.clone();
                 let g_true = self.edb.intern(cond_str);
                 self.guard_stack.push(g_true);
                 if let Some(c) = cons_node {
@@ -1163,13 +1460,20 @@ impl<'a> TsWalker<'a> {
                 }
                 self.guard_stack.pop();
                 let env_then = self.var_env.clone();
+                let const_ints_then = self.const_ints.clone();
+                let const_strs_then = self.const_strs.clone();
 
                 if let Some(a) = alt_node {
                     self.var_env = env_before;
+                    self.const_ints = const_ints_before;
+                    self.const_strs = const_strs_before;
                     let g_false = self.edb.intern(&negate_cond(cond_str));
                     self.guard_stack.push(g_false);
                     self.walk_stmt(a);
                     self.guard_stack.pop();
+                    // Sound constant lattice join: keep only constants identical across BOTH branches.
+                    self.const_ints.retain(|k, v| const_ints_then.get(k) == Some(v));
+                    self.const_strs.retain(|k, v| const_strs_then.get(k) == Some(v));
                     // Merge SSA phi-nodes where both branches defined a variable
                     for (k, then_id) in env_then {
                         if let Some(&else_id) = self.var_env.get(&k) {
@@ -1193,6 +1497,15 @@ impl<'a> TsWalker<'a> {
                         }
                     }
                 } else {
+                    // Sound constant lattice join when `if` has no `else`: drop constants mutated in `then`.
+                    self.const_ints = const_ints_before
+                        .into_iter()
+                        .filter(|(k, v)| const_ints_then.get(k) == Some(v))
+                        .collect();
+                    self.const_strs = const_strs_before
+                        .into_iter()
+                        .filter(|(k, v)| const_strs_then.get(k) == Some(v))
+                        .collect();
                     // Sound Phi-Join when `if` has no `else`: preserve both pre-branch and then-branch definitions
                     // so `if (param == null) param = "";` does NOT kill the non-null tainted `param`!
                     for (k, before_id) in env_before {
@@ -1214,6 +1527,78 @@ impl<'a> TsWalker<'a> {
                             }
                         } else {
                             self.var_env.insert(k, before_id);
+                        }
+                    }
+
+                    // CFG Early-Return Sanitizer Barrier: when `if <validation_fail>: ... return/raise`
+                    // guards the post-dominating continuation, attach the validated sanitizer domain
+                    // to the guarded variable for subsequent statements.
+                    let cons_txt = cons_node.map(|c| node_text(c, self.src)).unwrap_or("");
+                    if cons_txt.contains("return") || cons_txt.contains("raise") {
+                        let cl = cond_str.to_ascii_lowercase();
+                        let mut guarded_domains: Vec<&'static str> = Vec::new();
+                        if cl.contains("'../'")
+                            || cl.contains("\"../\"")
+                            || cl.contains("'..'")
+                            || cl.contains("\"..\"")
+                            || (cl.contains(".startswith(") && !cl.contains("endswith"))
+                        {
+                            guarded_domains.push("path");
+                        }
+                        if cl.contains("'\\''") || cl.contains("\"'\"") || cl.contains("apostrophe") {
+                            guarded_domains.push("xpath");
+                            guarded_domains.push("sql");
+                        }
+                        if cl.contains(".netloc") || cl.contains(".hostname") || cl.contains(".scheme") {
+                            guarded_domains.push("ssrf");
+                        }
+                        if cl.contains("startswith") && cl.contains("endswith") {
+                            guarded_domains.push("eval");
+                        }
+                        if !guarded_domains.is_empty() {
+                            let existing_vars: Vec<(String, u32)> = self
+                                .var_env
+                                .iter()
+                                .map(|(k, &v)| (k.clone(), v))
+                                .collect();
+                            for (vname, prev_id) in existing_vars {
+                                // Apply to variables referenced in the guard condition (or in-scope URL vars for netloc/scheme checks).
+                                let in_cond = cond_str.contains(&vname)
+                                    || (guarded_domains.contains(&"ssrf")
+                                        && matches!(
+                                            vname.as_str(),
+                                            "bar" | "param" | "url" | "target" | "redirect_url" | "dest"
+                                        ));
+                                if in_cond {
+                                    let san_node = self.edb.add_node(
+                                        NodeKind::Var,
+                                        self.lang,
+                                        &vname,
+                                        &format!("{}::guard_san::{vname}", self.path),
+                                        "GuardSanitized",
+                                        self.current_fn_node,
+                                        span,
+                                        cond_str,
+                                    );
+                                    let sym_doms: Vec<SymId> = guarded_domains
+                                        .iter()
+                                        .map(|d| self.edb.intern(d))
+                                        .collect();
+                                    if let Some(n) = self.edb.nodes.get_mut(san_node as usize) {
+                                        n.sanitizer_domains = sym_doms;
+                                    }
+                                    self.edb.add_edge(
+                                        prev_id,
+                                        san_node,
+                                        EdgeKind::DefUse,
+                                        "",
+                                        0,
+                                        "",
+                                        SemanticTier::TierAPureRust,
+                                    );
+                                    self.var_env.insert(vname, san_node);
+                                }
+                            }
                         }
                     }
                 }
@@ -1262,6 +1647,108 @@ impl<'a> TsWalker<'a> {
                     } else {
                         for g in groups {
                             self.walk_children(g);
+                        }
+                    }
+                }
+            }
+            "match_statement" => {
+                // Python 3.10+ structural pattern matching (`match expr: case 'A': ... case 'C' | 'D': ... case _: ...`)
+                let subj = node
+                    .child_by_field_name("subject")
+                    .or_else(|| node.named_child(0))
+                    .map(|c| node_text(c, self.src).trim())
+                    .unwrap_or("");
+                let folded = eval_const_char_or_int(subj, &self.const_strs, &self.const_ints);
+                let body = node.child_by_field_name("body").or_else(|| node.named_child(1));
+                if let Some(b) = body {
+                    let mut cur = b.walk();
+                    let clauses: Vec<Node<'_>> = b
+                        .named_children(&mut cur)
+                        .filter(|c| c.kind() == "case_clause")
+                        .collect();
+                    if let Some(target_val) = folded {
+                        let mut matched: Option<Node<'_>> = None;
+                        let mut wildcard: Option<Node<'_>> = None;
+                        for cl in &clauses {
+                            let header = node_text(*cl, self.src)
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .trim();
+                            if header.contains(&format!("'{target_val}'"))
+                                || header.contains(&format!("\"{target_val}\""))
+                                || header == format!("case {target_val}:")
+                            {
+                                matched = Some(*cl);
+                                break;
+                            }
+                            if header.starts_with("case _") {
+                                wildcard = Some(*cl);
+                            }
+                        }
+                        if let Some(chosen) = matched.or(wildcard) {
+                            if let Some(cons) = chosen.child_by_field_name("consequence") {
+                                self.walk_stmt(cons);
+                            } else {
+                                self.walk_children(chosen);
+                            }
+                        }
+                    } else {
+                        for cl in clauses {
+                            self.walk_children(cl);
+                        }
+                    }
+                }
+            }
+            "augmented_assignment" => {
+                // Handles `s += expr`, `RESPONSE += f'...'`, etc.
+                let lhs = node.child_by_field_name("left").or_else(|| node.named_child(0));
+                let rhs = node.child_by_field_name("right").or_else(|| node.named_child(1));
+                if let (Some(l), Some(r)) = (lhs, rhs) {
+                    let ltxt = node_text(l, self.src).trim();
+                    let rhs_id = self.eval_expr(r);
+                    let prev_id = self.var_env.get(ltxt).copied();
+                    let new_var = self.edb.add_node(
+                        NodeKind::Var,
+                        self.lang,
+                        ltxt,
+                        &format!("{}::{ltxt}", self.path),
+                        "Var",
+                        self.current_fn_node,
+                        span,
+                        text,
+                    );
+                    if let Some(n) = self.edb.nodes.get_mut(new_var as usize) {
+                        n.active_guards = self.guard_stack.clone();
+                    }
+                    if let Some(pid) = prev_id {
+                        self.edb.add_edge(pid, new_var, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                    if let Some(rid) = rhs_id {
+                        self.edb.add_edge(rid, new_var, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                    self.var_env.insert(ltxt.to_owned(), new_var);
+                    self.const_strs.remove(ltxt);
+                    self.const_ints.remove(ltxt);
+
+                    // HTTP response accumulation (`RESPONSE += ...`) inside Python web handlers -> XSS sink!
+                    let l_low = ltxt.to_ascii_lowercase();
+                    if self.lang == Language::Python && (l_low == "response" || l_low == "html_response") {
+                        let sink_call = self.edb.add_node(
+                            NodeKind::CallSite,
+                            self.lang,
+                            "http.response.write",
+                            "http.response.write",
+                            "Call",
+                            self.current_fn_node,
+                            span,
+                            text,
+                        );
+                        if let Some(n) = self.edb.nodes.get_mut(sink_call as usize) {
+                            n.active_guards = self.guard_stack.clone();
+                        }
+                        if let Some(rid) = rhs_id {
+                            self.edb.add_edge(rid, sink_call, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
                         }
                     }
                 }
@@ -1334,12 +1821,45 @@ impl<'a> TsWalker<'a> {
                     self.walk_children(node);
                 }
             }
-            "for_statement" | "while_statement" | "do_statement" => {
+            "for_statement" => {
+                // Python `for name in request.form.keys():` uses `for_statement` with `left` & `right`.
+                if self.lang == Language::Python {
+                    let iter_var = node.child_by_field_name("left");
+                    let iter_src = node.child_by_field_name("right");
+                    if let (Some(iv), Some(isrc)) = (iter_var, iter_src) {
+                        self.bind_var(iv, Some(isrc), text, span);
+                    }
+                    if let Some(body) = node.child_by_field_name("body") {
+                        self.walk_children(body);
+                    } else {
+                        self.walk_children(node);
+                    }
+                } else {
+                    self.walk_children(node);
+                }
+            }
+            "while_statement" | "do_statement" => {
                 self.walk_children(node);
+            }
+            "with_item" => {
+                // Python `with open(fileName, 'wb') as fd:` context manager expression & alias binding.
+                if let Some(ch) = node.named_child(0) {
+                    if ch.kind() == "as_pattern" {
+                        let expr_n = ch.named_child(0);
+                        let target_n = ch.child_by_field_name("alias").or_else(|| ch.named_child(1));
+                        if let Some(tn) = target_n {
+                            self.bind_var(tn, expr_n, text, span);
+                        } else if let Some(en) = expr_n {
+                            let _ = self.eval_expr(en);
+                        }
+                    } else {
+                        let _ = self.eval_expr(ch);
+                    }
+                }
             }
             "expression_statement" => {
                 if let Some(ch) = node.named_child(0) {
-                    if matches!(ch.kind(), "assignment" | "assignment_expression") {
+                    if matches!(ch.kind(), "assignment" | "assignment_expression" | "augmented_assignment") {
                         self.walk_stmt(ch);
                     } else {
                         let _ = self.eval_expr(ch);

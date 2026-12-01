@@ -54,7 +54,7 @@
         } else {
           history.replaceState({ panelId }, "", nextUrl);
         }
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
     }
 
     function syncDelibUrl(sessionId, opts) {
@@ -103,7 +103,7 @@
           if (itemId) url.searchParams.set("item", String(itemId));
           else url.searchParams.delete("item");
           history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-        } catch (_e) {}
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       },
       syncIfActive(panelId, itemId, opts) {
         if (!itemId) return;
@@ -167,7 +167,7 @@
           api.focusItemElement(el);
           return;
         }
-        try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) {}
+        try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
     };
 
@@ -306,7 +306,7 @@
         return;
       }
       if (agentDetailAbortCtrl) {
-        try { agentDetailAbortCtrl.abort(); } catch (_e) {}
+        try { agentDetailAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       agentDetailAbortCtrl = ctrl;
@@ -630,7 +630,7 @@
       try {
         const sp = new URLSearchParams(location.search || "");
         if (sp.has("chat")) return true;
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
           && window.fdaiIsDeepLinkInspectorSuppressed(panelId, itemId)) {
         return true;
@@ -660,7 +660,7 @@
       const trigger = lastAgentDrawerTrigger;
       lastAgentDrawerTrigger = null;
       if (trigger && trigger instanceof HTMLElement && document.contains(trigger)) {
-        try { trigger.focus(); } catch (_e) {}
+        try { trigger.focus(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
     }
 
@@ -871,8 +871,16 @@
       }
     }
     function writeSessionPref(key, val) {
-      try { window.sessionStorage.setItem(key, String(val)); } catch (_e) {}
+      try { window.sessionStorage.setItem(key, String(val)); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
     }
+
+    const AGENT_ROLE_GROUP_MAP = {
+      Huginn: "observe", Heimdall: "observe", Muninn: "observe", Freyr: "observe",
+      Odin: "reason", Mimir: "reason", Norns: "reason", Njord: "reason", Bragi: "reason",
+      Forseti: "safety", Var: "safety", Loki: "safety",
+      Thor: "execute",
+      Vidar: "audit", Saga: "audit"
+    };
 
     const agState = {
       view: ["constellation", "table", "cards"].includes(readSessionPref("fdai:agents:view", "constellation"))
@@ -880,6 +888,7 @@
         : "constellation",
       status: "all",
       layer: "all",
+      roleGroup: "all",
       q: "",
       selected: "Odin",
       userPicked: false,
@@ -891,8 +900,13 @@
     function filteredAgents() {
       const q = agState.q.trim().toLowerCase();
       return AGENTS.filter((a) => {
-        if (agState.status !== "all" && a.status !== agState.status) return false;
+        if (agState.status === "active") {
+          if (a.status !== "working" && a.status !== "watching") return false;
+        } else if (agState.status !== "all" && a.status !== agState.status) {
+          return false;
+        }
         if (agState.layer !== "all" && a.layer !== agState.layer) return false;
+        if (agState.roleGroup !== "all" && AGENT_ROLE_GROUP_MAP[a.name] !== agState.roleGroup) return false;
         if (!q) return true;
         return `${a.name} ${a.role} ${a.shortRole} ${a.work} ${a.owns.join(" ")}`.toLowerCase().includes(q);
       });
@@ -1055,8 +1069,41 @@
             href: Sel.buildUrl("ontology", a.owns[0] || a.id)
           }, createEl("span", { text: "온톨로지 담당 영역 보기" }), createEl("span", { text: "→" }));
 
+      const copySpecBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm",
+        attrs: { "aria-label": `${a.name} 스펙 JSON 복사` },
+        text: "스펙 JSON 복사",
+        onClick: (ev) => {
+          const specPayload = {
+            id: a.id, name: a.name, role: a.role, shortRole: a.shortRole,
+            branch: a.branch, layer: a.layer, roleGroup: AGENT_ROLE_GROUP_MAP[a.name] || "reason",
+            status: a.status, reportsTo: a.reportsTo, owns: a.owns, llm: a.llm
+          };
+          if (typeof window.fdaiCopyJson === "function") {
+            window.fdaiCopyJson(specPayload, ev.currentTarget);
+          } else {
+            copyText(JSON.stringify(specPayload, null, 2), `${a.name} 스펙 JSON`, ev.currentTarget);
+          }
+        }
+      });
+
+      const addCheckBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm",
+        attrs: { "aria-label": `${a.name} 점검 항목을 운영 체크리스트에 추가` },
+        text: "체크리스트 추가",
+        onClick: (ev) => {
+          addAgentsChecklistItem(
+            `[에이전트] ${a.name} (${a.statusLabel}) 상태 점검`,
+            `${a.shortRole} · 최근 작업: ${a.work || "미측정"}`,
+            ev.currentTarget
+          );
+        }
+      });
+
       const btnRow = createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
         createCopyLinkBtn("agents", a.id, `${a.name} 고유 링크`),
+        copySpecBtn,
+        addCheckBtn,
         createEl("button", {
           type: "button", className: "cs-btn cs-btn-accent cs-btn-sm",
           text: `${a.name} 질문하기`,

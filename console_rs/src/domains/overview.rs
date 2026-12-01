@@ -153,6 +153,8 @@ fn sanitize_window(raw: Option<&str>) -> &'static str {
         Some("1m") => "1m",
         Some("1h") => "1h",
         Some("24h") => "24h",
+        Some("7d") => "7d",
+        Some("30d") => "30d",
         _ => "15m",
     }
 }

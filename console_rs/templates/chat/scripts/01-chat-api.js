@@ -120,23 +120,58 @@
       return chatIsEn() ? "en-US" : "ko-KR";
     }
 
+    function formatChatNum(raw) {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return String(raw ?? "");
+      if (typeof window.fdaiFormatNumber === "function") {
+        try {
+          const out = window.fdaiFormatNumber(n);
+          if (typeof out === "string" && out.trim()) return out;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("chat", _e);
+        }
+      }
+      return n.toLocaleString(chatNumberLocale());
+    }
+
+    function getActiveTimezoneName() {
+      try {
+        if (window.fdaiTimezone && typeof window.fdaiTimezone.get === "function") {
+          const tz = String(window.fdaiTimezone.get() || "").toUpperCase();
+          if (tz === "UTC") return "UTC";
+        }
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
+      return "KST";
+    }
+
     function formatKstTime(iso) {
       if (!iso) return chatT("미측정", "Not measured");
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
-        return window.fdaiV4Humanize.timestamp(iso);
+      if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
+        try {
+          const tzFormatted = window.fdaiTimezone.format(iso);
+          if (typeof tzFormatted === "string" && tzFormatted.trim()) return tzFormatted;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("chat", _e);
+        }
       }
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return String(iso);
+      const activeTz = getActiveTimezoneName();
+      if (activeTz !== "UTC" && window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
+        return window.fdaiV4Humanize.timestamp(iso);
+      }
       const loc = chatNumberLocale();
       try {
         return new Intl.DateTimeFormat(loc, {
-          timeZone: "Asia/Seoul",
+          timeZone: activeTz === "UTC" ? "UTC" : "Asia/Seoul",
           month: "2-digit",
           day: "2-digit",
           hour: "2-digit",
           minute: "2-digit",
           hour12: false,
-        }).format(d);
+        }).format(d) + (activeTz === "UTC" ? " UTC" : "");
       } catch (_e) {
         return d.toLocaleString(loc);
       }
@@ -187,7 +222,7 @@
     }
 
     const VALID_INSP_TABS = new Set(["evidence", "context", "lineage"]);
-    const VALID_FILTERS = new Set(["all", "user", "incidents", "governance"]);
+    const VALID_FILTERS = new Set(["all", "user", "starred", "recent24h", "incidents", "governance"]);
     const VALID_MODES = new Set(["operator", "discussion"]);
     const VALID_TIERS = new Set(["auto", "t1", "t2"]);
 
@@ -262,7 +297,9 @@
         void node.offsetWidth;
         node.classList.add("ed-turn-highlight");
         window.setTimeout(() => node.classList.remove("ed-turn-highlight"), 2200);
-      } catch (_e) {}
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
       return true;
     }
 
@@ -313,6 +350,12 @@
       lastEvidence: null,
       lastTrajectory: null,
       stagedFile: null,
+      lastSubmittedPrompt: "",
+      lastSubmittedAttachments: [],
+      promptHistory: [],
+      promptHistoryIdx: -1,
+      promptHistoryDraft: "",
+      imeComposing: false,
       streaming: false,
       abortController: null,
       sessionTurnsAbort: null,
@@ -322,6 +365,10 @@
       autoGrowRafId: 0,
       lastAutoGrowHeight: 28,
       autoScrollPinned: true,
+      sessionScrollTopMap: new Map(),
+      activeIntervals: new Set(),
+      activeLiveTimer: null,
+      draftStorageBytes: 0,
       pendingInspectorPayload: null,
       promptQueue: [],
       queueSeq: 0,
@@ -683,8 +730,67 @@
       });
     }
 
+    function sanitizeRawVerificationText(raw) {
+      const s = String(raw || "");
+      if (!s) return s;
+      const isEn = chatIsEn();
+      return s
+        .replace(/\bV-CLAIM\b/gi, isEn ? "Evidence check" : "근거 대조")
+        .replace(/\bv_claim_guard\b/gi, isEn ? "evidence check guard" : "근거 대조 가드")
+        .replace(/\bv_claim_retried_passed\b/gi, isEn ? "verified after re-check" : "재확인 보완 통과")
+        .replace(/\bv_claim_passed\b/gi, isEn ? "evidence verified" : "근거 대조 통과")
+        .replace(/\bfail_closed_verified_evidence\b/gi, isEn ? "confirmed summary applied" : "확인된 자료 요약 적용");
+    }
+
+    function extractTurnMarkdown(turnEl) {
+      if (!turnEl) return "";
+      const prose = turnEl.querySelector(".agent-prose");
+      if (!prose) return "";
+      if (prose.dataset && prose.dataset.rawMarkdown) return prose.dataset.rawMarkdown;
+      const lines = [];
+      prose.childNodes.forEach((node) => {
+        if (node.nodeType === 3) {
+          const t = String(node.textContent || "").trim();
+          if (t) lines.push(t);
+          return;
+        }
+        if (!(node instanceof Element)) return;
+        const tag = node.tagName.toLowerCase();
+        if (tag === "h1" || tag === "h2" || tag === "h3" || tag === "h4") {
+          const lvl = "#".repeat(Number(tag.slice(1)) || 2);
+          lines.push(lvl + " " + String(node.textContent || "").trim());
+        } else if (tag === "pre") {
+          lines.push("```\n" + String(node.textContent || "").trim() + "\n```");
+        } else if (tag === "ul" || tag === "ol") {
+          Array.from(node.querySelectorAll(":scope > li")).forEach((li, i) => {
+            lines.push((tag === "ol" ? (i + 1) + ". " : "- ") + String(li.textContent || "").trim());
+          });
+        } else if (tag === "table") {
+          const rows = Array.from(node.querySelectorAll("tr"));
+          rows.forEach((tr, rIdx) => {
+            const cells = Array.from(tr.children).map((c) => String(c.textContent || "").replace(/\s+/g, " ").trim());
+            lines.push("| " + cells.join(" | ") + " |");
+            if (rIdx === 0) lines.push("| " + cells.map(() => "---").join(" | ") + " |");
+          });
+        } else {
+          const txt = String(node.textContent || "").trim();
+          if (txt) lines.push(txt);
+        }
+      });
+      return lines.join("\n\n").trim() || String(prose.textContent || "").trim();
+    }
+
     function enhanceAnalysisAndTraceUi(container) {
       if (!container) return;
+      // C100-083: Guard main verification UI against raw internal tokens (preserve inside <details class="ed-verify-tech">)
+      container
+        .querySelectorAll(".ed-session-insight-title, .ed-verify-label, .ed-verify-sub, .ed-rr-step-sum")
+        .forEach((node) => {
+          if (node.closest("details.ed-verify-tech")) return;
+          const orig = node.textContent || "";
+          const cleaned = sanitizeRawVerificationText(orig);
+          if (cleaned !== orig) node.textContent = cleaned;
+        });
       container.querySelectorAll(".ed-refs").forEach((refsEl) => {
         if (refsEl.dataset.cdSafePill === "1") return;
         const toggle = refsEl.querySelector(".ed-refs-toggle");
@@ -696,18 +802,499 @@
         else toggle.appendChild(pill);
       });
       container.querySelectorAll(".sse-turn-foot").forEach((footEl) => {
-        const bar = footEl.querySelector(".sse-turn-actions, .ed-actions")
+        const bar = footEl.querySelector(".chat-action-bar, .sse-turn-actions, .ed-actions")
           || (footEl.firstElementChild && footEl.firstElementChild.querySelector("button") ? footEl.firstElementChild : null);
-        if (!bar || bar.dataset.cdTraceBtn === "1") return;
-        bar.dataset.cdTraceBtn = "1";
-        const btn = el("button", "cd-trace-export-btn", "추적 JSON");
+        if (!bar) return;
+        const turnEl = footEl.closest(".chat-turn-agent");
+        // C100-082: Source count summary pill
+        const citeCount = turnEl ? turnEl.querySelectorAll("[data-cite-item]").length : 0;
+        let citePill = bar.querySelector(".cd-cite-count-pill");
+        const citeLabel = citeCount > 0
+          ? chatT("출처 " + citeCount + "건", citeCount + (citeCount === 1 ? " source" : " sources"))
+          : chatT("참고 자료 확인", "Checked scope");
+        if (!citePill) {
+          citePill = el("span", "cd-cite-count-pill", citeLabel);
+          citePill.setAttribute("data-cite-summary-pill", "1");
+          bar.insertBefore(citePill, bar.firstChild);
+        } else if (citePill.textContent !== citeLabel) {
+          citePill.textContent = citeLabel;
+        }
+        // C100-082: One-click Markdown copy button
+        if (bar.dataset.cdMdCopyBtn !== "1") {
+          bar.dataset.cdMdCopyBtn = "1";
+          const mdBtn = el("button", "cd-md-copy-btn", chatT("마크다운 복사", "Copy MD"));
+          mdBtn.type = "button";
+          mdBtn.setAttribute("data-ut-title", chatT("마크다운 원문 복사", "Copy Markdown"));
+          mdBtn.setAttribute("data-ut-body", chatT("이 에이전트 답변을 마크다운 형식으로 클립보드에 복사합니다.", "Copy this agent reply as Markdown."));
+          mdBtn.addEventListener("click", async () => {
+            const md = extractTurnMarkdown(turnEl);
+            if (!md) return;
+            try {
+              if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                await navigator.clipboard.writeText(md);
+                mdBtn.textContent = chatT("복사됨", "Copied");
+                window.setTimeout(() => { mdBtn.textContent = chatT("마크다운 복사", "Copy MD"); }, 1400);
+              }
+            } catch (_e) {
+              window.__fdaiReportDiag?.("chat", _e);
+              showMicroToast(chatT("클립보드에 복사하지 못했습니다", "Could not copy to clipboard"));
+            }
+          });
+          bar.appendChild(mdBtn);
+        }
+        // C100-082: Ensure collapsible <details class="ed-verify-tech"> wraps technical rows consistently
+        const techPop = footEl.querySelector(".chat-tech-popover");
+        if (techPop && !techPop.querySelector("details.ed-verify-tech")) {
+          const list = techPop.querySelector(".drawer-tech-list");
+          if (list) {
+            const det = el("details", "ed-verify-tech");
+            const sum = el("summary", "ed-eyebrow", chatT("검증 · 실행 기술 상세", "Verification & runtime tech details"));
+            det.append(sum, list);
+            techPop.replaceChildren(det);
+          }
+        }
+        // W5-078: One-click "Save to Scratchpad" (`fdaiScratchpad.appendSnapshot`) button
+        if (bar.dataset.cdScratchBtn !== "1") {
+          bar.dataset.cdScratchBtn = "1";
+          const spBtn = el("button", "cd-scratchpad-btn", chatT("메모장에 저장", "Save to scratchpad"));
+          spBtn.type = "button";
+          spBtn.setAttribute("data-ut-title", chatT("메모장에 저장", "Save to scratchpad"));
+          spBtn.setAttribute("data-ut-body", chatT("이 에이전트 답변 요약을 운영 메모장 스냅샷으로 저장합니다.", "Append this agent reply snapshot to the operational scratchpad."));
+          spBtn.addEventListener("click", () => {
+            const md = redactSecretsClient(extractTurnMarkdown(turnEl));
+            if (!md) return;
+            const snap = {
+              domain: "chat",
+              sessionId: state.activeSessionId || "active",
+              title: String(stageTitleEl?.textContent || chatT("운영 대화", "Operations chat")).trim(),
+              content: md.slice(0, 4000),
+              savedAt: new Date().toISOString(),
+            };
+            try {
+              if (window.fdaiScratchpad && typeof window.fdaiScratchpad.appendSnapshot === "function") {
+                window.fdaiScratchpad.appendSnapshot(snap);
+              } else {
+                const key = "fdai-scratchpad-v1";
+                const prev = JSON.parse(window.localStorage.getItem(key) || "[]");
+                const next = Array.isArray(prev) ? [snap, ...prev].slice(0, 50) : [snap];
+                window.localStorage.setItem(key, JSON.stringify(next));
+              }
+              recordChatActivity("save_scratchpad", snap.title);
+              spBtn.textContent = chatT("메모장 저장됨", "Saved");
+              showMicroToast(chatT("에이전트 답변을 메모장에 저장했습니다", "Saved agent reply to scratchpad"));
+              window.setTimeout(() => { spBtn.textContent = chatT("메모장에 저장", "Save to scratchpad"); }, 1400);
+            } catch (_e) {
+              window.__fdaiReportDiag?.("chat", _e);
+              showMicroToast(chatT("메모장에 저장하지 못했습니다", "Could not save to scratchpad"));
+            }
+          });
+          bar.appendChild(spBtn);
+        }
+        // W7-077: One-click "Add to Checklist" (`window.fdaiRunbookChecklist?.add(...)`) button
+        if (bar.dataset.cdChecklistBtn !== "1") {
+          bar.dataset.cdChecklistBtn = "1";
+          const clBtn = el("button", "cd-checklist-btn", chatT("체크리스트 추가", "Add to checklist"));
+          clBtn.type = "button";
+          clBtn.setAttribute("data-ut-title", chatT("운영 체크리스트 추가", "Add to runbook checklist"));
+          clBtn.setAttribute("data-ut-body", chatT("이 에이전트 응답의 핵심 조치 항목을 운영 체크리스트에 추가합니다.", "Add key remediation guidance from this reply to the runbook checklist."));
+          clBtn.addEventListener("click", () => {
+            const md = extractTurnMarkdown(turnEl);
+            const heading = String(stageTitleEl?.textContent || chatT("채팅 응답 점검", "Chat response check")).trim();
+            if (addRunbookChecklistItem(heading, md)) {
+              clBtn.textContent = chatT("체크리스트 추가됨", "Added");
+              showMicroToast(chatT("운영 체크리스트에 항목을 추가했습니다", "Added item to runbook checklist"));
+              window.setTimeout(() => { clBtn.textContent = chatT("체크리스트 추가", "Add to checklist"); }, 1400);
+            } else {
+              showMicroToast(chatT("체크리스트에 추가하지 못했습니다", "Could not add to checklist"));
+            }
+          });
+          bar.appendChild(clBtn);
+        }
+        if (bar.dataset.cdTraceBtn !== "1") {
+          bar.dataset.cdTraceBtn = "1";
+          const btn = el("button", "cd-trace-export-btn", "추적 JSON");
+          btn.type = "button";
+          btn.setAttribute("data-ut-title", "추적 영수증 다운로드");
+          btn.setAttribute("data-ut-body", "이 턴의 IQL·SQL 쿼리와 출처 영수증을 JSON으로 내려받습니다.");
+          btn.addEventListener("click", downloadChatTraceReceipt);
+          bar.appendChild(btn);
+        }
+      });
+      // W2-078: Collapsible citation list toggle + safe JSON copy (`fdaiCopyJson`)
+      container.querySelectorAll(".ed-src").forEach((srcEl) => {
+        if (srcEl.dataset.cdCiteTools === "1") return;
+        const head = srcEl.querySelector(".ed-src-head");
+        const list = srcEl.querySelector(".ed-src-list");
+        if (!head || !list) return;
+        srcEl.dataset.cdCiteTools = "1";
+        const tools = el("span", "cd-cite-head-tools");
+        const toggleBtn = el("button", "cd-cite-toggle-btn", chatT("출처 접기", "Collapse"));
+        toggleBtn.type = "button";
+        toggleBtn.setAttribute("aria-expanded", "true");
+        toggleBtn.addEventListener("click", () => {
+          const nextHidden = !list.hidden;
+          list.hidden = nextHidden;
+          toggleBtn.setAttribute("aria-expanded", String(!nextHidden));
+          toggleBtn.textContent = nextHidden ? chatT("출처 펼치기", "Expand") : chatT("출처 접기", "Collapse");
+        });
+        const copyJsonBtn = el("button", "cd-cite-json-btn", chatT("JSON 복사", "Copy JSON"));
+        copyJsonBtn.type = "button";
+        copyJsonBtn.setAttribute("data-ut-title", chatT("근거 JSON 복사", "Copy evidence JSON"));
+        copyJsonBtn.setAttribute("data-ut-body", chatT("이 답변의 참고 출처 목록을 민감 정보 마스킹 후 JSON으로 복사합니다.", "Copy masked citation metadata as JSON."));
+        copyJsonBtn.addEventListener("click", async () => {
+          const rows = Array.from(list.querySelectorAll("[data-cite-item]")).map((row) => ({
+            id: row.getAttribute("data-cite-item") || "",
+            label: String(row.querySelector(".ed-src-label")?.textContent || "").trim(),
+            ref: String(row.querySelector(".ed-src-ref")?.textContent || "").trim(),
+          }));
+          const safePayload = JSON.parse(redactSecretsClient(JSON.stringify({
+            session_id: state.activeSessionId || "active",
+            citations: rows.length ? rows : (state.lastEvidence?.citations || []),
+          })));
+          try {
+            if (typeof window.fdaiCopyJson === "function") {
+              await window.fdaiCopyJson(safePayload);
+            } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+              await navigator.clipboard.writeText(JSON.stringify(safePayload, null, 2));
+            }
+            copyJsonBtn.textContent = chatT("복사됨", "Copied");
+            window.setTimeout(() => { copyJsonBtn.textContent = chatT("JSON 복사", "Copy JSON"); }, 1400);
+          } catch (_e) {
+            window.__fdaiReportDiag?.("chat", _e);
+            showMicroToast(chatT("근거 JSON을 복사하지 못했습니다", "Could not copy evidence JSON"));
+          }
+        });
+        tools.append(toggleBtn, copyJsonBtn);
+        head.appendChild(tools);
+      });
+      // W7-085: Link Session Insight summary card to Runbook Checklist
+      container.querySelectorAll(".ed-session-insight").forEach((insightEl) => {
+        if (insightEl.dataset.cdInsightChecklist === "1") return;
+        const body = insightEl.querySelector(".ed-session-insight-body");
+        if (!body) return;
+        insightEl.dataset.cdInsightChecklist = "1";
+        const row = el("div", "cd-insight-checklist-row");
+        const btn = el("button", "cd-insight-checklist-btn", chatT("세션 요약 체크리스트 등록", "Add summary to checklist"));
         btn.type = "button";
-        btn.setAttribute("data-ut-title", "추적 영수증 다운로드");
-        btn.setAttribute("data-ut-body", "이 턴의 IQL·SQL 쿼리와 출처 영수증을 JSON으로 내려받습니다.");
-        btn.addEventListener("click", downloadChatTraceReceipt);
-        bar.appendChild(btn);
+        btn.addEventListener("click", () => {
+          const headTitle = String(insightEl.querySelector(".ed-session-insight-title")?.textContent || chatT("세션 요약", "Session Insight")).trim();
+          const bullets = Array.from(insightEl.querySelectorAll(".ed-insight-list li")).map((li) => String(li.textContent || "").trim()).filter(Boolean);
+          const detail = bullets.length ? bullets.join(" · ") : headTitle;
+          if (addRunbookChecklistItem(chatT("[세션 요약] ", "[Session Insight] ") + headTitle, detail)) {
+            btn.textContent = chatT("체크리스트 등록됨", "Added to checklist");
+            showMicroToast(chatT("세션 요약을 운영 체크리스트에 등록했습니다", "Added session summary to runbook checklist"));
+            window.setTimeout(() => { btn.textContent = chatT("세션 요약 체크리스트 등록", "Add summary to checklist"); }, 1400);
+          } else {
+            showMicroToast(chatT("체크리스트에 등록하지 못했습니다", "Could not add summary to checklist"));
+          }
+        });
+        row.appendChild(btn);
+        body.appendChild(row);
       });
     }
+
+    function trackChatInterval(id) {
+      if (id !== null && id !== undefined) state.activeIntervals.add(id);
+      return id;
+    }
+
+    function untrackChatInterval(id) {
+      if (id === null || id === undefined) return;
+      try {
+        window.clearInterval(id);
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
+      state.activeIntervals.delete(id);
+    }
+
+    function addRunbookChecklistItem(title, detail) {
+      const cleanTitle = redactSecretsClient(String(title || "")).trim().slice(0, 140);
+      const cleanDetail = redactSecretsClient(String(detail || "")).trim().slice(0, 800);
+      if (!cleanTitle) return false;
+      const item = {
+        domain: "chat",
+        sessionId: state.activeSessionId || "active",
+        title: cleanTitle,
+        detail: cleanDetail,
+        scope: state.selectedNode || "active-scope",
+        createdAt: new Date().toISOString(),
+      };
+      try {
+        if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.add === "function") {
+          window.fdaiRunbookChecklist.add(item);
+        } else {
+          const key = "fdai-runbook-checklist-v1";
+          const prev = JSON.parse(window.localStorage.getItem(key) || "[]");
+          const next = Array.isArray(prev) ? [item, ...prev].slice(0, 50) : [item];
+          window.localStorage.setItem(key, JSON.stringify(next));
+        }
+        recordChatActivity("add_checklist", cleanTitle);
+        return true;
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+        return false;
+      }
+    }
+
+    function recordChatActivity(action, detail) {
+      try {
+        if (typeof window.fdaiPushActivity === "function") {
+          window.fdaiPushActivity({
+            domain: "chat",
+            action: String(action || "chat_action"),
+            detail: String(detail || "").slice(0, 140),
+            sessionId: state.activeSessionId || "active",
+            ts: new Date().toISOString(),
+          });
+        }
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
+    }
+
+    function applySafeHighlightToNode(targetEl, rawText, query) {
+      if (!targetEl) return;
+      const text = String(rawText || "");
+      const q = String(query || "").trim();
+      if (!q) {
+        targetEl.textContent = text;
+        return;
+      }
+      if (typeof window.fdaiHighlightText === "function") {
+        try {
+          const out = window.fdaiHighlightText(text, q);
+          if (out instanceof Node) {
+            targetEl.replaceChildren(out);
+            return;
+          }
+          if (targetEl.childNodes.length > 0 && out === undefined) {
+            // Some implementations mutate targetEl when called as (targetEl, text, q)
+            const out2 = window.fdaiHighlightText(targetEl, text, q);
+            if (out2 instanceof Node) {
+              targetEl.replaceChildren(out2);
+              return;
+            }
+          }
+        } catch (_e) {
+          window.__fdaiReportDiag?.("chat", _e);
+        }
+      }
+      const lower = text.toLowerCase();
+      const qLower = q.toLowerCase();
+      const frag = document.createDocumentFragment();
+      let pos = 0;
+      let idx = lower.indexOf(qLower, pos);
+      while (idx >= 0) {
+        if (idx > pos) frag.appendChild(document.createTextNode(text.slice(pos, idx)));
+        const mark = document.createElement("mark");
+        mark.className = "cd-search-hit";
+        mark.textContent = text.slice(idx, idx + q.length);
+        frag.appendChild(mark);
+        pos = idx + q.length;
+        idx = lower.indexOf(qLower, pos);
+      }
+      if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
+      targetEl.replaceChildren(frag);
+    }
+
+    function exportConversationMarkdown() {
+      if (!turnsContainerEl) return;
+      const turnNodes = Array.from(turnsContainerEl.querySelectorAll(".chat-turn-user, .chat-turn-agent"));
+      if (!turnNodes.length) {
+        showMicroToast(chatT("내보낼 대화 기록이 아직 없습니다", "No conversation turns to export yet"));
+        return;
+      }
+      const title = String(stageTitleEl?.textContent || chatT("운영 대화", "Operations chat")).trim();
+      const scope = String(scopeLabelEl?.textContent || chatT("전체 관측 범위", "Full observation scope")).trim();
+      const exportedAt = formatKstTime(new Date().toISOString());
+      const sections = [
+        "# " + title,
+        "",
+        "- Session: `" + (state.activeSessionId || "active") + "`",
+        "- Scope: " + scope,
+        "- Exported (KST): " + exportedAt,
+        "- Boundary: Read-only (no execution authority)",
+        "",
+        "---",
+      ];
+      turnNodes.forEach((node) => {
+        if (node.classList.contains("chat-turn-user")) {
+          const q = String(node.querySelector(".chat-bubble-user")?.textContent || "").trim();
+          if (q) {
+            sections.push("", "## " + chatT("운영자", "Operator"), "", q);
+          }
+        } else if (node.classList.contains("chat-turn-agent")) {
+          const md = extractTurnMarkdown(node);
+          if (md) {
+            sections.push("", "## Bragi", "", md);
+          }
+        }
+      });
+      const safeId = String(state.activeSessionId || "session").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+      const maskedMd = redactSecretsClient(sections.join("\n"));
+      if (downloadTextFile("fdai-chat-" + safeId + ".md", maskedMd, "text/markdown;charset=utf-8")) {
+        recordChatActivity("export_markdown", title);
+        showMicroToast(chatT("대화를 마크다운(.md)으로 저장했습니다", "Exported conversation as Markdown (.md)"));
+      }
+    }
+
+    async function copyConversationJson() {
+      if (!turnsContainerEl) return;
+      const turnNodes = Array.from(turnsContainerEl.querySelectorAll(".chat-turn-user, .chat-turn-agent"));
+      if (!turnNodes.length) {
+        showMicroToast(chatT("복사할 대화 기록이 아직 없습니다", "No conversation turns to copy yet"));
+        return;
+      }
+      const messages = turnNodes.map((node, idx) => {
+        if (node.classList.contains("chat-turn-user")) {
+          return {
+            index: idx,
+            role: "user",
+            content: String(node.querySelector(".chat-bubble-user")?.textContent || "").trim(),
+          };
+        }
+        return {
+          index: idx,
+          role: "assistant",
+          content: extractTurnMarkdown(node),
+          citations_count: node.querySelectorAll("[data-cite-item]").length,
+        };
+      });
+      const rawObj = {
+        schema: "fdai.chat.thread_export.v1",
+        exported_at: new Date().toISOString(),
+        session_id: state.activeSessionId || "active",
+        title: String(stageTitleEl?.textContent || "").trim(),
+        selected_scope: state.selectedNode || "active-scope",
+        read_only_boundary: true,
+        messages,
+        citations: Array.isArray(state.lastEvidence?.citations) ? state.lastEvidence.citations : [],
+      };
+      const maskedObj = JSON.parse(redactSecretsClient(JSON.stringify(rawObj)));
+      try {
+        if (typeof window.fdaiCopyJson === "function") {
+          await window.fdaiCopyJson(maskedObj, chatT("대화 스레드", "Chat thread"));
+        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(JSON.stringify(maskedObj, null, 2));
+        } else {
+          throw new Error("Clipboard API unavailable");
+        }
+        recordChatActivity("copy_thread_json", rawObj.title || rawObj.session_id);
+        showMicroToast(chatT("대화 스레드 JSON을 안전 복사했습니다", "Copied masked conversation thread JSON"));
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+        showMicroToast(chatT("대화 JSON을 복사하지 못했습니다", "Could not copy conversation JSON"));
+      }
+    }
+
+    function exportConversationJsonl() {
+      if (!turnsContainerEl) return;
+      const turnNodes = Array.from(turnsContainerEl.querySelectorAll(".chat-turn-user, .chat-turn-agent"));
+      if (!turnNodes.length) {
+        showMicroToast(chatT("내보낼 대화 기록이 아직 없습니다", "No conversation turns to export yet"));
+        return;
+      }
+      const rows = turnNodes.map((node, idx) => {
+        const isUser = node.classList.contains("chat-turn-user");
+        const content = isUser
+          ? String(node.querySelector(".chat-bubble-user")?.textContent || "").trim()
+          : extractTurnMarkdown(node);
+        return JSON.parse(redactSecretsClient(JSON.stringify({
+          schema: "fdai.chat.turn.v1",
+          turn_index: idx,
+          session_id: state.activeSessionId || "active",
+          role: isUser ? "user" : "assistant",
+          scope: state.selectedNode || "active-scope",
+          content,
+          citations_count: isUser ? 0 : node.querySelectorAll("[data-cite-item]").length,
+          exported_at: new Date().toISOString(),
+        })));
+      });
+      const safeId = String(state.activeSessionId || "session").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+      const filename = "fdai-chat-" + safeId + ".jsonl";
+      try {
+        if (typeof window.fdaiExportJsonl === "function") {
+          window.fdaiExportJsonl(rows, filename);
+        } else {
+          const jsonl = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+          downloadTextFile(filename, jsonl, "application/x-ndjson;charset=utf-8");
+        }
+        recordChatActivity("export_jsonl", filename);
+        showMicroToast(chatT("대화를 턴별 JSONL로 내보냈습니다", "Exported conversation turns as JSONL"));
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+        showMicroToast(chatT("JSONL 내보내기에 실패했습니다", "Could not export JSONL"));
+      }
+    }
+
+    function exportConversationExecutiveBrief() {
+      if (!turnsContainerEl) return;
+      const turnNodes = Array.from(turnsContainerEl.querySelectorAll(".chat-turn-user, .chat-turn-agent"));
+      if (!turnNodes.length) {
+        showMicroToast(chatT("내보낼 대화 기록이 아직 없습니다", "No conversation turns to export yet"));
+        return;
+      }
+      const title = String(stageTitleEl?.textContent || chatT("운영 대화 요약", "Operations Chat Brief")).trim();
+      const scope = String(scopeLabelEl?.textContent || chatT("전체 관측 범위", "Full observation scope")).trim();
+      const items = turnNodes.map((node, idx) => {
+        const isUser = node.classList.contains("chat-turn-user");
+        const body = isUser
+          ? String(node.querySelector(".chat-bubble-user")?.textContent || "").trim()
+          : extractTurnMarkdown(node);
+        return {
+          heading: (isUser ? chatT("질문", "Question") : chatT("분석 요약", "Analysis")) + " #" + (idx + 1),
+          body: redactSecretsClient(body),
+        };
+      });
+      const safeId = String(state.activeSessionId || "session").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+      const briefPayload = {
+        domain: "chat",
+        title: redactSecretsClient(title),
+        scope,
+        sessionId: state.activeSessionId || "active",
+        exportedAt: new Date().toISOString(),
+        readOnlyBoundary: true,
+        sections: items,
+        citationsCount: Array.isArray(state.lastEvidence?.citations) ? state.lastEvidence.citations.length : 0,
+      };
+      try {
+        if (typeof window.fdaiExportExecutiveBrief === "function") {
+          window.fdaiExportExecutiveBrief(briefPayload);
+        } else {
+          const lines = [
+            "# Executive Brief — " + briefPayload.title,
+            "",
+            "- Scope: " + scope,
+            "- Session: `" + briefPayload.sessionId + "`",
+            "- Citations: " + briefPayload.citationsCount,
+            "- Authority: Read-only (no execution authority)",
+            "",
+          ];
+          items.forEach((it) => {
+            lines.push("## " + it.heading, "", it.body, "");
+          });
+          downloadTextFile("fdai-chat-brief-" + safeId + ".md", redactSecretsClient(lines.join("\n")), "text/markdown;charset=utf-8");
+        }
+        recordChatActivity("export_executive_brief", briefPayload.title);
+        showMicroToast(chatT("Executive Brief 마크다운을 내보냈습니다", "Exported Executive Brief Markdown"));
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+        showMicroToast(chatT("Executive Brief 내보내기에 실패했습니다", "Could not export Executive Brief"));
+      }
+    }
+
+    const exportJsonlBtnEl = document.getElementById("cdExportJsonlBtn");
+    exportJsonlBtnEl?.addEventListener("click", exportConversationJsonl);
+
+    const exportBriefBtnEl = document.getElementById("cdExportBriefBtn");
+    exportBriefBtnEl?.addEventListener("click", exportConversationExecutiveBrief);
+
+    const copyThreadJsonBtnEl = document.getElementById("cdCopyThreadJsonBtn");
+    copyThreadJsonBtnEl?.addEventListener("click", copyConversationJson);
+
+    const exportMdBtnEl = document.getElementById("cdExportMdBtn");
+    exportMdBtnEl?.addEventListener("click", exportConversationMarkdown);
 
     const downloadTraceBtnEl = document.getElementById("cdDownloadTraceBtn");
     downloadTraceBtnEl?.addEventListener("click", downloadChatTraceReceipt);
@@ -1063,7 +1650,7 @@
       const target = state.lastFocusBeforeDrawer;
       state.lastFocusBeforeDrawer = null;
       if (target && document.contains(target)) {
-        try { target.focus(); } catch (_e) {}
+        try { target.focus(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
       } else {
         inputEl?.focus();
       }
@@ -1240,6 +1827,14 @@
       if (ms === null || ms === undefined || ms === "") return chatT("미측정", "Not measured");
       const n = Number(ms);
       if (!Number.isFinite(n) || n < 0) return chatT("미측정", "Not measured");
+      if (typeof window.fdaiFormatDurationMs === "function") {
+        try {
+          const formatted = window.fdaiFormatDurationMs(n);
+          if (typeof formatted === "string" && formatted.trim()) return formatted;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("chat", _e);
+        }
+      }
       if (n === 0) return "<1ms";
       if (n >= 1000) return (n / 1000).toFixed(1) + (chatIsEn() ? "s" : "초");
       return Math.round(n) + "ms";
@@ -1506,11 +2101,34 @@
       if (!transcriptEl) return;
       const distFromBottom = transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight;
       const pinned = distFromBottom < 96;
+      const showScrollBtn = distFromBottom >= 200;
       state.autoScrollPinned = pinned;
+      if (state.activeSessionId && turnsContainerEl && turnsContainerEl.childElementCount > 0) {
+        if (pinned) state.sessionScrollTopMap.delete(state.activeSessionId);
+        else state.sessionScrollTopMap.set(state.activeSessionId, transcriptEl.scrollTop);
+      }
       if (scrollBottomBtnEl) {
         const hasTurns = Boolean(turnsContainerEl && turnsContainerEl.childElementCount > 0);
-        scrollBottomBtnEl.hidden = pinned || !hasTurns;
+        scrollBottomBtnEl.hidden = !showScrollBtn || !hasTurns;
       }
+    }
+
+    function restoreThreadScrollPosition(sessionId) {
+      if (!transcriptEl) return;
+      const savedTop = sessionId ? state.sessionScrollTopMap.get(sessionId) : undefined;
+      if (typeof savedTop === "number" && Number.isFinite(savedTop) && savedTop > 0) {
+        state.autoScrollPinned = false;
+        requestAnimationFrame(() => {
+          if (!transcriptEl) return;
+          const maxScroll = Math.max(0, transcriptEl.scrollHeight - transcriptEl.clientHeight);
+          transcriptEl.scrollTop = Math.min(savedTop, maxScroll);
+          syncScrollPinnedState();
+        });
+        return;
+      }
+      state.autoScrollPinned = true;
+      if (scrollBottomBtnEl) scrollBottomBtnEl.hidden = true;
+      scheduleScrollToBottom(true);
     }
 
     transcriptEl?.addEventListener("scroll", syncScrollPinnedState, { passive: true });
@@ -1567,24 +2185,47 @@
         }
         if (summaryEl) {
           const loc = chatNumberLocale();
-          const rawTokens = Number(promptStep?.prompt?.estimated_tokens);
+          let sumIn = 0;
+          let sumOut = 0;
+          let sumTot = 0;
+          let hasActualTok = false;
+          const usedModels = [];
+          steps.forEach((s) => {
+            if (!s || typeof s !== "object") return;
+            const m = typeof s.model === "string" ? s.model.trim() : "";
+            if (m && !/^(운영 AI 서비스|결정적 데이터 분석|안전 정책 가드|조회 전용 안전 안내|Bragi 로컬)/.test(m) && !usedModels.includes(m)) {
+              usedModels.push(m);
+            }
+            const u = s.usage && typeof s.usage === "object" ? s.usage : null;
+            if (u) {
+              const iVal = Number(u.input_tokens ?? u.prompt_tokens);
+              const oVal = Number(u.output_tokens ?? u.completion_tokens);
+              const tVal = Number(u.total_tokens);
+              if (Number.isFinite(iVal)) { sumIn += iVal; hasActualTok = true; }
+              if (Number.isFinite(oVal)) { sumOut += oVal; hasActualTok = true; }
+              if (Number.isFinite(tVal)) { sumTot += tVal; hasActualTok = true; }
+              else if (Number.isFinite(iVal) || Number.isFinite(oVal)) { sumTot += (Number.isFinite(iVal) ? iVal : 0) + (Number.isFinite(oVal) ? oVal : 0); }
+            }
+          });
+          const modelTxt = usedModels.length ? " · " + usedModels.join(", ") : "";
           if (chatIsEn()) {
             const queryTxt = hasQueryField && sqlCount > 0
-              ? "Verified " + sqlCount + " live ledger lookup" + (sqlCount === 1 ? "" : "s") + " (IQL · Ledger)"
-              : "Verified " + steps.length + " live check step" + (steps.length === 1 ? "" : "s");
-            const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
-              ? " · ~" + rawTokens.toLocaleString(loc) + " input tokens"
+              ? "Verified " + formatChatNum(sqlCount) + " live ledger lookup" + (sqlCount === 1 ? "" : "s") + " (IQL · Ledger)"
+              : "Verified " + formatChatNum(steps.length) + " live check step" + (steps.length === 1 ? "" : "s");
+            const tokTxt = hasActualTok
+              ? " · " + formatChatNum(sumTot) + " tokens (in " + formatChatNum(sumIn) + " / out " + formatChatNum(sumOut) + ")"
               : "";
-            summaryEl.textContent = queryTxt + tokTxt + ". Expand the run record bar above the answer to inspect IQL queries and steps.";
+            summaryEl.textContent = queryTxt + modelTxt + tokTxt + ". Expand the run record bar to inspect IQL queries, models, and actual token usage.";
           } else {
-            const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + sqlCount + "건 (IQL · 원장)" : "실측 확인 단계 " + steps.length + "건";
-            const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
-              ? " · 입력 분량 약 " + rawTokens.toLocaleString(loc) + "토큰"
+            const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + formatChatNum(sqlCount) + "건 (IQL · 원장)" : "실측 확인 단계 " + formatChatNum(steps.length) + "건";
+            const tokTxt = hasActualTok
+              ? " · 실측 " + formatChatNum(sumTot) + "토큰(입력 " + formatChatNum(sumIn) + " · 출력 " + formatChatNum(sumOut) + ")"
               : "";
             summaryEl.textContent =
               queryTxt +
+              modelTxt +
               tokTxt +
-              "을 확인했습니다. 답변 위 실행 기록 바를 펼치면 IQL 조회문과 단계별 처리 과정을 바로 볼 수 있습니다.";
+              "을 확인했습니다. 실행 기록 바를 펼치면 IQL 조회문, 단계별 모델, 실측 토큰을 확인할 수 있습니다.";
           }
         }
       }

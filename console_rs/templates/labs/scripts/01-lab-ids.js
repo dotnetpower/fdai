@@ -138,7 +138,7 @@
       try {
         const u = new URL(s);
         if (u.protocol === "http:" || u.protocol === "https:") return u.href;
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       return "";
     }
 
@@ -146,6 +146,597 @@
       const raw = String(val == null ? "" : val).replace(/[\r\n]+/g, " ").trim();
       const neutralized = /^[\t\r\s]*[=+\-@]/.test(raw) ? `'${raw}` : raw;
       return `"${neutralized.replace(/"/g, '""')}"`;
+    }
+
+    const labTrackedIntervals = new Set();
+
+    function labSetInterval(fn, ms) {
+      const id = window.setInterval(fn, ms);
+      labTrackedIntervals.add(id);
+      return id;
+    }
+
+    function labClearInterval(id) {
+      if (id == null) return;
+      window.clearInterval(id);
+      labTrackedIntervals.delete(id);
+    }
+
+    function labClearAllIntervals() {
+      Array.from(labTrackedIntervals).forEach((id) => {
+        window.clearInterval(id);
+        labTrackedIntervals.delete(id);
+      });
+    }
+
+    function labAddChecklistItem(title, detail, triggerBtn, panelId) {
+      const pid = panelId || (typeof getActivePanelId === "function" ? getActivePanelId() : "labs");
+      const label = detail ? `${String(title || "실험실 점검")} · ${String(detail)}` : String(title || "실험실 점검");
+      const cleanLabel = label.slice(0, 220);
+      if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.add === "function") {
+        try {
+          window.fdaiRunbookChecklist.add(cleanLabel, pid);
+          if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "등록됨 ✓", 1600);
+          labPushActivity("checklist-add", cleanLabel, pid);
+          return true;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      try {
+        const key = "fdai_runbook_checklist_v1";
+        const prev = JSON.parse(localStorage.getItem(key) || "[]");
+        const arr = Array.isArray(prev) ? prev : [];
+        arr.unshift({
+          id: `chk-${Date.now().toString(36)}`,
+          text: cleanLabel,
+          panel: pid,
+          href: `${location.pathname}${location.search}`,
+          done: false,
+          createdAt: new Date().toISOString()
+        });
+        localStorage.setItem(key, JSON.stringify(arr.slice(0, 40)));
+        if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "등록됨 ✓", 1600);
+        labPushActivity("checklist-add", cleanLabel, pid);
+        toast(`운영 체크리스트에 항목을 추가했습니다: ${String(title || "점검 항목")}`);
+        return true;
+      } catch (_e) {
+        window.__fdaiReportDiag?.("labs", _e);
+        toast("체크리스트 등록에 실패했습니다.");
+        return false;
+      }
+    }
+
+    function labGetTimezone() {
+      if (window.fdaiTimezone && typeof window.fdaiTimezone.get === "function") {
+        try {
+          const tz = String(window.fdaiTimezone.get() || "").toUpperCase();
+          if (tz === "UTC" || tz === "KST") return tz;
+        } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+      }
+      const attr = String(document.documentElement.getAttribute("data-timezone") || "").toUpperCase();
+      if (attr === "UTC" || attr === "KST") return attr;
+      try {
+        const stored = String(localStorage.getItem("fdai_timezone_v1") || "").toUpperCase();
+        if (stored === "UTC" || stored === "KST") return stored;
+      } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+      return "KST";
+    }
+
+    function labFormatTimestamp(raw, opts) {
+      if (!raw) return "미측정";
+      if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
+        try {
+          const out = window.fdaiTimezone.format(raw, opts);
+          if (out) return String(out);
+        } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+      }
+      const d = raw instanceof Date ? raw : new Date(raw);
+      if (Number.isNaN(d.getTime())) return String(raw);
+      const tz = labGetTimezone();
+      const pad = (n) => String(n).padStart(2, "0");
+      const shifted = tz === "UTC" ? d : new Date(d.getTime() + 9 * 3600 * 1000);
+      const hhmmss = `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}:${pad(shifted.getUTCSeconds())}`;
+      if (opts && opts.clockOnly) return `${hhmmss} (${tz})`;
+      const ymd = `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`;
+      return `${ymd} ${hhmmss} (${tz})`;
+    }
+
+    function labStampTzEl(el, iso, prefix, suffix) {
+      if (!el || !iso) return;
+      const cleanIso = String(iso);
+      el.setAttribute("data-tz-iso", cleanIso);
+      if (prefix !== undefined) el.dataset.tzPrefix = String(prefix);
+      if (suffix !== undefined) el.dataset.tzSuffix = String(suffix);
+      el.setAttribute("title", cleanIso);
+      const pre = el.dataset.tzPrefix || "";
+      const suf = el.dataset.tzSuffix || "";
+      const clockOnly = el.dataset.tzClockOnly === "1";
+      el.textContent = `${pre}${labFormatTimestamp(cleanIso, clockOnly ? { clockOnly: true } : undefined)}${suf}`;
+    }
+
+    function refreshLabsTimezoneElements() {
+      const tz = labGetTimezone();
+      document.querySelectorAll("#fdaiMain [data-tz-iso]").forEach((el) => {
+        const iso = el.getAttribute("data-tz-iso");
+        if (!iso) return;
+        const pre = el.dataset.tzPrefix || "";
+        const suf = el.dataset.tzSuffix || "";
+        const clockOnly = el.dataset.tzClockOnly === "1";
+        el.textContent = `${pre}${labFormatTimestamp(iso, clockOnly ? { clockOnly: true } : undefined)}${suf}`;
+      });
+      const auditTimeTh = document.querySelector("#agAuditTable thead th:nth-child(2)");
+      if (auditTimeTh) auditTimeTh.textContent = `시각 (${tz})`;
+    }
+
+    window.addEventListener("fdai:timezone-change", () => {
+      refreshLabsTimezoneElements();
+    });
+
+    function labFormatNumber(val, maxFrac) {
+      if (typeof window.fdaiFormatNumber === "function") {
+        try { return window.fdaiFormatNumber(val, maxFrac); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+      }
+      if (val === null || val === undefined || val === "") return "미측정";
+      const n = Number(val);
+      if (!Number.isFinite(n)) return "미측정";
+      return n.toLocaleString("ko-KR", { maximumFractionDigits: maxFrac == null ? 2 : maxFrac });
+    }
+
+    function labFormatPercent(val, decimals) {
+      if (typeof window.fdaiFormatPercent === "function") {
+        try { return window.fdaiFormatPercent(val, decimals); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+      }
+      if (val === null || val === undefined || val === "") return "미측정";
+      const n = Number(val);
+      if (!Number.isFinite(n)) return "미측정";
+      return `${n.toFixed(decimals == null ? 1 : decimals)}%`;
+    }
+
+    function labFormatBytes(bytes) {
+      if (typeof window.fdaiFormatBytes === "function") {
+        try { return window.fdaiFormatBytes(bytes); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+      }
+      const n = Number(bytes);
+      if (!Number.isFinite(n) || n < 0) return "미측정";
+      if (n < 1024) return `${Math.round(n)} B`;
+      if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / 1048576).toFixed(2)} MB`;
+    }
+
+    function labToggleFocusMode(triggerBtn) {
+      let active = false;
+      if (window.fdaiFocusMode && typeof window.fdaiFocusMode.toggle === "function") {
+        try {
+          active = Boolean(window.fdaiFocusMode.toggle());
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      } else {
+        const root = document.getElementById("fdaiShellRoot");
+        if (root) {
+          active = root.getAttribute("data-focus-mode") !== "1";
+          if (active) root.setAttribute("data-focus-mode", "1");
+          else root.removeAttribute("data-focus-mode");
+        }
+      }
+      if (triggerBtn) {
+        triggerBtn.classList.toggle("is-active", active);
+        triggerBtn.setAttribute("aria-pressed", String(active));
+      }
+      return active;
+    }
+
+    function labAppendScratchpadSnapshot(title, summary, triggerBtn) {
+      if (window.fdaiScratchpad && typeof window.fdaiScratchpad.appendSnapshot === "function") {
+        try {
+          window.fdaiScratchpad.appendSnapshot(title, summary);
+          if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "추가됨 ✓", 1600);
+          return true;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      try {
+        const key = "fdai_operator_scratchpad_v1";
+        const prev = String(localStorage.getItem(key) || "");
+        const block = `\n## [${new Date().toISOString()}] ${String(title || "실험실 스냅샷")}\n- Path: \`${location.pathname}${location.search}\`\n- Summary: ${String(summary || "").trim()}\n`;
+        localStorage.setItem(key, (prev.trimEnd() + "\n" + block).trimStart().slice(0, 32000));
+        if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "추가됨 ✓", 1600);
+        labPushActivity("메모장 스냅샷 추가", String(title || "실험실 스냅샷"));
+        toast("운영자 메모장에 스냅샷을 추가했습니다.");
+        return true;
+      } catch (_e) {
+        window.__fdaiReportDiag?.("labs", _e);
+        toast("메모장 스냅샷 저장에 실패했습니다.");
+        return false;
+      }
+    }
+
+    function labPrintView() {
+      if (typeof window.fdaiPrintView === "function") {
+        try {
+          window.fdaiPrintView();
+          return;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      if (typeof window.print === "function") window.print();
+    }
+
+    function labFormatDurationMs(ms) {
+      if (typeof window.fdaiFormatDurationMs === "function") {
+        try { return window.fdaiFormatDurationMs(ms); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+      }
+      const n = Number(ms);
+      if (!Number.isFinite(n) || n < 0) return "미측정";
+      if (n < 1000) return `${Math.round(n)}ms`;
+      if (n < 60000) return `${(n / 1000).toFixed(2)}s`;
+      return `${Math.floor(n / 60000)}m ${Math.round((n % 60000) / 1000)}s`;
+    }
+
+    function labNotify(title, body, tone, href) {
+      const payload = {
+        title: String(title || "실험실 알림"),
+        body: String(body || ""),
+        tone: String(tone || "neutral"),
+        href: String(href || `${location.pathname}${location.search}`)
+      };
+      if (!Array.isArray(window.__fdaiLabsNotifications)) window.__fdaiLabsNotifications = [];
+      window.__fdaiLabsNotifications.unshift(Object.assign({ ts: new Date().toISOString() }, payload));
+      if (window.__fdaiLabsNotifications.length > 30) window.__fdaiLabsNotifications.length = 30;
+      if (window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
+        try {
+          window.fdaiNotifications.push(payload);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+    }
+
+    function labExportJsonl(rowsOrTable, filenamePrefix, triggerBtn) {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const filename = `fdai-labs-${filenamePrefix}-${stamp}.jsonl`;
+      if (typeof window.fdaiExportJsonl === "function") {
+        try {
+          const ok = window.fdaiExportJsonl(rowsOrTable, filename);
+          if (ok && triggerBtn) flashButtonMicroFeedback(triggerBtn, "내보냄 ✓", 1800);
+          return ok;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      let records = [];
+      if (Array.isArray(rowsOrTable)) {
+        records = rowsOrTable;
+      } else {
+        const tbl = typeof rowsOrTable === "string" ? document.querySelector(rowsOrTable) : rowsOrTable;
+        if (tbl) {
+          const headers = Array.from(tbl.querySelectorAll("thead tr:first-child th")).map((th, i) => (th.textContent || "").trim() || `col_${i + 1}`);
+          tbl.querySelectorAll("tbody tr").forEach((tr) => {
+            if ((tr.hidden && tr.dataset.slCapped !== "1") || tr.querySelector("td[colspan]")) return;
+            const cells = Array.from(tr.children).filter((c) => c.tagName === "TD");
+            if (!cells.length) return;
+            const obj = {};
+            cells.forEach((td, i) => { obj[headers[i] || `col_${i + 1}`] = (td.textContent || "").trim(); });
+            records.push(obj);
+          });
+        }
+      }
+      if (!records.length) {
+        toast("내보낼 JSONL 항목이 없습니다.");
+        return false;
+      }
+      const text = records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+      const blob = new Blob([text], { type: "application/x-ndjson;charset=utf-8;" });
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(href), 1500);
+      if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "내보냄 ✓", 1800);
+      labPushActivity("JSONL 내보내기", `${filename} (${records.length}건)`);
+      toast(`JSONL 파일(${records.length}건)을 내보냈습니다.`);
+      return true;
+    }
+
+    function labCopyText(text, triggerBtn, label) {
+      const content = String(text == null ? "" : text);
+      if (!content) return;
+      const onDone = () => {
+        if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "복사됨 ✓", 1600);
+      };
+      if (typeof window.fdaiCopyText === "function") {
+        try {
+          const out = window.fdaiCopyText(content, label || "텍스트");
+          if (out && typeof out.then === "function") {
+            out.then((ok) => { if (ok !== false) onDone(); }, (err) => window.__fdaiReportDiag?.("labs", err));
+          } else {
+            onDone();
+          }
+          return;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(content).then(() => {
+          onDone();
+          toast(`${label || "내용"} 복사 완료`);
+        }, (err) => {
+          window.__fdaiReportDiag?.("labs", err);
+          toast("클립보드 복사에 실패했습니다.");
+        });
+      } else {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = content;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          onDone();
+          toast(`${label || "내용"} 복사 완료`);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+          toast("클립보드 복사에 실패했습니다.");
+        }
+      }
+    }
+
+    function labSetBusy(el, busy) {
+      if (!el) return;
+      const isBusy = Boolean(busy);
+      el.classList.toggle("sl-busy-surface", isBusy);
+      if (typeof window.fdaiSetBusy === "function") {
+        try {
+          window.fdaiSetBusy(el, isBusy);
+          return;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      el.setAttribute("aria-busy", isBusy ? "true" : "false");
+    }
+
+    function labPushActivity(action, detail, panelId) {
+      const pid = panelId || (typeof getActivePanelId === "function" ? getActivePanelId() : "labs");
+      const href = `${location.pathname}${location.search}`;
+      const entry = {
+        domain: "labs",
+        panel: pid,
+        action: String(action || "event"),
+        detail: String(detail || ""),
+        href,
+        at: new Date().toISOString()
+      };
+      if (!Array.isArray(window.__fdaiLabsActivity)) window.__fdaiLabsActivity = [];
+      window.__fdaiLabsActivity.push(entry);
+      if (window.__fdaiLabsActivity.length > 50) window.__fdaiLabsActivity.shift();
+      if (typeof window.fdaiPushActivity === "function") {
+        try {
+          window.fdaiPushActivity(entry.action, entry.detail, href);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+    }
+
+    function labSaveCurrentView(triggerBtn) {
+      const pid = typeof getActivePanelId === "function" ? getActivePanelId() : "labs";
+      const title = document.getElementById("activePanelTitle")?.textContent?.trim() || "실험실 개요";
+      const url = `${location.pathname}${location.search}`;
+      const viewTitle = `실험실 · ${title}`;
+      if (window.fdaiSavedViews && typeof window.fdaiSavedViews.save === "function") {
+        try {
+          window.fdaiSavedViews.save(viewTitle, url);
+          if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "저장됨 ✓", 1600);
+          labPushActivity("saved-view", `${viewTitle} (${url})`, pid);
+          return;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      try {
+        const key = "fdai_saved_views_v1";
+        const prev = JSON.parse(localStorage.getItem(key) || "[]");
+        const arr = Array.isArray(prev) ? prev.filter((v) => v && v.url !== url) : [];
+        arr.unshift({ id: `labs:${pid}:${Date.now()}`, name: viewTitle, panel: pid, url, savedAt: new Date().toISOString() });
+        localStorage.setItem(key, JSON.stringify(arr.slice(0, 16)));
+        if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "저장됨 ✓", 1600);
+        labPushActivity("saved-view", `${viewTitle} (${url})`, pid);
+        toast(`현재 보기(${viewTitle})를 저장했습니다.`);
+      } catch (_e) {
+        window.__fdaiReportDiag?.("labs", _e);
+        toast("보기 저장에 실패했습니다.");
+      }
+    }
+
+    function labHighlightText(el, query) {
+      if (!el) return;
+      const q = String(query || "").trim();
+      if (typeof window.fdaiHighlightText === "function") {
+        try {
+          window.fdaiHighlightText(el, q);
+          return;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      if (el.dataset.slOrigTxt === undefined) {
+        el.dataset.slOrigTxt = el.textContent || "";
+      }
+      const raw = el.dataset.slOrigTxt || "";
+      if (!q) {
+        if (el.querySelector("mark.sl-search-hl, mark.fdai-hl")) el.textContent = raw;
+        return;
+      }
+      const lower = raw.toLowerCase();
+      const needle = q.toLowerCase();
+      if (!lower.includes(needle)) {
+        if (el.querySelector("mark.sl-search-hl, mark.fdai-hl")) el.textContent = raw;
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      let pos = 0;
+      while (pos < raw.length) {
+        const idx = lower.indexOf(needle, pos);
+        if (idx < 0) {
+          frag.appendChild(document.createTextNode(raw.slice(pos)));
+          break;
+        }
+        if (idx > pos) frag.appendChild(document.createTextNode(raw.slice(pos, idx)));
+        const mark = document.createElement("mark");
+        mark.className = "sl-search-hl fdai-hl";
+        mark.textContent = raw.slice(idx, idx + needle.length);
+        frag.appendChild(mark);
+        pos = idx + needle.length;
+      }
+      el.replaceChildren(frag);
+    }
+
+    function labAttachColumnPicker(tableId, btnId) {
+      const tbl = document.getElementById(tableId);
+      const btn = document.getElementById(btnId);
+      if (!tbl || !btn || btn.dataset.slColPickerWired) return;
+      btn.dataset.slColPickerWired = "1";
+      if (typeof window.fdaiAttachColumnPicker === "function") {
+        try {
+          const attached = window.fdaiAttachColumnPicker(tbl, tableId, btn.parentElement);
+          if (attached) {
+            btn.hidden = true;
+            return;
+          }
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      const wrap = document.createElement("span");
+      wrap.className = "sl-col-picker-wrap";
+      btn.parentNode?.insertBefore(wrap, btn);
+      wrap.appendChild(btn);
+      const pop = document.createElement("div");
+      pop.className = "sl-col-picker-pop";
+      pop.setAttribute("role", "menu");
+      pop.hidden = true;
+      wrap.appendChild(pop);
+
+      const hiddenCols = new Set();
+      const applyColVisibility = () => {
+        const rows = tbl.querySelectorAll("tr");
+        rows.forEach((tr) => {
+          const cells = Array.from(tr.children).filter((c) => c.tagName === "TH" || c.tagName === "TD");
+          if (cells.length <= 1 && cells[0]?.hasAttribute("colspan")) return;
+          cells.forEach((c, idx) => {
+            c.classList.toggle("sl-col-hidden", hiddenCols.has(idx));
+          });
+        });
+      };
+      const buildOptions = () => {
+        const ths = Array.from(tbl.querySelectorAll("thead tr:first-child th"));
+        const frag = document.createDocumentFragment();
+        ths.forEach((th, idx) => {
+          const lbl = document.createElement("label");
+          lbl.className = "sl-col-picker-opt";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = !hiddenCols.has(idx);
+          cb.setAttribute("aria-label", `${(th.textContent || "").trim()} 컬럼 표시`);
+          cb.addEventListener("change", () => {
+            if (!cb.checked && ths.length - hiddenCols.size <= 1) {
+              cb.checked = true;
+              return;
+            }
+            if (cb.checked) hiddenCols.delete(idx);
+            else hiddenCols.add(idx);
+            applyColVisibility();
+          });
+          const sp = document.createElement("span");
+          sp.textContent = (th.textContent || "").trim() || `컬럼 ${idx + 1}`;
+          lbl.append(cb, sp);
+          frag.appendChild(lbl);
+        });
+        pop.replaceChildren(frag);
+      };
+      const closePop = () => {
+        pop.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+      };
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const willOpen = pop.hidden;
+        if (willOpen) buildOptions();
+        pop.hidden = !willOpen;
+        btn.setAttribute("aria-expanded", String(willOpen));
+      });
+      document.addEventListener("click", (ev) => {
+        if (!pop.hidden && !wrap.contains(ev.target)) closePop();
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && !pop.hidden) {
+          closePop();
+          btn.focus();
+        }
+      });
+      tbl.addEventListener("sl:table-sorted", applyColVisibility);
+    }
+
+    function labCopyJson(payload, triggerBtn, doneMsg) {
+      let text = "";
+      try {
+        text = typeof payload === "string" ? payload : JSON.stringify(payload ?? {}, null, 2);
+      } catch (_e) {
+        window.__fdaiReportDiag?.("labs", _e);
+        toast("JSON 직렬화에 실패했습니다.");
+        return;
+      }
+      const onDone = () => {
+        if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "복사됨 ✓", 1600);
+        if (doneMsg) toast(doneMsg);
+      };
+      if (typeof window.fdaiCopyJson === "function") {
+        try {
+          const out = window.fdaiCopyJson(payload, doneMsg);
+          if (out && typeof out.then === "function") {
+            out.then(onDone, (err) => {
+              window.__fdaiReportDiag?.("labs", err);
+              toast("JSON 복사에 실패했습니다.");
+            });
+          } else {
+            onDone();
+          }
+          return;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+        }
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(onDone, (err) => {
+          window.__fdaiReportDiag?.("labs", err);
+          toast("클립보드 복사에 실패했습니다.");
+        });
+      } else {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          onDone();
+        } catch (_e) {
+          window.__fdaiReportDiag?.("labs", _e);
+          toast("클립보드 복사에 실패했습니다.");
+        }
+      }
     }
 
     function exportTableToCsv(tableId, filenamePrefix, triggerBtn) {
@@ -157,19 +748,26 @@
         toast("내보낼 표시 데이터가 없습니다.");
         return;
       }
-      const lines = [headers.map(csvCellSafe).join(",")];
+      const rows = [headers];
       bodyRows.forEach((tr) => {
         const cols = Array.from(tr.children)
           .filter((el) => el.tagName && el.tagName.toLowerCase() === "td")
           .map((td) => td.textContent || "");
-        lines.push(cols.map(csvCellSafe).join(","));
+        rows.push(cols);
       });
+      const stamp = new Date().toISOString().slice(0, 10);
+      const filename = `fdai-labs-${filenamePrefix}-${stamp}.csv`;
+      if (typeof window.fdaiExportTableCsv === "function") {
+        const ok = window.fdaiExportTableCsv(rows, filename);
+        if (ok) flashButtonMicroFeedback(triggerBtn, "내보냄 ✓", 1800);
+        return;
+      }
+      const lines = rows.map((r) => r.map(csvCellSafe).join(","));
       const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      const stamp = new Date().toISOString().slice(0, 10);
       a.href = url;
-      a.download = `fdai-labs-${filenamePrefix}-${stamp}.csv`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -244,7 +842,7 @@
           aksService: activeAksService || "order-fulfillment"
         };
         window.sessionStorage?.setItem(LAB_FILTER_STORAGE_KEY, JSON.stringify(snap));
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
     }
 
     let isWritingLabUrlState = false;
@@ -278,7 +876,7 @@
             history.replaceState({}, "", `${url.pathname}${url.search}${safeHash}`);
           }
         }
-      } catch (_e) {} finally {
+      } catch (_e) { window.__fdaiReportDiag?.("labs", _e); } finally {
         isWritingLabUrlState = false;
       }
     }
@@ -324,10 +922,25 @@
         const twinS = document.getElementById("slTwinSearch");
         if (twinS && sp.has("q")) twinS.value = q;
         if (typeof restoreSimControlsFromUrl === "function") restoreSimControlsFromUrl();
+      } else if (activePid === "forecast-learning") {
+        const period = (sp.get("period") || "").trim();
+        const perSel = document.getElementById("slForecastPeriodFilter");
+        if (perSel && period && Array.from(perSel.options).some((o) => o.value === period)) {
+          perSel.value = period;
+        }
+        const model = (sp.get("model") || "").trim();
+        const modSel = document.getElementById("slForecastModelFilter");
+        if (modSel && model && Array.from(modSel.options).some((o) => o.value === model)) {
+          modSel.value = model;
+        }
+        if (typeof syncForecastFilterView === "function") syncForecastFilterView();
       } else if (activePid === "conversation-assurance") {
         const v = (sp.get("verdict") || "").trim();
         const convF = document.getElementById("slConvFilter");
-        if (convF && v && Array.from(convF.options).some((o) => o.value === v)) convF.value = v;
+        const mappedSel = v === "abstain" ? "review" : v;
+        if (convF && mappedSel && Array.from(convF.options).some((o) => o.value === mappedSel)) convF.value = mappedSel;
+        if (typeof syncConvVerdictChipsDom === "function") syncConvVerdictChipsDom(v || (convF ? convF.value : "all"));
+        if (typeof setConvFailFirstMode === "function") setConvFailFirstMode(sp.get("sort") === "fail-first", { skipUrl: true, skipFilter: true });
         const convS = document.getElementById("slConvSearch");
         if (convS && sp.has("q")) convS.value = q;
       } else if (activePid === "context-selection-comparisons") {
@@ -381,7 +994,7 @@
             }
           }
         }
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       // URL query parameters always take precedence over sessionStorage for canonical reload restoration.
       applyLabUrlFiltersToDom(getActivePanelId());
     }
@@ -679,19 +1292,10 @@
       },
       timestamp(raw) {
         if (!raw) return "미측정";
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
-          return window.fdaiV4Humanize.timestamp(raw);
-        }
-        return String(raw);
+        return labFormatTimestamp(raw);
       },
       localClock(raw) {
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.localClock === "function") {
-          return window.fdaiV4Humanize.localClock(raw);
-        }
-        const d = raw ? new Date(raw) : new Date();
-        if (Number.isNaN(d.getTime())) return "--:--:--";
-        const pad = (n) => String(n).padStart(2, "0");
-        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+        return labFormatTimestamp(raw || new Date().toISOString(), { clockOnly: true });
       },
       ruleId(raw) {
         if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function") {
@@ -716,7 +1320,7 @@
       localizeIsoTimestamps(raw) {
         const txt = String(raw || "");
         if (!txt) return txt;
-        return txt.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, (iso) => `${H.timestamp(iso)} (KST)`);
+        return txt.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, (iso) => labFormatTimestamp(iso));
       },
       signalName(raw) {
         const map = {
@@ -796,7 +1400,7 @@
           if (itemId) url.searchParams.set("item", String(itemId));
           else url.searchParams.delete("item");
           history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
-        } catch (_e) {}
+        } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       },
       clear(opts) {
         if (window.fdaiV4Selection && typeof window.fdaiV4Selection.clearSelectedItem === "function") {
@@ -831,7 +1435,7 @@
           window.fdaiV4Selection.focusItemElement(el);
           return;
         }
-        try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) {}
+        try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       }
     };
 

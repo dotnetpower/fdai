@@ -1,24 +1,24 @@
 <section class="panel-view" data-panel-id="dashboard" data-hub-root="dashboard" data-panel-title="대시보드" data-panel-summary="에이전트 주도 Azure 구독 상시 관측, SRE·보안 리스크 감지 및 예측, 운영 거버넌스 유지 현황">
   <div class="kpi-grid" aria-label="대시보드 핵심 지표">
-    <button type="button" class="kpi-card" data-drawer-item-id="kpi:resources" data-drawer-title="대시보드 · 관측 중인 Azure 리소스" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 커버리지 99.2%" data-drawer-facts="지표|관측 중인 Azure 리소스;현재 값|2,213개;상태|커버리지 99.2%;상태 변경|1,284건;수집 지연|3개 (미관측 14개 분리)" data-drawer-body="3개 Azure 구독에서 2,213개 리소스를 상시 관측합니다. 미관측 14개는 0이나 정상으로 합산하지 않고 별도 분리해 관리합니다." data-drawer-href="/overview/dashboard-v2" data-drawer-href-label="리소스 현황 맵으로 이동 →">
+    <button type="button" class="kpi-card" aria-label="관측 중인 Azure 리소스 상세 열기" data-drawer-item-id="kpi:resources" data-drawer-title="대시보드 · 관측 중인 Azure 리소스" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 커버리지 99.2%" data-drawer-facts="지표|관측 중인 Azure 리소스;현재 값|2,213개;상태|커버리지 99.2%;상태 변경|1,284건;수집 지연|3개 (미관측 14개 분리)" data-drawer-body="3개 Azure 구독에서 2,213개 리소스를 상시 관측합니다. 미관측 14개는 0이나 정상으로 합산하지 않고 별도 분리해 관리합니다." data-drawer-href="/overview/dashboard-v2" data-drawer-href-label="리소스 현황 맵으로 이동 →">
       <div class="kpi-head"><span class="kpi-label">관측 중인 Azure 리소스</span><svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></div>
       <div class="kpi-main"><span class="kpi-val" data-ov-kpi="resources">2,213개</span><span class="cs-badge tone-live"><span class="cs-dot"></span>커버리지 99.2%</span></div>
       <svg class="kpi-spark" viewBox="0 0 180 34" aria-hidden="true"><path d="M4 26 L30 22 L56 24 L82 16 L108 18 L134 11 L160 13 L176 8 L176 32 L4 32 Z" fill="var(--sig-live)" fill-opacity="0.14"/><polyline fill="none" stroke="var(--sig-live)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="4,26 30,22 56,24 82,16 108,18 134,11 160,13 176,8"/></svg>
       <div class="kpi-foot"><span>상태 변경 1,284건</span><span>수집 지연 3 · 미관측 14</span></div>
     </button>
-    <button type="button" class="kpi-card" data-drawer-item-id="kpi:risks" data-drawer-title="대시보드 · 감지 · 예측된 리스크" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 사전 예측 4건" data-drawer-facts="지표|감지 · 예측된 리스크;현재 값|14건;SRE 이상·예측|6건 (사전 예측 4건);보안 취약점|8건 (치명 1 · 높음 7);정책 위반|0건" data-drawer-body="prod-aks-02 노드 풀 CPU 포화(+5m 예측)와 kv-prod-kr 방화벽 예외 만료 등 총 14건의 리스크가 추적 중입니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 보기 →">
+    <button type="button" class="kpi-card" aria-label="감지 및 예측된 리스크 상세 열기" data-drawer-item-id="kpi:risks" data-drawer-title="대시보드 · 감지 · 예측된 리스크" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 사전 예측 4건" data-drawer-facts="지표|감지 · 예측된 리스크;현재 값|14건;SRE 이상·예측|6건 (사전 예측 4건);보안 취약점|8건 (치명 1 · 높음 7);정책 위반|0건" data-drawer-body="prod-aks-02 노드 풀 CPU 포화(+5m 예측)와 kv-prod-kr 방화벽 예외 만료 등 총 14건의 리스크가 추적 중입니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 보기 →">
       <div class="kpi-head"><span class="kpi-label">감지 · 예측된 리스크</span><svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></div>
       <div class="kpi-main"><span class="kpi-val" data-ov-kpi="risks">14건</span><span class="cs-badge tone-sre"><span class="cs-dot"></span>사전 예측 4건</span></div>
       <svg class="kpi-spark" viewBox="0 0 180 34" role="img" aria-label="감지·예측 리스크 누적 막대"><rect x="6" y="18" width="12" height="12" rx="2" fill="var(--sig-sre)" data-ut-title="구간 1 · SRE 이상" data-ut-val="3건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="6" y="12" width="12" height="5" rx="1.5" fill="var(--sig-sec)" data-ut-title="구간 1 · 보안 취약점" data-ut-val="1건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sec"/><rect x="26" y="15" width="12" height="15" rx="2" fill="var(--sig-sre)" data-ut-title="구간 2 · SRE 이상" data-ut-val="4건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="26" y="9" width="12" height="5" rx="1.5" fill="var(--sig-sec)" data-ut-title="구간 2 · 보안 취약점" data-ut-val="1건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sec"/><rect x="46" y="20" width="12" height="10" rx="2" fill="var(--sig-sre)" data-ut-title="구간 3 · SRE 이상" data-ut-val="2건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="66" y="13" width="12" height="17" rx="2" fill="var(--sig-sre)" data-ut-title="구간 4 · SRE 이상" data-ut-val="5건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="66" y="6" width="12" height="6" rx="1.5" fill="var(--sig-sec)" data-ut-title="구간 4 · 보안 취약점" data-ut-val="2건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sec"/><rect x="86" y="16" width="12" height="14" rx="2" fill="var(--sig-sre)" data-ut-title="구간 5 · SRE 이상" data-ut-val="4건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="106" y="11" width="12" height="19" rx="2" fill="var(--sig-sre)" data-ut-title="구간 6 · SRE 이상" data-ut-val="5건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="106" y="5" width="12" height="5" rx="1.5" fill="var(--sig-sec)" data-ut-title="구간 6 · 보안 취약점" data-ut-val="2건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sec"/><rect x="126" y="14" width="12" height="16" rx="2" fill="var(--sig-sre)" data-ut-title="구간 7 · SRE 이상" data-ut-val="5건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="146" y="10" width="12" height="20" rx="2" fill="var(--sig-sre)" data-ut-title="NOW · SRE 이상·예측" data-ut-val="6건" data-ut-meta="사전 예측 4건 포함" data-ut-tone="sre"/><rect x="146" y="4" width="12" height="5" rx="1.5" fill="var(--sig-sec)" data-ut-title="NOW · 보안 취약점" data-ut-val="8건" data-ut-meta="치명 1 · 높음 7" data-ut-tone="sec"/></svg>
       <div class="kpi-foot"><span>SRE 6건</span><span>보안 취약점 8건</span></div>
     </button>
-    <button type="button" class="kpi-card" data-drawer-item-id="kpi:human" data-drawer-title="대시보드 · 사람 확인 필요" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 99.1% 자동 처리" data-drawer-facts="지표|사람 확인 필요;현재 값|12건;승인 요청|9건 (A3 고위험 변경);긴급 검토|3건;자동 처리 완료|1,258건 (99.1%)" data-drawer-body="반복 변경 1,258건은 결정론 규칙으로 자동 처리되었고, 담당자 승인이 꼭 필요한 12건만 승인 요청으로 전달되었습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 12건 검토하기 →">
+    <button type="button" class="kpi-card" aria-label="사람 확인 필요 항목 상세 열기" data-drawer-item-id="kpi:human" data-drawer-title="대시보드 · 사람 확인 필요" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 99.1% 자동 처리" data-drawer-facts="지표|사람 확인 필요;현재 값|12건;승인 요청|9건 (A3 고위험 변경);긴급 검토|3건;자동 처리 완료|1,258건 (99.1%)" data-drawer-body="반복 변경 1,258건은 결정론 규칙으로 자동 처리되었고, 담당자 승인이 꼭 필요한 12건만 승인 요청으로 전달되었습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 12건 검토하기 →">
       <div class="kpi-head"><span class="kpi-label">사람 확인 필요</span><svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></div>
       <div class="kpi-main"><span class="kpi-val" data-ov-kpi="human">12건</span><span class="cs-badge tone-human"><span class="cs-dot"></span>99.1% 자동 처리</span></div>
       <svg class="kpi-spark" viewBox="0 0 180 34" aria-hidden="true"><polyline fill="none" stroke="var(--sig-human)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="4,24 28,22 52,18 76,21 100,14 124,16 148,10 174,12"/><circle cx="174" cy="12" r="3" fill="var(--sig-human)"/></svg>
       <div class="kpi-foot"><span>승인 9 · 긴급 3</span><span>자동 1,258건</span></div>
     </button>
-    <button type="button" class="kpi-card" data-drawer-item-id="kpi:governance" data-drawer-title="대시보드 · 운영 거버넌스 유지" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 정책 위반 0건" data-drawer-facts="지표|운영 거버넌스 유지;상태|정상 유지;정책 위반|0건 (허용치 = 0);활성 규칙|52개 (검증됨);자동 실행 비율|Enforce 38% · Shadow 62%" data-drawer-body="모든 승격 게이트에서 안전 정책 위반 0건이 유지되고 있으며, 신규 기능은 관찰 모드(Shadow)에서 검증 후에만 실행 모드(Enforce)로 승격됩니다." data-drawer-href="/overview/control-assurance" data-drawer-href-label="안전 통제 현황 보기 →">
+    <button type="button" class="kpi-card" aria-label="운영 거버넌스 유지 현황 상세 열기" data-drawer-item-id="kpi:governance" data-drawer-title="대시보드 · 운영 거버넌스 유지" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 정책 위반 0건" data-drawer-facts="지표|운영 거버넌스 유지;상태|정상 유지;정책 위반|0건 (허용치 = 0);활성 규칙|52개 (검증됨);자동 실행 비율|Enforce 38% · Shadow 62%" data-drawer-body="모든 승격 게이트에서 안전 정책 위반 0건이 유지되고 있으며, 신규 기능은 관찰 모드(Shadow)에서 검증 후에만 실행 모드(Enforce)로 승격됩니다." data-drawer-href="/overview/control-assurance" data-drawer-href-label="안전 통제 현황 보기 →">
       <div class="kpi-head"><span class="kpi-label">운영 거버넌스 유지</span><svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></div>
       <div class="kpi-main"><span class="kpi-val">정상 유지</span><span class="cs-badge tone-live"><span class="cs-dot"></span>정책 위반 0건</span></div>
       <svg class="kpi-spark" viewBox="0 0 180 34" aria-hidden="true"><path d="M4 28 L44 28 L44 23 L88 23 L88 18 L132 18 L132 12 L176 12 L176 32 L4 32 Z" fill="var(--sig-live)" fill-opacity="0.14"/><path d="M4 28 L44 28 L44 23 L88 23 L88 18 L132 18 L132 12 L176 12" fill="none" stroke="var(--sig-live)" stroke-width="2"/></svg>
@@ -32,6 +32,7 @@
         <div class="title-with-badge">
           <h3 class="card-title">에이전트 관제 흐름 · SRE 및 보안 리스크 추이</h3>
           <span class="cs-badge tone-live" data-stream-badge><span class="cs-dot"></span>LIVE</span>
+          <span class="cell-mono" id="ovDashLastUpdated" data-live-reltime="" style="font-size:12px;color:var(--cs-text-soft)">방금 갱신</span>
         </div>
         <p class="card-desc">구독 상태 변경 중 SRE 이상과 잠재 보안 취약점을 감지·예측하고, 사람에게 꼭 필요한 알림만 전달합니다.</p>
       </div>
@@ -46,6 +47,8 @@
           <button type="button" class="seg-btn is-active" aria-pressed="true" data-chart-win="15m">15분</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="1h">1시간</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="24h">24시간</button>
+          <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="7d">7일</button>
+          <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="30d">30일</button>
         </div>
         <button type="button" class="cs-btn cs-btn-sm" data-chart-pause aria-pressed="false" data-ut-title="차트 갱신 일시정지 (표시만 제어)" data-ut-body="실시간 관측 차트의 화면 스크롤·갱신만 잠시 멈춥니다. 백엔드 수집과 감지는 중단되지 않습니다.">일시정지</button>
       </div>
@@ -88,7 +91,7 @@
           <div class="cs-zoom-hint-pill"><kbd>Ctrl</kbd> + 스크롤로 시간축을 확대·축소할 수 있습니다</div>
         </div>
       </div>
-      <button type="button" id="ovGlDrawerProxy" hidden aria-hidden="true"></button>
+      <button type="button" id="ovGlDrawerProxy" hidden aria-hidden="true" aria-label="차트 이벤트 상세 드로어 프록시"></button>
       <svg class="main-chart-svg ov-svg-crosshair-host" id="ovScatterSvg" viewBox="0 0 820 232" preserveAspectRatio="xMidYMid meet" role="img" aria-label="실시간 위험도 산점도 및 예측 구간" hidden>
         <defs>
           <pattern id="forecastHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -188,7 +191,7 @@
       <button type="button" class="signal-chip" data-drawer-title="kv-prod-kr 방화벽 예외 만료 외 7건" data-drawer-meta="잠재 보안 취약점 8건" data-drawer-facts="치명|1건;높음|7건;정책 위반|0건" data-drawer-body="권한 과다 부여 및 만료 예정 인증서 8건을 사전에 격리 분석했습니다." data-drawer-href="/operations/code-security" data-drawer-href-label="보안 취약점 목록 보기 →"><span class="cs-dot" style="background:var(--sig-sec)"></span>kv-prod-kr 예외 만료 (보안 8건)</button>
     </div>
     <div class="decision-ticker" role="status" aria-live="polite">
-      <img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true">
+      <img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true" loading="lazy" decoding="async">
       <span class="cell-mono">19:41:12</span>
       <span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리</span>
       <span class="ticker-text">Heimdall(실시간 감시) · kr-central-redis 일시적 응답 지연 급증(142ms) → 자동 회복 확인, 알림 생략</span>
@@ -202,40 +205,40 @@
     <div class="disc-body">
       <div class="surface-card">
         <div class="table-wrap">
-          <table class="cs-table" id="tbl-dashboard" data-sortable>
+          <table class="cs-table" id="tbl-dashboard" data-sortable aria-label="대시보드 최근 관측 이벤트 테이블">
             <thead>
               <tr>
-                <th data-sort-key="target">대상 · 식별자</th>
-                <th data-sort-key="category">분류 · 근거</th>
-                <th data-sort-key="status">상태</th>
-                <th data-sort-key="time">최근 관측</th>
-                <th>상세</th>
+                <th scope="col" data-sort-key="target">대상 · 식별자</th>
+                <th scope="col" data-sort-key="category">분류 · 근거</th>
+                <th scope="col" data-sort-key="status">상태</th>
+                <th scope="col" data-sort-key="time">최근 관측</th>
+                <th scope="col">상세</th>
               </tr>
             </thead>
             <tbody>
               <tr data-row-tone="sre">
-                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true"><span>prod-aks-02</span></span></td>
+                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>prod-aks-02</span></span></td>
                 <td class="cell-muted">노드 풀 CPU 추세 +5m 임계 도달 예측 (EWMA 가중 추세)</td>
                 <td><span class="cs-badge tone-sre"><span class="cs-dot"></span>SRE 예측</span></td>
                 <td class="cell-mono">19:41:08</td>
                 <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="prod-aks-02" data-drawer-meta="대시보드 · SRE 예측 · 19:41:08" data-drawer-facts="대상|prod-aks-02 (AKS);구독|prod-core-kr;상태|SRE 예측 (+5m);정책 위반|0건" data-drawer-body="노드 풀 CPU 추세 +5m 임계 도달 예측 — 사전 확장 초안을 검토할 수 있습니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 보기 →">상세</button></td>
               </tr>
               <tr data-row-tone="sec">
-                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/key-vault.svg" alt="" aria-hidden="true"><span>kv-prod-kr</span></span></td>
+                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/key-vault.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>kv-prod-kr</span></span></td>
                 <td class="cell-muted">방화벽 예외 규칙 만료 지연 감지 · 승인 요청 연결</td>
                 <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>보안 취약점</span></td>
                 <td class="cell-mono">19:40:44</td>
                 <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="kv-prod-kr" data-drawer-meta="대시보드 · 보안 취약점 · 19:40:44" data-drawer-facts="대상|kv-prod-kr (Key Vault);구독|sec-shared-hub;상태|보안 취약점;정책 위반|0건" data-drawer-body="임시 IP 방화벽 예외 규칙 만료 지연이 감지되어 승인 요청에 연결되었습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 검토하기 →">상세</button></td>
               </tr>
               <tr data-row-tone="human">
-                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/postgresql.svg" alt="" aria-hidden="true"><span>pg-orders-kr</span></span></td>
+                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/postgresql.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>pg-orders-kr</span></span></td>
                 <td class="cell-muted">연결 풀 78% 접근 · 읽기 복제본 분산 제안 초안 생성</td>
                 <td><span class="cs-badge tone-human"><span class="cs-dot"></span>사람 확인</span></td>
                 <td class="cell-mono">19:39:51</td>
                 <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="pg-orders-kr" data-drawer-meta="대시보드 · 사람 확인 · 19:39:51" data-drawer-facts="대상|pg-orders-kr (PostgreSQL);구독|prod-core-kr;상태|사람 확인 필요;정책 위반|0건" data-drawer-body="연결 풀 78% 접근 — 읽기 복제본 분산 제안 초안을 검토해 주세요." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 검토하기 →">상세</button></td>
               </tr>
               <tr data-row-tone="live">
-                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/cache-redis.svg" alt="" aria-hidden="true"><span>kr-central-redis</span></span></td>
+                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/cache-redis.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>kr-central-redis</span></span></td>
                 <td class="cell-muted">일시적 응답 지연(142ms) 자동 회복 확인 · 알림 억제</td>
                 <td><span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리</span></td>
                 <td class="cell-mono">19:39:12</td>

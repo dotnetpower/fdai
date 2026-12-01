@@ -37,7 +37,7 @@
             <option value="handover">인수인계 문서</option>
           </select>
         </label>
-        <input type="file" id="govDocUploadInput" accept=".pdf,.pptx,.docx,.md,.markdown,.txt" hidden>
+        <input type="file" id="govDocUploadInput" accept=".pdf,.pptx,.docx,.md,.markdown,.txt" aria-label="업로드할 운영 문서 파일 선택" hidden>
         <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadBtn" style="width:100%;justify-content:center">파일 선택 또는 드래그</button>
         <div id="govDocUploadStatus" class="cell-muted" style="font-size:12px" aria-live="polite"></div>
       </div>
@@ -59,11 +59,11 @@
         <div class="gov-doc-form-grid">
           <label class="gov-form-field">
             <span>등록할 문서 제목</span>
-            <input type="text" class="cs-input" id="govDocUploadTitleInput" placeholder="운영 문서 제목">
+            <input type="text" class="cs-input" id="govDocUploadTitleInput" maxlength="200" placeholder="운영 문서 제목" aria-label="등록할 문서 제목">
           </label>
           <label class="gov-form-field">
             <span>버전 커밋 메시지</span>
-            <input type="text" class="cs-input" id="govDocUploadCommitInput" placeholder="예: PPTX v4 슬라이드 업데이트 반영 및 인과 증류">
+            <input type="text" class="cs-input" id="govDocUploadCommitInput" maxlength="200" placeholder="예: PPTX v4 슬라이드 업데이트 반영 및 인과 증류" aria-label="버전 커밋 메시지">
           </label>
         </div>
         <div id="govDocUploadDistillPreview" class="gov-chunk-box"></div>
@@ -81,7 +81,7 @@
               <span class="cs-badge tone-neutral" id="govDocEditorModeBadge">새 운영 문서</span>
               <span class="cell-muted" style="font-size:12px">슬래시(/)로 블록 추가 · @로 온톨로지·규칙 멘션 · 드래그로 순서 변경</span>
             </div>
-            <input type="text" class="cs-input gov-doc-title-input" id="govDocEditTitle" placeholder="문서 제목을 입력하세요 (예: AKS CPU 포화 5분 전 대응 런북)" aria-label="문서 제목">
+            <input type="text" class="cs-input gov-doc-title-input" id="govDocEditTitle" maxlength="200" placeholder="문서 제목을 입력하세요 (예: AKS CPU 포화 5분 전 대응 런북)" aria-label="문서 제목">
           </div>
           <div class="toolbar-inline" style="gap:6px">
             <select class="cs-select" id="govDocEditCol" aria-label="문서 컬렉션" style="height:32px;min-height:32px;font-size:12.5px">
@@ -119,7 +119,7 @@
 
         <!-- GitHub-style Commit Footer -->
         <div class="gov-doc-commit-bar">
-          <input type="text" class="cs-input" id="govDocCommitMsg" placeholder="변경 사유 (GitHub 커밋 메시지 · 예: v2 HPA 인과 억제 조건 및 롤백 절차 추가)" aria-label="버전 커밋 메시지" style="flex:1;min-width:180px">
+          <input type="text" class="cs-input" id="govDocCommitMsg" maxlength="200" placeholder="변경 사유 (GitHub 커밋 메시지 · 예: v2 HPA 인과 억제 조건 및 롤백 절차 추가)" aria-label="버전 커밋 메시지" style="flex:1;min-width:180px">
           <button type="button" class="cs-btn cs-btn-sm" id="govDocPreviewDistillBtn">인과 증류 미리보기</button>
           <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocCommitBtn">버전 저장 · 증류 반영</button>
         </div>
@@ -136,7 +136,7 @@
           <div class="toolbar-inline" style="gap:8px">
             <div class="search-wrap">
               <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-              <input type="search" class="cs-input search-input" id="govDocSearch" placeholder="문서명, 태그 검색..." aria-label="문서 검색">
+              <input type="search" class="cs-input search-input" id="govDocSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="문서명, 태그 검색..." aria-label="문서 검색">
             </div>
             <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-documents" data-gov-export-name="governance-documents.csv" data-ut-tip="현재 표시된 운영 문서 목록을 CSV로 내려받습니다">CSV</button>
           </div>
@@ -144,7 +144,7 @@
         <div id="govDocActiveFilters" class="cs-active-filters" hidden></div>
         <div class="table-wrap">
           <table class="cs-table" id="tbl-documents" data-sortable aria-label="운영 문서 목록">
-            <thead><tr><th>문서명 · 버전</th><th>컬렉션</th><th data-sort-type="num">청크</th><th>인과 · 24h 인용</th><th>온톨로지 연결</th><th>상태</th></tr></thead>
+            <thead><tr><th scope="col">문서명 · 버전</th><th scope="col">컬렉션</th><th scope="col" data-sort-type="num">청크</th><th scope="col">인과 · 24h 인용</th><th scope="col">온톨로지 연결</th><th scope="col">상태</th></tr></thead>
             <tbody id="govDocTbody"></tbody>
           </table>
         </div>

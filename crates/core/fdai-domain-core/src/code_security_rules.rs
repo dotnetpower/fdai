@@ -53,6 +53,12 @@ pub struct RuleFinding {
     pub requires_keyvault_rotation_hil: bool,
     pub snippet_preview: String,
     pub flow_steps: Vec<FlowStep>,
+    pub package_name: Option<String>,
+    pub installed_version: Option<String>,
+    pub fixed_version: Option<String>,
+    pub advisory_ids: Vec<String>,
+    pub cvss_tenths: Option<u16>,
+    pub code_reachability: Option<String>,
 }
 
 impl RuleFinding {
@@ -70,7 +76,7 @@ impl RuleFinding {
                 })
             })
             .collect();
-        json!({
+        let mut obj = json!({
             "issue_id": self.issue_id,
             "fingerprint": self.fingerprint,
             "repo": self.repo,
@@ -78,6 +84,7 @@ impl RuleFinding {
             "rule_id": self.rule_id,
             "weakness_class": self.weakness_class,
             "cwe_ids": self.cwe_ids,
+            "advisory_ids": self.advisory_ids,
             "title": self.title,
             "file_path": self.file_path,
             "start_line": self.start_line,
@@ -99,7 +106,26 @@ impl RuleFinding {
                 })
             },
             "observed_at": observed_at
-        })
+        });
+        if let Value::Object(ref mut map) = obj {
+            if let Some(ref pkg) = self.package_name {
+                map.insert(String::from("package"), json!(pkg));
+                map.insert(String::from("package_name"), json!(pkg));
+            }
+            if let Some(ref ver) = self.installed_version {
+                map.insert(String::from("installed_version"), json!(ver));
+            }
+            if let Some(ref fix) = self.fixed_version {
+                map.insert(String::from("fixed_version"), json!(fix));
+            }
+            if let Some(t) = self.cvss_tenths {
+                map.insert(String::from("cvss_score"), json!(f64::from(t) / 10.0));
+            }
+            if let Some(ref cr) = self.code_reachability {
+                map.insert(String::from("code_reachability"), json!(cr));
+            }
+        }
+        obj
     }
 }
 
@@ -619,6 +645,12 @@ fn make_finding(
         requires_keyvault_rotation_hil: false,
         snippet_preview: redact_secrets_in_text(&truncate_snippet(&snippet_preview)),
         flow_steps: Vec::new(),
+        package_name: None,
+        installed_version: None,
+        fixed_version: None,
+        advisory_ids: Vec::new(),
+        cvss_tenths: None,
+        code_reachability: None,
     }
 }
 
@@ -2364,18 +2396,84 @@ pub fn parse_sarif_2_1_0(
                 .and_then(Value::as_str)
                 .or_else(|| meta.map(|m| m.2.as_str()))
                 .unwrap_or("warning");
-            let severity = map_sarif_severity(level, res_sec_sev);
+            let explicit_sev = res
+                .pointer("/properties/severity")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| matches!(s.as_str(), "critical" | "high" | "medium" | "low"));
+            let severity = explicit_sev.unwrap_or_else(|| map_sarif_severity(level, res_sec_sev).to_string());
             let msg = res
                 .pointer("/message/text")
                 .and_then(Value::as_str)
                 .or_else(|| meta.map(|m| m.3.as_str()))
                 .unwrap_or(&rule_id);
-            let weakness_class = classify_weakness_from_cwe_or_rule(&cwe_ids, &rule_id);
-            let lang = detect_language(&file_path);
+            let weakness_class = res
+                .pointer("/properties/weaknessClass")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| classify_weakness_from_cwe_or_rule(&cwe_ids, &rule_id));
+            let package_name = res
+                .pointer("/properties/packageName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let installed_version = res
+                .pointer("/properties/installedVersion")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let fixed_version = res
+                .pointer("/properties/fixedVersion")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let code_reachability = res
+                .pointer("/properties/codeReachability")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let mut advisory_ids: Vec<String> = res
+                .pointer("/properties/advisoryIds")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .take(8)
+                        .map(ToOwned::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if (rule_id.starts_with("CVE-") || rule_id.starts_with("GHSA-") || rule_id.starts_with("RUSTSEC-"))
+                && !advisory_ids.contains(&rule_id)
+            {
+                advisory_ids.insert(0, rule_id.clone());
+            }
+            let cvss_tenths = res
+                .pointer("/properties/cvssScore")
+                .and_then(Value::as_f64)
+                .or(res_sec_sev)
+                .filter(|v| v.is_finite() && (0.0..=10.0).contains(v))
+                .map(|v| (v * 10.0).round() as u16);
+            let lang = res
+                .pointer("/properties/ecosystem")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| detect_language(&file_path).to_string());
+            let pkg_for_fp = package_name.as_deref().unwrap_or("");
             let fp = deterministic_hex_digest(&[
                 repo_id,
                 &file_path,
                 &rule_id,
+                pkg_for_fp,
                 &start_line.to_string(),
                 &tool_name,
             ]);
@@ -2386,6 +2484,8 @@ pub fn parse_sarif_2_1_0(
                 .unwrap_or_default();
 
             let is_secret = canonical_weakness_class(&weakness_class) == "hardcoded_secret";
+            let is_sca = canonical_weakness_class(&weakness_class) == "vulnerable_dependency"
+                || tool_name.eq_ignore_ascii_case("fdai-sca");
             let safe_title = if is_secret {
                 format!("[{tool_name}] 하드코딩 시크릿 의심 ({file_path}:{start_line})")
             } else {
@@ -2444,7 +2544,11 @@ pub fn parse_sarif_2_1_0(
             }
 
             findings.push(RuleFinding {
-                issue_id: format!("CS-SARIF-{}", short_digest(&fp)),
+                issue_id: format!(
+                    "{}-{}",
+                    if is_sca { "CS-SCA" } else { "CS-SARIF" },
+                    short_digest(&fp)
+                ),
                 fingerprint: fp,
                 repo: repo_id.to_string(),
                 commit_sha: commit_sha.to_string(),
@@ -2454,15 +2558,21 @@ pub fn parse_sarif_2_1_0(
                 title: safe_title,
                 file_path,
                 start_line,
-                severity: severity.to_string(),
+                severity,
                 confidence: String::from("reported"),
-                language: lang.to_string(),
-                category: String::from("sarif_import"),
+                language: lang,
+                category: String::from(if is_sca { "sca" } else { "sarif_import" }),
                 producers: vec![tool_name.clone()],
                 active_secret: is_secret,
                 requires_keyvault_rotation_hil: is_secret,
                 snippet_preview: safe_snippet,
                 flow_steps,
+                package_name,
+                installed_version,
+                fixed_version,
+                advisory_ids,
+                cvss_tenths,
+                code_reachability,
             });
         }
     }
@@ -2492,13 +2602,36 @@ pub fn merge_and_corroborate_findings(findings: Vec<RuleFinding>) -> Vec<RuleFin
     for f in findings {
         let norm_wc = canonical_weakness_class(&f.weakness_class);
         let key = if !f.file_path.is_empty() && f.start_line > 0 && !norm_wc.is_empty() {
-            format!(
-                "{}|{}|{}|{}",
-                f.repo.to_ascii_lowercase(),
-                f.file_path.replace('\\', "/"),
-                f.start_line,
-                norm_wc
-            )
+            if norm_wc == "vulnerable_dependency" {
+                let adv = f
+                    .advisory_ids
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or(&f.rule_id)
+                    .to_ascii_lowercase();
+                let pkg = f
+                    .package_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                format!(
+                    "{}|{}|{}|{}|{}|{}",
+                    f.repo.to_ascii_lowercase(),
+                    f.file_path.replace('\\', "/"),
+                    f.start_line,
+                    norm_wc,
+                    adv,
+                    pkg
+                )
+            } else {
+                format!(
+                    "{}|{}|{}|{}",
+                    f.repo.to_ascii_lowercase(),
+                    f.file_path.replace('\\', "/"),
+                    f.start_line,
+                    norm_wc
+                )
+            }
         } else {
             f.fingerprint.clone()
         };

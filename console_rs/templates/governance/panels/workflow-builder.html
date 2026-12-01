@@ -26,6 +26,9 @@
             <button type="button" class="cs-btn cs-btn-sm" id="wfDeleteDraftBtn" hidden>저장된 초안 삭제</button>
             <button type="button" class="cs-btn cs-btn-sm" data-yaml-toggle>YAML 원문 보기</button>
             <button type="button" class="cs-btn cs-btn-sm" id="wfCopyYamlBtn">YAML 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfCopyJsonBtn" aria-label="워크플로 명세 JSON 안전 복사">명세 JSON 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfExportJsonlBtn" aria-label="워크플로 단계 카탈로그 JSONL 내보내기">단계 JSONL</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfChecklistBtn" aria-label="현재 워크플로 초안 검토 항목을 운영 체크리스트에 추가">초안 체크리스트 추가</button>
             <button type="button" class="cs-btn cs-btn-sm" id="wfPrGuideBtn" data-ut-title="검토 안내 · 조회 전용" data-ut-body="채팅에 PR 검토 절차를 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.">검토 PR 절차 안내</button>
             <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context>AI 편집 보조</button>
           </div>
@@ -85,16 +88,16 @@ default_mode: shadow</div>
         <div class="insp-card">
           <div class="insp-title">워크플로 메타 · 중지 조건</div>
           <div class="wf-step-form">
-            <label class="wf-field"><span class="wf-field-lbl">워크플로 이름</span><input type="text" class="cs-input" id="wfMetaNameInput" value="draft-pg-pool-advisory"></label>
+            <label class="wf-field"><span class="wf-field-lbl">워크플로 이름</span><input type="text" class="cs-input" id="wfMetaNameInput" maxlength="200" value="draft-pg-pool-advisory" aria-label="워크플로 이름"></label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-              <label class="wf-field"><span class="wf-field-lbl">버전</span><input type="text" class="cs-input" id="wfMetaVersionInput" value="1.0.0"></label>
-              <label class="wf-field"><span class="wf-field-lbl">최소 정확도</span><input type="number" class="cs-input" id="wfMetaAccuracyInput" min="0.90" max="1.00" step="0.01" value="0.98"></label>
+              <label class="wf-field"><span class="wf-field-lbl">버전</span><input type="text" class="cs-input" id="wfMetaVersionInput" maxlength="200" value="1.0.0" aria-label="워크플로 버전"></label>
+              <label class="wf-field"><span class="wf-field-lbl">최소 정확도</span><input type="number" class="cs-input" id="wfMetaAccuracyInput" min="0.90" max="1.00" step="0.01" value="0.98" aria-label="최소 정확도"></label>
             </div>
-            <label class="wf-field"><span class="wf-field-lbl">설명</span><input type="text" class="cs-input" id="wfMetaDescInput" value=""></label>
-            <label class="wf-field"><span class="wf-field-lbl">중지 조건 · 금지 범위 (anti_scope)</span><textarea class="cs-input" id="wfMetaAntiScopeInput" rows="2" style="height:auto;padding:6px 8px"></textarea></label>
+            <label class="wf-field"><span class="wf-field-lbl">설명</span><input type="text" class="cs-input" id="wfMetaDescInput" maxlength="200" value="" aria-label="워크플로 설명"></label>
+            <label class="wf-field"><span class="wf-field-lbl">중지 조건 · 금지 범위 (anti_scope)</span><textarea class="cs-input" id="wfMetaAntiScopeInput" rows="2" style="height:auto;padding:6px 8px" aria-label="중지 조건 및 금지 범위"></textarea></label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-              <label class="wf-field"><span class="wf-field-lbl">최소 Shadow (일)</span><input type="number" class="cs-input" id="wfMetaShadowDaysInput" min="14" max="365" value="21"></label>
-              <label class="wf-field"><span class="wf-field-lbl">최소 표본 (건)</span><input type="number" class="cs-input" id="wfMetaMinSamplesInput" min="20" max="1000" value="40"></label>
+              <label class="wf-field"><span class="wf-field-lbl">최소 Shadow (일)</span><input type="number" class="cs-input" id="wfMetaShadowDaysInput" min="14" max="365" value="21" aria-label="최소 모의 실행 일수"></label>
+              <label class="wf-field"><span class="wf-field-lbl">최소 표본 (건)</span><input type="number" class="cs-input" id="wfMetaMinSamplesInput" min="20" max="1000" value="40" aria-label="최소 표본 건수"></label>
             </div>
           </div>
         </div>

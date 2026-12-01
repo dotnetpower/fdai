@@ -272,6 +272,7 @@
       },
     ];
     let incFilter = "all";
+    let incSevFilter = "all";
     let incQuery = "";
     let incTimelineFilter = "all";
     let incTimelineExpandAll = false;
@@ -287,12 +288,14 @@
       const scoped = INCIDENTS.filter((it) => matchesSub(it.sub));
       const counts = {
         all: scoped.length,
+        unresolved: scoped.filter((it) => it.tone !== "live").length,
         human: scoped.filter((it) => it.tone === "human").length,
         sre: scoped.filter((it) => it.tone === "sre" || it.tone === "sec").length,
         live: scoped.filter((it) => it.tone === "live").length,
       };
       const labels = {
         all: `전체 ${counts.all}`,
+        unresolved: `미해결만 ${counts.unresolved}`,
         human: `승인 ${counts.human}`,
         sre: `대응 ${counts.sre}`,
         live: `해결 ${counts.live}`,
@@ -312,9 +315,16 @@
       return INCIDENTS.filter((it) => {
         const subOk = matchesSub(it.sub);
         const fOk = incFilter === "all"
-          || (incFilter === "sre" ? (it.tone === "sre" || it.tone === "sec") : it.tone === incFilter);
+          || (incFilter === "unresolved" ? it.tone !== "live"
+            : (incFilter === "sre" ? (it.tone === "sre" || it.tone === "sec") : it.tone === incFilter));
+        const sevRaw = String(it.severity || "").toLowerCase();
+        const sevOk = incSevFilter === "all"
+          || (incSevFilter === "critical" && /sev-?1|crit|p0|치명/.test(sevRaw))
+          || (incSevFilter === "high" && /sev-?2|high|p1|높음/.test(sevRaw))
+          || (incSevFilter === "medium" && /sev-?3|med|p2|보통/.test(sevRaw))
+          || sevRaw.includes(incSevFilter);
         const qOk = !q || `${it.id} ${it.canonicalId || ""} ${it.correlationId || ""} ${it.rawTitle || ""} ${it.title} ${it.sub} ${it.rawResource || ""} ${it.resource || ""} ${it.agents.join(" ")} ${it.severity}`.toLowerCase().includes(q);
-        return subOk && fOk && qOk && matchesOpsQuery("incidents", it);
+        return subOk && fOk && sevOk && qOk && matchesOpsQuery("incidents", it);
       });
     }
 
@@ -1015,7 +1025,55 @@
         domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("ontology", cur.rawResource || cur.id) }, domEl("span", { text: "온톨로지 영향 보기" }), domEl("span", { text: "→" })),
         domEl("a", { className: "insp-action-item", href: incTraceUrl }, domEl("span", { text: "실행 추적 (Trace) 열기" }), domEl("span", { text: "→" })),
         domEl("a", { className: "insp-action-item", href: incRcaUrl }, domEl("span", { text: "원인 분석 (RCA) 열기" }), domEl("span", { text: "→" })),
-        domEl("a", { className: "insp-action-item", href: incAuditUrl }, domEl("span", { text: "운영 이력 (Audit) 열기" }), domEl("span", { text: "→" }))
+        domEl("a", { className: "insp-action-item", href: incAuditUrl }, domEl("span", { text: "운영 이력 (Audit) 열기" }), domEl("span", { text: "→" })),
+        domEl("button", {
+          type: "button",
+          className: "cs-btn cs-btn-sm",
+          text: "장애 근거 JSON 복사",
+          attrs: { "data-no-float-open": "true" },
+          on: {
+            click: (ev) => opsCopyJson({
+              id: cur.id,
+              canonical_id: cur.canonicalId || null,
+              correlation_id: cur.correlationId || null,
+              title: cur.title,
+              severity: cur.severity,
+              status: cur.status,
+              subscription: cur.sub,
+              resource: cur.rawResource || cur.resource || null,
+              agents: cur.agents || [],
+              summary: cur.aiSummary || "",
+              recommended_action: cur.recommendedAction || "",
+              trace_url: incTraceUrl,
+            }, "장애 근거 JSON", ev.currentTarget),
+          },
+        }),
+        domEl("button", {
+          type: "button",
+          className: "cs-btn cs-btn-sm",
+          text: "메모장에 스냅샷 추가",
+          attrs: { "data-no-float-open": "true" },
+          on: {
+            click: (ev) => opsAppendScratchpad(
+              `장애 ${cur.id} · ${cur.title}`,
+              `심각도: ${cur.severity || "—"} | 상태: ${cur.status || "—"} | 리소스: ${cur.rawResource || cur.resource || cur.sub || "—"}\n요약: ${cur.aiSummary || ""}\n권장 조치: ${cur.recommendedAction || ""}`,
+              ev.currentTarget
+            ),
+          },
+        }),
+        domEl("button", {
+          type: "button",
+          className: "cs-btn cs-btn-sm",
+          text: "체크리스트 추가",
+          attrs: { "data-no-float-open": "true" },
+          on: {
+            click: (ev) => opsAddChecklist(
+              `[${cur.id}] ${cur.title}`,
+              { panel: "incidents", entityId: cur.id, severity: cur.severity || "" },
+              ev.currentTarget
+            ),
+          },
+        })
       );
 
       replaceInspectorBody(
@@ -1053,7 +1111,7 @@
               on: {
                 click: () => {
                   reflectSelectedItemUrl(cur.id);
-                  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(incShareUrl).catch(() => {});
+                  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(incShareUrl).catch((_e) => { window.__fdaiReportDiag?.("operations", _e); });
                   showToast("현재 장애 항목의 고유 URL을 복사했습니다.");
                 },
               },
@@ -1285,11 +1343,17 @@
         incFilter = nextFilter;
         incFilterSeq += 1;
         if (nextFilter === "all") {
+          incSevFilter = "all";
           incQuery = "";
           incTimelineFilter = "all";
           const inp = document.getElementById("incSearchInput");
           if (inp) inp.value = "";
           document.getElementById("incSearchClear")?.setAttribute("hidden", "");
+          document.querySelectorAll("[data-inc-sev]").forEach((s) => {
+            const on = s.getAttribute("data-inc-sev") === "all";
+            s.classList.toggle("is-active", on);
+            s.setAttribute("aria-pressed", String(on));
+          });
         }
         document.querySelectorAll("[data-inc-filter]").forEach((c) => {
           const on = c === chip;
@@ -1303,6 +1367,63 @@
         const lbl = nextFilter === "all" ? `전체 장애 ${cnt}건 복원` : `${chip.textContent || nextFilter} 필터 적용 (${cnt}건)`;
         showToast(lbl);
       });
+    });
+    document.querySelectorAll("[data-inc-sev]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        incSevFilter = chip.getAttribute("data-inc-sev") || "all";
+        document.querySelectorAll("[data-inc-sev]").forEach((c) => {
+          const on = c === chip;
+          c.classList.toggle("is-active", on);
+          c.setAttribute("aria-pressed", String(on));
+        });
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set({ severity: incSevFilter === "all" ? null : incSevFilter });
+        } else if (typeof window.fdaiOpsUrlSet === "function") {
+          window.fdaiOpsUrlSet({ severity: incSevFilter === "all" ? null : incSevFilter });
+        }
+        renderIncidents();
+      });
+    });
+    document.getElementById("incHandoverBtn")?.addEventListener("click", (ev) => {
+      try {
+        if (window.fdaiShiftHandover && typeof window.fdaiShiftHandover.download === "function") {
+          window.fdaiShiftHandover.download();
+        } else {
+          const rows = filteredIncidents();
+          const md = [
+            `# FDAI Operations Shift Handover (${opsFormatTime(new Date().toISOString())})`,
+            `Active Incidents: ${rows.filter((r) => r.tone !== "live").length} / Total: ${rows.length}`,
+            "",
+            ...rows.slice(0, 15).map((r) => `- **${r.id}** [${r.severity || "—"} · ${r.status || "—"}] ${r.title} — ${r.recommendedAction || r.aiSummary || ""}`),
+          ].join("\n");
+          const blob = new Blob([md + "\n"], { type: "text/markdown;charset=utf-8;" });
+          const url = URL.createObjectURL(blob);
+          const a = domEl("a", { attrs: { href: url, download: "fdai-shift-handover.md" } });
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        flashBtnFeedback(ev.currentTarget, "다운로드 ✓", 1600);
+        opsPushActivity("shift_handover_download", "incidents");
+      } catch (_e) {
+        window.__fdaiReportDiag?.("operations", _e);
+      }
+    });
+    document.getElementById("incExportJsonlBtn")?.addEventListener("click", (ev) => {
+      opsExportJsonl(filteredIncidents(), "fdai-incidents.jsonl", ev.currentTarget);
+    });
+    document.getElementById("incBriefBtn")?.addEventListener("click", (ev) => {
+      const rows = filteredIncidents();
+      const unresolved = rows.filter((r) => r.tone !== "live");
+      opsExportBrief(
+        "FDAI 운영 장애 대응 브리핑",
+        [
+          `- 전체 표시: ${rows.length}건 (미해결 ${unresolved.length}건)`,
+          ...rows.slice(0, 10).map((r) => `- **${r.id}** [${r.severity || "—"} / ${r.status || "—"}] ${r.title} (${r.resource || r.sub || "—"})`),
+        ],
+        ev.currentTarget
+      );
     });
     const incSearch = document.getElementById("incSearchInput");
     const incClear = document.getElementById("incSearchClear");

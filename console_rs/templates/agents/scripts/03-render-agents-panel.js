@@ -20,6 +20,7 @@
       if (cnt) cnt.textContent = `${list.length} / ${AGENTS.length} 표시`;
       const countsByStatus = {
         all: AGENTS.length,
+        active: AGENTS.filter((x) => x.status === "working" || x.status === "watching").length,
         working: AGENTS.filter((x) => x.status === "working").length,
         watching: AGENTS.filter((x) => x.status === "watching").length,
         idle: AGENTS.filter((x) => x.status === "idle").length,
@@ -89,8 +90,8 @@
                 createEl("span", { className: "ag-list-left" },
                   createIconEl(a.name, "ag-icon"),
                   createEl("span", { className: "ag-list-copy", attrs: { title: `${a.name} · ${a.shortRole}` } },
-                    createEl("strong", { text: a.name }),
-                    createEl("span", { text: a.shortRole })
+                    createEl("strong", null, renderHighlightedNode(a.name, agState.q)),
+                    createEl("span", null, renderHighlightedNode(a.shortRole, agState.q))
                   )
                 ),
                 createEl("span", { className: "ag-list-right" },
@@ -452,6 +453,98 @@
       });
     }
 
+    function syncAgRoleGroupButtons() {
+      document.querySelectorAll("[data-ag-role-group]").forEach((btn) => {
+        const on = btn.getAttribute("data-ag-role-group") === agState.roleGroup;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", String(on));
+      });
+    }
+
+    document.querySelectorAll("[data-ag-role-group]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextRole = btn.getAttribute("data-ag-role-group") || "all";
+        agState.roleGroup = (nextRole !== "all" && agState.roleGroup === nextRole) ? "all" : nextRole;
+        syncAgentUrlParams({ role: agState.roleGroup === "all" ? null : agState.roleGroup });
+        pushAgentsActivity("agents.filter.role", agState.roleGroup);
+        syncAgRoleGroupButtons();
+        renderAgentsPanel();
+      });
+    });
+
+    document.getElementById("agSaveViewBtn")?.addEventListener("click", (ev) => {
+      const viewState = {
+        panel: "agents",
+        view: agState.view,
+        status: agState.status,
+        layer: agState.layer,
+        roleGroup: agState.roleGroup,
+        q: agState.q.trim()
+      };
+      const label = `에이전트(${viewState.status}/${viewState.roleGroup}${viewState.q ? `:${viewState.q}` : ""})`;
+      if (window.fdaiSavedViews && typeof window.fdaiSavedViews.save === "function") {
+        try {
+          window.fdaiSavedViews.save("agents", label, viewState);
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      } else {
+        try {
+          const key = "fdai:agents:saved-views";
+          const prev = JSON.parse(window.localStorage.getItem(key) || "[]");
+          const next = Array.isArray(prev) ? prev.slice(-9) : [];
+          next.push({ label, state: viewState, savedAt: new Date().toISOString() });
+          window.localStorage.setItem(key, JSON.stringify(next));
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      pushAgentsActivity("agents.view.saved", label);
+      flashButtonFeedback(ev.currentTarget, "저장됨 ✓", 1800);
+      showLocalToast(`현재 에이전트 필터 보기를 저장했습니다: ${label}`);
+    });
+    document.getElementById("agExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const list = filteredAgents().map((a) => ({
+        id: a.id, name: a.name, shortRole: a.shortRole, branch: a.branch,
+        layer: a.layer, roleGroup: AGENT_ROLE_GROUP_MAP[a.name] || "reason",
+        status: a.status, observed: Boolean(a.observed),
+        liveEventCount: typeof a.liveEventCount === "number" ? a.liveEventCount : null,
+        work: a.work || ""
+      }));
+      exportJsonlSafe("fdai-agents-roster.jsonl", list);
+      pushAgentsActivity("agents.export.jsonl", `${list.length}건`);
+      flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
+      showLocalToast(`에이전트 편대 현황 ${list.length}건을 JSONL로 내보냈습니다.`);
+    });
+    document.getElementById("agBriefingBtn")?.addEventListener("click", () => {
+      const list = filteredAgents();
+      const working = list.filter((a) => a.status === "working").map((a) => a.name).join(", ") || "없음";
+      const watching = list.filter((a) => a.status === "watching").map((a) => a.name).join(", ") || "없음";
+      const prompt = `현재 표시된 에이전트 편대 ${list.length}명(작업 중: ${working} / 감시 중: ${watching})의 운영 현황과 우선 확인이 필요한 항목을 간단히 브리핑해 주세요.`;
+      pushAgentsActivity("agents.briefing.open", `${list.length}명`);
+      askInChat(prompt);
+    });
+    document.getElementById("agScratchpadBtn")?.addEventListener("click", (ev) => {
+      const list = filteredAgents();
+      const lines = list.map((a) => `- **${a.name}** (${a.shortRole}): ${a.statusLabel}${a.work ? ` · ${a.work}` : ""}`);
+      appendAgentsScratchpad(`에이전트 편대 스냅샷 (${list.length}명)`, lines.join("\n"), ev.currentTarget);
+    });
+    document.getElementById("orgFocusModeBtn")?.addEventListener("click", (ev) => {
+      const btn = ev.currentTarget;
+      let nextOn = btn.getAttribute("aria-pressed") !== "true";
+      if (window.fdaiFocusMode && typeof window.fdaiFocusMode.toggle === "function") {
+        try {
+          const res = window.fdaiFocusMode.toggle();
+          if (typeof res === "boolean") nextOn = res;
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      } else {
+        const appEl = document.querySelector(".console-app");
+        if (appEl) {
+          if (nextOn) appEl.setAttribute("data-focus-mode", "1");
+          else appEl.removeAttribute("data-focus-mode");
+        }
+      }
+      btn.classList.toggle("is-active", nextOn);
+      btn.setAttribute("aria-pressed", String(nextOn));
+      pushAgentsActivity("pantheon.focus_mode", String(nextOn));
+    });
+
     document.querySelectorAll("[data-ag-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
         agState.view = btn.getAttribute("data-ag-view") || "constellation";
@@ -465,6 +558,7 @@
         const nextSt = btn.getAttribute("data-ag-status") || "all";
         agState.status = (nextSt !== "all" && agState.status === nextSt) ? "all" : nextSt;
         syncAgentUrlParams({ status: agState.status });
+        pushAgentsActivity("agents.filter.status", agState.status);
         syncAgStatusButtons();
         renderAgentsPanel();
       });
@@ -675,6 +769,41 @@
 
       const richBlocks = buildRichAgentBlocks(a, opts);
 
+      const authBoundary = a.name === "Thor"
+        ? { label: "실행 권한 (격리 실행)", tone: "sre", desc: "승인(Var)이 완료된 작업만 7중 안전장치 하에 격리 실행합니다. 자체 승인 권한은 없습니다." }
+        : a.name === "Var"
+          ? { label: "승인 게이트 (HIL 중재)", tone: "human", desc: "사람의 명시적 승인(HIL)을 중재하며 직접 리소스를 변경·실행할 수 없습니다." }
+          : (a.name === "Forseti" || a.name === "Loki")
+            ? { label: "승인 · 정책 게이트", tone: "human", desc: a.name === "Loki" ? "카오스 검증 시나리오 제안 전용이며 실행은 반드시 HIL 승인 경계를 통과합니다." : "정책·위험등급(A0~A4) 판정 및 게이트 평가만 수행하며 직접 실행하지 않습니다." }
+            : { label: "읽기 전용 (관측 · 추론 · 감사)", tone: "live", desc: "관측·추론·증거 검증·감사 기록만 수행하며 클라우드 리소스를 직접 변경하지 않습니다." };
+
+      const boundActionSkills = (typeof SKILLS !== "undefined" && Array.isArray(SKILLS))
+        ? SKILLS.filter((sk) => Array.isArray(sk.allowedAgents) && sk.allowedAgents.includes(a.name))
+        : [];
+      const actionChips = createEl("div", { style: "display:flex;flex-wrap:wrap;gap:5px" });
+      if (boundActionSkills.length > 0) {
+        boundActionSkills.slice(0, 8).forEach((sk) => {
+          actionChips.appendChild(createEl("code", {
+            className: "ag-code-chip",
+            attrs: { title: `${sk.id} · ${sk.summary || ""}` },
+            text: sk.id
+          }));
+        });
+        if (boundActionSkills.length > 8) {
+          actionChips.appendChild(createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: `외 ${boundActionSkills.length - 8}건` }));
+        }
+      } else {
+        actionChips.appendChild(createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: "등록된 전용 ActionType 없음 (읽기·조정 전용)" }));
+      }
+      const authBoundaryCard = createEl("div", { className: "ag-dr-section cs-dr-section" },
+        createEl("div", { className: "ag-dr-sec-head" },
+          createEl("span", { className: "cs-dr-section-title", text: "권한 경계 · 담당 ActionType 요약" }),
+          createBadgeEl(authBoundary.tone, authBoundary.label)
+        ),
+        createEl("p", { style: "margin:4px 0 8px;font-size:12.5px;color:var(--cs-text-soft);line-height:1.45", text: authBoundary.desc }),
+        actionChips
+      );
+
       const ownsChips = createEl("div", { style: "display:flex;flex-wrap:wrap;gap:5px" });
       a.owns.forEach((objKey) => {
         const koName = H.objectType(objKey);
@@ -724,11 +853,23 @@
         toHoBtn,
         toActBtn,
         createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-          createCopyLinkBtn("pantheon", a.id, `${a.name} 역할 구조 링크`)
+          createCopyLinkBtn("pantheon", a.id, `${a.name} 역할 구조 링크`),
+          createEl("button", {
+            type: "button", className: "cs-btn cs-btn-sm",
+            attrs: { "aria-label": `${a.name} 책임 점검 항목 체크리스트 추가` },
+            text: "책임 점검 체크리스트 추가",
+            onClick: (ev) => {
+              addAgentsChecklistItem(
+                `[역할·책임] ${a.name} (${a.shortRole}) 권한·담당 영역 점검`,
+                `보고 상위: ${a.reportsTo || "—"} · 소유 리소스 ${a.owns.length}종`,
+                ev.currentTarget
+              );
+            }
+          })
         )
       );
 
-      setInspectorContent(document.getElementById("agOrgInspector"), [cardHead, ownsCard, ...richBlocks, cardFooter]);
+      setInspectorContent(document.getElementById("agOrgInspector"), [cardHead, authBoundaryCard, ownsCard, ...richBlocks, cardFooter]);
       renderOrgSummaryCard(a.name);
     }
 
@@ -1039,6 +1180,24 @@
       const measured = !liveMode || hoState.measured;
       const q = hoState.q.trim().toLowerCase();
       const assignedTotal = AGENTS.filter((a) => Boolean(a.primary && a.primary !== "미지정" && a.primary !== "미측정" && !a.isAutonomousOnly && a.name !== "Loki")).length;
+      const unassignedAgents = measured
+        ? AGENTS.filter((a) => a.name !== "Loki" && !a.isAutonomousOnly && (!a.primary || a.primary === "미지정" || a.primary === "미측정"))
+        : [];
+      if (measured && unassignedAgents.length > 0 && window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
+        const sig = unassignedAgents.map((a) => a.name).join(",");
+        if (hoState.lastNotifiedUnassignedSig !== sig) {
+          hoState.lastNotifiedUnassignedSig = sig;
+          try {
+            window.fdaiNotifications.push({
+              id: `agents-unassigned-${sig}`,
+              level: "warning",
+              title: `미배정 에이전트 담당자 ${unassignedAgents.length}건 감지`,
+              body: `주 담당자 미배정: ${unassignedAgents.map((a) => a.name).join(", ")}`,
+              href: "/agents/handover?filter=unassigned"
+            });
+          } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+        }
+      }
       const assignedEl = document.getElementById("hoStatAssigned");
       if (assignedEl) assignedEl.textContent = measured ? `${assignedTotal} / ${AGENTS.length}` : "미측정";
       const riskTotal = AGENTS.filter((a) => isBusFactorRiskAgent(a)).length;
@@ -1054,10 +1213,12 @@
 
       const rows = AGENTS.filter((a) => {
         if (hoState.agent !== "all" && a.name !== hoState.agent) return false;
-        if (!["all", "risk", "safe", "proposal"].includes(hoState.filter) && a.status !== hoState.filter) return false;
+        if (!["all", "risk", "unassigned", "safe", "proposal"].includes(hoState.filter) && a.status !== hoState.filter) return false;
         const isRisk = isBusFactorRiskAgent(a);
+        const isUnassigned = a.name !== "Loki" && !a.isAutonomousOnly && (!a.primary || a.primary === "미지정" || a.primary === "미측정");
         if (hoState.filter === "risk" && !isRisk) return false;
-        if (hoState.filter === "safe" && (!measured || isRisk || a.name === "Loki" || a.isAutonomousOnly)) return false;
+        if (hoState.filter === "unassigned" && (!measured || !isUnassigned)) return false;
+        if (hoState.filter === "safe" && (!measured || isRisk || isUnassigned || a.name === "Loki" || a.isAutonomousOnly)) return false;
         if (hoState.filter === "proposal" && !a.proposal) return false;
         if (!q) return true;
         return `${a.name} ${a.shortRole} ${a.primary} ${a.backup} ${a.sla}`.toLowerCase().includes(q);
@@ -1133,13 +1294,19 @@
                   text: (a.name === "Loki" || a.isAutonomousOnly) ? "카오스 HIL (예외)" : "미지정"
                 });
 
+          const isUnassignedPrimary = rowMeasured && a.name !== "Loki" && !a.isAutonomousOnly && (!a.primary || a.primary === "미지정" || a.primary === "미측정");
+          const isExpiringSoon = rowMeasured && Boolean(a.reviewDueSoon || a.expiringSoon || (typeof a.reviewDaysLeft === "number" && a.reviewDaysLeft <= 7));
           const riskCell = a.name === "Loki" || a.isAutonomousOnly
             ? createBadgeEl("human", "자율 예외")
             : !rowMeasured
               ? createStatusInlineEl("neutral", "미측정")
-              : isRisk
-                ? createBadgeEl("sec", "단독 위험")
-                : createStatusInlineEl("live", "백업 완비");
+              : isUnassignedPrimary
+                ? createBadgeEl("sec", "미배정")
+                : isExpiringSoon
+                  ? createBadgeEl("human", "만료 임박")
+                  : isRisk
+                    ? createBadgeEl("sec", "단독 위험")
+                    : createStatusInlineEl("live", "백업 완비");
 
           const hasOverride = Boolean(hoState.overrides && hoState.overrides[a.name]);
           const isSelectedRow = hoState.editing === a.name || hoState.target === a.name;

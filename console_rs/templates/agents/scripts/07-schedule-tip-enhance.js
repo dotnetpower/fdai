@@ -875,12 +875,11 @@
 
     function ensureLiveSyncClock() {
       if (liveSyncTimer || !isLiveModeNow()) return;
-      liveSyncTimer = window.setInterval(renderLiveSyncClockMeta, 1000);
+      liveSyncTimer = trackAgentsInterval(window.setInterval(renderLiveSyncClockMeta, 1000));
     }
-
     function stopLiveSyncClock() {
       if (liveSyncTimer) {
-        window.clearInterval(liveSyncTimer);
+        clearTrackedAgentsInterval(liveSyncTimer);
         liveSyncTimer = null;
       }
       lastLiveSyncMeta.rxAt = 0;
@@ -1146,7 +1145,7 @@
               }
             }
           }
-        } catch (_e) {}
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       };
       agentsSse = live.openSse("/api/v4/agents/stream", (msg) => {
         agentsSseState = "connected";
@@ -1175,7 +1174,7 @@
             ensureLiveSyncClock();
             ingestObserverTelemetry(payload.observer_event, { pulse: true });
           }
-        } catch (_e) {}
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       };
       if (agentsSse) {
         agentsSseState = "connected";
@@ -1459,7 +1458,7 @@
       const live = window.fdaiV4Live;
       if (!live || !isLiveModeNow() || typeof live.fetchJson !== "function") return;
       if (pantheonAbortCtrl) {
-        try { pantheonAbortCtrl.abort(); } catch (_e) {}
+        try { pantheonAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       pantheonAbortCtrl = ctrl;

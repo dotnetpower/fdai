@@ -25,6 +25,8 @@
       var excludedParam = (sp.get("excluded") || "").trim();
       var nodeParam = (sp.get("node") || "").trim();
       var ctxParam = (sp.get("ctx") || "").trim();
+      var limitParam = (sp.get("limit") || "").trim();
+      var langParam = (sp.get("lang") || "").trim().toLowerCase();
       var changed = false;
 
       if (panelId === "audit") {
@@ -33,6 +35,11 @@
           auditState.q = qParam;
           var aq = document.getElementById("evAuditSearch");
           if (aq) aq.value = qParam;
+        } else if (auditState.q) {
+          auditState.q = "";
+          var aqReset = document.getElementById("evAuditSearch");
+          if (aqReset) aqReset.value = "";
+          changed = true;
         }
         if (sevParam) {
           var normSev = normalizeSeverityParam(sevParam);
@@ -40,22 +47,40 @@
           auditState.sev = normSev;
           var as = document.getElementById("evAuditSeverity");
           if (as) as.value = normSev;
+        } else if (auditState.sev !== "all") {
+          auditState.sev = "all";
+          var asReset = document.getElementById("evAuditSeverity");
+          if (asReset) asReset.value = "all";
+          changed = true;
         }
         if (actorParam) {
           if (auditState.agent !== actorParam) changed = true;
           auditState.agent = actorParam;
           var aa = document.getElementById("evAuditAgent");
           if (aa) ensureSelectHasOption(aa, actorParam, "주체: " + hzActor(actorParam));
+        } else if (auditState.agent !== "all") {
+          auditState.agent = "all";
+          var aaReset = document.getElementById("evAuditAgent");
+          if (aaReset) aaReset.value = "all";
+          changed = true;
         }
         if (winParam && ["all", "24h", "7d", "30d"].indexOf(winParam) !== -1) {
           if (auditState.win !== winParam) changed = true;
           auditState.win = winParam;
           var aw = document.getElementById("evAuditWindow");
           if (aw) aw.value = winParam;
+        } else if (auditState.win !== "all") {
+          auditState.win = "all";
+          var awReset = document.getElementById("evAuditWindow");
+          if (awReset) awReset.value = "all";
+          changed = true;
         }
         if (catParam && ["all", "approval", "action", "observe", "shadow"].indexOf(catParam) !== -1) {
           if (auditState.cat !== catParam) changed = true;
           auditState.cat = catParam;
+        } else if (auditState.cat !== "all") {
+          auditState.cat = "all";
+          changed = true;
         }
         if (modeParam) {
           var mLow = modeParam.toLowerCase();
@@ -68,6 +93,11 @@
             var am = document.getElementById("evAuditMode");
             if (am) am.value = mappedMode;
           }
+        } else if (auditState.mode !== "all") {
+          auditState.mode = "all";
+          var amReset = document.getElementById("evAuditMode");
+          if (amReset) amReset.value = "all";
+          changed = true;
         }
         if (statusParam) {
           var stLow = statusParam.toLowerCase();
@@ -86,17 +116,41 @@
             if (auditState.status !== statusParam) changed = true;
             auditState.status = statusParam;
           }
+        } else if (auditState.status) {
+          auditState.status = "";
+          changed = true;
         }
         if (corrParam) {
           if (auditState.corr !== corrParam) changed = true;
           auditState.corr = corrParam;
+        } else if (auditState.corr) {
+          auditState.corr = "";
+          changed = true;
         }
+        var parsedLim = parseInt(limitParam, 10);
+        var nextPageSize = ([25, 50, 100].indexOf(parsedLim) !== -1) ? parsedLim : 25;
+        if (auditState.pageSize !== nextPageSize) {
+          auditState.pageSize = nextPageSize;
+          changed = true;
+        }
+        var apSel = document.getElementById("evAuditPageSize");
+        if (apSel && String(apSel.value) !== String(nextPageSize)) apSel.value = String(nextPageSize);
       } else if (panelId === "trace") {
         var inp = document.getElementById("evTraceLookupInput");
-        var explicitTraceItem = parseDeepLinkItem("trace", getUrlSelectedItem());
+        var explicitTraceItem = parseDeepLinkItem("trace", getUrlSelectedItem()) || corrParam;
         if (inp) {
           if (qParam) inp.value = qParam;
           else if (explicitTraceItem) inp.value = explicitTraceItem;
+          else if (inp.value) inp.value = "";
+        }
+        if (corrParam && traceState.id !== corrParam) {
+          changed = true;
+        }
+        var slowParam = (sp.get("slow") || "").trim();
+        var nextSlow = slowParam === "1" || slowParam === "true";
+        if (!!traceState.slowOnly !== nextSlow) {
+          traceState.slowOnly = nextSlow;
+          changed = true;
         }
       } else if (panelId === "rca") {
         if (sp.has("q") || sp.has("search")) {
@@ -104,10 +158,18 @@
           rcaState.q = qParam;
           var rcaQEl = document.getElementById("evRcaCaseSearch");
           if (rcaQEl) rcaQEl.value = qParam;
+        } else if (rcaState.q) {
+          rcaState.q = "";
+          var rcaQReset = document.getElementById("evRcaCaseSearch");
+          if (rcaQReset) rcaQReset.value = "";
+          changed = true;
         }
         if (rcaFilterParam && ["all", "grounded", "abstained", "hypothesis"].indexOf(rcaFilterParam) !== -1) {
           if (rcaState.filter !== rcaFilterParam) changed = true;
           rcaState.filter = rcaFilterParam;
+        } else if (rcaState.filter !== "all") {
+          rcaState.filter = "all";
+          changed = true;
         }
         if (excludedParam === "0" || excludedParam === "false") {
           if (rcaState.showExcluded !== false) changed = true;
@@ -126,18 +188,33 @@
           beState.q = qParam;
           var bq = document.getElementById("evBeSearch");
           if (bq) bq.value = qParam;
+        } else if (beState.q) {
+          beState.q = "";
+          var bqReset = document.getElementById("evBeSearch");
+          if (bqReset) bqReset.value = "";
+          changed = true;
         }
         if (retParam && ["all", "retained", "held", "expiring"].indexOf(retParam) !== -1) {
           if (beState.retention !== retParam) changed = true;
           beState.retention = retParam;
           var br = document.getElementById("evBeRetention");
           if (br) br.value = retParam;
+        } else if (!statusParam && beState.retention !== "all") {
+          beState.retention = "all";
+          var brReset = document.getElementById("evBeRetention");
+          if (brReset) brReset.value = "all";
+          changed = true;
         }
         if (findParam && ["all", "present", "clear"].indexOf(findParam) !== -1) {
           if (beState.finding !== findParam) changed = true;
           beState.finding = findParam;
           var bf = document.getElementById("evBeFinding");
           if (bf) bf.value = findParam;
+        } else if (!statusParam && !sevParam && beState.finding !== "all") {
+          beState.finding = "all";
+          var bfReset = document.getElementById("evBeFinding");
+          if (bfReset) bfReset.value = "all";
+          changed = true;
         }
         if (statusParam) {
           var bsLow = statusParam.toLowerCase();
@@ -174,6 +251,9 @@
         if (actorParam) {
           if (beState.actor !== actorParam) changed = true;
           beState.actor = actorParam;
+        } else if (beState.actor) {
+          beState.actor = "";
+          changed = true;
         }
       } else if (panelId === "conversation-search") {
         if (sp.has("q") || sp.has("search")) {
@@ -181,12 +261,22 @@
           convState.q = qParam;
           var cq = document.getElementById("evConvSearch");
           if (cq) cq.value = qParam;
+        } else if (convState.q) {
+          convState.q = "";
+          var cqReset = document.getElementById("evConvSearch");
+          if (cqReset) cqReset.value = "";
+          changed = true;
         }
         if (modeParam && ["terms", "phrase"].indexOf(modeParam) !== -1) {
           if (convState.mode !== modeParam) changed = true;
           convState.mode = modeParam;
           var cm = document.getElementById("evConvMode");
           if (cm) cm.value = modeParam;
+        } else if (convState.mode !== "terms") {
+          convState.mode = "terms";
+          var cmReset = document.getElementById("evConvMode");
+          if (cmReset) cmReset.value = "terms";
+          changed = true;
         }
         var effectiveRole = roleParam || actorParam;
         if (effectiveRole) {
@@ -211,16 +301,28 @@
             if (convState.actor !== effectiveRole) changed = true;
             convState.actor = effectiveRole;
           }
+        } else if (convState.role !== "all" || convState.actor) {
+          convState.role = "all";
+          convState.actor = "";
+          var crReset = document.getElementById("evConvRole");
+          if (crReset) crReset.value = "all";
+          changed = true;
         }
         if (statusParam) {
           var nextCStatus = statusParam.toLowerCase() === "all" ? "" : statusParam;
           if (convState.status !== nextCStatus) changed = true;
           convState.status = nextCStatus;
+        } else if (convState.status) {
+          convState.status = "";
+          changed = true;
         }
         if (sevParam) {
           var nextCSev = normalizeSeverityParam(sevParam);
           if (convState.severity !== nextCSev) changed = true;
           convState.severity = nextCSev;
+        } else if (convState.severity && convState.severity !== "all") {
+          convState.severity = "all";
+          changed = true;
         }
         if (ctxParam === "1" || ctxParam === "true") {
           if (convState.showCtx !== true) changed = true;
@@ -228,6 +330,9 @@
         } else if (ctxParam === "0" || ctxParam === "false") {
           if (convState.showCtx !== false) changed = true;
           convState.showCtx = false;
+        } else if (convState.showCtx) {
+          convState.showCtx = false;
+          changed = true;
         }
       } else if (panelId === "reports") {
         if (sp.has("q") || sp.has("search")) {
@@ -235,6 +340,11 @@
           repState.q = qParam;
           var rq = document.getElementById("evRepSearch");
           if (rq) rq.value = qParam;
+        } else if (repState.q) {
+          repState.q = "";
+          var rqReset = document.getElementById("evRepSearch");
+          if (rqReset) rqReset.value = "";
+          changed = true;
         }
         if (winParam && ["24h", "7d", "30d", "90d"].indexOf(winParam) !== -1) {
           if (repState.win !== winParam) changed = true;
@@ -248,19 +358,34 @@
           var rs = document.getElementById("evRepScope");
           if (rs) ensureSelectHasOption(rs, scopeParam, hzShortSub(scopeParam));
         }
+        if (langParam === "ko" || langParam === "en") {
+          if (repState.lang !== langParam) changed = true;
+          repState.lang = langParam;
+          var rl = document.getElementById("evRepLang");
+          if (rl && rl.value !== langParam) rl.value = langParam;
+        }
         if (statusParam) {
           var nextRStatus = statusParam.toLowerCase() === "all" ? "" : statusParam;
           if (repState.status !== nextRStatus) changed = true;
           repState.status = nextRStatus;
+        } else if (repState.status) {
+          repState.status = "";
+          changed = true;
         }
         if (sevParam) {
           var nextRSev = normalizeSeverityParam(sevParam);
           if (repState.severity !== nextRSev) changed = true;
           repState.severity = nextRSev;
+        } else if (repState.severity && repState.severity !== "all") {
+          repState.severity = "all";
+          changed = true;
         }
         if (actorParam) {
           if (repState.actor !== actorParam) changed = true;
           repState.actor = actorParam;
+        } else if (repState.actor) {
+          repState.actor = "";
+          changed = true;
         }
       }
       return changed;
@@ -345,7 +470,11 @@
       opts = opts || {};
       var sp = getEvidenceUrlParams();
       var filtersChanged = applyUrlQueryFiltersForPanel(panelId);
-      var rawItem = explicitRaw !== undefined ? explicitRaw : (getUrlSelectedItem() || (panelId === "reports" ? (sp.get("report_id") || "").trim() : ""));
+      var rawItem = explicitRaw !== undefined
+        ? explicitRaw
+        : (getUrlSelectedItem()
+          || (panelId === "trace" ? ((sp.get("corr") || sp.get("correlation_id") || "").trim() ? ("trace:" + (sp.get("corr") || sp.get("correlation_id") || "").trim()) : "") : "")
+          || (panelId === "reports" ? (sp.get("report_id") || "").trim() : ""));
       var urlNode = (sp.get("node") || "").trim();
       var urlSpan = (sp.get("span") || "").trim();
       var urlQ = (sp.get("q") || sp.get("search") || "").trim();
@@ -944,7 +1073,7 @@
             return String(r.id || "") + ":" + String(r.status || "") + ":" + String(r.integrity_summary || "") + ":" + rowsSig;
           }).join(";");
         }
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
       return "";
     }
 
@@ -1213,12 +1342,48 @@
     });
 
     var pulseBound = false;
+    var evRefreshTimer = null;
+    var evTrackedIntervalIds = [];
+    function clearAllEvidenceIntervals() {
+      if (evRefreshTimer !== null) {
+        clearInterval(evRefreshTimer);
+        evRefreshTimer = null;
+      }
+      while (evTrackedIntervalIds.length > 0) {
+        clearInterval(evTrackedIntervalIds.pop());
+      }
+    }
+    function applyEvidenceRefreshInterval(intervalMs) {
+      clearAllEvidenceIntervals();
+      var ms = Number(intervalMs);
+      if (!Number.isFinite(ms) || ms <= 0) return;
+      var boundedMs = Math.max(5000, Math.min(ms, 3600000));
+      evRefreshTimer = setInterval(function () {
+        if (document.hidden || !isEvidenceLiveMode()) return;
+        if (isEvidenceChatOpen() || isEvidenceAnyOverlayOpen()) return;
+        var active = activeEvidencePanelId();
+        if (active === "audit") {
+          fetchLiveAudit({ append: false, fromPulse: true });
+        } else {
+          hydrateEvidencePanel(active, active === "trace" ? (traceState.id || undefined) : undefined, { fromPulse: true });
+        }
+      }, boundedMs);
+      evTrackedIntervalIds.push(evRefreshTimer);
+    }
     function bindLivePulseSubscription() {
       if (pulseBound) return;
       pulseBound = true;
       window.addEventListener("fdai:live-pulse", function (ev) {
         handleLivePulse(ev && ev.detail);
       });
+      window.addEventListener("fdai:refresh-interval-change", function (ev) {
+        var det = ev && ev.detail;
+        var nextMs = (det && typeof det === "object")
+          ? (det.intervalMs != null ? det.intervalMs : (det.ms != null ? det.ms : det.seconds * 1000))
+          : det;
+        applyEvidenceRefreshInterval(nextMs);
+      });
+      window.addEventListener("pagehide", clearAllEvidenceIntervals);
       if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
         window.fdaiV4Live.onPulse(handleLivePulse);
       }
@@ -1362,7 +1527,7 @@
         if (!input) return;
         input.value = promptText;
         input.dispatchEvent(new Event("input", { bubbles: true }));
-        try { input.focus(); } catch (_e) {}
+        try { input.focus(); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
         showToast("현재 선택 항목 컨텍스트를 AI 채팅 입력창에 채웠습니다.");
       }, 60);
     }
@@ -1410,7 +1575,10 @@
         lastRcaSvgSig = "";
         lastReportChartsSig = "";
         var filtersChanged = applyUrlQueryFiltersForPanel(active);
-        var dlTrace = active === "trace" ? parseDeepLinkItem("trace", getUrlSelectedItem()) : "";
+        var spNow = getEvidenceUrlParams();
+        var dlTrace = active === "trace"
+          ? (parseDeepLinkItem("trace", getUrlSelectedItem()) || (spNow.get("corr") || spNow.get("correlation_id") || "").trim())
+          : "";
         var flagKey = active === "browser-evidence" ? "browser" : (active === "conversation-search" ? "conv" : active);
         var needsServerReload = isEvidenceLiveMode() && (
           !liveHydrationFlags[flagKey] ||
@@ -1445,8 +1613,37 @@
         lastTraceRenderSig = "";
         lastRcaSvgSig = "";
         lastReportChartsSig = "";
+        var curLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko";
+        repState.lang = curLang;
+        var rlSync = document.getElementById("evRepLang");
+        if (rlSync) rlSync.value = curLang;
+        if (activeEvidencePanelId() === "reports") {
+          syncEvidenceUrlParams({ lang: curLang });
+        }
         renderLiveBridgeBadge();
         renderPanelById(activeEvidencePanelId());
+      });
+      window.addEventListener("fdai:timezone-change", function (ev) {
+        var det = ev && ev.detail;
+        var nextTz = (det && typeof det === "object" ? (det.timezone || det.tz || det.value || "") : (det || ""));
+        var norm = String(nextTz).trim().toUpperCase();
+        if (norm === "UTC" || norm === "KST") {
+          evidenceTzOverride = norm;
+        }
+        lastTraceRenderSig = "";
+        lastRcaSvgSig = "";
+        lastReportChartsSig = "";
+        lastAuditVerifiedAt = hzLocalClock(new Date().toISOString());
+        var active = activeEvidencePanelId();
+        renderLiveBridgeBadge();
+        renderPanelById(active);
+        if (active === "audit" && auditState.drawerOpen) {
+          var selRec = AUDIT_RECORDS.find(function (r) { return r.seq === auditState.selectedSeq; }) || AUDIT_RECORDS[0];
+          if (selRec) renderAuditDetail(selRec);
+        }
+        showToast(getActiveEvidenceTz() === "UTC"
+          ? "표시 시간대를 UTC 기준으로 전환했습니다."
+          : "표시 시간대를 KST(한국 표준시) 기준으로 전환했습니다.");
       });
       var topSubFilter = document.querySelector("[data-sub-filter]");
       if (topSubFilter) {

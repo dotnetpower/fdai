@@ -324,7 +324,7 @@
     }
     /* Wave 7 Color-Blind Safe Shapes, Unmeasured Meter & Single-Point Swimlane (R061-R070) */
     .cs-dr-meter.is-unmeasured {
-      border: 1px dashed var(--cs-hairline);
+      border: 1px solid var(--cs-hairline);
       background: transparent;
     }
     .ag-cap-mini-dot.tone-human { border-radius: 2px; transform: rotate(45deg) scale(0.9); }
@@ -363,8 +363,8 @@
       transition: opacity 160ms ease;
     }
     .ag-live-chip.is-stale {
-      border-style: dashed;
-      border-color: var(--sig-human);
+      border-style: solid;
+      border-color: var(--cs-hairline);
     }
     .ag-live-chip.is-stale .ag-live-chip-meta {
       color: var(--sig-human-text, var(--sig-human));
@@ -841,7 +841,7 @@
       color: var(--cs-text);
       min-width: 0;
     }
-    .ag-roster-tile.is-unobserved { border-style: dashed; }
+    .ag-roster-tile.is-unobserved { border-style: solid; opacity: 0.82; }
     .ag-roster-tile.is-selected { border-color: var(--sig-live); background: var(--cs-shade); }
     .ag-roster-tile.is-pulsing,
     .ag-list-btn.is-pulsing,
@@ -1043,7 +1043,7 @@
     .ag-cap-mini-dot.tone-live { background: var(--sig-live); border-color: var(--sig-live); }
     .ag-cap-mini-dot.tone-human { background: var(--sig-human); border-color: var(--sig-human); }
     .ag-cap-mini-dot.tone-sre { background: var(--sig-sre); border-color: var(--sig-sre); }
-    .ag-cap-mini-dot.tone-neutral { background: transparent; border-style: dashed; border-color: var(--cs-text-soft); }
+    .ag-cap-mini-dot.tone-neutral { background: transparent; border-style: solid; border-color: var(--cs-text-soft); }
     .ag-cat-row-compact {
       padding: 9px 11px;
       gap: 4px;
@@ -1074,7 +1074,7 @@
     .ag-agent-chip-btn:hover { background: var(--cs-shade); border-color: var(--cs-text-soft); }
     .ag-hm-btn.hm-fc {
       background: color-mix(in srgb, var(--cs-shade) 62%, transparent);
-      border-style: dashed;
+      border-style: solid;
       border-color: var(--cs-hairline-soft);
     }
     .ag-hm-btn.is-active-filter {
@@ -1316,7 +1316,7 @@
       font-weight: 600;
     }
     .ag-phase-bar .cs-step.is-pending {
-      border-style: dashed;
+      border-style: solid;
       opacity: 0.78;
     }
     .ag-phase-bar .cs-step-note {
@@ -1900,7 +1900,7 @@
       color: #fff;
     }
     .ag-tj-phases li[data-state="pending"] .ag-tj-phase-node {
-      border-style: dashed;
+      border-style: solid;
     }
     .ag-tj-phases strong { font-size: 12.5px; font-weight: 600; color: var(--cs-text); }
     .ag-tj-phases li[data-state="pending"] strong { color: var(--cs-text-soft); font-weight: 500; }
@@ -1938,7 +1938,7 @@
       position: absolute;
       left: 0;
       right: 0;
-      border-top: 1px dashed color-mix(in srgb, var(--cs-text-soft) 28%, transparent);
+      border-top: 1px solid color-mix(in srgb, var(--cs-text-soft) 22%, transparent);
       pointer-events: none;
     }
     .ag-tj-links {
@@ -2050,7 +2050,7 @@
       align-items: center;
       gap: 6px;
       padding: 3px 10px;
-      border: 1px dashed var(--cs-hairline);
+      border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-badge);
       background: var(--cs-bg);
       font-size: 12px;
@@ -2305,7 +2305,7 @@
       cursor: pointer;
     }
     .ag-hm-btn.is-selected { outline: 2px solid var(--sig-live); outline-offset: 1px; }
-    :root[data-theme="dark"] .ag-hm-btn.hm-fc { border-style: dashed; border-color: var(--cs-hairline); color: var(--cs-text-soft); }
+    :root[data-theme="dark"] .ag-hm-btn.hm-fc { border-style: solid; border-color: var(--cs-hairline); color: var(--cs-text-soft); }
     /* Wave 9 Dark Mode AA Contrast, Focus-Visible, Reduced Motion, Responsive & Print (R081-R090) */
     :root[data-theme="dark"] .ag-live-popover {
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
@@ -3653,6 +3653,172 @@
       display: grid;
       gap: 8px;
       margin-top: 8px;
+    }
+    .cs-delib-turn-body.is-clamped {
+      display: -webkit-box;
+      -webkit-line-clamp: 5;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .cs-delib-expand-btn {
+      margin-top: 6px;
+      font-size: 12px;
+      min-height: 24px;
+      padding: 2px 8px;
+    }
+    #delibTurnList [data-turn-idx]:focus-visible {
+      outline: 2px solid var(--sig-live);
+      outline-offset: 2px;
+      border-radius: var(--cs-radius-sm);
+    }
+
+    /* Wave 2 W2-051: Compact Density Mode */
+    .console-app[data-density="compact"] .ag-unified-bar,
+    .console-app[data-density="compact"] .ag-notice-bar {
+      padding: 6px 10px;
+      gap: 6px;
+    }
+    .console-app[data-density="compact"] .surface-card,
+    .console-app[data-density="compact"] .insp-card,
+    .console-app[data-density="compact"] .ag-dr-section {
+      padding: 10px 12px;
+      gap: 6px;
+    }
+    .console-app[data-density="compact"] .ag-roster-table th,
+    .console-app[data-density="compact"] .ag-roster-table td,
+    .console-app[data-density="compact"] .ag-ho-table th,
+    .console-app[data-density="compact"] .ag-ho-table td,
+    .console-app[data-density="compact"] .ag-log-table th,
+    .console-app[data-density="compact"] .ag-log-table td {
+      padding: 6px 8px;
+    }
+    .console-app[data-density="compact"] .ag-list-btn,
+    .console-app[data-density="compact"] .ag-cat-row,
+    .console-app[data-density="compact"] .ag-roster-tile {
+      padding: 6px 8px;
+    }
+
+    /* Wave 3 W3-044/W3-051: Highlight Mark, Dark Mode Contrast & Mobile <640px */
+    .ag-search-mark {
+      background: color-mix(in srgb, var(--sig-human) 22%, transparent);
+      color: inherit;
+      padding: 0 2px;
+      border-radius: 3px;
+    }
+    .ag-col-picker-slot {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    :root[data-theme="dark"] .ag-search-mark {
+      background: color-mix(in srgb, var(--sig-human) 34%, transparent);
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] .ag-status-chip.is-active,
+    :root[data-theme="dark"] .ag-pill-btn.is-active {
+      border-color: var(--cs-text-soft);
+      color: var(--cs-text);
+    }
+    @media (max-width: 640px) {
+      .ag-unified-bar,
+      .ag-filter-row,
+      .ag-status-chips {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .ag-filter-row .search-wrap,
+      .ag-filter-row .cs-select {
+        width: 100%;
+        min-width: 0;
+      }
+      .ag-const-grid,
+      .ag-org-split,
+      .ag-handover-grid,
+      .ag-catalog-wb,
+      .ag-act-3pane,
+      .delib-grid {
+        grid-template-columns: 1fr !important;
+      }
+    }
+
+    /* Wave 4 W4-052: Font Scale (110% / 120%) Overflow-Safe Layout */
+    :root[data-font-scale="110"] .ag-unified-bar,
+    :root[data-font-scale="120"] .ag-unified-bar,
+    :root[data-font-scale="110"] .ag-filter-row,
+    :root[data-font-scale="120"] .ag-filter-row {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+    :root[data-font-scale="110"] .ag-list-copy,
+    :root[data-font-scale="120"] .ag-list-copy,
+    :root[data-font-scale="110"] .ag-cat-row,
+    :root[data-font-scale="120"] .ag-cat-row,
+    :root[data-font-scale="110"] .insp-card,
+    :root[data-font-scale="120"] .insp-card {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    :root[data-font-scale="120"] .ag-status-chip,
+    :root[data-font-scale="120"] .ag-pill-btn {
+      white-space: normal;
+      line-height: 1.35;
+    }
+
+    /* Wave 5 W5-051: Focus Mode Full-Width Canvas Optimization */
+    .console-app[data-focus-mode="1"] .ag-const-grid,
+    .console-app[data-focus-mode="1"] .ag-org-split,
+    .console-app[data-focus-mode="1"] .ag-act-3pane,
+    .console-app[data-focus-mode="1"] .ag-catalog-wb {
+      max-width: 100%;
+      width: 100%;
+    }
+    .console-app[data-focus-mode="1"] .ag-org-svg-wrap,
+    .console-app[data-focus-mode="1"] .graph-canvas-stage {
+      min-height: 520px;
+    }
+
+    /* Wave 6 W6-051: High Contrast Accessibility Mode */
+    :root[data-contrast="high"] .surface-card,
+    :root[data-contrast="high"] .insp-card,
+    :root[data-contrast="high"] .ag-unified-bar,
+    :root[data-contrast="high"] .ag-notice-bar,
+    :root[data-contrast="high"] .ag-status-chip,
+    :root[data-contrast="high"] .ag-pill-btn,
+    :root[data-contrast="high"] .ag-list-btn,
+    :root[data-contrast="high"] .ag-cat-row,
+    :root[data-contrast="high"] .ag-roster-tile {
+      border-color: var(--cs-text);
+    }
+    :root[data-contrast="high"] .ag-status-chip.is-active,
+    :root[data-contrast="high"] .ag-pill-btn.is-active,
+    :root[data-contrast="high"] .ag-list-btn.is-active,
+    :root[data-contrast="high"] .ag-cat-row.is-active {
+      outline: 2px solid var(--cs-text);
+      outline-offset: 1px;
+    }
+    :root[data-contrast="high"] .card-desc,
+    :root[data-contrast="high"] .ag-check-sub,
+    :root[data-contrast="high"] .cs-delib-turn-meta {
+      color: var(--cs-text);
+    }
+
+    /* Wave 7 W7-051: War-Room Mode Layout Alignment */
+    .console-app[data-war-room="1"] .ag-const-grid,
+    .console-app[data-war-room="1"] .ag-org-split,
+    .console-app[data-war-room="1"] .ag-act-3pane,
+    .console-app[data-war-room="1"] .delib-grid {
+      gap: 10px;
+      align-items: start;
+    }
+    .console-app[data-war-room="1"] .ag-unified-bar,
+    .console-app[data-war-room="1"] .ag-notice-bar {
+      padding: 8px 12px;
+    }
+    .console-app[data-war-room="1"] .wb-col-inspector {
+      position: sticky;
+      top: 12px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
     }
 
     @media print {

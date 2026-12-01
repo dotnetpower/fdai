@@ -50,6 +50,7 @@
 
     let simReqSeq = 0;
     let simAbortCtrl = null;
+    let prevSimReport = null;
     let lastSimReport = null;
     let activeSimBranchMap = {};
 
@@ -161,13 +162,38 @@
 
     function renderTwinSimReport(report) {
       if (!report || typeof report !== "object") return;
+      if (lastSimReport && lastSimReport.comparison_digest !== report.comparison_digest) {
+        prevSimReport = lastSimReport;
+      }
       lastSimReport = report;
       activeSimBranchMap = {};
 
+      const diffBar = document.getElementById("slSimSnapshotDiffBar");
+      if (diffBar) {
+        if (prevSimReport) {
+          const prevRec = (prevSimReport.branches || []).find((b) => b.branch_id === prevSimReport.recommended_branch_id);
+          const curRec = (report.branches || []).find((b) => b.branch_id === report.recommended_branch_id);
+          const prevLbl = prevRec ? `${prevRec.label || prevRec.branch_id} (${prevRec.predicted_outcome ?? "—"})` : "보류";
+          const curLbl = curRec ? `${curRec.label || curRec.branch_id} (${curRec.predicted_outcome ?? "—"})` : "보류";
+          const sameDigest = prevSimReport.comparison_digest && prevSimReport.comparison_digest === report.comparison_digest;
+          setBadge(document.getElementById("slSimSnapBadge"), sameDigest ? "tone-neutral" : "tone-live", sameDigest ? "직전 스냅샷과 동일" : "직전 스냅샷 대비 변경");
+          setTxt("slSimSnapDiffText", `직전 [${prevSimReport.scenario_kind || "—"}: ${prevLbl}] → 현재 [${report.scenario_kind || "—"}: ${curLbl}]`);
+          diffBar.hidden = false;
+        } else {
+          diffBar.hidden = true;
+        }
+      }
+
+      const simRunIso = report.simulated_at || report.recorded_at || new Date().toISOString();
       const groundingTxt = report.ontology_grounding === "measured_postgres_ontology"
         ? `실측 온톨로지 (${report.ontology_revision || "—"}) · Pure-Rust CoW 엔진`
         : "구조 인과 모델 (온톨로지 미연결) · Pure-Rust CoW 엔진";
-      setTxt("slSimGrounding", groundingTxt);
+      const grEl = document.getElementById("slSimGrounding");
+      if (grEl) {
+        labStampTzEl(grEl, simRunIso, `${groundingTxt} · 실행 `, "");
+      } else {
+        setTxt("slSimGrounding", groundingTxt);
+      }
 
       const branches = Array.isArray(report.branches) ? report.branches : [];
       const recBranch = branches.find((b) => b.branch_id === report.recommended_branch_id);
@@ -182,8 +208,14 @@
         report.ontology_grounding === "measured_postgres_ontology" ? "Shadow (실측 그래프 · 미보정)" : "Shadow 미보정"
       );
 
+      const copyJsonBtn = document.getElementById("slSimCopyJsonBtn");
+      const scratchBtn = document.getElementById("slSimScratchpadBtn");
+      const checklistBtn = document.getElementById("slSimChecklistBtn");
       const copyBtn = document.getElementById("slSimCopyProposalBtn");
       const chatBtn = document.getElementById("slSimAskChatBtn");
+      if (copyJsonBtn) copyJsonBtn.disabled = branches.length === 0;
+      if (scratchBtn) scratchBtn.disabled = branches.length === 0;
+      if (checklistBtn) checklistBtn.disabled = branches.length === 0;
       if (copyBtn) copyBtn.disabled = branches.length === 0;
       if (chatBtn) chatBtn.disabled = branches.length === 0;
 
@@ -290,7 +322,53 @@
       }
     }
 
+    function setTwinSimValidation(msg, isOk) {
+      const el = document.getElementById("slSimValidationMsg");
+      if (!el) return;
+      if (!msg) {
+        el.hidden = true;
+        el.textContent = "";
+        el.classList.remove("is-ok");
+        return;
+      }
+      el.hidden = false;
+      el.textContent = msg;
+      el.classList.toggle("is-ok", Boolean(isOk));
+    }
+
+    function validateTwinSimInputs() {
+      const tgEl = document.getElementById("slSimTargetSelect");
+      const scEl = document.getElementById("slSimScenarioSelect");
+      const target = (tgEl?.value || "").trim();
+      const scenarioKind = (scEl?.value || "").trim();
+      if (tgEl) tgEl.removeAttribute("aria-invalid");
+      if (scEl) scEl.removeAttribute("aria-invalid");
+      if (!target) {
+        if (tgEl) tgEl.setAttribute("aria-invalid", "true");
+        setTwinSimValidation("시뮬레이션 대상 온톨로지 리소스를 선택하세요.", false);
+        return false;
+      }
+      if (!TWIN_SIM_PRESETS[scenarioKind]) {
+        if (scEl) scEl.setAttribute("aria-invalid", "true");
+        setTwinSimValidation("유효한 변경 시나리오 유형을 선택하세요.", false);
+        return false;
+      }
+      setTwinSimValidation("", true);
+      return true;
+    }
+
+    function abortTwinSimPending() {
+      if (simAbortCtrl) {
+        try { simAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+        simAbortCtrl = null;
+      }
+    }
+    if (typeof registerLabPanelAbort === "function") {
+      registerLabPanelAbort(abortTwinSimPending);
+    }
+
     async function runTwinWhatIfSimulation() {
+      if (!validateTwinSimInputs()) return;
       const btn = document.getElementById("slSimRunBtn");
       const target = document.getElementById("slSimTargetSelect")?.value || "orders-api";
       const scenarioKind = document.getElementById("slSimScenarioSelect")?.value || "scale_capacity";
@@ -299,15 +377,15 @@
       const policy = parseGuardVal(document.getElementById("slSimGuardPolicy")?.value || "false");
 
       const seq = ++simReqSeq;
-      if (simAbortCtrl) {
-        try { simAbortCtrl.abort(); } catch (_e) {}
-      }
+      abortTwinSimPending();
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       simAbortCtrl = ctrl;
 
+      const simCard = document.getElementById("slTwinSimCard");
+      labSetBusy(simCard, true);
       if (btn) {
         btn.disabled = true;
-        btn.setAttribute("aria-busy", "true");
+        labSetBusy(btn, true);
         btn.textContent = "시뮬레이션 실행 중...";
       }
       try {
@@ -338,19 +416,32 @@
         const env = await res.json().catch(() => null);
         if (seq !== simReqSeq) return;
         if (!res.ok || !env || !env.data) {
+          setTwinSimValidation("시뮬레이션 실행이 거부되었습니다. 입력 조건을 다시 확인하세요.", false);
+          labPushActivity("assurance-twin-sim-rejected", `${target} · ${scenarioKind} (HTTP ${res.status})`, "assurance-twin");
+          labNotify("사전 검증 시뮬레이션 거부", `${target} · ${scenarioKind} (HTTP ${res.status})`, "sre", "/labs/assurance-twin");
           toast("What-If 시뮬레이션 실행에 실패했습니다. 입력 조건을 확인하세요.");
           return;
         }
         renderTwinSimReport(env.data);
+        setTwinSimValidation("입력 검증 통과 · CoW 시뮬레이션 완료 (운영 변이 0건)", true);
+        const recBr = (env.data.branches || []).find((b) => b.branch_id === env.data.recommended_branch_id);
+        const recSummary = recBr ? `${recBr.label || recBr.branch_id} (${recBr.predicted_outcome ?? "—"})` : "보류";
+        labPushActivity("assurance-twin-simulate", `${target} · ${scenarioKind} → ${env.data.recommended_branch_id || "hold"}`, "assurance-twin");
+        labNotify("사전 검증 시뮬레이션 완료", `${target} · ${scenarioKind} · 추천 분기: ${recSummary} (운영 변이 0건)`, "live", `${location.pathname}${location.search}`);
         toast("What-If 다중 분기 시뮬레이션이 완료되었습니다 (운영 변이 0건).");
       } catch (err) {
         if ((err && err.name === "AbortError") || seq !== simReqSeq) return;
+        window.__fdaiReportDiag?.("labs", err);
+        setTwinSimValidation("시뮬레이션 API 연결에 실패했습니다. 잠시 후 다시 시도하세요.", false);
+        labPushActivity("assurance-twin-sim-error", `${target} · ${scenarioKind}`, "assurance-twin");
+        labNotify("사전 검증 시뮬레이션 연결 오류", `${target} · ${scenarioKind} API 응답 없음`, "sre", "/labs/assurance-twin");
         toast("What-If 시뮬레이션 API 연결에 실패했습니다.");
       } finally {
         if (simAbortCtrl === ctrl) simAbortCtrl = null;
+        labSetBusy(simCard, false);
         if (btn && seq === simReqSeq) {
           btn.disabled = false;
-          btn.removeAttribute("aria-busy");
+          labSetBusy(btn, false);
           btn.textContent = "다중 분기 실행 ▶";
         }
       }
@@ -362,7 +453,10 @@
     });
 
     ["slSimTargetSelect", "slSimScenarioSelect", "slSimGuardBreaker", "slSimGuardPolicy"].forEach((id) => {
-      document.getElementById(id)?.addEventListener("change", syncSimControlsToUrl);
+      document.getElementById(id)?.addEventListener("change", () => {
+        validateTwinSimInputs();
+        syncSimControlsToUrl();
+      });
     });
 
     document.getElementById("slSimRunBtn")?.addEventListener("click", () => {
@@ -370,11 +464,51 @@
       runTwinWhatIfSimulation();
     });
 
-    window.addEventListener("pagehide", () => {
-      if (simAbortCtrl) {
-        try { simAbortCtrl.abort(); } catch (_e) {}
-        simAbortCtrl = null;
+    document.getElementById("slSimResetDefaultsBtn")?.addEventListener("click", (ev) => {
+      const tgEl = document.getElementById("slSimTargetSelect");
+      const scEl = document.getElementById("slSimScenarioSelect");
+      const brEl = document.getElementById("slSimGuardBreaker");
+      const gdEl = document.getElementById("slSimGuardPolicy");
+      if (tgEl && tgEl.options.length > 0) tgEl.selectedIndex = 0;
+      if (scEl) scEl.value = "scale_capacity";
+      if (brEl) brEl.value = "false";
+      if (gdEl) gdEl.value = "false";
+      setTwinSimValidation("", true);
+      if (getActivePanelId() === "assurance-twin") {
+        setLabUrlParams({ scenario: null, target: null, breaker: null, guard: null });
       }
+      flashButtonMicroFeedback(ev.currentTarget, "초기화됨 ✓", 1200);
+      toast("시뮬레이션 입력 조건을 기본값으로 초기화했습니다.");
+    });
+
+    document.getElementById("slSimCopyJsonBtn")?.addEventListener("click", (ev) => {
+      if (!lastSimReport) return;
+      labCopyJson(lastSimReport, ev.currentTarget, "시뮬레이션 결과 JSON을 클립보드에 복사했습니다.");
+    });
+
+    document.getElementById("slSimChecklistBtn")?.addEventListener("click", (ev) => {
+      if (!lastSimReport) return;
+      const branches = Array.isArray(lastSimReport.branches) ? lastSimReport.branches : [];
+      const risky = branches.filter((b) => b.verdict !== "safe" && b.verdict !== "recommended");
+      const detail = risky.length > 0
+        ? `${lastSimReport.target?.label || lastSimReport.target?.id || "대상"} · ${lastSimReport.scenario_kind || "—"} · 주의/실패 분기 ${risky.length}건 검토`
+        : `${lastSimReport.target?.label || lastSimReport.target?.id || "대상"} · ${lastSimReport.scenario_kind || "—"} · 추천 분기 ${lastSimReport.recommended_branch_id || "—"} 승인 전 점검`;
+      labAddChecklistItem("[사전 검증] 시뮬레이션 실패·검토 분기 점검", detail, ev.currentTarget, "assurance-twin");
+    });
+
+    document.getElementById("slSimScratchpadBtn")?.addEventListener("click", (ev) => {
+      if (!lastSimReport) return;
+      const rec = (lastSimReport.branches || []).find((b) => b.branch_id === lastSimReport.recommended_branch_id);
+      const recTxt = rec ? `${rec.label || rec.branch_id} (${rec.predicted_outcome ?? "—"} ${rec.outcome_unit || ""})` : "보류";
+      labAppendScratchpadSnapshot(
+        `변경 영향 시뮬레이션 · ${lastSimReport.target?.label || lastSimReport.target?.id || "대상"}`,
+        `시나리오: ${lastSimReport.scenario_kind || "—"} | 추천 분기: ${recTxt} | 다이제스트: ${String(lastSimReport.comparison_digest || "—").slice(0, 16)} | 운영 변이 0건`,
+        ev.currentTarget
+      );
+    });
+
+    window.addEventListener("pagehide", () => {
+      abortTwinSimPending();
     });
 
     document.getElementById("slSimCopyProposalBtn")?.addEventListener("click", (ev) => {

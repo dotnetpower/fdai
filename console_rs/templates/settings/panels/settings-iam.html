@@ -5,7 +5,11 @@
                     <h3 class="card-title">사용자 · 권한 (IAM)</h3>
                     <p class="card-desc">사용자·그룹 역할 할당, 15개 에이전트 담당자 배정, 권한 요청 제출·검토, Azure IAM 권한 그룹 및 권한 분리 규칙을 한곳에서 관리합니다.</p>
                   </div>
-                  <span class="cs-badge tone-human" id="slIamBadge"><span class="cs-dot"></span>승인자 ≠ 실행자 · 자가 승인 차단</span>
+                  <div class="toolbar-inline">
+                    <button type="button" class="cs-btn cs-btn-sm" id="slIamAddChecklistBtn" aria-label="누락 RBAC 권한 요청 항목 체크리스트 추가">누락 RBAC 체크리스트 추가</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slIamPrintBtn" aria-label="사용자 및 권한 요약 인쇄">인쇄</button>
+                    <span class="cs-badge tone-human" id="slIamBadge"><span class="cs-dot"></span>승인자 ≠ 실행자 · 자가 승인 차단</span>
+                  </div>
                 </div>
                 <div class="sl-venue-strip" id="slIamSelfStrip" role="status" aria-live="polite">
                   <div class="sl-venue-item"><span>내 접속 상태</span><strong id="slIamSelfPrincipal">확인 중</strong></div>
@@ -32,12 +36,16 @@
                     <div><strong>요청자 본인 자가 승인 원천 차단</strong><div class="wb-item-sub">권한 요청을 올린 주체는 자신의 요청을 직접 승인하거나 반려할 수 없습니다.</div></div>
                     <span class="cs-status-inline tone-live" data-ut-title="자가 승인 원천 차단" data-ut-body="화면뿐 아니라 서버 검증에서도 본인 권한 요청 승인·반려를 즉시 차단합니다." data-ut-tone="live"><span class="cs-dot"></span>고정 보호</span>
                   </div>
+                  <div class="sl-iam-self-notice" id="slIamSelfApprovalNotice" role="note">
+                    <span class="cs-badge tone-sec"><span class="cs-dot"></span>자가 승인 차단 사유</span>
+                    <span>승인자 ≠ 실행자 헌법 불변식에 따라 요청자 본인의 권한 승격·역할 부여 요청은 UI와 서버 양측에서 모두 차단됩니다. 반드시 다른 Owner 계정으로 검토·승인해야 합니다.</span>
+                  </div>
                 </div>
                 <div class="settings-group">
                   <div class="insp-title">소유자 · 운영자 · 조회자 권한 매트릭스</div>
                   <div class="table-wrap">
-                    <table class="cs-table">
-                      <thead><tr><th>권한 영역</th><th>조회자</th><th>운영자 (기여·승인)</th><th>소유자</th><th>비고</th></tr></thead>
+                    <table class="cs-table" aria-label="역할별 권한 영역 매트릭스 표">
+                      <thead><tr><th scope="col">권한 영역</th><th scope="col">조회자</th><th scope="col">운영자 (기여·승인)</th><th scope="col">소유자</th><th scope="col">비고</th></tr></thead>
                       <tbody>
                         <tr><td class="cell-strong">콘솔 조회 · 감사 근거 열람</td><td><span class="cs-status-inline tone-live" data-ut-title="조회자 허용" data-ut-body="모든 읽기 전용 화면과 감사 이력을 열람할 수 있습니다." data-ut-tone="live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>허용</span></td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>허용</span></td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>허용</span></td><td class="cell-muted">전체 읽기 전용 화면</td></tr>
                         <tr><td class="cell-strong">변경 초안 · 변경 요청 생성</td><td class="cell-muted"><span class="sl-a11y-glyph" aria-hidden="true">—</span> 불가</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>허용</span></td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>허용</span></td><td class="cell-muted">자동 적용 불가</td></tr>
@@ -56,7 +64,16 @@
                       <div class="insp-title">Azure 권한 그룹 (3단계 · 별도 특권 승격(PIM) 불필요)</div>
                       <div class="wb-item-sub">구독 단위 기본 생성 · Entra ID 무료/P1 호환 · 권한 변경·리소스 그룹 삭제·비밀값 유출 상시 차단</div>
                     </div>
-                    <span class="cs-status-inline tone-live" id="slIamAzureGroupBadge"><span class="cs-dot"></span>3개 역할 · 특권 승격 미필수 · 구독 기본</span>
+                    <div class="toolbar-inline">
+                      <input type="search" class="cs-input sl-inline-search" id="slIamGroupSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="권한 그룹 검색..." aria-label="Azure 권한 그룹 검색">
+                      <div class="sl-col-picker-wrap">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamGroupColPickerBtn" aria-expanded="false" aria-controls="slIamGroupColPickerMenu">컬럼 선택</button>
+                        <div class="sl-col-picker-menu" id="slIamGroupColPickerMenu" role="menu" hidden></div>
+                      </div>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slIamAzureExportCsvBtn" aria-label="권한 그룹 비교 표 CSV 내보내기">CSV 내보내기</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slIamAzureExportJsonlBtn" aria-label="권한 그룹 비교 목록 JSONL 내보내기">JSONL 내보내기</button>
+                      <span class="cs-status-inline tone-live" id="slIamAzureGroupBadge"><span class="cs-dot"></span>3개 역할 · 특권 승격 미필수 · 구독 기본</span>
+                    </div>
                   </div>
                   <div class="cs-stepper sl-tier-stepper" role="list" aria-label="Azure IAM 3단계 권한 계층">
                     <span class="cs-step is-done" role="listitem" data-ut-title="1단계 · FDAI Reader" data-ut-body="구독·리소스 그룹 읽기 전용 관측 권한(Huginn · Heimdall)만 부여합니다." data-ut-tone="neutral"><span class="sl-a11y-glyph" aria-hidden="true">✓</span>1. Reader (관측 전용)</span>
@@ -65,9 +82,10 @@
                     <span class="cs-step-sep" aria-hidden="true">→</span>
                     <span class="cs-step" role="listitem" data-ut-title="3단계 · FDAI Contributor (개발 전용)" data-ut-body="전용 개발/테스트 RG에만 선택 허용되며 운영 환경 및 삭제·IAM 변경은 항상 차단됩니다." data-ut-tone="human"><span class="sl-a11y-glyph" aria-hidden="true">◈</span>3. Contributor (개발 RG 한정)</span>
                   </div>
-                  <div class="table-wrap">
-                    <table class="cs-table" id="slIamAzureGroupsTable">
-                      <thead><tr><th>권한 그룹</th><th>할 수 있는 작업</th><th>할당 에이전트</th><th>기본 범위</th></tr></thead>
+                  <div class="table-wrap sl-iam-tier-table-wrap">
+                    <table class="cs-table sl-iam-tier-table" id="slIamAzureGroupsTable" aria-label="Azure Entra 3-Tier 권한 그룹 비교 표">
+                      <caption class="sl-sr-only">Azure Entra 3-Tier 권한 그룹 비교 표 (Reader, Operator, Contributor)</caption>
+                      <thead><tr><th scope="col">권한 그룹</th><th scope="col">할 수 있는 작업</th><th scope="col">할당 에이전트</th><th scope="col">기본 범위</th></tr></thead>
                       <tbody id="slIamAzureGroupsTbody">
                         <tr class="sl-selectable" data-sl-item-id="azure-group:reader" tabindex="0"><td class="cell-strong">FDAI Reader</td><td class="cell-muted">리소스·태그·상태 및 선택된 로그·메트릭·비용·Activity Log·AKS 읽기 전용</td><td class="cell-mono">Huginn · Heimdall</td><td class="cell-muted">구독 / RG (기본)</td></tr>
                         <tr class="sl-selectable" data-sl-item-id="azure-group:operator" tabindex="0"><td class="cell-strong">FDAI Operator</td><td class="cell-muted">태그·경고·진단·재시작·확장·NSG/TLS/백업·SKU 조정 (주요 삭제·IAM 차단)</td><td class="cell-mono">Thor 단독</td><td class="cell-muted">대상 RG 한정</td></tr>
@@ -80,8 +98,8 @@
                     <summary><span>사람 역할 · Entra 그룹 권장 매핑 보기 (5개 역할)</span><span class="disc-meta">레거시 aw-* 그룹 자동 호환</span></summary>
                     <div class="disc-body" style="padding-top:10px;display:grid;gap:8px">
                       <div class="table-wrap">
-                        <table class="cs-table" id="slIamHumanAdminTable">
-                          <thead><tr><th>사람 역할</th><th>FDAI Entra 그룹</th><th>권장 Azure IAM (PIM 불필요)</th><th>승인 권한</th></tr></thead>
+                        <table class="cs-table" id="slIamHumanAdminTable" aria-label="사람 역할 및 Entra 그룹 권장 매핑 표">
+                          <thead><tr><th scope="col">사람 역할</th><th scope="col">FDAI Entra 그룹</th><th scope="col">권장 Azure IAM (PIM 불필요)</th><th scope="col">승인 권한</th></tr></thead>
                           <tbody id="slIamHumanAdminTbody">
                             <tr class="sl-selectable" data-sl-item-id="human-role:readers" tabindex="0"><td class="cell-strong">조회자 / 감사</td><td class="cell-mono">fdai-readers</td><td class="cell-muted">없음 (Console 사용) 또는 FDAI Reader</td><td class="cell-muted">읽기 전용</td></tr>
                             <tr class="sl-selectable" data-sl-item-id="human-role:contributors" tabindex="0"><td class="cell-strong">엔지니어</td><td class="cell-mono">fdai-contributors</td><td class="cell-muted">운영 없음 (개발 RG FDAI Operator 선택)</td><td class="cell-muted">제안 전용</td></tr>
@@ -167,11 +185,11 @@ dev_gateway_executor_iam_group = "operator"
                   <div class="sl-iam-form-grid" id="slIamAssignUserForm">
                     <label class="sl-field-stack" for="slIamUserSubject">
                       <span>사용자 이메일 · 그룹 ID</span>
-                      <input type="text" class="cs-input" id="slIamUserSubject" placeholder="예: ops.lead@company.com 또는 fdai-approvers" aria-label="사용자 또는 그룹 식별자">
+                      <input type="text" class="cs-input" id="slIamUserSubject" maxlength="200" placeholder="예: ops.lead@company.com 또는 fdai-approvers" aria-label="사용자 또는 그룹 식별자">
                     </label>
                     <label class="sl-field-stack" for="slIamUserDisplayName">
                       <span>표시 이름 (선택)</span>
-                      <input type="text" class="cs-input" id="slIamUserDisplayName" placeholder="예: 김운영 (SRE 리드)" aria-label="사용자 표시 이름">
+                      <input type="text" class="cs-input" id="slIamUserDisplayName" maxlength="200" placeholder="예: 김운영 (SRE 리드)" aria-label="사용자 표시 이름">
                     </label>
                     <label class="sl-field-stack" for="slIamUserKind">
                       <span>주체 유형</span>
@@ -198,11 +216,11 @@ dev_gateway_executor_iam_group = "operator"
                     </label>
                     <label class="sl-field-stack" for="slIamUserScopeCustom" id="slIamUserScopeCustomWrap" hidden>
                       <span>직접 지정 범위</span>
-                      <input type="text" class="cs-input" id="slIamUserScopeCustom" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 권한 범위">
+                      <input type="text" class="cs-input" id="slIamUserScopeCustom" maxlength="200" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 권한 범위">
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamUserReason">
                       <span>할당 사유 (최소 10자 필수 · <span id="slIamUserReasonChar" aria-live="polite">0 / 10자</span>)</span>
-                      <input type="text" class="cs-input" id="slIamUserReason" aria-describedby="slIamAssignUserFeedback" placeholder="예: 온콜 교대 운영자 승인 권한 배정 및 감사 근거 기록" aria-label="역할 할당 사유">
+                      <input type="text" class="cs-input" id="slIamUserReason" maxlength="200" aria-describedby="slIamAssignUserFeedback" placeholder="예: 온콜 교대 운영자 승인 권한 배정 및 감사 근거 기록" aria-label="역할 할당 사유">
                     </label>
                   </div>
                   <div class="card-head" style="align-items:center">
@@ -216,7 +234,7 @@ dev_gateway_executor_iam_group = "operator"
                       <div class="toolbar-inline">
                         <div class="search-wrap" style="flex:1 1 180px">
                           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                          <input type="search" class="cs-input search-input" id="slIamUserSearch" placeholder="사용자·그룹·에이전트 검색..." aria-label="관측 주체 검색">
+                          <input type="search" class="cs-input search-input" id="slIamUserSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="사용자·그룹·에이전트 검색..." aria-label="관측 주체 검색">
                         </div>
                         <select class="cs-select" id="slIamRoleFilter" aria-label="역할 필터" style="height:32px;min-height:32px;font-size:12.5px">
                           <option value="all">역할: 전체</option>
@@ -231,8 +249,8 @@ dev_gateway_executor_iam_group = "operator"
                       </div>
                     </div>
                     <div class="table-wrap">
-                      <table class="cs-table" id="slIamUserTable">
-                        <thead><tr><th data-sortable tabindex="0" aria-sort="none">사용자 · 주체</th><th data-sortable tabindex="0" aria-sort="none">역할</th><th data-sortable tabindex="0" aria-sort="none" id="slIamUserTableHeadCol3">범위 · 활동</th><th data-sortable tabindex="0" aria-sort="none">구분 · 상태</th></tr></thead>
+                      <table class="cs-table" id="slIamUserTable" aria-label="사용자 및 관측 주체 디렉터리 표">
+                        <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">사용자 · 주체</th><th scope="col" data-sortable tabindex="0" aria-sort="none">역할</th><th scope="col" data-sortable tabindex="0" aria-sort="none" id="slIamUserTableHeadCol3">범위 · 활동</th><th scope="col" data-sortable tabindex="0" aria-sort="none">구분 · 상태</th></tr></thead>
                         <tbody id="slIamUserTbody">
                           <tr class="sl-selectable" data-iam-role="Owner" data-sl-item-id="actor:kim.lead@org" tabindex="0"><td class="cell-strong">kim.lead@org</td><td class="cell-muted">소유자</td><td class="cell-muted">Odin · Forseti</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td></tr>
                           <tr class="sl-selectable" data-iam-role="Operator" data-sl-item-id="actor:park.sre@org" tabindex="0"><td class="cell-strong">park.sre@org</td><td class="cell-muted">운영자</td><td class="cell-muted">Thor · Huginn · Vidar</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td></tr>
@@ -283,11 +301,11 @@ dev_gateway_executor_iam_group = "operator"
                     </label>
                     <label class="sl-field-stack" for="slIamStewardId">
                       <span>담당자 이메일 · ID</span>
-                      <input type="text" class="cs-input" id="slIamStewardId" placeholder="예: sre.lead@company.com" aria-label="담당자 식별자">
+                      <input type="text" class="cs-input" id="slIamStewardId" maxlength="200" placeholder="예: sre.lead@company.com" aria-label="담당자 식별자">
                     </label>
                     <label class="sl-field-stack" for="slIamStewardName">
                       <span>표시 이름 (선택)</span>
-                      <input type="text" class="cs-input" id="slIamStewardName" placeholder="예: 박에스알이" aria-label="담당자 표시 이름">
+                      <input type="text" class="cs-input" id="slIamStewardName" maxlength="200" placeholder="예: 박에스알이" aria-label="담당자 표시 이름">
                     </label>
                     <label class="sl-field-stack" for="slIamStewardRole">
                       <span>연계 역할</span>
@@ -300,7 +318,7 @@ dev_gateway_executor_iam_group = "operator"
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamStewardReason">
                       <span>배정 사유 (최소 10자 필수 · <span id="slIamStewardReasonChar" aria-live="polite">0 / 10자</span>)</span>
-                      <input type="text" class="cs-input" id="slIamStewardReason" aria-describedby="slIamStewardFeedback" placeholder="예: 프로덕션 온콜 교대 체계에 따라 주 담당자 배정" aria-label="담당자 배정 사유">
+                      <input type="text" class="cs-input" id="slIamStewardReason" maxlength="200" aria-describedby="slIamStewardFeedback" placeholder="예: 프로덕션 온콜 교대 체계에 따라 주 담당자 배정" aria-label="담당자 배정 사유">
                     </label>
                   </div>
                   <div class="card-head" style="align-items:center">
@@ -314,8 +332,8 @@ dev_gateway_executor_iam_group = "operator"
                     <span class="sl-scope-meta" id="slIamStewardCoverageSummary">충분 0 · 단일 0 · 미배정 15</span>
                   </div>
                   <div class="table-wrap">
-                    <table class="cs-table" id="slIamStewardTable">
-                      <thead><tr><th data-sortable tabindex="0" aria-sort="none">에이전트</th><th data-sortable tabindex="0" aria-sort="none">주 담당</th><th data-sortable tabindex="0" aria-sort="none">예비 담당</th><th data-sortable tabindex="0" aria-sort="none">에스컬레이션</th><th data-sortable tabindex="0" aria-sort="none">커버리지</th></tr></thead>
+                    <table class="cs-table" id="slIamStewardTable" aria-label="15-판테온 담당자 배정 현황 표">
+                      <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">에이전트</th><th scope="col" data-sortable tabindex="0" aria-sort="none">주 담당</th><th scope="col" data-sortable tabindex="0" aria-sort="none">예비 담당</th><th scope="col" data-sortable tabindex="0" aria-sort="none">에스컬레이션</th><th scope="col" data-sortable tabindex="0" aria-sort="none">커버리지</th></tr></thead>
                       <tbody id="slIamStewardTbody">
                         <tr class="sl-selectable" data-sl-item-id="steward:Odin" tabindex="0"><td class="cell-strong">Odin</td><td>kim.lead@org</td><td class="cell-muted">park.sre@org</td><td class="cell-muted">미배정</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>충분</span></td></tr>
                         <tr class="sl-selectable" data-sl-item-id="steward:Thor" tabindex="0"><td class="cell-strong">Thor</td><td>park.sre@org</td><td class="cell-muted">choi.sec@org</td><td class="cell-muted">kim.lead@org</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>충분</span></td></tr>
@@ -337,11 +355,11 @@ dev_gateway_executor_iam_group = "operator"
                   <div class="sl-iam-form-grid" id="slIamNewReqForm">
                     <label class="sl-field-stack" for="slIamReqRequester">
                       <span>요청자 이메일 · ID</span>
-                      <input type="text" class="cs-input" id="slIamReqRequester" placeholder="예: park.sre@company.com" aria-label="권한 요청자 식별자">
+                      <input type="text" class="cs-input" id="slIamReqRequester" maxlength="200" placeholder="예: park.sre@company.com" aria-label="권한 요청자 식별자">
                     </label>
                     <label class="sl-field-stack" for="slIamReqTarget">
                       <span>대상 사용자 · 그룹 (비우면 본인)</span>
-                      <input type="text" class="cs-input" id="slIamReqTarget" placeholder="예: sre.oncall@company.com" aria-label="권한 부여 대상">
+                      <input type="text" class="cs-input" id="slIamReqTarget" maxlength="200" placeholder="예: sre.oncall@company.com" aria-label="권한 부여 대상">
                     </label>
                     <label class="sl-field-stack" for="slIamReqRole">
                       <span>요청 역할</span>
@@ -361,11 +379,11 @@ dev_gateway_executor_iam_group = "operator"
                     </label>
                     <label class="sl-field-stack" for="slIamReqScopeCustom" id="slIamReqScopeCustomWrap" hidden>
                       <span>직접 지정 요청 범위</span>
-                      <input type="text" class="cs-input" id="slIamReqScopeCustom" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 요청 범위">
+                      <input type="text" class="cs-input" id="slIamReqScopeCustom" maxlength="200" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 요청 범위">
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamReqReason">
                       <span>요청 사유 (최소 20자 필수)</span>
-                      <input type="text" class="cs-input" id="slIamReqReason" aria-describedby="slIamReqChar" placeholder="예: 주말 온콜 교대 기간 동안 AKS 복구 조치 승인자 권한이 필요합니다." aria-label="권한 요청 사유">
+                      <input type="text" class="cs-input" id="slIamReqReason" maxlength="200" aria-describedby="slIamReqChar" placeholder="예: 주말 온콜 교대 기간 동안 AKS 복구 조치 승인자 권한이 필요합니다." aria-label="권한 요청 사유">
                     </label>
                   </div>
                   <div class="card-head" style="align-items:center">
@@ -384,7 +402,7 @@ dev_gateway_executor_iam_group = "operator"
                           <div><strong>운영자 승인 권한 부여 요청 (req-iam-104)</strong><div class="wb-item-sub">대상: sre.oncall@org · 요청자: park.sre@org · 사유: 주말 온콜 교대 임시 승인자 배정</div></div>
                           <span class="cs-badge tone-human" data-iam-req-badge>검토 대기</span>
                         </div>
-                        <input type="text" class="cs-input" id="slIamReason104" data-iam-reason="req-iam-104" aria-describedby="slIamChar104" placeholder="검토 사유 입력 (최소 20자 필수)..." aria-label="req-iam-104 검토 사유">
+                        <input type="text" class="cs-input" id="slIamReason104" maxlength="200" data-iam-reason="req-iam-104" aria-describedby="slIamChar104" placeholder="검토 사유 입력 (최소 20자 필수)..." aria-label="req-iam-104 검토 사유">
                         <div class="card-head" style="align-items:center">
                           <span class="cell-muted" id="slIamChar104" data-iam-char="req-iam-104" aria-live="polite" style="font-size:12px">0 / 20자 이상</span>
                           <div class="toolbar-inline">

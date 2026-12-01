@@ -46,7 +46,7 @@
   <button type="button" role="tab" class="hub-tab is-active" aria-selected="true" data-hub-trigger="rules"><span>운영 규칙</span><span class="tab-count" aria-label="하위 메뉴 2개">2</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="ontology"><span>온톨로지</span><span class="tab-count" aria-label="하위 메뉴 3개">3</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="blast-radius"><span>변경 영향 분석</span><span class="tab-count" aria-label="하위 메뉴 3개">3</span></button>
-  <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="workflow-builder"><span>자동화 편집기</span></button>
+  <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="workflow-builder"><span>자동화 편집기</span><span class="tab-count" aria-label="하위 메뉴 2개">2</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="knowledge"><span>지식 관리</span><span class="tab-count" aria-label="하위 메뉴 5개">5</span></button>
 </nav>
 <div class="subtab-bar" data-subtab-group="rules"><div class="seg-group" role="tablist" aria-label="rules 하위 탭">
@@ -62,6 +62,10 @@
   <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="blast-radius" data-hub-owner="blast-radius" data-panel-title="변경 영향 분석">변경 영향 분석</button>
   <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="promotion-gates" data-hub-owner="blast-radius" data-panel-title="자동화 적용 심사">자동화 적용 심사</button>
   <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="change-policies" data-hub-owner="blast-radius" data-panel-title="변경 정책 · 표준 카탈로그">변경 정책 · 표준 카탈로그</button>
+</div></div>
+<div class="subtab-bar" data-subtab-group="workflow-builder" hidden><div class="seg-group" role="tablist" aria-label="workflow-builder 하위 탭">
+  <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="workflow-builder" data-hub-owner="workflow-builder" data-panel-title="자동화 편집기">자동화 편집기</button>
+  <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="automation-blueprints" data-hub-owner="workflow-builder" data-panel-title="자동화 템플릿">자동화 템플릿</button>
 </div></div>
 <div class="subtab-bar" data-subtab-group="knowledge" hidden><div class="seg-group" role="tablist" aria-label="knowledge 하위 탭">
   <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="knowledge" data-hub-owner="knowledge" data-panel-title="지식 관리">지식 관리</button>
@@ -79,6 +83,7 @@
 <!-- @include: governance/panels/promotion-gates.html -->
 <!-- @include: governance/panels/change-policies.html -->
 <!-- @include: governance/panels/workflow-builder.html -->
+<!-- @include: governance/panels/automation-blueprints.html -->
 <!-- @include: governance/panels/knowledge.html -->
 <!-- @include: governance/panels/github.html -->
 <section class="panel-view" data-panel-id="gitlab" data-hub-root="knowledge" data-panel-title="GitLab 연동" data-panel-summary="GitLab 프로젝트 지식 소스 연동 상태 (미연결 시 0 대체 금지 및 3단계 준비 안내)" hidden>
@@ -130,7 +135,7 @@
   </section>
 </section>
 <!-- @include: governance/panels/documents.html -->
-<div class="principle-bar" role="note"><span>측정 기준: 수집되지 않은 값은 0으로 표시하지 않음 · 정책 위반 허용치 = 0 · 읽기 전용 거버넌스 원장 기반</span><span>도메인: 거버넌스 (14개 메뉴)</span></div>
+<div class="principle-bar" role="note"><span>측정 기준: 수집되지 않은 값은 0으로 표시하지 않음 · 정책 위반 허용치 = 0 · 읽기 전용 거버넌스 원장 기반</span><span>도메인: 거버넌스 (15개 메뉴)</span></div>
 
         </div>
       </main>
@@ -176,6 +181,7 @@
 /* @include: governance/scripts/10-apply-live-neutral-state.js */
 /* @include: governance/scripts/10b-documents-studio.js */
 /* @include: governance/scripts/10c-workflow-studio.js */
+/* @include: governance/scripts/10d-automation-blueprints.js */
 /* @include: governance/scripts/11-handle-live-pulse.js */
   </script>
 </body>

@@ -159,18 +159,26 @@
         }
         if (s) s.value = urlQ;
         filterCollectors({ skipUrlSync: true });
+      } else if (panelId === "settings-provision") {
+        window.fdaiSettingsProvision?.syncFromUrl?.();
       } else if (panelId === "settings-integrations") {
         const preview = (params.get("preview") || "").trim().toLowerCase();
         if (typeof activateEmailPreviewMode === "function") {
           activateEmailPreviewMode(preview === "text" ? "text" : "html", { skipUrlSync: true });
         }
+        window.fdaiSettingsDelivery?.syncFromUrl?.();
       } else if (panelId === "settings-memory") {
         const scEl = document.getElementById("slMemoryScope");
+        const expEl = document.getElementById("slMemoryExpiryFilter");
         const qEl = document.getElementById("slMemorySearch");
         const urlScope = (params.get("scope") || "").trim();
+        const urlExp = (params.get("expiry") || "").trim();
         const urlQ = params.get("q") || "";
         if (scEl) {
           scEl.value = Array.from(scEl.options).some((o) => o.value === urlScope) ? urlScope : "all";
+        }
+        if (expEl) {
+          expEl.value = Array.from(expEl.options).some((o) => o.value === urlExp) ? urlExp : "all";
         }
         if (qEl) qEl.value = urlQ;
         if (typeof filterMemory === "function") filterMemory({ skipUrlSync: true });
@@ -286,7 +294,7 @@
         if (refReturn) {
           sessionStorage.setItem(RETURN_URL_STORAGE_KEY, refReturn);
         }
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
     }
     function resolveSettingsReturnUrl() {
       try {
@@ -294,7 +302,7 @@
         if (qReturn) return qReturn;
         const stored = sanitizeReturnUrl(sessionStorage.getItem(RETURN_URL_STORAGE_KEY) || "");
         if (stored) return stored;
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
       const refReturn = sanitizeReturnUrl(document.referrer || "");
       return refReturn || "/overview/dashboard";
     }
@@ -448,6 +456,16 @@
       });
       const emptyEl = document.getElementById("slNavFilterEmpty");
       if (emptyEl) emptyEl.hidden = visCount > 0;
+      const countEl = document.getElementById("slNavFilterCount");
+      if (countEl) {
+        if (q) {
+          countEl.hidden = false;
+          countEl.textContent = `${visCount} / ${btns.length}개`;
+        } else {
+          countEl.hidden = true;
+          countEl.textContent = "";
+        }
+      }
     }
     navFilterInput?.addEventListener("input", filterSettingsNav);
     navFilterInput?.addEventListener("keydown", (ev) => {
@@ -793,6 +811,11 @@
       if (txt) txt.textContent = `저장되지 않은 변경 ${dirtyCount}건이 있습니다.`;
       syncNavDirtyIndicator(panelKey, dirtyCount > 0);
       syncReadonlyPills();
+      if (window.fdaiUnsavedGuard) {
+        const anyDirty = dirtyCount > 0 || Array.from(document.querySelectorAll("[data-sl-nav-dirty]")).some((d) => !d.hidden);
+        if (anyDirty) window.fdaiUnsavedGuard.markDirty?.("settings");
+        else window.fdaiUnsavedGuard.clear?.("settings");
+      }
 
       if (isAutoSave && dirtyCount > 0) {
         if (invalid) {
@@ -1106,6 +1129,13 @@
           if (res.data?.persisted_upstream || res.data?.persisted) {
             commitPanelInitials(panel, sentSnapshot);
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
+            if (payload.locale === "ko" || payload.locale === "en") {
+              document.documentElement.lang = payload.locale;
+              if (window.fdaiV4I18n && typeof window.fdaiV4I18n.setLang === "function") {
+                window.fdaiV4I18n.setLang(payload.locale);
+              }
+              window.dispatchEvent(new CustomEvent("fdai:locale-change", { detail: { lang: payload.locale, source: "settings-general-save" } }));
+            }
           } else {
             setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
           }
@@ -1189,6 +1219,19 @@
             ? "정책 리비전 반영 완료"
             : (res.data?.persisted ? "자동 저장 완료" : "불변식·위험확인 검증 통과 (읽기 전용 보호)");
           toast(`${label} ${suffix} · ${nowTime()}`);
+          if (window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
+            try {
+              window.fdaiNotifications.push({
+                level: res.data?.persisted_upstream || res.data?.persisted ? "info" : "warn",
+                domain: "settings",
+                title: "운영 정책 저장",
+                message: `${payload.autonomy_profile} · ${suffix}`,
+                at: new Date().toISOString()
+              });
+            } catch (_e) {
+              window.__fdaiReportDiag?.("settings", _e);
+            }
+          }
           return;
         }
         if (panelKey === "settings-integrations") {
@@ -1332,22 +1375,53 @@
 
     document.querySelectorAll("[data-sl-theme]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const mode = btn.getAttribute("data-sl-theme") === "dark" ? "dark" : "light";
-        lastSyncedTheme = mode;
+        const rawMode = btn.getAttribute("data-sl-theme") || "light";
+        const mode = rawMode === "dark" ? "dark" : (rawMode === "system" ? "system" : "light");
+        const resolved = mode === "system"
+          ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+          : mode;
+        lastSyncedTheme = resolved;
         document.querySelectorAll("[data-sl-theme]").forEach((b) => b.classList.toggle("is-active", b === btn));
-        if (mode === "dark") {
+        if (typeof window.fdaiSetTheme === "function") {
+          window.fdaiSetTheme(mode);
+        } else if (resolved === "dark") {
           document.documentElement.setAttribute("data-theme", "dark");
-          try { localStorage.setItem(THEME_STORAGE_KEY, "dark"); } catch (_e) {}
+          try { localStorage.setItem(THEME_STORAGE_KEY, mode); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
         } else {
           document.documentElement.removeAttribute("data-theme");
-          try { localStorage.setItem(THEME_STORAGE_KEY, "light"); } catch (_e) {}
+          try { localStorage.setItem(THEME_STORAGE_KEY, mode); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
         }
         const globalBtn = document.getElementById("fdaiThemeToggle");
-        if (globalBtn) globalBtn.setAttribute("aria-pressed", String(mode === "dark"));
-        window.dispatchEvent(new CustomEvent("fdai:theme-change", { detail: { theme: mode } }));
-        toast(`테마가 ${mode === "dark" ? "다크" : "라이트"} 모드로 전환되었습니다.`);
+        if (globalBtn) globalBtn.setAttribute("aria-pressed", String(resolved === "dark"));
+        window.dispatchEvent(new CustomEvent("fdai:theme-change", { detail: { theme: resolved, preference: mode } }));
+        const label = mode === "dark" ? "다크" : (mode === "system" ? "시스템" : "라이트");
+        toast(`테마가 ${label} 모드로 전환되었습니다.`);
       });
     });
+
+    function syncDensityButtonsFromDom() {
+      const app = document.getElementById("fdaiShellRoot") || document.querySelector(".console-app");
+      const cur = app?.getAttribute("data-density") === "compact" ? "compact" : "comfortable";
+      document.querySelectorAll("[data-sl-density]").forEach((b) => {
+        b.classList.toggle("is-active", b.getAttribute("data-sl-density") === cur);
+      });
+    }
+    document.querySelectorAll("[data-sl-density]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-sl-density") === "compact" ? "compact" : "comfortable";
+        const app = document.getElementById("fdaiShellRoot") || document.querySelector(".console-app");
+        const cur = app?.getAttribute("data-density") === "compact" ? "compact" : "comfortable";
+        if (target !== cur && typeof window.fdaiToggleDensity === "function") {
+          window.fdaiToggleDensity();
+        } else if (app) {
+          if (target === "compact") app.setAttribute("data-density", "compact");
+          else app.removeAttribute("data-density");
+        }
+        syncDensityButtonsFromDom();
+        toast(`보기 밀도가 ${target === "compact" ? "조밀" : "기본"} 모드로 전환되었습니다.`);
+      });
+    });
+    syncDensityButtonsFromDom();
 
     document.getElementById("slTzInput")?.addEventListener("input", () => {
       syncGeneralDerived();
@@ -1734,7 +1808,7 @@
       if (!testBtn) return;
       runWithSubmitLock(testBtn, async () => {
         const ch = testBtn.getAttribute("data-sl-webhook-test") || "Webhook";
-        const ts = nowTime();
+        const ts = `${nowTime()} KST`;
         const urlId = testBtn.getAttribute("data-sl-url-target");
         const urlEl = urlId ? document.getElementById(urlId) : null;
         const testUrl = urlEl?.getAttribute("data-revealed") || urlEl?.getAttribute("data-masked") || "";
@@ -1816,7 +1890,7 @@
     webhookProbeBtn?.addEventListener("click", () => runWithSubmitLock(webhookProbeBtn, async () => {
       const rawUrl = (document.getElementById("slWebhookProbeInput")?.value || "").trim();
       const resEl = document.getElementById("slWebhookLastResult");
-      const ts = nowTime();
+      const ts = `${nowTime()} KST`;
       if (!rawUrl) {
         if (resEl) {
           resEl.classList.add("sl-hint-err");

@@ -1,0 +1,40 @@
+<section class="panel-view" data-panel-id="automation-blueprints" data-hub-root="workflow-builder" data-panel-title="자동화 템플릿" data-panel-summary="반복 운영 패턴에서 도출된 자동화 템플릿 · 승격 후보 카탈로그, 격리 프로필 및 추정 비용 확인" hidden>
+  <div class="gov-note-bar" style="margin-bottom:10px">
+    <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-human)"></span><strong>모의 실행 (Shadow) 기본 경계</strong><span class="cell-muted">· 모든 신규 자동화 템플릿은 격리 프로필 검증과 담당자 승인 전까지 실제 리소스를 변경하지 않습니다</span></span>
+  </div>
+  <section class="surface-card" aria-label="자동화 템플릿 카탈로그">
+    <div class="card-head">
+      <div>
+        <h3 class="card-title">자동화 템플릿 카탈로그</h3>
+        <p class="card-desc">반복 운영 패턴에서 도출된 승격 후보 템플릿의 적용 범위, 격리 프로필, 허용 도구 및 추정 비용을 확인합니다.</p>
+      </div>
+      <div class="toolbar-inline">
+        <button type="button" class="cs-btn cs-btn-sm" id="govBpChecklistBtn" aria-label="자동화 템플릿 초안 검토 항목을 운영 체크리스트에 추가">초안 체크리스트 추가</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="govBpExportJsonlBtn" aria-label="자동화 템플릿 카탈로그 JSONL 내보내기">JSONL</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-jump-panel="workflow-builder">자동화 편집기에서 열기</button>
+        <a class="cs-btn cs-btn-sm" href="/operations/workflow-apps">자동화 실행 보드 보기 →</a>
+      </div>
+    </div>
+    <div class="gov-bp-toolbar" role="search" aria-label="자동화 템플릿 검색 및 상태 필터">
+      <div class="gov-bp-filter-controls">
+        <div class="search-wrap" style="min-width:240px;flex:1 1 260px;max-width:380px">
+          <input type="search" class="cs-input" id="govBpSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="템플릿 ID, 제목, 적용 범위, 허용 도구 검색" aria-label="자동화 템플릿 검색">
+        </div>
+        <select class="cs-select" id="govBpStateFilter" aria-label="자동화 템플릿 상태 필터">
+          <option value="all" selected>상태: 전체</option>
+          <option value="materialized">승격 완료</option>
+          <option value="draft">초안 · 모의 실행</option>
+        </select>
+      </div>
+      <div class="toolbar-inline" style="gap:8px;flex-wrap:wrap">
+        <div class="gov-bp-state-counts" id="govBpStateCounts" aria-label="자동화 템플릿 상태별 건수">
+          <span class="gov-bp-count-pill"><span>전체</span><strong id="govBpCountAll">—</strong></span>
+          <span class="gov-bp-count-pill"><span class="cs-dot" style="background:var(--sig-live)"></span><span>승격 완료</span><strong id="govBpCountPromoted">—</strong></span>
+          <span class="gov-bp-count-pill"><span class="cs-dot" style="background:var(--sig-sre)"></span><span>초안 · 모의 실행</span><strong id="govBpCountDraft">—</strong></span>
+        </div>
+        <span class="gov-bp-count-meta cell-muted" id="govBpCountMeta" aria-live="polite">실측 확인 중...</span>
+      </div>
+    </div>
+    <div class="gov-bp-grid" id="govBpCardGrid" aria-live="polite"></div>
+  </section>
+</section>

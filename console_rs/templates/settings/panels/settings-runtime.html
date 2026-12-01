@@ -6,6 +6,9 @@
                     <p class="card-desc">헌법 불변식은 잠금 보호되며, 일반 한도는 자동 저장되고 고영향 정책 변경 시 인라인 위험 확인 후 저장됩니다.</p>
                   </div>
                   <div class="toolbar-inline">
+                    <button type="button" class="cs-btn cs-btn-sm" id="slRuntimeCopyMdBtn" aria-label="운영 정책 마크다운 요약 복사">정책 요약 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slRuntimeScratchpadBtn" aria-label="운영 정책 요약을 메모장에 추가">메모장에 스냅샷 추가</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slRuntimeAddChecklistBtn" aria-label="안전 정책 검토 항목 체크리스트 추가">정책 검토 체크리스트 추가</button>
                     <span class="sl-scope-meta" id="slRuntimeAutoSaveState" data-sl-autosave-status aria-live="polite">일반 항목 자동 저장</span>
                     <span class="cs-badge tone-human" id="slRuntimeRevBadge"><span class="cs-dot"></span>rev #42 · 정책 우회 0건</span>
                   </div>
@@ -30,6 +33,24 @@
                       <option value="single-operator-prod">단일 운영자 운영 모드 (비승인 차단 유지)</option>
                       <option value="strict-readonly">엄격 조회 전용 (모든 변경 차단)</option>
                     </select>
+                  </div>
+                  <div class="sl-risk-checklist" id="slRuntimeRiskChecklist" role="region" aria-label="자율성 프로필 위험도 확인 체크리스트" hidden>
+                    <div class="card-head">
+                      <strong id="slRuntimeRiskTitle">자율성 프로필 변경 · 위험도 및 안전 경계 확인</strong>
+                      <span class="cs-badge tone-sre" id="slRuntimeRiskBadge"><span class="cs-dot"></span>고영향 변경 확인 필요</span>
+                    </div>
+                    <p class="wb-item-sub" id="slRuntimeRiskDesc">프로필을 변경해도 7대 안전장치, 승인자≠실행자 분리, 침묵 자동 거부 불변식은 해제되지 않습니다.</p>
+                    <div class="sl-runtime-diff" id="slRuntimeAutonomyDiff" role="status" aria-live="polite" hidden>
+                      <span class="sl-scope-meta">변경 전/후 Diff:</span>
+                      <code class="cs-inline-code" id="slRuntimeDiffBefore">multi-operator-shadow</code>
+                      <span aria-hidden="true">→</span>
+                      <code class="cs-inline-code" id="slRuntimeDiffAfter">multi-operator-shadow</code>
+                    </div>
+                    <div class="sl-risk-checks">
+                      <label class="sl-risk-check-item"><input type="checkbox" data-sl-risk-check="safeguards"><span>7대 안전장치(중단 조건·롤백·영향 한도·사전검증·잠금·멱등키·2단계 감사) 유지 확인</span></label>
+                      <label class="sl-risk-check-item"><input type="checkbox" data-sl-risk-check="separation"><span>승인자 신원과 실행자 신원 분리 및 비승인(A4) 자동 거부 경계 확인</span></label>
+                      <label class="sl-risk-check-item"><input type="checkbox" data-sl-risk-check="audit"><span>변경 사항이 운영 감사 이력에 영구 기록됨을 확인</span></label>
+                    </div>
                   </div>
                   <div class="settings-row" data-sl-item-id="policy:approval-expiry">
                     <div><strong>승인 요청 만료 시간 (고영향 변경)</strong><div class="wb-item-sub">지정 시간 내 응답이 없으면 요청이 자동 취소되며 어떤 변경도 실행되지 않습니다.</div></div>

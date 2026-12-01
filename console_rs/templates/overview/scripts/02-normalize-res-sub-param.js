@@ -206,10 +206,31 @@
       globalSub?.addEventListener("change", () => applySubFilter(globalSub.value));
       resSub?.addEventListener("change", () => applySubFilter(resSub.value));
 
+      function syncResTypeChips() {
+        const cur = resState.type || "all";
+        document.querySelectorAll("#ovResTypeChips [data-res-type-chip]").forEach((btn) => {
+          const on = (btn.getAttribute("data-res-type-chip") || "all") === cur;
+          btn.classList.toggle("is-active", on);
+          btn.setAttribute("aria-pressed", String(on));
+        });
+      }
       document.getElementById("ovResTypeFilter")?.addEventListener("change", (ev) => {
         resState.type = ev.target.value;
+        syncResTypeChips();
         syncResFiltersToUrl();
         triggerLiveResourceRefresh(true);
+      });
+      document.querySelectorAll("#ovResTypeChips [data-res-type-chip]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextType = btn.getAttribute("data-res-type-chip") || "all";
+          resState.type = nextType;
+          const tSel = document.getElementById("ovResTypeFilter");
+          if (tSel) ensureSelectValue(tSel, nextType, "유형");
+          syncResTypeChips();
+          updateResActiveFilterChip();
+          syncResFiltersToUrl();
+          triggerLiveResourceRefresh(true);
+        });
       });
       document.getElementById("ovResStatusFilter")?.addEventListener("change", (ev) => {
         resState.status = normalizeResStatusParam(ev.target.value);
@@ -370,10 +391,16 @@
         renderResourceViews();
         if (window.fdaiShowToast) window.fdaiShowToast("모든 리소스 그룹을 접었습니다.");
       });
-      document.getElementById("ovResCsvBtn")?.addEventListener("click", () => {
+      function exportOverviewResourcesCsv() {
+        const filename = `fdai-resources-${resState.lens || "resource"}.csv`;
         const tbl = document.getElementById("tbl-ov-resources");
+        if (tbl && typeof window.fdaiExportTableCsv === "function") {
+          window.fdaiExportTableCsv(tbl, filename);
+          if (window.fdaiShowToast) window.fdaiShowToast("현재 리소스 목록을 CSV로 저장했습니다.");
+          return;
+        }
         if (tbl && window.fdaiV4Table?.exportCsv) {
-          window.fdaiV4Table.exportCsv(tbl, `fdai-resources-${resState.lens || "resource"}.csv`);
+          window.fdaiV4Table.exportCsv(tbl, filename);
           if (window.fdaiShowToast) window.fdaiShowToast("현재 리소스 목록을 CSV로 저장했습니다.");
           return;
         }
@@ -394,12 +421,71 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `fdai-resources-${resState.lens || "resource"}.csv`;
+        a.download = filename;
         document.body.appendChild(a);
         a.click();
         a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         if (window.fdaiShowToast) window.fdaiShowToast(`리소스 ${items.length}건을 CSV로 내보냈습니다.`);
+      }
+      document.getElementById("ovResCsvBtn")?.addEventListener("click", exportOverviewResourcesCsv);
+      document.getElementById("ovResCsvQuickBtn")?.addEventListener("click", exportOverviewResourcesCsv);
+      document.getElementById("ovResEmptyResetBtn")?.addEventListener("click", resetResourceFiltersWithUndo);
+
+      /* Wave 2: Shared safe JSON copy helper (fdaiCopyJson preferred, clipboard fallback) */
+      function ovCopyJsonSafe(payload, label) {
+        if (typeof window.fdaiCopyJson === "function") {
+          window.fdaiCopyJson(payload, label);
+          return;
+        }
+        const text = JSON.stringify(payload, null, 2);
+        if (typeof window.fdaiCopyText === "function") {
+          window.fdaiCopyText(text, label);
+          return;
+        }
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(text).then(() => {
+            if (window.fdaiShowToast) window.fdaiShowToast(`${label} 복사 완료`);
+          }).catch((_e) => { window.__fdaiReportDiag?.("overview", _e); });
+        }
+      }
+
+      /* W2-023: dashboard-v2 summary JSON safe copy */
+      document.getElementById("ovResCopyJsonBtn")?.addEventListener("click", () => {
+        const items = activeResourceList();
+        ovCopyJsonSafe({
+          panel: "dashboard-v2",
+          mode: isLiveModeActive() ? "live" : "sample",
+          filters: { sub: resState.sub, type: resState.type, status: resState.status, lens: resState.lens, query: resState.query || "" },
+          shown_count: items.length,
+          total_count: isLiveModeActive() ? (liveResState.totalCount || 0) : 2213,
+          sample_resources: items.slice(0, 10).map((r) => ({ name: r.name || r.id, type: r.resource_type || r.type, sub: r.sub, status: r.statusLabel })),
+        }, "리소스 현황 요약 JSON");
+      });
+
+      /* W2-024: operating-outcomes snapshot JSON copy & period comparison badge */
+      document.getElementById("ovOutCopyJsonBtn")?.addEventListener("click", () => {
+        const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
+        ovCopyJsonSafe({
+          panel: "operating-outcomes",
+          mode: isLiveModeActive() ? "live" : "sample",
+          period: getTxt("ovOutKpiPeriodTag"),
+          detected: getTxt("ovOutKpiDetected"),
+          key_alerts: getTxt("ovOutKpiAlerts"),
+          noise_suppression: getTxt("ovOutKpiSuppress"),
+          precision: getTxt("ovOutKpiPrecision"),
+          autonomous_resolved: getTxt("ovOutKpiAuto"),
+        }, "운영 성과 스냅샷 JSON");
+      });
+      document.querySelectorAll("#ovOutcomePeriodGroup [data-out-period]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const p = btn.getAttribute("data-out-period") || "30d";
+          const b = document.getElementById("ovOutPeriodCompareBadge");
+          if (b) {
+            const pKo = p === "1d" ? "1일" : p === "7d" ? "7일" : p === "90d" ? "90일" : "30일";
+            setBadgeWithDot(b, "cs-badge tone-live", `${pKo} 기준 · 이전 기간 대비 추적`);
+          }
+        });
       });
 
       /* 3. Operating Outcomes: Detection & Core-Alert-First (1d / 7d / 30d / 90d) */
@@ -985,6 +1071,616 @@
         });
       });
 
+      /* C100-031: Verticals card sort toggle (risk / name) & empty state sync */
+      const VERT_RISK_ORDER = { resilience: 3, "change-safety": 2, "cost-governance": 1 };
+      function sortVerticalCards(mode) {
+        const wrap = document.getElementById("ovVerticalCards");
+        if (!wrap) return;
+        const cards = Array.from(wrap.querySelectorAll("[data-vert-key]"));
+        cards.sort((a, b) => {
+          if (mode === "name") {
+            const na = (a.querySelector("strong")?.textContent || "").replace(/^\d+\.\s*/, "");
+            const nb = (b.querySelector("strong")?.textContent || "").replace(/^\d+\.\s*/, "");
+            return na.localeCompare(nb, "ko");
+          }
+          const ka = a.getAttribute("data-vert-key") || "";
+          const kb = b.getAttribute("data-vert-key") || "";
+          return (VERT_RISK_ORDER[kb] || 0) - (VERT_RISK_ORDER[ka] || 0);
+        });
+        const frag = document.createDocumentFragment();
+        cards.forEach((c) => frag.appendChild(c));
+        wrap.appendChild(frag);
+        document.querySelectorAll("#ovVertSortGroup [data-vert-sort]").forEach((b) => {
+          const on = (b.getAttribute("data-vert-sort") || "risk") === mode;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set({ vsort: mode !== "risk" ? mode : null });
+        }
+      }
+      document.querySelectorAll("#ovVertSortGroup [data-vert-sort]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          sortVerticalCards(btn.getAttribute("data-vert-sort") || "risk");
+        });
+      });
+
+      /* W2-026: Verticals domain filter chips (all/ops/security/cost) + FdaiUrlState sync */
+      const VERT_DOMAIN_MAP = {
+        all: ["resilience", "change-safety", "cost-governance"],
+        ops: ["resilience"],
+        security: ["change-safety"],
+        cost: ["cost-governance"],
+      };
+      function applyVerticalDomainFilter(dom, opts) {
+        const key = VERT_DOMAIN_MAP[dom] ? dom : "all";
+        const allowed = VERT_DOMAIN_MAP[key];
+        document.querySelectorAll("#ovVertDomainChips [data-vert-domain]").forEach((b) => {
+          const on = (b.getAttribute("data-vert-domain") || "all") === key;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        let visibleCards = 0;
+        document.querySelectorAll("#ovVerticalCards [data-vert-key]").forEach((card) => {
+          const vk = card.getAttribute("data-vert-key") || "";
+          const show = allowed.includes(vk);
+          card.hidden = !show;
+          if (show) visibleCards += 1;
+        });
+        const emptyBox = document.getElementById("ovVertEmptyState");
+        if (emptyBox) emptyBox.hidden = visibleCards > 0;
+        if (!(opts && opts.fromUrl) && window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set({ vdom: key !== "all" ? key : null });
+        }
+      }
+      document.querySelectorAll("#ovVertDomainChips [data-vert-domain]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          applyVerticalDomainFilter(btn.getAttribute("data-vert-domain") || "all");
+        });
+      });
+
+      /* W2-027: Cost Governance Spend sort toggle (amount/name) + currency normalization */
+      function sortCostSpendRows(mode) {
+        const list = document.getElementById("ovSpendList");
+        if (!list) return;
+        const rows = Array.from(list.querySelectorAll(".ov-spend-row"));
+        const parseNum = (txt) => {
+          const m = String(txt || "").replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+          return m ? Number(m[0]) : -1;
+        };
+        rows.sort((a, b) => {
+          if (mode === "name") {
+            const na = (a.querySelector("span:first-child")?.textContent || "").trim();
+            const nb = (b.querySelector("span:first-child")?.textContent || "").trim();
+            return na.localeCompare(nb, "ko");
+          }
+          const va = parseNum(a.querySelector(".ov-bar-val")?.textContent);
+          const vb = parseNum(b.querySelector(".ov-bar-val")?.textContent);
+          return vb - va;
+        });
+        const frag = document.createDocumentFragment();
+        rows.forEach((r) => {
+          const valEl = r.querySelector(".ov-bar-val");
+          if (valEl && !valEl.textContent.trim()) valEl.textContent = "미측정";
+          frag.appendChild(r);
+        });
+        list.replaceChildren(frag);
+        document.querySelectorAll("#ovCostSpendSortGroup [data-cost-sort]").forEach((b) => {
+          const on = (b.getAttribute("data-cost-sort") || "amount") === mode;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+      }
+      document.querySelectorAll("#ovCostSpendSortGroup [data-cost-sort]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          sortCostSpendRows(btn.getAttribute("data-cost-sort") || "amount");
+        });
+      });
+
+      /* W2-028: LLM Cost summary JSON copy */
+      document.getElementById("ovLlmCopyJsonBtn")?.addEventListener("click", () => {
+        const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
+        ovCopyJsonSafe({
+          panel: "llm-cost",
+          mode: isLiveModeActive() ? "live" : "sample",
+          range: activeLlmRange,
+          t0_share: getTxt("ovLlmKpiT0"),
+          daily_estimated_cost: getTxt("ovLlmKpiCost"),
+          cache_hit_rate: getTxt("ovLlmKpiCache"),
+          budget_status: getTxt("ovLlmBudgetWarnBadge"),
+          tiers: {
+            T0: getTxt("ovLlmTierT0"),
+            T1: getTxt("ovLlmTierT1"),
+            T2: getTxt("ovLlmTierT2"),
+          },
+        }, "AI 모델 비용 요약 JSON");
+      });
+
+      /* W3-022: Save current dashboard/overview view via fdaiSavedViews */
+      document.getElementById("ovSaveViewBtn")?.addEventListener("click", () => {
+        const panel = resolveActivePanelId();
+        const sub = resState.sub && resState.sub !== "all" ? resState.sub : "전체 구독";
+        const win = activeDashWindow || "15m";
+        const defaultName = `${panel} · ${win} · ${sub}`;
+        if (window.fdaiSavedViews && typeof window.fdaiSavedViews.save === "function") {
+          window.fdaiSavedViews.save(defaultName);
+        } else {
+          try {
+            const key = "fdai_overview_saved_views_v1";
+            const list = JSON.parse(window.localStorage.getItem(key) || "[]");
+            list.unshift({ name: defaultName, url: location.pathname + location.search, savedAt: new Date().toISOString() });
+            window.localStorage.setItem(key, JSON.stringify(list.slice(0, 20)));
+            if (window.fdaiShowToast) window.fdaiShowToast(`보기 저장 완료: ${defaultName}`);
+          } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
+        }
+        if (typeof window.fdaiPushActivity === "function") {
+          window.fdaiPushActivity("전체 현황 보기 저장", defaultName, location.pathname + location.search);
+        }
+      });
+
+      /* W3-025: Operating Outcomes Markdown summary copy */
+      document.getElementById("ovOutCopyMdBtn")?.addEventListener("click", () => {
+        const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
+        const md = [
+          `## FDAI 운영 성과 요약 (${getTxt("ovOutKpiPeriodTag")})`,
+          `- 규칙 탐지 문제: **${getTxt("ovOutKpiDetected")}** (${getTxt("ovOutKpiBreakdown")})`,
+          `- 사람에게 보낸 핵심 알림: **${getTxt("ovOutKpiAlerts")}** (${getTxt("ovOutKpiSuppress")})`,
+          `- 핵심 알림 정밀도: **${getTxt("ovOutKpiPrecision")}** (${getTxt("ovOutKpiPrecMeta")})`,
+          `- 자율 해결 (권한 부여 범위): **${getTxt("ovOutKpiAuto")}**`,
+        ].join("\n");
+        if (typeof window.fdaiCopyText === "function") {
+          window.fdaiCopyText(md, "운영 성과 마크다운 요약");
+        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(md).then(() => {
+            if (window.fdaiShowToast) window.fdaiShowToast("운영 성과 마크다운 요약 복사 완료");
+          }).catch((_e) => { window.__fdaiReportDiag?.("overview", _e); });
+        }
+      });
+
+      /* W3-026: Control-Assurance guard search + Esc reset */
+      const ctrlSearchInp = document.getElementById("ovCtrlGuardSearch");
+      const ctrlSearchClr = document.getElementById("ovCtrlGuardSearchClear");
+      function filterControlGuards(rawQ) {
+        const q = String(rawQ || "").trim().toLowerCase();
+        if (ctrlSearchClr) ctrlSearchClr.hidden = !q;
+        let visible = 0;
+        document.querySelectorAll('.panel-view[data-panel-id="control-assurance"] .ov-guard-row').forEach((row) => {
+          const txt = (row.textContent || "").toLowerCase();
+          const code = (row.getAttribute("data-guard-code") || "").toLowerCase();
+          const show = !q || txt.includes(q) || code.includes(q);
+          row.hidden = !show;
+          if (show) {
+            visible += 1;
+            if (q && typeof window.fdaiHighlightText === "function") window.fdaiHighlightText(row, q);
+          }
+        });
+        const meta = document.getElementById("ovCtrlGuardMeta");
+        if (meta && q) {
+          setInlineStatus(meta, visible > 0 ? "live" : "sre", `검색 결과 ${visible}건`);
+        }
+      }
+      ctrlSearchInp?.addEventListener("input", (ev) => filterControlGuards(ev.target.value));
+      ctrlSearchInp?.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          ctrlSearchInp.value = "";
+          filterControlGuards("");
+        }
+      });
+      ctrlSearchClr?.addEventListener("click", () => {
+        if (ctrlSearchInp) { ctrlSearchInp.value = ""; ctrlSearchInp.focus(); }
+        filterControlGuards("");
+      });
+
+      /* W3-027: Verticals selected detail JSON safe copy + fdaiPushActivity */
+      document.getElementById("ovVertCopyJsonBtn")?.addEventListener("click", () => {
+        const title = (document.getElementById("ovVertDetailTitle")?.textContent || "").trim();
+        const desc = (document.getElementById("ovVertDetailDesc")?.textContent || "").trim();
+        const metrics = Array.from(document.querySelectorAll("#ovVertMetricStrip .ov-fin-metric")).map((el) => ({
+          label: (el.querySelector("span")?.textContent || "").trim(),
+          value: (el.querySelector("strong")?.textContent || "").trim() || "미측정",
+        }));
+        ovCopyJsonSafe({
+          panel: "verticals",
+          vertical: activeVerticalKey,
+          title,
+          description: desc,
+          metrics,
+        }, "영역별 성과 상세 JSON");
+        if (typeof window.fdaiPushActivity === "function") {
+          window.fdaiPushActivity("영역별 성과 상세 복사", `${activeVerticalKey} · ${title}`, location.pathname + location.search);
+        }
+      });
+
+      /* W3-028: Cost Governance anomaly-only quick filter chip */
+      let costAnomalyOnly = false;
+      document.getElementById("ovCostAnomalyChip")?.addEventListener("click", (ev) => {
+        const btn = ev.currentTarget;
+        costAnomalyOnly = !costAnomalyOnly;
+        btn.classList.toggle("is-active", costAnomalyOnly);
+        btn.setAttribute("aria-pressed", String(costAnomalyOnly));
+        document.querySelectorAll('.panel-view[data-panel-id="cost-governance"] .kanban-card').forEach((card) => {
+          const isAnomaly = Boolean(card.querySelector(".tone-sre, .tone-human, .tone-sec"));
+          card.hidden = costAnomalyOnly && !isAnomaly;
+        });
+        document.querySelectorAll("#tbl-cost-eff tbody tr:not(.empty-row)").forEach((tr) => {
+          const tone = tr.getAttribute("data-row-tone") || "";
+          const isAnomaly = tone === "sre" || tone === "human" || tone === "sec";
+          tr.hidden = costAnomalyOnly && !isAnomaly;
+        });
+      });
+
+      /* W3-029: LLM Cost table column picker + search highlight */
+      const llmTblInit = document.getElementById("tbl-llm-models");
+      if (llmTblInit && typeof window.fdaiAttachColumnPicker === "function") {
+        window.fdaiAttachColumnPicker(llmTblInit, "overview:llm-models");
+      }
+      document.querySelector('[data-table-search="tbl-llm-models"]')?.addEventListener("input", (ev) => {
+        const q = String(ev.target.value || "").trim();
+        const tbody = document.querySelector("#tbl-llm-models tbody");
+        if (tbody && q && typeof window.fdaiHighlightText === "function") {
+          window.requestAnimationFrame(() => window.fdaiHighlightText(tbody, q));
+        }
+      });
+
+      /* Wave 4: Shared JSONL export helper (fdaiExportJsonl preferred, Blob fallback) */
+      function ovExportJsonlSafe(rows, filename) {
+        const list = Array.isArray(rows) ? rows : [];
+        if (typeof window.fdaiExportJsonl === "function") {
+          window.fdaiExportJsonl(list, filename);
+          return;
+        }
+        const text = list.map((r) => JSON.stringify(r)).join("\n") + (list.length ? "\n" : "");
+        const blob = new Blob([text], { type: "application/x-ndjson;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (window.fdaiShowToast) window.fdaiShowToast(`${filename} (${list.length}건) 내보내기 완료`);
+      }
+
+      /* W4-023: Executive Brief export button */
+      document.getElementById("ovExecBriefBtn")?.addEventListener("click", () => {
+        if (typeof window.fdaiExportExecutiveBrief === "function") {
+          window.fdaiExportExecutiveBrief();
+          return;
+        }
+        const panel = resolveActivePanelId();
+        const sub = resState.sub && resState.sub !== "all" ? resState.sub : "전체 구독";
+        const brief = `# FDAI Executive Brief (${panel})\n- Scope: ${sub}\n- Mode: ${isLiveModeActive() ? "Live" : "Sample"}\n- Captured: ${new Date().toISOString()}`;
+        if (typeof window.fdaiCopyText === "function") window.fdaiCopyText(brief, "Executive Brief");
+      });
+
+      /* W4-024: dashboard-v2 JSONL export */
+      document.getElementById("ovResJsonlBtn")?.addEventListener("click", () => {
+        const items = activeResourceList().map((r) => ({
+          id: r.id || r.name || "",
+          name: r.name || r.id || "",
+          type: r.resource_type || r.type || "",
+          subscription: r.sub || "",
+          resource_group: r.rg || "",
+          lens: resState.lens || "resource",
+          axis_state: humanizeResourceAxis(resState.lens, r),
+          status: r.statusLabel || r.status || "미측정",
+        }));
+        ovExportJsonlSafe(items, `fdai-resources-${resState.lens || "resource"}.jsonl`);
+      });
+
+      /* W4-027: control-assurance unmet-only quick filter chip */
+      let ctrlUnmetOnly = false;
+      document.getElementById("ovCtrlUnmetChip")?.addEventListener("click", (ev) => {
+        const btn = ev.currentTarget;
+        ctrlUnmetOnly = !ctrlUnmetOnly;
+        btn.classList.toggle("is-active", ctrlUnmetOnly);
+        btn.setAttribute("aria-pressed", String(ctrlUnmetOnly));
+        let visible = 0;
+        document.querySelectorAll('.panel-view[data-panel-id="control-assurance"] .ov-guard-row').forEach((row) => {
+          const isUnmet = row.classList.contains("is-unmeasured") || Boolean(row.querySelector(".tone-sre, .tone-sec, .tone-human"));
+          const show = !ctrlUnmetOnly || isUnmet;
+          row.hidden = !show;
+          if (show) visible += 1;
+        });
+        const meta = document.getElementById("ovCtrlGuardMeta");
+        if (meta) {
+          setInlineStatus(meta, ctrlUnmetOnly ? "sre" : "live", ctrlUnmetOnly ? `미충족·주의 ${visible}건` : "전체 가드 표시");
+        }
+      });
+
+      /* W4-028: verticals comparison Markdown summary copy */
+      document.getElementById("ovVertCopyMdBtn")?.addEventListener("click", () => {
+        const rows = Array.from(document.querySelectorAll("#tbl-ov-verticals tbody tr:not(.empty-row)"));
+        const mdLines = ["| 운영 영역 | 관측 이벤트 | 자동 해결 | 자동률 | 미해결 리스크 | 월간 절감 |", "|---|---:|---:|---:|---:|---:|"];
+        rows.forEach((tr) => {
+          const cells = Array.from(tr.querySelectorAll("td")).slice(0, 6).map((td) => (td.textContent || "").trim() || "미측정");
+          if (cells.length) mdLines.push(`| ${cells.join(" | ")} |`);
+        });
+        const md = mdLines.join("\n");
+        if (typeof window.fdaiCopyText === "function") {
+          window.fdaiCopyText(md, "영역별 비교 마크다운");
+        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(md).then(() => {
+            if (window.fdaiShowToast) window.fdaiShowToast("영역별 비교 마크다운 복사 완료");
+          }).catch((_e) => { window.__fdaiReportDiag?.("overview", _e); });
+        }
+      });
+
+      /* W4-029: cost-governance subscription spend JSONL export */
+      document.getElementById("ovCostSpendJsonlBtn")?.addEventListener("click", () => {
+        const subScope = document.getElementById("ovCostBudgetSelect")?.value || resState.sub || "all";
+        const rows = Array.from(document.querySelectorAll("#ovSpendList .ov-spend-row")).map((row) => ({
+          subscription: subScope,
+          service_group: (row.querySelector("span:first-child")?.textContent || "").trim() || "미분류",
+          amount: (row.querySelector(".ov-bar-val")?.textContent || "").trim() || "미측정",
+          mode: isLiveModeActive() ? "live" : "sample",
+        }));
+        ovExportJsonlSafe(rows.length ? rows : [{ subscription: subScope, service_group: "미수집", amount: "미측정" }], `fdai-cost-spend-${subScope}.jsonl`);
+      });
+
+      /* W4-030: llm-cost Executive Brief summary copy + table row keyboard accessibility */
+      document.getElementById("ovLlmBriefBtn")?.addEventListener("click", () => {
+        const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
+        const brief = [
+          `## AI 모델 비용 Executive Brief (${activeLlmRange})`,
+          `- T0 무토큰 처리율: **${getTxt("ovLlmKpiT0")}**`,
+          `- 일평균 모델 비용: **${getTxt("ovLlmKpiCost")}** (${getTxt("ovLlmBudgetWarnBadge")})`,
+          `- 프롬프트 캐시 적중률: **${getTxt("ovLlmKpiCache")}**`,
+          `- 계층 분배: T0(${getTxt("ovLlmTierT0")}) · T1(${getTxt("ovLlmTierT1")}) · T2(${getTxt("ovLlmTierT2")})`,
+        ].join("\n");
+        if (typeof window.fdaiCopyText === "function") {
+          window.fdaiCopyText(brief, "AI 모델 비용 Brief");
+        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(brief).then(() => {
+            if (window.fdaiShowToast) window.fdaiShowToast("AI 모델 비용 Brief 복사 완료");
+          }).catch((_e) => { window.__fdaiReportDiag?.("overview", _e); });
+        }
+      });
+      document.getElementById("tbl-llm-models")?.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        const tr = ev.target && ev.target.closest ? ev.target.closest("tbody tr:not(.empty-row)") : null;
+        if (!tr || ev.target.tagName === "BUTTON") return;
+        const btn = tr.querySelector("button[data-drawer-title]");
+        if (btn) {
+          ev.preventDefault();
+          btn.click();
+        }
+      });
+
+      /* W5-022: Dashboard/Overview scratchpad snapshot button */
+      function ovAppendScratchpad(title, summary) {
+        if (window.fdaiScratchpad && typeof window.fdaiScratchpad.appendSnapshot === "function") {
+          window.fdaiScratchpad.appendSnapshot(title, summary);
+        } else {
+          try {
+            const key = "fdai_operator_scratchpad_fallback_v1";
+            const prev = window.localStorage.getItem(key) || "";
+            window.localStorage.setItem(key, `${prev}\n[${new Date().toISOString()}] ${title}\n${summary}\n`);
+            if (window.fdaiShowToast) window.fdaiShowToast(`${title} 메모장 저장 완료`);
+          } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
+        }
+        if (typeof window.fdaiPushActivity === "function") {
+          window.fdaiPushActivity(title, summary.slice(0, 120), location.pathname + location.search);
+        }
+      }
+      document.getElementById("ovScratchpadBtn")?.addEventListener("click", () => {
+        const panel = resolveActivePanelId();
+        const sub = resState.sub && resState.sub !== "all" ? resState.sub : "전체 구독";
+        const kpis = Array.from(document.querySelectorAll('.panel-view[data-panel-id="dashboard"] .kpi-card')).map((c) => {
+          const lbl = (c.querySelector(".kpi-label")?.textContent || "").trim();
+          const val = (c.querySelector(".kpi-val")?.textContent || "").trim() || "미측정";
+          return `${lbl}: ${val}`;
+        }).join(" · ");
+        ovAppendScratchpad(`전체 현황 스냅샷 (${panel})`, `스코프: ${sub} | ${kpis || "대시보드 요약"}`);
+      });
+
+      /* W5-024: Operating Outcomes print view + activity log */
+      document.getElementById("ovOutPrintBtn")?.addEventListener("click", () => {
+        if (typeof window.fdaiPushActivity === "function") {
+          window.fdaiPushActivity("운영 성과 인쇄", (document.getElementById("ovOutKpiPeriodTag")?.textContent || "30일").trim(), location.pathname + location.search);
+        }
+        if (typeof window.fdaiPrintView === "function") {
+          window.fdaiPrintView();
+        } else if (typeof window.print === "function") {
+          window.print();
+        }
+      });
+
+      /* W5-025: Control-Assurance summary scratchpad snapshot */
+      document.getElementById("ovCtrlScratchpadBtn")?.addEventListener("click", () => {
+        const bannerTxt = (document.querySelector('.panel-view[data-panel-id="control-assurance"] .ov-banner strong')?.textContent || "").trim() || "안전 통제 현황";
+        const guards = Array.from(document.querySelectorAll('.panel-view[data-panel-id="control-assurance"] .ov-guard-row')).map((r) => {
+          const t = (r.querySelector(".ov-guard-title")?.textContent || "").trim();
+          const b = (r.querySelector(".cs-badge")?.textContent || "").trim() || "미측정";
+          return `${t}(${b})`;
+        }).join(", ");
+        ovAppendScratchpad("안전 통제 현황 요약", `${bannerTxt} | ${guards}`);
+      });
+
+      /* W5-026: Verticals card grid ArrowLeft/ArrowRight/Home/End keyboard focus navigation */
+      document.getElementById("ovVerticalCards")?.addEventListener("keydown", (ev) => {
+        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight" && ev.key !== "Home" && ev.key !== "End") return;
+        const cards = Array.from(document.querySelectorAll("#ovVerticalCards [data-vert-key]")).filter((c) => !c.hidden);
+        const idx = cards.indexOf(document.activeElement);
+        if (idx < 0 || !cards.length) return;
+        ev.preventDefault();
+        const nextIdx = ev.key === "Home" ? 0
+          : ev.key === "End" ? cards.length - 1
+            : ev.key === "ArrowRight" ? (idx + 1) % cards.length
+              : (idx - 1 + cards.length) % cards.length;
+        cards[nextIdx].focus();
+      });
+
+      /* W6-023: Dashboard Shift Handover (.md) download */
+      document.getElementById("ovShiftHandoverBtn")?.addEventListener("click", () => {
+        if (window.fdaiShiftHandover && typeof window.fdaiShiftHandover.download === "function") {
+          window.fdaiShiftHandover.download();
+        } else {
+          const panel = resolveActivePanelId();
+          const sub = resState.sub && resState.sub !== "all" ? resState.sub : "전체 구독";
+          const md = `# FDAI Shift Handover (${panel})\n- Scope: ${sub}\n- Time: ${ovFormatTimestamp(new Date().toISOString())}\n`;
+          const blob = new Blob([md], { type: "text/markdown;charset=utf-8;" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `fdai-shift-handover-${panel}.md`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          if (window.fdaiShowToast) window.fdaiShowToast("교대 핸드오버 (.md) 다운로드 완료");
+        }
+        if (typeof window.fdaiPushActivity === "function") {
+          window.fdaiPushActivity("교대 핸드오버 내보내기", resolveActivePanelId(), location.pathname + location.search);
+        }
+      });
+
+      /* W6-025: Operating Outcomes handover & scratchpad snapshot linkage */
+      document.getElementById("ovOutHandoverSnapBtn")?.addEventListener("click", () => {
+        const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
+        const summary = `기간 ${getTxt("ovOutKpiPeriodTag")} | 탐지 ${getTxt("ovOutKpiDetected")} · 핵심 알림 ${getTxt("ovOutKpiAlerts")} (${getTxt("ovOutKpiSuppress")}) · 정밀도 ${getTxt("ovOutKpiPrecision")} · 자율 해결 ${getTxt("ovOutKpiAuto")}`;
+        ovAppendScratchpad("운영 성과 핸드오버 스냅샷", summary);
+      });
+
+      /* Wave 7: Shared Runbook Checklist helper (fdaiRunbookChecklist.add preferred, fdai_* fallback) */
+      function ovAddChecklistItem(title, href) {
+        const targetHref = href || (location.pathname + location.search);
+        if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.add === "function") {
+          window.fdaiRunbookChecklist.add(title, targetHref);
+        } else {
+          try {
+            const key = "fdai_overview_checklist_fallback_v1";
+            const items = JSON.parse(window.localStorage.getItem(key) || "[]");
+            items.unshift({ title, href: targetHref, addedAt: new Date().toISOString() });
+            window.localStorage.setItem(key, JSON.stringify(items.slice(0, 50)));
+            if (window.fdaiShowToast) window.fdaiShowToast(`체크리스트 등록 완료: ${title}`);
+          } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
+        }
+        if (typeof window.fdaiPushActivity === "function") {
+          window.fdaiPushActivity("체크리스트 등록", title, targetHref);
+        }
+      }
+
+      /* W7-022: Dashboard War Room bar toggle */
+      document.getElementById("ovWarRoomBtn")?.addEventListener("click", (ev) => {
+        const btn = ev.currentTarget;
+        if (window.fdaiWarRoom && typeof window.fdaiWarRoom.toggle === "function") {
+          window.fdaiWarRoom.toggle();
+          const root = document.getElementById("fdaiShellRoot");
+          const active = root ? root.getAttribute("data-war-room") === "1" : btn.getAttribute("aria-pressed") !== "true";
+          btn.setAttribute("aria-pressed", String(active));
+          btn.classList.toggle("is-active", active);
+        } else {
+          const root = document.getElementById("fdaiShellRoot");
+          const next = !(root && root.getAttribute("data-war-room") === "1");
+          if (root) root.setAttribute("data-war-room", next ? "1" : "0");
+          btn.setAttribute("aria-pressed", String(next));
+          btn.classList.toggle("is-active", next);
+          if (window.fdaiShowToast) window.fdaiShowToast(next ? "워룸 바 활성화" : "워룸 바 해제");
+        }
+      });
+
+      /* W7-023: dashboard-v2 anomalous resource one-click checklist add */
+      document.getElementById("ovResChecklistBtn")?.addEventListener("click", () => {
+        const inspName = (document.getElementById("ovInspName")?.textContent || "").trim();
+        const inspBadge = (document.getElementById("ovInspBadge")?.textContent || "").trim();
+        const anomaly = activeResourceList().find((r) => r.status === "sre" || r.status === "sec" || r.status === "delayed");
+        const target = inspName || (anomaly && (anomaly.name || anomaly.id)) || "이상 리소스 점검";
+        ovAddChecklistItem(`[리소스] ${target}${inspBadge ? " (" + inspBadge + ")" : ""}`, "/overview/dashboard-v2");
+      });
+
+      /* W7-024: operating-outcomes under-target metric checklist add */
+      document.getElementById("ovOutChecklistBtn")?.addEventListener("click", () => {
+        const period = (document.getElementById("ovOutKpiPeriodTag")?.textContent || "30일").trim();
+        const prec = (document.getElementById("ovOutKpiPrecision")?.textContent || "미측정").trim();
+        const alerts = (document.getElementById("ovOutKpiAlerts")?.textContent || "미측정").trim();
+        ovAddChecklistItem(`[운영 성과] ${period} 핵심 알림 ${alerts} · 정밀도 ${prec} 점검`, "/overview/operating-outcomes");
+      });
+
+      /* W7-025: control-assurance unmet guard one-click checklist add */
+      document.getElementById("ovCtrlChecklistBtn")?.addEventListener("click", () => {
+        const unmetRows = Array.from(document.querySelectorAll('.panel-view[data-panel-id="control-assurance"] .ov-guard-row'))
+          .filter((r) => r.classList.contains("is-unmeasured") || r.querySelector(".tone-sre, .tone-sec, .tone-human"));
+        const firstTitle = unmetRows[0] ? (unmetRows[0].querySelector(".ov-guard-title")?.textContent || "").trim() : "안전 통제 가드 점검";
+        const suffix = unmetRows.length > 1 ? ` 외 ${unmetRows.length - 1}건` : "";
+        ovAddChecklistItem(`[안전 통제] ${firstTitle}${suffix}`, "/overview/control-assurance");
+      });
+
+      /* W7-026: verticals risk summary checklist & war-room linkage */
+      document.getElementById("ovVertChecklistBtn")?.addEventListener("click", () => {
+        const title = (document.getElementById("ovVertDetailTitle")?.textContent || activeVerticalKey).trim();
+        ovAddChecklistItem(`[영역 리스크] ${title} 미해결 리스크 점검`, `/overview/verticals?vertical=${encodeURIComponent(activeVerticalKey)}`);
+      });
+
+      /* W7-027: cost-governance cost spike item checklist add */
+      document.getElementById("ovCostChecklistBtn")?.addEventListener("click", () => {
+        const subScope = document.getElementById("ovCostBudgetSelect")?.value || resState.sub || "all";
+        const observed = (document.getElementById("ovCostObserved")?.textContent || "미측정").trim();
+        ovAddChecklistItem(`[비용 급증] ${subScope} 관측 비용(${observed}) · 유휴 절감 검토`, "/overview/cost-governance");
+      });
+      document.querySelector('[data-table-search="tbl-ov-verticals"]')?.addEventListener("input", () => {
+        window.requestAnimationFrame(() => {
+          const emptyRow = document.querySelector('[data-empty-row="tbl-ov-verticals"]');
+          const emptyBox = document.getElementById("ovVertEmptyState");
+          if (emptyBox && emptyRow) emptyBox.hidden = emptyRow.hidden;
+        });
+      });
+
+      /* C100-032: Cost Governance Spend CSV Export (with 미측정 explicit) */
+      document.getElementById("ovCostSpendCsvBtn")?.addEventListener("click", () => {
+        const rows = Array.from(document.querySelectorAll("#ovSpendList .ov-spend-row"));
+        const safe = window.fdaiV4Table?.csvSafeCell || csvSafeCell;
+        const subScope = document.getElementById("ovCostBudgetSelect")?.value || resState.sub || "all";
+        const lines = [["구독 범위", "서비스 그룹", "금액 / 규모", "통화 · 측정 상태"].map(safe).join(",")];
+        if (!rows.length) {
+          lines.push([subScope, "미수집", "미측정", "미측정"].map(safe).join(","));
+        } else {
+          rows.forEach((row) => {
+            const label = (row.querySelector("span:first-child")?.textContent || "").trim() || "미분류";
+            const val = (row.querySelector(".ov-bar-val")?.textContent || "").trim() || "미측정";
+            const hasCurrency = /[$₩€£]|USD|KRW/i.test(val);
+            lines.push([subScope, label, val, hasCurrency ? "측정됨" : "통화 미측정"].map(safe).join(","));
+          });
+        }
+        const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `fdai-cost-spend-${subScope}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (window.fdaiShowToast) window.fdaiShowToast("구독별 비용 내역을 CSV로 내보냈습니다.");
+      });
+
+      /* C100-033: LLM Cost T0/T1/T2 quick tier filter chips */
+      function applyLlmTierFilter(tier) {
+        const target = String(tier || "all").toUpperCase();
+        document.querySelectorAll("#ovLlmTierFilterGroup [data-llm-tier]").forEach((b) => {
+          const on = String(b.getAttribute("data-llm-tier") || "all").toUpperCase() === target;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        const tbody = document.querySelector("#tbl-llm-models tbody");
+        if (!tbody) return;
+        let visible = 0;
+        tbody.querySelectorAll("tr:not(.empty-row)").forEach((tr) => {
+          const rowTier = String(tr.getAttribute("data-llm-tier") || "").toUpperCase();
+          const show = target === "ALL" || rowTier === target;
+          tr.hidden = !show;
+          if (show) visible += 1;
+        });
+        const emptyRow = tbody.querySelector('[data-empty-row="tbl-llm-models"]');
+        if (emptyRow) emptyRow.hidden = visible > 0;
+      }
+      document.querySelectorAll("#ovLlmTierFilterGroup [data-llm-tier]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          applyLlmTierFilter(btn.getAttribute("data-llm-tier") || "all");
+        });
+      });
+
       /* 5. Cost Governance: 4 Surfaces + Budget Selector + Trend SVG */
       const COST_BUDGETS = {
         all: { title: "전체 구독 · 30일 비용 추이 및 월말 예산 예측", observed: "$42,800", forecast: "$48,600 (81%)", cand: "$4,820/월", ver: "$2,140/월", budget: 60000, pts: [28400, 31200, 34100, 37600, 40200, 42800], fcast: 48600 },
@@ -1336,10 +2032,14 @@
       let liveAbortCtrl = null;
 
       function fmtNum(v) {
-        return typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : "—";
+        if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+        if (typeof window.fdaiFormatNumber === "function") return window.fdaiFormatNumber(v);
+        return v.toLocaleString();
       }
 
       function fmtPct(v) {
-        return typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(1)}%` : "미측정";
+        if (typeof v !== "number" || !Number.isFinite(v)) return "미측정";
+        if (typeof window.fdaiFormatPercent === "function") return window.fdaiFormatPercent(v);
+        return `${v.toFixed(1)}%`;
       }
 

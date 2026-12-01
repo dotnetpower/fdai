@@ -64,7 +64,7 @@
     if (!opts || !opts.method || opts.method === "GET") {
       const prev = st.inFlight.get(key);
       if (prev) {
-        try { prev.abort(); } catch (_e) {}
+        try { prev.abort(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("advisor", _e); }
       }
     }
     const ctrl = new AbortController();
@@ -130,7 +130,7 @@
       const qs = sp.toString();
       const next = qs ? `${location.pathname}?${qs}` : location.pathname;
       history.replaceState(history.state, "", next);
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("advisor", _e); }
   }
 
   function hydrateFromUrl() {
@@ -442,12 +442,12 @@
                   : `<span class="adv-pill is-high">활성</span>`;
                 return `
                   <tr class="adv-click-row" data-adv-exp="${esc(inst.resource_id)}">
-                    <td onclick="event.stopPropagation();"><input type="checkbox" class="adv-shared-rcb" value="${esc(inst.resource_id)}" ${st.selectedResIds.has(inst.resource_id) ? "checked" : ""}></td>
+                    <td data-adv-stop-prop="1"><input type="checkbox" class="adv-shared-rcb" value="${esc(inst.resource_id)}" ${st.selectedResIds.has(inst.resource_id) ? "checked" : ""}></td>
                     <td><strong>${esc(inst.resource_name)}</strong><div style="font-size:12px;color:var(--cs-text-soft);">${esc(inst.resource_type)} · env:${esc(inst.environment)}</div></td>
                     <td>${badge}</td>
                     <td>${esc(inst.resource_group)} (${esc(inst.location)})</td>
                     <td><span class="adv-pill">${inst.neighbors_count}개</span></td>
-                    <td onclick="event.stopPropagation();"><button type="button" class="cs-btn cs-btn-sm" data-adv-sfix="${esc(inst.resource_id)}" ${st.reviewFixLoading ? "disabled" : ""} data-ut-title="단일 리소스 사전 검증 (읽기 전용)" data-ut-body="실제 Azure 리소스를 변경하지 않습니다. '${esc(inst.resource_name)}' 대상 7대 안전장치 검증 및 IaC Fix PR 초안을 생성합니다.">사전 검증</button></td>
+                    <td data-adv-stop-prop="1"><button type="button" class="cs-btn cs-btn-sm" data-adv-sfix="${esc(inst.resource_id)}" ${st.reviewFixLoading ? "disabled" : ""} data-ut-title="단일 리소스 사전 검증 (읽기 전용)" data-ut-body="실제 Azure 리소스를 변경하지 않습니다. '${esc(inst.resource_name)}' 대상 7대 안전장치 검증 및 IaC Fix PR 초안을 생성합니다.">사전 검증</button></td>
                   </tr>
                   ${exp ? `
                     <tr><td colspan="6" style="background:var(--cs-shade);">
@@ -794,7 +794,7 @@
     }
     const s = data.summary || {};
     const pills = (data.pillars || [])
-      .map((p) => `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" onclick="event.stopPropagation();"><span>${esc(p.label_ko)}</span><strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`)
+      .map((p) => `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" data-adv-stop-prop="1"><span>${esc(p.label_ko)}</span><strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`)
       .join(" ");
     const qw = (data.quick_wins || []).slice(0, railSlot ? 3 : 4);
     const shNote = data.service_health_status?.state === "not-measured"
@@ -827,7 +827,7 @@
           ? `${fullTitle} 실측 포스처 점수 ${scorePct}%${typeof activeCnt === "number" ? ` · 개선 권장 ${activeCnt}건` : ""}${typeof evalCnt === "number" ? ` (평가 ${evalCnt}건)` : ""}`
           : (bodyText || "연결된 실측 수집기가 없어 미측정 상태로 표시합니다 (0 대체 금지).");
         const tag = href ? "a" : "div";
-        const hrefAttr = href ? ` href="${href}" onclick="event.stopPropagation();"` : ` tabindex="0" role="note"`;
+        const hrefAttr = href ? ` href="${href}" data-adv-stop-prop="1"` : ` tabindex="0" role="note"`;
         return `<${tag} class="adv-ring-item${measured ? "" : " is-unmeasured"}"${hrefAttr} data-ut-title="${esc(fullTitle)}" data-ut-val="${esc(valText)}" data-ut-body="${esc(bodyText || defaultBody)}" data-ut-meta="${esc(metaText || (href ? "클릭하여 해당 필러 규칙 보기" : "미측정 항목 · 0 대체 금지"))}" data-ut-tone="${esc(tone || (measured ? (pct >= 70 ? "live" : pct >= 40 ? "auto" : "sre") : "auto"))}">
           <svg class="adv-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
             <circle cx="22" cy="22" r="16" fill="none" stroke="${measured ? "var(--cs-hairline-soft)" : "var(--cs-hairline)"}" stroke-width="${measured ? "3.2" : "1.6"}"${measured ? "" : ' stroke-dasharray="2.5 3.5" stroke-linecap="round"'} />
@@ -962,7 +962,7 @@
             <tbody>
               ${ranked.map((r) => `
                 <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
-                  <td onclick="event.stopPropagation();"><input type="checkbox" class="adv-vsim-cb" value="${esc(r.id)}" ${st.simSelected.has(r.id) ? "checked" : ""}></td>
+                  <td data-adv-stop-prop="1"><input type="checkbox" class="adv-vsim-cb" value="${esc(r.id)}" ${st.simSelected.has(r.id) ? "checked" : ""}></td>
                   <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
                   <td><span class="adv-pill">${esc(r.pillar_label_ko)}</span></td>
                   <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
@@ -1027,7 +1027,7 @@
     box.innerHTML = `
       <summary>
         <span>${panelId === "llm-cost" ? "LLM 용량 · 라우팅 최적화 권장사항" : `Advisor 비용 · 탄소 최적화 권장사항 (${items.length}건 · 추정 연 ${fmtUsd(k.total_yearly_savings_usd)} · ${k.total_yearly_carbon_kg_co2e ?? 0} kgCO2e)`}</span>
-        <span class="adv-inline-bar" onclick="event.stopPropagation();">
+        <span class="adv-inline-bar" data-adv-stop-prop="1">
           ${panelId === "cost-governance" ? `
             <select class="cs-select" id="advCostRiSel" aria-label="RI 약정 기간" style="height:28px;font-size:12px;">
               <option value="P3Y" ${st.riTerm === "P3Y" ? "selected" : ""}>RI/SP: 3년 (P3Y)</option>
@@ -1479,7 +1479,7 @@
     box.innerHTML = `
       <summary>
         <span>Advisor 정기 권장사항 다이제스트 (BriefingSubscription · ${(data.items || []).length}건)</span>
-        <span class="adv-inline-bar" onclick="event.stopPropagation();">
+        <span class="adv-inline-bar" data-adv-stop-prop="1">
           <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV 다운로드</a>
           <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=json">JSON 다운로드</a>
         </span>
@@ -1580,6 +1580,16 @@
       }, "adv_set_save");
       if (res?.ok) {
         box.querySelector("#advSetCfgMsg").textContent = `적용 완료 (저CPU ${res.config.low_cpu_threshold_p95}% · ${res.config.ri_term} · 세션 오버레이)`;
+      }
+    });
+  }
+
+  if (!window.__fdaiAdvStopPropWired) {
+    window.__fdaiAdvStopPropWired = true;
+    document.addEventListener("click", (e) => {
+      const t = e.target;
+      if (t instanceof Element && t.closest("[data-adv-stop-prop]")) {
+        e.stopPropagation();
       }
     });
   }

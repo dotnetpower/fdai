@@ -3,7 +3,7 @@
   <!-- Left Pane: Session Rail -->
   <aside class="cat-chat3-left" aria-label="대화 세션 목록 프리뷰">
     <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catChatNewBtn" style="width:100%;justify-content:center;">+ 새 대화</button>
-    <input type="search" class="cs-input" id="catChatSessionSearch" placeholder="세션 제목 · 키워드 검색 (⌘K)" aria-label="세션 검색 프리뷰" />
+    <input type="search" class="cs-input" id="catChatSessionSearch" placeholder="세션 제목 · 키워드 검색 (⌘K)" aria-label="세션 검색 프리뷰" / autocomplete="off" spellcheck="false">
     <div class="cat-chat3-pills" role="group" aria-label="세션 분류 필터">
       <button type="button" class="cat-pill-chip is-active" data-cat-chat-filter="all" aria-pressed="true">전체</button>
       <button type="button" class="cat-pill-chip" data-cat-chat-filter="user" aria-pressed="false">내 대화</button>
@@ -47,7 +47,7 @@
 
     <div class="cat-chat3-welcome">
       <div class="cat-chat3-brand">
-        <img src="/agent-icons/bragi.svg" alt="Bragi" width="22" height="22" />
+        <img src="/agent-icons/bragi.svg" alt="Bragi" width="22" height="22" / decoding="async" loading="lazy">
         <h4>무엇을 점검할까요?</h4>
       </div>
       <p class="cat-webgl-sub">실측 운영 원장을 바로 조회해 실시간으로 답변하고, 확인한 IQL 쿼리와 참고 자료를 투명하게 보여줍니다.</p>

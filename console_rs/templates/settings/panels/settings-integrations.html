@@ -1,12 +1,19 @@
-          <section class="panel-view" data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="A1 승인(Teams 양방향), A2/A4 알림(Slack·Webhook·Email), URL 마스킹/테스트 발송 및 이메일 미리보기" hidden>
-              <div class="settings-body" data-sl-form-panel="settings-integrations" data-sl-form-label="외부 연동 설정" data-sl-autosave="true">
+          <section class="panel-view" data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="A1 승인(Teams 양방향), A2/A4 알림(Slack·Webhook·Email), URL 마스킹/테스트 발송, 이메일 미리보기 및 알림 전송 이력" hidden>
+              <div class="settings-body sl-body-wide" data-sl-form-panel="settings-integrations" data-sl-form-label="외부 연동 설정" data-sl-autosave="true">
                 <div class="card-head">
                   <div>
                     <h3 class="card-title">외부 연동 · 전송 및 신뢰 경계 분리</h3>
                     <p class="card-desc">A1 승인(양방향 콜백)과 A2/A4 알림(단방향 웹훅·이메일)을 분리해 알림 정상을 승인 정상으로 오인하지 않습니다.</p>
                   </div>
-                  <span class="cs-status-inline tone-live" id="slIntegrationsBadge"><span class="cs-dot"></span>시크릿 콘솔 미노출</span>
+                  <div class="toolbar-inline">
+                    <div class="seg-group" role="tablist" aria-label="외부 연동 하위 탭" id="slIntSubtabs">
+                      <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-int-tab="channels">외부 채널 연동 설정</button>
+                      <button type="button" role="tab" class="seg-btn" aria-selected="false" data-int-tab="delivery">알림 전송 이력 · 브레이커</button>
+                    </div>
+                    <span class="cs-status-inline tone-live" id="slIntegrationsBadge"><span class="cs-dot"></span>시크릿 콘솔 미노출</span>
+                  </div>
                 </div>
+                <div data-int-tab-panel="channels">
                 <div class="sl-venue-strip" id="slIntegrationsDbSummary" role="status" aria-live="polite">
                   <div class="sl-venue-item"><span>도구 카탈로그 (MCP)</span><strong id="slIntMcpRev">버전 #0</strong></div>
                   <div class="sl-venue-item"><span>채널 연결</span><strong id="slIntChannelLinks">0건</strong></div>
@@ -15,7 +22,7 @@
                 </div>
                 <div class="settings-group" data-sl-item-id="integration:a1-teams-approval">
                   <div class="card-head">
-                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/key-vault.svg" alt=""><div><div class="insp-title">승인 전용 양방향 채널 · Microsoft Teams</div><p class="card-desc">운영 조치 승인 카드 발송과 서명 응답 수신 전용 채널입니다. 일반 알림 채널과 분리해 관리합니다.</p></div></div>
+                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/key-vault.svg" alt="" loading="lazy" decoding="async"><div><div class="insp-title">승인 전용 양방향 채널 · Microsoft Teams</div><p class="card-desc">운영 조치 승인 카드 발송과 서명 응답 수신 전용 채널입니다. 일반 알림 채널과 분리해 관리합니다.</p></div></div>
                     <span class="cs-status-inline tone-live" id="slA1StateBadge" data-ut-title="승인 전용 양방향 경계" data-ut-body="승인 응답 채널은 단방향 알림(웹훅·이메일)과 분리되어 있으며 서명 검증을 통과한 응답만 허용합니다." data-ut-tone="live"><span class="cs-dot"></span>양방향 연결 정상</span>
                   </div>
                   <div class="sl-2col-cards">
@@ -64,7 +71,7 @@
                     <div class="disc-body" style="display:grid;gap:8px">
                       <div class="wb-item-sub">HTTPS 공용 주소 여부와 사설 IP·내부망 우회(SSRF) 차단, 비밀 경로 마스킹 규칙을 사전 확인합니다.</div>
                       <div class="toolbar-inline" style="width:100%">
-                        <input type="url" class="cs-input" id="slWebhookProbeInput" style="flex:1 1 260px" placeholder="https://hooks.slack.com/services/..." aria-label="점검할 웹훅 URL">
+                        <input type="url" class="cs-input" id="slWebhookProbeInput" maxlength="200" style="flex:1 1 260px" placeholder="https://hooks.slack.com/services/..." aria-label="점검할 웹훅 URL">
                         <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slWebhookProbeBtn">경계 검증</button>
                       </div>
                     </div>
@@ -84,7 +91,7 @@
                       </div>
                     </fieldset>
                     <div id="slCustomEmailWrap" style="display:grid;gap:4px" hidden>
-                      <input type="email" class="cs-input" id="slCustomEmailInput" style="width:100%" value="sre-oncall@org.example" placeholder="예: oncall@company.com" aria-label="직접 지정 수신 이메일" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="sre-oncall@org.example">
+                      <input type="email" class="cs-input" id="slCustomEmailInput" maxlength="200" style="width:100%" value="sre-oncall@org.example" placeholder="예: oncall@company.com" aria-label="직접 지정 수신 이메일" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="sre-oncall@org.example">
                       <div class="wb-item-sub" id="slCustomEmailHint">수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다.</div>
                     </div>
                     <div class="card-head" style="margin-top:4px">
@@ -129,6 +136,69 @@ Action boundary: Notification only (approval required in Console)</pre>
                   <div class="toolbar-inline">
                     <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
                     <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>연동 설정 저장 요청</button>
+                  </div>
+                </div>
+                </div>
+
+                <div data-int-tab-panel="delivery" hidden>
+                  <div class="sl-prov-split">
+                    <div class="settings-group">
+                      <div class="card-head">
+                        <div>
+                          <div class="insp-title">채널별 전송 성공률 · 재시도 · 전송 실패 보관함(DLQ)</div>
+                          <p class="card-desc" id="slDelivFilterSummary">채널 버튼을 클릭하면 하단 전송 이력 테이블이 해당 채널로 필터링됩니다.</p>
+                        </div>
+                        <div class="sl-deliv-chips" id="slDelivChannelFilter" role="group" aria-label="전송 채널 필터">
+                          <button type="button" class="sl-deliv-chip is-active" aria-pressed="true" data-deliv-ch="all">전체 채널</button>
+                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Web">Web</button>
+                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Teams">Teams</button>
+                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Slack">Slack</button>
+                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Webhook">Webhook</button>
+                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Email">Email</button>
+                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="DLQ">DLQ (실패·재시도)</button>
+                          <span class="cs-badge tone-neutral" id="slDelivRetryDlqBadge"><span class="cs-dot"></span>재시도/DLQ: —</span>
+                          <input type="search" class="cs-input sl-inline-search" id="slDelivSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="전송 ID·항목 검색..." aria-label="알림 전송 이력 검색">
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivSaveViewBtn" aria-label="현재 알림 전송 이력 보기 저장">보기 저장</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivScratchpadBtn" aria-label="알림 전송 이력 스냅샷을 메모장에 추가">메모장에 스냅샷 추가</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivCopyJsonBtn" aria-label="알림 전송 이력 JSON 복사">JSON 복사</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivExportCsvBtn">CSV 내보내기</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivExportJsonlBtn" aria-label="알림 전송 이력 JSONL 내보내기">JSONL 내보내기</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivAddChecklistBtn" aria-label="DLQ 실패 건 복구 항목 체크리스트 추가">DLQ 복구 체크리스트 추가</button>
+                        </div>
+                      </div>
+                      <div id="slDelivRatioBars" class="sl-deliv-ratios"></div>
+                      <div class="table-wrap">
+                        <table class="cs-table" id="slDelivTable" aria-label="알림 전송 이력 표" data-sortable>
+                          <thead>
+                            <tr>
+                              <th scope="col" data-sort-key="id">전송 ID</th>
+                              <th scope="col" data-sort-key="channel">채널</th>
+                              <th scope="col" data-sort-key="target">연계 항목</th>
+                              <th scope="col" data-sort-key="status">상태 · 재시도</th>
+                              <th scope="col" data-sort-key="latency">지연</th>
+                              <th scope="col" data-sort-key="time">시각</th>
+                            </tr>
+                          </thead>
+                          <tbody id="slDelivTableBody"></tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div class="sl-prov-side-col">
+                      <div class="settings-group" aria-label="서킷 브레이커 및 지연 지표">
+                        <div class="card-head">
+                          <div>
+                            <div class="insp-title">채널 서킷 브레이커 · 지연 지표</div>
+                            <p class="card-desc">조회 전용: 채널 전송 상태와 중복 방지 기록만 확인합니다.</p>
+                          </div>
+                        </div>
+                        <div id="slDelivBreakersBody" class="sl-prov-summary-body"></div>
+                        <div class="toolbar-inline" style="margin-top:4px">
+                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivRefreshBtn">이력 새로고침</button>
+                          <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context>전송 지연 원인 AI 질의 →</button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>

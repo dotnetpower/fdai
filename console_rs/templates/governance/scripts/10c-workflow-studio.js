@@ -650,7 +650,7 @@
           localWorkflowDraftActive = true;
           syncWorkflowStudioUi(true);
         });
-        const sigInp = mkEl("input", { type: "text", className: "cs-input", value: String(wfStudioState.trigger?.signal_type || "") });
+        const sigInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("결정론 조건 또는 신호", "Deterministic condition or signal"), value: String(wfStudioState.trigger?.signal_type || "") });
         sigInp.addEventListener("input", () => {
           wfStudioState.trigger.signal_type = sigInp.value;
           localWorkflowDraftActive = true;
@@ -679,9 +679,9 @@
       actBar.appendChild(delBtn);
       host.appendChild(actBar);
 
-      const idInp = mkEl("input", { type: "text", className: "cs-input", value: String(st.id || "") });
+      const idInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("단계 ID", "Step ID"), value: String(st.id || "") });
       idInp.addEventListener("input", () => { st.id = idInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
-      const titleInp = mkEl("input", { type: "text", className: "cs-input", value: String(st.title || "") });
+      const titleInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("단계 표시 이름", "Step display title"), value: String(st.title || "") });
       titleInp.addEventListener("input", () => { st.title = titleInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
       const wfStepKindSelect = mkEl("select", { className: "cs-select", id: "wfStepKindSelect" });
       [
@@ -716,29 +716,29 @@
       host.appendChild(mkField(wfStudioT("표시 이름", "Display Title"), titleInp));
 
       if (st.kind === "gate") {
-        const gInp = mkEl("input", { type: "text", className: "cs-input", value: String(st.gate_ref || "") });
+        const gInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("게이트 참조", "Gate reference"), value: String(st.gate_ref || "") });
         gInp.addEventListener("input", () => { st.gate_ref = gInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
         host.appendChild(mkField(wfStudioT("게이트 참조 (gate_ref)", "Gate Reference"), gInp));
       } else if (st.kind === "approval") {
-        const roleInp = mkEl("input", { type: "text", className: "cs-input", value: String(st.approval_role || "owner") });
+        const roleInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("승인 역할", "Approval role"), value: String(st.approval_role || "owner") });
         roleInp.addEventListener("input", () => { st.approval_role = roleInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
-        const qInp = mkEl("input", { type: "number", className: "cs-input", min: "1", max: "5", value: String(st.quorum || 1) });
+        const qInp = mkEl("input", { type: "number", className: "cs-input", "aria-label": wfStudioT("최소 정족수", "Minimum quorum"), min: "1", max: "5", value: String(st.quorum || 1) });
         qInp.addEventListener("input", () => { st.quorum = Math.max(1, Math.min(5, Number(qInp.value || 1))); localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
-        const tInp = mkEl("input", { type: "number", className: "cs-input", min: "60", max: "86400", value: String(st.timeout_seconds || 900) });
+        const tInp = mkEl("input", { type: "number", className: "cs-input", "aria-label": wfStudioT("승인 만료 시간(초)", "Approval timeout seconds"), min: "60", max: "86400", value: String(st.timeout_seconds || 900) });
         tInp.addEventListener("input", () => { st.timeout_seconds = Math.max(60, Math.min(86400, Number(tInp.value || 900))); localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
         host.appendChild(mkField(wfStudioT("승인 역할", "Approval Role"), roleInp));
         host.appendChild(mkField(wfStudioT("최소 정족수 (Quorum)", "Minimum Quorum"), qInp));
         host.appendChild(mkField(wfStudioT("승인 만료 시간 (초, 60~86400)", "Timeout (sec)"), tInp));
         host.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, wfStudioT("자가승인 금지(no_self_approval=true) · 침묵 자동 거부 고정", "no_self_approval=true · silence denies (locked)")));
       } else if (st.kind === "action") {
-        const aInp = mkEl("input", { type: "text", className: "cs-input", value: String(st.action_type_ref || "") });
+        const aInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("등록 ActionType", "Registered ActionType"), value: String(st.action_type_ref || "") });
         aInp.addEventListener("input", () => { st.action_type_ref = aInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
-        const trInp = mkEl("input", { type: "text", className: "cs-input", value: String(st.target_resource_ref || "${event.resource_ref}") });
+        const trInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("대상 리소스 표현식", "Target resource expression"), value: String(st.target_resource_ref || "${event.resource_ref}") });
         trInp.addEventListener("input", () => { st.target_resource_ref = trInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
         host.appendChild(mkField(wfStudioT("등록 ActionType", "Registered ActionType"), aInp));
         host.appendChild(mkField(wfStudioT("대상 리소스 표현식", "Target Resource Ref"), trInp));
       } else {
-        const vInp = mkEl("input", { type: "text", className: "cs-input", value: String(st.verify_ref || "vidar.independent_metrics+saga.seal") });
+        const vInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("독립 검증 기준", "Independent verification spec"), value: String(st.verify_ref || "vidar.independent_metrics+saga.seal") });
         vInp.addEventListener("input", () => { st.verify_ref = vInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
         host.appendChild(mkField(wfStudioT("독립 검증 기준 (verify_ref)", "Verification Spec"), vInp));
       }
@@ -1076,7 +1076,7 @@
           showWfValidation(wfStudioT("YAML 정의를 클립보드에 복사했습니다.", "Copied YAML definition to clipboard."));
           return;
         }
-      } catch (_ignore) {}
+      } catch (_ignore) { window.__fdaiReportDiag?.("governance", _ignore); }
       showWfValidation(wfStudioT("브라우저 클립보드 권한이 제한되어 YAML 원문 보기를 열었습니다. 원문에서 직접 복사하세요.", "Clipboard API unavailable; YAML preview has been opened for manual copy."));
     }
 
@@ -1103,6 +1103,42 @@
         wfStudioState.selectedIdx = stepNum;
         syncWorkflowStudioUi(true);
       };
+      window.__wfStudioLoadBlueprintDraft = (bp) => {
+        if (!bp) return;
+        const rawSlug = String(bp.id || "blueprint-draft").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "blueprint-draft";
+        const slug = `draft-${rawSlug.replace(/^draft-/i, "")}`.slice(0, 64);
+        const title = wfStudioIsEn() ? (bp.titleEn || bp.titleKo || slug) : (bp.titleKo || bp.titleEn || slug);
+        const scopeTxt = String(bp.scope || "${event.resource_ref}");
+        const toolsTxt = String(bp.rawTools || bp.toolsKo || "read-only");
+        wfStudioState.draftId = "";
+        wfStudioState.revision = 0;
+        wfStudioState.name = slug;
+        wfStudioState.version = "1.0.0";
+        wfStudioState.mode = "shadow";
+        wfStudioState.origin = "operator-draft";
+        wfStudioState.editable = true;
+        wfStudioState.description = `${title} · 범위: ${scopeTxt} · 허용 도구: ${toolsTxt}`;
+        wfStudioState.trigger = { kind: "signal", signal_type: `blueprint:${rawSlug}` };
+        wfStudioState.anti_scope = "자동화 템플릿 초안은 Shadow 모드로 고정되며 7대 안전장치 및 담당자 승인 없이 실행할 수 없습니다.";
+        wfStudioState.steps = [
+          { id: "policy_guard", kind: "gate", title: "정책 · 영향 반경 가드", gate_ref: "ontology-function:decision.blast_radius" },
+          { id: "human_approval", kind: "approval", title: "담당자 명시적 승인 관문", approval_role: "sre_lead", quorum: 1, no_self_approval: true, timeout_seconds: 900 },
+          { id: "blueprint_shadow_action", kind: "action", title: `${title} (Shadow)`, action_type_ref: rawSlug, target_resource_ref: scopeTxt },
+          { id: "independent_verify", kind: "verify", title: "독립 지표 검증 · 감사 봉인", verify_ref: "vidar.independent_metrics+saga.seal" }
+        ];
+        wfStudioState.selectedIdx = 0;
+        wfStudioState.lastValidation = null;
+        if (typeof syncWorkflowStudioUi === "function") syncWorkflowStudioUi(false);
+        if (typeof showWfValidation === "function") {
+          const stepCntTxt = typeof govFormatNumber === "function" ? govFormatNumber((wfStudioState.steps || []).length) : String((wfStudioState.steps || []).length);
+          const loadedAt = typeof hTimestamp === "function" ? hTimestamp(Date.now()) : "";
+          showWfValidation(wfStudioT(
+            `자동화 템플릿 '${title}'에서 관찰 전용(Shadow) 초안(${stepCntTxt}단계)을 열었습니다${loadedAt ? ` · ${loadedAt}` : ""}.`,
+            `Opened Shadow draft (${stepCntTxt} steps) from blueprint '${title}'${loadedAt ? ` · ${loadedAt}` : ""}.`
+          ));
+        }
+        govPushActivity({ domain: "governance", panel: "workflow-builder", action: "open_blueprint_draft", id: bp.id || slug, title });
+      };
       document.getElementById("wfSaveDraftBtn")?.addEventListener("click", () => saveWorkflowDraftToLedger());
       document.getElementById("wfDeleteDraftBtn")?.addEventListener("click", (ev) => deleteWorkflowDraftFromLedger(ev.currentTarget));
       document.getElementById("wfCopyYamlBtn")?.addEventListener("click", async () => {
@@ -1118,6 +1154,34 @@
           }
         }
         wfCopyYamlFallback(txt);
+      });
+      document.getElementById("wfCopyJsonBtn")?.addEventListener("click", (ev) => {
+        govCopyJsonSafe({
+          name: wfStudioState.name,
+          version: wfStudioState.version,
+          mode: wfStudioState.mode,
+          origin: wfStudioState.origin,
+          description: wfStudioState.description,
+          trigger: wfStudioState.trigger,
+          promotion_gate: wfStudioState.promotion_gate,
+          anti_scope: wfStudioState.anti_scope,
+          steps: wfStudioState.steps
+        }, "워크플로 명세 JSON", ev.currentTarget);
+      });
+      document.getElementById("wfExportJsonlBtn")?.addEventListener("click", (ev) => {
+        const recs = [
+          { kind: "workflow_meta", name: wfStudioState.name, version: wfStudioState.version, mode: wfStudioState.mode, trigger: wfStudioState.trigger },
+          ...(Array.isArray(wfStudioState.steps) ? wfStudioState.steps.map((s, idx) => ({ kind: "workflow_step", order: idx + 1, ...s })) : [])
+        ];
+        govExportJsonlSafe(recs, `governance-workflow-${wfStudioState.name || "draft"}.jsonl`, ev.currentTarget);
+      });
+      document.getElementById("wfChecklistBtn")?.addEventListener("click", (ev) => {
+        const stepsCnt = (wfStudioState.steps || []).length;
+        govAddChecklistItem(
+          `[워크플로 초안 검토] ${wfStudioState.name || "draft"} (${govFormatNumber(stepsCnt)}단계 · ${wfStudioState.mode || "shadow"}) 7대 안전장치 검증`,
+          { name: wfStudioState.name, mode: wfStudioState.mode, steps: stepsCnt },
+          ev.currentTarget
+        );
       });
 
       const bindMeta = (id, applyFn) => {

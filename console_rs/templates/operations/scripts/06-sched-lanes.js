@@ -28,14 +28,22 @@
       ]},
     ];
     let selectedSched = { task: "inventory-reconciliation", slot: SCHED_LANES[0].slots[3] };
+    let schedFailedOnly = false;
     let lastSchedSig = "";
     function renderScheduler() {
       const body = document.getElementById("schedTimelineBody");
       const insp = document.getElementById("schedInspectorPane");
       const filter = document.getElementById("schedTaskFilter")?.value || "all";
       if (!body || !insp) return;
-      const lanes = SCHED_LANES.filter((l) => filter === "all" || l.task === filter);
-      const nextSig = `${filter}|${selectedSched.slot?.id || ""}|${lanes.map((l) => `${l.task}:${(l.slots || []).map((s) => `${s.id}:${s.st}`).join(",")}`).join(";")}`;
+      const lanes = SCHED_LANES
+        .filter((l) => filter === "all" || l.task === filter)
+        .map((l) => {
+          if (!schedFailedOnly) return l;
+          const failSlots = (l.slots || []).filter((s) => s.tone === "sec" || s.tone === "sre" || (s.err && s.err !== "-"));
+          return failSlots.length ? Object.assign({}, l, { slots: failSlots }) : null;
+        })
+        .filter(Boolean);
+      const nextSig = `${filter}|${schedFailedOnly ? 1 : 0}|${selectedSched.slot?.id || ""}|${lanes.map((l) => `${l.task}:${(l.slots || []).map((s) => `${s.id}:${s.st}`).join(",")}`).join(";")}`;
       if (nextSig === lastSchedSig && body.childElementCount > 0) return;
       lastSchedSig = nextSig;
       if (!lanes.length) {
@@ -110,16 +118,63 @@
         return;
       }
       const selTaskKo = selectedSched.humanTask || humanizeWorkflowSlug(selectedSched.task);
+      const durText = opsFormatDurationMs(s.ms);
+      const runTimeText = opsFormatTime(s.t);
       replaceInspectorBody(
         insp,
-        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: selTaskKo }), domEl("p", { className: "card-desc", text: `실행 시각 ${s.t} · 상태 ${s.st}` })), domEl("div", { className: "toolbar-inline" }, mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id))),
-        mkSummaryCard(`${selTaskKo} 정기 작업 실행(${s.st}) 기록입니다. 규모: ${s.ms}.`),
+        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: selTaskKo }), domEl("p", { className: "card-desc", text: `실행 시각 ${runTimeText} · 상태 ${s.st}` })), domEl("div", { className: "toolbar-inline" }, mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id))),
+        mkSummaryCard(`${selTaskKo} 정기 작업 실행(${s.st}) 기록입니다. 소요: ${durText}.`),
         mkKvGrid([
-          ["실행 시각", s.t],
-          ["완료 소요 / 규모", s.ms],
+          ["실행 시각", runTimeText],
+          ["완료 소요 / 규모", durText],
           ["오류 상태", s.err === "-" ? "오류 없음" : s.err],
           ["원장 저장소", "영구 (Durable)"],
         ]),
+        domEl(
+          "div",
+          { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "상세 JSON 복사",
+            attrs: { "data-no-float-open": "true" },
+            on: {
+              click: (ev) => opsCopyJson({
+                run_id: s.rawId || s.id,
+                task: selectedSched.task,
+                task_label: selTaskKo,
+                time: s.t,
+                status: s.st,
+                duration: s.ms,
+                error: s.err,
+              }, "정기 실행 상세 JSON", ev.currentTarget),
+            },
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "체크리스트 추가",
+            attrs: { "data-no-float-open": "true" },
+            on: {
+              click: (ev) => opsAddChecklist(
+                `[정기작업 ${selTaskKo}] ${runTimeText} ${s.st} (${s.err})`,
+                { panel: "scheduler-runs", entityId: s.rawId || s.id },
+                ev.currentTarget
+              ),
+            },
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm cs-btn-accent",
+            text: "실행 실패·지연 원인 AI 질문 →",
+            on: {
+              click: () => openChatWithPrompt(
+                `정기 작업 '${selTaskKo}' (${s.t} 실행, 상태: ${s.st}, 오류: ${s.err})의 실패·지연 원인과 안전한 대응 방안을 분석해 줘.`,
+                { source_domain: "operations", source_panel: "scheduler-runs", entity_id: s.rawId || s.id }
+              ),
+            },
+          })
+        ),
         mkTechDetails([
           ["실행 ID", s.rawId || s.id],
           ["작업 키", selectedSched.task],
@@ -128,6 +183,28 @@
       );
     }
     document.getElementById("schedTaskFilter")?.addEventListener("change", renderScheduler);
+    document.getElementById("schedFailedOnlyBtn")?.addEventListener("click", (ev) => {
+      schedFailedOnly = !schedFailedOnly;
+      const btn = ev.currentTarget;
+      if (btn instanceof HTMLElement) {
+        btn.classList.toggle("is-active", schedFailedOnly);
+        btn.setAttribute("aria-pressed", String(schedFailedOnly));
+        btn.setAttribute("data-sched-failed-only", String(schedFailedOnly));
+      }
+      lastSchedSig = "";
+      renderScheduler();
+    });
+    document.getElementById("schedExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const filter = document.getElementById("schedTaskFilter")?.value || "all";
+      const flat = [];
+      SCHED_LANES.filter((l) => filter === "all" || l.task === filter).forEach((l) => {
+        (l.slots || []).forEach((s) => {
+          if (schedFailedOnly && !(s.tone === "sec" || s.tone === "sre" || (s.err && s.err !== "-"))) return;
+          flat.push({ task: l.task, run_id: s.rawId || s.id, time: s.t, status: s.st, duration: s.ms, error: s.err });
+        });
+      });
+      opsExportJsonl(flat, "fdai-scheduler-runs.jsonl", ev.currentTarget);
+    });
     /* deferred via registerPanelRenderer("scheduler-runs") (Wave 4 R040) */
 
     /* ---------------- 14. BACKGROUND-TASKS ---------------- */
@@ -136,17 +213,21 @@
       { id: "bg-203", summary: "orders-api 의존성 CVE 영향 경로 집계", agent: "Forseti", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "19:18:45" },
       { id: "bg-201", summary: "주간 유휴 디스크 비용 리포트 생성", agent: "Njord", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "18:50:00" },
     ];
+    let bgFilter = "all";
     function renderBgTasks() {
       const tbody = document.getElementById("bgTaskTableBody");
       if (!tbody) return;
-      if (!BG_TASKS.length) {
+      const rows = bgFilter === "failed"
+        ? BG_TASKS.filter((t) => t.tone === "sec" || /실패|오류|차단|fail|error/i.test(`${t.status || ""} ${t.step || ""}`))
+        : BG_TASKS;
+      if (!rows.length) {
         tbody.replaceChildren(
-          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: "수집된 백그라운드 조사 작업이 없습니다 (0건). 우측 폼에서 조회 전용 작업을 등록할 수 있습니다." }))
+          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: bgFilter === "failed" ? "실패·오류 상태인 백그라운드 작업이 없습니다." : "수집된 백그라운드 조사 작업이 없습니다 (0건). 우측 폼에서 조회 전용 작업을 등록할 수 있습니다." }))
         );
         return;
       }
       const frag = document.createDocumentFragment();
-      BG_TASKS.forEach((t) => {
+      rows.forEach((t) => {
         frag.appendChild(
           domEl(
             "tr",
@@ -176,12 +257,56 @@
             domEl("td", { text: hActor(t.agent) }),
             domEl("td", null, mkBadge(t.tone, t.status, true)),
             domEl("td", { className: "ops-mono", text: t.step }),
-            domEl("td", { className: "ops-mono", text: t.time })
+            domEl(
+              "td",
+              { className: "ops-mono" },
+              domEl(
+                "div",
+                { className: "toolbar-inline", style: "justify-content:flex-end;gap:6px" },
+                domEl("span", { text: opsFormatTime(t.time) }),
+                domEl("button", {
+                  type: "button",
+                  className: "cs-btn cs-btn-sm",
+                  text: "JSON",
+                  attrs: { "aria-label": `${t.id} 상세 JSON 복사`, "data-no-float-open": "true" },
+                  on: {
+                    click: (ev) => {
+                      ev.stopPropagation();
+                      opsCopyJson({
+                        task_id: t.id,
+                        summary: t.summary,
+                        agent: t.agent,
+                        status: t.status,
+                        step: t.step,
+                        updated_at: t.time,
+                      }, "백그라운드 작업 JSON", ev.currentTarget);
+                    },
+                  },
+                })
+              )
+            )
           )
         );
       });
       tbody.replaceChildren(frag);
     }
+    document.querySelectorAll("#bgStatusFilterChips [data-bg-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        bgFilter = btn.getAttribute("data-bg-filter") || "all";
+        document.querySelectorAll("#bgStatusFilterChips [data-bg-filter]").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        renderBgTasks();
+      });
+    });
+    document.getElementById("bgExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const rows = bgFilter === "failed"
+        ? BG_TASKS.filter((t) => t.tone === "sec" || /실패|오류|차단|fail|error/i.test(`${t.status || ""} ${t.step || ""}`))
+        : BG_TASKS;
+      opsExportJsonl(rows, "fdai-background-tasks.jsonl", ev.currentTarget);
+    });
     document.getElementById("bgCreateForm")?.addEventListener("submit", (e) => {
       e.preventDefault();
       const prEl = document.getElementById("bgPromptInput");
@@ -202,6 +327,7 @@
         return;
       }
       if (!openChatWithPrompt(`대상 ${rs}: ${pr}. 조회 전용 조사 요청 초안을 검토해 줘. 백그라운드 작업 등록이나 리소스 변경은 하지 마.`)) return;
+      opsPushActivity("bg_investigation_draft", `${rs}: ${pr.slice(0, 60)}`);
       if (fbEl) {
         fbEl.textContent = "조사 요청 초안을 채팅에서 검토하세요. 실제 백그라운드 작업 등록·실행은 수행하지 않았습니다.";
         fbEl.hidden = false;
@@ -531,7 +657,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm",
             text: "배포 관리 →",
-            on: { click: () => { if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("provision"); else location.hash = "tab=provision"; } },
+            on: { click: () => { location.href = "/settings/provision"; } },
           }));
         }
         frag.appendChild(
@@ -568,17 +694,12 @@
       "hil-queue": "/api/v4/operations/hil-queue",
       "alert-quality": "/api/v4/operations/alert-quality",
       "detection-readiness": "/api/v4/operations/detection-readiness",
-      "conversation-delivery": "/api/v4/operations/conversation-delivery",
       "workflow-apps": "/api/v4/operations/workflow-apps",
-      "automation-blueprints": "/api/v4/operations/automation-blueprints",
       processes: "/api/v4/operations/processes",
       "scheduler-runs": "/api/v4/operations/scheduler-runs",
       "background-tasks": "/api/v4/operations/background-tasks",
-      "scheduled-continuations": "/api/v4/operations/scheduled-continuations",
-      provision: "/api/v4/operations/provision",
       "change-requests": "/api/v4/changes/requests",
       "change-calendar": "/api/v4/changes/calendar",
-      onboarding: "/api/v4/operations/onboarding",
     };
 
     const SAMPLE_SNAPSHOT = {
@@ -1046,10 +1167,9 @@
       updateLiveStreamBadge("not-measured", "Live SSE 연결 준비 중", "neutral");
       [
         "live", "gpu", "incidents", "hil-queue", "code-security",
-        "configuration-baselines", "alert-quality", "detection-readiness",
-        "conversation-delivery", "workflow-apps", "automation-blueprints",
+        "vulnerability-risk", "configuration-baselines", "alert-quality",
+        "detection-readiness", "workflow-apps",
         "processes", "scheduler-runs", "background-tasks",
-        "scheduled-continuations", "provision", "onboarding",
       ].forEach((pid) => clearPanelForLive(pid, reasonMsg || "수집된 데이터 없음 (미측정)"));
     }
 

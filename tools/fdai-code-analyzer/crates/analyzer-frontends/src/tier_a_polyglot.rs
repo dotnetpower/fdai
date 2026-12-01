@@ -524,6 +524,14 @@ fn extract_workflow_yaml(unit: &SourceUnit, file_id: SymId, edb: &mut CodeEdb, s
         &unit.path,
     );
 
+    let has_pull_request_target = unit
+        .content
+        .lines()
+        .any(|l| {
+            let t = l.trim();
+            !t.starts_with('#') && t.contains("pull_request_target")
+        });
+
     let mut env_vars: BTreeMap<String, u32> = BTreeMap::new();
     for (idx, raw_line) in unit.content.lines().enumerate() {
         let line_no = u32::try_from(idx + 1).unwrap_or(1);
@@ -538,6 +546,298 @@ fn extract_workflow_yaml(unit: &SourceUnit, file_id: SymId, edb: &mut CodeEdb, s
             end_line: line_no,
             end_col: u32::try_from(raw_line.len().max(1)).unwrap_or(1),
         };
+
+        // GitHub Actions Supply Chain: unpinned third-party action (`uses: owner/repo@tag`, CWE-829)
+        if let Some(uses_val) = trimmed
+            .strip_prefix("- uses:")
+            .or_else(|| trimmed.strip_prefix("uses:"))
+            .map(str::trim)
+        {
+            let spec = uses_val
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches(['"', '\'']);
+            if !spec.starts_with("./")
+                && !spec.starts_with("docker://")
+                && spec.contains('/')
+            {
+                let pinned_sha = spec
+                    .rsplit_once('@')
+                    .map(|(_, r)| r.trim())
+                    .is_some_and(|r| {
+                        r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit())
+                    });
+                if !pinned_sha {
+                    let _ = edb.add_node(
+                        NodeKind::IacResource,
+                        Language::IaCWorkflow,
+                        "gha.unpinned_action",
+                        &format!("{}::L{line_no}::unpinned", unit.path),
+                        "GhaSupplyChain",
+                        wf_fn,
+                        span,
+                        trimmed,
+                    );
+                }
+            }
+        }
+
+        // GitHub Actions Pwn Request: `pull_request_target` + checking out untrusted PR head ref (CWE-94)
+        if has_pull_request_target
+            && (trimmed.contains("github.event.pull_request.head.sha")
+                || trimmed.contains("github.event.pull_request.head.ref")
+                || trimmed.contains("github.head_ref"))
+            && (trimmed.starts_with("ref:") || trimmed.contains("ref:"))
+        {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "gha.pwn_request",
+                &format!("{}::L{line_no}::pwn_request", unit.path),
+                "GhaPwnRequest",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
+        // GitHub Actions excessive token permission (`permissions: write-all`, CWE-250)
+        if trimmed.replace(' ', "").eq_ignore_ascii_case("permissions:write-all") {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "gha.permissions_write_all",
+                &format!("{}::L{line_no}::write_all", unit.path),
+                "GhaOverprivileged",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
+        // Wave-11 IaC: Kubernetes Host Namespace / HostPath Escape (CWE-250)
+        let compact_t = trimmed.replace(' ', "").to_ascii_lowercase();
+        if compact_t.contains("hostnetwork:true")
+            || compact_t.contains("hostpid:true")
+            || compact_t.contains("hostipc:true")
+            || compact_t.starts_with("hostpath:")
+        {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "k8s.host_namespace_escape",
+                &format!("{}::L{line_no}::k8s_host", unit.path),
+                "K8sHostEscape",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
+        // Wave-11 IaC: Kubernetes RBAC Wildcard verbs/resources (`verbs: ["*"]`, CWE-284)
+        if compact_t.contains("verbs:[\"*\"]")
+            || compact_t.contains("verbs:['*']")
+            || compact_t.contains("resources:[\"*\"]")
+            || compact_t.contains("resources:['*']")
+        {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "k8s.rbac_wildcard",
+                &format!("{}::L{line_no}::k8s_rbac", unit.path),
+                "K8sRbacWildcard",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
+        // Wave-11 IaC: Azure / Terraform Weak TLS (`TLS1_0`, `TLS1_1`, CWE-319)
+        if compact_t.contains("min_tls_version=\"tls1_0\"")
+            || compact_t.contains("min_tls_version=\"tls1_1\"")
+            || compact_t.contains("minimumtlsversion:'tls1_0'")
+            || compact_t.contains("minimumtlsversion:'tls1_1'")
+        {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "iac.weak_tls_version",
+                &format!("{}::L{line_no}::weak_tls", unit.path),
+                "IacWeakTls",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
+        // Wave-11 IaC: Azure / Terraform Public Blob Storage or Key Vault Purge Protection Off (CWE-284)
+        if compact_t.contains("allow_blob_public_access=true")
+            || compact_t.contains("allow_nested_items_to_be_public=true")
+            || compact_t.contains("purge_protection_enabled=false")
+            || compact_t.contains("public_network_access_enabled=true")
+        {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "iac.azure_public_or_unprotected_data",
+                &format!("{}::L{line_no}::azure_data", unit.path),
+                "IacAzureDataExposure",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
+        // Wave-11 IaC: Dockerfile unpinned `:latest` or insecure `curl | sh` (CWE-829 / CWE-494)
+        let trim_low = trimmed.to_ascii_lowercase();
+        if (trim_low.starts_with("from ") && trim_low.contains(":latest"))
+            || (trim_low.contains("curl ") && (trim_low.contains("| sh") || trim_low.contains("| bash")))
+        {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "dockerfile.unpinned_or_pipe_shell",
+                &format!("{}::L{line_no}::dockerfile", unit.path),
+                "DockerfileSupplyChain",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
+        // Wave-12 IaC: Emit compact IacResource node for CIS K8s, Azure TF/Bicep, Docker & GHA lines
+        let is_wave12_iac = trim_low.contains("sys_admin")
+            || trim_low.contains("net_admin")
+            || trim_low.contains("sys_ptrace")
+            || trim_low.contains("sys_module")
+            || trim_low.contains("dac_override")
+            || compact_t.contains("add:[\"all\"]")
+            || compact_t.contains("add:[all]")
+            || compact_t.contains("runasuser:0")
+            || compact_t.contains("runasnonroot:false")
+            || compact_t.contains("readonlyrootfilesystem:false")
+            || compact_t.contains("type:unconfined")
+            || compact_t.contains("privileged:true")
+            || compact_t.contains("allowprivilegeescalation:true")
+            || compact_t.contains("automountserviceaccounttoken:true")
+            || compact_t.contains("name:cluster-admin")
+            || trim_low.starts_with("image:")
+            || trim_low.starts_with("- image:")
+            || trim_low.contains("value:")
+            || compact_t.contains("https_traffic_only_enabled=false")
+            || compact_t.contains("enable_https_traffic_only=false")
+            || compact_t.contains("supportshttpstrafficonly:false")
+            || compact_t.contains("https_only=false")
+            || compact_t.contains("255.255.255.255")
+            || trim_low.contains("0.0.0.0/0")
+            || compact_t.contains("local_account_disabled=false")
+            || compact_t.contains("role_based_access_control_enabled=false")
+            || compact_t.contains("disablelocalaccounts:false")
+            || compact_t.contains("enable_rbac_authorization=false")
+            || compact_t.contains("enablerbacauthorization:false")
+            || compact_t.contains("soft_delete_retention_days=0")
+            || compact_t.contains("allallowed")
+            || compact_t.contains("destination_port_range=")
+            || compact_t.contains("destinationportrange:")
+            || compact_t.contains("admin_enabled=true")
+            || compact_t.contains("adminuserenabled:true")
+            || trim_low.contains("secrets.")
+            || trim_low.contains("workflow_run")
+            || compact_t.contains("self-hosted")
+            || trim_low.contains("/var/run/docker.sock")
+            || trim_low.starts_with("expose 2375")
+            || compact_t == "healthchecknone"
+            || compact_t == "userroot";
+        if is_wave12_iac {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "iac.wave12_directive",
+                &format!("{}::L{line_no}::wave12_iac", unit.path),
+                "CloudIacDirective",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
+        // Wave-13 IaC: Emit compact IacResource node for Multi-Cloud (AWS/GCP/Istio/ArgoCD/Helm) & Multi-CI Supply-Chain lines
+        let is_wave13_iac = compact_t.contains("public-read")
+            || compact_t.contains("publicread")
+            || compact_t.contains("block_public_acls=false")
+            || compact_t.contains("ignore_public_acls=false")
+            || compact_t.contains("\"action\":\"*\"")
+            || compact_t.contains("actions=[\"*\"]")
+            || compact_t.contains("from_port=22")
+            || compact_t.contains("from_port=3389")
+            || compact_t.contains("to_port=22")
+            || compact_t.contains("to_port=3389")
+            || compact_t.contains("publicly_accessible=true")
+            || compact_t.contains("storage_encrypted=false")
+            || compact_t.contains("storageencrypted:false")
+            || compact_t.contains("http_tokens=")
+            || compact_t.contains("httptokens:")
+            || compact_t.contains("enable_key_rotation=false")
+            || compact_t.contains("enablekeyrotation:false")
+            || compact_t.contains("enable_logging=false")
+            || compact_t.contains("is_multi_region_trail=false")
+            || compact_t.contains("enable_log_file_validation=false")
+            || compact_t.contains("encrypted=false")
+            || trim_low.contains("allusers")
+            || trim_low.contains("allauthenticatedusers")
+            || compact_t.contains("enable_legacy_abac=true")
+            || compact_t.contains("issue_client_certificate=true")
+            || trim_low.contains("source_ranges")
+            || compact_t.contains("ipv4_enabled=true")
+            || compact_t.contains("require_ssl=false")
+            || compact_t.contains("roles/owner")
+            || compact_t.contains("roles/editor")
+            || compact_t.contains("enable_secure_boot=false")
+            || compact_t.contains("enable_vtpm=false")
+            || compact_t.contains("mode:permissive")
+            || compact_t.contains("mode:disable")
+            || compact_t.contains("disableadmin:false")
+            || trim_low.contains("clusterresourcewhitelist")
+            || compact_t.contains("tls.enabled:false")
+            || compact_t.contains("auth.enabled:false")
+            || compact_t.contains("rbac.create:false")
+            || compact_t.contains("egress:[{}]")
+            || compact_t.contains("ingress:[{}]")
+            || compact_t.starts_with("externalips:")
+            || compact_t.starts_with("hostaliases:")
+            || compact_t.contains("pod-security.kubernetes.io/enforce:")
+            || trim_low.contains("preinstall")
+            || trim_low.contains("postinstall")
+            || compact_t.contains("strict-ssl=false")
+            || trim_low.contains("_authtoken=")
+            || trim_low.contains("registry=http://")
+            || compact_t.contains("allowinsecureprotocol=true")
+            || trim_low.contains("--trusted-host")
+            || trim_low.contains("--extra-index-url")
+            || trim_low.contains("cleartextpassword")
+            || trim_low.contains("git::http://")
+            || trim_low.contains("ci_job_token")
+            || trim_low.contains("system.accesstoken")
+            || trim_low.contains("${params.")
+            || trim_low.contains("@volatile")
+            || compact_t.contains("network_mode:host")
+            || compact_t.contains("network_mode:\"host\"")
+            || compact_t.contains("allow_failure:true")
+            || trim_low.contains("iamrolestatements");
+        if is_wave13_iac && !is_wave12_iac {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "iac.wave13_directive",
+                &format!("{}::L{line_no}::wave13_iac", unit.path),
+                "MultiCloudSupplyChainDirective",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
 
         // Untrusted GitHub Actions expression source (`github.event.*`)
         if trimmed.contains("${{")
@@ -1103,6 +1403,21 @@ pub fn extract_units_with_props(
                             base_obj,
                         )
                     });
+                    // Emit a FieldAccess node preserving the full assignment snippet (`ctx.check_hostname = False`, etc.)
+                    let fs_node = edb.add_node(
+                        NodeKind::FieldAccess,
+                        unit.language,
+                        lhs_no_type,
+                        &format!("{}::L{line_no}::{lhs_no_type}", unit.path),
+                        "FieldStore",
+                        current_fn_node,
+                        span,
+                        trimmed,
+                    );
+                    if let Some(n) = edb.nodes.get_mut(fs_node as usize) {
+                        n.active_guards = active_guards.clone();
+                        n.sanitizer_domains = san_syms.clone();
+                    }
                     for tok in extract_identifiers(rhs) {
                         if let Some(&src_id) = var_env.get(&tok) {
                             edb.add_edge(

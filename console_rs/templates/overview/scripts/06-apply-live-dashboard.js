@@ -767,44 +767,66 @@
           totEval += Number(r.evaluated || r.detected || 0);
         });
         const isFilteredDom = outDomain !== "all" || Boolean(q);
-        const hilReq = typeof data.hil_requested === "number" ? data.hil_requested : 0;
-        const evCnt = typeof data.event_count === "number" ? data.event_count : 0;
+        const hasRulesMeasured = Array.isArray(data.rules) && data.measurement_status !== "unmeasured";
+        const hilReq = typeof data.hil_requested === "number" ? data.hil_requested : null;
+        const evCnt = typeof data.event_count === "number" ? data.event_count : null;
         const autoInfo = data.autonomy || {};
         const domLabel = OUT_DOMAIN_LABELS[outDomain] || "전체";
 
-        // When a domain or search filter is active, recompute all 4 KPIs honestly from filtered real rules
-        const kpiAlertsVal = isFilteredDom ? totViol : hilReq;
+        // C100-029: Never substitute unmeasured Live outcomes with 0
+        const kpiAlertsVal = isFilteredDom ? (hasRulesMeasured ? totViol : null) : hilReq;
         const domSupPct = totEval > 0 ? (((totEval - totViol) / totEval) * 100) : null;
         const supRate = isFilteredDom
-          ? (domSupPct !== null ? `${domSupPct.toFixed(1)}%` : "실측")
-          : (typeof autoInfo.suppression_rate === "number" ? `${autoInfo.suppression_rate.toFixed(1)}%` : "실측");
+          ? (domSupPct !== null ? `${domSupPct.toFixed(1)}%` : "미측정")
+          : (typeof autoInfo.suppression_rate === "number" ? `${autoInfo.suppression_rate.toFixed(1)}%` : "미측정");
         const domDecided = totComp + totViol + totAbst;
         const domAutoRate = domDecided > 0 ? ((totComp / domDecided) * 100) : null;
         const effAutoRate = isFilteredDom
           ? domAutoRate
           : (typeof autoInfo.auto_resolution_rate === "number" ? autoInfo.auto_resolution_rate : domAutoRate);
-        const effComp = isFilteredDom ? totComp : (typeof data.compliant_count === "number" ? data.compliant_count : totComp);
-        const effAbst = isFilteredDom ? totAbst : (typeof data.abstained_count === "number" ? data.abstained_count : totAbst);
+        const effComp = isFilteredDom ? (hasRulesMeasured ? totComp : null) : (typeof data.compliant_count === "number" ? data.compliant_count : (hasRulesMeasured ? totComp : null));
+        const effAbst = isFilteredDom ? (hasRulesMeasured ? totAbst : null) : (typeof data.abstained_count === "number" ? data.abstained_count : (hasRulesMeasured ? totAbst : null));
 
         set("ovOutKpiPeriodTag", isFilteredDom ? `${periodLabel} · ${domLabel}` : periodLabel);
-        set("ovOutKpiDetected", `${totDet.toLocaleString()}건`);
+        set("ovOutKpiDetected", hasRulesMeasured ? `${totDet.toLocaleString()}건` : "미측정");
         set(
           "ovOutKpiBreakdown",
-          isFilteredDom
-            ? `${domLabel} ${totDet.toLocaleString()}건 / 전체 ${allTotDet.toLocaleString()}건 (SRE ${allByDom.sre} · 보안 ${allByDom.sec} · 설정 ${allByDom.cfg} · 비용 ${allByDom.cost})`
-            : `SRE ${allByDom.sre} · 보안 ${allByDom.sec} · 설정 ${allByDom.cfg} · 비용 ${allByDom.cost}`
+          !hasRulesMeasured
+            ? "실측 규칙 평가 원장 미수집 (0 대체 금지)"
+            : isFilteredDom
+              ? `${domLabel} ${totDet.toLocaleString()}건 / 전체 ${allTotDet.toLocaleString()}건 (SRE ${allByDom.sre} · 보안 ${allByDom.sec} · 설정 ${allByDom.cfg} · 비용 ${allByDom.cost})`
+              : `SRE ${allByDom.sre} · 보안 ${allByDom.sec} · 설정 ${allByDom.cfg} · 비용 ${allByDom.cost}`
         );
-        set("ovOutKpiAlerts", `${kpiAlertsVal.toLocaleString()}건`);
-        set("ovOutKpiSuppress", `노이즈 ${supRate} 억제`);
+        set("ovOutKpiAlerts", kpiAlertsVal !== null ? `${kpiAlertsVal.toLocaleString()}건` : "미측정");
+        set("ovOutKpiSuppress", supRate === "미측정" ? "노이즈 억제 미측정" : `노이즈 ${supRate} 억제`);
         set(
           "ovOutKpiAlertSplit",
           isFilteredDom
-            ? `${domLabel} 평가 ${totEval.toLocaleString()}건 중 위반·승인 ${totViol.toLocaleString()}건`
+            ? (hasRulesMeasured ? `${domLabel} 평가 ${totEval.toLocaleString()}건 중 위반·승인 ${totViol.toLocaleString()}건` : "미측정")
             : `위험 관문 ${fmtNum(data.risk_gate_evaluations)}건 중 선별`
         );
         set("ovOutKpiPrecision", effAutoRate !== null ? `${effAutoRate.toFixed(1)}%` : "미측정");
-        set("ovOutKpiPrecMeta", `규칙 준수 ${fmtNum(effComp)}건 · 보류 ${fmtNum(effAbst)}건`);
-        set("ovOutKpiAuto", `${fmtNum(effComp)}건`);
+        set("ovOutKpiPrecMeta", `규칙 준수 ${effComp !== null ? fmtNum(effComp) + "건" : "미측정"} · 보류 ${effAbst !== null ? fmtNum(effAbst) + "건" : "미측정"}`);
+        set("ovOutKpiAuto", effComp !== null ? `${fmtNum(effComp)}건` : "미측정");
+        const trendTip = document.getElementById("ovOutcomeTrendTip");
+        if (trendTip) {
+          trendTip.textContent = hasRulesMeasured
+            ? `${periodLabel} (${domLabel}) 실측 요약: 탐지 ${totDet.toLocaleString()}건 · 핵심 알림 ${kpiAlertsVal !== null ? kpiAlertsVal.toLocaleString() + "건" : "미측정"} · 노이즈 억제 ${supRate}`
+            : `${periodLabel} 실측 운영 성과가 미수집 상태입니다. 미측정 지표는 0으로 대체하지 않습니다.`;
+        }
+        /* W4-026: Push anomaly notification once per period/domain signature when violations or low auto rate detected */
+        if (hasRulesMeasured && window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
+          const anomalySig = `${periodLabel}:${domLabel}:${totViol}:${effAutoRate !== null ? effAutoRate.toFixed(0) : "nm"}`;
+          if ((totViol > 0 || (effAutoRate !== null && effAutoRate < 80)) && window.__ovLastOutcomeNotifSig !== anomalySig) {
+            window.__ovLastOutcomeNotifSig = anomalySig;
+            window.fdaiNotifications.push({
+              title: `운영 성과 주의 지표 감지 (${periodLabel} · ${domLabel})`,
+              body: `위반·승인 필요 ${totViol.toLocaleString()}건 · 유효 대응률 ${effAutoRate !== null ? effAutoRate.toFixed(1) + "%" : "미측정"}`,
+              tone: "sre",
+              href: "/overview/operating-outcomes",
+            });
+          }
+        }
         set("ovOutKpiAutoMeta", `관찰 모드 ${typeof data.shadow_share === "number" ? (data.shadow_share * 100).toFixed(1) + "%" : "미측정"} · 위반 ${totViol}건`);
         const covArr = Array.isArray(data.coverage_by_state) ? data.coverage_by_state : [];
         const covTotal = covArr.reduce((acc, c) => acc + Number(c.coverage_segments || 0), 0);

@@ -9,7 +9,7 @@
             const shareUrl = itemId
               ? new URL(buildPanelItemUrl(panelId, itemId), location.origin).href
               : location.href;
-            if (navigator.clipboard?.writeText) navigator.clipboard.writeText(shareUrl).catch(() => {});
+            if (navigator.clipboard?.writeText) navigator.clipboard.writeText(shareUrl).catch((_e) => { window.__fdaiReportDiag?.("operations", _e); });
             flashBtnFeedback(ev.currentTarget, "복사됨 ✓", 1800);
             showToast("현재 항목의 고유 URL을 복사했습니다.");
           },
@@ -657,16 +657,67 @@
       { id: "obs-408", kind: "source", filter: "source", sub: "prod-data-platform", tier: "관측", mode: "READ-ONLY", tone: "neutral", status: "미수집 (지연)", title: "WAF 진단 로그 원천 관측", target: "prod-data-platform / afd-edge-kr", icon: "/azure-icons/waf-policy.svg", agent: "Heimdall", agentIcon: "/agent-icons/heimdall.svg", stage: 2, reason: "진단 로그 스트림 42초 지연 · 0 대체 금지" },
     ];
     let liveFilter = "all";
+    let liveHealthFilter = "all";
+    let liveTileQuery = "";
     let currentSub = "all";
     let liveTilesExpanded = false;
     const LIVE_TILE_INITIAL_LIMIT = 9;
+    function matchesLiveHealth(item) {
+      if (liveHealthFilter === "all") return true;
+      const tone = safeTone(item.tone);
+      if (liveHealthFilter === "healthy") return tone === "live";
+      if (liveHealthFilter === "warn") return tone === "sre" || tone === "human";
+      if (liveHealthFilter === "error") return tone === "sec";
+      if (liveHealthFilter === "unmeasured") return tone === "neutral";
+      return true;
+    }
+    function updateLiveLastUpdatedKst() {
+      const el = document.getElementById("liveLastUpdatedKst");
+      const nowIso = new Date().toISOString();
+      if (el) {
+        const tzClock = window.fdaiTimezone && typeof window.fdaiTimezone.format === "function"
+          ? window.fdaiTimezone.format(nowIso, { timeOnly: true })
+          : "";
+        const clock = tzClock
+          || (window.fdaiV4Humanize?.localClock
+            ? `${window.fdaiV4Humanize.localClock(nowIso)} KST`
+            : `${new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date())} KST`);
+        el.setAttribute("data-live-reltime", nowIso);
+        el.className = "cs-badge tone-live";
+        el.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`마지막 갱신 ${clock}`));
+      }
+      const healthEl = document.getElementById("liveHealthSummary");
+      if (healthEl) {
+        const scoped = LIVE_TILES.filter((item) => matchesSub(item.sub));
+        const errCnt = scoped.filter((item) => safeTone(item.tone) === "sec").length;
+        const warnCnt = scoped.filter((item) => {
+          const t = safeTone(item.tone);
+          return t === "sre" || t === "human";
+        }).length;
+        const tone = errCnt > 0 ? "sec" : (warnCnt > 0 ? "sre" : "live");
+        healthEl.className = `cs-badge tone-${tone}`;
+        healthEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`장애 ${errCnt} · 주의 ${warnCnt}`));
+        if (errCnt > 0 || warnCnt >= 2) {
+          opsNotify(
+            `live-spike:${errCnt}:${warnCnt}`,
+            errCnt > 0 ? "critical" : "warning",
+            "실시간 모니터링 이상 급증 감지",
+            `현재 장애 ${errCnt}건 · 주의 ${warnCnt}건이 관측되었습니다.`,
+            "/operations/live"
+          );
+        }
+      }
+    }
     function renderLiveTiles() {
       const wall = document.getElementById("liveTileWall");
       if (!wall) return;
+      updateLiveLastUpdatedKst();
+      const q = liveTileQuery.trim().toLowerCase();
       const rows = LIVE_TILES.filter((item) => {
         const subOk = matchesSub(item.sub);
         const fOk = liveFilter === "all" || item.kind === liveFilter || item.filter === liveFilter;
-        return subOk && fOk;
+        const qOk = !q || `${item.humanTitle || item.title} ${item.targetHuman || item.target} ${item.reason || ""} ${item.agent || ""} ${item.status || ""}`.toLowerCase().includes(q);
+        return subOk && fOk && matchesLiveHealth(item) && qOk;
       });
       if (!rows.length) {
         const emptyMsg = !LIVE_TILES.length && isLiveDataMode()
@@ -682,10 +733,16 @@
               on: {
                 click: () => {
                   liveFilter = "all";
+                  liveHealthFilter = "all";
                   currentSub = "all";
                   const subSel = document.getElementById("opsSubFilter");
                   if (subSel) subSel.value = "all";
                   document.querySelectorAll("[data-live-filter]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-live-filter") === "all"));
+                  document.querySelectorAll("[data-live-health]").forEach((b) => {
+                    const on = b.getAttribute("data-live-health") === "all";
+                    b.classList.toggle("is-active", on);
+                    b.setAttribute("aria-pressed", String(on));
+                  });
                   renderLiveTiles();
                   showToast("실시간 모니터링 필터를 초기화했습니다.");
                 },
@@ -714,8 +771,8 @@
             domEl("span", { className: "ops-tile-tier-txt", text: `${t.tier} · ${hCleanParens(t.mode)}` }),
             mkStatusInline(tone, t.status, true)
           ),
-          domEl("div", { className: "ops-inline-flex" }, mkIcon(t.icon, "ops-ico", "/azure-icons/monitor.svg"), domEl("span", { className: "ops-tile-title", text: tileTitle, attrs: { title: tileTitle } })),
-          domEl("div", { className: "ops-muted", text: `${t.targetHuman || t.target} · ${t.reason}`, attrs: { title: `${t.targetHuman || t.target} · ${t.reason}` } }),
+          domEl("div", { className: "ops-inline-flex" }, mkIcon(t.icon, "ops-ico", "/azure-icons/monitor.svg"), domEl("span", { className: "ops-tile-title", attrs: { title: tileTitle } }, opsHighlightNode(tileTitle, liveTileQuery))),
+          domEl("div", { className: "ops-muted", attrs: { title: `${t.targetHuman || t.target} · ${t.reason}` } }, opsHighlightNode(`${t.targetHuman || t.target} · ${t.reason}`, liveTileQuery)),
           domEl(
             "div",
             { className: "ops-tile-meta" },
@@ -842,6 +899,45 @@
         document.querySelectorAll("[data-live-filter]").forEach((b) => b.classList.toggle("is-active", b === btn));
         renderLiveTiles();
       });
+    });
+    document.querySelectorAll("[data-live-health]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        liveHealthFilter = btn.getAttribute("data-live-health") || "all";
+        document.querySelectorAll("[data-live-health]").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        renderLiveTiles();
+      });
+    });
+    const liveSearchInp = document.getElementById("liveTileSearchInput");
+    const liveSearchDebounced = opsDebounce(() => renderLiveTiles(), 180);
+    liveSearchInp?.addEventListener("input", () => {
+      liveTileQuery = liveSearchInp.value || "";
+      liveSearchDebounced();
+    });
+    liveSearchInp?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        liveSearchInp.value = "";
+        liveTileQuery = "";
+        renderLiveTiles();
+      }
+    });
+    document.getElementById("liveSaveViewBtn")?.addEventListener("click", (ev) => {
+      opsSaveView(
+        "operations:live",
+        `실시간 모니터링 (${liveFilter}/${liveHealthFilter}${liveTileQuery ? `/${liveTileQuery}` : ""})`,
+        { filter: liveFilter, health: liveHealthFilter, q: liveTileQuery, sub: currentSub },
+        ev.currentTarget
+      );
+    });
+    document.getElementById("liveFocusModeBtn")?.addEventListener("click", (ev) => {
+      opsToggleFocusMode(ev.currentTarget);
+    });
+    document.getElementById("liveWarRoomBtn")?.addEventListener("click", (ev) => {
+      opsToggleWarRoom(ev.currentTarget);
     });
     const savedLiveView = loadOpsViewPref("liveTileView", "flow");
     if (savedLiveView === "queue") {
@@ -1116,8 +1212,7 @@
             text: "초기 설정 체크리스트로 이동 →",
             on: {
               click: () => {
-                if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("onboarding");
-                else location.hash = "tab=onboarding";
+                location.href = "/settings/provision?view=onboarding";
               },
             },
           })

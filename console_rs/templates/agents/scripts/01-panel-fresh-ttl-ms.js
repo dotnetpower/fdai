@@ -385,6 +385,12 @@
     function formatLocalTime(isoOrMs, opts) {
       const ms = parseEventEpochMs(isoOrMs);
       if (ms == null) return typeof isoOrMs === "string" && isoOrMs ? isoOrMs : "—";
+      if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
+        try {
+          const formatted = window.fdaiTimezone.format(ms, opts);
+          if (formatted) return formatted;
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
       const d = new Date(ms);
       const pad2 = (n) => String(n).padStart(2, "0");
       const pad3 = (n) => String(n).padStart(3, "0");
@@ -565,8 +571,148 @@
       const img = document.createElement("img");
       img.className = cls;
       img.src = `/agent-icons/${safeAgentSlug(name)}.svg`;
-      img.alt = "";
+      img.alt = name ? `${name} 에이전트 아이콘` : "";
       return img;
+    }
+
+    function renderHighlightedNode(text, query) {
+      const str = String(text == null ? "" : text);
+      const q = String(query || "").trim();
+      if (!q) return document.createTextNode(str);
+      if (typeof window.fdaiHighlightText === "function") {
+        try {
+          const out = window.fdaiHighlightText(str, q);
+          if (out instanceof Node) return out;
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      const frag = document.createDocumentFragment();
+      const lower = str.toLowerCase();
+      const needle = q.toLowerCase();
+      let idx = 0;
+      let hit = lower.indexOf(needle, idx);
+      while (hit !== -1) {
+        if (hit > idx) frag.appendChild(document.createTextNode(str.slice(idx, hit)));
+        const mk = document.createElement("mark");
+        mk.className = "ag-search-mark";
+        mk.textContent = str.slice(hit, hit + needle.length);
+        frag.appendChild(mk);
+        idx = hit + needle.length;
+        hit = lower.indexOf(needle, idx);
+      }
+      if (idx < str.length) frag.appendChild(document.createTextNode(str.slice(idx)));
+      return frag;
+    }
+
+    function pushAgentsActivity(action, detail) {
+      if (typeof window.fdaiPushActivity === "function") {
+        try {
+          window.fdaiPushActivity({ domain: "agents", action: String(action || ""), detail: String(detail || "") });
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+    }
+
+    function exportJsonlSafe(filename, records) {
+      const list = Array.isArray(records) ? records : [];
+      if (typeof window.fdaiExportJsonl === "function") {
+        try {
+          window.fdaiExportJsonl(list, filename);
+          return true;
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      try {
+        const body = list.map((r) => JSON.stringify(r)).join("\n") + (list.length ? "\n" : "");
+        const blob = new Blob([body], { type: "application/x-ndjson;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return true;
+      } catch (_e) {
+        window.__fdaiReportDiag?.("agents", _e);
+        return false;
+      }
+    }
+
+    function appendAgentsScratchpad(title, body, triggerBtn) {
+      const t = String(title || "에이전트 스냅샷");
+      const b = String(body || "");
+      if (window.fdaiScratchpad && typeof window.fdaiScratchpad.appendSnapshot === "function") {
+        try {
+          window.fdaiScratchpad.appendSnapshot({ title: t, body: b, source: "agents" });
+          if (triggerBtn) flashButtonFeedback(triggerBtn, "스냅샷 추가 ✓", 1800);
+          showLocalToast(`메모장에 스냅샷을 추가했습니다: ${t}`);
+          pushAgentsActivity("agents.scratchpad.append", t);
+          return true;
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      return copyText(`### ${t}\n${b}`, t, triggerBtn);
+    }
+
+    function fmtAgentsNum(val) {
+      if (val == null || val === "" || !Number.isFinite(Number(val))) return "—";
+      if (typeof window.fdaiFormatNumber === "function") {
+        try { return window.fdaiFormatNumber(Number(val)); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      return Number(val).toLocaleString();
+    }
+
+    function fmtAgentsDurMs(ms) {
+      if (ms == null || ms === "" || !Number.isFinite(Number(ms))) return "—";
+      if (typeof window.fdaiFormatDurationMs === "function") {
+        try { return window.fdaiFormatDurationMs(Number(ms)); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      return formatDurationKo(Number(ms));
+    }
+
+    const agentsTrackedIntervals = new Set();
+    function trackAgentsInterval(id) {
+      if (id != null) agentsTrackedIntervals.add(id);
+      return id;
+    }
+    function clearTrackedAgentsInterval(id) {
+      if (id != null) {
+        window.clearInterval(id);
+        agentsTrackedIntervals.delete(id);
+      }
+    }
+    function clearAllAgentsIntervals() {
+      agentsTrackedIntervals.forEach((id) => {
+        try { window.clearInterval(id); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      });
+      agentsTrackedIntervals.clear();
+    }
+
+    function addAgentsChecklistItem(title, detail, triggerBtn) {
+      const t = String(title || "에이전트 운영 점검");
+      const d = String(detail || "");
+      if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.add === "function") {
+        try {
+          window.fdaiRunbookChecklist.add({ domain: "agents", title: t, detail: d });
+          if (triggerBtn) flashButtonFeedback(triggerBtn, "체크리스트 추가 ✓", 1800);
+          showLocalToast(`운영 체크리스트에 추가했습니다: ${t}`);
+          pushAgentsActivity("agents.checklist.add", t);
+          return true;
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      if (triggerBtn) flashButtonFeedback(triggerBtn, "체크리스트 추가 ✓", 1800);
+      showLocalToast(`체크리스트 항목을 기록했습니다: ${t}`);
+      pushAgentsActivity("agents.checklist.add", t);
+      return true;
+    }
+
+    function fmtAgentsPct(part, total) {
+      if (part == null || total == null || !Number.isFinite(Number(part)) || !Number.isFinite(Number(total)) || Number(total) <= 0) {
+        return "—";
+      }
+      const ratio = Number(part) / Number(total);
+      if (typeof window.fdaiFormatPercent === "function") {
+        try { return window.fdaiFormatPercent(ratio); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      return `${Math.round(ratio * 100)}%`;
     }
 
     function createKvEl(label, valueNodeOrText, mono) {
@@ -1109,6 +1255,12 @@
       },
       localClock(isoOrMs) {
         const ms = parseEventEpochMs(isoOrMs);
+        if (ms != null && window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
+          try {
+            const formatted = window.fdaiTimezone.format(ms, { timeOnly: true });
+            if (formatted) return formatted;
+          } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+        }
         const h = this.humanize();
         if (ms != null && h && typeof h.localClock === "function") return h.localClock(ms);
         if (ms != null) return formatLocalTime(ms);

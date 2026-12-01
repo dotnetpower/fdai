@@ -1342,8 +1342,13 @@
             const opt = mkEl("button", { type: "button", className: "cs-res-option", role: "option" });
             opt.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rt)), width: "16", height: "16", alt: "" }));
             const txt = mkEl("span", { style: "display:grid;text-align:left;min-width:0" });
-            txt.appendChild(mkEl("strong", null, nm));
-            txt.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `${hResourceType(rt)}${sub ? ` · ${sub}` : ""}`));
+            const qNow = (inp.value || "").trim();
+            const nmEl = mkEl("strong");
+            govHighlightInto(nmEl, nm, qNow);
+            txt.appendChild(nmEl);
+            const subEl = mkEl("span", { className: "cell-muted", style: "font-size:12px" });
+            govHighlightInto(subEl, `${hResourceType(rt)}${sub ? ` · ${sub}` : ""}`, qNow);
+            txt.appendChild(subEl);
             opt.appendChild(txt);
             opt.addEventListener("click", () => {
               listbox.hidden = true;

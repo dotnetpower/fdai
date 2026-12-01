@@ -4,22 +4,34 @@
                 <div class="wb-list-head">
                   <div class="ops-inc-list-top">
                     <strong style="font-size:13px">장애 인박스</strong>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="incCreateOpenBtn">+ 인시던트 생성</button>
+                    <div class="toolbar-inline" style="gap:4px">
+                      <button type="button" class="cs-btn cs-btn-sm" id="incHandoverBtn" data-no-float-open="true">교대 핸드오버 (.md)</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="incBriefBtn" data-no-float-open="true">브리핑</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="incExportJsonlBtn" data-no-float-open="true">JSONL</button>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="incCreateOpenBtn">+ 인시던트 생성</button>
+                    </div>
                   </div>
                   <div class="search-wrap" style="width:100%">
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" style="width:100%" placeholder="ID · 리소스 · 에이전트 검색 (/)" aria-label="장애 검색" id="incSearchInput">
+                    <input type="search" class="cs-input search-input" style="width:100%" maxlength="200" autocomplete="off" spellcheck="false" placeholder="ID · 리소스 · 에이전트 검색 (/)" aria-label="장애 검색" id="incSearchInput">
                     <button type="button" class="search-clear" id="incSearchClear" aria-label="장애 검색어 지우기" hidden>×</button>
                   </div>
                   <div class="wb-filter-chips" role="group" aria-label="장애 상태 필터" id="incFilterChips">
                     <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-filter="all">전체 4</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="unresolved">미해결만</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="human">승인 1</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="sre">대응 2</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="live">해결 1</button>
                   </div>
+                  <div class="wb-filter-chips" role="group" aria-label="심각도 빠른 필터" id="incSevChips">
+                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-sev="all">심각도 전체</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-sev="critical">SEV-1</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-sev="high">SEV-2</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-sev="medium">SEV-3</button>
+                  </div>
                   <div class="ops-wb-list-status">
                     <span id="incListCount">표시 4 / 전체 4</span>
-                    <span>↑/↓ 키 이동</span>
+                    <span>j/k · ↑/↓ · Enter</span>
                   </div>
                 </div>
                 <div class="wb-list-body" id="incListBody" role="listbox" aria-label="장애 목록"></div>
@@ -41,7 +53,7 @@
                     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
                   </button>
                 </div>
-                <form id="incCreateForm">
+                <form id="incCreateForm" novalidate>
                   <div class="ops-modal-body">
                     <label class="ops-field">
                       <span>장애 제목 (5~160자, 필수)</span>

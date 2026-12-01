@@ -62,11 +62,13 @@
           <div class="settings-2col sl-unified-workspace">
             <nav class="settings-nav" id="slUnifiedNav" aria-label="설정 카테고리">
               <div class="sl-nav-search-wrap">
-                <input type="search" class="cs-input sl-nav-search" id="slNavFilterInput" placeholder="설정 메뉴 필터..." aria-label="설정 카테고리 검색">
+                <input type="search" class="cs-input sl-nav-search" id="slNavFilterInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="설정 메뉴 필터... (Esc 초기화)" aria-label="설정 카테고리 검색">
+                <span class="sl-nav-filter-count" id="slNavFilterCount" aria-live="polite" hidden></span>
               </div>
               <div class="settings-nav-section-lbl" data-sl-nav-group="core">기본 · 실행 환경</div>
               <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-general" data-sl-nav-group="core" data-sl-keywords="일반 언어 테마 타임존 브리핑 모션 general locale theme timezone"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment" data-sl-nav-group="core" data-sl-keywords="실행 환경 수집기 구독 프로브 릴리스 environment collector subscription probe"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
+              <button type="button" class="settings-nav-btn" data-sl-nav="settings-provision" data-sl-nav-group="core" data-sl-keywords="배포 초기 설정 온보딩 클러스터 프로비저닝 provision onboarding hub offline aks"><span>배포 · 초기 설정</span><span class="sl-nav-ro">조회</span></button>
               <div class="settings-nav-section-lbl" data-sl-nav-group="ai">AI 모델 · 운영 정책</div>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-models" data-sl-nav-group="ai" data-sl-keywords="ai 모델 t0 t1 t2 라우팅 카탈로그 models llm openai anthropic"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-runtime" data-sl-nav-group="ai" data-sl-keywords="운영 정책 자율성 승인 만료 턴 예산 배치 가드레일 runtime policy shadow"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
@@ -86,7 +88,10 @@
               <!-- 2. settings-environment -->
 <!-- @include: settings/panels/settings-environment.html -->
 
-              <!-- 3. settings-models -->
+              <!-- 3. settings-provision -->
+<!-- @include: settings/panels/settings-provision.html -->
+
+              <!-- 4. settings-models -->
 <!-- @include: settings/panels/settings-models.html -->
 
               <!-- 4. settings-runtime -->
@@ -108,7 +113,7 @@
 
           <div class="principle-bar sl-quiet-footer" role="note">
             <span>측정 기준: 수집되지 않은 값은 0으로 대체하지 않음 · 안전 정책 위반 허용치 0건</span>
-            <span>운영 설정 · 8개 카테고리 · Esc 키로 이전 화면 복귀</span>
+            <span>운영 설정 · 9개 카테고리 · Esc 키로 이전 화면 복귀</span>
           </div>
         </div>
       </main>
@@ -167,6 +172,9 @@
   </script>
   <script>
 /* @include: settings/scripts/06-arm-provision-and-t1-probe.js */
+  </script>
+  <script>
+/* @include: settings/scripts/07-provision-and-delivery.js */
   </script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-          <section class="panel-view" data-panel-id="configuration-baselines" data-hub-root="code-security" data-panel-title="설정 기준 관리" data-panel-summary="구독·리소스 설정 기준선 대비 변경 감지(Drift) 및 Before/After Diff 검토" hidden>
+          <section class="panel-view" data-panel-id="configuration-baselines" data-hub-root="code-security" data-panel-title="설정 기준선" data-panel-summary="구독·리소스 설정 기준선 대비 변경 감지(Drift) 및 Before/After Diff 검토" hidden>
             <div class="ops-inline-bar">
               <div class="seg-group" role="tablist" aria-label="설정 기준 보기 전환" id="baselineModeTabs">
                 <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-bl-view="drift">변경 감지 (Drift · 3)</button>
@@ -30,13 +30,20 @@
                     <div class="ops-bl-chips" id="blKpiChips" aria-label="기준선 평가 요약 지표"></div>
                     <p class="card-desc">행을 클릭하면 우측에 기준선(Before) 대비 현재 변경(After) Diff가 표시됩니다.</p>
                   </div>
-                  <div class="toolbar-inline">
+                  <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
+                    <div class="search-wrap" style="min-width:170px">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" id="blSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·기준선 검색" aria-label="설정 기준선 드리프트 검색">
+                    </div>
+                    <span class="cs-badge tone-neutral" id="blActiveFilterSummary" aria-live="polite">필터: 전체</span>
+                    <span id="blColPickerHost"></span>
                     <button type="button" class="cs-btn cs-btn-sm" id="blExportCsvBtn" data-no-float-open="true">CSV 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="blExportJsonlBtn" data-no-float-open="true">JSONL 내보내기</button>
                   </div>
                 </div>
                 <div class="table-wrap">
-                  <table class="cs-table" id="blTable" data-sortable>
-                    <thead><tr><th data-sort-key="id">리소스 · 항목</th><th data-sort-key="ver">기준 버전</th><th data-sort-key="status">판정</th><th data-sort-key="count">변경 건수</th><th data-sort-key="time">관측 시각</th></tr></thead>
+                  <table class="cs-table" id="blTable" data-sortable aria-label="설정 기준선 드리프트 목록">
+                    <thead><tr><th scope="col" data-sort-key="id">리소스 · 항목</th><th scope="col" data-sort-key="ver">기준 버전</th><th scope="col" data-sort-key="status">판정</th><th scope="col" data-sort-key="count">변경 건수</th><th scope="col" data-sort-key="time">관측 시각</th></tr></thead>
                     <tbody id="blTableBody"></tbody>
                   </table>
                 </div>

@@ -1,0 +1,510 @@
+//! Code-Graph Reachable SCA Evaluator (`reachability.rs`).
+//!
+//! Correlates vulnerable lockfile dependencies with actual repository source imports/uses
+//! across Rust, Python, TypeScript/JavaScript, Go, Java, and C# to distinguish:
+//! - `reachable`: vulnerable package is directly imported/invoked in repository source code (with file:line proof)
+//! - `direct_unused`: declared as a direct dependency in manifest, no import observed in scanned source
+//! - `transitive_only`: only present as a transitive lockfile dependency, not directly imported in source
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::lockfiles::LockedDependency;
+use crate::version::Ecosystem;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeReachabilityStatus {
+    Reachable,
+    DirectUnused,
+    TransitiveOnly,
+}
+
+impl CodeReachabilityStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Reachable => "reachable",
+            Self::DirectUnused => "direct_unused",
+            Self::TransitiveOnly => "transitive_only",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReachableSite {
+    pub file: String,
+    pub line: i64,
+    pub snippet: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SourceUnitRef<'a> {
+    pub file: &'a str,
+    pub content: &'a str,
+}
+
+/// Pre-indexed repository import/use map keyed by `(Ecosystem, normalized_symbol)`.
+#[derive(Clone, Debug, Default)]
+pub struct ImportIndex {
+    sites: BTreeMap<(Ecosystem, String), Vec<ReachableSite>>,
+}
+
+const MAX_SITES_PER_IMPORT: usize = 6;
+
+fn push_site(
+    sites: &mut BTreeMap<(Ecosystem, String), Vec<ReachableSite>>,
+    eco: Ecosystem,
+    sym: String,
+    file: &str,
+    line: i64,
+    snippet: &str,
+) {
+    if sym.is_empty() {
+        return;
+    }
+    let list = sites.entry((eco, sym)).or_default();
+    if list.len() < MAX_SITES_PER_IMPORT && !list.iter().any(|s| s.file == file && s.line == line) {
+        list.push(ReachableSite {
+            file: file.to_string(),
+            line,
+            snippet: snippet.trim().chars().take(120).collect(),
+        });
+    }
+}
+
+fn canonical_npm_import(spec: &str) -> Option<String> {
+    let s = spec.trim();
+    if s.is_empty() || s.starts_with('.') || s.starts_with('/') || s.starts_with("node:") {
+        return None;
+    }
+    if s.starts_with('@') {
+        let mut parts = s.split('/');
+        let scope = parts.next()?;
+        let pkg = parts.next()?;
+        Some(format!("{scope}/{pkg}"))
+    } else {
+        s.split('/').next().map(ToOwned::to_owned)
+    }
+}
+
+/// Maps well-known PyPI distribution names to their Python top-level import module aliases.
+fn pypi_import_aliases(norm_pkg: &str) -> Vec<String> {
+    let mut out = vec![norm_pkg.replace('-', "_")];
+    match norm_pkg {
+        "pillow" => out.push(String::from("pil")),
+        "pyyaml" => out.push(String::from("yaml")),
+        "beautifulsoup4" => out.push(String::from("bs4")),
+        "scikit-learn" => out.push(String::from("sklearn")),
+        "python-dateutil" => out.push(String::from("dateutil")),
+        "pycryptodome" | "pycryptodomex" => out.push(String::from("crypto")),
+        "opencv-python" | "opencv-python-headless" => out.push(String::from("cv2")),
+        "pyjwt" => out.push(String::from("jwt")),
+        "python-jose" => out.push(String::from("jose")),
+        "attrs" => out.push(String::from("attr")),
+        _ => {}
+    }
+    out
+}
+
+/// Builds a deterministic import/use index across all scanned repository source files.
+#[must_use]
+pub fn build_import_index(sources: &[SourceUnitRef<'_>]) -> ImportIndex {
+    let mut sites: BTreeMap<(Ecosystem, String), Vec<ReachableSite>> = BTreeMap::new();
+
+    for src in sources {
+        let lower = src.file.to_ascii_lowercase();
+        if lower.ends_with(".rs") {
+            for (idx, line) in src.content.lines().enumerate() {
+                let t = line.trim();
+                if t.starts_with("//") {
+                    continue;
+                }
+                if let Some(rest) = t
+                    .strip_prefix("use ")
+                    .or_else(|| t.strip_prefix("pub use "))
+                    .or_else(|| t.strip_prefix("extern crate "))
+                {
+                    let root = rest
+                        .trim_start_matches("::")
+                        .split([':', ';', ' ', '{'])
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    if !root.is_empty()
+                        && !matches!(root, "std" | "core" | "alloc" | "crate" | "self" | "super")
+                    {
+                        push_site(
+                            &mut sites,
+                            Ecosystem::CratesIo,
+                            root.to_ascii_lowercase().replace('_', "-"),
+                            src.file,
+                            (idx + 1) as i64,
+                            t,
+                        );
+                    }
+                }
+            }
+        } else if lower.ends_with(".py") {
+            for (idx, line) in src.content.lines().enumerate() {
+                let t = line.trim();
+                if t.starts_with('#') {
+                    continue;
+                }
+                if let Some(rest) = t.strip_prefix("from ") {
+                    let mod_root = rest
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .split('.')
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    if !mod_root.is_empty() && !mod_root.starts_with('.') {
+                        push_site(
+                            &mut sites,
+                            Ecosystem::PyPi,
+                            mod_root.to_ascii_lowercase(),
+                            src.file,
+                            (idx + 1) as i64,
+                            t,
+                        );
+                    }
+                } else if let Some(rest) = t.strip_prefix("import ") {
+                    for part in rest.split(',') {
+                        let mod_root = part
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("")
+                            .split('.')
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        if !mod_root.is_empty() {
+                            push_site(
+                                &mut sites,
+                                Ecosystem::PyPi,
+                                mod_root.to_ascii_lowercase(),
+                                src.file,
+                                (idx + 1) as i64,
+                                t,
+                            );
+                        }
+                    }
+                }
+                // Dynamic Python `importlib.import_module("pkg.sub")` / `import_module('pkg')`.
+                for marker in ["import_module(\"", "import_module('"] {
+                    let quote = if marker.ends_with('"') { '"' } else { '\'' };
+                    let mut rest = t;
+                    while let Some(pos) = rest.find(marker) {
+                        let tail = &rest[pos + marker.len()..];
+                        if let Some(end) = tail.find(quote) {
+                            let mod_root = tail[..end].split('.').next().unwrap_or("").trim();
+                            if !mod_root.is_empty() {
+                                push_site(
+                                    &mut sites,
+                                    Ecosystem::PyPi,
+                                    mod_root.to_ascii_lowercase(),
+                                    src.file,
+                                    (idx + 1) as i64,
+                                    t,
+                                );
+                            }
+                            rest = &tail[end + 1..];
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if lower.ends_with(".ts")
+            || lower.ends_with(".tsx")
+            || lower.ends_with(".js")
+            || lower.ends_with(".jsx")
+            || lower.ends_with(".mjs")
+            || lower.ends_with(".cjs")
+        {
+            for (idx, line) in src.content.lines().enumerate() {
+                let t = line.trim();
+                if t.starts_with("//") || t.starts_with('*') {
+                    continue;
+                }
+                // Match ALL occurrences of `from "pkg"`, `require("pkg")`, `import("pkg")` per line
+                // (handles minified/bundled single-line JS modules).
+                for marker in ["from \"", "from '", "require(\"", "require('", "import(\"", "import('"]
+                {
+                    let quote = if marker.ends_with('"') { '"' } else { '\'' };
+                    let mut rest = t;
+                    while let Some(pos) = rest.find(marker) {
+                        let tail = &rest[pos + marker.len()..];
+                        if let Some(end) = tail.find(quote) {
+                            if let Some(pkg) = canonical_npm_import(&tail[..end]) {
+                                push_site(
+                                    &mut sites,
+                                    Ecosystem::Npm,
+                                    pkg,
+                                    src.file,
+                                    (idx + 1) as i64,
+                                    t,
+                                );
+                            }
+                            rest = &tail[end + 1..];
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if lower.ends_with(".go") {
+            let mut in_import_block = false;
+            for (idx, line) in src.content.lines().enumerate() {
+                let t = line.trim();
+                if t.starts_with("//") {
+                    continue;
+                }
+                if t.starts_with("import (") || t == "import(" {
+                    in_import_block = true;
+                    continue;
+                }
+                if in_import_block && t == ")" {
+                    in_import_block = false;
+                    continue;
+                }
+                if in_import_block || t.starts_with("import ") {
+                    if let (Some(q1), Some(q2)) = (t.find('"'), t.rfind('"')) {
+                        if q2 > q1 + 1 {
+                            let imp = &t[q1 + 1..q2];
+                            if imp.contains('.') {
+                                push_site(
+                                    &mut sites,
+                                    Ecosystem::Go,
+                                    imp.to_string(),
+                                    src.file,
+                                    (idx + 1) as i64,
+                                    t,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        } else if lower.ends_with(".java") {
+            for (idx, line) in src.content.lines().enumerate() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("import ") {
+                    let clean = rest
+                        .trim_start_matches("static ")
+                        .trim_end_matches(';')
+                        .trim();
+                    if !clean.is_empty() {
+                        push_site(
+                            &mut sites,
+                            Ecosystem::Maven,
+                            clean.to_ascii_lowercase(),
+                            src.file,
+                            (idx + 1) as i64,
+                            t,
+                        );
+                    }
+                }
+            }
+        } else if lower.ends_with(".cs") {
+            for (idx, line) in src.content.lines().enumerate() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("using ") {
+                    let ns = rest.trim_end_matches(';').trim();
+                    if !ns.is_empty() && !ns.starts_with('(') {
+                        push_site(
+                            &mut sites,
+                            Ecosystem::NuGet,
+                            ns.to_ascii_lowercase(),
+                            src.file,
+                            (idx + 1) as i64,
+                            t,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    ImportIndex { sites }
+}
+
+/// Evaluates whether a locked dependency is imported/used in scanned repository source code.
+#[must_use]
+pub fn evaluate_dependency_reachability(
+    dep: &LockedDependency,
+    index: &ImportIndex,
+) -> (CodeReachabilityStatus, Vec<ReachableSite>) {
+    let mut hits: Vec<ReachableSite> = Vec::new();
+    let mut seen: BTreeSet<(String, i64)> = BTreeSet::new();
+
+    match dep.ecosystem {
+        Ecosystem::CratesIo => {
+            if let Some(list) = index
+                .sites
+                .get(&(Ecosystem::CratesIo, dep.normalized_name.clone()))
+            {
+                for s in list {
+                    if seen.insert((s.file.clone(), s.line)) {
+                        hits.push(s.clone());
+                    }
+                }
+            }
+        }
+        Ecosystem::PyPi => {
+            for alias in pypi_import_aliases(&dep.normalized_name) {
+                if let Some(list) = index.sites.get(&(Ecosystem::PyPi, alias)) {
+                    for s in list {
+                        if seen.insert((s.file.clone(), s.line)) {
+                            hits.push(s.clone());
+                        }
+                    }
+                }
+            }
+        }
+        Ecosystem::Npm => {
+            if let Some(list) = index.sites.get(&(Ecosystem::Npm, dep.name.clone())) {
+                for s in list {
+                    if seen.insert((s.file.clone(), s.line)) {
+                        hits.push(s.clone());
+                    }
+                }
+            }
+        }
+        Ecosystem::Go => {
+            // Go import path can be a subpackage of the Go module (e.g. `golang.org/x/net/http2`).
+            for ((eco, imp), list) in &index.sites {
+                if *eco == Ecosystem::Go
+                    && (imp == &dep.name || imp.starts_with(&format!("{}/", dep.name)))
+                {
+                    for s in list {
+                        if hits.len() < MAX_SITES_PER_IMPORT && seen.insert((s.file.clone(), s.line))
+                        {
+                            hits.push(s.clone());
+                        }
+                    }
+                }
+            }
+        }
+        Ecosystem::Maven => {
+            let group_prefix = dep
+                .name
+                .split(':')
+                .next()
+                .unwrap_or(&dep.name)
+                .to_ascii_lowercase();
+            for ((eco, imp), list) in &index.sites {
+                if *eco == Ecosystem::Maven && imp.starts_with(&group_prefix) {
+                    for s in list {
+                        if hits.len() < MAX_SITES_PER_IMPORT && seen.insert((s.file.clone(), s.line))
+                        {
+                            hits.push(s.clone());
+                        }
+                    }
+                }
+            }
+        }
+        Ecosystem::NuGet => {
+            let ns_prefix = dep.normalized_name.clone();
+            for ((eco, imp), list) in &index.sites {
+                if *eco == Ecosystem::NuGet
+                    && (imp == &ns_prefix || imp.starts_with(&format!("{ns_prefix}.")))
+                {
+                    for s in list {
+                        if hits.len() < MAX_SITES_PER_IMPORT && seen.insert((s.file.clone(), s.line))
+                        {
+                            hits.push(s.clone());
+                        }
+                    }
+                }
+            }
+        }
+        Ecosystem::Packagist
+        | Ecosystem::RubyGems
+        | Ecosystem::Pub
+        | Ecosystem::Hex
+        | Ecosystem::SwiftURL
+        | Ecosystem::Alpine
+        | Ecosystem::Debian
+        | Ecosystem::Ubuntu
+        | Ecosystem::RedHat => {
+            // Package reachability for PHP/Ruby/OS packages evaluated in dedicated analyzers.
+        }
+    }
+
+    if !hits.is_empty() {
+        (CodeReachabilityStatus::Reachable, hits)
+    } else if dep.direct {
+        (CodeReachabilityStatus::DirectUnused, Vec::new())
+    } else {
+        (CodeReachabilityStatus::TransitiveOnly, Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_python_pillow_to_pil_and_rust_hyphen_crate_imports() {
+        let srcs = [
+            SourceUnitRef {
+                file: "app/img.py",
+                content: "from PIL import Image\nimport yaml\n",
+            },
+            SourceUnitRef {
+                file: "src/main.rs",
+                content: "use serde_json::Value;\n",
+            },
+            SourceUnitRef {
+                file: "web/index.ts",
+                content: "import { merge } from 'lodash';\n",
+            },
+        ];
+        let idx = build_import_index(&srcs);
+
+        let pillow = LockedDependency {
+            ecosystem: Ecosystem::PyPi,
+            name: "Pillow".into(),
+            normalized_name: "pillow".into(),
+            version: "12.2.0".into(),
+            purl: "pkg:pypi/Pillow@12.2.0".into(),
+            lockfile_path: "uv.lock".into(),
+            lockfile_line: 10,
+            direct: true,
+            license_spdx: "UNKNOWN".into(),
+        };
+        let (st, sites) = evaluate_dependency_reachability(&pillow, &idx);
+        assert_eq!(st, CodeReachabilityStatus::Reachable);
+        assert_eq!(sites[0].file, "app/img.py");
+
+        let serde_json = LockedDependency {
+            ecosystem: Ecosystem::CratesIo,
+            name: "serde_json".into(),
+            normalized_name: "serde-json".into(),
+            version: "1.0.154".into(),
+            purl: "pkg:cargo/serde_json@1.0.154".into(),
+            lockfile_path: "Cargo.lock".into(),
+            lockfile_line: 20,
+            direct: true,
+            license_spdx: "MIT".into(),
+        };
+        let (st_rs, _) = evaluate_dependency_reachability(&serde_json, &idx);
+        assert_eq!(st_rs, CodeReachabilityStatus::Reachable);
+
+        let unused = LockedDependency {
+            ecosystem: Ecosystem::Npm,
+            name: "left-pad".into(),
+            normalized_name: "left-pad".into(),
+            version: "1.3.0".into(),
+            purl: "pkg:npm/left-pad@1.3.0".into(),
+            lockfile_path: "package-lock.json".into(),
+            lockfile_line: 1,
+            direct: false,
+            license_spdx: "MIT".into(),
+        };
+        let (st_un, _) = evaluate_dependency_reachability(&unused, &idx);
+        assert_eq!(st_un, CodeReachabilityStatus::TransitiveOnly);
+    }
+}

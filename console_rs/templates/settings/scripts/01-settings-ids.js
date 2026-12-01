@@ -2,7 +2,7 @@
     "use strict";
 
     const SETTINGS_IDS = new Set([
-      "settings-general", "settings-environment", "settings-models", "settings-runtime",
+      "settings-general", "settings-environment", "settings-provision", "settings-models", "settings-runtime",
       "settings-iam", "settings-integrations", "settings-diagnostics", "settings-memory"
     ]);
     const PANEL_META_KO = {
@@ -13,6 +13,10 @@
       "settings-environment": {
         title: "실행 환경 · 수집기",
         summary: "로컬·배포 실행 환경, 수집기 준비 상태 및 설치 버전 수명주기"
+      },
+      "settings-provision": {
+        title: "배포 · 초기 설정",
+        summary: "3대 배포 경로(Hub · 소스 빌드 · 오프라인), 7단계 배포 재생 현황, 비공개 클러스터 연결 및 초기 설정 체크리스트"
       },
       "settings-models": {
         title: "AI 모델",
@@ -354,9 +358,31 @@
 
     function nowTime(isoOrMs) {
       const src = isoOrMs == null ? Date.now() : isoOrMs;
-      if (window.fdaiV4Humanize?.localClock) return window.fdaiV4Humanize.localClock(src);
+      if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
+        try {
+          const out = window.fdaiTimezone.format(src, { timeOnly: true });
+          if (out) return String(out);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("settings", _e);
+        }
+      }
       const d = typeof src === "number" ? new Date(src) : new Date(String(src));
       if (Number.isNaN(d.getTime())) return "--:--:--";
+      const tzPref = document.documentElement.getAttribute("data-display-tz") || "";
+      if (tzPref === "UTC" || tzPref === "Asia/Seoul") {
+        try {
+          return new Intl.DateTimeFormat("en-GB", {
+            timeZone: tzPref,
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false
+          }).format(d);
+        } catch (_e) {
+          window.__fdaiReportDiag?.("settings", _e);
+        }
+      }
+      if (window.fdaiV4Humanize?.localClock) return window.fdaiV4Humanize.localClock(src);
       const pad = (n) => String(n).padStart(2, "0");
       return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
     }
@@ -409,7 +435,7 @@
     function abortInactivePanelRequests(keepPid) {
       panelAbortControllers.forEach((ctrl, pid) => {
         if (pid !== keepPid) {
-          try { ctrl.abort(); } catch (_e) {}
+          try { ctrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
           panelAbortControllers.delete(pid);
         }
       });
@@ -437,7 +463,7 @@
         }
         const resp = await fetch(path, opts);
         let data = null;
-        try { data = await resp.json(); } catch (_e) {}
+        try { data = await resp.json(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
         return { ok: resp.ok, status: resp.status, data };
       } catch (err) {
         if (err && err.name === "AbortError") {
@@ -460,7 +486,8 @@
     }
 
     const CROSS_PANEL_FALLBACK_URLS = Object.freeze({
-      onboarding: "/operations/onboarding",
+      onboarding: "/settings/provision?view=onboarding",
+      provision: "/settings/provision",
       "llm-cost": "/overview/llm-cost",
       github: "/governance/github",
       ontology: "/governance/ontology",
@@ -702,12 +729,12 @@
     let pendingDeepLinkItemId = null;
     const appliedDeepLinkKeys = new Set();
     const panelPayloadSignatures = new Map();
-    const PULSE_REFRESHABLE_PANELS = new Set(["settings-diagnostics", "settings-environment", "settings-memory"]);
+    const PULSE_REFRESHABLE_PANELS = new Set(["settings-diagnostics", "settings-environment", "settings-provision", "settings-memory"]);
     const PANEL_PULSE_COOLDOWN_MS = 60000;
 
     function isSettingsChatOpen() {
       if (typeof window.fdaiIsChatOpen === "function") {
-        try { return Boolean(window.fdaiIsChatOpen()); } catch (_e) {}
+        try { return Boolean(window.fdaiIsChatOpen()); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
       }
       const sb = document.getElementById("fdaiChatSidebar");
       return Boolean(sb && !sb.hidden && sb.getBoundingClientRect().width > 0);
@@ -767,10 +794,11 @@
       if (!id) return "";
       if (id.startsWith("general:")) return "settings-general";
       if (id.startsWith("collector:") || id.startsWith("lifecycle:")) return "settings-environment";
+      if (id.startsWith("prov:") || id.startsWith("stage-") || id.startsWith("onb:") || id.startsWith("onboarding:")) return "settings-provision";
       if (id.startsWith("model:") || id.startsWith("model-policy:")) return "settings-models";
       if (id.startsWith("policy:")) return "settings-runtime";
       if (id.startsWith("actor:") || id.startsWith("user:") || id.startsWith("steward:") || id.startsWith("iam-") || id.startsWith("azure-group:") || id.startsWith("human-role:")) return "settings-iam";
-      if (id.startsWith("integration:")) return "settings-integrations";
+      if (id.startsWith("integration:") || id.startsWith("deliv:")) return "settings-integrations";
       if (id.startsWith("service:") || id.startsWith("infra:")) return "settings-diagnostics";
       if (id.startsWith("memory:") || id.startsWith("memory-scope:") || id.startsWith("retention:")) return "settings-memory";
       return "";
@@ -779,7 +807,13 @@
     // R054: Domain cross-journey links for every settings category
     function defaultCrossJourneyLinks(panelId) {
       if (panelId === "settings-environment") {
-        return [{ href: buildCrossPanelUrl("onboarding", null), label: "온보딩 · 커넥터 설정 →" }];
+        return [{ href: "/settings/provision?view=onboarding", label: "배포 · 초기 설정 체크리스트 →" }];
+      }
+      if (panelId === "settings-provision") {
+        return [
+          { href: "/settings/environment", label: "실행 환경 · 수집기 보기 →" },
+          { href: "/settings/iam", label: "사용자 · 권한 설정 →" }
+        ];
       }
       if (panelId === "settings-models") {
         return [{ href: buildCrossPanelUrl("llm-cost", null), label: "AI 비용 · 토큰 사용량 →" }];
@@ -1031,7 +1065,7 @@
             const targetFocus = lastDrawerTriggerEl;
             lastDrawerTriggerEl = null;
             window.requestAnimationFrame(() => {
-              try { targetFocus.focus({ preventScroll: true }); } catch (_e) {}
+              try { targetFocus.focus({ preventScroll: true }); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
             });
           } else {
             lastDrawerTriggerEl = null;
@@ -1261,7 +1295,7 @@
         panel.hidden = panel.getAttribute("data-iam-subpanel") !== key;
       });
       if (!opts?.skipPersist) {
-        try { sessionStorage.setItem(IAM_SUBTAB_STORAGE_KEY, key); } catch (_e) {}
+        try { sessionStorage.setItem(IAM_SUBTAB_STORAGE_KEY, key); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
       }
       if (!opts?.skipUrlSync && location.pathname.replace(/\/+$/, "") === "/settings/iam") {
         syncSettingsQueryParam(

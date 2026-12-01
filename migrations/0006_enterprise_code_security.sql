@@ -110,6 +110,9 @@ CREATE INDEX IF NOT EXISTS idx_cs_sbom_repo_name
 CREATE INDEX IF NOT EXISTS idx_cs_sbom_purl
     ON code_security_sbom_component (purl);
 
+CREATE INDEX IF NOT EXISTS idx_cs_sbom_repo_observed
+    ON code_security_sbom_component (repo_id, observed_at DESC);
+
 CREATE TABLE IF NOT EXISTS code_security_remediation_pack (
     pack_id TEXT PRIMARY KEY CHECK (char_length(pack_id) BETWEEN 4 AND 128),
     group_id TEXT NOT NULL,

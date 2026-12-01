@@ -34,6 +34,7 @@
         setNeutralStatPills("trust-routing", val, meta, body);
         const panel = document.querySelector('.panel-view[data-panel-id="trust-routing"]');
         if (!panel) return;
+        panel.setAttribute("aria-busy", String(!isNotMeasured));
         const title = panel.querySelector(".card-title");
         if (title) title.textContent = isNotMeasured ? "T0 · T1 · T2 통합 처리 비율 (미측정)" : "T0 · T1 · T2 통합 처리 비율 (실측 불러오는 중...)";
         const desc = document.getElementById("trustCardDesc");
@@ -365,6 +366,14 @@
         setNeutralStatPills("documents", val, meta, body);
         document.querySelectorAll("#govDocWorkbench [data-doc-col] .gov-rail-count").forEach((c) => { c.textContent = "—"; });
         renderDocsTable();
+        return;
+      }
+
+      if (panelId === "automation-blueprints") {
+        if (typeof applyGovBlueprintsNeutralState === "function") {
+          applyGovBlueprintsNeutralState(isNotMeasured);
+        }
+        return;
       }
     }
 
@@ -569,6 +578,11 @@
       applyWfTemplate("pg-pool");
       bindLiveGraphTreeClicks(document.querySelector('.panel-view[data-panel-id="workflow-builder"]'));
 
+      // Automation Blueprints
+      if (typeof restoreGovBlueprintsSample === "function") {
+        restoreGovBlueprintsSample();
+      }
+
       // Documents
       DOCS.length = 0;
       deepClone(SAMPLE_DOCS).forEach((d) => DOCS.push(d));
@@ -620,7 +634,7 @@
       try {
         const chatParam = (new URLSearchParams(location.search || "").get("chat") || "").trim();
         if (chatParam && chatParam !== "0" && chatParam !== "false") return true;
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
       const sb = document.getElementById("fdaiChatSidebar");
       return Boolean(sb && !sb.hidden);
     }
@@ -650,7 +664,7 @@
         govDismissedDeepLinkKeys.add(`${cleanPid}::${cleanItem}`);
         govAppliedDeepLinkKeys.add(`${cleanPid}::${cleanItem}`);
         if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function") {
-          try { window.fdaiMarkDeepLinkInspectorDismissed(cleanPid, cleanItem); } catch (_e) {}
+          try { window.fdaiMarkDeepLinkInspectorDismissed(cleanPid, cleanItem); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
         }
       }
     }
@@ -1034,6 +1048,40 @@
         return;
       }
 
+      if (pid === "automation-blueprints") {
+        if (typeof GOV_BLUEPRINTS !== "undefined" && Array.isArray(GOV_BLUEPRINTS)) {
+          const norm = itemId.toLowerCase();
+          const hit = GOV_BLUEPRINTS.find((b) =>
+            String(b.id || "").toLowerCase() === norm
+            || String(b.titleKo || "").toLowerCase().includes(norm)
+            || String(b.scope || "").toLowerCase().includes(norm)
+          );
+          if (hit) {
+            const stSel = document.getElementById("govBpStateFilter");
+            if (stSel && stSel.value !== "all" && stSel.value !== hit.state) {
+              stSel.value = "all";
+              if (window.FdaiUrlState) window.FdaiUrlState.set({ state: null });
+            }
+            const qInp = document.getElementById("govBpSearchInput");
+            if (qInp && qInp.value && !document.querySelector(`#govBpCardGrid [data-bp-id="${CSS.escape(hit.id)}"]`)) {
+              qInp.value = "";
+              if (window.FdaiUrlState) window.FdaiUrlState.set({ q: null });
+            }
+            selectedGovBpId = hit.id;
+            if (typeof renderGovBlueprints === "function") renderGovBlueprints();
+            const cardEl = document.querySelector(`#govBpCardGrid [data-bp-id="${CSS.escape(hit.id)}"]`);
+            if (cardEl) {
+              selFocusEl(cardEl);
+              if (allowAutoOpen && typeof openGovBlueprintDrawer === "function") {
+                markDeepLinkAutoOpened(pid, itemId);
+                openGovBlueprintDrawer(hit, cardEl, { userGesture: false });
+              }
+            }
+          }
+        }
+        return;
+      }
+
       if (pid === "knowledge") {
         const findRow = () => document.querySelector(`.panel-view[data-panel-id="knowledge"] [data-knowledge-item="${CSS.escape(itemId)}"]`)
           || document.querySelector(`.panel-view[data-panel-id="knowledge"] [data-knowledge-item="${CSS.escape(`knowledge:${itemId}`)}"]`);
@@ -1174,24 +1222,29 @@
       }
     }
 
-    function hydrateLiveChangePolicies(payload) {
-      if (!isGovernanceLiveMode() || !payload) return;
-      const badge = document.getElementById("govChgPolicyStatusBadge");
-      const statusRaw = String(payload.measurement_status || "catalog_defaults_only");
-      if (badge) {
-        setBadgeEl(
-          badge,
-          statusRaw === "measured" ? "live" : "neutral",
-          statusRaw === "measured" ? "PostgreSQL 실DB 기준" : "카탈로그 기본값",
-          true
-        );
-      }
+    function renderChangePolicyTemplates(templates) {
       const listEl = document.getElementById("govStdTemplateList");
-      const templates = Array.isArray(payload.standard_templates) ? payload.standard_templates : [];
-      if (listEl && templates.length) {
-        clearEl(listEl);
-        const card = mkEl("div", { className: "insp-card" });
-        templates.forEach((tpl) => {
+      if (!listEl) return;
+      const modeFilter = (document.getElementById("govChgModeFilter")?.value || "all").toLowerCase();
+      const source = Array.isArray(templates) ? templates : (Array.isArray(window.__govChgPolicyTemplates) ? window.__govChgPolicyTemplates : []);
+      if (!source.length) {
+        listEl.querySelectorAll(".insp-kv").forEach((row) => {
+          const txt = (row.textContent || "").toLowerCase();
+          row.hidden = modeFilter !== "all" && !txt.includes(modeFilter);
+        });
+        return;
+      }
+      const filtered = source.filter((tpl) => {
+        if (modeFilter === "all") return true;
+        const m = String(tpl.autonomy_mode || tpl.mode || "shadow").toLowerCase();
+        return m.includes(modeFilter);
+      });
+      clearEl(listEl);
+      const card = mkEl("div", { className: "insp-card" });
+      if (!filtered.length) {
+        card.appendChild(mkEl("p", { className: "cell-muted", style: "margin:0;font-size:12.5px" }, "선택한 모드 조건에 일치하는 표준 변경 템플릿이 없습니다."));
+      } else {
+        filtered.forEach((tpl) => {
           const row = mkEl("div", { className: "insp-kv" });
           const idTxt = String(tpl.template_id || tpl.id || tpl.name || "std.template");
           const risk = String(tpl.risk_class || "A2");
@@ -1204,7 +1257,93 @@
           row.appendChild(mkEl("span", { className: "cs-badge tone-human" }, badgeTxt));
           card.appendChild(row);
         });
-        listEl.appendChild(card);
+      }
+      listEl.appendChild(card);
+    }
+
+    document.getElementById("govChgModeFilter")?.addEventListener("change", () => {
+      const mv = document.getElementById("govChgModeFilter")?.value || "all";
+      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "change-policies") {
+        window.FdaiUrlState.set({ mode: mv === "all" ? null : mv }, { push: true });
+      }
+      renderChangePolicyTemplates();
+    });
+    document.getElementById("govChgResetBtn")?.addEventListener("click", () => {
+      const sel = document.getElementById("govChgModeFilter");
+      if (sel) sel.value = "all";
+      if (window.FdaiUrlState && activeGovernancePanelId() === "change-policies") {
+        window.FdaiUrlState.set({ mode: null }, { push: true });
+      }
+      renderChangePolicyTemplates();
+    });
+    document.getElementById("govChgExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const source = Array.isArray(window.__govChgPolicyTemplates) && window.__govChgPolicyTemplates.length
+        ? window.__govChgPolicyTemplates
+        : Array.from(document.querySelectorAll("#govStdTemplateList .insp-kv"))
+            .filter((r) => !r.hidden)
+            .map((r) => ({
+              template_id: r.querySelector("strong")?.textContent || "",
+              policy: r.querySelector(".cs-badge")?.textContent || ""
+            }));
+      govExportJsonlSafe(source, "governance-change-policies.jsonl", ev.currentTarget);
+    });
+    document.getElementById("govChgCopyMdBtn")?.addEventListener("click", (ev) => {
+      const status = document.getElementById("govChgPolicyStatusBadge")?.textContent || "카탈로그 기본값";
+      const modeVal = document.getElementById("govChgModeFilter")?.value || "all";
+      const rows = Array.from(document.querySelectorAll("#govStdTemplateList .insp-kv"))
+        .filter((r) => !r.hidden)
+        .map((r) => `- \`${r.querySelector("strong")?.textContent || ""}\`: ${r.querySelector(".cs-badge")?.textContent || ""}`);
+      const md = [
+        "## 변경 정책 · 표준 카탈로그 요약",
+        `- 원장 상태: ${status} (모드 필터: ${modeVal})`,
+        "- 필수 불변식: 7대 안전장치 충족 · Shadow → Enforce 승격 필수",
+        ...rows
+      ].join("\n");
+      govCopyMarkdownSafe(md, "변경 정책 마크다운 요약", ev.currentTarget);
+    });
+    document.getElementById("govChgCopySummaryBtn")?.addEventListener("click", (ev) => {
+      const modeVal = document.getElementById("govChgModeFilter")?.value || "all";
+      const visibleRows = Array.from(document.querySelectorAll("#govStdTemplateList .insp-kv"))
+        .filter((r) => !r.hidden)
+        .map((r) => ({
+          template: r.querySelector("strong")?.textContent || "",
+          policy: r.querySelector(".cs-badge")?.textContent || ""
+        }));
+      govCopyJsonSafe({
+        status: document.getElementById("govChgPolicyStatusBadge")?.textContent || "",
+        mode_filter: modeVal,
+        safeguards_required: 7,
+        standard_templates: visibleRows
+      }, "변경 정책 요약 JSON", ev.currentTarget);
+    });
+    document.getElementById("govChgChecklistBtn")?.addEventListener("click", (ev) => {
+      const modeVal = document.getElementById("govChgModeFilter")?.value || "all";
+      const cnt = Array.from(document.querySelectorAll("#govStdTemplateList .insp-kv")).filter((r) => !r.hidden).length;
+      govAddChecklistItem(
+        `[변경 정책 심사 점검] 표준 변경 카탈로그 ${govFormatNumber(cnt)}건 (모드: ${modeVal}) 7대 안전장치 확인`,
+        { mode: modeVal, visible_templates: cnt },
+        ev.currentTarget
+      );
+    });
+
+    function hydrateLiveChangePolicies(payload) {
+      if (!isGovernanceLiveMode() || !payload) return;
+      window.__govChgPolicyLastPayload = payload;
+      const badge = document.getElementById("govChgPolicyStatusBadge");
+      const statusRaw = String(payload.measurement_status || "catalog_defaults_only");
+      const syncTs = payload.updated_at || payload.evaluated_at ? hTimestamp(payload.updated_at || payload.evaluated_at) : "";
+      if (badge) {
+        setBadgeEl(
+          badge,
+          statusRaw === "measured" ? "live" : "neutral",
+          statusRaw === "measured" ? (syncTs ? `PostgreSQL 실DB · ${syncTs}` : "PostgreSQL 실DB 기준") : "카탈로그 기본값",
+          true
+        );
+      }
+      const templates = Array.isArray(payload.standard_templates) ? payload.standard_templates : [];
+      if (templates.length) {
+        window.__govChgPolicyTemplates = templates;
+        renderChangePolicyTemplates(templates);
       }
     }
 
@@ -1309,6 +1448,9 @@
           else if (panelId === "promotion-gates") hydrateLivePromotionGates(payload);
           else if (panelId === "change-policies") hydrateLiveChangePolicies(payload);
           else if (panelId === "workflow-builder") hydrateLiveWorkflows(payload);
+          else if (panelId === "automation-blueprints") {
+            if (typeof hydrateLiveBlueprints === "function") hydrateLiveBlueprints(payload);
+          }
           else if (panelId === "knowledge" || panelId === "github" || panelId === "gitlab" || panelId === "azure-devops") {
             hydrateLiveKnowledge(payload);
           }

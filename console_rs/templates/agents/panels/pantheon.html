@@ -11,10 +11,14 @@
         <div class="ag-filter-row">
           <div class="search-wrap">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="orgResourceSearch" placeholder="담당 영역(38종)·에이전트 찾기..." aria-label="담당 영역 및 에이전트 검색">
+            <input type="search" class="cs-input search-input" id="orgResourceSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="담당 영역(38종)·에이전트 찾기..." aria-label="담당 영역 및 에이전트 검색">
             <button type="button" class="search-clear" id="orgResourceClear" aria-label="검색어 지우기" hidden>×</button>
           </div>
           <span class="cs-status-inline" id="orgInvariantBadge" data-ut-title="PANTHEON_SPECS 공식 38종 단일 소유 불변식"><span class="cs-dot" style="background:var(--sig-live)"></span>승인(Var) ≠ 실행(Thor) · 38종 전담</span>
+          <span id="orgColPickerSlot" class="ag-col-picker-slot"></span>
+          <button type="button" class="cs-btn cs-btn-sm" id="orgExportCsvBtn" aria-label="15개 에이전트 역할 매트릭스 CSV 내보내기">역할 매트릭스 CSV</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="orgExportJsonlBtn" aria-label="15개 에이전트 책임 매트릭스 JSONL 내보내기">책임 매트릭스 JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="orgFocusModeBtn" aria-pressed="false" aria-label="15개 에이전트 뷰 집중 모드 전환">집중 모드</button>
         </div>
       </div>
       <div class="ag-org-svg-wrap">
