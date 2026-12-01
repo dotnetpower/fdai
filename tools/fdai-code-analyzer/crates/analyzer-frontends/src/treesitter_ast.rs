@@ -50,6 +50,32 @@ fn node_text<'a>(node: Node<'_>, src: &'a str) -> &'a str {
     src.get(r).unwrap_or("")
 }
 
+/// Bounds oversized multi-line AST container snippets (such as whole-file IIFEs or large callbacks)
+/// to their leading header so downstream rule matching avoids O(depth * N) blowup and false
+/// cross-line co-occurrence while preserving all normal expressions and inner child AST nodes.
+fn bounded_node_snippet(text: &str) -> &str {
+    const MAX_SNIPPET_BYTES: usize = 1024;
+    const MAX_SNIPPET_LINES: usize = 16;
+    const HEADER_BYTES: usize = 256;
+    if text.len() <= MAX_SNIPPET_BYTES
+        && text.bytes().filter(|&b| b == b'\n').count() <= MAX_SNIPPET_LINES
+    {
+        return text;
+    }
+    let mut end = text.len().min(HEADER_BYTES);
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &text[..end];
+    if let Some(nl) = head.find('\n') {
+        let first_line = head[..nl].trim_end();
+        if !first_line.is_empty() {
+            return first_line;
+        }
+    }
+    head
+}
+
 fn node_span(node: Node<'_>, file_id: SymId) -> SourceSpan {
     let s = node.start_position();
     let e = node.end_position();
@@ -445,9 +471,35 @@ struct TsWalker<'a> {
     resource_props: &'a BTreeMap<String, String>,
     ast_depth: usize,
     depth_exceeded: bool,
+    line_map: Option<&'a [(SymId, u32)]>,
 }
 
 impl<'a> TsWalker<'a> {
+    fn span_for(&self, node: Node<'_>) -> SourceSpan {
+        if let Some(map) = self.line_map {
+            let s = node.start_position();
+            let e = node.end_position();
+            let (file_id, start_line) = map
+                .get(s.row)
+                .copied()
+                .or_else(|| map.last().copied())
+                .unwrap_or((self.file_id, u32::try_from(s.row + 1).unwrap_or(1)));
+            let end_line = map
+                .get(e.row)
+                .copied()
+                .filter(|(fid, _)| *fid == file_id)
+                .map_or(start_line, |(_, ln)| ln.max(start_line));
+            return SourceSpan {
+                file_id,
+                start_line,
+                start_col: u32::try_from(s.column + 1).unwrap_or(1),
+                end_line,
+                end_col: u32::try_from(e.column + 1).unwrap_or(1),
+            };
+        }
+        node_span(node, self.file_id)
+    }
+
     fn extract_callee_name(&self, call_node: Node<'_>) -> String {
         if let Some(func) = call_node.child_by_field_name("function") {
             return node_text(func, self.src).trim().to_owned();
@@ -525,8 +577,13 @@ impl<'a> TsWalker<'a> {
 
     fn eval_expr_inner(&mut self, node: Node<'_>) -> Option<u32> {
         let kind = node.kind();
+        if is_fn_node_kind(kind) {
+            self.walk_function(node);
+            return None;
+        }
         let text = node_text(node, self.src).trim();
-        let span = node_span(node, self.file_id);
+        let span = self.span_for(node);
+        let bounded_text = bounded_node_snippet(text);
 
         match kind {
             "identifier" => {
@@ -564,11 +621,11 @@ impl<'a> TsWalker<'a> {
                     NodeKind::Expr,
                     self.lang,
                     "concat_str",
-                    text,
+                    bounded_text,
                     "Expr",
                     self.current_fn_node,
                     span,
-                    text,
+                    bounded_text,
                 );
                 if let Some(n) = self.edb.nodes.get_mut(expr_id as usize) {
                     n.active_guards = self.guard_stack.clone();
@@ -607,11 +664,11 @@ impl<'a> TsWalker<'a> {
                     },
                     self.lang,
                     if is_interp_str { "fstring" } else { "lit" },
-                    text,
+                    bounded_text,
                     if is_interp_str { "Expr" } else { "Literal" },
                     self.current_fn_node,
                     span,
-                    text,
+                    bounded_text,
                 );
                 if let Ok(v) = text.parse::<i64>() {
                     if let Some(n) = self.edb.nodes.get_mut(lit_id as usize) {
@@ -661,12 +718,12 @@ impl<'a> TsWalker<'a> {
                 let fa = self.edb.add_node(
                     NodeKind::FieldAccess,
                     self.lang,
-                    text,
-                    text,
+                    bounded_text,
+                    bounded_text,
                     "FieldAccess",
                     self.current_fn_node,
                     span,
-                    text,
+                    bounded_text,
                 );
                 if let Some(n) = self.edb.nodes.get_mut(fa as usize) {
                     n.active_guards = self.guard_stack.clone();
@@ -965,7 +1022,7 @@ impl<'a> TsWalker<'a> {
                     if is_alloc { "HeapPtr" } else { "Call" },
                     self.current_fn_node,
                     span,
-                    text,
+                    bounded_text,
                 );
                 let mut sans: Vec<SymId> = detect_sanitizers_by_callee(&callee, text)
                     .into_iter()
@@ -1055,6 +1112,17 @@ impl<'a> TsWalker<'a> {
                     }
                 }
 
+                // Traverse IIFE callees such as `(function () { ... })()` or `(() => { ... })()`
+                // so the entire body inside the invoked function expression is analyzed.
+                if let Some(fn_child) = node.child_by_field_name("function") {
+                    if matches!(
+                        fn_child.kind(),
+                        "parenthesized_expression" | "function_expression" | "arrow_function"
+                    ) {
+                        let _ = self.eval_expr(fn_child);
+                    }
+                }
+
                 let arg_nodes = self.collect_arg_nodes(node);
                 self.pending_calls.push(TsPendingCall {
                     call_node_id: call_edb_id,
@@ -1076,11 +1144,11 @@ impl<'a> TsWalker<'a> {
                     } else {
                         "binexpr"
                     },
-                    text,
+                    bounded_text,
                     "Expr",
                     self.current_fn_node,
                     span,
-                    text,
+                    bounded_text,
                 );
                 if let Some(n) = self.edb.nodes.get_mut(expr_id as usize) {
                     n.active_guards = self.guard_stack.clone();
@@ -1274,7 +1342,7 @@ impl<'a> TsWalker<'a> {
                     "FieldStore",
                     self.current_fn_node,
                     span,
-                    full_text,
+                    bounded_node_snippet(full_text),
                 );
                 if let Some(n) = self.edb.nodes.get_mut(fs_node as usize) {
                     n.active_guards = self.guard_stack.clone();
@@ -1336,7 +1404,7 @@ impl<'a> TsWalker<'a> {
             if is_alloc { "HeapPtr" } else { "Var" },
             self.current_fn_node,
             span,
-            full_text,
+            bounded_node_snippet(full_text),
         );
         if let Some(n) = self.edb.nodes.get_mut(v_node as usize) {
             n.active_guards = self.guard_stack.clone();
@@ -1414,7 +1482,7 @@ impl<'a> TsWalker<'a> {
     fn walk_stmt_inner(&mut self, node: Node<'_>) {
         let kind = node.kind();
         let text = node_text(node, self.src).trim();
-        let span = node_span(node, self.file_id);
+        let span = self.span_for(node);
 
         if is_fn_node_kind(kind) {
             self.walk_function(node);
@@ -1779,7 +1847,7 @@ impl<'a> TsWalker<'a> {
                     "Return",
                     self.current_fn_node,
                     span,
-                    text,
+                    bounded_node_snippet(text),
                 );
                 if let Some(n) = self.edb.nodes.get_mut(ret_node as usize) {
                     n.active_guards = self.guard_stack.clone();
@@ -1910,7 +1978,8 @@ impl<'a> TsWalker<'a> {
             || self.src.contains("app.post(");
 
         let qual = format!("{}::{fn_name}", self.path);
-        let span = node_span(node, self.file_id);
+        let span = self.span_for(node);
+        let fn_file_id = span.file_id;
         let fn_node = self.edb.add_node(
             NodeKind::Function,
             self.lang,
@@ -1975,7 +2044,7 @@ impl<'a> TsWalker<'a> {
                         &format!("{qual}::{clean}"),
                         if is_response_handle { "ResponseHandle" } else { "Param" },
                         fn_node,
-                        node_span(p, self.file_id),
+                        self.span_for(p),
                         clean,
                     );
                     if let Some(n) = self.edb.nodes.get_mut(pid as usize) {
@@ -1999,7 +2068,7 @@ impl<'a> TsWalker<'a> {
             language: self.lang,
             qual_name: q_sym,
             bare_name: b_sym,
-            file_id: self.file_id,
+            file_id: fn_file_id,
             body_digest: sha256_hex(full_text.as_bytes()),
             param_node_ids: param_nodes,
             return_node_ids: Vec::new(),
@@ -2083,6 +2152,77 @@ pub fn extract_treesitter_file(
         resource_props,
         ast_depth: 0,
         depth_exceeded: false,
+        line_map: None,
+    };
+    walker.walk_children(root);
+    true
+}
+
+/// Fast syntax-error check for a single source unit without mutating `CodeEdb`.
+#[must_use]
+pub fn has_treesitter_syntax_error(content: &str, lang: Language) -> bool {
+    let Some(mut parser) = configure_parser(lang) else {
+        return false;
+    };
+    let Some(tree) = parser.parse(content, None) else {
+        return true;
+    };
+    tree.root_node().has_error()
+}
+
+/// Parses a concatenated ordered JS fragment bundle (e.g. numbered `00-*.js`..`09-*.js` template
+/// includes sharing one IIFE scope) into `CodeEdb`, remapping every emitted node span back to its
+/// original `(file_id, 1-based line)` via `line_map`. Returns `false` if the combined bundle still
+/// contains syntax errors so the caller falls back to fail-closed per-file parsing.
+#[allow(clippy::too_many_arguments)]
+pub fn extract_treesitter_js_bundle(
+    bundle_path: &str,
+    combined_content: &str,
+    line_map: &[(SymId, u32)],
+    fallback_file_id: SymId,
+    bundle_file_node: u32,
+    edb: &mut CodeEdb,
+    pending_calls: &mut Vec<TsPendingCall>,
+    fn_by_bare: &mut BTreeMap<String, Vec<usize>>,
+    fn_by_qual: &mut BTreeMap<String, usize>,
+    next_call_site_id: &mut u32,
+    resource_props: &BTreeMap<String, String>,
+) -> bool {
+    let Some(mut parser) = configure_parser(Language::TypeScript) else {
+        return false;
+    };
+    let Some(tree) = parser.parse(combined_content, None) else {
+        return false;
+    };
+    let root = tree.root_node();
+    if root.has_error() {
+        return false;
+    }
+    let mut walker = TsWalker {
+        src: combined_content,
+        path: bundle_path,
+        lang: Language::TypeScript,
+        file_id: fallback_file_id,
+        file_node: bundle_file_node,
+        edb,
+        pending_calls,
+        fn_by_bare,
+        fn_by_qual,
+        next_call_site_id,
+        current_fn_node: bundle_file_node,
+        current_fn_idx: None,
+        var_env: BTreeMap::new(),
+        const_ints: BTreeMap::new(),
+        const_strs: BTreeMap::new(),
+        map_entries: BTreeMap::new(),
+        list_entries: BTreeMap::new(),
+        guard_stack: Vec::new(),
+        allocated_vars: BTreeMap::new(),
+        freed_vars: BTreeSet::new(),
+        resource_props,
+        ast_depth: 0,
+        depth_exceeded: false,
+        line_map: Some(line_map),
     };
     walker.walk_children(root);
     true

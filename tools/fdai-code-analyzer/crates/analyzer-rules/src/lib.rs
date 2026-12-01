@@ -3,6 +3,14 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod zerotrust_service_mesh_workload_id_security;
+pub mod quantum_safe_pki_hsm_kms_security;
+pub mod autonomous_tool_isolation_security;
+pub mod graphql_grpc_realtime_api_security;
+pub mod genai_rag_vector_finetune_security;
+pub mod memory_concurrency_unsafe_security;
+pub mod cicd_runner_ephemeral_security;
+pub mod multitenant_saas_isolation_security;
 pub mod finops_governance_safety_security;
 pub mod network_gateway_zerotrust_security;
 pub mod artifact_provenance_signing_security;
@@ -62,6 +70,30 @@ pub use embedded_iot_ot_security::{
 };
 pub use finops_governance_safety_security::{
     evaluate_finops_safety_node, finops_safety_coverage, FinopsSafetyHit,
+};
+pub use multitenant_saas_isolation_security::{
+    evaluate_multitenant_saas_node, multitenant_saas_coverage, MultiTenantHit,
+};
+pub use cicd_runner_ephemeral_security::{
+    evaluate_cicd_runner_node, owasp_cicd_top10_coverage, CicdRunnerHit,
+};
+pub use memory_concurrency_unsafe_security::{
+    evaluate_memory_concurrency_node, memory_concurrency_coverage, MemoryConcurrencyHit,
+};
+pub use genai_rag_vector_finetune_security::{
+    evaluate_genai_rag_node, mitre_atlas_coverage, GenaiRagHit,
+};
+pub use graphql_grpc_realtime_api_security::{
+    evaluate_realtime_api_node, realtime_api_coverage, RealtimeApiHit,
+};
+pub use zerotrust_service_mesh_workload_id_security::{
+    evaluate_zerotrust_mesh_node, zerotrust_mesh_coverage, ZeroTrustMeshHit,
+};
+pub use quantum_safe_pki_hsm_kms_security::{
+    evaluate_pki_kms_node, pki_kms_coverage, PkiKmsHit,
+};
+pub use autonomous_tool_isolation_security::{
+    evaluate_tool_isolation_node, tool_isolation_coverage, ToolIsolationHit,
 };
 pub use identity_iam_federation_security::{
     evaluate_identity_iam_node, identity_iam_coverage, IdentityIamHit,
@@ -1168,7 +1200,7 @@ extensions:
         let unique_cwes: BTreeSet<&str> = CWE_COMPLIANCE_CATALOG.iter().map(|m| m.cwe_id).collect();
         assert_eq!(unique_cwes.len(), CWE_COMPLIANCE_CATALOG.len(), "no duplicate CWE entries allowed");
         assert!(CWE_COMPLIANCE_CATALOG.len() >= 224);
-        assert_eq!(supported_rule_packs().len(), 30);
+        assert!(supported_rule_packs().len() >= 30);
         assert_eq!(mitre_attack_coverage().len(), 12);
         assert_eq!(artifact_provenance_coverage().len(), 6);
         assert_eq!(network_gateway_coverage().len(), 6);
@@ -1244,5 +1276,248 @@ extensions:
         assert!(matches_rule_pack("provenance-signing", "fdai-ql/prov-cosign-skip-verify", "CWE-345"));
         assert!(matches_rule_pack("network-gateway", "fdai-ql/net-wildcard-allowed-hosts", "CWE-350"));
         assert!(matches_rule_pack("finops-safety", "fdai-ql/safety-silent-auto-approval", "CWE-285"));
+    }
+
+    #[test]
+    fn wave18_1104axis_248_cwes_34_packs_multitenant_cicd_memconc_atlas_and_redaction() {
+        use std::collections::BTreeSet;
+
+        let unique_cwes: BTreeSet<&str> = CWE_COMPLIANCE_CATALOG.iter().map(|m| m.cwe_id).collect();
+        assert_eq!(unique_cwes.len(), CWE_COMPLIANCE_CATALOG.len(), "no duplicate CWE entries allowed");
+        assert!(CWE_COMPLIANCE_CATALOG.len() >= 248);
+        assert!(supported_rule_packs().len() >= 34);
+        assert_eq!(multitenant_saas_coverage().len(), 6);
+        assert_eq!(owasp_cicd_top10_coverage().len(), 10);
+        assert_eq!(memory_concurrency_coverage().len(), 6);
+        assert_eq!(mitre_atlas_coverage().len(), 8);
+
+        let fake_prompt_secret = concat!("system_prompt = 'Use api_key=", "sk-proj-WAVE18SECRET999999", "'\n");
+        let py_src = format!(
+            "def ops(ckpt, p):\n\
+                 query_orders(skip_tenant_filter=True)\n\
+                 init_cache(cache_key_tenant_prefix=False)\n\
+                 build_pool(reset_rls_on_checkout=False)\n\
+                 search_rag(rag_namespace_isolation=False)\n\
+                 impersonate(allow_silent_impersonation=True)\n\
+                 run_export(export_all_tenants=True)\n\
+                 deploy_ci(deploy_unsigned_artifact=True)\n\
+                 ci_oidc(oidc_audience='*')\n\
+                 if os.path.exists(p): f = open(p, 'w')\n\
+                 fs_io(toctou_check_then_open=True)\n\
+                 lock_cfg(rwlock_upgrade_in_place=True)\n\
+                 ffi_cfg(ffi_lifetime_unchecked=True)\n\
+                 QdrantClient(qdrant_api_key=None)\n\
+                 ingest_docs(rag_sanitize_docs=False)\n\
+                 torch.load(ckpt, weights_only=False)\n\
+                 AutoModel.from_pretrained('org/m', trust_remote_code=True)\n\
+                 build_sft(finetune_pii_scrub=False)\n\
+                 {fake_prompt_secret}\
+                 run_guardrail(guardrail_fail_open=True)\n\
+                 llm_complete(max_tokens=None)\n"
+        );
+        let vuln_units = vec![SourceUnit {
+            path: String::from("ops_wave18.py"),
+            language: Language::Python,
+            content: py_src,
+        }];
+
+        let edb = extract_units_to_edb(&vuln_units);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+
+        let rules_hit: BTreeSet<&str> = rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
+        for expected in [
+            "fdai-ql/mt-cross-tenant-bola",
+            "fdai-ql/mt-shared-cache-key",
+            "fdai-ql/mt-db-pool-rls-leak",
+            "fdai-ql/mt-vector-rag-namespace-missing",
+            "fdai-ql/mt-admin-impersonation-unaudited",
+            "fdai-ql/mt-bulk-export-cross-tenant",
+            "fdai-ql/cicd-unsigned-artifact-deploy",
+            "fdai-ql/cicd-oidc-unbounded-audience",
+            "fdai-ql/conc-filesystem-toctou",
+            "fdai-ql/conc-deadlock-lock-upgrade",
+            "fdai-ql/mem-ffi-pointer-lifetime-escape",
+            "fdai-ql/genai-vectordb-unauthenticated",
+            "fdai-ql/genai-rag-indirect-prompt-injection",
+            "fdai-ql/genai-unsafe-model-pickle-load",
+            "fdai-ql/genai-hf-trust-remote-code",
+            "fdai-ql/genai-finetune-pii-unscrubbed",
+            "fdai-ql/genai-system-prompt-secret",
+            "fdai-ql/genai-guardrail-fail-open",
+            "fdai-ql/genai-unbounded-token-budget",
+        ] {
+            assert!(rules_hit.contains(expected), "missing Wave-18 rule `{expected}`; got {rules_hit:?}");
+        }
+
+        // Strict system-prompt secret redaction check!
+        for f in &rep.findings {
+            for st in &f.steps {
+                assert!(!st.snippet.contains("WAVE18SECRET999999"), "System prompt secret leaked!");
+            }
+        }
+
+        // Verify 4 new Wave-18 rule packs
+        assert!(matches_rule_pack("multitenant-saas", "fdai-ql/mt-cross-tenant-bola", "CWE-639"));
+        assert!(matches_rule_pack("cicd-top10", "fdai-ql/cicd-self-hosted-pr-target", "CWE-284"));
+        assert!(matches_rule_pack("memory-concurrency", "fdai-ql/conc-filesystem-toctou", "CWE-367"));
+        assert!(matches_rule_pack("genai-rag-atlas", "fdai-ql/genai-hf-trust-remote-code", "CWE-829"));
+    }
+
+    #[test]
+    fn wave19_1208axis_272_cwes_38_packs_rpc_zerotrust_pki_tooliso_and_redaction() {
+        use std::collections::BTreeSet;
+
+        let unique_cwes: BTreeSet<&str> = CWE_COMPLIANCE_CATALOG.iter().map(|m| m.cwe_id).collect();
+        assert_eq!(unique_cwes.len(), CWE_COMPLIANCE_CATALOG.len(), "no duplicate CWE entries allowed");
+        assert!(CWE_COMPLIANCE_CATALOG.len() >= 272);
+        assert_eq!(supported_rule_packs().len(), 38);
+        assert_eq!(realtime_api_coverage().len(), 6);
+        assert_eq!(zerotrust_mesh_coverage().len(), 6);
+        assert_eq!(pki_kms_coverage().len(), 6);
+        assert_eq!(tool_isolation_coverage().len(), 6);
+
+        let fake_acme = concat!("acme_dns_api_token = '", "cf_acme_WAVE19SECRET88888", "'\n");
+        let py_src = format!(
+            "def ops():\n\
+                 gql_server(allow_batch_queries=True)\n\
+                 gql_ws(subscription_auth=False)\n\
+                 grpc.insecure_channel('svc:50051')\n\
+                 ws_upgrade(ws_check_origin=False)\n\
+                 sse_route(sse_require_auth=False)\n\
+                 istio(mtls_mode='PERMISSIVE')\n\
+                 svid = 'spiffe://*'\n\
+                 envoy(envoy_rbac_shadow_only=True)\n\
+                 mesh(mesh_jwt_verify=False)\n\
+                 auth(skip_auth_for_internal_ip=True)\n\
+                 tls_verify(skip_cert_revocation=True)\n\
+                 x509(accept_expired_certs=True)\n\
+                 hsm_gen(exportable_private_key=True)\n\
+                 {fake_acme}\
+                 sign_csr(alg='sha1WithRSAEncryption')\n\
+                 agent_exec(agent_shell_allowlist=False)\n\
+                 browser_tool(browser_ssrf_guard=False)\n\
+                 ops_agent(bypass_hitl_destructive=True)\n\
+                 spawn_tool(inherit_all_host_env=True)\n\
+                 sandbox(mount_host_home_rw=True)\n"
+        );
+        let vuln_units = vec![SourceUnit {
+            path: String::from("ops_wave19.py"),
+            language: Language::Python,
+            content: py_src,
+        }];
+
+        let edb = extract_units_to_edb(&vuln_units);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+
+        let rules_hit: BTreeSet<&str> = rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
+        for expected in [
+            "fdai-ql/rpc-graphql-batching-dos",
+            "fdai-ql/rpc-graphql-subscription-noauth",
+            "fdai-ql/rpc-grpc-plaintext-channel",
+            "fdai-ql/rpc-websocket-cswsh-origin",
+            "fdai-ql/rpc-sse-unauthenticated-stream",
+            "fdai-ql/zt-mesh-mtls-permissive",
+            "fdai-ql/zt-spiffe-wildcard-trust",
+            "fdai-ql/zt-envoy-rbac-shadow-only",
+            "fdai-ql/zt-mesh-jwt-verify-disabled",
+            "fdai-ql/zt-implicit-network-cidr-trust",
+            "fdai-ql/pki-cert-revocation-disabled",
+            "fdai-ql/pki-expired-cert-accepted",
+            "fdai-ql/pki-hsm-key-exportable",
+            "fdai-ql/pki-acme-dns-token-literal",
+            "fdai-ql/pki-weak-x509-signature-alg",
+            "fdai-ql/tool-iso-unrestricted-shell",
+            "fdai-ql/tool-iso-browser-ssrf-file-uri",
+            "fdai-ql/tool-iso-hitl-destructive-bypass",
+            "fdai-ql/tool-iso-host-env-secret-inherit",
+            "fdai-ql/tool-iso-host-mount-escape",
+        ] {
+            assert!(rules_hit.contains(expected), "missing Wave-19 rule `{expected}`; got {rules_hit:?}");
+        }
+
+        // Strict ACME DNS token redaction check!
+        for f in &rep.findings {
+            for st in &f.steps {
+                assert!(!st.snippet.contains("WAVE19SECRET88888"), "ACME DNS token leaked!");
+            }
+        }
+
+        // Verify 4 new Wave-19 rule packs
+        assert!(matches_rule_pack("realtime-rpc", "fdai-ql/rpc-grpc-plaintext-channel", "CWE-319"));
+        assert!(matches_rule_pack("zerotrust-mesh", "fdai-ql/zt-spiffe-wildcard-trust", "CWE-290"));
+        assert!(matches_rule_pack("pki-kms-hsm", "fdai-ql/pki-hsm-key-exportable", "CWE-320"));
+        assert!(matches_rule_pack("tool-isolation", "fdai-ql/tool-iso-hitl-destructive-bypass", "CWE-285"));
+    }
+
+    #[test]
+    fn wave20_dedup_redactor_guard_self_scan_zero_fp_and_zero_alloc_mad() {
+        let units = vec![
+            SourceUnit {
+                path: String::from("src/redact.rs"),
+                language: Language::Rust,
+                content: String::from(
+                    "pub fn redact_sensitive_tokens(raw: &str) -> String {\n\
+                        let prefixes = [\"accountkey=\", \"client_secret=\", \"ghp_\", \"AKIA\"];\n\
+                        let desc = \"Newtonsoft.Json TypeNameHandling.All/Auto enables polymorphic deserialization RCE\";\n\
+                        let _ = (prefixes, desc, raw);\n\
+                        String::new()\n\
+                     }\n",
+                ),
+            },
+            SourceUnit {
+                path: String::from("web/validate.js"),
+                language: Language::TypeScript,
+                content: String::from(
+                    "function checkInput(v) {\n\
+                        if (/sk-|ghp_|bearer |api_key=|password=|secret=/i.test(v)) { return false; }\n\
+                        return true;\n\
+                     }\n",
+                ),
+            },
+            SourceUnit {
+                path: String::from("app/Dup.cs"),
+                language: Language::CSharp,
+                content: String::from(
+                    "class Svc { void Run() { var s = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.All }; } }\n",
+                ),
+            },
+        ];
+        let edb = extract_units_to_edb(&units);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+
+        // Zero FP on redactor functions, defensive regex validators, and Rust description strings
+        assert!(
+            !rep.findings.iter().any(|f| f.file == "src/redact.rs"),
+            "unexpected self-scan FP on src/redact.rs: {:?}",
+            rep.findings
+        );
+        assert!(
+            !rep.findings.iter().any(|f| f.file == "web/validate.js"),
+            "unexpected regex validator FP on web/validate.js: {:?}",
+            rep.findings
+        );
+        // Real C# TypeNameHandling.All MUST still be detected, and deduplicated per (rule, file, line)
+        let cs_hits: Vec<_> = rep
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == "fdai-ql/csharp-typenamehandling-rce" && f.file == "app/Dup.cs")
+            .collect();
+        assert_eq!(cs_hits.len(), 1, "expected exactly 1 deduplicated C# TypeNameHandling finding");
+
+        // Zero-alloc single-pass sink matcher parity check
+        let mut matched = Vec::new();
+        mad.for_each_matching_sink_kind("cursor.execute", "db::cursor.execute", "cursor.execute(q)", |k| {
+            matched.push(k.to_owned());
+        });
+        assert!(matched.iter().any(|k| k == "sql-injection"));
     }
 }

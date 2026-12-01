@@ -21,14 +21,24 @@ echo "==> [1/4] Built-in 500k Stress & 8-Lang Safe-Twin Parity"
 echo "==> [2/4] MITRE CWE 5.0 Catalog Summary"
 "${BIN}" cwe-catalog --format json | head -n 30
 
+DEFAULT_BENCH_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/fdai-code-security/benchmarks"
 if [ "${1:-}" = "--owasp-java" ] && [ -n "${2:-}" ]; then
-  echo "==> [3/4] Official OWASP BenchmarkJava v1.2 ($2)"
+  echo "==> [3/5] Official OWASP BenchmarkJava v1.2 ($2)"
   "${BIN}" bench --owasp-java "$2"
 elif [ "${1:-}" = "--owasp-python" ] && [ -n "${2:-}" ]; then
-  echo "==> [3/4] Official OWASP BenchmarkPython v0.1 ($2)"
+  echo "==> [3/5] Official OWASP BenchmarkPython v0.1 ($2)"
   "${BIN}" bench --owasp-python "$2"
+elif [ -f "${DEFAULT_BENCH_DIR}/BenchmarkJava/expectedresults-1.2.csv" ] || [ -f "${DEFAULT_BENCH_DIR}/BenchmarkPython/expectedresults-0.1.csv" ]; then
+  if [ -f "${DEFAULT_BENCH_DIR}/BenchmarkJava/expectedresults-1.2.csv" ]; then
+    echo "==> [3a/5] Official OWASP BenchmarkJava v1.2 (${DEFAULT_BENCH_DIR}/BenchmarkJava)"
+    "${BIN}" bench --owasp-java "${DEFAULT_BENCH_DIR}/BenchmarkJava"
+  fi
+  if [ -f "${DEFAULT_BENCH_DIR}/BenchmarkPython/expectedresults-0.1.csv" ]; then
+    echo "==> [3b/5] Official OWASP BenchmarkPython v0.1 (${DEFAULT_BENCH_DIR}/BenchmarkPython)"
+    "${BIN}" bench --owasp-python "${DEFAULT_BENCH_DIR}/BenchmarkPython"
+  fi
 else
-  echo "==> [3/4] Pass '--owasp-java <dir>' or '--owasp-python <dir>' to run official OWASP scorecards"
+  echo "==> [3/5] Pass '--owasp-java <dir>' or '--owasp-python <dir>' to run official OWASP scorecards"
 fi
 
 echo "==> [4/5] CycloneDX 1.5 & SPDX 2.3 Dual-Standard NTIA SBOM Validation"

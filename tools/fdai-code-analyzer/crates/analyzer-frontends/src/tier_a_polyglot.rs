@@ -13,7 +13,10 @@ use analyzer_edb::{
 };
 
 use crate::rust_syn_ast::{extract_rust_syn_file, RustPendingCall};
-use crate::treesitter_ast::{extract_treesitter_file, TsPendingCall};
+use crate::treesitter_ast::{
+    extract_treesitter_file, extract_treesitter_js_bundle, has_treesitter_syntax_error,
+    TsPendingCall,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceUnit {
@@ -949,6 +952,25 @@ pub fn extract_units_to_edb(units: &[SourceUnit]) -> CodeEdb {
     extract_units_with_props(units, &empty_props)
 }
 
+/// Returns the parent directory if `path` is a numbered JS template fragment (e.g. `.../01-foo.js`,
+/// `.../10b-bar.js`) that may be concatenated in order inside a single `<script>` IIFE wrapper.
+fn numbered_js_fragment_dir(path: &str) -> Option<&str> {
+    if !path.ends_with(".js") {
+        return None;
+    }
+    let (dir, fname) = path.rsplit_once('/')?;
+    let bytes = fname.as_bytes();
+    if bytes.len() >= 4 && bytes[0].is_ascii_digit() && bytes[1].is_ascii_digit() {
+        let rest = &fname[2..];
+        if rest.starts_with('-')
+            || (rest.len() >= 2 && rest.as_bytes()[0].is_ascii_lowercase() && rest.as_bytes()[1] == b'-')
+        {
+            return Some(dir);
+        }
+    }
+    None
+}
+
 /// Extracts all source units plus optional static `.properties` key-value configuration resources.
 #[must_use]
 pub fn extract_units_with_props(
@@ -962,9 +984,103 @@ pub fn extract_units_with_props(
     let mut script_entry_nodes: BTreeMap<String, u32> = BTreeMap::new();
     let mut next_call_site_id = 1_u32;
 
+    // Pre-pass: combine ordered numbered JS template fragments (`00-*.js`..`11-*.js`) in the same
+    // directory when any fragment has a standalone syntax error (e.g. split IIFE across includes).
+    let mut bundled_indices: BTreeSet<usize> = BTreeSet::new();
+    let mut js_frag_groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (idx, unit) in units.iter().enumerate() {
+        if unit.language == Language::TypeScript {
+            if let Some(dir) = numbered_js_fragment_dir(&unit.path) {
+                js_frag_groups.entry(dir).or_default().push(idx);
+            }
+        }
+    }
+    for (dir, mut idxs) in js_frag_groups {
+        if idxs.len() < 2 {
+            continue;
+        }
+        idxs.sort_by(|&a, &b| units[a].path.cmp(&units[b].path));
+        let any_has_err = idxs
+            .iter()
+            .any(|&i| has_treesitter_syntax_error(&units[i].content, Language::TypeScript));
+        if !any_has_err {
+            continue;
+        }
+        let mut combined = String::new();
+        let mut line_map: Vec<(SymId, u32)> = Vec::new();
+        let mut first_file_id = None;
+        let mut first_file_node = 0_u32;
+        for &i in &idxs {
+            let unit = &units[i];
+            let fid = edb.intern(&unit.path);
+            let fspan = SourceSpan {
+                file_id: fid,
+                start_line: 1,
+                start_col: 1,
+                end_line: u32::try_from(unit.content.lines().count().max(1)).unwrap_or(1),
+                end_col: 1,
+            };
+            let fnode = edb.add_node(
+                NodeKind::File,
+                unit.language,
+                &unit.path,
+                &unit.path,
+                "File",
+                0,
+                fspan,
+                &unit.path,
+            );
+            script_entry_nodes.insert(unit.path.clone(), fnode);
+            if first_file_id.is_none() {
+                first_file_id = Some(fid);
+                first_file_node = fnode;
+            }
+            for (l_idx, line) in unit.content.lines().enumerate() {
+                combined.push_str(line);
+                combined.push('\n');
+                line_map.push((fid, u32::try_from(l_idx + 1).unwrap_or(1)));
+            }
+            if unit.content.is_empty() {
+                combined.push('\n');
+                line_map.push((fid, 1));
+            }
+        }
+        if let Some(fallback_fid) = first_file_id {
+            let mut ts_calls: Vec<TsPendingCall> = Vec::new();
+            let bundle_path = format!("{dir}/__bundle__.js");
+            if extract_treesitter_js_bundle(
+                &bundle_path,
+                &combined,
+                &line_map,
+                fallback_fid,
+                first_file_node,
+                &mut edb,
+                &mut ts_calls,
+                &mut fn_by_bare,
+                &mut fn_by_qual,
+                &mut next_call_site_id,
+                resource_props,
+            ) {
+                for tc in ts_calls {
+                    pending_calls.push(PendingCall {
+                        call_node_id: tc.call_node_id,
+                        call_site_id: tc.call_site_id,
+                        callee_name: tc.callee_name,
+                        arg_nodes: tc.arg_nodes,
+                        lhs_node: tc.lhs_node,
+                        enclosing_fn: tc.enclosing_fn,
+                    });
+                }
+                for i in idxs {
+                    bundled_indices.insert(i);
+                }
+            }
+        }
+    }
+
     // Pass 1: code files (non-IaC) first so workflows can cross-link into script entrypoints.
-    for unit in units {
-        if unit.language == Language::IaCWorkflow {
+    for (unit_idx, unit) in units.iter().enumerate() {
+        if unit.language == Language::IaCWorkflow || bundled_indices.contains(&unit_idx) {
             continue;
         }
         let file_id = edb.intern(&unit.path);

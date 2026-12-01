@@ -7,6 +7,7 @@
 //! - Structural/Typestate/Interval checks (CWE-416 UAF, CWE-415 Double-Free, CWE-369 Div-by-Zero,
 //!   CWE-295 TLS Bypass, CWE-306 Missing Auth on Route Sink, IaC Privileged Config).
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -405,16 +406,11 @@ fn collect_all_sinks_single_pass<'a>(
     mad: &MadCatalog,
     rules: &'a [FlowRuleSpec],
 ) -> std::collections::BTreeMap<&'a str, Vec<u32>> {
-    let unique_kinds: Vec<&'a str> = {
-        let mut s = BTreeSet::new();
-        let mut v = Vec::with_capacity(rules.len());
-        for r in rules {
-            if s.insert(r.mad_sink_kind.as_str()) {
-                v.push(r.mad_sink_kind.as_str());
-            }
-        }
-        v
-    };
+    let mut allowed_kinds: std::collections::BTreeMap<&str, &'a str> =
+        std::collections::BTreeMap::new();
+    for r in rules {
+        allowed_kinds.entry(r.mad_sink_kind.as_str()).or_insert(r.mad_sink_kind.as_str());
+    }
     let mut by_kind: std::collections::BTreeMap<&'a str, Vec<u32>> = std::collections::BTreeMap::new();
     for node in &edb.nodes {
         if node.kind != NodeKind::CallSite {
@@ -423,11 +419,11 @@ fn collect_all_sinks_single_pass<'a>(
         let name = edb.sym(node.name);
         let qual = edb.sym(node.qual_name);
         let snip = edb.sym(node.code_snippet);
-        for &kind in &unique_kinds {
-            if mad.matches_sink(kind, name, qual, snip) {
-                by_kind.entry(kind).or_default().push(node.id);
+        mad.for_each_matching_sink_kind(name, qual, snip, |kind| {
+            if let Some(&rule_kind) = allowed_kinds.get(kind) {
+                by_kind.entry(rule_kind).or_default().push(node.id);
             }
-        }
+        });
     }
     for list in by_kind.values_mut() {
         list.sort_unstable();
@@ -501,6 +497,41 @@ fn resolve_incoming_const_strings(edb: &CodeEdb, sink_node: u32) -> Vec<String> 
     out
 }
 
+fn is_secret_literal_rule(rule_id: &str) -> bool {
+    matches!(
+        rule_id,
+        "fdai-ql/hardcoded-secret-literal"
+            | "fdai-ql/k8s-plaintext-env-secret"
+            | "fdai-ql/gha-secret-echo-leak"
+            | "fdai-ql/secret-azure-storage-or-sas"
+            | "fdai-ql/secret-saas-ai-token-literal"
+            | "fdai-ql/sc-npmrc-hardcoded-token"
+            | "fdai-ql/sc-nuget-cleartext-password"
+            | "fdai-ql/sc-ci-token-echo-leak"
+            | "fdai-ql/mlops-databricks-token-literal"
+            | "fdai-ql/sc-private-key-mnemonic-literal"
+            | "fdai-ql/iam-hardcoded-client-secret"
+            | "fdai-ql/obs-siem-token-literal"
+            | "fdai-ql/vault-dev-mode-or-token-literal"
+            | "fdai-ql/prov-signing-key-in-repo"
+            | "fdai-ql/cicd-secret-stdout-echo"
+            | "fdai-ql/genai-system-prompt-secret"
+            | "fdai-ql/pki-acme-dns-token-literal"
+    )
+}
+
+fn is_secret_redactor_fn(edb: &CodeEdb, enclosing_fn: u32) -> bool {
+    let Some(enclosing) = edb.nodes.get(enclosing_fn as usize) else {
+        return false;
+    };
+    let fn_low = edb.sym(enclosing.name).to_ascii_lowercase();
+    fn_low.contains("redact")
+        || fn_low.contains("mask_secret")
+        || fn_low.contains("mask_token")
+        || fn_low.contains("scrub_secret")
+        || fn_low.contains("sanitize_secret")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_structural_finding(
     edb: &CodeEdb,
@@ -512,6 +543,15 @@ fn push_structural_finding(
     seen_ids: &mut BTreeSet<String>,
     findings: &mut Vec<AnalyzerFinding>,
 ) {
+    let is_secret = is_secret_literal_rule(rule_id);
+    if is_secret && is_secret_redactor_fn(edb, node.enclosing_fn) {
+        return;
+    }
+    let line_no = node.span.start_line.max(1);
+    let loc_key = format!("loc:{rule_id}|{}|{line_no}", node.span.file_id.0);
+    if !seen_ids.insert(loc_key) {
+        return;
+    }
     let path_id = format!(
         "path:{}",
         sha256_hex(format!("{rule_id}|{}", node.id).as_bytes())
@@ -519,21 +559,7 @@ fn push_structural_finding(
     let finding_id = format!("fdai:{}", &sha256_hex(path_id.as_bytes())[..16]);
     if seen_ids.insert(finding_id.clone()) {
         let mut step = node_to_step(edb, node.id, "sink", "ide_const");
-        if rule_id == "fdai-ql/hardcoded-secret-literal"
-            || rule_id == "fdai-ql/k8s-plaintext-env-secret"
-            || rule_id == "fdai-ql/gha-secret-echo-leak"
-            || rule_id == "fdai-ql/secret-azure-storage-or-sas"
-            || rule_id == "fdai-ql/secret-saas-ai-token-literal"
-            || rule_id == "fdai-ql/sc-npmrc-hardcoded-token"
-            || rule_id == "fdai-ql/sc-nuget-cleartext-password"
-            || rule_id == "fdai-ql/sc-ci-token-echo-leak"
-            || rule_id == "fdai-ql/mlops-databricks-token-literal"
-            || rule_id == "fdai-ql/sc-private-key-mnemonic-literal"
-            || rule_id == "fdai-ql/iam-hardcoded-client-secret"
-            || rule_id == "fdai-ql/obs-siem-token-literal"
-            || rule_id == "fdai-ql/vault-dev-mode-or-token-literal"
-            || rule_id == "fdai-ql/prov-signing-key-in-repo"
-        {
+        if is_secret {
             step.snippet = String::from("***REDACTED_SECRET_LITERAL***");
         }
         findings.push(AnalyzerFinding {
@@ -545,7 +571,7 @@ fn push_structural_finding(
             severity: severity.to_owned(),
             language: node.language.as_str().to_owned(),
             file: edb.sym(node.span.file_id).to_owned(),
-            line: node.span.start_line.max(1),
+            line: line_no,
             col: node.span.start_col.max(1),
             message: format!("{title} ({cwe_id})"),
             steps: vec![step],
@@ -819,7 +845,148 @@ pub fn analyze_edb_with_rules(
         .filter_map(|(k, (total, zeros))| (total == 1 && zeros == 1).then_some(k))
         .collect();
 
-    for node in &edb.nodes {
+    let eval_ctx = StructuralEvalCtx {
+        edb,
+        zero_vars: &zero_vars,
+        fn_has_secure_cookie: &fn_has_secure_cookie,
+        fn_has_null_check: &fn_has_null_check,
+        fn_has_ptr_deref: &fn_has_ptr_deref,
+        fn_has_owner_check: &fn_has_owner_check,
+        fn_has_exists_check: &fn_has_exists_check,
+    };
+    let (scoped_findings, scoped_vetoes) = run_structural_eval_scoped(&eval_ctx);
+    vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(scoped_vetoes);
+    for f in scoped_findings {
+        let loc_key = format!("loc:{}|{}|{}", f.rule_id, f.file, f.line);
+        if seen_ids.insert(loc_key) && seen_ids.insert(f.finding_id.clone()) {
+            findings.push(f);
+        }
+    }
+
+    // 5. CFG Auth-Dominance check (CWE-306): state-mutating admin/delete route missing authentication guard
+    for fm in &edb.functions {
+        if !fm.is_route_entry || fm.has_auth_guard {
+            continue;
+        }
+        let fn_name_lower = edb.sym(fm.bare_name).to_ascii_lowercase();
+        let is_privileged_route = fn_name_lower.contains("delete_user")
+            || fn_name_lower.contains("admin_")
+            || fn_name_lower.contains("grant_role")
+            || fn_name_lower.contains("drop_table");
+        if is_privileged_route {
+            if let Some(fn_node) = edb.nodes.get(fm.fn_node_id as usize) {
+                push_structural_finding(
+                    edb,
+                    fn_node,
+                    "fdai-ql/missing-auth-route",
+                    "CWE-306",
+                    "Privileged route handler missing authentication/authorization guard",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+        }
+    }
+
+    for f in &mut findings {
+        enrich_finding_compliance_with_edb(f, edb, &fn_sanitizer_presence, &fn_node_counts);
+    }
+    let hot_refs: Vec<&FindingHotMeta> = findings.iter().map(|f| &f.hot_meta).collect();
+    let hot_summary = summarize_report_hot(&hot_refs);
+
+    findings.sort_by(|a, b| {
+        a.file
+            .cmp(&b.file)
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.rule_id.cmp(&b.rule_id))
+    });
+    findings.dedup_by(|a, b| a.rule_id == b.rule_id && a.file == b.file && a.line == b.line);
+
+    let stage1_pruned_avg_pct = if prune_pcts.is_empty() {
+        0.0
+    } else {
+        prune_pcts.iter().sum::<f64>() / (prune_pcts.len() as f64)
+    };
+
+    AnalysisReport {
+        engine_version: String::from("fdai-code-analyzer/0.1.0"),
+        edb_digest: edb.edb_digest.clone(),
+        total_nodes: edb.nodes.len(),
+        total_edges: edb.edges.len(),
+        total_functions: edb.functions.len(),
+        findings,
+        suppressed_findings: Vec::new(),
+        hot_summary,
+        vetoed_by_smt_count,
+        stage1_pruned_avg_pct,
+        summary_cache_hits: total_cache_hits,
+        summary_cache_misses: total_cache_misses,
+        peak_rss_bytes: guard.peak_rss_bytes,
+        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        coverage_limits,
+    }
+}
+
+struct StructuralEvalCtx<'a> {
+    edb: &'a CodeEdb,
+    zero_vars: &'a BTreeSet<(u32, String)>,
+    fn_has_secure_cookie: &'a BTreeSet<u32>,
+    fn_has_null_check: &'a BTreeSet<u32>,
+    fn_has_ptr_deref: &'a BTreeSet<u32>,
+    fn_has_owner_check: &'a BTreeSet<u32>,
+    fn_has_exists_check: &'a BTreeSet<u32>,
+}
+
+fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFinding>, usize) {
+    const SCOPED_NODE_THRESHOLD: usize = 8_192;
+    const DEFAULT_SCOPED_WORKERS: usize = 4;
+    if ctx.edb.nodes.len() < SCOPED_NODE_THRESHOLD {
+        return evaluate_structural_node_slice(ctx, &ctx.edb.nodes);
+    }
+    let workers = std::env::var("FDAI_SCAN_WORKERS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_SCOPED_WORKERS)
+        .clamp(2, 8);
+    let chunk_size = ctx.edb.nodes.len().div_ceil(workers).max(1);
+    let mut batches: Vec<(Vec<AnalyzerFinding>, usize)> = Vec::with_capacity(workers);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in ctx.edb.nodes.chunks(chunk_size) {
+            handles.push(scope.spawn(move || evaluate_structural_node_slice(ctx, chunk)));
+        }
+        for h in handles {
+            if let Ok(res) = h.join() {
+                batches.push(res);
+            }
+        }
+    });
+    let mut out_findings = Vec::new();
+    let mut total_vetoes = 0_usize;
+    for (cf, cv) in batches {
+        total_vetoes = total_vetoes.saturating_add(cv);
+        out_findings.extend(cf);
+    }
+    (out_findings, total_vetoes)
+}
+
+fn evaluate_structural_node_slice(
+    ctx: &StructuralEvalCtx<'_>,
+    nodes: &[analyzer_edb::EdbNode],
+) -> (Vec<AnalyzerFinding>, usize) {
+    let edb = ctx.edb;
+    let zero_vars = ctx.zero_vars;
+    let fn_has_secure_cookie = ctx.fn_has_secure_cookie;
+    let fn_has_null_check = ctx.fn_has_null_check;
+    let fn_has_ptr_deref = ctx.fn_has_ptr_deref;
+    let fn_has_owner_check = ctx.fn_has_owner_check;
+    let fn_has_exists_check = ctx.fn_has_exists_check;
+    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
+    let mut findings: Vec<AnalyzerFinding> = Vec::new();
+    let mut vetoed_by_smt_count = 0_usize;
+
+    for node in nodes {
         let snip = edb.sym(node.code_snippet);
         // Fast skip for trivial non-structural node kinds when no zero-div candidates exist.
         if zero_vars.is_empty()
@@ -1043,6 +1210,83 @@ pub fn analyze_edb_with_rules(
             && !snip.contains("skip_dry_run")
             && !snip.contains("skip_effect_verification")
             && !snip.contains("enforce_spend_limit")
+            && !snip.contains("skip_tenant_filter")
+            && !snip.contains("cache_key_tenant_prefix")
+            && !snip.contains("tenant_id")
+            && !snip.contains("s3_tenant_prefix")
+            && !snip.contains("per_tenant_rate_limit")
+            && !snip.contains("reset_rls_on_checkout")
+            && !snip.contains("shared_webhook_secret")
+            && !snip.contains("rag_namespace_isolation")
+            && !snip.contains("impersonation")
+            && !snip.contains("export_all_tenants")
+            && !snip.contains("pull_request_target")
+            && !snip.contains("GITHUB_ENV")
+            && !snip.contains("GITHUB_PATH")
+            && !snip.contains("persist-credentials")
+            && !snip.contains("workflow_run")
+            && !snip.contains("oidc_audience")
+            && !snip.contains("docker:dind")
+            && !snip.contains("deploy_unsigned_artifact")
+            && !snip.contains("transmute")
+            && !snip.contains("from_raw_parts")
+            && !snip.contains("malloc(")
+            && !snip.contains("os.path.exists")
+            && !snip.contains("toctou_check_then_open")
+            && !snip.contains("O_CREAT")
+            && !snip.contains("unbounded_channel")
+            && !snip.contains("rwlock_upgrade")
+            && !snip.contains("ffi_lifetime_unchecked")
+            && !snip.contains("qdrant_api_key")
+            && !snip.contains("rag_sanitize_docs")
+            && !snip.contains("weights_only")
+            && !snip.contains("trust_remote_code")
+            && !snip.contains("finetune_pii_scrub")
+            && !snip.contains("verify_model_sha256")
+            && !snip.contains("system_prompt")
+            && !snip.contains("guardrail_fail_open")
+            && !snip.contains("top_k=10000")
+            && !snip.contains("max_tokens=None")
+            && !snip.contains("allow_batch_queries")
+            && !snip.contains("graphql_introspection_prod")
+            && !snip.contains("subscription_auth")
+            && !snip.contains("grpc_reflection_prod")
+            && !snip.contains("insecure_channel")
+            && !snip.contains("ws_check_origin")
+            && !snip.contains("ws_max_message_size")
+            && !snip.contains("sse_require_auth")
+            && !snip.contains("discard_unknown_fields")
+            && !snip.contains("trpc_batch_limit")
+            && !snip.contains("mtls_mode")
+            && !snip.contains("spiffe://")
+            && !snip.contains("cilium_allow_all_egress")
+            && !snip.contains("envoy_rbac_shadow_only")
+            && !snip.contains("hostNetwork")
+            && !snip.contains("trust_all_service_accounts")
+            && !snip.contains("mesh_jwt_verify")
+            && !snip.contains("backend_tls_verify")
+            && !snip.contains("allow_plaintext_east_west")
+            && !snip.contains("skip_auth_for_internal_ip")
+            && !snip.contains("skip_cert_revocation")
+            && !snip.contains("accept_expired_certs")
+            && !snip.contains("cert_validity_days")
+            && !snip.contains("enable_key_rotation")
+            && !snip.contains("purge_protection_enabled")
+            && !snip.contains("exportable_private_key")
+            && !snip.contains("cache_plaintext_dek")
+            && !snip.contains("acme_dns_api_token")
+            && !snip.contains("disable_cert_pinning")
+            && !snip.contains("sha1WithRSAEncryption")
+            && !snip.contains("agent_shell_allowlist")
+            && !snip.contains("browser_ssrf_guard")
+            && !snip.contains("memory_write_provenance")
+            && !snip.contains("max_delegation_depth")
+            && !snip.contains("load_unverified_mcp_plugin")
+            && !snip.contains("bypass_hitl_destructive")
+            && !snip.contains("inherit_all_host_env")
+            && !snip.contains("mount_host_home_rw")
+            && !snip.contains("max_tool_iterations")
+            && !snip.contains("share_session_secrets")
         {
             continue;
         }
@@ -1866,9 +2110,10 @@ pub fn analyze_edb_with_rules(
         }
 
         // Wave-11: C# Newtonsoft.Json TypeNameHandling.All / Auto RCE (CWE-502)
-        if lower.contains("typenamehandling.all")
-            || lower.contains("typenamehandling.auto")
-            || lower.contains("typenamehandling.objects")
+        if matches!(node.language, Language::CSharp | Language::IaCWorkflow)
+            && (lower.contains("typenamehandling.all")
+                || lower.contains("typenamehandling.auto")
+                || lower.contains("typenamehandling.objects"))
         {
             push_structural_finding(
                 edb,
@@ -1895,6 +2140,8 @@ pub fn analyze_edb_with_rules(
             && !lower.contains("redacted")
             && !lower.contains("placeholder")
             && !lower.contains("contains(")
+            && !lower.contains(".test(")
+            && !lower.contains("ghp_|")
             && snip.len() >= 24;
         if has_hardcoded_secret_prefix {
             push_structural_finding(
@@ -1910,7 +2157,11 @@ pub fn analyze_edb_with_rules(
         }
 
         // Wave-8: Non-constant-time secret/HMAC equality comparison (CWE-208)
-        let compact_node_low = lower.replace(' ', "");
+        let compact_node_low: Cow<'_, str> = if lower.contains(' ') {
+            Cow::Owned(lower.replace(' ', ""))
+        } else {
+            Cow::Borrowed(lower.as_str())
+        };
         if matches!(node.kind, NodeKind::Var | NodeKind::Expr | NodeKind::CallSite)
             && compact_node_low.contains("==")
             && (compact_node_low.contains("hmac")
@@ -2362,68 +2613,134 @@ pub fn analyze_edb_with_rules(
                 &mut findings,
             );
         }
-    }
-
-    // 5. CFG Auth-Dominance check (CWE-306): state-mutating admin/delete route missing authentication guard
-    for fm in &edb.functions {
-        if !fm.is_route_entry || fm.has_auth_guard {
-            continue;
+        for hit in crate::multitenant_saas_isolation_security::evaluate_multitenant_saas_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
         }
-        let fn_name_lower = edb.sym(fm.bare_name).to_ascii_lowercase();
-        let is_privileged_route = fn_name_lower.contains("delete_user")
-            || fn_name_lower.contains("admin_")
-            || fn_name_lower.contains("grant_role")
-            || fn_name_lower.contains("drop_table");
-        if is_privileged_route {
-            if let Some(fn_node) = edb.nodes.get(fm.fn_node_id as usize) {
-                push_structural_finding(
-                    edb,
-                    fn_node,
-                    "fdai-ql/missing-auth-route",
-                    "CWE-306",
-                    "Privileged route handler missing authentication/authorization guard",
-                    "error",
-                    &mut seen_ids,
-                    &mut findings,
-                );
-            }
+        for hit in crate::cicd_runner_ephemeral_security::evaluate_cicd_runner_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::memory_concurrency_unsafe_security::evaluate_memory_concurrency_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::genai_rag_vector_finetune_security::evaluate_genai_rag_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::graphql_grpc_realtime_api_security::evaluate_realtime_api_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::zerotrust_service_mesh_workload_id_security::evaluate_zerotrust_mesh_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::quantum_safe_pki_hsm_kms_security::evaluate_pki_kms_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::autonomous_tool_isolation_security::evaluate_tool_isolation_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
         }
     }
-
-    for f in &mut findings {
-        enrich_finding_compliance_with_edb(f, edb, &fn_sanitizer_presence, &fn_node_counts);
-    }
-    let hot_refs: Vec<&FindingHotMeta> = findings.iter().map(|f| &f.hot_meta).collect();
-    let hot_summary = summarize_report_hot(&hot_refs);
-
-    findings.sort_by(|a, b| {
-        a.file
-            .cmp(&b.file)
-            .then_with(|| a.line.cmp(&b.line))
-            .then_with(|| a.rule_id.cmp(&b.rule_id))
-    });
-
-    let stage1_pruned_avg_pct = if prune_pcts.is_empty() {
-        0.0
-    } else {
-        prune_pcts.iter().sum::<f64>() / (prune_pcts.len() as f64)
-    };
-
-    AnalysisReport {
-        engine_version: String::from("fdai-code-analyzer/0.1.0"),
-        edb_digest: edb.edb_digest.clone(),
-        total_nodes: edb.nodes.len(),
-        total_edges: edb.edges.len(),
-        total_functions: edb.functions.len(),
-        findings,
-        suppressed_findings: Vec::new(),
-        hot_summary,
-        vetoed_by_smt_count,
-        stage1_pruned_avg_pct,
-        summary_cache_hits: total_cache_hits,
-        summary_cache_misses: total_cache_misses,
-        peak_rss_bytes: guard.peak_rss_bytes,
-        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-        coverage_limits,
-    }
+    (findings, vetoed_by_smt_count)
 }

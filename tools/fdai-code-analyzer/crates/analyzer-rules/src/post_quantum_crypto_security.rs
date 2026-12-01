@@ -115,7 +115,7 @@ pub fn evaluate_post_quantum_crypto_node(
     // 5. Unauthenticated / Legacy Block Ciphers (AES-ECB / 3DES / DESede / RC4 / Blowfish)
     if lower.contains("aes-128-ecb")
         || lower.contains("aes-256-ecb")
-        || lower.contains("aes/ecb/")
+        || (lower.contains("aes/ecb/") && !lower.contains(".getproperty("))
         || lower.contains("desede")
         || lower.contains("cipher.new(key, aes.mode_ecb)")
         || compact_low.contains("aes.mode_ecb")
@@ -294,5 +294,10 @@ mod tests {
             assert!(hits.is_empty(), "Safe-Twin produced FP for `{safe}`: {hits:?}");
         }
     }
+    #[test]
+    fn ignores_java_properties_fallback_default_ecb_string() {
+        let n = pqc_node();
+        let s = "algorithm = props.getproperty(\"cryptoalg2\", \"aes/ecb/pkcs5padding\")";
+        assert!(evaluate_post_quantum_crypto_node(&n, s, &s.replace(' ', "")).is_empty());
+    }
 }
-

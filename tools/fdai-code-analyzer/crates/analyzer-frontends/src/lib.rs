@@ -135,4 +135,45 @@ mod tests {
             .iter()
             .any(|e| e.kind == EdgeKind::Free && e.tier == SemanticTier::TierBLlvmIr));
     }
+
+    #[test]
+    fn wave20_split_js_fragments_bundle_with_iife_body_and_bounded_snippets() {
+        let mut long_body = String::from("(function () {\n  \"use strict\";\n");
+        for i in 0..24 {
+            long_body.push_str(&format!("  const v{i} = \"padding_line_for_snippet_bound_{i}\";\n"));
+        }
+        let units = vec![
+            SourceUnit {
+                path: String::from("templates/demo/scripts/01-open.js"),
+                language: Language::TypeScript,
+                content: long_body,
+            },
+            SourceUnit {
+                path: String::from("templates/demo/scripts/02-close.js"),
+                language: Language::TypeScript,
+                content: String::from("  function emitToken() {\n    return Math.random();\n  }\n})();\n"),
+            },
+        ];
+        let edb = extract_units_to_edb(&units);
+        assert!(
+            !edb.coverage_limits
+                .iter()
+                .any(|c| c.code == "frontend.treesitter_syntax_error"),
+            "split JS IIFE fragments should bundle without syntax errors: {:?}",
+            edb.coverage_limits
+        );
+        let rand_call = edb.nodes.iter().find(|n| edb.sym(n.name) == "Math.random");
+        assert!(rand_call.is_some(), "IIFE inner Math.random() call must be extracted");
+        if let Some(n) = rand_call {
+            assert_eq!(edb.sym(n.span.file_id), "templates/demo/scripts/02-close.js");
+            assert_eq!(n.span.start_line, 2);
+        }
+        for n in &edb.nodes {
+            assert!(
+                edb.sym(n.code_snippet).len() <= 1024,
+                "oversized node snippet was not bounded: len={}",
+                edb.sym(n.code_snippet).len()
+            );
+        }
+    }
 }

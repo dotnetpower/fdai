@@ -402,8 +402,8 @@ impl MadCatalog {
         self.entries.iter().any(|e| {
             e.entry_kind == MadEntryKind::Source
                 && (name == e.member_name
-                    || qual.ends_with(&format!("::{}", e.member_name))
-                    || qual.ends_with(&format!(".{}", e.member_name))
+                    || ends_with_sep(qual, "::", &e.member_name)
+                    || ends_with_sep(qual, ".", &e.member_name)
                     || contains_bounded_pattern(snippet, &e.member_name))
         })
     }
@@ -413,9 +413,9 @@ impl MadCatalog {
         self.entries.iter().any(|e| {
             e.entry_kind == MadEntryKind::Neutral
                 && (name == e.member_name
-                    || name.ends_with(&format!(".{}", e.member_name))
-                    || qual.ends_with(&format!(".{}", e.member_name))
-                    || qual.ends_with(&format!("::{}", e.member_name)))
+                    || ends_with_sep(name, ".", &e.member_name)
+                    || ends_with_sep(qual, ".", &e.member_name)
+                    || ends_with_sep(qual, "::", &e.member_name))
         })
     }
 
@@ -425,12 +425,45 @@ impl MadCatalog {
             e.entry_kind == MadEntryKind::Sink
                 && e.security_kind == security_kind
                 && (name == e.member_name
-                    || name.ends_with(&format!(".{}", e.member_name))
-                    || name.ends_with(&format!("::{}", e.member_name))
-                    || qual.ends_with(&format!(".{}", e.member_name))
-                    || qual.ends_with(&format!("::{}", e.member_name))
+                    || ends_with_sep(name, ".", &e.member_name)
+                    || ends_with_sep(name, "::", &e.member_name)
+                    || ends_with_sep(qual, ".", &e.member_name)
+                    || ends_with_sep(qual, "::", &e.member_name)
                     || (e.member_name.contains('.') && contains_bounded_pattern(snippet, &e.member_name)))
         })
+    }
+
+    /// Single-pass zero-allocation sink matcher returning all matching `security_kind` slices.
+    pub fn for_each_matching_sink_kind<F: FnMut(&str)>(
+        &self,
+        name: &str,
+        qual: &str,
+        snippet: &str,
+        mut on_match: F,
+    ) {
+        for e in &self.entries {
+            if e.entry_kind != MadEntryKind::Sink {
+                continue;
+            }
+            if name == e.member_name
+                || ends_with_sep(name, ".", &e.member_name)
+                || ends_with_sep(name, "::", &e.member_name)
+                || ends_with_sep(qual, ".", &e.member_name)
+                || ends_with_sep(qual, "::", &e.member_name)
+                || (e.member_name.contains('.') && contains_bounded_pattern(snippet, &e.member_name))
+            {
+                on_match(e.security_kind.as_str());
+            }
+        }
+    }
+}
+
+#[inline]
+fn ends_with_sep(haystack: &str, sep: &str, suffix: &str) -> bool {
+    if let Some(prefix) = haystack.strip_suffix(suffix) {
+        prefix.ends_with(sep)
+    } else {
+        false
     }
 }
 
