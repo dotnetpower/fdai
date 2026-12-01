@@ -118,11 +118,16 @@ pub fn evaluate_authz_business_logic_node(
         ));
     }
 
-    // 4. Unvalidated Open Redirect (CWE-601)
+    // 4. Unvalidated Open Redirect (CWE-601) — skip outer route wrapper calls (`app.get(...)`) so only the actual redirect call reports once
     if (lower.contains("res.redirect(req.")
         || lower.contains("response.sendredirect(request.")
         || lower.contains("redirect(request.args")
         || lower.contains("redirect(request.get"))
+        && !lower.starts_with("app.get(")
+        && !lower.starts_with("app.post(")
+        && !lower.starts_with("router.get(")
+        && !lower.starts_with("router.post(")
+        && !lower.starts_with("req.session.regenerate(")
         && !lower.contains("allowlist")
         && !lower.contains("is_safe_url")
         && !lower.contains("starts_with(\"/\")")

@@ -195,7 +195,7 @@ fn rust_sanitizer_domains(callee: &str, full_snip: &str) -> Vec<&'static str> {
     if l.contains("bind") || s.contains("sqlx::query") || l.contains("sql_escape") {
         out.push("sql");
     }
-    if l.contains("canonicalize") || l.contains("starts_with") {
+    if l.contains("canonicalize") || l.contains("starts_with") || l == "file_name" {
         out.push("path");
     }
     if l.contains("escape_html") || l.contains("encode_text") {

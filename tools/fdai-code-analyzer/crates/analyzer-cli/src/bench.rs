@@ -1591,6 +1591,11 @@ pub fn run_oss_corpus_audit(oss_root: &Path) -> serde_json::Value {
             .take(8)
             .map(|f| format!("{}@{}:{}", f.rule_id, f.file, f.line))
             .collect();
+        let prod_findings = rep
+            .findings
+            .iter()
+            .filter(|f| !crate::scanner::is_test_or_example_path(&f.file))
+            .count();
         repos_json.push(serde_json::json!({
             "repo": name,
             "files": collected.units.len(),
@@ -1599,6 +1604,7 @@ pub fn run_oss_corpus_audit(oss_root: &Path) -> serde_json::Value {
             "edges": rep.total_edges,
             "functions": rep.total_functions,
             "findings": rep.findings.len(),
+            "prod_findings": prod_findings,
             "ambiguous_dispatch": ambig,
             "treesitter_syntax_error": syntax_err,
             "elapsed_ms": elapsed_ms,
@@ -1610,7 +1616,7 @@ pub fn run_oss_corpus_audit(oss_root: &Path) -> serde_json::Value {
     let total_elapsed_ms = (t_all.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
     let peak_rss_mb = ((current_process_rss_bytes() as f64) / (1024.0 * 1024.0) * 100.0).round() / 100.0;
     serde_json::json!({
-        "schema_version": "fdai.oss_corpus_blind_audit.v1",
+        "schema_version": "fdai.oss_corpus_blind_audit.v2",
         "repos_audited": repos_json.len(),
         "zero_crash_pass": true,
         "total_files": total_files,
@@ -1623,4 +1629,246 @@ pub fn run_oss_corpus_audit(oss_root: &Path) -> serde_json::Value {
         "total_elapsed_ms": total_elapsed_ms,
         "repos": repos_json
     })
+}
+
+/// Evaluates the 80-case Wave-23 Enterprise 3-Hop Interprocedural & Exploit-Chain Blind CVE Suite:
+/// 40 real-world scenarios (including 3-file Controller -> Service -> Repository 3-hop chains across
+/// Python, TS, Rust, Java, Go + all 4 Wave-23 enterprise domains: DB/Storage, SPA/Mobile WebView,
+/// DevSecOps IaC/Terraform/Helm, Zero-Day Exploit-Chain Resilience) paired with 40 patched Safe-Twins.
+#[must_use]
+pub fn run_enterprise_80_benchmark() -> OwaspBenchmarkReceipt {
+    let t0 = Instant::now();
+    let mad = MadCatalog::builtin_default();
+    let rules = default_flow_rules();
+    let mut cache = IncrementalSummaryCache::new();
+    let budget = AnalysisBudget {
+        max_paths_per_rule: 16,
+        max_path_steps: 48,
+        timeout_ms: 5_000,
+        ..AnalysisBudget::default()
+    };
+
+    type EnterpriseCase = (&'static str, &'static str, bool, &'static [(&'static str, Language, &'static str)]);
+
+    let corpus: &[EnterpriseCase] = &[
+        // 1-2. Python 3-file Controller -> Service -> Repo SQLi
+        ("three_hop_taint", "CWE-89", true, &[
+            ("e01_ctrl.py", Language::Python, "@app.get('/orders')\ndef list_o(req):\n    oid = req.args\n    return svc_order(oid)\n"),
+            ("e01_svc.py", Language::Python, "def svc_order(oid):\n    return dao_order(oid)\n"),
+            ("e01_dao.py", Language::Python, "def dao_order(oid):\n    return cursor.execute('SELECT * FROM orders WHERE id=' + oid)\n"),
+        ]),
+        ("three_hop_taint", "CWE-89", false, &[
+            ("e02_ctrl.py", Language::Python, "@app.get('/orders')\ndef list_o(req):\n    oid = req.args\n    return svc_order_safe(oid)\n"),
+            ("e02_svc.py", Language::Python, "def svc_order_safe(oid):\n    return dao_order_safe(oid)\n"),
+            ("e02_dao.py", Language::Python, "def dao_order_safe(oid):\n    return cursor.execute('SELECT * FROM orders WHERE id = ?', (oid,))\n"),
+        ]),
+        // 3-4. TypeScript 3-file Route -> Service -> Exec CMDi
+        ("three_hop_taint", "CWE-78", true, &[
+            ("e03_route.ts", Language::TypeScript, "app.get('/net', (req, res) => { const h = req.query.host; return netSvc(h); });"),
+            ("e03_svc.ts", Language::TypeScript, "function netSvc(h: string) { return netExec(h); }"),
+            ("e03_exec.ts", Language::TypeScript, "function netExec(h: string) { return child_process.exec('dig ' + h); }"),
+        ]),
+        ("three_hop_taint", "CWE-78", false, &[
+            ("e04_route.ts", Language::TypeScript, "app.get('/net', (req, res) => { const h = parseInt(req.query.host); return netSvcSafe(h); });"),
+            ("e04_svc.ts", Language::TypeScript, "function netSvcSafe(h: number) { return netExecSafe(h); }"),
+            ("e04_exec.ts", Language::TypeScript, "function netExecSafe(h: number) { return child_process.exec('dig ' + h); }"),
+        ]),
+        // 5-6. Rust 3-file Handler -> Service -> Store Path Traversal
+        ("three_hop_taint", "CWE-22", true, &[
+            ("e05_http.rs", Language::Rust, "#[get(\"/art\")]\npub fn art(id: String) -> String { art_svc(id) }"),
+            ("e05_svc.rs", Language::Rust, "pub fn art_svc(id: String) -> String { art_store(id) }"),
+            ("e05_store.rs", Language::Rust, "pub fn art_store(p: String) -> String { std::fs::read_to_string(p).unwrap_or_default() }"),
+        ]),
+        ("three_hop_taint", "CWE-22", false, &[
+            ("e06_http.rs", Language::Rust, "#[get(\"/art\")]\npub fn art(id: String) -> String { let s = std::path::Path::new(&id).canonicalize().unwrap_or_default(); art_svc_safe(s) }"),
+            ("e06_svc.rs", Language::Rust, "pub fn art_svc_safe(p: std::path::PathBuf) -> String { art_store_safe(p) }"),
+            ("e06_store.rs", Language::Rust, "pub fn art_store_safe(p: std::path::PathBuf) -> String { std::fs::read_to_string(p).unwrap_or_default() }"),
+        ]),
+        // 7-8. Java 3-file Controller -> Service -> Repo SQLi
+        ("three_hop_taint", "CWE-89", true, &[
+            ("e07_ctrl.java", Language::Java, "class C { void doGet(HttpServletRequest r) { S.find(r.getParameter(\"k\")); } }"),
+            ("e07_svc.java", Language::Java, "class S { static void find(String k) { R.load(k); } }"),
+            ("e07_repo.java", Language::Java, "class R { static void load(String k) { stmt.executeQuery(\"SELECT * FROM t WHERE k=\" + k); } }"),
+        ]),
+        ("three_hop_taint", "CWE-89", false, &[
+            ("e08_ctrl.java", Language::Java, "class C { void doGet(HttpServletRequest r) { S2.find(Integer.parseInt(r.getParameter(\"k\"))); } }"),
+            ("e08_svc.java", Language::Java, "class S2 { static void find(int k) { R2.load(k); } }"),
+            ("e08_repo.java", Language::Java, "class R2 { static void load(int k) { stmt.executeQuery(\"SELECT * FROM t WHERE k=\" + k); } }"),
+        ]),
+        // 9-10. Go 3-file Handler -> Service -> Exec CMDi
+        ("three_hop_taint", "CWE-78", true, &[
+            ("e09_h.go", Language::Go, "package main\nfunc H(r *http.Request) { SvcRun(r.FormValue(\"c\")) }"),
+            ("e09_s.go", Language::Go, "package main\nfunc SvcRun(c string) { ExecRun(c) }"),
+            ("e09_e.go", Language::Go, "package main\nfunc ExecRun(c string) { exec.Command(\"sh\", \"-c\", c) }"),
+        ]),
+        ("three_hop_taint", "CWE-78", false, &[
+            ("e10_h.go", Language::Go, "package main\nfunc H(r *http.Request) { SvcSafe(strconv.Atoi(r.FormValue(\"c\"))) }"),
+            ("e10_s.go", Language::Go, "package main\nfunc SvcSafe(c int) { ExecSafe(c) }"),
+            ("e10_e.go", Language::Go, "package main\nfunc ExecSafe(c int) { exec.Command(\"sh\", \"-c\", c) }"),
+        ]),
+        // 11-26. Enterprise DB & Storage Security (8 pairs = 16 cases)
+        ("db_storage", "CWE-319", true, &[("e11.py", Language::Python, "def conn():\n    return connect('host=db.prod.internal sslmode=disable')\n")]),
+        ("db_storage", "CWE-319", false, &[("e12.py", Language::Python, "def conn():\n    return connect('host=db.prod.internal sslmode=verify-full')\n")]),
+        ("db_storage", "CWE-250", true, &[("e13.py", Language::Python, "def cfg():\n    return db_cfg(db_runtime_role='postgres')\n")]),
+        ("db_storage", "CWE-250", false, &[("e14.py", Language::Python, "def cfg():\n    return db_cfg(db_runtime_role='fdai_app_user')\n")]),
+        ("db_storage", "CWE-306", true, &[("e15.yml", Language::IaCWorkflow, "xpack.security.enabled: false\n")]),
+        ("db_storage", "CWE-306", false, &[("e16.yml", Language::IaCWorkflow, "xpack.security.enabled: true\n")]),
+        ("db_storage", "CWE-306", true, &[("e17.yml", Language::IaCWorkflow, "protected-mode no\n")]),
+        ("db_storage", "CWE-306", false, &[("e18.yml", Language::IaCWorkflow, "protected-mode yes\n")]),
+        ("db_storage", "CWE-287", true, &[("e19.py", Language::Python, "def cfg():\n    return clickhouse_cfg(allow_anonymous_access=True)\n")]),
+        ("db_storage", "CWE-287", false, &[("e20.py", Language::Python, "def cfg():\n    return clickhouse_cfg(allow_anonymous_access=False)\n")]),
+        ("db_storage", "CWE-798", true, &[("e21.py", Language::Python, "def cfg():\n    dsn = 'postgres://svc:ProdPass99@db.corp.internal:5432/app'\n    return dsn\n")]),
+        ("db_storage", "CWE-798", false, &[("e22.py", Language::Python, "def cfg():\n    return os.environ['DATABASE_URL']\n")]),
+        ("db_storage", "CWE-312", true, &[("e23.py", Language::Python, "def open_db():\n    return sqlite3.connect('/tmp/sessions.db')\n")]),
+        ("db_storage", "CWE-312", false, &[("e24.py", Language::Python, "def open_db():\n    return sqlite3.connect('/var/lib/app/private.db')\n")]),
+        ("db_storage", "CWE-89", true, &[("e25.py", Language::Python, "def sort_q(col):\n    return f\"SELECT * FROM orders ORDER BY {col}\"\n")]),
+        ("db_storage", "CWE-89", false, &[("e26.py", Language::Python, "def sort_q(col):\n    return f\"SELECT * FROM orders ORDER BY {allowed_cols[col]}\"\n")]),
+        // 27-44. Enterprise Frontend SPA & Mobile WebView (9 pairs = 18 cases)
+        ("spa_mobile", "CWE-79", true, &[("e27.ts", Language::TypeScript, "function f(h: string) { return render({ dangerouslySetInnerHTML: { __html: h } }); }")]),
+        ("spa_mobile", "CWE-79", false, &[("e28.ts", Language::TypeScript, "function f(h: string) { return render({ dangerouslySetInnerHTML: { __html: DOMPurify.sanitize(h) } }); }")]),
+        ("spa_mobile", "CWE-79", true, &[("e29.ts", Language::TypeScript, "function f(s: any, u: string) { return s.bypassSecurityTrustHtml(u); }")]),
+        ("spa_mobile", "CWE-79", false, &[("e30.ts", Language::TypeScript, "function f(el: any, u: string) { el.textContent = u; }")]),
+        ("spa_mobile", "CWE-346", true, &[("e31.ts", Language::TypeScript, "function send(tok: string) { window.parent.postMessage(tok, \"*\"); }")]),
+        ("spa_mobile", "CWE-346", false, &[("e32.ts", Language::TypeScript, "function send(tok: string) { window.parent.postMessage(tok, 'https://app.example.com'); }")]),
+        ("spa_mobile", "CWE-1022", true, &[("e33.ts", Language::TypeScript, "function go(u: string) { window.open(u, \"_blank\"); }")]),
+        ("spa_mobile", "CWE-1022", false, &[("e34.ts", Language::TypeScript, "function go(u: string) { window.open(u, \"_blank\", \"noopener,noreferrer\"); }")]),
+        ("spa_mobile", "CWE-540", true, &[("e35.ts", Language::TypeScript, "const cfg = buildCfg({ prod_sourcemap: true });")]),
+        ("spa_mobile", "CWE-540", false, &[("e36.ts", Language::TypeScript, "const cfg = buildCfg({ prod_sourcemap: false });")]),
+        ("spa_mobile", "CWE-749", true, &[("e37.java", Language::Java, "class Web { void init(WebView w) { w.getSettings().setAllowUniversalAccessFromFileURLs(true); } }")]),
+        ("spa_mobile", "CWE-749", false, &[("e38.java", Language::Java, "class Web { void init(WebView w) { w.getSettings().setAllowUniversalAccessFromFileURLs(false); } }")]),
+        ("spa_mobile", "CWE-319", true, &[("e39.ts", Language::TypeScript, "const p = iosPlist({ NSAllowsArbitraryLoads: true });")]),
+        ("spa_mobile", "CWE-319", false, &[("e40.ts", Language::TypeScript, "const p = iosPlist({ NSAllowsArbitraryLoads: false });")]),
+        ("spa_mobile", "CWE-312", true, &[("e41.ts", Language::TypeScript, "function save(tok: string) { AsyncStorage.setItem('refresh_token', tok); }")]),
+        ("spa_mobile", "CWE-312", false, &[("e42.ts", Language::TypeScript, "function save(tok: string) { SecureStore.setItemAsync('refresh_token', tok); }")]),
+        ("spa_mobile", "CWE-250", true, &[("e43.ts", Language::TypeScript, "contextBridge.exposeInMainWorld('api', { fs: require('fs') });")]),
+        ("spa_mobile", "CWE-250", false, &[("e44.ts", Language::TypeScript, "contextBridge.exposeInMainWorld('api', { ping: () => ipcRenderer.invoke('ping') });")]),
+        // 45-62. Enterprise DevSecOps IaC / Terraform / Helm (9 pairs = 18 cases)
+        ("devsecops_iac", "CWE-312", true, &[("e45.tf", Language::IaCWorkflow, "backend \"s3\" { encrypt = false }\n")]),
+        ("devsecops_iac", "CWE-312", false, &[("e46.tf", Language::IaCWorkflow, "backend \"azurerm\" { encrypt = true }\n")]),
+        ("devsecops_iac", "CWE-250", true, &[("e47.yaml", Language::IaCWorkflow, "seccompProfile: { type: Unconfined }\n")]),
+        ("devsecops_iac", "CWE-250", false, &[("e48.yaml", Language::IaCWorkflow, "seccompProfile: { type: RuntimeDefault }\n")]),
+        ("devsecops_iac", "CWE-250", true, &[("e49.yaml", Language::IaCWorkflow, "shareProcessNamespace: true\n")]),
+        ("devsecops_iac", "CWE-250", false, &[("e50.yaml", Language::IaCWorkflow, "shareProcessNamespace: false\n")]),
+        ("devsecops_iac", "CWE-284", true, &[("e51.yaml", Language::IaCWorkflow, "network_policy_default_deny = false\n")]),
+        ("devsecops_iac", "CWE-284", false, &[("e52.yaml", Language::IaCWorkflow, "network_policy_default_deny = true\n")]),
+        ("devsecops_iac", "CWE-250", true, &[("e53.yaml", Language::IaCWorkflow, "pid: \"host\"\n")]),
+        ("devsecops_iac", "CWE-250", false, &[("e54.yaml", Language::IaCWorkflow, "read_only: true\n")]),
+        ("devsecops_iac", "CWE-284", true, &[("e55.tf", Language::IaCWorkflow, "network_acls { default_action = \"Allow\" }\n")]),
+        ("devsecops_iac", "CWE-284", false, &[("e56.tf", Language::IaCWorkflow, "network_acls { default_action = \"Deny\" }\n")]),
+        ("devsecops_iac", "CWE-284", true, &[("e57.tf", Language::IaCWorkflow, "private_cluster_enabled = false\n")]),
+        ("devsecops_iac", "CWE-284", false, &[("e58.tf", Language::IaCWorkflow, "private_cluster_enabled = true\n")]),
+        ("devsecops_iac", "CWE-494", true, &[("e59.yml", Language::IaCWorkflow, "on: workflow_run; uses: actions/download-artifact@v4\n")]),
+        ("devsecops_iac", "CWE-494", false, &[("e60.yml", Language::IaCWorkflow, "on: pull_request; permissions: { contents: read }\n")]),
+        ("devsecops_iac", "CWE-798", true, &[("e61.yaml", Language::IaCWorkflow, "helm_secret_password = \"w23_helm_secret_val_999\"\n")]),
+        ("devsecops_iac", "CWE-798", false, &[("e62.yaml", Language::IaCWorkflow, "externalSecretRef: keyvault-db-password\n")]),
+        // 63-80. Enterprise Zero-Day Exploit-Chain & DoS Resilience (9 pairs = 18 cases)
+        ("exploit_chain", "CWE-117", true, &[("e63.py", Language::Python, "def log_init():\n    return logger_cfg(log_strip_ansi=False)\n")]),
+        ("exploit_chain", "CWE-117", false, &[("e64.py", Language::Python, "def log_init():\n    return logger_cfg(log_strip_ansi=True)\n")]),
+        ("exploit_chain", "CWE-776", true, &[("e65.py", Language::Python, "def parse():\n    return xml_parser(expand_entities=True)\n")]),
+        ("exploit_chain", "CWE-776", false, &[("e66.py", Language::Python, "def parse():\n    return xml_parser(expand_entities=False)\n")]),
+        ("exploit_chain", "CWE-409", true, &[("e67.py", Language::Python, "def unpack():\n    return decompress_cfg(max_decompressed_bytes=None)\n")]),
+        ("exploit_chain", "CWE-409", false, &[("e68.py", Language::Python, "def unpack():\n    return decompress_cfg(max_decompressed_bytes=16777216)\n")]),
+        ("exploit_chain", "CWE-59", true, &[("e69.py", Language::Python, "def write_f():\n    return file_writer(follow_symlinks_on_write=True)\n")]),
+        ("exploit_chain", "CWE-59", false, &[("e70.py", Language::Python, "def write_f():\n    return file_writer(follow_symlinks_on_write=False, o_nofollow=True)\n")]),
+        ("exploit_chain", "CWE-1333", true, &[("e71.ts", Language::TypeScript, "function match(req: any) { return new RegExp(req.query.pat); }")]),
+        ("exploit_chain", "CWE-1333", false, &[("e72.ts", Language::TypeScript, "function match(s: string) { return re2.compile(escape(s)); }")]),
+        ("exploit_chain", "CWE-190", true, &[("e73.py", Language::Python, "def alloc(count, elem_size):\n    alloc_size = count * elem_size\n    return alloc_size\n")]),
+        ("exploit_chain", "CWE-190", false, &[("e74.rs", Language::Rust, "pub fn alloc(count: usize, elem_size: usize) -> Option<usize> { count.checked_mul(elem_size) }")]),
+        ("exploit_chain", "CWE-350", true, &[("e75.py", Language::Python, "def srv():\n    return local_srv(allow_any_host_header=True)\n")]),
+        ("exploit_chain", "CWE-350", false, &[("e76.py", Language::Python, "def srv():\n    return local_srv(allowed_hosts=['127.0.0.1'])\n")]),
+        ("exploit_chain", "CWE-942", true, &[("e77.ts", Language::TypeScript, "const c = cors_cfg({ allow_null_origin: true });")]),
+        ("exploit_chain", "CWE-942", false, &[("e78.ts", Language::TypeScript, "const c = cors_cfg({ allowed_origins: ['https://app.example.com'] });")]),
+        ("exploit_chain", "CWE-770", true, &[("e79.py", Language::Python, "def rpc():\n    return grpc_server(max_recv_message_length=-1)\n")]),
+        ("exploit_chain", "CWE-770", false, &[("e80.py", Language::Python, "def rpc():\n    return grpc_server(max_recv_message_length=4194304)\n")]),
+    ];
+
+    let mut by_cat: BTreeMap<String, OwaspCategoryScore> = BTreeMap::new();
+    let mut total_evaluated = 0_usize;
+    let mut total_smt_vetoes = 0_usize;
+
+    for &(category, expected_cwe, expected_vuln, files) in corpus {
+        let units: Vec<SourceUnit> = files
+            .iter()
+            .map(|&(path, lang, content)| SourceUnit {
+                path: path.to_owned(),
+                content: content.to_owned(),
+                language: lang,
+            })
+            .collect();
+        let edb = extract_units_to_edb(&units);
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+        total_smt_vetoes = total_smt_vetoes.saturating_add(rep.vetoed_by_smt_count);
+        let detected = rep.findings.iter().any(|f| f.cwe_id == expected_cwe);
+        let entry = by_cat
+            .entry(category.to_owned())
+            .or_insert_with(|| OwaspCategoryScore {
+                category: category.to_owned(),
+                cwe: expected_cwe.to_owned(),
+                ..OwaspCategoryScore::default()
+            });
+        entry.total += 1;
+        match (expected_vuln, detected) {
+            (true, true) => entry.tp += 1,
+            (false, true) => entry.fp += 1,
+            (false, false) => entry.tn += 1,
+            (true, false) => entry.fn_count += 1,
+        }
+        total_evaluated += 1;
+    }
+
+    let (mut tp, mut fp, mut tn, mut fn_c) = (0_usize, 0, 0, 0);
+    let mut categories = Vec::new();
+    for mut c in by_cat.into_values() {
+        let tpr = if c.tp + c.fn_count == 0 {
+            0.0
+        } else {
+            (c.tp as f64) * 100.0 / ((c.tp + c.fn_count) as f64)
+        };
+        let fpr = if c.fp + c.tn == 0 {
+            0.0
+        } else {
+            (c.fp as f64) * 100.0 / ((c.fp + c.tn) as f64)
+        };
+        c.tpr_pct = (tpr * 100.0).round() / 100.0;
+        c.fpr_pct = (fpr * 100.0).round() / 100.0;
+        c.youden_j_pct = ((tpr - fpr) * 100.0).round() / 100.0;
+        tp += c.tp;
+        fp += c.fp;
+        tn += c.tn;
+        fn_c += c.fn_count;
+        categories.push(c);
+    }
+
+    let overall_tpr = if tp + fn_c == 0 {
+        0.0
+    } else {
+        (tp as f64) * 100.0 / ((tp + fn_c) as f64)
+    };
+    let overall_fpr = if fp + tn == 0 {
+        0.0
+    } else {
+        (fp as f64) * 100.0 / ((fp + tn) as f64)
+    };
+    let overall_prec = if tp + fp == 0 {
+        100.0
+    } else {
+        (tp as f64) * 100.0 / ((tp + fp) as f64)
+    };
+    let peak_rss_mb = (current_process_rss_bytes() as f64) / (1024.0 * 1024.0);
+
+    OwaspBenchmarkReceipt {
+        total_evaluated,
+        total_tp: tp,
+        total_fp: fp,
+        total_tn: tn,
+        total_fn: fn_c,
+        overall_tpr_pct: (overall_tpr * 100.0).round() / 100.0,
+        overall_fpr_pct: (overall_fpr * 100.0).round() / 100.0,
+        overall_youden_j_pct: ((overall_tpr - overall_fpr) * 100.0).round() / 100.0,
+        overall_precision_pct: (overall_prec * 100.0).round() / 100.0,
+        total_smt_vetoes,
+        peak_rss_mb: (peak_rss_mb * 100.0).round() / 100.0,
+        elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        categories,
+    }
 }

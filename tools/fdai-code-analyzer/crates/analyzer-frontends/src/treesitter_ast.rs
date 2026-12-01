@@ -29,12 +29,17 @@ pub struct TsPendingCall {
     pub enclosing_fn: u32,
 }
 
-fn configure_parser(lang: Language) -> Option<Parser> {
+fn configure_parser(lang: Language, path: &str) -> Option<Parser> {
     let mut parser = Parser::new();
     let res = match lang {
         Language::Python => parser.set_language(&tree_sitter_python::LANGUAGE.into()),
         Language::TypeScript => {
-            parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            let low = path.to_ascii_lowercase();
+            if low.ends_with(".tsx") || low.ends_with(".jsx") {
+                parser.set_language(&tree_sitter_typescript::LANGUAGE_TSX.into())
+            } else {
+                parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            }
         }
         Language::Java => parser.set_language(&tree_sitter_java::LANGUAGE.into()),
         Language::CSharp => parser.set_language(&tree_sitter_c_sharp::LANGUAGE.into()),
@@ -125,9 +130,26 @@ fn detect_sanitizers_by_callee(callee: &str, full_call_text: &str) -> Vec<&'stat
         || short == "bind"
         || short == "sql_escape"
         || (short == "execute"
-            && (fl.contains(", (") || fl.contains(", [") || fl.contains("?,") || fl.contains("$1")))
+            && (fl.contains(", (")
+                || fl.contains(", [")
+                || fl.contains("?,")
+                || fl.contains("$1")
+                || ((fl.contains('?') || fl.contains("%s"))
+                    && (fl.contains(",\n") || fl.contains(", (") || fl.contains(", [")))))
     {
         domains.push("sql");
+    }
+    if short == "url_for" || (short == "redirect" && fl.contains("url_for(")) {
+        domains.push("ssrf");
+        domains.push("redirect");
+    }
+    if short == "encodeuricomponent" {
+        domains.push("xss");
+        domains.push("ssrf");
+        domains.push("redirect");
+    }
+    if matches!(short, "base" | "file_name") && (cl.contains("filepath") || cl.contains("path")) {
+        domains.push("path");
     }
     if matches!(
         short,
@@ -2111,7 +2133,7 @@ pub fn extract_treesitter_file(
     next_call_site_id: &mut u32,
     resource_props: &BTreeMap<String, String>,
 ) -> bool {
-    let Some(mut parser) = configure_parser(lang) else {
+    let Some(mut parser) = configure_parser(lang, path) else {
         return false;
     };
     let Some(tree) = parser.parse(content, None) else {
@@ -2161,7 +2183,7 @@ pub fn extract_treesitter_file(
 /// Fast syntax-error check for a single source unit without mutating `CodeEdb`.
 #[must_use]
 pub fn has_treesitter_syntax_error(content: &str, lang: Language) -> bool {
-    let Some(mut parser) = configure_parser(lang) else {
+    let Some(mut parser) = configure_parser(lang, "") else {
         return false;
     };
     let Some(tree) = parser.parse(content, None) else {
@@ -2188,7 +2210,7 @@ pub fn extract_treesitter_js_bundle(
     next_call_site_id: &mut u32,
     resource_props: &BTreeMap<String, String>,
 ) -> bool {
-    let Some(mut parser) = configure_parser(Language::TypeScript) else {
+    let Some(mut parser) = configure_parser(Language::TypeScript, bundle_path) else {
         return false;
     };
     let Some(tree) = parser.parse(combined_content, None) else {

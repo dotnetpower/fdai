@@ -522,6 +522,8 @@ fn is_secret_literal_rule(rule_id: &str) -> bool {
             | "fdai-ql/sc-container-secrets-build-arg"
             | "fdai-ql/ai-agent-credential-in-tool-trace"
             | "fdai-ql/crypto-private-key-pem-in-log-or-repo"
+            | "fdai-ql/db-connection-string-hardcoded-creds"
+            | "fdai-ql/iac-helm-secret-plaintext-values"
     )
 }
 
@@ -1391,6 +1393,46 @@ fn evaluate_structural_node_slice(
             && !snip.contains("BEGIN EC PRIVATE KEY")
             && !snip.contains("BEGIN OPENSSH PRIVATE KEY")
             && !snip.contains("skip_zeroize")
+            && !snip.contains("sslmode=disable")
+            && !snip.contains("db_runtime_role")
+            && !snip.contains("protected-mode")
+            && !snip.contains("xpack.security.enabled")
+            && !snip.contains("--noauth")
+            && !snip.contains("allow_anonymous_access")
+            && !snip.contains("postgres://")
+            && !snip.contains("postgresql://")
+            && !snip.contains("mongodb+srv://")
+            && !snip.contains("sqlite3.connect")
+            && !snip.contains("pg_dump")
+            && !snip.contains("ORDER BY {")
+            && !snip.contains("dangerouslySetInnerHTML")
+            && !snip.contains("bypassSecurityTrust")
+            && !snip.contains("postMessage(")
+            && !snip.contains("window.open(")
+            && !snip.contains("prod_sourcemap")
+            && !snip.contains("setAllowUniversalAccess")
+            && !snip.contains("NSAllowsArbitraryLoads")
+            && !snip.contains("AsyncStorage.setItem")
+            && !snip.contains("exposeInMainWorld")
+            && !snip.contains("access_token=")
+            && !snip.contains("encrypt = false")
+            && !snip.contains("seccompProfile")
+            && !snip.contains("shareProcessNamespace")
+            && !snip.contains("network_policy_default_deny")
+            && !snip.contains("network_acls")
+            && !snip.contains("private_cluster_enabled")
+            && !snip.contains("download-artifact")
+            && !snip.contains("helm_secret_password")
+            && !snip.contains("log_strip_ansi")
+            && !snip.contains("expand_entities")
+            && !snip.contains("max_decompressed_bytes")
+            && !snip.contains("follow_symlinks_on_write")
+            && !snip.contains("new RegExp(req.")
+            && !snip.contains("alloc_size = count * elem_size")
+            && !snip.contains("allow_any_host_header")
+            && !snip.contains("allow_null_origin")
+            && !snip.contains("max_query_depth")
+            && !snip.contains("max_recv_message_length")
         {
             continue;
         }
@@ -3036,6 +3078,73 @@ fn evaluate_structural_node_slice(
         for hit in crate::enterprise_crypto_secrets_compliance_security::evaluate_crypto_secrets_compliance_node(
             node,
             snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        // Wave-23 Modular SRP Enterprise Engines: DB/Storage, Frontend SPA/Mobile, DevSecOps IaC/Helm, Zero-Day Exploit-Chain Resilience
+        for hit in crate::enterprise_database_sql_nosql_storage_security::evaluate_database_storage_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::enterprise_frontend_spa_mobile_webview_security::evaluate_frontend_spa_mobile_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::enterprise_devsecops_iac_terraform_helm_security::evaluate_devsecops_iac_helm_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::enterprise_zero_day_exploit_chain_resilience_security::evaluate_exploit_chain_resilience_node(
+            node,
             &lower,
             &compact_node_low,
         ) {

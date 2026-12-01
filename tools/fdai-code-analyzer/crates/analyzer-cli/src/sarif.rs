@@ -594,7 +594,25 @@ pub fn report_to_markdown_summary(report: &AnalysisReport, sca: Option<&ScaRepor
     let err_cnt = report.findings.iter().filter(|f| f.severity == "error").count();
     let warn_cnt = report.findings.iter().filter(|f| f.severity == "warning").count();
     let sca_cnt = sca.map_or(0, |s| s.findings.len());
+    let kev_cnt = sca.map_or(0, |s| s.findings.iter().filter(|f| f.is_kev).count());
+    let penalty = err_cnt.saturating_mul(8)
+        + warn_cnt.saturating_mul(2)
+        + sca_cnt.saturating_mul(5)
+        + kev_cnt.saturating_mul(15);
+    let posture_score = 100_usize.saturating_sub(penalty);
+    let posture_grade = match posture_score {
+        95..=100 => "A+",
+        90..=94 => "A",
+        80..=89 => "B",
+        70..=79 => "C",
+        60..=69 => "D",
+        _ => "F",
+    };
     let _ = writeln!(md, "# FDAI Code Security Summary\n");
+    let _ = writeln!(
+        md,
+        "- **Security Posture**: `{posture_grade}` (`{posture_score}/100`)"
+    );
     let _ = writeln!(
         md,
         "- **SAST Findings**: `{}` (`error={err_cnt}`, `warning={warn_cnt}`, `suppressed={}`)",

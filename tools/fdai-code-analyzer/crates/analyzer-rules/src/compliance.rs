@@ -2602,6 +2602,199 @@ pub const CWE_COMPLIANCE_CATALOG: &[CweComplianceMeta] = &[
         fix_summary: "Prefer federated OIDC workload identity, Passkeys/WebAuthn, and mTLS over static passwords.",
         fix_example: "auth.require_federated_workload_identity()",
     },
+    // Wave-23 Enterprise Global-Leader Maturity Catalog (+24 unique CWEs -> 344 CLI / 348 Console CWEs)
+    CweComplianceMeta {
+        cwe_id: "CWE-317",
+        cwe_name: "Cleartext Storage of Sensitive Information in GUI",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Mask credentials in UI fields, clipboard, and frontend state stores.",
+        fix_example: "<input type=\"password\" autocomplete=\"off\" />",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-318",
+        cwe_name: "Cleartext Storage of Sensitive Information in Executable",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Never embed production secrets or DB URIs into compiled binaries or frontend bundles.",
+        fix_example: "let dsn = env::var(\"DATABASE_URL\")?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-332",
+        cwe_name: "Insufficient Entropy in PRNG",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Use OS-backed CSPRNG (`getrandom`, `secrets`, `crypto.randomBytes`) for cryptographic values.",
+        fix_example: "secrets.token_bytes(32)",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-334",
+        cwe_name: "Small Space of Random Values",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Generate at least 128-256 bits of random entropy for nonces, session IDs, and keys.",
+        fix_example: "crypto.randomBytes(32).toString('base64url')",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-341",
+        cwe_name: "Predictable from Observable State",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Never derive security tokens or ECDSA nonces from timestamps, PIDs, or counters.",
+        fix_example: "ecdsa_sign(msg, key, rfc6979=True)",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-342",
+        cwe_name: "Predictable Exact Value from Previous Values",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Use cryptographically unpredictable generators for reset tokens and correlation secrets.",
+        fix_example: "OsRng.fill_bytes(&mut nonce);",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-343",
+        cwe_name: "Predictable Value Range from Previous Values",
+        owasp_top10: "A02:2021-Cryptographic Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Eliminate bounded predictable ranges in CSRF tokens and OTP challenges.",
+        fix_example: "let otp = csprng_uniform(1_000_000);",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-344",
+        cwe_name: "Use of Invariant Value in Dynamically Changing Context",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Generate fresh per-request salts, nonces, and IVs rather than reusing static constants.",
+        fix_example: "let iv = random_nonce_96bit();",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-351",
+        cwe_name: "Insufficient Type Distinction",
+        owasp_top10: "A03:2021-Injection",
+        cwe_top25_rank: None,
+        fix_summary: "Validate strict runtime types and reject polymorphic type-confusion payloads.",
+        fix_example: "let dto: StrictOrder = serde_json::from_slice(body)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-356",
+        cwe_name: "Product UI does not Warn User of Unsafe Actions",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Require explicit confirmation and distinct human approval before destructive operations.",
+        fix_example: "hil_policy(require_distinct_human=True)",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-357",
+        cwe_name: "Insufficient UI Warning of Dangerous Operations",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Surface clear blast-radius and irreversible impact notices before action execution.",
+        fix_example: "confirm_blast_radius(target_scope, rollback_plan)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-360",
+        cwe_name: "Trust of System Event Data",
+        owasp_top10: "A08:2021-Software and Data Integrity Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Verify event origin, schema, and cryptographic signature before handling postMessage or webhooks.",
+        fix_example: "if event.origin !== EXPECTED_ORIGIN { return; }",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-368",
+        cwe_name: "Context Switching Race Condition",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Use atomic transactions and row-level locks across security-sensitive state transitions.",
+        fix_example: "BEGIN; SELECT balance FROM acct WHERE id=$1 FOR UPDATE; COMMIT;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-371",
+        cwe_name: "State Visibility Issues",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Isolate container/process namespaces (`shareProcessNamespace: false`, `pid` isolated).",
+        fix_example: "shareProcessNamespace: false",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-372",
+        cwe_name: "Incomplete Internal State Distinction",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Separate authenticated, anonymous, and privileged state machines explicitly.",
+        fix_example: "enum AuthState { Anonymous, Authenticated(Principal) }",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-374",
+        cwe_name: "Passing Mutable Objects to an Untrusted Method",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Expose minimal frozen capability bridges (`contextBridge`) instead of mutable host handles.",
+        fix_example: "contextBridge.exposeInMainWorld('api', Object.freeze({ ping }))",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-375",
+        cwe_name: "Returning a Mutable Object to an Untrusted Caller",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Return defensive copies or read-only views across trust boundaries.",
+        fix_example: "Ok(state.snapshot_readonly())",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-379",
+        cwe_name: "Creation of Temporary File in Directory with Insecure Permissions",
+        owasp_top10: "A01:2021-Broken Access Control",
+        cwe_top25_rank: None,
+        fix_summary: "Create temporary DB/files in private 0700 directories with `O_NOFOLLOW` and 0600 modes.",
+        fix_example: "sqlite3.connect('/var/lib/app/private.db')",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-382",
+        cwe_name: "J2EE Bad Practices: Use of System.exit()",
+        owasp_top10: "A05:2021-Security Misconfiguration",
+        cwe_top25_rank: None,
+        fix_summary: "Return structured errors and allow graceful shutdown hooks rather than abrupt process exit.",
+        fix_example: "return Err(ServiceError::ConfigInvalid);",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-392",
+        cwe_name: "Missing Report of Error Condition",
+        owasp_top10: "A09:2021-Security Logging and Monitoring Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Propagate and audit every security verification failure fail-closed.",
+        fix_example: "verify_signature(&msg, &sig)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-393",
+        cwe_name: "Return of Wrong Status Code",
+        owasp_top10: "A09:2021-Security Logging and Monitoring Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Return exact 401/403/429/400 status codes on auth, rate-limit, and validation denials.",
+        fix_example: "return StatusCode::FORBIDDEN;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-394",
+        cwe_name: "Unexpected Status Code or Return Value",
+        owasp_top10: "A09:2021-Security Logging and Monitoring Failures",
+        cwe_top25_rank: None,
+        fix_summary: "Enforce strict fail-closed handling of unexpected downstream/tool status codes.",
+        fix_example: "match status { StatusCode::OK => ..., _ => return Err(Denied) }",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-395",
+        cwe_name: "Use of NullPointerException Catch to Detect NULL Pointer Dereference",
+        owasp_top10: "A04:2021-Insecure Design",
+        cwe_top25_rank: None,
+        fix_summary: "Validate optional inputs explicitly before dereference instead of catching runtime faults.",
+        fix_example: "let val = opt.ok_or(ValidationError::Missing)?;",
+    },
+    CweComplianceMeta {
+        cwe_id: "CWE-397",
+        cwe_name: "Declaration of Throws for Generic Exception",
+        owasp_top10: "A05:2021-Security Misconfiguration",
+        cwe_top25_rank: None,
+        fix_summary: "Use typed domain errors to prevent accidental leakage of internal exception traces.",
+        fix_example: "fn handle() -> Result<Response, DomainError>",
+    },
 ];
 
 /// Filters findings by `--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|secrets`.
@@ -2806,6 +2999,20 @@ pub fn matches_rule_pack(pack: &str, rule_id: &str, cwe_id: &str) -> bool {
         }
         "ai-agent-runtime" | "agent-runtime" => rule_id.contains("/ai-agent-"),
         "crypto-secrets-compliance" | "crypto-compliance" => rule_id.contains("/crypto-"),
+        "db-storage-security" | "db-security" => rule_id.contains("/db-"),
+        "frontend-spa-mobile" | "spa-mobile" => {
+            rule_id.contains("/spa-") || rule_id.contains("/mobile-")
+        }
+        "devsecops-iac-helm" | "iac-helm" => {
+            rule_id.contains("/iac-tf-")
+                || rule_id.contains("/iac-k8s-")
+                || rule_id.contains("/iac-docker-compose")
+                || rule_id.contains("/iac-azure-kv")
+                || rule_id.contains("/iac-azure-aks")
+                || rule_id.contains("/iac-github-actions-artifact")
+                || rule_id.contains("/iac-helm-secret")
+        }
+        "exploit-chain-resilience" | "exploit-chain" => rule_id.contains("/chain-"),
         "secrets" | "secret" => {
             rule_id.contains("secret")
                 || rule_id.contains("token-literal")
@@ -2814,13 +3021,14 @@ pub fn matches_rule_pack(pack: &str, rule_id: &str, cwe_id: &str) -> bool {
                 || rule_id.contains("acme-dns-token")
                 || rule_id.contains("build-arg")
                 || rule_id.contains("credential-in-tool-trace")
+                || rule_id.contains("hardcoded-creds")
                 || cwe_id.eq_ignore_ascii_case("CWE-798")
         }
         _ => true,
     }
 }
 
-/// Returns the canonical list of 46 supported CLI/Console rule packs.
+/// Returns the canonical list of 50 supported CLI/Console rule packs.
 #[must_use]
 pub fn supported_rule_packs() -> &'static [&'static str] {
     &[
@@ -2869,6 +3077,10 @@ pub fn supported_rule_packs() -> &'static [&'static str] {
         "api-abuse-ssrf",
         "ai-agent-runtime",
         "crypto-secrets-compliance",
+        "db-storage-security",
+        "frontend-spa-mobile",
+        "devsecops-iac-helm",
+        "exploit-chain-resilience",
         "secrets",
     ]
 }

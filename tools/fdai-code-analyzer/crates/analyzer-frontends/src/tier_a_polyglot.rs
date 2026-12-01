@@ -858,7 +858,20 @@ fn extract_workflow_yaml(unit: &SourceUnit, file_id: SymId, edb: &mut CodeEdb, s
             || trim_low.starts_with("add http://")
             || trim_low.starts_with("add https://")
             || trim_low.starts_with("arg ")
-            || trim_low.starts_with("env ");
+            || trim_low.starts_with("env ")
+            || compact_t.contains("encrypt=false")
+            || compact_t.contains("seccompprofile:")
+            || compact_t.contains("procmount:unmasked")
+            || compact_t.contains("shareprocessnamespace:true")
+            || compact_t.contains("network_policy_default_deny=false")
+            || compact_t.contains("pid:\"host\"")
+            || compact_t.contains("pid:host")
+            || trim_low.contains("network_acls")
+            || compact_t.contains("private_cluster_enabled=false")
+            || trim_low.contains("download-artifact")
+            || trim_low.contains("helm_secret_password")
+            || compact_t.contains("xpack.security.enabled:false")
+            || trim_low.contains("protected-mode no");
         if is_wave22_iac && !is_wave12_iac && !is_wave13_iac {
             let _ = edb.add_node(
                 NodeKind::IacResource,

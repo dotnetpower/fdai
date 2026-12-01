@@ -157,9 +157,52 @@ fn walk(
     }
 }
 
+/// Identifies test/example fixture paths when `--exclude-tests` production scan mode is enabled.
+#[must_use]
+pub fn is_test_or_example_path(rel_path: &str) -> bool {
+    let low = rel_path.replace('\\', "/").to_ascii_lowercase();
+    let segs: Vec<&str> = low.split('/').collect();
+    if segs.iter().any(|s| {
+        matches!(
+            *s,
+            "tests"
+                | "test"
+                | "__tests__"
+                | "spec"
+                | "fixtures"
+                | "examples"
+                | "benchmarks"
+                | "benchmark"
+                | "fuzzing"
+                | "fuzz"
+        )
+    }) {
+        return true;
+    }
+    let fname = segs.last().copied().unwrap_or("");
+    fname.starts_with("test_")
+        || fname.ends_with("_test.go")
+        || fname.ends_with("_test.rs")
+        || fname.ends_with("_test.py")
+        || fname.ends_with(".test.ts")
+        || fname.ends_with(".test.js")
+        || fname.ends_with(".spec.ts")
+        || fname.ends_with(".spec.js")
+}
+
 /// Collects supported 8-ecosystem source units under `root` deterministically and safely.
 #[must_use]
 pub fn collect_repo_units(root: &Path, max_files: usize) -> CollectionResult {
+    collect_repo_units_with_options(root, max_files, false)
+}
+
+/// Collects supported source units under `root` with optional `--exclude-tests` production filtering.
+#[must_use]
+pub fn collect_repo_units_with_options(
+    root: &Path,
+    max_files: usize,
+    exclude_tests: bool,
+) -> CollectionResult {
     let mut out = CollectionResult::default();
     // Enforce non-symlink & size bounds on root path itself (including single-file inputs, `CA-RT-09`).
     let Ok(root_meta) = fs::symlink_metadata(root) else {
@@ -204,6 +247,14 @@ pub fn collect_repo_units(root: &Path, max_files: usize) -> CollectionResult {
     }
     let mut candidates = Vec::new();
     walk(root, root, 0, max_files, &mut candidates, &mut out);
+    if exclude_tests {
+        let before = candidates.len();
+        candidates.retain(|(_, rel, _)| !is_test_or_example_path(rel));
+        let excluded = before.saturating_sub(candidates.len());
+        if excluded > 0 {
+            out.skipped_files += excluded;
+        }
+    }
     read_candidates_scoped(candidates, &mut out);
     out
 }

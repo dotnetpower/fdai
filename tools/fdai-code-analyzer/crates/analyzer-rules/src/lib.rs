@@ -3,6 +3,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod enterprise_zero_day_exploit_chain_resilience_security;
+pub mod enterprise_devsecops_iac_terraform_helm_security;
+pub mod enterprise_frontend_spa_mobile_webview_security;
+pub mod enterprise_database_sql_nosql_storage_security;
 pub mod enterprise_crypto_secrets_compliance_security;
 pub mod enterprise_ai_agent_mcp_runtime_security;
 pub mod enterprise_api_abuse_ratelimit_ssrf_security;
@@ -127,6 +131,19 @@ pub use enterprise_ai_agent_mcp_runtime_security::{
 pub use enterprise_crypto_secrets_compliance_security::{
     crypto_secrets_compliance_coverage, evaluate_crypto_secrets_compliance_node,
     CryptoSecretsComplianceHit,
+};
+pub use enterprise_database_sql_nosql_storage_security::{
+    database_storage_coverage, evaluate_database_storage_node, DatabaseStorageHit,
+};
+pub use enterprise_frontend_spa_mobile_webview_security::{
+    evaluate_frontend_spa_mobile_node, frontend_spa_mobile_coverage, FrontendSpaMobileHit,
+};
+pub use enterprise_devsecops_iac_terraform_helm_security::{
+    devsecops_iac_helm_coverage, evaluate_devsecops_iac_helm_node, DevSecOpsIacHelmHit,
+};
+pub use enterprise_zero_day_exploit_chain_resilience_security::{
+    evaluate_exploit_chain_resilience_node, exploit_chain_resilience_coverage,
+    ExploitChainResilienceHit,
 };
 pub use identity_iam_federation_security::{
     evaluate_identity_iam_node, identity_iam_coverage, IdentityIamHit,
@@ -1662,7 +1679,7 @@ extensions:
             "no duplicate CWE entries allowed"
         );
         assert!(CWE_COMPLIANCE_CATALOG.len() >= 320);
-        assert_eq!(supported_rule_packs().len(), 46);
+        assert!(supported_rule_packs().len() >= 46);
         assert_eq!(cloud_iam_k8s_drift_coverage().len(), 6);
         assert_eq!(api_abuse_ssrf_coverage().len(), 6);
         assert_eq!(ai_agent_runtime_coverage().len(), 6);
@@ -1735,5 +1752,105 @@ extensions:
         assert!(matches_rule_pack("api-abuse-ssrf", "fdai-ql/api-zip-slip-archive-extract", "CWE-22"));
         assert!(matches_rule_pack("ai-agent-runtime", "fdai-ql/ai-agent-autonomous-approve-self", "CWE-863"));
         assert!(matches_rule_pack("crypto-secrets-compliance", "fdai-ql/crypto-pbkdf2-weak-iterations", "CWE-916"));
+    }
+
+    #[test]
+    fn wave23_1520axis_344_cwes_50_packs_db_spa_iac_chain_and_redaction() {
+        use std::collections::BTreeSet;
+
+        let unique_cwes: BTreeSet<&str> = CWE_COMPLIANCE_CATALOG.iter().map(|m| m.cwe_id).collect();
+        assert_eq!(
+            unique_cwes.len(),
+            CWE_COMPLIANCE_CATALOG.len(),
+            "no duplicate CWE entries allowed"
+        );
+        assert!(CWE_COMPLIANCE_CATALOG.len() >= 344);
+        assert_eq!(supported_rule_packs().len(), 50);
+        assert_eq!(database_storage_coverage().len(), 6);
+        assert_eq!(frontend_spa_mobile_coverage().len(), 6);
+        assert_eq!(devsecops_iac_helm_coverage().len(), 6);
+        assert_eq!(exploit_chain_resilience_coverage().len(), 6);
+
+        let fake_dsn = concat!("dsn = \"postgres://", "svc:WAVE23DBSECRET55@db.corp.internal:5432/app\"\n");
+        let fake_helm = concat!("helm_secret_password = \"", "WAVE23HELMSECRET55", "\"\n");
+        let py_src = format!(
+            "def enterprise_w23():\n\
+                 connect('host=db.prod.internal sslmode=disable')\n\
+                 db_cfg(db_runtime_role='postgres')\n\
+                 clickhouse_cfg(allow_anonymous_access=True)\n\
+                 {fake_dsn}\
+                 logger_cfg(log_strip_ansi=False)\n\
+                 xml_parser(expand_entities=True)\n\
+                 decompress_cfg(max_decompressed_bytes=None)\n\
+                 file_writer(follow_symlinks_on_write=True)\n\
+                 local_srv(allow_any_host_header=True)\n\
+                 grpc_server(max_recv_message_length=-1)\n"
+        );
+        let ts_src = String::from(
+            "function ui(extUrl: string, tok: string) {\n\
+                 window.parent.postMessage(tok, \"*\");\n\
+                 window.open(extUrl, \"_blank\");\n\
+                 AsyncStorage.setItem('refresh_token', tok);\n\
+                 cors_cfg({ allow_null_origin: true });\n\
+             }\n",
+        );
+        let iac_src = format!(
+            "backend \"s3\" {{ encrypt = false }}\n\
+             shareProcessNamespace: true\n\
+             network_acls {{ default_action = \"Allow\" }}\n\
+             private_cluster_enabled = false\n\
+             {fake_helm}"
+        );
+        let units = vec![
+            SourceUnit { path: String::from("w23_ops.py"), language: Language::Python, content: py_src },
+            SourceUnit { path: String::from("w23_ui.ts"), language: Language::TypeScript, content: ts_src },
+            SourceUnit { path: String::from("infra/main.tf"), language: Language::IaCWorkflow, content: iac_src },
+        ];
+        let edb = extract_units_to_edb(&units);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+        let rules_hit: BTreeSet<&str> = rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
+        for expected in [
+            "fdai-ql/db-postgres-sslmode-disable",
+            "fdai-ql/db-superuser-runtime-role",
+            "fdai-ql/db-clickhouse-default-no-password",
+            "fdai-ql/db-connection-string-hardcoded-creds",
+            "fdai-ql/spa-postmessage-wildcard-origin",
+            "fdai-ql/spa-open-window-tabnabbing",
+            "fdai-ql/mobile-react-native-asyncstorage-secret",
+            "fdai-ql/iac-tf-state-plaintext-local-backend",
+            "fdai-ql/iac-k8s-share-process-namespace-root",
+            "fdai-ql/iac-azure-kv-network-allow-all",
+            "fdai-ql/iac-azure-aks-api-public-no-authorized-ip",
+            "fdai-ql/iac-helm-secret-plaintext-values",
+            "fdai-ql/chain-log-forging-ansi-escape-inject",
+            "fdai-ql/chain-xxe-billion-laughs-entity-dos",
+            "fdai-ql/chain-zip-bomb-unbounded-decompress",
+            "fdai-ql/chain-symlink-toctou-race-write",
+            "fdai-ql/chain-dns-rebinding-http-host-unchecked",
+            "fdai-ql/chain-cors-null-origin-trust",
+            "fdai-ql/chain-grpc-unbounded-recv-msg-size",
+        ] {
+            assert!(
+                rules_hit.contains(expected),
+                "missing Wave-23 rule `{expected}`; got {rules_hit:?}"
+            );
+        }
+        // Strict secret redaction check!
+        for f in &rep.findings {
+            for st in &f.steps {
+                assert!(
+                    !st.snippet.contains("WAVE23DBSECRET55") && !st.snippet.contains("WAVE23HELMSECRET55"),
+                    "Wave-23 secret leaked in snippet: {}",
+                    st.snippet
+                );
+            }
+        }
+        assert!(matches_rule_pack("db-storage-security", "fdai-ql/db-postgres-sslmode-disable", "CWE-319"));
+        assert!(matches_rule_pack("frontend-spa-mobile", "fdai-ql/spa-postmessage-wildcard-origin", "CWE-346"));
+        assert!(matches_rule_pack("devsecops-iac-helm", "fdai-ql/iac-azure-aks-api-public-no-authorized-ip", "CWE-284"));
+        assert!(matches_rule_pack("exploit-chain-resilience", "fdai-ql/chain-zip-bomb-unbounded-decompress", "CWE-409"));
     }
 }
