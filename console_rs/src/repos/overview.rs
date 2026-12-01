@@ -66,6 +66,8 @@ fn dashboard_window_interval_sql(window: &str) -> &'static str {
         "1m" => "1 minute",
         "1h" => "1 hour",
         "24h" => "24 hours",
+        "7d" => "7 days",
+        "30d" => "30 days",
         _ => "15 minutes",
     }
 }
@@ -75,6 +77,8 @@ fn dashboard_window_seconds(window: &str) -> f64 {
         "1m" => 60.0,
         "1h" => 3600.0,
         "24h" => 86400.0,
+        "7d" => 604800.0,
+        "30d" => 2592000.0,
         _ => 900.0,
     }
 }
@@ -84,6 +88,8 @@ fn dashboard_window_default_axis(window: &str) -> [&'static str; 4] {
         "1m" => ["-60s", "-40s", "-20s", "NOW"],
         "1h" => ["-60m", "-40m", "-20m", "NOW"],
         "24h" => ["-24h", "-16h", "-8h", "NOW"],
+        "7d" => ["-7d", "-5d", "-2d", "NOW"],
+        "30d" => ["-30d", "-20d", "-10d", "NOW"],
         _ => ["-15m", "-10m", "-5m", "NOW"],
     }
 }
@@ -1053,6 +1059,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let win_bucket_secs: i64 = match window {
         "1m" => 10,
         "24h" => 14400,
+        "7d" => 86400,
+        "30d" => 259200,
         "1h" => 600,
         _ => 180,
     };

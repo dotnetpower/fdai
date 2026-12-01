@@ -12,55 +12,65 @@
           <h3 class="card-title">관측 허용 (읽기) vs 조치 허용 (변경) 2축 대조표</h3>
           <p class="card-desc">구독·리소스 그룹 단위로 읽기 관측과 승인 기반 변경 권한을 엄격히 분리 관리합니다.</p>
         </div>
-        <span class="cs-status-inline" id="scopePolicyBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>조회 전용 경계 정상</span></span>
+        <div class="toolbar-inline">
+          <span class="cs-status-inline" id="scopeUnobservedBadge" aria-live="polite" data-ut-tip="등록 범위 대비 미관측 리소스 상태 (미수집 항목을 0으로 대체하지 않음)"><span class="cs-dot" style="background:var(--cs-text-soft)"></span><span>미관측 경계 확인 중</span></span>
+          <span class="cs-status-inline" id="scopePolicyBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>조회 전용 경계 정상</span></span>
+        </div>
       </div>
       <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
         <div class="search-wrap" style="min-width:220px;flex:1 1 260px">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="govScopeSearch" placeholder="리소스 그룹 · 구독 · 환경 검색..." aria-label="관리 대상 범위 검색">
+          <input type="search" class="cs-input search-input" id="govScopeSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스 그룹 · 구독 · 환경 검색..." aria-label="관리 대상 범위 검색">
         </div>
         <select class="cs-select" id="govScopeActionFilter" aria-label="조치 허용 축 필터" style="height:32px;min-height:32px;font-size:12.5px">
           <option value="all">조치 축: 전체</option>
           <option value="included">조치 허용 포함</option>
           <option value="excluded">조회 전용 (조치 제외)</option>
         </select>
-        <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-scope" data-gov-export-name="governance-scope.csv" data-ut-tip="관리 대상 범위 목록을 CSV로 내려받습니다">CSV</button>
+        <button type="button" class="cs-quick-chip" id="scopeUnobservedChip" aria-pressed="false" aria-label="미관측 또는 조회 전용 범위만 빠르게 필터링">미관측 · 조회전용만</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeToggleAllBtn" aria-expanded="false" aria-label="관리 대상 범위 전체 펼치기 또는 접기">전체 펼치기</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeScratchpadBtn" aria-label="관측 범위 요약을 메모장에 스냅샷으로 추가">메모장에 스냅샷 추가</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeChecklistBtn" aria-label="미관측 구독 온보딩 점검 항목을 운영 체크리스트에 추가">온보딩 체크리스트</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeCopySummaryBtn" aria-label="관측 범위 요약 JSON 안전 복사">범위 요약 복사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeExportJsonlBtn" aria-label="관리 대상 범위 리소스 목록 JSONL 내보내기">JSONL</button>
+        <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-scope" data-gov-export-name="governance-scope.csv" aria-label="관리 대상 범위 CSV 내보내기" data-ut-tip="관리 대상 범위 목록을 CSV로 내려받습니다">CSV</button>
       </div>
+      <div id="scopeFilterLiveStatus" class="cell-muted" role="status" aria-live="polite" style="font-size:12px" hidden></div>
       <div id="scopeActiveFilters" class="cs-active-filters" hidden></div>
       <div class="table-wrap">
         <table class="cs-table" id="tbl-scope" data-sortable aria-label="구독 및 리소스 그룹 2축 범위 대조">
-          <thead><tr><th>구독 · 리소스 그룹</th><th>환경</th><th>관측 허용 (읽기)</th><th>조치 허용 (변경)</th><th>승인 경계</th></tr></thead>
+          <thead><tr><th scope="col">구독 · 리소스 그룹</th><th scope="col">환경</th><th scope="col">관측 허용 (읽기)</th><th scope="col">조치 허용 (변경)</th><th scope="col">승인 경계</th></tr></thead>
           <tbody>
             <tr>
-              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">prod-core-kr / rg-orders-prod</span></td>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" loading="lazy" decoding="async" alt="">prod-core-kr / rg-orders-prod</span></td>
               <td class="cell-muted">운영 (Prod)</td>
               <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (Reader)</span></td>
               <td><span class="cs-badge tone-human"><span class="cs-dot"></span>조건부 포함 (A1~A3)</span></td>
               <td class="cell-muted">Var 명시적 승인 필수</td>
             </tr>
             <tr>
-              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">prod-core-kr / rg-payments-prod</span></td>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" loading="lazy" decoding="async" alt="">prod-core-kr / rg-payments-prod</span></td>
               <td class="cell-muted">운영 (Prod)</td>
               <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (Reader)</span></td>
               <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>제외 (조회 전용)</span></td>
               <td class="cell-muted">자동 조치 차단 · 수동 PR</td>
             </tr>
             <tr>
-              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">prod-data-platform / rg-analytics-kr</span></td>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" loading="lazy" decoding="async" alt="">prod-data-platform / rg-analytics-kr</span></td>
               <td class="cell-muted">운영 (Data)</td>
               <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (Reader)</span></td>
               <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>제외 (조회 전용)</span></td>
               <td class="cell-muted">데이터 파이프라인 보호</td>
             </tr>
             <tr>
-              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">sec-shared-hub / rg-keyvault-hub</span></td>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" loading="lazy" decoding="async" alt="">sec-shared-hub / rg-keyvault-hub</span></td>
               <td class="cell-muted">보안 허브</td>
               <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (Audit)</span></td>
               <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>제외 (핵심 보안 잠금)</span></td>
               <td class="cell-muted">보안 책임자 이중 승인</td>
             </tr>
             <tr>
-              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">sandbox-dev / rg-fdai-chaos-test</span></td>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" loading="lazy" decoding="async" alt="">sandbox-dev / rg-fdai-chaos-test</span></td>
               <td class="cell-muted">격리 테스트</td>
               <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함</span></td>
               <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (격리 검증)</span></td>
@@ -106,7 +116,7 @@
           </label>
           <label class="gov-form-field">
             <span>리소스 그룹 (선택)</span>
-            <input type="text" class="cs-input" id="scopeDraftRg" value="rg-orders-staging" placeholder="예: rg-orders-staging" aria-label="리소스 그룹 입력">
+            <input type="text" class="cs-input" id="scopeDraftRg" maxlength="200" value="rg-orders-staging" placeholder="예: rg-orders-staging" aria-label="리소스 그룹 입력">
           </label>
         </div>
         <div class="toolbar-inline" style="margin-top:10px">

@@ -1,0 +1,15 @@
+[package]
+name = "analyzer-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+analyzer-edb = { path = "../analyzer-edb" }
+analyzer-sca = { path = "../analyzer-sca" }
+miniz_oxide.workspace = true
+serde.workspace = true
+serde_json.workspace = true

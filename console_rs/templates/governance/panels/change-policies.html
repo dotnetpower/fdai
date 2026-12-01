@@ -10,7 +10,30 @@
           <h3 class="card-title">Standard Change 사전 승인 카탈로그</h3>
           <p class="card-sub"><code class="inline-code">rule-catalog/standard-changes.yaml</code> 기반 — Enforce 승격 + Change Success Score 임계치 + 사전 검증(Dry-Run) 통과 시에만 T0/T1 자동 승인을 허용합니다.</p>
         </div>
-        <span class="cs-badge tone-neutral" id="govChgPolicyStatusBadge"><span class="cs-dot"></span>카탈로그 기본값</span>
+        <div class="toolbar-inline">
+          <select class="cs-select" id="govChgModeFilter" aria-label="표준 변경 모드 필터" style="height:30px;min-height:30px;font-size:12.5px">
+            <option value="all" selected>모드: 전체</option>
+            <option value="shadow">Shadow (모의 검증)</option>
+            <option value="enforce">Enforce (자동 적용)</option>
+          </select>
+          <button type="button" class="cs-btn cs-btn-sm" id="govChgResetBtn" aria-label="변경 정책 필터 초기화">필터 초기화</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govChgExportJsonlBtn" aria-label="변경 정책 목록 JSONL 내보내기">JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govChgCopyMdBtn" aria-label="변경 정책 요약 마크다운 복사">마크다운 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govChgCopySummaryBtn" aria-label="변경 정책 요약 JSON 안전 복사">정책 요약 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govChgChecklistBtn" aria-label="변경 정책 심사 보류 항목을 운영 체크리스트에 추가">체크리스트 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govChgPrintBtn" data-gov-print-view="변경 정책 · 표준 카탈로그" aria-label="변경 정책 심사 기준 인쇄">인쇄</button>
+          <span class="cs-badge tone-neutral" id="govChgPolicyStatusBadge"><span class="cs-dot"></span>카탈로그 기본값</span>
+        </div>
+      </div>
+      <div class="gov-safeguard-strip" id="govChgSafeguardStrip" role="region" aria-label="변경 정책 7대 안전장치 필수 요건" style="margin-top:8px">
+        <span class="gov-safeguard-strip-title">7대 안전장치 필수</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>중지 조건</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>검증 롤백</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>영향 한도</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>사전 드라이런</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>대상 잠금</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>멱등키</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>2단계 감사</span>
       </div>
       <div id="govStdTemplateList" style="display:grid;gap:8px;margin-top:8px;">
         <div class="insp-card">

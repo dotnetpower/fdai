@@ -465,7 +465,7 @@
             st.dragStartX = ev.clientX;
             st.dragOrigStart = st.viewStartMs;
             st.dragOrigEnd = st.viewEndMs;
-            try { canvas.setPointerCapture(ev.pointerId); } catch (_e) {}
+            try { canvas.setPointerCapture(ev.pointerId); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
             updateZoomChrome();
           });
 
@@ -516,7 +516,7 @@
           const endDrag = (ev) => {
             if (!st.dragging) return;
             st.dragging = false;
-            try { canvas.releasePointerCapture(ev.pointerId); } catch (_e) {}
+            try { canvas.releasePointerCapture(ev.pointerId); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
             updateZoomChrome();
           };
           canvas.addEventListener("pointerup", endDrag);
@@ -573,7 +573,7 @@
             mm.addEventListener("pointerdown", (ev) => {
               if (ev.button !== 0) return;
               mmScrubbing = true;
-              try { mm.setPointerCapture(ev.pointerId); } catch (_e) {}
+              try { mm.setPointerCapture(ev.pointerId); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
               scrubAt(ev.clientX);
             });
             mm.addEventListener("pointermove", (ev) => {
@@ -582,7 +582,7 @@
             const endScrub = (ev) => {
               if (!mmScrubbing) return;
               mmScrubbing = false;
-              try { mm.releasePointerCapture(ev.pointerId); } catch (_e) {}
+              try { mm.releasePointerCapture(ev.pointerId); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
             };
             mm.addEventListener("pointerup", endScrub);
             mm.addEventListener("pointercancel", endScrub);
@@ -631,7 +631,7 @@
                 tick: p.raw && p.raw.seq != null ? p.raw.seq : null,
               }));
             window.localStorage.setItem(LIVE_PULSE_STORAGE_KEY, JSON.stringify(compact));
-          } catch (_e) {}
+          } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
         }
 
         function restoreStoredLivePulses() {
@@ -650,7 +650,7 @@
               if (!Number.isFinite(obsMs) || obsMs < cutoff) continue;
               pushLivePulse(item, { silentRender: true, skipFresh: true, skipPersist: true });
             }
-          } catch (_e) {}
+          } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
         }
 
         function rebuildMergedPoints() {

@@ -8,7 +8,9 @@ Standalone, isolated Pure-Rust static security analysis engine (`#![forbid(unsaf
 - `crates/analyzer-datalog-ifds`: Stage-1 bidirectional `SparseBitset` reachability pruning (`Forward ∩ Backward`), context- and field-sensitive IFDS summary tabulation with bounded `AccessPath`, Worst-Case Optimal Join (Leapfrog Triejoin), Stratified Semi-Naive Datalog, compressed `ProofDag`, and Salsa-style `IncrementalSummaryCache`.
 - `crates/analyzer-frontends`: 8-ecosystem Dual-Tier EDB extractors (Tier A Pure-Rust for Rust, Python, TypeScript/JS, Java/Kotlin, C#, Go, C/C++, IaC/CI Workflows + Tier B SCIP JSON, JVMS `.class` bytecode, ECMA-335 `.dll` metadata, and LLVM-IR `.ll` overlays).
 - `crates/analyzer-rules`: Declarative CWE Top 25 rule pack, CodeQL Models-as-Data (`MaD`) YAML loader, C/C++ typestate (`CWE-416`/`CWE-415`) & interval (`CWE-369`) analyses, and Stage-3 Bounded SMT Dead-Branch Veto.
-- `crates/analyzer-cli`: Standalone sandbox-safe `fdai-code-analyzer` binary emitting SARIF 2.1.0 with full `codeFlows` path evidence and explicit Fail-Closed `coverage_limits`.
+- `crates/analyzer-sca`: Pure-Rust 0-CVE Software Composition Analysis — 6-ecosystem lockfile parsers (`Cargo.lock`, `package-lock.json`/`pnpm-lock.yaml`, `uv.lock`/`requirements*.txt`, `go.mod`/`go.sum`, `pom.xml`, `*.csproj`/`packages.lock.json`), offline OSV.dev DB matcher (ZIP + pre-built O(1) `osv-index.json`), CycloneDX 1.5 SBOM + license policy, and code-graph Reachable SCA (`reachable` vs `direct_unused` vs `transitive_only`).
+- `crates/analyzer-image`: Pure-Rust 0-CVE Deep Container Image Security Engine — `docker save` tar / OCI multi-arch layout / Docker daemon / ACR Registry v2 streaming loader, deleted-layer whiteout Ghost Secret forensics, Alpine/Debian/Ubuntu/Distroless OS DB + Static ELF64 (`DT_NEEDED`, Go `.go.buildinfo`, Rust `cargo-auditable`) dissection, Binary Entrypoint Reachable Image SCA, Layer Blame + Base-Image Fix Groups, and OCI Signature / SBOM Drift / ACR Gap verification.
+- `crates/analyzer-cli`: Standalone sandbox-safe `fdai-code-analyzer` binary emitting multi-run SARIF 2.1.0 (`fdai-code-analyzer` Deep SAST + `fdai-sca` Reachable SCA + `fdai-image-scanner` Container Image) with full `codeFlows` path evidence, `update-db` offline OSV sync, and explicit Fail-Closed `coverage_limits`.
 
 ## Usage
 
@@ -23,6 +25,12 @@ cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- bench
 # Run external OWASP BenchmarkJava 1.2 evaluation (supply local BenchmarkJava checkout directory)
 cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- bench --owasp-java /path/to/BenchmarkJava
 
-# Scan any directory and emit SARIF 2.1.0 to stdout (also registered in rule-catalog/code-security/scanners.yaml)
-cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- scan --mad tools/fdai-code-analyzer/rules/default-mad.yml -- /path/to/repo
+# Sync offline OSV.dev vulnerability feeds and build SHA-256 verified sharded indexes
+cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- update-db --dir ~/.cache/fdai-code-security/osv-db
+
+# Scan any directory (SAST + Reachable SCA + CycloneDX 1.5 SBOM + license policy) and emit SARIF 2.1.0 to stdout
+cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- scan --sca --osv-db ~/.cache/fdai-code-security/osv-db --forbidden-licenses AGPL-3.0,GPL-3.0,SSPL-1.0 --sbom-out /tmp/sbom.cdx.json --mad tools/fdai-code-analyzer/rules/default-mad.yml -- /path/to/repo
+
+# Deep-scan a container image (docker save tar, OCI multi-arch layout dir, docker://ref, or ACR registry://*.azurecr.io/repo:tag)
+cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- scan-image --format sarif --osv-db ~/.cache/fdai-code-security/osv-db -- /path/to/image.tar
 ```

@@ -93,6 +93,35 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
             }
         }
     }
+
+    // Backwards-compatible permanent redirects for panels migrated out of /operations
+    // (operations 20 -> 7 hub consolidation: provision/onboarding/delivery -> settings,
+    // automation-blueprints -> governance, scheduled-continuations -> workflow-apps).
+    let migrated_redirects: [(&'static str, &'static str); 9] = [
+        ("/operations/provision", "/settings/provision"),
+        ("/provision", "/settings/provision"),
+        ("/operations/onboarding", "/settings/provision?view=onboarding"),
+        ("/onboarding", "/settings/provision?view=onboarding"),
+        ("/operations/conversation-delivery", "/settings/integrations?tab=delivery"),
+        ("/conversation-delivery", "/settings/integrations?tab=delivery"),
+        ("/operations/automation-blueprints", "/governance/automation-blueprints"),
+        ("/operations/scheduled-continuations", "/operations/workflow-apps"),
+        ("/scheduled-continuations", "/operations/workflow-apps"),
+    ];
+    for (legacy_path, target_canonical) in migrated_redirects {
+        let redirect_handler = move |OriginalUri(uri): OriginalUri| {
+            let dest = match uri.query() {
+                Some(q) if !q.is_empty() => {
+                    let sep = if target_canonical.contains('?') { '&' } else { '?' };
+                    format!("{target_canonical}{sep}{q}")
+                }
+                _ => target_canonical.to_string(),
+            };
+            async move { Redirect::permanent(&dest) }
+        };
+        router = router.route(legacy_path, get(redirect_handler));
+    }
+
     router
 }
 
@@ -116,7 +145,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub fn all_panel_ids() -> Vec<&'static str> {
-    let mut ids = Vec::with_capacity(69);
+    let mut ids = Vec::with_capacity(66);
     ids.extend_from_slice(overview::panel_ids());
     ids.extend_from_slice(operations::panel_ids());
     ids.extend_from_slice(agents::panel_ids());

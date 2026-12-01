@@ -841,16 +841,16 @@
       let idx = 0;
       txt.textContent = steps[0];
       bar.hidden = false;
-      if (delibState.runProgressTimer) clearInterval(delibState.runProgressTimer);
-      delibState.runProgressTimer = setInterval(() => {
+      if (delibState.runProgressTimer) clearTrackedAgentsInterval(delibState.runProgressTimer);
+      delibState.runProgressTimer = trackAgentsInterval(setInterval(() => {
         idx = Math.min(steps.length - 1, idx + 1);
         txt.textContent = steps[idx];
-      }, 2800);
+      }, 2800));
     }
 
     function stopDelibRunProgress() {
       if (delibState.runProgressTimer) {
-        clearInterval(delibState.runProgressTimer);
+        clearTrackedAgentsInterval(delibState.runProgressTimer);
         delibState.runProgressTimer = null;
       }
       const bar = document.getElementById("delibLiveProgress");
@@ -1363,6 +1363,9 @@
         const li = document.createElement("li");
         li.className = `cs-delib-turn delib-turn-item${kindCls}`;
         li.id = `delibTurnIdx-${t.turn_index}`;
+        li.tabIndex = 0;
+        li.setAttribute("role", "listitem");
+        li.setAttribute("aria-label", delibT(`${t.speaker_agent || "에이전트"} 발언 #${displayNo}`, `${t.speaker_agent || "Agent"} turn #${displayNo}`));
         li.setAttribute("data-turn-idx", String(t.turn_index));
         li.setAttribute("data-speaker", t.speaker_agent || "");
 
@@ -1502,6 +1505,21 @@
         const prose = delibPickBi(t.body_ko, t.body_en);
         appendProseWithMentions(body, prose, t);
         bubble.appendChild(body);
+        if (prose.length > 320) {
+          body.classList.add("is-clamped");
+          const expBtn = document.createElement("button");
+          expBtn.type = "button";
+          expBtn.className = "cs-btn cs-btn-sm cs-delib-expand-btn";
+          expBtn.setAttribute("aria-expanded", "false");
+          expBtn.textContent = delibT("전문 펼치기", "Expand full message");
+          expBtn.addEventListener("click", () => {
+            const expanded = !body.classList.contains("is-clamped");
+            body.classList.toggle("is-clamped", expanded);
+            expBtn.setAttribute("aria-expanded", String(!expanded));
+            expBtn.textContent = expanded ? delibT("전문 펼치기", "Expand full message") : delibT("접기", "Collapse");
+          });
+          bubble.appendChild(expBtn);
+        }
 
         const mentionedTarget = String(t.mentioned_agent || "").trim();
         if (mentionedTarget && !prose.includes(`@${mentionedTarget}`)) {
@@ -1839,7 +1857,7 @@
         return;
       }
       if (delibDetailAbortCtrl && typeof delibDetailAbortCtrl.abort === "function") {
-        try { delibDetailAbortCtrl.abort(); } catch (_) {}
+        try { delibDetailAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
       delibDetailAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const mySeq = ++delibState.detailReqSeq;
@@ -1859,7 +1877,7 @@
             }
           }
         }
-      } catch (_) {}
+      } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
     }
 
     async function fetchDeliberationsOverview(force, opts) {
@@ -1870,6 +1888,8 @@
       }
       if (delibState.loading && !force) return;
       delibState.loading = true;
+      const wbBusyEl = document.getElementById("delibWorkbench");
+      if (wbBusyEl) wbBusyEl.setAttribute("aria-busy", "true");
       // Only show initial loading message before first load — never flicker during background refreshes!
       if (!silent && !delibState.loaded) {
         renderDeliberationsPane();
@@ -1909,9 +1929,12 @@
             }
           }
         }
-      } catch (_) {
+      } catch (_e) {
+        window.__fdaiReportDiag?.("agents", _e);
       } finally {
         delibState.loading = false;
+        const wbBusyDone = document.getElementById("delibWorkbench");
+        if (wbBusyDone) wbBusyDone.setAttribute("aria-busy", "false");
         renderDeliberationsPane();
         if (delibState.pendingDtab && actState.view === "deliberations") {
           const dt = delibState.pendingDtab;
@@ -2055,18 +2078,118 @@
     });
 
     document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      const bd = document.getElementById("delibDrawerBackdrop");
-      if (bd && !bd.hidden) {
-        e.preventDefault();
-        closeDelibDrawer();
+      if (e.key === "Escape") {
+        const bd = document.getElementById("delibDrawerBackdrop");
+        if (bd && !bd.hidden) {
+          e.preventDefault();
+          closeDelibDrawer();
+          return;
+        }
+        const wb = document.getElementById("delibWorkbench");
+        if (wb && wb.classList.contains("is-brief-force-open")) {
+          e.preventDefault();
+          toggleBriefRail(false);
+        }
         return;
       }
-      const wb = document.getElementById("delibWorkbench");
-      if (wb && wb.classList.contains("is-brief-force-open")) {
+      if (["ArrowDown", "ArrowUp", "Home", "End", "PageDown", "PageUp"].includes(e.key) || (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        const active = document.activeElement;
+        const curItem = active instanceof Element ? active.closest("#delibTurnList [data-turn-idx]") : null;
+        if (!curItem) return;
+        const items = [...document.querySelectorAll("#delibTurnList [data-turn-idx]")];
+        if (items.length < 2) return;
+        const idx = items.indexOf(curItem);
+        if (idx < 0) return;
         e.preventDefault();
-        toggleBriefRail(false);
+        let nextIdx = idx;
+        if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = items.length - 1;
+        else if (e.key === "PageDown") nextIdx = Math.min(items.length - 1, idx + 3);
+        else if (e.key === "PageUp") nextIdx = Math.max(0, idx - 3);
+        else if (/^[1-9]$/.test(e.key)) nextIdx = Math.min(items.length - 1, Number(e.key) - 1);
+        else nextIdx = (idx + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+        const target = items[nextIdx];
+        if (target instanceof HTMLElement) {
+          target.focus();
+          const liveEl = document.getElementById("delibStatusLiveRegion");
+          if (liveEl) liveEl.textContent = target.getAttribute("aria-label") || "";
+          try { target.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+        }
       }
+    });
+
+    document.getElementById("delibToggleAllMsgsBtn")?.addEventListener("click", (ev) => {
+      const btn = ev.currentTarget;
+      const expandAll = btn.getAttribute("aria-pressed") !== "true";
+      const bodies = [...document.querySelectorAll("#delibTurnList .cs-delib-turn-body")];
+      const btns = [...document.querySelectorAll("#delibTurnList .cs-delib-expand-btn")];
+      bodies.forEach((b) => {
+        if (b.nextElementSibling && b.nextElementSibling.classList.contains("cs-delib-expand-btn")) {
+          b.classList.toggle("is-clamped", !expandAll);
+        }
+      });
+      btns.forEach((b) => {
+        b.setAttribute("aria-expanded", String(expandAll));
+        b.textContent = expandAll ? delibT("접기", "Collapse") : delibT("전문 펼치기", "Expand full message");
+      });
+      btn.setAttribute("aria-pressed", String(expandAll));
+      btn.textContent = expandAll ? delibT("전체 접기", "Collapse All") : delibT("전체 펼치기", "Expand All");
+      const liveEl = document.getElementById("delibStatusLiveRegion");
+      if (liveEl) {
+        liveEl.textContent = expandAll
+          ? delibT(`긴 토론 메시지 ${btns.length}건을 모두 펼쳤습니다.`, `Expanded ${btns.length} long deliberation messages.`)
+          : delibT(`긴 토론 메시지 ${btns.length}건을 모두 접었습니다.`, `Collapsed ${btns.length} long deliberation messages.`);
+      }
+    });
+    document.getElementById("delibCopyMdBtn")?.addEventListener("click", (ev) => {
+      const s = delibState.detailCache.get(delibState.selectedId);
+      if (!s) {
+        showLocalToast(delibT("복사할 심의 세션이 선택되지 않았습니다.", "No deliberation session selected."));
+        return;
+      }
+      const title = delibPickBi(s.title_ko, s.title_en) || s.id;
+      const summary = delibPickBi(s.summary_ko, s.summary_en) || "—";
+      const turns = Array.isArray(s.turns) ? s.turns : [];
+      const lines = [
+        `## ${title}`,
+        `- 세션 ID: \`${s.id}\``,
+        `- 요약: ${summary}`,
+        "",
+        "### 심의 타임라인",
+        ...turns.map((t, i) => `${i + 1}. **${t.speaker_agent || "Agent"}**: ${delibPickBi(t.body_ko, t.body_en).replace(/\s+/g, " ").trim()}`)
+      ];
+      copyText(lines.join("\n"), delibT("심의 타임라인 마크다운 요약", "Deliberation markdown summary"), ev.currentTarget);
+      pushAgentsActivity("deliberations.copy_markdown", s.id);
+    });
+    document.getElementById("delibScratchpadBtn")?.addEventListener("click", (ev) => {
+      const s = delibState.detailCache.get(delibState.selectedId);
+      if (!s) {
+        showLocalToast(delibT("스냅샷을 추가할 심의 세션이 선택되지 않았습니다.", "No deliberation session selected."));
+        return;
+      }
+      const title = delibPickBi(s.title_ko, s.title_en) || s.id;
+      const summary = delibPickBi(s.summary_ko, s.summary_en) || "—";
+      const turns = Array.isArray(s.turns) ? s.turns : [];
+      const body = [
+        `- 세션 ID: \`${s.id}\``,
+        `- 참여 발언: ${fmtAgentsNum(turns.length)}건`,
+        `- 요약: ${summary}`
+      ].join("\n");
+      appendAgentsScratchpad(`심의 요약: ${title}`, body, ev.currentTarget);
+    });
+    document.getElementById("delibChecklistBtn")?.addEventListener("click", (ev) => {
+      const s = delibState.detailCache.get(delibState.selectedId);
+      if (!s) {
+        showLocalToast(delibT("체크리스트에 추가할 심의 세션이 선택되지 않았습니다.", "No deliberation session selected."));
+        return;
+      }
+      const title = delibPickBi(s.title_ko, s.title_en) || s.id;
+      const summary = delibPickBi(s.summary_ko, s.summary_en) || "—";
+      addAgentsChecklistItem(
+        `[협업 심의] ${title} 후속 조치`,
+        `세션 ID: ${s.id} · 요약: ${summary}`,
+        ev.currentTarget
+      );
     });
 
     document.getElementById("delibAskChatBtn")?.addEventListener("click", () => {
@@ -2136,7 +2259,7 @@
 
     function closeDelibSseStream() {
       if (delibState.streamEs) {
-        try { delibState.streamEs.close(); } catch (_) {}
+        try { delibState.streamEs.close(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
         delibState.streamEs = null;
       }
     }
@@ -2161,7 +2284,10 @@
       if (btn) btn.disabled = !canSend;
     }
 
-    window.addEventListener("pagehide", closeDelibSseStream);
+    window.addEventListener("pagehide", () => {
+      stopDelibRunProgress();
+      closeDelibSseStream();
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) closeDelibSseStream();
       else if (isLiveModeNow() && actState.view === "deliberations") ensureDelibSseStream();
@@ -2180,7 +2306,7 @@
         delibState.streamEs = es;
         es.addEventListener("deliberation-update", (ev) => {
           let msg = null;
-          try { msg = JSON.parse(ev.data || "{}"); } catch (_) { return; }
+          try { msg = JSON.parse(ev.data || "{}"); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); return; }
           if (!msg || !msg.session_id) return;
           const prog = document.getElementById("delibLiveProgress");
           const progTxt = document.getElementById("delibLiveProgressText");
@@ -2238,10 +2364,10 @@
           }
         });
         es.onerror = () => {
-          try { es.close(); } catch (_) {}
+          try { es.close(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
           if (delibState.streamEs === es) delibState.streamEs = null;
         };
-      } catch (_) {}
+      } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
     }
 
     document.getElementById("delibInterveneForm")?.addEventListener("submit", async (ev) => {

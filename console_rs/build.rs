@@ -29,7 +29,7 @@ const ALL_PANELS: [&str; 66] = [
     "verticals",
     "cost-governance",
     "llm-cost",
-    // Operations (18)
+    // Operations (15)
     "live",
     "gpu",
     "incidents",
@@ -39,15 +39,12 @@ const ALL_PANELS: [&str; 66] = [
     "hil-queue",
     "alert-quality",
     "detection-readiness",
-    "conversation-delivery",
     "workflow-apps",
-    "automation-blueprints",
     "processes",
     "scheduler-runs",
     "background-tasks",
-    "scheduled-continuations",
-    "provision",
-    "onboarding",
+    "change-requests",
+    "change-calendar",
     // Agents (6)
     "agents",
     "pantheon",
@@ -55,7 +52,7 @@ const ALL_PANELS: [&str; 66] = [
     "agent-activity",
     "skills",
     "capabilities",
-    // Governance (13)
+    // Governance (15)
     "rules",
     "trust-routing",
     "ontology",
@@ -63,7 +60,9 @@ const ALL_PANELS: [&str; 66] = [
     "architecture",
     "blast-radius",
     "promotion-gates",
+    "change-policies",
     "workflow-builder",
+    "automation-blueprints",
     "knowledge",
     "github",
     "gitlab",
@@ -86,9 +85,10 @@ const ALL_PANELS: [&str; 66] = [
     "conversation-assurance",
     "context-selection-comparisons",
     "agent-gateway",
-    // Settings (8)
+    // Settings (9)
     "settings-general",
     "settings-environment",
+    "settings-provision",
     "settings-models",
     "settings-runtime",
     "settings-iam",

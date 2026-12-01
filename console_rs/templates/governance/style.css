@@ -403,7 +403,7 @@
       min-width: 0;
     }
     .gov-ladder-step.is-separate {
-      border-style: dashed;
+      border-color: var(--cs-hairline);
       background: var(--cs-shade);
     }
     .gov-sec-subgrid {
@@ -1952,7 +1952,7 @@
       display: grid;
       gap: 8px;
       padding: 10px;
-      border: 1px dashed var(--cs-edge);
+      border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius);
       background: var(--cs-bg);
       transition: background 0.15s ease, border-color 0.15s ease;
@@ -2492,63 +2492,337 @@
       overflow-wrap: anywhere;
       line-height: 1.35;
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-tabs {
+    /* Ontology Inspector Tabs & Panes — portal-safe (matches both in-panel and body-hoisted floating/pinned aside) */
+    body[data-domain="governance"] .onto-insp-tabs-card {
+      gap: 10px;
+    }
+    body[data-domain="governance"] .onto-insp-tabs {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 4px;
-      padding-bottom: 8px;
-      margin-bottom: 8px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
+      gap: 3px;
+      padding: 3px;
+      margin-bottom: 2px;
+      background: var(--cs-shade);
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-tab-btn {
+    body[data-domain="governance"] .onto-insp-tab-btn {
+      appearance: none;
+      -webkit-appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-height: 30px;
       padding: 5px 4px;
+      font-family: var(--cs-font);
       font-size: 12px;
       font-weight: 600;
+      line-height: 1.25;
       color: var(--cs-text-soft);
       background: transparent;
       border: 1px solid transparent;
-      border-radius: var(--cs-radius-sm);
+      border-radius: 4px;
       cursor: pointer;
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
       text-align: center;
+      transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-tab-btn:hover {
+    body[data-domain="governance"] .onto-insp-tab-btn:hover:not(.is-active) {
       background: var(--cs-hover-tint);
       color: var(--cs-text);
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-tab-btn.is-active {
-      background: var(--cs-shade);
+    body[data-domain="governance"] .onto-insp-tab-btn.is-active {
+      background: var(--cs-card);
       border-color: var(--cs-edge);
       color: var(--cs-text);
+      box-shadow: 0 1px 2px rgba(17, 24, 39, 0.06);
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-kv-list {
+    body[data-domain="governance"] .onto-insp-tab-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--cs-focus-ring);
+    }
+    body[data-domain="governance"] .onto-insp-tab-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .onto-insp-tab-pane[hidden] {
+      display: none !important;
+    }
+    body[data-domain="governance"] .onto-insp-tab-pane .insp-summary,
+    body[data-domain="governance"] .onto-insp-summary-box {
+      margin: 0;
+      padding: 9px 11px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--cs-text-soft);
+      background: var(--cs-bg);
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    body[data-domain="governance"] .onto-insp-kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      margin-top: 0;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .onto-insp-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 2px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-size: 12.5px;
+      line-height: 1.4;
+      font-variant-numeric: tabular-nums;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .onto-insp-row:last-child {
+      border-bottom: 0;
+    }
+    body[data-domain="governance"] .onto-insp-row > .cell-muted {
+      color: var(--cs-text-soft);
+      flex: 0 1 auto;
+      min-width: 0;
+      word-break: keep-all;
+    }
+    body[data-domain="governance"] .onto-insp-row > strong {
+      color: var(--cs-text);
+      font-weight: 600;
+      text-align: right;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    body[data-domain="governance"] .onto-insp-row > .cs-status-inline {
+      flex: 0 0 auto;
+      font-weight: 600;
+    }
+    body[data-domain="governance"] .onto-insp-gov-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      background: var(--cs-bg);
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      overflow: hidden;
+    }
+    body[data-domain="governance"] .onto-insp-gov-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 9px 10px;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .onto-insp-gov-cell + .onto-insp-gov-cell {
+      border-left: 1px solid var(--cs-hairline-soft);
+    }
+    body[data-domain="governance"] .onto-insp-gov-cell.is-alert {
+      background: color-mix(in srgb, var(--sig-sec) 6%, var(--cs-bg));
+    }
+    body[data-domain="governance"] .onto-insp-gov-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body[data-domain="governance"] .onto-insp-gov-label .cs-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      flex: 0 0 auto;
+    }
+    body[data-domain="governance"] .onto-insp-gov-val {
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.2;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+    }
+    body[data-domain="governance"] .onto-insp-gov-cell.is-alert .onto-insp-gov-val {
+      color: var(--sig-sec-text);
+    }
+    body[data-domain="governance"] .onto-insp-gov-cell.is-ok .onto-insp-gov-val {
+      color: var(--sig-live-text);
+    }
+    body[data-domain="governance"] .onto-insp-gov-cell.is-warn .onto-insp-gov-val {
+      color: var(--sig-sre-text);
+    }
+    body[data-domain="governance"] .onto-insp-rule-section {
       display: flex;
       flex-direction: column;
       gap: 6px;
-      margin-top: 8px;
+      margin-top: 10px;
+      min-width: 0;
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-row {
+    body[data-domain="governance"] .onto-insp-subhead {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 5px 0;
-      border-bottom: 1px solid var(--cs-hairline-soft);
+      padding: 0 2px;
       font-size: 12px;
+      font-weight: 700;
+      color: var(--cs-text-soft);
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-row:last-child {
-      border-bottom: 0;
+    body[data-domain="governance"] .onto-insp-subhead-count {
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--sig-sec-text);
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-action-card {
+    body[data-domain="governance"] .onto-insp-rule-list {
       display: flex;
       flex-direction: column;
-      gap: 3px;
-      padding: 7px 0;
-      border-bottom: 1px solid var(--cs-hairline-soft);
-      font-size: 12px;
+      background: var(--cs-bg);
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      overflow: hidden;
     }
-    .panel-view[data-panel-id="ontology"] .onto-insp-action-card:last-child {
+    body[data-domain="governance"] .onto-insp-rule-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      text-decoration: none;
+      color: var(--cs-text);
+      background: transparent;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      transition: background-color 0.14s ease;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .onto-insp-rule-item:last-child {
       border-bottom: 0;
+    }
+    body[data-domain="governance"] .onto-insp-rule-item:hover {
+      background: var(--cs-hover-tint);
+    }
+    body[data-domain="governance"] .onto-insp-rule-item:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--cs-focus-ring);
+    }
+    body[data-domain="governance"] .onto-insp-rule-main {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    body[data-domain="governance"] .onto-insp-rule-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .onto-insp-rule-head .cs-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      flex: 0 0 auto;
+    }
+    body[data-domain="governance"] .onto-insp-rule-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--cs-text);
+      line-height: 1.35;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    body[data-domain="governance"] .onto-insp-rule-id-text {
+      font-family: var(--cs-font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    body[data-domain="governance"] .onto-insp-rule-code {
+      display: inline-block;
+      align-self: flex-start;
+      font-family: var(--cs-font-mono);
+      font-size: max(12px, 0.88em);
+      line-height: 1.35;
+      color: var(--cs-code-inline-text, var(--cs-text));
+      background: var(--cs-code-inline-bg, var(--cs-shade));
+      border: 1px solid var(--cs-code-inline-border, var(--cs-hairline-soft));
+      border-radius: 3px;
+      padding: 1px 6px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    body[data-domain="governance"] .onto-insp-rule-arrow {
+      flex: 0 0 auto;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+      transition: transform 0.14s ease, color 0.14s ease;
+    }
+    body[data-domain="governance"] .onto-insp-rule-item:hover .onto-insp-rule-arrow {
+      color: var(--cs-text);
+      transform: translateX(2px);
+    }
+    body[data-domain="governance"] .onto-insp-empty-note {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 10px 11px;
+      margin-top: 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--cs-text-soft);
+      word-break: keep-all;
+    }
+    body[data-domain="governance"] .onto-insp-empty-note:first-child {
+      margin-top: 0;
+    }
+    body[data-domain="governance"] .onto-insp-empty-note .cs-dot {
+      margin-top: 6px;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      flex: 0 0 auto;
+    }
+    body[data-domain="governance"] .onto-insp-action-card {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 9px 2px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-size: 12.5px;
+      line-height: 1.4;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .onto-insp-action-card:last-child {
+      border-bottom: 0;
+    }
+    body[data-domain="governance"] .onto-insp-action-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    body[data-domain="governance"] .onto-insp-tabs-card > details.drawer-tech-details {
+      margin-top: 2px !important;
     }
     /* Workflow Builder Interactive Studio (Control Plane v3) */
     .panel-view[data-panel-id="workflow-builder"] .graph-canvas-stage {
@@ -2888,6 +3162,400 @@
     body[data-domain="governance"] .panel-view .fdai-shield-sig:hover {
       background: var(--cs-hover-tint);
       border-color: var(--cs-edge);
+    }
+
+    /* ── Automation Blueprints Panel (Governance > Workflow Builder Subtab) ── */
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      padding: 10px 0 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-filter-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 360px;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-filter-controls .cs-select {
+      height: 32px;
+      min-height: 32px;
+      font-size: 12.5px;
+      border-radius: var(--cs-radius-sm);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-count-meta {
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 12px;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px 16px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
+      background: var(--cs-bg);
+      cursor: pointer;
+      min-width: 0;
+      transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card.is-selected {
+      background: var(--cs-card);
+      border-color: var(--cs-hairline);
+      box-shadow: 0 0 0 2px var(--cs-focus-ring);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--cs-focus-ring);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-mode {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: var(--cs-text);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+      padding-top: 4px;
+      flex: 1 1 auto;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-size: 12.5px;
+      line-height: 1.4;
+      font-variant-numeric: tabular-nums;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv:last-child {
+      border-bottom: 0;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv > .cell-muted {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      color: var(--cs-text-soft);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv > strong {
+      min-width: 0;
+      text-align: right;
+      font-weight: 600;
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-inline-code {
+      font-family: var(--cs-font-mono);
+      font-size: max(12px, 0.88em);
+      line-height: 1.35;
+      color: var(--cs-code-inline-text, var(--cs-text));
+      background: var(--cs-code-inline-bg, var(--cs-shade));
+      border: 1px solid var(--cs-code-inline-border, var(--cs-hairline-soft));
+      border-radius: 3px;
+      padding: 1px 6px;
+      text-align: right;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-empty {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 18px 16px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius);
+      background: var(--cs-bg);
+      font-size: 13px;
+      color: var(--cs-text-soft);
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-empty-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-empty-row .cs-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      flex: 0 0 auto;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-state-counts {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-count-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-count-pill strong {
+      color: var(--cs-text);
+      font-weight: 600;
+    }
+    body[data-domain="governance"] .panel-view .gov-safeguard-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    body[data-domain="governance"] .panel-view .gov-safeguard-strip-title {
+      font-weight: 600;
+      color: var(--cs-text);
+      margin-right: 4px;
+      white-space: nowrap;
+    }
+    body[data-domain="governance"] .panel-view .gov-safeguard-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      font-size: 12px;
+      color: var(--cs-text);
+      white-space: nowrap;
+    }
+    body[data-domain="governance"] .panel-view .gov-safeguard-pill .cs-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      flex: 0 0 auto;
+    }
+    /* ── Wave 2 Compact Density Support (.console-app[data-density="compact"]) ── */
+    .console-app[data-density="compact"] .panel-view .graph-tree {
+      padding: 8px;
+      gap: 4px;
+    }
+    .console-app[data-density="compact"] .panel-view .tree-node-btn,
+    .console-app[data-density="compact"] .panel-view .gov-rail-btn {
+      padding: 5px 8px;
+      min-height: 28px;
+      font-size: 12px;
+    }
+    .console-app[data-density="compact"] .panel-view .cs-table th,
+    .console-app[data-density="compact"] .panel-view .cs-table td {
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    .console-app[data-density="compact"] .wb-col-inspector,
+    .console-app[data-density="compact"] .gov-inspector {
+      padding: 10px;
+      gap: 8px;
+    }
+    .console-app[data-density="compact"] .insp-card {
+      padding: 9px 10px;
+      gap: 6px;
+    }
+    .console-app[data-density="compact"] .insp-kv,
+    .console-app[data-density="compact"] .onto-insp-row {
+      padding: 4px 0;
+      font-size: 12px;
+    }
+    .console-app[data-density="compact"] .gov-bp-card,
+    .console-app[data-density="compact"] .gov-source-card {
+      padding: 10px 12px;
+      gap: 7px;
+    }
+    .console-app[data-density="compact"] .gov-bp-kv {
+      padding: 4px 0;
+      font-size: 12px;
+    }
+
+    /* ── Wave 3 Search Highlight, Dark Theme Contrast & Mobile (<640px) Toolbar Polish ── */
+    body[data-domain="governance"] .gov-search-mark {
+      background: color-mix(in srgb, var(--sig-sre) 20%, var(--cs-card));
+      color: var(--cs-text);
+      padding: 0 2px;
+      border-radius: 3px;
+      font-weight: 600;
+    }
+    :root[data-theme="dark"] body[data-domain="governance"] .gov-search-mark {
+      background: color-mix(in srgb, var(--sig-sre) 34%, var(--cs-card));
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-tabs,
+    :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-gov-strip,
+    :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-rule-list,
+    :root[data-theme="dark"] body[data-domain="governance"] .gov-safeguard-strip,
+    :root[data-theme="dark"] body[data-domain="governance"] .gov-bp-card,
+    :root[data-theme="dark"] body[data-domain="governance"] .gov-bp-count-pill {
+      border-color: var(--cs-edge);
+    }
+    :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-tab-btn.is-active {
+      background: var(--cs-card);
+      border-color: var(--cs-hairline);
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-gov-cell.is-alert {
+      background: color-mix(in srgb, var(--sig-sec) 14%, var(--cs-bg));
+    }
+    :root[data-theme="dark"] body[data-domain="governance"] .gov-safeguard-pill {
+      background: var(--cs-shade);
+      border-color: var(--cs-edge);
+    }
+    /* ── Wave 5 Focus Mode (.console-app[data-focus-mode="1"]) Full-Width Ontology & Architecture Canvas ── */
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="ontology"] > .stat-strip,
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="architecture"] > .stat-strip {
+      display: none;
+    }
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="ontology"] .graph-wb,
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="architecture"] .graph-wb {
+      width: 100%;
+      max-width: none;
+      min-height: calc(100vh - 120px);
+    }
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="ontology"] .graph-canvas-stage,
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="architecture"] .graph-canvas-stage,
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame {
+      min-height: calc(100vh - 210px);
+      width: 100%;
+    }
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="ontology"] .graph-grid,
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="architecture"] .graph-grid {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+    .console-app[data-focus-mode="1"] .panel-view[data-panel-id="architecture"] .graph-tree {
+      display: none;
+    }
+
+    /* ── Wave 6 High Contrast (:root[data-contrast="high"]) Canvas & Table Accessibility ── */
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .surface-card,
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .graph-wb,
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .insp-card,
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .gov-bp-card,
+    :root[data-contrast="high"] body[data-domain="governance"] .onto-insp-tabs,
+    :root[data-contrast="high"] body[data-domain="governance"] .onto-insp-gov-strip,
+    :root[data-contrast="high"] body[data-domain="governance"] .onto-insp-rule-list,
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .gov-safeguard-strip {
+      border-color: var(--cs-text);
+    }
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .cs-table th,
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .cs-table td {
+      border-bottom-color: var(--cs-text-soft);
+      color: var(--cs-text);
+    }
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .cs-table tr.is-selected,
+    :root[data-contrast="high"] body[data-domain="governance"] .onto-insp-tab-btn.is-active {
+      outline: 2px solid var(--cs-text);
+      outline-offset: -2px;
+    }
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view svg.graph-canvas-svg text {
+      font-weight: 600;
+    }
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view svg.graph-canvas-svg .graph-node rect {
+      stroke-width: 2;
+    }
+    :root[data-contrast="high"] body[data-domain="governance"] .panel-view :focus-visible {
+      outline: 2px solid var(--cs-text);
+      outline-offset: 2px;
+    }
+
+    /* ── Wave 7 War Room (.console-app[data-war-room="1"]) Canvas & Inspector Offset Alignment ── */
+    .console-app[data-war-room="1"] .panel-view[data-panel-id="ontology"] .graph-wb,
+    .console-app[data-war-room="1"] .panel-view[data-panel-id="architecture"] .graph-wb,
+    .console-app[data-war-room="1"] .panel-view[data-panel-id="blast-radius"] .graph-wb,
+    .console-app[data-war-room="1"] .panel-view[data-panel-id="workflow-builder"] .graph-wb {
+      scroll-margin-top: calc(var(--topbar-h, 50px) + var(--war-room-h, 42px) + 12px);
+    }
+    .console-app[data-war-room="1"] .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame,
+    .console-app[data-war-room="1"] .panel-view[data-panel-id="architecture"] .graph-canvas-stage {
+      max-height: calc(100vh - var(--topbar-h, 50px) - var(--war-room-h, 42px) - 180px);
+    }
+    .console-app[data-war-room="1"] .wb-col-inspector.is-float-open {
+      top: calc(var(--topbar-h, 50px) + var(--war-room-h, 42px)) !important;
+    }
+    @media (max-width: 640px) {
+      body[data-domain="governance"] .panel-view .toolbar-inline,
+      body[data-domain="governance"] .panel-view .gov-facet-primary,
+      body[data-domain="governance"] .panel-view .gov-bp-toolbar,
+      body[data-domain="governance"] .panel-view .gov-bp-filter-controls {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      body[data-domain="governance"] .panel-view .search-wrap {
+        min-width: 0 !important;
+        flex: 1 1 100% !important;
+        max-width: 100% !important;
+      }
+      body[data-domain="governance"] .panel-view .gov-rules-toolbar-end,
+      body[data-domain="governance"] .panel-view .gov-bp-state-counts {
+        width: 100%;
+        justify-content: flex-start;
+        flex-wrap: wrap;
+      }
+      body[data-domain="governance"] .panel-view .cs-btn,
+      body[data-domain="governance"] .panel-view .cs-select {
+        min-height: 34px;
+        font-size: 12.5px;
+      }
     }
     @media (max-width: 760px) {
       body[data-domain="governance"] .content-wrap > .page-head .page-head-actions {

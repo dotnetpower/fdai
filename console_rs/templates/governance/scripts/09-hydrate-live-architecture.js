@@ -33,14 +33,14 @@
       setPanelStatPillMeta("architecture", 3, `PE ${peCnt} · VNet ${vnetCnt}`, "도메인: governance · 실측 네트워크 경계", `VNet|${vnetCnt}개;Subnet|${snetCnt}개;Private Endpoint|${peCnt}개;NSG|${nsgCnt}개`, "실측 VNet, Subnet, Private Endpoint, NSG 수입니다.");
 
       const summaryBadge = document.getElementById("archSummaryBadge");
-      const snapKst = snap.completed_at ? ` · 기준 ${hTimestamp(snap.completed_at)} KST` : "";
+      const snapTs = snap.completed_at ? ` · 기준 ${hTimestamp(snap.completed_at)}` : "";
       setBadgeEl(summaryBadge, "live", `PE ${peCnt} · VNet ${vnetCnt} · Subnet ${snetCnt} · NSG ${nsgCnt}`, true);
       if (summaryBadge) {
-        summaryBadge.setAttribute("data-ut-tip", `Private Endpoint ${peCnt}개 · VNet ${vnetCnt}개 · Subnet ${snetCnt}개 · NSG ${nsgCnt}개${snapKst}`);
+        summaryBadge.setAttribute("data-ut-tip", `Private Endpoint ${peCnt}개 · VNet ${vnetCnt}개 · Subnet ${snetCnt}개 · NSG ${nsgCnt}개${snapTs}`);
       }
       const footEl = document.getElementById("archFootSummary");
       if (footEl) {
-        footEl.textContent = `실측 토폴로지: 경계 ${containers.length}개 · 리소스 ${nodes.length}개 · 연결 ${edges.length}개${snapKst}`;
+        footEl.textContent = `실측 토폴로지: 경계 ${containers.length}개 · 리소스 ${nodes.length}개 · 연결 ${edges.length}개${snapTs}`;
       }
 
       // 1. Update #archScopeSelect from payload.views preserving active selection
@@ -314,19 +314,33 @@
         if (!tbody) return;
         const curHop = Number(panel.getAttribute("data-active-hop") || activeHop || 1);
         const hopSub = document.getElementById("blastAffHopFilter")?.value || "all";
+        const highImpactBtn = document.getElementById("blastHighImpactChip");
+        const highImpactOnly = Boolean(highImpactBtn && highImpactBtn.getAttribute("aria-pressed") === "true");
         const qVal = (document.getElementById("blastAffSearch")?.value || "").trim().toLowerCase();
+        const isHighImpactAff = (aff) => {
+          const hp = Number(aff.hop || 1);
+          if (hp === 1) return true;
+          const lt = String(aff.link_type || "").toLowerCase();
+          const rt = String(aff.resource_type || "").toLowerCase();
+          return /(depends_on|routes_to|peered_with)/.test(lt)
+            || /(kubernetes|managedclusters|postgres|sql|keyvault|key-vault|gateway|firewall|vnet|subnet|storage)/.test(rt);
+        };
         const chips = [];
         if (qVal) chips.push({ label: `검색: ${qVal}`, onRemove: () => { const i = document.getElementById("blastAffSearch"); if (i) i.value = ""; renderBlastAffectedRows(); } });
         if (hopSub !== "all") chips.push({ label: `${hopSub}-Hop만`, onRemove: () => { const s = document.getElementById("blastAffHopFilter"); if (s) s.value = "all"; renderBlastAffectedRows(); } });
+        if (highImpactOnly) chips.push({ label: "고영향 리소스만", onRemove: () => { if (highImpactBtn) { highImpactBtn.setAttribute("aria-pressed", "false"); highImpactBtn.classList.remove("is-active"); } if (window.FdaiUrlState && activeGovernancePanelId() === "blast-radius") window.FdaiUrlState.set({ high_impact: null }); renderBlastAffectedRows(); } });
         renderActiveFilterBar("blastActiveFilters", chips, () => {
           const i = document.getElementById("blastAffSearch"); if (i) i.value = "";
           const s = document.getElementById("blastAffHopFilter"); if (s) s.value = "all";
+          if (highImpactBtn) { highImpactBtn.setAttribute("aria-pressed", "false"); highImpactBtn.classList.remove("is-active"); }
+          if (window.FdaiUrlState && activeGovernancePanelId() === "blast-radius") window.FdaiUrlState.set({ q: null, aff_hop: null, high_impact: null });
           renderBlastAffectedRows();
         });
         const filtered = affected.filter((aff) => {
           const hp = Number(aff.hop || 1);
           if (hp > curHop) return false;
           if (hopSub !== "all" && String(hp) !== hopSub) return false;
+          if (highImpactOnly && !isHighImpactAff(aff)) return false;
           if (qVal) {
             const nm = String(aff.display_name || aff.name || aff.id || "");
             const rt = hResourceType(aff.resource_type || "Resource");
@@ -357,7 +371,9 @@
             const td1 = mkEl("td", { className: "cell-strong" });
             const wrap = mkEl("span", { className: "gov-res-cell" });
             wrap.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rt)), width: "16", height: "16", alt: "" }));
-            wrap.appendChild(document.createTextNode(nm));
+            const nmSpan = mkEl("span");
+            govHighlightInto(nmSpan, nm, qVal);
+            wrap.appendChild(nmSpan);
             td1.appendChild(wrap);
             tr.appendChild(td1);
             const td2 = mkEl("td", { "data-sort-val": String(hp) });
@@ -435,6 +451,7 @@
         }
       };
       window.__govRenderBlastAffectedRows = renderBlastAffectedRows;
+      govAttachColumnPicker("tbl-blast-affected", "blastColPickerHost", "fdai:gov:cols:blast");
       if (!panel.dataset.blastFiltersWired) {
         panel.dataset.blastFiltersWired = "1";
         document.getElementById("blastAffSearch")?.addEventListener("input", govDebounce(() => { window.__govBlastVisibleLimit = 12; if (window.__govRenderBlastAffectedRows) window.__govRenderBlastAffectedRows(); }, 220));
@@ -446,15 +463,114 @@
           }
           if (window.__govRenderBlastAffectedRows) window.__govRenderBlastAffectedRows();
         });
+        document.getElementById("blastHighImpactChip")?.addEventListener("click", (ev) => {
+          const btn = ev.currentTarget;
+          if (!(btn instanceof Element)) return;
+          const next = btn.getAttribute("aria-pressed") !== "true";
+          btn.setAttribute("aria-pressed", String(next));
+          btn.classList.toggle("is-active", next);
+          window.__govBlastVisibleLimit = 12;
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "blast-radius") {
+            window.FdaiUrlState.set({ high_impact: next ? "1" : null }, { push: true });
+          }
+          if (window.__govRenderBlastAffectedRows) window.__govRenderBlastAffectedRows();
+        });
         panel.addEventListener("click", (ev) => {
           if (ev.target instanceof Element && ev.target.closest("[data-hop-btn]")) {
             window.setTimeout(() => { if (window.__govRenderBlastAffectedRows) window.__govRenderBlastAffectedRows(); }, 0);
           }
         });
+        const hopGroup = panel.querySelector('[role="group"][aria-label="영향 반경 깊이"]');
+        hopGroup?.addEventListener("keydown", (ev) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) return;
+          const btns = Array.from(hopGroup.querySelectorAll("[data-hop-btn]"));
+          const idx = btns.indexOf(document.activeElement);
+          if (idx < 0 || !btns.length) return;
+          ev.preventDefault();
+          let nextIdx = idx;
+          if (ev.key === "ArrowRight") nextIdx = (idx + 1) % btns.length;
+          else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + btns.length) % btns.length;
+          else if (ev.key === "Home") nextIdx = 0;
+          else if (ev.key === "End") nextIdx = btns.length - 1;
+          btns[nextIdx]?.focus();
+          btns[nextIdx]?.click();
+        });
+        document.getElementById("blastChecklistBtn")?.addEventListener("click", (ev) => {
+          const allAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
+          const curHop = Number(panel.getAttribute("data-active-hop") || 1);
+          const inHopCnt = allAff.filter((a) => Number(a.hop || 1) <= curHop).length;
+          govAddChecklistItem(
+            `[고영향 변경 검토] ${window.__govBlastTargetName || "대상"} · ${curHop}-Hop 파급 ${govFormatNumber(inHopCnt)}건 사전 승인 및 롤백 점검`,
+            { target: window.__govBlastTargetName || "", hop: curHop, affected_count: inHopCnt },
+            ev.currentTarget
+          );
+        });
+        document.getElementById("blastScratchpadBtn")?.addEventListener("click", (ev) => {
+          const allAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
+          const curHop = Number(panel.getAttribute("data-active-hop") || 1);
+          const inHop = allAff.filter((a) => Number(a.hop || 1) <= curHop);
+          const md = [
+            `- 시뮬레이션 대상: ${window.__govBlastTargetName || "미선택"}`,
+            `- 선택 반경: ${curHop}-Hop (표시 ${govFormatNumber(inHop.length)}건 / 전체 ${govFormatNumber(allAff.length)}건)`,
+            `- 상태 배지: ${document.getElementById("blastToolbarBadge")?.textContent || "-"}`,
+            ...inHop.slice(0, 12).map((a) => `  - [${a.hop || 1}-Hop] ${a.display_name || a.name || a.id} (${hLinkType(a.link_type || "linked")})`)
+          ].join("\n");
+          govAppendScratchpad(`변경 영향 분석 · ${window.__govBlastTargetName || "대상"}`, md, ev.currentTarget);
+        });
+        document.getElementById("blastCopyJsonBtn")?.addEventListener("click", (ev) => {
+          const allAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
+          const curHop = Number(panel.getAttribute("data-active-hop") || 1);
+          govCopyJsonSafe({
+            target: window.__govBlastTargetName || "",
+            active_hop: curHop,
+            affected_count: allAff.filter((a) => Number(a.hop || 1) <= curHop).length,
+            total_measured_affected: allAff.length,
+            high_impact_filter: document.getElementById("blastHighImpactChip")?.getAttribute("aria-pressed") === "true",
+            affected_sample: allAff.filter((a) => Number(a.hop || 1) <= curHop).slice(0, 30).map((a) => ({
+              id: a.id,
+              name: a.display_name || a.name,
+              hop: a.hop,
+              resource_type: a.resource_type,
+              link_type: a.link_type
+            }))
+          }, "변경 영향도 분석 JSON", ev.currentTarget);
+        });
+        document.getElementById("blastExportJsonlBtn")?.addEventListener("click", (ev) => {
+          const allAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
+          const curHop = Number(panel.getAttribute("data-active-hop") || 1);
+          const recs = allAff
+            .filter((a) => Number(a.hop || 1) <= curHop)
+            .map((a) => ({
+              target: window.__govBlastTargetName || "",
+              id: a.id || "",
+              name: a.display_name || a.name || "",
+              hop: Number(a.hop || 1),
+              resource_type: a.resource_type || "Resource",
+              link_type: a.link_type || "linked"
+            }));
+          govExportJsonlSafe(recs, `governance-blast-radius-hop${curHop}.jsonl`, ev.currentTarget);
+        });
       }
       renderBlastAffectedRows();
 
+      if ((rc === "A3" || rc === "A4" || total >= 8) && window.__govBlastNotifiedTarget !== `${targetName}:${rc}:${total}`) {
+        window.__govBlastNotifiedTarget = `${targetName}:${rc}:${total}`;
+        govNotifySafe({
+          domain: "governance",
+          panel: "blast-radius",
+          severity: rc === "A4" ? "critical" : "high",
+          title: `고위험 변경 영향 감지 · ${targetName}`,
+          message: `${rc} 등급 · 1~3홉 연결 리소스 ${total.toLocaleString("ko-KR")}건 감지 (담당자 승인 및 7대 안전장치 필수)`,
+          href: selBuildUrl("blast-radius", payload.target_id || targetName)
+        });
+      }
+
       const setField = (sel, val) => { const el = panel.querySelector(sel); if (el) el.textContent = String(val); };
+      const blastAnalyzedAt = hTimestamp(payload.evaluated_at || payload.updated_at || Date.now());
+      const blastFoot = document.getElementById("blastCanvasFoot");
+      if (blastFoot) {
+        blastFoot.textContent = `7대 안전장치 적용 · 분석 기준 시각: ${blastAnalyzedAt}`;
+      }
       setField("[data-ginsp-name]", targetName);
       setField("[data-ginsp-type]", `${rc} · ${targetTypeKo}`);
       setField("[data-ginsp-lineage]", `총 ${total.toLocaleString("ko-KR")}개 연결 리소스 실측`);
@@ -565,17 +681,17 @@
         const verdictBar = document.getElementById("govPromoVerdictBar");
         if (verdictBar) {
           clearEl(verdictBar);
-          const syncKst = payload.updated_at ? hTimestamp(payload.updated_at) : `${hLocalClock(Date.now())} KST`;
+          const syncTs = hTimestamp(payload.updated_at || Date.now());
           if (!rows.length) {
             verdictBar.hidden = true;
           } else if (readyCnt > 0) {
             verdictBar.appendChild(mkStatusInline("live", `✓ 승격 가능 ${readyCnt}건 · 정책 위반 ${escCnt}건: 검토 PR 제출 가능`));
-            verdictBar.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `기준 ${syncKst}`));
+            verdictBar.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `기준 ${syncTs}`));
             verdictBar.hidden = false;
           } else {
             verdictBar.appendChild(mkStatusInline("sre", `◐ 전체 ${rows.length}건 관찰 기간·표본 미달로 안전하게 관찰 전용 유지 중 · 정책 위반 ${escCnt}건`));
             const rightAct = mkEl("span", { style: "display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap" });
-            rightAct.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `기준 ${syncKst}`));
+            rightAct.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `기준 ${syncTs}`));
             rightAct.appendChild(mkEl("a", { className: "cs-btn cs-btn-sm", href: "/operations/hil-queue" }, "승인 큐에서 표본 검토 →"));
             verdictBar.appendChild(rightAct);
             verdictBar.hidden = false;
@@ -694,7 +810,66 @@
         const promoWb = document.getElementById("govPromotionWorkbench");
         if (promoWb && !promoWb.dataset.promoSearchWired) {
           promoWb.dataset.promoSearchWired = "1";
-          document.getElementById("govPromoSearch")?.addEventListener("input", govDebounce(() => { window.__govPromoLimit = 12; if (window.__govRenderPromoRows) window.__govRenderPromoRows(); }, 220));
+          document.getElementById("govPromoSearch")?.addEventListener("input", govDebounce(() => {
+            window.__govPromoLimit = 12;
+            const qv = (document.getElementById("govPromoSearch")?.value || "").trim();
+            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "promotion-gates") {
+              window.FdaiUrlState.set({ q: qv || null });
+            }
+            if (window.__govRenderPromoRows) window.__govRenderPromoRows();
+          }, 220));
+          document.getElementById("govPromoResetBtn")?.addEventListener("click", () => {
+            const inp = document.getElementById("govPromoSearch");
+            if (inp) inp.value = "";
+            const allBtn = document.querySelector('#govPromotionWorkbench [data-promo-filter="all"]');
+            if (allBtn) allBtn.click();
+            if (window.FdaiUrlState && activeGovernancePanelId() === "promotion-gates") {
+              window.FdaiUrlState.set({ q: null, gate_state: null }, { push: true });
+            }
+            if (window.__govRenderPromoRows) window.__govRenderPromoRows();
+          });
+          document.getElementById("promoExportJsonlBtn")?.addEventListener("click", (ev) => {
+            const recs = Object.keys(PROMOS || {}).map((k) => {
+              const p = PROMOS[k] || {};
+              return {
+                candidate_id: k,
+                name: p.name || k,
+                state: p.state || "",
+                badge: p.badge || "",
+                recall_note: p.recallNote || ""
+              };
+            });
+            govExportJsonlSafe(recs, "governance-promotion-gates.jsonl", ev.currentTarget);
+          });
+          document.getElementById("promoCopyMdBtn")?.addEventListener("click", (ev) => {
+            const title = document.getElementById("promoDetailName")?.textContent || "승격 심사";
+            const status = document.getElementById("promoDetailBadge")?.textContent || "-";
+            const checks = Array.from(document.querySelectorAll("#promoChecklist li")).map((li) => `- ${(li.textContent || "").trim()}`);
+            const recallNote = document.getElementById("promoRecallNote")?.textContent || "";
+            const md = [`## ${title}`, `- 상태: ${status}`, ...checks, recallNote ? `- 회수 정책: ${recallNote}` : ""].filter(Boolean).join("\n");
+            govCopyMarkdownSafe(md, "게이트 심사 마크다운 요약", ev.currentTarget);
+          });
+          document.getElementById("promoCopySummaryBtn")?.addEventListener("click", (ev) => {
+            const activeCard = document.querySelector("#govPromoList .is-active");
+            const activeId = activeCard?.getAttribute("data-promo-id") || "";
+            const checks = Array.from(document.querySelectorAll("#promoChecklist li")).map((li) => (li.textContent || "").trim());
+            govCopyJsonSafe({
+              candidate_id: activeId,
+              title: document.getElementById("promoDetailName")?.textContent || "",
+              status: document.getElementById("promoDetailBadge")?.textContent || "",
+              checklist: checks,
+              recall_policy: document.getElementById("promoRecallNote")?.textContent || ""
+            }, "게이트 심사 요약 JSON", ev.currentTarget);
+          });
+          document.getElementById("promoChecklistBtn")?.addEventListener("click", (ev) => {
+            const title = document.getElementById("promoDetailName")?.textContent || "승격 심사 보류 항목";
+            const status = document.getElementById("promoDetailBadge")?.textContent || "-";
+            govAddChecklistItem(
+              `[승격 심사 보류 점검] ${title} (${status})`,
+              { status },
+              ev.currentTarget
+            );
+          });
           promoWb.addEventListener("click", (ev) => {
             if (ev.target instanceof Element && ev.target.closest("[data-promo-filter]")) {
               window.setTimeout(() => { window.__govPromoLimit = 20; if (window.__govRenderPromoRows) window.__govRenderPromoRows(); }, 0);
@@ -876,14 +1051,15 @@
           const card = kPanel.querySelector(`[data-jump-panel="${panelKey}"]`);
           if (!card) return;
           const connected = stateVal === "measured";
+          const hasCount = typeof countVal === "number" && Number.isFinite(countVal);
           card.classList.toggle("is-unconnected", !connected);
-          setSourceStatus(card, connected ? "live" : "auto", connected ? `${countVal}개 저장소` : "미연결");
+          setSourceStatus(card, connected ? "live" : "auto", connected ? (hasCount ? `${countVal}개 저장소` : "연결됨 · 미측정") : "미연결 · 미측정");
           const metaSpan = card.querySelector(".wb-item-meta span");
-          if (metaSpan) metaSpan.textContent = connected ? `등록 저장소 ${countVal}건` : "연결 저장소 없음";
+          if (metaSpan) metaSpan.textContent = connected ? (hasCount ? `등록 저장소 ${countVal}건` : "등록 저장소 미측정") : "동기화 상태: 미측정 (0 대체 금지)";
         };
-        updateConnCard("github", ps.github, ghCount);
-        updateConnCard("gitlab", ps.gitlab, Number(payload.gitlab_sources?.source_count || 0));
-        updateConnCard("azure-devops", ps.azure_devops, Number(payload.azure_devops_sources?.source_count || 0));
+        updateConnCard("github", ps.github, typeof payload.github_sources?.source_count === "number" ? payload.github_sources.source_count : (ghSources.length ? ghCount : null));
+        updateConnCard("gitlab", ps.gitlab, typeof payload.gitlab_sources?.source_count === "number" ? payload.gitlab_sources.source_count : null);
+        updateConnCard("azure-devops", ps.azure_devops, typeof payload.azure_devops_sources?.source_count === "number" ? payload.azure_devops_sources.source_count : null);
 
         const tbody = kPanel.querySelector("table.cs-table tbody");
         const catItems = Array.isArray(ck.recent_catalog_items) ? ck.recent_catalog_items : [];
@@ -965,7 +1141,13 @@
           };
           if (!kPanel.dataset.knowledgeFiltersWired) {
             kPanel.dataset.knowledgeFiltersWired = "1";
-            document.getElementById("govKnowledgeSearch")?.addEventListener("input", govDebounce(() => window.__govRenderKnowledgeRows?.(), 220));
+            document.getElementById("govKnowledgeSearch")?.addEventListener("input", govDebounce(() => {
+              const qv = (document.getElementById("govKnowledgeSearch")?.value || "").trim();
+              if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "knowledge") {
+                window.FdaiUrlState.set({ q: qv || null });
+              }
+              window.__govRenderKnowledgeRows?.();
+            }, 220));
             document.getElementById("govKnowledgeSrcFilter")?.addEventListener("change", () => {
               const sv = document.getElementById("govKnowledgeSrcFilter")?.value || "all";
               if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "knowledge") {

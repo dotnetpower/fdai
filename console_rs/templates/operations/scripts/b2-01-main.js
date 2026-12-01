@@ -62,7 +62,7 @@
     function clearPrivateAksTimers() {
       while (privAksCleanupFns.length) {
         const fn = privAksCleanupFns.pop();
-        try { fn(); } catch (_e) {}
+        try { fn(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
     }
 
@@ -75,7 +75,7 @@
 
       clearPrivateAksTimers();
       if (privAksAbortCtrl) {
-        try { privAksAbortCtrl.abort(); } catch (_e) {}
+        try { privAksAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
       privAksAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const mySeq = ++privAksLoadSeq;
@@ -841,4 +841,5 @@
     window.addEventListener("fdai:locale-change", loadPrivateAksProposals);
     window.addEventListener("fdai:data-mode-change", loadPrivateAksProposals);
     window.addEventListener("beforeunload", clearPrivateAksTimers);
+    window.addEventListener("pagehide", clearPrivateAksTimers);
   })();

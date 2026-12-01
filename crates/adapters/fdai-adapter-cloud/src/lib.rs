@@ -201,6 +201,8 @@ pub struct ChatCompletionResult {
     pub model: String,
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
+    pub cached_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
 }
 
@@ -551,6 +553,12 @@ impl KeylessAzureAdapter {
         let completion_tokens = v
             .pointer("/usage/completion_tokens")
             .and_then(serde_json::Value::as_u64);
+        let cached_tokens = v
+            .pointer("/usage/prompt_tokens_details/cached_tokens")
+            .and_then(serde_json::Value::as_u64);
+        let reasoning_tokens = v
+            .pointer("/usage/completion_tokens_details/reasoning_tokens")
+            .and_then(serde_json::Value::as_u64);
         let total_tokens = v
             .pointer("/usage/total_tokens")
             .and_then(serde_json::Value::as_u64)
@@ -563,6 +571,8 @@ impl KeylessAzureAdapter {
             model,
             prompt_tokens,
             completion_tokens,
+            cached_tokens,
+            reasoning_tokens,
             total_tokens,
         })
     }

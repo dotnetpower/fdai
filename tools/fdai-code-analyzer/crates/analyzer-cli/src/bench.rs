@@ -801,3 +801,141 @@ pub fn run_owasp_java_benchmark(owasp_root: &Path, limit: Option<usize>) -> Opti
         categories,
     })
 }
+
+/// Evaluates an external official OWASP BenchmarkPython checkout (`expectedresults-0.1.csv` + `testcode/*.py`).
+#[must_use]
+pub fn run_owasp_python_benchmark(
+    owasp_root: &Path,
+    limit: Option<usize>,
+) -> Option<OwaspBenchmarkReceipt> {
+    let csv_path = owasp_root.join("expectedresults-0.1.csv");
+    let testcode_dir = owasp_root.join("testcode");
+    let csv_raw = fs::read_to_string(&csv_path).ok()?;
+    if !testcode_dir.is_dir() {
+        return None;
+    }
+    let t0 = Instant::now();
+    let mad = MadCatalog::builtin_default();
+    let rules = default_flow_rules();
+    let mut cache = IncrementalSummaryCache::new();
+    let budget = AnalysisBudget {
+        max_paths_per_rule: 16,
+        max_path_steps: 48,
+        timeout_ms: 5_000,
+        ..AnalysisBudget::default()
+    };
+
+    let mut by_cat: BTreeMap<String, OwaspCategoryScore> = BTreeMap::new();
+    let mut total_evaluated = 0_usize;
+    let mut total_smt_vetoes = 0_usize;
+
+    for line in csv_raw.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        if let Some(lim) = limit {
+            if total_evaluated >= lim {
+                break;
+            }
+        }
+        let parts: Vec<&str> = t.split(',').collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let test_name = parts[0].trim();
+        let category = parts[1].trim();
+        let expected_vuln = parts[2].trim().eq_ignore_ascii_case("true");
+        let expected_cwe = format!("CWE-{}", parts[3].trim());
+
+        let py_path = testcode_dir.join(format!("{test_name}.py"));
+        let Ok(content) = fs::read_to_string(&py_path) else {
+            continue;
+        };
+        let units = vec![SourceUnit {
+            path: format!("{test_name}.py"),
+            content,
+            language: Language::Python,
+        }];
+        let edb = extract_units_to_edb(&units);
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+        total_smt_vetoes = total_smt_vetoes.saturating_add(rep.vetoed_by_smt_count);
+
+        let detected_matching_cwe = rep.findings.iter().any(|f| {
+            f.cwe_id == expected_cwe
+                || ((expected_cwe == "CWE-94" || expected_cwe == "CWE-95")
+                    && (f.cwe_id == "CWE-94" || f.cwe_id == "CWE-95"))
+        });
+        let entry = by_cat
+            .entry(category.to_owned())
+            .or_insert_with(|| OwaspCategoryScore {
+                category: category.to_owned(),
+                cwe: expected_cwe.clone(),
+                ..OwaspCategoryScore::default()
+            });
+        entry.total += 1;
+        match (expected_vuln, detected_matching_cwe) {
+            (true, true) => entry.tp += 1,
+            (false, true) => entry.fp += 1,
+            (false, false) => entry.tn += 1,
+            (true, false) => entry.fn_count += 1,
+        }
+        total_evaluated += 1;
+    }
+
+    let (mut tp, mut fp, mut tn, mut fn_c) = (0_usize, 0, 0, 0);
+    let mut categories = Vec::new();
+    for mut c in by_cat.into_values() {
+        let tpr = if c.tp + c.fn_count == 0 {
+            0.0
+        } else {
+            (c.tp as f64) * 100.0 / ((c.tp + c.fn_count) as f64)
+        };
+        let fpr = if c.fp + c.tn == 0 {
+            0.0
+        } else {
+            (c.fp as f64) * 100.0 / ((c.fp + c.tn) as f64)
+        };
+        c.tpr_pct = (tpr * 100.0).round() / 100.0;
+        c.fpr_pct = (fpr * 100.0).round() / 100.0;
+        c.youden_j_pct = ((tpr - fpr) * 100.0).round() / 100.0;
+        tp += c.tp;
+        fp += c.fp;
+        tn += c.tn;
+        fn_c += c.fn_count;
+        categories.push(c);
+    }
+
+    let overall_tpr = if tp + fn_c == 0 {
+        0.0
+    } else {
+        (tp as f64) * 100.0 / ((tp + fn_c) as f64)
+    };
+    let overall_fpr = if fp + tn == 0 {
+        0.0
+    } else {
+        (fp as f64) * 100.0 / ((fp + tn) as f64)
+    };
+    let overall_prec = if tp + fp == 0 {
+        100.0
+    } else {
+        (tp as f64) * 100.0 / ((tp + fp) as f64)
+    };
+    let peak_rss_mb = (current_process_rss_bytes() as f64) / (1024.0 * 1024.0);
+
+    Some(OwaspBenchmarkReceipt {
+        total_evaluated,
+        total_tp: tp,
+        total_fp: fp,
+        total_tn: tn,
+        total_fn: fn_c,
+        overall_tpr_pct: (overall_tpr * 100.0).round() / 100.0,
+        overall_fpr_pct: (overall_fpr * 100.0).round() / 100.0,
+        overall_youden_j_pct: ((overall_tpr - overall_fpr) * 100.0).round() / 100.0,
+        overall_precision_pct: (overall_prec * 100.0).round() / 100.0,
+        total_smt_vetoes,
+        peak_rss_mb: (peak_rss_mb * 100.0).round() / 100.0,
+        elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        categories,
+    })
+}

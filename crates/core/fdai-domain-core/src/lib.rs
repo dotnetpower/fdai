@@ -1,3 +1,4 @@
+pub mod code_security_hot_ontology;
 pub mod chat_focus_grounding;
 pub mod code_security_enterprise;
 pub mod code_security_rules;

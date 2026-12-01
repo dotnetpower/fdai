@@ -599,7 +599,7 @@
         set("ovCostTrendTitle", collectorUp
           ? `실측 비용 분석 실행 ${fmtNum(sum.total_runs)}회`
           : `관측 리소스 그룹 분포 (${groups.length}개 스코프 · ${fmtNum(rgTotal)}개 리소스)`);
-        set("ovCostObserved", collectorUp ? `${fmtNum(sum.observation_count)}건` : "미수집");
+        set("ovCostObserved", collectorUp ? `${fmtNum(sum.observation_count)}건` : "미측정 (통화 미수집)");
         set("ovCostForecast", collectorUp ? `${fmtNum(sum.budget_count)}개 예산` : `${fmtNum(rgTotal)}개 (${groups.length}그룹)`);
         set("ovCostCandidate", collectorUp ? `${fmtNum(sum.recommendation_count)}건` : `${fmtUsd(llmRef.cost_usd)} (${fmtNum(llmRef.invocations)}회)`);
         set("ovCostVerified", collectorUp ? `${fmtNum(sum.completed_runs)}건` : `${fmtNum(sum.total_runs)}회 (${statusKo})`);
@@ -873,6 +873,7 @@
             ["status", "상태"],
           ].forEach(([key, h]) => {
             const th = createEl("th", "", h);
+            th.setAttribute("scope", "col");
             th.setAttribute("data-sort-key", key);
             htr.appendChild(th);
           });
@@ -1016,6 +1017,37 @@
         );
         set("ovLlmKpiT0", fmtPct(data.t0_share_pct));
         set("ovLlmKpiCost", data.daily_estimated_cost_usd != null ? `${fmtUsd(data.daily_estimated_cost_usd)} / 일` : "미수집");
+        const budgetWarnBadge = document.getElementById("ovLlmBudgetWarnBadge");
+        if (budgetWarnBadge) {
+          const dailyCost = typeof data.daily_estimated_cost_usd === "number" ? data.daily_estimated_cost_usd : null;
+          const dailyCap = typeof data.daily_budget_usd === "number" && data.daily_budget_usd > 0 ? data.daily_budget_usd : 50;
+          if (dailyCost === null) {
+            setBadgeWithDot(budgetWarnBadge, "cs-badge", "예산 미측정");
+          } else {
+            const pct = (dailyCost / dailyCap) * 100;
+            if (pct >= 85) {
+              setBadgeWithDot(budgetWarnBadge, "cs-badge tone-sec", `예산 임박 (${pct.toFixed(0)}%)`);
+              /* W7-028: Notify & link War Room when LLM daily cost exceeds 85% threshold */
+              const llmAlertSig = `llm:${activeLlmRange}:${pct.toFixed(0)}`;
+              if (window.__ovLastLlmBudgetAlertSig !== llmAlertSig) {
+                window.__ovLastLlmBudgetAlertSig = llmAlertSig;
+                if (window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
+                  window.fdaiNotifications.push({
+                    title: `AI 모델 일일 예산 임계 초과 (${pct.toFixed(0)}%)`,
+                    body: `일평균 추정 비용 ${fmtUsd(dailyCost)} / 상한 ${fmtUsd(dailyCap)} (${activeLlmRange})`,
+                    tone: "sec",
+                    href: "/overview/llm-cost",
+                  });
+                }
+                if (typeof window.fdaiPushActivity === "function") {
+                  window.fdaiPushActivity("AI 모델 예산 임계 경고", `${pct.toFixed(0)}% (${fmtUsd(dailyCost)})`, "/overview/llm-cost");
+                }
+              }
+            }
+            else if (pct >= 65) setBadgeWithDot(budgetWarnBadge, "cs-badge tone-sre", `예산 주의 (${pct.toFixed(0)}%)`);
+            else setBadgeWithDot(budgetWarnBadge, "cs-badge tone-live", `예산 정상 (${pct.toFixed(0)}%)`);
+          }
+        }
         set("ovLlmKpiCache", data.prompt_cache_hit_rate != null ? fmtPct(data.prompt_cache_hit_rate) : "미수집");
         const fallbackEl = sec.querySelector(".ov-fin-metrics .ov-fin-metric:nth-child(4) strong");
         if (fallbackEl) {
@@ -1035,6 +1067,14 @@
           bar.style.width = isMeasured && v > 0 ? `${Math.min(100, Math.max(2, v))}%` : "0%";
           const rail = bar.closest(".ov-bar-rail");
           if (rail) rail.classList.toggle("cs-track-unmeasured", !isMeasured);
+          const distBlock = bar.closest(".ov-dist-block");
+          if (distBlock) {
+            const tierTag = i === 0 ? "T0" : i === 1 ? "T1" : "T2";
+            distBlock.setAttribute("data-ut-val", isMeasured ? `${v.toFixed(1)}%` : "미측정");
+            distBlock.setAttribute("data-ut-body", isMeasured
+              ? `${tierTag} 계층이 전체 AI 호출의 ${v.toFixed(1)}%를 차지합니다 (${ovPeriodLabelKo(activeLlmRange)}).`
+              : `${tierTag} 계층 비중이 아직 측정되지 않았습니다.`);
+          }
         });
 
         const scopeLabels = sec.querySelectorAll("aside .ov-inspector-card:nth-child(2) .insp-kv > span");
@@ -1174,6 +1214,7 @@
           const t0Tr = document.createElement("tr");
           t0Tr.tabIndex = 0;
           t0Tr.setAttribute("data-row-tone", "live");
+          t0Tr.setAttribute("data-llm-tier", "T0");
           const t0NameTd = createEl("td", "cell-strong");
           const t0Span = createEl("span", "ov-icon-row");
           const t0Ico = createEl("img", "ov-az-ico");
@@ -1225,6 +1266,7 @@
             const tr = document.createElement("tr");
             tr.tabIndex = 0;
             tr.setAttribute("data-row-tone", isT2 ? "human" : "live");
+            tr.setAttribute("data-llm-tier", isT2 ? "T2" : "T1");
             const tdName = createEl("td", "cell-strong");
             const span = createEl("span", "ov-icon-row");
             const ico = createEl("img", "ov-az-ico");
@@ -1281,7 +1323,15 @@
           emptyTr.appendChild(emptyTd);
           frag.appendChild(emptyTr);
           tbody.replaceChildren(frag);
-          window.fdaiV4Table?.initSortable(document.getElementById("tbl-llm-models"));
+          const llmTbl = document.getElementById("tbl-llm-models");
+          window.fdaiV4Table?.initSortable(llmTbl);
+          if (llmTbl && typeof window.fdaiAttachColumnPicker === "function") {
+            window.fdaiAttachColumnPicker(llmTbl, "overview:llm-models");
+          }
+          const llmQ = (document.querySelector('[data-table-search="tbl-llm-models"]')?.value || "").trim();
+          if (llmQ && typeof window.fdaiHighlightText === "function") {
+            window.fdaiHighlightText(tbody, llmQ);
+          }
         }
         applyDeepLinkSelection("llm-cost", { fromHydration: true });
       }

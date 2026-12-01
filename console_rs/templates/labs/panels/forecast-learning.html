@@ -7,8 +7,32 @@
                     <p class="card-desc">점선 대각선은 이상적 정확도 기준선, 실선은 실측 적중 비율입니다. 표본이 부족한 구간은 0으로 추정하지 않고 점선으로 분리합니다.</p>
                   </div>
                   <div class="toolbar-inline">
-                    <span class="sl-icon-pair"><img class="agent-ico" src="/agent-icons/freyr.svg" alt=""><span class="cell-muted" style="font-size:12px">Freyr</span></span>
+                    <span class="sl-icon-pair"><img class="agent-ico" src="/agent-icons/freyr.svg" alt="" loading="lazy" decoding="async"><span class="cell-muted" style="font-size:12px">Freyr</span></span>
                     <span class="cs-badge tone-neutral" id="slForecastCalBadge"><span class="cs-dot"></span>미측정</span>
+                  </div>
+                </div>
+                <div class="sl-panel-toolbar sl-fc-filter-bar" role="group" aria-label="예측 학습 기간 및 모델 필터">
+                  <div class="toolbar-inline">
+                    <label class="sl-inline-filter-label" for="slForecastPeriodFilter">기간</label>
+                    <select class="cs-select sl-fc-select" id="slForecastPeriodFilter" aria-label="예측 학습 조회 기간">
+                      <option value="7d">최근 7일</option>
+                      <option value="14d" selected>최근 14일</option>
+                      <option value="30d">최근 30일</option>
+                    </select>
+                    <label class="sl-inline-filter-label" for="slForecastModelFilter">모델 · 구간</label>
+                    <select class="cs-select sl-fc-select" id="slForecastModelFilter" aria-label="예측 모델 또는 검증 구간 필터">
+                      <option value="all">전체 모델 · 구간</option>
+                    </select>
+                    <input type="search" class="cs-input sl-fc-search" id="slForecastMetricsSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="지표 · 모델 검색..." aria-label="학습 지표 모델 및 구간 검색">
+                    <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slForecastFilterResetBtn" hidden>필터 초기화</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsColPickerBtn" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsCsvBtn">CSV 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsJsonlBtn">JSONL 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastChecklistBtn">드리프트 점검 등록</button>
+                  </div>
+                  <div class="toolbar-inline">
+                    <span class="cell-mono cell-muted ag-meta-chip" id="slForecastLatencyChip">처리 지연: 미측정</span>
+                    <span class="cell-muted" id="slForecastFilterStatus" style="font-size:12px">미측정 구간은 0으로 대체하지 않고 미측정으로 표기합니다.</span>
                   </div>
                 </div>
                 <div class="sl-legend-row" style="margin-bottom:6px">
@@ -40,6 +64,22 @@
                   <text x="544" y="212" text-anchor="middle">1.0</text>
                 </svg>
                 <div class="hm-readout" id="slCalReadout">보정 데이터를 불러오는 중입니다...</div>
+                <div class="table-wrap sl-fc-metrics-wrap">
+                  <table class="cs-table" id="slForecastMetricsTable" aria-label="예측 모델 학습 구간별 정확도 지표">
+                    <thead>
+                      <tr>
+                        <th scope="col" data-sortable="text" aria-sort="none" tabindex="0">검증 구간 · 모델</th>
+                        <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">표본 수</th>
+                        <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">통과 수</th>
+                        <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">적중률</th>
+                        <th scope="col" data-sortable="text" aria-sort="none" tabindex="0">측정 상태</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr><td colspan="5" class="cell-muted">학습 지표 표를 불러오는 중입니다...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
               <aside class="insp-card cs-sticky-aside" id="slForecastInspector" data-no-float-open="true">
                 <div class="card-head">

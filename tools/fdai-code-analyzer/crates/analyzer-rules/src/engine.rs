@@ -18,6 +18,14 @@ use analyzer_edb::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::compliance::{
+    find_matching_suppression, lookup_cwe_meta, parse_audited_inline_suppression,
+    InlineSuppressionDirective, SuppressedFindingRecord,
+};
+use crate::hot_monitor::{
+    apply_tot_resweep_outcome, evaluate_finding_hot_meta, summarize_report_hot, FindingHotMeta,
+    ReportHotSummary,
+};
 use crate::mad_loader::MadCatalog;
 use crate::smt_veto::{is_node_chain_feasible, SmtVerdict};
 
@@ -42,7 +50,7 @@ pub struct FindingStep {
     pub snippet: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnalyzerFinding {
     pub finding_id: String,
     pub path_id: String,
@@ -56,6 +64,16 @@ pub struct AnalyzerFinding {
     pub col: u32,
     pub message: String,
     pub steps: Vec<FindingStep>,
+    #[serde(default)]
+    pub owasp_top10: String,
+    #[serde(default)]
+    pub cwe_top25_rank: Option<u8>,
+    #[serde(default)]
+    pub fix_summary: String,
+    #[serde(default)]
+    pub fix_example: String,
+    #[serde(default)]
+    pub hot_meta: FindingHotMeta,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -66,6 +84,10 @@ pub struct AnalysisReport {
     pub total_edges: usize,
     pub total_functions: usize,
     pub findings: Vec<AnalyzerFinding>,
+    #[serde(default)]
+    pub suppressed_findings: Vec<SuppressedFindingRecord>,
+    #[serde(default)]
+    pub hot_summary: ReportHotSummary,
     pub vetoed_by_smt_count: usize,
     pub stage1_pruned_avg_pct: f64,
     pub summary_cache_hits: usize,
@@ -73,6 +95,103 @@ pub struct AnalysisReport {
     pub peak_rss_bytes: u64,
     pub elapsed_ms: f64,
     pub coverage_limits: Vec<CoverageLimit>,
+}
+
+fn enrich_finding_compliance_with_edb(
+    f: &mut AnalyzerFinding,
+    edb: &CodeEdb,
+    fn_sanitizer_presence: &BTreeSet<u32>,
+    fn_node_counts: &std::collections::BTreeMap<u32, usize>,
+) {
+    if let Some(meta) = lookup_cwe_meta(&f.cwe_id) {
+        f.owasp_top10 = meta.owasp_top10.to_owned();
+        f.cwe_top25_rank = meta.cwe_top25_rank;
+        f.fix_summary = meta.fix_summary.to_owned();
+        f.fix_example = meta.fix_example.to_owned();
+    }
+    let smt_checked = f.steps.len() >= 2;
+    let initial = evaluate_finding_hot_meta(
+        &f.finding_id,
+        &f.cwe_id,
+        &f.severity,
+        f.steps.len(),
+        smt_checked,
+        !f.owasp_top10.is_empty(),
+        1,
+    );
+    // Real Adaptive ToT 2nd-Sweep EDB Cross-Verification:
+    // Inspect the finding's enclosing function in EDB for corroborating dataflow density
+    // OR a competing sanitizer call (which triggers Subtractive-Only confidence downgrade).
+    f.hot_meta = if initial.tot_active {
+        let sink_enclosing_fn = f
+            .steps
+            .last()
+            .and_then(|st| edb.nodes.get(st.node_id as usize))
+            .map(|n| n.enclosing_fn)
+            .unwrap_or(0);
+        let competing_sanitizer = sink_enclosing_fn != 0 && fn_sanitizer_presence.contains(&sink_enclosing_fn);
+        let fn_density = fn_node_counts.get(&sink_enclosing_fn).copied().unwrap_or(0);
+        let extra_edges = usize::from(fn_density >= 3) + usize::from(!f.owasp_top10.is_empty());
+        apply_tot_resweep_outcome(
+            initial,
+            extra_edges,
+            competing_sanitizer,
+            2,
+        )
+    } else {
+        initial
+    };
+}
+
+/// Applies Fail-Closed audited inline suppressions (`fdai-ignore: <rule-id|*> reason=<justification>`)
+/// from a map of `file_path -> source_text`. Suppressions without an explicit `reason=` (>= 6 chars)
+/// are ignored so vulnerabilities cannot be silently muted.
+pub fn apply_audited_suppressions(
+    report: &mut AnalysisReport,
+    file_sources: &std::collections::BTreeMap<String, String>,
+) {
+    if file_sources.is_empty() || report.findings.is_empty() {
+        return;
+    }
+    let mut directives_by_file: std::collections::BTreeMap<&str, Vec<InlineSuppressionDirective>> =
+        std::collections::BTreeMap::new();
+    for (path, src) in file_sources {
+        let mut dirs = Vec::new();
+        for (idx, line) in src.lines().enumerate() {
+            if line.to_ascii_lowercase().contains("fdai-ignore:") {
+                let line_no = u32::try_from(idx + 1).unwrap_or(1);
+                if let Some(d) = parse_audited_inline_suppression(line, line_no) {
+                    dirs.push(d);
+                }
+            }
+        }
+        if !dirs.is_empty() {
+            directives_by_file.insert(path.as_str(), dirs);
+        }
+    }
+    if directives_by_file.is_empty() {
+        return;
+    }
+
+    let mut retained = Vec::with_capacity(report.findings.len());
+    for f in report.findings.drain(..) {
+        if let Some(dirs) = directives_by_file.get(f.file.as_str()) {
+            if let Some(matched) = find_matching_suppression(dirs, &f.rule_id, f.line) {
+                report.suppressed_findings.push(SuppressedFindingRecord {
+                    finding_id: f.finding_id,
+                    rule_id: f.rule_id,
+                    cwe_id: f.cwe_id,
+                    file: f.file,
+                    line: f.line,
+                    reason: matched.reason.clone(),
+                    kind: String::from("inSource"),
+                });
+                continue;
+            }
+        }
+        retained.push(f);
+    }
+    report.findings = retained;
 }
 
 /// Default CodeQL-parity CWE Top 25 dataflow rule pack.
@@ -183,6 +302,70 @@ pub fn default_flow_rules() -> Vec<FlowRuleSpec> {
             mad_sink_kind: String::from("open-redirect"),
             sanitizer_context: String::from("ssrf"),
         },
+        FlowRuleSpec {
+            rule_id: String::from("fdai-ql/prototype-pollution"),
+            cwe_id: String::from("CWE-1321"),
+            title: String::from("Prototype pollution or unsafe object merge from untrusted input"),
+            severity: String::from("error"),
+            mad_sink_kind: String::from("prototype-pollution"),
+            sanitizer_context: String::from("proto"),
+        },
+        FlowRuleSpec {
+            rule_id: String::from("fdai-ql/nosql-injection"),
+            cwe_id: String::from("CWE-943"),
+            title: String::from("NoSQL query constructed from untrusted user input"),
+            severity: String::from("error"),
+            mad_sink_kind: String::from("nosql-injection"),
+            sanitizer_context: String::from("nosql"),
+        },
+        FlowRuleSpec {
+            rule_id: String::from("fdai-ql/ssti"),
+            cwe_id: String::from("CWE-1336"),
+            title: String::from("Server-Side Template Injection (SSTI) from untrusted input"),
+            severity: String::from("error"),
+            mad_sink_kind: String::from("ssti"),
+            sanitizer_context: String::from("xss"),
+        },
+        FlowRuleSpec {
+            rule_id: String::from("fdai-ql/expression-language-injection"),
+            cwe_id: String::from("CWE-917"),
+            title: String::from("Expression Language (SpEL/OGNL/MVEL) injection from untrusted input"),
+            severity: String::from("error"),
+            mad_sink_kind: String::from("el-injection"),
+            sanitizer_context: String::from("eval"),
+        },
+        FlowRuleSpec {
+            rule_id: String::from("fdai-ql/unrestricted-file-upload"),
+            cwe_id: String::from("CWE-434"),
+            title: String::from("Unrestricted file upload using untrusted filename or path"),
+            severity: String::from("error"),
+            mad_sink_kind: String::from("file-upload"),
+            sanitizer_context: String::from("path"),
+        },
+        FlowRuleSpec {
+            rule_id: String::from("fdai-ql/mass-assignment"),
+            cwe_id: String::from("CWE-915"),
+            title: String::from("Mass assignment of raw untrusted request payload into ORM model"),
+            severity: String::from("warning"),
+            mad_sink_kind: String::from("mass-assignment"),
+            sanitizer_context: String::from("sql"),
+        },
+        FlowRuleSpec {
+            rule_id: String::from("fdai-ql/llm-prompt-injection"),
+            cwe_id: String::from("CWE-74"),
+            title: String::from("OWASP LLM01: Untrusted user input flows into LLM prompt/completion API"),
+            severity: String::from("error"),
+            mad_sink_kind: String::from("llm-prompt-injection"),
+            sanitizer_context: String::from("llm"),
+        },
+        FlowRuleSpec {
+            rule_id: String::from("fdai-ql/http-header-crlf-injection"),
+            cwe_id: String::from("CWE-113"),
+            title: String::from("HTTP header/CRLF response-splitting injection from untrusted input"),
+            severity: String::from("error"),
+            mad_sink_kind: String::from("crlf-header-injection"),
+            sanitizer_context: String::from("header"),
+        },
     ]
 }
 
@@ -215,8 +398,24 @@ fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
     out
 }
 
-fn collect_sinks(edb: &CodeEdb, mad: &MadCatalog, sink_kind: &str) -> Vec<u32> {
-    let mut out = Vec::new();
+/// Single-pass CallSite sink indexer: scans `edb.nodes` ONCE for all flow rules instead of
+/// scanning the full EDB 14 separate times (one per FlowRuleSpec).
+fn collect_all_sinks_single_pass<'a>(
+    edb: &CodeEdb,
+    mad: &MadCatalog,
+    rules: &'a [FlowRuleSpec],
+) -> std::collections::BTreeMap<&'a str, Vec<u32>> {
+    let unique_kinds: Vec<&'a str> = {
+        let mut s = BTreeSet::new();
+        let mut v = Vec::with_capacity(rules.len());
+        for r in rules {
+            if s.insert(r.mad_sink_kind.as_str()) {
+                v.push(r.mad_sink_kind.as_str());
+            }
+        }
+        v
+    };
+    let mut by_kind: std::collections::BTreeMap<&'a str, Vec<u32>> = std::collections::BTreeMap::new();
     for node in &edb.nodes {
         if node.kind != NodeKind::CallSite {
             continue;
@@ -224,13 +423,17 @@ fn collect_sinks(edb: &CodeEdb, mad: &MadCatalog, sink_kind: &str) -> Vec<u32> {
         let name = edb.sym(node.name);
         let qual = edb.sym(node.qual_name);
         let snip = edb.sym(node.code_snippet);
-        if mad.matches_sink(sink_kind, name, qual, snip) {
-            out.push(node.id);
+        for &kind in &unique_kinds {
+            if mad.matches_sink(kind, name, qual, snip) {
+                by_kind.entry(kind).or_default().push(node.id);
+            }
         }
     }
-    out.sort_unstable();
-    out.dedup();
-    out
+    for list in by_kind.values_mut() {
+        list.sort_unstable();
+        list.dedup();
+    }
+    by_kind
 }
 
 /// Detects classic exponential-backtracking nested quantifiers like `(a+)+`, `(.+)*`, `(.*a){2,}`.
@@ -315,6 +518,24 @@ fn push_structural_finding(
     );
     let finding_id = format!("fdai:{}", &sha256_hex(path_id.as_bytes())[..16]);
     if seen_ids.insert(finding_id.clone()) {
+        let mut step = node_to_step(edb, node.id, "sink", "ide_const");
+        if rule_id == "fdai-ql/hardcoded-secret-literal"
+            || rule_id == "fdai-ql/k8s-plaintext-env-secret"
+            || rule_id == "fdai-ql/gha-secret-echo-leak"
+            || rule_id == "fdai-ql/secret-azure-storage-or-sas"
+            || rule_id == "fdai-ql/secret-saas-ai-token-literal"
+            || rule_id == "fdai-ql/sc-npmrc-hardcoded-token"
+            || rule_id == "fdai-ql/sc-nuget-cleartext-password"
+            || rule_id == "fdai-ql/sc-ci-token-echo-leak"
+            || rule_id == "fdai-ql/mlops-databricks-token-literal"
+            || rule_id == "fdai-ql/sc-private-key-mnemonic-literal"
+            || rule_id == "fdai-ql/iam-hardcoded-client-secret"
+            || rule_id == "fdai-ql/obs-siem-token-literal"
+            || rule_id == "fdai-ql/vault-dev-mode-or-token-literal"
+            || rule_id == "fdai-ql/prov-signing-key-in-repo"
+        {
+            step.snippet = String::from("***REDACTED_SECRET_LITERAL***");
+        }
         findings.push(AnalyzerFinding {
             finding_id,
             path_id,
@@ -327,7 +548,12 @@ fn push_structural_finding(
             line: node.span.start_line.max(1),
             col: node.span.start_col.max(1),
             message: format!("{title} ({cwe_id})"),
-            steps: vec![node_to_step(edb, node.id, "sink", "ide_const")],
+            steps: vec![step],
+            owasp_top10: String::new(),
+            cwe_top25_rank: None,
+            fix_summary: String::new(),
+            fix_example: String::new(),
+            hot_meta: FindingHotMeta::default(),
         });
     }
 }
@@ -384,9 +610,16 @@ pub fn analyze_edb_with_rules(
         .map(|n| n.id)
         .collect();
 
-    // 1. Interprocedural DataFlow / TaintTracking rules (Stage 1 -> Stage 2 IFDS -> Stage 3 SMT Veto)
+    // 1. Interprocedural DataFlow / TaintTracking rules (Single-Pass Sink Index -> Stage 1 -> IFDS -> SMT Veto)
+    let sinks_by_kind = if sources.is_empty() {
+        std::collections::BTreeMap::new()
+    } else {
+        collect_all_sinks_single_pass(edb, mad, rules)
+    };
     for rule in rules {
-        let sinks = collect_sinks(edb, mad, &rule.mad_sink_kind);
+        let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) else {
+            continue;
+        };
         if sources.is_empty() || sinks.is_empty() {
             continue;
         }
@@ -394,7 +627,7 @@ pub fn analyze_edb_with_rules(
             rule_id: rule.rule_id.clone(),
             sanitizer_context: rule.sanitizer_context.clone(),
             sources: sources.clone(),
-            sinks,
+            sinks: sinks.clone(),
             barriers: neutral_barriers.clone(),
             use_stage1_pruning: true,
         };
@@ -461,6 +694,11 @@ pub fn analyze_edb_with_rules(
                         edb.sym(sink_n.name)
                     ),
                     steps,
+                    owasp_top10: String::new(),
+                    cwe_top25_rank: None,
+                    fix_summary: String::new(),
+                    fix_example: String::new(),
+                    hot_meta: FindingHotMeta::default(),
                 });
             }
         }
@@ -514,27 +752,65 @@ pub fn analyze_edb_with_rules(
                     node_to_step(edb, edge.src, "alloc", "alloc"),
                     node_to_step(edb, edge.dst, "sink", "use_after"),
                 ],
+                owasp_top10: String::new(),
+                cwe_top25_rank: None,
+                fix_summary: String::new(),
+                fix_example: String::new(),
+                hot_meta: FindingHotMeta::default(),
             });
         }
     }
 
-    // 3. Interval Abstract Interpretation (Division by provable invariant-zero CWE-369) & Structural checks
-    // Sound join: only variables whose EVERY definition in the function has interval [0..=0]
-    // and never get mutated (`+=`, `-=`, `= non_zero`) remain provably zero.
+    // 3. Single-pass pre-indexing: invariant-zero defs, per-function `setSecure(true)` cookie index (eliminates O(N^2)),
+    // per-function sanitizer presence, and node density for real ToT 2nd-sweep EDB cross-verification.
     let mut def_counts: std::collections::BTreeMap<(u32, String), (usize, usize)> =
         std::collections::BTreeMap::new();
+    let mut fn_has_secure_cookie: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_has_null_check: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_has_ptr_deref: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_has_owner_check: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_has_exists_check: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_sanitizer_presence: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_node_counts: std::collections::BTreeMap<u32, usize> =
+        std::collections::BTreeMap::new();
     for n in &edb.nodes {
-        let name = edb.sym(n.name);
-        if name.is_empty() {
-            continue;
+        if n.enclosing_fn != 0 {
+            *fn_node_counts.entry(n.enclosing_fn).or_insert(0) += 1;
+        }
+        if !n.sanitizer_domains.is_empty() && n.enclosing_fn != 0 {
+            fn_sanitizer_presence.insert(n.enclosing_fn);
         }
         let snip = edb.sym(n.code_snippet);
-        let key = (n.enclosing_fn, name.to_owned());
+        if snip.contains("setSecure(true)") || snip.contains("setsecure(true)") {
+            fn_has_secure_cookie.insert(n.enclosing_fn);
+        }
+        if snip.contains("== NULL") || snip.contains("!= NULL") || snip.contains("if (!") || snip.contains("== nullptr") {
+            fn_has_null_check.insert(n.enclosing_fn);
+        }
+        if n.language == Language::CCpp
+            && (snip.contains("->")
+                || snip.contains("memcpy(")
+                || snip.contains("strcpy(")
+                || snip.contains("memset(")
+                || (snip.contains('[') && snip.contains(']') && !snip.contains("char ")))
+        {
+            fn_has_ptr_deref.insert(n.enclosing_fn);
+        }
+        if snip.contains("owner_id") || snip.contains("current_user") || snip.contains("tenant_id") || snip.contains("user_id ==") {
+            fn_has_owner_check.insert(n.enclosing_fn);
+        }
+        if snip.contains("os.path.exists(") || snip.contains("fs.existsSync(") {
+            fn_has_exists_check.insert(n.enclosing_fn);
+        }
         if n.kind == NodeKind::Var {
-            let entry = def_counts.entry(key).or_insert((0, 0));
-            entry.0 += 1;
-            if n.int_range == Some((0, 0)) && !snip.contains("+=") && !snip.contains("-=") {
-                entry.1 += 1;
+            let name = edb.sym(n.name);
+            if !name.is_empty() {
+                let key = (n.enclosing_fn, name.to_owned());
+                let entry = def_counts.entry(key).or_insert((0, 0));
+                entry.0 += 1;
+                if n.int_range == Some((0, 0)) && !snip.contains("+=") && !snip.contains("-=") {
+                    entry.1 += 1;
+                }
             }
         }
     }
@@ -545,66 +821,232 @@ pub fn analyze_edb_with_rules(
 
     for node in &edb.nodes {
         let snip = edb.sym(node.code_snippet);
-        let lower = snip.to_ascii_lowercase();
+        // Fast skip for trivial non-structural node kinds when no zero-div candidates exist.
+        if zero_vars.is_empty()
+            && !matches!(
+                node.kind,
+                NodeKind::CallSite
+                    | NodeKind::IacResource
+                    | NodeKind::Var
+                    | NodeKind::Expr
+                    | NodeKind::AllocSite
+                    | NodeKind::FieldAccess
+                    | NodeKind::Return
+            )
+        {
+            continue;
+        }
 
-        // Division by provable invariant-zero (ignoring string/URL literals, float casts, and explicit `denom > 0` / `denom != 0` guards)
-        if let Some((lhs_div, rhs)) = snip.split_once(" / ") {
-            let denom = rhs
-                .trim()
-                .trim_end_matches(';')
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .next()
-                .unwrap_or("");
-            let is_float_div = node.language == Language::TypeScript
-                || lhs_div.contains("as f64")
-                || lhs_div.contains("as f32")
-                || rhs.contains("as f64")
-                || rhs.contains("as f32");
-            let has_inline_nonzero_guard = !denom.is_empty()
-                && (snip.contains(&format!("{denom} > 0"))
-                    || snip.contains(&format!("{denom} != 0"))
-                    || snip.contains(&format!("{denom} >= 1"))
-                    || node.active_guards.iter().any(|&g| {
-                        let gs = edb.sym(g);
-                        gs.contains(&format!("{denom} > 0"))
-                            || gs.contains(&format!("{denom} != 0"))
-                            || gs.contains(&format!("{denom} >= 1"))
-                    }));
-            if !denom.is_empty()
-                && !is_float_div
-                && zero_vars.contains(&(node.enclosing_fn, denom.to_owned()))
-            {
-                if has_inline_nonzero_guard
-                    || matches!(is_node_chain_feasible(edb, &[node.id]), SmtVerdict::Unsat { .. })
+        // Division by provable invariant-zero (guarded by `!zero_vars.is_empty()` to avoid hot-path allocations!)
+        if !zero_vars.is_empty() {
+            if let Some((lhs_div, rhs)) = snip.split_once(" / ") {
+                let denom = rhs
+                    .trim()
+                    .trim_end_matches(';')
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or("");
+                let is_float_div = node.language == Language::TypeScript
+                    || lhs_div.contains("as f64")
+                    || lhs_div.contains("as f32")
+                    || rhs.contains("as f64")
+                    || rhs.contains("as f32");
+                if !denom.is_empty()
+                    && !is_float_div
+                    && zero_vars.contains(&(node.enclosing_fn, denom.to_owned()))
                 {
-                    vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
-                } else {
-                    let path_id = format!(
-                        "path:{}",
-                        sha256_hex(format!("fdai-ql/div-by-zero|{}", node.id).as_bytes())
-                    );
-                    let finding_id = format!("fdai:{}", &sha256_hex(path_id.as_bytes())[..16]);
-                    if seen_ids.insert(finding_id.clone()) {
-                        findings.push(AnalyzerFinding {
-                            finding_id,
-                            path_id,
-                            rule_id: String::from("fdai-ql/div-by-zero"),
-                            cwe_id: String::from("CWE-369"),
-                            title: String::from("Division by provably zero variable"),
-                            severity: String::from("error"),
-                            language: node.language.as_str().to_owned(),
-                            file: edb.sym(node.span.file_id).to_owned(),
-                            line: node.span.start_line.max(1),
-                            col: node.span.start_col.max(1),
-                            message: format!(
-                                "Division by '{denom}' whose abstract interval is [0..=0] (CWE-369)"
-                            ),
-                            steps: vec![node_to_step(edb, node.id, "sink", "interval_zero")],
+                    let has_inline_nonzero_guard = snip.contains(&format!("{denom} > 0"))
+                        || snip.contains(&format!("{denom} != 0"))
+                        || snip.contains(&format!("{denom} >= 1"))
+                        || node.active_guards.iter().any(|&g| {
+                            let gs = edb.sym(g);
+                            gs.contains(&format!("{denom} > 0"))
+                                || gs.contains(&format!("{denom} != 0"))
+                                || gs.contains(&format!("{denom} >= 1"))
                         });
+                    if has_inline_nonzero_guard
+                        || matches!(is_node_chain_feasible(edb, &[node.id]), SmtVerdict::Unsat { .. })
+                    {
+                        vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
+                    } else {
+                        let path_id = format!(
+                            "path:{}",
+                            sha256_hex(format!("fdai-ql/div-by-zero|{}", node.id).as_bytes())
+                        );
+                        let finding_id = format!("fdai:{}", &sha256_hex(path_id.as_bytes())[..16]);
+                        if seen_ids.insert(finding_id.clone()) {
+                            findings.push(AnalyzerFinding {
+                                finding_id,
+                                path_id,
+                                rule_id: String::from("fdai-ql/div-by-zero"),
+                                cwe_id: String::from("CWE-369"),
+                                title: String::from("Division by provably zero variable"),
+                                severity: String::from("error"),
+                                language: node.language.as_str().to_owned(),
+                                file: edb.sym(node.span.file_id).to_owned(),
+                                line: node.span.start_line.max(1),
+                                col: node.span.start_col.max(1),
+                                message: format!(
+                                    "Division by '{denom}' whose abstract interval is [0..=0] (CWE-369)"
+                                ),
+                                steps: vec![node_to_step(edb, node.id, "sink", "interval_zero")],
+                                owasp_top10: String::new(),
+                                cwe_top25_rank: None,
+                                fix_summary: String::new(),
+                                fix_example: String::new(),
+                                hot_meta: FindingHotMeta::default(),
+                            });
+                        }
                     }
                 }
             }
         }
+
+        // Skip lowercase heap allocation on Var/Expr nodes that have none of the target tokens.
+        if matches!(node.kind, NodeKind::Var | NodeKind::Expr)
+            && !snip.contains("==")
+            && !snip.contains("__all__")
+            && !snip.contains("TLS_REJECT")
+            && !snip.contains("tls_reject")
+            && !snip.contains("TypeNameHandling")
+            && !snip.contains("malloc(")
+            && !snip.contains("calloc(")
+            && !snip.contains("get_unchecked")
+            && !snip.contains("set_len(")
+            && !snip.contains("from_raw_parts_mut")
+            && !snip.contains("AKIA")
+            && !snip.contains("sk-ant-")
+            && !snip.contains("sk-proj-")
+            && !snip.contains("sk_live_")
+            && !snip.contains("ghp_")
+            && !snip.contains("github_pat_")
+            && !snip.contains("PRIVATE KEY")
+            && !snip.contains("system_prompt")
+            && !snip.contains("system_instruction")
+            && !snip.contains("SYSTEM_PROMPT")
+            && !snip.contains("nodeIntegration")
+            && !snip.contains("contextIsolation")
+            && !snip.contains("webSecurity")
+            && !snip.contains("outerHTML")
+            && !snip.contains("v-html")
+            && !snip.contains("check_hostname")
+            && !snip.contains("InsecureSkipVerify")
+            && !snip.contains("rejectUnauthorized")
+            && !snip.contains("ignoreExpiration")
+            && !snip.contains("verify_signature")
+            && !snip.contains("verify_exp")
+            && !snip.contains("x-admin")
+            && !snip.contains("x-role")
+            && !snip.contains("isAdmin")
+            && !snip.contains("allow_pickle")
+            && !snip.contains("trust_remote_code")
+            && !snip.contains("safe_mode")
+            && !snip.contains("auto_approve")
+            && !snip.contains("human_approval")
+            && !snip.contains("grounding")
+            && !snip.contains("verify_citations")
+            && !snip.contains("__dict__")
+            && !snip.contains("rate_limit")
+            && !snip.contains("rateLimit")
+            && !snip.contains("idempotency")
+            && !snip.contains("CheckOrigin")
+            && !snip.contains("verifyClient")
+            && !snip.contains("PKCS1v15")
+            && !snip.contains("PROTOCOL_TLS")
+            && !snip.contains("VersionTLS")
+            && !snip.contains("169.254.")
+            && !snip.contains("xoxb-")
+            && !snip.contains("xoxp-")
+            && !snip.contains("hf_")
+            && !snip.contains("AIzaSy")
+            && !snip.contains("AccountKey=")
+            && !snip.contains("sig=")
+            && !snip.contains("redirect_uri")
+            && !snip.contains("NSAllowsArbitraryLoads")
+            && !snip.contains("kSecAttrAccessibleAlways")
+            && !snip.contains("dangerouslyAllowSVG")
+            && !snip.contains("NEXT_PUBLIC_")
+            && !snip.contains("wantAssertionsSigned")
+            && !snip.contains("allowBatchedHttpRequests")
+            && !snip.contains("$where")
+            && !snip.contains("iamRoleStatements")
+            && !snip.contains("authLevel")
+            && !snip.contains("cmdclass")
+            && !snip.contains("_authToken")
+            && !snip.contains("strict-ssl")
+            && !snip.contains("TLS_RSA_WITH_")
+            && !snip.contains("AES-128-ECB")
+            && !snip.contains("AES/ECB/")
+            && !snip.contains("[0u8; 12]")
+            && !snip.contains("[0; 12]")
+            && !snip.contains("nonce")
+            && !snip.contains("disable_pq_kex")
+            && !snip.contains("<IMPORTANT>")
+            && !snip.contains("use_docker")
+            && !snip.contains("self_approve")
+            && !snip.contains("inherit_admin_token")
+            && !snip.contains("agent_context")
+            && !snip.contains("payment_amount")
+            && !snip.contains("ledger_balance")
+            && !snip.contains("face_embedding_raw")
+            && !snip.contains("retention")
+            && !snip.contains("fail_open")
+            && !snip.contains("skip_replay_check")
+            && !snip.contains("ignore_vary")
+            && !snip.contains("PLAINTEXT")
+            && !snip.contains("amqp://")
+            && !snip.contains("nats://")
+            && !snip.contains("redis://")
+            && !snip.contains("dapi")
+            && !snip.contains("wallet_key")
+            && !snip.contains("mnemonic")
+            && !snip.contains("seed_phrase")
+            && !snip.contains("ENABLE_JTAG_DEBUG")
+            && !snip.contains("UART_ROOT_SHELL")
+            && !snip.contains("WDT_DISABLE")
+            && !snip.contains("host_permissions")
+            && !snip.contains("https://cdn.")
+            && !snip.contains("allow-same-origin")
+            && !snip.contains("wrapping_add")
+            && !snip.contains("wrapping_sub")
+            && !snip.contains("getReserves")
+            && !snip.contains("block.timestamp")
+            && !snip.contains("tx.origin")
+            && !snip.contains("NotebookApp.token")
+            && !snip.contains("ServerApp.token")
+            && !snip.contains("mqtt://")
+            && !snip.contains("SecurityPolicy.None")
+            && !snip.contains("client_secret")
+            && !snip.contains("NRAK-")
+            && !snip.contains("splunk_hec_token")
+            && !snip.contains("dd_api_key")
+            && !snip.contains("hvs.")
+            && !snip.contains("rc4-hmac")
+            && !snip.contains("bypass_mfa")
+            && !snip.contains("default allow")
+            && !snip.contains("failurePolicy")
+            && !snip.contains("DISABLE ROW LEVEL SECURITY")
+            && !snip.contains("-fno-stack-protector")
+            && !snip.contains("LD_PRELOAD=")
+            && !snip.contains("containerd.sock")
+            && !snip.contains("AGE-SECRET-KEY-1")
+            && !snip.contains("COSIGN PRIVATE KEY")
+            && !snip.contains("PGP PRIVATE KEY")
+            && !snip.contains("stratum+tcp://")
+            && !snip.contains("xmrig")
+            && !snip.contains("ALLOWED_HOSTS")
+            && !snip.contains("PermitRootLogin")
+            && !snip.contains("autoindex")
+            && !snip.contains("merge_slashes")
+            && !snip.contains("allow-transfer")
+            && !snip.contains("approve_on_timeout")
+            && !snip.contains("skip_dry_run")
+            && !snip.contains("skip_effect_verification")
+            && !snip.contains("enforce_spend_limit")
+        {
+            continue;
+        }
+        let lower = snip.to_ascii_lowercase();
 
         // TLS certificate verification disabled (CWE-295)
         if node.kind == NodeKind::CallSite
@@ -635,32 +1077,103 @@ pub fn analyze_edb_with_rules(
                         col: node.span.start_col.max(1),
                         message: String::from("Improper certificate validation (CWE-295)"),
                         steps: vec![node_to_step(edb, node.id, "sink", "structural")],
+                        owasp_top10: String::new(),
+                        cwe_top25_rank: None,
+                        fix_summary: String::new(),
+                        fix_example: String::new(),
+                        hot_meta: FindingHotMeta::default(),
                     });
                 }
             }
         }
 
-        // IaC privileged container / wide-open ingress (CWE-250)
-        if node.language == Language::IaCWorkflow && node.kind == NodeKind::IacResource {
+        // IaC privileged container / wide-open ingress / GitHub Actions supply chain (CWE-250/829/94)
+        if node.language == Language::IaCWorkflow
+            && node.kind == NodeKind::IacResource
+            && edb.sym(node.name) != "iac.wave12_directive"
+            && edb.sym(node.name) != "iac.wave13_directive"
+        {
+            let n_name = edb.sym(node.name);
+            let (iac_rule, iac_cwe, iac_title, iac_sev) = match n_name {
+                "gha.unpinned_action" => (
+                    "fdai-ql/gha-unpinned-action",
+                    "CWE-829",
+                    "GitHub Actions third-party workflow action not pinned to full 40-char commit SHA",
+                    "warning",
+                ),
+                "gha.pwn_request" => (
+                    "fdai-ql/gha-pwn-request",
+                    "CWE-94",
+                    "GitHub Actions pull_request_target workflow checks out untrusted PR head ref",
+                    "error",
+                ),
+                "gha.permissions_write_all" => (
+                    "fdai-ql/gha-permissions-write-all",
+                    "CWE-250",
+                    "GitHub Actions workflow grants overly broad permissions: write-all",
+                    "error",
+                ),
+                "k8s.host_namespace_escape" => (
+                    "fdai-ql/k8s-host-namespace-escape",
+                    "CWE-250",
+                    "Kubernetes pod enables hostNetwork/hostPID/hostIPC or hostPath mount",
+                    "error",
+                ),
+                "k8s.rbac_wildcard" => (
+                    "fdai-ql/k8s-rbac-wildcard",
+                    "CWE-284",
+                    "Kubernetes RBAC role grants wildcard verbs or resources ('*')",
+                    "error",
+                ),
+                "iac.weak_tls_version" => (
+                    "fdai-ql/iac-weak-tls-version",
+                    "CWE-319",
+                    "Cloud IaC configures deprecated weak TLS version (TLS 1.0 / 1.1)",
+                    "error",
+                ),
+                "iac.azure_public_or_unprotected_data" => (
+                    "fdai-ql/iac-azure-public-or-unprotected-data",
+                    "CWE-284",
+                    "Azure IaC enables public blob/network exposure or disables Key Vault purge protection",
+                    "error",
+                ),
+                "dockerfile.unpinned_or_pipe_shell" => (
+                    "fdai-ql/dockerfile-unpinned-or-pipe-shell",
+                    "CWE-829",
+                    "Dockerfile uses mutable ':latest' base tag or unverified 'curl | sh' pipe",
+                    "warning",
+                ),
+                _ => (
+                    "fdai-ql/iac-insecure-privilege",
+                    "CWE-250",
+                    "Overly permissive IaC privilege or network exposure",
+                    "warning",
+                ),
+            };
             let path_id = format!(
                 "path:{}",
-                sha256_hex(format!("fdai-ql/iac-privilege|{}", node.id).as_bytes())
+                sha256_hex(format!("{iac_rule}|{}", node.id).as_bytes())
             );
             let finding_id = format!("fdai:{}", &sha256_hex(path_id.as_bytes())[..16]);
             if seen_ids.insert(finding_id.clone()) {
                 findings.push(AnalyzerFinding {
                     finding_id,
                     path_id,
-                    rule_id: String::from("fdai-ql/iac-insecure-privilege"),
-                    cwe_id: String::from("CWE-250"),
-                    title: String::from("Overly permissive IaC privilege or network exposure"),
-                    severity: String::from("warning"),
+                    rule_id: iac_rule.to_owned(),
+                    cwe_id: iac_cwe.to_owned(),
+                    title: iac_title.to_owned(),
+                    severity: iac_sev.to_owned(),
                     language: String::from("iac_workflow"),
                     file: edb.sym(node.span.file_id).to_owned(),
                     line: node.span.start_line.max(1),
                     col: node.span.start_col.max(1),
-                    message: format!("Insecure IaC directive: {snip}"),
+                    message: format!("{iac_title}: {snip}"),
                     steps: vec![node_to_step(edb, node.id, "sink", "iac")],
+                    owasp_top10: String::new(),
+                    cwe_top25_rank: None,
+                    fix_summary: String::new(),
+                    fix_example: String::new(),
+                    hot_meta: FindingHotMeta::default(),
                 });
             }
         }
@@ -710,6 +1223,7 @@ pub fn analyze_edb_with_rules(
             if lower.contains("messagedigest.getinstance")
                 || lower.contains("hashlib.md5")
                 || lower.contains("hashlib.sha1")
+                || lower.contains("hashlib.new(")
                 || lower.contains("createhash(")
                 || lower.contains("digestutils.md5")
                 || lower.contains("digestutils.sha1")
@@ -722,9 +1236,11 @@ pub fn analyze_edb_with_rules(
                 let is_strong_hash = comb_lower.contains("sha-256")
                     || comb_lower.contains("sha256")
                     || comb_lower.contains("sha-384")
+                    || comb_lower.contains("sha384")
                     || comb_lower.contains("sha-512")
                     || comb_lower.contains("sha512")
-                    || comb_lower.contains("sha3");
+                    || comb_lower.contains("sha3")
+                    || comb_lower.contains("blake2");
                 if is_weak_hash && !is_strong_hash {
                     if let SmtVerdict::Unsat { .. } = is_node_chain_feasible(edb, &[node.id]) {
                         vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
@@ -745,11 +1261,20 @@ pub fn analyze_edb_with_rules(
 
             // Weak Random (CWE-330): match callee name directly so outer IIFE/wrapper calls never duplicate!
             let callee_lower = edb.sym(node.name).to_ascii_lowercase();
-            let is_weak_rand = (callee_lower == "random"
+            let is_py_weak_rand = node.language == Language::Python
+                && callee_lower.starts_with("random.")
+                && !callee_lower.contains("systemrandom")
+                && !lower.contains("systemrandom");
+            let is_weak_rand = (is_py_weak_rand
+                || callee_lower == "random"
                 || callee_lower.ends_with(".random")
                 || callee_lower.ends_with(".randint"))
                 && !callee_lower.contains("securerandom")
-                && !lower.contains("securerandom");
+                && !callee_lower.contains("systemrandom")
+                && !callee_lower.contains("secrets.")
+                && !lower.contains("securerandom")
+                && !lower.contains("systemrandom")
+                && !lower.contains("secrets.");
             if is_weak_rand {
                 if let SmtVerdict::Unsat { .. } = is_node_chain_feasible(edb, &[node.id]) {
                     vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
@@ -785,28 +1310,1057 @@ pub fn analyze_edb_with_rules(
                 );
             }
 
-            // Insecure Cookie (CWE-614): `new Cookie(...)` without `setSecure(true)` in enclosing fn
-            if lower.contains("new javax.servlet.http.cookie(") || lower.contains("new cookie(") {
-                let fn_has_secure_true = edb.nodes.iter().any(|other| {
-                    other.enclosing_fn == node.enclosing_fn
-                        && edb
-                            .sym(other.code_snippet)
-                            .to_ascii_lowercase()
-                            .contains("setsecure(true)")
-                });
-                if !fn_has_secure_true {
+            // Insecure Cookie (CWE-614): O(1) lookup via pre-indexed `fn_has_secure_cookie`
+            if (lower.contains("new javax.servlet.http.cookie(") || lower.contains("new cookie("))
+                && !fn_has_secure_cookie.contains(&node.enclosing_fn)
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/insecure-cookie",
+                    "CWE-614",
+                    "Sensitive cookie without 'Secure' attribute",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+            if node.language == Language::Python
+                && callee_lower.ends_with(".set_cookie")
+                && !lower.replace(' ', "").contains("secure=true")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/insecure-cookie",
+                    "CWE-614",
+                    "Sensitive cookie without 'Secure' attribute",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // JWT signature verification disabled or `alg: none` (CWE-347)
+            let compact_low = lower.replace(' ', "");
+            if (callee_lower.contains("jwt.decode") || callee_lower.contains("jwt.verify"))
+                && (compact_low.contains("verify_signature\":false")
+                    || compact_low.contains("verify_signature':false")
+                    || compact_low.contains("verify=false")
+                    || compact_low.contains("algorithms=[\"none\"]")
+                    || compact_low.contains("algorithms=['none']"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/jwt-unverified-signature",
+                    "CWE-347",
+                    "JWT decoded with signature verification disabled or 'none' algorithm",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Static/hardcoded cryptographic IV or nonce (CWE-329)
+            if (callee_lower.contains("ivparameterspec") || callee_lower.contains("aes.new"))
+                && (compact_low.contains("iv=b\"")
+                    || compact_low.contains("iv=b'")
+                    || compact_low.contains("newbyte[]{")
+                    || compact_low.contains("00000000"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/static-crypto-iv",
+                    "CWE-329",
+                    "Static or hardcoded cryptographic initialization vector (IV)",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Cloud Metadata IMDS endpoint access (CWE-918)
+            if (lower.contains("169.254.169.254") || lower.contains("metadata.google.internal"))
+                && (callee_lower.contains("get")
+                    || callee_lower.contains("fetch")
+                    || callee_lower.contains("urlopen")
+                    || callee_lower.contains("request"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/cloud-metadata-imds",
+                    "CWE-918",
+                    "Direct HTTP request to Cloud Instance Metadata Service (IMDS)",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // CORS Wildcard Origin combined with Credentials (CWE-942)
+            if (callee_lower.contains("cors") || lower.contains("access-control-allow-origin"))
+                && (compact_low.contains("credentials:true") || compact_low.contains("supports_credentials=true"))
+                && (compact_low.contains("origin:\"*\"")
+                    || compact_low.contains("origin:'*'")
+                    || compact_low.contains("origins=\"*\"")
+                    || compact_low.contains("origins='*'")
+                    || compact_low.contains("origin:true"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/cors-wildcard-credentials",
+                    "CWE-942",
+                    "Permissive CORS wildcard origin combined with credentials enabled",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Tar/Archive Extraction Zip-Slip without safe filter (CWE-22)
+            if callee_lower.ends_with(".extractall")
+                && !compact_low.contains("filter=\"data\"")
+                && !compact_low.contains("filter='data'")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/tar-zip-slip",
+                    "CWE-22",
+                    "Archive extractall() invoked without safe path-traversal filter",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Weak Password PBKDF iterations (< 100,000) or weak hash (CWE-916)
+            if callee_lower.contains("pbkdf2_hmac") {
+                let low_iter = lower
+                    .split(',')
+                    .nth(3)
+                    .and_then(|s| {
+                        s.trim()
+                            .trim_end_matches(')')
+                            .replace('_', "")
+                            .parse::<u64>()
+                            .ok()
+                    })
+                    .is_some_and(|iters| iters < 100_000);
+                if low_iter || lower.contains("'md5'") || lower.contains("\"md5\"") || lower.contains("'sha1'") {
                     push_structural_finding(
                         edb,
                         node,
-                        "fdai-ql/insecure-cookie",
-                        "CWE-614",
-                        "Sensitive cookie without 'Secure' attribute",
+                        "fdai-ql/weak-password-hash",
+                        "CWE-916",
+                        "Weak password derivation parameters (low PBKDF2 iterations or MD5/SHA1)",
                         "warning",
                         &mut seen_ids,
                         &mut findings,
                     );
                 }
             }
+
+            // GraphQL Introspection / GraphiQL explicitly enabled in server config (CWE-200)
+            if (callee_lower.contains("graphql") || callee_lower.contains("apolloserver"))
+                && (compact_low.contains("introspection:true") || compact_low.contains("graphiql=true"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/graphql-introspection-enabled",
+                    "CWE-200",
+                    "GraphQL introspection or GraphiQL playground explicitly enabled",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-8: CSRF Protection Explicitly Disabled (CWE-352)
+            if (callee_lower.contains("csrf") && (lower.contains(".disable()") || compact_low.contains("enabled=false")))
+                || compact_low.contains("wtf_csrf_enabled=false")
+                || lower.contains("csrf_exempt")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/csrf-protection-disabled",
+                    "CWE-352",
+                    "CSRF protection explicitly disabled on web endpoint or middleware",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-8: Sensitive Information Logged to Application Logs (CWE-532)
+            let is_log_call = callee_lower.starts_with("logger.")
+                || callee_lower.starts_with("logging.")
+                || callee_lower == "console.log"
+                || callee_lower == "log.printf"
+                || callee_lower == "log.println";
+            if is_log_call
+                && (lower.contains("password")
+                    || lower.contains("api_key")
+                    || lower.contains("client_secret")
+                    || lower.contains("private_key")
+                    || lower.contains("authorization_header"))
+                && !lower.contains("redact")
+                && !lower.contains("masked")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/sensitive-info-in-logs",
+                    "CWE-532",
+                    "Sensitive credential or secret material written to application log",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-8: Debug Mode or Stack Trace Exposure in Production (CWE-209)
+            if (callee_lower.ends_with(".run") && compact_low.contains("debug=true"))
+                || ((callee_lower.ends_with(".send") || callee_lower.ends_with(".json"))
+                    && lower.contains("err.stack"))
+                || (callee_lower.contains("printstacktrace") && lower.contains("response"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/debug-or-stacktrace-exposure",
+                    "CWE-209",
+                    "Debug mode enabled or raw exception stack trace exposed to client",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-8: Insecure Temporary File Creation (CWE-377)
+            if callee_lower.contains("tempfile.mktemp") || callee_lower == "mktemp" {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/insecure-temp-file",
+                    "CWE-377",
+                    "Predictable insecure temporary file creation via mktemp() (TOCTOU race)",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-8: Rust Unsafe Memory Transmute / Unchecked Raw SQL (CWE-119)
+            if node.language == Language::Rust
+                && (callee_lower.contains("mem::transmute") || lower.contains("std::mem::transmute"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/rust-unsafe-transmute",
+                    "CWE-119",
+                    "Use of std::mem::transmute bypasses Rust type and memory safety guarantees",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-8: Go http.ListenAndServe without ReadHeaderTimeout (Slowloris CWE-400)
+            if node.language == Language::Go
+                && (callee_lower == "http.listenandserve" || callee_lower == "http.listenandservetls")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/go-http-no-timeout",
+                    "CWE-400",
+                    "Go http.ListenAndServe used without explicit ReadHeaderTimeout (Slowloris risk)",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: ML Model Unsafe Deserialization (`torch.load` without `weights_only=True`, CWE-502)
+            if (callee_lower == "torch.load" || callee_lower.ends_with(".torch.load"))
+                && !compact_low.contains("weights_only=true")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/ml-unsafe-deserialization",
+                    "CWE-502",
+                    "PyTorch torch.load() invoked without weights_only=True (arbitrary pickle RCE)",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: Cookie Missing HttpOnly Attribute (CWE-1004)
+            if node.language == Language::Python
+                && callee_lower.ends_with(".set_cookie")
+                && !compact_low.contains("httponly=true")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/cookie-missing-httponly",
+                    "CWE-1004",
+                    "Sensitive cookie set without HttpOnly=True attribute",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: PostMessage Wildcard targetOrigin ('*' / "*", CWE-345)
+            if callee_lower.ends_with("postmessage")
+                && (compact_low.contains(",\"*\")") || compact_low.contains(",'*')"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/postmessage-wildcard-origin",
+                    "CWE-345",
+                    "window.postMessage() called with wildcard '*' targetOrigin",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: C/C++ Integer Overflow in malloc(n * sizeof(...)) (CWE-190) & Unchecked NULL malloc (CWE-476)
+            if node.language == Language::CCpp && (callee_lower == "malloc" || callee_lower == "calloc") {
+                if callee_lower == "malloc" && lower.contains('*') {
+                    push_structural_finding(
+                        edb,
+                        node,
+                        "fdai-ql/c-malloc-int-overflow",
+                        "CWE-190",
+                        "Unchecked multiplication inside malloc() size argument (integer overflow risk)",
+                        "error",
+                        &mut seen_ids,
+                        &mut findings,
+                    );
+                }
+                if !fn_has_null_check.contains(&node.enclosing_fn) {
+                    push_structural_finding(
+                        edb,
+                        node,
+                        "fdai-ql/c-null-pointer-deref",
+                        "CWE-476",
+                        "Dynamic allocation return value not checked for NULL in enclosing function",
+                        "warning",
+                        &mut seen_ids,
+                        &mut findings,
+                    );
+                }
+            }
+
+            // Wave-11: Rust Unsafe Out-of-Bounds Read/Write (`get_unchecked`, `from_raw_parts_mut`, `set_len`, CWE-787/125)
+            if node.language == Language::Rust {
+                if callee_lower.contains("from_raw_parts_mut")
+                    || callee_lower.contains("set_len")
+                    || callee_lower.contains("copy_nonoverlapping")
+                    || callee_lower.contains("ptr::write")
+                    || lower.contains("from_raw_parts_mut(")
+                    || lower.contains(".set_len(")
+                {
+                    push_structural_finding(
+                        edb,
+                        node,
+                        "fdai-ql/rust-unsafe-oob-write",
+                        "CWE-787",
+                        "Rust unsafe raw-pointer or uninitialized length write bypasses bounds checks",
+                        "error",
+                        &mut seen_ids,
+                        &mut findings,
+                    );
+                }
+                if callee_lower.contains("get_unchecked") || lower.contains(".get_unchecked(") {
+                    push_structural_finding(
+                        edb,
+                        node,
+                        "fdai-ql/rust-unsafe-oob-read",
+                        "CWE-125",
+                        "Rust get_unchecked() bypasses slice bounds checking (out-of-bounds read)",
+                        "warning",
+                        &mut seen_ids,
+                        &mut findings,
+                    );
+                }
+            }
+
+            // Wave-11: Go Weak PRNG `math/rand` (CWE-338)
+            if node.language == Language::Go
+                && (callee_lower == "rand.intn" || callee_lower == "rand.read" || callee_lower == "rand.int63")
+                && !lower.contains("crypto/rand")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/go-weak-prng",
+                    "CWE-338",
+                    "Go math/rand non-cryptographic PRNG used instead of crypto/rand",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: Cleartext HTTP Transmission Carrying Credentials (CWE-319)
+            if lower.contains("http://")
+                && !lower.contains("http://localhost")
+                && !lower.contains("http://127.0.0.1")
+                && (lower.contains("authorization")
+                    || lower.contains("bearer")
+                    || lower.contains("api_key")
+                    || lower.contains("password"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/cleartext-http-credentials",
+                    "CWE-319",
+                    "Credentials or API tokens transmitted over cleartext http:// endpoint",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: Unbounded Upload / Resource Allocation (CWE-770)
+            if callee_lower == "multer" && !lower.contains("limits") {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/unbounded-resource-allocation",
+                    "CWE-770",
+                    "File upload middleware multer() configured without explicit fileSize limits",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: TOCTOU File Existence Check Followed by Open/Write (CWE-362)
+            if (callee_lower == "open" || callee_lower == "fs.writefilesync")
+                && fn_has_exists_check.contains(&node.enclosing_fn)
+                && !compact_low.contains("'x'")
+                && !compact_low.contains("\"x\"")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/toctou-file-race",
+                    "CWE-362",
+                    "Time-of-Check Time-of-Use (TOCTOU) race between exists() check and file open/write",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: Improper Privilege `chmod 0777` / `umask(0)` (CWE-269)
+            if (callee_lower.contains("chmod") && (lower.contains("0o777") || lower.contains("0777")))
+                || (callee_lower.contains("umask") && compact_low.contains("umask(0)"))
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/improper-privilege-chmod777",
+                    "CWE-269",
+                    "World-writable file permission (0777) or permissive umask(0) granted",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+
+            // Wave-11: IDOR / BOLA Direct Object Lookup Without Ownership Check (CWE-639 / CWE-862)
+            if (callee_lower.ends_with("findbyid") || callee_lower == "get_object_or_404")
+                && (lower.contains("req.params") || lower.contains("request.args") || lower.contains("req.query"))
+                && !fn_has_owner_check.contains(&node.enclosing_fn)
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/idor-missing-ownership-check",
+                    "CWE-639",
+                    "Direct object lookup from user-controlled ID without ownership/tenant check (IDOR/BOLA)",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+        }
+
+        // Wave-11: C/C++ Integer Overflow in malloc(n * sizeof(...)) (CWE-190) & Unchecked NULL malloc (CWE-476)
+        if node.language == Language::CCpp && (lower.contains("malloc(") || lower.contains("calloc(")) {
+            if let Some((_, after_m)) = lower.split_once("malloc(") {
+                if after_m.contains('*') {
+                    push_structural_finding(
+                        edb,
+                        node,
+                        "fdai-ql/c-malloc-int-overflow",
+                        "CWE-190",
+                        "Unchecked multiplication inside malloc() size argument (integer overflow risk)",
+                        "error",
+                        &mut seen_ids,
+                        &mut findings,
+                    );
+                }
+            }
+            if !fn_has_null_check.contains(&node.enclosing_fn) && fn_has_ptr_deref.contains(&node.enclosing_fn) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/c-null-pointer-deref",
+                    "CWE-476",
+                    "Dynamic allocation return value not checked for NULL in enclosing function",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+        }
+
+        // Wave-11: Rust Unsafe Out-of-Bounds Read/Write inside unsafe blocks (`Var`/`Expr` nodes too)
+        if node.language == Language::Rust {
+            if lower.contains("from_raw_parts_mut(")
+                || lower.contains(".set_len(")
+                || lower.contains("copy_nonoverlapping(")
+            {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/rust-unsafe-oob-write",
+                    "CWE-787",
+                    "Rust unsafe raw-pointer or uninitialized length write bypasses bounds checks",
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+            if lower.contains(".get_unchecked(") || lower.contains(".get_unchecked_mut(") {
+                push_structural_finding(
+                    edb,
+                    node,
+                    "fdai-ql/rust-unsafe-oob-read",
+                    "CWE-125",
+                    "Rust get_unchecked() bypasses slice bounds checking (out-of-bounds read)",
+                    "warning",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+        }
+
+        // Wave-11: C# Newtonsoft.Json TypeNameHandling.All / Auto RCE (CWE-502)
+        if lower.contains("typenamehandling.all")
+            || lower.contains("typenamehandling.auto")
+            || lower.contains("typenamehandling.objects")
+        {
+            push_structural_finding(
+                edb,
+                node,
+                "fdai-ql/csharp-typenamehandling-rce",
+                "CWE-502",
+                "Newtonsoft.Json TypeNameHandling.All/Auto enables polymorphic deserialization RCE",
+                "error",
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-11: Native Hardcoded AI / Cloud Provider Secret Literals in Source (CWE-798, strictly masked)
+        let has_hardcoded_secret_prefix = (snip.contains("sk-ant-api03-")
+            || snip.contains("sk-proj-")
+            || snip.contains("AKIA")
+            || snip.contains("ghp_")
+            || snip.contains("github_pat_")
+            || snip.contains("sk_live_")
+            || snip.contains("BEGIN RSA PRIVATE KEY")
+            || snip.contains("BEGIN PRIVATE KEY"))
+            && !lower.contains("example")
+            && !lower.contains("redacted")
+            && !lower.contains("placeholder")
+            && !lower.contains("contains(")
+            && snip.len() >= 24;
+        if has_hardcoded_secret_prefix {
+            push_structural_finding(
+                edb,
+                node,
+                "fdai-ql/hardcoded-secret-literal",
+                "CWE-798",
+                "Hardcoded AI/Cloud API key or private key literal detected in source code",
+                "error",
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-8: Non-constant-time secret/HMAC equality comparison (CWE-208)
+        let compact_node_low = lower.replace(' ', "");
+        if matches!(node.kind, NodeKind::Var | NodeKind::Expr | NodeKind::CallSite)
+            && compact_node_low.contains("==")
+            && (compact_node_low.contains("hmac")
+                || compact_node_low.contains("signature==")
+                || compact_node_low.contains("==signature")
+                || compact_node_low.contains("expected_sig")
+                || compact_node_low.contains("api_secret=="))
+            && !compact_node_low.contains("compare_digest")
+            && !compact_node_low.contains("timingsafeequal")
+            && !compact_node_low.contains("ct_eq")
+            && !compact_node_low.contains("isequal")
+        {
+            push_structural_finding(
+                edb,
+                node,
+                "fdai-ql/timing-attack-secret-compare",
+                "CWE-208",
+                "Non-constant-time equality comparison on secret/HMAC signature",
+                "warning",
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-8: Django/DRF Mass Assignment (`fields = "__all__"`, CWE-915)
+        if node.language == Language::Python
+            && (compact_node_low.contains("fields=\"__all__\"")
+                || compact_node_low.contains("fields='__all__'"))
+        {
+            push_structural_finding(
+                edb,
+                node,
+                "fdai-ql/mass-assignment-all-fields",
+                "CWE-915",
+                "Model serializer/form exposes fields='__all__' enabling mass assignment",
+                "warning",
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-8: Hardcoded TLS verification bypass via environment override (CWE-295)
+        if compact_node_low.contains("node_tls_reject_unauthorized=\"0\"")
+            || compact_node_low.contains("node_tls_reject_unauthorized='0'")
+        {
+            push_structural_finding(
+                edb,
+                node,
+                "fdai-ql/tls-verify-disabled",
+                "CWE-295",
+                "NODE_TLS_REJECT_UNAUTHORIZED=0 globally disables TLS certificate validation",
+                "error",
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-12 Modular SRP Security Engines: AI/LLM (10/10), OWASP API (10/10), Crypto/TLS, CIS Cloud/K8s IaC
+        for hit in crate::ai_llm_security::evaluate_ai_llm_node(node, &lower, &compact_node_low) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::web_api_security::evaluate_web_api_node(node, &lower, &compact_node_low) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::crypto_protocol_security::evaluate_crypto_protocol_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::cloud_iac_security::evaluate_cloud_iac_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-13 Modular SRP Security Engines: Multi-Cloud IaC/Mesh, Supply-Chain/Multi-CI, Modern Backend Frameworks, Mobile/Serverless/Secrets
+        for hit in crate::multicloud_iac_security::evaluate_multicloud_iac_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::supply_chain_security::evaluate_supply_chain_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::backend_framework_security::evaluate_backend_framework_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::mobile_serverless_security::evaluate_mobile_serverless_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-14 Modular SRP Security Engines: NIST PQC/CBOM, Agentic AI/MCP (ASI01..10), Data Privacy/PCI/GDPR/HIPAA, Distributed Messaging/Resilience
+        for hit in crate::post_quantum_crypto_security::evaluate_post_quantum_crypto_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::agentic_mcp_security::evaluate_agentic_mcp_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::data_privacy_compliance_security::evaluate_data_privacy_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::distributed_messaging_security::evaluate_distributed_messaging_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-15 Modular SRP Security Engines: Data/MLOps Pipelines, Embedded/IoT/OT, Smart-Contract/Ledger, Browser/WASM/Client
+        for hit in crate::data_mlops_pipeline_security::evaluate_data_mlops_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::embedded_iot_ot_security::evaluate_embedded_iot_ot_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::ledger_smart_contract_security::evaluate_ledger_smart_contract_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::browser_wasm_client_security::evaluate_browser_wasm_client_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-16 Modular SRP Security Engines: Enterprise IAM/Federation, Observability/SIEM/Audit, Runtime/Kernel/eBPF, OPA/Vault/Database
+        for hit in crate::identity_iam_federation_security::evaluate_identity_iam_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::observability_audit_security::evaluate_observability_audit_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::runtime_kernel_ebpf_security::evaluate_runtime_kernel_ebpf_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::policy_vault_database_security::evaluate_policy_vault_db_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+
+        // Wave-17 Modular SRP Security Engines: MITRE ATT&CK v16 / CVSS4, Artifact Provenance/Signing, Network Gateway/WAF/mTLS, FinOps/7-Safeguards
+        for hit in crate::mitre_attack_threat_intel::evaluate_mitre_attack_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::artifact_provenance_signing_security::evaluate_artifact_provenance_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::network_gateway_zerotrust_security::evaluate_network_gateway_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::finops_governance_safety_security::evaluate_finops_safety_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
         }
     }
 
@@ -836,6 +2390,12 @@ pub fn analyze_edb_with_rules(
         }
     }
 
+    for f in &mut findings {
+        enrich_finding_compliance_with_edb(f, edb, &fn_sanitizer_presence, &fn_node_counts);
+    }
+    let hot_refs: Vec<&FindingHotMeta> = findings.iter().map(|f| &f.hot_meta).collect();
+    let hot_summary = summarize_report_hot(&hot_refs);
+
     findings.sort_by(|a, b| {
         a.file
             .cmp(&b.file)
@@ -856,6 +2416,8 @@ pub fn analyze_edb_with_rules(
         total_edges: edb.edges.len(),
         total_functions: edb.functions.len(),
         findings,
+        suppressed_findings: Vec::new(),
+        hot_summary,
         vetoed_by_smt_count,
         stage1_pruned_avg_pct,
         summary_cache_hits: total_cache_hits,

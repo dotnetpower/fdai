@@ -1,0 +1,15 @@
+[package]
+name = "analyzer-sca"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust 0-CVE SCA engine: 6-ecosystem lockfile parsers, offline OSV.dev DB matcher (ZIP + indexed), CycloneDX 1.5 SBOM, license policy, and code-graph Reachable SCA"
+
+[lints]
+workspace = true
+
+[dependencies]
+analyzer-edb = { path = "../analyzer-edb" }
+miniz_oxide.workspace = true
+serde.workspace = true
+serde_json.workspace = true

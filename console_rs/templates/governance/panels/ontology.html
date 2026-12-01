@@ -15,6 +15,7 @@
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="semantic" data-ut-tip="4계층 의미 구조와 주어-관계-목적어 트리플을 검색합니다">시맨틱 맵</button>
       </div>
       <div class="cs-canvas-topbar-group">
+        <button type="button" class="cs-btn cs-btn-sm" id="ontoFocusModeBtn" data-gov-focus-toggle aria-pressed="false" data-no-float-open="1" aria-label="온톨로지 그래프 캔버스 집중 모드 풀화면 전환">집중 모드</button>
         <button type="button" class="cs-btn cs-btn-sm" id="ontoRailToggleBtn" aria-expanded="false" data-no-float-open="1" data-ut-tip="좌측 자산·계통 탐색 트리를 열거나 접어 캔버스 영역을 확장합니다">탐색기</button>
         <span class="cs-badge tone-live" id="govOntologyIntegrityBadge" data-ut-tip="온톨로지는 의미 검증 전용이며 실행 권한을 부여하지 않습니다"><span class="cs-dot"></span>실측 온톨로지 동기화 중</span>
       </div>
@@ -22,7 +23,7 @@
     <div class="onto-kg-pane" data-graph-view-pane="knowledge" hidden>
       <div class="onto-kg-toolbar">
         <div class="onto-kg-tools">
-          <input type="search" class="cs-input" id="fdaiOntologyKgSearch" list="fdaiOntologyKgDatalist" placeholder="온톨로지 노드 검색 (예: Resource, Forseti, rule.pg...)" aria-label="온톨로지 노드 검색" style="width:260px">
+          <input type="search" class="cs-input" id="fdaiOntologyKgSearch" maxlength="200" autocomplete="off" spellcheck="false" list="fdaiOntologyKgDatalist" placeholder="온톨로지 노드 검색 (예: Resource, Forseti, rule.pg...)" aria-label="온톨로지 노드 검색" style="width:260px">
           <datalist id="fdaiOntologyKgDatalist"></datalist>
           <button type="button" class="cs-btn cs-btn-sm" id="fdaiOntologyKgFind" aria-label="온톨로지 노드 검색 이동">찾기</button>
           <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="fdaiOntologyKgFocusToggle" aria-pressed="false" data-ut-tip="전체 89개 개념 맵과 선택한 노드 중심 1-Hop 관계 포커스를 전환합니다">선택 중심 포커스</button>
@@ -93,7 +94,7 @@
           <div class="lin-explorer-head">
             <div class="search-wrap" style="width:100%">
               <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-              <input type="search" class="cs-input search-input" id="linResSearch" placeholder="리소스 · 유형 · 리소스 그룹 검색..." aria-label="데이터 계통 전체 리소스 및 도메인 검색">
+              <input type="search" class="cs-input search-input" id="linResSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스 · 유형 · 리소스 그룹 검색..." aria-label="데이터 계통 전체 리소스 및 도메인 검색">
             </div>
             <div class="lin-explorer-meta">
               <span id="linSourceModeMeta">온톨로지 계통 동기화 대기</span>
@@ -185,17 +186,17 @@
       <aside class="graph-tree cs-canvas-rail-drawer" aria-label="온톨로지 및 데이터 계통 자산 트리">
         <div data-tree-mode="instance">
           <div class="tree-group-lbl">선택 중심 · 핵심 인스턴스 (1)</div>
-          <button type="button" class="tree-node-btn is-active" data-gnode-id="aks" data-gnode-name="prod-aks-02" data-gnode-type="Azure Kubernetes Service" data-gnode-status="운영 running · 정상 관측" data-gnode-lineage="내부 포함 4 · 유입 5 · 유출 5" data-gnode-note="기록 상태 3축: 운영 running · 가용성 정상 · 구성 변경 없음."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/kubernetes-services.svg" width="16" height="16" alt="">prod-aks-02</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
+          <button type="button" class="tree-node-btn is-active" data-gnode-id="aks" data-gnode-name="prod-aks-02" data-gnode-type="Azure Kubernetes Service" data-gnode-status="운영 running · 정상 관측" data-gnode-lineage="내부 포함 4 · 유입 5 · 유출 5" data-gnode-note="기록 상태 3축: 운영 running · 가용성 정상 · 구성 변경 없음."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/kubernetes-services.svg" width="16" height="16" loading="lazy" decoding="async" alt="">prod-aks-02</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
           <div class="tree-group-lbl">유입 리소스 (Incoming · 4)</div>
-          <button type="button" class="tree-node-btn" data-gnode-id="gw" data-gnode-name="prod-gw-kr" data-gnode-type="Application Gateway" data-gnode-status="검증 트래픽 2.4k RPS" data-gnode-lineage="prod-gw-kr ══▶ prod-aks-02" data-gnode-note="TLS 1.3 및 WAF 14개 규칙 통과 트래픽 유입."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/application-gateway.svg" width="16" height="16" alt="">prod-gw-kr</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
-          <button type="button" class="tree-node-btn" data-gnode-id="kv" data-gnode-name="kv-prod-kr" data-gnode-type="Key Vault" data-gnode-status="임시 예외 2건 만료" data-gnode-lineage="kv-prod-kr - -▶ prod-aks-02" data-gnode-note="만료된 임시 IP 2건 회수 대기 중."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/key-vault.svg" width="16" height="16" alt="">kv-prod-kr</span><span class="cs-dot" style="background:var(--sig-sec)"></span></button>
-          <button type="button" class="tree-node-btn" data-gnode-id="mi" data-gnode-name="mi-orders-workload" data-gnode-type="Managed Identity" data-gnode-status="최소 권한 RBAC 검증" data-gnode-lineage="mi-orders-wl - -▶ prod-aks-02" data-gnode-note="비밀값 없는 OIDC 워크로드 인증."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/managed-identity.svg" width="16" height="16" alt="">mi-orders-wl</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
-          <button type="button" class="tree-node-btn" data-gnode-id="vnet" data-gnode-name="vnet-prod-kr" data-gnode-type="Virtual Network" data-gnode-status="10.24.0.0/16 Private" data-gnode-lineage="vnet-prod-kr ···▶ prod-aks-02" data-gnode-note="사설 네트워크 경계 및 NSG 보호."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/virtual-network.svg" width="16" height="16" alt="">vnet-prod-kr</span><span class="cs-dot" style="background:var(--sig-auto)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="gw" data-gnode-name="prod-gw-kr" data-gnode-type="Application Gateway" data-gnode-status="검증 트래픽 2.4k RPS" data-gnode-lineage="prod-gw-kr ══▶ prod-aks-02" data-gnode-note="TLS 1.3 및 WAF 14개 규칙 통과 트래픽 유입."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/application-gateway.svg" width="16" height="16" loading="lazy" decoding="async" alt="">prod-gw-kr</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="kv" data-gnode-name="kv-prod-kr" data-gnode-type="Key Vault" data-gnode-status="임시 예외 2건 만료" data-gnode-lineage="kv-prod-kr - -▶ prod-aks-02" data-gnode-note="만료된 임시 IP 2건 회수 대기 중."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/key-vault.svg" width="16" height="16" loading="lazy" decoding="async" alt="">kv-prod-kr</span><span class="cs-dot" style="background:var(--sig-sec)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="mi" data-gnode-name="mi-orders-workload" data-gnode-type="Managed Identity" data-gnode-status="최소 권한 RBAC 검증" data-gnode-lineage="mi-orders-wl - -▶ prod-aks-02" data-gnode-note="비밀값 없는 OIDC 워크로드 인증."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/managed-identity.svg" width="16" height="16" loading="lazy" decoding="async" alt="">mi-orders-wl</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="vnet" data-gnode-name="vnet-prod-kr" data-gnode-type="Virtual Network" data-gnode-status="10.24.0.0/16 Private" data-gnode-lineage="vnet-prod-kr ···▶ prod-aks-02" data-gnode-note="사설 네트워크 경계 및 NSG 보호."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/virtual-network.svg" width="16" height="16" loading="lazy" decoding="async" alt="">vnet-prod-kr</span><span class="cs-dot" style="background:var(--sig-auto)"></span></button>
           <div class="tree-group-lbl">유출 리소스 (Outgoing · 4)</div>
-          <button type="button" class="tree-node-btn" data-gnode-id="pg" data-gnode-name="pg-orders-kr" data-gnode-type="PostgreSQL Flexible" data-gnode-status="연결 풀 92% 주의" data-gnode-lineage="prod-aks-02 ══▶ pg-orders-kr (1.8ms)" data-gnode-note="Private Endpoint 1.8ms. HIL-8841 승인 대기."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/postgresql.svg" width="16" height="16" alt="">pg-orders-kr</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
-          <button type="button" class="tree-node-btn" data-gnode-id="redis" data-gnode-name="kr-central-redis" data-gnode-type="Azure Cache for Redis" data-gnode-status="정상 (적중 98.4%)" data-gnode-lineage="prod-aks-02 ──▶ kr-central-redis" data-gnode-note="19:41 지연 자동 회복 검증 완료."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/cache-redis.svg" width="16" height="16" alt="">kr-central-redis</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
-          <button type="button" class="tree-node-btn" data-gnode-id="sb" data-gnode-name="sb-orders-events" data-gnode-type="Azure Service Bus" data-gnode-status="정상 · 180 msg/s" data-gnode-lineage="prod-aks-02 ──▶ sb-orders-events" data-gnode-note="비동기 주문 이벤트 브로커."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/service-bus.svg" width="16" height="16" alt="">sb-orders-events</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
-          <button type="button" class="tree-node-btn" data-gnode-id="law" data-gnode-name="law-prod-monitor" data-gnode-type="Azure Monitor" data-gnode-status="지연 12초 · 정상" data-gnode-lineage="prod-aks-02 ···▶ law-prod-monitor" data-gnode-note="관측 시계열 및 진단 로그 수집."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/monitor.svg" width="16" height="16" alt="">law-prod-monitor</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="pg" data-gnode-name="pg-orders-kr" data-gnode-type="PostgreSQL Flexible" data-gnode-status="연결 풀 92% 주의" data-gnode-lineage="prod-aks-02 ══▶ pg-orders-kr (1.8ms)" data-gnode-note="Private Endpoint 1.8ms. HIL-8841 승인 대기."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/postgresql.svg" width="16" height="16" loading="lazy" decoding="async" alt="">pg-orders-kr</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="redis" data-gnode-name="kr-central-redis" data-gnode-type="Azure Cache for Redis" data-gnode-status="정상 (적중 98.4%)" data-gnode-lineage="prod-aks-02 ──▶ kr-central-redis" data-gnode-note="19:41 지연 자동 회복 검증 완료."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/cache-redis.svg" width="16" height="16" loading="lazy" decoding="async" alt="">kr-central-redis</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="sb" data-gnode-name="sb-orders-events" data-gnode-type="Azure Service Bus" data-gnode-status="정상 · 180 msg/s" data-gnode-lineage="prod-aks-02 ──▶ sb-orders-events" data-gnode-note="비동기 주문 이벤트 브로커."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/service-bus.svg" width="16" height="16" loading="lazy" decoding="async" alt="">sb-orders-events</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="law" data-gnode-name="law-prod-monitor" data-gnode-type="Azure Monitor" data-gnode-status="지연 12초 · 정상" data-gnode-lineage="prod-aks-02 ···▶ law-prod-monitor" data-gnode-note="관측 시계열 및 진단 로그 수집."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/monitor.svg" width="16" height="16" loading="lazy" decoding="async" alt="">law-prod-monitor</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
         </div>
         <div data-tree-mode="lineage" hidden>
           <div class="tree-group-lbl">원천 데이터 (Upstream · 14)</div>
@@ -275,7 +276,7 @@
               <div class="cs-res-combo">
                 <div class="search-wrap" style="min-width:220px;width:100%">
                   <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                  <input type="search" class="cs-input search-input" id="ontoInstSearch" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ontoInstListbox" autocomplete="off" placeholder="전체 리소스 검색 (이름 · 유형 · RG)..." aria-label="온톨로지 전체 리소스 검색">
+                  <input type="search" class="cs-input search-input" id="ontoInstSearch" maxlength="200" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ontoInstListbox" autocomplete="off" spellcheck="false" placeholder="전체 리소스 검색 (이름 · 유형 · RG)..." aria-label="온톨로지 전체 리소스 검색">
                 </div>
                 <div class="cs-res-listbox" id="ontoInstListbox" role="listbox" aria-label="전체 리소스 검색 결과" hidden></div>
               </div>
@@ -289,10 +290,10 @@
               <details class="gov-filter-popover" data-no-float-open="1">
                 <summary>관계 필터 ▾</summary>
                 <div class="gov-filter-popover-menu onto-kg-filters" role="group" aria-label="인스턴스 관계 필터">
-                  <label><input type="checkbox" checked data-svg-edge-filter="traffic">검증 트래픽</label>
-                  <label><input type="checkbox" checked data-svg-edge-filter="depends">의존 관계</label>
-                  <label><input type="checkbox" checked data-svg-edge-filter="access">접근 · 보안</label>
-                  <label><input type="checkbox" checked data-svg-edge-filter="runtime">런타임 · 관측</label>
+                  <label><input type="checkbox" checked data-svg-edge-filter="traffic" aria-label="검증 트래픽 연결 표시">검증 트래픽</label>
+                  <label><input type="checkbox" checked data-svg-edge-filter="depends" aria-label="의존 관계 연결 표시">의존 관계</label>
+                  <label><input type="checkbox" checked data-svg-edge-filter="access" aria-label="접근 및 보안 연결 표시">접근 · 보안</label>
+                  <label><input type="checkbox" checked data-svg-edge-filter="runtime" aria-label="런타임 및 관측 연결 표시">런타임 · 관측</label>
                 </div>
               </details>
             </div>
@@ -501,9 +502,9 @@
           </div>
           <div class="cs-canvas-hud cs-canvas-hud--br">
             <div class="cs-canvas-zoom-hud">
-              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomOut" aria-label="시맨틱 맵 축소">−</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomFit" aria-label="시맨틱 맵 화면 맞춤">맞춤</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomIn" aria-label="시맨틱 맵 확대">+</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomOut" aria-label="시맨틱 맵 축소" title="시맨틱 맵 축소">−</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomFit" aria-label="시맨틱 맵 화면 맞춤 (단축키 F 또는 0)" title="화면 맞춤 (F / 0)">맞춤</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomIn" aria-label="시맨틱 맵 확대" title="시맨틱 맵 확대">+</button>
             </div>
           </div>
         </div>
@@ -512,7 +513,7 @@
           <span>노드를 클릭하면 우측 인스펙터가 즉시 갱신됩니다.</span>
         </div>
       </div>
-      <aside class="wb-col-inspector" data-float-scrim="none" aria-label="선택 노드 및 데이터 계통 인스펙터">
+      <aside class="wb-col-inspector" id="ontoDetailInspector" data-onto-inspector="1" data-float-scrim="none" aria-label="선택 노드 및 데이터 계통 인스펙터">
         <div class="insp-card">
           <div class="insp-title">선택 인스턴스 인스펙터</div>
           <div class="insp-kv"><span>식별자</span><strong data-ginsp-name>prod-aks-02</strong></div>
@@ -545,6 +546,13 @@
           <div class="insp-title">연계 드릴다운</div>
           <a class="insp-action-item" href="/governance/architecture"><span>시스템 구성도에서 열기</span><span>→</span></a>
           <a class="insp-action-item" href="/governance/blast-radius"><span>변경 영향 분석 시뮬레이션</span><span>→</span></a>
+          <button type="button" class="insp-action-item" id="ontoExportNeighborsCsvBtn" aria-label="선택 노드 이웃 관계 목록 CSV 내보내기"><span>이웃 관계 CSV 내보내기</span><span>→</span></button>
+          <button type="button" class="insp-action-item" id="ontoExportJsonlBtn" aria-label="선택 노드 및 관계 스냅샷 JSONL 내보내기"><span>노드·관계 JSONL 내보내기</span><span>→</span></button>
+          <button type="button" class="insp-action-item" id="ontoCopyNodeJsonBtn" aria-label="선택 노드 상세 JSON 안전 복사"><span>노드 상세 JSON 복사</span><span>→</span></button>
+          <button type="button" class="insp-action-item" id="ontoCopyBriefBtn" aria-label="현재 온톨로지 뷰 브리핑 마크다운 복사"><span>현재 뷰 브리핑 복사</span><span>→</span></button>
+          <button type="button" class="insp-action-item" id="ontoSaveViewBtn" aria-label="현재 온톨로지 노드 뷰 저장"><span>현재 노드 보기 저장</span><span>→</span></button>
+          <button type="button" class="insp-action-item" id="ontoChecklistBtn" aria-label="선택 리소스 이상 점검 항목을 운영 체크리스트에 추가"><span>이상 점검 체크리스트 추가</span><span>→</span></button>
+          <button type="button" class="insp-action-item" id="ontoCopyNodeLinkBtn" data-gov-copy-deeplink aria-label="선택 노드 딥링크 URL 복사"><span>선택 노드 딥링크 복사</span><span>→</span></button>
           <button type="button" class="insp-action-item" data-open-chat-context><span>이 자산 AI 채팅에 묻기</span><span>→</span></button>
         </div>
       </aside>

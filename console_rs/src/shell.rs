@@ -28,17 +28,16 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "hil-queue"
         | "alert-quality"
         | "detection-readiness"
-        | "conversation-delivery"
         | "workflow-apps"
-        | "automation-blueprints"
         | "processes"
         | "scheduler-runs"
         | "background-tasks"
-        | "scheduled-continuations"
-        | "provision"
         | "change-requests"
-        | "change-calendar"
-        | "onboarding" => format!("/operations/{panel_id}"),
+        | "change-calendar" => format!("/operations/{panel_id}"),
+        "scheduled-continuations" => "/operations/workflow-apps".to_string(),
+        "provision" => "/settings/provision".to_string(),
+        "onboarding" => "/settings/provision?view=onboarding".to_string(),
+        "conversation-delivery" => "/settings/integrations?tab=delivery".to_string(),
         "pantheon" | "handover" | "agent-activity" | "skills" | "capabilities" => {
             format!("/agents/{panel_id}")
         }
@@ -51,6 +50,7 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "promotion-gates"
         | "change-policies"
         | "workflow-builder"
+        | "automation-blueprints"
         | "knowledge"
         | "github"
         | "gitlab"
@@ -258,10 +258,17 @@ pub fn html_response(body: String) -> Response {
     (
         StatusCode::OK,
         [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
-            (header::REFERRER_POLICY, "strict-origin-when-cross-origin"),
+            (header::CACHE_CONTROL.as_str(), "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS.as_str(), "nosniff"),
+            (header::X_FRAME_OPTIONS.as_str(), "SAMEORIGIN"),
+            (
+                header::REFERRER_POLICY.as_str(),
+                "strict-origin-when-cross-origin",
+            ),
+            (
+                "permissions-policy",
+                "camera=(), microphone=(), geolocation=()",
+            ),
         ],
         Html(body),
     )
@@ -270,7 +277,23 @@ pub fn html_response(body: String) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::plain_korean_ui_text;
+    use super::{html_response, plain_korean_ui_text};
+
+    #[test]
+    fn html_response_sets_baseline_security_headers() {
+        let resp = html_response("<!doctype html><html></html>".to_string());
+        let h = resp.headers();
+        assert_eq!(h.get("x-content-type-options").and_then(|v| v.to_str().ok()), Some("nosniff"));
+        assert_eq!(h.get("x-frame-options").and_then(|v| v.to_str().ok()), Some("SAMEORIGIN"));
+        assert_eq!(
+            h.get("referrer-policy").and_then(|v| v.to_str().ok()),
+            Some("strict-origin-when-cross-origin")
+        );
+        assert_eq!(
+            h.get("permissions-policy").and_then(|v| v.to_str().ok()),
+            Some("camera=(), microphone=(), geolocation=()")
+        );
+    }
 
     #[test]
     fn plain_korean_ui_text_normalizes_jargon_and_em_dash_consistently() {

@@ -111,7 +111,7 @@
       const fromPulse = Boolean(opts?.fromPulse);
       const seq = ++diagProbeSeq;
       if (diagAbortController) {
-        try { diagAbortController.abort(); } catch (_e) {}
+        try { diagAbortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
         diagAbortController = null;
       }
       if (!isLiveMode()) {
@@ -127,7 +127,7 @@
       if (diagBody && !fromPulse) diagBody.setAttribute("aria-busy", "true");
       const ctrl = new AbortController();
       diagAbortController = ctrl;
-      const onExternalAbort = () => { try { ctrl.abort(); } catch (_e) {} };
+      const onExternalAbort = () => { try { ctrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); } };
       if (externalSignal) {
         if (externalSignal.aborted) onExternalAbort();
         else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
@@ -387,9 +387,15 @@
     const diagRefreshBtn = document.getElementById("slDiagRefreshBtn");
     diagRefreshBtn?.addEventListener("click", () => runWithSubmitLock(diagRefreshBtn, async () => {
       const origLabel = diagRefreshBtn.textContent || "지금 다시 진단 ↻";
+      const fb = document.getElementById("slDiagProbeFeedback");
       diagRefreshBtn.textContent = "진단 중...";
+      if (fb) fb.textContent = "6대 핵심 서비스 및 4종 인프라 헬스 프로브 일괄 재측정 중...";
       try {
         await refreshDiagnosticsProbe(false);
+        if (fb) {
+          const healthyTxt = document.getElementById("slDiagHealthyCount")?.textContent || "확인 완료";
+          fb.textContent = `일괄 재측정 완료 (${healthyTxt}) · ${nowTime()} KST`;
+        }
       } finally {
         diagRefreshBtn.textContent = origLabel;
       }
@@ -410,17 +416,34 @@
 
     function filterMemory(opts) {
       const sc = document.getElementById("slMemoryScope")?.value || "all";
+      const exp = document.getElementById("slMemoryExpiryFilter")?.value || "all";
       const rawQ = (document.getElementById("slMemorySearch")?.value || "").trim();
       const q = rawQ.toLowerCase();
       if (!opts?.skipUrlSync && getActivePanelId() === "settings-memory") {
-        syncSettingsQueryParam({ scope: sc === "all" ? "" : sc, q: rawQ }, { push: false });
+        const patch = {
+          scope: sc === "all" ? "" : sc,
+          expiry: exp === "all" ? "" : exp,
+          q: rawQ
+        };
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set(patch, { push: false });
+        } else {
+          syncSettingsQueryParam(patch, { push: false });
+        }
       }
       const memRows = Array.from(document.querySelectorAll("[data-mem-row]"));
       const refRows = Array.from(document.querySelectorAll("[data-mem-ref-row]"));
       const rows = memRows.length > 0 ? memRows : refRows;
       let vis = 0;
       rows.forEach((row) => {
-        const ok = (sc === "all" || row.getAttribute("data-mem-scope") === sc) && (!q || (row.textContent || "").toLowerCase().includes(q));
+        const daysAttr = row.getAttribute("data-mem-days");
+        const days = daysAttr != null && daysAttr !== "" ? Number(daysAttr) : null;
+        const expiryOk = exp === "all"
+          || (exp === "soon" && days != null && Number.isFinite(days) && days <= 7)
+          || (exp === "normal" && (days == null || !Number.isFinite(days) || days > 7));
+        const ok = (sc === "all" || row.getAttribute("data-mem-scope") === sc)
+          && expiryOk
+          && (!q || (row.textContent || "").toLowerCase().includes(q));
         row.hidden = !ok;
         if (ok) vis += 1;
       });
@@ -440,13 +463,15 @@
       if (empty) empty.hidden = rows.length === 0 || vis > 0;
     }
     document.getElementById("slMemoryScope")?.addEventListener("change", () => filterMemory());
+    document.getElementById("slMemoryExpiryFilter")?.addEventListener("change", () => filterMemory());
     document.getElementById("slMemorySearch")?.addEventListener("input", debounce(() => filterMemory(), 220));
     document.getElementById("slMemoryResetBtn")?.addEventListener("click", () => {
-      const s = document.getElementById("slMemoryScope"), q = document.getElementById("slMemorySearch");
+      const s = document.getElementById("slMemoryScope"), e = document.getElementById("slMemoryExpiryFilter"), q = document.getElementById("slMemorySearch");
       if (s) s.value = "all";
+      if (e) e.value = "all";
       if (q) q.value = "";
       filterMemory();
-      toast("검색어와 범위 필터를 초기화했습니다. 저장된 메모는 변경하지 않았습니다.");
+      toast("검색어와 범위·만료 필터를 초기화했습니다. 저장된 메모는 변경하지 않았습니다.");
     });
 
     // Event delegation so both server-hydrated and initial memory rows work identically.
@@ -792,7 +817,7 @@
       hideRevealedWebhookUrls();
       if (typeof stopRelativeClockTicker === "function") stopRelativeClockTicker();
       if (diagAbortController) {
-        try { diagAbortController.abort(); } catch (_e) {}
+        try { diagAbortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
         diagAbortController = null;
       }
       lastAppliedPulseTick = null;

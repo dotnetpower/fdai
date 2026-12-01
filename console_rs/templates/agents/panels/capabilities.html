@@ -8,6 +8,7 @@
         <button type="button" class="cs-subtab" data-cap-effect-tab="mutating" aria-pressed="false">변경 수반 <span id="capEffMutCnt">—</span></button>
       </div>
       <span class="cs-status-inline" id="capLiveBadge"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>확인 중</span>
+      <a class="cs-btn cs-btn-sm" href="/governance/promotion-gates" id="capPromoGatesLink" aria-label="거버넌스 승격 게이트 페이지로 이동" style="text-decoration:none">승격 게이트 →</a>
     </div>
   </div>
   <section class="ag-catalog-wb" aria-label="지원 기능 2단 마스터-디테일 카탈로그">
@@ -18,6 +19,12 @@
       <button type="button" class="tree-node-btn" data-cap-cat="security"><span>보안 · 감사 · 분석</span><span class="tab-count" id="capFacetSecCnt">—</span></button>
       <button type="button" class="tree-node-btn" data-cap-cat="cost"><span>비용 · 일정 자동화</span><span class="tab-count" id="capFacetCostCnt">—</span></button>
       <button type="button" class="tree-node-btn" data-cap-cat="inventory"><span>지식 · 인벤토리</span><span class="tab-count" id="capFacetInvCnt">—</span></button>
+      <div class="tree-group-lbl" style="margin-top:8px">승급 상태</div>
+      <div class="ag-status-chips" role="group" aria-label="승급 상태 필터" style="display:flex;flex-wrap:wrap;gap:4px">
+        <button type="button" class="ag-pill-btn is-active" data-cap-promo="all" aria-pressed="true" style="min-height:24px;padding:2px 7px;font-size:12px">전체 <span class="tab-count" id="capPromoAllCnt">—</span></button>
+        <button type="button" class="ag-pill-btn" data-cap-promo="shadow" aria-pressed="false" style="min-height:24px;padding:2px 7px;font-size:12px">Shadow <span class="tab-count" id="capPromoShadowCnt">—</span></button>
+        <button type="button" class="ag-pill-btn" data-cap-promo="enforce" aria-pressed="false" style="min-height:24px;padding:2px 7px;font-size:12px">Enforce <span class="tab-count" id="capPromoEnforceCnt">—</span></button>
+      </div>
       <div class="tree-group-lbl" style="margin-top:8px">변경 영향</div>
       <select class="cs-select" id="capEffectFilter" aria-label="변경 영향 필터" style="width:100%">
         <option value="all">영향: 전체</option>
@@ -40,9 +47,10 @@
         </div>
         <div class="ag-filter-row">
           <button type="button" class="ag-pill-btn" id="capFilterResetBtn" hidden>필터 해제 ×</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="capExportJsonlBtn" aria-label="지원 기능 카탈로그 JSONL 내보내기">기능 JSONL</button>
           <div class="search-wrap">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="capSearchInput" placeholder="기능명, ID, 태그 검색..." aria-label="지원 기능 검색">
+            <input type="search" class="cs-input search-input" id="capSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="기능명, ID, 태그 검색..." aria-label="지원 기능 검색">
             <button type="button" class="search-clear" id="capSearchClear" aria-label="검색어 지우기" hidden>×</button>
           </div>
         </div>

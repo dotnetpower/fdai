@@ -6,6 +6,9 @@
                     <p class="card-desc">범위별 운영 참조 메모를 조회·연장·삭제하고 압축 이력을 확인합니다.</p>
                   </div>
                   <div class="toolbar-inline">
+                    <span class="sl-scope-meta" id="slMemorySizeBadge" aria-live="polite">크기: —</span>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slMemoryScratchpadBtn" aria-label="운영 메모 요약을 메모장에 추가">메모장에 스냅샷 추가</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slMemoryExportJsonlBtn" aria-label="운영 메모 목록 JSONL 내보내기">메모 JSONL</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slMemoryPolicyModalBtn">보존·삭제 정책</button>
                     <span class="sl-scope-meta" id="slMemoryStatusBadge" data-ut-title="권한 비부여 원칙" data-ut-body="저장된 운영 메모는 참조 컨텍스트일 뿐이며 실행·승인·정책 우회 권한을 절대 부여하지 않습니다." data-ut-tone="neutral">참조 전용 · 권한 비부여</span>
                   </div>
@@ -17,9 +20,14 @@
                     <option value="resource-group">리소스 그룹 (Resource Group)</option>
                     <option value="resource">리소스 (Resource)</option>
                   </select>
+                  <select class="cs-select" id="slMemoryExpiryFilter" aria-label="메모 만료 필터">
+                    <option value="all">만료: 전체</option>
+                    <option value="soon">7일 이내 만료</option>
+                    <option value="normal">8일 이상 남음</option>
+                  </select>
                   <div class="search-wrap" style="flex:1 1 220px">
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" id="slMemorySearch" style="width:100%" placeholder="범위 참조 또는 메모 내용 검색..." aria-label="운영 메모 검색">
+                    <input type="search" class="cs-input search-input" id="slMemorySearch" maxlength="200" autocomplete="off" spellcheck="false" style="width:100%" placeholder="범위 참조 또는 메모 내용 검색..." aria-label="운영 메모 검색">
                   </div>
                   <button type="button" class="cs-btn cs-btn-sm" id="slMemoryResetBtn">필터 초기화</button>
                   <span class="cell-muted sl-count-meta" id="slMemoryCount">표시: 4 / 4건</span>
@@ -53,7 +61,7 @@
                       </label>
                       <label class="sl-field-stack sl-iam-span-full" for="slMemCreateBody">
                         <span>메모 내용 (10~500자 · 비밀키/PII 입력 금지)</span>
-                        <input type="text" class="cs-input" id="slMemCreateBody" aria-describedby="slMemCreateFeedback" placeholder="예: 정기 배치 점검 창구 02:00~03:00 KST 동안 CPU 상승은 정상 패턴입니다." aria-label="새 운영 메모 내용">
+                        <input type="text" class="cs-input" id="slMemCreateBody" maxlength="500" aria-describedby="slMemCreateFeedback" placeholder="예: 정기 배치 점검 창구 02:00~03:00 KST 동안 CPU 상승은 정상 패턴입니다." aria-label="새 운영 메모 내용">
                       </label>
                     </div>
                     <div class="card-head" style="align-items:center">
@@ -112,8 +120,8 @@
                     <span class="cs-badge tone-neutral" id="slRetentionPolicyCountBadge"><span class="cs-dot"></span>조회 대기</span>
                   </div>
                   <div class="table-wrap">
-                    <table class="cs-table" id="slRetentionPolicyTable">
-                      <thead><tr><th data-sortable tabindex="0" aria-sort="none">보존 정책</th><th data-sortable tabindex="0" aria-sort="none">데이터 패밀리</th><th data-sortable tabindex="0" aria-sort="none">목적</th><th data-sortable tabindex="0" aria-sort="none">아카이브 등급</th><th data-sortable tabindex="0" aria-sort="none">삭제 방식</th></tr></thead>
+                    <table class="cs-table" id="slRetentionPolicyTable" aria-label="운영 메모 보존 및 삭제 정책 표">
+                      <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">보존 정책</th><th scope="col" data-sortable tabindex="0" aria-sort="none">데이터 패밀리</th><th scope="col" data-sortable tabindex="0" aria-sort="none">목적</th><th scope="col" data-sortable tabindex="0" aria-sort="none">아카이브 등급</th><th scope="col" data-sortable tabindex="0" aria-sort="none">삭제 방식</th></tr></thead>
                       <tbody id="slRetentionPolicyBody">
                         <tr><td colspan="5" class="cell-muted">실측 모드에서 데이터 보존 정책을 불러옵니다.</td></tr>
                       </tbody>

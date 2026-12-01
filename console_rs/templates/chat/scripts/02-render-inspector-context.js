@@ -52,8 +52,12 @@
         lineageNodes.map((n) => n.id || n.name || ""),
         audits.slice(0, 6).map((a) => a.seq || a.id || a.created_at || ""),
       ]);
-      const nextTimeText = formatKstTime(ctxData.observed_at || ctxData.server_time || ctxData.latest_audit_at);
-      if (ctxTime && ctxTime.textContent !== nextTimeText) ctxTime.textContent = nextTimeText;
+      const rawObsIso = ctxData.observed_at || ctxData.server_time || ctxData.latest_audit_at || "";
+      const nextTimeText = formatKstTime(rawObsIso);
+      if (ctxTime) {
+        if (rawObsIso) ctxTime.setAttribute("data-ts-iso", String(rawObsIso));
+        if (ctxTime.textContent !== nextTimeText) ctxTime.textContent = nextTimeText;
+      }
       if (nextCtxSig === state.contextSignature) return;
       state.contextSignature = nextCtxSig;
 
@@ -275,7 +279,9 @@
         if (prefs.activeInspTab === "evidence" || prefs.activeInspTab === "context" || prefs.activeInspTab === "lineage") {
           activateInspectorTab(prefs.activeInspTab, true);
         }
-      } catch (_e) {}
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
     }
 
     function isSessionPinned(id) {
@@ -317,8 +323,8 @@
     function syncActiveFilterBar() {
       if (!activeFilterBarEl || !activeFilterTextEl) return;
       const filterNames = chatIsEn()
-        ? { all: "All", user: "My chats", incidents: "Incidents", governance: "Governance" }
-        : { all: "전체", user: "내 대화", incidents: "인시던트", governance: "거버넌스" };
+        ? { all: "All", user: "My chats", starred: "Starred", recent24h: "Last 24h", incidents: "Incidents", governance: "Governance" }
+        : { all: "전체", user: "내 대화", starred: "즐겨찾기", recent24h: "최근 24시간", incidents: "인시던트", governance: "거버넌스" };
       const parts = [];
       if (state.activeFilter && state.activeFilter !== "all") {
         parts.push(chatT("분류: ", "Category: ") + (filterNames[state.activeFilter] || state.activeFilter));
@@ -354,7 +360,7 @@
       const pending = state.pendingDelete;
       state.pendingDelete = null;
       clearTimeout(pending.timer);
-      clearInterval(pending.interval);
+      untrackChatInterval(pending.interval);
       if (undoBarEl) undoBarEl.hidden = true;
       try {
         const resp = await fetch(CHAT_API.sessions + "/" + encodeURIComponent(pending.id), {
@@ -398,12 +404,12 @@
       let remainingSec = 5;
       if (undoTextEl) undoTextEl.textContent = "'" + titleShort + "' 삭제 예약 (" + remainingSec + "초 내 취소 가능)";
       if (undoBarEl) undoBarEl.hidden = false;
-      const interval = setInterval(() => {
+      const interval = trackChatInterval(setInterval(() => {
         remainingSec = Math.max(1, remainingSec - 1);
         if (undoTextEl && state.pendingDelete && state.pendingDelete.id === id) {
           undoTextEl.textContent = "'" + titleShort + "' 삭제 예약 (" + remainingSec + "초 내 취소 가능)";
         }
-      }, 1000);
+      }, 1000));
       const timer = setTimeout(() => {
         flushPendingDelete();
       }, 5000);
@@ -416,7 +422,7 @@
       const pending = state.pendingDelete;
       state.pendingDelete = null;
       clearTimeout(pending.timer);
-      clearInterval(pending.interval);
+      untrackChatInterval(pending.interval);
       if (undoBarEl) undoBarEl.hidden = true;
       const insertAt = Math.min(pending.index, state.sessions.length);
       state.sessions.splice(insertAt, 0, pending.item);
@@ -436,7 +442,8 @@
         return;
       }
       if (state.sessionsListAbort) {
-        try { state.sessionsListAbort.abort(); } catch (_e) {}
+        try { state.sessionsListAbort.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
+        state.sessionsListAbort = null;
       }
       const ctrl = new AbortController();
       state.sessionsListAbort = ctrl;
@@ -448,7 +455,7 @@
       }
       try {
         const params = new URLSearchParams();
-        if (state.activeFilter && state.activeFilter !== "all" && state.activeFilter !== "user") {
+        if (state.activeFilter && state.activeFilter !== "all" && state.activeFilter !== "user" && state.activeFilter !== "starred" && state.activeFilter !== "recent24h") {
           params.set("filter", state.activeFilter);
         }
         if (state.searchQuery) params.set("q", state.searchQuery);
@@ -466,6 +473,13 @@
             if (state.activeFilter === "user") {
               if (item.record_kind !== "user_session" && item.record_kind !== "user_chat") return false;
             }
+            if (state.activeFilter === "starred") {
+              if (!isSessionPinned(item.id)) return false;
+            }
+            if (state.activeFilter === "recent24h") {
+              const ts = Date.parse(item.updated_at || item.created_at || "");
+              if (!Number.isFinite(ts) || Date.now() - ts > 86400000) return false;
+            }
             if (qLower) {
               const hay = [item.display_title, item.title, item.subtitle, item.display_subtitle, item.id]
                 .filter(Boolean)
@@ -481,7 +495,7 @@
         );
         state.sessions = filtered;
         state.sessionsError = false;
-        if (sessionCountEl) sessionCountEl.textContent = filtered.length + "건";
+        if (sessionCountEl) sessionCountEl.textContent = chatIsEn() ? formatChatNum(filtered.length) : formatChatNum(filtered.length) + "건";
         if (sessionFootStatusEl) {
           sessionFootStatusEl.textContent =
             data.measurement_state === "measured" ? "로컬 DB 실측 연결됨" : "로컬 대화 세션 저장소";
@@ -522,8 +536,14 @@
       btn.type = "button";
       btn.setAttribute("data-session-action", "select");
       btn.setAttribute("data-session-id", id);
-      const titleText = shortResourceId(s.display_title || s.title || "운영 대화");
-      btn.appendChild(el("span", "cd-session-title", titleText));
+      const rawFullTitle = String(s.display_title || s.title || "운영 대화").trim();
+      const titleText = shortResourceId(rawFullTitle);
+      btn.title = rawFullTitle;
+      const titleSpan = el("span", "cd-session-title");
+      titleSpan.title = rawFullTitle;
+      if (state.searchQuery) applySafeHighlightToNode(titleSpan, titleText, state.searchQuery);
+      else titleSpan.textContent = titleText;
+      btn.appendChild(titleSpan);
 
       const meta = el("span", "cd-session-meta");
       const rawTs = s.updated_at || s.created_at;
@@ -533,7 +553,15 @@
       const turnText = s.turn_count
         ? (chatIsEn() ? " · " + s.turn_count + (s.turn_count === 1 ? " turn" : " turns") : " · " + s.turn_count + "턴")
         : "";
-      meta.textContent = (pinned ? chatT("고정 · ", "Pinned · ") : "") + timeLabel + turnText;
+      if (pinned) meta.appendChild(document.createTextNode(chatT("고정 · ", "Pinned · ")));
+      const timeSpan = el("span", "cd-session-time", timeLabel);
+      if (live && rawTs && typeof rawTs === "string") {
+        timeSpan.setAttribute("data-live-reltime", rawTs);
+        timeSpan.setAttribute("data-ts-iso", rawTs);
+        timeSpan.title = timeLabel;
+      }
+      meta.appendChild(timeSpan);
+      if (turnText) meta.appendChild(document.createTextNode(turnText));
       btn.appendChild(meta);
       row.appendChild(btn);
 
@@ -569,7 +597,16 @@
       return row;
     }
 
+    function syncStarredFilterCount() {
+      const starredBtn = document.querySelector('#cdFilterPills .cd-filter-pill[data-filter="starred"]');
+      if (!starredBtn) return;
+      const cnt = Array.isArray(state.pinnedIds) ? state.pinnedIds.length : 0;
+      const base = chatT("즐겨찾기", "Starred");
+      starredBtn.textContent = cnt > 0 ? base + " (" + formatChatNum(cnt) + ")" : base;
+    }
+
     function renderSessionList(items, live) {
+      syncStarredFilterCount();
       if (!sessionListEl) return;
       const prevListScrollTop = sessionListEl.scrollTop || 0;
       const ordered = sortSessionsConsistent(items);
@@ -588,7 +625,10 @@
           : "아직 저장된 대화가 없습니다. 질문을 보내면 자동으로 기록됩니다.";
         wrap.appendChild(el("span", "", msg));
         if (hasFilter) {
-          const resetBtn = el("button", "cs-btn cs-btn-sm", "검색 · 필터 초기화");
+          const resetLabel = state.searchQuery
+            ? chatT("검색 초기화", "Reset search")
+            : chatT("검색 · 필터 초기화", "Reset filters");
+          const resetBtn = el("button", "cs-btn cs-btn-sm", resetLabel);
           resetBtn.type = "button";
           resetBtn.setAttribute("data-session-action", "reset-filter");
           wrap.appendChild(resetBtn);
@@ -597,6 +637,33 @@
         sessionListEl.replaceChildren(frag);
         return;
       }
+
+      // W2-080: Date bucket grouping (오늘 / 이번 주 / 이전)
+      const classifyDateBucket = (s) => {
+        const raw = s.updated_at || s.created_at;
+        const ts = raw ? Date.parse(raw) : NaN;
+        if (!Number.isFinite(ts)) return "older";
+        const now = new Date();
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const weekAgo = startOfToday - 6 * 86400000;
+        if (ts >= startOfToday) return "today";
+        if (ts >= weekAgo) return "week";
+        return "older";
+      };
+      const appendDateGrouped = (list, isLive) => {
+        const buckets = { today: [], week: [], older: [] };
+        list.forEach((s) => buckets[classifyDateBucket(s)].push(s));
+        const defs = [
+          ["today", chatT("오늘", "Today")],
+          ["week", chatT("이번 주", "This week")],
+          ["older", chatT("이전", "Earlier")],
+        ];
+        defs.forEach(([key, label]) => {
+          if (!buckets[key].length) return;
+          frag.appendChild(el("div", "cd-session-date-label", label));
+          buckets[key].forEach((s) => frag.appendChild(buildSessionRowNode(s, isLive)));
+        });
+      };
 
       if (live && state.activeFilter === "all") {
         const pinnedItems = ordered.filter((s) => isSessionPinned(s.id));
@@ -609,7 +676,7 @@
         }
         if (userItems.length) {
           frag.appendChild(el("div", "cd-session-group-label", "내 대화"));
-          userItems.forEach((s) => frag.appendChild(buildSessionRowNode(s, true)));
+          appendDateGrouped(userItems, true);
         }
         if (refItems.length) {
           frag.appendChild(el("div", "cd-session-group-label", "활성 인시던트 · 운영 참조"));
@@ -631,7 +698,8 @@
         return;
       }
 
-      ordered.forEach((s) => frag.appendChild(buildSessionRowNode(s, live)));
+      if (live) appendDateGrouped(ordered, true);
+      else ordered.forEach((s) => frag.appendChild(buildSessionRowNode(s, live)));
       sessionListEl.replaceChildren(frag);
       if (prevListScrollTop > 0) sessionListEl.scrollTop = prevListScrollTop;
     }
@@ -782,7 +850,7 @@
         state.abortController = null;
         state.streaming = false;
         if (prevCtrl) {
-          try { prevCtrl.abort(); } catch (_e) {}
+          try { prevCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
         }
         if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
           window.fdaiV4Shimmer.markStreaming(stageStatusBadgeEl, false);
@@ -800,7 +868,8 @@
       if (stopBtnEl) stopBtnEl.hidden = true;
       if (busyModeEl) busyModeEl.hidden = true;
       if (state.sessionTurnsAbort) {
-        try { state.sessionTurnsAbort.abort(); } catch (_e) {}
+        try { state.sessionTurnsAbort.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
+        state.sessionTurnsAbort = null;
       }
       const myLoadSeq = ++state.sessionLoadSeq;
       const ctrl = new AbortController();
@@ -857,6 +926,15 @@
                 onQuickAsk: (q) => submitPrompt(q),
                 onCitationClick: (num) => focusInspectorCitation(num),
               });
+              const isoTs = turn.recorded_at || turn.recorded_at_iso || "";
+              if (isoTs) {
+                const userTurns = frag.querySelectorAll(".chat-turn-user .ed-time");
+                const lastTimeEl = userTurns.length ? userTurns[userTurns.length - 1] : null;
+                if (lastTimeEl) {
+                  lastTimeEl.setAttribute("data-ts-iso", String(isoTs));
+                  lastTimeEl.textContent = formatKstTime(isoTs);
+                }
+              }
             }
           });
           turnsContainerEl.replaceChildren(frag);
@@ -877,9 +955,7 @@
         }
         const focusedTurn = scrollToTurnHashIfPresent();
         if (!focusedTurn) {
-          state.autoScrollPinned = true;
-          if (scrollBottomBtnEl) scrollBottomBtnEl.hidden = true;
-          scheduleScrollToBottom(true);
+          restoreThreadScrollPosition(id);
         }
       } catch (err) {
         if (err && err.name === "AbortError") return;
@@ -937,7 +1013,7 @@
       state.streamSeq += 1;
       purgeLiveWaitCards();
       if (state.sessionTurnsAbort) {
-        try { state.sessionTurnsAbort.abort(); } catch (_e) {}
+        try { state.sessionTurnsAbort.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
         state.sessionTurnsAbort = null;
       }
       if (state.streaming || state.abortController) {
@@ -947,7 +1023,7 @@
         state.abortController = null;
         state.streaming = false;
         if (prevCtrl) {
-          try { prevCtrl.abort(); } catch (_e) {}
+          try { prevCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
         }
         if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
           window.fdaiV4Shimmer.markStreaming(stageStatusBadgeEl, false);
@@ -1000,7 +1076,7 @@
 
     function renderSampleSessions() {
       const scenarios = getFilteredSampleScenarios();
-      if (sessionCountEl) sessionCountEl.textContent = scenarios.length + "건";
+      if (sessionCountEl) sessionCountEl.textContent = chatIsEn() ? formatChatNum(scenarios.length) : formatChatNum(scenarios.length) + "건";
       if (sessionFootStatusEl) sessionFootStatusEl.textContent = "Sample 시뮬레이션 모드";
       renderSessionList(scenarios, false);
       if (sampleScenarioBtnsEl) {
@@ -1050,16 +1126,80 @@
       queueBarEl.hidden = false;
     }
 
+    const CHAT_DRAFT_STORAGE_KEY = "fdai-chat-draft-v1";
+    const MAX_DRAFT_STORAGE_CHARS = 8000;
+
+    function saveDraftToSessionStorage(raw) {
+      try {
+        const val = String(raw || "");
+        if (val.trim().length > 0) {
+          const capped = val.length > MAX_DRAFT_STORAGE_CHARS ? val.slice(0, MAX_DRAFT_STORAGE_CHARS) : val;
+          if (val.length > MAX_DRAFT_STORAGE_CHARS) {
+            window.__fdaiReportDiag?.("chat", new Error("draft_capped_8000"));
+          }
+          window.sessionStorage.setItem(CHAT_DRAFT_STORAGE_KEY, capped);
+          state.draftStorageBytes = capped.length * 2;
+        } else {
+          window.sessionStorage.removeItem(CHAT_DRAFT_STORAGE_KEY);
+          state.draftStorageBytes = 0;
+        }
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
+    }
+
+    function clearDraftFromSessionStorage() {
+      try {
+        window.sessionStorage.removeItem(CHAT_DRAFT_STORAGE_KEY);
+        state.draftStorageBytes = 0;
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
+      try {
+        window.fdaiUnsavedGuard?.clear?.("chat-draft");
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
+    }
+
+    function restoreDraftFromSessionStorage() {
+      if (!inputEl || String(inputEl.value || "").trim()) return;
+      try {
+        const saved = window.sessionStorage.getItem(CHAT_DRAFT_STORAGE_KEY);
+        if (saved && saved.trim()) {
+          const safeVal = saved.slice(0, Math.min(MAX_PROMPT_CHARS, MAX_DRAFT_STORAGE_CHARS));
+          inputEl.value = safeVal;
+          state.draftStorageBytes = safeVal.length * 2;
+          autoGrowTextarea();
+        }
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
+    }
+
     function syncSendButtonEmptyState() {
       if (!sendBtnEl) return;
       const raw = inputEl?.value || "";
       const trimmedLen = raw.trim().length;
       const totalLen = raw.length;
       const overLimit = totalLen > MAX_PROMPT_CHARS;
-      sendBtnEl.classList.toggle("is-empty", trimmedLen === 0 || overLimit);
-      sendBtnEl.disabled = trimmedLen === 0 || overLimit;
+      const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+      sendBtnEl.classList.toggle("is-empty", trimmedLen === 0 || overLimit || isOffline);
+      sendBtnEl.disabled = trimmedLen === 0 || overLimit || isOffline;
+      sendBtnEl.title = isOffline
+        ? chatT("네트워크 오프라인 — 연결 복구 후 전송할 수 있습니다", "Offline — reconnect to send")
+        : chatT("질문 전송 (Enter · 줄바꿈 Shift+Enter)", "Send question (Enter · Shift+Enter newline)");
+      const offlineBannerEl = document.getElementById("cdOfflineBanner");
+      if (offlineBannerEl) offlineBannerEl.hidden = !isOffline;
+      saveDraftToSessionStorage(raw);
+      try {
+        if (trimmedLen >= 20) window.fdaiUnsavedGuard?.markDirty?.("chat-draft");
+        else window.fdaiUnsavedGuard?.clear?.("chat-draft");
+      } catch (_e) {
+        window.__fdaiReportDiag?.("chat", _e);
+      }
       if (charCounterEl) {
-        if (totalLen >= 300) {
+        if (totalLen > 0) {
           const loc = chatNumberLocale();
           charCounterEl.textContent = totalLen.toLocaleString(loc) + " / " + MAX_PROMPT_CHARS.toLocaleString(loc) + (chatIsEn() ? " chars" : "자");
           charCounterEl.classList.toggle("is-warn", totalLen >= 3600 && !overLimit);
@@ -1224,7 +1364,7 @@
           state.steerNext = { text, attachments };
           state.stopRequested = false;
           if (state.abortController) {
-            try { state.abortController.abort(); } catch (_e) {}
+            try { state.abortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
           }
           showMicroToast("현재 답변을 중단하고 새 질문으로 전환합니다");
         } else {
@@ -1241,6 +1381,26 @@
         return;
       }
 
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        const offlineBannerEl = document.getElementById("cdOfflineBanner");
+        if (offlineBannerEl) offlineBannerEl.hidden = false;
+        showMicroToast(chatT("네트워크가 오프라인입니다. 연결 복구 후 다시 전송해 주세요", "You are offline. Reconnect to send"));
+        syncSendButtonEmptyState();
+        return;
+      }
+      state.lastSubmittedPrompt = text;
+      state.lastSubmittedAttachments = attachments.slice();
+      // W5-084: Prompt history capped at 30 entries with consecutive duplicate suppression
+      const normalizedHist = text.trim();
+      if (normalizedHist && state.promptHistory[state.promptHistory.length - 1] !== normalizedHist) {
+        state.promptHistory.push(normalizedHist);
+        if (state.promptHistory.length > 30) state.promptHistory.shift();
+      }
+      state.promptHistoryIdx = -1;
+      state.promptHistoryDraft = "";
+      recordChatActivity("send_prompt", text.slice(0, 80));
+      const lastRetryBarEl = document.getElementById("cdLastRetryBar");
+      if (lastRetryBarEl) lastRetryBarEl.hidden = true;
       const myStreamSeq = ++state.streamSeq;
       const ctrl = new AbortController();
       state.abortController = ctrl;
@@ -1363,24 +1523,36 @@
         const nowTs = window.performance && typeof window.performance.now === "function"
           ? window.performance.now()
           : Date.now();
-        const elapsedSec = Math.max(0, (nowTs - turnStartedAt) / 1000).toFixed(1);
+        const elapsedRaw = Math.max(0, (nowTs - turnStartedAt) / 1000);
+        const elapsedSec = elapsedRaw.toFixed(1);
         const unit = chatIsEn() ? "s" : "초";
+        const longWait = elapsedRaw >= 5.0 && liveStatusPhase !== "streaming";
         const phaseLabel = liveStatusPhase === "streaming"
           ? chatT("답변 출력 중", "Streaming reply")
+          : longWait
+          ? chatT("운영 원장과 온톨로지를 교차 검증 중입니다...", "Cross-verifying operational ledger and ontology...")
           : liveStatusPhase === "generating"
           ? chatT("실측 확보 · 답변 작성 중", "Evidence ready · Writing reply")
           : chatT("실측 자료 조회 중", "Querying live ledger");
         setStageStatus(phaseLabel + " · " + elapsedSec + unit, "tone-live", true);
         if (liveWaitElapsedEl) liveWaitElapsedEl.textContent = elapsedSec + unit;
-        if (liveWaitLabelEl && liveStatusPhase === "generating") {
-          liveWaitLabelEl.textContent = chatT(
-            "실측 자료를 바탕으로 Bragi가 답변을 정리하고 있습니다…",
-            "Bragi is drafting a grounded response from live evidence…",
-          );
+        if (liveWaitLabelEl) {
+          if (longWait) {
+            liveWaitLabelEl.textContent = chatT(
+              "운영 원장과 온톨로지를 교차 검증 중입니다...",
+              "Cross-verifying operational ledger and ontology...",
+            );
+          } else if (liveStatusPhase === "generating") {
+            liveWaitLabelEl.textContent = chatT(
+              "실측 자료를 바탕으로 Bragi가 답변을 정리하고 있습니다…",
+              "Bragi is drafting a grounded response from live evidence…",
+            );
+          }
         }
       };
       updateLiveStatusBadge();
-      liveTimer = window.setInterval(updateLiveStatusBadge, 200);
+      liveTimer = trackChatInterval(window.setInterval(updateLiveStatusBadge, 100));
+      state.activeLiveTimer = liveTimer;
       try {
         if (!window.fdaiChatEngine || typeof window.fdaiChatEngine.streamTurn !== "function") {
           throw new Error("채팅 스트리밍 엔진이 로드되지 않았습니다.");
@@ -1473,11 +1645,34 @@
           scheduleInspectorEvidenceRender(state.lastEvidence, finalTrajectory);
         }
         loadSessions(true);
+        if (document.visibilityState === "hidden") {
+          try {
+            window.fdaiNotifications?.push?.({
+              domain: "chat",
+              severity: "info",
+              title: chatT("Bragi 응답 완료", "Bragi reply ready"),
+              body: text.length > 72 ? text.slice(0, 72) + "…" : text,
+              href: "/chat/sessions/" + encodeURIComponent(state.activeSessionId || "active"),
+            });
+          } catch (_e) {
+            window.__fdaiReportDiag?.("chat", _e);
+          }
+        }
       } catch (err) {
         if (myStreamSeq !== state.streamSeq) return;
         const isAbort = Boolean((err && err.name === "AbortError") || ctrl.signal.aborted);
+        const lastRetryBarEl = document.getElementById("cdLastRetryBar");
+        const lastRetryTextEl = document.getElementById("cdLastRetryText");
         if (isAbort) {
           if (state.stopRequested && !state.steerNext) {
+            if (lastRetryBarEl && lastRetryTextEl) {
+              const preview = text.length > 38 ? text.slice(0, 38) + "…" : text;
+              lastRetryTextEl.textContent = chatT(
+                "응답을 중지했습니다: “" + preview + "”",
+                "Response stopped: \"" + preview + "\"",
+              );
+              lastRetryBarEl.hidden = false;
+            }
             renderInlineRecoveryCard(turnsContainerEl, {
               title: "응답 생성을 중지했습니다",
               detail: "필요하면 같은 질문을 다시 보내거나 새 질문을 입력할 수 있습니다.",
@@ -1487,6 +1682,27 @@
           }
         } else {
           streamFailed = true;
+          if (document.visibilityState === "hidden") {
+            try {
+              window.fdaiNotifications?.push?.({
+                domain: "chat",
+                severity: "warning",
+                title: chatT("채팅 응답 오류", "Chat response error"),
+                body: String(err?.message || chatT("스트림 연결에 실패했습니다", "Stream connection failed")).slice(0, 120),
+                href: window.location.pathname + window.location.search,
+              });
+            } catch (_e) {
+              window.__fdaiReportDiag?.("chat", _e);
+            }
+          }
+          if (lastRetryBarEl && lastRetryTextEl) {
+            const preview = text.length > 38 ? text.slice(0, 38) + "…" : text;
+            lastRetryTextEl.textContent = chatT(
+              "전송 오류가 발생했습니다: “" + preview + "”",
+              "Request failed: \"" + preview + "\"",
+            );
+            lastRetryBarEl.hidden = false;
+          }
           setStageStatus("오프라인 · 연결 확인 필요", "tone-neutral");
           renderInlineRecoveryCard(turnsContainerEl, {
             title: "실시간 답변 스트림에 연결하지 못했습니다",
@@ -1500,14 +1716,15 @@
       } finally {
         removeLiveWaitCard();
         if (liveTimer !== null) {
-          window.clearInterval(liveTimer);
+          untrackChatInterval(liveTimer);
+          if (state.activeLiveTimer === liveTimer) state.activeLiveTimer = null;
           liveTimer = null;
         }
         if (myStreamSeq !== state.streamSeq) {
           return;
         }
         annotateTurnButtons();
-        turnsContainerEl?.removeAttribute("aria-busy");
+        turnsContainerEl?.setAttribute("aria-busy", "false");
         if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
           window.fdaiV4Shimmer.markStreaming(stageStatusBadgeEl, false);
           if (inspTrajTimelineEl) window.fdaiV4Shimmer.markStreaming(inspTrajTimelineEl, false);

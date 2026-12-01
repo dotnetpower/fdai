@@ -11,6 +11,95 @@
   let pendingPlan = null;
   let activeJobPollTimer = null;
   let activeJobId = null;
+  let lastT1ProbeData = null;
+  let t1SortKey = "ttft";
+  let t1SortDir = "asc";
+
+  function sortT1Candidates(list) {
+    const arr = Array.isArray(list) ? list.slice() : [];
+    const dir = t1SortDir === "desc" ? -1 : 1;
+    arr.sort((a, b) => {
+      if (t1SortKey === "deployment") {
+        return String(a.deployment || "").localeCompare(String(b.deployment || "")) * dir;
+      }
+      if (t1SortKey === "family") {
+        return String(a.family || "").localeCompare(String(b.family || "")) * dir;
+      }
+      if (t1SortKey === "total") {
+        const av = a.total_p50_ms != null ? Number(a.total_p50_ms) : Number.POSITIVE_INFINITY;
+        const bv = b.total_p50_ms != null ? Number(b.total_p50_ms) : Number.POSITIVE_INFINITY;
+        return (av - bv) * dir;
+      }
+      if (t1SortKey === "samples") {
+        return (Number(a.samples || 0) - Number(b.samples || 0)) * dir;
+      }
+      const av = a.ttft_p50_ms != null ? Number(a.ttft_p50_ms) : Number.POSITIVE_INFINITY;
+      const bv = b.ttft_p50_ms != null ? Number(b.ttft_p50_ms) : Number.POSITIVE_INFINITY;
+      return (av - bv) * dir;
+    });
+    return arr;
+  }
+
+  function syncModelsRoutingChips(routing) {
+    const chipT0 = document.getElementById("slModelsChipT0");
+    const chipT1 = document.getElementById("slModelsChipT1");
+    const chipT2 = document.getElementById("slModelsChipT2");
+    if (chipT0) {
+      const detOn = document.getElementById("slDeterministicFirstSwitch")?.getAttribute("aria-checked") !== "false";
+      chipT0.className = `cs-badge ${detOn ? "tone-live" : "tone-sre"}`;
+      chipT0.replaceChildren(
+        Object.assign(document.createElement("span"), { className: "cs-dot" }),
+        document.createTextNode(detOn ? t("T0 규칙 우선 활성", "T0 Deterministic Active") : t("T0 규칙 우선 해제", "T0 Deterministic Off"))
+      );
+    }
+    if (chipT1) {
+      const sel = routing?.selected_deployment || document.getElementById("slNarratorSelect")?.value || "auto";
+      chipT1.className = `cs-badge ${routing?.selected_deployment ? "tone-live" : "tone-neutral"}`;
+      chipT1.replaceChildren(
+        Object.assign(document.createElement("span"), { className: "cs-dot" }),
+        document.createTextNode(sel === "auto" ? t("T1 자동 선택", "T1 Auto-Pick") : `T1 ${sel}`)
+      );
+    }
+    if (chipT2) {
+      const p1 = String(document.getElementById("slT2Primary")?.value || "").split(":")[0];
+      const p2 = String(document.getElementById("slT2Secondary")?.value || "").split(":")[0];
+      const separated = Boolean(p1 && p2 && p1 !== p2);
+      chipT2.className = `cs-badge ${separated ? "tone-human" : "tone-sec"}`;
+      chipT2.replaceChildren(
+        Object.assign(document.createElement("span"), { className: "cs-dot" }),
+        document.createTextNode(separated ? t(`T2 교차검증 (${p1} ≠ ${p2})`, `T2 Cross-Verify (${p1} ≠ ${p2})`) : t("T2 공급자 분리 필요", "T2 Provider Split Needed"))
+      );
+    }
+  }
+
+  function formatTzClock(src) {
+    const input = src == null ? Date.now() : src;
+    if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
+      try {
+        const out = window.fdaiTimezone.format(input, { timeOnly: true });
+        if (out) return String(out);
+      } catch (_e) {
+        window.__fdaiReportDiag?.("settings", _e);
+      }
+    }
+    const d = typeof input === "number" ? new Date(input) : new Date(String(input));
+    if (Number.isNaN(d.getTime())) return "--:--:--";
+    const tzPref = document.documentElement.getAttribute("data-display-tz") || "Asia/Seoul";
+    try {
+      return new Intl.DateTimeFormat("en-GB", {
+        timeZone: tzPref,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false
+      }).format(d);
+    } catch (_e) {
+      window.__fdaiReportDiag?.("settings", _e);
+      return d.toTimeString().slice(0, 8);
+    }
+  }
+
+  let lastT1MeasuredAt = null;
 
   function setStatusChip(el, tone, text) {
     if (!el) return;
@@ -106,9 +195,27 @@
     }
 
     if (!tbody) return;
+    lastT1ProbeData = { config: cfg, routing };
+    syncModelsRoutingChips(routing);
     tbody.textContent = "";
-    const candidates = Array.isArray(routing?.candidates) ? routing.candidates : [];
+    const rawCandidates = Array.isArray(routing?.candidates) ? routing.candidates : [];
+    const candidates = sortT1Candidates(rawCandidates);
+    const fb = document.getElementById("slT1ProbeFeedback");
+    if (fb) {
+      if (candidates.length === 0) {
+        fb.textContent = t("열 제목을 클릭하면 T1 속도 측정 결과를 정렬할 수 있습니다.", "Click column headers to sort T1 latency results.");
+      } else {
+        const dirKo = t1SortDir === "asc" ? "오름차순" : "내림차순";
+        const dirEn = t1SortDir === "asc" ? "asc" : "desc";
+        fb.textContent = t(
+          `T1 후보 ${candidates.length}건 · 정렬: ${t1SortKey} (${dirKo})`,
+          `${candidates.length} T1 candidates · sorted by ${t1SortKey} (${dirEn})`
+        );
+      }
+    }
     if (candidates.length === 0) {
+      const fastChip = document.getElementById("slT1FastestChip");
+      if (fastChip) fastChip.hidden = true;
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 6;
@@ -132,20 +239,27 @@
       tdFam.className = "cell-muted";
       tdFam.textContent = `${c.family || "-"} · ${String(c.sub_class || "mini").toUpperCase()}`;
 
+      const fmtDur = (ms) => {
+        if (typeof window.fdaiFormatDurationMs === "function") {
+          return window.fdaiFormatDurationMs(ms);
+        }
+        return `${ms} ms`;
+      };
       const tdTtft = document.createElement("td");
       tdTtft.className = "cell-num";
-      tdTtft.textContent = c.ttft_p50_ms != null ? `${c.ttft_p50_ms} ms` : t("미측정", "N/A");
+      tdTtft.textContent = c.ttft_p50_ms != null ? fmtDur(c.ttft_p50_ms) : t("미측정", "N/A");
 
       const tdTot = document.createElement("td");
       tdTot.className = "cell-num";
       tdTot.textContent =
         c.total_p50_ms != null
-          ? `${c.total_p50_ms} ms / ${c.total_p95_ms ?? c.total_p50_ms} ms`
+          ? `${fmtDur(c.total_p50_ms)} / ${fmtDur(c.total_p95_ms ?? c.total_p50_ms)}`
           : t("미측정", "N/A");
 
+      const fmtNum = (n) => (typeof window.fdaiFormatNumber === "function" ? window.fdaiFormatNumber(n) : Number(n || 0).toLocaleString());
       const tdSamples = document.createElement("td");
       tdSamples.className = "cell-num";
-      tdSamples.textContent = `${c.samples || 0} / 8`;
+      tdSamples.textContent = `${fmtNum(c.samples || 0)} / ${fmtNum(8)}`;
 
       const tdStatus = document.createElement("td");
       const st = document.createElement("span");
@@ -175,6 +289,30 @@
       tr.append(tdDep, tdFam, tdTtft, tdTot, tdSamples, tdStatus);
       tbody.appendChild(tr);
     });
+
+    const fastChip = document.getElementById("slT1FastestChip");
+    if (fastChip) {
+      const measured = candidates.filter((c) => c.ttft_p50_ms != null && c.status !== "unhealthy");
+      if (measured.length > 0) {
+        const best = measured.reduce((a, b) => (Number(a.ttft_p50_ms) <= Number(b.ttft_p50_ms) ? a : b));
+        fastChip.hidden = false;
+        fastChip.className = "cs-badge tone-live";
+        const bestDur = typeof window.fdaiFormatDurationMs === "function"
+          ? window.fdaiFormatDurationMs(best.ttft_p50_ms)
+          : `${best.ttft_p50_ms}ms`;
+        fastChip.replaceChildren(
+          Object.assign(document.createElement("span"), { className: "cs-dot" }),
+          document.createTextNode(
+            t(
+              `최저 지연(p50): ${best.deployment || "-"} (${bestDur})`,
+              `Fastest p50: ${best.deployment || "-"} (${bestDur})`
+            )
+          )
+        );
+      } else {
+        fastChip.hidden = true;
+      }
+    }
   }
 
   async function loadT1ProbeStatus() {
@@ -588,26 +726,154 @@
         return;
       }
       const orig = t1RunBtn.textContent || "";
+      const fb = document.getElementById("slT1ProbeFeedback");
+      const t1Table = document.getElementById("slT1LatencyTable");
+      const t1Group = t1Table?.closest(".settings-group");
       t1RunBtn.disabled = true;
       t1RunBtn.textContent = t("T1 속도 측정 중...", "Probing T1 models...");
+      if (t1Table) t1Table.setAttribute("aria-busy", "true");
+      if (t1Group) t1Group.setAttribute("aria-busy", "true");
+      if (fb) fb.textContent = t("전체 T1 배포 모델의 실시간 TTFT 및 총 지연을 측정하고 있습니다...", "Measuring live TTFT and total latency across deployed T1 models...");
       try {
         const res = await apiJson("/api/v4/settings/models/t1-probe/run", "POST", {
           auth_mode: getSelectedAuthMode()
         });
         if (res.ok && res.data?.routing) {
+          lastT1MeasuredAt = Date.now();
           renderT1ProbeState({ routing: res.data.routing });
           const sel = res.data.routing.selected_deployment;
+          const clock = formatTzClock(lastT1MeasuredAt);
+          if (fb) {
+            fb.textContent = sel
+              ? t(`최근 측정 완료 (${clock}) · 최속 T1 선택됨: ${sel}`, `Latest probe complete (${clock}) · Fastest T1: ${sel}`)
+              : t(`최근 T1 속도 측정을 완료했습니다 (${clock}).`, `Latest T1 latency probe completed (${clock}).`);
+          }
           showToast(
             sel
               ? t(`속도 측정 완료 · 가장 빠른 T1 모델: ${sel}`, `Probe complete · Fastest T1: ${sel}`)
               : t("속도 측정을 완료했습니다.", "T1 probe complete.")
           );
         } else {
+          if (fb) fb.textContent = res.data?.message || t("T1 속도 측정 실패", "T1 probe failed");
           showToast(res.data?.message || t("T1 속도 측정 실패", "T1 probe failed"));
         }
       } finally {
         t1RunBtn.disabled = false;
         t1RunBtn.textContent = orig;
+        if (t1Table) t1Table.setAttribute("aria-busy", "false");
+        if (t1Group) t1Group.setAttribute("aria-busy", "false");
+      }
+    });
+
+    document.querySelectorAll("#slT1LatencyTable th[data-t1-sort]").forEach((th) => {
+      const btn = th.querySelector(".sl-sort-btn") || th;
+      btn.addEventListener("click", () => {
+        const key = th.getAttribute("data-t1-sort") || "ttft";
+        if (t1SortKey === key) {
+          t1SortDir = t1SortDir === "asc" ? "desc" : "asc";
+        } else {
+          t1SortKey = key;
+          t1SortDir = "asc";
+        }
+        document.querySelectorAll("#slT1LatencyTable th[data-t1-sort]").forEach((h) => {
+          const isCur = h.getAttribute("data-t1-sort") === t1SortKey;
+          h.setAttribute("aria-sort", isCur ? (t1SortDir === "asc" ? "ascending" : "descending") : "none");
+        });
+        if (lastT1ProbeData) {
+          renderT1ProbeState(lastT1ProbeData);
+        }
+      });
+    });
+
+    document.getElementById("slT1ExportCsvBtn")?.addEventListener("click", () => {
+      const table = document.getElementById("slT1LatencyTable");
+      if (typeof window.fdaiExportTableCsv === "function" && table) {
+        window.fdaiExportTableCsv(table, "fdai-t1-latency.csv");
+        showToast(t("T1 속도 측정 결과를 CSV로 내보냈습니다.", "Exported T1 latency results to CSV."));
+        return;
+      }
+      if (!table) return;
+      const escapeCell = (raw) => {
+        let s = String(raw ?? "").replace(/\r?\n/g, " ").trim();
+        if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+        return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const lines = Array.from(table.querySelectorAll("tr")).map((tr) =>
+        Array.from(tr.children).map((cell) => escapeCell(cell.textContent || "")).join(",")
+      );
+      const blob = new Blob([`\uFEFF${lines.join("\r\n")}`], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "fdai-t1-latency.csv";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      window.setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+      showToast(t("T1 속도 측정 결과를 CSV로 내보냈습니다.", "Exported T1 latency results to CSV."));
+    });
+
+    document.getElementById("slT1ExportJsonlBtn")?.addEventListener("click", () => {
+      const candidates = Array.isArray(lastT1ProbeData?.routing?.candidates)
+        ? sortT1Candidates(lastT1ProbeData.routing.candidates)
+        : [];
+      if (!candidates.length) {
+        showToast(t("내보낼 T1 속도 측정 결과가 없습니다.", "No T1 latency results to export."));
+        return;
+      }
+      if (typeof window.fdaiExportJsonl === "function") {
+        window.fdaiExportJsonl("fdai-t1-latency.jsonl", candidates);
+        showToast(t("T1 속도 측정 결과를 JSONL로 내보냈습니다.", "Exported T1 latency results to JSONL."));
+        return;
+      }
+      const lines = candidates.map((item) => JSON.stringify(item)).join("\n");
+      const blob = new Blob([lines], { type: "application/x-ndjson;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "fdai-t1-latency.jsonl";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      window.setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+      showToast(t("T1 속도 측정 결과를 JSONL로 내보냈습니다.", "Exported T1 latency results to JSONL."));
+    });
+
+    // W7-102: Add slow/unhealthy T1 model inspection items to runbook checklist
+    document.getElementById("slT1AddChecklistBtn")?.addEventListener("click", () => {
+      const candidates = Array.isArray(lastT1ProbeData?.routing?.candidates)
+        ? lastT1ProbeData.routing.candidates
+        : [];
+      const slowOrBad = candidates.filter((c) => c.status === "unhealthy" || (c.ttft_p50_ms != null && Number(c.ttft_p50_ms) > 1000));
+      const targets = slowOrBad.length ? slowOrBad : [{ deployment: "T1 모델 전반", ttft_p50_ms: null, status: "check" }];
+      let added = 0;
+      targets.forEach((c) => {
+        const title = c.status === "unhealthy"
+          ? `[AI 모델] 비정상 T1 배포 점검: ${c.deployment || "-"}`
+          : `[AI 모델] 지연 초과 T1 배포 점검: ${c.deployment || "-"}${c.ttft_p50_ms != null ? ` (TTFT ${c.ttft_p50_ms}ms)` : ""}`;
+        if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.add === "function") {
+          window.fdaiRunbookChecklist.add({ domain: "settings-models", title });
+        }
+        added += 1;
+      });
+      showToast(t(`운영 체크리스트에 모델 점검 항목 ${added}건을 추가했습니다.`, `Added ${added} model check item(s) to runbook checklist.`));
+    });
+
+    document.getElementById("slDeterministicFirstSwitch")?.addEventListener("click", () => {
+      window.setTimeout(() => syncModelsRoutingChips(lastT1ProbeData?.routing), 20);
+    });
+    document.getElementById("slNarratorSelect")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData?.routing));
+    document.getElementById("slT2Primary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData?.routing));
+    document.getElementById("slT2Secondary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData?.routing));
+    window.addEventListener("fdai:timezone-change", () => {
+      if (lastT1ProbeData) renderT1ProbeState(lastT1ProbeData);
+      if (lastT1MeasuredAt) {
+        const fb = document.getElementById("slT1ProbeFeedback");
+        const sel = lastT1ProbeData?.routing?.selected_deployment;
+        const clock = formatTzClock(lastT1MeasuredAt);
+        if (fb && sel) {
+          fb.textContent = t(`최근 측정 완료 (${clock}) · 최속 T1 선택됨: ${sel}`, `Latest probe complete (${clock}) · Fastest T1: ${sel}`);
+        }
       }
     });
 

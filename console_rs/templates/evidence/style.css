@@ -870,7 +870,7 @@
       border-color: var(--cs-text-soft);
     }
     .ev-unavail-box {
-      border: 1px dashed var(--cs-hairline);
+      border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
       padding: 10px 12px;
@@ -1027,8 +1027,8 @@
       flex-direction: column;
       gap: 10px;
       padding: 10px 0;
-      border-top: 1px dashed var(--cs-hairline);
-      border-bottom: 1px dashed var(--cs-hairline);
+      border-top: 1px solid var(--cs-hairline);
+      border-bottom: 1px solid var(--cs-hairline);
     }
     .ev-conv-context-group[hidden] {
       display: none;
@@ -1069,7 +1069,8 @@
       min-width: 0;
     }
     .ev-report-kpi.is-unavailable {
-      border-style: dashed;
+      border-color: var(--cs-hairline-soft);
+      background: var(--cs-shade);
     }
     .ev-report-kpi span {
       font-size: 12px;
@@ -1696,7 +1697,7 @@
       gap: 14px;
     }
     .ev-blindspot-card {
-      border: 1px dashed var(--cs-hairline);
+      border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius, 4px);
       background: transparent;
       padding: 16px 18px;
@@ -2220,6 +2221,365 @@
       .ev-rca-blast-body {
         grid-template-columns: minmax(0, 1fr);
       }
+    }
+
+    /* C100-071/072/073/075: Calm Slate enhancements (solid neutral hairlines, >=12px, zero accent rails) */
+    .ev-wf-bar-ms {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 12px;
+      font-family: var(--cs-font-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+      pointer-events: none;
+      line-height: 1;
+    }
+    .ev-pdf-status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm, 3px);
+      background: var(--cs-shade);
+      font-size: 12.5px;
+      color: var(--cs-text);
+    }
+    .ev-pdf-status-bar[hidden] {
+      display: none;
+    }
+    .ev-pdf-status-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .ev-be-fail-reason {
+      padding: 10px 12px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm, 3px);
+      background: var(--cs-bg);
+      display: grid;
+      gap: 4px;
+      font-size: 12.5px;
+      color: var(--cs-text);
+    }
+    .ev-be-fail-reason[hidden] {
+      display: none;
+    }
+
+    /* Wave 2 (W2-067/069/072/073/074): Calm Slate density, bottleneck badge, reltime, partial retry, sr-only */
+    .ev-sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    .ev-bottleneck-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      margin-left: 6px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-shade);
+      color: var(--cs-text);
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ev-reltime-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-bg);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ev-reltime-chip[hidden] {
+      display: none;
+    }
+    .ev-partial-retry-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--cs-hairline);
+      background: var(--cs-shade);
+      font-size: 12.5px;
+      color: var(--cs-text);
+    }
+    .ev-partial-retry-bar[hidden] {
+      display: none;
+    }
+    .console-app[data-density="compact"] .aud-table th,
+    .console-app[data-density="compact"] .aud-table td {
+      padding: 6px 10px;
+      font-size: 12.5px;
+      line-height: 1.35;
+    }
+    .console-app[data-density="compact"] .aud-date-row td {
+      padding: 4px 10px;
+      font-size: 12px;
+    }
+    .console-app[data-density="compact"] .cs-table th,
+    .console-app[data-density="compact"] .cs-table td,
+    .console-app[data-density="compact"] .ev-rep-table th,
+    .console-app[data-density="compact"] .ev-rep-table td,
+    .console-app[data-density="compact"] .ev-rca-hyp-table th,
+    .console-app[data-density="compact"] .ev-rca-hyp-table td {
+      padding: 6px 9px;
+      font-size: 12.5px;
+      line-height: 1.35;
+    }
+    .console-app[data-density="compact"] .ev-wf-row {
+      padding-top: 6px;
+      padding-bottom: 6px;
+    }
+
+    /* Wave 3 (W3-066/067/073): Column picker, dark mode contrast, mobile <640px table scroll */
+    .ev-col-picker-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .ev-col-picker-pop {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 4px);
+      z-index: 40;
+      min-width: 190px;
+      padding: 8px 10px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm, 3px);
+      background: var(--cs-card);
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+      display: grid;
+      gap: 6px;
+    }
+    .ev-col-picker-pop[hidden] {
+      display: none;
+    }
+    .ev-col-picker-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--cs-text);
+      cursor: pointer;
+      user-select: none;
+    }
+    .ev-col-picker-item input[type="checkbox"] {
+      width: 14px;
+      height: 14px;
+      accent-color: var(--sig-auto);
+    }
+    .ev-slow-chip {
+      height: 30px;
+      padding: 0 10px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm, 3px);
+      background: var(--cs-bg);
+      color: var(--cs-text-soft);
+      cursor: pointer;
+    }
+    .ev-slow-chip.is-active,
+    .ev-slow-chip[aria-pressed="true"] {
+      background: var(--cs-shade);
+      border-color: var(--cs-text-soft);
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] .ev-conv-mark {
+      background: color-mix(in srgb, var(--sig-sre) 38%, transparent);
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] .ev-bottleneck-badge,
+    :root[data-theme="dark"] .ev-reltime-chip,
+    :root[data-theme="dark"] .ev-pdf-status-bar,
+    :root[data-theme="dark"] .ev-partial-retry-bar,
+    :root[data-theme="dark"] .ev-be-fail-reason,
+    :root[data-theme="dark"] .ev-col-picker-pop {
+      background: var(--cs-card);
+      border-color: var(--cs-hairline);
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] .aud-date-row td {
+      background: var(--cs-shade);
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] .ev-wf-bar-ms {
+      color: var(--cs-text);
+    }
+    @media (max-width: 640px) {
+      .aud-table-wrap,
+      .table-wrap,
+      .ev-rep-table-wrap {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        max-width: 100%;
+      }
+      .aud-table {
+        min-width: 620px;
+      }
+      .ev-rep-table,
+      .ev-rca-hyp-table,
+      #evTraceTableEl {
+        min-width: 540px;
+      }
+      .aud-table th,
+      .aud-table td,
+      .cs-table th,
+      .cs-table td {
+        padding: 7px 8px;
+        font-size: 12px;
+      }
+      .aud-toolbar,
+      .ev-trace-controls,
+      .ev-rca-head,
+      .ev-rep-head-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+      }
+    }
+
+    /* Wave 4 (W4-073): Font scale 110%/120% table readability & keyboard navigation focus */
+    :root[data-font-scale="110"] body[data-domain="evidence"] .aud-table th,
+    :root[data-font-scale="110"] body[data-domain="evidence"] .aud-table td,
+    :root[data-font-scale="110"] body[data-domain="evidence"] .cs-table th,
+    :root[data-font-scale="110"] body[data-domain="evidence"] .cs-table td,
+    .console-app[data-font-scale="110"] .aud-table th,
+    .console-app[data-font-scale="110"] .aud-table td,
+    .console-app[data-font-scale="110"] .cs-table th,
+    .console-app[data-font-scale="110"] .cs-table td {
+      font-size: 14px;
+      line-height: 1.5;
+      padding: 10px 12px;
+      overflow-wrap: anywhere;
+    }
+    :root[data-font-scale="120"] body[data-domain="evidence"] .aud-table th,
+    :root[data-font-scale="120"] body[data-domain="evidence"] .aud-table td,
+    :root[data-font-scale="120"] body[data-domain="evidence"] .cs-table th,
+    :root[data-font-scale="120"] body[data-domain="evidence"] .cs-table td,
+    .console-app[data-font-scale="120"] .aud-table th,
+    .console-app[data-font-scale="120"] .aud-table td,
+    .console-app[data-font-scale="120"] .cs-table th,
+    .console-app[data-font-scale="120"] .cs-table td {
+      font-size: 15px;
+      line-height: 1.55;
+      padding: 11px 13px;
+      overflow-wrap: anywhere;
+    }
+    :root[data-font-scale="110"] body[data-domain="evidence"] .aud-table-wrap,
+    :root[data-font-scale="120"] body[data-domain="evidence"] .aud-table-wrap,
+    .console-app[data-font-scale="110"] .aud-table-wrap,
+    .console-app[data-font-scale="120"] .aud-table-wrap {
+      overflow-x: auto;
+    }
+    body[data-domain="evidence"] .aud-row:focus-visible,
+    body[data-domain="evidence"] .ev-wf-row:focus-visible,
+    body[data-domain="evidence"] .ev-art-card:focus-visible,
+    body[data-domain="evidence"] .ev-excluded-card:focus-visible,
+    body[data-domain="evidence"] .ev-rca-node:focus-visible,
+    body[data-domain="evidence"] .ev-slow-chip:focus-visible {
+      outline: 2px solid var(--sig-auto);
+      outline-offset: -2px;
+    }
+
+    /* Wave 5 (W5-073): Focus mode full-width expansion for evidence audit table & workbenches */
+    .console-app[data-focus-mode="1"] .content-wrap,
+    .console-app[data-focus-mode="1"] .aud-shell,
+    .console-app[data-focus-mode="1"] .aud-stream-card,
+    .console-app[data-focus-mode="1"] .aud-table-wrap,
+    .console-app[data-focus-mode="1"] #evTraceWb {
+      max-width: 100%;
+      width: 100%;
+    }
+    .console-app[data-focus-mode="1"] .aud-table {
+      width: 100%;
+      table-layout: auto;
+    }
+
+    /* Wave 6 (W6-073): High-contrast mode (:root[data-contrast="high"]) accessibility rules (Calm Slate neutral solid borders) */
+    :root[data-contrast="high"] body[data-domain="evidence"] .aud-stream-card,
+    :root[data-contrast="high"] body[data-domain="evidence"] .aud-kpi-strip,
+    :root[data-contrast="high"] body[data-domain="evidence"] .surface-card,
+    :root[data-contrast="high"] body[data-domain="evidence"] .cs-subpanel,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-unavail-box,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-blindspot-card,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-pdf-status-bar,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-partial-retry-bar,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-be-fail-reason,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-col-picker-pop,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-bottleneck-badge,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-reltime-chip {
+      border-color: var(--cs-text);
+    }
+    :root[data-contrast="high"] body[data-domain="evidence"] .aud-table th,
+    :root[data-contrast="high"] body[data-domain="evidence"] .aud-table td,
+    :root[data-contrast="high"] body[data-domain="evidence"] .cs-table th,
+    :root[data-contrast="high"] body[data-domain="evidence"] .cs-table td {
+      border-bottom-color: var(--cs-text-soft);
+      color: var(--cs-text);
+    }
+    :root[data-contrast="high"] body[data-domain="evidence"] .cell-muted,
+    :root[data-contrast="high"] body[data-domain="evidence"] .aud-summary-sub,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-wf-bar-ms,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-wf-label-actor,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-rca-tl-src {
+      color: var(--cs-text);
+    }
+    :root[data-contrast="high"] body[data-domain="evidence"] .cs-btn,
+    :root[data-contrast="high"] body[data-domain="evidence"] .cs-select,
+    :root[data-contrast="high"] body[data-domain="evidence"] .cs-input,
+    :root[data-contrast="high"] body[data-domain="evidence"] .wb-chip,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-slow-chip {
+      border-color: var(--cs-text);
+      color: var(--cs-text);
+    }
+    :root[data-contrast="high"] body[data-domain="evidence"] :focus-visible {
+      outline: 2px solid var(--cs-text);
+      outline-offset: 1px;
+    }
+
+    /* Wave 7 (W7-073): War-room mode (.console-app[data-war-room="1"]) header/drawer alignment */
+    .console-app[data-war-room="1"] .page-head {
+      padding-top: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--cs-hairline);
+    }
+    .console-app[data-war-room="1"] .aud-drawer {
+      top: var(--cs-war-room-offset, 0px);
+      height: calc(100vh - var(--cs-war-room-offset, 0px));
+      border-left: 1px solid var(--cs-hairline);
+      z-index: 65;
+    }
+    .console-app[data-war-room="1"] .aud-drawer-backdrop {
+      top: var(--cs-war-room-offset, 0px);
+      z-index: 64;
+    }
+    .console-app[data-war-room="1"] .cs-sticky-inspector {
+      top: calc(var(--cs-topbar-h, 52px) + var(--cs-war-room-offset, 36px) + 12px);
     }
 
     /* Dedicated Executive A4 Vector Print / Save-as-PDF Stylesheet (Gartner Editorial Standard) */

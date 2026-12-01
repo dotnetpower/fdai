@@ -26,6 +26,7 @@ pub fn router() -> Router<AppState> {
         .route("/assets/fdai-console-shared.css", get(serve_shared_css))
         .route("/fdai-console-shared.css", get(serve_shared_css))
         .route("/assets/fdai-console-shell.js", get(serve_shared_shell_js))
+        .route("/assets/fdai-code-highlight.js", get(serve_code_highlight_js))
         .route("/fdai-console-shell.js", get(serve_shared_shell_js))
         .route("/assets/fdai-console-live.js", get(serve_live_client_js))
         .route("/fdai-console-live.js", get(serve_live_client_js))
@@ -74,6 +75,30 @@ async fn serve_shared_shell_js() -> Response {
         body.into_owned(),
     )
         .into_response()
+}
+
+async fn serve_code_highlight_js() -> Response {
+    let shell = crate::template_loader::asset_text("js/fdai-console-shell.js", SHARED_SHELL_JS);
+    // The catalog uses the same renderer without starting the Console shell or its background jobs.
+    let start = "  const FDAI_HL_MAX_CHARS";
+    let end = "  window.fdaiRenderInlineCodeText = fdaiRenderInlineCodeText;";
+    let source = shell.split_once(start).and_then(|(_, rest)| {
+        rest.split_once(end).map(|(body, _)| format!("(function(){{\n{start}{body}{end}\n}})();"))
+    });
+    match source {
+        Some(source) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            source,
+        ).into_response(),
+        None => {
+            eprintln!("code_highlight_asset_unavailable reason=renderer_boundaries_missing");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Shared syntax renderer unavailable").into_response()
+        }
+    }
 }
 
 async fn serve_live_client_js() -> Response {

@@ -97,6 +97,12 @@
     "탐지 규칙 위반": "Rule Violations",
     "기준 준수 규칙": "Compliant Rules",
     "근거 부족 보류": "Abstained (Insufficient Evidence)",
+    "규칙 위반": "Violations",
+    "기준 준수": "Compliant",
+    "판단 보류": "Pending",
+    "위반 탐지 규칙": "Violated Rules",
+    "규칙 보기 →": "View →",
+    "7대 안전장치 · 승인 필수": "7 safeguards · approval required",
     "미제공": "Not Exposed",
     "상태: 미제공": "State: Not Exposed",
     "규칙: 평가 대기": "Rules: Pending Eval",
@@ -1415,8 +1421,6 @@
     // ── Round 2 Live E2E 0-leak additions (8 remaining panels) ──
     "필수 활성 (기한부 HIL 예외 허용)": "Mandatory Active (Time-Bound HIL Exemption Allowed)",
     "원본 변경 주체": "Original Change Principal",
-    "구독 철통방어 필수 보안 규칙(Critical/High · Var HIL 기한부 예외만 허용)":
-      "Subscription Security Guard Mandatory Rule (Critical/High · Time-Bound Var HIL Exemption Only)",
     "구독 보안 가드": "Subscription Security Guard",
     "구독 보안 가드 (Subscription Shield)": "Subscription Security Guard (Subscription Shield)",
     "구독 보안 가드 필수 보안 규칙(Critical/High · Var HIL 기한부 예외만 허용)":
@@ -1442,12 +1446,6 @@
     "능동 위협 감지": "Active Threat",
     "치명 노출": "Critical Exposure",
     "주의 필요": "Elevated Risk",
-    "이 구독 철통방어 규칙은 헌법적 보안 안전 바닥(잠금 필수)이므로 비활성화하거나 예외 처리할 수 없습니다.":
-      "This Subscription Shield rule is a constitutional security floor (hard-locked) and cannot be disabled or exempted.",
-    "심각도가 Critical 또는 High인 구독 철통방어 운영 규칙은 비활성화할 수 없습니다(기한부 HIL 예외만 허용).":
-      "Critical or High Subscription Shield rules cannot be disabled (time-bound HIL exemptions only).",
-    "이 구독 철통방어 규칙은 헌법적 보안 안전 바닥(절대 잠금)이므로 기한부 예외를 생성할 수 없습니다.":
-      "This Subscription Shield rule is a constitutional security floor (hard-locked) and cannot have time-bound exemptions.",
     "외부/AzureCloud 노출 진입점에서 핵심 자산(Crown Jewel) 도달 경로 차단":
       "Block Internet or AzureCloud exposure paths reaching Crown Jewel resources",
     "인터넷 또는 AzureCloud 서비스태그 노출 진입점에서 최대 6-hop 그래프 탐색으로 Key Vault·DB·구독 제어면에 도달하는 다중-홉 공격 경로를 차단합니다.":
@@ -1667,6 +1665,107 @@
     "아웃바운드 트래픽": "Outbound Traffic",
     "라이선스": "Licenses",
     "계정": "Accounts",
+
+    // ── /governance/automation-blueprints (Workflow Builder Subtab) ──
+    "자동화 템플릿": "Automation Blueprints",
+    "자동화 템플릿 카탈로그": "Automation Blueprint Catalog",
+    "반복 운영 패턴에서 도출된 자동화 템플릿 · 승격 후보 카탈로그, 격리 프로필 및 추정 비용 확인":
+      "Review automation blueprint candidates derived from recurring operational patterns, isolation profiles, and estimated costs.",
+    "반복 운영 패턴에서 도출된 승격 후보 템플릿의 적용 범위, 격리 프로필, 허용 도구 및 추정 비용을 확인합니다.":
+      "Inspect target scopes, isolation profiles, allowed tools, and estimated costs for promotion candidate templates.",
+    "모의 실행 (Shadow) 기본 경계": "Shadow-Only Default Boundary",
+    "· 모든 신규 자동화 템플릿은 격리 프로필 검증과 담당자 승인 전까지 실제 리소스를 변경하지 않습니다":
+      "· New automation templates never mutate live resources before isolation verification and human approval.",
+    "자동화 편집기에서 열기": "Open in Workflow Builder",
+    "자동화 실행 보드 보기 →": "Open Execution Board →",
+    "템플릿 ID, 제목, 적용 범위, 허용 도구 검색": "Search blueprint ID, title, scope, allowed tools",
+    "상태: 전체": "Status: All",
+    "승격 완료": "Promoted",
+    "초안 · 모의 실행": "Draft · Shadow",
+    "상세 · 격리 정책 확인": "Details & Isolation",
+    "편집기에서 열기": "Open in Editor",
+    "편집기에서 초안 열기": "Open Draft in Editor",
+    "격리 프로필": "Isolation Profile",
+    "허용 도구": "Allowed Tools",
+    "추정 비용": "Estimated Cost",
+    "승격 심사 확인 →": "Open Promotion Gates →",
+    "자동화 실행 보드 →": "Open Execution Board →",
+    "도메인: 거버넌스 (15개 메뉴)": "Domain: Governance (15 Menus)",
+    "필터 초기화": "Reset Filters",
+    "선택 노드 딥링크 복사": "Copy Selected Node Deep Link",
+    "고영향 리소스만": "High-Impact Only",
+    "7대 안전장치 충족 요약": "7 Safeguards Summary",
+    "7대 안전장치 필수": "7 Safeguards Required",
+    "중지 조건": "Stop Condition",
+    "검증 롤백": "Tested Rollback",
+    "영향 한도": "Blast-Radius Limit",
+    "사전 드라이런": "Dry-Run",
+    "대상 잠금": "Target Lock",
+    "멱등키": "Idempotency Key",
+    "2단계 감사": "Two-Phase Audit",
+    "모드: 전체": "Mode: All",
+    "미관측 경계 확인 중": "Checking Unobserved Scope",
+    "미관측 범위 없음 · 관측 검증됨": "No Unobserved Scope · Verified",
+    "미관측 경계 · 미측정": "Unobserved Scope · Not Measured",
+
+    // ── Wave 2 Enterprise Suite (W2-054..064) ──
+    "정책 JSON 복사": "Copy Policy JSON",
+    "JSON 복사": "Copy JSON",
+    "명세 JSON 복사": "Copy Spec JSON",
+    "JSON 복사됨 ✓": "JSON Copied ✓",
+    "기간: 최근 24시간": "Period: Last 24h",
+    "기간: 최근 7일": "Period: Last 7d",
+    "기간: 최근 30일": "Period: Last 30d",
+    "지표 CSV": "Metrics CSV",
+    "이웃 관계 CSV 내보내기": "Export Neighbors CSV",
+    "노드 상세 JSON 복사": "Copy Node Details JSON",
+    "미관측 · 조회전용만": "Unobserved / Read-Only Only",
+    "범위 요약 복사": "Copy Scope Summary",
+    "요약 JSON 복사": "Copy Summary JSON",
+    "영향도 JSON 복사": "Copy Blast Radius JSON",
+    "심사 요약 복사": "Copy Gate Summary",
+    "정책 요약 복사": "Copy Policy Summary",
+
+    // ── Wave 3 Enterprise Suite (W3-054..064) ──
+    "보기 저장": "Save View",
+    "보기 저장됨 ✓": "View Saved ✓",
+    "현재 노드 보기 저장": "Save Current Node View",
+    "컬럼 ▾": "Columns ▾",
+    "마크다운 복사": "Copy Markdown",
+    "마크다운 복사됨 ✓": "Markdown Copied ✓",
+    "전체 펼치기": "Expand All",
+    "전체 접기": "Collapse All",
+
+    // ── Wave 4 Enterprise Suite (W4-054..064) ──
+    "요약 브리핑": "Summary Brief",
+    "노드·관계 JSONL 내보내기": "Export Node & Relations JSONL",
+    "현재 뷰 브리핑 복사": "Copy Current View Brief",
+    "마크다운 요약": "Markdown Summary",
+    "단계 JSONL": "Steps JSONL",
+    "JSONL ✓": "JSONL ✓",
+
+    // ── Wave 5 Enterprise Suite (W5-054..064) ──
+    "인쇄": "Print",
+    "집중 모드": "Focus Mode",
+    "집중 모드 종료": "Exit Focus Mode",
+    "메모장에 스냅샷 추가": "Append Snapshot to Scratchpad",
+    "메모장 추가됨 ✓": "Added to Scratchpad ✓",
+
+    // ── Wave 6 Enterprise Suite (W6-054..064) ──
+    "수정 · 검증 시각": "Last Verified / Updated",
+    "분석 기준 시각": "Analysis Timestamp",
+    "시간대 전환": "Switch Timezone",
+    "고대비 모드": "High Contrast Mode",
+
+    // ── Wave 7 Enterprise Suite (W7-054..064) ──
+    "체크리스트 추가": "Add to Checklist",
+    "체크리스트 추가됨 ✓": "Added to Checklist ✓",
+    "T2 점검 체크리스트": "Add T2 Check",
+    "이상 점검 체크리스트 추가": "Add Anomaly Check to Checklist",
+    "온보딩 체크리스트": "Add Onboarding Check",
+    "경고 노드 체크리스트 추가": "Add Warning Node to Checklist",
+    "검토 체크리스트 추가": "Add Review Check",
+    "초안 체크리스트 추가": "Add Draft Check",
   };
 
   const GOVERNANCE_RULES = [
@@ -1708,7 +1807,7 @@
     [/^탐지 규칙 카탈로그 · 활성 카탈로그 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Active Catalog (${n})`],
     [/^탐지 규칙 카탈로그 · 수집 코퍼스 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Collected Corpus (${n})`],
     [/^탐지 규칙 카탈로그 · 보안 규칙 전용 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Security Rules (${n})`],
-    [/^탐지 규칙 카탈로그 · 구독 (?:철통방어|보안 가드) \(([\d,]+)건 · 절대 잠금 (\d+)종\)$/, (_, n, m) => `Detection Rule Catalog · Subscription Security Guard (${n} · ${m} Hard-Locked)`],
+    [/^탐지 규칙 카탈로그 · 구독 보안 가드 \(([\d,]+)건 · 절대 잠금 (\d+)종\)$/, (_, n, m) => `Detection Rule Catalog · Subscription Security Guard (${n} · ${m} Hard-Locked)`],
     [/^표시 ([\d,]+) \/ (.+?) ([\d,]+)건$/, (_, a, src, b) => `Showing ${a} / ${tr(src)} ${b}`],
     [/^필수 잠금 ([\d,]+) · 선택 활성 ([\d,]+) · 비활성 ([\d,]+)$/, (_, m, e, d) => `Mandatory ${m} · Optional Active ${e} · Disabled ${d}`],
     [/^위반 ([\d,]+)건 · 준수 ([\d,]+)건 · 보류 ([\d,]+)건$/, (_, v, c, a) => `Violated ${v} · Compliant ${c} · Abstained ${a}`],

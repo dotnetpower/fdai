@@ -814,11 +814,13 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 &catalog,
                 &history_summary,
             );
+            let t_qf = std::time::Instant::now();
             match adapter
                 .complete_chat_with_usage(&az_cfg, &sys_p, &user_p, true)
                 .await
             {
                 Ok(comp) => {
+                    let qf_ms = u64::try_from(t_qf.elapsed().as_millis()).unwrap_or(0);
                     if let Some(form) = fdai_domain_core::conversation_grounding::parse_and_validate_question_form(
                         &comp.text,
                         &catalog,
@@ -826,9 +828,12 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                         let body = serde_json::json!({
                             "available": true,
                             "model": comp.model,
+                            "duration_ms": qf_ms,
                             "usage": {
                                 "input_tokens": comp.prompt_tokens,
                                 "output_tokens": comp.completion_tokens,
+                                "cached_tokens": comp.cached_tokens,
+                                "reasoning_tokens": comp.reasoning_tokens,
                                 "total_tokens": comp.total_tokens
                             },
                             "form": form.to_json()
@@ -837,6 +842,15 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     } else {
                         let body = serde_json::json!({
                             "available": false,
+                            "model": comp.model,
+                            "duration_ms": qf_ms,
+                            "usage": {
+                                "input_tokens": comp.prompt_tokens,
+                                "output_tokens": comp.completion_tokens,
+                                "cached_tokens": comp.cached_tokens,
+                                "reasoning_tokens": comp.reasoning_tokens,
+                                "total_tokens": comp.total_tokens
+                            },
                             "reason": "question_form_schema_validation_failed"
                         });
                         json_api_response(StatusCode::OK, &body, entitlement, &[], false)
@@ -955,6 +969,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
             let audit_cnt = state.store.audit_count().await;
 
             let mut usage_json = serde_json::Value::Null;
+            let mut model_calls: Vec<serde_json::Value> = Vec::new();
             let mut v_claim_status = String::from("verified");
             let mut v_claim_reason = String::from("server_clock_verified");
             let mut v_claim_epistemic = String::from("observed_fact");
@@ -1089,6 +1104,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     prompt_text.to_string()
                 };
 
+                let t_call1 = std::time::Instant::now();
                 match adapter
                     .complete_chat_with_history_and_usage(
                         &az_cfg,
@@ -1100,10 +1116,28 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     .await
                 {
                     Ok(mut comp) => {
+                        let call1_ms = u64::try_from(t_call1.elapsed().as_millis()).unwrap_or(0);
                         let mut final_text = comp.text.clone();
                         let mut total_in = comp.prompt_tokens.unwrap_or(0);
                         let mut total_out = comp.completion_tokens.unwrap_or(0);
+                        let mut total_cached = comp.cached_tokens.unwrap_or(0);
+                        let mut total_reasoning = comp.reasoning_tokens.unwrap_or(0);
+                        let mut has_cached = comp.cached_tokens.is_some();
+                        let mut has_reasoning = comp.reasoning_tokens.is_some();
                         let mut has_usage = comp.prompt_tokens.is_some() || comp.completion_tokens.is_some();
+                        model_calls.push(serde_json::json!({
+                            "stage": if is_console_repair_attempt { "repair_console" } else { "generation" },
+                            "attempt": 1,
+                            "model": comp.model,
+                            "deployment": az_cfg.deployment,
+                            "duration_ms": call1_ms,
+                            "input_tokens": comp.prompt_tokens,
+                            "output_tokens": comp.completion_tokens,
+                            "cached_tokens": comp.cached_tokens,
+                            "reasoning_tokens": comp.reasoning_tokens,
+                            "total_tokens": comp.total_tokens,
+                            "status": "ok"
+                        }));
 
                         if let Some(vin) = v_input.as_ref() {
                             v_claim_epistemic = vin.epistemic_mode.clone();
@@ -1129,6 +1163,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                                     "{prompt_text}\n\n[AUTOMATIC V-CLAIM REPAIR REQUIREMENT]\n{}",
                                     verdict.retry_guidance
                                 );
+                                let t_call2 = std::time::Instant::now();
                                 match adapter
                                     .complete_chat_with_history_and_usage(
                                         &az_cfg,
@@ -1140,6 +1175,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                                     .await
                                 {
                                     Ok(comp2) => {
+                                        let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
                                         if let Some(p) = comp2.prompt_tokens {
                                             total_in = total_in.saturating_add(p);
                                             has_usage = true;
@@ -1148,6 +1184,27 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                                             total_out = total_out.saturating_add(c);
                                             has_usage = true;
                                         }
+                                        if let Some(cc) = comp2.cached_tokens {
+                                            total_cached = total_cached.saturating_add(cc);
+                                            has_cached = true;
+                                        }
+                                        if let Some(rc) = comp2.reasoning_tokens {
+                                            total_reasoning = total_reasoning.saturating_add(rc);
+                                            has_reasoning = true;
+                                        }
+                                        model_calls.push(serde_json::json!({
+                                            "stage": "generation_repair",
+                                            "attempt": 2,
+                                            "model": comp2.model,
+                                            "deployment": az_cfg.deployment,
+                                            "duration_ms": call2_ms,
+                                            "input_tokens": comp2.prompt_tokens,
+                                            "output_tokens": comp2.completion_tokens,
+                                            "cached_tokens": comp2.cached_tokens,
+                                            "reasoning_tokens": comp2.reasoning_tokens,
+                                            "total_tokens": comp2.total_tokens,
+                                            "status": "ok"
+                                        }));
                                         let verdict2 = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
                                             vin,
                                             &comp2.text,
@@ -1176,6 +1233,15 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                                         }
                                     }
                                     Err(_) => {
+                                        let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
+                                        model_calls.push(serde_json::json!({
+                                            "stage": "generation_repair",
+                                            "attempt": 2,
+                                            "model": az_cfg.deployment,
+                                            "deployment": az_cfg.deployment,
+                                            "duration_ms": call2_ms,
+                                            "status": "error"
+                                        }));
                                         v_claim_status = String::from("fail_closed_verified_evidence");
                                         v_claim_reason = String::from("v_claim_retry_upstream_error");
                                         final_text = build_server_fail_closed(vin, &v_claim_violations);
@@ -1193,11 +1259,20 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                         }
 
                         if has_usage {
-                            usage_json = serde_json::json!({
-                                "input_tokens": total_in,
-                                "output_tokens": total_out,
-                                "total_tokens": total_in.saturating_add(total_out)
-                            });
+                            let mut uobj = serde_json::Map::new();
+                            uobj.insert(String::from("input_tokens"), serde_json::json!(total_in));
+                            uobj.insert(String::from("output_tokens"), serde_json::json!(total_out));
+                            if has_cached {
+                                uobj.insert(String::from("cached_tokens"), serde_json::json!(total_cached));
+                            }
+                            if has_reasoning {
+                                uobj.insert(String::from("reasoning_tokens"), serde_json::json!(total_reasoning));
+                            }
+                            uobj.insert(
+                                String::from("total_tokens"),
+                                serde_json::json!(total_in.saturating_add(total_out)),
+                            );
+                            usage_json = serde_json::Value::Object(uobj);
                         }
                         (final_text, comp.model, "azure-openai-keyless")
                     }
@@ -1234,6 +1309,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 "model": model_name,
                 "source": source_tag,
                 "usage": usage_json,
+                "model_calls": model_calls,
                 "verification": {
                     "status": v_claim_status,
                     "epistemic_mode": v_claim_epistemic,

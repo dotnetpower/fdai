@@ -104,11 +104,19 @@
 
       if (ul) {
         const frag = document.createDocumentFragment();
-        agentChecks.forEach((c) => {
+        const visibleChecks = hoState.incompleteOnly ? agentChecks.filter((c) => !c.done) : agentChecks;
+        if (visibleChecks.length === 0) {
+          frag.appendChild(createEl("li", {
+            className: "ag-check-item",
+            style: "justify-content:center;color:var(--cs-text-soft);font-size:12.5px"
+          }, createEl("span", { text: "미완료 체크리스트 항목이 없습니다 (모두 완료)." })));
+        }
+        visibleChecks.forEach((c) => {
           const chk = document.createElement("input");
           chk.type = "checkbox";
           chk.checked = Boolean(c.done);
           chk.setAttribute("data-ho-chk", c.id);
+          chk.setAttribute("aria-label", c.title || "점검 항목");
           chk.addEventListener("change", () => {
             c.done = chk.checked;
             saveHoPersistedState();
@@ -146,8 +154,97 @@
     });
     document.getElementById("hoFilterSelect")?.addEventListener("change", (e) => {
       hoState.filter = e.target.value || "all";
-      syncAgentUrlParams({ filter: hoState.filter });
+      syncAgentUrlParams({ filter: hoState.filter === "all" ? null : hoState.filter });
       renderHandoverTable();
+    });
+    document.getElementById("hoCopyEscBtn")?.addEventListener("click", (ev) => {
+      const rows = hoState.lastRenderedRows || AGENTS;
+      const lines = rows.map((a) => {
+        const pri = (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.primary || "미지정");
+        const bak = (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.backup || (a.name === "Loki" ? "자율 예외" : "미지정"));
+        return `${a.name} (${a.shortRole}) | 주: ${pri} | 백업: ${bak} | 기준: ${a.sla || "—"}`;
+      });
+      copyText(lines.join("\n"), `에스컬레이션 요약 (${rows.length}건)`, ev.currentTarget);
+    });
+    document.getElementById("hoIncompleteOnlyBtn")?.addEventListener("click", (ev) => {
+      hoState.incompleteOnly = !hoState.incompleteOnly;
+      ev.currentTarget.classList.toggle("is-active", hoState.incompleteOnly);
+      ev.currentTarget.setAttribute("aria-pressed", String(hoState.incompleteOnly));
+      syncAgentUrlParams({ incomplete: hoState.incompleteOnly ? "1" : null });
+      pushAgentsActivity("handover.filter.incomplete", String(hoState.incompleteOnly));
+      renderHandoverChecklist();
+    });
+    document.getElementById("hoCopyMdBtn")?.addEventListener("click", (ev) => {
+      const target = AGENT_MAP[hoState.target] || AGENTS[0];
+      const checks = getChecksForAgent(target.name);
+      const memoTxt = (hoState.memos && hoState.memos[target.name]) || "없음";
+      const mdLines = [
+        `## ${target.name} (${target.shortRole}) 교대 인수인계 요약`,
+        `- 주 담당자: ${target.primary || "미지정"}`,
+        `- 백업 담당자: ${target.backup || (target.name === "Loki" ? "자율 예외" : "미지정")}`,
+        `- 에스컬레이션: ${target.sla || "—"}`,
+        "",
+        "### 체크리스트",
+        ...checks.map((c) => `- [${c.done ? "x" : " "}] ${c.title}`),
+        "",
+        `### 교대 메모`,
+        memoTxt
+      ];
+      copyText(mdLines.join("\n"), `${target.name} 인수인계 마크다운 요약`, ev.currentTarget);
+      pushAgentsActivity("handover.copy_markdown", target.name);
+    });
+    document.getElementById("hoPrintBtn")?.addEventListener("click", () => {
+      pushAgentsActivity("handover.print", hoState.target || "all");
+      if (typeof window.fdaiPrintView === "function") {
+        try { window.fdaiPrintView({ title: `${hoState.target || "에이전트"} 인수인계 체크리스트` }); return; } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      window.print();
+    });
+    document.getElementById("hoShiftPkgBtn")?.addEventListener("click", (ev) => {
+      pushAgentsActivity("handover.shift_package.download", hoState.target || "all");
+      if (window.fdaiShiftHandover && typeof window.fdaiShiftHandover.download === "function") {
+        try {
+          window.fdaiShiftHandover.download();
+          flashButtonFeedback(ev.currentTarget, "다운로드 ✓", 1800);
+          return;
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      try {
+        const lines = [
+          `# FDAI 교대 핸드오버 패키지 (${formatLocalTime(Date.now())})`,
+          "",
+          "## 15개 에이전트 주 · 백업 담당자",
+          ...AGENTS.map((a) => `- **${a.name}** (${a.shortRole}): 주 ${a.primary || "미지정"} / 백업 ${a.backup || (a.name === "Loki" ? "자율 예외" : "미지정")} · ${a.sla || "—"}`)
+        ];
+        const blob = new Blob([lines.join("\n") + "\n"], { type: "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "fdai-shift-handover.md";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        flashButtonFeedback(ev.currentTarget, "다운로드 ✓", 1800);
+        showLocalToast("교대 핸드오버 패키지(.md)를 다운로드했습니다.");
+      } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+    });
+    document.getElementById("hoBulkChecklistBtn")?.addEventListener("click", (ev) => {
+      const targets = AGENTS.filter((a) =>
+        a.name !== "Loki" && !a.isAutonomousOnly && (
+          !a.primary || a.primary === "미지정" || a.primary === "미측정" || isBusFactorRiskAgent(a)
+        )
+      );
+      if (targets.length === 0) {
+        showLocalToast("미배정 또는 단독 담당 위험 에이전트가 없습니다.");
+        return;
+      }
+      targets.forEach((a) => {
+        const reason = (!a.primary || a.primary === "미지정" || a.primary === "미측정") ? "주 담당자 미배정" : "백업 미지정(단독 위험)";
+        addAgentsChecklistItem(`[인수인계] ${a.name} ${reason} 해소`, `${a.shortRole} · 에스컬레이션: ${a.sla || "—"}`);
+      });
+      flashButtonFeedback(ev.currentTarget, `${targets.length}건 추가 ✓`, 1800);
+      showLocalToast(`미배정·단독 위험 담당자 ${targets.length}건을 운영 체크리스트에 일괄 추가했습니다.`);
     });
     document.getElementById("hoQuickBusFactor")?.addEventListener("click", () => {
       hoState.filter = hoState.filter === "risk" ? "all" : "risk";

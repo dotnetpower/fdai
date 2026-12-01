@@ -750,7 +750,7 @@
       background: var(--cs-card); box-shadow: var(--cs-shadow-card);
     }
     .state-block.is-error { border-color: rgba(166, 52, 70, 0.35); background: var(--sig-sec-soft); }
-    .state-block.is-unavailable { border-style: dashed; background: var(--cs-card-subtle); }
+    .state-block.is-unavailable { border-style: solid; background: var(--cs-card-subtle); }
     .skeleton-stack { display: flex; flex-direction: column; gap: 9px; width: 100%; }
     .skel-bar {
       height: 12px; border-radius: 4px;
@@ -924,7 +924,7 @@
     .cs-disclosure > summary::after { content: "▾"; font-size: 12px; color: var(--cs-text-soft); }
     .cs-disclosure[open] > summary { border-bottom: 1px solid var(--cs-hairline-soft); }
     .cs-disclosure > .disc-body { padding: 10px 12px; font-size: 13px; color: var(--cs-text-soft); line-height: 1.55; }
-    .cs-empty-state { display: grid; gap: 8px; padding: 16px 18px; border: 1px dashed var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card); }
+    .cs-empty-state { display: grid; gap: 8px; padding: 16px 18px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card); }
     .cs-empty-state-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .cs-empty-state-title, .cs-prompt-copy-title, .cs-wb-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--cs-text); overflow-wrap: anywhere; }
     .cs-empty-state-desc { margin: 0; max-width: 76ch; font-size: 13px; color: var(--cs-text-soft); }
@@ -1064,7 +1064,7 @@
   <div class="shell">
     <header class="topbar">
       <a class="brand-lockup" href="/overview">
-        <img class="brand-logo" src="/brand/fdai-favicon.svg" alt="" width="22" height="22" />
+        <img class="brand-logo" src="/brand/fdai-favicon.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">
         <span class="brand-wordmark">FDAI</span>
         <span class="brand-sep" aria-hidden="true"></span>
         <span class="brand-product">운영 콘솔</span>
@@ -1077,7 +1077,7 @@
         </div>
 
         <button type="button" class="topbar-icon-btn" id="themeBtn" data-ut-tip="라이트 / 다크 테마 전환" aria-label="테마 전환">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
           </svg>
         </button>
@@ -1093,24 +1093,24 @@
       <nav class="activity-bar" aria-label="기본 탐색">
         <div class="rail-group">
           <a class="rail-btn active" aria-current="page" href="/overview" data-ut-tip="전체 현황" aria-label="전체 현황">
-            <svg viewBox="0 0 24 24"><path d="M4 21 L4 3"/><path d="M4 21 L21 21"/><rect x="7" y="12" width="3" height="7"/><rect x="12" y="8" width="3" height="11"/><rect x="17" y="14" width="3" height="5"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21 L4 3"/><path d="M4 21 L21 21"/><rect x="7" y="12" width="3" height="7"/><rect x="12" y="8" width="3" height="11"/><rect x="17" y="14" width="3" height="5"/></svg>
           </a>
           <a class="rail-btn" href="/overview" data-ut-tip="운영" aria-label="운영">
-            <svg viewBox="0 0 24 24"><path d="M13 2 L3 14 L11 14 L11 22 L21 10 L13 10 Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 L3 14 L11 14 L11 22 L21 10 L13 10 Z"/></svg>
           </a>
           <a class="rail-btn" href="/overview" data-ut-tip="에이전트" aria-label="에이전트">
-            <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2"/><path d="M3 20 C3 16 6 13 9 13 C12 13 15 16 15 20"/><path d="M14 15 C17 15 19 17 19 20"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2"/><path d="M3 20 C3 16 6 13 9 13 C12 13 15 16 15 20"/><path d="M14 15 C17 15 19 17 19 20"/></svg>
           </a>
           <a class="rail-btn" href="/overview" data-ut-tip="거버넌스" aria-label="거버넌스">
-            <svg viewBox="0 0 24 24"><path d="M12 3 L4 6 V12 C4 17 8 20.5 12 21.5 C16 20.5 20 17 20 12 V6 Z"/><path d="M9 12 L11 14 L15 10"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 L4 6 V12 C4 17 8 20.5 12 21.5 C16 20.5 20 17 20 12 V6 Z"/><path d="M9 12 L11 14 L15 10"/></svg>
           </a>
           <a class="rail-btn" href="/overview" data-ut-tip="감사·증적" aria-label="감사·증적">
-            <svg viewBox="0 0 24 24"><path d="M12 4 A8 8 0 1 1 4.6 15.5"/><path d="M4 4 L4 9 L9 9"/><path d="M12 8 L12 12 L15 14"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 A8 8 0 1 1 4.6 15.5"/><path d="M4 4 L4 9 L9 9"/><path d="M12 8 L12 12 L15 14"/></svg>
           </a>
         </div>
         <div class="rail-group">
           <button type="button" class="rail-btn" id="openModalQuickBtn" data-ut-tip="설정 모달 프리뷰" aria-label="설정 모달 프리뷰">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
           </button>
         </div>
       </nav>
@@ -1129,15 +1129,15 @@
             <div class="page-actions">
               <div class="cs-search-wrap" style="min-width:250px;">
                 <span class="cs-search-icon" aria-hidden="true">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
                 </span>
-                <input type="search" id="componentSearch" class="cs-input" placeholder="컴포넌트, 파일명, 심볼 검색..." aria-label="컴포넌트 검색" />
+                <input type="search" id="componentSearch" class="cs-input" placeholder="컴포넌트, 파일명, 심볼 검색..." aria-label="컴포넌트 검색" / maxlength="200" autocomplete="off" spellcheck="false">
                 <button type="button" class="cs-search-clear" id="clearGlobalSearch" aria-label="검색 지우기" style="display:none;">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
                 </button>
               </div>
               <a class="cs-btn cs-btn-steel" href="/overview">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
                 <span>대시보드</span>
               </a>
             </div>
@@ -1214,29 +1214,29 @@
                 <div class="specimen-title"><span>텍스트 · 검색 · 검증 오류 · 비활성 입력상자</span><span class="specimen-src">&lt;input&gt; · 22곳</span></div>
                 <div class="cs-field">
                   <label class="cs-label" for="specTextInput">기본 텍스트 입력 (저장소 별칭)</label>
-                  <input id="specTextInput" class="cs-input" type="text" value="prod-core-runbooks" placeholder="예: prod-core-runbooks" />
+                  <input id="specTextInput" class="cs-input" type="text" value="prod-core-runbooks" placeholder="예: prod-core-runbooks" / aria-label="입력" maxlength="200">
                 </div>
                 <div class="cs-field">
                   <label class="cs-label" for="specSearchInput">검색 입력상자 (SVG 아이콘 · 지우기 버튼)</label>
                   <div class="cs-search-wrap">
                     <span class="cs-search-icon" aria-hidden="true">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
                     </span>
-                    <input id="specSearchInput" class="cs-input" type="search" value="aks-node-pressure" placeholder="리소스, 규칙 ID 또는 상관관계 ID 검색" />
+                    <input id="specSearchInput" class="cs-input" type="search" value="aks-node-pressure" placeholder="리소스, 규칙 ID 또는 상관관계 ID 검색" / aria-label="입력" maxlength="200" autocomplete="off" spellcheck="false">
                     <button type="button" class="cs-search-clear" id="specSearchClear" aria-label="입력 지우기">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
                     </button>
                   </div>
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
                   <div class="cs-field">
                     <label class="cs-label" for="specErrInput">검증 오류 상태</label>
-                    <input id="specErrInput" class="cs-input is-error" type="text" value="Invalid_ID!" aria-invalid="true" />
+                    <input id="specErrInput" class="cs-input is-error" type="text" value="Invalid_ID!" aria-invalid="true" / aria-label="입력" maxlength="200">
                     <p class="cs-help is-error">소문자 kebab-case 형식만 허용됩니다.</p>
                   </div>
                   <div class="cs-field">
                     <label class="cs-label" for="specDisInput">읽기 전용 / 비활성</label>
-                    <input id="specDisInput" class="cs-input" type="text" value="shadow (권한 고정)" disabled />
+                    <input id="specDisInput" class="cs-input" type="text" value="shadow (권한 고정)" disabled / aria-label="입력" maxlength="200">
                     <p class="cs-help">승급 게이트를 통해서만 변경됩니다.</p>
                   </div>
                 </div>
@@ -1246,7 +1246,7 @@
                 <div class="specimen-title"><span>드롭다운 &amp; 검색형 콤보박스</span><span class="specimen-src">&lt;select&gt; 13 · SearchableSelect 3</span></div>
                 <div class="cs-field">
                   <label class="cs-label" for="specNativeSelect">표준 드롭다운 (커스텀 SVG 화살표 · 우측 여백 38px)</label>
-                  <select id="specNativeSelect" class="cs-select">
+                  <select id="specNativeSelect" class="cs-select" aria-label="선택">
                     <option value="all">전체 Azure 구독 (3)</option>
                     <option value="prod-core-kr">prod-core-kr (프로덕션 핵심)</option>
                     <option value="prod-data-platform">prod-data-platform (데이터 플랫폼)</option>
@@ -1256,9 +1256,9 @@
                 <div class="cs-field ss-root" id="ssDemoRoot">
                   <label class="cs-label" for="ssDemoInput">검색형 드롭박스 (클릭 또는 타이핑으로 필터링)</label>
                   <div class="ss-input-wrap">
-                    <input id="ssDemoInput" class="cs-input" type="text" role="combobox" aria-expanded="false" aria-controls="ssDemoList" value="prod-orders-api (AKS Deployment)" placeholder="리소스 이름 또는 유형 검색..." autocomplete="off" />
+                    <input id="ssDemoInput" class="cs-input" type="text" role="combobox" aria-expanded="false" aria-controls="ssDemoList" value="prod-orders-api (AKS Deployment)" placeholder="리소스 이름 또는 유형 검색..." autocomplete="off" / aria-label="입력" maxlength="200">
                     <span class="ss-chevron" aria-hidden="true">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                     </span>
                   </div>
                   <div class="ss-popup" id="ssDemoPopup">
@@ -1303,7 +1303,7 @@
                 </div>
                 <div class="pill-row">
                   <button type="button" class="cs-btn cs-btn-sm" id="specCopyBtn" data-copy-text="corr-2026-1125-prod-orders-84">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                     <span>상관관계 ID 복사</span>
                   </button>
                   <button type="button" class="cs-btn cs-btn-sm cs-btn-steel" id="specOpenModalBtn">설정 모달 열기</button>
@@ -1584,9 +1584,9 @@
               <div class="specimen-box">
                 <div class="specimen-title"><span>인터랙티브 데이터 테이블 (DataTable)</span><span class="specimen-src">행 선택 지원</span></div>
                 <div class="table-wrap" style="box-shadow:none;">
-                  <table class="cs-table" id="demoTable">
-                    <thead>
-                      <tr><th>리소스</th><th>도메인</th><th class="col-num">위험도</th><th class="col-nowrap">처리 상태</th></tr>
+                  <table class="cs-table" id="demoTable" aria-label="컴포넌트 데이터 표">
+                    <th scope="col"ead>
+                      <tr><th scope="col">리소스</th><th scope="col">도메인</th><th scope="col" class="col-num">위험도</th><th scope="col" class="col-nowrap">처리 상태</th></tr>
                     </thead>
                     <tbody>
                       <tr class="row-active" data-row="1" tabindex="0"><td class="mono">prod-orders-api</td><td>SRE</td><td class="mono col-num">84</td><td class="col-nowrap"><span class="status-pill pill-sre">사전 예측</span></td></tr>
@@ -2283,7 +2283,7 @@ az network nic show --name nic-prod-vm-01 \
               <div class="cs-delib-chat-stream" style="max-height:300px;border:1px solid var(--cs-edge);border-radius:var(--cs-radius);">
                 <div class="cs-delib-round-sep">Round 2 · @멘션 교차 확인</div>
                 <div class="cs-delib-turn">
-                  <span class="cs-delib-avatar"><img src="/agent-icons/freyr.svg" alt=""></span>
+                  <span class="cs-delib-avatar"><img src="/agent-icons/freyr.svg" alt="" decoding="async" loading="lazy"></span>
                   <div class="cs-delib-bubble">
                     <div class="cs-delib-turn-head">
                       <span class="cs-delib-turn-speaker">Freyr</span>
@@ -2296,7 +2296,7 @@ az network nic show --name nic-prod-vm-01 \
                   </div>
                 </div>
                 <div class="cs-delib-turn is-mention-reply">
-                  <span class="cs-delib-avatar"><img src="/agent-icons/njord.svg" alt=""></span>
+                  <span class="cs-delib-avatar"><img src="/agent-icons/njord.svg" alt="" decoding="async" loading="lazy"></span>
                   <div class="cs-delib-bubble">
                     <div class="cs-delib-turn-head">
                       <span class="cs-delib-turn-speaker">Njord</span>
@@ -2344,6 +2344,7 @@ az network nic show --name nic-prod-vm-01 \
               <span class="sec-src">fdai-subscription-shield-inline.js · fdai-console-live.js · assets/agent-icons/*.svg</span>
             </div>
             <!-- @include: components/runtime-missing-specimens.html -->
+            <!-- @include: components/code-security-workbench.html -->
           </section>
 
           <section class="cat-section" data-section="inventory">
@@ -2355,15 +2356,15 @@ az network nic show --name nic-prod-vm-01 \
               <span class="sec-src">FNV-1a64: 0x873c2f84c62cbcf4 · Zero TSX</span>
             </div>
             <div class="table-wrap">
-              <table class="cs-table">
-                <thead>
+              <table class="cs-table" aria-label="컴포넌트 데이터 표">
+                <th scope="col"ead>
                   <tr>
-                    <th class="col-nowrap">파일</th>
-                    <th class="col-nowrap">영역</th>
-                    <th class="col-nowrap">카테고리</th>
-                    <th>Export 컴포넌트 심볼</th>
-                    <th>사용처</th>
-                    <th class="col-num">줄 수</th>
+                    <th scope="col" class="col-nowrap">파일</th>
+                    <th scope="col" class="col-nowrap">영역</th>
+                    <th scope="col" class="col-nowrap">카테고리</th>
+                    <th scope="col">Export 컴포넌트 심볼</th>
+                    <th scope="col">사용처</th>
+                    <th scope="col" class="col-num">줄 수</th>
                   </tr>
                 </thead>
                 <tbody id="inventoryTbody"></tbody>
@@ -2389,7 +2390,7 @@ az network nic show --name nic-prod-vm-01 \
           <div style="font-size:13px;color:var(--cs-text-soft);margin-top:2px;">일반, 사용자 권한, 외부 연동 및 운영 정책 설정 · 배경 화면 유지 모달</div>
         </div>
         <button type="button" class="cs-btn cs-btn-sm cs-btn-ghost" id="closeModalBtn" aria-label="설정 닫기">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </header>
       <div class="modal-body" style="display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px;padding:16px 20px;">
@@ -2403,7 +2404,7 @@ az network nic show --name nic-prod-vm-01 \
         <div style="display:grid;gap:12px;align-content:start;">
           <div class="cs-field">
             <label class="cs-label" for="modalLocaleSel">표시 언어 (이 브라우저)</label>
-            <select id="modalLocaleSel" class="cs-select">
+            <select id="modalLocaleSel" class="cs-select" aria-label="선택">
               <option value="ko" selected>한국어 (ko)</option>
               <option value="en">English (en)</option>
             </select>
@@ -2433,12 +2434,12 @@ az network nic show --name nic-prod-vm-01 \
       function applyTheme(theme) {
         const next = theme === "dark" ? "dark" : "light";
         document.documentElement.setAttribute("data-theme", next);
-        try { localStorage.setItem(THEME_KEY, next); } catch {}
+        try { localStorage.setItem(THEME_KEY, next); } catch (_e) { window.__fdaiReportDiag?.("components", _e); }
       }
       try {
         const saved = localStorage.getItem(THEME_KEY);
         if (saved === "dark" || saved === "light") applyTheme(saved);
-      } catch {}
+      } catch (_e) { window.__fdaiReportDiag?.("components", _e); }
       $("themeBtn").addEventListener("click", () => {
         const cur = document.documentElement.getAttribute("data-theme") || "light";
         applyTheme(cur === "dark" ? "light" : "dark");
@@ -3035,7 +3036,7 @@ az network nic show --name nic-prod-vm-01 \
           btn.className = "cs-btn cs-btn-sm cs-code-copy";
           btn.textContent = "복사";
           btn.addEventListener("click", async () => {
-            try { await navigator.clipboard.writeText(src); btn.textContent = "복사됨 ✓"; setTimeout(() => { btn.textContent = "복사"; }, 1200); } catch (_e) {}
+            try { await navigator.clipboard.writeText(src); btn.textContent = "복사됨 ✓"; setTimeout(() => { btn.textContent = "복사"; }, 1200); } catch (_e) { window.__fdaiReportDiag?.("components", _e); }
           });
           head.append(left, btn);
           const outPre = document.createElement("pre");

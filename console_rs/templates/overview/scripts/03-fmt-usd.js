@@ -1,6 +1,32 @@
       function fmtUsd(v) {
-        if (typeof v !== "number" || !Number.isFinite(v)) return "미수집";
+        if (typeof v !== "number" || !Number.isFinite(v)) return "미측정";
+        if (v >= 1 && typeof window.fdaiFormatCurrency === "function") {
+          return window.fdaiFormatCurrency(v, "USD");
+        }
         return v < 1 && v > 0 ? `$${v.toFixed(4)}` : `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      }
+
+      /* W6-022/024/026/028/029: Unified timezone-aware timestamp formatter (KST/UTC via fdaiTimezone) */
+      function ovFormatTimestamp(iso) {
+        if (!iso) return "미측정";
+        if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
+          try { return window.fdaiTimezone.format(iso); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
+        }
+        try {
+          const d = new Date(iso);
+          return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+        } catch (_e) {
+          window.__fdaiReportDiag?.("overview", _e);
+          return String(iso);
+        }
+      }
+      function ovRefreshAllTimestamps() {
+        document.querySelectorAll("[data-ov-ts]").forEach((el) => {
+          const iso = el.getAttribute("data-ov-ts");
+          if (!iso) return;
+          const prefix = el.getAttribute("data-ov-ts-prefix") || "";
+          el.textContent = `${prefix}${ovFormatTimestamp(iso)}`;
+        });
       }
 
       const OV_RES_TYPE_KO = {
@@ -289,7 +315,7 @@
           "code-security": "/operations/code-security",
           "configuration-baselines": "/operations/configuration-baselines",
           "alert-quality": "/operations/alert-quality",
-          "conversation-delivery": "/operations/conversation-delivery",
+          "conversation-delivery": "/settings/integrations?tab=delivery",
           rules: "/governance/rules",
           ontology: "/governance/ontology",
           "promotion-gates": "/governance/promotion-gates",
@@ -303,7 +329,8 @@
           "settings-models": "/settings/models",
         };
         const base = fallbackPaths[panelId] || `/${panelId || "overview"}`;
-        const params = new URLSearchParams();
+        const [basePath, baseQuery] = base.split("?");
+        const params = new URLSearchParams(baseQuery || "");
         const clean = itemId == null ? "" : String(itemId).trim();
         if (clean) params.set("item", clean);
         if (extraParams && typeof extraParams === "object") {
@@ -312,7 +339,7 @@
           });
         }
         const qs = params.toString();
-        return qs ? `${base}?${qs}` : base;
+        return qs ? `${basePath}?${qs}` : basePath;
       }
 
       function ovSetSelectedItem(itemId, pushHistory) {
@@ -352,7 +379,7 @@
           const sp = new URLSearchParams(location.search || "");
           const c = (sp.get("chat") || "").trim().toLowerCase();
           if (c && c !== "0" && c !== "false") return true;
-        } catch (_e) {}
+        } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
         return false;
       }
 

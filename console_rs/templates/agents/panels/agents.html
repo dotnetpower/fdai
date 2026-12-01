@@ -3,10 +3,19 @@
     <div class="ag-unified-bar">
       <div class="ag-status-chips" role="group" aria-label="에이전트 상태 필터 및 요약">
         <button type="button" class="ag-status-chip is-active" data-ag-status="all" aria-pressed="true"><span>전체</span><span class="stat-pill-v">15</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="active" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>활성</span><span class="stat-pill-v">미측정</span></button>
         <button type="button" class="ag-status-chip" data-ag-status="working" data-ag-quick-status="working" data-sample-val="6개" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span>작업 중</span><span class="stat-pill-v">미측정</span></button>
         <button type="button" class="ag-status-chip" data-ag-status="watching" data-ag-quick-status="watching" data-sample-val="6개" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>감시 중</span><span class="stat-pill-v">미측정</span></button>
         <button type="button" class="ag-status-chip" data-ag-status="idle" data-ag-quick-status="idle" data-sample-val="2개" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-human)"></span><span>대기</span><span class="stat-pill-v">미측정</span></button>
         <button type="button" class="ag-status-chip" data-ag-status="unobserved" data-ag-quick-status="unobserved" data-sample-val="1개" aria-pressed="false"><span class="cs-dot" style="background:var(--cs-text-soft)"></span><span>미확인</span><span class="stat-pill-v">미측정</span></button>
+      </div>
+      <div class="ag-status-chips" role="group" aria-label="에이전트 역할군 필터" data-ag-role-group-bar>
+        <button type="button" class="ag-status-chip is-active" data-ag-role-group="all" aria-pressed="true"><span>역할군: 전체</span><span class="stat-pill-v">15</span></button>
+        <button type="button" class="ag-status-chip" data-ag-role-group="observe" aria-pressed="false"><span>관측</span><span class="stat-pill-v">4</span></button>
+        <button type="button" class="ag-status-chip" data-ag-role-group="reason" aria-pressed="false"><span>추론</span><span class="stat-pill-v">5</span></button>
+        <button type="button" class="ag-status-chip" data-ag-role-group="safety" aria-pressed="false"><span>안전</span><span class="stat-pill-v">3</span></button>
+        <button type="button" class="ag-status-chip" data-ag-role-group="execute" aria-pressed="false"><span>실행</span><span class="stat-pill-v">1</span></button>
+        <button type="button" class="ag-status-chip" data-ag-role-group="audit" aria-pressed="false"><span>감사</span><span class="stat-pill-v">2</span></button>
       </div>
       <div class="ag-filter-row">
         <div class="seg-group" role="tablist" aria-label="에이전트 현황 보기 전환">
@@ -16,7 +25,7 @@
         </div>
         <div class="search-wrap">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="agSearchInput" placeholder="에이전트, 역할, 리소스 검색..." aria-label="에이전트 검색">
+          <input type="search" class="cs-input search-input" id="agSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="에이전트, 역할, 리소스 검색..." aria-label="에이전트 검색">
           <button type="button" class="search-clear" id="agSearchClear" aria-label="검색어 지우기" hidden>×</button>
         </div>
         <select class="cs-select" id="agLayerSelect" aria-label="담당 계층 필터">
@@ -26,6 +35,11 @@
           <option value="domain">도메인 전문 (3)</option>
         </select>
         <button type="button" class="ag-pill-btn" id="agFilterResetBtn" hidden>필터 해제 ×</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agSaveViewBtn" aria-label="현재 에이전트 필터 보기 저장">보기 저장</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" aria-label="편대 현황 JSONL 내보내기">편대 JSONL</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agBriefingBtn" aria-label="편대 현황 브리핑 채팅으로 열기">편대 브리핑</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agScratchpadBtn" aria-label="편대 요약을 메모장에 스냅샷 추가">메모장에 스냅샷 추가</button>
+        <span id="agTableColPickerSlot" class="ag-col-picker-slot"></span>
         <div class="ag-live-chip-wrap" id="agLiveChipWrap">
           <button type="button" class="ag-live-chip" id="agLivePulseBanner" role="status" aria-live="polite" aria-pressed="false" data-ut-title="클릭 시 실시간 스트림 연결/일시정지 · 호버 시 최근 3건 브리핑">
             <span class="ag-pulse-dot is-live" id="agLivePulseDot" aria-hidden="true"></span>
@@ -228,12 +242,12 @@
         <table class="cs-table ag-roster-table" aria-label="15개 에이전트 목록 표">
           <thead>
             <tr>
-              <th>에이전트 · 역할</th>
-              <th>상태</th>
-              <th>최근 실측 사건</th>
-              <th>활동량</th>
-              <th>최근 관측</th>
-              <th>작업</th>
+              <th scope="col">에이전트 · 역할</th>
+              <th scope="col">상태</th>
+              <th scope="col">최근 실측 사건</th>
+              <th scope="col">활동량</th>
+              <th scope="col">최근 관측</th>
+              <th scope="col">작업</th>
             </tr>
           </thead>
           <tbody id="agTableBody"></tbody>

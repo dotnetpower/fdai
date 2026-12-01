@@ -238,9 +238,12 @@
       function loadOvViewPrefs() {
         try {
           const raw = window.sessionStorage.getItem(OV_PREFS_KEY);
-          const parsed = raw ? JSON.parse(raw) : null;
-          return parsed && typeof parsed === "object" ? parsed : {};
+          if (!raw) return {};
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+          return parsed;
         } catch (_e) {
+          window.__fdaiReportDiag?.("overview", _e);
           return {};
         }
       }
@@ -248,7 +251,7 @@
         try {
           const next = Object.assign({}, loadOvViewPrefs(), patch || {});
           window.sessionStorage.setItem(OV_PREFS_KEY, JSON.stringify(next));
-        } catch (_e) {}
+        } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
       }
 
       // R047: Unified ArrowLeft/ArrowRight/Home/End keyboard navigation for all overview tablists
@@ -694,15 +697,19 @@
         const isLive = isLiveModeActive();
         const isLiveMeasured = isLive && liveResState.active;
         const items = activeResourceList();
+        const emptyRec = document.getElementById("ovResEmptyRecovery");
+        if (emptyRec) {
+          emptyRec.hidden = items.length > 0 || (isLive && !isLiveMeasured);
+        }
         const summaryEl = document.getElementById("ovResResultSummary");
         if (summaryEl) {
-          const shownStr = isLive && !isLiveMeasured ? "—" : String(items.length);
+          const shownStr = isLive && !isLiveMeasured ? "—" : fmtNum(items.length);
           const totalStr = isLive
-            ? (isLiveMeasured ? (liveResState.filteredCount || liveResState.totalCount).toLocaleString() : "—")
-            : "2,213";
+            ? (isLiveMeasured ? fmtNum(liveResState.filteredCount || liveResState.totalCount) : "—")
+            : fmtNum(2213);
           const covStr = isLive
-            ? (isLiveMeasured && liveResState.coveragePct != null ? `${liveResState.coveragePct}%` : "미측정")
-            : "99.2%";
+            ? (isLiveMeasured && typeof liveResState.coveragePct === "number" ? fmtPct(liveResState.coveragePct) : "미측정")
+            : fmtPct(99.2);
           const unitLabel = isLive ? "개 실측 리소스" : "개 핵심 표본";
           const sShown = createEl("strong", "", shownStr);
           sShown.id = "ovResShownCount";
@@ -974,6 +981,7 @@
               ["status", "상태"],
             ].forEach(([key, h]) => {
               const th = createEl("th", "", h);
+              th.setAttribute("scope", "col");
               th.setAttribute("data-sort-key", key);
               htr.appendChild(th);
             });
@@ -1033,6 +1041,12 @@
             tbl.appendChild(tbody);
             listPane.replaceChildren(tbl);
             window.fdaiV4Table?.initSortable(tbl);
+            if (typeof window.fdaiAttachColumnPicker === "function") {
+              window.fdaiAttachColumnPicker(tbl, "overview:resources");
+            }
+            if (resState.query && typeof window.fdaiHighlightText === "function") {
+              window.fdaiHighlightText(tbody, resState.query);
+            }
           }
         }
       }

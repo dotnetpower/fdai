@@ -1,9 +1,34 @@
 <section class="panel-view" data-panel-id="verticals" data-hub-root="operating-outcomes" data-panel-title="영역별 성과" data-panel-summary="복원력(Resilience) · 변경 안전(Change Safety) · 비용 거버넌스(FinOps) 3축 심층 비교 스코어카드 및 드릴다운" hidden>
-  <div class="ov-evidence-bar">
-    <span class="cs-badge tone-live"><span class="cs-dot"></span>30일 실측</span>
-    <span>귀속 완료 이벤트: <strong>1,244 / 1,280건 (97.2%)</strong></span>
-    <span>미귀속 별도 분리: <strong>36건</strong> (0으로 합산 금지)</span>
-    <span id="ovVertFocusNote">카드를 클릭하면 하단 세부 지표와 근거 계약이 전환됩니다.</span>
+  <div class="ov-evidence-bar ov-ctrl-bar-split">
+    <div class="ov-ctrl-group">
+      <span class="cs-badge tone-live"><span class="cs-dot"></span>30일 실측</span>
+      <span>귀속 완료 이벤트: <strong>1,244 / 1,280건 (97.2%)</strong></span>
+      <span>미귀속 별도 분리: <strong>36건</strong> (0으로 합산 금지)</span>
+      <span id="ovVertFocusNote">카드를 클릭하면 하단 세부 지표와 근거 계약이 전환됩니다.</span>
+    </div>
+    <div class="ov-ctrl-group">
+      <div class="seg-group" role="group" aria-label="영역 도메인 필터" id="ovVertDomainChips">
+        <button type="button" class="seg-btn is-active" aria-pressed="true" data-vert-domain="all">전체</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="ops">운영</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="security">보안</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="cost">비용</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="영역 카드 정렬 기준" id="ovVertSortGroup">
+        <button type="button" class="seg-btn is-active" aria-pressed="true" data-vert-sort="risk">위험도순</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-vert-sort="name">이름순</button>
+      </div>
+    </div>
+  </div>
+  <div class="cs-empty-state" id="ovVertEmptyState" role="status" hidden>
+    <div class="cs-empty-state-head">
+      <h3 class="cs-empty-state-title">표시할 영역별 실측 성과가 없습니다</h3>
+      <span class="cs-badge"><span class="cs-dot"></span>미측정 · 조건 일치 없음</span>
+    </div>
+    <p class="cs-empty-state-desc">현재 검색 조건과 일치하는 영역이 없거나 실측 원장이 아직 수집되지 않았습니다. 검색어를 초기화하거나 수집기 연동 상태를 확인하세요.</p>
+    <div class="cs-empty-state-actions">
+      <a class="cs-btn cs-btn-sm" href="/settings/integrations">수집기 연동 확인 →</a>
+      <a class="cs-btn cs-btn-sm" href="/evidence/audit">감사 기록 보기 →</a>
+    </div>
   </div>
 
   <!-- 3-Axis Interactive Vertical Scorecards -->
@@ -59,10 +84,13 @@
         <div class="toolbar-inline">
           <div class="search-wrap" style="min-width:160px">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" placeholder="영역 검색..." aria-label="영역 교차 비교 검색" data-table-search="tbl-ov-verticals">
+            <input type="search" class="cs-input search-input" maxlength="200" placeholder="영역 검색..." aria-label="영역 교차 비교 검색" data-table-search="tbl-ov-verticals" autocomplete="off" spellcheck="false">
             <button type="button" class="search-clear" aria-label="검색어 지우기" data-clear-search="tbl-ov-verticals" hidden>×</button>
           </div>
           <span class="ov-kpi-meta-tag" id="ovVertSelectedBadge">선택: 복원력</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovVertChecklistBtn" aria-label="영역 리스크 체크리스트 등록" data-ut-title="영역 리스크 체크리스트 · 워룸 연계" data-ut-body="선택된 운영 영역의 미해결 리스크 요약을 대응 체크리스트에 추가합니다.">체크리스트 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovVertCopyMdBtn" aria-label="영역별 비교 마크다운 요약 복사" data-ut-title="영역별 비교 마크다운 요약 복사" data-ut-body="복원력·변경 안전·비용 거버넌스 3축 비교 표를 보고용 마크다운으로 복사합니다.">마크다운 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovVertCopyJsonBtn" aria-label="선택 영역 상세 JSON 복사" data-ut-title="선택 영역 상세 JSON 복사" data-ut-body="현재 선택된 운영 영역의 세부 성과 지표를 안전한 JSON으로 복사하고 활동 로그에 기록합니다.">JSON 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" data-csv-table="#tbl-ov-verticals" data-csv-name="fdai-verticals-comparison.csv">CSV</button>
           <a class="cs-btn cs-btn-sm" id="ovVertDetailLink" href="/operations/incidents">장애 대응 열기 →</a>
         </div>
@@ -79,13 +107,13 @@
         <table class="cs-table" id="tbl-ov-verticals" data-sortable aria-label="3대 운영 영역 교차 비교표">
           <thead>
             <tr>
-              <th data-sort-key="vertical">운영 영역</th>
-              <th data-sort-key="events">관측 이벤트</th>
-              <th data-sort-key="compliant">자동 해결</th>
-              <th data-sort-key="rate">자동률</th>
-              <th data-sort-key="risks">미해결 리스크</th>
-              <th data-sort-key="savings">월간 절감 (검증)</th>
-              <th>상세</th>
+              <th scope="col" data-sort-key="vertical">운영 영역</th>
+              <th scope="col" data-sort-key="events">관측 이벤트</th>
+              <th scope="col" data-sort-key="compliant">자동 해결</th>
+              <th scope="col" data-sort-key="rate">자동률</th>
+              <th scope="col" data-sort-key="risks">미해결 리스크</th>
+              <th scope="col" data-sort-key="savings">월간 절감 (검증)</th>
+              <th scope="col">상세</th>
             </tr>
           </thead>
           <tbody>
@@ -134,9 +162,9 @@
     <aside class="ov-stack cs-sticky-inspector ov-sticky-aside" aria-label="영역별 근거 계약 및 담당 에이전트">
       <div class="ov-inspector-card">
         <div class="insp-title">영역별 근거 출처 및 담당 에이전트</div>
-        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true"><span>복원력</span></span><strong>Heimdall · Loki</strong></div>
-        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/saga.svg" alt="" aria-hidden="true"><span>변경 안전</span></span><strong>Forseti · Saga</strong></div>
-        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/njord.svg" alt="" aria-hidden="true"><span>비용 거버넌스</span></span><strong>Njord (비용 분석)</strong></div>
+        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>복원력</span></span><strong>Heimdall · Loki</strong></div>
+        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/saga.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>변경 안전</span></span><strong>Forseti · Saga</strong></div>
+        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/njord.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>비용 거버넌스</span></span><strong>Njord (비용 분석)</strong></div>
       </div>
       <div class="ov-inspector-card">
         <div class="insp-title">근거 경계 안내</div>

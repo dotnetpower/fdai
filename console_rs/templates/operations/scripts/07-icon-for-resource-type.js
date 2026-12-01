@@ -1032,8 +1032,16 @@
           reasonText = `${prodStr} 스캐너가 ${it.repo || "저장소"}의 '${locShort}'에서 보안 기준선에 어긋나는 구성 설정을 탐지했습니다. 추가 영향·접근 경로 사실이 확정되지 않아 현재 '${meta.label}' 상태입니다.`;
         } else {
           const cvssNote = cvss != null ? ` (CVSS ${cvss.toFixed(1)})` : "";
-          const pkgNote = pkgName ? `'${pkgName}' 패키지에서 ` : "";
-          reasonText = `${prodStr} 스캐너가 ${it.repo || "저장소"}의 '${locShort}' ${pkgNote}'${cat.heading}' 취약점${cvssNote}을 실측 탐지했습니다. 조치 기한 ${it.due_days != null ? "D-" + it.due_days : "미지정"} · 악용 확인(KEV): ${it.known_exploited ? "예" : "아니오"}.`;
+          const pkgNote = pkgName ? `'${pkgName}${it.installed_version ? "@" + it.installed_version : ""}' 패키지에서 ` : "";
+          const fixNote = it.fixed_version ? ` · 패치 권고: ${it.fixed_version}` : "";
+          const reachKo = it.code_reachability === "reachable"
+            ? " · 코드 도달성: 직접 도달 (Reachable)"
+            : it.code_reachability === "direct_unused"
+            ? " · 코드 도달성: 직접 의존성(미호출)"
+            : it.code_reachability === "transitive_only"
+            ? " · 코드 도달성: 전이 의존성 전용"
+            : "";
+          reasonText = `${prodStr} 스캐너가 ${it.repo || "저장소"}의 '${locShort}' ${pkgNote}'${cat.heading}' 취약점${cvssNote}을 실측 탐지했습니다${fixNote}${reachKo}. 조치 기한 ${it.due_days != null ? "D-" + it.due_days : "미지정"} · 악용 확인(KEV): ${it.known_exploited ? "예" : "아니오"}.`;
         }
 
         return {
@@ -1055,6 +1063,9 @@
           startLine,
           path: locShort,
           packageName: pkgName,
+          installedVersion: it.installed_version ? String(it.installed_version) : "",
+          fixedVersion: it.fixed_version ? String(it.fixed_version) : "",
+          codeReachability: it.code_reachability ? String(it.code_reachability) : "",
           packageInferred: Boolean(it.package_inferred_from_context),
           lang,
           tool: prodStr,

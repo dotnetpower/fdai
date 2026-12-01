@@ -34,25 +34,12 @@
       id: "operations", label: "운영", file: "/operations", icon: "M13 2L4 14h6l-1 8 9-12h-6z",
       items: [
         { id: "live", label: "실시간 모니터링" },
-        { id: "gpu", label: "GPU 현황", sub: true },
         { id: "incidents", label: "장애 대응" },
-        { id: "code-security", label: "코드 보안" },
-        { id: "vulnerability-risk", label: "취약점 · 위험 예측", sub: true },
-        { id: "configuration-baselines", label: "설정 기준 관리", sub: true },
         { id: "hil-queue", label: "승인 요청" },
-        { id: "alert-quality", label: "알림 품질", sub: true },
-        { id: "detection-readiness", label: "탐지 커버리지", sub: true },
-        { id: "conversation-delivery", label: "알림 전송 이력", sub: true },
+        { id: "code-security", label: "보안 · 취약점" },
         { id: "workflow-apps", label: "자동화 실행" },
-        { id: "automation-blueprints", label: "자동화 템플릿", sub: true },
-        { id: "processes", label: "실행 중인 작업", sub: true },
-        { id: "scheduler-runs", label: "정기 작업 이력", sub: true },
-        { id: "background-tasks", label: "백그라운드 작업", sub: true },
-        { id: "scheduled-continuations", label: "예약된 후속 점검", sub: true },
-        { id: "provision", label: "배포 관리" },
-        { id: "change-requests", label: "변경 요청 관리", sub: true },
-        { id: "change-calendar", label: "변경 캘린더 · 프리즈", sub: true },
-        { id: "onboarding", label: "초기 설정" }
+        { id: "change-requests", label: "변경 관리" },
+        { id: "alert-quality", label: "알림 · 탐지 품질" }
       ]
     },
     {
@@ -101,6 +88,7 @@
       items: [
         { id: "settings-general", label: "일반" },
         { id: "settings-environment", label: "실행 환경 · 수집기", sub: true },
+        { id: "settings-provision", label: "배포 · 초기 설정" },
         { id: "settings-models", label: "AI 모델" },
         { id: "settings-runtime", label: "운영 정책", sub: true },
         { id: "settings-iam", label: "사용자 · 권한" },
@@ -156,6 +144,21 @@
     chat: "mockup-chat.html"
   };
 
+  const PANEL_NAV_PARENT_MAP = new Map([
+    ["gpu", "live"],
+    ["vulnerability-risk", "code-security"],
+    ["configuration-baselines", "code-security"],
+    ["processes", "workflow-apps"],
+    ["scheduler-runs", "workflow-apps"],
+    ["background-tasks", "workflow-apps"],
+    ["change-calendar", "change-requests"],
+    ["detection-readiness", "alert-quality"],
+    ["automation-blueprints", "workflow-builder"],
+    ["provision", "settings-provision"],
+    ["onboarding", "settings-provision"],
+    ["conversation-delivery", "settings-integrations"]
+  ]);
+
   const PANEL_DOMAIN_MAP = (() => {
     const map = new Map();
     NAV_DOMAINS.forEach((d) => {
@@ -170,6 +173,20 @@
         }
       });
     });
+    // Subtab-only panels (not duplicated in left explorer) keep canonical domain paths
+    [
+      "gpu",
+      "vulnerability-risk",
+      "configuration-baselines",
+      "processes",
+      "scheduler-runs",
+      "background-tasks",
+      "change-calendar",
+      "detection-readiness"
+    ].forEach((pid) => {
+      if (!map.has(pid)) map.set(pid, "operations");
+    });
+    if (!map.has("automation-blueprints")) map.set("automation-blueprints", "governance");
     return map;
   })();
 
@@ -185,6 +202,11 @@
     if (panelId === "command-deck-chat") return "/chat";
     if (panelId === "agents") return "/agents";
     if (panelId === "labs") return "/labs";
+    if (panelId === "provision" || panelId === "settings-provision") return "/settings/provision";
+    if (panelId === "onboarding") return "/settings/provision?view=onboarding";
+    if (panelId === "conversation-delivery") return "/settings/integrations?tab=delivery";
+    if (panelId === "automation-blueprints") return "/governance/automation-blueprints";
+    if (panelId === "scheduled-continuations") return "/operations/workflow-apps";
     if (LAB_SUBPANELS.has(panelId)) return `/labs/${panelId}`;
     if (panelId.startsWith("settings-")) return `/settings/${panelId.slice("settings-".length)}`;
     const dom = PANEL_DOMAIN_MAP.get(panelId);
@@ -223,7 +245,7 @@
       try {
         const sp = new URLSearchParams(location.search || "");
         sp.forEach((v, k) => { out[k] = v; });
-      } catch (_e) {}
+      } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
       return out;
     },
     getParam(key, fallback = "") {
@@ -267,7 +289,7 @@
         if (usePush) history.pushState({ panelId: panelFromLocation(), query: qs }, "", nextUrl);
         else history.replaceState({ panelId: panelFromLocation(), query: qs }, "", nextUrl);
         window.dispatchEvent(new CustomEvent("fdai:urlstatechange", { detail: { params: this.get(), url: nextUrl } }));
-      } catch (_e) {}
+      } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
     },
     onChange(cb) {
       if (typeof cb !== "function") return () => {};
@@ -319,7 +341,7 @@
         try {
           if (replace) history.replaceState({ panelId }, "", nextUrl);
           else history.pushState({ panelId }, "", nextUrl);
-        } catch (_e) {}
+        } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
         urlStateReset = Boolean(prevSearch) && !preserveSearch;
       }
       if (urlStateReset) {
@@ -347,7 +369,7 @@
         const v = (sp.get(key) || "").trim();
         if (v) return v;
       }
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
     return "";
   }
 
@@ -382,7 +404,7 @@
           detail: { itemId: clean || null, panelId: currentPanelId, url: location.href, source: opts.source || "programmatic" }
         }));
       }
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
   }
 
   function buildItemUrl(panelId, itemId, extraParams) {
@@ -403,7 +425,7 @@
     if (!el || !(el instanceof Element)) return;
     try {
       el.scrollIntoView({ block: "center", behavior: "smooth" });
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
     el.classList.remove("is-deeplink-focus");
     void el.offsetWidth;
     el.classList.add("is-deeplink-focus");
@@ -530,15 +552,6 @@
   let explorerShowAll = false;
   let explorerSubExpanded = {};
 
-  const FAVORITE_MENUS = [
-    { id: "dashboard", label: "대시보드" },
-    { id: "live", label: "실시간 모니터링" },
-    { id: "incidents", label: "장애 대응" },
-    { id: "hil-queue", label: "승인 요청" },
-    { id: "ontology", label: "온톨로지" },
-    { id: "command-deck-chat", label: "AI 채팅" }
-  ].filter((it) => isStencilPanelEnabled(it.id));
-
   const SAMPLE_MENU_BADGES = {
     incidents: "3",
     "code-security": "4",
@@ -662,7 +675,8 @@
 
   function renderExplorerLink(it, domId) {
     const tExp = (ko) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko) : ko);
-    const isActive = it.id === currentPanelId;
+    const activeParentId = PANEL_NAV_PARENT_MAP.get(currentPanelId);
+    const isActive = it.id === currentPanelId || it.id === activeParentId;
     const badge = resolveMenuBadge(it.id);
     const dot = isActive ? `<span class="explorer-active-dot" aria-hidden="true"></span>` : "";
     const badgeHtml = badge ? `<span class="explorer-badge">${tExp(badge)}</span>` : "";
@@ -722,19 +736,9 @@
         </div>
       </div>
       ${domainsToShow.map(renderDomainSection).join("")}
-      <div class="explorer-divider"></div>
-      <div class="explorer-section">
-        <div class="explorer-group-title">${tExp("자주 쓰는 메뉴")}</div>
-        ${FAVORITE_MENUS.map((it) => renderExplorerLink(it, "fav")).join("")}
-      </div>
-      <div class="explorer-divider"></div>
-      <div class="explorer-section">
-        ${labsDomainObj.items.length > 0 ? `<a class="explorer-link" href="/labs"><span class="explorer-link-label">${tExp("개발 전용 실험실")}</span></a>` : ""}
-        <a class="explorer-link" href="/settings/general"><span class="explorer-link-label">${tExp("시스템 설정")}</span></a>
-      </div>
     `;
     if (window.fdaiV4I18n && typeof window.fdaiV4I18n.applyLocale === "function") {
-      try { window.fdaiV4I18n.applyLocale(undefined, explorer); } catch (_e) {}
+      try { window.fdaiV4I18n.applyLocale(undefined, explorer); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
     }
     document.getElementById("explorerScopeBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -792,16 +796,13 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d.icon}"/></svg>
         </button>
       `).join("");
-      const isChatActive = activeDomain === "chat";
       const isLabsActive = activeDomain === "labs" || (activeDomain === "settings_labs" && !currentPanelId.startsWith("settings-"));
       const isSettingsActive = activeDomain === "settings" || (activeDomain === "settings_labs" && currentPanelId.startsWith("settings-"));
       const slDom = NAV_DOMAINS.find((d) => d.id === "settings_labs");
       const hasLabsEnabled = Boolean(slDom && slDom.items.some((it) => !it.id.startsWith("settings-")));
-      const hasChatEnabled = isStencilPanelEnabled("command-deck-chat");
       rail.innerHTML = `
         <div class="rail-group">${topHtml}</div>
         <div class="rail-group">
-          ${hasChatEnabled ? `<a class="rail-btn${isChatActive ? " is-active" : ""}"${isChatActive ? ` aria-current="page"` : ""} href="${IS_STATIC_MOCK ? "mockup-chat.html" : "/chat"}" data-tip="AI 채팅" aria-label="AI 채팅">${ICONS.chat}</a>` : ""}
           ${hasLabsEnabled ? `<button type="button" class="rail-btn${isLabsActive ? " is-active" : ""}"${isLabsActive ? ` aria-current="page"` : ""} id="railLabsBtn" data-tip="개발 전용 실험실" aria-label="개발 전용 실험실 메뉴 열기">${ICONS.labs}</button>` : ""}
           <button type="button" class="rail-btn${isSettingsActive ? " is-active" : ""}"${isSettingsActive ? ` aria-current="page"` : ""} id="railSettingsBtn" data-tip="설정 (Ctrl+,)" aria-label="설정 열기">${ICONS.settings}</button>
         </div>
@@ -1538,7 +1539,7 @@
     });
     document.getElementById("chatStopBtn")?.addEventListener("click", () => {
       if (shellStreamAbortController) {
-        try { shellStreamAbortController.abort(); } catch (_e) {}
+        try { shellStreamAbortController.abort(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
       }
       shellPromptQueue.length = 0;
       isBusy = false;
@@ -1702,7 +1703,7 @@
           return;
         }
         // steer mode: abort current turn and immediately steer with new prompt
-        try { shellStreamAbortController.abort(); } catch (_e) {}
+        try { shellStreamAbortController.abort(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
       }
       const ctrl = new AbortController();
       shellStreamAbortController = ctrl;
@@ -1714,7 +1715,7 @@
       if (stopBtn) {
         stopBtn.onclick = () => {
           shellPromptQueue.length = 0;
-          try { ctrl.abort(); } catch (_e) {}
+          try { ctrl.abort(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
         };
       }
       window.fdaiChatEngine
@@ -1958,31 +1959,237 @@
           if (on) r.scrollIntoView({ block: "nearest" });
         });
       };
+      const RECENT_STORAGE_KEY = "fdai_recent_panels_v1";
+      const PIN_STORAGE_KEY = "fdai_pinned_panels_v1";
+      const readRecentIds = () => {
+        try {
+          const parsed = JSON.parse(sessionStorage.getItem(RECENT_STORAGE_KEY) || "[]");
+          return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string").slice(0, 5) : [];
+        } catch (_e) { return []; }
+      };
+      const readPinnedIds = () => {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(PIN_STORAGE_KEY) || "[]");
+          return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string").slice(0, 8) : [];
+        } catch (_e) { return []; }
+      };
+      const buildActionCommands = () => [
+        { action: "csv", label: "> 현재 테이블 CSV 내보내기", domLbl: "액션", run: () => {
+          const tbl = document.querySelector(".panel-view:not([hidden]) table");
+          if (tbl && typeof window.fdaiExportTableCsv === "function") window.fdaiExportTableCsv(tbl, `${panelFromLocation() || "console"}-export.csv`);
+          else if (typeof window.fdaiToast === "function") window.fdaiToast("내보낼 테이블이 현재 화면에 없습니다.");
+        }},
+        { action: "deeplink", label: "> 현재 화면 딥링크 복사", domLbl: "액션", run: () => {
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.copyCanonicalLink === "function") window.FdaiUrlState.copyCanonicalLink();
+        }},
+        { action: "pin", label: "> 현재 화면 핀 고정 / 해제", domLbl: "액션", run: () => {
+          if (typeof window.fdaiTogglePinCurrentPanel === "function") window.fdaiTogglePinCurrentPanel();
+        }},
+        { action: "density", label: "> 화면 밀도 전환 (기본 ↔ 조밀)", domLbl: "액션", run: () => {
+          if (typeof window.fdaiToggleDensity === "function") window.fdaiToggleDensity();
+        }},
+        { action: "diag", label: "> 글로벌 진단 콘솔 열기 (Ctrl+Shift+D)", domLbl: "액션", run: () => {
+          if (typeof window.fdaiOpenDiagnosticsModal === "function") window.fdaiOpenDiagnosticsModal();
+        }},
+        { action: "kbd", label: "> 키보드 단축키 가이드 (?)", domLbl: "액션", run: () => {
+          if (typeof window.fdaiOpenShortcutsModal === "function") window.fdaiOpenShortcutsModal();
+        }},
+        { action: "locale", label: "> 표시 언어 전환 (KO ↔ EN)", domLbl: "액션", run: () => {
+          const btn = document.querySelector("[data-locale-toggle], #fdaiLocaleToggle");
+          if (btn instanceof HTMLElement) btn.click();
+        }},
+        { action: "save-view", label: "> 현재 보기 프리셋 저장 (Saved View)", domLbl: "액션", run: () => {
+          if (window.fdaiSavedViews && typeof window.fdaiSavedViews.promptSave === "function") window.fdaiSavedViews.promptSave();
+        }},
+        { action: "theme", label: "> 화면 테마 전환 (라이트 ↔ 다크)", domLbl: "액션", run: () => {
+          if (typeof window.fdaiToggleTheme === "function") window.fdaiToggleTheme();
+        }},
+        { action: "activity", label: "> 최근 세션 활동 로그 보기", domLbl: "액션", run: () => {
+          if (typeof window.fdaiOpenActivityModal === "function") window.fdaiOpenActivityModal();
+        }},
+        { action: "notifs", label: "> 통합 알림 센터 열기 (Ctrl+Shift+N)", domLbl: "액션", run: () => {
+          if (window.fdaiNotifications && typeof window.fdaiNotifications.openModal === "function") window.fdaiNotifications.openModal();
+        }},
+        { action: "refresh-cycle", label: "> 자동 새로고침 주기 순환 (15s/30s/60s/일시정지)", domLbl: "액션", run: () => {
+          if (window.fdaiRefreshControl && typeof window.fdaiRefreshControl.cycle === "function") window.fdaiRefreshControl.cycle();
+        }},
+        { action: "font-scale", label: "> 폰트 크기 접근성 순환 (100%/110%/120%)", domLbl: "액션", run: () => {
+          if (window.fdaiFontScale && typeof window.fdaiFontScale.cycle === "function") window.fdaiFontScale.cycle();
+        }},
+        { action: "brief", label: "> 현재 화면 Executive Brief (.md) 내보내기", domLbl: "액션", run: () => {
+          if (typeof window.fdaiExportExecutiveBrief === "function") window.fdaiExportExecutiveBrief();
+        }},
+        { action: "scratchpad", label: "> 운영자 빠른 메모장 열기 (Ctrl+Shift+S)", domLbl: "액션", run: () => {
+          if (window.fdaiScratchpad && typeof window.fdaiScratchpad.openModal === "function") window.fdaiScratchpad.openModal();
+        }},
+        { action: "focus-mode", label: "> 집중 · 프레젠테이션 모드 전환 (Ctrl+Shift+F)", domLbl: "액션", run: () => {
+          if (window.fdaiFocusMode && typeof window.fdaiFocusMode.toggle === "function") window.fdaiFocusMode.toggle();
+        }},
+        { action: "profile-export", label: "> 워크스페이스 환경설정 백업 (.json)", domLbl: "액션", run: () => {
+          if (window.fdaiWorkspaceProfile && typeof window.fdaiWorkspaceProfile.exportProfile === "function") window.fdaiWorkspaceProfile.exportProfile();
+        }},
+        { action: "profile-import", label: "> 워크스페이스 환경설정 복원 (.json)", domLbl: "액션", run: () => {
+          if (window.fdaiWorkspaceProfile && typeof window.fdaiWorkspaceProfile.promptImport === "function") window.fdaiWorkspaceProfile.promptImport();
+        }},
+        { action: "handover", label: "> 교대근무 핸드오버 패키지 생성 (.md · Ctrl+Shift+H)", domLbl: "액션", run: () => {
+          if (window.fdaiShiftHandover && typeof window.fdaiShiftHandover.download === "function") window.fdaiShiftHandover.download();
+        }},
+        { action: "timezone", label: "> 표시 시간대 전환 (KST ↔ UTC · Ctrl+Shift+T)", domLbl: "액션", run: () => {
+          if (window.fdaiTimezone && typeof window.fdaiTimezone.toggle === "function") window.fdaiTimezone.toggle();
+        }},
+        { action: "contrast", label: "> 고대비 모드 전환 (표준 ↔ WCAG AAA)", domLbl: "액션", run: () => {
+          if (window.fdaiContrast && typeof window.fdaiContrast.toggle === "function") window.fdaiContrast.toggle();
+        }},
+        { action: "tabsync", label: "> 멀티탭 환경설정 즉시 동기화", domLbl: "액션", run: () => {
+          if (window.fdaiTabSync && typeof window.fdaiTabSync.broadcastPreferences === "function") window.fdaiTabSync.broadcastPreferences();
+        }},
+        { action: "war-room", label: "> 온콜 워룸 바 전환 (Ctrl+Shift+W)", domLbl: "액션", run: () => {
+          if (window.fdaiWarRoom && typeof window.fdaiWarRoom.toggle === "function") window.fdaiWarRoom.toggle();
+        }},
+        { action: "checklist", label: "> 운영 체크리스트 열기 (Ctrl+Shift+L)", domLbl: "액션", run: () => {
+          if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.openModal === "function") window.fdaiRunbookChecklist.openModal();
+        }},
+        { action: "storage-doc", label: "> 브라우저 스토리지 진단 · 캐시 정리", domLbl: "액션", run: () => {
+          if (window.fdaiStorageDoctor && typeof window.fdaiStorageDoctor.openModal === "function") window.fdaiStorageDoctor.openModal();
+        }},
+        { action: "clip-hist", label: "> 최근 복사 이력 복구 (최대 10건)", domLbl: "액션", run: () => {
+          if (window.fdaiClipboardHistory && typeof window.fdaiClipboardHistory.openModal === "function") window.fdaiClipboardHistory.openModal();
+        }},
+        { action: "reload", label: "> 현재 화면 강제 새로고침", domLbl: "액션", run: () => location.reload() },
+      ];
       const renderList = () => {
-        const q = (inp?.value || "").trim().toLowerCase();
+        const rawQ = (inp?.value || "").trim();
+        const q = rawQ.toLowerCase();
         const list = document.getElementById("fdaiCmdList");
         if (!list) return;
-        const matched = allItems.filter((x) => !q || `${x.domLbl} ${x.label} ${x.id} ${panelUrl(x.id)}`.toLowerCase().includes(q));
+        const recentIds = readRecentIds();
+        const pinnedIds = readPinnedIds();
+        const isActionMode = rawQ.startsWith(">");
+        const actionQ = isActionMode ? q.slice(1).trim() : q;
+        const actionMatches = buildActionCommands().filter((a) => !actionQ || a.label.toLowerCase().includes(actionQ) || a.action.includes(actionQ));
+        const matched = isActionMode
+          ? []
+          : allItems.filter((x) => !q || `${x.domLbl} ${x.label} ${x.id} ${panelUrl(x.id)}`.toLowerCase().includes(q));
+        if (!q && (pinnedIds.length || recentIds.length)) {
+          matched.sort((a, b) => {
+            const pa = pinnedIds.indexOf(a.id);
+            const pb = pinnedIds.indexOf(b.id);
+            if (pa !== -1 && pb !== -1) return pa - pb;
+            if (pa !== -1) return -1;
+            if (pb !== -1) return 1;
+            const ia = recentIds.indexOf(a.id);
+            const ib = recentIds.indexOf(b.id);
+            if (ia !== -1 && ib !== -1) return ia - ib;
+            if (ia !== -1) return -1;
+            if (ib !== -1) return 1;
+            return 0;
+          });
+        }
         activeIdx = 0;
-        list.innerHTML = matched.map((x, idx) => `
-          <button type="button" class="cmd-row${idx === 0 ? " is-active" : ""}" data-cmd-dom="${x.dom}" data-cmd-file="${x.file}" data-cmd-id="${x.id}" aria-selected="${idx === 0 ? "true" : "false"}">
-            <span><strong>${x.label}</strong></span>
-            <span class="cs-badge tone-neutral">${x.domLbl}</span>
-          </button>
-        `).join("") || `<div style="padding:16px;text-align:center;color:var(--cs-text-soft);font-size:13px">일치하는 메뉴가 없습니다.</div>`;
-        list.querySelectorAll("[data-cmd-id]").forEach((btn, idx) => {
+        list.replaceChildren();
+        const combinedCount = (isActionMode ? actionMatches.length : matched.length + (q ? actionMatches.length : 0));
+        if (!combinedCount) {
+          const emptyDiv = document.createElement("div");
+          emptyDiv.style.cssText = "padding:16px;text-align:center;color:var(--cs-text-soft);font-size:13px";
+          emptyDiv.textContent = "일치하는 메뉴 또는 액션이 없습니다.";
+          list.appendChild(emptyDiv);
+          return;
+        }
+        let rowCounter = 0;
+        const appendActionRows = (rows) => {
+          rows.forEach((act) => {
+            const idx = rowCounter++;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "cmd-row" + (idx === 0 ? " is-active" : "");
+            btn.setAttribute("data-cmd-action", act.action);
+            btn.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+            const left = document.createElement("span");
+            const strong = document.createElement("strong");
+            strong.textContent = act.label;
+            left.appendChild(strong);
+            const right = document.createElement("span");
+            right.className = "cs-badge tone-neutral";
+            right.textContent = act.domLbl;
+            btn.append(left, right);
+            btn.addEventListener("mouseenter", () => { activeIdx = idx; syncActiveRow(); });
+            btn.addEventListener("click", () => { bd.hidden = true; act.run(); });
+            list.appendChild(btn);
+          });
+        };
+        if (isActionMode) {
+          appendActionRows(actionMatches);
+          return;
+        }
+        // W3-018: Surface Saved Views at top of Command Palette when matching query
+        const savedViews = (window.fdaiSavedViews && typeof window.fdaiSavedViews.list === "function")
+          ? window.fdaiSavedViews.list().filter((sv) => !q || `${sv.name} ${sv.url}`.toLowerCase().includes(q))
+          : [];
+        savedViews.forEach((sv) => {
+          const idx = rowCounter++;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cmd-row" + (idx === 0 ? " is-active" : "");
+          btn.setAttribute("data-cmd-saved-view", sv.id);
+          btn.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+          const left = document.createElement("span");
+          const strong = document.createElement("strong");
+          strong.textContent = sv.name;
+          left.appendChild(strong);
+          const tag = document.createElement("span");
+          tag.className = "cs-badge tone-neutral";
+          tag.style.marginLeft = "6px";
+          tag.textContent = "프리셋";
+          left.appendChild(tag);
+          const right = document.createElement("span");
+          right.className = "cs-badge tone-neutral";
+          right.textContent = sv.panel || "저장된 보기";
+          btn.append(left, right);
+          btn.addEventListener("mouseenter", () => { activeIdx = idx; syncActiveRow(); });
+          btn.addEventListener("click", () => {
+            bd.hidden = true;
+            if (window.fdaiSavedViews) window.fdaiSavedViews.apply(sv.id);
+          });
+          list.appendChild(btn);
+        });
+        matched.forEach((x) => {
+          const idx = rowCounter++;
+          const isPinned = !q && pinnedIds.includes(x.id);
+          const isRecent = !q && !isPinned && recentIds.includes(x.id);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cmd-row" + (idx === 0 ? " is-active" : "");
+          btn.setAttribute("data-cmd-dom", x.dom);
+          btn.setAttribute("data-cmd-file", x.file);
+          btn.setAttribute("data-cmd-id", x.id);
+          btn.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+          const left = document.createElement("span");
+          const strong = document.createElement("strong");
+          strong.textContent = x.label;
+          left.appendChild(strong);
+          if (isPinned || isRecent) {
+            const tag = document.createElement("span");
+            tag.className = "cs-badge tone-neutral";
+            tag.style.marginLeft = "6px";
+            tag.textContent = isPinned ? "고정" : "최근";
+            left.appendChild(tag);
+          }
+          const right = document.createElement("span");
+          right.className = "cs-badge tone-neutral";
+          right.textContent = x.domLbl;
+          btn.append(left, right);
           btn.addEventListener("mouseenter", () => {
             activeIdx = idx;
             syncActiveRow();
           });
           btn.addEventListener("click", () => {
-            const file = btn.getAttribute("data-cmd-file");
-            const id = btn.getAttribute("data-cmd-id");
             bd.hidden = true;
-            if (id) navigatePanel(id, false);
-            else if (file) location.href = file;
+            if (x.id) navigatePanel(x.id, false);
+            else if (x.file) location.href = x.file;
           });
+          list.appendChild(btn);
         });
+        if (q && actionMatches.length) appendActionRows(actionMatches);
       };
       inp?.addEventListener("input", renderList);
       inp?.addEventListener("keydown", (e) => {
@@ -2069,10 +2276,10 @@
   const FULLWIDE_PANELS = new Set([
     "dashboard-v2", "trace", "rca",
     "code-security", "vulnerability-risk", "configuration-baselines",
-    "skills", "capabilities", "documents", "provision"
+    "skills", "capabilities", "documents", "provision", "settings-provision"
   ]);
   const READABLE_PANELS = new Set([
-    "settings-general", "settings-environment", "settings-models", "settings-runtime",
+    "settings-general", "settings-environment", "settings-provision", "settings-models", "settings-runtime",
     "settings-iam", "settings-integrations", "settings-diagnostics", "settings-memory",
     "onboarding"
   ]);
@@ -3546,7 +3753,7 @@
 
   let lastFloatDrawerTrigger = null;
   let drawerPinned = false;
-  try { drawerPinned = window.localStorage.getItem("fdai-drawer-pinned") === "1"; } catch {}
+  try { drawerPinned = window.localStorage.getItem("fdai-drawer-pinned") === "1"; } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
   function canDockInspector() {
     return window.innerWidth >= 1520;
   }
@@ -3636,7 +3843,7 @@
       return;
     }
     drawerPinned = !drawerPinned;
-    try { window.localStorage.setItem("fdai-drawer-pinned", drawerPinned ? "1" : "0"); } catch {}
+    try { window.localStorage.setItem("fdai-drawer-pinned", drawerPinned ? "1" : "0"); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
     syncInspectorPinState();
     showToast(drawerPinned ? "우측 상세 패널을 화면에 고정했습니다 (Esc로 닫기)." : "우측 상세 패널을 플로팅 모드로 전환했습니다.");
   }
@@ -4161,14 +4368,14 @@
         const applyCollapsed = (collapsed) => {
           grid.setAttribute("data-left-rail-collapsed", collapsed ? "true" : "false");
           if (restoreBtn) restoreBtn.hidden = !collapsed;
-          try { window.localStorage.setItem(storeKey, collapsed ? "1" : "0"); } catch {}
+          try { window.localStorage.setItem(storeKey, collapsed ? "1" : "0"); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
           window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
         };
         bar.querySelector("[data-rail-collapse]")?.addEventListener("click", () => applyCollapsed(true));
         restoreBtn?.addEventListener("click", () => applyCollapsed(false));
         try {
           if (window.localStorage.getItem(storeKey) === "1") applyCollapsed(true);
-        } catch {}
+        } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
       });
     });
   }
@@ -4189,7 +4396,7 @@
           `${location.pathname}${location.search}${location.hash}`
         );
       }
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
   }
 
   document.addEventListener("click", (ev) => {
@@ -5657,7 +5864,7 @@
           panState.moved = true;
           host.classList.add("is-panning");
           window.fdaiTip?.hide?.();
-          try { host.setPointerCapture(panState.pointerId); } catch (_err) {}
+          try { host.setPointerCapture(panState.pointerId); } catch (_err) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _err); }
         }
         if (panState.moved) {
           svg.setAttribute("data-pan-x", String(+(panState.px + dx).toFixed(1)));
@@ -5671,7 +5878,7 @@
         const pid = panState.pointerId;
         panState = null;
         host.classList.remove("is-panning");
-        try { if (host.hasPointerCapture(pid)) host.releasePointerCapture(pid); } catch (_err) {}
+        try { if (host.hasPointerCapture(pid)) host.releasePointerCapture(pid); } catch (_err) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _err); }
         if (wasMoved) host.dataset.recentPan = String(Date.now());
       };
       host.addEventListener("pointerup", endPan);
@@ -6327,7 +6534,7 @@
             renderListbox(inp.value || "");
           }
         }
-      } catch (_e) {}
+      } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
     }
 
     function filterInventory(rawQ) {
@@ -7027,7 +7234,7 @@ fn project_instance(raw: &ArmSnapshot) -> OntologyInstance {
       const sp = new URLSearchParams(location.search);
       const tParam = sp.get("lineage_target");
       if (tParam && (tParam === "__all__" || allInstances.some((x) => x.id === tParam))) activeId = tParam;
-    } catch (_e) {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
 
     function buildFleetOverviewProfile() {
       const counts = { "kubernetes-cluster": 0, "network-security-group": 0, "postgresql-flexible": 0, "key-vault": 0, "cache-redis": 0, "firewall": 0, "data-storage": 0 };
@@ -7943,7 +8150,7 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
     if (!svgTarget) return;
     window.requestAnimationFrame(() => {
       if (svgTarget.isConnected && svgTarget.parentNode && svgTarget.parentNode.lastElementChild !== svgTarget) {
-        try { svgTarget.parentNode.appendChild(svgTarget); } catch (_e) {}
+        try { svgTarget.parentNode.appendChild(svgTarget); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
       }
     });
   });
@@ -8050,6 +8257,19 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
       [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y, "num"],
       [/(?:true|false|null)\b/y, "bool"],
       [/[{}\[\]:,]/y, "punct"],
+    ],
+    toml: [
+      [/\s+/y, ""],
+      [/#[^\n]*/y, "com"],
+      [/"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)/y, "str"],
+      [/"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?/y, (m, text, pos) =>
+        (/^\s*=/.test(text.slice(pos + m[0].length)) ? "key" : "str")],
+      [/^\[\[?[^\]\n]+\]\]?/my, "head"],
+      [/[A-Za-z0-9_.-]+(?=\s*=)/y, "key"],
+      [/(?:true|false)\b/y, "bool"],
+      [/[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?/y, "num"],
+      [/=/y, "op"],
+      [/[{}[\],.]/y, "punct"],
     ],
     bicep: [
       [/\s+/y, ""],
@@ -8196,6 +8416,7 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
     if (h === "iql" || h === "kql") return { key: "iql", label: h.toUpperCase() };
     if (/^(sql|psql|pgsql|postgres|postgresql)$/.test(h)) return { key: "sql", label: "SQL" };
     if (/^(json|jsonc|json5)$/.test(h)) return { key: "json", label: "JSON" };
+    if (/^(toml|cargo)$/.test(h)) return { key: "toml", label: "TOML" };
     if (h === "prompt") return { key: "prompt", label: "PROMPT" };
     if (h === "bicep") return { key: "bicep", label: "BICEP" };
     if (/^(tf|hcl|terraform)$/.test(h)) return { key: "hcl", label: "TERRAFORM" };
@@ -8426,4 +8647,2410 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
     if (first) navigatePanel(first.getAttribute("data-panel-id"), true);
   }
   fdaiEnhanceCodeBlocks(document);
+
+  /* === FDAI Console v4 Global 112-Upgrade Suite (C100-007..016) === */
+  (() => {
+    const tUi = (ko, en) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko, en) : ko);
+
+    // Fallback diagnostic ring buffer if shell loads before live.js
+    if (typeof window.__fdaiReportDiag !== "function") {
+      const ring = (window.__fdaiLastLiveErrors = window.__fdaiLastLiveErrors || []);
+      window.__fdaiReportDiag = function (scope, err) {
+        try {
+          const msg = err && typeof err === "object" && err.message ? String(err.message) : String(err || "unknown");
+          ring.push({ ts: new Date().toISOString(), scope: String(scope || "shell"), message: msg.slice(0, 240) });
+          if (ring.length > 20) ring.shift();
+        } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
+      };
+    }
+
+    // C100-011: Record recent visited panels in sessionStorage (max 5)
+    const recordRecentPanel = (pid) => {
+      if (!pid || typeof pid !== "string") return;
+      try {
+        const key = "fdai_recent_panels_v1";
+        const prev = JSON.parse(sessionStorage.getItem(key) || "[]");
+        const next = [pid, ...(Array.isArray(prev) ? prev.filter((x) => x !== pid && typeof x === "string") : [])].slice(0, 5);
+        sessionStorage.setItem(key, JSON.stringify(next));
+      } catch (err) {
+        window.__fdaiReportDiag("recent-panels", err);
+      }
+    };
+    recordRecentPanel(panelFromLocation());
+    window.addEventListener("fdai:panel-change", (ev) => {
+      const pid = ev && ev.detail && ev.detail.panelId;
+      if (pid) recordRecentPanel(pid);
+    });
+
+    // C100-016: Skip to main content accessibility link
+    if (!document.getElementById("fdaiSkipMainLink")) {
+      const mainEl = document.getElementById("fdaiMain");
+      if (mainEl) {
+        if (!mainEl.hasAttribute("tabindex")) mainEl.setAttribute("tabindex", "-1");
+        const skip = document.createElement("a");
+        skip.id = "fdaiSkipMainLink";
+        skip.className = "fdai-skip-link";
+        skip.href = "#fdaiMain";
+        skip.textContent = tUi("본문으로 바로가기", "Skip to main content");
+        document.body.insertBefore(skip, document.body.firstChild);
+      }
+    }
+
+    // C100-015: Accessible global toast helper with duplicate debounce
+    let lastToastMsg = "";
+    let lastToastAt = 0;
+    const origToast = typeof window.fdaiToast === "function" ? window.fdaiToast : null;
+    window.fdaiToast = function fdaiAccessibleToast(msg) {
+      const text = String(msg || "").trim();
+      if (!text) return;
+      const now = Date.now();
+      if (text === lastToastMsg && (now - lastToastAt) < 800) return;
+      lastToastMsg = text;
+      lastToastAt = now;
+      if (origToast) {
+        origToast(text);
+      } else {
+        let el = document.getElementById("fdaiToast");
+        if (!el) {
+          el = document.createElement("div");
+          el.id = "fdaiToast";
+          el.className = "cs-toast";
+          document.body.appendChild(el);
+        }
+        el.textContent = text;
+        el.classList.add("show");
+        window.setTimeout(() => el.classList.remove("show"), 3200);
+      }
+      const toastEl = document.getElementById("fdaiToast");
+      if (toastEl) {
+        toastEl.setAttribute("role", "status");
+        toastEl.setAttribute("aria-live", "polite");
+      }
+    };
+
+    // C100-013: FdaiUrlState.copyCanonicalLink() helper
+    if (window.FdaiUrlState && typeof window.FdaiUrlState.copyCanonicalLink !== "function") {
+      window.FdaiUrlState.copyCanonicalLink = async function copyCanonicalLink(extraPatch) {
+        try {
+          const url = new URL(location.href);
+          if (extraPatch && typeof extraPatch === "object") {
+            Object.entries(extraPatch).forEach(([k, v]) => {
+              if (v === null || v === undefined || v === "") url.searchParams.delete(k);
+              else url.searchParams.set(k, String(v));
+            });
+          }
+          const finalUrl = url.toString();
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(finalUrl);
+          }
+          window.fdaiToast(tUi("현재 화면 딥링크가 복사되었습니다.", "Deep link copied to clipboard."));
+          return finalUrl;
+        } catch (err) {
+          window.__fdaiReportDiag("copy-link", err);
+          return location.href;
+        }
+      };
+    }
+
+    // C100-014: Safe CSV Export utility with UTF-8 BOM & Formula Injection defense
+    const sanitizeCsvCell = (raw) => {
+      let s = String(raw == null ? "" : raw).replace(/\r?\n/g, " ").trim();
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      if (/[",]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
+    window.fdaiExportTableCsv = function fdaiExportTableCsv(tableOrRows, filename) {
+      try {
+        const lines = [];
+        if (Array.isArray(tableOrRows)) {
+          tableOrRows.forEach((row) => {
+            if (Array.isArray(row)) lines.push(row.map(sanitizeCsvCell).join(","));
+          });
+        } else {
+          const tableEl = typeof tableOrRows === "string" ? document.querySelector(tableOrRows) : tableOrRows;
+          if (!tableEl) return false;
+          tableEl.querySelectorAll("tr").forEach((tr) => {
+            if (tr.hidden || tr.style.display === "none") return;
+            const cells = Array.from(tr.querySelectorAll("th, td"))
+              .filter((c) => !c.hasAttribute("data-csv-skip"))
+              .map((c) => sanitizeCsvCell(c.textContent || ""));
+            if (cells.length) lines.push(cells.join(","));
+          });
+        }
+        if (!lines.length) {
+          window.fdaiToast(tUi("내보낼 데이터가 없습니다.", "No rows available to export."));
+          return false;
+        }
+        const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = href;
+        a.download = String(filename || "fdai-export.csv").replace(/[^a-zA-Z0-9._-]/g, "_");
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 2000);
+        window.fdaiToast(tUi("CSV 파일을 내보냈습니다.", "CSV exported."));
+        return true;
+      } catch (err) {
+        window.__fdaiReportDiag("csv-export", err);
+        return false;
+      }
+    };
+
+    // C100-009: Network offline/online resilience banner
+    let connBanner = null;
+    const ensureConnBanner = () => {
+      if (connBanner) return connBanner;
+      connBanner = document.createElement("div");
+      connBanner.id = "fdaiConnBanner";
+      connBanner.className = "fdai-conn-banner";
+      connBanner.setAttribute("role", "status");
+      connBanner.setAttribute("aria-live", "polite");
+      connBanner.hidden = true;
+      const left = document.createElement("div");
+      left.className = "fdai-conn-banner-left";
+      const dot = document.createElement("span");
+      dot.className = "cs-dot";
+      dot.setAttribute("aria-hidden", "true");
+      const text = document.createElement("span");
+      text.id = "fdaiConnBannerText";
+      text.textContent = tUi("네트워크 연결이 일시적으로 끊겼습니다. 복구되면 자동으로 재연결됩니다.", "Network connection lost. Reconnecting automatically once restored.");
+      left.append(dot, text);
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "cs-btn cs-btn-sm";
+      retryBtn.textContent = tUi("지금 다시 연결", "Reconnect now");
+      retryBtn.addEventListener("click", () => {
+        window.dispatchEvent(new CustomEvent("fdai:visibility-sync", { detail: { reason: "manual-reconnect" } }));
+        fetch("/healthz", { cache: "no-store" })
+          .then((r) => {
+            if (r.ok) {
+              connBanner.hidden = true;
+              window.fdaiToast(tUi("콘솔 서버에 다시 연결되었습니다.", "Reconnected to console server."));
+            }
+          })
+          .catch((err) => window.__fdaiReportDiag("reconnect", err));
+      });
+      connBanner.append(left, retryBtn);
+      const topbar = document.getElementById("fdaiTopbar");
+      if (topbar && topbar.parentElement) {
+        topbar.insertAdjacentElement("afterend", connBanner);
+      } else {
+        document.body.insertBefore(connBanner, document.body.firstChild);
+      }
+      return connBanner;
+    };
+    window.addEventListener("offline", () => {
+      const b = ensureConnBanner();
+      b.hidden = false;
+    });
+    window.addEventListener("online", () => {
+      if (connBanner) connBanner.hidden = true;
+      window.dispatchEvent(new CustomEvent("fdai:visibility-sync", { detail: { reason: "online" } }));
+    });
+
+    // C100-010: Tab visibility sleep/resume sync
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        window.dispatchEvent(new CustomEvent("fdai:visibility-sync", { detail: { reason: "tab-visible" } }));
+      }
+    });
+
+    // C100-012: Drawer keyboard focus trap & trigger focus restoration
+    let lastFocusBeforeDrawer = null;
+    const drawerBd = document.getElementById("fdaiDrawerBackdrop");
+    const drawerPanel = document.getElementById("fdaiDrawerPanel");
+    if (drawerBd && drawerPanel && typeof MutationObserver === "function") {
+      const obs = new MutationObserver(() => {
+        if (!drawerBd.hidden) {
+          lastFocusBeforeDrawer = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          const firstFocusable = drawerPanel.querySelector("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+          if (firstFocusable instanceof HTMLElement) firstFocusable.focus();
+        } else if (lastFocusBeforeDrawer && document.contains(lastFocusBeforeDrawer)) {
+          lastFocusBeforeDrawer.focus();
+          lastFocusBeforeDrawer = null;
+        }
+      });
+      obs.observe(drawerBd, { attributes: true, attributeFilter: ["hidden"] });
+      drawerPanel.addEventListener("keydown", (e) => {
+        if (e.key !== "Tab" || drawerBd.hidden) return;
+        const focusables = Array.from(drawerPanel.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"))
+          .filter((el) => el instanceof HTMLElement && el.offsetParent !== null);
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      });
+    }
+
+    // C100-007 & C100-008: Keyboard shortcuts modal (?) & Vim-style 2-key jump (g + o/p/a/v/e/s/l)
+    let kbdBackdrop = null;
+    let lastFocusBeforeKbd = null;
+    const isTypingTarget = (el) => {
+      if (!(el instanceof Element)) return false;
+      const tag = el.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      return Boolean(el.closest("[contenteditable='true']"));
+    };
+    const closeKbdModal = () => {
+      if (!kbdBackdrop || kbdBackdrop.hidden) return;
+      kbdBackdrop.hidden = true;
+      if (lastFocusBeforeKbd && document.contains(lastFocusBeforeKbd)) {
+        lastFocusBeforeKbd.focus();
+      }
+      lastFocusBeforeKbd = null;
+    };
+    const openKbdModal = () => {
+      if (!kbdBackdrop) {
+        kbdBackdrop = document.createElement("div");
+        kbdBackdrop.id = "fdaiKbdBackdrop";
+        kbdBackdrop.className = "fdai-kbd-backdrop";
+        kbdBackdrop.hidden = true;
+        const modal = document.createElement("div");
+        modal.className = "fdai-kbd-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-labelledby", "fdaiKbdTitle");
+        const head = document.createElement("div");
+        head.className = "fdai-kbd-head";
+        const h3 = document.createElement("h3");
+        h3.id = "fdaiKbdTitle";
+        h3.textContent = tUi("키보드 단축키 가이드", "Keyboard Shortcuts");
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "cs-btn cs-btn-sm";
+        closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
+        closeBtn.addEventListener("click", closeKbdModal);
+        head.append(h3, closeBtn);
+        const grid = document.createElement("div");
+        grid.className = "fdai-kbd-grid";
+        const shortcuts = [
+          [tUi("전체 메뉴 빠른 이동", "Command Palette"), ["Ctrl", "K"]],
+          [tUi("AI 채팅 열기/닫기", "Toggle AI Chat"), ["Ctrl", "J"]],
+          [tUi("설정 열기", "Open Settings"), ["Ctrl", ","]],
+          [tUi("단축키 가이드 열기/닫기", "Keyboard Shortcuts"), ["?"]],
+          [tUi("전체 현황으로 이동", "Go to Overview"), ["g", "o"]],
+          [tUi("운영으로 이동", "Go to Operations"), ["g", "p"]],
+          [tUi("에이전트로 이동", "Go to Agents"), ["g", "a"]],
+          [tUi("거버넌스로 이동", "Go to Governance"), ["g", "v"]],
+          [tUi("감사 · 이력으로 이동", "Go to Evidence"), ["g", "e"]],
+          [tUi("설정으로 이동", "Go to Settings"), ["g", "s"]],
+          [tUi("실험실로 이동", "Go to Labs"), ["g", "l"]],
+          [tUi("글로벌 진단 콘솔", "Runtime Diagnostics"), ["Ctrl", "Shift", "D"]],
+          [tUi("통합 알림 센터", "Notification Center"), ["Ctrl", "Shift", "N"]],
+          [tUi("현재 화면 핀 고정/해제", "Pin Current View"), ["Ctrl", "Shift", "P"]],
+          [tUi("현재 화면 딥링크 복사", "Copy Deep Link"), ["Ctrl", "Shift", "C"]],
+          [tUi("보기 밀도 전환", "Toggle View Density"), ["Ctrl", "Shift", "M"]],
+          [tUi("운영자 빠른 메모장", "Operator Scratchpad"), ["Ctrl", "Shift", "S"]],
+          [tUi("집중 · 프레젠테이션 모드", "Focus / Presentation Mode"), ["Ctrl", "Shift", "F"]],
+          [tUi("교대근무 핸드오버 리포트", "Shift Handover Report"), ["Ctrl", "Shift", "H"]],
+          [tUi("시간대 전환 (KST ↔ UTC)", "Toggle Timezone (KST/UTC)"), ["Ctrl", "Shift", "T"]],
+          [tUi("온콜 워룸 상단 바", "On-Call War Room Bar"), ["Ctrl", "Shift", "W"]],
+          [tUi("운영 체크리스트", "Runbook Checklist"), ["Ctrl", "Shift", "L"]],
+          [tUi("열린 모달/드로어 닫기", "Close Modal / Drawer"), ["Esc"]],
+        ];
+        shortcuts.forEach(([label, keys]) => {
+          const row = document.createElement("div");
+          row.className = "fdai-kbd-row";
+          const lbl = document.createElement("span");
+          lbl.textContent = label;
+          const kwrap = document.createElement("span");
+          kwrap.className = "fdai-kbd-keys";
+          keys.forEach((k) => {
+            const kbd = document.createElement("kbd");
+            kbd.className = "fdai-kbd-key";
+            kbd.textContent = k;
+            kwrap.appendChild(kbd);
+          });
+          row.append(lbl, kwrap);
+          grid.appendChild(row);
+        });
+        modal.append(head, grid);
+        kbdBackdrop.appendChild(modal);
+        kbdBackdrop.addEventListener("click", (e) => {
+          if (e.target === kbdBackdrop) closeKbdModal();
+        });
+        document.body.appendChild(kbdBackdrop);
+      }
+      if (!kbdBackdrop.hidden) {
+        closeKbdModal();
+        return;
+      }
+      lastFocusBeforeKbd = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      kbdBackdrop.hidden = false;
+      const closeEl = kbdBackdrop.querySelector("button");
+      if (closeEl instanceof HTMLElement) closeEl.focus();
+    };
+    window.fdaiOpenShortcutsModal = openKbdModal;
+
+    let gChordTimer = null;
+    let gChordArmed = false;
+    const G_DESTS = {
+      o: "/overview/dashboard",
+      p: "/operations/live",
+      a: "/agents",
+      v: "/governance/rules",
+      e: "/evidence/audit",
+      s: "/settings/general",
+      l: "/labs",
+    };
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && kbdBackdrop && !kbdBackdrop.hidden) {
+        e.preventDefault();
+        closeKbdModal();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+      if (e.key === "?") {
+        e.preventDefault();
+        openKbdModal();
+        return;
+      }
+      const low = String(e.key || "").toLowerCase();
+      if (gChordArmed && G_DESTS[low]) {
+        e.preventDefault();
+        gChordArmed = false;
+        if (gChordTimer) window.clearTimeout(gChordTimer);
+        location.href = G_DESTS[low];
+        return;
+      }
+      if (low === "g") {
+        gChordArmed = true;
+        if (gChordTimer) window.clearTimeout(gChordTimer);
+        gChordTimer = window.setTimeout(() => { gChordArmed = false; }, 1000);
+      } else {
+        gChordArmed = false;
+      }
+    });
+
+    /* === FDAI Console v4 Wave 2 Enterprise Suite (W2-001..016) === */
+    // W2-005: Safe clipboard text copy with HTTP fallback
+    window.fdaiCopyText = async function fdaiCopyText(text, label) {
+      const clean = String(text == null ? "" : text);
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(clean);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = clean;
+          ta.setAttribute("readonly", "");
+          ta.style.cssText = "position:fixed;left:-9999px;top:0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        window.fdaiToast(
+          label
+            ? tUi(`${label} 복사 완료`, `${label} copied`)
+            : tUi("클립보드에 복사되었습니다.", "Copied to clipboard.")
+        );
+        return true;
+      } catch (err) {
+        window.__fdaiReportDiag("copy-text", err);
+        return false;
+      }
+    };
+
+    // W2-006: Secret-redacted JSON copy utility
+    const SECRET_KEY_RE = /(?:token|secret|password|passwd|authorization|api[_-]?key|bearer|cookie|credential|private[_-]?key|connection[_-]?string|dsn)/i;
+    function redactForCopy(val, depth) {
+      if (depth > 8 || val == null) return val;
+      if (typeof val === "string") {
+        return /^Bearer\s+[A-Za-z0-9._-]{12,}/i.test(val) ? "Bearer ***REDACTED***" : val;
+      }
+      if (Array.isArray(val)) return val.map((x) => redactForCopy(x, depth + 1));
+      if (typeof val === "object") {
+        const out = {};
+        Object.keys(val).forEach((k) => {
+          out[k] = SECRET_KEY_RE.test(k) ? "***REDACTED***" : redactForCopy(val[k], depth + 1);
+        });
+        return out;
+      }
+      return val;
+    }
+    window.fdaiCopyJson = function fdaiCopyJson(obj, label) {
+      try {
+        const safe = redactForCopy(obj, 0);
+        return window.fdaiCopyText(JSON.stringify(safe, null, 2), label || "JSON");
+      } catch (err) {
+        window.__fdaiReportDiag("copy-json", err);
+        return Promise.resolve(false);
+      }
+    };
+
+    // W2-002: View density toggle (comfortable <-> compact) persisted in localStorage
+    const DENSITY_KEY = "fdai_console_density_v1";
+    const applyDensity = (mode) => {
+      const m = mode === "compact" ? "compact" : "comfortable";
+      const root = document.getElementById("fdaiShellRoot");
+      if (root) root.setAttribute("data-density", m);
+      document.documentElement.setAttribute("data-fdai-density", m);
+      try { localStorage.setItem(DENSITY_KEY, m); } catch (err) { window.__fdaiReportDiag("density", err); }
+      return m;
+    };
+    try {
+      const savedDensity = localStorage.getItem(DENSITY_KEY);
+      if (savedDensity === "compact") applyDensity("compact");
+    } catch (err) {
+      window.__fdaiReportDiag("density-init", err);
+    }
+    window.fdaiToggleDensity = function fdaiToggleDensity() {
+      const cur = document.getElementById("fdaiShellRoot")?.getAttribute("data-density") || "comfortable";
+      const next = applyDensity(cur === "compact" ? "comfortable" : "compact");
+      window.fdaiToast(
+        next === "compact"
+          ? tUi("조밀(Compact) 보기 밀도로 전환되었습니다.", "Switched to Compact density.")
+          : tUi("기본(Comfortable) 보기 밀도로 전환되었습니다.", "Switched to Comfortable density.")
+      );
+      return next;
+    };
+
+    // W2-007: Global pin bookmark toggle (max 8 in localStorage)
+    window.fdaiTogglePinCurrentPanel = function fdaiTogglePinCurrentPanel() {
+      const pid = panelFromLocation();
+      if (!pid) return false;
+      try {
+        const key = "fdai_pinned_panels_v1";
+        const prev = JSON.parse(localStorage.getItem(key) || "[]");
+        const arr = Array.isArray(prev) ? prev.filter((x) => typeof x === "string") : [];
+        const exists = arr.includes(pid);
+        const next = exists ? arr.filter((x) => x !== pid) : [pid, ...arr].slice(0, 8);
+        localStorage.setItem(key, JSON.stringify(next));
+        window.fdaiToast(
+          exists
+            ? tUi("현재 화면 핀 고정을 해제했습니다.", "Unpinned current view.")
+            : tUi("현재 화면을 커맨드 팔레트 상단에 고정했습니다.", "Pinned current view to Command Palette.")
+        );
+        return !exists;
+      } catch (err) {
+        window.__fdaiReportDiag("pin-toggle", err);
+        return false;
+      }
+    };
+
+    // W2-008: Relative time updater engine (30s tick + KST tooltip)
+    function formatRelTimeKo(iso) {
+      const ts = Date.parse(String(iso || ""));
+      if (!Number.isFinite(ts)) return "";
+      const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (diffSec < 45) return tUi("방금 전", "just now");
+      const min = Math.floor(diffSec / 60);
+      if (min < 60) return tUi(`${min}분 전`, `${min}m ago`);
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return tUi(`${hr}시간 전`, `${hr}h ago`);
+      const d = Math.floor(hr / 24);
+      return tUi(`${d}일 전`, `${d}d ago`);
+    }
+    function refreshRelativeTimes() {
+      document.querySelectorAll("[data-live-reltime]").forEach((el) => {
+        const iso = el.getAttribute("data-live-reltime");
+        const rel = formatRelTimeKo(iso);
+        if (!rel) return;
+        el.textContent = rel;
+        if (!el.getAttribute("title") && iso) el.setAttribute("title", iso);
+      });
+    }
+    refreshRelativeTimes();
+    const relTimeIntervalId = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") refreshRelativeTimes();
+    }, 30000);
+    window.addEventListener("pagehide", () => { try { window.clearInterval(relTimeIntervalId); } catch (_e) {} });
+    window.fdaiRefreshRelativeTimes = refreshRelativeTimes;
+
+    // W2-004, W2-009, W2-010: Global a11y/security DOM hygiene (aria-sort, target=_blank rel, button type, img fallback)
+    function applyGlobalDomHygiene(root) {
+      const scope = root || document;
+      scope.querySelectorAll('a[target="_blank"]').forEach((a) => {
+        const cur = String(a.getAttribute("rel") || "");
+        if (!cur.includes("noopener")) {
+          a.setAttribute("rel", (cur ? cur + " " : "") + "noopener noreferrer");
+        }
+      });
+      scope.querySelectorAll("button:not([type])").forEach((b) => {
+        if (!b.closest("form")) b.setAttribute("type", "button");
+      });
+      scope.querySelectorAll("select:not([aria-label])").forEach((s) => {
+        s.setAttribute("aria-label", s.getAttribute("name") || "선택");
+      });
+      scope.querySelectorAll("svg:not([aria-hidden]):not([aria-label]):not([role])").forEach((svg) => {
+        svg.setAttribute("aria-hidden", "true");
+      });
+      scope.querySelectorAll("table:not([aria-label]):not([aria-labelledby])").forEach((tbl) => {
+        tbl.setAttribute("aria-label", "운영 데이터 표");
+      });
+      scope.querySelectorAll('input[type="search"]:not([maxlength]), input[type="text"]:not([maxlength])').forEach((inp) => {
+        inp.setAttribute("maxlength", "200");
+      });
+      scope.querySelectorAll('input[type="search"]:not([autocomplete])').forEach((inp) => {
+        inp.setAttribute("autocomplete", "off");
+        inp.setAttribute("spellcheck", "false");
+      });
+      scope.querySelectorAll("img:not([decoding])").forEach((img) => {
+        img.setAttribute("decoding", "async");
+        if (!img.hasAttribute("loading")) img.setAttribute("loading", "lazy");
+      });
+      scope.querySelectorAll("button:not([aria-label]):not([aria-labelledby])").forEach((b) => {
+        if (!(b.textContent || "").trim()) {
+          b.setAttribute("aria-label", b.getAttribute("title") || b.getAttribute("data-tip") || "작업 버튼");
+        }
+      });
+      scope.querySelectorAll("table[data-sortable] th[data-sort-key]").forEach((th) => {
+        if (!th.hasAttribute("scope")) th.setAttribute("scope", "col");
+        if (!th.hasAttribute("tabindex")) th.setAttribute("tabindex", "0");
+        if (!th.hasAttribute("aria-sort")) th.setAttribute("aria-sort", "none");
+        if (!th.dataset.fdaiSortKeyWired) {
+          th.dataset.fdaiSortKeyWired = "1";
+          th.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              th.click();
+            }
+          });
+        }
+      });
+    }
+    applyGlobalDomHygiene(document);
+
+    // W2-016: Global runtime error & unhandledrejection diagnostic boundary
+    if (!window.__fdaiGlobalErrBoundaryWired) {
+      window.__fdaiGlobalErrBoundaryWired = true;
+      window.addEventListener("error", (ev) => {
+        if (ev && ev.message) window.__fdaiReportDiag("window-error", ev.message);
+      });
+      window.addEventListener("unhandledrejection", (ev) => {
+        window.__fdaiReportDiag("unhandled-rejection", ev && ev.reason ? ev.reason : "rejected");
+      });
+    }
+
+    // W2-001: Global Diagnostics Console Modal (Ctrl+Shift+D, 100% DOM API)
+    let diagBd = null;
+    const closeDiagModal = () => {
+      if (diagBd) diagBd.hidden = true;
+    };
+    const openDiagModal = async () => {
+      if (!diagBd) {
+        diagBd = document.createElement("div");
+        diagBd.id = "fdaiDiagBackdrop";
+        diagBd.className = "fdai-kbd-backdrop";
+        diagBd.hidden = true;
+        const modal = document.createElement("div");
+        modal.className = "fdai-diag-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-labelledby", "fdaiDiagTitle");
+        const head = document.createElement("div");
+        head.className = "fdai-kbd-head";
+        const h3 = document.createElement("h3");
+        h3.id = "fdaiDiagTitle";
+        h3.textContent = tUi("글로벌 런타임 진단 콘솔", "Global Runtime Diagnostics");
+        const actions = document.createElement("div");
+        actions.className = "toolbar-inline";
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.id = "fdaiDiagCopyBtn";
+        copyBtn.className = "cs-btn cs-btn-sm";
+        copyBtn.textContent = tUi("진단 JSON 복사", "Copy Diagnostics JSON");
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "cs-btn cs-btn-sm";
+        closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
+        closeBtn.addEventListener("click", closeDiagModal);
+        actions.append(copyBtn, closeBtn);
+        head.append(h3, actions);
+        const kpis = document.createElement("div");
+        kpis.id = "fdaiDiagKpis";
+        kpis.className = "fdai-diag-kpis";
+        const pre = document.createElement("pre");
+        pre.id = "fdaiDiagPre";
+        pre.className = "fdai-diag-pre";
+        modal.append(head, kpis, pre);
+        diagBd.appendChild(modal);
+        diagBd.addEventListener("click", (e) => { if (e.target === diagBd) closeDiagModal(); });
+        document.body.appendChild(diagBd);
+      }
+      if (!diagBd.hidden) {
+        closeDiagModal();
+        return;
+      }
+      diagBd.hidden = false;
+      let serverSnap = null;
+      try {
+        const r = await fetch("/api/v4/health/diagnostics", { headers: { Accept: "application/json" } });
+        if (r.ok) serverSnap = await r.json();
+      } catch (err) {
+        window.__fdaiReportDiag("diag-fetch", err);
+      }
+      const perf = window.__fdaiPerfMetrics || { p50Ms: 0, maxMs: 0, slowCount: 0, samples: [] };
+      const errs = Array.isArray(window.__fdaiLastLiveErrors) ? window.__fdaiLastLiveErrors : [];
+      const payload = {
+        captured_at: new Date().toISOString(),
+        panel: panelFromLocation(),
+        density: document.getElementById("fdaiShellRoot")?.getAttribute("data-density") || "comfortable",
+        online: navigator.onLine,
+        api_latency: { p50_ms: perf.p50Ms, max_ms: perf.maxMs, slow_over_3s: perf.slowCount, samples: perf.samples.length },
+        server: serverSnap || { status: "unreachable" },
+        recent_diagnostics: errs.slice(-10),
+      };
+      const kpisEl = document.getElementById("fdaiDiagKpis");
+      if (kpisEl) {
+        kpisEl.replaceChildren();
+        const items = [
+          [tUi("서버 상태", "Server"), serverSnap ? `OK (${serverSnap.uptime_seconds}s)` : tUi("미연결", "Offline")],
+          [tUi("API p50 지연", "API p50"), `${perf.p50Ms}ms`],
+          [tUi("최대 지연", "Max Latency"), `${perf.maxMs}ms`],
+          [tUi("최근 진단 로그", "Diagnostics"), `${errs.length}건`],
+        ];
+        items.forEach(([lbl, val]) => {
+          const box = document.createElement("div");
+          box.className = "fdai-diag-kpi";
+          const s = document.createElement("span");
+          s.textContent = lbl;
+          const st = document.createElement("strong");
+          st.textContent = val;
+          box.append(s, st);
+          kpisEl.appendChild(box);
+        });
+      }
+      const preEl = document.getElementById("fdaiDiagPre");
+      if (preEl) preEl.textContent = JSON.stringify(payload, null, 2);
+      const cpBtn = document.getElementById("fdaiDiagCopyBtn");
+      if (cpBtn) cpBtn.onclick = () => window.fdaiCopyJson(payload, tUi("진단 리포트", "Diagnostics"));
+    };
+    window.fdaiOpenDiagnosticsModal = openDiagModal;
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && diagBd && !diagBd.hidden) {
+        e.preventDefault();
+        closeDiagModal();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || "").toLowerCase() === "d") {
+        e.preventDefault();
+        openDiagModal();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || "").toLowerCase() === "p") {
+        e.preventDefault();
+        window.fdaiTogglePinCurrentPanel();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || "").toLowerCase() === "m") {
+        e.preventDefault();
+        window.fdaiToggleDensity();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || "").toLowerCase() === "c" && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.copyCanonicalLink === "function") {
+          window.FdaiUrlState.copyCanonicalLink();
+        }
+      }
+    });
+
+    /* === FDAI Console v4 Wave 3 Enterprise Suite (W3-001..008, W3-019) === */
+    // W3-007: Session Activity Feed (max 30 items) & Modal
+    const activityLog = [];
+    window.__fdaiActivityLog = activityLog;
+    window.fdaiPushActivity = function fdaiPushActivity(title, detail, href) {
+      try {
+        activityLog.unshift({
+          ts: new Date().toISOString(),
+          title: String(title || "활동"),
+          detail: String(detail || ""),
+          href: String(href || (location.pathname + location.search)),
+        });
+        if (activityLog.length > 30) activityLog.length = 30;
+      } catch (err) {
+        window.__fdaiReportDiag("activity-push", err);
+      }
+    };
+    let actBd = null;
+    window.fdaiOpenActivityModal = function fdaiOpenActivityModal() {
+      if (!actBd) {
+        actBd = document.createElement("div");
+        actBd.id = "fdaiActivityBackdrop";
+        actBd.className = "fdai-kbd-backdrop";
+        actBd.hidden = true;
+        const modal = document.createElement("div");
+        modal.className = "fdai-diag-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-labelledby", "fdaiActTitle");
+        const head = document.createElement("div");
+        head.className = "fdai-kbd-head";
+        const h3 = document.createElement("h3");
+        h3.id = "fdaiActTitle";
+        h3.textContent = tUi("최근 세션 활동 로그", "Recent Session Activity");
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "cs-btn cs-btn-sm";
+        closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
+        closeBtn.addEventListener("click", () => { actBd.hidden = true; });
+        head.append(h3, closeBtn);
+        const list = document.createElement("div");
+        list.id = "fdaiActivityList";
+        list.className = "fdai-activity-list";
+        modal.append(head, list);
+        actBd.appendChild(modal);
+        actBd.addEventListener("click", (e) => { if (e.target === actBd) actBd.hidden = true; });
+        document.body.appendChild(actBd);
+      }
+      if (!actBd.hidden) { actBd.hidden = true; return; }
+      const listEl = document.getElementById("fdaiActivityList");
+      if (listEl) {
+        listEl.replaceChildren();
+        if (!activityLog.length) {
+          const empty = document.createElement("div");
+          empty.className = "fdai-activity-meta";
+          empty.textContent = tUi("아직 기록된 세션 활동이 없습니다.", "No session activity recorded yet.");
+          listEl.appendChild(empty);
+        } else {
+          activityLog.forEach((it) => {
+            const row = document.createElement("div");
+            row.className = "fdai-activity-item";
+            const left = document.createElement("div");
+            const strong = document.createElement("strong");
+            strong.textContent = it.title;
+            left.appendChild(strong);
+            if (it.detail) {
+              const sub = document.createElement("div");
+              sub.className = "fdai-activity-meta";
+              sub.textContent = it.detail;
+              left.appendChild(sub);
+            }
+            const right = document.createElement("span");
+            right.className = "fdai-activity-meta";
+            right.textContent = formatRelTimeKo(it.ts) || it.ts.slice(11, 19);
+            row.append(left, right);
+            listEl.appendChild(row);
+          });
+        }
+      }
+      actBd.hidden = false;
+    };
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && actBd && !actBd.hidden) {
+        e.preventDefault();
+        actBd.hidden = true;
+      }
+    });
+
+    // W3-001: Saved Views engine (localStorage max 16)
+    const SAVED_VIEWS_KEY = "fdai_saved_views_v1";
+    const readSavedViews = () => {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(SAVED_VIEWS_KEY) || "[]");
+        return Array.isArray(parsed) ? parsed.filter((x) => x && typeof x.id === "string" && typeof x.url === "string").slice(0, 16) : [];
+      } catch (err) { window.__fdaiReportDiag("saved-views-read", err); return []; }
+    };
+    const writeSavedViews = (arr) => {
+      try { localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(arr.slice(0, 16))); } catch (err) { window.__fdaiReportDiag("saved-views-write", err); }
+    };
+    window.fdaiSavedViews = {
+      list() { return readSavedViews(); },
+      save(name, customUrl) {
+        const cleanName = String(name || "").trim() || `${panelFromLocation() || "view"} (${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })})`;
+        const url = String(customUrl || (location.pathname + location.search));
+        const item = {
+          id: "sv-" + Date.now().toString(36),
+          name: cleanName.slice(0, 64),
+          url,
+          panel: panelFromLocation(),
+          density: document.getElementById("fdaiShellRoot")?.getAttribute("data-density") || "comfortable",
+          savedAt: new Date().toISOString(),
+        };
+        const next = [item, ...readSavedViews().filter((x) => x.name !== item.name)].slice(0, 16);
+        writeSavedViews(next);
+        window.fdaiPushActivity(tUi("보기 프리셋 저장", "Saved View"), `${item.name} (${url})`, url);
+        window.fdaiToast(tUi(`보기 프리셋 '${item.name}' 저장됨`, `Saved view '${item.name}'`));
+        return item;
+      },
+      promptSave() {
+        const defaultName = `${document.getElementById("activePanelTitle")?.textContent?.trim() || panelFromLocation() || "화면"} 보기`;
+        const entered = typeof window.prompt === "function" ? window.prompt(tUi("저장할 보기 프리셋 이름을 입력하세요:", "Enter a name for this saved view:"), defaultName) : defaultName;
+        if (entered === null) return null;
+        return this.save(entered || defaultName);
+      },
+      apply(id) {
+        const target = readSavedViews().find((x) => x.id === id);
+        if (!target) return false;
+        const safeUrl = (typeof target.url === "string" && target.url.startsWith("/") && !target.url.startsWith("//"))
+          ? target.url
+          : "/overview/dashboard";
+        if (target.density) applyDensity(target.density);
+        window.fdaiPushActivity(tUi("보기 프리셋 적용", "Applied Saved View"), target.name, safeUrl);
+        location.href = safeUrl;
+        return true;
+      },
+      remove(id) {
+        const next = readSavedViews().filter((x) => x.id !== id);
+        writeSavedViews(next);
+        return true;
+      },
+    };
+
+    // W3-002: Table Column Visibility Picker (100% DOM API, localStorage persisted)
+    window.fdaiAttachColumnPicker = function fdaiAttachColumnPicker(tableOrSel, storageKey, mountHost) {
+      try {
+        const tbl = typeof tableOrSel === "string" ? document.querySelector(tableOrSel) : tableOrSel;
+        if (!tbl || tbl.dataset.fdaiColPickerAttached === "1") return null;
+        const headers = Array.from(tbl.querySelectorAll("thead th"));
+        if (headers.length < 2) return null;
+        tbl.dataset.fdaiColPickerAttached = "1";
+        const key = "fdai_colvis_" + String(storageKey || tbl.id || panelFromLocation() || "tbl").replace(/[^a-zA-Z0-9_-]/g, "_");
+        let hiddenCols = new Set();
+        try {
+          const saved = JSON.parse(localStorage.getItem(key) || "[]");
+          if (Array.isArray(saved)) hiddenCols = new Set(saved.map(Number).filter(Number.isFinite));
+        } catch (err) { window.__fdaiReportDiag("col-picker-read", err); }
+        const syncCols = () => {
+          tbl.querySelectorAll("tr").forEach((tr) => {
+            Array.from(tr.children).forEach((cell, idx) => {
+              cell.style.display = hiddenCols.has(idx) ? "none" : "";
+            });
+          });
+          try { localStorage.setItem(key, JSON.stringify(Array.from(hiddenCols))); } catch (err) { window.__fdaiReportDiag("col-picker-save", err); }
+        };
+        const wrap = document.createElement("span");
+        wrap.className = "fdai-col-picker-wrap";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cs-btn cs-btn-sm";
+        btn.setAttribute("aria-expanded", "false");
+        btn.textContent = tUi("컬럼 표시", "Columns");
+        const pop = document.createElement("div");
+        pop.className = "fdai-col-picker-pop";
+        pop.hidden = true;
+        headers.forEach((th, idx) => {
+          const lbl = document.createElement("label");
+          lbl.className = "fdai-col-picker-item";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = !hiddenCols.has(idx);
+          cb.addEventListener("change", () => {
+            if (cb.checked) hiddenCols.delete(idx);
+            else if (headers.length - hiddenCols.size > 1) hiddenCols.add(idx);
+            else cb.checked = true;
+            syncCols();
+          });
+          const span = document.createElement("span");
+          span.textContent = (th.textContent || "").trim() || `Col ${idx + 1}`;
+          lbl.append(cb, span);
+          pop.appendChild(lbl);
+        });
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const open = pop.hidden;
+          pop.hidden = !open;
+          btn.setAttribute("aria-expanded", open ? "true" : "false");
+        });
+        document.addEventListener("click", (e) => {
+          if (!pop.hidden && !wrap.contains(e.target)) {
+            pop.hidden = true;
+            btn.setAttribute("aria-expanded", "false");
+          }
+        });
+        wrap.append(btn, pop);
+        const host = mountHost || tbl.closest(".surface-card")?.querySelector(".toolbar-inline");
+        if (host) host.appendChild(wrap);
+        if (hiddenCols.size) syncCols();
+        return { wrap, syncCols };
+      } catch (err) {
+        window.__fdaiReportDiag("col-picker", err);
+        return null;
+      }
+    };
+
+    // W3-003: Safe DOM text highlighter (100% DocumentFragment, zero innerHTML)
+    window.fdaiHighlightText = function fdaiHighlightText(el, query) {
+      if (!el) return;
+      const rawText = el.dataset.fdaiOrigText != null ? el.dataset.fdaiOrigText : (el.textContent || "");
+      if (el.dataset.fdaiOrigText == null) el.dataset.fdaiOrigText = rawText;
+      const q = String(query || "").trim();
+      if (!q) {
+        el.textContent = rawText;
+        return;
+      }
+      const low = rawText.toLowerCase();
+      const qLow = q.toLowerCase();
+      let pos = 0;
+      let idx = low.indexOf(qLow, pos);
+      if (idx === -1) {
+        el.textContent = rawText;
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      while (idx !== -1) {
+        if (idx > pos) frag.appendChild(document.createTextNode(rawText.slice(pos, idx)));
+        const mk = document.createElement("mark");
+        mk.className = "fdai-hl";
+        mk.textContent = rawText.slice(idx, idx + q.length);
+        frag.appendChild(mk);
+        pos = idx + q.length;
+        idx = low.indexOf(qLow, pos);
+      }
+      if (pos < rawText.length) frag.appendChild(document.createTextNode(rawText.slice(pos)));
+      el.replaceChildren(frag);
+    };
+
+    // W3-004: Global aria-busy helper
+    window.fdaiSetBusy = function fdaiSetBusy(target, busy) {
+      const el = typeof target === "string" ? document.querySelector(target) : target;
+      if (!el) return;
+      el.setAttribute("aria-busy", busy ? "true" : "false");
+    };
+
+    // W3-005: Global Unsaved Changes Guard
+    const dirtyKeys = new Set();
+    window.fdaiUnsavedGuard = {
+      markDirty(key) { if (key) dirtyKeys.add(String(key)); },
+      clear(key) { if (key) dirtyKeys.delete(String(key)); else dirtyKeys.clear(); },
+      isDirty() { return dirtyKeys.size > 0; },
+      keys() { return Array.from(dirtyKeys); },
+    };
+    window.addEventListener("beforeunload", (e) => {
+      if (dirtyKeys.size > 0) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+
+    // W3-006: Global Theme Controller (light | dark | system)
+    const THEME_KEY = "fdai_console_theme_v1";
+    function resolveEffectiveTheme(mode) {
+      if (mode === "dark" || mode === "light") return mode;
+      try {
+        return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      } catch (_e) { return "light"; }
+    }
+    window.fdaiSetTheme = function fdaiSetTheme(mode) {
+      const m = (mode === "dark" || mode === "light" || mode === "system") ? mode : "light";
+      const eff = resolveEffectiveTheme(m);
+      document.documentElement.setAttribute("data-theme", eff);
+      document.documentElement.setAttribute("data-theme-pref", m);
+      try { localStorage.setItem(THEME_KEY, m); } catch (err) { window.__fdaiReportDiag("theme-save", err); }
+      return eff;
+    };
+    window.fdaiToggleTheme = function fdaiToggleTheme() {
+      const cur = document.documentElement.getAttribute("data-theme") || "light";
+      const next = window.fdaiSetTheme(cur === "dark" ? "light" : "dark");
+      window.fdaiPushActivity(tUi("테마 전환", "Theme switched"), next);
+      window.fdaiToast(next === "dark" ? tUi("다크 모드로 전환되었습니다.", "Switched to Dark mode.") : tUi("라이트 모드로 전환되었습니다.", "Switched to Light mode."));
+      return next;
+    };
+    try {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      if (savedTheme === "dark" || savedTheme === "light" || savedTheme === "system") {
+        window.fdaiSetTheme(savedTheme);
+      }
+    } catch (err) {
+      window.__fdaiReportDiag("theme-init", err);
+    }
+
+    // W3-008: Table Multi-Row Selection helper (with Shift range selection)
+    window.fdaiTableSelection = function fdaiTableSelection(tableOrSel) {
+      const tbl = typeof tableOrSel === "string" ? document.querySelector(tableOrSel) : tableOrSel;
+      if (!tbl) return null;
+      let lastIdx = -1;
+      const boxes = () => Array.from(tbl.querySelectorAll('tbody input[type="checkbox"]'));
+      tbl.addEventListener("click", (e) => {
+        const cb = e.target;
+        if (!(cb instanceof HTMLInputElement) || cb.type !== "checkbox" || !cb.closest("tbody")) return;
+        const all = boxes();
+        const curIdx = all.indexOf(cb);
+        if (e.shiftKey && lastIdx !== -1 && curIdx !== -1) {
+          const [lo, hi] = [Math.min(lastIdx, curIdx), Math.max(lastIdx, curIdx)];
+          for (let i = lo; i <= hi; i += 1) all[i].checked = cb.checked;
+        }
+        lastIdx = curIdx;
+      });
+      return {
+        selectedValues: () => boxes().filter((c) => c.checked).map((c) => c.value),
+        clear: () => boxes().forEach((c) => { c.checked = false; }),
+      };
+    };
+
+    // W3-019: Wrap fdaiExportTableCsv to log session activity automatically
+    if (typeof window.fdaiExportTableCsv === "function" && !window.fdaiExportTableCsv.__w3Wrapped) {
+      const origCsv = window.fdaiExportTableCsv;
+      const wrappedCsv = function (tableOrRows, filename) {
+        const ok = origCsv(tableOrRows, filename);
+        if (ok) window.fdaiPushActivity(tUi("CSV 내보내기", "CSV Export"), String(filename || "fdai-export.csv"));
+        return ok;
+      };
+      wrappedCsv.__w3Wrapped = true;
+      window.fdaiExportTableCsv = wrappedCsv;
+    }
+
+    /* === FDAI Console v4 Wave 4 Enterprise Suite (W4-004..019) === */
+    // W4-018: Common byte & duration formatters
+    window.fdaiFormatBytes = function fdaiFormatBytes(bytes) {
+      const n = Number(bytes);
+      if (!Number.isFinite(n) || n < 0) return tUi("미측정", "Not measured");
+      if (n < 1024) return `${Math.round(n)} B`;
+      const units = ["KB", "MB", "GB", "TB"];
+      let v = n / 1024;
+      let u = 0;
+      while (v >= 1024 && u < units.length - 1) { v /= 1024; u += 1; }
+      return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[u]}`;
+    };
+    window.fdaiFormatDurationMs = function fdaiFormatDurationMs(ms) {
+      const n = Number(ms);
+      if (!Number.isFinite(n) || n < 0) return tUi("미측정", "Not measured");
+      if (n < 1000) return `${Math.round(n)}ms`;
+      if (n < 60000) return `${(n / 1000).toFixed(2)}s`;
+      const m = Math.floor(n / 60000);
+      const s = Math.round((n % 60000) / 1000);
+      return `${m}m ${s}s`;
+    };
+
+    // W4-006: Global Font Scale Accessibility Controller (100% / 110% / 120%)
+    const FONT_SCALE_KEY = "fdai_font_scale_v1";
+    const FONT_SCALES = ["100", "110", "120"];
+    const applyFontScale = (scale) => {
+      const s = FONT_SCALES.includes(String(scale)) ? String(scale) : "100";
+      if (s === "100") document.documentElement.removeAttribute("data-font-scale");
+      else document.documentElement.setAttribute("data-font-scale", s);
+      try { localStorage.setItem(FONT_SCALE_KEY, s); } catch (err) { window.__fdaiReportDiag("font-scale-save", err); }
+      return s;
+    };
+    try {
+      const savedFs = localStorage.getItem(FONT_SCALE_KEY);
+      if (savedFs && FONT_SCALES.includes(savedFs)) applyFontScale(savedFs);
+    } catch (err) { window.__fdaiReportDiag("font-scale-init", err); }
+    window.fdaiFontScale = {
+      get() { return document.documentElement.getAttribute("data-font-scale") || "100"; },
+      set(val) {
+        const next = applyFontScale(val);
+        window.fdaiPushActivity(tUi("폰트 크기 변경", "Font scale changed"), `${next}%`);
+        window.fdaiToast(tUi(`글꼴 크기가 ${next}%로 설정되었습니다.`, `Font scale set to ${next}%.`));
+        return next;
+      },
+      cycle() {
+        const cur = this.get();
+        const idx = FONT_SCALES.indexOf(cur);
+        return this.set(FONT_SCALES[(idx + 1) % FONT_SCALES.length]);
+      },
+    };
+
+    // W4-005: Global Auto-Refresh Interval Controller (15s / 30s / 60s / paused)
+    const REFRESH_KEY = "fdai_refresh_interval_v1";
+    const REFRESH_MODES = ["30s", "15s", "60s", "paused"];
+    window.fdaiRefreshControl = {
+      get() {
+        try {
+          const v = localStorage.getItem(REFRESH_KEY);
+          return REFRESH_MODES.includes(v) ? v : "30s";
+        } catch (err) { window.__fdaiReportDiag("refresh-read", err); return "30s"; }
+      },
+      getMs() {
+        const m = this.get();
+        if (m === "15s") return 15000;
+        if (m === "30s") return 30000;
+        if (m === "60s") return 60000;
+        return 0;
+      },
+      set(mode) {
+        const next = REFRESH_MODES.includes(String(mode)) ? String(mode) : "30s";
+        try { localStorage.setItem(REFRESH_KEY, next); } catch (err) { window.__fdaiReportDiag("refresh-save", err); }
+        window.dispatchEvent(new CustomEvent("fdai:refresh-interval-change", { detail: { mode: next, ms: this.getMs() } }));
+        window.fdaiPushActivity(tUi("새로고침 주기 변경", "Refresh interval changed"), next);
+        window.fdaiToast(
+          next === "paused"
+            ? tUi("자동 새로고침이 일시정지되었습니다.", "Auto-refresh paused.")
+            : tUi(`자동 새로고침 주기가 ${next}로 설정되었습니다.`, `Auto-refresh interval set to ${next}.`)
+        );
+        return next;
+      },
+      cycle() {
+        const cur = this.get();
+        const idx = REFRESH_MODES.indexOf(cur);
+        return this.set(REFRESH_MODES[(idx + 1) % REFRESH_MODES.length]);
+      },
+    };
+
+    // W4-007 & W4-015 & W5-008: Secret-Redacted JSONL Export utility (defensive argument-order normalization)
+    window.fdaiExportJsonl = function fdaiExportJsonl(rowsOrTable, filename) {
+      try {
+        if (typeof rowsOrTable === "string" && Array.isArray(filename)) {
+          const tmp = rowsOrTable;
+          rowsOrTable = filename;
+          filename = tmp;
+        }
+        let records = [];
+        if (Array.isArray(rowsOrTable)) {
+          records = rowsOrTable.map((r) => redactForCopy(r, 0));
+        } else {
+          const tbl = typeof rowsOrTable === "string" ? document.querySelector(rowsOrTable) : rowsOrTable;
+          if (tbl) {
+            const headers = Array.from(tbl.querySelectorAll("thead th")).map((th, i) => (th.textContent || "").trim() || `col_${i + 1}`);
+            tbl.querySelectorAll("tbody tr").forEach((tr) => {
+              if (tr.hidden || tr.style.display === "none") return;
+              const cells = Array.from(tr.querySelectorAll("td"));
+              if (!cells.length) return;
+              const obj = {};
+              cells.forEach((td, i) => { obj[headers[i] || `col_${i + 1}`] = (td.textContent || "").trim(); });
+              records.push(redactForCopy(obj, 0));
+            });
+          }
+        }
+        if (!records.length) {
+          window.fdaiToast(tUi("내보낼 JSONL 항목이 없습니다.", "No items available to export as JSONL."));
+          return false;
+        }
+        const text = records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+        const blob = new Blob([text], { type: "application/x-ndjson;charset=utf-8;" });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = href;
+        const safeName = String(filename || `${panelFromLocation() || "fdai"}-export.jsonl`).replace(/[^a-zA-Z0-9._-]/g, "_");
+        a.download = safeName.endsWith(".jsonl") ? safeName : `${safeName}.jsonl`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 2000);
+        window.fdaiPushActivity(tUi("JSONL 내보내기", "JSONL Export"), `${safeName} (${records.length}건)`);
+        window.fdaiToast(tUi(`JSONL 파일(${records.length}건)을 내보냈습니다.`, `Exported ${records.length} rows to JSONL.`));
+        return true;
+      } catch (err) {
+        window.__fdaiReportDiag("jsonl-export", err);
+        return false;
+      }
+    };
+
+    // W4-008: Executive Brief Markdown Export for current view
+    window.fdaiExportExecutiveBrief = function fdaiExportExecutiveBrief() {
+      try {
+        const title = (document.getElementById("activePanelTitle")?.textContent || document.title || "FDAI Console").trim();
+        const sub = (document.getElementById("activePanelSubtitle")?.textContent || "").trim();
+        const activePanel = document.querySelector(".panel-view:not([hidden])") || document.getElementById("fdaiMain");
+        const lines = [
+          `# ${title} — Executive Operations Brief`,
+          "",
+          `- **Captured At**: ${new Date().toISOString()}`,
+          `- **Canonical Path**: \`${location.pathname}${location.search}\``,
+          sub ? `- **Summary**: ${sub}` : "",
+          "",
+          "## Key Signals & KPIs",
+        ].filter((l) => l !== "");
+        const kpis = activePanel ? Array.from(activePanel.querySelectorAll(".kpi-card, .sl-venue-item, .insp-kv")).slice(0, 12) : [];
+        if (kpis.length) {
+          kpis.forEach((k) => {
+            const txt = (k.textContent || "").replace(/\s+/g, " ").trim();
+            if (txt) lines.push(`- ${txt}`);
+          });
+        } else {
+          lines.push("- (No summary KPI cards visible in current panel)");
+        }
+        const md = lines.join("\n") + "\n";
+        const blob = new Blob([md], { type: "text/markdown;charset=utf-8;" });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = href;
+        const fname = `${(panelFromLocation() || "console").replace(/[^a-zA-Z0-9_-]/g, "_")}-brief.md`;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 2000);
+        window.fdaiPushActivity(tUi("Executive Brief 내보내기", "Executive Brief Export"), fname);
+        window.fdaiToast(tUi("현재 화면 브리핑(.md)을 내보냈습니다.", "Executive Brief (.md) exported."));
+        return md;
+      } catch (err) {
+        window.__fdaiReportDiag("brief-export", err);
+        return "";
+      }
+    };
+
+    // W4-004 & W4-019: Global Notification Center with deduplication clustering (Ctrl+Shift+N)
+    const notifStore = [];
+    let notifBd = null;
+    const renderNotifModalBody = () => {
+      const host = document.getElementById("fdaiNotifList");
+      if (!host) return;
+      host.replaceChildren();
+      if (!notifStore.length) {
+        const empty = document.createElement("div");
+        empty.className = "fdai-activity-meta";
+        empty.textContent = tUi("새로운 알림이 없습니다.", "No notifications yet.");
+        host.appendChild(empty);
+        return;
+      }
+      notifStore.forEach((n) => {
+        const row = document.createElement("div");
+        row.className = "fdai-notif-item" + (n.unread ? " is-unread" : "");
+        const body = document.createElement("div");
+        body.className = "fdai-notif-body";
+        const title = document.createElement("div");
+        title.className = "fdai-notif-title";
+        const dot = document.createElement("span");
+        dot.className = "cs-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const tSpan = document.createElement("span");
+        tSpan.textContent = n.count > 1 ? `${n.title} (×${n.count})` : n.title;
+        title.append(dot, tSpan);
+        body.appendChild(title);
+        if (n.body) {
+          const desc = document.createElement("div");
+          desc.className = "fdai-notif-desc";
+          desc.textContent = n.body;
+          body.appendChild(desc);
+        }
+        const meta = document.createElement("span");
+        meta.className = "fdai-activity-meta";
+        meta.textContent = formatRelTimeKo(n.updatedAt) || n.updatedAt.slice(11, 19);
+        row.append(body, meta);
+        if (n.href && n.href.startsWith("/") && !n.href.startsWith("//")) {
+          row.style.cursor = "pointer";
+          row.addEventListener("click", () => {
+            n.unread = false;
+            if (notifBd) notifBd.hidden = true;
+            location.href = n.href;
+          });
+        }
+        host.appendChild(row);
+      });
+    };
+    window.fdaiNotifications = {
+      push(input) {
+        const obj = typeof input === "string" ? { title: input } : (input || {});
+        const title = String(obj.title || "").trim();
+        if (!title) return null;
+        const nowIso = new Date().toISOString();
+        const existing = notifStore.find((x) => x.title === title && x.body === String(obj.body || ""));
+        if (existing) {
+          existing.count += 1;
+          existing.unread = true;
+          existing.updatedAt = nowIso;
+          if (notifBd && !notifBd.hidden) renderNotifModalBody();
+          return existing;
+        }
+        const entry = {
+          id: "ntf-" + Date.now().toString(36),
+          title: title.slice(0, 120),
+          body: String(obj.body || "").slice(0, 280),
+          tone: String(obj.tone || "neutral"),
+          href: typeof obj.href === "string" && obj.href.startsWith("/") && !obj.href.startsWith("//") ? obj.href : "",
+          count: 1,
+          unread: true,
+          updatedAt: nowIso,
+        };
+        notifStore.unshift(entry);
+        if (notifStore.length > 40) notifStore.length = 40;
+        if (notifBd && !notifBd.hidden) renderNotifModalBody();
+        return entry;
+      },
+      list() { return notifStore.slice(); },
+      unreadCount() { return notifStore.filter((x) => x.unread).length; },
+      markAllRead() {
+        notifStore.forEach((x) => { x.unread = false; });
+        renderNotifModalBody();
+      },
+      clear() {
+        notifStore.length = 0;
+        renderNotifModalBody();
+      },
+      openModal() {
+        if (!notifBd) {
+          notifBd = document.createElement("div");
+          notifBd.id = "fdaiNotifBackdrop";
+          notifBd.className = "fdai-kbd-backdrop";
+          notifBd.hidden = true;
+          const modal = document.createElement("div");
+          modal.className = "fdai-diag-modal";
+          modal.setAttribute("role", "dialog");
+          modal.setAttribute("aria-modal", "true");
+          modal.setAttribute("aria-labelledby", "fdaiNotifTitle");
+          const head = document.createElement("div");
+          head.className = "fdai-kbd-head";
+          const h3 = document.createElement("h3");
+          h3.id = "fdaiNotifTitle";
+          h3.textContent = tUi("통합 알림 센터", "Notification Center");
+          const acts = document.createElement("div");
+          acts.className = "toolbar-inline";
+          const readBtn = document.createElement("button");
+          readBtn.type = "button";
+          readBtn.className = "cs-btn cs-btn-sm";
+          readBtn.textContent = tUi("모두 읽음", "Mark all read");
+          readBtn.addEventListener("click", () => window.fdaiNotifications.markAllRead());
+          const closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "cs-btn cs-btn-sm";
+          closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
+          closeBtn.addEventListener("click", () => { notifBd.hidden = true; });
+          acts.append(readBtn, closeBtn);
+          head.append(h3, acts);
+          const list = document.createElement("div");
+          list.id = "fdaiNotifList";
+          list.className = "fdai-notif-list";
+          modal.append(head, list);
+          notifBd.appendChild(modal);
+          notifBd.addEventListener("click", (e) => { if (e.target === notifBd) notifBd.hidden = true; });
+          document.body.appendChild(notifBd);
+        }
+        if (!notifBd.hidden) { notifBd.hidden = true; return; }
+        renderNotifModalBody();
+        notifBd.hidden = false;
+      },
+    };
+    window.addEventListener("offline", () => {
+      window.fdaiNotifications.push({
+        title: tUi("네트워크 연결 단절", "Network Disconnected"),
+        body: tUi("콘솔 서버와의 연결이 끊겼습니다. 복구 시 자동 재연결됩니다.", "Lost connection to console server."),
+        tone: "sre",
+      });
+    });
+    window.addEventListener("online", () => {
+      window.fdaiNotifications.push({
+        title: tUi("네트워크 연결 복구", "Network Reconnected"),
+        body: tUi("실시간 스트림과 운영 데이터를 다시 동기화합니다.", "Resyncing live telemetry."),
+        tone: "live",
+      });
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && notifBd && !notifBd.hidden) {
+        e.preventDefault();
+        notifBd.hidden = true;
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || "").toLowerCase() === "n") {
+        e.preventDefault();
+        window.fdaiNotifications.openModal();
+      }
+    });
+
+    // W4-010: Universal Server Search helper wired for /api/v4/console/search
+    window.fdaiUniversalSearch = async function fdaiUniversalSearch(query, limit) {
+      try {
+        const q = String(query || "").trim().slice(0, 128);
+        const r = await fetch(`/api/v4/console/search?q=${encodeURIComponent(q)}&limit=${Number(limit) || 12}`, {
+          headers: { Accept: "application/json" },
+        });
+        if (!r.ok) return { query: q, count: 0, items: [] };
+        return await r.json();
+      } catch (err) {
+        window.__fdaiReportDiag("universal-search", err);
+        return { query: "", count: 0, items: [] };
+      }
+    };
+
+    /* === FDAI Console v4 Wave 5 Enterprise Suite (W5-004..016) === */
+    // W5-007: Locale-aware number / percent / currency formatters (never fabricate 0 for unmeasured)
+    const activeLocTag = () => (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn() ? "en-US" : "ko-KR");
+    window.fdaiFormatNumber = function fdaiFormatNumber(val, maxFrac) {
+      if (val === null || val === undefined || val === "") return tUi("미측정", "Not measured");
+      const n = Number(val);
+      if (!Number.isFinite(n)) return tUi("미측정", "Not measured");
+      try {
+        return new Intl.NumberFormat(activeLocTag(), { maximumFractionDigits: maxFrac == null ? 2 : maxFrac }).format(n);
+      } catch (_e) { return String(n); }
+    };
+    window.fdaiFormatPercent = function fdaiFormatPercent(val, decimals) {
+      if (val === null || val === undefined || val === "") return tUi("미측정", "Not measured");
+      const n = Number(val);
+      if (!Number.isFinite(n)) return tUi("미측정", "Not measured");
+      const d = decimals == null ? 1 : decimals;
+      return `${n.toFixed(d)}%`;
+    };
+    window.fdaiFormatCurrency = function fdaiFormatCurrency(val, currency) {
+      if (val === null || val === undefined || val === "") return tUi("미측정", "Not measured");
+      const n = Number(val);
+      if (!Number.isFinite(n)) return tUi("미측정", "Not measured");
+      const cur = String(currency || "USD").toUpperCase();
+      try {
+        return new Intl.NumberFormat(activeLocTag(), { style: "currency", currency: cur, maximumFractionDigits: cur === "KRW" ? 0 : 2 }).format(n);
+      } catch (_e) { return `${cur} ${n.toFixed(2)}`; }
+    };
+
+    // W5-015: Wrap fdaiCopyText to record copy activity in session log
+    if (typeof window.fdaiCopyText === "function" && !window.fdaiCopyText.__w5Wrapped) {
+      const origCopy = window.fdaiCopyText;
+      const wrappedCopy = async function (text, label) {
+        const ok = await origCopy(text, label);
+        if (ok) window.fdaiPushActivity(tUi("클립보드 복사", "Copied to Clipboard"), String(label || "text").slice(0, 80));
+        return ok;
+      };
+      wrappedCopy.__w5Wrapped = true;
+      window.fdaiCopyText = wrappedCopy;
+    }
+
+    // W5-014: Global clean print helper
+    window.fdaiPrintView = function fdaiPrintView() {
+      ["fdaiCmdBackdrop", "fdaiKbdBackdrop", "fdaiDiagBackdrop", "fdaiActivityBackdrop", "fdaiNotifBackdrop", "fdaiScratchBackdrop"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.hidden = true;
+      });
+      window.fdaiPushActivity(tUi("화면 인쇄", "Print View"), document.getElementById("activePanelTitle")?.textContent?.trim() || panelFromLocation());
+      if (typeof window.print === "function") window.print();
+    };
+
+    // W5-006: Focus / Presentation Mode (Ctrl+Shift+F)
+    let focusExitBtn = null;
+    const ensureFocusExitBtn = () => {
+      if (focusExitBtn) return focusExitBtn;
+      focusExitBtn = document.createElement("button");
+      focusExitBtn.type = "button";
+      focusExitBtn.id = "fdaiFocusExitBtn";
+      focusExitBtn.className = "fdai-focus-exit-btn";
+      focusExitBtn.hidden = true;
+      focusExitBtn.textContent = tUi("집중 모드 종료 (Esc)", "Exit Focus Mode (Esc)");
+      focusExitBtn.addEventListener("click", () => window.fdaiFocusMode.exit());
+      document.body.appendChild(focusExitBtn);
+      return focusExitBtn;
+    };
+    window.fdaiFocusMode = {
+      isActive() { return document.getElementById("fdaiShellRoot")?.getAttribute("data-focus-mode") === "1"; },
+      enter() {
+        const root = document.getElementById("fdaiShellRoot");
+        if (root) root.setAttribute("data-focus-mode", "1");
+        ensureFocusExitBtn().hidden = false;
+        window.fdaiPushActivity(tUi("집중 모드 시작", "Entered Focus Mode"), panelFromLocation());
+        window.fdaiToast(tUi("집중 모드가 활성화되었습니다. Esc로 종료할 수 있습니다.", "Focus mode enabled. Press Esc to exit."));
+        return true;
+      },
+      exit() {
+        const root = document.getElementById("fdaiShellRoot");
+        if (root) root.removeAttribute("data-focus-mode");
+        if (focusExitBtn) focusExitBtn.hidden = true;
+        return false;
+      },
+      toggle() { return this.isActive() ? this.exit() : this.enter(); },
+    };
+
+    // W5-005: Operator Scratchpad (Ctrl+Shift+S, localStorage persisted, snapshot append + .md export)
+    const SCRATCH_KEY = "fdai_operator_scratchpad_v1";
+    let scratchBd = null;
+    const readScratch = () => {
+      try { return String(localStorage.getItem(SCRATCH_KEY) || ""); } catch (err) { window.__fdaiReportDiag("scratch-read", err); return ""; }
+    };
+    const writeScratch = (text) => {
+      try { localStorage.setItem(SCRATCH_KEY, String(text || "").slice(0, 32000)); } catch (err) { window.__fdaiReportDiag("scratch-write", err); }
+    };
+    window.fdaiScratchpad = {
+      getText() { return readScratch(); },
+      setText(txt) {
+        writeScratch(txt);
+        const ta = document.getElementById("fdaiScratchTa");
+        if (ta && ta.value !== txt) ta.value = txt;
+      },
+      appendSnapshot(customTitle, customSummary) {
+        const title = String(customTitle || document.getElementById("activePanelTitle")?.textContent?.trim() || panelFromLocation() || "Snapshot");
+        const stamp = new Date().toISOString();
+        const block = `\n## [${stamp}] ${title}\n- Path: \`${location.pathname}${location.search}\`\n${customSummary ? `- Summary: ${String(customSummary).trim()}\n` : ""}`;
+        const next = (readScratch().trimEnd() + "\n" + block).trimStart();
+        this.setText(next);
+        window.fdaiPushActivity(tUi("메모장 스냅샷 추가", "Scratchpad Snapshot"), title);
+        window.fdaiToast(tUi("운영자 메모장에 스냅샷을 추가했습니다.", "Snapshot added to Operator Scratchpad."));
+        return next;
+      },
+      exportMarkdown() {
+        const content = readScratch().trim() || `# FDAI Operator Scratchpad\n\n- Captured: ${new Date().toISOString()}\n`;
+        const blob = new Blob([content + "\n"], { type: "text/markdown;charset=utf-8;" });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = href;
+        a.download = "fdai-operator-scratchpad.md";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 2000);
+        window.fdaiPushActivity(tUi("메모장 마크다운 내보내기", "Scratchpad Export"), "fdai-operator-scratchpad.md");
+        window.fdaiToast(tUi("메모장을 마크다운(.md)으로 내보냈습니다.", "Scratchpad exported as Markdown."));
+        return true;
+      },
+      openModal() {
+        if (!scratchBd) {
+          scratchBd = document.createElement("div");
+          scratchBd.id = "fdaiScratchBackdrop";
+          scratchBd.className = "fdai-kbd-backdrop";
+          scratchBd.hidden = true;
+          const modal = document.createElement("div");
+          modal.className = "fdai-diag-modal";
+          modal.setAttribute("role", "dialog");
+          modal.setAttribute("aria-modal", "true");
+          modal.setAttribute("aria-labelledby", "fdaiScratchTitle");
+          const head = document.createElement("div");
+          head.className = "fdai-kbd-head";
+          const h3 = document.createElement("h3");
+          h3.id = "fdaiScratchTitle";
+          h3.textContent = tUi("운영자 빠른 메모장", "Operator Scratchpad");
+          const acts = document.createElement("div");
+          acts.className = "toolbar-inline";
+          const snapBtn = document.createElement("button");
+          snapBtn.type = "button";
+          snapBtn.className = "cs-btn cs-btn-sm";
+          snapBtn.textContent = tUi("현재 화면 스냅샷 삽입", "Insert Page Snapshot");
+          snapBtn.addEventListener("click", () => window.fdaiScratchpad.appendSnapshot());
+          const expBtn = document.createElement("button");
+          expBtn.type = "button";
+          expBtn.className = "cs-btn cs-btn-sm";
+          expBtn.textContent = tUi(".md 내보내기", "Export .md");
+          expBtn.addEventListener("click", () => window.fdaiScratchpad.exportMarkdown());
+          const closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "cs-btn cs-btn-sm";
+          closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
+          closeBtn.addEventListener("click", () => { scratchBd.hidden = true; });
+          acts.append(snapBtn, expBtn, closeBtn);
+          head.append(h3, acts);
+          const ta = document.createElement("textarea");
+          ta.id = "fdaiScratchTa";
+          ta.className = "fdai-scratchpad-ta";
+          ta.setAttribute("aria-label", tUi("운영자 메모 입력", "Operator scratchpad notes"));
+          ta.setAttribute("maxlength", "32000");
+          ta.placeholder = tUi("장애 조사 메모, 승인 확인 사항, 추적 ID 등을 기록하세요 (브라우저 자동 저장)...", "Record triage notes, approval checks, trace IDs (auto-saved locally)...");
+          const meta = document.createElement("div");
+          meta.className = "fdai-scratchpad-meta";
+          const charLbl = document.createElement("span");
+          charLbl.id = "fdaiScratchChars";
+          const clrBtn = document.createElement("button");
+          clrBtn.type = "button";
+          clrBtn.className = "cs-btn cs-btn-sm";
+          clrBtn.textContent = tUi("비우기", "Clear");
+          clrBtn.addEventListener("click", () => { window.fdaiScratchpad.setText(""); charLbl.textContent = "0 / 32,000"; });
+          meta.append(charLbl, clrBtn);
+          ta.addEventListener("input", () => {
+            writeScratch(ta.value);
+            charLbl.textContent = `${ta.value.length} / 32,000`;
+          });
+          modal.append(head, ta, meta);
+          scratchBd.appendChild(modal);
+          scratchBd.addEventListener("click", (e) => { if (e.target === scratchBd) scratchBd.hidden = true; });
+          document.body.appendChild(scratchBd);
+        }
+        if (!scratchBd.hidden) { scratchBd.hidden = true; return; }
+        const ta = document.getElementById("fdaiScratchTa");
+        const ch = document.getElementById("fdaiScratchChars");
+        const cur = readScratch();
+        if (ta) ta.value = cur;
+        if (ch) ch.textContent = `${cur.length} / 32,000`;
+        scratchBd.hidden = false;
+        if (ta) ta.focus();
+      },
+    };
+
+    // W5-004: Workspace Profile Backup / Restore with strict schema & open-redirect validation
+    window.fdaiWorkspaceProfile = {
+      buildSnapshot() {
+        return {
+          schema: "fdai-console-workspace-profile/v1",
+          exported_at: new Date().toISOString(),
+          theme: localStorage.getItem("fdai_console_theme_v1") || "light",
+          density: localStorage.getItem("fdai_console_density_v1") || "comfortable",
+          font_scale: window.fdaiFontScale ? window.fdaiFontScale.get() : "100",
+          refresh_interval: window.fdaiRefreshControl ? window.fdaiRefreshControl.get() : "30s",
+          pinned_panels: (() => { try { return JSON.parse(localStorage.getItem("fdai_pinned_panels_v1") || "[]"); } catch (_e) { return []; } })(),
+          saved_views: window.fdaiSavedViews ? window.fdaiSavedViews.list() : [],
+        };
+      },
+      exportProfile() {
+        const snap = this.buildSnapshot();
+        const blob = new Blob([JSON.stringify(snap, null, 2) + "\n"], { type: "application/json;charset=utf-8;" });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = href;
+        a.download = "fdai-workspace-profile.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 2000);
+        window.fdaiPushActivity(tUi("워크스페이스 설정 백업", "Workspace Profile Backup"), "fdai-workspace-profile.json");
+        window.fdaiToast(tUi("워크스페이스 환경설정을 JSON으로 백업했습니다.", "Workspace profile exported as JSON."));
+        return snap;
+      },
+      importProfile(rawJson) {
+        try {
+          const parsed = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;
+          if (!parsed || typeof parsed !== "object" || parsed.schema !== "fdai-console-workspace-profile/v1") {
+            return { ok: false, reason: "invalid_schema" };
+          }
+          if (["light", "dark", "system"].includes(parsed.theme) && typeof window.fdaiSetTheme === "function") {
+            window.fdaiSetTheme(parsed.theme);
+          }
+          if (["comfortable", "compact"].includes(parsed.density)) {
+            applyDensity(parsed.density);
+          }
+          if (["100", "110", "120"].includes(String(parsed.font_scale)) && window.fdaiFontScale) {
+            applyFontScale(String(parsed.font_scale));
+          }
+          if (["15s", "30s", "60s", "paused"].includes(parsed.refresh_interval)) {
+            localStorage.setItem("fdai_refresh_interval_v1", parsed.refresh_interval);
+          }
+          if (Array.isArray(parsed.pinned_panels)) {
+            const safePins = parsed.pinned_panels.filter((p) => typeof p === "string" && /^[a-z0-9-]+$/.test(p)).slice(0, 8);
+            localStorage.setItem("fdai_pinned_panels_v1", JSON.stringify(safePins));
+          }
+          if (Array.isArray(parsed.saved_views)) {
+            const safeViews = parsed.saved_views
+              .filter((v) => v && typeof v.id === "string" && typeof v.name === "string" && typeof v.url === "string" && v.url.startsWith("/") && !v.url.startsWith("//"))
+              .slice(0, 16)
+              .map((v) => ({ id: v.id.slice(0, 32), name: v.name.slice(0, 64), url: v.url.slice(0, 512), panel: String(v.panel || "").slice(0, 64), density: v.density === "compact" ? "compact" : "comfortable", savedAt: String(v.savedAt || "") }));
+            localStorage.setItem("fdai_saved_views_v1", JSON.stringify(safeViews));
+          }
+          window.fdaiPushActivity(tUi("워크스페이스 설정 복원", "Workspace Profile Restored"), parsed.exported_at || "imported");
+          window.fdaiToast(tUi("워크스페이스 환경설정이 복원되었습니다.", "Workspace profile restored."));
+          return { ok: true };
+        } catch (err) {
+          window.__fdaiReportDiag("profile-import", err);
+          return { ok: false, reason: "parse_error" };
+        }
+      },
+      promptImport() {
+        const inp = document.createElement("input");
+        inp.type = "file";
+        inp.accept = ".json,application/json";
+        inp.addEventListener("change", () => {
+          const f = inp.files && inp.files[0];
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const res = window.fdaiWorkspaceProfile.importProfile(String(reader.result || ""));
+            if (!res.ok) window.fdaiToast(tUi("유효하지 않은 환경설정 파일입니다.", "Invalid workspace profile file."));
+          };
+          reader.readAsText(f);
+        });
+        inp.click();
+      },
+    };
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (scratchBd && !scratchBd.hidden) { e.preventDefault(); scratchBd.hidden = true; return; }
+        if (window.fdaiFocusMode.isActive()) { e.preventDefault(); window.fdaiFocusMode.exit(); return; }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+        const k = String(e.key || "").toLowerCase();
+        if (k === "s") { e.preventDefault(); window.fdaiScratchpad.openModal(); }
+        else if (k === "f") { e.preventDefault(); window.fdaiFocusMode.toggle(); }
+      }
+    });
+
+    // W5-016 & W6-004..018: Wave 6 Multi-Tab Sync, Shift Handover, Timezone, High Contrast & Unified Console API
+    // W6-006: Global Timezone Controller (KST <-> UTC, localStorage persisted)
+    const TZ_KEY = "fdai_console_tz_v1";
+    const readTz = () => {
+      try { return localStorage.getItem(TZ_KEY) === "UTC" ? "UTC" : "Asia/Seoul"; } catch (_e) { return "Asia/Seoul"; }
+    };
+    window.fdaiTimezone = {
+      get() { return readTz(); },
+      label() { return readTz() === "UTC" ? "UTC" : "KST"; },
+      set(tz, opts) {
+        const next = String(tz || "").toUpperCase() === "UTC" ? "UTC" : "Asia/Seoul";
+        try { localStorage.setItem(TZ_KEY, next); } catch (err) { window.__fdaiReportDiag("tz-save", err); }
+        document.documentElement.setAttribute("data-fdai-tz", next);
+        window.dispatchEvent(new CustomEvent("fdai:timezone-change", { detail: { timezone: next, label: next === "UTC" ? "UTC" : "KST" } }));
+        if (typeof window.fdaiRefreshRelativeTimes === "function") window.fdaiRefreshRelativeTimes();
+        if (!(opts && opts.silent)) {
+          if (window.fdaiTabSync) window.fdaiTabSync.post({ kind: "tz", value: next });
+          window.fdaiPushActivity(tUi("시간대 전환", "Timezone Changed"), next);
+          window.fdaiToast(next === "UTC" ? tUi("표시 시간대가 UTC로 전환되었습니다.", "Timezone switched to UTC.") : tUi("표시 시간대가 KST (Asia/Seoul)로 전환되었습니다.", "Timezone switched to KST (Asia/Seoul)."));
+        }
+        return next;
+      },
+      toggle() { return this.set(readTz() === "UTC" ? "Asia/Seoul" : "UTC"); },
+      format(isoOrMs, opts) {
+        if (isoOrMs === null || isoOrMs === undefined || isoOrMs === "") return tUi("미측정", "Not measured");
+        const d = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(String(isoOrMs));
+        if (Number.isNaN(d.getTime())) return String(isoOrMs);
+        const tz = readTz();
+        const timeOnly = Boolean(opts && opts.timeOnly);
+        try {
+          const fmtOpts = timeOnly
+            ? { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }
+            : { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false };
+          const formatted = new Intl.DateTimeFormat(activeLocTag(), fmtOpts).format(d);
+          return `${formatted} ${tz === "UTC" ? "UTC" : "KST"}`;
+        } catch (_e) {
+          return d.toISOString();
+        }
+      },
+    };
+    document.documentElement.setAttribute("data-fdai-tz", readTz());
+
+    // W6-007: Global High Contrast Controller (normal <-> high, WCAG AAA)
+    const CONTRAST_KEY = "fdai_console_contrast_v1";
+    const applyContrast = (mode, opts) => {
+      const m = mode === "high" ? "high" : "normal";
+      if (m === "high") document.documentElement.setAttribute("data-contrast", "high");
+      else document.documentElement.removeAttribute("data-contrast");
+      try { localStorage.setItem(CONTRAST_KEY, m); } catch (err) { window.__fdaiReportDiag("contrast-save", err); }
+      if (!(opts && opts.silent)) {
+        if (window.fdaiTabSync) window.fdaiTabSync.post({ kind: "contrast", value: m });
+        window.fdaiPushActivity(tUi("대비 모드 전환", "Contrast Changed"), m);
+        window.fdaiToast(m === "high" ? tUi("고대비 모드(WCAG AAA)가 활성화되었습니다.", "High Contrast mode (WCAG AAA) enabled.") : tUi("표준 대비 모드로 복귀했습니다.", "Switched to Standard contrast."));
+      }
+      return m;
+    };
+    try {
+      if (localStorage.getItem(CONTRAST_KEY) === "high") applyContrast("high", { silent: true });
+    } catch (err) { window.__fdaiReportDiag("contrast-init", err); }
+    window.fdaiContrast = {
+      get() { return document.documentElement.getAttribute("data-contrast") === "high" ? "high" : "normal"; },
+      set(mode) { return applyContrast(mode); },
+      toggle() { return applyContrast(this.get() === "high" ? "normal" : "high"); },
+    };
+
+    // W6-004 & W6-011 & W6-018: Multi-Tab Real-Time Sync (BroadcastChannel + storage fallback)
+    const TAB_SYNC_CH = "fdai_console_sync_v1";
+    const TAB_ID = "tab-" + Math.random().toString(36).slice(2, 10);
+    let bc = null;
+    try {
+      if (typeof window.BroadcastChannel === "function") {
+        bc = new BroadcastChannel(TAB_SYNC_CH);
+      }
+    } catch (err) { window.__fdaiReportDiag("broadcast-init", err); }
+    const handleSyncMsg = (msg) => {
+      if (!msg || typeof msg !== "object" || msg.sender === TAB_ID) return;
+      if (msg.kind === "theme" && typeof window.fdaiSetTheme === "function") window.fdaiSetTheme(msg.value);
+      else if (msg.kind === "density") applyDensity(msg.value);
+      else if (msg.kind === "fontScale") applyFontScale(msg.value);
+      else if (msg.kind === "contrast") applyContrast(msg.value, { silent: true });
+      else if (msg.kind === "tz") window.fdaiTimezone.set(msg.value, { silent: true });
+      window.dispatchEvent(new CustomEvent("fdai:tab-sync", { detail: msg }));
+    };
+    if (bc) {
+      bc.onmessage = (ev) => handleSyncMsg(ev && ev.data);
+      window.addEventListener("pagehide", () => { try { bc.close(); } catch (_e) {} });
+    }
+    window.addEventListener("storage", (ev) => {
+      if (!ev || !ev.key) return;
+      if (ev.key === THEME_KEY && ev.newValue) handleSyncMsg({ kind: "theme", value: ev.newValue, sender: "storage" });
+      else if (ev.key === DENSITY_KEY && ev.newValue) handleSyncMsg({ kind: "density", value: ev.newValue, sender: "storage" });
+      else if (ev.key === FONT_SCALE_KEY && ev.newValue) handleSyncMsg({ kind: "fontScale", value: ev.newValue, sender: "storage" });
+      else if (ev.key === CONTRAST_KEY && ev.newValue) handleSyncMsg({ kind: "contrast", value: ev.newValue, sender: "storage" });
+      else if (ev.key === TZ_KEY && ev.newValue) handleSyncMsg({ kind: "tz", value: ev.newValue, sender: "storage" });
+    });
+    window.fdaiTabSync = {
+      channelName: TAB_SYNC_CH,
+      tabId: TAB_ID,
+      supported: Boolean(bc),
+      post(payload) {
+        const msg = Object.assign({ sender: TAB_ID, ts: Date.now() }, payload || {});
+        if (bc) {
+          try { bc.postMessage(msg); } catch (err) { window.__fdaiReportDiag("broadcast-post", err); }
+        }
+        return msg;
+      },
+      broadcastPreferences() {
+        const snap = {
+          kind: "preferences_bundle",
+          theme: document.documentElement.getAttribute("data-theme-pref") || "light",
+          density: document.getElementById("fdaiShellRoot")?.getAttribute("data-density") || "comfortable",
+          fontScale: window.fdaiFontScale ? window.fdaiFontScale.get() : "100",
+          contrast: window.fdaiContrast.get(),
+          tz: window.fdaiTimezone.get(),
+        };
+        this.post(snap);
+        window.fdaiToast(tUi("열려있는 모든 콘솔 탭에 환경설정을 동기화했습니다.", "Preferences synced across all open console tabs."));
+        return snap;
+      },
+    };
+
+    // W6-005 & W6-017: Shift Handover Package Generator (.md, secret-redacted)
+    const redactMarkdownSecrets = (raw) => String(raw || "")
+      .replace(/Bearer\s+[A-Za-z0-9._-]{12,}/gi, "Bearer ***REDACTED***")
+      .replace(/((?:token|secret|password|api[_-]?key)\s*[:=]\s*)([^\s,;]+)/gi, "$1***REDACTED***");
+    window.fdaiShiftHandover = {
+      generateMarkdown() {
+        const tzNow = window.fdaiTimezone.format(Date.now());
+        const notifs = window.fdaiNotifications ? window.fdaiNotifications.list() : [];
+        const acts = Array.isArray(window.__fdaiActivityLog) ? window.__fdaiActivityLog.slice(0, 15) : [];
+        const perf = window.__fdaiPerfMetrics || { p50Ms: 0, maxMs: 0, slowCount: 0 };
+        const errs = Array.isArray(window.__fdaiLastLiveErrors) ? window.__fdaiLastLiveErrors.slice(-5) : [];
+        const scratch = window.fdaiScratchpad ? window.fdaiScratchpad.getText().trim() : "";
+        let pins = [];
+        try { pins = JSON.parse(localStorage.getItem("fdai_pinned_panels_v1") || "[]"); } catch (_e) {}
+        const lines = [
+          "# FDAI Shift Handover Package",
+          "",
+          `- **Generated At**: ${tzNow}`,
+          `- **Active Screen**: \`${location.pathname}${location.search}\``,
+          `- **Runtime Latency**: p50 ${perf.p50Ms}ms · max ${perf.maxMs}ms · slow(>3s) ${perf.slowCount}`,
+          `- **Pinned Views**: ${Array.isArray(pins) && pins.length ? pins.map((p) => `\`${p}\``).join(", ") : "(none)"}`,
+          "",
+          "## 1. Active Notifications (" + notifs.length + ")",
+          ...(notifs.length ? notifs.map((n) => `- [${n.unread ? "UNREAD" : "read"}] **${n.title}**${n.count > 1 ? ` (×${n.count})` : ""}${n.body ? ` — ${n.body}` : ""}`) : ["- (No active notifications)"]),
+          "",
+          "## 2. Operator Scratchpad Notes",
+          scratch ? scratch : "_(No scratchpad notes recorded)_",
+          "",
+          "## 3. Recent Session Activity (" + acts.length + ")",
+          ...(acts.length ? acts.map((a) => `- \`${window.fdaiTimezone.format(a.ts)}\` **${a.title}**${a.detail ? ` — ${a.detail}` : ""}`) : ["- (No recorded session actions)"]),
+          "",
+          "## 4. Recent Runtime Diagnostics (" + errs.length + ")",
+          ...(errs.length ? errs.map((e) => `- \`${e.scope}\`: ${e.message}`) : ["- 0 recent runtime diagnostics"]),
+        ];
+        return redactMarkdownSecrets(lines.join("\n") + "\n");
+      },
+      download() {
+        const md = this.generateMarkdown();
+        const blob = new Blob([md], { type: "text/markdown;charset=utf-8;" });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = href;
+        const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+        a.download = `fdai-shift-handover-${stamp}.md`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(href), 2000);
+        window.fdaiPushActivity(tUi("교대근무 핸드오버 생성", "Shift Handover Generated"), a.download);
+        window.fdaiToast(tUi("교대근무 핸드오버 패키지(.md)를 다운로드했습니다.", "Shift Handover package (.md) downloaded."));
+        return md;
+      },
+    };
+
+    // W6-012: Extend workspaceProfile snapshot/import with contrast & timezone
+    if (window.fdaiWorkspaceProfile) {
+      const origSnap = window.fdaiWorkspaceProfile.buildSnapshot.bind(window.fdaiWorkspaceProfile);
+      const origImp = window.fdaiWorkspaceProfile.importProfile.bind(window.fdaiWorkspaceProfile);
+      window.fdaiWorkspaceProfile.buildSnapshot = () => Object.assign(origSnap(), {
+        contrast: window.fdaiContrast.get(),
+        timezone: window.fdaiTimezone.get(),
+      });
+      window.fdaiWorkspaceProfile.importProfile = (raw) => {
+        const res = origImp(raw);
+        if (res && res.ok) {
+          try {
+            const p = typeof raw === "string" ? JSON.parse(raw) : raw;
+            if (p && (p.contrast === "high" || p.contrast === "normal")) applyContrast(p.contrast, { silent: true });
+            if (p && (p.timezone === "UTC" || p.timezone === "Asia/Seoul")) window.fdaiTimezone.set(p.timezone, { silent: true });
+          } catch (_e) {}
+        }
+        return res;
+      };
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+        const k = String(e.key || "").toLowerCase();
+        if (k === "h") { e.preventDefault(); window.fdaiShiftHandover.download(); }
+        else if (k === "t" && !isTypingTarget(e.target)) { e.preventDefault(); window.fdaiTimezone.toggle(); }
+      }
+    });
+
+    /* === FDAI Console v4 Wave 7 On-Call War Room, Checklist, Storage Doctor & Clipboard History === */
+    // W7-007 & W7-017: Redacted Clipboard History (max 10 items)
+    const clipHistory = [];
+    let clipBd = null;
+    const renderClipModalBody = () => {
+      const host = document.getElementById("fdaiClipList");
+      if (!host) return;
+      host.replaceChildren();
+      if (!clipHistory.length) {
+        const empty = document.createElement("div");
+        empty.className = "fdai-activity-meta";
+        empty.textContent = tUi("최근 복사한 항목이 없습니다.", "No clipboard history yet.");
+        host.appendChild(empty);
+        return;
+      }
+      clipHistory.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "fdai-clip-item";
+        const top = document.createElement("div");
+        top.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px";
+        const lbl = document.createElement("strong");
+        lbl.textContent = `${item.label} · ${window.fdaiTimezone.format(item.ts, { timeOnly: true })}`;
+        const recopy = document.createElement("button");
+        recopy.type = "button";
+        recopy.className = "cs-btn cs-btn-sm";
+        recopy.textContent = tUi("다시 복사", "Copy again");
+        recopy.addEventListener("click", () => window.fdaiCopyText(item.text, item.label));
+        top.append(lbl, recopy);
+        const prev = document.createElement("div");
+        prev.className = "fdai-clip-preview";
+        prev.textContent = item.text.slice(0, 260);
+        row.append(top, prev);
+        host.appendChild(row);
+      });
+    };
+    window.fdaiClipboardHistory = {
+      record(text, label) {
+        const safe = redactMarkdownSecrets(String(text || "")).slice(0, 4000);
+        if (!safe.trim()) return;
+        clipHistory.unshift({ ts: Date.now(), label: String(label || "text").slice(0, 60), text: safe });
+        if (clipHistory.length > 10) clipHistory.length = 10;
+        if (clipBd && !clipBd.hidden) renderClipModalBody();
+      },
+      list() { return clipHistory.slice(); },
+      clear() { clipHistory.length = 0; renderClipModalBody(); },
+      openModal() {
+        if (!clipBd) {
+          clipBd = document.createElement("div");
+          clipBd.id = "fdaiClipBackdrop";
+          clipBd.className = "fdai-kbd-backdrop";
+          clipBd.hidden = true;
+          const modal = document.createElement("div");
+          modal.className = "fdai-diag-modal";
+          modal.setAttribute("role", "dialog");
+          modal.setAttribute("aria-modal", "true");
+          modal.setAttribute("aria-labelledby", "fdaiClipTitle");
+          const head = document.createElement("div");
+          head.className = "fdai-kbd-head";
+          const h3 = document.createElement("h3");
+          h3.id = "fdaiClipTitle";
+          h3.textContent = tUi("최근 복사 이력 (시크릿 자동 마스킹)", "Clipboard History (Secret Redacted)");
+          const closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "cs-btn cs-btn-sm";
+          closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
+          closeBtn.addEventListener("click", () => { clipBd.hidden = true; });
+          head.append(h3, closeBtn);
+          const list = document.createElement("div");
+          list.id = "fdaiClipList";
+          list.className = "fdai-activity-list";
+          modal.append(head, list);
+          clipBd.appendChild(modal);
+          clipBd.addEventListener("click", (e) => { if (e.target === clipBd) clipBd.hidden = true; });
+          document.body.appendChild(clipBd);
+        }
+        if (!clipBd.hidden) { clipBd.hidden = true; return; }
+        renderClipModalBody();
+        clipBd.hidden = false;
+      },
+    };
+    if (typeof window.fdaiCopyText === "function" && !window.fdaiCopyText.__w7Wrapped) {
+      const prevCopy = window.fdaiCopyText;
+      const wrappedCopyW7 = async function (text, label) {
+        const ok = await prevCopy(text, label);
+        if (ok) window.fdaiClipboardHistory.record(text, label);
+        return ok;
+      };
+      wrappedCopyW7.__w7Wrapped = true;
+      window.fdaiCopyText = wrappedCopyW7;
+    }
+
+    // W7-006 & W7-016: Browser Storage Hygiene & Quota Doctor
+    let storBd = null;
+    window.fdaiStorageDoctor = {
+      inspect() {
+        const scan = (store) => {
+          const items = [];
+          let totalBytes = 0;
+          try {
+            for (let i = 0; i < store.length; i += 1) {
+              const k = store.key(i);
+              if (!k || !k.toLowerCase().includes("fdai")) continue;
+              const v = store.getItem(k) || "";
+              const bytes = (k.length + v.length) * 2;
+              totalBytes += bytes;
+              items.push({ key: k, bytes });
+            }
+          } catch (err) { window.__fdaiReportDiag("storage-inspect", err); }
+          items.sort((a, b) => b.bytes - a.bytes);
+          return { count: items.length, bytes: totalBytes, items };
+        };
+        const loc = scan(localStorage);
+        const ses = scan(sessionStorage);
+        return {
+          local: loc,
+          session: ses,
+          total_keys: loc.count + ses.count,
+          total_bytes: loc.bytes + ses.bytes,
+          total_human: window.fdaiFormatBytes(loc.bytes + ses.bytes),
+        };
+      },
+      clearTransientCaches() {
+        let removed = 0;
+        const transientKeys = ["fdai_recent_panels_v1", "fdai_v4_live_wave_v1"];
+        transientKeys.forEach((k) => {
+          try {
+            if (sessionStorage.getItem(k) !== null) { sessionStorage.removeItem(k); removed += 1; }
+          } catch (_e) {}
+        });
+        window.fdaiPushActivity(tUi("임시 캐시 정리", "Cleared Transient Caches"), `${removed} keys`);
+        window.fdaiToast(tUi(`임시 세션 캐시 ${removed}건을 정리했습니다.`, `Cleared ${removed} transient cache entries.`));
+        return removed;
+      },
+      openModal() {
+        if (!storBd) {
+          storBd = document.createElement("div");
+          storBd.id = "fdaiStorBackdrop";
+          storBd.className = "fdai-kbd-backdrop";
+          storBd.hidden = true;
+          const modal = document.createElement("div");
+          modal.className = "fdai-diag-modal";
+          modal.setAttribute("role", "dialog");
+          modal.setAttribute("aria-modal", "true");
+          modal.setAttribute("aria-labelledby", "fdaiStorTitle");
+          const head = document.createElement("div");
+          head.className = "fdai-kbd-head";
+          const h3 = document.createElement("h3");
+          h3.id = "fdaiStorTitle";
+          h3.textContent = tUi("브라우저 스토리지 진단 · 캐시 관리", "Browser Storage Doctor");
+          const acts = document.createElement("div");
+          acts.className = "toolbar-inline";
+          const clrBtn = document.createElement("button");
+          clrBtn.type = "button";
+          clrBtn.className = "cs-btn cs-btn-sm";
+          clrBtn.textContent = tUi("임시 캐시 정리", "Clear Transient Caches");
+          clrBtn.addEventListener("click", () => {
+            window.fdaiStorageDoctor.clearTransientCaches();
+            const pre = document.getElementById("fdaiStorPre");
+            if (pre) pre.textContent = JSON.stringify(window.fdaiStorageDoctor.inspect(), null, 2);
+          });
+          const closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "cs-btn cs-btn-sm";
+          closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
+          closeBtn.addEventListener("click", () => { storBd.hidden = true; });
+          acts.append(clrBtn, closeBtn);
+          head.append(h3, acts);
+          const pre = document.createElement("pre");
+          pre.id = "fdaiStorPre";
+          pre.className = "fdai-diag-pre";
+          modal.append(head, pre);
+          storBd.appendChild(modal);
+          storBd.addEventListener("click", (e) => { if (e.target === storBd) storBd.hidden = true; });
+          document.body.appendChild(storBd);
+        }
+        if (!storBd.hidden) { storBd.hidden = true; return; }
+        const pre = document.getElementById("fdaiStorPre");
+        if (pre) pre.textContent = JSON.stringify(window.fdaiStorageDoctor.inspect(), null, 2);
+        storBd.hidden = false;
+      },
+    };
+
+    // W7-005 & W7-011: Runbook Checklist (Ctrl+Shift+L, localStorage persisted, integrated into Shift Handover)
+    const CHECKLIST_KEY = "fdai_runbook_checklist_v1";
+    let chkBd = null;
+    const readChecklist = () => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(CHECKLIST_KEY) || "[]");
+        return Array.isArray(arr) ? arr.filter((x) => x && typeof x.id === "string" && typeof x.title === "string").slice(0, 40) : [];
+      } catch (_e) { return []; }
+    };
+    const writeChecklist = (arr) => {
+      try { localStorage.setItem(CHECKLIST_KEY, JSON.stringify(arr.slice(0, 40))); } catch (err) { window.__fdaiReportDiag("checklist-save", err); }
+    };
+    const renderChecklistModal = () => {
+      const host = document.getElementById("fdaiChecklistBody");
+      const summary = document.getElementById("fdaiChecklistSummary");
+      if (!host) return;
+      const items = readChecklist();
+      const doneCnt = items.filter((x) => x.done).length;
+      if (summary) summary.textContent = `${doneCnt} / ${items.length} (${items.length ? Math.round((doneCnt / items.length) * 100) : 0}%)`;
+      host.replaceChildren();
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "fdai-activity-meta";
+        empty.textContent = tUi("등록된 운영 체크리스트 항목이 없습니다.", "No runbook checklist items yet.");
+        host.appendChild(empty);
+        return;
+      }
+      items.forEach((it) => {
+        const row = document.createElement("div");
+        row.className = "fdai-checklist-item" + (it.done ? " is-done" : "");
+        const left = document.createElement("label");
+        left.style.cssText = "display:inline-flex;align-items:center;gap:8px;cursor:pointer;min-width:0";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = Boolean(it.done);
+        cb.addEventListener("change", () => window.fdaiRunbookChecklist.toggle(it.id));
+        const sp = document.createElement("span");
+        sp.textContent = it.title;
+        left.append(cb, sp);
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "cs-btn cs-btn-sm";
+        del.textContent = tUi("삭제", "Remove");
+        del.addEventListener("click", () => window.fdaiRunbookChecklist.remove(it.id));
+        row.append(left, del);
+        host.appendChild(row);
+      });
+    };
+    window.fdaiRunbookChecklist = {
+      list() { return readChecklist(); },
+      progress() {
+        const items = readChecklist();
+        const done = items.filter((x) => x.done).length;
+        return { total: items.length, done, pct: items.length ? Math.round((done / items.length) * 100) : 0 };
+      },
+      add(title, href) {
+        const clean = String(title || "").trim().slice(0, 160);
+        if (!clean) return null;
+        const safeHref = typeof href === "string" && href.startsWith("/") && !href.startsWith("//") ? href : (location.pathname + location.search);
+        const entry = { id: "chk-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: clean, href: safeHref, done: false, createdAt: new Date().toISOString() };
+        const next = [entry, ...readChecklist()].slice(0, 40);
+        writeChecklist(next);
+        if (chkBd && !chkBd.hidden) renderChecklistModal();
+        if (window.fdaiWarRoom) window.fdaiWarRoom.syncCounts();
+        window.fdaiPushActivity(tUi("체크리스트 추가", "Checklist Added"), clean, safeHref);
+        window.fdaiToast(tUi("운영 체크리스트에 항목을 추가했습니다.", "Added item to Runbook Checklist."));
+        return entry;
+      },
+      toggle(id) {
+        const next = readChecklist().map((x) => (x.id === id ? Object.assign({}, x, { done: !x.done }) : x));
+        writeChecklist(next);
+        renderChecklistModal();
+        if (window.fdaiWarRoom) window.fdaiWarRoom.syncCounts();
+        return true;
+      },
+      remove(id) {
+        writeChecklist(readChecklist().filter((x) => x.id !== id));
+        renderChecklistModal();
+        if (window.fdaiWarRoom) window.fdaiWarRoom.syncCounts();
+        return true;
+      },
+      clear() {
+        writeChecklist([]);
+        renderChecklistModal();
+        if (window.fdaiWarRoom) window.fdaiWarRoom.syncCounts();
+      },
+      openModal() {
+        if (!chkBd) {
+          chkBd = document.createElement("div");
+          chkBd.id = "fdaiChecklistBackdrop";
+          chkBd.className = "fdai-kbd-backdrop";
+          chkBd.hidden = true;
+          const modal = document.createElement("div");
+          modal.className = "fdai-diag-modal";
+          modal.setAttribute("role", "dialog");
+          modal.setAttribute("aria-modal", "true");
+          modal.setAttribute("aria-labelledby", "fdaiChkTitle");
+          const head = document.createElement("div");
+          head.className = "fdai-kbd-head";
+          const h3 = document.createElement("h3");
+          h3.id = "fdaiChkTitle";
+          h3.textContent = tUi("운영 체크리스트 (Runbook Checklist)", "Runbook Checklist");
+          const sum = document.createElement("span");
+          sum.id = "fdaiChecklistSummary";
+          sum.className = "fdai-activity-meta";
+          const closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "cs-btn cs-btn-sm";
+          closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
+          closeBtn.addEventListener("click", () => { chkBd.hidden = true; });
+          const right = document.createElement("div");
+          right.className = "toolbar-inline";
+          right.append(sum, closeBtn);
+          head.append(h3, right);
+          const form = document.createElement("form");
+          form.noValidate = true;
+          form.style.cssText = "display:flex;gap:8px";
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.id = "fdaiChecklistInput";
+          inp.className = "cs-input";
+          inp.maxLength = 160;
+          inp.style.flex = "1";
+          inp.setAttribute("aria-label", tUi("체크리스트 항목 입력", "Checklist item"));
+          inp.placeholder = tUi("점검할 운영 항목을 입력하고 Enter...", "Add an operational check and press Enter...");
+          const addBtn = document.createElement("button");
+          addBtn.type = "submit";
+          addBtn.className = "cs-btn cs-btn-sm";
+          addBtn.textContent = tUi("추가", "Add");
+          form.append(inp, addBtn);
+          form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            if (inp.value.trim()) {
+              window.fdaiRunbookChecklist.add(inp.value.trim());
+              inp.value = "";
+            }
+          });
+          const body = document.createElement("div");
+          body.id = "fdaiChecklistBody";
+          body.className = "fdai-checklist-list";
+          modal.append(head, form, body);
+          chkBd.appendChild(modal);
+          chkBd.addEventListener("click", (e) => { if (e.target === chkBd) chkBd.hidden = true; });
+          document.body.appendChild(chkBd);
+        }
+        if (!chkBd.hidden) { chkBd.hidden = true; return; }
+        renderChecklistModal();
+        chkBd.hidden = false;
+        document.getElementById("fdaiChecklistInput")?.focus();
+      },
+    };
+
+    // W7-011: Append Runbook Checklist section into Shift Handover markdown
+    if (window.fdaiShiftHandover) {
+      const origGen = window.fdaiShiftHandover.generateMarkdown.bind(window.fdaiShiftHandover);
+      window.fdaiShiftHandover.generateMarkdown = () => {
+        const base = origGen();
+        const items = window.fdaiRunbookChecklist.list();
+        const prog = window.fdaiRunbookChecklist.progress();
+        const lines = [
+          "",
+          `## 5. Runbook Checklist (${prog.done}/${prog.total} · ${prog.pct}%)`,
+          ...(items.length ? items.map((x) => `- [${x.done ? "x" : " "}] ${x.title}`) : ["- (No checklist items)"]),
+        ];
+        return redactMarkdownSecrets(base.trimEnd() + "\n" + lines.join("\n") + "\n");
+      };
+    }
+
+    // W7-004 & W7-012: Global On-Call War Room Bar (Ctrl+Shift+W, Calm Slate neutral, pagehide timer cleanup)
+    const WARROOM_KEY = "fdai_war_room_v1";
+    let warBar = null;
+    let warClockId = null;
+    const ensureWarBar = () => {
+      if (warBar) return warBar;
+      warBar = document.createElement("div");
+      warBar.id = "fdaiWarRoomBar";
+      warBar.className = "fdai-warroom-bar";
+      warBar.setAttribute("role", "region");
+      warBar.setAttribute("aria-label", tUi("온콜 워룸 상단 바", "On-Call War Room Bar"));
+      warBar.hidden = true;
+      const left = document.createElement("div");
+      left.className = "fdai-warroom-group";
+      const tag = document.createElement("span");
+      tag.className = "cs-badge tone-neutral";
+      tag.textContent = tUi("온콜 워룸", "War Room");
+      const clock = document.createElement("strong");
+      clock.id = "fdaiWarClock";
+      clock.className = "cell-mono";
+      const stats = document.createElement("span");
+      stats.id = "fdaiWarStats";
+      left.append(tag, clock, stats);
+      const right = document.createElement("div");
+      right.className = "fdai-warroom-group";
+      const mkLink = (lbl, href) => {
+        const a = document.createElement("a");
+        a.className = "cs-btn cs-btn-sm";
+        a.href = href;
+        a.textContent = lbl;
+        return a;
+      };
+      const chkBtn = document.createElement("button");
+      chkBtn.type = "button";
+      chkBtn.className = "cs-btn cs-btn-sm";
+      chkBtn.textContent = tUi("체크리스트", "Checklist");
+      chkBtn.addEventListener("click", () => window.fdaiRunbookChecklist.openModal());
+      const hoBtn = document.createElement("button");
+      hoBtn.type = "button";
+      hoBtn.className = "cs-btn cs-btn-sm";
+      hoBtn.textContent = tUi("핸드오버 (.md)", "Handover (.md)");
+      hoBtn.addEventListener("click", () => window.fdaiShiftHandover.download());
+      const exitBtn = document.createElement("button");
+      exitBtn.type = "button";
+      exitBtn.className = "cs-btn cs-btn-sm";
+      exitBtn.textContent = tUi("종료", "Exit");
+      exitBtn.addEventListener("click", () => window.fdaiWarRoom.disable());
+      right.append(mkLink(tUi("장애 대응", "Incidents"), "/operations/incidents"), mkLink(tUi("승인 요청", "Approvals"), "/operations/hil-queue"), chkBtn, hoBtn, exitBtn);
+      warBar.append(left, right);
+      const topbar = document.getElementById("fdaiTopbar");
+      if (topbar && topbar.parentElement) topbar.insertAdjacentElement("afterend", warBar);
+      else document.body.insertBefore(warBar, document.body.firstChild);
+      return warBar;
+    };
+    const updateWarClock = () => {
+      const c = document.getElementById("fdaiWarClock");
+      if (c) c.textContent = window.fdaiTimezone.format(Date.now(), { timeOnly: true });
+    };
+    window.fdaiWarRoom = {
+      isActive() { return document.getElementById("fdaiShellRoot")?.getAttribute("data-war-room") === "1"; },
+      syncCounts() {
+        const s = document.getElementById("fdaiWarStats");
+        if (!s) return;
+        const unread = window.fdaiNotifications ? window.fdaiNotifications.unreadCount() : 0;
+        const prog = window.fdaiRunbookChecklist.progress();
+        s.textContent = tUi(`미읽음 알림 ${unread}건 · 체크리스트 ${prog.done}/${prog.total}`, `${unread} unread · Checklist ${prog.done}/${prog.total}`);
+      },
+      enable(opts) {
+        ensureWarBar().hidden = false;
+        document.getElementById("fdaiShellRoot")?.setAttribute("data-war-room", "1");
+        try { localStorage.setItem(WARROOM_KEY, "1"); } catch (_e) {}
+        updateWarClock();
+        this.syncCounts();
+        if (!warClockId) warClockId = window.setInterval(() => { if (document.visibilityState !== "hidden") updateWarClock(); }, 1000);
+        if (!(opts && opts.silent)) {
+          window.fdaiPushActivity(tUi("온콜 워룸 활성화", "War Room Enabled"), panelFromLocation());
+          window.fdaiToast(tUi("온콜 워룸 상단 바가 활성화되었습니다.", "On-Call War Room bar enabled."));
+        }
+        return true;
+      },
+      disable() {
+        if (warBar) warBar.hidden = true;
+        document.getElementById("fdaiShellRoot")?.removeAttribute("data-war-room");
+        try { localStorage.removeItem(WARROOM_KEY); } catch (_e) {}
+        if (warClockId) { window.clearInterval(warClockId); warClockId = null; }
+        return false;
+      },
+      toggle() { return this.isActive() ? this.disable() : this.enable(); },
+    };
+    window.addEventListener("pagehide", () => { if (warClockId) { window.clearInterval(warClockId); warClockId = null; } });
+    try {
+      if (localStorage.getItem(WARROOM_KEY) === "1") window.fdaiWarRoom.enable({ silent: true });
+    } catch (_e) {}
+
+    // W7-013: Extend workspaceProfile with runbook_checklist & war_room
+    if (window.fdaiWorkspaceProfile) {
+      const origSnapW6 = window.fdaiWorkspaceProfile.buildSnapshot.bind(window.fdaiWorkspaceProfile);
+      const origImpW6 = window.fdaiWorkspaceProfile.importProfile.bind(window.fdaiWorkspaceProfile);
+      window.fdaiWorkspaceProfile.buildSnapshot = () => Object.assign(origSnapW6(), {
+        war_room: window.fdaiWarRoom.isActive(),
+        runbook_checklist: window.fdaiRunbookChecklist.list(),
+      });
+      window.fdaiWorkspaceProfile.importProfile = (raw) => {
+        const res = origImpW6(raw);
+        if (res && res.ok) {
+          try {
+            const p = typeof raw === "string" ? JSON.parse(raw) : raw;
+            if (p && typeof p.war_room === "boolean") {
+              if (p.war_room) window.fdaiWarRoom.enable({ silent: true });
+              else window.fdaiWarRoom.disable();
+            }
+            if (p && Array.isArray(p.runbook_checklist)) {
+              const safeChk = p.runbook_checklist
+                .filter((x) => x && typeof x.id === "string" && typeof x.title === "string")
+                .slice(0, 40)
+                .map((x) => ({ id: x.id.slice(0, 32), title: x.title.slice(0, 160), href: typeof x.href === "string" && x.href.startsWith("/") && !x.href.startsWith("//") ? x.href : "/", done: Boolean(x.done), createdAt: String(x.createdAt || "") }));
+              writeChecklist(safeChk);
+            }
+          } catch (_e) {}
+        }
+        return res;
+      };
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (chkBd && !chkBd.hidden) { e.preventDefault(); chkBd.hidden = true; return; }
+        if (storBd && !storBd.hidden) { e.preventDefault(); storBd.hidden = true; return; }
+        if (clipBd && !clipBd.hidden) { e.preventDefault(); clipBd.hidden = true; return; }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+        const k = String(e.key || "").toLowerCase();
+        if (k === "w" && !isTypingTarget(e.target)) { e.preventDefault(); window.fdaiWarRoom.toggle(); }
+        else if (k === "l" && !isTypingTarget(e.target)) { e.preventDefault(); window.fdaiRunbookChecklist.openModal(); }
+      }
+    });
+
+    window.fdaiConsoleApi = {
+      version: "v4-wave7",
+      savedViews: window.fdaiSavedViews,
+      notifications: window.fdaiNotifications,
+      refreshControl: window.fdaiRefreshControl,
+      fontScale: window.fdaiFontScale,
+      scratchpad: window.fdaiScratchpad,
+      focusMode: window.fdaiFocusMode,
+      workspaceProfile: window.fdaiWorkspaceProfile,
+      unsavedGuard: window.fdaiUnsavedGuard,
+      tabSync: window.fdaiTabSync,
+      shiftHandover: window.fdaiShiftHandover,
+      timezone: window.fdaiTimezone,
+      contrast: window.fdaiContrast,
+      warRoom: window.fdaiWarRoom,
+      runbookChecklist: window.fdaiRunbookChecklist,
+      storageDoctor: window.fdaiStorageDoctor,
+      clipboardHistory: window.fdaiClipboardHistory,
+      exportCsv: window.fdaiExportTableCsv,
+      exportJsonl: window.fdaiExportJsonl,
+      exportBrief: window.fdaiExportExecutiveBrief,
+      copyText: window.fdaiCopyText,
+      copyJson: window.fdaiCopyJson,
+      highlightText: window.fdaiHighlightText,
+      attachColumnPicker: window.fdaiAttachColumnPicker,
+      setBusy: window.fdaiSetBusy,
+      setTheme: window.fdaiSetTheme,
+      toggleDensity: window.fdaiToggleDensity,
+      printView: window.fdaiPrintView,
+      universalSearch: window.fdaiUniversalSearch,
+      format: {
+        number: window.fdaiFormatNumber,
+        percent: window.fdaiFormatPercent,
+        currency: window.fdaiFormatCurrency,
+        bytes: window.fdaiFormatBytes,
+        durationMs: window.fdaiFormatDurationMs,
+        timestamp: window.fdaiTimezone.format,
+      },
+    };
+  })();
 })();

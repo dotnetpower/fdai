@@ -44,8 +44,13 @@
                 </label>
                 <div class="sl-sim-run-actions">
                   <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slSimRunBtn">다중 분기 실행 ▶</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slSimResetDefaultsBtn">기본값 초기화</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slSimCopyJsonBtn" disabled>결과 JSON 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slSimScratchpadBtn" disabled>메모장에 스냅샷 추가</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slSimChecklistBtn" disabled>실패·검토 체크리스트</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slSimCopyProposalBtn" disabled>승인 초안 복사</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slSimAskChatBtn" disabled>비교 결과 질문</button>
+                  <span class="sl-sim-validation" id="slSimValidationMsg" role="status" aria-live="polite" hidden></span>
                 </div>
               </div>
               <div class="sl-venue-strip" id="slSimMetaStrip" aria-live="polite">
@@ -53,17 +58,21 @@
                 <div class="sl-venue-item"><span>최적 추천 분기</span><strong id="slSimRecBranch">—</strong></div>
                 <div class="sl-venue-item"><span>비교 다이제스트</span><code class="cell-mono" id="slSimCompDigest">—</code></div>
               </div>
+              <div class="sl-sim-snapshot-diff" id="slSimSnapshotDiffBar" role="status" aria-live="polite" hidden>
+                <span class="cs-status-inline tone-neutral" id="slSimSnapBadge"><span class="cs-dot"></span>최근 스냅샷 비교</span>
+                <span id="slSimSnapDiffText">직전 실행 결과와 비교 중...</span>
+              </div>
               <div class="table-wrap">
-                <table class="cs-table" id="slSimBranchTable">
+                <table class="cs-table" id="slSimBranchTable" aria-label="What-If 다중 분기 시뮬레이션 결과 비교">
                   <thead>
                     <tr>
-                      <th>가상 분기 (Scenario Branch)</th>
-                      <th class="sl-table-num">개입 do(X)</th>
-                      <th class="sl-table-num">예측 결과 (Conformal 90%)</th>
-                      <th class="sl-table-num">수렴 · 억제 · 불확실</th>
-                      <th>예상 비용 델타</th>
-                      <th>판정</th>
-                      <th>시나리오 해시</th>
+                      <th scope="col">가상 분기 (Scenario Branch)</th>
+                      <th scope="col" class="sl-table-num">개입 do(X)</th>
+                      <th scope="col" class="sl-table-num">예측 결과 (Conformal 90%)</th>
+                      <th scope="col" class="sl-table-num">수렴 · 억제 · 불확실</th>
+                      <th scope="col">예상 비용 델타</th>
+                      <th scope="col">판정</th>
+                      <th scope="col">시나리오 해시</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -129,7 +138,7 @@
                     <div class="sl-panel-toolbar">
                       <div class="search-wrap">
                         <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                        <input type="search" class="cs-input search-input" id="slTwinSearch" placeholder="리뷰·규칙·참조 검색..." aria-label="사전 검증 목록 검색">
+                        <input type="search" class="cs-input search-input" id="slTwinSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리뷰·규칙·참조 검색..." aria-label="사전 검증 목록 검색">
                       </div>
                       <div class="sl-chip-group" id="slTwinFilterGroup" role="group" aria-label="사전 검증 판정 필터">
                         <button type="button" class="sl-filter-chip is-active" data-twin-filter="all" aria-pressed="true">전체</button>
@@ -140,8 +149,8 @@
                       </div>
                     </div>
                     <div class="table-wrap">
-                      <table class="cs-table" id="slTwinPrTable">
-                        <thead><tr><th data-sortable="text" aria-sort="none">PR 참조</th><th data-sortable="text" aria-sort="none">판정</th><th data-sortable="text" aria-sort="none">모드</th><th class="sl-table-num" data-sortable="num" aria-sort="none">탐지</th><th data-sortable="text" aria-sort="none">신선도</th></tr></thead>
+                      <table class="cs-table" id="slTwinPrTable" aria-label="변경 사전 검증 PR 리뷰 목록">
+                        <thead><tr><th scope="col" data-sortable="text" aria-sort="none">PR 참조</th><th scope="col" data-sortable="text" aria-sort="none">판정</th><th scope="col" data-sortable="text" aria-sort="none">모드</th><th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none">탐지</th><th scope="col" data-sortable="text" aria-sort="none">신선도</th></tr></thead>
                         <tbody>
                           <tr><td colspan="5" class="cell-muted">사전 검증 리뷰 조회 중...</td></tr>
                         </tbody>

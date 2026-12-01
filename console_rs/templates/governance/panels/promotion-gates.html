@@ -23,16 +23,32 @@
       <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
         <div class="search-wrap" style="min-width:220px;flex:1 1 280px">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="govPromoSearch" placeholder="조치명 · 차단 사유 검색..." aria-label="승격 후보 검색">
+          <input type="search" class="cs-input search-input" id="govPromoSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="조치명 · 차단 사유 검색..." aria-label="승격 후보 검색">
         </div>
+        <button type="button" class="cs-btn cs-btn-sm" id="govPromoResetBtn" aria-label="승격 심사 상태 및 검색 필터 초기화">필터 초기화</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoExportJsonlBtn" aria-label="승격 심사 후보 목록 JSONL 내보내기">JSONL</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoCopyMdBtn" aria-label="게이트 심사 요약 마크다운 복사">마크다운 복사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoCopySummaryBtn" aria-label="선택된 게이트 심사 요약 JSON 안전 복사">심사 요약 복사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoChecklistBtn" aria-label="심사 보류 항목을 운영 체크리스트에 추가">체크리스트 추가</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoPrintBtn" data-gov-print-view="자동화 적용 심사" aria-label="자동화 적용 심사 기준 인쇄">인쇄</button>
         <span class="cs-status-inline" id="govPromoResultMeta"><span class="cs-dot" style="background:var(--sig-live)"></span><span>승격 후보 로드 중</span></span>
       </div>
       <div id="govPromoActiveFilters" class="cs-active-filters" hidden></div>
+      <div class="gov-safeguard-strip" id="govPromoSafeguardStrip" role="region" aria-label="7대 안전장치 충족 요약">
+        <span class="gov-safeguard-strip-title">7대 안전장치 충족 요약</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>중지 조건</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>검증 롤백</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>영향 한도</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>사전 드라이런</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>대상 잠금</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>멱등키</span>
+        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>2단계 감사</span>
+      </div>
       <div class="gov-verdict-strip" id="govPromoVerdictBar" role="status" aria-live="polite" hidden></div>
       <div class="semantic-bands" id="govPromoList">
         <button type="button" class="kanban-card is-active" data-promo-id="aks-scale" data-promo-state="ready" style="text-align:left">
           <div class="wb-item-top">
-            <span class="gov-res-cell"><img src="/azure-icons/kubernetes-services.svg" width="16" height="16" alt=""><strong>aks.nodepool_autoscale</strong></span>
+            <span class="gov-res-cell"><img src="/azure-icons/kubernetes-services.svg" width="16" height="16" loading="lazy" decoding="async" alt=""><strong>aks.nodepool_autoscale</strong></span>
             <span class="cs-badge tone-live"><span class="cs-dot"></span>승격 준비 완료 (Ready)</span>
           </div>
           <div class="wb-item-sub">모의 검증 18.5일 / 14일 · 표본 120 / 50건 · 운영자 동의율 98.4% · 정책 위반 0건</div>
@@ -41,7 +57,7 @@
 
         <button type="button" class="kanban-card" data-promo-id="kv-revoke" data-promo-state="blocked" style="text-align:left">
           <div class="wb-item-top">
-            <span class="gov-res-cell"><img src="/azure-icons/key-vault.svg" width="16" height="16" alt=""><strong>kv.firewall_temp_revoke</strong></span>
+            <span class="gov-res-cell"><img src="/azure-icons/key-vault.svg" width="16" height="16" loading="lazy" decoding="async" alt=""><strong>kv.firewall_temp_revoke</strong></span>
             <span class="cs-badge tone-sre"><span class="cs-dot"></span>조건 미충족 차단 (Blocked)</span>
           </div>
           <div class="wb-item-sub">표본 12 / 30건 미달 · 모의 검증 9.2일 / 14일 · 정책 위반 0건 · 추가 관찰 필요</div>
@@ -50,7 +66,7 @@
 
         <button type="button" class="kanban-card" data-promo-id="redis-flush" data-promo-state="ready" style="text-align:left">
           <div class="wb-item-top">
-            <span class="gov-res-cell"><img src="/azure-icons/cache-redis.svg" width="16" height="16" alt=""><strong>redis.stale_key_evict</strong></span>
+            <span class="gov-res-cell"><img src="/azure-icons/cache-redis.svg" width="16" height="16" loading="lazy" decoding="async" alt=""><strong>redis.stale_key_evict</strong></span>
             <span class="cs-badge tone-live"><span class="cs-dot"></span>자동 적용 중 (Enforce)</span>
           </div>
           <div class="wb-item-sub">모의 검증 30일 완료 · 표본 84건 · 동의율 100% · 정책 위반 0건 · 정상 운영 중</div>
@@ -59,7 +75,7 @@
 
         <button type="button" class="kanban-card" data-promo-id="aks-drain" data-promo-state="recall" style="text-align:left">
           <div class="wb-item-top">
-            <span class="gov-res-cell"><img src="/azure-icons/vm-scale-sets.svg" width="16" height="16" alt=""><strong>aks.spot_node_drain</strong></span>
+            <span class="gov-res-cell"><img src="/azure-icons/vm-scale-sets.svg" width="16" height="16" loading="lazy" decoding="async" alt=""><strong>aks.spot_node_drain</strong></span>
             <span class="cs-badge tone-sec"><span class="cs-dot"></span>즉시 회수 활성 (Recall)</span>
           </div>
           <div class="wb-item-sub">회귀 탐지로 자동 강등(Enforce → Shadow) · 예외 승인(Override)보다 회수 우선 적용</div>

@@ -1121,7 +1121,7 @@
   display: grid;
   gap: 6px;
   padding: 10px 12px;
-  border: 1px dashed var(--cs-hairline-strong, var(--cs-hairline));
+  border: 1px solid var(--cs-hairline-strong, var(--cs-hairline));
   border-radius: 6px;
   background: var(--cs-card-subtle, var(--cs-bg));
 }

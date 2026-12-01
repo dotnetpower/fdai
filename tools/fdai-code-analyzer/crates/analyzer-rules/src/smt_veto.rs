@@ -280,8 +280,117 @@ pub fn check_guards_satisfiable(guards: &[&str]) -> SmtVerdict {
         }
     }
 
-    SmtVerdict::Sat
-}
+        // Wave-10: Congruence Closure over variable equality pairs (`x == y`)
+        // Propagates interval/eq/neq/str/bool constraints transitively up to 4 rounds so
+        // `x == y && y > 10 && x < 5` or `x == y && x != y` are proved UNSAT.
+        if !var_eq_pairs.is_empty() {
+            for (a, b) in &var_eq_pairs {
+                if var_neq_pairs.contains(&(a.clone(), b.clone()))
+                    || var_neq_pairs.contains(&(b.clone(), a.clone()))
+                {
+                    return SmtVerdict::Unsat {
+                        reason: format!("unsat_var_eq_neq({a} == {b} && {a} != {b})"),
+                    };
+                }
+            }
+            for _round in 0..4 {
+                let mut changed = false;
+                for (a, b) in &var_eq_pairs {
+                    let ca = vars.get(a).cloned().unwrap_or_default();
+                    let cb = vars.get(b).cloned().unwrap_or_default();
+                    let merged_min = match (ca.min_inclusive, cb.min_inclusive) {
+                        (Some(x), Some(y)) => Some(x.max(y)),
+                        (x, y) => x.or(y),
+                    };
+                    let merged_max = match (ca.max_inclusive, cb.max_inclusive) {
+                        (Some(x), Some(y)) => Some(x.min(y)),
+                        (x, y) => x.or(y),
+                    };
+                    let merged_eq = match (ca.eq_int, cb.eq_int) {
+                        (Some(x), Some(y)) if x != y => {
+                            return SmtVerdict::Unsat {
+                                reason: format!("unsat_congruent_eq({a} == {b}: {x} != {y})"),
+                            };
+                        }
+                        (x, y) => x.or(y),
+                    };
+                    let merged_str = match (&ca.eq_str, &cb.eq_str) {
+                        (Some(x), Some(y)) if x != y => {
+                            return SmtVerdict::Unsat {
+                                reason: format!("unsat_congruent_str({a} == {b}: {x} != {y})"),
+                            };
+                        }
+                        (Some(x), _) | (_, Some(x)) => Some(x.clone()),
+                        _ => None,
+                    };
+                    let merged_bool = match (ca.bool_val, cb.bool_val) {
+                        (Some(x), Some(y)) if x != y => {
+                            return SmtVerdict::Unsat {
+                                reason: format!("unsat_congruent_bool({a} == {b})"),
+                            };
+                        }
+                        (x, y) => x.or(y),
+                    };
+                    for target_var in [a, b] {
+                        let e = vars.entry(target_var.clone()).or_default();
+                        if e.min_inclusive != merged_min {
+                            e.min_inclusive = merged_min;
+                            changed = true;
+                        }
+                        if e.max_inclusive != merged_max {
+                            e.max_inclusive = merged_max;
+                            changed = true;
+                        }
+                        if e.eq_int != merged_eq {
+                            e.eq_int = merged_eq;
+                            changed = true;
+                        }
+                        if e.eq_str != merged_str {
+                            e.eq_str = merged_str.clone();
+                            changed = true;
+                        }
+                        if e.bool_val != merged_bool {
+                            e.bool_val = merged_bool;
+                            changed = true;
+                        }
+                        if let Some(reason) = e.check_consistent(target_var) {
+                            return SmtVerdict::Unsat { reason };
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+        }
+
+        // Wave-10: String-length consistency (`x == "abc"` vs `len(x) > 5` or `x.len() < 2`).
+        for (vname, vc) in &vars {
+            let Some(ref s_val) = vc.eq_str else {
+                continue;
+            };
+            let slen = s_val.len() as i64;
+            for len_expr in [
+                format!("len({vname})"),
+                format!("{vname}.len()"),
+                format!("{vname}.length"),
+                format!("{vname}.length()"),
+            ] {
+                if let Some(lc) = vars.get(&len_expr) {
+                    if lc.min_inclusive.is_some_and(|lo| slen < lo)
+                        || lc.max_inclusive.is_some_and(|hi| slen > hi)
+                        || lc.eq_int.is_some_and(|eq| slen != eq)
+                    {
+                        return SmtVerdict::Unsat {
+                            reason: format!("unsat_str_len({vname}='{s_val}' len={slen} vs {len_expr})"),
+                        };
+                    }
+                }
+            }
+        }
+
+        SmtVerdict::Sat
+    }
 
 /// Evaluates whether a path's accumulated node branch guards are mathematically feasible.
 #[must_use]
@@ -305,4 +414,33 @@ pub fn is_node_chain_feasible(edb: &CodeEdb, node_ids: &[u32]) -> SmtVerdict {
         return SmtVerdict::Sat;
     }
     check_guards_satisfiable(&guard_strs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wave10_smt_congruence_closure_and_string_length_contradictions() {
+        // Transitive equality congruence: x == y && y > 10 && x < 5 => UNSAT
+        assert!(matches!(
+            check_guards_satisfiable(&["x == y", "y > 10", "x < 5"]),
+            SmtVerdict::Unsat { .. }
+        ));
+        // Direct equality/inequality contradiction: a == b && a != b => UNSAT
+        assert!(matches!(
+            check_guards_satisfiable(&["a == b", "a != b"]),
+            SmtVerdict::Unsat { .. }
+        ));
+        // String literal length contradiction: token == "abc" && len(token) > 5 => UNSAT
+        assert!(matches!(
+            check_guards_satisfiable(&["token == \"abc\"", "len(token) > 5"]),
+            SmtVerdict::Unsat { .. }
+        ));
+        // Feasible consistent pair remains SAT
+        assert!(matches!(
+            check_guards_satisfiable(&["x == y", "y >= 5", "x <= 10"]),
+            SmtVerdict::Sat
+        ));
+    }
 }

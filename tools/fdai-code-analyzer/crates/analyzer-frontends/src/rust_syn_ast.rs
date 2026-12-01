@@ -144,6 +144,15 @@ fn expr_to_compact_str(expr: &Expr) -> String {
         Expr::Call(c) => format!("{}(...)", expr_to_compact_str(&c.func)),
         Expr::Paren(p) => expr_to_compact_str(&p.expr),
         Expr::Reference(r) => expr_to_compact_str(&r.expr),
+        Expr::Repeat(r) => format!(
+            "[{}; {}]",
+            expr_to_compact_str(&r.expr),
+            expr_to_compact_str(&r.len)
+        ),
+        Expr::Array(a) => {
+            let elems: Vec<String> = a.elems.iter().take(8).map(expr_to_compact_str).collect();
+            format!("[{}]", elems.join(", "))
+        }
         Expr::Cast(c) => {
             let ty_s = match c.ty.as_ref() {
                 syn::Type::Path(tp) => tp
@@ -570,6 +579,36 @@ impl<'a> RustAstContext<'a> {
                 }
                 last
             }
+            Expr::Unsafe(u) => {
+                let mut last = None;
+                for (i, st) in u.block.stmts.iter().enumerate() {
+                    last = self.eval_stmt(st, line + u32::try_from(i).unwrap_or(0));
+                }
+                last
+            }
+            Expr::Async(a) => {
+                let mut last = None;
+                for (i, st) in a.block.stmts.iter().enumerate() {
+                    last = self.eval_stmt(st, line + u32::try_from(i).unwrap_or(0));
+                }
+                last
+            }
+            Expr::ForLoop(fl) => {
+                let _ = self.eval_expr(&fl.expr, line);
+                let mut last = None;
+                for (i, st) in fl.body.stmts.iter().enumerate() {
+                    last = self.eval_stmt(st, line + u32::try_from(i).unwrap_or(0));
+                }
+                last
+            }
+            Expr::While(w) => {
+                let _ = self.eval_expr(&w.cond, line);
+                let mut last = None;
+                for (i, st) in w.body.stmts.iter().enumerate() {
+                    last = self.eval_stmt(st, line + u32::try_from(i).unwrap_or(0));
+                }
+                last
+            }
             Expr::Return(ExprReturn { expr: ret_expr, .. }) => {
                 let ret_node = self.edb.add_node(
                     NodeKind::Return,
@@ -642,7 +681,11 @@ impl<'a> RustAstContext<'a> {
                 let rhs_id = init.as_ref().and_then(|i| self.eval_expr(&i.expr, line));
                 let mut names = Vec::new();
                 pat_ident_names(pat, &mut names);
+                let rhs_compact = init.as_ref().map(|i| expr_to_compact_str(&i.expr));
                 for nm in names {
+                    let var_snip = rhs_compact
+                        .as_deref()
+                        .map_or_else(|| nm.clone(), |r| format!("let {nm} = {r}"));
                     let var_node = self.edb.add_node(
                         NodeKind::Var,
                         Language::Rust,
@@ -651,7 +694,7 @@ impl<'a> RustAstContext<'a> {
                         "Var",
                         self.current_fn_node,
                         self.span_here(line),
-                        &nm,
+                        &var_snip,
                     );
                     if let Some(rid) = rhs_id {
                         if let Some(rhs_n) = self.edb.nodes.get(rid as usize).cloned() {

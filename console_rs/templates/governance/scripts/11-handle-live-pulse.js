@@ -76,10 +76,31 @@
       }
     }
 
+    const govTrackedIntervals = new Set();
+    function registerGovInterval(timerId) {
+      if (timerId) govTrackedIntervals.add(timerId);
+      return timerId;
+    }
+    function unregisterGovInterval(timerId) {
+      if (!timerId) return;
+      window.clearInterval(timerId);
+      govTrackedIntervals.delete(timerId);
+    }
+    if (!window.__govPagehideCleanupWired) {
+      window.__govPagehideCleanupWired = true;
+      window.addEventListener("pagehide", () => {
+        govTrackedIntervals.forEach((tid) => {
+          window.clearInterval(tid);
+        });
+        govTrackedIntervals.clear();
+        window.__govSseWatchdogTimer = 0;
+      });
+    }
+
     // Wave 10 (R092): Honest SSE delay/disconnect watchdog with 1-click manual refresh recovery
     function startGovSseWatchdog() {
       if (window.__govSseWatchdogTimer) return;
-      window.__govSseWatchdogTimer = window.setInterval(() => {
+      window.__govSseWatchdogTimer = registerGovInterval(window.setInterval(() => {
         if (document.hidden || !isGovernanceLiveMode() || !govPulseReceivedAt) return;
         const gapSec = Math.floor((Date.now() - govPulseReceivedAt) / 1000);
         if (gapSec >= 45) {
@@ -90,7 +111,7 @@
             badge.setAttribute("data-ut-tip", `마지막 SSE 펄스 수신 후 ${gapSec}초가 경과했습니다. 클릭하면 현재 거버넌스 화면을 수동 새로고침합니다.`);
           }
         }
-      }, 30000);
+      }, 30000));
     }
     startGovSseWatchdog();
 
@@ -104,6 +125,39 @@
         window.setTimeout(() => { btn.textContent = btn.dataset.origLabel || orig; }, ms || 1800);
       };
 
+      const exportGovTableCsvFallback = (tbl, fname) => {
+        if (!tbl) return false;
+        const escCsv = (val) => {
+          const s = String(val == null ? "" : val).replace(/\r?\n/g, " ").trim();
+          return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const rows = [];
+        const headCells = Array.from(tbl.querySelectorAll("thead th"));
+        if (headCells.length) rows.push(headCells.map((th) => escCsv(th.textContent)).join(","));
+        Array.from(tbl.querySelectorAll("tbody tr")).forEach((tr) => {
+          if (tr.hidden || tr.style.display === "none") return;
+          const tds = Array.from(tr.querySelectorAll("td"));
+          if (!tds.length || (tds.length === 1 && tds[0].hasAttribute("colspan"))) return;
+          rows.push(tds.map((td) => escCsv(td.textContent)).join(","));
+        });
+        if (!rows.length) return false;
+        try {
+          const blob = new Blob([`\uFEFF${rows.join("\r\n")}`], { type: "text/csv;charset=utf-8;" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = fname || "governance-export.csv";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          return true;
+        } catch (_e) {
+          window.__fdaiReportDiag?.("governance", _e);
+          return false;
+        }
+      };
+
       // 1. Delegated CSV export & Copy micro-feedback (1.8s)
       document.addEventListener("click", (ev) => {
         if (!(ev.target instanceof Element)) return;
@@ -112,9 +166,16 @@
           const tblId = expBtn.getAttribute("data-gov-export-table") || "";
           const fname = expBtn.getAttribute("data-gov-export-name") || `${tblId || "governance"}.csv`;
           const tbl = document.getElementById(tblId);
-          if (tbl && window.fdaiV4Table && typeof window.fdaiV4Table.exportCsv === "function") {
-            window.fdaiV4Table.exportCsv(tbl, fname);
-            flashBtn(expBtn, "내보냄 ✓", 1800);
+          if (tbl) {
+            if (typeof window.fdaiExportTableCsv === "function") {
+              window.fdaiExportTableCsv(tbl, fname);
+              flashBtn(expBtn, "내보냄 ✓", 1800);
+            } else if (window.fdaiV4Table && typeof window.fdaiV4Table.exportCsv === "function") {
+              window.fdaiV4Table.exportCsv(tbl, fname);
+              flashBtn(expBtn, "내보냄 ✓", 1800);
+            } else if (exportGovTableCsvFallback(tbl, fname)) {
+              flashBtn(expBtn, "내보냄 ✓", 1800);
+            }
           }
           return;
         }
@@ -122,9 +183,19 @@
         if (cpBtn && cpBtn.closest('.panel-view[data-panel-id]')) {
           const val = cpBtn.getAttribute("data-copy-text") || "";
           if (val) {
-            try { navigator.clipboard?.writeText(val).catch(() => {}); } catch (_e) {}
+            try { navigator.clipboard?.writeText(val).catch((err) => window.__fdaiReportDiag?.("governance", err)); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
             flashBtn(cpBtn, "복사됨 ✓", 1800);
           }
+        }
+        const printBtn = ev.target.closest("[data-gov-print-view]");
+        if (printBtn) {
+          govPrintView(printBtn.getAttribute("data-gov-print-view") || document.title);
+          return;
+        }
+        const focusBtn = ev.target.closest("[data-gov-focus-toggle]");
+        if (focusBtn) {
+          govToggleFocusMode(focusBtn);
+          return;
         }
         // Close open filter popovers when clicking outside
         document.querySelectorAll("details.gov-filter-popover[open]").forEach((det) => {
@@ -177,7 +248,7 @@
         btn.addEventListener("click", () => {
           try {
             window.sessionStorage.setItem("fdai:gov:ontoTab", btn.getAttribute("data-graph-view-btn") || "instance");
-          } catch (_e) {}
+          } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
         });
       });
       try {
@@ -186,13 +257,74 @@
         if (savedTab && savedTab !== "instance" && activeGovernancePanelId() === "ontology") {
           document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-btn="${CSS.escape(savedTab)}"]`)?.click();
         }
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
+
+      // 4. Debounced GitHub repository workbench search input sync (C100-067)
+      const ghSearch = document.querySelector('.panel-view[data-panel-id="github"] [data-wb-search]');
+      if (ghSearch && !ghSearch.dataset.govDebounced) {
+        ghSearch.dataset.govDebounced = "1";
+        ghSearch.addEventListener("input", govDebounce(() => {
+          const q = (ghSearch.value || "").trim().toLowerCase();
+          document.querySelectorAll('.panel-view[data-panel-id="github"] [data-wb-item]').forEach((it) => {
+            it.hidden = Boolean(q && !(it.textContent || "").toLowerCase().includes(q));
+          });
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "github") {
+            window.FdaiUrlState.set({ q: q || null });
+          }
+        }, 220));
+      }
     })();
 
     if (!window.__govPulseWired) {
       window.__govPulseWired = true;
       window.addEventListener("fdai:live-pulse", (ev) => {
         if (ev && ev.detail) handleLivePulse(ev.detail);
+      });
+      let govTrustRefreshTimer = 0;
+      window.addEventListener("fdai:refresh-interval-change", (ev) => {
+        if (govTrustRefreshTimer) {
+          unregisterGovInterval(govTrustRefreshTimer);
+          govTrustRefreshTimer = 0;
+        }
+        const ms = Number(ev?.detail?.ms ?? ev?.detail?.intervalMs ?? 0);
+        if (!Number.isFinite(ms) || ms < 5000) return;
+        govTrustRefreshTimer = registerGovInterval(window.setInterval(() => {
+          if (!isGovernanceLiveMode() || document.hidden) return;
+          if (typeof isGovChatActive === "function" && isGovChatActive()) return;
+          if (activeGovernancePanelId() === "trust-routing") {
+            probeGovernanceApi("trust-routing", true, { fromPulse: true });
+          }
+        }, ms));
+      });
+      window.addEventListener("fdai:timezone-change", (ev) => {
+        window.__govActiveTimezone = ev?.detail?.tz || ev?.detail?.timezone || (window.fdaiTimezone && typeof window.fdaiTimezone.get === "function" ? window.fdaiTimezone.get() : "KST") || "KST";
+        const pid = activeGovernancePanelId();
+        if (pid === "rules" && typeof renderRulesTable === "function") {
+          renderRulesTable();
+        } else if (pid === "trust-routing" && window.__govTrustLastPayload && typeof hydrateLiveTrustRouting === "function") {
+          hydrateLiveTrustRouting(window.__govTrustLastPayload);
+        } else if (pid === "ontology") {
+          if (window.__ontoSelectedNodeObj && typeof updateOntologyInspectorForNode === "function") {
+            updateOntologyInspectorForNode(window.__ontoSelectedNodeObj, { exploreData: window.__ontoExploreLatest || null, isCenter: true });
+          }
+          if (typeof renderLineageInspectorTab === "function") renderLineageInspectorTab();
+        } else if (pid === "scope" && window.__govScopeLastPayload && typeof hydrateLiveScope === "function") {
+          hydrateLiveScope(window.__govScopeLastPayload);
+        } else if (pid === "architecture" && typeof archLastPayload !== "undefined" && archLastPayload && typeof hydrateLiveArchitecture === "function") {
+          hydrateLiveArchitecture(archLastPayload);
+        } else if (pid === "blast-radius" && typeof lastBlastPayload !== "undefined" && lastBlastPayload && typeof hydrateLiveBlastRadius === "function") {
+          hydrateLiveBlastRadius(lastBlastPayload);
+        } else if (pid === "promotion-gates" && typeof window.__govRenderPromoRows === "function") {
+          window.__govRenderPromoRows();
+        } else if (pid === "change-policies" && window.__govChgPolicyLastPayload && typeof hydrateLiveChangePolicies === "function") {
+          hydrateLiveChangePolicies(window.__govChgPolicyLastPayload);
+        } else if (pid === "workflow-builder" && typeof syncWorkflowStudioUi === "function") {
+          syncWorkflowStudioUi(false, true);
+        } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
+          renderGovBlueprints();
+        } else if (pid === "documents" && typeof renderDocsTable === "function") {
+          renderDocsTable();
+        }
       });
     }
     document.addEventListener("click", (ev) => {
@@ -367,7 +499,7 @@
         const copyLinkBtn = ev.target.closest("[data-gov-copy-deeplink]");
         if (copyLinkBtn) {
           const url = location.href;
-          try { navigator.clipboard?.writeText(url).catch(() => {}); } catch (_e) {}
+          try { navigator.clipboard?.writeText(url).catch((err) => window.__fdaiReportDiag?.("governance", err)); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
           const orig = copyLinkBtn.dataset.origLabel || copyLinkBtn.textContent || "";
           copyLinkBtn.dataset.origLabel = orig;
           copyLinkBtn.textContent = "고유 링크 복사됨 ✓";
@@ -384,7 +516,7 @@
           const trig = lastGovDrawerTrigger;
           window.setTimeout(() => {
             if (trig && trig.isConnected && typeof trig.focus === "function") {
-              try { trig.focus(); } catch (_e) {}
+              try { trig.focus(); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
             }
           }, 40);
           return;
@@ -452,7 +584,7 @@
       const selItem = selGetItem();
       applyingGovernanceUrlState = true;
       try {
-        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "promotion-gates": "govPromoSearch", "blast-radius": "blastAffSearch" }[pid];
+        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "promotion-gates": "govPromoSearch", "blast-radius": "blastAffSearch", "automation-blueprints": "govBpSearchInput" }[pid];
         const searchInput = searchId ? document.getElementById(searchId) : null;
         if (searchInput && searchInput.value !== (params.q || "")) {
           searchInput.value = params.q || "";
@@ -478,6 +610,23 @@
             updateArchPath(false);
           } else if (params.view === "topology" || params.view === "topo") {
             switchArchViewMode("topo", false);
+          }
+          const archPanel = document.querySelector('.panel-view[data-panel-id="architecture"]');
+          if (archPanel && typeof archActiveEdgeFilters !== "undefined") {
+            const allLayers = ["traffic", "pe", "peering", "security"];
+            const rawLayers = params.layers ? String(params.layers).trim() : "";
+            const nextSet = rawLayers === "none"
+              ? new Set()
+              : (rawLayers
+                ? new Set(rawLayers.split(",").map((s) => s.trim()).filter((k) => allLayers.includes(k)))
+                : new Set(allLayers));
+            archActiveEdgeFilters.clear();
+            nextSet.forEach((k) => archActiveEdgeFilters.add(k));
+            archPanel.querySelectorAll("[data-svg-edge-filter]").forEach((cb) => {
+              const kind = cb.getAttribute("data-svg-edge-filter") || "";
+              cb.checked = archActiveEdgeFilters.has(kind);
+            });
+            if (typeof applyArchEdgeFilters === "function") applyArchEdgeFilters();
           }
         } else if (pid === "ontology") {
           const aliasMap = { instances: "instance", graph: "knowledge", lineage: "lineage", schema: "schema", semantic: "semantic" };
@@ -569,19 +718,43 @@
           const ahVal = params.aff_hop || "all";
           if (ahSel && ahSel.value !== ahVal) {
             ahSel.value = ahVal;
-            if (typeof window.__govRenderBlastAffectedRows === "function") window.__govRenderBlastAffectedRows();
           }
+          const hiBtn = document.getElementById("blastHighImpactChip");
+          if (hiBtn) {
+            const wantHi = params.high_impact === "1" || params.high_impact === "true";
+            hiBtn.setAttribute("aria-pressed", String(wantHi));
+            hiBtn.classList.toggle("is-active", wantHi);
+          }
+          if (typeof window.__govRenderBlastAffectedRows === "function") window.__govRenderBlastAffectedRows();
+        } else if (pid === "change-policies") {
+          const modeSel = document.getElementById("govChgModeFilter");
+          const wantMode = params.mode || "all";
+          if (modeSel && Array.from(modeSel.options).some((o) => o.value === wantMode)) {
+            modeSel.value = wantMode;
+          }
+          if (typeof renderChangePolicyTemplates === "function") renderChangePolicyTemplates();
         } else if (pid === "trust-routing") {
           const tierVal = params.tier || "all";
           const tBtn = document.querySelector(`#trustTierFilterGroup [data-trust-tier="${CSS.escape(tierVal)}"]`);
           if (tBtn && !tBtn.classList.contains("is-active")) tBtn.click();
+          const pSel = document.getElementById("trustPeriodSelect");
+          const wantPeriod = params.period || "24h";
+          if (pSel && Array.from(pSel.options).some((o) => o.value === wantPeriod) && pSel.value !== wantPeriod) {
+            pSel.value = wantPeriod;
+          }
         } else if (pid === "scope") {
           const saSel = document.getElementById("govScopeActionFilter");
           const saVal = params.scope_action || "all";
           if (saSel && saSel.value !== saVal) {
             saSel.value = saVal;
-            if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
           }
+          const unobsBtn = document.getElementById("scopeUnobservedChip");
+          if (unobsBtn) {
+            const wantUnobs = params.unobserved === "1" || params.unobserved === "true";
+            unobsBtn.setAttribute("aria-pressed", String(wantUnobs));
+            unobsBtn.classList.toggle("is-active", wantUnobs);
+          }
+          if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
         } else if (pid === "promotion-gates") {
           const gsVal = params.gate_state || "all";
           const gsBtn = document.querySelector(`#govPromotionWorkbench [data-promo-filter="${CSS.escape(gsVal)}"]`);
@@ -598,6 +771,13 @@
           if (params.step != null && params.step !== "" && typeof window.__wfStudioApplyStepFromUrl === "function") {
             window.__wfStudioApplyStepFromUrl(Number(params.step));
           }
+        } else if (pid === "automation-blueprints") {
+          const stSel = document.getElementById("govBpStateFilter");
+          const wantSt = params.state || "all";
+          if (stSel && Array.from(stSel.options).some((o) => o.value === wantSt)) {
+            stSel.value = wantSt;
+          }
+          if (typeof renderGovBlueprints === "function") renderGovBlueprints();
         } else if (pid === "knowledge") {
           const ksSel = document.getElementById("govKnowledgeSrcFilter");
           const ksVal = params.k_src || "all";
@@ -1015,7 +1195,7 @@
           const badgeMap = {
             "미측정 (not-measured)": tr("미측정", "Not Measured"),
             "Not measured (not-measured)": tr("미측정", "Not Measured"),
-            "철통방어 (IRONCLAD)": tr("보안 기준 충족", "Security Floor Met"),
+            "보안 기준 충족": tr("보안 기준 충족", "Security Floor Met"),
             "Shadow 모드 · HIL 승인 필수": tr("관찰 전용 · 승인 필수", "Shadow · Approval Required"),
             "Shadow mode · HIL approval required": tr("관찰 전용 · 승인 필수", "Shadow · Approval Required")
           };
@@ -1229,6 +1409,8 @@
           }
         } else if (pid === "documents" && typeof renderDocsTable === "function") {
           renderDocsTable();
+        } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
+          renderGovBlueprints();
         }
         if (typeof polishGovernanceShieldCards === "function") polishGovernanceShieldCards();
       });

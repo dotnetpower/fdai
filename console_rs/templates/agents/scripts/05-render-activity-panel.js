@@ -271,6 +271,7 @@
       }
 
       const groupedTrajs = groupTrajectoriesForDisplay(filteredTrajs);
+      actState.lastRenderedTrajs = filteredTrajs;
       let activeGroup = groupedTrajs.find((g) => g.members.some((m) => m.id === actState.selectedCorr)) || groupedTrajs[0] || null;
       const activeTraj = activeGroup
         ? (activeGroup.members.find((m) => m.id === actState.selectedCorr) || activeGroup.primary)
@@ -349,7 +350,7 @@
               const tr = grp.primary;
               const isSelectedGrp = Boolean(activeGroup && grp.key === activeGroup.key);
               const meta = computeTrajectoryMetrics(tr);
-              const durText = typeof tr.totalMs === "number" ? formatDurationKo(tr.totalMs) : (tr.durationLabel || "—");
+              const durText = typeof tr.totalMs === "number" ? fmtAgentsDurMs(tr.totalMs) : (tr.durationLabel || "—");
               const avatarStack = createEl("span", { className: "ag-tj-avatar-stack", attrs: { "aria-label": meta.agents.join(", ") } });
               meta.agents.slice(0, 4).forEach((agName) => {
                 avatarStack.appendChild(createEl("span", {
@@ -361,6 +362,8 @@
               const kindInfo = classifyTrajectoryKind(tr);
               const compactStatus = compactTrajectoryStatus(tr);
               const startedClock = meta.started ? String(meta.started).split(" ").pop() : "";
+              const latestTs = (tr.steps && tr.steps[0] && (tr.steps[0].timestamp || tr.steps[0].ts || tr.steps[0].timeIso)) || tr.updatedAt || tr.createdAt || "";
+              const timeAttrs = latestTs ? { "data-live-reltime": String(latestTs), title: String(latestTs) } : {};
               const btn = createEl("button", {
                 type: "button",
                 className: `wb-item ag-tj-item${isSelectedGrp ? " is-active" : ""}`,
@@ -382,19 +385,19 @@
                 }
               },
                 createEl("div", { className: "ag-tj-item-head" },
-                  createEl("strong", { text: cleanTitle })
+                  createEl("strong", null, renderHighlightedNode(cleanTitle, actState.q))
                 ),
                 createEl("div", { className: "ag-tj-item-status-row" },
                   createStatusInlineEl(tr.tone, compactStatus),
-                  createEl("span", { text: `${tr.steps.length}단계 · ${durText}` }),
-                  grp.members.length > 1 ? createEl("span", { className: "ag-tj-group-chip", text: `${grp.members.length}건 통합` }) : null
+                  createEl("span", { text: `${fmtAgentsNum(tr.steps.length)}단계 · ${durText}` }),
+                  grp.members.length > 1 ? createEl("span", { className: "ag-tj-group-chip", text: `${fmtAgentsNum(grp.members.length)}건 통합` }) : null
                 ),
                 createEl("div", { className: "ag-tj-item-foot" },
                   createEl("span", { style: "display:inline-flex;align-items:center;gap:6px;min-width:0" },
                     avatarStack,
                     createEl("span", { className: "ag-tj-kind-tag", text: kindInfo.label })
                   ),
-                  createEl("span", { text: startedClock || (meta.modes[0] || "관찰 전용") })
+                  createEl("span", { attrs: timeAttrs, text: startedClock || (meta.modes[0] || "관찰 전용") })
                 )
               );
               frag.appendChild(btn);
@@ -439,9 +442,21 @@
 
           // 1) Hero
           const cleanTitle = cleanTrajectoryTitle(activeTraj);
+          const copyCorrBtn = document.getElementById("actCopyCorrBtn");
+          const traceDirectLink = document.getElementById("actTraceDirectLink");
           if (corrCodeEl) {
             corrCodeEl.textContent = shortRefId(activeTraj.id);
             corrCodeEl.title = activeTraj.id;
+          }
+          if (copyCorrBtn) {
+            copyCorrBtn.hidden = !activeTraj.id;
+            copyCorrBtn.dataset.corrId = activeTraj.id || "";
+          }
+          if (traceDirectLink) {
+            traceDirectLink.hidden = !activeTraj.id;
+            if (activeTraj.id) {
+              traceDirectLink.href = `/evidence/trace?corr=${encodeURIComponent(activeTraj.id)}`;
+            }
           }
           if (titleEl) titleEl.textContent = cleanTitle;
           if (subEl) {
@@ -1061,6 +1076,10 @@
         } else {
           const targetLabel = actState.agent && actState.agent !== "all" ? `${actState.agent} · ` : "";
           if (corrCodeEl) corrCodeEl.textContent = "—";
+          const copyCorrBtnEmpty = document.getElementById("actCopyCorrBtn");
+          const traceDirectLinkEmpty = document.getElementById("actTraceDirectLink");
+          if (copyCorrBtnEmpty) copyCorrBtnEmpty.hidden = true;
+          if (traceDirectLinkEmpty) traceDirectLinkEmpty.hidden = true;
           if (titleEl) {
             titleEl.textContent = !measured
               ? `${targetLabel}활동 원장 미측정`
@@ -1506,6 +1525,67 @@
       } else {
         renderActivityPanel();
       }
+    });
+    document.getElementById("actStatusSelect")?.addEventListener("change", (e) => {
+      actState.status = e.target.value || "all";
+      syncAgentUrlParams({ status: actState.status === "all" ? null : actState.status });
+      actState.visibleLimit = 20;
+      actState.logVisibleLimit = 40;
+      renderActivityPanel();
+    });
+    document.getElementById("actCopyCorrBtn")?.addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      const cid = (btn && btn.dataset && btn.dataset.corrId) || actState.selectedCorr || "";
+      if (!cid) return;
+      copyText(cid, "추적 ID", btn);
+    });
+    document.getElementById("actTrajExportCsvBtn")?.addEventListener("click", (ev) => {
+      const list = actState.lastRenderedTrajs || TRAJECTORIES || [];
+      const rows = list.map((tr) => {
+        const meta = computeTrajectoryMetrics(tr);
+        return [
+          tr.id || "",
+          cleanTrajectoryTitle(tr),
+          tr.status || "",
+          (meta.agents || []).join(" -> "),
+          String((tr.steps && tr.steps.length) || 0),
+          meta.started || ""
+        ];
+      });
+      exportCsvSafe("fdai-agent-trajectories.csv", ["추적 ID", "작업 흐름", "상태", "참여 에이전트", "단계 수", "시작 시각"], rows);
+      flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
+      showLocalToast(`에이전트 작업 흐름 ${rows.length}건을 CSV로 내보냈습니다.`);
+    });
+    document.getElementById("actTrajExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const list = (actState.lastRenderedTrajs || TRAJECTORIES || []).map((tr) => {
+        const meta = computeTrajectoryMetrics(tr);
+        return {
+          trace_id: tr.id || "",
+          title: cleanTrajectoryTitle(tr),
+          status: tr.status || "",
+          agents: meta.agents || [],
+          steps: (tr.steps && tr.steps.length) || 0,
+          started: meta.started || ""
+        };
+      });
+      exportJsonlSafe("fdai-agent-trajectories.jsonl", list);
+      pushAgentsActivity("activity.export.jsonl", `${list.length}건`);
+      flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
+      showLocalToast(`에이전트 작업 흐름 ${list.length}건을 JSONL로 내보냈습니다.`);
+    });
+    document.getElementById("actChecklistBtn")?.addEventListener("click", (ev) => {
+      const cur = (TRAJECTORIES || []).find((t) => t.id === actState.selectedCorr) || (actState.lastRenderedTrajs && actState.lastRenderedTrajs[0]) || null;
+      if (!cur) {
+        showLocalToast("체크리스트에 추가할 작업 흐름이 선택되지 않았습니다.");
+        return;
+      }
+      const meta = computeTrajectoryMetrics(cur);
+      const durText = typeof cur.totalMs === "number" ? fmtAgentsDurMs(cur.totalMs) : (cur.durationLabel || "—");
+      addAgentsChecklistItem(
+        `[작업 이력] ${cleanTrajectoryTitle(cur)} 점검`,
+        `추적 ID: ${cur.id} · 상태: ${cur.status || "—"} · 소요: ${durText} · 참여: ${(meta.agents || []).join(" → ")}`,
+        ev.currentTarget
+      );
     });
     document.getElementById("actCorrSelect")?.addEventListener("change", (e) => {
       actState.corrFilter = e.target.value || "all";

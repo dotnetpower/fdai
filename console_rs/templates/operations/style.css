@@ -1274,8 +1274,8 @@
     .ops-facet-3col > .facet-rail {
       min-width: 0;
       min-height: 0;
-      max-height: calc(100vh - 160px);
-      overflow-y: auto;
+      max-height: none;
+      overflow-y: visible;
     }
     .ops-facet-3col > .facet-main {
       min-width: 0;
@@ -1545,6 +1545,25 @@
       opacity: 0.78;
     }
     .cs-source-code { color: var(--cs-text); overflow-wrap: normal; }
+    #csInspectorPane[data-float-inspector="panel"].is-float-open {
+      width: min(1040px, 78vw) !important;
+      max-width: 100vw !important;
+      box-sizing: border-box;
+    }
+    #csInspectorPane .cs-source-loading {
+      min-height: 160px;
+      padding: 16px;
+      border-radius: 6px;
+      background: repeating-linear-gradient(var(--cs-bg) 0 16px, var(--cs-shade) 16px 32px);
+    }
+    #csInspectorPane .cs-workbench-code { font-size: 13px; }
+    body:has(#csInspectorPane.is-float-open.is-pin-docked) {
+      --drawer-dock-w: min(1040px, 78vw);
+    }
+    @media (max-width: 700px) {
+      #csInspectorPane[data-float-inspector="panel"].is-float-open { width: 100vw !important; }
+      #csInspectorPane .cs-btn { min-height: 44px; }
+    }
     .cs-step-list {
       margin: 0;
       padding: 0;
@@ -2139,6 +2158,123 @@
       border-left: 0;
       border-right: 0;
       border-bottom: 0;
+    }
+
+    /* Wave 2 W2-041: Compact density optimization for operations tables & inbox rows (>= 12px) */
+    .console-app[data-density="compact"] .panel-view .cs-table th,
+    .console-app[data-density="compact"] .panel-view .cs-table td,
+    .console-app[data-density="compact"] .panel-view .ops-matrix-table th,
+    .console-app[data-density="compact"] .panel-view .ops-matrix-table td {
+      padding: 6px 8px;
+      line-height: 1.35;
+    }
+    .console-app[data-density="compact"] .wb-3pane[data-ops-wb] .wb-item {
+      padding: 7px 10px;
+      gap: 3px;
+    }
+    .console-app[data-density="compact"] .ops-tile {
+      padding: 9px 11px;
+      gap: 5px;
+    }
+    .console-app[data-density="compact"] .ops-coverage-strip,
+    .console-app[data-density="compact"] .ops-inline-bar {
+      padding: 7px 11px;
+      gap: 6px 10px;
+    }
+    .console-app[data-density="compact"] .insp-card {
+      padding: 10px 12px;
+      gap: 6px;
+    }
+
+    /* Wave 3 W3-041: Highlight mark, dark-mode contrast & mobile (<640px) toolbar/inspector polish */
+    .ops-hl-mark {
+      background: color-mix(in srgb, var(--sig-sre) 22%, transparent);
+      color: var(--cs-text);
+      border-radius: 2px;
+      padding: 0 2px;
+    }
+    :root[data-theme="dark"] .ops-hl-mark {
+      background: color-mix(in srgb, var(--sig-sre) 36%, transparent);
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] .ops-muted,
+    :root[data-theme="dark"] .ops-tile-tier-txt {
+      color: var(--cs-text-soft);
+    }
+    :root[data-theme="dark"] .panel-view .cs-table tbody tr:hover {
+      background: color-mix(in srgb, var(--cs-text) 6%, transparent);
+    }
+    @media (max-width: 640px) {
+      .ops-coverage-strip,
+      .ops-inline-bar,
+      .ops-panel-toolbar {
+        padding: 8px 10px;
+        gap: 6px;
+      }
+      .ops-panel-toolbar .search-wrap,
+      .ops-inline-bar .search-wrap {
+        width: 100%;
+        min-width: 0 !important;
+      }
+      .ops-inspector,
+      .wb-col-inspector {
+        padding: 10px;
+      }
+      .panel-view .toolbar-inline {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+    }
+
+    /* Wave 5 W5-041: Focus mode full-width inbox & table optimization */
+    .console-app[data-focus-mode="1"] .content-wrap {
+      max-width: 100%;
+    }
+    .console-app[data-focus-mode="1"] .wb-3pane[data-ops-wb] {
+      grid-template-columns: 300px minmax(0, 1fr);
+    }
+    .console-app[data-focus-mode="1"] .ops-facet-3col {
+      grid-template-columns: 220px minmax(0, 1fr);
+    }
+    .console-app[data-focus-mode="1"] .ops-tile-wall {
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    }
+
+    /* Wave 6 W6-036/W6-041: High-contrast borders, text & code diff readability */
+    :root[data-contrast="high"] .panel-view .surface-card,
+    :root[data-contrast="high"] .ops-coverage-strip,
+    :root[data-contrast="high"] .ops-inline-bar,
+    :root[data-contrast="high"] .ops-tile,
+    :root[data-contrast="high"] .insp-card,
+    :root[data-contrast="high"] .wb-3pane[data-ops-wb] .wb-item {
+      border-color: var(--cs-text);
+    }
+    :root[data-contrast="high"] .ops-muted,
+    :root[data-contrast="high"] .ops-tile-tier-txt,
+    :root[data-contrast="high"] .card-desc {
+      color: var(--cs-text);
+    }
+    :root[data-contrast="high"] .diff-line-add {
+      background: color-mix(in srgb, var(--sig-live) 24%, transparent);
+      color: var(--cs-text);
+      font-weight: 600;
+    }
+    :root[data-contrast="high"] .diff-line-del {
+      background: color-mix(in srgb, var(--sig-sec) 24%, transparent);
+      color: var(--cs-text);
+      font-weight: 600;
+    }
+
+    /* Wave 7 W7-041: War-room sticky header & inbox column offset alignment */
+    .console-app[data-war-room="1"] .wb-3pane[data-ops-wb] > .wb-col-list {
+      top: 52px;
+      max-height: calc(100vh - 196px);
+    }
+    .console-app[data-war-room="1"] .ops-coverage-strip {
+      position: sticky;
+      top: 44px;
+      z-index: 6;
+    }
     }
     .ops-safeguard-item {
       border: 0;

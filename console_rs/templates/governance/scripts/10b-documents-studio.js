@@ -794,7 +794,7 @@
 
         const contentWrap = mkEl("div", { style: "display:flex;align-items:flex-start;gap:6px;min-width:0" });
         if (blk.type === "todo") {
-          const chk = mkEl("input", { type: "checkbox", style: "margin-top:8px" });
+          const chk = mkEl("input", { type: "checkbox", style: "margin-top:8px", "aria-label": docT("할 일 완료 여부", "Toggle task completion") });
           chk.checked = Boolean(blk.checked);
           chk.addEventListener("change", () => { blk.checked = chk.checked; });
           contentWrap.appendChild(chk);

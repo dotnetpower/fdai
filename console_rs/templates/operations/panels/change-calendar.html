@@ -1,4 +1,4 @@
-          <section class="panel-view" data-panel-id="change-calendar" data-hub-root="provision" data-panel-title="변경 캘린더 · 프리즈" data-panel-summary="유지보수(Maintenance) · 동결(Freeze) · 차단(Blackout) 창, 온톨로지 리소스 충돌 및 미승인 외부 변경(Unauthorized Change) 탐지" hidden>
+          <section class="panel-view" data-panel-id="change-calendar" data-hub-root="change-requests" data-panel-title="변경 캘린더 · 프리즈" data-panel-summary="유지보수(Maintenance) · 동결(Freeze) · 차단(Blackout) 창, 온톨로지 리소스 충돌 및 미승인 외부 변경(Unauthorized Change) 탐지" hidden>
             <section class="split-2to1" aria-label="변경 캘린더 및 미승인 변경 탐지">
               <div class="surface-card">
                 <div class="card-head">
@@ -6,7 +6,10 @@
                     <h3 class="card-title">변경 캘린더 · Freeze / Blackout 창</h3>
                     <p class="card-sub">예정 변경과 Freeze/Blackout 창, 진행 중 Sev1/Sev2 인시던트(Active Incident Hold)를 단일 타임라인에서 교차 검증합니다.</p>
                   </div>
-                  <span class="cs-badge tone-neutral" id="chgCalStatusBadge"><span class="cs-dot"></span>미측정 대기</span>
+                  <div class="toolbar-inline">
+                    <span class="cs-badge tone-neutral" id="chgConflictSummaryBadge" aria-live="polite"><span class="cs-dot"></span>충돌 0건</span>
+                    <span class="cs-badge tone-neutral" id="chgCalStatusBadge"><span class="cs-dot"></span>미측정 대기</span>
+                  </div>
                 </div>
                 <div id="chgCalWindowsBody" style="display:grid;gap:8px;margin-top:8px;">
                   <div class="insp-card">

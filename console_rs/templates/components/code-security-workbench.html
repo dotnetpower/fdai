@@ -1,0 +1,139 @@
+<style>
+/* @include: components/code-security-workbench.css */
+</style>
+<section aria-label="Code security review workbench specimen">
+  <h3>CodeContextViewer · Inline Review Comment · Suggested Changeset Diff</h3>
+  <p>Sample only. Commit-pinned numbered source, inline code-chip review commentary, and dual-gutter suggested changeset diff. Guidance is read-only and never modifies repositories directly.</p>
+  <div data-code-security-specimen></div>
+</section>
+<section aria-label="Supply chain SBOM workbench specimen" style="margin-top:24px">
+  <h3>SupplyChainSbomWorkbench · CycloneDX · VEX · Workload Traceback</h3>
+  <p>Sample only. Compact 5-column SBOM triage table with interactive KPI filters, deduplicated CVEs, and slide-over Azure workload traceback drawer.</p>
+  <div data-sbom-workbench-specimen></div>
+</section>
+<script defer src="/assets/fdai-code-highlight.js"></script>
+<script>
+/* @include: components/code-security-workbench.js */
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll("[data-code-security-specimen]").forEach((host) => {
+    const sampleCtx = {
+      file_path: "src/ui/preview.js",
+      commit_sha: "a".repeat(40),
+      context_source: "git-blob",
+      highlight_start: 141,
+      highlight_end: 141,
+      lines: [
+        { number: 139, text: "function renderPreview(el, personaName) {" },
+        { number: 140, text: "  const label = String(personaName || 'default');" },
+        { number: 141, text: "  el.setHTMLUnsafe(`<strong>${label}</strong>`);" },
+        { number: 142, text: "  return el;" },
+        { number: 143, text: "}" },
+      ],
+    };
+    const sampleSteps = [
+      { kind: "source", path: "src/api/input.js", line: 18, message: "[source:http] req.query.persona" },
+      { kind: "step", path: "src/ui/preview.js", line: 140, message: "[flow:def_use] const label = String(personaName || 'default');" },
+      { kind: "sink", path: "src/ui/preview.js", line: 141, message: "[sink:dom] el.setHTMLUnsafe(`<strong>${label}</strong>`);" },
+    ];
+    const sampleCur = {
+      id: "CS-SAMPLE-CWE79",
+      ruleId: "fdai.js.inner-html",
+      weaknessClass: "cross_site_scripting",
+      cweIds: ["CWE-79"],
+      filePath: "src/ui/preview.js",
+      startLine: 141,
+      lang: "JavaScript",
+      producers: ["fdai-rust-sast"],
+      sev: "high",
+      sevLabel: "높음",
+      prio: "P1",
+      fixGroupId: "FG-014",
+      time: "10:30:00",
+      flowSteps: sampleSteps,
+    };
+    const sampleFlow = window.fdaiCodeSecurityUI.flowTimeline(sampleSteps, {
+      findingKind: "sast",
+      primaryFile: "src/ui/preview.js",
+      primaryLine: 141,
+      interactive: true,
+      initialOpenSteps: [0],
+      preloadedSteps: {
+        0: {
+          file_path: "src/api/input.js",
+          context_source: "git-blob",
+          highlight_start: 18,
+          highlight_end: 18,
+          lines: [
+            { number: 16, text: "export function parsePersonaRequest(req) {" },
+            { number: 17, text: "  // untrusted query parameter" },
+            { number: 18, text: "  return req.query.persona;" },
+            { number: 19, text: "}" },
+          ],
+        },
+      },
+    });
+    const comment = window.fdaiCodeSecurityUI.reviewCommentCard(sampleCur, sampleCtx, { extraNodes: [sampleFlow] });
+    host.append(
+      window.fdaiCodeSecurityUI.sourceViewer(sampleCtx, { language: "JavaScript", inlineComment: comment })
+    );
+  });
+
+  document.querySelectorAll("[data-sbom-workbench-specimen]").forEach((host) => {
+    host.append(
+      window.fdaiCodeSecurityUI.supplyChainWorkbench({
+        count: 3,
+        affected_count: 1,
+        forbidden_license_count: 0,
+        components: [
+          {
+            name: "vite",
+            version: "6.4.4",
+            ecosystem: "npm",
+            repo_id: "sample-console",
+            purl: "pkg:npm/vite@6.4.4",
+            direct: true,
+            license_spdx: "MIT",
+            license_forbidden: false,
+            vex_status: "affected",
+            vulnerability_ids: ["CVE-2026-118662", "CVE-2026-118662"],
+            deployed_workloads: [
+              "ca-sample-console (compute.container-app)",
+              "aks-sample-prod (kubernetes-cluster)",
+              "vm-sample-worker (compute.vm)",
+            ],
+            observed_at: "2026-12-01T01:12:01Z",
+          },
+          {
+            name: "vite",
+            version: "8.1.6",
+            ecosystem: "npm",
+            repo_id: "sample-console",
+            purl: "pkg:npm/vite@8.1.6",
+            direct: true,
+            license_spdx: "MIT",
+            license_forbidden: false,
+            vex_status: "not_affected",
+            vulnerability_ids: [],
+            deployed_workloads: ["ca-sample-console (compute.container-app)"],
+            observed_at: "2026-12-01T01:12:01Z",
+          },
+          {
+            name: "serde",
+            version: "1.0.219",
+            ecosystem: "cargo",
+            repo_id: "sample-core",
+            purl: "pkg:cargo/serde@1.0.219",
+            direct: true,
+            license_spdx: "Apache-2.0",
+            license_forbidden: false,
+            vex_status: "not_affected",
+            vulnerability_ids: [],
+            deployed_workloads: [],
+            observed_at: "2026-12-01T01:12:01Z",
+          },
+        ],
+      })
+    );
+  });
+});
+</script>

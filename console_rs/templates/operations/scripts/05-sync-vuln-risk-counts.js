@@ -9,10 +9,10 @@
         not_deployed: VR_ITEMS.filter((x) => x.exposure === "not_deployed").length,
       };
       const tierLabels = {
-        all: `전체 계층 (${VR_ITEMS.length})`,
-        confirmed: `① 확정 취약점 · CVE/KEV (${confCnt})`,
-        latent: `② 잠재 취약점 · 공격 경로 (${latCnt})`,
-        predictive: `③ 미지 취약점 예측 · 가설 (${predCnt})`,
+        all: `전체 계층 (${opsFormatNumber(VR_ITEMS.length)})`,
+        confirmed: `① 확정 취약점 · CVE/KEV (${opsFormatNumber(confCnt)})`,
+        latent: `② 잠재 취약점 · 공격 경로 (${opsFormatNumber(latCnt)})`,
+        predictive: `③ 미지 취약점 예측 · 가설 (${opsFormatNumber(predCnt)})`,
       };
       document.querySelectorAll("[data-vr-tier]").forEach((b) => {
         const k = b.getAttribute("data-vr-tier") || "all";
@@ -26,8 +26,8 @@
         }
       });
       const covEl = document.getElementById("vrCoverageItems");
-      if (covEl && isLiveDataMode()) {
-        if (!hydratedPanels.has("vulnerability-risk") && !hydratedPanels.has("code-security") && !VR_ITEMS.length) {
+      if (covEl) {
+        if (isLiveDataMode() && !hydratedPanels.has("vulnerability-risk") && !hydratedPanels.has("code-security") && !VR_ITEMS.length) {
           covEl.replaceChildren(
             mkBadge("neutral", "확정 취약점 미측정", true),
             mkBadge("neutral", "잠재 취약점 미측정", true),
@@ -36,9 +36,9 @@
           );
         } else {
           covEl.replaceChildren(
-            mkBadge("sec", `확정 취약점 ${confCnt}건 (PostgreSQL 실측)`, true),
-            mkBadge("sre", `잠재 취약점 ${latCnt}건 (의존성·경로)`, true),
-            mkBadge("human", `실시간 분석 신호 ${predCnt}건 (상관 ≠ 확정)`, true),
+            mkBadge("sec", `확정 취약점 ${opsFormatNumber(confCnt)}건 (${isLiveDataMode() ? "PostgreSQL 실측" : "CVE·KEV"})`, true),
+            mkBadge("sre", `잠재 취약점 ${opsFormatNumber(latCnt)}건 (의존성·경로)`, true),
+            mkBadge("human", `미지 취약점 예측 ${opsFormatNumber(predCnt)}건 (상관 ≠ 확정)`, true),
             mkBadge("neutral", "미스캔 항목 0건 안전 대체 금지", true)
           );
         }
@@ -78,7 +78,32 @@
         domEl(
           "div",
           { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "공격 경로 · 신호 연쇄 (Hops)" }),
+          domEl(
+            "div",
+            { className: "ops-tile-head" },
+            domEl("div", { className: "insp-title", style: "margin:0", text: "공격 경로 · 신호 연쇄 (Hops)" }),
+            domEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              text: "공격 경로 JSON 복사",
+              attrs: { "data-no-float-open": "true" },
+              on: {
+                click: (ev) => opsCopyJson({
+                  id: cur.id,
+                  tier: cur.tier,
+                  tier_label: cur.tierLabel,
+                  title: cur.humanTitle || cur.title,
+                  resource: cur.resource,
+                  exposure: cur.exposure,
+                  confidence: cur.conf,
+                  hops: cur.hops || [],
+                  evidence: cur.evidence,
+                  limitation: cur.limitation,
+                  time: cur.time,
+                }, "공격 경로 JSON", ev.currentTarget),
+              },
+            })
+          ),
           ...(cur.hops || []).map((h, i) => mkKv(`${i + 1}단계`, h))
         ),
         domEl(
@@ -91,17 +116,31 @@
             href: buildPanelItemUrl(cur.nextAction || "code-security", cur.rawTargetId || cur.id),
             text: cur.nextLabel || "상세 화면 열기 →",
           }),
-          domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "이 위험 항목 AI 채팅 질의 →", on: { click: () => openChatWithPrompt(`${cur.id} · ${cur.title} 위험 항목의 근거와 안전한 대응 초안을 검토해 줘.`) } })
+          domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "이 위험 항목 AI 채팅 질의 →", on: { click: () => openChatWithPrompt(`${cur.id} · ${cur.title} 위험 항목의 근거와 안전한 대응 초안을 검토해 줘.`) } }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "체크리스트 추가",
+            attrs: { "data-no-float-open": "true" },
+            on: {
+              click: (ev) => opsAddChecklist(
+                `[취약점 ${cur.id}] ${cur.humanTitle || cur.title} (${cur.resource})`,
+                { panel: "vulnerability-risk", entityId: cur.id, tier: cur.tier },
+                ev.currentTarget
+              ),
+            },
+          })
         ),
         mkTechDetails([
           ["항목 ID", cur.id],
           ["원본 대상", cur.resource],
           ["근거 등급 코드", cur.conf],
-          ["관측 시각", cur.time],
+          ["관측 시각", opsFormatTime(cur.time)],
         ])
       );
     }
     let vrPage = 1;
+    let vrKevOnly = false;
     const VR_PAGE_SIZE = 15;
     function renderVulnRisk() {
       syncVulnRiskCounts();
@@ -112,13 +151,14 @@
       if (!tbody || !insp) return;
       const q = vrQuery.trim().toLowerCase();
       const vrResetBtn = document.getElementById("vrResetFiltersBtn");
-      if (vrResetBtn) vrResetBtn.hidden = vrTier === "all" && vrExp === "all" && vrConf === "all" && !q;
+      if (vrResetBtn) vrResetBtn.hidden = vrTier === "all" && vrExp === "all" && vrConf === "all" && !vrKevOnly && !q;
       const rows = VR_ITEMS.filter((it) => {
         const tOk = vrTier === "all" || it.tier === vrTier;
         const eOk = vrExp === "all" || it.exposure === vrExp;
         const cOk = vrConf === "all" || it.conf === vrConf;
+        const kevOk = !vrKevOnly || Boolean(it.knownExploited) || (it.tier === "confirmed" && /kev|악용/i.test(`${it.tierLabel || ""} ${it.title || ""} ${it.evidence || ""}`));
         const qOk = !q || `${it.id} ${it.title} ${it.resource} ${it.tierLabel} ${it.confLabel}`.toLowerCase().includes(q);
-        return tOk && eOk && cOk && qOk && matchesOpsQuery("vulnerability-risk", it);
+        return tOk && eOk && cOk && kevOk && qOk && matchesOpsQuery("vulnerability-risk", it);
       });
       if (!rows.length) {
         if (sum) sum.textContent = `표시 0 / 전체 ${VR_ITEMS.length}건 · 필터 조건을 조정하거나 검색어를 초기화하세요.`;
@@ -241,9 +281,32 @@
     const vrClear = document.getElementById("vrSearchClear");
     const vrSearchDebounced = opsDebounce(() => renderVulnRisk(), 220);
     vrSearch?.addEventListener("input", () => { vrQuery = vrSearch.value || ""; vrPage = 1; if (vrClear) vrClear.hidden = !vrQuery; vrSearchDebounced(); });
+    vrSearch?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        vrSearch.value = "";
+        vrQuery = "";
+        vrPage = 1;
+        if (vrClear) vrClear.hidden = true;
+        renderVulnRisk();
+      }
+    });
     vrClear?.addEventListener("click", () => { if (vrSearch) vrSearch.value = ""; vrQuery = ""; vrPage = 1; vrClear.hidden = true; renderVulnRisk(); });
+    document.getElementById("vrKevOnlyBtn")?.addEventListener("click", (ev) => {
+      vrKevOnly = !vrKevOnly;
+      vrPage = 1;
+      const btn = ev.currentTarget;
+      if (btn instanceof HTMLElement) {
+        btn.classList.toggle("is-active", vrKevOnly);
+        btn.setAttribute("aria-pressed", String(vrKevOnly));
+        btn.setAttribute("data-vr-kev-only", String(vrKevOnly));
+      }
+      renderVulnRisk();
+    });
     document.getElementById("vrResetFiltersBtn")?.addEventListener("click", () => {
-      vrTier = "all"; vrExp = "all"; vrConf = "all"; vrQuery = ""; vrPage = 1;
+      vrTier = "all"; vrExp = "all"; vrConf = "all"; vrKevOnly = false; vrQuery = ""; vrPage = 1;
+      const kevBtn = document.getElementById("vrKevOnlyBtn");
+      if (kevBtn) { kevBtn.classList.remove("is-active"); kevBtn.setAttribute("aria-pressed", "false"); kevBtn.setAttribute("data-vr-kev-only", "false"); }
       if (vrSearch) vrSearch.value = "";
       if (vrClear) vrClear.hidden = true;
       document.querySelectorAll("[data-vr-tier]").forEach((x) => { const on = x.getAttribute("data-vr-tier") === "all"; x.classList.toggle("is-active", on); x.setAttribute("aria-selected", String(on)); });
@@ -252,21 +315,72 @@
       renderVulnRisk();
       showToast("취약점·위험 예측 필터를 초기화했습니다.");
     });
+    document.getElementById("vrBriefBtn")?.addEventListener("click", (ev) => {
+      const confCnt = VR_ITEMS.filter((x) => x.tier === "confirmed").length;
+      const latCnt = VR_ITEMS.filter((x) => x.tier === "latent").length;
+      const predCnt = VR_ITEMS.filter((x) => x.tier === "predictive").length;
+      opsExportBrief(
+        "FDAI 취약점 · 위험 예측 브리핑",
+        [
+          `- 전체: ${opsFormatNumber(VR_ITEMS.length)}건 (확정 ${opsFormatNumber(confCnt)} · 잠재 ${opsFormatNumber(latCnt)} · 예측 ${opsFormatNumber(predCnt)})`,
+          ...VR_ITEMS.slice(0, 10).map((it) => `- **${it.id}** [${it.tierLabel}] ${it.humanTitle || it.title} (${it.resource})`),
+        ],
+        ev.currentTarget
+      );
+    });
     document.getElementById("vrExportCsvBtn")?.addEventListener("click", (ev) => {
       const tbl = document.getElementById("vrTable");
-      if (tbl && window.fdaiV4Table?.exportCsv) {
-        window.fdaiV4Table.exportCsv(tbl, "fdai-vulnerability-risk.csv");
+      if (tbl) {
+        opsExportTableCsv(tbl, "fdai-vulnerability-risk.csv");
         flashBtnFeedback(ev.currentTarget, "내보냄 ✓", 1800);
         showToast("현재 표시된 취약점·위험 예측 목록을 CSV로 내보냈습니다.");
       }
     });
+    document.getElementById("vrExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const q = vrQuery.trim().toLowerCase();
+      const rows = VR_ITEMS.filter((it) => {
+        const tOk = vrTier === "all" || it.tier === vrTier;
+        const eOk = vrExp === "all" || it.exposure === vrExp;
+        const cOk = vrConf === "all" || it.conf === vrConf;
+        const kevOk = !vrKevOnly || Boolean(it.knownExploited) || (it.tier === "confirmed" && /kev|악용/i.test(`${it.tierLabel || ""} ${it.title || ""} ${it.evidence || ""}`));
+        const qOk = !q || `${it.id} ${it.title} ${it.resource} ${it.tierLabel} ${it.confLabel}`.toLowerCase().includes(q);
+        return tOk && eOk && cOk && kevOk && qOk && matchesOpsQuery("vulnerability-risk", it);
+      });
+      opsExportJsonl(rows, "fdai-vulnerability-risk.jsonl", ev.currentTarget);
+    });
+    document.getElementById("vrTierTabs")?.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+      const tabs = Array.from(document.querySelectorAll("#vrTierTabs [data-vr-tier]"));
+      if (!tabs.length) return;
+      const curIdx = Math.max(0, tabs.indexOf(document.activeElement));
+      e.preventDefault();
+      const nextIdx = e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? tabs.length - 1
+          : (curIdx + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      const nextTab = tabs[nextIdx];
+      if (nextTab instanceof HTMLElement) {
+        nextTab.focus();
+        nextTab.click();
+      }
+    });
     document.getElementById("blExportCsvBtn")?.addEventListener("click", (ev) => {
       const tbl = document.getElementById("blTable");
-      if (tbl && window.fdaiV4Table?.exportCsv) {
-        window.fdaiV4Table.exportCsv(tbl, "fdai-configuration-baselines.csv");
+      if (tbl) {
+        opsExportTableCsv(tbl, "fdai-configuration-baselines.csv");
         flashBtnFeedback(ev.currentTarget, "내보냄 ✓", 1800);
         showToast("현재 표시된 설정 기준선 목록을 CSV로 내보냈습니다.");
       }
+    });
+    document.getElementById("blExportJsonlBtn")?.addEventListener("click", (ev) => {
+      const bq = blQuery.trim().toLowerCase();
+      const rows = BASELINES.filter((b) => {
+        const fOk = blFilter === "all" || b.tone === blFilter;
+        const qOk = !bq || `${b.id} ${b.humanTitle || ""} ${b.ver || ""} ${b.label || ""} ${b.note || ""}`.toLowerCase().includes(bq);
+        return fOk && qOk && matchesOpsQuery("configuration-baselines", b);
+      });
+      opsExportJsonl(rows, "fdai-configuration-baselines.jsonl", ev.currentTarget);
     });
     /* deferred via registerPanelRenderer("vulnerability-risk") (Wave 4 R040) */
 
@@ -318,19 +432,90 @@
         );
         return;
       }
+      const copyDiffBtn = domEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        text: "Diff 복사",
+        attrs: { "data-no-float-open": "true" },
+        on: {
+          click: async (ev) => {
+            const diffText = [
+              `# ${cur.humanTitle || cur.id} (${cur.label})`,
+              `--- Before (${cur.ver || "baseline"})`,
+              String(cur.before || ""),
+              "+++ After (Observed)",
+              String(cur.after || ""),
+            ].join("\n");
+            try {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(diffText);
+              }
+              flashBtnFeedback(ev.currentTarget, "복사됨 ✓", 1600);
+              showToast("설정 기준선 드리프트 Diff를 클립보드에 복사했습니다.");
+            } catch (_e) {
+              window.__fdaiReportDiag?.("operations", _e);
+            }
+          },
+        },
+      });
+      const copyBaselineJsonBtn = domEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        text: "요약 JSON 복사",
+        attrs: { "data-no-float-open": "true" },
+        on: {
+          click: (ev) => opsCopyJson({
+            id: cur.id,
+            title: cur.humanTitle || cur.id,
+            version: cur.ver,
+            verdict: cur.label,
+            drift_count: cur.count,
+            observed_at: cur.time,
+            note: cur.note,
+            before: cur.before,
+            after: cur.after,
+          }, "설정 기준선 드리프트 요약 JSON", ev.currentTarget),
+        },
+      });
+      const snapBaselineBtn = domEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        text: "메모장에 스냅샷 추가",
+        attrs: { "data-no-float-open": "true" },
+        on: {
+          click: (ev) => opsAppendScratchpad(
+            `기준선 이탈 ${cur.humanTitle || cur.id}`,
+            `판정: ${cur.label} | 변경: ${cur.count} | 버전: ${cur.ver}\n메모: ${cur.note || ""}`,
+            ev.currentTarget
+          ),
+        },
+      });
+      const chkBaselineBtn = domEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        text: "체크리스트 추가",
+        attrs: { "data-no-float-open": "true" },
+        on: {
+          click: (ev) => opsAddChecklist(
+            `[기준선 복구] ${cur.humanTitle || cur.id} (${cur.label} · ${cur.count})`,
+            { panel: "configuration-baselines", entityId: cur.id },
+            ev.currentTarget
+          ),
+        },
+      });
       replaceInspectorBody(
         insp,
         domEl(
           "div",
           { className: "insp-card" },
-          domEl("div", { className: "ops-tile-head" }, domEl("span", { className: "ops-inline-flex" }, mkIcon(cur.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { text: cur.humanTitle || cur.id })), domEl("div", { className: "toolbar-inline" }, mkBadge(cur.tone, cur.label, false), mkCopyLinkBtn("configuration-baselines", cur.id)))
+          domEl("div", { className: "ops-tile-head" }, domEl("span", { className: "ops-inline-flex" }, mkIcon(cur.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { text: cur.humanTitle || cur.id })), domEl("div", { className: "toolbar-inline" }, mkBadge(cur.tone, cur.label, false), copyDiffBtn, copyBaselineJsonBtn, snapBaselineBtn, chkBaselineBtn, mkCopyLinkBtn("configuration-baselines", cur.id)))
         ),
         mkSummaryCard(cur.note),
         mkKvGrid([
           ["평가 판정", cur.label],
           ["변경 건수", cur.count],
           ["기준 세대", cur.ver],
-          ["평가 시각", cur.time],
+          ["평가 시각", opsFormatTime(cur.time)],
         ]),
         domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", "기준선 (Before)")),
         domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", "현재 관측 (After)")),
@@ -343,14 +528,26 @@
       );
     }
     let blPage = 1;
+    let blQuery = "";
     const BL_PAGE_SIZE = 15;
     function renderBaselines() {
       syncBaselineCounts();
+      opsAttachColumnPicker(document.getElementById("blTable"), document.getElementById("blColPickerHost"), "ops-baselines");
       const tbody = document.getElementById("blTableBody");
       const insp = document.getElementById("blInspectorPane");
       const pagerHost = document.getElementById("blTablePager");
       if (!tbody || !insp) return;
-      const rows = BASELINES.filter((b) => (blFilter === "all" || b.tone === blFilter) && matchesOpsQuery("configuration-baselines", b));
+      const bq = blQuery.trim().toLowerCase();
+      const blSummaryEl = document.getElementById("blActiveFilterSummary");
+      if (blSummaryEl) {
+        const filterLbl = { all: "전체", sec: "보안 이탈", sre: "운영 이탈", live: "기준 일치" }[blFilter] || blFilter;
+        blSummaryEl.textContent = bq ? `필터: ${filterLbl} · 검색 '${blQuery.trim()}'` : `필터: ${filterLbl}`;
+      }
+      const rows = BASELINES.filter((b) => {
+        const fOk = blFilter === "all" || b.tone === blFilter;
+        const qOk = !bq || `${b.id} ${b.humanTitle || ""} ${b.ver || ""} ${b.label || ""} ${b.note || ""}`.toLowerCase().includes(bq);
+        return fOk && qOk && matchesOpsQuery("configuration-baselines", b);
+      });
       if (!rows.length) {
         if (pagerHost) pagerHost.replaceChildren();
         tbody.replaceChildren(
@@ -410,11 +607,11 @@
                 },
               },
             },
-            domEl("td", null, domEl("span", { className: "ops-inline-flex" }, mkIcon(b.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { className: "ops-mono", text: b.id, attrs: { title: b.humanTitle || b.id } }))),
+            domEl("td", null, domEl("span", { className: "ops-inline-flex" }, mkIcon(b.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { className: "ops-mono", attrs: { title: b.humanTitle || b.id } }, opsHighlightNode(b.id, blQuery)))),
             domEl("td", { className: "ops-mono", text: b.ver }),
             domEl("td", null, mkStatusInline(b.tone, b.label, true)),
             domEl("td", { className: "ops-mono", text: b.count }),
-            domEl("td", { className: "ops-mono", text: b.time })
+            domEl("td", { className: "ops-mono", text: opsFormatTime(b.time) })
           )
         );
       });
@@ -439,8 +636,29 @@
       blFilter = b.getAttribute("data-bl-filter") || "all";
       blPage = 1;
       document.querySelectorAll("[data-bl-filter]").forEach((x) => x.classList.toggle("is-active", x === b));
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ filter: blFilter === "all" ? null : blFilter });
+      } else if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ filter: blFilter === "all" ? null : blFilter });
+      }
       renderBaselines();
     }));
+    const blSearchInp = document.getElementById("blSearchInput");
+    const blSearchDebounced = opsDebounce(() => renderBaselines(), 180);
+    blSearchInp?.addEventListener("input", () => {
+      blQuery = blSearchInp.value || "";
+      blPage = 1;
+      blSearchDebounced();
+    });
+    blSearchInp?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        blSearchInp.value = "";
+        blQuery = "";
+        blPage = 1;
+        renderBaselines();
+      }
+    });
     document.querySelectorAll("[data-bl-view]").forEach((b) => b.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const v = b.getAttribute("data-bl-view");
@@ -676,7 +894,35 @@
         ),
         mkSummaryCard(cur.detail),
         mkEmptyBox("미측정 항목 안내 (0 대체 금지)", "진단 로그 또는 메트릭 권한이 누락된 소스는 0건 정상으로 집계하지 않고 공백으로 분리 표시합니다."),
-        domEl("a", { className: "cs-btn cs-btn-sm", href: buildPanelItemUrl("onboarding", cur.rawId || undefined), text: "초기 설정에서 수집 권한 확인 →" }),
+        domEl(
+          "div",
+          { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
+          domEl("a", {
+            className: "cs-btn cs-btn-sm",
+            href: cur.rawId
+              ? `/settings/provision?view=onboarding&item=${encodeURIComponent(String(cur.rawId))}`
+              : "/settings/provision?view=onboarding",
+            text: "초기 설정에서 수집 권한 확인 →",
+          }),
+          domEl("a", {
+            className: "cs-btn cs-btn-sm",
+            href: cur.rawId
+              ? `/governance/rules?q=${encodeURIComponent(String(cur.rawId))}`
+              : "/governance/rules",
+            text: "대응 규칙 보기 →",
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm cs-btn-accent",
+            text: "탐지 공백 원인 AI 질문 →",
+            on: {
+              click: () => openChatWithPrompt(
+                `탐지 커버리지 '${cur.type}' (${detSel.col}) 항목의 공백(${hasCurPct ? `${curPct}%` : (cur.count || "미측정")}) 원인과 보완할 대응 규칙을 설명해 줘.`,
+                { source_domain: "operations", source_panel: "detection-readiness", entity_id: cur.rawId || cur.type }
+              ),
+            },
+          })
+        ),
         mkTechDetails([
           ["원천 식별자", cur.rawId || cur.type],
           ["원본 상태/한계", cur.rawLimitation || cur.count],
@@ -806,7 +1052,8 @@
     function filteredWfCards() {
       const q = wfQuery.trim().toLowerCase();
       return WF_CARDS.filter((c) => {
-        const mOk = wfMode === "all" || c.mode === wfMode;
+        const isFailedWf = c.tone === "sec" || c.tone === "sre" || /실패|오류|차단|지연|fail|error|warn/i.test(`${c.status || ""} ${c.desc || ""}`);
+        const mOk = wfMode === "all" || (wfMode === "failed" ? isFailedWf : c.mode === wfMode);
         const qOk = !q || `${c.title} ${c.rawSlug || ""} ${c.id || ""} ${c.meta || ""} ${c.status || ""}`.toLowerCase().includes(q);
         return mOk && qOk;
       });
@@ -815,18 +1062,20 @@
       const filtered = filteredWfCards();
       const enforceCnt = WF_CARDS.filter((c) => c.mode === "enforce").length;
       const shadowCnt = WF_CARDS.filter((c) => c.mode === "shadow").length;
+      const failedCnt = WF_CARDS.filter((c) => c.tone === "sec" || c.tone === "sre" || /실패|오류|차단|지연|fail|error|warn/i.test(`${c.status || ""} ${c.desc || ""}`)).length;
       document.querySelectorAll("[data-wf-mode]").forEach((btn) => {
         const m = btn.getAttribute("data-wf-mode") || "all";
         if (m === "all") btn.textContent = `전체 (${WF_CARDS.length})`;
         else if (m === "enforce") btn.textContent = `실제 적용 (${enforceCnt})`;
         else if (m === "shadow") btn.textContent = `모의 실행 (${shadowCnt})`;
+        else if (m === "failed") btn.textContent = `실패 · 주의 (${failedCnt})`;
         const on = m === wfMode;
         btn.classList.toggle("is-active", on);
         btn.setAttribute("aria-pressed", String(on));
       });
       const sumEl = document.getElementById("wfFilterSummary");
       if (sumEl) {
-        const modeLbl = wfMode === "all" ? "전체" : (wfMode === "enforce" ? "실제 적용" : "모의 실행");
+        const modeLbl = wfMode === "all" ? "전체" : (wfMode === "enforce" ? "실제 적용" : (wfMode === "failed" ? "실패 · 주의" : "모의 실행"));
         const viewLbl = wfViewMode === "schedule" ? "스케줄 타임라인" : "단계 보드";
         sumEl.textContent = `표시 ${filtered.length} / 전체 ${WF_CARDS.length}건 · 모드: ${modeLbl} · 보기: ${viewLbl}`;
       }
@@ -1031,7 +1280,20 @@
     const wfClear = document.getElementById("wfSearchClear");
     const wfSearchDebounced = opsDebounce(() => renderWfKanban(), 220);
     wfSearch?.addEventListener("input", () => { wfQuery = wfSearch.value || ""; wfPage = 1; if (wfClear) wfClear.hidden = !wfQuery; wfSearchDebounced(); });
+    wfSearch?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        wfSearch.value = "";
+        wfQuery = "";
+        wfPage = 1;
+        if (wfClear) wfClear.hidden = true;
+        renderWfKanban();
+      }
+    });
     wfClear?.addEventListener("click", () => { if (wfSearch) wfSearch.value = ""; wfQuery = ""; wfPage = 1; wfClear.hidden = true; renderWfKanban(); });
+    document.getElementById("wfExportJsonlBtn")?.addEventListener("click", (ev) => {
+      opsExportJsonl(filteredWfCards(), "fdai-workflow-apps.jsonl", ev.currentTarget);
+    });
     let wfActionSeq = 0;
     document.querySelectorAll("[data-wf-mode]").forEach((b) => b.addEventListener("click", () => {
       wfMode = b.getAttribute("data-wf-mode") || "all";
@@ -1260,6 +1522,54 @@
           ["워크플로", p.workflow],
         ]),
         domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("trace", p.correlationId || selectedProcId) }, domEl("span", { text: "실행 추적 워터폴 보기" }), domEl("span", { text: "→" })),
+        domEl(
+          "div",
+          { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "상세 JSON 복사",
+            attrs: { "data-no-float-open": "true" },
+            on: {
+              click: (ev) => opsCopyJson({
+                process_id: selectedProcId,
+                title: p.humanTitle || p.title,
+                status: p.status,
+                target: p.target,
+                workflow: p.rawWorkflow || p.workflow,
+                rounds: p.rounds,
+                queries: p.queries,
+                cost: p.cost,
+                revision: p.revision,
+                steps: p.steps || [],
+              }, "프로세스 상세 JSON", ev.currentTarget),
+            },
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "체크리스트 추가",
+            attrs: { "data-no-float-open": "true" },
+            on: {
+              click: (ev) => opsAddChecklist(
+                `[프로세스 ${selectedProcId}] ${p.humanTitle || p.title} (${p.status})`,
+                { panel: "processes", entityId: selectedProcId },
+                ev.currentTarget
+              ),
+            },
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm cs-btn-accent",
+            text: "실행 지연·실패 원인 AI 질문 →",
+            on: {
+              click: () => openChatWithPrompt(
+                `프로세스 '${selectedProcId}' (${hRes(p.target)}, 상태: ${p.status})의 실행 단계별 병목·실패 원인과 안전한 조치 방향을 설명해 줘.`,
+                { source_domain: "operations", source_panel: "processes", entity_id: selectedProcId }
+              ),
+            },
+          })
+        ),
         mkTechDetails([
           ["프로세스 ID", selectedProcId],
           ["원본 대상", p.target],

@@ -16,25 +16,25 @@
                 </div>
                 <div class="sl-topo-flow" id="slAksTopo" role="group" aria-label="AKS 커머스 4계층 서비스 흐름">
                   <button type="button" class="sl-topo-node" data-topo-node="gateway" aria-label="1단계 에지 로드밸런서 계층 상세 보기" data-ut-title="1단계 · 에지 · 로드밸런서 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
-                    <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">1</span><img class="sl-az-ico" src="/azure-icons/application-gateway.svg" alt=""><strong>에지 · 로드밸런서</strong></div>
+                    <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">1</span><img class="sl-az-ico" src="/azure-icons/application-gateway.svg" alt="" loading="lazy" decoding="async"><strong>에지 · 로드밸런서</strong></div>
                     <span class="cs-status-inline tone-neutral" data-node-badge><span class="cs-dot"></span>미측정</span>
                     <div class="cell-mono" data-node-metric>미측정</div>
                   </button>
                   <span class="cs-flow-arrow" aria-hidden="true">→</span>
                   <button type="button" class="sl-topo-node" data-topo-node="orders" aria-label="2단계 컴퓨트 AKS 워크로드 계층 상세 보기" data-ut-title="2단계 · 컴퓨트 · AKS 워크로드" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
-                    <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">2</span><img class="sl-az-ico" src="/azure-icons/kubernetes-services.svg" alt=""><strong>컴퓨트 · AKS 워크로드</strong></div>
+                    <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">2</span><img class="sl-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" loading="lazy" decoding="async"><strong>컴퓨트 · AKS 워크로드</strong></div>
                     <span class="cs-status-inline tone-neutral" data-node-badge><span class="cs-dot"></span>미측정</span>
                     <div class="cell-mono" data-node-metric>미측정</div>
                   </button>
                   <span class="cs-flow-arrow" aria-hidden="true">→</span>
                   <button type="button" class="sl-topo-node" data-topo-node="postgres" aria-label="3단계 데이터베이스 스토리지 계층 상세 보기" data-ut-title="3단계 · 데이터베이스 · 스토리지 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
-                    <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">3</span><img class="sl-az-ico" src="/azure-icons/postgresql.svg" alt=""><strong>데이터베이스 · 스토리지</strong></div>
+                    <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">3</span><img class="sl-az-ico" src="/azure-icons/postgresql.svg" alt="" loading="lazy" decoding="async"><strong>데이터베이스 · 스토리지</strong></div>
                     <span class="cs-status-inline tone-neutral" data-node-badge><span class="cs-dot"></span>미측정</span>
                     <div class="cell-mono" data-node-metric>미측정</div>
                   </button>
                   <span class="cs-flow-arrow" aria-hidden="true">→</span>
                   <button type="button" class="sl-topo-node" data-topo-node="redis" aria-label="4단계 네트워크 캐시 계층 상세 보기" data-ut-title="4단계 · 네트워크 · 캐시 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
-                    <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">4</span><img class="sl-az-ico" src="/azure-icons/cache-redis.svg" alt=""><strong>네트워크 · 캐시</strong></div>
+                    <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">4</span><img class="sl-az-ico" src="/azure-icons/cache-redis.svg" alt="" loading="lazy" decoding="async"><strong>네트워크 · 캐시</strong></div>
                     <span class="cs-status-inline tone-neutral" data-node-badge><span class="cs-dot"></span>미측정</span>
                     <div class="cell-mono" data-node-metric>미측정</div>
                   </button>
@@ -58,7 +58,7 @@
                 </div>
               </div>
               <aside class="insp-card cs-sticky-aside" id="slAksInspector" data-no-float-open="true">
-                <div class="sl-icon-pair"><img class="agent-ico" src="/agent-icons/loki.svg" alt=""><div class="insp-title">3단계 안전 장애 모의훈련</div></div>
+                <div class="sl-icon-pair"><img class="agent-ico" src="/agent-icons/loki.svg" alt="" loading="lazy" decoding="async"><div class="insp-title">3단계 안전 장애 모의훈련</div></div>
                 <div class="sl-chaos-readonly" id="slChaosLiveCard">
                   <div class="card-head">
                     <strong>Live 읽기 전용 관측</strong>
@@ -77,12 +77,20 @@
                   <select class="cs-select" id="slChaosScenario" aria-label="모의훈련 장애 시나리오 선택" disabled>
                     <option value="">Live 읽기 전용 관측 중 (Sample 모드에서 시나리오 선택)</option>
                   </select>
+                  <div class="sl-chaos-impact-box" id="slChaosImpactPreview" role="status" aria-live="polite">
+                    <div class="sl-chaos-impact-head">
+                      <strong>예상 영향 요약</strong>
+                      <span class="cell-mono cell-muted" id="slChaosImpactNodes">대상 노드 대기</span>
+                    </div>
+                    <div class="wb-item-sub" id="slChaosImpactDetail" style="margin:0">시나리오를 선택하면 예상 영향 노드, SLO 변동, 자동 복구 조건을 미리 안내합니다.</div>
+                  </div>
                   <div class="wb-item-sub">자동 중단 조건: 300초 경과 시 Sample 화면 복구. 언제든지 [3. 즉시 복구]로 시연을 중단할 수 있습니다.</div>
                   <div class="insp-kv"><span>자동 중단 타이머</span><strong class="cell-mono" id="slChaosTimer">대기 (300초 상한)</strong></div>
                   <div class="sl-step-bar">
                     <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep1" data-ut-title="Sample 사전 검증" data-ut-body="운영 리소스 무영향 · 샌드박스 전용. 선택한 시나리오의 화면 시연 조건을 확인합니다." disabled>1. 사전 검증</button>
                     <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosStep2" data-ut-title="Sample 장애 모의훈련 시작" data-ut-body="사전 검증 후 2단계 인라인 확인에서 동의하면 Sample 화면만 변경합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>2. 장애 주입</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep3" data-ut-title="Sample 화면 즉시 복구" data-ut-body="진행 중인 시연 타이머를 중단하고 Sample 화면을 기준선으로 복원합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>3. 즉시 복구</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slChaosResetBtn" data-ut-title="시나리오 · 상태 초기화" data-ut-body="선택한 시나리오와 모의훈련 화면을 기본 기준선으로 즉시 초기화합니다." disabled>초기화</button>
                   </div>
                   <div class="adv-inline-confirm" id="slChaosConfirmBox" role="region" aria-label="Sample 장애 모의훈련 2단계 확인" hidden>
                     <div class="adv-inline-confirm-head">
@@ -106,6 +114,7 @@
                   </div>
                 </details>
                 <div class="sl-insp-actions">
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAksChecklistBtn">시나리오 체크리스트 등록</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slAksCopyLinkBtn">고유 링크 복사</button>
                   <a class="cs-btn cs-btn-sm cs-btn-accent" id="slAksOntLink" href="/governance/ontology">온톨로지 보기 →</a>
                 </div>
@@ -118,11 +127,15 @@
                     <h3 class="card-title">관측 신호 현재 vs 직전 비교</h3>
                     <p class="card-desc">핵심 지표의 현재 실측값과 직전 기준선을 비교합니다.</p>
                   </div>
-                  <span class="cs-status-inline tone-neutral" id="slAksSignalBadge"><span class="cs-dot"></span>미측정</span>
+                  <div class="toolbar-inline">
+                    <span class="cs-status-inline tone-neutral" id="slAksSignalBadge"><span class="cs-dot"></span>미측정</span>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slAksSignalColPickerBtn" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slAksSignalCsvBtn">CSV 내보내기</button>
+                  </div>
                 </div>
                 <div class="table-wrap">
-                  <table class="cs-table" id="slAksSignalTable">
-                    <thead><tr><th>신호 지표</th><th class="sl-table-num">현재</th><th class="sl-table-num">직전 기준선</th><th>출처</th></tr></thead>
+                  <table class="cs-table" id="slAksSignalTable" aria-label="AKS 커머스 관측 신호 현재 및 직전 비교">
+                    <thead><tr><th scope="col">신호 지표</th><th scope="col" class="sl-table-num">현재</th><th scope="col" class="sl-table-num">직전 기준선</th><th scope="col">출처</th></tr></thead>
                     <tbody>
                       <tr><td colspan="4" class="cell-muted">관측 신호 조회 중...</td></tr>
                     </tbody>
@@ -150,11 +163,16 @@
                   <h3 class="card-title">최근 상태 전환 기록</h3>
                   <p class="card-desc">행 클릭 시 전환 상세 서랍과 고유 URL이 열립니다.</p>
                 </div>
-                <span class="cs-status-inline tone-neutral" id="slAksTransBadge"><span class="cs-dot"></span>미측정</span>
+                <div class="toolbar-inline">
+                  <span class="cs-status-inline tone-neutral" id="slAksTransBadge"><span class="cs-dot"></span>미측정</span>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAksTransColPickerBtn" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAksTransCsvBtn">CSV 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAksTransJsonlBtn">JSONL 내보내기</button>
+                </div>
               </div>
               <div class="table-wrap">
-                <table class="cs-table" id="slAksTransTable">
-                  <thead><tr><th>대상 리소스</th><th>상태 항목</th><th>전환 내용</th><th class="sl-table-num">완전성</th><th class="sl-table-num">기록 시각</th></tr></thead>
+                <table class="cs-table" id="slAksTransTable" aria-label="AKS 워크로드 최근 상태 전환 기록">
+                  <thead><tr><th scope="col">대상 리소스</th><th scope="col">상태 항목</th><th scope="col">전환 내용</th><th scope="col" class="sl-table-num">완전성</th><th scope="col" class="sl-table-num">기록 시각</th></tr></thead>
                   <tbody>
                     <tr><td colspan="5" class="cell-muted">상태 전환 기록 조회 중...</td></tr>
                   </tbody>

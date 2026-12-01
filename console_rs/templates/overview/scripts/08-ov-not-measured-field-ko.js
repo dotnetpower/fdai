@@ -7,15 +7,27 @@
         return clean.replace(/[._-]+/g, " ");
       }
 
-      function showOvErrorCallout(title, badgeText, badgeTone, desc) {
+      function showOvErrorCallout(title, badgeText, badgeTone, desc, statusMeta) {
         const box = document.getElementById("ovLiveErrorCallout");
         if (!box) return;
         const t = document.getElementById("ovLiveErrorTitle");
         const b = document.getElementById("ovLiveErrorBadge");
         const d = document.getElementById("ovLiveErrorDesc");
+        const m = document.getElementById("ovLiveErrorStatusMeta");
+        const inlineRetry = document.getElementById("ovLiveInlineRetryBtn");
         if (t && title) t.textContent = title;
         if (b && badgeText) setBadgeWithDot(b, `cs-badge ${badgeTone ? "tone-" + badgeTone : ""}`.trim(), badgeText);
         if (d && desc) d.textContent = desc;
+        if (m) {
+          if (statusMeta) {
+            m.textContent = statusMeta;
+            m.hidden = false;
+          } else {
+            m.textContent = "";
+            m.hidden = true;
+          }
+        }
+        if (inlineRetry) inlineRetry.hidden = false;
         box.hidden = false;
       }
 
@@ -24,6 +36,10 @@
         if (box) box.hidden = true;
         const confirmBar = document.getElementById("ovSampleSwitchConfirm");
         if (confirmBar) confirmBar.hidden = true;
+        const m = document.getElementById("ovLiveErrorStatusMeta");
+        if (m) { m.textContent = ""; m.hidden = true; }
+        const inlineRetry = document.getElementById("ovLiveInlineRetryBtn");
+        if (inlineRetry) inlineRetry.hidden = true;
       }
 
       function applyLivePanelData(panelId, envelope, opts) {
@@ -80,7 +96,7 @@
           if (!window.fdaiV4Ticker) return false;
           while (pending.length) {
             const [fn, args] = pending.shift();
-            try { window.fdaiV4Ticker[fn](...args); } catch (_e) {}
+            try { window.fdaiV4Ticker[fn](...args); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
           }
           return true;
         }
@@ -180,20 +196,38 @@
         ensurePanelLiveReset(panelId, "실시간 운영 기록 조회 중...");
         const url = endpointForPanel(panelId);
         const nowTs = Date.now();
-        // R035: Skip duplicate in-flight or burst panel-switch requests within 600ms
+        // R035 + C100-034: Skip duplicate in-flight same-URL requests, abort stale panel fetches immediately
         if (!forceFetch && (url === inFlightHydrateUrl || (url === lastHydratedUrl && (nowTs - lastHydratedAt) < 600))) {
           return;
+        }
+        if (liveAbortCtrl) {
+          try { liveAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
+          liveAbortCtrl = null;
+        }
+        if (inFlightHydrateUrl && inFlightHydrateUrl !== url) {
+          inFlightHydrateUrl = "";
         }
         inFlightHydrateUrl = url;
 
         const reqId = ++liveReqSeq;
-        if (liveAbortCtrl) liveAbortCtrl.abort();
         liveAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
 
         const panelEl = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
+        const setPanelBusy = (busy) => {
+          if (!panelEl) return;
+          if (typeof window.fdaiSetBusy === "function") {
+            window.fdaiSetBusy(panelEl, busy);
+          } else {
+            panelEl.setAttribute("aria-busy", String(Boolean(busy)));
+          }
+          panelEl.querySelectorAll(".surface-card").forEach((c) => {
+            if (typeof window.fdaiSetBusy === "function") window.fdaiSetBusy(c, busy);
+            else c.setAttribute("aria-busy", String(Boolean(busy)));
+          });
+        };
         const refreshBtn = document.getElementById("ovLiveRefreshBtn");
         if (!silent) {
-          if (panelEl) panelEl.setAttribute("aria-busy", "true");
+          setPanelBusy(true);
           if (panelId === "dashboard") {
             const wKo = ovPeriodLabelKo(activeDashWindow || "15m").replace(/^최근\s*/, "");
             setScatterGlLoading(true, `${wKo} 실시간 관측 데이터를 불러오는 중...`);
@@ -212,13 +246,13 @@
         if (inFlightHydrateUrl === url) inFlightHydrateUrl = "";
         if (reqId !== liveReqSeq) {
           if (!silent) {
-            if (panelEl) panelEl.setAttribute("aria-busy", "false");
+            setPanelBusy(false);
             if (panelId === "dashboard") setScatterGlLoading(false);
           }
           return;
         }
         if (!silent) {
-          if (panelEl) panelEl.setAttribute("aria-busy", "false");
+          setPanelBusy(false);
           if (panelId === "dashboard") setScatterGlLoading(false);
           if (refreshBtn) {
             refreshBtn.disabled = false;
@@ -242,7 +276,14 @@
             : "연결이 복구될 때까지 미측정 상태를 정직하게 표시합니다. [다시 시도]하거나 모의(Sample) 모드로 화면을 먼저 둘러볼 수 있습니다.";
           applyLivePanelEmptyState(panelId, `${errHeadline} (미측정 · 0 대체 금지)`);
           setBadgeWithDot(badge, "cs-badge tone-sre", isTimeout ? "Live 응답 지연" : "Live 연결 오류");
-          showOvErrorCallout(errHeadline, isTimeout ? "시간 초과" : (isServerErr ? `HTTP ${res.status}` : "연결 끊김"), "sre", errDesc);
+          const statusCodeTxt = res && res.status ? `HTTP ${res.status}` : (isTimeout ? "TIMEOUT(12s)" : "NETWORK_ERR");
+          showOvErrorCallout(
+            errHeadline,
+            isTimeout ? "시간 초과" : (isServerErr ? `HTTP ${res.status}` : "연결 끊김"),
+            "sre",
+            errDesc,
+            `응답 상태: ${statusCodeTxt} · 대상 패널: ${panelId} · 시각: ${new Date().toLocaleTimeString()}`
+          );
           setBottomTickerMessage(errDesc, isTimeout ? "응답 지연" : "미측정", "cs-badge tone-sre");
           if (banner) {
             banner.setAttribute("data-hydration-state", "error");
@@ -255,6 +296,40 @@
         lastHydratedUrl = url;
         lastHydratedAt = Date.now();
         lastAutoRefreshAt = lastHydratedAt;
+        const isoNow = new Date(lastHydratedAt).toISOString();
+        const fmtNow = ovFormatTimestamp(isoNow);
+        const pulseMetaEl = document.getElementById("ovLivePulseMeta");
+        if (pulseMetaEl) {
+          pulseMetaEl.setAttribute("data-live-reltime", isoNow);
+          pulseMetaEl.setAttribute("data-ov-ts", isoNow);
+          pulseMetaEl.setAttribute("data-ov-ts-prefix", "갱신 ");
+          pulseMetaEl.textContent = `갱신 ${fmtNow}`;
+        }
+        const dashUpdEl = document.getElementById("ovDashLastUpdated");
+        if (dashUpdEl) {
+          dashUpdEl.setAttribute("data-live-reltime", isoNow);
+          dashUpdEl.setAttribute("data-ov-ts", isoNow);
+          dashUpdEl.setAttribute("data-ov-ts-prefix", "갱신 ");
+          dashUpdEl.textContent = `갱신 ${fmtNow}`;
+        }
+        /* W6-024/026/028/029: Stamp timezone-aware evaluation/aggregation timestamps per panel */
+        const stampPanelTs = (elId, prefix) => {
+          const el = document.getElementById(elId);
+          if (!el) return;
+          let tsSpan = el.querySelector("[data-ov-ts]");
+          if (!tsSpan) {
+            tsSpan = createEl("span", "cell-mono");
+            tsSpan.style.marginLeft = "6px";
+            el.appendChild(tsSpan);
+          }
+          tsSpan.setAttribute("data-ov-ts", isoNow);
+          tsSpan.setAttribute("data-ov-ts-prefix", prefix);
+          tsSpan.textContent = `${prefix}${fmtNow}`;
+        };
+        if (panelId === "dashboard-v2") stampPanelTs("ovResViewBadge", "· ");
+        else if (panelId === "control-assurance") stampPanelTs("ovCtrlGuardMeta", "· 평가 ");
+        else if (panelId === "cost-governance") stampPanelTs("ovCostSourceMeta", " · 집계 ");
+        else if (panelId === "llm-cost") stampPanelTs("ovLlmWindowText", " · 집계 ");
         const mState = env.measurement_status || env.measurement_state || "not-measured";
         const srcName = env.source === "postgres-direct" ? "실시간 운영 기록" : (env.source || "운영 서비스");
         const nextSig = (mState === "measured" || mState === "partial") ? computeOverviewDataSig(panelId, mState, env) : "";
@@ -964,9 +1039,11 @@
         if (document.hidden || !isLiveModeActive()) return;
         renderLivePulseMeta();
       }, 1000);
-      window.addEventListener("beforeunload", () => {
+      const cleanupOvPulseMetaTimer = () => {
         window.clearInterval(ovPulseMetaTimer);
-      });
+      };
+      window.addEventListener("beforeunload", cleanupOvPulseMetaTimer);
+      window.addEventListener("pagehide", cleanupOvPulseMetaTimer);
 
       // R037: Pause periodic sliding timer when backgrounded; resume quietly on return
       document.addEventListener("visibilitychange", () => {

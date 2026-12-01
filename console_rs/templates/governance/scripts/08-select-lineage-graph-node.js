@@ -567,7 +567,7 @@
         "scope", 1,
         `${obsRgs.length}개`,
         "도메인: governance · Monitoring 축 실측",
-        `항목|관측 허용 그룹;현재 값|${obsRgs.length}개;기준 시각|${payload.updated_at || "PostgreSQL 실DB"}`,
+        `항목|관측 허용 그룹;현재 값|${obsRgs.length}개;기준 시각|${payload.updated_at ? hTimestamp(payload.updated_at) : "PostgreSQL 실DB"}`,
         "읽기 전용 관측(Monitoring) 축에서 실측된 리소스 그룹 수입니다."
       );
       setPanelStatPillMeta(
@@ -589,6 +589,24 @@
         clearEl(scopeBadge);
         scopeBadge.className = "cs-status-inline";
         scopeBadge.appendChild(mkStatusInline("live", actEntries.length > 0 ? `관측 ${obsRgs.length} · 조건부 조치 ${actEntries.length}` : "조회 전용 경계 정상"));
+      }
+      const unobsBadge = document.getElementById("scopeUnobservedBadge");
+      if (unobsBadge) {
+        clearEl(unobsBadge);
+        unobsBadge.className = "cs-status-inline";
+        const obsRgSet = new Set(obsRgs.map((r) => String(r?.resource_group || "").toLowerCase()).filter(Boolean));
+        const unobsEntries = [...monEntries, ...actEntries].filter((e) => {
+          const rg = String(e?.resource_group || "").toLowerCase();
+          return rg && !obsRgSet.has(rg);
+        });
+        const unobsCount = typeof payload.unobserved_count === "number" ? payload.unobserved_count : unobsEntries.length;
+        if (!obsRgs.length && !subCount) {
+          unobsBadge.appendChild(mkStatusInline("neutral", "미관측 경계 · 미측정"));
+        } else if (unobsCount > 0) {
+          unobsBadge.appendChild(mkStatusInline("sre", `미관측 범위 ${unobsCount}건 · 수집 대기`));
+        } else {
+          unobsBadge.appendChild(mkStatusInline("live", "미관측 범위 없음 · 관측 검증됨"));
+        }
       }
 
       const scopeList = [
@@ -615,18 +633,24 @@
       }
 
       const panel = document.querySelector('.panel-view[data-panel-id="scope"]');
+      window.__govScopeLastPayload = payload;
       const tbody = panel?.querySelector("table.cs-table tbody");
       if (tbody) {
         const renderScopeRows = () => {
           const qVal = (document.getElementById("govScopeSearch")?.value || "").trim().toLowerCase();
           const actFilter = document.getElementById("govScopeActionFilter")?.value || "all";
+          const unobsChip = document.getElementById("scopeUnobservedChip");
+          const unobsOnly = Boolean(unobsChip && unobsChip.getAttribute("aria-pressed") === "true");
           clearEl(tbody);
           const chips = [];
           if (qVal) chips.push({ label: `검색: ${qVal}`, onRemove: () => { const i = document.getElementById("govScopeSearch"); if (i) i.value = ""; renderScopeRows(); } });
           if (actFilter !== "all") chips.push({ label: `조치 축: ${actFilter === "included" ? "포함" : "제외"}`, onRemove: () => { const s = document.getElementById("govScopeActionFilter"); if (s) s.value = "all"; renderScopeRows(); } });
+          if (unobsOnly) chips.push({ label: "미관측 · 조회전용만", onRemove: () => { if (unobsChip) { unobsChip.setAttribute("aria-pressed", "false"); unobsChip.classList.remove("is-active"); } if (window.FdaiUrlState && activeGovernancePanelId() === "scope") window.FdaiUrlState.set({ unobserved: null }); renderScopeRows(); } });
           renderActiveFilterBar("scopeActiveFilters", chips, () => {
             const i = document.getElementById("govScopeSearch"); if (i) i.value = "";
             const s = document.getElementById("govScopeActionFilter"); if (s) s.value = "all";
+            if (unobsChip) { unobsChip.setAttribute("aria-pressed", "false"); unobsChip.classList.remove("is-active"); }
+            if (window.FdaiUrlState && activeGovernancePanelId() === "scope") window.FdaiUrlState.set({ q: null, scope_action: null, unobserved: null });
             renderScopeRows();
           });
           const hasActionAllowed = actEntries.length > 0;
@@ -635,10 +659,21 @@
             if (qVal && !`${rgName} ${primarySub}`.toLowerCase().includes(qVal)) return false;
             if (actFilter === "included" && !hasActionAllowed) return false;
             if (actFilter === "excluded" && hasActionAllowed) return false;
+            if (unobsOnly && hasActionAllowed && Number(rg.resource_count || 0) > 0) return false;
             return true;
           });
           window.__govScopeLimit = window.__govScopeLimit || 12;
           const scopePager = document.getElementById("scopeTablePager");
+          const scopeLiveEl = document.getElementById("scopeFilterLiveStatus");
+          if (scopeLiveEl) {
+            if (qVal || actFilter !== "all" || unobsOnly) {
+              scopeLiveEl.hidden = false;
+              scopeLiveEl.textContent = `필터 결과: ${filteredRgs.length} / 전체 ${obsRgs.length}개 리소스 그룹 표시`;
+            } else {
+              scopeLiveEl.hidden = true;
+              scopeLiveEl.textContent = "";
+            }
+          }
           if (filteredRgs.length > 0) {
             const scopeSlice = filteredRgs.slice(0, window.__govScopeLimit);
             const frag = document.createDocumentFragment();
@@ -653,7 +688,9 @@
               const td1 = mkEl("td", { className: "cell-strong" });
               const wrap = mkEl("span", { className: "gov-res-cell" });
               wrap.appendChild(mkEl("img", { src: "/azure-icons/resource-groups.svg", width: "16", height: "16", alt: "" }));
-              wrap.appendChild(document.createTextNode(`${rgName}`));
+              const rgSpan = mkEl("span");
+              govHighlightInto(rgSpan, `${rgName}`, qVal);
+              wrap.appendChild(rgSpan);
               td1.appendChild(wrap);
               tr.appendChild(td1);
               tr.appendChild(mkEl("td", { className: "cell-muted" }, `관측 리소스 ${Number(rg.resource_count || 0).toLocaleString("ko-KR")}건`));
@@ -736,7 +773,14 @@
         };
         if (panel && !panel.dataset.scopeFiltersWired) {
           panel.dataset.scopeFiltersWired = "1";
-          document.getElementById("govScopeSearch")?.addEventListener("input", govDebounce(() => { window.__govScopeLimit = 12; window.__govRenderScopeRows?.(); }, 220));
+          document.getElementById("govScopeSearch")?.addEventListener("input", govDebounce(() => {
+            window.__govScopeLimit = 12;
+            const qv = (document.getElementById("govScopeSearch")?.value || "").trim();
+            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "scope") {
+              window.FdaiUrlState.set({ q: qv || null });
+            }
+            window.__govRenderScopeRows?.();
+          }, 220));
           document.getElementById("govScopeActionFilter")?.addEventListener("change", () => {
             window.__govScopeLimit = 12;
             const v = document.getElementById("govScopeActionFilter")?.value || "all";
@@ -744,6 +788,70 @@
               window.FdaiUrlState.set({ scope_action: v === "all" ? null : v });
             }
             window.__govRenderScopeRows?.();
+          });
+          document.getElementById("scopeUnobservedChip")?.addEventListener("click", (ev) => {
+            const btn = ev.currentTarget;
+            if (!(btn instanceof Element)) return;
+            const next = btn.getAttribute("aria-pressed") !== "true";
+            btn.setAttribute("aria-pressed", String(next));
+            btn.classList.toggle("is-active", next);
+            window.__govScopeLimit = 12;
+            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "scope") {
+              window.FdaiUrlState.set({ unobserved: next ? "1" : null }, { push: true });
+            }
+            window.__govRenderScopeRows?.();
+          });
+          document.getElementById("scopeToggleAllBtn")?.addEventListener("click", (ev) => {
+            const btn = ev.currentTarget;
+            if (!(btn instanceof Element)) return;
+            const expanded = btn.getAttribute("aria-expanded") !== "true";
+            btn.setAttribute("aria-expanded", String(expanded));
+            btn.textContent = expanded ? "전체 접기" : "전체 펼치기";
+            panel.querySelectorAll("details").forEach((d) => { d.open = expanded; });
+            window.__govScopeLimit = expanded ? 500 : 12;
+            window.__govRenderScopeRows?.();
+            govPushActivity({ domain: "governance", panel: "scope", action: expanded ? "expand_all" : "collapse_all" });
+          });
+          document.getElementById("scopeScratchpadBtn")?.addEventListener("click", (ev) => {
+            const p = window.__govScopeLastPayload || {};
+            const rgs = Array.isArray(p.observed_resource_groups) ? p.observed_resource_groups : [];
+            const md = [
+              `- 등록 구독/스코프: ${govFormatNumber(p.monitoring?.entries?.length || p.observed_scopes?.length || 0)}개`,
+              `- 관측 허용 리소스 그룹: ${govFormatNumber(rgs.length)}개`,
+              `- 조치 허용 범위: ${govFormatNumber(p.action?.entries?.length || 0)}개`,
+              `- 미관측 경계: ${document.getElementById("scopeUnobservedBadge")?.textContent || "미측정"}`
+            ].join("\n");
+            govAppendScratchpad("관리 대상 범위 스냅샷", md, ev.currentTarget);
+          });
+          document.getElementById("scopeChecklistBtn")?.addEventListener("click", (ev) => {
+            const unobsTxt = document.getElementById("scopeUnobservedBadge")?.textContent || "미관측 경계 확인";
+            govAddChecklistItem(
+              `[구독 온보딩 점검] ${unobsTxt} · 읽기/조치 경계 확인`,
+              { unobserved_badge: unobsTxt },
+              ev.currentTarget
+            );
+          });
+          document.getElementById("scopeCopySummaryBtn")?.addEventListener("click", (ev) => {
+            const p = window.__govScopeLastPayload || {};
+            govCopyJsonSafe({
+              subscriptions_count: (p.monitoring?.entries?.length || p.observed_scopes?.length || 0),
+              observed_resource_groups: (Array.isArray(p.observed_resource_groups) ? p.observed_resource_groups.map((r) => ({ resource_group: r.resource_group, resource_count: r.resource_count })) : []),
+              action_allowed_entries: (Array.isArray(p.action?.entries) ? p.action.entries.length : 0),
+              unobserved_badge: document.getElementById("scopeUnobservedBadge")?.textContent || "",
+              policy_badge: document.getElementById("scopePolicyBadge")?.textContent || ""
+            }, "관측 범위 요약 JSON", ev.currentTarget);
+          });
+          document.getElementById("scopeExportJsonlBtn")?.addEventListener("click", (ev) => {
+            const p = window.__govScopeLastPayload || {};
+            const rgs = Array.isArray(p.observed_resource_groups) ? p.observed_resource_groups : [];
+            const hasAct = Array.isArray(p.action?.entries) && p.action.entries.length > 0;
+            const recs = rgs.map((rg) => ({
+              resource_group: rg.resource_group || "",
+              observed_resources: rg.resource_count ?? null,
+              monitoring_allowed: true,
+              action_allowed: hasAct
+            }));
+            govExportJsonlSafe(recs.length ? recs : [{ measurement_state: "not-measured", scope_entries: 0 }], "governance-scope.jsonl", ev.currentTarget);
           });
         }
         window.__govRenderScopeRows = renderScopeRows;
@@ -858,8 +966,9 @@
         }
       }
 
-      const ontoLink = panel.querySelector('a[href*="/governance/ontology"]');
-      if (ontoLink) ontoLink.setAttribute("href", selBuildUrl("ontology", node.id));
+      panel.querySelectorAll('a[href*="/governance/ontology"]').forEach((ontoLink) => {
+        ontoLink.setAttribute("href", selBuildUrl("ontology", node.id));
+      });
       const blastLink = panel.querySelector('a[href*="/governance/blast-radius"]');
       if (blastLink) blastLink.setAttribute("href", selBuildUrl("blast-radius", node.id));
 
@@ -1237,13 +1346,84 @@
           selectArchNode(nid, { updateUrl: true });
         }
       });
+      const ALL_ARCH_LAYERS = ["traffic", "pe", "peering", "security"];
+      const layerLabels = Array.from(panel.querySelectorAll('#archLayerFilterPopover [role="menuitemcheckbox"]'));
       panel.querySelectorAll("[data-svg-edge-filter]").forEach((cb) => {
         cb.addEventListener("change", () => {
           const kind = cb.getAttribute("data-svg-edge-filter") || "";
           if (cb.checked) archActiveEdgeFilters.add(kind);
           else archActiveEdgeFilters.delete(kind);
+          cb.closest('[role="menuitemcheckbox"]')?.setAttribute("aria-checked", String(cb.checked));
           applyArchEdgeFilters();
+          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "architecture") {
+            const activeList = ALL_ARCH_LAYERS.filter((k) => archActiveEdgeFilters.has(k));
+            const isDefaultAll = activeList.length === ALL_ARCH_LAYERS.length;
+            window.FdaiUrlState.set({ layers: isDefaultAll ? null : (activeList.length ? activeList.join(",") : "none") });
+            govPushActivity({ domain: "governance", panel: "architecture", action: "toggle_layer", layer: kind, active_layers: activeList });
+          }
         });
+      });
+      layerLabels.forEach((lbl, idx) => {
+        lbl.addEventListener("keydown", (ev) => {
+          if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+            ev.preventDefault();
+            const next = layerLabels[(idx + (ev.key === "ArrowDown" ? 1 : -1) + layerLabels.length) % layerLabels.length];
+            next?.focus();
+          } else if (ev.key === " " || ev.key === "Enter") {
+            if (ev.target === lbl) {
+              ev.preventDefault();
+              const cb = lbl.querySelector("input[type='checkbox']");
+              if (cb) {
+                cb.checked = !cb.checked;
+                cb.dispatchEvent(new Event("change", { bubbles: true }));
+              }
+            }
+          } else if (ev.key === "Escape") {
+            const det = document.getElementById("archLayerFilterPopover");
+            if (det) {
+              det.open = false;
+              det.querySelector("summary")?.focus();
+            }
+          }
+        });
+      });
+      document.getElementById("archSaveViewBtn")?.addEventListener("click", (ev) => {
+        const activeList = ALL_ARCH_LAYERS.filter((k) => archActiveEdgeFilters.has(k));
+        const label = `시스템 구성도 (${archCurrentScope || "all"} · 레이어 ${activeList.length}종)`;
+        govSaveCurrentView("governance:architecture", label, ev.currentTarget);
+      });
+      document.getElementById("archCopyMdBtn")?.addEventListener("click", (ev) => {
+        const activeList = ALL_ARCH_LAYERS.filter((k) => archActiveEdgeFilters.has(k));
+        const p = archLastPayload || {};
+        const lines = [
+          `## 시스템 구성도 요소 요약 (스코프: ${archCurrentScope || "all"})`,
+          `- 활성 레이어: ${activeList.length ? activeList.join(", ") : "없음"}`,
+          `- 표시 노드: ${archCurrentNodes.length}개 · 전체 관측 리소스: ${p.total_resources ?? "미측정"} · 링크: ${p.total_links ?? "미측정"}`,
+          ...archCurrentNodes.slice(0, 40).map((n) => `- \`${n.display_name || n.name || shortRefName(n.id)}\` · ${hResourceType(n.resource_type || "Resource")} (${n.location || "global"})`)
+        ];
+        govCopyMarkdownSafe(lines.join("\n"), "시스템 구성도 마크다운 요약", ev.currentTarget);
+      });
+      document.getElementById("archChecklistBtn")?.addEventListener("click", (ev) => {
+        const selNode = selectedArchNodeId ? archNodesById.get(selectedArchNodeId) : (archCurrentNodes[0] || null);
+        const nm = selNode ? (selNode.display_name || selNode.name || shortRefName(selNode.id)) : "구성도 노드";
+        govAddChecklistItem(
+          `[구성도 경고 노드 점검] ${nm} · 스코프 ${archCurrentScope || "all"}`,
+          { node_id: selNode?.id || "", scope: archCurrentScope || "all", resource_type: selNode?.resource_type || "" },
+          ev.currentTarget
+        );
+      });
+      document.getElementById("archCopySummaryJsonBtn")?.addEventListener("click", (ev) => {
+        const p = archLastPayload || {};
+        const selNode = selectedArchNodeId ? archNodesById.get(selectedArchNodeId) : null;
+        govCopyJsonSafe({
+          scope: archCurrentScope || "all",
+          active_layers: ALL_ARCH_LAYERS.filter((k) => archActiveEdgeFilters.has(k)),
+          total_resources: p.total_resources ?? archCurrentNodes.length,
+          total_links: p.total_links ?? null,
+          resource_group_count: p.resource_group_count ?? null,
+          visible_nodes: archCurrentNodes.length,
+          selected_node: selNode ? { id: selNode.id, name: selNode.display_name || selNode.name, resource_type: selNode.resource_type, location: selNode.location } : null
+        }, "시스템 구성도 요약 JSON", ev.currentTarget);
       });
       document.getElementById("archResSearch")?.addEventListener("input", govDebounce((e) => {
         const q = e.target.value || "";

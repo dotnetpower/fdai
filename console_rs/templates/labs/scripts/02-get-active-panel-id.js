@@ -151,16 +151,42 @@
         syncBtn.hidden = true;
       }
     }
-    const liveFreshnessTimerId = window.setInterval(syncLiveFreshnessStale, 15000);
+    const liveFreshnessTimerId = labSetInterval(syncLiveFreshnessStale, 15000);
+
+    function updateLastProbeReltime(isoTs, probeOk) {
+      const el = document.getElementById("slLastProbeTime");
+      const retryBtn = document.getElementById("slLiveProbeRetryBtn");
+      const stamp = isoTs || new Date().toISOString();
+      if (el) {
+        el.setAttribute("data-live-reltime", stamp);
+        el.setAttribute("datetime", stamp);
+        el.dataset.tzClockOnly = "1";
+        labStampTzEl(el, stamp, probeOk ? "최종 프로브 " : "프로브 실패 ", "");
+      }
+      if (retryBtn) retryBtn.hidden = Boolean(probeOk);
+    }
 
     document.getElementById("slLiveSyncNowBtn")?.addEventListener("click", (ev) =>
       refreshLabPanelWithFeedback(ev.currentTarget, getActivePanelId()));
+    document.getElementById("slLiveProbeRetryBtn")?.addEventListener("click", (ev) =>
+      refreshLabPanelWithFeedback(ev.currentTarget, getActivePanelId()));
 
-    window.addEventListener("offline", () => {
+    const labPanelAbortHooks = [];
+    function registerLabPanelAbort(fn) {
+      if (typeof fn === "function") labPanelAbortHooks.push(fn);
+    }
+    function abortPendingLabRequests() {
       if (activeProbeController) {
-        try { activeProbeController.abort(); } catch (_e) {}
+        try { activeProbeController.abort(); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
         activeProbeController = null;
       }
+      labPanelAbortHooks.forEach((fn) => {
+        try { fn(); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
+      });
+    }
+
+    window.addEventListener("offline", () => {
+      abortPendingLabRequests();
       if (!isLabLiveMode()) return;
       const badge = document.getElementById("slLivePulseBadge");
       const bar = document.getElementById("slLiveBoundaryBar");
@@ -171,13 +197,47 @@
       if (syncBtn) syncBtn.hidden = false;
     });
 
-    window.addEventListener("pagehide", () => {
-      window.clearInterval(liveFreshnessTimerId);
-      if (typeof stopChaosTimer === "function") stopChaosTimer("대기 (300초 상한)");
-      if (activeProbeController) {
-        try { activeProbeController.abort(); } catch (_e) {}
-        activeProbeController = null;
+    let labsAutoRefreshTimerId = null;
+    let labsAutoRefreshMs = 0;
+
+    function applyLabsRefreshInterval(ms) {
+      if (labsAutoRefreshTimerId !== null) {
+        labClearInterval(labsAutoRefreshTimerId);
+        labsAutoRefreshTimerId = null;
       }
+      const intervalMs = Number(ms || 0);
+      labsAutoRefreshMs = Number.isFinite(intervalMs) && intervalMs >= 5000 ? intervalMs : 0;
+      if (labsAutoRefreshMs > 0) {
+        labsAutoRefreshTimerId = labSetInterval(() => {
+          if (document.hidden || !isLabLiveMode()) return;
+          if (typeof isLabInteractiveSurfaceBusy === "function" && isLabInteractiveSurfaceBusy()) return;
+          const pid = getActivePanelId();
+          probePanelApi(pid, buildActiveLabQuery(pid), { fromPulse: true, skipDeepLink: true });
+        }, labsAutoRefreshMs);
+      }
+    }
+
+    window.addEventListener("fdai:refresh-interval-change", (ev) => {
+      const nextMs = Number(ev?.detail?.ms ?? ev?.detail?.intervalMs ?? 0);
+      applyLabsRefreshInterval(nextMs);
+    });
+    if (window.fdaiRefreshControl && typeof window.fdaiRefreshControl.getMs === "function") {
+      try {
+        applyLabsRefreshInterval(window.fdaiRefreshControl.getMs());
+      } catch (_e) {
+        window.__fdaiReportDiag?.("labs", _e);
+      }
+    }
+
+    window.addEventListener("pagehide", () => {
+      labClearInterval(liveFreshnessTimerId);
+      if (labsAutoRefreshTimerId !== null) {
+        labClearInterval(labsAutoRefreshTimerId);
+        labsAutoRefreshTimerId = null;
+      }
+      if (typeof stopChaosTimer === "function") stopChaosTimer("대기 (300초 상한)");
+      labClearAllIntervals();
+      abortPendingLabRequests();
     });
 
     window.addEventListener("online", () => {
@@ -193,11 +253,13 @@
       const panelEpoch = activePanelEpoch;
       const badge = document.getElementById("slLiveStatusBadge");
       const targetSection = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
+      const bar = document.getElementById("slLiveBoundaryBar");
       if (!isLabLiveMode()) {
         setApiErrorBanner(false);
-        if (targetSection) targetSection.removeAttribute("aria-busy");
+        labSetBusy(targetSection, false);
+        labSetBusy(bar, false);
         if (activeProbeController) {
-          try { activeProbeController.abort(); } catch (_e) {}
+          try { activeProbeController.abort(); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
           activeProbeController = null;
         }
         if (badge) {
@@ -218,16 +280,17 @@
         return { ok: true, status: 200, data: null, skippedCached: true };
       }
       if (activeProbeController) {
-        try { activeProbeController.abort(); } catch (_e) {}
+        try { activeProbeController.abort(); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       }
       const controller = typeof AbortController === "function" ? new AbortController() : null;
       activeProbeController = controller;
       let timedOut = false;
       const timeoutId = controller ? window.setTimeout(() => {
         timedOut = true;
-        try { controller.abort(); } catch (_e) {}
+        try { controller.abort(); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       }, 8000) : null;
-      if (targetSection) targetSection.setAttribute("aria-busy", "true");
+      labSetBusy(targetSection, true);
+      labSetBusy(bar, true);
       if (badge) {
         badge.setAttribute("data-hydrated-panel", "loading");
         badge.setAttribute("data-hydrated-source", "pending");
@@ -253,7 +316,8 @@
       } finally {
         if (timeoutId !== null) window.clearTimeout(timeoutId);
         if (activeProbeController === controller) activeProbeController = null;
-        if (targetSection) targetSection.removeAttribute("aria-busy");
+        labSetBusy(targetSection, false);
+        labSetBusy(bar, false);
       }
       if (res && res.aborted) return res;
       if (gen !== probeGeneration || panelEpoch !== activePanelEpoch || pid !== getActivePanelId() || !badge || !isLabLiveMode()) return res;
@@ -267,6 +331,7 @@
         if (state === "measured" && res.data.data && typeof res.data.data === "object") {
           setApiErrorBanner(false);
           lastLiveSyncMs = Date.now();
+          updateLastProbeReltime(new Date().toISOString(), true);
           const srcLabel = src === "postgres-direct" ? "로컬 DB 실측" : "실측 연결";
           setBadge(badge, "tone-live", `Live: ${srcLabel} (${scope})`);
           badge.setAttribute("data-ut-val", `${srcLabel} (${scope})`);
@@ -315,8 +380,10 @@
             : (res.data.reason || "상위 수집기 미연결");
           if (isDbDown) {
             setApiErrorBanner(true, "로컬 관측 데이터베이스 연결 끊김", "로컬 관측 저장소 연결이 복구되면 [다시 시도]를 누르거나, Sample 모드에서 예시 데이터를 확인할 수 있습니다.");
+            updateLastProbeReltime(new Date().toISOString(), false);
           } else {
             setApiErrorBanner(false);
+            updateLastProbeReltime(new Date().toISOString(), true);
           }
           setBadge(badge, "tone-neutral", `Live: 데이터 없음 (${scope})`);
           badge.setAttribute("data-ut-val", "미측정");
@@ -333,6 +400,7 @@
           enhancePanelTips(pid);
         }
       } else {
+        updateLastProbeReltime(new Date().toISOString(), false);
         setApiErrorBanner(
           true,
           res && res.timedOut ? "실험실 실측 조회 시간이 초과되었습니다 (8초)" : "실험실 실측 API 응답을 받지 못했습니다",
@@ -366,6 +434,9 @@
       if (!target) target = views[0];
       if (!target) return;
       const resolvedId = target.getAttribute("data-panel-id") || "labs";
+      if (lastActivatedLabPanel && lastActivatedLabPanel !== resolvedId) {
+        abortPendingLabRequests();
+      }
       if (resolvedId !== "aks-commerce" && typeof chaosTimerId !== "undefined" && chaosTimerId !== null) {
         if (typeof invalidateChaosVerification === "function") {
           invalidateChaosVerification("다른 실험 모듈로 이동하여 모의훈련 타이머를 안전하게 중단했습니다.");
@@ -419,7 +490,7 @@
       const resolved = LAB_IDS.has(pid) ? pid : "labs";
       const cleanUrl = Sel.buildUrl(resolved, itemId || "");
       if (location.pathname + location.search !== cleanUrl || location.hash) {
-        try { history.pushState({ panelId: resolved, itemId: itemId || null }, "", cleanUrl); } catch (_e) {}
+        try { history.pushState({ panelId: resolved, itemId: itemId || null }, "", cleanUrl); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       }
       activateLabPanel(resolved);
     }
@@ -430,6 +501,8 @@
       mainCanvasEl.addEventListener("click", (ev) => {
         const navEl = ev.target instanceof Element ? ev.target.closest("[data-sl-nav], [data-lab-tab]") : null;
         if (!navEl) return;
+        if (navEl.tagName === "A" && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0)) return;
+        if (navEl.tagName === "A") ev.preventDefault();
         const pid = navEl.getAttribute("data-sl-nav") || navEl.getAttribute("data-lab-tab");
         if (pid) navigateToLabPanel(pid);
       });
@@ -455,11 +528,11 @@
     });
 
     async function refreshLabPanelWithFeedback(btn, pid) {
-      if (btn.disabled || btn.hasAttribute("aria-busy")) return;
+      if (btn.disabled || btn.getAttribute("aria-busy") === "true") return;
       const origTxt = btn.textContent;
       const mode = isLabLiveMode();
       btn.disabled = true;
-      btn.setAttribute("aria-busy", "true");
+      labSetBusy(btn, true);
       btn.textContent = "조회 중...";
       try {
         if (!mode) {
@@ -482,7 +555,7 @@
             : "기록을 조회하지 못했습니다. 연결 상태와 오류 안내를 확인하세요.");
       } finally {
         btn.disabled = btn.id === "slTwinReloadBtn" && !activeTwinPrKey;
-        btn.removeAttribute("aria-busy");
+        labSetBusy(btn, false);
         btn.textContent = origTxt;
       }
     }
@@ -524,6 +597,12 @@
       if (pid === "assurance-twin") {
         const review = labUrlParam("review") || requestedLabItem(pid);
         if (review) parts.push(`review=${encodeURIComponent(review)}`);
+      }
+      if (pid === "forecast-learning") {
+        const period = document.getElementById("slForecastPeriodFilter")?.value || labUrlParam("period");
+        const model = document.getElementById("slForecastModelFilter")?.value || labUrlParam("model");
+        if (period && period !== "14d") parts.push(`period=${encodeURIComponent(period)}`);
+        if (model && model !== "all") parts.push(`model=${encodeURIComponent(model)}`);
       }
       return parts.length ? parts.join("&") : undefined;
     }
@@ -584,14 +663,18 @@
         lastLiveSyncMs = Date.now();
         const syncBtn = document.getElementById("slLiveSyncNowBtn");
         if (syncBtn) syncBtn.hidden = true;
-        const syncClock = H.localClock(payload.emitted_at || payload.timestamp || Date.now());
+        const syncIso = payload.emitted_at || payload.timestamp || new Date().toISOString();
+        const pulseTxtEl = document.getElementById("slLivePulseText");
         setBadge(badge, "tone-live", hasDelta ? "실시간 변경 감지" : "실시간 관측 중");
-        setTxt(
-          "slLivePulseText",
-          hasDelta
-            ? `새 관측 변경 감지 · 동기화 ${syncClock} (KST) · DB 응답 ${dbLat}`
-            : `실시간 관측 연결됨 · 동기화 ${syncClock} (KST) · DB 응답 ${dbLat}`
-        );
+        if (pulseTxtEl) {
+          pulseTxtEl.dataset.tzClockOnly = "1";
+          labStampTzEl(
+            pulseTxtEl,
+            syncIso,
+            hasDelta ? "새 관측 변경 감지 · 동기화 " : "실시간 관측 연결됨 · 동기화 ",
+            ` · DB 응답 ${dbLat}`
+          );
+        }
         const rightMeta = hasDelta
           ? `변경 +${deltaAudit + deltaWm}건 반영 · 관측 리소스 ${resTxt} · lab-sandbox`
           : `관측 리소스 ${resTxt} · lab-sandbox · 운영 승격 분리`;
@@ -833,7 +916,7 @@
 
     function stopChaosTimer(label) {
       if (chaosTimerId !== null) {
-        window.clearInterval(chaosTimerId);
+        labClearInterval(chaosTimerId);
         chaosTimerId = null;
       }
       chaosRemainingSec = 300;
@@ -843,7 +926,7 @@
     function startChaosTimer() {
       stopChaosTimer("300초 남음 (자동 중단 활성)");
       chaosRemainingSec = 300;
-      chaosTimerId = window.setInterval(() => {
+      chaosTimerId = labSetInterval(() => {
         if (isLabLiveMode()) {
           stopChaosTimer("대기 (300초 상한)");
           return;
@@ -1127,12 +1210,14 @@
         tr.tabIndex = 0;
         tr.style.cursor = "pointer";
         tr.setAttribute("data-trans-id", tid);
+        const tsCell = makeCell(H.timestamp(item.recorded_at), "cell-mono");
+        if (item.recorded_at) labStampTzEl(tsCell, item.recorded_at, "", "");
         tr.append(
           makeCell(item.subject || "—", "cell-strong"),
           makeCell(stKo, ""),
           makeCell(`${fromKo} → ${toKo}`, ""),
           makeCell(compTxt, "cell-mono"),
-          makeCell(H.timestamp(item.recorded_at), "cell-mono")
+          tsCell
         );
         frag.appendChild(tr);
       });
@@ -1153,9 +1238,14 @@
       const liveCard = document.getElementById("slChaosLiveCard");
       const sampleWrap = document.getElementById("slChaosSampleControls");
       const confirmBox = document.getElementById("slChaosConfirmBox");
+      const resetBtn = document.getElementById("slChaosResetBtn");
       if (liveCard) liveCard.hidden = Boolean(isSample);
       if (sampleWrap) sampleWrap.hidden = !isSample;
       if (confirmBox && !isSample) confirmBox.hidden = true;
+      if (resetBtn) resetBtn.disabled = !isSample;
+      if (isSample && typeof renderChaosImpactPreview === "function") {
+        renderChaosImpactPreview(chaosScenarioEl?.value || "oom");
+      }
     }
 
     function setChaosStepProgress(stage) {

@@ -310,15 +310,30 @@
       document.getElementById("evRepSources").replaceChildren();
     }
 
+    function updateReportLastGeneratedBadge(isoRaw) {
+      var el = document.getElementById("evRepLastGenAt");
+      if (!el) return;
+      var raw = String(isoRaw || "").trim();
+      if (!raw) {
+        el.hidden = true;
+        return;
+      }
+      el.setAttribute("data-live-reltime", raw);
+      el.textContent = evTr("최근 생성: ") + hzKstTimestamp(raw);
+      el.hidden = false;
+    }
+
     function renderReports() {
       var listEl = document.getElementById("evRepList");
       var libTitle = document.getElementById("evRepLibTitle");
       if (isEvidenceLiveMode() && livePanelStatus.reports === "loading") {
+        setPanelBusy("reports", true);
         if (libTitle) libTitle.textContent = "보고서 라이브러리 (불러오는 중...)";
         listEl.replaceChildren(mk("div", { className: "ev-empty-box" }, [mk("span", { text: "실시간 운영 보고서를 불러오는 중입니다..." })]));
         clearReportPreview("운영 보고서 불러오는 중...", "실측 원장 및 온톨로지 투영을 집계하고 있습니다.", "실측 조회 중");
         return;
       }
+      setPanelBusy("reports", false);
       if (isEvidenceLiveMode() && livePanelStatus.reports === "not-measured") {
         var rTxt = livePanelReason.reports || "실시간 원천에 연결되지 않았습니다.";
         if (libTitle) libTitle.textContent = "보고서 라이브러리 (미측정)";
@@ -712,6 +727,7 @@
       });
       document.getElementById("evRepProvKind").textContent = rep.provKind;
       document.getElementById("evRepSourceCount").textContent = (rep.sources || []).length + "개 출처";
+      updateReportLastGeneratedBadge(rep.generatedAt || rep.asOf || "");
       var srcHost = document.getElementById("evRepSources");
       srcHost.replaceChildren.apply(
         srcHost,
@@ -813,10 +829,85 @@
       renderReports();
       if (isEvidenceLiveMode()) hydrateEvidencePanel("reports");
     });
+    var repLangEl = document.getElementById("evRepLang");
+    if (repLangEl) {
+      var initEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn();
+      repState.lang = initEn ? "en" : "ko";
+      repLangEl.value = repState.lang;
+      repLangEl.addEventListener("change", function (e) {
+        var nextLang = e.target.value === "en" ? "en" : "ko";
+        repState.lang = nextLang;
+        syncEvidenceUrlParams({ lang: nextLang });
+        if (window.fdaiV4I18n && typeof window.fdaiV4I18n.setLocale === "function") {
+          try { window.fdaiV4I18n.setLocale(nextLang); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
+        }
+        renderReports();
+        showToast(nextLang === "en" ? "보고서 언어를 English (EN)로 전환했습니다." : "보고서 언어를 한국어 (KO)로 전환했습니다.");
+      });
+    }
     document.getElementById("evRepCopyLink").addEventListener("click", function () {
       var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
       copyPanelItemLink("reports", rep ? ("report:" + rep.id) : "", "운영 보고서", document.getElementById("evRepExportMenuBtn"));
     });
+    var repCopyMetaJsonBtn = document.getElementById("evRepCopyMetaJson");
+    if (repCopyMetaJsonBtn) {
+      repCopyMetaJsonBtn.addEventListener("click", function () {
+        var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
+        if (!rep) { showToast("복사할 보고서가 없습니다."); return; }
+        computeReportContentHash(rep).then(function (digest) {
+          var metaPayload = Object.assign({}, currentExportBoundaryMeta(), {
+            report_id: rep.id || "",
+            title: rep.title || "",
+            version: rep.version || "",
+            category: rep.cat || "",
+            window: repState.win || "7d",
+            scope: repState.scope || "all",
+            lang: repState.lang || ((window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko"),
+            availability: rep.availLabel || rep.status || "",
+            integrity_summary: rep.integritySummary || "",
+            content_hash_sha256: digest,
+            sources: Array.isArray(rep.sources) ? rep.sources : [],
+            read_only: true
+          });
+          safeCopyJson(metaPayload, "보고서 메타데이터 JSON을 클립보드에 복사했습니다.", document.getElementById("evRepExportMenuBtn"));
+        });
+      });
+    }
+    var repScratchpadBtn = document.getElementById("evRepScratchpad");
+    if (repScratchpadBtn) {
+      repScratchpadBtn.addEventListener("click", function () {
+        var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
+        if (!rep) { showToast("추가할 보고서가 없습니다."); return; }
+        computeReportContentHash(rep).then(function (digest) {
+          var body = [
+            "- 보고서 ID: " + (rep.id || "—"),
+            "- 기간 / 범위: " + (repState.win || "7d") + " / " + (repState.scope || "all"),
+            "- 무결성 요약: " + (rep.integritySummary || "—"),
+            "- 확인 코드(SHA-256): " + digest,
+            "- 생성 시각 (KST): " + hzKstTimestamp(rep.generatedAt || new Date().toISOString())
+          ].join("\n");
+          safeAppendScratchpad(
+            "보고서 · " + (rep.title || rep.id),
+            body,
+            { panel: "reports", report_id: rep.id, window: repState.win, scope: repState.scope },
+            document.getElementById("evRepExportMenuBtn")
+          );
+        });
+      });
+    }
+    var repAddChecklistBtn = document.getElementById("evRepAddChecklist");
+    if (repAddChecklistBtn) {
+      repAddChecklistBtn.addEventListener("click", function () {
+        var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
+        if (!rep) { showToast("체크리스트에 추가할 보고서가 없습니다."); return; }
+        safeAddChecklistItem(
+          "보고서 검토 · " + (rep.title || rep.id),
+          "기간: " + (repState.win || "7d") + " · 범위: " + (repState.scope || "all") + " · 무결성: " + (rep.integritySummary || "확인 필요"),
+          { panel: "reports", report_id: rep.id, window: repState.win, scope: repState.scope },
+          document.getElementById("evRepExportMenuBtn")
+        );
+      });
+    }
     document.getElementById("evRepCopyHash").addEventListener("click", function () {
       var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
       if (!rep) { showToast("복사할 보고서가 없습니다."); return; }
@@ -828,12 +919,15 @@
       var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
       if (!rep) { showToast("내보낼 보고서가 없습니다."); return; }
       computeReportContentHash(rep).then(function (digest) {
+        var exportedIso = new Date().toISOString();
         var payload = Object.assign({}, buildReportExportSnapshot(rep), {
           hash_algorithm: "SHA-256",
           content_hash: digest,
-          exported_at: new Date().toISOString()
+          exported_at: exportedIso
         });
         downloadText(rep.id + "-" + repState.win + ".json", JSON.stringify(payload, null, 2), "application/json", rep.title + " JSON 파일을 내보냈습니다.");
+        updateReportLastGeneratedBadge(exportedIso);
+        safePushActivity({ panel: "reports", action: "report.export_json", title: rep.title || rep.id });
         flashButtonFeedback(document.getElementById("evRepExportMenuBtn"), "저장됨 ✓", 1800);
       });
     });
@@ -875,6 +969,8 @@
           lines.push("- " + evTr(s.name) + ": " + evTr(s.state) + " (" + evTr(s.asOf) + ")");
         });
         downloadText(rep.id + "-" + repState.win + ".md", lines.join("\n") + "\n", "text/markdown;charset=utf-8", rep.title + " Markdown 파일을 내보냈습니다.");
+        updateReportLastGeneratedBadge(new Date().toISOString());
+        safePushActivity({ panel: "reports", action: "report.export_markdown", title: rep.title || rep.id });
         flashButtonFeedback(document.getElementById("evRepExportMenuBtn"), "저장됨 ✓", 1800);
       });
     });
@@ -986,6 +1082,7 @@
             document.title = buildReportPdfFilename(rep, "executive", repState.win).replace(/\.pdf$/, "");
             window.print();
           } catch (_e) {
+            window.__fdaiReportDiag?.("evidence", _e);
           } finally {
             document.title = prevTitle;
           }
@@ -995,7 +1092,8 @@
           btn.removeAttribute("aria-busy");
           btn.textContent = btn.dataset.origLabel || "인쇄 · PDF 저장";
         }, 120);
-      }).catch(function () {
+      }).catch(function (_e) {
+        window.__fdaiReportDiag?.("evidence", _e);
         repPrintBusy = false;
         btn.disabled = false;
         btn.removeAttribute("aria-busy");
@@ -1003,17 +1101,74 @@
       });
     });
 
+    function setReportPdfButtonsDisabled(disabled) {
+      ["evRepPdf", "evRepPdfDetailed", "evRepPrintPdf"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.disabled = !!disabled;
+        if (disabled) el.setAttribute("aria-busy", "true");
+        else el.removeAttribute("aria-busy");
+      });
+    }
+
+    var _repPdfStatusHideTimer = null;
+    function setReportPdfStatus(state, message, onRetry) {
+      var bar = document.getElementById("evRepPdfStatus");
+      if (!bar) return;
+      if (_repPdfStatusHideTimer) {
+        clearTimeout(_repPdfStatusHideTimer);
+        _repPdfStatusHideTimer = null;
+      }
+      if (!state || !message) {
+        bar.hidden = true;
+        bar.replaceChildren();
+        return;
+      }
+      var dotColor = state === "error"
+        ? "var(--sig-sec)"
+        : (state === "done" ? "var(--sig-live)" : "var(--sig-auto)");
+      var children = [
+        mk("span", { className: "ev-pdf-status-main" }, [
+          mk("span", { className: "cs-dot", style: { background: dotColor } }),
+          mk("span", { text: evTr(message) })
+        ])
+      ];
+      if (state === "error" && typeof onRetry === "function") {
+        children.push(
+          mk("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm cs-btn-accent",
+            text: evTr("다시 시도"),
+            onClick: onRetry
+          })
+        );
+      }
+      bar.replaceChildren.apply(bar, children);
+      bar.hidden = false;
+      if (state === "done") {
+        _repPdfStatusHideTimer = setTimeout(function () {
+          bar.hidden = true;
+          bar.replaceChildren();
+        }, 4200);
+      }
+    }
+
     function runReportPdfDownload(btn, variant) {
       if (repPdfBusy) return;
       var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
       if (!rep) { showToast("다운로드할 보고서가 없습니다."); return; }
       repPdfBusy = true;
-      btn.disabled = true;
-      btn.setAttribute("aria-busy", "true");
+      setReportPdfButtonsDisabled(true);
       if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+      var defaultLabel = evTr(variant === "detailed" ? "상세 PDF 다운로드" : "요약 PDF 다운로드");
       btn.textContent = evTr(variant === "detailed" ? "상세 PDF 생성 중..." : "PDF 생성 중...");
+      setReportPdfStatus("busy", variant === "detailed"
+        ? "상세 운영 보고서 PDF를 생성하고 있습니다. 완료될 때까지 잠시 기다려 주세요..."
+        : "요약 운영 보고서 PDF를 생성하고 있습니다. 완료될 때까지 잠시 기다려 주세요...");
 
-      var pdfLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko";
+      var pdfLang = (repState.lang === "en" || repState.lang === "ko")
+        ? repState.lang
+        : ((window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko");
       var pdfMode = isEvidenceLiveMode() ? "live" : "sample";
       var filename = buildReportPdfFilename(rep, variant, repState.win);
       var variantLabel = variant === "detailed" ? "상세 운영 보고서" : "요약 운영 보고서";
@@ -1024,30 +1179,62 @@
         "&mode=" + encodeURIComponent(pdfMode) +
         "&report_id=" + encodeURIComponent(rep.id || "");
 
-      fetch(vectorUrl, {
+      var pdfAbortCtrl = null;
+      if (typeof AbortController === "function") {
+        abortPanelChannel("reports-pdf");
+        pdfAbortCtrl = new AbortController();
+        panelAbortControllers["reports-pdf"] = pdfAbortCtrl;
+      }
+      var pdfFetchOpts = {
         method: "GET",
         credentials: "same-origin",
         headers: { "Accept": "application/pdf" }
-      }).then(function (resp) {
+      };
+      if (pdfAbortCtrl) pdfFetchOpts.signal = pdfAbortCtrl.signal;
+
+      function restorePdfButton() {
+        repPdfBusy = false;
+        setReportPdfButtonsDisabled(false);
+        btn.textContent = btn.dataset.origLabel || defaultLabel;
+      }
+
+      fetch(vectorUrl, pdfFetchOpts).then(function (resp) {
+        if (pdfAbortCtrl && panelAbortControllers["reports-pdf"] === pdfAbortCtrl) delete panelAbortControllers["reports-pdf"];
         var ct = (resp && resp.headers && resp.headers.get("content-type")) || "";
         if (resp && resp.ok && ct.toLowerCase().indexOf("application/pdf") !== -1) {
           return resp.blob().then(function (blob) {
             if (blob && blob.size > 1024) {
               downloadBlob(filename, blob, variantLabel + " 벡터 PDF 파일(" + filename + ")을 다운로드했습니다.");
+              var genIso = new Date().toISOString();
+              updateReportLastGeneratedBadge(genIso);
+              safePushActivity({ panel: "reports", action: "report.export_pdf", title: variantLabel + " (" + filename + ")" });
+              safeNotifyGlobal({
+                level: "success",
+                title: evTr("운영 보고서 PDF 생성 완료"),
+                body: evTr(variantLabel + " PDF 다운로드가 완료되었습니다 (" + filename + ").")
+              });
               flashButtonFeedback(btn, "저장됨 ✓", 1800);
+              setReportPdfStatus("done", variantLabel + " PDF 다운로드가 완료되었습니다 (" + filename + ").");
               return true;
             }
             return false;
           });
         }
         return false;
-      }).catch(function () {
+      }).catch(function (_e) {
+        if (pdfAbortCtrl && panelAbortControllers["reports-pdf"] === pdfAbortCtrl) delete panelAbortControllers["reports-pdf"];
+        if (_e && _e.name === "AbortError") return "aborted";
+        window.__fdaiReportDiag?.("evidence", _e);
         return false;
       }).then(function (servedVector) {
+        if (servedVector === "aborted") {
+          restorePdfButton();
+          setReportPdfStatus(null, "");
+          return;
+        }
         if (servedVector) {
           repPdfBusy = false;
-          btn.disabled = false;
-          btn.removeAttribute("aria-busy");
+          setReportPdfButtonsDisabled(false);
           return;
         }
         var detailedPromise = (variant === "detailed")
@@ -1075,21 +1262,49 @@
               detailedData: detailed
             });
             downloadBlob(filename, pdfBlob, variantLabel + " PDF 파일(" + filename + ")을 다운로드했습니다.");
+            updateReportLastGeneratedBadge(new Date().toISOString());
+            safePushActivity({ panel: "reports", action: "report.export_pdf", title: variantLabel + " (" + filename + ")" });
+            safeNotifyGlobal({
+              level: "success",
+              title: evTr("운영 보고서 PDF 생성 완료"),
+              body: evTr(variantLabel + " PDF 다운로드가 완료되었습니다 (" + filename + ").")
+            });
             flashButtonFeedback(btn, "저장됨 ✓", 1800);
+            setReportPdfStatus("done", variantLabel + " PDF 다운로드가 완료되었습니다 (" + filename + ").");
           } catch (err) {
-            btn.textContent = btn.dataset.origLabel || evTr(variant === "detailed" ? "상세 PDF 다운로드" : "요약 PDF 다운로드");
-            showToast("PDF 생성 중 오류가 발생했습니다: " + (err && err.message ? err.message : "다시 시도해 주세요."));
+            window.__fdaiReportDiag?.("evidence", err);
+            var errMsg = err && err.message ? err.message : "일시적인 브라우저 렌더링 오류";
+            btn.textContent = btn.dataset.origLabel || defaultLabel;
+            safeNotifyGlobal({
+              level: "error",
+              title: evTr("운영 보고서 PDF 생성 실패"),
+              body: evTr("PDF 생성에 실패했습니다 (" + errMsg + "). 네트워크 및 메모리 상태를 확인한 뒤 다시 시도해 주세요.")
+            });
+            setReportPdfStatus(
+              "error",
+              "PDF 생성에 실패했습니다 (" + errMsg + "). 네트워크 및 메모리 상태를 확인한 뒤 다시 시도해 주세요.",
+              function () { runReportPdfDownload(btn, variant); }
+            );
+            showToast("PDF 생성 중 오류가 발생했습니다: " + errMsg);
           } finally {
             repPdfBusy = false;
-            btn.disabled = false;
-            btn.removeAttribute("aria-busy");
+            setReportPdfButtonsDisabled(false);
           }
         });
-      }).catch(function () {
-        repPdfBusy = false;
-        btn.disabled = false;
-        btn.removeAttribute("aria-busy");
-        btn.textContent = btn.dataset.origLabel || evTr(variant === "detailed" ? "상세 PDF 다운로드" : "요약 PDF 다운로드");
+      }).catch(function (_e) {
+        window.__fdaiReportDiag?.("evidence", _e);
+        restorePdfButton();
+        safeNotifyGlobal({
+          level: "error",
+          title: evTr("운영 보고서 PDF 생성 실패"),
+          body: evTr("PDF 생성 요청이 완료되지 못했습니다. 잠시 후 다시 시도해 주세요.")
+        });
+        setReportPdfStatus(
+          "error",
+          "PDF 생성 요청이 완료되지 못했습니다. 잠시 후 다시 시도해 주세요.",
+          function () { runReportPdfDownload(btn, variant); }
+        );
+        showToast("PDF 생성에 실패했습니다. 다시 시도해 주세요.");
       });
     }
 
@@ -1100,6 +1315,57 @@
     if (repPdfDetailedBtn) {
       repPdfDetailedBtn.addEventListener("click", function () {
         runReportPdfDownload(this, "detailed");
+      });
+    }
+    var repShiftHandoverBtn = document.getElementById("evRepShiftHandover");
+    if (repShiftHandoverBtn) {
+      repShiftHandoverBtn.addEventListener("click", function () {
+        var btn = this;
+        var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
+        if (window.fdaiShiftHandover && typeof window.fdaiShiftHandover.download === "function") {
+          try {
+            window.fdaiShiftHandover.download({
+              domain: "evidence",
+              panel: "reports",
+              reportId: rep ? rep.id : "",
+              window: repState.win,
+              scope: repState.scope,
+              timezone: getActiveEvidenceTz()
+            });
+            safePushActivity({ panel: "reports", action: "report.shift_handover", title: (rep && rep.title) || "교대 핸드오버 패키지" });
+            flashButtonFeedback(btn, "저장됨 ✓", 1800);
+            showToast("교대 핸드오버 패키지(.md)를 다운로드했습니다.");
+            return;
+          } catch (_e) {
+            window.__fdaiReportDiag?.("evidence", _e);
+          }
+        }
+        var nowIso = new Date().toISOString();
+        var lines = [
+          "# FDAI 교대 핸드오버 패키지 (Shift Handover)",
+          "- 생성 시각 (" + getActiveEvidenceTz() + "): " + safeFormatTimezone(nowIso, "full"),
+          "- 보고서: " + (rep ? (rep.title + " (" + rep.id + ")") : "종합 운영 현황"),
+          "- 기간 / 범위: " + (repState.win || "7d") + " / " + (repState.scope || "all"),
+          "- 무결성 요약: " + ((rep && rep.integritySummary) || liveBridgeState.integrity || "미측정"),
+          "- Read-Only Handover Package (execution_authority=false)",
+          ""
+        ];
+        if (rep && Array.isArray(rep.executiveHighlights) && rep.executiveHighlights.length) {
+          lines.push("## 핵심 인수인계 요약", "");
+          rep.executiveHighlights.forEach(function (h, i) { lines.push((i + 1) + ". " + evTr(h)); });
+          lines.push("");
+        }
+        if (rep && Array.isArray(rep.decisions) && rep.decisions.length) {
+          lines.push("## 승인 대기 · 검토 요청 사항", "", "| 구분 | 사항 | 사유 및 영향 | 담당 · 기한 |", "|---|---|---|---|");
+          rep.decisions.forEach(function (d) {
+            lines.push("| " + evTr(d.kind || "-") + " | " + evTr(d.title || "-") + " | " + evTr(d.reason || "-") + " | " + evTr(d.owner || "지정 필요") + " |");
+          });
+          lines.push("");
+        }
+        var fname = "fdai-shift-handover-" + formatLocalIsoDate() + ".md";
+        downloadText(fname, lines.join("\n") + "\n", "text/markdown;charset=utf-8", "교대 핸드오버 패키지(.md)를 다운로드했습니다.");
+        safePushActivity({ panel: "reports", action: "report.shift_handover", title: fname });
+        flashButtonFeedback(btn, "저장됨 ✓", 1800);
       });
     }
 
@@ -1266,12 +1532,15 @@
 
     function abortPanelChannel(channel) {
       if (!channel || !panelAbortControllers[channel]) return;
-      try { panelAbortControllers[channel].abort(); } catch (_e) {}
+      try { panelAbortControllers[channel].abort(); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
       delete panelAbortControllers[channel];
     }
 
     function abortAllPanelChannels() {
       Object.keys(panelAbortControllers).forEach(abortPanelChannel);
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("pagehide", abortAllPanelChannels);
     }
 
     function liveFetchJson(url, channel) {
@@ -1292,13 +1561,14 @@
           if (ctrl && panelAbortControllers[channel] === ctrl) delete panelAbortControllers[channel];
           return r.json()
             .then(function (d) { return { ok: r.ok, status: r.status, data: d }; })
-            .catch(function () { return { ok: false, status: r.status || 0, data: null }; });
+            .catch(function (_e) { window.__fdaiReportDiag?.("evidence", _e); return { ok: false, status: r.status || 0, data: null }; });
         })
         .catch(function (err) {
           if (ctrl && panelAbortControllers[channel] === ctrl) delete panelAbortControllers[channel];
           if (err && err.name === "AbortError") {
             return { ok: false, status: 0, data: null, aborted: true };
           }
+          window.__fdaiReportDiag?.("evidence", err);
           return { ok: false, status: 0, data: null };
         });
     }

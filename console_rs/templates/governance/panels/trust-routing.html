@@ -54,18 +54,27 @@
           <button type="button" class="seg-btn" data-trust-tier="T1">T1 정책</button>
           <button type="button" class="seg-btn" data-trust-tier="T2">T2 AI</button>
         </div>
-        <div class="toolbar-inline" style="gap:8px">
-          <div class="search-wrap" style="min-width:220px;flex:0 1 260px">
+        <div class="toolbar-inline" style="gap:8px;flex-wrap:wrap">
+          <select class="cs-select" id="trustPeriodSelect" aria-label="신뢰 라우팅 집계 기간 선택" style="height:30px;min-height:30px;font-size:12.5px">
+            <option value="24h" selected>기간: 최근 24시간</option>
+            <option value="7d">기간: 최근 7일</option>
+            <option value="30d">기간: 최근 30일</option>
+          </select>
+          <div class="search-wrap" style="min-width:200px;flex:0 1 240px">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="trustEventSearch" placeholder="대상 · 판정 근거 검색..." aria-label="티어 라우팅 이력 검색">
+            <input type="search" class="cs-input search-input" id="trustEventSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="대상 · 판정 근거 검색..." aria-label="티어 라우팅 이력 검색">
           </div>
-          <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-trust-routing" data-gov-export-name="governance-trust-routing.csv" data-ut-tip="현재 필터된 신뢰 라우팅 이력을 CSV로 내려받습니다">CSV</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustCopyMdBtn" aria-label="T0/T1/T2 라우팅 스냅샷 마크다운 요약 복사">마크다운 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustChecklistBtn" aria-label="T2 급증 점검 항목을 운영 체크리스트에 추가">T2 점검 체크리스트</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustExportJsonlBtn" aria-label="라우팅 스냅샷 JSONL 내보내기">JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustMetricsCsvBtn" aria-label="T0/T1/T2 라우팅 지표 CSV 내보내기" data-ut-tip="T0/T1/T2 비율 및 도메인별 라우팅 지표를 CSV로 내려받습니다">지표 CSV</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-trust-routing" data-gov-export-name="governance-trust-routing.csv" aria-label="티어 라우팅 이력 CSV 내보내기" data-ut-tip="현재 필터된 신뢰 라우팅 이력을 CSV로 내려받습니다">CSV</button>
         </div>
       </div>
       <div id="trustActiveFilters" class="cs-active-filters" hidden></div>
       <div class="table-wrap">
         <table class="cs-table" id="tbl-trust-routing" data-sortable aria-label="최근 티어 라우팅 및 검증기 판단 이력">
-          <thead><tr><th>시각</th><th>대상 · 이벤트</th><th>티어</th><th>판정 근거</th><th>검증 결과</th></tr></thead>
+          <thead><tr><th scope="col">시각</th><th scope="col">대상 · 이벤트</th><th scope="col">티어</th><th scope="col">판정 근거</th><th scope="col">검증 결과</th></tr></thead>
           <tbody>
             <tr><td class="cell-mono">19:42:10</td><td class="cell-strong">prod-aks-02 · CPU 포화 예측</td><td><span class="cs-badge tone-live">T0</span></td><td class="cell-muted">RULE-SRE-014 조건 일치 (LLM 미사용)</td><td><span class="cs-badge tone-live">즉시 판정</span></td></tr>
             <tr><td class="cell-mono">19:39:22</td><td class="cell-strong">kv-prod-kr · 임시 방화벽 예외 만료</td><td><span class="cs-badge tone-sre">T1</span></td><td class="cell-muted">온톨로지 접근 경계 + MCSB-NS-02 정책 대조</td><td><span class="cs-badge tone-live">승인 요청 생성</span></td></tr>

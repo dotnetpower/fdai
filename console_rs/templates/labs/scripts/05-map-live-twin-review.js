@@ -162,6 +162,188 @@
       if (firstKey) selectTwinPr(firstKey, true, { skipUrl: true });
     };
 
+    let lastForecastBins = [];
+
+    function renderForecastMetricsTable(bins) {
+      lastForecastBins = Array.isArray(bins) ? bins : [];
+      const modelSel = document.getElementById("slForecastModelFilter");
+      const prevModel = modelSel ? modelSel.value : (labUrlParam("model") || "all");
+      if (modelSel) {
+        const frag = document.createDocumentFragment();
+        const allOpt = document.createElement("option");
+        allOpt.value = "all";
+        allOpt.textContent = `전체 모델 · 구간 (${lastForecastBins.length})`;
+        frag.appendChild(allOpt);
+        const seen = new Set();
+        lastForecastBins.forEach((b, idx) => {
+          const key = String(b.mechanism || `bin-${idx + 1}`);
+          if (seen.has(key)) return;
+          seen.add(key);
+          const opt = document.createElement("option");
+          opt.value = key;
+          opt.textContent = b.display_label || H.mechanism(key);
+          frag.appendChild(opt);
+        });
+        modelSel.replaceChildren(frag);
+        const urlModel = labUrlParam("model");
+        const desired = urlModel && seen.has(urlModel) ? urlModel : (seen.has(prevModel) ? prevModel : "all");
+        modelSel.value = desired;
+      }
+      syncForecastFilterView();
+    }
+
+    function syncForecastFilterView() {
+      const t0 = performance.now();
+      const tbody = document.querySelector("#slForecastMetricsTable tbody");
+      const perSel = document.getElementById("slForecastPeriodFilter");
+      const modSel = document.getElementById("slForecastModelFilter");
+      const searchEl = document.getElementById("slForecastMetricsSearch");
+      const resetBtn = document.getElementById("slForecastFilterResetBtn");
+      const period = perSel ? perSel.value : "14d";
+      const model = modSel ? modSel.value : "all";
+      const q = (searchEl?.value || "").trim();
+      const qLower = q.toLowerCase();
+      const activeCnt = (period !== "14d" ? 1 : 0) + (model !== "all" ? 1 : 0) + (q ? 1 : 0);
+      if (resetBtn) {
+        resetBtn.hidden = activeCnt === 0;
+        if (activeCnt > 0) resetBtn.textContent = `필터 초기화 (${activeCnt})`;
+      }
+      setTxt("slForecastFilterStatus", `조회 조건: ${period} · ${model === "all" ? "전체 모델" : model} · 미측정 0 대체 금지`);
+      if (!tbody) return;
+      const filtered = lastForecastBins.filter((b, idx) => {
+        const key = String(b.mechanism || `bin-${idx + 1}`);
+        if (model !== "all" && key !== model) return false;
+        if (qLower) {
+          const label = String(b.display_label || H.mechanism(key)).toLowerCase();
+          if (!label.includes(qLower) && !key.toLowerCase().includes(qLower)) return false;
+        }
+        return true;
+      });
+      if (!filtered.length) {
+        const tr = document.createElement("tr");
+        const td = makeCell("수집된 학습 지표 표본이 없습니다 (미측정).", "cell-muted");
+        td.colSpan = 5;
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      filtered.forEach((bin, idx) => {
+        const tr = document.createElement("tr");
+        const key = String(bin.mechanism || `bin-${idx + 1}`);
+        const label = bin.display_label || H.mechanism(key);
+        const total = typeof bin.total === "number" ? bin.total : 0;
+        const passed = typeof bin.passed === "number" ? bin.passed : null;
+        const hasSample = total > 0 && bin.pass_rate_pct !== null && bin.pass_rate_pct !== undefined && Number.isFinite(Number(bin.pass_rate_pct));
+        const rateTxt = hasSample ? labFormatPercent(bin.pass_rate_pct, 1) : "미측정";
+        const tone = !hasSample ? "tone-neutral" : (Number(bin.pass_rate_pct) >= 80 ? "tone-live" : "tone-sre");
+        const statusTxt = !hasSample ? "미측정" : (Number(bin.pass_rate_pct) >= 80 ? "양호" : "보정 필요");
+        const lblCell = makeCell(label, "cell-strong");
+        if (q) labHighlightText(lblCell, q);
+        tr.append(
+          lblCell,
+          makeCell(total > 0 ? `${labFormatNumber(total, 0)}건` : "미측정", "cell-mono sl-table-num"),
+          makeCell(hasSample && passed !== null ? `${labFormatNumber(passed, 0)}건` : "미측정", "cell-mono sl-table-num"),
+          makeCell(rateTxt, "cell-mono sl-table-num")
+        );
+        const tdSt = document.createElement("td");
+        tdSt.appendChild(makeInlineStatusSpan(tone, statusTxt));
+        tr.appendChild(tdSt);
+        frag.appendChild(tr);
+      });
+      tbody.replaceChildren(frag);
+      const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+      const latEl = document.getElementById("slForecastLatencyChip");
+      if (latEl) {
+        latEl.dataset.tzClockOnly = "1";
+        labStampTzEl(latEl, new Date().toISOString(), `처리 지연: ${labFormatDurationMs(elapsedMs)} · 학습 기준 `, "");
+      }
+    }
+
+    const debouncedForecastSearch = debounce(() => {
+      syncForecastFilterView();
+    }, 150);
+    document.getElementById("slForecastMetricsSearch")?.addEventListener("input", debouncedForecastSearch);
+    document.getElementById("slForecastMetricsSearch")?.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      const inp = ev.currentTarget;
+      if (!inp || !inp.value) return;
+      ev.preventDefault();
+      inp.value = "";
+      syncForecastFilterView();
+    });
+    labAttachColumnPicker("slForecastMetricsTable", "slForecastMetricsColPickerBtn");
+
+    document.getElementById("slForecastPeriodFilter")?.addEventListener("change", () => {
+      const p = document.getElementById("slForecastPeriodFilter")?.value || "14d";
+      if (getActivePanelId() === "forecast-learning") {
+        setLabUrlParams({ period: p === "14d" ? null : p });
+      }
+      syncForecastFilterView();
+      if (isLabLiveMode() && getActivePanelId() === "forecast-learning") {
+        probePanelApi("forecast-learning", buildActiveLabQuery("forecast-learning"), { force: true });
+      }
+    });
+    document.getElementById("slForecastModelFilter")?.addEventListener("change", () => {
+      const m = document.getElementById("slForecastModelFilter")?.value || "all";
+      if (getActivePanelId() === "forecast-learning") {
+        setLabUrlParams({ model: m === "all" ? null : m });
+      }
+      syncForecastFilterView();
+    });
+    document.getElementById("slForecastFilterResetBtn")?.addEventListener("click", () => {
+      const perSel = document.getElementById("slForecastPeriodFilter");
+      const modSel = document.getElementById("slForecastModelFilter");
+      const searchEl = document.getElementById("slForecastMetricsSearch");
+      if (perSel) perSel.value = "14d";
+      if (modSel) modSel.value = "all";
+      if (searchEl) searchEl.value = "";
+      if (getActivePanelId() === "forecast-learning") {
+        setLabUrlParams({ period: null, model: null });
+      }
+      syncForecastFilterView();
+      if (isLabLiveMode() && getActivePanelId() === "forecast-learning") {
+        probePanelApi("forecast-learning", buildActiveLabQuery("forecast-learning"), { force: true });
+      }
+    });
+
+    document.getElementById("slForecastMetricsCsvBtn")?.addEventListener("click", (ev) => {
+      exportTableToCsv("slForecastMetricsTable", "forecast-metrics", ev.currentTarget);
+    });
+    document.getElementById("slForecastMetricsJsonlBtn")?.addEventListener("click", (ev) => {
+      const per = document.getElementById("slForecastPeriodFilter")?.value || "14d";
+      const mod = document.getElementById("slForecastModelFilter")?.value || "all";
+      const records = lastForecastBins
+        .filter((b, idx) => mod === "all" || String(b.mechanism || `bin-${idx + 1}`) === mod)
+        .map((bin, idx) => {
+          const total = typeof bin.total === "number" ? bin.total : 0;
+          const hasSample = total > 0 && bin.pass_rate_pct !== null && bin.pass_rate_pct !== undefined && Number.isFinite(Number(bin.pass_rate_pct));
+          return {
+            period: per,
+            mechanism: bin.mechanism || `bin-${idx + 1}`,
+            label: bin.display_label || H.mechanism(bin.mechanism || `bin-${idx + 1}`),
+            samples: total > 0 ? total : null,
+            passed: hasSample ? bin.passed : null,
+            hit_rate_pct: hasSample ? Number(bin.pass_rate_pct) : null,
+            measurement_status: hasSample ? "measured" : "not-measured"
+          };
+        });
+      labExportJsonl(records, "forecast-metrics", ev.currentTarget);
+    });
+
+    document.getElementById("slForecastChecklistBtn")?.addEventListener("click", (ev) => {
+      const per = document.getElementById("slForecastPeriodFilter")?.value || "14d";
+      const mod = document.getElementById("slForecastModelFilter")?.value || "all";
+      const driftBins = lastForecastBins.filter((b) => {
+        const total = typeof b.total === "number" ? b.total : 0;
+        return total === 0 || b.pass_rate_pct == null || Number(b.pass_rate_pct) < 80;
+      });
+      const detail = driftBins.length > 0
+        ? `기간 ${per} · 모델 ${mod} · 보정/미측정 구간 ${driftBins.length}개 점검`
+        : `기간 ${per} · 모델 ${mod} · 전체 ${lastForecastBins.length}개 구간 드리프트 정상 확인`;
+      labAddChecklistItem("[예측 학습] 모델 드리프트 · 보정 점검", detail, ev.currentTarget, "forecast-learning");
+    });
+
     LAB_HYDRATORS["forecast-learning"] = (data) => {
       if (data.summary && typeof data.summary === "object") {
         const benchTotal = typeof data.summary.benchmark_total === "number" ? data.summary.benchmark_total : null;
@@ -175,15 +357,15 @@
         );
         const calBadge = document.getElementById("slForecastCalBadge");
         const comp = Number.isFinite(data.summary.avg_completeness_pct)
-          ? `${data.summary.avg_completeness_pct.toFixed(1)}%`
+          ? labFormatPercent(data.summary.avg_completeness_pct, 1)
           : "미측정";
         const badgeTone = Number.isFinite(data.summary.avg_completeness_pct) ? "tone-live" : "tone-neutral";
         setBadge(
           calBadge,
           badgeTone,
-          batchCnt !== null ? `전환 완전성 ${comp} · 배치 ${batchCnt}건` : `전환 완전성 ${comp}`
+          batchCnt !== null ? `전환 완전성 ${comp} · 배치 ${labFormatNumber(batchCnt, 0)}건` : `전환 완전성 ${comp}`
         );
-        const passRate = data.summary.benchmark_pass_rate_pct != null ? `${data.summary.benchmark_pass_rate_pct}%` : "미수집";
+        const passRate = data.summary.benchmark_pass_rate_pct != null ? labFormatPercent(data.summary.benchmark_pass_rate_pct, 1) : "미수집";
         setTxt(
           "slCalReadout",
           `실측 집계: 수집 회차 ${batchCnt ?? "미측정"}회 · 커버리지 ${covTotal ?? "미측정"}건 · 벤치마크 통과율 ${passRate} (${data.summary.benchmark_passed ?? 0}/${benchTotal ?? 0})`
@@ -217,9 +399,11 @@
         });
         renderCalSvgSeries(svgPoints, null);
         setTxt("slForecastSummary", `벤치마크 보정 ${bins.length}개 구간을 실측 집계했습니다. 보정 점이나 히트맵 시간대를 클릭하면 상세가 고정됩니다.`);
+        renderForecastMetricsTable(bins);
       } else {
         renderCalSvgSeries([], null, "수집된 벤치마크 보정 표본이 없습니다 (미측정)");
         setTxt("slForecastSummary", "수집된 벤치마크 보정 표본이 없습니다 (미측정).");
+        renderForecastMetricsTable([]);
       }
 
       setTxt("slDebtLabel1", "전환 완전성");
@@ -307,6 +491,7 @@
           ["상태", false]
         ].forEach(([h, isNum]) => {
           const th = document.createElement("th");
+          th.scope = "col";
           if (isNum) th.className = "sl-table-num";
           th.textContent = h;
           tr.appendChild(th);
@@ -858,7 +1043,7 @@
           }
         });
         themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-reduced-motion"] });
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       document.getElementById("slAksCopyLinkBtn")?.addEventListener("click", (ev) => {
         copyItemDeepLink("aks-commerce", Sel.get() || activeAksService || "gateway", ev.currentTarget);
       });

@@ -1,4 +1,4 @@
-//! Domain 6: 설정 (`settings`, 8 panels + SettingsOverlay modal).
+//! Domain 6: 설정 (`settings`, 9 panels + SettingsOverlay modal).
 //! Owned by the `settings` domain stream.
 
 use axum::{
@@ -31,9 +31,10 @@ use crate::{
 #[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_SETTINGS;
 
-const PANELS: [&str; 8] = [
+const PANELS: [&str; 9] = [
     "settings-general",
     "settings-environment",
+    "settings-provision",
     "settings-models",
     "settings-runtime",
     "settings-iam",
@@ -423,7 +424,8 @@ fn overlay_contract_json() -> Value {
                 "title": "일반 · 실행 환경",
                 "tabs": [
                     { "id": "settings-general", "label": "일반", "endpoint": "/api/v4/settings/general", "methods": ["GET", "PATCH"] },
-                    { "id": "settings-environment", "label": "실행 환경 · 수집기", "endpoint": "/api/v4/settings/environment", "methods": ["GET"] }
+                    { "id": "settings-environment", "label": "실행 환경 · 수집기", "endpoint": "/api/v4/settings/environment", "methods": ["GET"] },
+                    { "id": "settings-provision", "label": "배포 · 초기 설정", "endpoint": "/api/v4/operations/provision", "methods": ["GET"] }
                 ]
             },
             {
@@ -6566,10 +6568,11 @@ mod tests {
 
     #[test]
     fn settings_wave1_to_10_zero_defect_hardening_contracts() {
-        // 1. All 8 settings panels exist with canonical panel IDs
+        // 1. All 9 settings panels exist with canonical panel IDs
         for panel_id in [
             "settings-general",
             "settings-environment",
+            "settings-provision",
             "settings-models",
             "settings-runtime",
             "settings-iam",

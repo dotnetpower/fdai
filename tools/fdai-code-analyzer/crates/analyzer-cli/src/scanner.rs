@@ -1,13 +1,15 @@
 //! Sandbox-safe recursive repository collector (symlink-rejecting, bounded file size & count).
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use analyzer_edb::{CoverageLimit, Language};
 use analyzer_frontends::SourceUnit;
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB per source file
 const MAX_DEPTH: usize = 20;
+const SCOPED_READ_THRESHOLD: usize = 16;
+const DEFAULT_SCOPED_WORKERS: usize = 4;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -37,14 +39,65 @@ pub struct CollectionResult {
     pub skipped_files: usize,
 }
 
+fn read_candidates_scoped(
+    candidates: Vec<(PathBuf, String, Language)>,
+    out: &mut CollectionResult,
+) {
+    if candidates.len() < SCOPED_READ_THRESHOLD {
+        for (path, rel, language) in candidates {
+            if let Ok(content) = fs::read_to_string(&path) {
+                out.units.push(SourceUnit { path: rel, content, language });
+            } else {
+                out.skipped_files += 1;
+            }
+        }
+        return;
+    }
+    let workers = std::env::var("FDAI_SCAN_WORKERS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_SCOPED_WORKERS)
+        .clamp(2, 8);
+    let chunk_size = candidates.len().div_ceil(workers).max(1);
+    let mut batches: Vec<(Vec<SourceUnit>, usize)> = Vec::with_capacity(workers);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in candidates.chunks(chunk_size) {
+            handles.push(scope.spawn(move || {
+                let mut units = Vec::with_capacity(chunk.len());
+                let mut skipped = 0_usize;
+                for (path, rel, language) in chunk {
+                    if let Ok(content) = fs::read_to_string(path) {
+                        units.push(SourceUnit { path: rel.clone(), content, language: *language });
+                    } else {
+                        skipped += 1;
+                    }
+                }
+                (units, skipped)
+            }));
+        }
+        for h in handles {
+            if let Ok(b) = h.join() {
+                batches.push(b);
+            }
+        }
+    });
+    for (u, s) in batches {
+        out.units.extend(u);
+        out.skipped_files += s;
+    }
+    out.units.sort_by(|a, b| a.path.cmp(&b.path));
+}
+
 fn walk(
     root: &Path,
     dir: &Path,
     depth: usize,
     max_files: usize,
+    candidates: &mut Vec<(PathBuf, String, Language)>,
     out: &mut CollectionResult,
 ) {
-    if depth > MAX_DEPTH || out.units.len() >= max_files {
+    if depth > MAX_DEPTH || candidates.len() >= max_files {
         return;
     }
     let Ok(rd) = fs::read_dir(dir) else {
@@ -59,7 +112,7 @@ fn walk(
     entries.sort_by_key(|e| e.file_name());
 
     for entry in entries {
-        if out.units.len() >= max_files {
+        if candidates.len() >= max_files {
             out.coverage_limits.push(CoverageLimit::new(
                 "scanner.max_files_reached",
                 format!("stopped collecting after max_files={max_files}"),
@@ -81,7 +134,7 @@ fn walk(
             if IGNORED_DIRS.contains(&name) {
                 continue;
             }
-            walk(root, &path, depth + 1, max_files, out);
+            walk(root, &path, depth + 1, max_files, candidates, out);
         } else if meta.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -99,15 +152,7 @@ fn walk(
                 ));
                 continue;
             }
-            if let Ok(content) = fs::read_to_string(&path) {
-                out.units.push(SourceUnit {
-                    path: rel,
-                    content,
-                    language,
-                });
-            } else {
-                out.skipped_files += 1;
-            }
+            candidates.push((path, rel, language));
         }
     }
 }
@@ -157,6 +202,8 @@ pub fn collect_repo_units(root: &Path, max_files: usize) -> CollectionResult {
         }
         return out;
     }
-    walk(root, root, 0, max_files, &mut out);
+    let mut candidates = Vec::new();
+    walk(root, root, 0, max_files, &mut candidates, &mut out);
+    read_candidates_scoped(candidates, &mut out);
     out
 }

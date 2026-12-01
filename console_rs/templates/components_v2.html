@@ -16,7 +16,7 @@
         d.setAttribute("data-theme", t);
         var n = localStorage.getItem("fdai-components-v2-density");
         if (n === "compact" || n === "comfortable") d.setAttribute("data-density", n);
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("components", _e); }
     })();
   </script>
   <style>
@@ -246,7 +246,7 @@
     .v2-chip-n { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); }
     .v2-chip[aria-pressed="true"] .v2-chip-n { color: inherit; }
     .v2-filter-status { font-size: 13px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
-    .v2-empty { display: grid; gap: 10px; justify-items: start; padding: 28px; border: 1px dashed var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card-subtle); }
+    .v2-empty { display: grid; gap: 10px; justify-items: start; padding: 28px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card-subtle); }
     .v2-empty strong { font-size: 15px; }
     .v2-empty p { font-size: 13px; color: var(--cs-text-soft); }
 
@@ -537,7 +537,7 @@
     /* ---- Async states, skeleton, disclosure ---- */
     .state-block { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); animation: v2-rise 0.28s var(--v2-ease) both; }
     .state-block.is-error { border-color: var(--sig-sec-line); background: var(--sig-sec-soft); }
-    .state-block.is-unavailable { border-style: dashed; background: var(--cs-card-subtle); }
+    .state-block.is-unavailable { border-style: solid; background: var(--cs-card-subtle); }
     .state-block strong { display: block; font-size: 14px; }
     .state-block span.state-sub { display: block; margin-top: 2px; font-size: 13px; color: var(--cs-text-soft); }
     .skeleton-stack { display: flex; flex-direction: column; gap: 9px; width: 100%; }
@@ -712,7 +712,7 @@
 
     /* ---- Calm Slate shared primitives ---- */
     .cs-stack { display: grid; gap: var(--v2-gap); margin-top: 20px; }
-    .cs-empty-state { display: grid; gap: 8px; padding: 16px 18px; border: 1px dashed var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card); }
+    .cs-empty-state { display: grid; gap: 8px; padding: 16px 18px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card); }
     .cs-empty-state-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .cs-empty-state-title, .cs-prompt-copy-title, .cs-wb-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
     .cs-empty-state-desc { max-width: 76ch; font-size: 13px; color: var(--cs-text-soft); }
@@ -830,7 +830,7 @@
     .cp3-kpis i, .cp3-bento i { display: grid; place-items: center; min-height: 34px; padding: 2px 4px; border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card); font-size: 12px; font-style: normal; text-align: center; }
     .cp3-bento { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
     .cp3-bento .cp3-b1 { grid-column: span 2; min-height: 74px; }
-    .cp3-side, .cp3-tele { display: grid; place-items: center; padding: 6px; border: 1px dashed var(--cs-hairline-strong); border-radius: 6px; background: var(--cs-shade); color: var(--cs-text-soft); font-size: 12px; text-align: center; }
+    .cp3-side, .cp3-tele { display: grid; place-items: center; padding: 6px; border: 1px solid var(--cs-hairline-strong); border-radius: 6px; background: var(--cs-shade); color: var(--cs-text-soft); font-size: 12px; text-align: center; }
     .cp3-tele { grid-column: 2 / -1; }
     .cp3-dock { display: none; grid-column: 1 / -1; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 3px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--v2-glass); }
     .cp3-dock button { min-width: 0; min-height: 32px; padding: 0 2px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--cs-text-soft); font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -855,7 +855,7 @@
     .cp3-kpi-l em::before, .cp3-guards em::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--sig-live); }
     .cp3-kpi[data-st="late"] .cp3-kpi-l em { color: var(--sig-sre-text); }
     .cp3-kpi[data-st="late"] .cp3-kpi-l em::before { background: var(--sig-sre); }
-    .cp3-kpi[data-st="none"] { border-style: dashed; box-shadow: none; }
+    .cp3-kpi[data-st="none"] { border-style: solid; box-shadow: none; }
     .cp3-kpi[data-st="none"] .cp3-kpi-l em { color: var(--cs-text-faint); }
     .cp3-kpi[data-st="none"] .cp3-kpi-l em::before { background: transparent; border: 1.5px solid var(--cs-text-faint); }
     .cp3-kpi strong { font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
@@ -864,7 +864,7 @@
     .cp3-kpi-f { padding-top: 6px; border-top: 1px solid var(--cs-hairline-soft); font-size: 12px; color: var(--cs-text-faint); }
     .cp3-decision { display: grid; gap: 12px; min-width: 0; }
     .cp3-route, .cp3-sod { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .cp3-tier { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px dashed var(--cs-hairline-strong); border-radius: 6px; font-size: 12px; color: var(--cs-text-faint); }
+    .cp3-tier { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid var(--cs-hairline-strong); border-radius: 6px; font-size: 12px; color: var(--cs-text-faint); }
     .cp3-tier b { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-soft); }
     .cp3-tier[data-hit="true"] { border-style: solid; border-color: var(--sig-human-line); background: var(--sig-human-soft); color: var(--sig-human-text); }
     .cp3-tier[data-hit="true"] b { color: var(--sig-human-text); }
@@ -1018,7 +1018,7 @@
     .cp3-fc { background: repeating-linear-gradient(45deg, var(--cs-hairline-soft) 0, var(--cs-hairline-soft) 1px, transparent 1px, transparent 9px), linear-gradient(90deg, var(--sig-live-soft) 0%, rgba(100, 116, 139, 0.06) 60%, rgba(100, 116, 139, 0.015) 100%); }
     .cp3-now { border-left: 1px dashed var(--sig-live); }
     .cp3-pt::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: currentColor; opacity: 0.16; }
-    .cp3-pt-fc { border: 1px dashed currentColor; }
+    .cp3-pt-fc { border: 1px solid currentColor; }
     .cp3-pt-fc::before { content: none; }
     .cp3-mini { height: 32px; border: 0; border-top: 1px solid var(--cs-hairline-soft); border-radius: 0; background: transparent; }
     .cp3-brush { border: 1px solid var(--sig-live-line); }
@@ -1148,7 +1148,7 @@
       <span class="v2-back-glyph" aria-hidden="true">&lt;</span><span>대시보드</span>
     </a>
     <a class="v2-brand" href="#top" aria-label="FDAI 컴포넌트 스튜디오 v2 맨 위로">
-      <img class="v2-brand-logo" src="/brand/fdai-favicon.svg" alt="" width="22" height="22" />
+      <img class="v2-brand-logo" src="/brand/fdai-favicon.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">
       <span class="v2-brand-word">FDAI</span>
       <span class="v2-brand-sep" aria-hidden="true"></span>
       <span class="v2-brand-product">컴포넌트 스튜디오</span>
@@ -1156,12 +1156,12 @@
     </a>
     <div class="v2-search" id="v2SearchBox" role="search">
       <span class="v2-search-icon" aria-hidden="true">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
       </span>
-      <input type="search" id="v2Search" placeholder="컴포넌트, 파일명, 심볼, 토큰 검색" aria-label="카탈로그 전역 검색" aria-describedby="v2SearchStatus" aria-keyshortcuts="/ Control+K Meta+K" autocomplete="off" spellcheck="false" />
+      <input type="search" id="v2Search" placeholder="컴포넌트, 파일명, 심볼, 토큰 검색" aria-label="카탈로그 전역 검색" aria-describedby="v2SearchStatus" aria-keyshortcuts="/ Control+K Meta+K" autocomplete="off" spellcheck="false" / maxlength="200">
       <span class="v2-search-hint" aria-hidden="true"><kbd>/</kbd><kbd>⌘K</kbd></span>
       <button type="button" class="v2-search-clear" id="v2SearchClear" aria-label="검색어 지우기" hidden>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
     </div>
     <div class="v2-actions">
@@ -1315,25 +1315,25 @@
               <div class="v2-stage">
                 <div class="cs-field">
                   <label class="cs-label" for="specTextInput">기본 텍스트 입력 (저장소 별칭)</label>
-                  <input id="specTextInput" class="cs-input" type="text" value="prod-core-runbooks" placeholder="예: prod-core-runbooks" autocomplete="off" />
+                  <input id="specTextInput" class="cs-input" type="text" value="prod-core-runbooks" placeholder="예: prod-core-runbooks" autocomplete="off" / aria-label="입력" maxlength="200">
                 </div>
                 <div class="cs-field">
                   <label class="cs-label" for="specSearchInput">검색 입력상자 (SVG 아이콘 · 지우기 버튼)</label>
                   <div class="cs-search-wrap">
-                    <span class="cs-search-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span>
-                    <input id="specSearchInput" class="cs-input" type="search" value="aks-node-pressure" placeholder="리소스, 규칙 ID 또는 상관관계 ID 검색" autocomplete="off" />
-                    <button type="button" class="cs-search-clear" id="specSearchClear" aria-label="입력 지우기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+                    <span class="cs-search-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span>
+                    <input id="specSearchInput" class="cs-input" type="search" value="aks-node-pressure" placeholder="리소스, 규칙 ID 또는 상관관계 ID 검색" autocomplete="off" / aria-label="입력" maxlength="200">
+                    <button type="button" class="cs-search-clear" id="specSearchClear" aria-label="입력 지우기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
                   </div>
                 </div>
                 <div class="v2-two">
                   <div class="cs-field">
                     <label class="cs-label" for="specErrInput">검증 오류 상태</label>
-                    <input id="specErrInput" class="cs-input is-error" type="text" value="Invalid_ID!" aria-invalid="true" aria-describedby="specErrHelp" autocomplete="off" spellcheck="false" />
+                    <input id="specErrInput" class="cs-input is-error" type="text" value="Invalid_ID!" aria-invalid="true" aria-describedby="specErrHelp" autocomplete="off" spellcheck="false" / aria-label="입력" maxlength="200">
                     <p class="cs-help is-error" id="specErrHelp">소문자 kebab-case 형식만 허용됩니다.</p>
                   </div>
                   <div class="cs-field">
                     <label class="cs-label" for="specDisInput">읽기 전용 / 비활성</label>
-                    <input id="specDisInput" class="cs-input" type="text" value="shadow (권한 고정)" disabled />
+                    <input id="specDisInput" class="cs-input" type="text" value="shadow (권한 고정)" disabled / aria-label="입력" maxlength="200">
                     <p class="cs-help">승급 게이트를 통해서만 변경됩니다.</p>
                   </div>
                 </div>
@@ -1346,7 +1346,7 @@
               <div class="v2-stage">
                 <div class="cs-field">
                   <label class="cs-label" for="specNativeSelect">표준 드롭다운 (커스텀 SVG 화살표 · 우측 여백 38px)</label>
-                  <select id="specNativeSelect" class="cs-select">
+                  <select id="specNativeSelect" class="cs-select" aria-label="선택">
                     <option value="all">전체 Azure 구독 (3)</option>
                     <option value="prod-core-kr">prod-core-kr (프로덕션 핵심)</option>
                     <option value="prod-data-platform">prod-data-platform (데이터 플랫폼)</option>
@@ -1356,8 +1356,8 @@
                 <div class="cs-field ss-root" id="ssDemoRoot">
                   <label class="cs-label" for="ssDemoInput">검색형 드롭박스 (클릭 또는 타이핑으로 필터링)</label>
                   <div class="ss-input-wrap">
-                    <input id="ssDemoInput" class="cs-input" type="text" role="combobox" aria-expanded="false" aria-controls="ssDemoList" aria-autocomplete="list" value="prod-orders-api (AKS Deployment)" placeholder="리소스 이름 또는 유형 검색..." autocomplete="off" spellcheck="false" />
-                    <span class="ss-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+                    <input id="ssDemoInput" class="cs-input" type="text" role="combobox" aria-expanded="false" aria-controls="ssDemoList" aria-autocomplete="list" value="prod-orders-api (AKS Deployment)" placeholder="리소스 이름 또는 유형 검색..." autocomplete="off" spellcheck="false" / aria-label="입력" maxlength="200">
+                    <span class="ss-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
                   </div>
                   <div class="ss-popup" id="ssDemoPopup">
                     <div class="ss-results-bar" id="ssDemoCount" aria-live="polite">6개 중 6개 표시</div>
@@ -1630,13 +1630,13 @@
               <div class="v2-stage">
                 <div class="v2-between">
                   <div class="v2-rail" id="demoRail" role="group" aria-label="기본 탐색 레일 표본">
-                    <button type="button" class="rail-btn" aria-pressed="true" aria-label="전체 현황" data-ut-tip="전체 현황"><svg viewBox="0 0 24 24"><path d="M4 21 L4 3"/><path d="M4 21 L21 21"/><rect x="7" y="12" width="3" height="7"/><rect x="12" y="8" width="3" height="11"/><rect x="17" y="14" width="3" height="5"/></svg></button>
-                    <button type="button" class="rail-btn" aria-pressed="false" aria-label="운영" data-ut-tip="운영"><svg viewBox="0 0 24 24"><path d="M13 2 L3 14 L11 14 L11 22 L21 10 L13 10 Z"/></svg></button>
-                    <button type="button" class="rail-btn" aria-pressed="false" aria-label="에이전트" data-ut-tip="에이전트"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2"/><path d="M3 20 C3 16 6 13 9 13 C12 13 15 16 15 20"/><path d="M14 15 C17 15 19 17 19 20"/></svg></button>
-                    <button type="button" class="rail-btn" aria-pressed="false" aria-label="거버넌스" data-ut-tip="거버넌스"><svg viewBox="0 0 24 24"><path d="M12 3 L4 6 V12 C4 17 8 20.5 12 21.5 C16 20.5 20 17 20 12 V6 Z"/><path d="M9 12 L11 14 L15 10"/></svg></button>
-                    <button type="button" class="rail-btn" aria-pressed="false" aria-label="감사·증적" data-ut-tip="감사·증적"><svg viewBox="0 0 24 24"><path d="M12 4 A8 8 0 1 1 4.6 15.5"/><path d="M4 4 L4 9 L9 9"/><path d="M12 8 L12 12 L15 14"/></svg></button>
+                    <button type="button" class="rail-btn" aria-pressed="true" aria-label="전체 현황" data-ut-tip="전체 현황"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21 L4 3"/><path d="M4 21 L21 21"/><rect x="7" y="12" width="3" height="7"/><rect x="12" y="8" width="3" height="11"/><rect x="17" y="14" width="3" height="5"/></svg></button>
+                    <button type="button" class="rail-btn" aria-pressed="false" aria-label="운영" data-ut-tip="운영"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 L3 14 L11 14 L11 22 L21 10 L13 10 Z"/></svg></button>
+                    <button type="button" class="rail-btn" aria-pressed="false" aria-label="에이전트" data-ut-tip="에이전트"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2"/><path d="M3 20 C3 16 6 13 9 13 C12 13 15 16 15 20"/><path d="M14 15 C17 15 19 17 19 20"/></svg></button>
+                    <button type="button" class="rail-btn" aria-pressed="false" aria-label="거버넌스" data-ut-tip="거버넌스"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 L4 6 V12 C4 17 8 20.5 12 21.5 C16 20.5 20 17 20 12 V6 Z"/><path d="M9 12 L11 14 L15 10"/></svg></button>
+                    <button type="button" class="rail-btn" aria-pressed="false" aria-label="감사·증적" data-ut-tip="감사·증적"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 A8 8 0 1 1 4.6 15.5"/><path d="M4 4 L4 9 L9 9"/><path d="M12 8 L12 12 L15 14"/></svg></button>
                     <span class="v2-rail-sep" aria-hidden="true"></span>
-                    <button type="button" class="rail-btn" data-open-modal aria-label="설정 모달 프리뷰" data-ut-tip="설정 모달 프리뷰"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg></button>
+                    <button type="button" class="rail-btn" data-open-modal aria-label="설정 모달 프리뷰" data-ut-tip="설정 모달 프리뷰"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg></button>
                   </div>
                   <button type="button" class="account-chip" data-demo-toast="운영자 계정 메뉴 (Entra ID · Reader/Owner RBAC) 표본"><span class="account-avatar" aria-hidden="true">MC</span><span>Operator</span></button>
                 </div>
@@ -1746,8 +1746,8 @@
               <header class="v2-card-head"><h3>인터랙티브 데이터 테이블 (DataTable)</h3><div class="v2-card-meta"><span class="v2-card-src">행 선택 · 정렬 지원</span></div></header>
               <div class="v2-stage">
                 <div class="table-wrap">
-                  <table class="cs-table" id="demoTable">
-                    <thead>
+                  <table class="cs-table" id="demoTable" aria-label="컴포넌트 데이터 표">
+                    <th scope="col"ead>
                       <tr><th scope="col">리소스</th><th scope="col">도메인</th><th scope="col" class="col-num" aria-sort="descending"><button type="button" class="th-sort" id="demoTableSort">위험도 <i aria-hidden="true">↓</i></button></th><th scope="col" class="col-nowrap">처리 상태</th></tr>
                     </thead>
                     <tbody>
@@ -1793,6 +1793,7 @@
             </div>
           </header>
           <!-- @include: components/tables-catalog-specimens.html -->
+          <!-- @include: components/code-security-workbench.html -->
         </section>
 
         <!-- 09. All Domain Card & Workbench Variants -->
@@ -1856,7 +1857,7 @@
                   <span class="v2-readout">Esc 또는 배경 클릭으로 닫기 · 포커스 가두기</span>
                 </div>
                 <details class="trace-details">
-                  <summary><span class="v2-caret" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>접이식 상세 영역 (&lt;details&gt;: 콘솔 내 139곳 사용)</summary>
+                  <summary><span class="v2-caret" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>접이식 상세 영역 (&lt;details&gt;: 콘솔 내 139곳 사용)</summary>
                   <div class="disc-body"><p>세부 감사 메타데이터, 원본 다이제스트, 규칙 평가 내역처럼 1차 요약 뒤에 두는 정보를 기본 접힘 상태로 정리합니다.</p></div>
                 </details>
               </div>
@@ -2274,7 +2275,7 @@ az network nic show --name nic-prod-vm-01 \
               <div class="v2-stage">
                 <div class="insp-card">
                   <details class="cs-disclosure" open>
-                    <summary><span class="v2-caret" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span><span>현재 상태 vs 권장 설정 (단일 테두리 · 줄바꿈 방어)</span></summary>
+                    <summary><span class="v2-caret" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span><span>현재 상태 vs 권장 설정 (단일 테두리 · 줄바꿈 방어)</span></summary>
                     <div class="disc-body">
                       <div class="v2-between"><span style="font-size:12px;font-weight:600">실DB 평가 기준</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>기준선 미평가</span></div>
                       <p>권한 범위 <code class="cs-inline-code">/subscriptions/&lt;id&gt;</code> 대신 <code class="cs-inline-code">remediate.right-size-role</code> 최소 권한으로 축소합니다.</p>
@@ -2566,7 +2567,7 @@ az network nic show --name nic-prod-vm-01 \
             </div>
             <div class="cs-canvas-stage" id="demoCanvasStage">
               <div class="cs-canvas-world" id="demoCanvasWorld" aria-hidden="true">
-                <svg focusable="false">
+                <svg focusable="false" aria-hidden="true">
                   <line class="is-link" x1="30%" y1="40%" x2="50%" y2="58%"/>
                   <line class="is-link" x1="50%" y1="58%" x2="70%" y2="36%"/>
                   <line class="is-dep" x1="50%" y1="58%" x2="62%" y2="78%"/>
@@ -2623,8 +2624,8 @@ az network nic show --name nic-prod-vm-01 \
             <span class="v2-readout" id="invReadout" aria-live="polite">198개 중 198개 표시 · 파일명 오름차순</span>
           </div>
           <div class="table-wrap">
-            <table class="cs-table inv-table" id="invTable">
-              <thead>
+            <table class="cs-table inv-table" id="invTable" aria-label="컴포넌트 데이터 표">
+              <th scope="col"ead>
                 <tr>
                   <th scope="col" class="col-nowrap"><button type="button" class="th-sort" data-inv-sort="file">파일 <i aria-hidden="true">↑</i></button></th>
                   <th scope="col" class="col-nowrap"><button type="button" class="th-sort" data-inv-sort="area">영역 <i aria-hidden="true"></i></button></th>
@@ -2720,9 +2721,9 @@ az network nic show --name nic-prod-vm-01 \
                     <span class="cp3-tier" data-hit="true"><b>T2</b>출처 검증 AI + 품질 게이트</span>
                   </div>
                   <div class="cp3-sod" role="img" aria-label="판정자 Forseti, 승인자 Var, 실행자 Thor는 서로 다른 주체입니다">
-                    <span class="cp3-role"><img src="/agent-icons/forseti.svg" alt="" width="22" height="22" />Forseti 판정</span><span class="cp3-ne">≠</span>
-                    <span class="cp3-role"><img src="/agent-icons/var.svg" alt="" width="22" height="22" />Var 승인</span><span class="cp3-ne">≠</span>
-                    <span class="cp3-role"><img src="/agent-icons/thor.svg" alt="" width="22" height="22" />Thor 실행</span>
+                    <span class="cp3-role"><img src="/agent-icons/forseti.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">Forseti 판정</span><span class="cp3-ne">≠</span>
+                    <span class="cp3-role"><img src="/agent-icons/var.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">Var 승인</span><span class="cp3-ne">≠</span>
+                    <span class="cp3-role"><img src="/agent-icons/thor.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">Thor 실행</span>
                   </div>
                   <ul class="cp3-guards" aria-label="7대 안전장치">
                     <li data-st="ok"><b>중단 조건</b><em>확인됨</em></li>
@@ -2917,7 +2918,7 @@ az network nic show --name nic-prod-vm-01 \
           <strong id="demoModalPaneTitle" style="font-size:14px">일반 · 실행 환경</strong>
           <div class="cs-field">
             <label class="cs-label" for="modalLocaleSel">표시 언어 (이 브라우저)</label>
-            <select id="modalLocaleSel" class="cs-select">
+            <select id="modalLocaleSel" class="cs-select" aria-label="선택">
               <option value="ko" selected>한국어 (ko)</option>
               <option value="en">English (en)</option>
             </select>

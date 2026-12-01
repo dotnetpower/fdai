@@ -1,4 +1,4 @@
-          <section class="panel-view" data-panel-id="detection-readiness" data-hub-root="hil-queue" data-panel-title="탐지 커버리지" data-panel-summary="도메인·리소스 유형 × 신호 원천(메트릭·로그·진단·규칙·복구) 탐지 커버리지 매트릭스" hidden>
+          <section class="panel-view" data-panel-id="detection-readiness" data-hub-root="alert-quality" data-panel-title="탐지 커버리지" data-panel-summary="도메인·리소스 유형 × 신호 원천(메트릭·로그·진단·규칙·복구) 탐지 커버리지 매트릭스" hidden>
             <div class="ops-coverage-strip" aria-label="탐지 커버리지 요약">
               <div class="ops-coverage-items" id="detCoverageSummaryItems">
                 <span class="cs-badge tone-live"><span class="cs-dot"></span>전체 평가율 94.0% (47 / 50 시나리오)</span>
@@ -19,16 +19,16 @@
                   </div>
                 </div>
                 <div class="table-wrap">
-                  <table class="ops-matrix-table" id="detMatrixTable">
+                  <table class="ops-matrix-table" id="detMatrixTable" aria-label="탐지 커버리지 매트릭스">
                     <thead>
                       <tr>
-                        <th>리소스 유형</th>
-                        <th>메트릭</th>
-                        <th>활동 로그</th>
-                        <th>진단 설정</th>
-                        <th>규칙 연결</th>
-                        <th>복구 검증</th>
-                        <th>평가율</th>
+                        <th scope="col">리소스 유형</th>
+                        <th scope="col">메트릭</th>
+                        <th scope="col">활동 로그</th>
+                        <th scope="col">진단 설정</th>
+                        <th scope="col">규칙 연결</th>
+                        <th scope="col">복구 검증</th>
+                        <th scope="col">평가율</th>
                       </tr>
                     </thead>
                     <tbody id="detMatrixBody"></tbody>

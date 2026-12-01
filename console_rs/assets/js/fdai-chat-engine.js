@@ -117,17 +117,18 @@
       "hil-queue": "/operations/hil-queue",
       "alert-quality": "/operations/alert-quality",
       "detection-readiness": "/operations/detection-readiness",
-      "conversation-delivery": "/operations/conversation-delivery",
+      "conversation-delivery": "/settings/integrations?tab=delivery",
       "workflow-apps": "/operations/workflow-apps",
-      "automation-blueprints": "/operations/automation-blueprints",
+      "automation-blueprints": "/governance/automation-blueprints",
       processes: "/operations/processes",
       "scheduler-runs": "/operations/scheduler-runs",
       "background-tasks": "/operations/background-tasks",
-      "scheduled-continuations": "/operations/scheduled-continuations",
-      provision: "/operations/provision",
+      "scheduled-continuations": "/operations/workflow-apps",
+      provision: "/settings/provision",
+      "settings-provision": "/settings/provision",
       "change-requests": "/operations/change-requests",
       "change-calendar": "/operations/change-calendar",
-      onboarding: "/operations/onboarding",
+      onboarding: "/settings/provision?view=onboarding",
       agents: "/agents",
       pantheon: "/agents/pantheon",
       handover: "/agents/handover",
@@ -860,7 +861,7 @@
       const list = drainResolvers;
       drainResolvers = [];
       list.forEach((fn) => {
-        try { fn(); } catch (_e) {}
+        try { fn(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
       });
     };
 
@@ -1129,7 +1130,6 @@
       const pr = step.prompt;
       const pills = [];
       if (pr.model_route) pills.push(softenCopy(String(pr.model_route)));
-      if (pr.estimated_tokens) pills.push(`추정 ~${pr.estimated_tokens} 토큰`);
       if (pr.history_turns != null) pills.push(`이전 대화 ${pr.history_turns}턴`);
       if (pills.length) bodyNodes.push(pillRow(pills));
       if (pr.system_prompt) {
@@ -1178,8 +1178,10 @@
       factSteps: "Steps done",
       factDuration: "Recorded duration",
       factReads: "Reference lookups",
-      factTokens: "Estimated input tokens",
+      factTokens: "Actual tokens",
+      factModels: "Models used",
       factRoute: "Response route",
+      noLlmCall: "No LLM call",
       share: "{p}% of recorded duration",
       refsLive: "Referencing now",
       refsDone: "Referenced content",
@@ -1221,10 +1223,12 @@
       rrProgressTextOpen: "{done}단계 완료 · 전체 단계 수 알 수 없음",
       refsCount: "조회 {n}건",
       factSteps: "완료 단계",
-      factDuration: "기록된 소요 합계",
+      factDuration: "소요 시간",
       factReads: "참조 조회",
-      factTokens: "추정 입력 토큰",
+      factTokens: "실측 토큰",
+      factModels: "사용 모델",
       factRoute: "응답 경로",
+      noLlmCall: "LLM 미호출",
       share: "기록된 소요의 {p}%",
       refsLive: "참조 중인 내용",
       refsDone: "참조한 내용",
@@ -1408,7 +1412,7 @@
     mDuration: "recorded",
     mReads: "lookups",
     mSteps: "steps",
-    mTokens: "est. tokens",
+    mTokens: "tokens",
     offsetOrder: "Relative position by cumulative recorded duration (start time not measured)",
   });
   Object.assign(UI_TEXT.ko, {
@@ -1464,7 +1468,7 @@
     mDuration: "기록 소요",
     mReads: "조회",
     mSteps: "단계",
-    mTokens: "추정 토큰",
+    mTokens: "토큰",
     offsetOrder: "기록 순서 누적 소요 기준 상대 위치(시작 시각 미측정)",
   });
 
@@ -1655,16 +1659,80 @@
     });
   }
 
+  /* Extract normalized actual LLM token usage from a recorded trajectory step or usage object. */
+  function extractStepUsage(src) {
+    if (!src || typeof src !== "object") return null;
+    const u = src.usage && typeof src.usage === "object" ? src.usage : src;
+    const tin = finiteOrNull(
+      u.input_tokens != null ? u.input_tokens : (u.prompt_tokens != null ? u.prompt_tokens : src.input_tokens)
+    );
+    const tout = finiteOrNull(
+      u.output_tokens != null ? u.output_tokens : (u.completion_tokens != null ? u.completion_tokens : src.output_tokens)
+    );
+    const cached = finiteOrNull(u.cached_tokens);
+    const reasoning = finiteOrNull(u.reasoning_tokens);
+    const rawTotal = finiteOrNull(u.total_tokens != null ? u.total_tokens : src.tokens);
+    const total = rawTotal !== null ? rawTotal : (tin !== null && tout !== null ? tin + tout : null);
+    if (tin === null && tout === null && total === null) return null;
+    return {
+      input: tin,
+      output: tout,
+      cached,
+      reasoning,
+      total,
+      tier: publicText(u.tier),
+    };
+  }
+
+  function formatUsageLine(u) {
+    if (!u) return "";
+    const nm = tx("notMeasured");
+    const isEn = uiLocale() === "en";
+    const fmt = (n) => (n === null ? nm : Math.round(n).toLocaleString(isEn ? "en-US" : "ko-KR"));
+    if (u.tier === "t0" && u.total === 0) {
+      return isEn ? "0 (No LLM call)" : "0 (LLM 미호출)";
+    }
+    const parts = [];
+    if (u.input !== null || u.output !== null) {
+      parts.push(tx("ioTokensInOut", { i: fmt(u.input), o: fmt(u.output) }));
+    } else if (u.total !== null) {
+      parts.push(fmt(u.total));
+    }
+    if (u.cached !== null && u.cached > 0) {
+      parts.push(isEn ? `cached ${fmt(u.cached)}` : `캐시 ${fmt(u.cached)}`);
+    }
+    if (u.reasoning !== null && u.reasoning > 0) {
+      parts.push(isEn ? `reasoning ${fmt(u.reasoning)}` : `추론 ${fmt(u.reasoning)}`);
+    }
+    if (u.total !== null && (u.input !== null || u.output !== null)) {
+      parts.push(isEn ? `total ${fmt(u.total)}` : `합계 ${fmt(u.total)}`);
+    }
+    return parts.join(" · ");
+  }
+
+  function formatLiveDurationMs(ms) {
+    const n = finiteOrNull(ms);
+    if (n === null || n < 0) return tx("unknown");
+    if (n < 1000) return `${Math.round(n)}ms`;
+    return `${(n / 1000).toFixed(1)}s`;
+  }
+
+  function isRealModelId(raw) {
+    const s = publicText(raw);
+    if (!s) return false;
+    return !/^(운영 AI 서비스|결정적 데이터 분석|안전 정책 가드|조회 전용 안전 안내|Bragi 로컬)/.test(s);
+  }
+
   /* Run-record step fields. Every row is a recorded public value or an explicit not-measured label
      for fields that actually apply to that phase (avoid flooding non-LLM/non-query steps with N/A). */
   function buildStepIoNode(step, state) {
     const nm = tx("notMeasured");
     const pr = step.prompt && typeof step.prompt === "object" ? step.prompt : null;
     const d = step.details && typeof step.details === "object" ? step.details : null;
-    const usage = step.usage && typeof step.usage === "object" ? step.usage : {};
     const phase = String(step.phase || "").toLowerCase();
     const isQueryPhase = phase === "ontology_query" || phase === "policy_audit" || phase === "retrieval" || phase === "query";
     const isModelPhase = phase === "generation" || phase === "prompt_assembly" || phase === "llm" || phase === "reasoning";
+    const stepUsage = extractStepUsage(step);
     const rows = [];
     const add = (id, label, value, required) => {
       if (!value && !required) return;
@@ -1687,13 +1755,10 @@
       : (Array.isArray(step.queries) && isQueryPhase ? tx("flowLookups", { n: 0 }) : "");
     add("refs", tx("ioRefs"), refsVal, isQueryPhase);
 
-    const modelVal = softenCopy(
-      publicText(step.model) ||
-      publicText(step.model_route) ||
-      (pr ? publicText(pr.model_route) : "") ||
-      (d && publicText(d.source) ? publicText(d.source) : "")
-    );
-    add("model", tx("ioModel"), modelVal, isModelPhase);
+    const realModel = isRealModelId(step.model) ? publicText(step.model) : "";
+    const routeText = softenCopy(publicText(step.model_route) || (pr ? publicText(pr.model_route) : ""));
+    const modelVal = realModel || routeText || (isModelPhase && phase === "prompt_assembly" ? tx("noLlmCall") : "");
+    add("model", tx("ioModel"), modelVal, isModelPhase || Boolean(realModel));
 
     const respVal =
       publicText(step.response) ||
@@ -1706,16 +1771,8 @@
     add("time", tx("ioTime"), ms !== null && ms >= 0 ? formatDurationMs(ms) : "", true);
 
     if (readTracePrefs().showTokens) {
-      const tin = finiteOrNull(usage.input_tokens != null ? usage.input_tokens : step.input_tokens);
-      const tout = finiteOrNull(usage.output_tokens != null ? usage.output_tokens : step.output_tokens);
-      const total = finiteOrNull(step.tokens != null ? step.tokens : usage.total_tokens);
-      const est = pr ? finiteOrNull(pr.estimated_tokens) : null;
-      let tokens = "";
-      if (tin !== null || tout !== null) {
-        tokens = tx("ioTokensInOut", { i: tin === null ? nm : tin, o: tout === null ? nm : tout });
-      } else if (total !== null) tokens = String(total);
-      else if (est !== null) tokens = tx("ioTokensEst", { n: est });
-      add("tokens", tx("ioTokens"), tokens, isModelPhase && Boolean(pr || step.usage || step.tokens != null));
+      const tokens = formatUsageLine(stepUsage);
+      add("tokens", tx("ioTokens"), tokens, Boolean(stepUsage || realModel));
     }
     const errorText = publicText(step.error) || publicText(step.error_message);
     if (errorText) add("error", tx("ioError"), errorText, true);
@@ -2405,15 +2462,22 @@
      - record (captureModelTrace on): the full trajectory timeline with a relative waterfall and
        per-step SQL, public prompt, input/output, model, token and duration panels.
      Bars are placed in recorded order because the events carry durations, not start times. */
-  function createTrajectoryWidget() {
+  function createTrajectoryWidget(options) {
+    const opts = options || {};
+    const live = Boolean(opts.live);
+    const nowPerf = () => (window.performance && typeof window.performance.now === "function" ? window.performance.now() : Date.now());
+    const turnStartedPerf = live ? nowPerf() : 0;
+    const stepStartedPerf = new Map();
     const stepsMap = new Map();
     const stepNodes = new Map();
     const detailsEl = el("details", { className: "ed-rr", "data-chat-run-record": "", open: false });
     const stagger = makeStagger();
-    let settled = "";
+    let settled = live ? "" : "complete";
     let mode = "";
     let view = null;
     let flowNode = null;
+    let liveRafId = 0;
+    let lastLivePaintMs = 0;
 
     const orderedEntries = () =>
       Array.from(stepsMap.entries()).sort((a, b) => (a[1].step || 0) - (b[1].step || 0));
@@ -2421,7 +2485,24 @@
 
     const measure = () => {
       const steps = orderedSteps();
-      const out = { steps, total: null, knownMs: 0, hasMs: false, reads: 0, done: 0, failed: 0, prompt: null };
+      const out = {
+        steps,
+        total: null,
+        knownMs: 0,
+        hasMs: false,
+        reads: 0,
+        done: 0,
+        failed: 0,
+        prompt: null,
+        actualIn: 0,
+        actualOut: 0,
+        actualCached: 0,
+        actualReasoning: 0,
+        actualTotal: 0,
+        hasActualUsage: false,
+        hasT0Only: false,
+        models: [],
+      };
       steps.forEach((s) => {
         const declared = finiteOrNull(s.total);
         if (declared !== null && declared > 0) out.total = Math.max(out.total || 0, declared);
@@ -2435,12 +2516,35 @@
         if (state === "done") out.done += 1;
         if (state === "failed") out.failed += 1;
         if (s.prompt && typeof s.prompt === "object") out.prompt = s.prompt;
+        if (isRealModelId(s.model)) {
+          const mName = publicText(s.model);
+          if (mName && !out.models.includes(mName)) out.models.push(mName);
+        }
+        const u = extractStepUsage(s);
+        if (u) {
+          out.hasActualUsage = true;
+          if (u.input !== null) out.actualIn += u.input;
+          if (u.output !== null) out.actualOut += u.output;
+          if (u.cached !== null) out.actualCached += u.cached;
+          if (u.reasoning !== null) out.actualReasoning += u.reasoning;
+          if (u.total !== null) out.actualTotal += u.total;
+          else if (u.input !== null || u.output !== null) out.actualTotal += (u.input || 0) + (u.output || 0);
+          if (u.tier === "t0" && u.total === 0) out.hasT0Only = true;
+        }
       });
+      if (out.actualTotal > 0) out.hasT0Only = false;
       return out;
     };
 
+    const stopLiveClock = () => {
+      if (liveRafId) {
+        window.cancelAnimationFrame(liveRafId);
+        liveRafId = 0;
+      }
+    };
+
     const buildView = (record) => {
-      const glyph = createStateGlyph("running");
+      const glyph = createStateGlyph(settled ? "done" : "running");
       const titleEl = el("span", { className: "ed-rr-title" });
       const sparkEl = el("span", { className: "ed-rr-spark", "aria-hidden": "true" });
       const metricsEl = el("span", { className: "ed-rr-metrics" });
@@ -2452,6 +2556,8 @@
       let sparkSig = "";
       let metricSig = "";
       let factSig = "";
+      let durationValEl = null;
+      let durationFactValEl = null;
       stepNodes.clear();
       if (flowSlot && flowNode) flowSlot.appendChild(flowNode);
       detailsEl.replaceChildren(
@@ -2471,15 +2577,42 @@
         const stepNo = finiteOrNull(step.step);
         const fill = el("span", { className: "ed-wf-fill" });
         const wf = el("span", { className: "ed-wf", "aria-hidden": "true" }, fill);
-        const durEl = el("span", { className: "ed-rr-dur" }, formatDurationMs(step.duration_ms));
+        const durInit =
+          state === "running" && live
+            ? formatLiveDurationMs(Math.max(0, nowPerf() - (stepStartedPerf.get(String(step.phase || step.step || "")) || turnStartedPerf)))
+            : formatDurationMs(step.duration_ms);
+        const durEl = el("span", { className: "ed-rr-dur" }, durInit);
         const offEl = el("span", { className: "ed-rr-off", title: tx("offsetOrder") });
+        const stepModel = isRealModelId(step.model) ? publicText(step.model) : "";
+        const stepUsage = extractStepUsage(step);
+        const modelParts = [];
+        if (stepModel) modelParts.push(stepModel);
+        if (readTracePrefs().showTokens && stepUsage) {
+          const isEn = uiLocale() === "en";
+          const fmt = (n) => Math.round(n).toLocaleString(isEn ? "en-US" : "ko-KR");
+          if (stepUsage.tier === "t0" && stepUsage.total === 0) {
+            modelParts.push(tx("noLlmCall"));
+          } else if (stepUsage.input !== null || stepUsage.output !== null) {
+            modelParts.push(
+              isEn
+                ? `${stepUsage.input != null ? fmt(stepUsage.input) : "–"}→${stepUsage.output != null ? fmt(stepUsage.output) : "–"} tok`
+                : `입력 ${stepUsage.input != null ? fmt(stepUsage.input) : "–"} · 출력 ${stepUsage.output != null ? fmt(stepUsage.output) : "–"}`
+            );
+          } else if (stepUsage.total !== null) {
+            modelParts.push(`${fmt(stepUsage.total)} tok`);
+          }
+        }
+        const modelBadge = modelParts.length
+          ? el("span", { className: "ed-rr-step-model", title: modelParts.join(" · ") }, modelParts.join(" · "))
+          : null;
         const head = [
           el("span", { className: "ed-rr-num" }, stepNo === null ? "–" : String(stepNo).padStart(2, "0")),
           el("span", { className: "ed-rr-step-title" }, textOrUnknown(softenCopy(step.title) || step.phase)),
+          modelBadge,
           el("span", { className: "ed-rr-state", "data-state": state }, stateLabel(state, step.status)),
           offEl,
           durEl,
-        ];
+        ].filter(Boolean);
         let main;
         if (record) {
           main = el("details", { className: "ed-rr-stepd", open: state === "failed" }, [
@@ -2506,31 +2639,33 @@
           [el("span", { className: "ed-rr-node" }, createStateGlyph(state)), main]
         );
         if (animate) stagger(node);
-        return { node, wf, fill, durEl, offEl };
+        return { node, wf, fill, durEl, offEl, state, phaseKey: String(step.phase || step.step || "") };
       };
 
       /* Mini waterfall (header) and per-step waterfall (body) share one ordered layout. */
       const applyShares = (m) => {
         let offset = 0;
         const segs = [];
+        const isLiveStreaming = live && !settled;
+        const liveTotalMs = isLiveStreaming ? Math.max(m.knownMs, nowPerf() - turnStartedPerf, 1) : m.knownMs;
         orderedEntries().forEach(([key, step]) => {
           const rec = stepNodes.get(key);
           const ms = finiteOrNull(step.duration_ms);
           const state = normalizeStatus(step.status);
-          const known = ms !== null && ms >= 0 && m.hasMs && m.knownMs > 0;
+          const known = ms !== null && ms >= 0 && liveTotalMs > 0;
           if (!known) {
-            segs.push([state, "u", 0]);
+            segs.push([state, state === "running" ? "r" : "u", state === "running" ? 18 : 0]);
             if (rec) {
-              rec.wf.setAttribute("data-share", "unknown");
+              rec.wf.setAttribute("data-share", state === "running" ? "running" : "unknown");
               rec.fill.style.left = "0%";
-              rec.fill.style.width = "0%";
+              rec.fill.style.width = state === "running" ? "100%" : "0%";
               rec.offEl.textContent = "";
               rec.durEl.removeAttribute("title");
             }
             return;
           }
-          const pct = (ms / m.knownMs) * 100;
-          const start = Math.min(98.5, (offset / m.knownMs) * 100);
+          const pct = (ms / liveTotalMs) * 100;
+          const start = Math.min(98.5, (offset / liveTotalMs) * 100);
           segs.push([state, "k", Math.round(pct * 10) / 10]);
           if (rec) {
             rec.wf.setAttribute("data-share", String(Math.round(pct)));
@@ -2541,13 +2676,22 @@
           }
           offset += ms;
         });
+        if (isLiveStreaming) {
+          const declaredTotal = m.total && m.total > segs.length ? m.total : Math.max(segs.length + 1, 2);
+          const hasRunningSeg = segs.some(([st]) => st === "running");
+          const missing = Math.max(0, declaredTotal - segs.length);
+          for (let i = 0; i < missing; i += 1) {
+            segs.push([!hasRunningSeg && i === 0 ? "running" : "waiting", "p", 16]);
+          }
+        }
         const sig = stepSignature(segs);
         if (sig !== sparkSig) {
           sparkSig = sig;
           sparkEl.replaceChildren(
             ...segs.map(([state, kind, pct], idx) => {
-              const seg = el("span", { className: "ed-rr-spark-seg", "data-state": state, "data-share": kind === "k" ? "known" : "unknown" });
-              seg.style.flexGrow = String(kind === "k" ? Math.max(pct, 4) : 6);
+              const shareAttr = kind === "k" ? "known" : kind === "r" ? "running" : kind === "p" ? "pending" : "unknown";
+              const seg = el("span", { className: "ed-rr-spark-seg", "data-state": state, "data-share": shareAttr });
+              seg.style.flexGrow = String(kind === "k" ? Math.max(pct, 6) : kind === "r" ? 18 : 10);
               seg.style.setProperty("--i", String(idx));
               return seg;
             })
@@ -2565,7 +2709,41 @@
         }
       };
 
+      const paintLiveTick = () => {
+        if (!live || settled) {
+          stopLiveClock();
+          return;
+        }
+        const now = nowPerf();
+        const elapsed = Math.max(0, now - turnStartedPerf);
+        const liveLabel = formatLiveDurationMs(elapsed);
+        if (durationValEl) durationValEl.textContent = liveLabel;
+        if (durationFactValEl) durationFactValEl.textContent = liveLabel;
+        stepNodes.forEach((rec) => {
+          if (rec.state === "running" && rec.durEl) {
+            const st = stepStartedPerf.get(rec.phaseKey) || turnStartedPerf;
+            rec.durEl.textContent = formatLiveDurationMs(Math.max(0, now - st));
+          }
+        });
+      };
+
+      const ensureLiveClock = () => {
+        if (!live || settled || liveRafId || document.hidden) return;
+        const loop = (ts) => {
+          liveRafId = 0;
+          if (!live || settled || document.hidden || !detailsEl.isConnected) return;
+          if (!lastLivePaintMs || ts - lastLivePaintMs >= 80) {
+            lastLivePaintMs = ts;
+            paintLiveTick();
+          }
+          liveRafId = window.requestAnimationFrame(loop);
+        };
+        liveRafId = window.requestAnimationFrame(loop);
+      };
+
       return {
+        paintLiveTick,
+        ensureLiveClock,
         render(animateNew) {
           const entries = orderedEntries();
           const prefs = readTracePrefs();
@@ -2616,51 +2794,85 @@
           glyph.setAttribute("data-state", state);
           swapText(titleEl, title);
 
+          const isEn = uiLocale() === "en";
+          const numLoc = isEn ? "en-US" : "ko-KR";
           const totalLabel = m.total === null ? tx("unknown") : String(m.total);
-          const durationLabel = m.hasMs ? formatDurationMs(m.knownMs) : tx("unknown");
-          const tokens = m.prompt ? finiteOrNull(m.prompt.estimated_tokens) : null;
+          const durationLabel = live && !settled
+            ? formatLiveDurationMs(Math.max(0, nowPerf() - turnStartedPerf))
+            : (m.hasMs ? formatDurationMs(m.knownMs) : tx("unknown"));
           const metrics = [
             ["duration", durationLabel, tx("mDuration")],
             ["reads", String(m.reads), tx("mReads")],
             ["steps", `${m.done}/${totalLabel}`, tx("mSteps")],
           ];
-          if (record && prefs.showTokens && tokens !== null) metrics.push(["tokens", `~${tokens}`, tx("mTokens")]);
-          const nextMetricSig = stepSignature(metrics);
-          if (nextMetricSig !== metricSig) {
-            metricSig = nextMetricSig;
+          if (record && prefs.showTokens && m.hasActualUsage) {
+            const tokChip = m.hasT0Only ? "0" : Math.round(m.actualTotal).toLocaleString(numLoc);
+            metrics.push(["tokens", tokChip, tx("mTokens")]);
+          }
+          // When live clock is active, avoid rebuilding metricsEl on duration-only changes.
+          const structuralSig = stepSignature(metrics.map(([id, v, l]) => [id, id === "duration" && live && !settled ? "__live__" : v, l]));
+          if (structuralSig !== metricSig) {
+            metricSig = structuralSig;
+            durationValEl = null;
             metricsEl.replaceChildren(
-              ...metrics.map(([id, value, label]) =>
-                el("span", { className: "ed-rr-metric", "data-metric": id }, [el("b", null, value), el("small", null, label)])
-              )
+              ...metrics.map(([id, value, label]) => {
+                const bEl = el("b", null, value);
+                if (id === "duration") durationValEl = bEl;
+                return el("span", { className: "ed-rr-metric", "data-metric": id }, [bEl, el("small", null, label)]);
+              })
             );
+          } else if (durationValEl) {
+            durationValEl.textContent = durationLabel;
           }
 
           if (factsEl) {
+            const actualTokLabel = m.hasActualUsage
+              ? (m.hasT0Only
+                  ? (isEn ? "0 (No LLM call)" : "0 (LLM 미호출)")
+                  : formatUsageLine({
+                      input: m.actualIn,
+                      output: m.actualOut,
+                      cached: m.actualCached > 0 ? m.actualCached : null,
+                      reasoning: m.actualReasoning > 0 ? m.actualReasoning : null,
+                      total: m.actualTotal,
+                      tier: "",
+                    }))
+              : tx("notMeasured");
+            const modelsLabel = m.models.length
+              ? m.models.join(" · ")
+              : (m.hasT0Only ? tx("noLlmCall") : textOrUnknown(softenCopy(m.prompt ? m.prompt.model_route : "")));
             const facts = [
-              [tx("factSteps"), `${m.done}/${totalLabel}`],
-              [tx("factDuration"), durationLabel],
-              [tx("factReads"), tx("countItems", { n: m.reads })],
+              ["steps", tx("factSteps"), `${m.done}/${totalLabel}`],
+              ["duration", tx("factDuration"), durationLabel],
+              ["reads", tx("factReads"), tx("countItems", { n: m.reads })],
             ];
             if (record) {
-              if (prefs.showTokens) facts.push([tx("factTokens"), tokens === null ? tx("unknown") : `~${tokens}`]);
-              facts.push([tx("factRoute"), textOrUnknown(softenCopy(m.prompt ? m.prompt.model_route : ""))]);
+              if (prefs.showTokens) facts.push(["tokens", tx("factTokens"), actualTokLabel]);
+              facts.push(["models", tx("factModels"), modelsLabel]);
               const guardStep = m.steps.find((s) => s.details && typeof s.details === "object" && s.details.policy_guard);
-              facts.push([tx("factExecution"), guardLabel(guardStep ? guardStep.details.policy_guard : "")]);
+              facts.push(["exec", tx("factExecution"), guardLabel(guardStep ? guardStep.details.policy_guard : "")]);
             }
-            const nextFactSig = stepSignature(facts);
+            const nextFactSig = stepSignature(facts.map(([id, l, v]) => [id, l, id === "duration" && live && !settled ? "__live__" : v]));
             if (nextFactSig !== factSig) {
               factSig = nextFactSig;
+              durationFactValEl = null;
               factsEl.replaceChildren(
-                ...facts.map(([label, value], idx) => {
-                  const fact = el("div", { className: "ed-rr-fact" }, [el("dt", null, label), el("dd", null, value)]);
+                ...facts.map(([id, label, value], idx) => {
+                  const ddEl = el("dd", null, value);
+                  if (id === "duration") durationFactValEl = ddEl;
+                  const fact = el("div", { className: "ed-rr-fact" }, [el("dt", null, label), ddEl]);
                   fact.style.setProperty("--i", String(idx));
                   return fact;
                 })
               );
+            } else if (durationFactValEl) {
+              durationFactValEl.textContent = durationLabel;
             }
           }
 
           applyShares(m);
+          if (live && !settled) ensureLiveClock();
+          else stopLiveClock();
         },
       };
     };
@@ -2686,11 +2898,31 @@
     };
     applyMode();
 
+    const onVisibility = () => {
+      if (!live || settled) return;
+      if (document.hidden) stopLiveClock();
+      else if (view) {
+        view.paintLiveTick();
+        view.ensureLiveClock();
+      }
+    };
+    if (live) {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+
+    const cleanupLive = () => {
+      stopLiveClock();
+      if (live) document.removeEventListener("visibilitychange", onVisibility);
+    };
+
     const widget = {
       el: detailsEl,
       upsertStep(step) {
         if (!step || typeof step !== "object") return;
         const key = String(step.phase || step.step || stepsMap.size);
+        if (normalizeStatus(step.status) === "running" && !stepStartedPerf.has(key)) {
+          stepStartedPerf.set(key, nowPerf());
+        }
         stepsMap.set(key, step);
         view.render(true);
       },
@@ -2701,16 +2933,21 @@
           if (!s || typeof s !== "object") return;
           stepsMap.set(String(s.phase || s.step || idx), s);
         });
-        if (completed) settled = "complete";
+        if (completed) {
+          settled = "complete";
+          cleanupLive();
+        }
         view.render(false);
       },
       complete() {
         settled = "complete";
+        cleanupLive();
         view.render(false);
       },
       /* Terminal state for an interrupted turn. */
       settle(state) {
         settled = state === "failed" || state === "aborted" ? state : "complete";
+        cleanupLive();
         view.render(false);
       },
       getSteps() {
@@ -3282,6 +3519,19 @@
       });
     }
 
+    const usageSummary = formatUsageLine(extractStepUsage(o.usage));
+    const modelCallLines = Array.isArray(o.modelCalls) && o.modelCalls.length
+      ? o.modelCalls
+          .map((mc) => {
+            if (!mc || typeof mc !== "object") return "";
+            const st = publicText(mc.title) || publicText(mc.stage) || publicText(mc.phase) || "step";
+            const mod = publicText(mc.model) || tx("noLlmCall");
+            const uTxt = formatUsageLine(extractStepUsage(mc));
+            const msTxt = finiteOrNull(mc.duration_ms) !== null ? formatDurationMs(mc.duration_ms) : "";
+            return [st, mod, uTxt, msTxt].filter(Boolean).join(" · ");
+          })
+          .filter(Boolean)
+      : [];
     const techPanel = el("div", { className: "chat-tech-popover", hidden: true }, [
       el("div", { className: "drawer-tech-list" }, [
         el("div", { className: "drawer-tech-row" }, [el("span", null, "요청 ID"), el("code", null, o.reqId || "req-chat")]),
@@ -3290,6 +3540,10 @@
         el("div", { className: "drawer-tech-row" }, [el("span", null, "측정 상태"), el("code", null, o.measurement || "measured")]),
         el("div", { className: "drawer-tech-row" }, [el("span", null, "정책 경계"), el("code", null, o.policyGuard || "read_only_enforced")]),
         o.model ? el("div", { className: "drawer-tech-row" }, [el("span", null, "응답 모델"), el("code", null, String(o.model))]) : null,
+        usageSummary ? el("div", { className: "drawer-tech-row" }, [el("span", null, "실측 토큰"), el("code", null, usageSummary)]) : null,
+        modelCallLines.length
+          ? el("div", { className: "drawer-tech-row" }, [el("span", null, "단계별 호출"), el("code", null, modelCallLines.join(" / "))])
+          : null,
         o.timeLabel ? el("div", { className: "drawer-tech-row" }, [el("span", null, "기록 시각"), el("code", null, o.timeLabel)]) : null,
       ]),
     ]);
@@ -3320,12 +3574,12 @@
   function saveSupportContact(contact) {
     try {
       window.localStorage.setItem(SUPPORT_CONTACT_STORAGE_KEY, JSON.stringify(contact || {}));
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
   }
   function clearSavedSupportContact() {
     try {
       window.localStorage.removeItem(SUPPORT_CONTACT_STORAGE_KEY);
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
   }
   function safeSvgPathD(raw) {
     const s = String(raw || "").trim();
@@ -3359,7 +3613,7 @@
       a.download = `${String(draftState.ticket_name || "fdai-azure-support").replace(/[^a-zA-Z0-9_-]/g, "_")}.md`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
   }
 
   async function openSupportPipHelperWindow(draftState) {
@@ -3473,7 +3727,7 @@
         buildHelperDom(pipWin.document);
         return "document_pip";
       }
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
     try {
       const pop = window.open("", "fdaiAzureSupportPip", "width=420,height=620,resizable=yes,scrollbars=yes");
       if (pop && pop.document) {
@@ -3481,7 +3735,7 @@
         buildHelperDom(pop.document);
         return "popup_fallback";
       }
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
     return "blocked";
   }
 
@@ -3507,7 +3761,7 @@
     const activeControllers = [];
     const closeModal = () => {
       document.removeEventListener("keydown", onEsc);
-      activeControllers.forEach((c) => { try { c.abort(); } catch {} });
+      activeControllers.forEach((c) => { try { c.abort(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); } });
       backdrop.remove();
     };
     const onEsc = (ev) => {
@@ -3637,7 +3891,7 @@
             pcs = j.problem_classifications;
             populatePcSelect(pcs, pcs[0]?.id || "");
           }
-        } catch {}
+        } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
         pcSelect.disabled = false;
         syncAll();
       });
@@ -4287,9 +4541,25 @@
   }
 
   /* 5c. Session Insight & Inline Autonomous Tool Cards (Calm Slate, DOM API only, 0 accent rails). */
+  function humanizeHeadlineTokens(raw, isEn) {
+    const s = String(raw || "");
+    if (!s) return "";
+    return s
+      .replace(/검증\s+v_claim_retried_passed/g, isEn ? "Verified after re-check" : "재확인 보완 통과")
+      .replace(/검증\s+v_claim_passed/g, isEn ? "Evidence verified" : "근거 대조 통과")
+      .replace(/검증\s+fail_closed_verified_evidence/g, isEn ? "Verified summary applied" : "확인된 자료 요약 적용")
+      .replace(/검증\s+denied_read_only/g, isEn ? "Read-only blocked" : "조회 전용 차단")
+      .replace(/검증\s+verified/g, isEn ? "Verified" : "근거 대조 통과")
+      .replace(/\bv_claim_retried_passed\b/g, isEn ? "verified after re-check" : "재확인 보완 통과")
+      .replace(/\bv_claim_passed\b/g, isEn ? "evidence verified" : "근거 대조 통과")
+      .replace(/\bfail_closed_verified_evidence\b/g, isEn ? "verified summary" : "확인된 자료 요약");
+  }
+
   function buildSessionInsightCard(insight) {
     if (!insight || typeof insight !== "object") return null;
-    const headline = publicText(insight.headline) || "Session Insight";
+    const isEn = uiLocale() === "en";
+    const t = (ko, en) => (isEn ? en : ko);
+    const headline = humanizeHeadlineTokens(publicText(insight.headline), isEn) || t("세션 실측 요약", "Session Insight");
     const findings = Array.isArray(insight.key_findings) ? insight.key_findings.map(publicText).filter(Boolean) : [];
     const tools = Array.isArray(insight.tools_executed) ? insight.tools_executed : [];
     const mem = insight.memory_status && typeof insight.memory_status === "object" ? insight.memory_status : null;
@@ -4307,28 +4577,29 @@
     }
     if (tools.length) {
       const toolList = el("div", { className: "ed-insight-tool-list" });
-      tools.forEach((t) => {
-        if (!t || typeof t !== "object") return;
-        const copyQBtn = el("button", { type: "button", className: "chat-ghost-action" }, "쿼리 복사");
+      tools.forEach((tItem) => {
+        if (!tItem || typeof tItem !== "object") return;
+        const copyQBtn = el("button", { type: "button", className: "ed-btn ed-btn-sm" }, t("쿼리 복사", "Copy query"));
         copyQBtn.addEventListener("click", async (ev) => {
           ev.stopPropagation();
           try {
-            if (navigator.clipboard && t.query) {
-              await navigator.clipboard.writeText(String(t.query));
-              copyQBtn.textContent = "복사됨";
-              window.setTimeout(() => { copyQBtn.textContent = "쿼리 복사"; }, 1200);
+            if (navigator.clipboard && tItem.query) {
+              await navigator.clipboard.writeText(String(tItem.query));
+              copyQBtn.textContent = t("복사됨", "Copied");
+              window.setTimeout(() => { copyQBtn.textContent = t("쿼리 복사", "Copy query"); }, 1200);
             }
-          } catch (_e) {}
+          } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
         });
         toolList.appendChild(
           el("details", { className: "ed-insight-tool" }, [
             el("summary", { className: "ed-insight-tool-head" }, [
-              el("span", { className: "ed-insight-tool-title" }, publicText(t.title) || publicText(t.tool)),
-              el("span", { className: "ed-insight-tool-meta" }, `${formatDurationMs(t.duration_ms)} · ${publicText(t.summary)}`),
+              el("span", { className: "ed-insight-tool-title" }, publicText(tItem.title) || publicText(tItem.tool)),
+              el("span", { className: "ed-insight-tool-meta" }, `${formatDurationMs(tItem.duration_ms)} · ${publicText(tItem.summary)}`),
+              el("span", { className: "ed-chev", "aria-hidden": "true" }),
             ]),
             el("div", { className: "ed-insight-tool-body" }, [
-              t.query ? el("pre", { className: "ed-insight-code" }, el("code", null, String(t.query))) : null,
-              t.query ? copyQBtn : null,
+              tItem.query ? el("pre", { className: "ed-insight-code" }, el("code", null, String(tItem.query))) : null,
+              tItem.query ? el("div", { className: "ed-const-actions" }, [copyQBtn]) : null,
             ]),
           ])
         );
@@ -4337,8 +4608,8 @@
     }
     if (mem) {
       const memLine = mem.merged
-        ? `안전 버전 메모리 v${mem.version} 병합 완료 (기존 항목 보존 · 무단 덮어쓰기 0%)`
-        : `안전 버전 메모리 v${mem.version} 참조 (read-before-write 정책)`;
+        ? t(`안전 버전 메모리 v${mem.version} 병합 완료 (기존 항목 보존)`, `Safe versioned memory v${mem.version} merged (prior entries preserved)`)
+        : t(`안전 버전 메모리 v${mem.version} 참조`, `Safe versioned memory v${mem.version} referenced`);
       bodyKids.push(el("p", { className: "ed-insight-note" }, memLine));
     }
     if (cov) {
@@ -4346,7 +4617,8 @@
     }
     return el("details", { className: "ed-session-insight", "data-session-insight": "1" }, [
       el("summary", { className: "ed-session-insight-head" }, [
-        el("span", { className: "ed-eyebrow" }, "Session Insight"),
+        createStateGlyph("done"),
+        el("span", { className: "ed-eyebrow" }, t("세션 요약", "Session Insight")),
         el("span", { className: "ed-session-insight-title" }, headline),
         el("span", { className: "ed-chev", "aria-hidden": "true" }),
       ]),
@@ -4452,12 +4724,17 @@
             `HOT Monitor: FoK ${safeHotPct(hotBind.fok_score)}% · Convergence ${safeHotPct(hotBind.recurrent_convergence)}% · Calibrated ${safeHotPct(hotBind.calibrated_confidence)}% · ${hotBind.misrepresentation_blocked ? "Blocked" : hotBind.awareness_ignited ? "Ignited" : "Unignited"}`
           )
         : "";
+      const rawDetailLines = [rubricLine, hotLine].filter(Boolean);
       sections.push(
         el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, t("1. 7등급 인식론 원장 · Subtractive Rubric · 고차표상(HOT) · 전수 회계", "1. 7-Level Epistemic Ledger · Subtractive Rubric · HOT · Accounting")),
+          el("div", { className: "ed-const-sec-title" }, t("1. 근거 등급 · 신뢰도 검증 · 관측 회계", "1. Evidence Grades · Confidence · Accounting")),
           el("div", { className: "ed-const-chips" }, chipNodes),
-          rubricLine ? el("p", { className: "ed-insight-note" }, rubricLine) : null,
-          hotLine ? el("p", { className: "ed-insight-note" }, hotLine) : null,
+          rawDetailLines.length
+            ? el("details", { className: "ed-verify-tech" }, [
+                el("summary", { className: "ed-eyebrow" }, t("세부 검증 지표", "Detailed verification metrics")),
+                ...rawDetailLines.map((ln) => el("p", { className: "ed-insight-note" }, ln)),
+              ])
+            : null,
         ])
       );
     }
@@ -4482,28 +4759,28 @@
         Array.isArray(twin.branches) &&
         twin.branches.some((b) => Number(b.uncertain_edges || 0) > 0) &&
         !twin.recommended_branch_id;
+      const causalTechSummary = t(
+        `개입 대상 ${causal.treatment_node} → 결과 ${causal.outcome_node} · 절제 에지 ${causal.rung2_severed_edges}건 · 반사실 ${causal.rung3_factual_outcome} → ${causal.rung3_counterfactual_outcome} (ITE ${causal.rung3_individual_treatment_effect}, PN ${causal.probability_of_necessity_est}, PS ${causal.probability_of_sufficiency_est}) · 조회 전용`,
+        `Treatment ${causal.treatment_node} -> ${causal.outcome_node} · Severed ${causal.rung2_severed_edges} · Counterfactual ${causal.rung3_factual_outcome} -> ${causal.rung3_counterfactual_outcome} (ITE ${causal.rung3_individual_treatment_effect}, PN ${causal.probability_of_necessity_est}, PS ${causal.probability_of_sufficiency_est}) · Read-only`
+      );
       sections.push(
         el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, t("2. Pearl Rung 2/3 인과 추론 & Copy-on-Write 디지털 트윈", "2. Pearl Rung 2/3 Causal SCM & Copy-on-Write Digital Twin")),
-          el(
-            "p",
-            { className: "ed-insight-note" },
-            t(
-              `개입 대상 ${causal.treatment_node} → 결과 ${causal.outcome_node} · Rung 2 절제 에지 ${causal.rung2_severed_edges}건 · Rung 3 반사실 ${causal.rung3_factual_outcome} → ${causal.rung3_counterfactual_outcome} (ITE ${causal.rung3_individual_treatment_effect}, PN ${causal.probability_of_necessity_est}, PS ${causal.probability_of_sufficiency_est}) · execution_authority=false`,
-              `Treatment ${causal.treatment_node} -> ${causal.outcome_node} · Rung 2 severed=${causal.rung2_severed_edges} · Counterfactual ${causal.rung3_factual_outcome} -> ${causal.rung3_counterfactual_outcome} (ITE ${causal.rung3_individual_treatment_effect}, PN ${causal.probability_of_necessity_est}, PS ${causal.probability_of_sufficiency_est})`
-            )
-          ),
+          el("div", { className: "ed-const-sec-title" }, t("2. 영향 시뮬레이션 · 시나리오 비교", "2. Causal & Scenario Simulation")),
           twinUncertain
             ? el(
                 "p",
                 { className: "ed-insight-note" },
                 t(
-                  "3-valued 불확실 억제자(Unknown) 감지: 미관측 보호막 가정 금지 원칙에 따라 트윈 자동 추천을 안전 기권했습니다.",
-                  "3-valued Unknown inhibitor detected: twin recommendation abstained safely."
+                  "불확실한 보호 경계가 감지되어 자동 시나리오 추천을 보류했습니다.",
+                  "Uncertain safeguard detected: automatic scenario recommendation abstained."
                 )
               )
             : null,
           twinRows.length ? el("div", { className: "ed-const-list" }, twinRows) : null,
+          el("details", { className: "ed-verify-tech" }, [
+            el("summary", { className: "ed-eyebrow" }, t("인과 모델 세부 수치", "Causal model details")),
+            el("p", { className: "ed-insight-note" }, causalTechSummary),
+          ]),
         ])
       );
     }
@@ -4560,7 +4837,7 @@
         : t(`${proposal.risk_class || "A2"} · 담당자 승인`, `${proposal.risk_class || "A2"} · Approval Required`);
       sections.push(
         el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, `${t("4. 7대 안전장치 폐루프 ActionProposal", "4. 7-Safeguard Closed-Loop ActionProposal")} (${deniedTag} · execution_authority=false)`),
+          el("div", { className: "ed-const-sec-title" }, `${t("4. 7대 안전장치 조치 제안", "4. 7-Safeguard Action Proposal")} (${deniedTag} · ${t("조회 전용", "Read-only")})`),
           el("p", { className: "ed-insight-note" }, `${proposal.action_summary || ""}${pipe ? ` — ${pipe}` : ""}`),
           el("div", { className: "ed-const-list" }, sgRows),
         ])
@@ -4624,7 +4901,7 @@
       if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.highlightElement === "function") {
         try {
           window.fdaiCodeHighlight.highlightElement(codePre, "rego");
-        } catch {}
+        } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
       }
       sections.push(
         el("div", { className: "ed-const-section" }, [
@@ -4638,7 +4915,8 @@
     if (!sections.length) return null;
     return el("details", { className: "ed-constitutional-card", "data-constitutional-card": "1" }, [
       el("summary", { className: "ed-session-insight-head" }, [
-        el("span", { className: "ed-eyebrow" }, t("Constitutional Control Plane", "Constitutional Control Plane")),
+        createStateGlyph("done"),
+        el("span", { className: "ed-eyebrow" }, t("거버넌스 검증", "Governance Verification")),
         el("span", { className: "ed-session-insight-title" }, headline),
         el("span", { className: "ed-chev", "aria-hidden": "true" }),
       ]),
@@ -4655,7 +4933,7 @@
       if (sidebar && !sidebar.classList.contains("is-fullscreen")) {
         return "sidebar";
       }
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
     return "fullscreen";
   }
   function readVisualsEnabled(explicitMode) {
@@ -4684,7 +4962,7 @@
     try {
       document.documentElement.setAttribute("data-chat-visuals", enabled ? "on" : "off");
       syncVisualToggleButtons(enabled);
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
   }
   function setVisualsEnabled(enabled, explicitMode) {
     const mode = explicitMode || detectVisualSurfaceMode();
@@ -4692,11 +4970,11 @@
     const flag = !!enabled;
     try {
       window.localStorage.setItem(key, flag ? "1" : "0");
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
     syncVisualsDomState(flag);
     try {
       window.dispatchEvent(new CustomEvent("fdai:chat-visuals-change", { detail: { enabled: flag, mode } }));
-    } catch {}
+    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
     return flag;
   }
   syncVisualsDomState(readVisualsEnabled());
@@ -4803,10 +5081,10 @@
       let activeGraphRo = null;
       const renderGraphContent = (graphPayload) => {
         if (graphCleanupCtrl) {
-          try { graphCleanupCtrl.abort(); } catch {}
+          try { graphCleanupCtrl.abort(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
         }
         if (activeGraphRo) {
-          try { activeGraphRo.disconnect(); } catch {}
+          try { activeGraphRo.disconnect(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
           activeGraphRo = null;
         }
         graphCleanupCtrl = typeof AbortController === "function" ? new AbortController() : null;
@@ -5095,7 +5373,7 @@
             a.download = `${String(surface.surface_id || "fdai-topology").replace(/[^a-zA-Z0-9_-]/g, "_")}.svg`;
             a.click();
             window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-          } catch {}
+          } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
         });
 
         // Fullscreen Lightbox Modal for comfortable full-viewport graph exploration
@@ -5542,6 +5820,8 @@
       measurement,
       policyGuard: turn.policy_guard || "read_only_enforced",
       model: publicText(turn.model),
+      usage: turn.usage || null,
+      modelCalls: Array.isArray(turn.model_calls) ? turn.model_calls : [],
       timeLabel: turn.recorded_at_kst || `${timeLabel} KST`,
       onQuickAsk: o.onQuickAsk,
     });
@@ -5589,7 +5869,7 @@
     transcriptEl.appendChild(userTurn);
 
     const badgeEl = makeBadge("tone-sre", "온톨로지 · 자료 조회 중…", true, { "data-sse-state-badge": "" });
-    const trajWidget = createTrajectoryWidget();
+    const trajWidget = createTrajectoryWidget({ live: true });
     const refsRail = createReferenceRail({ live: true });
     const proseWrap = el("div", { className: "agent-prose chat-md ed-prose", "data-sse-prose": "" });
     const skeletonEl = createAnswerSkeleton();
@@ -5735,6 +6015,8 @@
         policyGuard: guard,
         verificationStatus: payload.verification && payload.verification.status ? String(payload.verification.status) : ms,
         model: publicText(payload.model),
+        usage: payload.usage || null,
+        modelCalls: Array.isArray(payload.model_calls) ? payload.model_calls : [],
         onQuickAsk: p.onQuickAsk,
       });
 
@@ -5768,7 +6050,12 @@
         refsRail.ingestStep(payload);
         flowUi.setSteps(trajWidget.getSteps());
         if (payload.phase === "prompt_assembly") {
-          setBadge(badgeEl, "tone-sre", "프롬프트 조립 · 답변 생성 중…", true);
+          setBadge(badgeEl, "tone-sre", "자료 정리 · 답변 작성 중…", true);
+        } else if (payload.phase === "generation" && normalizeStatus(payload.status) === "running") {
+          setBadge(badgeEl, "tone-sre", "Bragi 답변 작성 중…", true);
+          if (Number(payload.total) === 2) {
+            refsRail.settle("complete");
+          }
         }
         if (typeof p.onEvent === "function") p.onEvent("trajectory", payload);
       } else if (evName === "step" || evName === "status") {

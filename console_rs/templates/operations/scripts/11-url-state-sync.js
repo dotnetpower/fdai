@@ -1,4 +1,4 @@
-    /* ==================== 11. URL = VIEW STATE SYNC (ALL 20 OPERATIONS PANELS) ==================== */
+    /* ==================== 11. URL = VIEW STATE SYNC (ALL 15 OPERATIONS PANELS) ==================== */
     let opsUrlRestoring = false;
 
     function opsUrlGetAll() {
@@ -8,7 +8,7 @@
       const out = {};
       try {
         new URLSearchParams(location.search || "").forEach((v, k) => { out[k] = v; });
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       return out;
     }
 
@@ -35,7 +35,7 @@
         const qs = sp.toString();
         const nextUrl = qs ? `${location.pathname}?${qs}` : location.pathname;
         history.replaceState(history.state, "", nextUrl);
-      } catch (_e) {}
+      } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
     }
 
     function opsUrlNorm(val, defVal) {
@@ -85,10 +85,12 @@
             if (params.range) opsClickIfPresent(panelEl, `[data-hm-range="${CSS.escape(params.range)}"]`);
             if (params.view) opsClickIfPresent(panelEl, `[data-live-view="${CSS.escape(params.view)}"]`);
             if (params.filter) opsClickIfPresent(panelEl, `[data-live-filter="${CSS.escape(params.filter)}"]`);
+            if (params.health) opsClickIfPresent(panelEl, `[data-live-health="${CSS.escape(params.health)}"]`);
             break;
           }
           case "incidents": {
             if (params.filter) opsClickIfPresent(panelEl, `[data-inc-filter="${CSS.escape(params.filter)}"]`);
+            if (params.severity) opsClickIfPresent(panelEl, `[data-inc-sev="${CSS.escape(params.severity)}"]`);
             break;
           }
           case "hil-queue": {
@@ -96,17 +98,38 @@
             break;
           }
           case "code-security": {
-            if (params.sev) opsClickIfPresent(panelEl, `[data-cs-sev="${CSS.escape(params.sev)}"]`);
-            if (params.lang) opsClickIfPresent(panelEl, `[data-cs-lang="${CSS.escape(params.lang)}"]`);
-            if (params.tab && typeof window.fdaiSwitchCsEntTab === "function") {
-              const targetTab = params.tab === "repos" ? "repos-scans" : (params.tab === "policies" ? "governance" : params.tab);
-              window.fdaiSwitchCsEntTab(targetTab);
-            }
-            if (params.sbom_q && typeof fetchAndRenderSbom === "function") {
-              csEntSbomQuery = params.sbom_q;
-              if (params.tab === "supply-chain" && CS_ENTERPRISE_STATE) {
-                fetchAndRenderSbom(params.sbom_q);
+            const rawTab = String(params.tab || "").trim();
+            const targetTab = rawTab === "repos" ? "repos-scans" : (rawTab === "policies" ? "governance" : (rawTab || "issues"));
+            if (targetTab !== "issues") {
+              const csInsp = document.getElementById("csInspectorPane");
+              if (csInsp && typeof window.fdaiCloseInlineInspector === "function") {
+                window.fdaiCloseInlineInspector(csInsp);
               }
+              if (typeof window.fdaiSwitchCsEntTab === "function") {
+                window.fdaiSwitchCsEntTab(targetTab);
+              }
+              if (params.sbom_q && typeof fetchAndRenderSbom === "function") {
+                csEntSbomQuery = params.sbom_q;
+                if (targetTab === "supply-chain" && CS_ENTERPRISE_STATE) {
+                  fetchAndRenderSbom(params.sbom_q);
+                }
+              }
+              if (params.item || params.sev || params.lang) {
+                opsUrlRestoring = false;
+                opsUrlSet({ item: null, sev: null, lang: null });
+              }
+              break;
+            }
+            // An exact issue deep link owns selection; stale facet parameters must not replace it.
+            if (params.item && CS_ISSUES.some((issue) => issue.id === params.item)) {
+              csSev = "all";
+              csLang = "all";
+              selectedCsId = params.item;
+              opsUrlSet({ sev: null, lang: null });
+              renderCodeSecurity();
+            } else {
+              if (params.sev) opsClickIfPresent(panelEl, `[data-cs-sev="${CSS.escape(params.sev)}"]`);
+              if (params.lang) opsClickIfPresent(panelEl, `[data-cs-lang="${CSS.escape(params.lang)}"]`);
             }
             break;
           }
@@ -133,10 +156,6 @@
             if (params.view) opsClickIfPresent(panelEl, `[data-mode-switch-btn="${CSS.escape(params.view)}"]`);
             break;
           }
-          case "automation-blueprints": {
-            if (params.state) opsSelectIfPresent("bpStateFilter", params.state);
-            break;
-          }
           case "processes": {
             const procTarget = params.proc || params.item;
             if (procTarget) opsClickIfPresent(panelEl, `[data-proc-id="${CSS.escape(procTarget)}"]`);
@@ -146,9 +165,8 @@
             if (params.task) opsSelectIfPresent("schedTaskFilter", params.task);
             break;
           }
-          case "provision": {
-            if (params.path) opsClickIfPresent(panelEl, `[data-prov-path="${CSS.escape(params.path)}"]`);
-            if (params.tab) opsClickIfPresent(panelEl, `[data-prov-tab="${CSS.escape(params.tab)}"]`);
+          case "change-requests": {
+            if (params.type) opsClickIfPresent(panelEl, `[data-chg-type="${CSS.escape(params.type)}"]`);
             break;
           }
           default:
@@ -159,7 +177,7 @@
       }
     }
 
-    // Delegated click listener: sync every stateful button/tab/filter across all 20 panels into URL
+    // Delegated click listener: sync every stateful button/tab/filter across all 15 panels into URL
     document.addEventListener("click", (ev) => {
       if (opsUrlRestoring) return;
       const target = ev.target instanceof Element ? ev.target : null;
@@ -177,6 +195,9 @@
       const liveFilter = target.closest("[data-live-filter]");
       if (liveFilter && pid === "live") { opsUrlSet({ filter: opsUrlNorm(liveFilter.getAttribute("data-live-filter"), "all") }); return; }
 
+      const liveHealth = target.closest("[data-live-health]");
+      if (liveHealth && pid === "live") { opsUrlSet({ health: opsUrlNorm(liveHealth.getAttribute("data-live-health"), "all") }); return; }
+
       const incFilter = target.closest("[data-inc-filter]");
       if (incFilter && pid === "incidents") { opsUrlSet({ filter: opsUrlNorm(incFilter.getAttribute("data-inc-filter"), "all") }); return; }
 
@@ -184,7 +205,11 @@
       if (hilFilter && pid === "hil-queue") { opsUrlSet({ filter: opsUrlNorm(hilFilter.getAttribute("data-hil-filter"), "all") }); return; }
 
       const csTab = target.closest("[data-cs-ent-tab]");
-      if (csTab && pid === "code-security") { opsUrlSet({ tab: opsUrlNorm(csTab.getAttribute("data-cs-ent-tab"), "issues") }); return; }
+      if (csTab && pid === "code-security") {
+        const nextTab = opsUrlNorm(csTab.getAttribute("data-cs-ent-tab"), "issues");
+        opsUrlSet(nextTab ? { tab: nextTab, item: null, sev: null, lang: null, ...(nextTab !== "supply-chain" ? { sbom_q: null } : {}) } : { tab: null, sbom_q: null });
+        return;
+      }
 
       const csSev = target.closest("[data-cs-sev]");
       if (csSev && pid === "code-security") { opsUrlSet({ sev: opsUrlNorm(csSev.getAttribute("data-cs-sev"), "all") }); return; }
@@ -225,12 +250,6 @@
       const procBtn = target.closest("[data-proc-id]");
       if (procBtn && pid === "processes") { opsUrlSet({ proc: opsUrlNorm(procBtn.getAttribute("data-proc-id"), "") }); return; }
 
-      const provPath = target.closest("[data-prov-path]");
-      if (provPath && pid === "provision") { opsUrlSet({ path: opsUrlNorm(provPath.getAttribute("data-prov-path"), "hub") }); return; }
-
-      const provTab = target.closest("[data-prov-tab]");
-      if (provTab && pid === "provision") { opsUrlSet({ tab: opsUrlNorm(provTab.getAttribute("data-prov-tab"), "stages") }); return; }
-
       // Item row/card selection sync (?item=)
       const incRow = target.closest("#incListBody [data-inc-id]");
       if (incRow && pid === "incidents") { opsUrlSet({ item: opsUrlNorm(incRow.getAttribute("data-inc-id"), "") }); return; }
@@ -264,7 +283,6 @@
         case "aqScopeSelect": opsUrlSet({ aq_scope: opsUrlNorm(el.value, "all") }); break;
         case "aqAxisSelect": opsUrlSet({ axis: opsUrlNorm(el.value, "evaluation") }); break;
         case "aqRuleSelect": opsUrlSet({ rule: opsUrlNorm(el.value, "") }); break;
-        case "bpStateFilter": opsUrlSet({ state: opsUrlNorm(el.value, "all") }); break;
         case "schedTaskFilter": opsUrlSet({ task: opsUrlNorm(el.value, "all") }); break;
         default: break;
       }

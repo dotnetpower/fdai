@@ -1,6 +1,7 @@
+    let hilSortMode = "ttl";
     function filteredHil() {
       const q = hilQuery.trim().toLowerCase();
-      return HIL_ITEMS.filter((it) => {
+      const list = HIL_ITEMS.filter((it) => {
         const subOk = matchesSub(it.sub);
         const done = !it.pending || Boolean(hilDecisions[it.id]);
         const fOk = hilFilter === "all"
@@ -9,6 +10,19 @@
           || (hilFilter === "done" && done);
         const qOk = !q || `${it.id} ${it.rawKey || ""} ${it.rawTarget || ""} ${it.rawRuleId || ""} ${it.title} ${it.action} ${it.sub}`.toLowerCase().includes(q);
         return subOk && fOk && qOk && matchesOpsQuery("hil-queue", it);
+      });
+      return list.sort((a, b) => {
+        const aDone = (!a.pending || Boolean(hilDecisions[a.id])) ? 1 : 0;
+        const bDone = (!b.pending || Boolean(hilDecisions[b.id])) ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        if (hilSortMode === "urgency") {
+          const aUrg = a.urgent ? 0 : 1;
+          const bUrg = b.urgent ? 0 : 1;
+          if (aUrg !== bUrg) return aUrg - bUrg;
+        }
+        const aTtl = typeof a.ttlMin === "number" ? a.ttlMin : 99999;
+        const bTtl = typeof b.ttlMin === "number" ? b.ttlMin : 99999;
+        return aTtl - bTtl;
       });
     }
 
@@ -31,6 +45,18 @@
       });
       if (!isLiveDataMode() || hydratedPanels.has("hil-queue")) {
         setHubBadge("hubBadgeHilQueue", String(pendingCnt), `승인 대기 ${pendingCnt}건`);
+        if (window.fdaiWarRoom && typeof window.fdaiWarRoom.updateCounts === "function") {
+          try { window.fdaiWarRoom.updateCounts({ pendingApprovals: pendingCnt, urgentApprovals: urgentCnt }); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
+        }
+        if (urgentCnt > 0) {
+          opsNotify(
+            `hil-urgent:${urgentCnt}`,
+            "warning",
+            "만료 임박 승인 요청 대기 중",
+            `15분 내 만료 예정인 승인 요청이 ${urgentCnt}건 있습니다.`,
+            "/operations/hil-queue"
+          );
+        }
       }
     }
 
@@ -96,12 +122,27 @@
         const isSel = it.id === selectedHilId;
         const statusText = dec ? (dec.kind === "approve" ? "승인 기록됨" : "거절 기록됨") : it.status;
         const badgeTone = safeTone(dec ? (dec.kind === "approve" ? "live" : "sec") : it.tone);
+        const ttlLabel = typeof it.ttlMin === "number"
+          ? (it.ttlMin <= 1 ? "1분 이내 만료" : (it.ttlMin < 60 ? `약 ${it.ttlMin}분 후 만료` : `약 ${Math.floor(it.ttlMin / 60)}시간 ${it.ttlMin % 60}분 후 만료`))
+          : "만료 미측정";
         const ttlNode = !dec && it.pending
-          ? domEl("span", { className: `cs-inbox-time ops-ttl-txt${it.urgent ? " is-urgent" : ""}`, text: typeof it.ttlMin === "number" ? `${it.ttlMin}분 남음` : "만료 미측정" })
-          : domEl("span", { className: "cs-inbox-time", text: it.time });
+          ? domEl("span", {
+              className: `cs-inbox-time ops-ttl-txt${it.urgent ? " is-urgent" : ""}`,
+              attrs: typeof it.ttlMin === "number" ? { "data-live-reltime": new Date(Date.now() + it.ttlMin * 60000).toISOString(), title: opsFormatTime(new Date(Date.now() + it.ttlMin * 60000).toISOString()) } : undefined,
+              text: ttlLabel,
+            })
+          : domEl("span", { className: "cs-inbox-time", text: opsFormatTime(it.time) });
         const primaryTitle = it.listTitle || it.action || it.humanTitle || it.title;
         const subLine = it.listSub || it.humanSubtitle || `${it.targetHuman || it.sub}`;
         const riskMeta = it.riskShort || it.risk;
+        const itemSg = Array.isArray(it.safeguards) ? it.safeguards : [];
+        const itemSgOk = itemSg.filter(([, v]) => !/미확인|누락|미측정|실패|차단/.test(String(v || ""))).length;
+        const sgBadge = itemSg.length
+          ? domEl("span", {
+              className: `cs-badge tone-${itemSgOk === itemSg.length ? "live" : "sre"}`,
+              text: `안전장치 ${itemSgOk}/${itemSg.length}`,
+            })
+          : null;
         hilListFrag.appendChild(
           domEl(
             "button",
@@ -130,7 +171,16 @@
               ttlNode
             ),
             domEl("div", { className: "wb-item-sub", text: subLine }),
-            domEl("div", { className: "wb-item-meta" }, mkStatusInline(badgeTone, statusText, true), domEl("span", { className: "ops-muted", text: riskMeta }))
+            domEl("div", { className: "wb-item-meta" }, mkStatusInline(badgeTone, statusText, true), sgBadge, domEl("span", { className: "ops-muted", text: riskMeta }),
+              !dec && it.pending ? domEl("span", {
+                className: "cs-mini-tag",
+                attrs: { role: "button", tabindex: "0", "aria-label": `${it.id} 체크리스트 추가` },
+                text: "+ 체크",
+                on: {
+                  click: (ev) => { ev.stopPropagation(); opsAddChecklist(`[승인 ${it.id}] ${primaryTitle}`, { panel: "hil-queue", entityId: it.id }, ev.currentTarget); },
+                  keydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); opsAddChecklist(`[승인 ${it.id}] ${primaryTitle}`, { panel: "hil-queue", entityId: it.id }, ev.currentTarget); } },
+                },
+              }) : null)
           )
         );
       });
@@ -249,7 +299,22 @@
           ),
           domEl(
             "div",
-            { className: "cs-safeguard-matrix" },
+            {
+              className: "cs-safeguard-matrix",
+              attrs: { role: "list", "aria-label": "7대 안전장치 체크리스트" },
+              on: {
+                keydown: (e) => {
+                  if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(e.key)) return;
+                  const cells = Array.from(e.currentTarget.querySelectorAll(".cs-safeguard-cell[tabindex]"));
+                  const idx = cells.indexOf(document.activeElement);
+                  if (idx < 0 || !cells.length) return;
+                  e.preventDefault();
+                  const step = (e.key === "ArrowRight" || e.key === "ArrowDown") ? 1 : -1;
+                  const next = cells[(idx + step + cells.length) % cells.length];
+                  if (next instanceof HTMLElement) next.focus();
+                },
+              },
+            },
             ...sortedSafeguards.map(([k, v]) => {
               const unv = isUnverifiedSg(v);
               const tipDesc = sgTipMap[k] || (unv ? "추가 확인이 필요한 안전장치 항목입니다." : "검증이 완료된 안전장치 항목입니다.");
@@ -258,7 +323,9 @@
                 {
                   className: `cs-safeguard-cell${unv ? " is-unverified" : ""}`,
                   attrs: {
+                    role: "listitem",
                     tabindex: "0",
+                    "aria-label": `${k}: ${unv ? "미확인" : "확인"} — ${hCleanParens(v)}`,
                     "data-ut-title": `안전장치 · ${k}`,
                     "data-ut-val": String(v ?? ""),
                     "data-ut-meta": tipDesc,
@@ -495,10 +562,15 @@
       });
       document.getElementById("hilCopyBriefBtn")?.addEventListener("click", async (e) => {
         try {
-          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(hilBriefText);
+          if (typeof window.fdaiCopyText === "function") {
+            await window.fdaiCopyText(hilBriefText, "승인 요약 마크다운");
+          } else if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(hilBriefText);
+          }
           flashBtnFeedback(e.currentTarget, "보고서 복사됨 ✓", 1800);
           showToast("의사결정 보고서를 클립보드에 복사했습니다.");
         } catch (_err) {
+          window.__fdaiReportDiag?.("operations", _err);
           showToast("클립보드 복사 권한을 확인해 주세요.");
         }
       });
@@ -531,11 +603,20 @@
       let hilDecisionInFlight = false;
       reasonInp?.addEventListener("input", () => {
         const len = reasonInp.value.trim().length;
+        const remaining = Math.max(0, 5 - len);
         if (countTxt) countTxt.textContent = `${reasonInp.value.length} / 2000`;
         const ok = len >= 5 && !hilDecisionInFlight;
+        reasonInp.setAttribute("aria-invalid", String(len > 0 && !ok));
         if (approveBtn) approveBtn.disabled = !ok;
         if (rejectBtn) rejectBtn.disabled = !ok;
-        if (hintTxt) hintTxt.textContent = ok ? "사유 입력 완료 · 명시적 결정을 기록할 수 있습니다." : "사유 5자 이상 입력 후 승인·거절 버튼이 활성화됩니다.";
+        if (hintTxt) {
+          hintTxt.textContent = ok
+            ? `사유 입력 완료 (${len}자) · 명시적 결정을 기록할 수 있습니다.`
+            : (len > 0
+              ? `최소 5자 중 ${remaining}자 더 입력하면 승인·거절 버튼이 활성화됩니다.`
+              : "사유 5자 이상 입력 후 승인·거절 버튼이 활성화됩니다.");
+          hintTxt.style.color = ok ? "var(--sig-live)" : (len > 0 ? "var(--sig-sre)" : "");
+        }
         if (previewEl) {
           previewEl.hidden = !ok;
           if (ok) previewEl.textContent = `확인: '${hilHeading}'에 대한 명시적 결정이 2단계 운영 이력에 기록됩니다 (승인자 ≠ 격리 실행기 분리).`;
@@ -556,6 +637,7 @@
           return;
         }
         hilDecisionInFlight = true;
+        opsSetBusy(centerEl, true);
         if (approveBtn) { approveBtn.disabled = true; if (kind === "approve") approveBtn.textContent = "승인 기록 중…"; }
         if (rejectBtn) { rejectBtn.disabled = true; if (kind === "reject") rejectBtn.textContent = "거절 기록 중…"; }
         try {
@@ -572,6 +654,8 @@
               return;
             }
             hilDecisions[cur.id] = { kind, reason };
+            opsPushActivity("hil_decision", `${cur.id} ${kind === "approve" ? "승인" : "거절"}`);
+            opsAppendScratchpad(`승인 결정 ${cur.id}`, `결정: ${kind === "approve" ? "승인" : "거절"} | 대상: ${cur.rawTarget || cur.targetHuman || cur.title} | 사유: ${reason}`);
             showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 운영 이력에 기록되었습니다.`);
             renderHilQueue();
             opsPanelFetchedAt.delete("hil-queue");
@@ -580,12 +664,15 @@
             return;
           }
           hilDecisions[cur.id] = { kind, reason };
+          opsPushActivity("hil_decision_sample", `${cur.id} ${kind === "approve" ? "승인" : "거절"}`);
           showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 운영 이력 시안에 기록되었습니다 (Sample 모드).`);
           renderHilQueue();
         } catch (_err) {
+          window.__fdaiReportDiag?.("operations", _err);
           showToast("승인·거절 결정 결과를 확인하지 못했습니다. 결정이 저장되었는지 원장에서 확인해 주세요.");
         } finally {
           hilDecisionInFlight = false;
+          opsSetBusy(centerEl, false);
           const ok = (reasonInp?.value || "").trim().length >= 5;
           if (approveBtn) { approveBtn.disabled = !ok; approveBtn.textContent = "승인 결정 기록 (운영 이력 저장)"; }
           if (rejectBtn) { rejectBtn.disabled = !ok; rejectBtn.textContent = "거절 결정 기록 (실행 차단)"; }
@@ -636,7 +723,7 @@
             on: {
               click: () => {
                 reflectSelectedItemUrl(cur.id);
-                if (navigator.clipboard?.writeText) navigator.clipboard.writeText(hilShareUrl).catch(() => {});
+                if (navigator.clipboard?.writeText) navigator.clipboard.writeText(hilShareUrl).catch((_e) => { window.__fdaiReportDiag?.("operations", _e); });
                 showToast("현재 승인 요청의 고유 URL을 복사했습니다.");
               },
             },
@@ -700,24 +787,50 @@
       renderHilQueue();
     });
 
-    /* Keyboard navigation (↑/↓ & / search focus across all searchable operations panels) */
+    document.getElementById("hilExportJsonlBtn")?.addEventListener("click", (ev) => {
+      opsExportJsonl(filteredHil(), "fdai-hil-queue.jsonl", ev.currentTarget);
+    });
+    document.getElementById("hilSortToggleBtn")?.addEventListener("click", (ev) => {
+      hilSortMode = hilSortMode === "ttl" ? "urgency" : "ttl";
+      const btn = ev.currentTarget;
+      if (btn instanceof HTMLElement) {
+        btn.setAttribute("data-hil-sort", hilSortMode);
+        btn.textContent = hilSortMode === "ttl" ? "정렬: 만료 임박순" : "정렬: 긴급도 우선";
+      }
+      renderHilQueue();
+    });
+
+    /* Keyboard navigation (↑/↓, j/k, Enter & / search focus across all searchable operations panels) */
     document.addEventListener("keydown", (e) => {
       const tag = document.activeElement?.tagName;
-      if (e.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+      const isEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
+      if (isEditable || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "/") {
         const searchMap = {
           incidents: "incSearchInput",
           "hil-queue": "hilSearchInput",
           "code-security": "csSearchInput",
           "vulnerability-risk": "vrSearchInput",
           "workflow-apps": "wfSearchInput",
-          "automation-blueprints": "bpSearchInput",
         };
         const targetId = searchMap[activePanelId()];
         const inp = targetId ? document.getElementById(targetId) : null;
         if (inp && inp.offsetParent !== null) { e.preventDefault(); inp.focus(); return; }
       }
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && tag !== "TEXTAREA" && tag !== "SELECT" && tag !== "INPUT") {
-        const step = e.key === "ArrowDown" ? 1 : -1;
+      if (e.key === "Enter") {
+        const incPanel = document.querySelector('[data-panel-id="incidents"]');
+        if (incPanel && !incPanel.hidden && selectedIncId) {
+          const activeRow = document.querySelector(`[data-inc-id="${CSS.escape(selectedIncId)}"]`);
+          const insp = document.getElementById("incInspectorPane");
+          if (insp && typeof openInlineInspectorPane === "function") {
+            e.preventDefault();
+            openInlineInspectorPane(insp, activeRow);
+            return;
+          }
+        }
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "j" || e.key === "k") {
+        const step = (e.key === "ArrowDown" || e.key === "j") ? 1 : -1;
         const incPanel = document.querySelector('[data-panel-id="incidents"]');
         if (incPanel && !incPanel.hidden) {
           const rows = filteredIncidents();
@@ -780,7 +893,7 @@
       return domEl("span", { className: `cs-prio-pill ${cls}`, text: prio || "검토" });
     }
     function csCategoryInfo(ruleId, weaknessClass, producers) {
-      const r = String(ruleId || weaknessClass || "").toLowerCase();
+      const r = `${ruleId || ""} ${weaknessClass || ""}`.toLowerCase();
       const p = Array.isArray(producers) ? producers.join(",").toLowerCase() : String(producers || "").toLowerCase();
       if (r.includes("gitleaks") || r.includes("secret") || p.includes("gitleaks")) {
         return { kind: "secret", label: "시크릿 점검", heading: "시크릿 노출 의심" };
@@ -788,7 +901,7 @@
       if (r.includes("insecure_configuration") || r.includes("misconfig") || r.includes(".iac.") || p.includes("trivy config") || p.includes("fdai-rust-iac")) {
         return { kind: "config", label: "IaC · 보안 설정", heading: "보안 설정 기준 위반" };
       }
-      if (r.includes("vulnerable_dependency")) {
+      if (p.includes("fdai-sca") || r.includes("vulnerable_dependency") || window.fdaiCodeSecurityUI.category(ruleId, weaknessClass, producers) === "dependency") {
         return { kind: "dependency", label: "패키지 의존성", heading: "취약한 패키지 의존성" };
       }
       return { kind: "sast", label: "정적 보안 검사", heading: hRes(weaknessClass || ruleId || "코드 보안 이슈") };
@@ -884,6 +997,126 @@
       return normalizeCodeSecTextPaths(s);
     }
 
+    const csSourceCache = new Map();
+    const csSourceSelection = new Map();
+    function buildCodeSecuritySourceCard(cur, reviewOpts = {}) {
+      const card = domEl("section", { className: "cs-workbench-wrap", attrs: { "aria-label": csEntT("문제 코드", "Finding source") } });
+      let requestSequence = 0;
+      let displayedContext = cur.codeContext || { lines: [] };
+      const fetchSourceContext = async (step = null, line = null, radius = 12) => {
+        const key = JSON.stringify([cur.id, cur.commitSha, step, line, radius]);
+        if (csSourceCache.has(key)) return csSourceCache.get(key);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const query = new URLSearchParams({ radius: String(radius) });
+          if (step != null) query.set("step", String(step));
+          if (line != null) query.set("line", String(line));
+          const response = await fetch(`/api/v4/operations/code-security/issues/${encodeURIComponent(cur.id)}/source-context?${query}`, {
+            headers: { Accept: "application/json" }, signal: controller.signal,
+          });
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.reason || `HTTP ${response.status}`);
+          const ctx = payload.data;
+          if (!ctx || !Array.isArray(ctx.lines) || ctx.commit_sha !== cur.commitSha) throw new Error("source_context_identity_mismatch");
+          if (csSourceCache.size >= 48) csSourceCache.delete(csSourceCache.keys().next().value);
+          csSourceCache.set(key, ctx);
+          return ctx;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      const show = (ctx) => {
+        if (window.fdaiCodeSecurityUI.category(cur.ruleId, cur.weaknessClass, cur.producers || cur.tool) === "secret") {
+          ctx = { ...ctx, lines: [], redacted: true };
+        }
+        displayedContext = ctx;
+        const headerActions = [];
+        if (isLiveDataMode() && !["git-blob", "retained-scan-snapshot"].includes(ctx.context_source)) {
+          headerActions.push(domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: csEntT("스캔 커밋의 원문 보기", "View source at scan commit"),
+            on: { click: () => load(null, null, true) },
+          }));
+        }
+        let inlineComment = null;
+        if (typeof window.fdaiCodeSecurityUI.reviewCommentCard === "function") {
+          const extraNodes = typeof reviewOpts.getExtraNodes === "function"
+            ? reviewOpts.getExtraNodes((stepIdx, lineOverride) => fetchSourceContext(stepIdx, lineOverride, 6))
+            : (reviewOpts.extraNodes || []);
+          inlineComment = window.fdaiCodeSecurityUI.reviewCommentCard(cur, ctx, {
+            ...reviewOpts,
+            extraNodes,
+          });
+        }
+        card.replaceChildren(
+          window.fdaiCodeSecurityUI.sourceViewer(ctx, {
+            label: ctx.file_path || normalizeCodeSecDisplayPath(cur.filePath || cur.path),
+            language: cur.lang,
+            headerActions,
+            inlineComment,
+            navigate: isLiveDataMode() ? (line) => load(null, line, true) : null,
+          })
+        );
+      };
+      const load = async (step = null, line = null, focusSource = false) => {
+        if (!isLiveDataMode()) return;
+        const accept = (context) => {
+          if (csSourceSelection.size >= 32 && !csSourceSelection.has(cur.id)) {
+            csSourceSelection.delete(csSourceSelection.keys().next().value);
+          }
+          csSourceSelection.set(cur.id, { revision: cur.commitSha, step: null, line });
+          show(context);
+          if (focusSource) {
+            const codeRegion = card.querySelector(".cs-workbench-code");
+            const shell = card.querySelector(".cs-wb-file-shell");
+            const pane = card.closest?.('[data-float-inspector="panel"], .wb-col-inspector');
+            if (pane && shell && typeof pane.scrollTo === "function") {
+              const stickyH = pane.querySelector(":scope > .cs-float-inline-head")?.getBoundingClientRect().height || 0;
+              const targetTop = shell.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - stickyH - 12;
+              pane.scrollTo({ top: Math.max(0, targetTop), behavior: "auto" });
+            } else {
+              shell?.scrollIntoView?.({ block: "start" });
+            }
+            codeRegion?.focus?.({ preventScroll: true });
+          }
+        };
+        const sequence = ++requestSequence;
+        const key = JSON.stringify([cur.id, cur.commitSha, step, line, 12]);
+        if (csSourceCache.has(key)) {
+          accept(csSourceCache.get(key));
+          return;
+        }
+        card.querySelector("[data-source-feedback]")?.remove();
+        const loading = domEl("div", {
+          className: "cs-source-loading", attrs: { role: "status", "aria-busy": "true", "data-source-feedback": "" },
+          text: csEntT("스캔 커밋의 코드 컨텍스트를 불러오는 중입니다.", "Loading source context at the scan commit."),
+        });
+        if (displayedContext.lines?.length) card.append(loading);
+        else card.replaceChildren(loading);
+        try {
+          const ctx = await fetchSourceContext(step, line, 12);
+          if (sequence !== requestSequence || !card.isConnected) return;
+          accept(ctx);
+        } catch (error) {
+          if (sequence !== requestSequence || !card.isConnected) return;
+          show(displayedContext);
+          const feedback = domEl("div", { className: "insp-card", attrs: { role: "alert", "data-source-feedback": "" } },
+            domEl("strong", { text: csEntT("스캔 커밋의 소스를 확인하지 못했습니다.", "Source at the scan commit is unavailable.") }),
+            domEl("p", { className: "insp-summary", text: csEntT("현재 코드 표시는 유지했습니다. 저장소 등록 경로와 스캔 시 보존된 원문을 확인하세요. 현재 작업 파일로 대체하지 않습니다.", "The existing source display is retained. Check the repository binding and retained scan source. Current worktree files are not substituted.") }),
+            domEl("code", { text: String(error.message || "source_unavailable") }),
+            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: csEntT("다시 조회", "Retry"),
+              on: { click: () => load(step, line, true) } }),
+          );
+          card.append(feedback);
+          if (focusSource) feedback.querySelector("button")?.focus();
+        }
+      };
+      show(cur.codeContext || { lines: [] });
+      return { card, load };
+    }
+
     function renderCodeSecurityInspector(cur) {
       const insp = document.getElementById("csInspectorPane");
       if (!insp) return;
@@ -910,17 +1143,15 @@
         ? (cur.startLine ? `${cleanFilePath}:${cur.startLine}` : cleanFilePath)
         : normalizeCodeSecDisplayPath(cur.path || "위치 정보 미수집");
       const locLabel = cleanLocLabel;
-      const cleanTitle = sanitizeCodeSecTitle(cur.humanTitle || cur.title || cur.id);
+      const rawOriginalTitle = sanitizeCodeSecTitle(cur.humanTitle || cur.title || cur.id);
+      const cleanTitle = typeof window.fdaiCodeSecurityUI?.localizeFindingTitle === "function"
+        ? sanitizeCodeSecTitle(window.fdaiCodeSecurityUI.localizeFindingTitle({ ...cur, rawTitle: rawOriginalTitle }))
+        : rawOriginalTitle;
       const shortCommit = cur.commitSha ? String(cur.commitSha).slice(0, 8) : "";
 
-      const cleanHeading = (() => {
-        const h = String(cat.heading || "").trim();
-        const low = h.toLowerCase();
-        if (low === "vulnerable dependency" || low === "vulnerable-dependency" || low === "vulnerable_dependency") {
-          return "취약한 패키지 의존성";
-        }
-        return h || "보안 취약점";
-      })();
+      const cleanHeading = typeof window.fdaiCodeSecurityUI?.localizeWeakness === "function"
+        ? window.fdaiCodeSecurityUI.localizeWeakness(cur.weaknessClass, cur.ruleId)
+        : (String(cat.heading || "").trim() || "보안 취약점");
       const producerDisplay = producers
         .map((p) => (String(p).toLowerCase() === "trivy" ? "Trivy" : p))
         .join(", ");
@@ -1000,22 +1231,34 @@
         : (cur.severityFloor && cur.severityCeiling
           ? `${cur.sevLabel} (${cur.prio}) · 범위 ${cur.severityFloor}~${cur.severityCeiling}`
           : `${cur.sevLabel} (${cur.prio})`);
-      const pkgVal = cur.packageName
-        ? (cur.packageInferred ? `${cur.packageName} (코드 컨텍스트 추출)` : cur.packageName)
+      const pkgBase = cur.packageName
+        ? `${cur.packageName}${cur.installedVersion ? `@${cur.installedVersion}` : ""}${cur.fixedVersion ? ` → 패치 ${cur.fixedVersion}` : ""}`
+        : "";
+      const pkgVal = pkgBase
+        ? (cur.packageInferred ? `${pkgBase} (코드 컨텍스트 추출)` : pkgBase)
         : (cat.kind === "dependency" ? "세부 패키지명 미수집" : cleanLocLabel);
       const scannerVal = `${producers.join(", ")} · ${isCorroborated ? "교차 검증됨" : (String(cur.confidence || "").toLowerCase() === "reported" ? "단일 보고" : hMode(cur.confidence || "단일 보고"))}`;
       const slaVal = cur.dueDays != null
         ? `D-${cur.dueDays} · KEV ${cur.knownExploited ? "확인됨" : "미확인"}`
         : `기한 미지정 · KEV ${cur.knownExploited ? "확인됨" : "미확인"}`;
+      const codeReachLabel = cur.codeReachability === "reachable"
+        ? "코드 직접 도달 (Reachable)"
+        : cur.codeReachability === "direct_unused"
+        ? "직접 의존성 · 미호출 (Direct Unused)"
+        : cur.codeReachability === "transitive_only"
+        ? "전이 의존성 전용 (Transitive Only)"
+        : "";
 
-      const scoreChildren = [
-        mkKvGrid([
-          ["심각도 · 우선순위", sevScoreVal],
-          [cat.kind === "dependency" ? "감지 패키지" : "대상 위치", pkgVal],
-          ["스캐너 · 신뢰도", scannerVal],
-          ["조치 기한 · 악용 여부", slaVal],
-        ]),
+      const kvRows = [
+        ["심각도 · 우선순위", sevScoreVal],
+        [cat.kind === "dependency" ? "감지 패키지 · 패치 버전" : "대상 위치", pkgVal],
+        ["스캐너 · 신뢰도", scannerVal],
+        ["조치 기한 · 악용 여부", slaVal],
       ];
+      if (codeReachLabel) {
+        kvRows.push(["코드 도달성 (Reachable SCA)", codeReachLabel]);
+      }
+      const scoreChildren = [mkKvGrid(kvRows)];
       if (cur.dueDays != null) {
         const pct = cur.sev === "critical" ? 90 : cur.sev === "high" ? 68 : cur.sev === "medium" ? 42 : 25;
         scoreChildren.push(
@@ -1037,197 +1280,189 @@
         );
       }
 
-      // 3. Real SARIF Redacted Source Code Viewer OR Honest Notice
-      let codeCard;
-      const ctx = cur.codeContext;
-      const ctxLines = ctx && Array.isArray(ctx.lines) ? ctx.lines : [];
-      if (ctxLines.length) {
-        const hiStart = Number(ctx.highlight_start || cur.startLine || 0);
-        const hiEnd = Number(ctx.highlight_end || hiStart || 0);
-        const isRedacted = Boolean(ctx.redacted) || cat.kind === "secret";
-        const lineNodes = ctxLines.map((ln) => {
-          const num = Number(ln.number);
-          const hit = hiStart > 0 && num >= hiStart && num <= hiEnd;
-          const hitCls = hit ? (cur.sev === "critical" ? " is-hit-sec" : " is-hit") : "";
-          return domEl(
-            "div",
-            { className: `cs-source-line${hitCls}` },
-            domEl("span", { className: "cs-source-ln", text: String(ln.number ?? "") }),
-            domEl("span", { className: "cs-source-code", text: String(ln.text ?? ""), attrs: { "data-ops-code-lang": cur.lang } })
-          );
-        });
-        codeCard = domEl(
-          "div",
-          { className: "insp-card" },
-          domEl(
-            "div",
-            { className: "ops-tile-head" },
-            domEl("div", { className: "insp-title", style: "margin:0", text: "탐지 위치 코드 컨텍스트 (실측 SARIF)" }),
-            isRedacted
-              ? domEl("span", { className: "cs-mini-tag is-corroborated", text: "민감 값 자동 마스킹됨" })
-              : domEl("span", { className: "cs-mini-tag", text: `${cur.lang}` })
-          ),
-          domEl(
-            "div",
-            { className: "cs-source-viewer" },
-            domEl(
-              "div",
-              { className: "cs-source-head" },
-              domEl("span", { className: "ops-mono", text: locLabel }),
-              domEl("span", { text: hiStart ? `강조 줄 L${hiStart}${hiEnd > hiStart ? `–L${hiEnd}` : ""}` : "전체 컨텍스트" })
-            ),
-            domEl("div", { className: "cs-source-lines" }, ...lineNodes)
-          )
-        );
-      } else if (cur.del && cur.add && !isLiveDataMode()) {
-        codeCard = domEl(
-          "div",
-          { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "취약 코드 → 권장 패치 Diff" }),
-          createOpsCodeBlock(`- ${cur.del}\n+ ${cur.add}`, "diff", "권장 패치 Diff")
-        );
-      } else {
-        codeCard = domEl(
-          "div",
-          { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "탐지 위치 코드 컨텍스트" }),
-          domEl("p", {
-            className: "insp-summary",
-            text: `스캐너(${producers.join(", ")})가 '${locLabel}' 파일에 대한 줄 단위 소스 스니펫을 제공하지 않았습니다. 저장소에서 해당 의존성·설정 파일을 직접 확인하세요.`,
-          })
-        );
-      }
-
-      // 4. Category-Aware Remediation + Deciding Facts + Flow Steps + External Advisory Links
-      const remNodes = [];
-      let steps = [];
-      if (cat.kind === "secret") {
-        steps = [
-          "노출이 의심되는 자격 증명·토큰을 즉시 폐기(Revoke)하고 새 값으로 회전(Rotate)하세요.",
-          `저장소(${cur.repo})의 '${locLabel}'에서 민감 리터럴을 제거하고 Git 커밋 이력 노출 여부를 점검하세요.`,
-          "Kubernetes Secret 참조 또는 Azure Key Vault CSI 드라이버로 이관한 뒤 gitleaks 재스캔으로 0건을 확인하세요.",
-        ];
-      } else if (cat.kind === "config") {
-        steps = [
-          `'${locLabel}'의 보안 설정 기준 위반 항목(최소 권한 USER, 고정 이미지 다이제스트, 보안 컨텍스트 등)을 검토하세요.`,
-          "설정 변경 PR에서 정책·기준선 검증을 수행하고 운영 환경 영향이 없는지 dry-run으로 확인하세요.",
-          "병합 후 Trivy config 재스캔 결과에서 해당 위반 항목 해소를 검증하세요.",
-        ];
-      } else if (cat.kind === "dependency") {
-        const advText = Array.isArray(cur.advisoryIds) && cur.advisoryIds.length ? cur.advisoryIds.join(", ") : cur.id;
-        steps = [
-          cur.packageName
-            ? `'${locLabel}'에 고정된 '${cur.packageName}'의 보안 패치 버전을 공식 권고(${advText})에서 확인하세요.`
-            : `'${locLabel}'의 취약 의존성(${advText})에 대한 보안 패치 버전을 공식 권고에서 확인하세요.`,
-          "lockfile·의존성 버전을 업그레이드한 PR을 생성하고 단위·통합 회귀 테스트를 실행하세요.",
-          `배포 파이프라인에서 ${producers.join(" / ")} 재스캔을 통과해 잔존 취약점 0건을 확인하세요.`,
-        ];
-      } else {
-        steps = [
-          `'${locLabel}'의 취약 코드 패턴을 안전한 API(바인딩 쿼리·입력 검증·민감 정보 분리)로 교체하세요.`,
-          "회귀 보안 테스트를 추가하고 PR 리뷰 및 정적 보안 검사 재스캔으로 해소를 검증하세요.",
-        ];
-      }
-      remNodes.push(
-        domEl(
-          "ol",
-          { className: "cs-step-list" },
-          ...steps.map((s, i) =>
-            domEl("li", { className: "cs-step-item" }, domEl("span", { className: "cs-step-num", text: String(i + 1) }), domEl("span", { text: s }))
-          )
-        )
-      );
-
-      const decidingFacts = Array.isArray(cur.decidingFacts) ? cur.decidingFacts.filter(Boolean) : [];
-      if (decidingFacts.length) {
-        remNodes.push(
-          domEl(
-            "div",
-            { style: "margin-top:10px;display:grid;gap:6px" },
-            domEl("div", { className: "insp-title", style: "margin:0", text: "심각도 확정을 위해 필요한 추가 판단 항목 (미판정 사유)" }),
-            domEl("div", { className: "cs-chip-row" }, ...decidingFacts.map((f) => domEl("span", { className: "cs-mini-tag", text: translateDecidingFact(f) })))
-          )
-        );
-      }
-
-      const flowSteps = Array.isArray(cur.flowSteps) ? cur.flowSteps.filter((fs) => fs && fs.path) : [];
-      if (flowSteps.length) {
-        const trailNodes = [];
-        flowSteps.forEach((fs, idx) => {
-          if (idx > 0) trailNodes.push(domEl("span", { text: "→" }));
-          const tag = fs.kind === "source" ? "출처" : fs.kind === "sink" ? "탐지 지점" : String(fs.kind || "단계");
-          const cleanFsPath = normalizeCodeSecDisplayPath(fs.path);
-          const where = fs.line ? `${cleanFsPath}:${fs.line}` : cleanFsPath;
-          trailNodes.push(domEl("span", { className: "cs-flow-node", text: `${tag} · ${where}` }));
-        });
-        remNodes.push(
-          domEl(
-            "div",
-            { style: "margin-top:10px;display:grid;gap:6px" },
-            domEl("div", { className: "insp-title", style: "margin:0", text: "탐지 흐름 (Source → Sink)" }),
-            domEl("div", { className: "cs-flow-trail" }, ...trailNodes)
-          )
-        );
-      }
-
-      const advLinks = csAdvisoryLinks(cur.advisoryIds);
-      if (advLinks.length) {
-        remNodes.push(
-          domEl(
-            "div",
-            { className: "cs-chip-row", style: "margin-top:10px" },
-            ...advLinks.map((lk) =>
-              domEl("a", {
-                className: "cs-advisory-link",
-                href: lk.href,
-                attrs: { target: "_blank", rel: "noopener noreferrer" },
-                text: lk.label,
-              })
-            )
-          )
-        );
-      }
-
-      const remCard = domEl(
-        "div",
-        { className: "insp-card" },
-        domEl("div", { className: "insp-title", text: "권장 조치 · 검증 체크리스트" }),
-        ...remNodes
-      );
-
-      // 5. Action Bridge Card
       const cveFromRule = /^(?:CVE|GHSA)-/i.test(String(cur.ruleId || "").trim()) ? String(cur.ruleId).trim() : "";
       const advPrimary = (Array.isArray(cur.advisoryIds) && cur.advisoryIds[0]) || cveFromRule || cur.id;
       const aiPrompt = `${cur.repo} 저장소의 ${cleanLocLabel}에서 탐지된 ${cleanTitle} (${cur.sevLabel} · ${cur.prio}, ${advPrimary})의 실제 영향 범위와 안전한 패치 방법을 알려줘.`;
       const focusDisplayTitle = advPrimary && !cleanTitle.includes(advPrimary)
         ? `${advPrimary} · ${cleanTitle}`
         : cleanTitle;
+      const openAiReview = () => openChatWithPrompt(aiPrompt, {
+        source_domain: "operations",
+        source_panel: "code-security",
+        entity_kind: "code_finding",
+        entity_id: String(cur.id || advPrimary || ""),
+        display_title: focusDisplayTitle,
+        raw_reason: String(advPrimary || cur.ruleId || cur.weaknessClass || ""),
+      });
+
+      const decidingFacts = Array.isArray(cur.decidingFacts) ? cur.decidingFacts.filter(Boolean) : [];
+      const flowSteps = Array.isArray(cur.flowSteps) ? cur.flowSteps : [];
+      const advLinks = csAdvisoryLinks(cur.advisoryIds);
+
+      const sourceWorkbench = buildCodeSecuritySourceCard(cur, {
+        advisoryLinks: advLinks,
+        renderCommandBlock: (cmd, lang, title) => createOpsCodeBlock(cmd, lang, title),
+        onCopyDiff: (diffText, btn) => {
+          navigator.clipboard?.writeText(diffText).then(
+            () => { flashBtnFeedback(btn, csEntT("Diff 복사됨 ✓", "Copied ✓"), 1800); showToast(csEntT("권장 수정안 Diff를 복사했습니다.", "Copied suggested diff.")); },
+            () => showToast(diffText)
+          );
+        },
+        onCopyCommand: (cmdText, btn) => {
+          navigator.clipboard?.writeText(cmdText).then(
+            () => { flashBtnFeedback(btn, csEntT("복사됨 ✓", "Copied ✓"), 1800); showToast(csEntT("로컬 확인 명령을 복사했습니다.", "Copied local command.")); },
+            () => showToast(cmdText)
+          );
+        },
+        onAskAi: openAiReview,
+        getExtraNodes: (loadStepSourceFn) => {
+          const extras = [];
+          if (decidingFacts.length) {
+            extras.push(
+              domEl(
+                "div",
+                { style: "display:grid;gap:6px" },
+                domEl("div", { className: "insp-title", style: "margin:0", text: "심각도 확정을 위해 필요한 추가 판단 항목 (미판정 사유)" }),
+                domEl("div", { className: "cs-chip-row" }, ...decidingFacts.map((f) => domEl("span", { className: "cs-mini-tag", text: translateDecidingFact(f) })))
+              )
+            );
+          }
+          if (flowSteps.length && typeof window.fdaiCodeSecurityUI?.flowTimeline === "function") {
+            const timeline = window.fdaiCodeSecurityUI.flowTimeline(flowSteps, {
+              findingKind: cat.kind,
+              primaryFile: cleanFilePath,
+              primaryLine: cur.startLine,
+              interactive: isLiveDataMode(),
+              language: cur.lang,
+              normalizePath: normalizeCodeSecDisplayPath,
+              loadStepSource: loadStepSourceFn,
+            });
+            if (timeline) extras.push(timeline);
+          }
+          if (advLinks.length && !(cat.kind === "dependency" && !cur.fixedVersion)) {
+            extras.push(
+              domEl(
+                "div",
+                { className: "cs-chip-row" },
+                ...advLinks.map((lk) =>
+                  domEl("a", {
+                    className: "cs-advisory-link",
+                    href: lk.href,
+                    attrs: { target: "_blank", rel: "noopener noreferrer" },
+                    text: lk.label,
+                  })
+                )
+              )
+            );
+          }
+          return extras;
+        },
+      });
+      const codeCard = sourceWorkbench.card;
+
+      // 5. Action Bridge Card
       const actionCard = domEl(
         "div",
         { className: "insp-card" },
         domEl("div", { className: "insp-title", text: "연계 화면 · 분석 질의 (조회 전용 경계)" }),
         domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("vulnerability-risk", advPrimary) }, domEl("span", { text: "취약점 · 위험 예측에서 영향 경로 보기" }), domEl("span", { text: "→" })),
         domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("hil-queue", cur.repo) }, domEl("span", { text: "승인 요청 대기열에서 관련 변경 확인" }), domEl("span", { text: "→" })),
-        domEl("button", {
-          type: "button",
-          className: "cs-btn cs-btn-sm",
-          text: "AI에게 이 취약점 패치·영향 질문 →",
-          on: {
-            click: () => openChatWithPrompt(aiPrompt, {
-              source_domain: "operations",
-              source_panel: "code-security",
-              entity_kind: "code_finding",
-              entity_id: String(cur.id || advPrimary || ""),
-              display_title: focusDisplayTitle,
-              raw_reason: String(advPrimary || cur.ruleId || cur.weaknessClass || ""),
-            }),
-          },
-        })
+        domEl(
+          "div",
+          { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "근거 JSON 복사",
+            attrs: { "data-no-float-open": "true" },
+            on: {
+              click: (ev) => opsCopyJson({
+                id: cur.id,
+                title: cleanTitle,
+                severity: cur.sev,
+                priority: cur.prio,
+                rule_id: cur.ruleId || cur.weaknessClass || null,
+                advisory_ids: cur.advisoryIds || [],
+                cwe_ids: cur.cweIds || [],
+                file_path: cleanLocLabel,
+                commit_sha: cur.commitSha || null,
+                repo: cur.repo || null,
+                time: cur.time || null,
+              }, "코드 보안 근거 JSON", ev.currentTarget),
+            },
+          }),
+          cur.sev
+            ? domEl("button", {
+                type: "button",
+                className: "cs-btn cs-btn-sm",
+                text: `심각도(${cur.sev}) 필터`,
+                attrs: { "data-no-float-open": "true" },
+                on: {
+                  click: () => {
+                    const sevBtn = document.querySelector(`[data-cs-sev="${CSS.escape(cur.sev)}"]`);
+                    if (sevBtn instanceof HTMLElement) sevBtn.click();
+                  },
+                },
+              })
+            : null,
+          cur.ruleId
+            ? domEl("button", {
+                type: "button",
+                className: "cs-btn cs-btn-sm",
+                text: "동일 규칙 필터",
+                attrs: { "data-no-float-open": "true" },
+                on: {
+                  click: () => {
+                    const inp = document.getElementById("csSearchInput");
+                    if (inp) {
+                      inp.value = String(cur.ruleId);
+                      inp.dispatchEvent(new Event("input", { bubbles: true }));
+                    }
+                  },
+                },
+              })
+            : null,
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "메모장에 스냅샷 추가",
+            attrs: { "data-no-float-open": "true" },
+            on: {
+              click: (ev) => opsAppendScratchpad(
+                `코드 보안 ${cur.id} · ${cleanTitle}`,
+                `심각도: ${cur.sev} (${cur.prio}) | 위치: ${cleanLocLabel} | 규칙: ${cur.ruleId || cur.weaknessClass || "—"}`,
+                ev.currentTarget
+              ),
+            },
+          }),
+          (cur.sev === "critical" || cur.sev === "high")
+            ? domEl("button", {
+                type: "button",
+                className: "cs-btn cs-btn-sm",
+                text: "체크리스트 추가",
+                attrs: { "data-no-float-open": "true" },
+                on: {
+                  click: (ev) => opsAddChecklist(
+                    `[코드보안 ${cur.prio}] ${cleanTitle} (${cleanLocLabel})`,
+                    { panel: "code-security", entityId: cur.id, severity: cur.sev },
+                    ev.currentTarget
+                  ),
+                },
+              })
+            : null,
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "AI에게 이 취약점 패치·영향 질문 →",
+            on: { click: openAiReview },
+          })
+        )
       );
 
       // 6. Collapsible Technical Details (preserves raw full path for audit provenance)
       const techRows = [
         ["이슈 식별자", cur.id],
+        ...(rawOriginalTitle && rawOriginalTitle !== cleanTitle ? [["원본 스캐너 제목", rawOriginalTitle]] : []),
         ["권고 / CVE ID", Array.isArray(cur.advisoryIds) && cur.advisoryIds.length ? cur.advisoryIds.join(", ") : "—"],
         ["CWE 분류", Array.isArray(cur.cweIds) && cur.cweIds.length ? cur.cweIds.join(", ") : "—"],
         ["규칙 ID", cur.ruleId || cur.weaknessClass || "—"],
@@ -1236,22 +1471,39 @@
         ["스캔 커밋 SHA", cur.commitSha || "—"],
         ["정규화 우선순위 / 원시 우선순위", cur.rawPriority && cur.rawPriority !== cur.prio ? `${cur.prio} (원시 스캐너: ${cur.rawPriority})` : cur.prio],
         ["심각도 판정 근거", cur.severityRationale || "—"],
-        ["관측 시각 (KST)", cur.time],
+        ["관측 시각", opsFormatTime(cur.time)],
       ];
 
       const entCards = typeof window.fdaiBuildCsEnterpriseInspectorCards === "function"
         ? window.fdaiBuildCsEnterpriseInspectorCards(cur)
         : [];
+      const linkParams = new URLSearchParams(location.search);
+      const conflictingLink = linkParams.get("item") === cur.id
+        && ((linkParams.has("sev") && linkParams.get("sev") !== cur.sev)
+          || (linkParams.has("lang") && linkParams.get("lang") !== cur.lang));
+      const selectionNotice = conflictingLink ? domEl("p", {
+        className: "insp-summary", attrs: { role: "status" },
+        text: csEntT("요청한 항목을 정확히 표시하기 위해 링크의 언어·심각도 필터보다 항목 선택을 우선했습니다.", "The exact linked finding takes precedence over conflicting language and severity filters."),
+      }) : null;
       replaceInspectorBody(
         insp,
         heroCard,
+        selectionNotice,
+        codeCard,
         ...entCards,
         ...scoreChildren,
-        codeCard,
-        remCard,
         actionCard,
         mkTechDetails(techRows)
       );
+      const sourceSelection = csSourceSelection.get(cur.id);
+      if (isLiveDataMode() && (!cur.codeContext?.lines?.length || sourceSelection?.revision === cur.commitSha)) {
+        queueMicrotask(() => {
+          if (codeCard.isConnected) sourceWorkbench.load(
+            sourceSelection?.revision === cur.commitSha ? sourceSelection.step : null,
+            sourceSelection?.revision === cur.commitSha ? sourceSelection.line : null,
+          );
+        });
+      }
     }
     function selectCodeSecurityRow(itemId, triggerEl, openDrawer) {
       const hit = csVisibleRows.find((r) => r.id === itemId);
@@ -1312,13 +1564,16 @@
       if (!rows.some((r) => r.id === selectedCsId)) selectedCsId = pageRows[0].id;
       if (sum) {
         sum.textContent = rows.length > CS_PAGE_SIZE
-          ? `표시 ${pageStart + 1}–${pageStart + pageRows.length} / 필터 ${rows.length}건 (전체 ${CS_ISSUES.length}건) · 행을 클릭하면 우측 상세 드로어가 열립니다.`
-          : `표시 ${rows.length} / 전체 ${CS_ISSUES.length}건 · 행을 클릭하면 우측 상세 드로어에서 실측 코드 컨텍스트와 권장 조치를 확인할 수 있습니다.`;
+          ? `표시 ${opsFormatNumber(pageStart + 1)}–${opsFormatNumber(pageStart + pageRows.length)} / 필터 ${opsFormatNumber(rows.length)}건 (전체 ${opsFormatNumber(CS_ISSUES.length)}건) · 행을 클릭하면 우측 상세 드로어가 열립니다.`
+          : `표시 ${opsFormatNumber(rows.length)} / 전체 ${opsFormatNumber(CS_ISSUES.length)}건 · 행을 클릭하면 우측 상세 드로어에서 실측 코드 컨텍스트와 권장 조치를 확인할 수 있습니다.`;
       }
       const frag = document.createDocumentFragment();
       pageRows.forEach((it) => {
         const isActive = it.id === selectedCsId;
-        const titleText = sanitizeCodeSecTitle(it.humanTitle || it.title);
+        const rawRowTitle = sanitizeCodeSecTitle(it.humanTitle || it.title);
+        const titleText = typeof window.fdaiCodeSecurityUI?.localizeFindingTitle === "function"
+          ? sanitizeCodeSecTitle(window.fdaiCodeSecurityUI.localizeFindingTitle({ ...it, rawTitle: rawRowTitle }))
+          : rawRowTitle;
         const pkgDup = it.packageName && titleText.includes(it.packageName);
         const rowCleanPath = normalizeCodeSecDisplayPath(it.filePath);
         const locSub = rowCleanPath
@@ -1349,12 +1604,12 @@
           domEl(
             "td",
             null,
-            domEl("div", { className: "cs-row-title-line" }, domEl("span", { className: "cell-strong", text: titleText, attrs: { title: titleText } }), ...titleChips),
-            domEl("div", { className: "ops-muted ops-mono", text: locSub, attrs: { title: locSub } })
+            domEl("div", { className: "cs-row-title-line" }, domEl("span", { className: "cell-strong", attrs: { title: titleText } }, opsHighlightNode(titleText, csQuery)), ...titleChips),
+            domEl("div", { className: "ops-muted ops-mono", attrs: { title: locSub } }, opsHighlightNode(locSub, csQuery))
           ),
           domEl("td", { text: `${it.lang} · ${it.tool}` }),
           domEl("td", null, domEl("div", { className: "cs-sev-cell" }, ...sevCellNodes)),
-          domEl("td", { className: "ops-mono", text: it.time })
+          domEl("td", { className: "ops-mono", text: opsFormatTime(it.time) })
         );
         frag.appendChild(tr);
       });
@@ -1428,16 +1683,47 @@
       if (csClear) csClear.hidden = true;
       document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-sev") === "all"));
       document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-lang") === "all"));
+      if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ sev: null, lang: null, severity: null, status: null, scope: null, q: null });
+      }
       renderCodeSecurity();
       showToast("코드 보안 필터를 초기화했습니다.");
     });
+    document.getElementById("csSaveViewBtn")?.addEventListener("click", (ev) => {
+      opsSaveView(
+        "operations:code-security",
+        `코드 보안 (${csSev}/${csLang}${csQuery ? `/${csQuery}` : ""})`,
+        { sev: csSev, lang: csLang, q: csQuery },
+        ev.currentTarget
+      );
+    });
     document.getElementById("csExportCsvBtn")?.addEventListener("click", (ev) => {
       const tbl = document.getElementById("csTable");
-      if (tbl && window.fdaiV4Table?.exportCsv) {
-        window.fdaiV4Table.exportCsv(tbl, "fdai-code-security.csv");
-        flashBtnFeedback(ev.currentTarget, "내보냄 ✓", 1800);
-        showToast("현재 표시된 코드 보안 목록을 CSV로 내보냈습니다.");
+      if (!tbl) return;
+      const filename = "fdai-code-security.csv";
+      if (typeof window.fdaiExportTableCsv === "function") {
+        window.fdaiExportTableCsv(tbl, filename);
+      } else if (window.fdaiV4Table?.exportCsv) {
+        window.fdaiV4Table.exportCsv(tbl, filename);
+      } else {
+        const csvLines = Array.from(tbl.querySelectorAll("tr")).map((tr) =>
+          Array.from(tr.querySelectorAll("th, td"))
+            .map((cell) => `"${String(cell.textContent || "").replace(/"/g, '""').trim()}"`)
+            .join(",")
+        );
+        const blob = new Blob(["\uFEFF" + csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = domEl("a", { attrs: { href: url, download: filename } });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
+      flashBtnFeedback(ev.currentTarget, "내보냄 ✓", 1800);
+      showToast("현재 표시된 코드 보안 목록을 CSV로 내보냈습니다.");
+    });
+    document.getElementById("csExportJsonlBtn")?.addEventListener("click", (ev) => {
+      opsExportJsonl(csVisibleRows, "fdai-code-security.jsonl", ev.currentTarget);
     });
     document.getElementById("codeSecScanForm")?.addEventListener("submit", (e) => {
       e.preventDefault();

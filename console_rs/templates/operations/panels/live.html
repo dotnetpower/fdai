@@ -4,9 +4,13 @@
                 <div class="ops-coverage-items">
                   <span class="cs-badge tone-live" id="liveStreamStatusBadge"><span class="cs-dot"></span>SSE 연결 · 46.8/s · 지연 84ms</span>
                   <span class="cs-badge tone-neutral" id="liveDataFreshnessBadge"><span class="cs-dot"></span>데이터 신선도 확인 중</span>
+                  <span class="cs-badge tone-neutral" id="liveLastUpdatedKst" data-live-reltime="" aria-live="polite"><span class="cs-dot"></span>마지막 갱신 — KST</span>
+                  <span class="cs-badge tone-neutral" id="liveHealthSummary" aria-live="polite"><span class="cs-dot"></span>장애 0 · 주의 0</span>
                   <span class="cs-badge tone-neutral" id="liveUnmeasuredNotice"><span class="cs-dot"></span>미연결 구독 1개 (0 대체 금지)</span>
                 </div>
                 <div class="toolbar-inline">
+                  <button type="button" class="cs-btn cs-btn-sm" id="liveWarRoomBtn" aria-pressed="false" data-no-float-open="true">온콜 워룸</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="liveFocusModeBtn" aria-pressed="false" data-no-float-open="true">집중 모드</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="liveRefreshNowBtn" data-no-float-open="true">지금 새로고침</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="livePauseBtn" aria-pressed="false" data-no-float-open="true">스트림 일시정지</button>
                   <button type="button" class="cs-btn cs-btn-sm" data-jump-panel="gpu" data-no-float-open="true">GPU 현황 열기 →</button>
@@ -14,8 +18,8 @@
               </div>
               <div class="ops-cov-row ops-cov-row-sub" id="liveCoverageItems">
                 <div class="ops-coverage-items">
-                  <span class="ops-coverage-item"><img class="ops-ico-sm" src="/azure-icons/monitor.svg" alt=""><span id="liveActiveRulesLabel">활성 규칙</span> <strong id="liveActiveRulesCount">48 / 52</strong></span>
-                  <span class="ops-coverage-item"><img class="ops-ico-sm" src="/azure-icons/subscriptions.svg" alt="">관측 리소스 <strong id="liveObservedCount">1,240개</strong></span>
+                  <span class="ops-coverage-item"><img class="ops-ico-sm" src="/azure-icons/monitor.svg" alt="" loading="lazy" decoding="async"><span id="liveActiveRulesLabel">활성 규칙</span> <strong id="liveActiveRulesCount">48 / 52</strong></span>
+                  <span class="ops-coverage-item"><img class="ops-ico-sm" src="/azure-icons/subscriptions.svg" alt="" loading="lazy" decoding="async">관측 리소스 <strong id="liveObservedCount">1,240개</strong></span>
                   <span class="ops-coverage-item">드롭 프레임 <strong id="liveDroppedFrames">0건</strong></span>
                 </div>
               </div>
@@ -65,10 +69,10 @@
                   </div>
                 </div>
                 <div id="liveSourceHealthList" style="display:grid;gap:8px">
-                  <div class="insp-kv"><span class="ops-inline-flex"><img class="ops-ico-sm" src="/azure-icons/kubernetes-services.svg" alt="">AKS 관측 수집기 (Huginn)</span><span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 2초 전</span></div>
-                  <div class="insp-kv"><span class="ops-inline-flex"><img class="ops-ico-sm" src="/azure-icons/monitor.svg" alt="">Azure Monitor 메트릭 (Heimdall)</span><span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 5초 전</span></div>
-                  <div class="insp-kv"><span class="ops-inline-flex"><img class="ops-ico-sm" src="/azure-icons/key-vault.svg" alt="">Key Vault 보안 감사 (Forseti)</span><span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 11초 전</span></div>
-                  <div class="insp-kv"><span class="ops-inline-flex"><img class="ops-ico-sm" src="/azure-icons/waf-policy.svg" alt="">Front Door WAF 로그</span><span class="cs-badge tone-sre"><span class="cs-dot"></span>지연 42초</span></div>
+                  <div class="insp-kv"><span class="ops-inline-flex"><img class="ops-ico-sm" src="/azure-icons/kubernetes-services.svg" alt="" loading="lazy" decoding="async">AKS 관측 수집기 (Huginn)</span><span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 2초 전</span></div>
+                  <div class="insp-kv"><span class="ops-inline-flex"><img class="ops-ico-sm" src="/azure-icons/monitor.svg" alt="" loading="lazy" decoding="async">Azure Monitor 메트릭 (Heimdall)</span><span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 5초 전</span></div>
+                  <div class="insp-kv"><span class="ops-inline-flex"><img class="ops-ico-sm" src="/azure-icons/key-vault.svg" alt="" loading="lazy" decoding="async">Key Vault 보안 감사 (Forseti)</span><span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 11초 전</span></div>
+                  <div class="insp-kv"><span class="ops-inline-flex"><img class="ops-ico-sm" src="/azure-icons/waf-policy.svg" alt="" loading="lazy" decoding="async">Front Door WAF 로그</span><span class="cs-badge tone-sre"><span class="cs-dot"></span>지연 42초</span></div>
                   <div class="ops-unmeasured">
                     <div class="ops-inline-flex"><strong>staging-west-sub</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>데이터 없음 (미수집)</span></div>
                     <span class="ops-muted">읽기 권한 수집기가 연결되지 않았습니다. 미수집 상태는 0으로 표시하지 않습니다.</span>
@@ -85,6 +89,11 @@
                 </div>
                 <div class="toolbar-inline">
                   <span class="cs-badge tone-neutral" id="liveTileFreshnessBadge"><span class="cs-dot"></span>관측 대기</span>
+                  <div class="search-wrap" style="min-width:170px">
+                    <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                    <input type="search" class="cs-input search-input" id="liveTileSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·조치 검색" aria-label="실시간 타일 검색">
+                  </div>
+                  <button type="button" class="cs-btn cs-btn-sm" id="liveSaveViewBtn" data-no-float-open="true">보기 저장</button>
                   <a class="cs-btn cs-btn-sm" href="/evidence/audit">감사 로그 전체 보기 →</a>
                 </div>
               </div>
@@ -95,6 +104,13 @@
                   <button type="button" class="wb-chip" data-live-filter="source">원천 관측 (2)</button>
                   <button type="button" class="wb-chip" data-live-filter="hil">승인 요청 (1)</button>
                   <button type="button" class="wb-chip" data-live-filter="deny">정책 차단 (1)</button>
+                </div>
+                <div class="wb-filter-chips" role="group" aria-label="리소스 상태 빠른 필터" id="liveHealthFilters">
+                  <button type="button" class="wb-chip is-active" aria-pressed="true" data-live-health="all">상태: 전체</button>
+                  <button type="button" class="wb-chip" aria-pressed="false" data-live-health="healthy">정상</button>
+                  <button type="button" class="wb-chip" aria-pressed="false" data-live-health="warn">주의</button>
+                  <button type="button" class="wb-chip" aria-pressed="false" data-live-health="error">장애</button>
+                  <button type="button" class="wb-chip" aria-pressed="false" data-live-health="unmeasured">미측정</button>
                 </div>
                 <div class="seg-group" role="group" aria-label="타일 보기 전환">
                   <button type="button" class="seg-btn is-active" aria-pressed="true" data-live-view="flow">흐름 카드</button>

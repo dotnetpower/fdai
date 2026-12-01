@@ -4,7 +4,7 @@
       const live = window.fdaiV4Live;
       if (!live || !isLiveDataMode()) return;
       if (summaryAbortCtrl) {
-        try { summaryAbortCtrl.abort(); } catch (_e) {}
+        try { summaryAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
       summaryAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const mySeq = ++summaryProbeSeq;
@@ -354,6 +354,14 @@
           break;
         }
         case "code-security": {
+          const urlTab = String(new URLSearchParams(location.search || "").get("tab") || "").trim().toLowerCase();
+          if (urlTab && urlTab !== "issues") {
+            const csInsp = document.getElementById("csInspectorPane");
+            if (csInsp && typeof window.fdaiCloseInlineInspector === "function") {
+              window.fdaiCloseInlineInspector(csInsp);
+            }
+            break;
+          }
           const hitIdx = CS_ISSUES.findIndex((it) => matchesDeepLinkToken(targetId, [it.id, it.rawAdv, ...(it.advisoryIds || []), it.repo, it.filePath, it.path, it.title]));
           if (hitIdx >= 0) {
             const hit = CS_ISSUES[hitIdx];
@@ -445,19 +453,6 @@
           }
           break;
         }
-        case "conversation-delivery": {
-          const hit = DELIV_ROWS.find((r) => matchesDeepLinkToken(targetId, [r.id, r.rawConversationId, r.rawRef, r.ref]));
-          if (hit) {
-            matched = true;
-            delivCh = "all";
-            renderDelivery();
-            window.requestAnimationFrame(() => {
-              const el = document.querySelector(`[data-deliv-id="${CSS.escape(hit.id)}"]`);
-              if (el) { highlightItemEl(el); el.click(); }
-            });
-          }
-          break;
-        }
         case "workflow-apps": {
           const hitIdx = WF_CARDS.findIndex((c) => matchesDeepLinkToken(targetId, [c.id, c.rawSlug, c.title, c.meta]));
           if (hitIdx >= 0) {
@@ -474,20 +469,6 @@
             window.requestAnimationFrame(() => {
               const el = document.querySelector(`[data-wf-id="${CSS.escape(wfId)}"]`);
               if (el) { highlightItemEl(el); el.click(); }
-            });
-          }
-          break;
-        }
-        case "automation-blueprints": {
-          const hit = BLUEPRINTS.find((b) => matchesDeepLinkToken(targetId, [b.id, b.title, b.scope]));
-          if (hit) {
-            matched = true;
-            const stEl = document.getElementById("bpStateFilter");
-            if (stEl) stEl.value = "all";
-            renderBlueprints();
-            window.requestAnimationFrame(() => {
-              const el = document.querySelector(`[data-bp-id="${CSS.escape(hit.id)}"]`);
-              if (el) { highlightItemEl(el); el.querySelector("button")?.click(); }
             });
           }
           break;
@@ -538,48 +519,6 @@
               const el = document.querySelector(`[data-bg-id="${CSS.escape(hit.id)}"]`);
               if (el) { highlightItemEl(el); el.click(); }
             });
-          }
-          break;
-        }
-        case "scheduled-continuations": {
-          const hit = CONTINUATIONS.find((c) => matchesDeepLinkToken(targetId, [c.id, c.task, c.digest, c.scope]));
-          if (hit) {
-            matched = true;
-            contState = "all";
-            renderContinuations();
-            window.requestAnimationFrame(() => {
-              const el = document.querySelector(`[data-cont-id="${CSS.escape(hit.id)}"]`);
-              if (el) { highlightItemEl(el); el.querySelector("button")?.click(); }
-            });
-          }
-          break;
-        }
-        case "provision": {
-          for (const tabKey of ["stages", "readiness", "resources"]) {
-            const rows = PROV_TAB_ROWS[tabKey];
-            if (Array.isArray(rows)) {
-              const idx = rows.findIndex((r, i) => matchesDeepLinkToken(targetId, [r.id || `${tabKey}-${i + 1}`, r.label, r.badge]));
-              if (idx >= 0) {
-                matched = true;
-                provTab = tabKey;
-                document.querySelectorAll("[data-prov-tab]").forEach((x) => {
-                  const on = x.getAttribute("data-prov-tab") === tabKey;
-                  x.classList.toggle("is-active", on);
-                  x.setAttribute("aria-selected", String(on));
-                });
-                renderProvisionTab();
-                focusAfter(`[data-prov-row-id="${CSS.escape(rows[idx].id || `${tabKey}-${idx + 1}`)}"]`);
-                break;
-              }
-            }
-          }
-          break;
-        }
-        case "onboarding": {
-          const hit = ONB_ITEMS.find((it) => matchesDeepLinkToken(targetId, [it.id, it.title, it.detail]));
-          if (hit) {
-            matched = true;
-            focusAfter(`[data-onb-row="${CSS.escape(hit.id)}"]`);
           }
           break;
         }
@@ -635,15 +574,10 @@
         case "configuration-baselines": hydrateBaselinesPanel(d); break;
         case "alert-quality": hydrateAlertQualityPanel(d); break;
         case "detection-readiness": hydrateDetectionReadinessPanel(d); break;
-        case "conversation-delivery": hydrateDeliveryPanel(d); break;
         case "workflow-apps": hydrateWorkflowAppsPanel(d); break;
-        case "automation-blueprints": hydrateBlueprintsPanel(d); break;
         case "processes": hydrateProcessesPanel(d); break;
         case "scheduler-runs": hydrateSchedulerPanel(d); break;
         case "background-tasks": hydrateBgTasksPanel(d); break;
-        case "scheduled-continuations": hydrateContinuationsPanel(d); break;
-        case "provision": hydrateProvisionPanel(d); break;
-        case "onboarding": hydrateOnboardingPanel(d); break;
         default: break;
       }
       const deepItem = getUrlSelectedItem();
@@ -728,7 +662,7 @@
 
     function stopLiveSse() {
       if (liveEventSource) {
-        try { liveEventSource.close(); } catch (_e) {}
+        try { liveEventSource.close(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
         liveEventSource = null;
       }
       if (liveAgeTimer) {
@@ -1006,13 +940,13 @@
         return;
       }
       if (opsActiveAbortCtrl) {
-        try { opsActiveAbortCtrl.abort(); } catch (_e) {}
+        try { opsActiveAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
       opsActiveAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const seq = ++opsProbeSeq;
       const url = PANEL_API_MAP[panelId] || "/api/v4/operations/summary";
       const panelEl = document.querySelector(`.panel-view[data-panel-id="${CSS.escape(panelId)}"]`);
-      if (panelEl) panelEl.setAttribute("aria-busy", "true");
+      if (panelEl) opsSetBusy(panelEl, true);
       if (!opts.fromPulse && (!hydratedPanels.has(panelId) || opts.force)) {
         updateLiveMeasurementBar("loading", url, "실측 운영 데이터를 조회하는 중입니다…", "neutral", "", panelId);
       }
@@ -1040,7 +974,7 @@
             try {
               const bodyPayload = res.data.data && typeof res.data.data === "object" ? res.data.data : res.data;
               opsPanelDataSig.set(panelId, JSON.stringify([st, src, bodyPayload]));
-            } catch (_e) {}
+            } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
           }
           if (st === "measured") {
             const msg = src === "postgres-direct"
@@ -1077,7 +1011,7 @@
         clearPanelForLive(panelId, "운영 데이터 조회 중 일시적 오류가 발생했습니다. 안전 경계를 유지합니다.");
         updateLiveMeasurementBar("error", url, "운영 데이터 조회 중 일시적 오류: 다시 시도를 눌러 재연결하세요.", "sec", "", panelId);
       } finally {
-        if (panelEl) panelEl.removeAttribute("aria-busy");
+        if (panelEl) opsSetBusy(panelEl, false);
       }
     }
 
@@ -1159,7 +1093,7 @@
       if (nextMode === lastSyncedOpsMode) return;
       lastSyncedOpsMode = nextMode;
       if (opsActiveAbortCtrl) {
-        try { opsActiveAbortCtrl.abort(); } catch (_e) {}
+        try { opsActiveAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
         opsActiveAbortCtrl = null;
       }
       opsPanelFetchedAt.clear();
@@ -1194,10 +1128,30 @@
     };
     window.addEventListener("fdai:theme-change", syncOpsThemeVisuals);
     window.addEventListener("resize", opsDebounce(syncOpsThemeVisuals, 140));
-    window.addEventListener("beforeunload", () => {
+    const cleanupOpsIntervalsAndStreams = () => {
       stopLiveSse();
-      if (opsActiveAbortCtrl) { try { opsActiveAbortCtrl.abort(); } catch (_e) {} }
-      if (summaryAbortCtrl) { try { summaryAbortCtrl.abort(); } catch (_e) {} }
+      if (opsGlobalRefreshTimer) { clearInterval(opsGlobalRefreshTimer); opsGlobalRefreshTimer = null; }
+      if (opsActiveAbortCtrl) { try { opsActiveAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); } }
+      if (summaryAbortCtrl) { try { summaryAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); } }
+    };
+    window.addEventListener("beforeunload", cleanupOpsIntervalsAndStreams);
+    window.addEventListener("pagehide", cleanupOpsIntervalsAndStreams);
+    let opsGlobalRefreshTimer = null;
+    window.addEventListener("fdai:refresh-interval-change", (ev) => {
+      const ms = Number(ev?.detail?.intervalMs ?? ev?.detail?.ms ?? 0);
+      if (opsGlobalRefreshTimer) {
+        clearInterval(opsGlobalRefreshTimer);
+        opsGlobalRefreshTimer = null;
+      }
+      if (!Number.isFinite(ms) || ms < 5000) return;
+      opsGlobalRefreshTimer = setInterval(() => {
+        if (!isLiveDataMode() || document.hidden) return;
+        const paused = document.getElementById("livePauseBtn")?.getAttribute("aria-pressed") === "true";
+        const chatActive = Boolean(window.fdaiIsChatOpen && window.fdaiIsChatOpen());
+        const activeTag = (document.activeElement?.tagName || "").toUpperCase();
+        if (paused || chatActive || activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
+        probeActivePanelApi(activePanelId(), { fromPulse: true });
+      }, ms);
     });
     window.addEventListener("fdai:locale-change", () => {
       lastAqChartSig = "";
@@ -1208,6 +1162,18 @@
         renderOpsQueryPanel(pid);
       }
       syncOpsThemeVisuals();
+      window.fdaiTip?.enhance?.(document);
+    });
+    window.addEventListener("fdai:timezone-change", () => {
+      lastAqChartSig = "";
+      lastProcDagSig = "";
+      lastSchedSig = "";
+      const pid = activePanelId();
+      if (typeof updateLiveLastUpdatedKst === "function") updateLiveLastUpdatedKst();
+      if (!isLiveDataMode() || hydratedPanels.has(pid)) {
+        renderOpsQueryPanel(pid);
+        OPS_PANEL_RENDERERS.get(pid)?.();
+      }
       window.fdaiTip?.enhance?.(document);
     });
     if (typeof MutationObserver === "function") {
@@ -1282,9 +1248,6 @@
         "code-security",
         "vulnerability-risk",
         "configuration-baselines",
-        "automation-blueprints",
-        "provision",
-        "onboarding",
         "change-calendar",
       ]);
       const curPanel = activePanelId();
@@ -1301,8 +1264,9 @@
         document.querySelector("#fdaiFloatDrawer:not([hidden]), #fdaiDrawerBackdrop:not([hidden])")
       );
       const hoveringChart = Boolean(document.querySelector("#liveHeatmapGrid:hover, #aqChartHost:hover"));
+      const liveAutoPaused = document.getElementById("livePauseBtn")?.getAttribute("aria-pressed") === "true";
       const cooldownMs = OPS_CATALOG_SLOW_PANELS.has(curPanel) ? 60000 : 15000;
-      if (hasDelta && !chatActive && !overlayOpen && !isEditing && !hoveringChart && nowMs - lastDeltaRefreshAt >= cooldownMs) {
+      if (hasDelta && !liveAutoPaused && !chatActive && !overlayOpen && !isEditing && !hoveringChart && nowMs - lastDeltaRefreshAt >= cooldownMs) {
         lastDeltaRefreshAt = nowMs;
         probeActivePanelApi(curPanel, { fromPulse: true });
       }
@@ -1372,7 +1336,7 @@
       applyDeepLinkSelection(pid, nextId);
     });
 
-    /* Wave 4 R040: Register lazy panel renderers & defer inactive 17 panels until visited */
+    /* Wave 4 R040: Register lazy panel renderers & defer inactive panels until visited */
     registerPanelRenderer("live", () => { renderLiveHeatmap(null, null); renderLiveTiles(); });
     registerPanelRenderer("gpu", renderGpu);
     registerPanelRenderer("incidents", renderIncidents);
@@ -1381,15 +1345,10 @@
     registerPanelRenderer("vulnerability-risk", renderVulnRisk);
     registerPanelRenderer("configuration-baselines", renderBaselines);
     registerPanelRenderer("detection-readiness", renderDetectionMatrix);
-    registerPanelRenderer("conversation-delivery", renderDelivery);
     registerPanelRenderer("workflow-apps", renderWfKanban);
-    registerPanelRenderer("automation-blueprints", renderBlueprints);
     registerPanelRenderer("processes", renderProcesses);
     registerPanelRenderer("scheduler-runs", renderScheduler);
     registerPanelRenderer("background-tasks", renderBgTasks);
-    registerPanelRenderer("scheduled-continuations", renderContinuations);
-    registerPanelRenderer("provision", renderProvisionTab);
-    registerPanelRenderer("onboarding", renderOnboarding);
 
     /* Immediately clear ONLY the active panel before first paint in Live mode (lazy hydration for remaining 17 panels) */
     applyOpsUrlFilters(activePanelId());

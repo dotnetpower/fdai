@@ -692,7 +692,7 @@
       border-color: var(--sig-live);
     }
     .ov-res-chip.is-uncollected {
-      border-style: dashed;
+      border: 1px solid var(--cs-hairline);
     }
     .ov-res-chip:focus-visible {
       outline: none;
@@ -749,7 +749,7 @@
       border-color: var(--sig-live);
     }
     .ov-hex-tile.is-uncollected {
-      border-style: dashed;
+      border: 1px solid var(--cs-hairline);
       background: repeating-linear-gradient(
         -45deg,
         var(--cs-card),
@@ -883,7 +883,7 @@
       background: var(--cs-bg);
     }
     .ov-compare-item.is-unmeasured {
-      border-style: dashed;
+      border: 1px solid var(--cs-hairline);
     }
     .ov-compare-head {
       display: flex;
@@ -938,7 +938,7 @@
       background: var(--cs-bg);
     }
     .ov-guard-row.is-unmeasured {
-      border-style: dashed;
+      border: 1px solid var(--cs-hairline);
     }
     .ov-guard-head {
       display: flex;
@@ -1862,7 +1862,7 @@
     }
     .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-item.is-unmeasured {
       margin-top: 8px;
-      border: 1px dashed var(--cs-hairline);
+      border: 1px solid var(--cs-hairline);
       border-radius: 3px;
       padding: 12px 14px;
     }
@@ -1896,7 +1896,7 @@
       box-shadow: var(--cs-card-lift);
     }
 
-    /* 2. Remove nested double boxes -> hairline rows with hover tint (keep .is-unmeasured dashed 3px) */
+    /* 2. Remove nested double boxes -> hairline rows with hover tint (keep .is-unmeasured solid hairline 3px) */
     .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.surface-card, .ov-inspector-card, .cs-disclosure) .cs-subpanel {
       border: 0;
       border-top: 1px solid var(--cs-hairline-soft);
@@ -1922,13 +1922,13 @@
       background: var(--cs-hover-tint);
     }
     .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-uncollected-box {
-      border: 1px dashed var(--cs-hairline);
+      border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
       background: transparent;
       box-shadow: none;
     }
     .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .is-unmeasured {
-      border: 1px dashed var(--cs-hairline);
+      border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
     }
     .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter-strip {
@@ -2018,6 +2018,100 @@
       border-bottom: 1px solid var(--cs-hairline-soft);
       font-variant-numeric: tabular-nums;
     }
+
+    /* W2-029: Compact density mode optimization for overview tables, cards, KPIs & inspectors */
+    .console-app[data-density="compact"] .surface-card,
+    .console-app[data-density="compact"] .ov-inspector-card,
+    .console-app[data-density="compact"] .kpi-card,
+    .console-app[data-density="compact"] .ov-vertical-card {
+      padding: 10px 12px;
+      gap: 6px;
+    }
+    .console-app[data-density="compact"] .cs-table th,
+    .console-app[data-density="compact"] .cs-table td {
+      padding: 6px 8px;
+    }
+    .console-app[data-density="compact"] .ov-guard-row,
+    .console-app[data-density="compact"] .ov-compare-item,
+    .console-app[data-density="compact"] .insp-kv {
+      padding: 5px 8px;
+      gap: 4px;
+    }
     .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .insp-kv:last-child {
       border-bottom: 0;
+    }
+
+    /* W3-030: Dark-theme card/table contrast reinforcement & mobile (<640px) padding/toolbar optimization */
+    :root[data-theme="dark"] .surface-card,
+    :root[data-theme="dark"] .ov-inspector-card,
+    :root[data-theme="dark"] .kpi-card,
+    :root[data-theme="dark"] .ov-vertical-card {
+      border-color: var(--cs-hairline);
+    }
+    :root[data-theme="dark"] .cs-table thead th {
+      color: var(--cs-text);
+      border-bottom-color: var(--cs-hairline);
+    }
+    :root[data-theme="dark"] .cs-table tbody td {
+      border-bottom-color: var(--cs-hairline-soft);
+    }
+    @media (max-width: 640px) {
+      .surface-card,
+      .ov-inspector-card,
+      .kpi-card,
+      .ov-vertical-card {
+        padding: 12px;
+      }
+      .page-head-actions,
+      .ov-ctrl-bar-split,
+      .ov-ctrl-group,
+      .toolbar-inline {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .ov-evidence-bar {
+        padding: 10px 12px;
+      }
+    }
+
+    /* W5-029: Focus mode full-width layout optimization */
+    .console-app[data-focus-mode="1"] .content-wrap {
+      max-width: 100%;
+      padding-left: 16px;
+      padding-right: 16px;
+    }
+    .console-app[data-focus-mode="1"] .ov-dash-bento,
+    .console-app[data-focus-mode="1"] .ov-bento-2to1,
+    .console-app[data-focus-mode="1"] .ov-res-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* W6-027 & W6-030: High-contrast accessibility mode (:root[data-contrast="high"]) */
+    :root[data-contrast="high"] .surface-card,
+    :root[data-contrast="high"] .ov-inspector-card,
+    :root[data-contrast="high"] .kpi-card,
+    :root[data-contrast="high"] .ov-vertical-card,
+    :root[data-contrast="high"] .ov-evidence-bar,
+    :root[data-contrast="high"] .ov-banner {
+      border-color: var(--cs-text);
+      border-width: 1.5px;
+    }
+    :root[data-contrast="high"] .ov-vertical-card .cell-muted,
+    :root[data-contrast="high"] .ov-vertical-card .kpi-foot,
+    :root[data-contrast="high"] .card-desc,
+    :root[data-contrast="high"] .cs-table thead th {
+      color: var(--cs-text);
+      font-weight: 600;
+    }
+    :root[data-contrast="high"] .ov-vertical-card.is-selected {
+      outline: 2px solid var(--cs-text);
+      outline-offset: 2px;
+    }
+
+    /* W7-029: War room bar top spacing alignment */
+    .console-app[data-war-room="1"] .main-canvas {
+      padding-top: 44px;
+    }
+    .console-app[data-war-room="1"] .page-head {
+      margin-top: 4px;
     }

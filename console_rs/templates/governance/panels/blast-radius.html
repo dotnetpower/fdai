@@ -12,7 +12,12 @@
         <button type="button" class="seg-btn" aria-pressed="false" data-hop-btn="2">2-Hop (간접 11)</button>
         <button type="button" class="seg-btn" aria-pressed="false" data-hop-btn="3">3-Hop (전체 19)</button>
       </div>
-      <span class="cs-badge tone-human" id="blastToolbarBadge"><span class="cs-dot"></span>A3 고위험 · 드라이런 통과 · 롤백 18초 검증</span>
+      <div class="toolbar-inline" style="gap:8px">
+        <span class="cs-badge tone-human" id="blastToolbarBadge"><span class="cs-dot"></span>A3 고위험 · 드라이런 통과 · 롤백 18초 검증</span>
+        <button type="button" class="cs-btn cs-btn-sm" id="blastChecklistBtn" aria-label="고영향 변경 검토 항목을 운영 체크리스트에 원클릭 추가">검토 체크리스트 추가</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="blastScratchpadBtn" aria-label="영향 분석 결과를 메모장에 스냅샷으로 추가">메모장에 스냅샷 추가</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="blastCopyJsonBtn" aria-label="변경 영향도 분석 결과 JSON 안전 복사">영향도 JSON 복사</button>
+      </div>
     </div>
     <div class="graph-grid">
       <aside class="graph-tree" aria-label="변경 대상 선택">
@@ -107,7 +112,7 @@
     <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
       <div class="search-wrap" style="min-width:220px;flex:1 1 260px">
         <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-        <input type="search" class="cs-input search-input" id="blastAffSearch" placeholder="영향 리소스명 · 관계 유형 검색..." aria-label="영향 리소스 검색">
+        <input type="search" class="cs-input search-input" id="blastAffSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="영향 리소스명 · 관계 유형 검색..." aria-label="영향 리소스 검색">
       </div>
       <select class="cs-select" id="blastAffHopFilter" aria-label="영향 깊이 필터" style="height:32px;min-height:32px;font-size:12.5px">
         <option value="all">표시 깊이: 현재 홉 범위 전체</option>
@@ -115,12 +120,15 @@
         <option value="2">2-Hop 간접 영향만</option>
         <option value="3">3-Hop 확장 영향만</option>
       </select>
-      <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-blast-affected" data-gov-export-name="governance-blast-radius.csv" data-ut-tip="영향 리소스 목록을 CSV로 내려받습니다">CSV</button>
+      <button type="button" class="cs-quick-chip" id="blastHighImpactChip" aria-pressed="false" aria-label="1-Hop 및 핵심 인프라·의존성 고영향 리소스만 필터링">고영향 리소스만</button>
+      <span id="blastColPickerHost" class="toolbar-inline" style="gap:4px"></span>
+      <button type="button" class="cs-btn cs-btn-sm" id="blastExportJsonlBtn" aria-label="영향 리소스 목록 JSONL 내보내기">JSONL</button>
+      <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-blast-affected" data-gov-export-name="governance-blast-radius.csv" aria-label="1~3홉 영향 리소스 목록 CSV 내보내기" data-ut-tip="영향 리소스 목록을 CSV로 내려받습니다">CSV</button>
     </div>
     <div id="blastActiveFilters" class="cs-active-filters" hidden></div>
     <div class="table-wrap">
       <table class="cs-table" id="tbl-blast-affected" data-sortable aria-label="영향 리소스 상세">
-        <thead><tr><th>영향 리소스</th><th data-sort-type="num">깊이</th><th>연결 관계</th><th>근거 상태</th><th>영향 요약</th></tr></thead>
+        <thead><tr><th scope="col">영향 리소스</th><th scope="col" data-sort-type="num">깊이</th><th scope="col">연결 관계</th><th scope="col">근거 상태</th><th scope="col">영향 요약</th></tr></thead>
         <tbody>
           <tr data-blast-hop="1"><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:16px">PostgreSQL 온톨로지 연결 1~3홉 실측 영향 반경을 불러오는 중...</td></tr>
         </tbody>

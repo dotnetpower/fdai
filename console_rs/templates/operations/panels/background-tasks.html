@@ -6,10 +6,17 @@
                     <h3 class="card-title">비동기 백그라운드 작업 큐</h3>
                     <p class="card-desc" id="bgWorkerSummary">워커 4/4 가동 중 · 모든 백그라운드 조사는 리소스 변경 없이 조회 전용으로 실행됩니다.</p>
                   </div>
+                  <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
+                    <div class="wb-filter-chips" role="group" aria-label="백그라운드 작업 상태 필터" id="bgStatusFilterChips">
+                      <button type="button" class="wb-chip is-active" aria-pressed="true" data-bg-filter="all">전체</button>
+                      <button type="button" class="wb-chip" aria-pressed="false" data-bg-filter="failed">실패 · 오류만</button>
+                    </div>
+                    <button type="button" class="cs-btn cs-btn-sm" id="bgExportJsonlBtn" data-no-float-open="true">JSONL 내보내기</button>
+                  </div>
                 </div>
                 <div class="table-wrap">
-                  <table class="cs-table" id="bgTaskTable" data-sortable>
-                    <thead><tr><th data-sort-key="id">작업 ID · 요약</th><th data-sort-key="agent">담당 에이전트</th><th data-sort-key="status">상태</th><th data-sort-key="progress">진행 단계</th><th data-sort-key="updated">갱신</th></tr></thead>
+                  <table class="cs-table" id="bgTaskTable" data-sortable aria-label="비동기 백그라운드 작업 목록">
+                    <thead><tr><th scope="col" data-sort-key="id">작업 ID · 요약</th><th scope="col" data-sort-key="agent">담당 에이전트</th><th scope="col" data-sort-key="status">상태</th><th scope="col" data-sort-key="progress">진행 단계</th><th scope="col" data-sort-key="updated">갱신</th></tr></thead>
                     <tbody id="bgTaskTableBody"></tbody>
                   </table>
                 </div>

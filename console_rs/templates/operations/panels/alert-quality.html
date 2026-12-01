@@ -1,4 +1,4 @@
-          <section class="panel-view" data-panel-id="alert-quality" data-hub-root="hil-queue" data-panel-title="알림 품질" data-panel-summary="오탐·중복 알림 억제 추이, 규칙별 노이즈 분해 및 단일 축 개선 제안 피드백" hidden>
+          <section class="panel-view" data-panel-id="alert-quality" data-hub-root="alert-quality" data-panel-title="알림 품질" data-panel-summary="오탐·중복 알림 억제 추이, 규칙별 노이즈 분해 및 단일 축 개선 제안 피드백" hidden>
             <div class="cs-guide-strip" id="aqGuideStrip" role="region" aria-label="알림 품질 빠른 요약 및 보기 전환">
               <div class="cs-guide-copy">
                 <span class="cs-guide-title" id="aqGuideTitle">알림 품질 요약</span>
@@ -12,7 +12,7 @@
             </div>
 
             <div class="ops-inline-bar">
-              <img class="ops-ico" src="/azure-icons/alerts.svg" alt="">
+              <img class="ops-ico" src="/azure-icons/alerts.svg" alt="" loading="lazy" decoding="async">
               <strong style="font-size:13px">평가 범위</strong>
               <select class="cs-select" id="aqScopeSelect" aria-label="알림 품질 범위">
                 <option value="scope:prod-core-kr">scope:prod-core-kr (최근 24시간)</option>
@@ -64,8 +64,8 @@
                 </svg>
                 </div>
                 <div class="table-wrap">
-                  <table class="cs-table" id="aqFindingsTable" data-sortable>
-                    <thead><tr><th data-sort-key="rule">규칙 ID</th><th data-sort-key="reason">원인 분류</th><th data-sort-key="count">억제 건수</th><th data-sort-key="rec">권장 조정</th><th>선택</th></tr></thead>
+                  <table class="cs-table" id="aqFindingsTable" data-sortable aria-label="알림 품질 규칙별 노이즈 분해 표">
+                    <thead><tr><th scope="col" data-sort-key="rule">규칙 ID</th><th scope="col" data-sort-key="reason">원인 분류</th><th scope="col" data-sort-key="count">억제 건수</th><th scope="col" data-sort-key="rec">권장 조정</th><th scope="col">선택</th></tr></thead>
                     <tbody id="aqFindingsTableBody">
                       <tr><td class="cell-strong ops-mono">rule.redis.transient_latency</td><td>일시 지연 반복 (Flapping)</td><td class="ops-mono">412건</td><td>임계치 120ms → 180ms</td><td><button type="button" class="cs-btn cs-btn-sm" data-aq-pick="rule.redis.transient_latency|evaluation|180">제안에 반영</button></td></tr>
                       <tr><td class="cell-strong ops-mono">rule.aks.probe_jitter</td><td>헬스 프로브 중복 (Overlap)</td><td class="ops-mono">298건</td><td>평가 창 60s → 180s</td><td><button type="button" class="cs-btn cs-btn-sm" data-aq-pick="rule.aks.probe_jitter|evaluation|180">제안에 반영</button></td></tr>
@@ -82,7 +82,7 @@
                     <p class="card-desc">실제 알림 규칙은 바로 바뀌지 않습니다. 초안 검토 후 승인 절차를 거칩니다.</p>
                   </div>
                 </div>
-                <form id="aqProposalForm" class="cs-step-guide">
+                <form id="aqProposalForm" class="cs-step-guide" novalidate>
                   <div class="cs-step-row">
                     <div class="cs-step-head">
                       <span class="cs-step-num" aria-hidden="true">1</span>
@@ -105,7 +105,7 @@
                       <option value="routing">알림 수신 그룹 라우팅 조정</option>
                       <option value="suppression">사전 준비된 억제 규칙 적용</option>
                     </select>
-                    <input type="text" class="cs-input" id="aqValueInput" aria-label="알림 품질 제안 값 입력" value="180" placeholder="예: 15분 내 5회 이상 재시작 시 알림" required>
+                    <input type="text" class="cs-input" id="aqValueInput" aria-label="알림 품질 제안 값 입력" maxlength="200" value="180" placeholder="예: 15분 내 5회 이상 재시작 시 알림" required>
                     <p class="cs-step-hint" id="aqAxisHint">예: 15분 내 5회 이상 재시작 시 알림 (또는 임계치 180ms)</p>
                   </div>
                   <div class="cs-step-row">
