@@ -101,6 +101,21 @@ fn pypi_import_aliases(norm_pkg: &str) -> Vec<String> {
         "pyjwt" => out.push(String::from("jwt")),
         "python-jose" => out.push(String::from("jose")),
         "attrs" => out.push(String::from("attr")),
+        "grpcio" => out.push(String::from("grpc")),
+        "protobuf" => out.push(String::from("google")),
+        "mysqlclient" => out.push(String::from("mysqldb")),
+        "psycopg2-binary" => out.push(String::from("psycopg2")),
+        "python-ldap" => out.push(String::from("ldap")),
+        "python-dotenv" => out.push(String::from("dotenv")),
+        "python-multipart" => out.push(String::from("multipart")),
+        "pyopenssl" => out.push(String::from("openssl")),
+        "python-magic" => out.push(String::from("magic")),
+        "dnspython" => out.push(String::from("dns")),
+        "paho-mqtt" => out.push(String::from("paho")),
+        "ruamel-yaml" => out.push(String::from("ruamel")),
+        "msgpack-python" => out.push(String::from("msgpack")),
+        "pynacl" => out.push(String::from("nacl")),
+        "twisted" => out.push(String::from("twisted")),
         _ => {}
     }
     out

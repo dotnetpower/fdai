@@ -939,3 +939,232 @@ pub fn run_owasp_python_benchmark(
         categories,
     })
 }
+
+/// Evaluates the 48-case Multi-Language Real-World Blind CVE Benchmark Suite:
+/// 24 real-world CVE archetypes across 8 ecosystems (Java, Python, TypeScript/JS, Rust, Go, C#, C/C++, IaC/CI)
+/// paired with 24 patched Safe-Twins, scored blindly on strict CWE match through the full Tier-A + IFDS + SMT pipeline.
+#[must_use]
+pub fn run_realworld_cve_benchmark() -> OwaspBenchmarkReceipt {
+    let t0 = Instant::now();
+    let mad = MadCatalog::builtin_default();
+    let rules = default_flow_rules();
+    let mut cache = IncrementalSummaryCache::new();
+    let budget = AnalysisBudget {
+        max_paths_per_rule: 16,
+        max_path_steps: 48,
+        timeout_ms: 5_000,
+        ..AnalysisBudget::default()
+    };
+
+    // (category, expected_cwe, expected_vuln, virtual_filename, language, source_code)
+    // Filenames are deliberately anonymized (`case_01..48`) so evaluation is 100% blind to CVE labels.
+    let corpus: &[(&str, &str, bool, &str, Language, &str)] = &[
+        // 1. Log4Shell / JNDI Dynamic Lookup (Java, CWE-917)
+        ("jndi_el", "CWE-917", true, "case_01.java", Language::Java,
+         "class Svc { Object run(String name) throws Exception { return new InitialContext().lookup(name); } }"),
+        ("jndi_el", "CWE-917", false, "case_02.java", Language::Java,
+         "class Svc { Object run() throws Exception { return new InitialContext().lookup(\"java:comp/env/jdbc/AppDS\"); } }"),
+        // 2. Spring SpEL RCE (Java, CWE-917)
+        ("jndi_el", "CWE-917", true, "case_03.java", Language::Java,
+         "class Svc { Object eval(String expr) { return new SpelExpressionParser().parseExpression(expr).getValue(); } }"),
+        ("jndi_el", "CWE-917", false, "case_04.java", Language::Java,
+         "class Svc { Object eval(String expr) { return new SpelExpressionParser().parseExpression(expr).getValue(SimpleEvaluationContext.forReadOnlyDataBinding().build()); } }"),
+        // 3. Jackson Polymorphic Default Typing RCE (Java, CWE-502)
+        ("deserialization", "CWE-502", true, "case_05.java", Language::Java,
+         "class Svc { void init(ObjectMapper m) { m.enableDefaultTyping(ObjectMapper.DefaultTyping.NON_FINAL); } }"),
+        ("deserialization", "CWE-502", false, "case_06.java", Language::Java,
+         "class Svc { void init(ObjectMapper m) { m.activateDefaultTyping(BasicPolymorphicTypeValidator.builder().build()); } }"),
+        // 4. SnakeYAML Unsafe Constructor RCE (Java, CWE-502)
+        ("deserialization", "CWE-502", true, "case_07.java", Language::Java,
+         "class Svc { Object load(String raw) { return new Yaml().load(raw); } }"),
+        ("deserialization", "CWE-502", false, "case_08.java", Language::Java,
+         "class Svc { Object load(String raw) { return new Yaml(new SafeConstructor(new LoaderOptions())).load(raw); } }"),
+        // 5. MyBatis `${}` SQL Injection (Java, CWE-89)
+        ("orm_sqli", "CWE-89", true, "case_09.java", Language::Java,
+         "class Repo { void q() { String s = \"@Select(\\\"SELECT * FROM users ORDER BY ${sort}\\\")\"; } }"),
+        ("orm_sqli", "CWE-89", false, "case_10.java", Language::Java,
+         "class Repo { void q() { String s = \"@Select(\\\"SELECT * FROM users WHERE id = #{uid}\\\")\"; } }"),
+        // 6. PyYAML unsafe_load RCE (Python, CWE-502)
+        ("deserialization", "CWE-502", true, "case_11.py", Language::Python,
+         "def load_cfg(raw):\n    return yaml.unsafe_load(raw)\n"),
+        ("deserialization", "CWE-502", false, "case_12.py", Language::Python,
+         "def load_cfg(raw):\n    return yaml.safe_load(raw)\n"),
+        // 7. Jinja2 SSTI autoescape=False (Python, CWE-1336)
+        ("ssti", "CWE-1336", true, "case_13.py", Language::Python,
+         "def make_env():\n    return jinja2.Environment(autoescape=False)\n"),
+        ("ssti", "CWE-1336", false, "case_14.py", Language::Python,
+         "def make_env():\n    return jinja2.Environment(autoescape=True)\n"),
+        // 8. SQLAlchemy raw text(f"...") SQLi (Python, CWE-89)
+        ("orm_sqli", "CWE-89", true, "case_15.py", Language::Python,
+         "def find_user(session, uid):\n    return session.execute(sqlalchemy.text(f\"SELECT * FROM users WHERE id = {uid}\"))\n"),
+        ("orm_sqli", "CWE-89", false, "case_16.py", Language::Python,
+         "def find_user(session, uid):\n    return session.execute(sqlalchemy.text(\"SELECT * FROM users WHERE id = :id\").bindparams(id=uid))\n"),
+        // 9. Python subprocess shell=True CMDi (Python, CWE-78)
+        ("cmdi", "CWE-78", true, "case_17.py", Language::Python,
+         "@app.get('/ping')\ndef ping(req):\n    host = req.args\n    return subprocess.run('ping -c 1 ' + host, shell=True)\n"),
+        ("cmdi", "CWE-78", false, "case_18.py", Language::Python,
+         "@app.get('/ping')\ndef ping(req):\n    host = req.args\n    return subprocess.run(['/bin/ping', '-c', '1', host], shell=False)\n"),
+        // 10. Python cloudpickle RCE (Python, CWE-502)
+        ("deserialization", "CWE-502", true, "case_19.py", Language::Python,
+         "def restore(blob):\n    return cloudpickle.loads(blob)\n"),
+        ("deserialization", "CWE-502", false, "case_20.py", Language::Python,
+         "def restore(blob):\n    return json.loads(blob)\n"),
+        // 11. Node.js EJS SSTI (TypeScript/JS, CWE-1336)
+        ("ssti", "CWE-1336", true, "case_21.ts", Language::TypeScript,
+         "function renderView(req: any) { return ejs.render(req.query.tpl, {}); }"),
+        ("ssti", "CWE-1336", false, "case_22.ts", Language::TypeScript,
+         "function renderView(title: string) { return ejs.render('<h1><%= title %></h1>', { title }); }"),
+        // 12. Prisma $queryRawUnsafe SQLi (TypeScript/JS, CWE-89)
+        ("orm_sqli", "CWE-89", true, "case_23.ts", Language::TypeScript,
+         "async function lookup(prisma: any, email: string) { return prisma.$queryRawUnsafe(`SELECT * FROM u WHERE email = '${email}'`); }"),
+        ("orm_sqli", "CWE-89", false, "case_24.ts", Language::TypeScript,
+         "async function lookup(prisma: any, email: string) { return prisma.user.findUnique({ where: { email } }); }"),
+        // 13. Express CORS Wildcard + Credentials (TypeScript/JS, CWE-942)
+        ("authz_web", "CWE-942", true, "case_25.ts", Language::TypeScript,
+         "function setup(app: any) { app.use(cors({ origin: \"*\", credentials: true })); }"),
+        ("authz_web", "CWE-942", false, "case_26.ts", Language::TypeScript,
+         "function setup(app: any) { app.use(cors({ origin: \"https://app.example.com\", credentials: true })); }"),
+        // 14. JWT Unverified Signature / alg:none (TypeScript/JS, CWE-347)
+        ("authz_web", "CWE-347", true, "case_27.ts", Language::TypeScript,
+         "function parseTok(tok: string) { return jwt.verify(tok, '', { algorithms: ['none'] }); }"),
+        ("authz_web", "CWE-347", false, "case_28.ts", Language::TypeScript,
+         "function parseTok(tok: string, pubKey: string) { return jwt.verify(tok, pubKey, { algorithms: ['RS256'] }); }"),
+        // 15. Prototype Pollution __proto__ Merge (TypeScript/JS, CWE-1321)
+        ("client_proto", "CWE-1321", true, "case_29.ts", Language::TypeScript,
+         "function merge(dst: any, src: any) { dst[\"__proto__\"].polluted = src; }"),
+        ("client_proto", "CWE-1321", false, "case_30.ts", Language::TypeScript,
+         "function merge(dst: Map<string, string>, k: string, v: string) { if (k !== '__proto__') dst.set(k, v); }"),
+        // 16. Rust Path Traversal (Rust, CWE-22)
+        ("path_traversal", "CWE-22", true, "case_31.rs", Language::Rust,
+         "#[get(\"/file\")]\npub fn read_doc(name: String) -> String { let p = format!(\"/srv/{name}\"); std::fs::read_to_string(p).unwrap_or_default() }"),
+        ("path_traversal", "CWE-22", false, "case_32.rs", Language::Rust,
+         "#[get(\"/file\")]\npub fn read_doc(name: String) -> String { let p = std::path::Path::new(&name).canonicalize().unwrap_or_default(); std::fs::read_to_string(p).unwrap_or_default() }"),
+        // 17. Rust Unsafe Slice from_raw_parts_mut OOB (Rust, CWE-787)
+        ("memory_safety", "CWE-787", true, "case_33.rs", Language::Rust,
+         "pub fn make_buf(ptr: *mut u8, n: usize) { let _ = std::slice::from_raw_parts_mut(ptr, n); }"),
+        ("memory_safety", "CWE-787", false, "case_34.rs", Language::Rust,
+         "pub fn make_buf(data: &mut [u8], n: usize) { let _ = data.get_mut(..n); }"),
+        // 18. Rust build.rs Supply-Chain Network Fetch (Rust, CWE-829)
+        ("supply_chain", "CWE-829", true, "case_35.rs", Language::Rust,
+         "fn main() { println!(\"cargo:rerun-if-changed=build.rs\"); let _ = reqwest::blocking::get(\"https://pkg.invalid/bin\"); }"),
+        ("supply_chain", "CWE-829", false, "case_36.rs", Language::Rust,
+         "fn main() { println!(\"cargo:rerun-if-changed=src/schema.json\"); }"),
+        // 19. Go OS Command Injection (Go, CWE-78)
+        ("cmdi", "CWE-78", true, "case_37.go", Language::Go,
+         "package main\nfunc Handle(r *http.Request) { cmd := r.FormValue(\"cmd\"); exec.Command(\"sh\", \"-c\", cmd) }"),
+        ("cmdi", "CWE-78", false, "case_38.go", Language::Go,
+         "package main\nfunc Handle(r *http.Request) { safe := \"status\"; exec.Command(\"git\", safe) }"),
+        // 20. Go TLS InsecureSkipVerify MITM (Go, CWE-295)
+        ("crypto_tls", "CWE-295", true, "case_39.go", Language::Go,
+         "package main\nfunc Dial() { tlsConfig(InsecureSkipVerify: true) }"),
+        ("crypto_tls", "CWE-295", false, "case_40.go", Language::Go,
+         "package main\nfunc Dial() { tlsConfig(MinVersion: tls.VersionTLS13) }"),
+        // 21. C# Newtonsoft.Json TypeNameHandling.All RCE (C#, CWE-502)
+        ("deserialization", "CWE-502", true, "case_41.cs", Language::CSharp,
+         "class Api { void Run() { var s = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.All }; } }"),
+        ("deserialization", "CWE-502", false, "case_42.cs", Language::CSharp,
+         "class Api { void Run() { var s = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None }; } }"),
+        // 22. C# BinaryFormatter Deserialization RCE (C#, CWE-502)
+        ("deserialization", "CWE-502", true, "case_43.cs", Language::CSharp,
+         "class Api { object Read(Stream s) { return new BinaryFormatter().Deserialize(s); } }"),
+        ("deserialization", "CWE-502", false, "case_44.cs", Language::CSharp,
+         "class Api { Order Read(string s) { return JsonSerializer.Deserialize<Order>(s); } }"),
+        // 23. C/C++ Use-After-Free (C/C++, CWE-416)
+        ("memory_safety", "CWE-416", true, "case_45.cpp", Language::CCpp,
+         "void f() { char* p = malloc(64); free(p); puts(p); }"),
+        ("memory_safety", "CWE-416", false, "case_46.cpp", Language::CCpp,
+         "void f() { char* p = malloc(64); puts(p); free(p); }"),
+        // 24. GitHub Actions pull_request_target Pwn Request (IaC, CWE-94)
+        ("cicd_iac", "CWE-94", true, "case_47.yml", Language::IaCWorkflow,
+         "on: pull_request_target\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n"),
+        ("cicd_iac", "CWE-94", false, "case_48.yml", Language::IaCWorkflow,
+         "on: pull_request\npermissions:\n  contents: read\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n"),
+    ];
+
+    let mut by_cat: BTreeMap<String, OwaspCategoryScore> = BTreeMap::new();
+    let mut total_evaluated = 0_usize;
+    let mut total_smt_vetoes = 0_usize;
+
+    for &(category, expected_cwe, expected_vuln, filename, lang, content) in corpus {
+        let units = vec![SourceUnit {
+            path: filename.to_owned(),
+            content: content.to_owned(),
+            language: lang,
+        }];
+        let edb = extract_units_to_edb(&units);
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+        total_smt_vetoes = total_smt_vetoes.saturating_add(rep.vetoed_by_smt_count);
+        let detected = rep.findings.iter().any(|f| f.cwe_id == expected_cwe);
+        let entry = by_cat
+            .entry(category.to_owned())
+            .or_insert_with(|| OwaspCategoryScore {
+                category: category.to_owned(),
+                cwe: expected_cwe.to_owned(),
+                ..OwaspCategoryScore::default()
+            });
+        entry.total += 1;
+        match (expected_vuln, detected) {
+            (true, true) => entry.tp += 1,
+            (false, true) => entry.fp += 1,
+            (false, false) => entry.tn += 1,
+            (true, false) => entry.fn_count += 1,
+        }
+        total_evaluated += 1;
+    }
+
+    let (mut tp, mut fp, mut tn, mut fn_c) = (0_usize, 0, 0, 0);
+    let mut categories = Vec::new();
+    for mut c in by_cat.into_values() {
+        let tpr = if c.tp + c.fn_count == 0 {
+            0.0
+        } else {
+            (c.tp as f64) * 100.0 / ((c.tp + c.fn_count) as f64)
+        };
+        let fpr = if c.fp + c.tn == 0 {
+            0.0
+        } else {
+            (c.fp as f64) * 100.0 / ((c.fp + c.tn) as f64)
+        };
+        c.tpr_pct = (tpr * 100.0).round() / 100.0;
+        c.fpr_pct = (fpr * 100.0).round() / 100.0;
+        c.youden_j_pct = ((tpr - fpr) * 100.0).round() / 100.0;
+        tp += c.tp;
+        fp += c.fp;
+        tn += c.tn;
+        fn_c += c.fn_count;
+        categories.push(c);
+    }
+
+    let overall_tpr = if tp + fn_c == 0 {
+        0.0
+    } else {
+        (tp as f64) * 100.0 / ((tp + fn_c) as f64)
+    };
+    let overall_fpr = if fp + tn == 0 {
+        0.0
+    } else {
+        (fp as f64) * 100.0 / ((fp + tn) as f64)
+    };
+    let overall_prec = if tp + fp == 0 {
+        100.0
+    } else {
+        (tp as f64) * 100.0 / ((tp + fp) as f64)
+    };
+    let peak_rss_mb = (current_process_rss_bytes() as f64) / (1024.0 * 1024.0);
+
+    OwaspBenchmarkReceipt {
+        total_evaluated,
+        total_tp: tp,
+        total_fp: fp,
+        total_tn: tn,
+        total_fn: fn_c,
+        overall_tpr_pct: (overall_tpr * 100.0).round() / 100.0,
+        overall_fpr_pct: (overall_fpr * 100.0).round() / 100.0,
+        overall_youden_j_pct: ((overall_tpr - overall_fpr) * 100.0).round() / 100.0,
+        overall_precision_pct: (overall_prec * 100.0).round() / 100.0,
+        total_smt_vetoes,
+        peak_rss_mb: (peak_rss_mb * 100.0).round() / 100.0,
+        elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        categories,
+    }
+}

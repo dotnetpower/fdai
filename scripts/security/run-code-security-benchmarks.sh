@@ -41,14 +41,19 @@ else
   echo "==> [3/5] Pass '--owasp-java <dir>' or '--owasp-python <dir>' to run official OWASP scorecards"
 fi
 
-echo "==> [4/5] CycloneDX 1.5 & SPDX 2.3 Dual-Standard NTIA SBOM Validation"
+echo "==> [4/6] 48-Case Multi-Language Real-World Blind CVE Benchmark Suite"
+"${BIN}" bench --realworld-cve
+
+echo "==> [5/6] CycloneDX 1.5, SPDX 2.3 & OpenVEX 0.2.0 NTIA SBOM/VEX Validation"
 TMP_CDX="$(mktemp /tmp/fdai-sbom-XXXXXX.cdx.json)"
 TMP_SPDX="$(mktemp /tmp/fdai-sbom-XXXXXX.spdx.json)"
-trap 'rm -f "${TMP_CDX}" "${TMP_SPDX}"' EXIT
-"${BIN}" scan --sca --sbom-out "${TMP_CDX}" --sbom-format cyclonedx -- "${REPO_ROOT}/tools/fdai-code-analyzer" >/dev/null
+TMP_VEX="$(mktemp /tmp/fdai-vex-XXXXXX.openvex.json)"
+trap 'rm -f "${TMP_CDX}" "${TMP_SPDX}" "${TMP_VEX}"' EXIT
+"${BIN}" scan --sca --sbom-out "${TMP_CDX}" --sbom-format cyclonedx --vex-out "${TMP_VEX}" -- "${REPO_ROOT}/tools/fdai-code-analyzer" >/dev/null
 "${BIN}" sbom-validate "${TMP_CDX}"
+"${BIN}" sbom-validate "${TMP_VEX}"
 "${BIN}" scan --sca --sbom-out "${TMP_SPDX}" --sbom-format spdx -- "${REPO_ROOT}/tools/fdai-code-analyzer" >/dev/null
 "${BIN}" sbom-validate "${TMP_SPDX}"
 
-echo "==> [5/5] JUnit XML CI/CD Export Smoke Check"
+echo "==> [6/6] JUnit XML CI/CD Export Smoke Check"
 "${BIN}" scan --format junit -- "${REPO_ROOT}/tools/fdai-code-analyzer/crates/analyzer-edb/src" | head -n 5

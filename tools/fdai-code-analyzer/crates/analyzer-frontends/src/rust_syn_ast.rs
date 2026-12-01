@@ -46,6 +46,7 @@ pub struct RustAstContext<'a> {
     pub in_test_scope: bool,
     pub ast_depth: usize,
     pub depth_exceeded: bool,
+    pub current_impl_type: Option<String>,
 }
 
 fn has_cfg_test_attr(attrs: &[Attribute]) -> bool {
@@ -422,45 +423,7 @@ impl<'a> RustAstContext<'a> {
                 });
                 Some(call_node)
             }
-            Expr::Macro(em) => {
-                let mpath = em
-                    .mac
-                    .path
-                    .segments
-                    .iter()
-                    .map(|s| s.ident.to_string())
-                    .collect::<Vec<_>>()
-                    .join("::");
-                let tokens_str = em.mac.tokens.to_string();
-                let mac_node = self.edb.add_node(
-                    NodeKind::Expr,
-                    Language::Rust,
-                    &mpath,
-                    &format!("{mpath}!"),
-                    "Macro",
-                    self.current_fn_node,
-                    self.span_here(line),
-                    &format!("{mpath}!({tokens_str})"),
-                );
-                if let Some(n) = self.edb.nodes.get_mut(mac_node as usize) {
-                    n.active_guards = self.guard_stack.clone();
-                }
-                // Link referenced identifiers inside `format!(...)`, `sql!(...)`, etc.
-                for (vname, &vid) in &self.var_env {
-                    if tokens_str.contains(vname.as_str()) {
-                        self.edb.add_edge(
-                            vid,
-                            mac_node,
-                            EdgeKind::DefUse,
-                            "",
-                            0,
-                            "",
-                            SemanticTier::TierAPureRust,
-                        );
-                    }
-                }
-                Some(mac_node)
-            }
+            Expr::Macro(em) => self.eval_macro(&em.mac, line),
             Expr::Binary(ExprBinary { left, op, right, .. }) => {
                 let l_id = self.eval_expr(left, line);
                 let r_id = self.eval_expr(right, line);
@@ -719,8 +682,48 @@ impl<'a> RustAstContext<'a> {
                 rhs_id
             }
             Stmt::Expr(expr, _) => self.eval_expr(expr, line),
+            Stmt::Macro(sm) => self.eval_macro(&sm.mac, line),
             _ => None,
         }
+    }
+
+    fn eval_macro(&mut self, mac: &syn::Macro, line: u32) -> Option<u32> {
+        let mpath = mac
+            .path
+            .segments
+            .iter()
+            .map(|s| s.ident.to_string())
+            .collect::<Vec<_>>()
+            .join("::");
+        let tokens_str = mac.tokens.to_string();
+        let mac_node = self.edb.add_node(
+            NodeKind::Expr,
+            Language::Rust,
+            &mpath,
+            &format!("{mpath}!"),
+            "Macro",
+            self.current_fn_node,
+            self.span_here(line),
+            &format!("{mpath}!({tokens_str})"),
+        );
+        if let Some(n) = self.edb.nodes.get_mut(mac_node as usize) {
+            n.active_guards = self.guard_stack.clone();
+        }
+        // Link referenced identifiers inside `format!(...)`, `sql!(...)`, `println!(...)`, etc.
+        for (vname, &vid) in &self.var_env {
+            if tokens_str.contains(vname.as_str()) {
+                self.edb.add_edge(
+                    vid,
+                    mac_node,
+                    EdgeKind::DefUse,
+                    "",
+                    0,
+                    "",
+                    SemanticTier::TierAPureRust,
+                );
+            }
+        }
+        Some(mac_node)
     }
 
     fn ingest_fn(&mut self, name: &str, attrs: &[Attribute], inputs: &syn::punctuated::Punctuated<FnArg, syn::token::Comma>, block: &syn::Block, line: u32) {
@@ -794,6 +797,11 @@ impl<'a> RustAstContext<'a> {
             has_auth_guard: false,
         });
         self.fn_by_qual.insert(qual, f_idx);
+        if let Some(ref ty_name) = self.current_impl_type {
+            self.fn_by_qual
+                .entry(format!("{ty_name}::{name}"))
+                .or_insert(f_idx);
+        }
         self.fn_by_bare.entry(name.to_owned()).or_default().push(f_idx);
         self.current_fn_idx = Some(f_idx);
 
@@ -853,6 +861,17 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
         self.ingest_fn(&name, &node.attrs, &node.sig.inputs, &node.block, real_line);
     }
 
+    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        let prev_ty = self.current_impl_type.clone();
+        if let syn::Type::Path(tp) = node.self_ty.as_ref() {
+            if let Some(seg) = tp.path.segments.last() {
+                self.current_impl_type = Some(seg.ident.to_string());
+            }
+        }
+        visit::visit_item_impl(self, node);
+        self.current_impl_type = prev_ty;
+    }
+
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
         let name = node.sig.ident.to_string();
         let real_line = self.find_line_for_ident(&format!("fn {name}"), 1);
@@ -899,6 +918,7 @@ pub fn extract_rust_syn_file(
         in_test_scope: false,
         ast_depth: 0,
         depth_exceeded: false,
+        current_impl_type: None,
     };
     ctx.visit_file(&parsed);
     true

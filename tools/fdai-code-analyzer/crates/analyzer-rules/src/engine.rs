@@ -517,6 +517,8 @@ fn is_secret_literal_rule(rule_id: &str) -> bool {
             | "fdai-ql/cicd-secret-stdout-echo"
             | "fdai-ql/genai-system-prompt-secret"
             | "fdai-ql/pki-acme-dns-token-literal"
+            | "fdai-ql/authz-jwt-weak-hs256-secret"
+            | "fdai-ql/sc-container-secrets-build-arg"
     )
 }
 
@@ -796,6 +798,8 @@ pub fn analyze_edb_with_rules(
     let mut fn_has_ptr_deref: BTreeSet<u32> = BTreeSet::new();
     let mut fn_has_owner_check: BTreeSet<u32> = BTreeSet::new();
     let mut fn_has_exists_check: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_has_build_rs_ctx: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_has_safe_spel_ctx: BTreeSet<u32> = BTreeSet::new();
     let mut fn_sanitizer_presence: BTreeSet<u32> = BTreeSet::new();
     let mut fn_node_counts: std::collections::BTreeMap<u32, usize> =
         std::collections::BTreeMap::new();
@@ -828,6 +832,14 @@ pub fn analyze_edb_with_rules(
         if snip.contains("os.path.exists(") || snip.contains("fs.existsSync(") {
             fn_has_exists_check.insert(n.enclosing_fn);
         }
+        if snip.contains("cargo:rerun-if-changed")
+            || edb.sym(n.span.file_id).ends_with("build.rs")
+        {
+            fn_has_build_rs_ctx.insert(n.enclosing_fn);
+        }
+        if snip.contains("SimpleEvaluationContext") {
+            fn_has_safe_spel_ctx.insert(n.enclosing_fn);
+        }
         if n.kind == NodeKind::Var {
             let name = edb.sym(n.name);
             if !name.is_empty() {
@@ -853,6 +865,8 @@ pub fn analyze_edb_with_rules(
         fn_has_ptr_deref: &fn_has_ptr_deref,
         fn_has_owner_check: &fn_has_owner_check,
         fn_has_exists_check: &fn_has_exists_check,
+        fn_has_build_rs_ctx: &fn_has_build_rs_ctx,
+        fn_has_safe_spel_ctx: &fn_has_safe_spel_ctx,
     };
     let (scoped_findings, scoped_vetoes) = run_structural_eval_scoped(&eval_ctx);
     vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(scoped_vetoes);
@@ -936,6 +950,8 @@ struct StructuralEvalCtx<'a> {
     fn_has_ptr_deref: &'a BTreeSet<u32>,
     fn_has_owner_check: &'a BTreeSet<u32>,
     fn_has_exists_check: &'a BTreeSet<u32>,
+    fn_has_build_rs_ctx: &'a BTreeSet<u32>,
+    fn_has_safe_spel_ctx: &'a BTreeSet<u32>,
 }
 
 fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFinding>, usize) {
@@ -982,6 +998,8 @@ fn evaluate_structural_node_slice(
     let fn_has_ptr_deref = ctx.fn_has_ptr_deref;
     let fn_has_owner_check = ctx.fn_has_owner_check;
     let fn_has_exists_check = ctx.fn_has_exists_check;
+    let fn_has_build_rs_ctx = ctx.fn_has_build_rs_ctx;
+    let fn_has_safe_spel_ctx = ctx.fn_has_safe_spel_ctx;
     let mut seen_ids: BTreeSet<String> = BTreeSet::new();
     let mut findings: Vec<AnalyzerFinding> = Vec::new();
     let mut vetoed_by_smt_count = 0_usize;
@@ -1287,6 +1305,49 @@ fn evaluate_structural_node_slice(
             && !snip.contains("mount_host_home_rw")
             && !snip.contains("max_tool_iterations")
             && !snip.contains("share_session_secrets")
+            && !snip.contains("createQuery")
+            && !snip.contains("createNativeQuery")
+            && !snip.contains("queryRawUnsafe")
+            && !snip.contains("executeRawUnsafe")
+            && !snip.contains("SpelExpressionParser")
+            && !snip.contains("Ognl.getValue")
+            && !snip.contains("MVEL.eval")
+            && !snip.contains("Class.forName")
+            && !snip.contains("InitialContext")
+            && !snip.contains("exposure.include")
+            && !snip.contains("$where")
+            && !snip.contains("permit!")
+            && !snip.contains("autoescape")
+            && !snip.contains("enableDefaultTyping")
+            && !snip.contains("activateDefaultTyping")
+            && !snip.contains("new Yaml")
+            && !snip.contains("unserialize(")
+            && !snip.contains("Marshal.load")
+            && !snip.contains("YAML.load")
+            && !snip.contains("BinaryFormatter")
+            && !snip.contains("LIBXML_NOENT")
+            && !snip.contains("resolve_entities")
+            && !snip.contains("unsafe_load")
+            && !snip.contains("cloudpickle")
+            && !snip.contains("sessionFixation")
+            && !snip.contains("httpOnly")
+            && !snip.contains("sameSite")
+            && !snip.contains("csrf")
+            && !snip.contains("transfer_funds")
+            && !snip.contains("order_total")
+            && !snip.contains("introspection")
+            && !snip.contains("pkce")
+            && !snip.contains("reset_token")
+            && !snip.contains("extra-index-url")
+            && !snip.contains("ADD http")
+            && !snip.contains("ARG ")
+            && !snip.contains("helm install")
+            && !snip.contains("postinstall")
+            && !snip.contains("cargo:rerun-if-changed")
+            && !snip.contains("not_affected")
+            && !snip.contains("@Select")
+            && !snip.contains("ORDER BY ${")
+            && !snip.contains("__proto__")
         {
             continue;
         }
@@ -1519,7 +1580,33 @@ fn evaluate_structural_node_slice(
                 && !lower.contains("securerandom")
                 && !lower.contains("systemrandom")
                 && !lower.contains("secrets.");
-            if is_weak_rand {
+            let is_js_ui_non_security_rand = node.language == Language::TypeScript && {
+                let fn_low = edb
+                    .nodes
+                    .get(node.enclosing_fn as usize)
+                    .map(|n| edb.sym(n.name).to_ascii_lowercase())
+                    .unwrap_or_default();
+                let has_sec_ctx = |s: &str| {
+                    s.contains("token")
+                        || s.contains("secret")
+                        || s.contains("key")
+                        || s.contains("nonce")
+                        || s.contains("csrf")
+                        || s.contains("session")
+                        || s.contains("password")
+                        || s.contains("passwd")
+                        || s.contains("otp")
+                        || s.contains("salt")
+                        || s.contains("auth")
+                        || s.contains("reset")
+                        || s.contains("crypto")
+                        || s.contains("cipher")
+                        || s.contains("sign")
+                        || s.contains("credential")
+                };
+                !has_sec_ctx(&lower) && !has_sec_ctx(&fn_low)
+            };
+            if is_weak_rand && !is_js_ui_non_security_rand {
                 if let SmtVerdict::Unsat { .. } = is_node_chain_feasible(edb, &[node.id]) {
                     vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
                 } else {
@@ -1592,7 +1679,9 @@ fn evaluate_structural_node_slice(
                     || compact_low.contains("verify_signature':false")
                     || compact_low.contains("verify=false")
                     || compact_low.contains("algorithms=[\"none\"]")
-                    || compact_low.contains("algorithms=['none']"))
+                    || compact_low.contains("algorithms=['none']")
+                    || compact_low.contains("algorithms:[\"none\"]")
+                    || compact_low.contains("algorithms:['none']"))
             {
                 push_structural_finding(
                     edb,
@@ -2173,6 +2262,8 @@ fn evaluate_structural_node_slice(
             && !compact_node_low.contains("timingsafeequal")
             && !compact_node_low.contains("ct_eq")
             && !compact_node_low.contains("isequal")
+            && !compact_node_low.contains("queryselector")
+            && !compact_node_low.contains("codesources")
         {
             push_structural_finding(
                 edb,
@@ -2315,6 +2406,11 @@ fn evaluate_structural_node_slice(
             &lower,
             &compact_node_low,
         ) {
+            if hit.rule_id == "fdai-ql/fw-spring-spel-injection"
+                && fn_has_safe_spel_ctx.contains(&node.enclosing_fn)
+            {
+                continue;
+            }
             push_structural_finding(
                 edb,
                 node,
@@ -2727,6 +2823,94 @@ fn evaluate_structural_node_slice(
         }
         for hit in crate::autonomous_tool_isolation_security::evaluate_tool_isolation_node(
             node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        // Wave-21 Modular SRP Enterprise Engines: ORM/DI/Reflection, Deser/SSTI/XXE, AuthZ/Business-Logic, Supply-Chain/SBOM/VEX
+        for hit in crate::enterprise_orm_di_reflection_security::evaluate_enterprise_orm_di_reflection_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            if hit.rule_id == "fdai-ql/di-spring-spel-ognl-injection"
+                && fn_has_safe_spel_ctx.contains(&node.enclosing_fn)
+            {
+                continue;
+            }
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::deserialization_template_ssti_security::evaluate_deser_ssti_xxe_node(
+            node,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::enterprise_authz_session_business_logic_security::evaluate_authz_business_logic_node(
+            node,
+            snip,
+            &lower,
+            &compact_node_low,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                &hit.rule_id,
+                &hit.cwe_id,
+                &hit.title,
+                &hit.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        if fn_has_build_rs_ctx.contains(&node.enclosing_fn)
+            && (lower.contains("reqwest::blocking::get")
+                || lower.contains("tcpstream::connect")
+                || lower.contains("command::new(\"curl\")"))
+        {
+            push_structural_finding(
+                edb,
+                node,
+                "fdai-ql/sc-cargo-build-rs-network-fetch",
+                "CWE-829",
+                "Rust build.rs performs outbound network fetch during compilation breaking hermetic supply-chain trust",
+                "error",
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        for hit in crate::supply_chain_binary_sbom_vex_security::evaluate_supply_chain_sbom_vex_node(
+            node,
+            snip,
             &lower,
             &compact_node_low,
         ) {

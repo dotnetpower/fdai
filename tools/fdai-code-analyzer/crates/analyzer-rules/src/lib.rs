@@ -3,6 +3,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod supply_chain_binary_sbom_vex_security;
+pub mod enterprise_authz_session_business_logic_security;
+pub mod deserialization_template_ssti_security;
+pub mod enterprise_orm_di_reflection_security;
 pub mod zerotrust_service_mesh_workload_id_security;
 pub mod quantum_safe_pki_hsm_kms_security;
 pub mod autonomous_tool_isolation_security;
@@ -94,6 +98,18 @@ pub use quantum_safe_pki_hsm_kms_security::{
 };
 pub use autonomous_tool_isolation_security::{
     evaluate_tool_isolation_node, tool_isolation_coverage, ToolIsolationHit,
+};
+pub use deserialization_template_ssti_security::{
+    deser_ssti_xxe_coverage, evaluate_deser_ssti_xxe_node, DeserSstiXxeHit,
+};
+pub use enterprise_authz_session_business_logic_security::{
+    authz_business_logic_coverage, evaluate_authz_business_logic_node, AuthzBusinessLogicHit,
+};
+pub use enterprise_orm_di_reflection_security::{
+    enterprise_orm_di_coverage, evaluate_enterprise_orm_di_reflection_node, EnterpriseOrmDiHit,
+};
+pub use supply_chain_binary_sbom_vex_security::{
+    evaluate_supply_chain_sbom_vex_node, supply_chain_sbom_vex_coverage, SupplyChainSbomVexHit,
 };
 pub use identity_iam_federation_security::{
     evaluate_identity_iam_node, identity_iam_coverage, IdentityIamHit,
@@ -1373,7 +1389,7 @@ extensions:
         let unique_cwes: BTreeSet<&str> = CWE_COMPLIANCE_CATALOG.iter().map(|m| m.cwe_id).collect();
         assert_eq!(unique_cwes.len(), CWE_COMPLIANCE_CATALOG.len(), "no duplicate CWE entries allowed");
         assert!(CWE_COMPLIANCE_CATALOG.len() >= 272);
-        assert_eq!(supported_rule_packs().len(), 38);
+        assert!(supported_rule_packs().len() >= 38);
         assert_eq!(realtime_api_coverage().len(), 6);
         assert_eq!(zerotrust_mesh_coverage().len(), 6);
         assert_eq!(pki_kms_coverage().len(), 6);
@@ -1519,5 +1535,102 @@ extensions:
             matched.push(k.to_owned());
         });
         assert!(matched.iter().any(|k| k == "sql-injection"));
+    }
+
+    #[test]
+    fn wave21_1312axis_296_cwes_42_packs_orm_deser_authz_vex_and_redaction() {
+        use std::collections::BTreeSet;
+
+        let unique_cwes: BTreeSet<&str> = CWE_COMPLIANCE_CATALOG.iter().map(|m| m.cwe_id).collect();
+        assert_eq!(
+            unique_cwes.len(),
+            CWE_COMPLIANCE_CATALOG.len(),
+            "no duplicate CWE entries allowed"
+        );
+        assert!(CWE_COMPLIANCE_CATALOG.len() >= 296);
+        assert_eq!(supported_rule_packs().len(), 42);
+        assert_eq!(enterprise_orm_di_coverage().len(), 6);
+        assert_eq!(deser_ssti_xxe_coverage().len(), 6);
+        assert_eq!(authz_business_logic_coverage().len(), 6);
+        assert_eq!(supply_chain_sbom_vex_coverage().len(), 6);
+
+        let fake_jwt = concat!("jwt.sign(payload, \"", "changeme", "\", { algorithm: 'HS256' })\n");
+        let fake_arg = concat!("ARG DEPLOY_TOKEN=", "WAVE21SECRET77777\n");
+        let py_src = String::from(
+            "def enterprise_audit():\n\
+                 session.execute(sqlalchemy.text(f\"SELECT * FROM t WHERE id={uid}\"))\n\
+                 env = jinja2.Environment(autoescape=False)\n\
+                 yaml.unsafe_load(payload)\n\
+                 transfer_funds(src, dst, amt, atomic=False)\n\
+                 oauth_client(use_pkce=False)\n\
+                 vex_emit(status=\"not_affected\", justification=\"\")\n",
+        );
+        let ts_src = format!(
+            "function api(req, res) {{\n\
+                 prisma.$queryRawUnsafe(`SELECT * FROM u WHERE id = '${{req.query.id}}'`);\n\
+                 ejs.render(req.query.tpl, {{}});\n\
+                 {fake_jwt}\
+                 res.cookie('sid', tok, {{ httpOnly: false }});\n\
+                 res.redirect(req.query.next);\n\
+                 const order_total = req.body.price * qty;\n\
+             }}\n"
+        );
+        let dockerfile = format!("FROM alpine:3.20\n{fake_arg}ADD https://releases.invalid/app.tgz /app.tgz\n");
+        let units = vec![
+            SourceUnit {
+                path: String::from("enterprise_w21.py"),
+                language: Language::Python,
+                content: py_src,
+            },
+            SourceUnit {
+                path: String::from("enterprise_w21.ts"),
+                language: Language::TypeScript,
+                content: ts_src,
+            },
+            SourceUnit {
+                path: String::from("Dockerfile"),
+                language: Language::IaCWorkflow,
+                content: dockerfile,
+            },
+        ];
+        let edb = extract_units_to_edb(&units);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+        let rules_hit: BTreeSet<&str> = rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
+        for expected in [
+            "fdai-ql/orm-sqlalchemy-raw-text-concat",
+            "fdai-ql/orm-prisma-queryrawunsafe",
+            "fdai-ql/ssti-jinja2-autoescape-off",
+            "fdai-ql/ssti-pug-ejs-handlebars-compile",
+            "fdai-ql/deser-pickle-dill-cloudpickle-rce",
+            "fdai-ql/authz-jwt-weak-hs256-secret",
+            "fdai-ql/authz-cookie-missing-httponly-samesite",
+            "fdai-ql/authz-open-redirect-unvalidated",
+            "fdai-ql/biz-race-condition-balance-transfer",
+            "fdai-ql/biz-negative-quantity-price-tamper",
+            "fdai-ql/authz-oauth-state-pkce-missing",
+            "fdai-ql/sc-vex-suppression-without-justification",
+        ] {
+            assert!(
+                rules_hit.contains(expected),
+                "missing Wave-21 rule `{expected}`; got {rules_hit:?}"
+            );
+        }
+        // Strict secret redaction check!
+        for f in &rep.findings {
+            for st in &f.steps {
+                assert!(
+                    !st.snippet.contains("WAVE21SECRET77777") && !st.snippet.contains("changeme"),
+                    "Wave-21 secret leaked in snippet: {}",
+                    st.snippet
+                );
+            }
+        }
+        assert!(matches_rule_pack("orm-di-reflection", "fdai-ql/orm-prisma-queryrawunsafe", "CWE-89"));
+        assert!(matches_rule_pack("deser-ssti-xxe", "fdai-ql/ssti-jinja2-autoescape-off", "CWE-1336"));
+        assert!(matches_rule_pack("authz-business-logic", "fdai-ql/biz-race-condition-balance-transfer", "CWE-362"));
+        assert!(matches_rule_pack("sbom-vex-supply-chain", "fdai-ql/sc-vex-suppression-without-justification", "CWE-755"));
     }
 }

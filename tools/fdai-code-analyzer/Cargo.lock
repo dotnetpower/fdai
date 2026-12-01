@@ -52,6 +52,7 @@ version = "0.1.0"
 dependencies = [
  "analyzer-edb",
  "serde",
+ "serde_json",
  "syn 2.0.119",
  "tree-sitter",
  "tree-sitter-c-sharp",

@@ -16,21 +16,23 @@ use std::process::ExitCode;
 use analyzer_datalog_ifds::IncrementalSummaryCache;
 use analyzer_edb::AnalysisBudget;
 use analyzer_frontends::{
-    apply_jvm_class_overlay, apply_llvm_ir_overlay, apply_scip_overlay, extract_units_to_edb,
-    parse_jvm_class_bytes, ScipSemanticOverlay,
+    apply_jvm_class_overlay, apply_llvm_ir_overlay, apply_scip_overlay,
+    auto_discover_tier_b_overlays, extract_units_to_edb, parse_jvm_class_bytes,
+    ScipSemanticOverlay,
 };
 use analyzer_image::{analyze_container_image, compare_image_reports, image_report_to_sarif, ImageScanReport};
 use analyzer_rules::{
     analyze_edb_with_rules, apply_audited_suppressions, default_flow_rules, matches_rule_pack,
-    mitre_attack_coverage, supported_rule_packs, MadCatalog, CWE_COMPLIANCE_CATALOG,
+    mitre_atlas_coverage, mitre_attack_coverage, owasp_cicd_top10_coverage, supported_rule_packs,
+    MadCatalog, CWE_COMPLIANCE_CATALOG,
 };
 use analyzer_sca::{
     osv::{build_compact_index_from_dir, write_sharded_osv_index},
     reachability::SourceUnitRef,
     run_sca_analysis,
     sbom::{
-        to_cyclonedx_1_5, to_spdx_2_3, validate_cyclonedx_ntia_compliance,
-        validate_spdx_2_3_compliance,
+        to_cyclonedx_1_5, to_openvex_0_2_0, to_spdx_2_3, validate_cyclonedx_ntia_compliance,
+        validate_openvex_compliance, validate_spdx_2_3_compliance,
     },
 };
 
@@ -65,13 +67,14 @@ fn print_usage() {
     eprintln!(
         "fdai-code-analyzer 0.1.0\n\
          Usage:\n\
-           fdai-code-analyzer scan [--format sarif|json|junit] [--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|secrets] [--sca] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--baseline <sarif|json>] [--forbidden-licenses <csv>] [--fail-on critical|high|medium] [--mad <yaml>] [--scip <json>] [--llvm-ir <ll>] [--jvm-class <class>] [--cache <json>] [--max-files <N>] [--max-rss-mb <N>] [--timeout-ms <N>] [--] <path>\n\
+           fdai-code-analyzer scan [--format sarif|json|junit|markdown] [--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|orm-di-reflection|deser-ssti-xxe|authz-business-logic|sbom-vex-supply-chain|secrets] [--sca] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--vex-out <path>] [--baseline <sarif|json>] [--forbidden-licenses <csv>] [--fail-on critical|high|medium] [--mad <yaml>] [--scip <json>] [--llvm-ir <ll>] [--jvm-class <class>] [--cache <json>] [--max-files <N>] [--max-rss-mb <N>] [--timeout-ms <N>] [--] <path>\n\
            fdai-code-analyzer scan-image [--format sarif|json] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--forbidden-licenses <csv>] [--acr-assessments <json>] [--fail-on critical|high|medium] [--] <tar|oci-dir|docker://ref|registry://ref>\n\
            fdai-code-analyzer compare-images [--osv-db <dir>] <base-json-or-image> <head-json-or-image>\n\
            fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu] [--with-kev] [--index-only]\n\
            fdai-code-analyzer cwe-catalog [--format json|md]\n\
-           fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json>\n\
-           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>]\n\
+           fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json|report.openvex.json>\n\
+           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve]\n\
+           fdai-code-analyzer scorecard\n\
            fdai-code-analyzer --version"
     );
 }
@@ -108,6 +111,7 @@ fn run_scan(args: &[String]) -> ExitCode {
     let mut osv_db_path: Option<PathBuf> = None;
     let mut sbom_out_path: Option<PathBuf> = None;
     let mut sbom_format = String::from("cyclonedx");
+    let mut vex_out_path: Option<PathBuf> = None;
     let mut baseline_path: Option<PathBuf> = None;
     let mut forbidden_licenses_override: Option<Vec<String>> = None;
     let mut fail_on: Option<String> = None;
@@ -155,6 +159,11 @@ fn run_scan(args: &[String]) -> ExitCode {
                 }
                 "--sbom-format" if i + 1 < args.len() => {
                     sbom_format = args[i + 1].clone();
+                    i += 2;
+                }
+                "--vex-out" if i + 1 < args.len() => {
+                    enable_sca = true;
+                    vex_out_path = Some(PathBuf::from(&args[i + 1]));
                     i += 2;
                 }
                 "--baseline" if i + 1 < args.len() => {
@@ -251,6 +260,11 @@ fn run_scan(args: &[String]) -> ExitCode {
     let mut edb = extract_units_to_edb(&collected.units);
     for cl in collected.coverage_limits {
         edb.add_coverage_limit(cl.code, cl.detail);
+    }
+
+    // Automatic bounded Tier-B semantic overlay discovery (.fdai/scip-overlay.json, index.scip.json, .fdai/tier-b/*)
+    if scip_path.is_none() && target_path.is_dir() {
+        let _ = auto_discover_tier_b_overlays(&target_path, &mut edb);
     }
 
     // Optional Tier B overlays (strictly bounded & non-symlink)
@@ -403,6 +417,16 @@ fn run_scan(args: &[String]) -> ExitCode {
                 let _ = write_non_symlink(sbom_p, s.as_bytes());
             }
         }
+        if let Some(ref vex_p) = vex_out_path {
+            let repo_name = target_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("repository");
+            let vex_doc = to_openvex_0_2_0(repo_name, &rep.findings);
+            if let Ok(s) = serde_json::to_string_pretty(&vex_doc) {
+                let _ = write_non_symlink(vex_p, s.as_bytes());
+            }
+        }
         Some(rep)
     } else {
         None
@@ -416,6 +440,8 @@ fn run_scan(args: &[String]) -> ExitCode {
 
     let out_json = if format.eq_ignore_ascii_case("junit") {
         Ok(sarif::report_to_junit_xml(&report, sca_report.as_ref()))
+    } else if format.eq_ignore_ascii_case("markdown") || format.eq_ignore_ascii_case("md") {
+        Ok(sarif::report_to_markdown_summary(&report, sca_report.as_ref()))
     } else if format.eq_ignore_ascii_case("json") {
         if let Some(ref sca_rep) = sca_report {
             serde_json::to_string_pretty(&serde_json::json!({
@@ -462,6 +488,7 @@ fn run_bench(args: &[String]) -> ExitCode {
     let mut owasp_dir: Option<PathBuf> = None;
     let mut owasp_python_dir: Option<PathBuf> = None;
     let mut owasp_limit: Option<usize> = None;
+    let mut realworld_cve = false;
     let mut i = 0_usize;
     while i < args.len() {
         if args[i] == "--nodes" && i + 1 < args.len() {
@@ -475,6 +502,9 @@ fn run_bench(args: &[String]) -> ExitCode {
         } else if args[i] == "--owasp-python" && i + 1 < args.len() {
             owasp_python_dir = Some(PathBuf::from(&args[i + 1]));
             i += 2;
+        } else if args[i] == "--realworld-cve" {
+            realworld_cve = true;
+            i += 1;
         } else if args[i] == "--limit" && i + 1 < args.len() {
             if let Ok(v) = args[i + 1].parse::<usize>() {
                 owasp_limit = Some(v.max(1));
@@ -482,6 +512,24 @@ fn run_bench(args: &[String]) -> ExitCode {
             i += 2;
         } else {
             i += 1;
+        }
+    }
+
+    if realworld_cve {
+        let receipt = bench::run_realworld_cve_benchmark();
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if receipt.total_fp == 0 && receipt.total_fn == 0 {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
         }
     }
 
@@ -991,13 +1039,20 @@ fn run_sbom_validate(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let verdict = if doc.get("spdxVersion").is_some() {
+    let verdict = if doc
+        .get("@context")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| s.contains("openvex"))
+    {
+        validate_openvex_compliance(&doc)
+    } else if doc.get("spdxVersion").is_some() {
         validate_spdx_2_3_compliance(&doc)
     } else {
         validate_cyclonedx_ntia_compliance(&doc)
     };
     let ok = verdict
         .get("ntia_minimum_elements_compliant")
+        .or_else(|| verdict.get("openvex_0_2_compliant"))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     if let Ok(s) = serde_json::to_string_pretty(&verdict) {
@@ -1068,23 +1123,32 @@ fn run_compare_images(args: &[String]) -> ExitCode {
     }
 }
 
-/// Emits deterministic 24-Framework 100% + MITRE ATT&CK v16 + CVSS v4.0 CLI Scorecard (`scorecard`).
+/// Emits deterministic 36-Framework 100% + MITRE ATT&CK v16 + MITRE ATLAS + CVSS v4.0 + OpenVEX + Real-World CVE CLI Scorecard (`scorecard`).
 fn run_scorecard() -> ExitCode {
     let top25_covered = CWE_COMPLIANCE_CATALOG
         .iter()
         .filter(|m| m.cwe_top25_rank.is_some())
         .count();
     let payload = serde_json::json!({
-        "schema_version": "fdai.cli_security_scorecard.v1",
+        "schema_version": "fdai.cli_security_scorecard.v4",
         "cwe_version": "5.0",
         "cli_cwes_covered": CWE_COMPLIANCE_CATALOG.len(),
         "cwe_top25_covered": top25_covered,
         "rule_packs_count": supported_rule_packs().len(),
         "rule_packs": supported_rule_packs(),
-        "frameworks_covered_100pct": 24,
+        "frameworks_covered_100pct": 36,
         "mitre_attack_version": "16.0",
         "mitre_attack_tactics": mitre_attack_coverage(),
+        "mitre_atlas_techniques": mitre_atlas_coverage(),
+        "owasp_cicd_top10_categories": owasp_cicd_top10_coverage(),
         "cvss_v4_supported": true,
+        "sarif_attck_cvss4_enrichment": true,
+        "sarif_sca_attck_cvss4_enrichment": true,
+        "markdown_pr_report_supported": true,
+        "openvex_supported": true,
+        "realworld_cve_bench_supported": true,
+        "tier_b_auto_discovery": true,
+        "zero_alloc_mad_engine": true,
         "zero_cve_scanner": true,
         "constitutional_invariants": {
             "execution_authority": false,

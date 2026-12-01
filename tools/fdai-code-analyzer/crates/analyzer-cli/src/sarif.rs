@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use analyzer_rules::{AnalysisReport, AnalyzerFinding};
+use analyzer_rules::{
+    compute_cvss4_estimate, map_cwe_to_mitre_attack, AnalysisReport, AnalyzerFinding,
+};
 use analyzer_sca::{ScaFinding, ScaReport};
 use serde_json::{json, Value};
 
@@ -115,16 +117,22 @@ fn build_sca_run(sca: &ScaReport) -> Value {
     let rules_json: Vec<Value> = rule_map
         .into_iter()
         .map(|(rule_id, meta)| {
-            let mut tags = vec![String::from("security"), String::from("sca")];
+            let primary_cwe = meta.cwes.first().map_or("CWE-1395", String::as_str);
+            let attck = map_cwe_to_mitre_attack(primary_cwe);
+            let cvss4 = compute_cvss4_estimate(sca_level(meta.severity), primary_cwe);
+            let mut tags = vec![
+                String::from("security"),
+                String::from("sca"),
+                format!(
+                    "external/mitre-attack/{}/{}",
+                    attck.tactic_id.to_ascii_lowercase(),
+                    attck.technique_id.to_ascii_lowercase()
+                ),
+            ];
             for cwe in meta.cwes {
                 tags.push(format!("external/cwe/{}", cwe.to_ascii_lowercase()));
             }
-            let sec_sev = meta.cvss.unwrap_or(match meta.severity {
-                "critical" => 9.5,
-                "high" => 7.8,
-                "medium" => 5.5,
-                _ => 2.5,
-            });
+            let sec_sev = meta.cvss.unwrap_or(cvss4.score);
             json!({
                 "id": rule_id,
                 "name": meta.summary,
@@ -132,7 +140,18 @@ fn build_sca_run(sca: &ScaReport) -> Value {
                 "defaultConfiguration": { "level": sca_level(meta.severity) },
                 "properties": {
                     "tags": tags,
-                    "security-severity": format!("{sec_sev:.1}")
+                    "security-severity": format!("{sec_sev:.1}"),
+                    "mitreAttack": {
+                        "version": "16.0",
+                        "tacticId": attck.tactic_id,
+                        "techniqueId": attck.technique_id,
+                        "techniqueName": attck.technique_name
+                    },
+                    "cvssV4": {
+                        "score": sec_sev,
+                        "rating": cvss4.rating,
+                        "vector": cvss4.vector
+                    }
                 }
             })
         })
@@ -152,6 +171,9 @@ fn build_sca_run(sca: &ScaReport) -> Value {
                 "{}: {} ({}) [{}]{} — {}",
                 f.rule_id, f.package_name, f.installed_version, reach_tag, fix_note, f.summary
             );
+            let primary_cwe = f.cwe_ids.first().map_or("CWE-1395", String::as_str);
+            let attck = map_cwe_to_mitre_attack(primary_cwe);
+            let cvss4 = compute_cvss4_estimate(sca_level(&f.severity), primary_cwe);
             let mut obj = json!({
                 "ruleId": f.rule_id,
                 "level": sca_level(&f.severity),
@@ -166,6 +188,17 @@ fn build_sca_run(sca: &ScaReport) -> Value {
                     "weaknessClass": "vulnerable_dependency",
                     "severity": f.severity,
                     "cvssScore": f.cvss_score,
+                    "mitreAttack": {
+                        "version": "16.0",
+                        "tacticId": attck.tactic_id,
+                        "techniqueId": attck.technique_id,
+                        "techniqueName": attck.technique_name
+                    },
+                    "cvssV4": {
+                        "score": f.cvss_score.unwrap_or(cvss4.score),
+                        "rating": cvss4.rating,
+                        "vector": cvss4.vector
+                    },
                     "packageName": f.package_name,
                     "installedVersion": f.installed_version,
                     "fixedVersion": f.fixed_version,
@@ -174,7 +207,20 @@ fn build_sca_run(sca: &ScaReport) -> Value {
                     "advisoryIds": f.aliases,
                     "cwe": f.cwe_ids,
                     "direct": f.direct,
-                    "codeReachability": reach_tag
+                    "codeReachability": reach_tag,
+                    "kevExploited": f.is_kev,
+                    "epssScore": f.epss_score,
+                    "exploitabilityScore": f.exploitability_score,
+                    "vexStatus": if reach_tag == "reachable" { "affected" } else { "not_affected" },
+                    "priorityTier": if f.is_kev && reach_tag == "reachable" {
+                        "P0-KEV-REACHABLE"
+                    } else if reach_tag == "reachable" {
+                        "P1-REACHABLE"
+                    } else if f.direct {
+                        "P2-DIRECT-UNUSED"
+                    } else {
+                        "P3-TRANSITIVE-UNREACHABLE"
+                    }
                 }
             });
             let cf = build_sca_code_flows(f);
@@ -260,6 +306,8 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
         .map(|(rule_id, (cwe_id, title, severity))| {
             let cwe_num = cwe_id.trim_start_matches("CWE-");
             let help_uri = format!("https://cwe.mitre.org/data/definitions/{cwe_num}.html");
+            let attck = map_cwe_to_mitre_attack(cwe_id);
+            let cvss4 = compute_cvss4_estimate(severity, cwe_id);
             json!({
                 "id": rule_id,
                 "name": title,
@@ -267,8 +315,24 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
                 "helpUri": help_uri,
                 "defaultConfiguration": { "level": severity },
                 "properties": {
-                    "tags": ["security", format!("external/cwe/{}", cwe_id.to_ascii_lowercase())],
-                    "cwe": cwe_id
+                    "tags": [
+                        "security",
+                        format!("external/cwe/{}", cwe_id.to_ascii_lowercase()),
+                        format!("external/mitre-attack/{}/{}", attck.tactic_id.to_ascii_lowercase(), attck.technique_id.to_ascii_lowercase())
+                    ],
+                    "cwe": cwe_id,
+                    "security-severity": format!("{:.1}", cvss4.score),
+                    "mitreAttack": {
+                        "version": "16.0",
+                        "tacticId": attck.tactic_id,
+                        "techniqueId": attck.technique_id,
+                        "techniqueName": attck.technique_name
+                    },
+                    "cvssV4": {
+                        "score": cvss4.score,
+                        "rating": cvss4.rating,
+                        "vector": cvss4.vector
+                    }
                 }
             })
         })
@@ -290,6 +354,8 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
                     }
                 }])
             };
+            let attck = map_cwe_to_mitre_attack(&f.cwe_id);
+            let cvss4 = compute_cvss4_estimate(&f.severity, &f.cwe_id);
             json!({
                 "ruleId": f.rule_id,
                 "level": f.severity,
@@ -314,6 +380,18 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
                     "cwe": f.cwe_id,
                     "owaspTop10": f.owasp_top10,
                     "cweTop25Rank": f.cwe_top25_rank,
+                    "securitySeverity": format!("{:.1}", cvss4.score),
+                    "mitreAttack": {
+                        "version": "16.0",
+                        "tacticId": attck.tactic_id,
+                        "techniqueId": attck.technique_id,
+                        "techniqueName": attck.technique_name
+                    },
+                    "cvssV4": {
+                        "score": cvss4.score,
+                        "rating": cvss4.rating,
+                        "vector": cvss4.vector
+                    },
                     "fixSummary": f.fix_summary,
                     "fixExample": f.fix_example,
                     "hotMonitor": {
@@ -487,4 +565,144 @@ pub fn report_to_junit_xml(report: &AnalysisReport, sca: Option<&ScaReport>) -> 
     }
     xml.push_str("  </testsuite>\n</testsuites>\n");
     xml
+}
+
+/// Serializes SAST + optional SCA findings into a PR-ready Markdown Security Summary
+/// including MITRE ATT&CK v16, CVSS v4.0, remediation guidance, and Fail-Closed `coverage_limits`.
+#[must_use]
+pub fn report_to_markdown_summary(report: &AnalysisReport, sca: Option<&ScaReport>) -> String {
+    use std::fmt::Write as _;
+    let mut md = String::with_capacity(2048);
+    let err_cnt = report.findings.iter().filter(|f| f.severity == "error").count();
+    let warn_cnt = report.findings.iter().filter(|f| f.severity == "warning").count();
+    let sca_cnt = sca.map_or(0, |s| s.findings.len());
+    let _ = writeln!(md, "# FDAI Code Security Summary\n");
+    let _ = writeln!(
+        md,
+        "- **SAST Findings**: `{}` (`error={err_cnt}`, `warning={warn_cnt}`, `suppressed={}`)",
+        report.findings.len(),
+        report.suppressed_findings.len()
+    );
+    let _ = writeln!(md, "- **SCA Findings**: `{sca_cnt}`");
+    let _ = writeln!(
+        md,
+        "- **Graph**: `{}` nodes · `{}` edges · `{}` functions · SMT vetoes: `{}` · elapsed: `{}ms`\n",
+        report.total_nodes,
+        report.total_edges,
+        report.total_functions,
+        report.vetoed_by_smt_count,
+        report.elapsed_ms
+    );
+    if !report.findings.is_empty() {
+        let _ = writeln!(md, "| Rule | CWE | MITRE ATT&CK v16 | CVSS v4.0 | Location | Fix |");
+        let _ = writeln!(md, "|---|---|---|---|---|---|");
+        for f in report.findings.iter().take(100) {
+            let attck = map_cwe_to_mitre_attack(&f.cwe_id);
+            let cvss4 = compute_cvss4_estimate(&f.severity, &f.cwe_id);
+            let fix = if f.fix_summary.is_empty() {
+                "Apply defense-in-depth hardening"
+            } else {
+                f.fix_summary.as_str()
+            };
+            let _ = writeln!(
+                md,
+                "| `{}` | `{}` | `{}/{}` | `{:.1} ({})` | `{}:{}` | {} |",
+                f.rule_id,
+                f.cwe_id,
+                attck.tactic_id,
+                attck.technique_id,
+                cvss4.score,
+                cvss4.rating,
+                f.file,
+                f.line,
+                fix.replace('|', "\\|")
+            );
+        }
+    }
+    if let Some(s) = sca {
+        if !s.findings.is_empty() {
+            let _ = writeln!(md, "\n## SCA Dependency Findings (`{}`)\n", s.findings.len());
+            let _ = writeln!(md, "| Advisory | Package | Severity | Priority / VEX | Reachability | Fix |");
+            let _ = writeln!(md, "|---|---|---|---|---|---|");
+            for f in s.findings.iter().take(100) {
+                let fix = f.fixed_version.as_deref().unwrap_or("review");
+                let reach = f.code_reachability.as_str();
+                let prio = if f.is_kev && reach == "reachable" {
+                    "P0-KEV (affected)"
+                } else if reach == "reachable" {
+                    "P1 (affected)"
+                } else {
+                    "P3 (not_affected)"
+                };
+                let _ = writeln!(
+                    md,
+                    "| `{}` | `{}@{}` | `{}` | `{}` | `{}` | `{}` |",
+                    f.rule_id,
+                    f.package_name,
+                    f.installed_version,
+                    f.severity,
+                    prio,
+                    reach,
+                    fix
+                );
+            }
+        }
+    }
+    if !report.coverage_limits.is_empty() {
+        let _ = writeln!(md, "\n## Fail-Closed Coverage Limits (`{}`)\n", report.coverage_limits.len());
+        for cl in &report.coverage_limits {
+            let _ = writeln!(md, "- `{}`: {}", cl.code, cl.detail);
+        }
+    }
+    md
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use analyzer_datalog_ifds::IncrementalSummaryCache;
+    use analyzer_edb::{AnalysisBudget, Language};
+    use analyzer_frontends::{extract_units_to_edb, SourceUnit};
+    use analyzer_rules::{analyze_edb_with_rules, default_flow_rules, MadCatalog};
+
+    #[test]
+    fn sarif_enriches_rules_and_results_with_mitre_attack_v16_and_cvss4() {
+        let units = vec![SourceUnit {
+            path: String::from("demo_sarif_enrichment.py"),
+            language: Language::Python,
+            content: String::from(
+                "def handler(ckpt):\n    torch.load(ckpt, weights_only=False)\n    query_orders(skip_tenant_filter=True)\n",
+            ),
+        }];
+        let edb = extract_units_to_edb(&units);
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(
+            &edb,
+            &MadCatalog::builtin_default(),
+            &default_flow_rules(),
+            AnalysisBudget::default(),
+            &mut cache,
+        );
+        let sarif = report_to_sarif(&rep);
+        let run0 = &sarif["runs"][0];
+        let rules = run0["tool"]["driver"]["rules"].as_array();
+        assert!(rules.is_some_and(|a| !a.is_empty()), "expected SARIF rules");
+        for r in rules.into_iter().flatten() {
+            let props = &r["properties"];
+            assert!(props["security-severity"].as_str().is_some_and(|s| !s.is_empty()));
+            assert_eq!(props["mitreAttack"]["version"].as_str(), Some("16.0"));
+            assert!(props["cvssV4"]["vector"].as_str().is_some_and(|v| v.starts_with("CVSS:4.0/")));
+        }
+        let results = run0["results"].as_array();
+        assert!(results.is_some_and(|a| !a.is_empty()), "expected SARIF results");
+        for res in results.into_iter().flatten() {
+            let props = &res["properties"];
+            assert_eq!(props["mitreAttack"]["version"].as_str(), Some("16.0"));
+            assert!(props["cvssV4"]["score"].as_f64().is_some_and(|s| s >= 3.0));
+        }
+        let md = report_to_markdown_summary(&rep, None);
+        assert!(md.contains("# FDAI Code Security Summary"));
+        assert!(md.contains("MITRE ATT&CK v16"));
+        assert!(md.contains("CVSS v4.0"));
+    }
 }

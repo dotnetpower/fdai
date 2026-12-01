@@ -1729,6 +1729,152 @@ pub fn extract_units_with_props(
         }
     }
 
+/// Recognizes standard-library and well-known external framework receiver/module qualifiers
+/// so calls like `Vec::new()`, `Command::new()`, `BTreeSet::new()`, `Math.random()`, `JSON.parse()`
+/// are NEVER mis-linked to unrelated repository functions sharing the bare method name (`new`, `get`, `parse`).
+fn is_external_stdlib_qualifier(callee_name: &str) -> bool {
+    let head = callee_name
+        .split("::")
+        .next()
+        .unwrap_or(callee_name)
+        .split('.')
+        .next()
+        .unwrap_or(callee_name);
+    if callee_name.contains("::")
+        && matches!(
+            head,
+            "std"
+                | "core"
+                | "alloc"
+                | "Vec"
+                | "String"
+                | "BTreeMap"
+                | "BTreeSet"
+                | "HashMap"
+                | "HashSet"
+                | "VecDeque"
+                | "Arc"
+                | "Rc"
+                | "Box"
+                | "Cell"
+                | "RefCell"
+                | "Mutex"
+                | "RwLock"
+                | "OnceLock"
+                | "LazyLock"
+                | "Cow"
+                | "Path"
+                | "PathBuf"
+                | "Command"
+                | "File"
+                | "OpenOptions"
+                | "Instant"
+                | "Duration"
+                | "SystemTime"
+                | "Regex"
+                | "Router"
+                | "Sse"
+                | "HeaderMap"
+                | "HeaderValue"
+                | "StatusCode"
+                | "HttpConnector"
+                | "TokioExecutor"
+                | "Client"
+                | "Builder"
+                | "fs"
+                | "io"
+                | "env"
+                | "fmt"
+                | "mem"
+                | "ptr"
+                | "slice"
+                | "str"
+                | "thread"
+                | "sync"
+                | "time"
+                | "net"
+                | "process"
+                | "serde_json"
+                | "tokio"
+                | "axum"
+                | "hyper"
+                | "reqwest"
+                | "sqlx"
+                | "syn"
+                | "chrono"
+                | "uuid"
+        )
+    {
+        return true;
+    }
+    if callee_name.contains('.')
+        && matches!(
+            head,
+            "Math"
+                | "Object"
+                | "Array"
+                | "JSON"
+                | "Promise"
+                | "Date"
+                | "RegExp"
+                | "Number"
+                | "String"
+                | "Boolean"
+                | "Symbol"
+                | "Reflect"
+                | "Intl"
+                | "URL"
+                | "URLSearchParams"
+                | "Map"
+                | "Set"
+                | "WeakMap"
+                | "WeakSet"
+                | "console"
+                | "document"
+                | "window"
+                | "navigator"
+                | "location"
+                | "localStorage"
+                | "sessionStorage"
+                | "crypto"
+                | "process"
+                | "Buffer"
+                | "os"
+                | "sys"
+                | "re"
+                | "json"
+                | "subprocess"
+                | "hashlib"
+                | "hmac"
+                | "secrets"
+                | "random"
+                | "pathlib"
+                | "shutil"
+                | "urllib"
+                | "http"
+                | "fmt"
+                | "exec"
+                | "filepath"
+                | "strings"
+                | "strconv"
+                | "Files"
+                | "Paths"
+                | "Arrays"
+                | "Collections"
+                | "Objects"
+                | "System"
+                | "Runtime"
+        )
+    {
+        return true;
+    }
+    false
+}
+
+fn dir_of_path(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(d, _)| d)
+}
+
     // Pass 2: Resolve cross-file interprocedural calls (`ArgToParam` & `ReturnToCall`).
     for pc in pending_calls {
         let bare = pc
@@ -1738,17 +1884,55 @@ pub fn extract_units_with_props(
             .unwrap_or(&pc.callee_name)
             .to_owned();
 
-        let caller_file_id = edb
+        let (caller_file_id, caller_lang) = edb
             .nodes
             .get(pc.call_node_id as usize)
-            .map(|n| n.span.file_id);
+            .map(|n| (Some(n.span.file_id), Some(n.language)))
+            .unwrap_or((None, None));
+        let caller_dir = caller_file_id
+            .map(|fid| dir_of_path(edb.sym(fid)).to_owned())
+            .unwrap_or_default();
 
         let mut matched_indices: Vec<usize> = if let Some(&q_idx) = fn_by_qual.get(&pc.callee_name) {
             vec![q_idx]
+        } else if is_external_stdlib_qualifier(&pc.callee_name) {
+            Vec::new()
+        } else if pc.callee_name.contains("::") {
+            // Type/module-qualified Rust/C++ call (`Foo::bar`): match only suffix-compatible qualified targets,
+            // never mis-link `ExternalType::new()` to an unrelated `OtherType::new()`.
+            let suffix = format!("::{}", pc.callee_name);
+            let mut qual_hits: Vec<usize> = fn_by_qual
+                .iter()
+                .filter(|(k, _)| k.as_str() == pc.callee_name.as_str() || k.ends_with(&suffix))
+                .map(|(_, &idx)| idx)
+                .collect();
+            if qual_hits.is_empty() && (pc.callee_name.starts_with("self::") || pc.callee_name.starts_with("Self::")) {
+                if let Some(list) = fn_by_bare.get(&bare) {
+                    qual_hits = list
+                        .iter()
+                        .copied()
+                        .filter(|&fi| {
+                            edb.functions.get(fi).is_some_and(|fm| {
+                                Some(fm.file_id) == caller_file_id && Some(fm.language) == caller_lang
+                            })
+                        })
+                        .collect();
+                }
+            }
+            qual_hits
         } else if let Some(list) = fn_by_bare.get(&bare) {
-            // Lexical scope preference: if an inner/same-file function matches `bare`,
-            // prefer same-file definitions over unrelated helpers with the same method name!
-            let same_file: Vec<usize> = list
+            // 1. Strict language scoping (never link Rust call to JS/Python helper of same name!)
+            let same_lang: Vec<usize> = list
+                .iter()
+                .copied()
+                .filter(|&fi| {
+                    edb.functions
+                        .get(fi)
+                        .is_some_and(|fm| caller_lang.is_none_or(|l| fm.language == l))
+                })
+                .collect();
+            // 2. Lexical same-file preference
+            let same_file: Vec<usize> = same_lang
                 .iter()
                 .copied()
                 .filter(|&fi| {
@@ -1757,10 +1941,45 @@ pub fn extract_units_with_props(
                         .is_some_and(|fm| Some(fm.file_id) == caller_file_id)
                 })
                 .collect();
-            if !same_file.is_empty() {
+            let scoped = if !same_file.is_empty() {
                 same_file
             } else {
-                list.clone()
+                // 3. Same-directory / module locality preference
+                let same_dir: Vec<usize> = same_lang
+                    .iter()
+                    .copied()
+                    .filter(|&fi| {
+                        edb.functions
+                            .get(fi)
+                            .is_some_and(|fm| !caller_dir.is_empty() && dir_of_path(edb.sym(fm.file_id)) == caller_dir)
+                    })
+                    .collect();
+                if !same_dir.is_empty() {
+                    same_dir
+                } else {
+                    same_lang
+                }
+            };
+            // 4. Arity compatibility disambiguation when multiple candidates remain
+            if scoped.len() > 1 {
+                let arity = pc.arg_nodes.len();
+                let arity_matched: Vec<usize> = scoped
+                    .iter()
+                    .copied()
+                    .filter(|&fi| {
+                        edb.functions.get(fi).is_some_and(|fm| {
+                            let p = fm.param_node_ids.len();
+                            p == arity || (pc.callee_name.contains('.') && p + 1 == arity)
+                        })
+                    })
+                    .collect();
+                if !arity_matched.is_empty() {
+                    arity_matched
+                } else {
+                    scoped
+                }
+            } else {
+                scoped
             }
         } else {
             Vec::new()

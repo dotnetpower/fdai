@@ -13,9 +13,10 @@ pub mod treesitter_ast;
 
 pub use tier_a_polyglot::{extract_units_to_edb, extract_units_with_props, SourceUnit};
 pub use tier_b_overlay::{
-    apply_jvm_class_overlay, apply_llvm_ir_overlay, apply_scip_overlay, decode_jvm_bytecode_ops,
-    parse_dotnet_pe_metadata, parse_jvm_class_bytes, DotNetMetadataSummary, JvmBytecodeOp,
-    JvmClassSummary, ScipResolvedCall, ScipSemanticOverlay, ScipTypeEntry,
+    apply_jvm_class_overlay, apply_llvm_ir_overlay, apply_scip_overlay,
+    auto_discover_tier_b_overlays, decode_jvm_bytecode_ops, parse_dotnet_pe_metadata,
+    parse_jvm_class_bytes, DotNetMetadataSummary, JvmBytecodeOp, JvmClassSummary, ScipResolvedCall,
+    ScipSemanticOverlay, ScipTypeEntry,
 };
 
 #[cfg(test)]
@@ -175,5 +176,54 @@ mod tests {
                 edb.sym(n.code_snippet).len()
             );
         }
+    }
+
+    #[test]
+    fn wave21_callgraph_stdlib_exempt_impl_qual_and_tier_b_auto_discovery() {
+        let units = vec![
+            SourceUnit {
+                path: String::from("src/a.rs"),
+                language: Language::Rust,
+                content: String::from(
+                    "pub struct Alpha;\nimpl Alpha { pub fn new() -> Self { Alpha } }\n\
+                     pub fn make() { let _v: Vec<u8> = Vec::new(); let _a = Alpha::new(); }\n",
+                ),
+            },
+            SourceUnit {
+                path: String::from("src/b.rs"),
+                language: Language::Rust,
+                content: String::from(
+                    "pub struct Beta;\nimpl Beta { pub fn new() -> Self { Beta } }\n",
+                ),
+            },
+        ];
+        let mut edb = extract_units_to_edb(&units);
+        assert!(
+            !edb.coverage_limits
+                .iter()
+                .any(|c| c.code == "frontend.ambiguous_dispatch"),
+            "Vec::new and Alpha::new should resolve without ambiguous_dispatch: {:?}",
+            edb.coverage_limits
+        );
+        // Verify Tier-B SCIP auto-discovery from isolated temp dir
+        let tmp = std::env::temp_dir().join(format!("fdai_tierb_auto_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(std::fs::create_dir_all(tmp.join(".fdai")).is_ok());
+        let overlay = ScipSemanticOverlay {
+            producer: String::from("rust-analyzer-scip"),
+            types: vec![ScipTypeEntry {
+                symbol_qual_name: String::from("src/a.rs::make"),
+                type_name: String::from("AlphaService"),
+                super_types: vec![String::from("ServiceTrait")],
+            }],
+            resolved_calls: Vec::new(),
+        };
+        if let Ok(raw) = serde_json::to_string(&overlay) {
+            let _ = std::fs::write(tmp.join(".fdai/scip-overlay.json"), raw);
+        }
+        let applied = auto_discover_tier_b_overlays(&tmp, &mut edb);
+        assert!(applied >= 1, "expected Tier-B SCIP overlay auto-discovery to apply >= 1 fact");
+        assert!(edb.type_facts.iter().any(|t| t.tier == SemanticTier::TierBScip));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
