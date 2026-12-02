@@ -15,6 +15,27 @@ use analyzer_frontends::SourceUnit;
 use serde::{Deserialize, Serialize};
 
 const MANIFEST_FILENAME: &str = "edb-incremental-manifest.v1.json";
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB bounded manifest cap (RT-ML-18)
+const CACHE_ENGINE_SALT: &str = "fdai-analyzer-v7-core2";
+
+fn salted_unit_digest(path: &str, content: &str) -> String {
+    let mut buf = Vec::with_capacity(CACHE_ENGINE_SALT.len() + path.len() + content.len() + 2);
+    buf.extend_from_slice(CACHE_ENGINE_SALT.as_bytes());
+    buf.push(b'|');
+    buf.extend_from_slice(path.as_bytes());
+    buf.push(b'|');
+    buf.extend_from_slice(content.as_bytes());
+    sha256_hex(&buf)
+}
+
+fn load_bounded_manifest(manifest_path: &Path) -> IncrementalManifest {
+    fs::symlink_metadata(manifest_path)
+        .ok()
+        .filter(|m| !m.file_type().is_symlink() && m.is_file() && m.len() <= MAX_MANIFEST_BYTES)
+        .and_then(|_| fs::read(manifest_path).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct IncrementalCacheStats {
@@ -40,12 +61,7 @@ pub fn load_or_update_incremental_cache(
     units: &[SourceUnit],
 ) -> IncrementalCacheStats {
     let manifest_path = cache_dir.join(MANIFEST_FILENAME);
-    let prev: IncrementalManifest = fs::symlink_metadata(&manifest_path)
-        .ok()
-        .filter(|m| !m.file_type().is_symlink() && m.is_file())
-        .and_then(|_| fs::read(&manifest_path).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let prev = load_bounded_manifest(&manifest_path);
 
     let mut next_digests: BTreeMap<String, String> = BTreeMap::new();
     let mut cache_hits = 0_usize;
@@ -53,7 +69,7 @@ pub fn load_or_update_incremental_cache(
     let mut saved_bytes = 0_usize;
 
     for u in units {
-        let dig = sha256_hex(u.content.as_bytes());
+        let dig = salted_unit_digest(&u.path, &u.content);
         if prev.file_digests.get(&u.path).is_some_and(|p| p == &dig) {
             cache_hits += 1;
             saved_bytes = saved_bytes.saturating_add(u.content.len());
@@ -98,17 +114,12 @@ pub fn load_or_update_incremental_cache(
 #[must_use]
 pub fn filter_dirty_units<'a>(cache_dir: &Path, units: &'a [SourceUnit]) -> Vec<&'a SourceUnit> {
     let manifest_path = cache_dir.join(MANIFEST_FILENAME);
-    let prev: IncrementalManifest = fs::symlink_metadata(&manifest_path)
-        .ok()
-        .filter(|m| !m.file_type().is_symlink() && m.is_file())
-        .and_then(|_| fs::read(&manifest_path).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let prev = load_bounded_manifest(&manifest_path);
 
     units
         .iter()
         .filter(|u| {
-            let dig = sha256_hex(u.content.as_bytes());
+            let dig = salted_unit_digest(&u.path, &u.content);
             prev.file_digests.get(&u.path).is_none_or(|p| p != &dig)
         })
         .collect()

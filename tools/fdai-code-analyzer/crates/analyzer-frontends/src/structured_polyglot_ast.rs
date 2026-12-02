@@ -394,9 +394,10 @@ fn extract_four_new_languages(
                     span,
                     trimmed,
                 );
-                // Check safe sanitizers for Kotlin/PHP/Ruby/Swift
+                // Check safe sanitizers for Kotlin/PHP/Ruby/Swift across all 7 domains
+                let short_low = short.to_ascii_lowercase();
                 let is_san = matches!(
-                    short.to_ascii_lowercase().as_str(),
+                    short_low.as_str(),
                     "htmlspecialchars"
                         | "escapeshellarg"
                         | "prepare"
@@ -404,9 +405,13 @@ fn extract_four_new_languages(
                         | "to_i"
                         | "intval"
                         | "sanitize"
+                        | "json_decode"
+                        | "is_safe_url"
+                        | "urlencode"
+                        | "validate_url"
                 );
                 if is_san {
-                    let syms: Vec<_> = ["sql", "cmd", "xss", "path"]
+                    let syms: Vec<_> = ["sql", "cmd", "xss", "path", "ssrf", "deser", "redirect"]
                         .iter()
                         .map(|dom| edb.intern(dom))
                         .collect();

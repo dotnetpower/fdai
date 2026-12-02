@@ -30,7 +30,10 @@ pub struct FdqlRule {
     /// Structural metavariable patterns (`$VAR`, `...`) — all must match unless `pattern_either` is used.
     #[serde(default)]
     pub patterns: Vec<String>,
-    /// Negative patterns that suppress match when present on the same AST snippet.
+    /// Alternative OR patterns — any one match satisfies the rule when non-empty.
+    #[serde(default)]
+    pub pattern_either: Vec<String>,
+    /// Negative patterns that suppress match when present on the same AST snippet (with comments stripped).
     #[serde(default)]
     pub pattern_not: Vec<String>,
     /// Optional fix template supporting `$METAVAR` interpolation.
@@ -56,6 +59,52 @@ pub struct WcojRelationalHit {
     pub sink_node_id: u32,
     pub derived_facts: usize,
     pub iterations: usize,
+}
+
+/// Strips inline comments (`/* ... */`, `// ...`, `# ...`) outside string literals so attackers
+/// cannot spoof `pattern_not` guards with comments like `/* parameterized */` or `# allowlist`.
+#[must_use]
+fn strip_inline_comments(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0_usize;
+    let mut in_sq = false;
+    let mut in_dq = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' && !in_dq && (i == 0 || bytes[i - 1] != b'\\') {
+            in_sq = !in_sq;
+            out.push('\'');
+            i += 1;
+            continue;
+        }
+        if b == b'"' && !in_sq && (i == 0 || bytes[i - 1] != b'\\') {
+            in_dq = !in_dq;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if !in_sq && !in_dq {
+            if bytes[i..].starts_with(b"/*") {
+                if let Some(end) = src[i + 2..].find("*/") {
+                    i += 2 + end + 2;
+                    out.push(' ');
+                    continue;
+                }
+                break;
+            }
+            if bytes[i..].starts_with(b"//") || b == b'#' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        let ch = src[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn normalize_code_spacing(s: &str) -> String {
@@ -238,14 +287,33 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
     let mut anchor_map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut unanchored: Vec<usize> = Vec::new();
     for (idx, r) in rules.iter().enumerate() {
-        let anchor = r
-            .patterns
-            .first()
-            .map(|p| extract_anchor(p))
-            .unwrap_or_default();
-        if anchor.len() >= 4 {
-            anchor_map.entry(anchor).or_default().push(idx);
-        } else {
+        let mut anchored = false;
+        if let Some(first_p) = r.patterns.first() {
+            let anchor = extract_anchor(first_p);
+            if anchor.len() >= 4 {
+                anchor_map.entry(anchor).or_default().push(idx);
+                anchored = true;
+            }
+        } else if !r.pattern_either.is_empty() {
+            let mut all_ok = true;
+            let mut anchors = Vec::new();
+            for ep in &r.pattern_either {
+                let a = extract_anchor(ep);
+                if a.len() >= 4 {
+                    anchors.push(a);
+                } else {
+                    all_ok = false;
+                    break;
+                }
+            }
+            if all_ok && !anchors.is_empty() {
+                for a in anchors {
+                    anchor_map.entry(a).or_default().push(idx);
+                }
+                anchored = true;
+            }
+        }
+        if !anchored {
             unanchored.push(idx);
         }
     }
@@ -269,9 +337,6 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
             continue;
         }
         let low = snip.to_ascii_lowercase();
-        if low.contains("fdai-ql/") || low.contains("contains(\"") {
-            continue;
-        }
         let lang_str = node.language.as_str();
 
         // Collect candidate rule indices via tokenized anchor lookup.
@@ -297,6 +362,9 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
         cand_indices.sort_unstable();
         cand_indices.dedup();
 
+        // Strip inline comments once per matched candidate node so attackers cannot spoof `pattern_not`.
+        let code_no_comments = strip_inline_comments(snip);
+
         for ridx in cand_indices {
             let rule = &rules[ridx];
             if !rule.languages.is_empty()
@@ -307,20 +375,31 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
             {
                 continue;
             }
-            if rule.patterns.is_empty() {
+            if rule.patterns.is_empty() && rule.pattern_either.is_empty() {
                 continue;
             }
             let mut bindings = BTreeMap::new();
-            let all_pos = rule
-                .patterns
-                .iter()
-                .all(|p| match_metavar_pattern(p, snip, &mut bindings));
-            if !all_pos {
+            let pos_ok = if !rule.patterns.is_empty() {
+                rule.patterns
+                    .iter()
+                    .all(|p| match_metavar_pattern(p, &code_no_comments, &mut bindings))
+            } else {
+                rule.pattern_either.iter().any(|p| {
+                    let mut trial = BTreeMap::new();
+                    if match_metavar_pattern(p, &code_no_comments, &mut trial) {
+                        bindings = trial;
+                        true
+                    } else {
+                        false
+                    }
+                })
+            };
+            if !pos_ok {
                 continue;
             }
             let any_neg = rule.pattern_not.iter().any(|np| {
                 let mut nb = BTreeMap::new();
-                match_metavar_pattern(np, snip, &mut nb)
+                match_metavar_pattern(np, &code_no_comments, &mut nb)
             });
             if any_neg {
                 continue;
@@ -503,7 +582,7 @@ pub fn parse_fdql_or_semgrep_rules(raw_text: &str) -> Vec<FdqlRule> {
         }
         if let Some(rest) = line.strip_prefix("- id:") {
             if let Some(prev) = current.take() {
-                if !prev.id.is_empty() && !prev.patterns.is_empty() {
+                if !prev.id.is_empty() && (!prev.patterns.is_empty() || !prev.pattern_either.is_empty()) {
                     rules.push(prev);
                 }
             }
@@ -526,6 +605,14 @@ pub fn parse_fdql_or_semgrep_rules(raw_text: &str) -> Vec<FdqlRule> {
             let p = clean_val(rest);
             if !p.is_empty() {
                 cur.patterns.push(p);
+            }
+        } else if let Some(rest) = line
+            .strip_prefix("pattern-either:")
+            .or_else(|| line.strip_prefix("- pattern-either:"))
+        {
+            let p = clean_val(rest);
+            if !p.is_empty() {
+                cur.pattern_either.push(p);
             }
         } else if let Some(rest) = line
             .strip_prefix("pattern-not:")
@@ -558,7 +645,7 @@ pub fn parse_fdql_or_semgrep_rules(raw_text: &str) -> Vec<FdqlRule> {
         }
     }
     if let Some(last) = current {
-        if !last.id.is_empty() && !last.patterns.is_empty() {
+        if !last.id.is_empty() && (!last.patterns.is_empty() || !last.pattern_either.is_empty()) {
             rules.push(last);
         }
     }
@@ -687,6 +774,7 @@ pub fn builtin_fdql_enterprise_ruleset() -> Vec<FdqlRule> {
                 title: format!("[{eco_slug}] {title}"),
                 languages: vec![eco_lang.to_owned()],
                 patterns: vec![pat.to_owned()],
+                pattern_either: Vec::new(),
                 pattern_not: vec![neg.to_owned()],
                 fix_template: Some(fix.to_owned()),
             });

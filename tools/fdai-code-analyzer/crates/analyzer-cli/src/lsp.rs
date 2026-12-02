@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read, Write};
 
 use analyzer_datalog_ifds::IncrementalSummaryCache;
@@ -17,7 +18,16 @@ use serde_json::{json, Value};
 
 use crate::autofix::propose_single_line_fix;
 
-const MAX_LSP_FRAME_BYTES: usize = 4 * 1024 * 1024; // 4 MiB anti-DoS cap
+const MAX_LSP_FRAME_BYTES: usize = 4 * 1024 * 1024; // 4 MiB anti-DoS frame cap
+const MAX_LSP_HEADER_LINE_BYTES: usize = 8 * 1024; // 8 KiB anti-OOM header-line cap (RT-ML-02)
+const MAX_LSP_DOC_BYTES: usize = 1024 * 1024; // 1 MiB per-document analysis cap
+const MAX_OPEN_LSP_DOCS: usize = 256;
+
+/// Stateful bounded open-document buffer backing standard LSP `codeAction` & `didClose` (`RT-ML-13`).
+#[derive(Clone, Debug, Default)]
+pub struct LspServerState {
+    pub documents: BTreeMap<String, String>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LspDiagnosticItem {
@@ -29,6 +39,9 @@ pub struct LspDiagnosticItem {
 }
 
 fn analyze_document_to_lsp_diagnostics(uri: &str, text: &str) -> Vec<Value> {
+    if text.len() > MAX_LSP_DOC_BYTES {
+        return Vec::new();
+    }
     let path_str = uri.strip_prefix("file://").unwrap_or(uri);
     let Some(lang) = Language::from_path(path_str) else {
         return Vec::new();
@@ -42,17 +55,25 @@ fn analyze_document_to_lsp_diagnostics(uri: &str, text: &str) -> Vec<Value> {
     let mad = MadCatalog::builtin_default();
     let rules = default_flow_rules();
     let mut cache = IncrementalSummaryCache::new();
-    let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+    let budget = AnalysisBudget {
+        timeout_ms: 2_000,
+        ..AnalysisBudget::default()
+    };
+    let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+    let lines: Vec<&str> = text.lines().collect();
 
     rep.findings
         .into_iter()
         .map(|f| {
             let line0 = f.line.saturating_sub(1);
+            let line_txt = lines.get(line0 as usize).copied().unwrap_or("");
+            let line_utf16_len = line_txt.encode_utf16().count();
+            let start_char = (f.col.saturating_sub(1) as usize).min(line_utf16_len);
             let sev = if f.severity == "error" { 1 } else { 2 };
             json!({
                 "range": {
-                    "start": { "line": line0, "character": f.col.saturating_sub(1) },
-                    "end": { "line": line0, "character": f.col.saturating_add(40) }
+                    "start": { "line": line0, "character": start_char },
+                    "end": { "line": line0, "character": line_utf16_len.max(start_char) }
                 },
                 "severity": sev,
                 "code": f.rule_id,
@@ -63,14 +84,34 @@ fn analyze_document_to_lsp_diagnostics(uri: &str, text: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Processes a single JSON-RPC 2.0 LSP message payload and returns an optional response/notification JSON.
+/// Processes a single JSON-RPC 2.0 LSP message statelessly (convenience wrapper over `LspServerState`).
 #[must_use]
 pub fn handle_lsp_jsonrpc_message(payload: &str) -> Option<String> {
+    let mut state = LspServerState::default();
+    handle_lsp_jsonrpc_with_state(payload, &mut state)
+}
+
+/// Processes a single JSON-RPC 2.0 LSP message against the stateful open-document store (`RT-ML-13`, `RT-ML-22`).
+#[must_use]
+pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) -> Option<String> {
     let clean = payload.trim();
     if clean.is_empty() {
         return None;
     }
-    let msg: Value = serde_json::from_str(clean).ok()?;
+    let msg: Value = match serde_json::from_str(clean) {
+        Ok(v) => v,
+        Err(_) => {
+            let err = json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {
+                    "code": -32700,
+                    "message": "Parse error: invalid JSON-RPC payload"
+                }
+            });
+            return serde_json::to_string(&err).ok();
+        }
+    };
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let id = msg.get("id").cloned();
 
@@ -104,6 +145,9 @@ pub fn handle_lsp_jsonrpc_message(payload: &str) -> Option<String> {
             let td = msg.pointer("/params/textDocument")?;
             let uri = td.get("uri").and_then(Value::as_str)?;
             let text = td.get("text").and_then(Value::as_str).unwrap_or("");
+            if text.len() <= MAX_LSP_DOC_BYTES && state.documents.len() < MAX_OPEN_LSP_DOCS {
+                state.documents.insert(uri.to_owned(), text.to_owned());
+            }
             let diags = analyze_document_to_lsp_diagnostics(uri, text);
             let notif = json!({
                 "jsonrpc": "2.0",
@@ -121,6 +165,9 @@ pub fn handle_lsp_jsonrpc_message(payload: &str) -> Option<String> {
                 .pointer("/params/contentChanges/0/text")
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            if text.len() <= MAX_LSP_DOC_BYTES {
+                state.documents.insert(uri.to_owned(), text.to_owned());
+            }
             let diags = analyze_document_to_lsp_diagnostics(uri, text);
             let notif = json!({
                 "jsonrpc": "2.0",
@@ -134,8 +181,16 @@ pub fn handle_lsp_jsonrpc_message(payload: &str) -> Option<String> {
         }
         "textDocument/didSave" => {
             let uri = msg.pointer("/params/textDocument/uri").and_then(Value::as_str)?;
-            let text = msg.pointer("/params/text").and_then(Value::as_str).unwrap_or("");
-            let diags = analyze_document_to_lsp_diagnostics(uri, text);
+            let text = msg
+                .pointer("/params/text")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+                .or_else(|| state.documents.get(uri).cloned())
+                .unwrap_or_default();
+            if text.len() <= MAX_LSP_DOC_BYTES {
+                state.documents.insert(uri.to_owned(), text.clone());
+            }
+            let diags = analyze_document_to_lsp_diagnostics(uri, &text);
             let notif = json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/publishDiagnostics",
@@ -145,6 +200,21 @@ pub fn handle_lsp_jsonrpc_message(payload: &str) -> Option<String> {
                 }
             });
             serde_json::to_string(&notif).ok()
+        }
+        "textDocument/didClose" => {
+            if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) {
+                state.documents.remove(uri);
+                let notif = json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/publishDiagnostics",
+                    "params": {
+                        "uri": uri,
+                        "diagnostics": []
+                    }
+                });
+                return serde_json::to_string(&notif).ok();
+            }
+            None
         }
         "textDocument/codeAction" => {
             let uri = msg.pointer("/params/textDocument/uri").and_then(Value::as_str).unwrap_or("");
@@ -156,11 +226,20 @@ pub fn handle_lsp_jsonrpc_message(payload: &str) -> Option<String> {
                 .pointer("/params/context/diagnostics/0/code")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let source_line = msg
-                .pointer("/params/context/sourceLine")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let actions = if let Some(fixed) = propose_single_line_fix(rule_id, source_line) {
+            // Resolve source line from stateful open-document store first (standard LSP), fallback to optional context.sourceLine.
+            let stored_line = state
+                .documents
+                .get(uri)
+                .and_then(|doc| doc.lines().nth(line as usize))
+                .map(ToOwned::to_owned);
+            let source_line = stored_line.unwrap_or_else(|| {
+                msg.pointer("/params/context/sourceLine")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned()
+            });
+            let end_utf16 = source_line.encode_utf16().count();
+            let actions = if let Some(fixed) = propose_single_line_fix(rule_id, &source_line) {
                 vec![json!({
                     "title": format!("FDAI Quick-Fix ({rule_id})"),
                     "kind": "quickfix",
@@ -169,7 +248,7 @@ pub fn handle_lsp_jsonrpc_message(payload: &str) -> Option<String> {
                             uri: [{
                                 "range": {
                                     "start": { "line": line, "character": 0 },
-                                    "end": { "line": line, "character": source_line.len() }
+                                    "end": { "line": line, "character": end_utf16 }
                                 },
                                 "newText": fixed
                             }]
@@ -190,22 +269,49 @@ pub fn handle_lsp_jsonrpc_message(payload: &str) -> Option<String> {
     }
 }
 
+/// Reads a single LSP header line up to `MAX_LSP_HEADER_LINE_BYTES` to prevent unbounded OOM DoS (`RT-ML-02`).
+fn read_bounded_header_line<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
+    let mut buf = Vec::with_capacity(64);
+    let mut byte = [0_u8; 1];
+    loop {
+        match reader.read(&mut byte)? {
+            0 => {
+                if buf.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            _ => {
+                buf.push(byte[0]);
+                if byte[0] == b'\n' {
+                    break;
+                }
+                if buf.len() > MAX_LSP_HEADER_LINE_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "LSP header line exceeded MAX_LSP_HEADER_LINE_BYTES",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
 /// Runs the blocking `Content-Length` JSON-RPC 2.0 LSP event loop over stdin/stdout.
 pub fn run_lsp_stdio_server() -> io::Result<()> {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut reader = stdin.lock();
     let mut writer = stdout.lock();
+    let mut state = LspServerState::default();
 
     loop {
         let mut content_len: Option<usize> = None;
-        let mut header_line = String::new();
         loop {
-            header_line.clear();
-            let n = reader.read_line(&mut header_line)?;
-            if n == 0 {
+            let Some(header_line) = read_bounded_header_line(&mut reader)? else {
                 return Ok(());
-            }
+            };
             let t = header_line.trim();
             if t.is_empty() {
                 break;
@@ -228,7 +334,7 @@ pub fn run_lsp_stdio_server() -> io::Result<()> {
         if payload.contains("\"method\":\"exit\"") || payload.contains("\"method\": \"exit\"") {
             return Ok(());
         }
-        if let Some(resp) = handle_lsp_jsonrpc_message(&payload) {
+        if let Some(resp) = handle_lsp_jsonrpc_with_state(&payload, &mut state) {
             write!(writer, "Content-Length: {}\r\n\r\n{}", resp.len(), resp)?;
             writer.flush()?;
         }
@@ -241,20 +347,31 @@ mod tests {
 
     #[test]
     fn lsp_handles_initialize_did_open_diagnostics_code_action_and_shutdown() {
+        let mut state = LspServerState::default();
         let init_req = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
-        let init_resp = handle_lsp_jsonrpc_message(init_req).unwrap_or_default();
+        let init_resp = handle_lsp_jsonrpc_with_state(init_req, &mut state).unwrap_or_default();
         assert!(init_resp.contains("fdai-code-analyzer-lsp"));
         assert!(init_resp.contains("\"codeActionProvider\":true"));
 
-        let open_notif = r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///app/db.py","languageId":"python","version":1,"text":"def c():\n    return connect('host=db.prod.internal sslmode=disable')\n"}}}"#;
-        let diag_resp = handle_lsp_jsonrpc_message(open_notif).unwrap_or_default();
+        let open_notif = r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///app/db.py","languageId":"python","version":1,"text":"def c():\n    return connect('host=db.prod.internal sslmode=disable') # 한글\n"}}}"#;
+        let diag_resp = handle_lsp_jsonrpc_with_state(open_notif, &mut state).unwrap_or_default();
         assert!(diag_resp.contains("textDocument/publishDiagnostics"));
         assert!(diag_resp.contains("fdai-ql/db-postgres-sslmode-disable"));
 
-        let ca_req = r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///app/db.py"},"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":50}},"context":{"diagnostics":[{"code":"fdai-ql/db-postgres-sslmode-disable"}],"sourceLine":"    return connect('host=db.prod.internal sslmode=disable')"}}}"#;
-        let ca_resp = handle_lsp_jsonrpc_message(ca_req).unwrap_or_default();
+        // Standard LSP codeAction WITHOUT non-standard sourceLine resolves from stateful buffer!
+        let ca_req = r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///app/db.py"},"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":50}},"context":{"diagnostics":[{"code":"fdai-ql/db-postgres-sslmode-disable"}]}}}"#;
+        let ca_resp = handle_lsp_jsonrpc_with_state(ca_req, &mut state).unwrap_or_default();
         assert!(ca_resp.contains("sslmode=verify-full"));
 
+        // didClose evicts document from memory and clears diagnostics
+        let close_notif = r#"{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///app/db.py"}}}"#;
+        let close_resp = handle_lsp_jsonrpc_with_state(close_notif, &mut state).unwrap_or_default();
+        assert!(close_resp.contains("\"diagnostics\":[]"));
+        assert!(!state.documents.contains_key("file:///app/db.py"));
+
+        // Malformed JSON returns JSON-RPC -32700 parse error
+        let bad = handle_lsp_jsonrpc_with_state("{invalid", &mut state).unwrap_or_default();
+        assert!(bad.contains("-32700"));
         assert!(handle_lsp_jsonrpc_message("   ").is_none());
     }
 }

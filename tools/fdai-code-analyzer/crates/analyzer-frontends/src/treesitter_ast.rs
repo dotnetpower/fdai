@@ -70,9 +70,35 @@ fn normalize_c_preprocessor_macros(src: &str) -> std::borrow::Cow<'_, str> {
         return std::borrow::Cow::Borrowed(src);
     }
     let mut out = String::with_capacity(src.len());
+    let mut in_cpp_extern_guard = false;
     for line in src.split_inclusive('\n') {
         let has_nl = line.ends_with('\n');
         let body = line.strip_suffix('\n').unwrap_or(line);
+        let trimmed = body.trim();
+        if trimmed.starts_with("#ifdef __cplusplus") {
+            in_cpp_extern_guard = true;
+            out.push_str(body);
+            if has_nl {
+                out.push('\n');
+            }
+            continue;
+        }
+        if in_cpp_extern_guard && trimmed.starts_with("#endif") {
+            in_cpp_extern_guard = false;
+            out.push_str(body);
+            if has_nl {
+                out.push('\n');
+            }
+            continue;
+        }
+        if in_cpp_extern_guard && (trimmed == "extern \"C\"" || trimmed == "extern \"C\" {" || trimmed == "{" || trimmed == "}") {
+            // Blank balanced C++ extern "C" brace wrappers while keeping exact 1:1 line count.
+            out.push(' ');
+            if has_nl {
+                out.push('\n');
+            }
+            continue;
+        }
         let mut s = body
             .replace("CJSON_CDECL", "           ")
             .replace("CJSON_STDCALL", "             ")
@@ -2275,10 +2301,21 @@ pub fn extract_treesitter_file(
 /// Fast syntax-error check for a single source unit without mutating `CodeEdb`.
 #[must_use]
 pub fn has_treesitter_syntax_error(content: &str, lang: Language) -> bool {
-    let Some(mut parser) = configure_parser(lang, "") else {
+    has_treesitter_syntax_error_for_path(content, lang, "")
+}
+
+/// Path-aware syntax-error check (activates `LANGUAGE_TSX` for `.tsx`/`.jsx` files and C macro normalization).
+#[must_use]
+pub fn has_treesitter_syntax_error_for_path(content: &str, lang: Language, path: &str) -> bool {
+    let Some(mut parser) = configure_parser(lang, path) else {
         return false;
     };
-    let Some(tree) = parser.parse(content, None) else {
+    let effective = if lang == Language::CCpp {
+        normalize_c_preprocessor_macros(content)
+    } else {
+        std::borrow::Cow::Borrowed(content)
+    };
+    let Some(tree) = parser.parse(effective.as_ref(), None) else {
         return true;
     };
     tree.root_node().has_error()

@@ -31,7 +31,9 @@ use analyzer_rules::{
 };
 use analyzer_sca::{
     osv::{build_compact_index_from_dir, write_sharded_osv_index},
-    reachability::SourceUnitRef,
+    reachability::{
+        compute_composite_exploit_risk_score, evaluate_function_level_reachability, SourceUnitRef,
+    },
     run_sca_analysis,
     sbom::{
         to_cyclonedx_1_5, to_openvex_0_2_0, to_spdx_2_3, validate_cyclonedx_ntia_compliance,
@@ -66,19 +68,51 @@ fn write_non_symlink(path: &std::path::Path, bytes: &[u8]) -> Result<(), String>
     fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// Collects non-symlink `.yml`/`.yaml`/`.json` rulepack files from a single file or directory (`RT-ML-15`).
+fn collect_rule_files(path: &std::path::Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 8 || out.len() >= 256 {
+        return;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_file() {
+        out.push(path.to_path_buf());
+    } else if meta.is_dir() {
+        if let Ok(rd) = fs::read_dir(path) {
+            let mut entries: Vec<_> = rd.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries {
+                let p = entry.path();
+                if p.is_dir() {
+                    collect_rule_files(&p, out, depth + 1);
+                } else {
+                    let low = p.to_string_lossy().to_ascii_lowercase();
+                    if low.ends_with(".yml") || low.ends_with(".yaml") || low.ends_with(".json") {
+                        collect_rule_files(&p, out, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn print_usage() {
     eprintln!(
         "fdai-code-analyzer 0.1.0\n\
          Usage:\n\
-           fdai-code-analyzer scan [--format sarif|json|junit|markdown] [--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|orm-di-reflection|deser-ssti-xxe|authz-business-logic|sbom-vex-supply-chain|cloud-iam-k8s-drift|api-abuse-ssrf|ai-agent-runtime|crypto-secrets-compliance|db-storage-security|frontend-spa-mobile|devsecops-iac-helm|exploit-chain-resilience|secrets] [--rules <yaml|json>] [--edb-cache <dir>] [--sca] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--vex-out <path>] [--report-bundle <dir>] [--attestation-out <path>] [--exclude-tests] [--diff-base <git-ref>] [--policy <json>] [--baseline <sarif|json>] [--forbidden-licenses <csv>] [--fail-on critical|high|medium] [--mad <yaml>] [--scip <json>] [--llvm-ir <ll>] [--jvm-class <class>] [--cache <json>] [--max-files <N>] [--max-rss-mb <N>] [--timeout-ms <N>] [--] <path>\n\
-           fdai-code-analyzer fix [--dry-run|--apply] [--format json|diff] [--] <path>\n\
+           fdai-code-analyzer scan [--format sarif|json|junit|markdown] [--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|orm-di-reflection|deser-ssti-xxe|authz-business-logic|sbom-vex-supply-chain|cloud-iam-k8s-drift|api-abuse-ssrf|ai-agent-runtime|crypto-secrets-compliance|db-storage-security|frontend-spa-mobile|devsecops-iac-helm|exploit-chain-resilience|secrets] [--rules <yaml|json|dir>] [--include-fdql] [--edb-cache <dir>] [--sca] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--vex-out <path>] [--report-bundle <dir>] [--attestation-out <path>] [--exclude-tests] [--diff-base <git-ref>] [--policy <json>] [--baseline <sarif|json>] [--forbidden-licenses <csv>] [--fail-on critical|high|medium] [--mad <yaml>] [--scip <json>] [--llvm-ir <ll>] [--jvm-class <class>] [--cache <json>] [--max-files <N>] [--max-rss-mb <N>] [--timeout-ms <N>] [--] <path>\n\
+           fdai-code-analyzer fix [--dry-run|--apply] [--exclude-tests] [--format json|diff] [--] <path>\n\
            fdai-code-analyzer lsp\n\
            fdai-code-analyzer scan-image [--format sarif|json] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--forbidden-licenses <csv>] [--acr-assessments <json>] [--fail-on critical|high|medium] [--] <tar|oci-dir|docker://ref|registry://ref>\n\
            fdai-code-analyzer compare-images [--osv-db <dir>] <base-json-or-image> <head-json-or-image>\n\
            fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu] [--with-kev] [--index-only]\n\
            fdai-code-analyzer cwe-catalog [--format json|md]\n\
            fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json|report.openvex.json>\n\
-           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--oss-dir <dir>]\n\
+           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--dx-verify] [--oss-dir <dir>]\n\
            fdai-code-analyzer scorecard\n\
            fdai-code-analyzer --version"
     );
@@ -120,6 +154,7 @@ fn run_scan(args: &[String]) -> ExitCode {
     let mut report_bundle_dir: Option<PathBuf> = None;
     let mut attestation_out_path: Option<PathBuf> = None;
     let mut exclude_tests = false;
+    let mut include_fdql = false;
     let mut fdql_rules_paths: Vec<PathBuf> = Vec::new();
     let mut edb_cache_dir: Option<PathBuf> = None;
     let mut diff_base_ref: Option<String> = None;
@@ -189,6 +224,10 @@ fn run_scan(args: &[String]) -> ExitCode {
                 }
                 "--exclude-tests" => {
                     exclude_tests = true;
+                    i += 1;
+                }
+                "--include-fdql" => {
+                    include_fdql = true;
                     i += 1;
                 }
                 "--rules" if i + 1 < args.len() => {
@@ -303,9 +342,9 @@ fn run_scan(args: &[String]) -> ExitCode {
     }
 
     let collected = scanner::collect_repo_units_with_options(&target_path, max_files, exclude_tests);
-    if let Some(ref cache_dir) = edb_cache_dir {
-        let _stats = inc_cache::load_or_update_incremental_cache(cache_dir, &collected.units);
-    }
+    let incremental_cache_stats = edb_cache_dir
+        .as_ref()
+        .map(|cache_dir| inc_cache::load_or_update_incremental_cache(cache_dir, &collected.units));
     let mut edb = extract_units_to_edb(&collected.units);
     let _alias_overlay = apply_alias_and_async_overlay(&mut edb);
     for cl in collected.coverage_limits {
@@ -377,8 +416,16 @@ fn run_scan(args: &[String]) -> ExitCode {
         .and_then(|s| serde_json::from_str::<IncrementalSummaryCache>(&s).ok())
         .unwrap_or_default();
 
-    let mut extra_fdql_rules: Vec<FdqlRule> = Vec::new();
+    let mut extra_fdql_rules: Vec<FdqlRule> = if include_fdql {
+        builtin_fdql_enterprise_ruleset()
+    } else {
+        Vec::new()
+    };
+    let mut expanded_rule_files: Vec<PathBuf> = Vec::new();
     for rp in &fdql_rules_paths {
+        collect_rule_files(rp, &mut expanded_rule_files, 0);
+    }
+    for rp in &expanded_rule_files {
         match read_bounded_non_symlink(rp, MAX_AUX_FILE_BYTES)
             .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()))
         {
@@ -536,7 +583,40 @@ fn run_scan(args: &[String]) -> ExitCode {
                 String::from("SSPL-1.0"),
             ]
         });
-        let rep = run_sca_analysis(&target_path, resolved_db.as_deref(), &src_refs, &forbidden);
+        let mut rep = run_sca_analysis(&target_path, resolved_db.as_deref(), &src_refs, &forbidden);
+        // Function-Level Call-Graph Reachable SCA + CVSS/EPSS/KEV Composite Risk enrichment (`RT-ML-07`)
+        let invoked_callees: std::collections::BTreeSet<String> = edb
+            .nodes
+            .iter()
+            .filter(|n| n.kind == analyzer_edb::NodeKind::CallSite)
+            .map(|n| edb.sym(n.qual_name).to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        for sf in &mut rep.findings {
+            let fn_proof = evaluate_function_level_reachability(
+                &sf.package_name.to_ascii_lowercase().replace('_', "-"),
+                &[],
+                &invoked_callees,
+                sf.code_reachability,
+            );
+            let cvss_val = sf.cvss_score.unwrap_or(match sf.severity.as_str() {
+                "CRITICAL" => 9.5,
+                "HIGH" => 7.8,
+                "MEDIUM" => 5.5,
+                _ => 3.0,
+            });
+            let composite = compute_composite_exploit_risk_score(
+                cvss_val,
+                sf.epss_score.unwrap_or(0.05),
+                sf.is_kev,
+                &fn_proof.tier,
+            );
+            sf.exploitability_score = composite;
+            sf.summary = format!(
+                "{} [reach_tier={}, composite_risk={:.1}]",
+                sf.summary, fn_proof.tier, composite
+            );
+        }
         if let Some(ref sbom_p) = sbom_out_path {
             let repo_name = target_path
                 .file_name()
@@ -616,6 +696,7 @@ fn run_scan(args: &[String]) -> ExitCode {
             "cli_cwes_covered": CWE_COMPLIANCE_CATALOG.len(),
             "rule_packs_count": supported_rule_packs().len(),
             "exclude_tests": exclude_tests,
+            "incremental_cache_stats": incremental_cache_stats,
             "zero_cve_scanner": true,
             "constitutional_invariants": {
                 "execution_authority": false,
@@ -691,6 +772,7 @@ fn run_bench(args: &[String]) -> ExitCode {
     let mut core2_100 = false;
     let mut real_cve_commits = false;
     let mut juliet_c = false;
+    let mut dx_verify = false;
     let mut oss_dir: Option<PathBuf> = None;
     let mut i = 0_usize;
     while i < args.len() {
@@ -723,6 +805,9 @@ fn run_bench(args: &[String]) -> ExitCode {
         } else if args[i] == "--juliet-c" {
             juliet_c = true;
             i += 1;
+        } else if args[i] == "--dx-verify" {
+            dx_verify = true;
+            i += 1;
         } else if args[i] == "--oss-dir" && i + 1 < args.len() {
             oss_dir = Some(PathBuf::from(&args[i + 1]));
             i += 2;
@@ -733,6 +818,24 @@ fn run_bench(args: &[String]) -> ExitCode {
             i += 2;
         } else {
             i += 1;
+        }
+    }
+
+    if dx_verify {
+        let receipt = bench::run_dx_verify_benchmark();
+        let ok = receipt
+            .get("all_pass")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
         }
     }
 
@@ -1452,9 +1555,10 @@ fn run_compare_images(args: &[String]) -> ExitCode {
     }
 }
 
-/// Runs AST-Verified Auto-Fix (`fix [--dry-run|--apply] [--format json|diff] <path>`).
+/// Runs AST-Verified Auto-Fix (`fix [--dry-run|--apply] [--exclude-tests] [--format json|diff] <path>`).
 fn run_fix(args: &[String]) -> ExitCode {
     let mut apply = false;
+    let mut exclude_tests = false;
     let mut format = String::from("json");
     let mut target: Option<PathBuf> = None;
     let mut i = 0_usize;
@@ -1466,6 +1570,10 @@ fn run_fix(args: &[String]) -> ExitCode {
             }
             "--dry-run" => {
                 apply = false;
+                i += 1;
+            }
+            "--exclude-tests" => {
+                exclude_tests = true;
                 i += 1;
             }
             "--format" if i + 1 < args.len() => {
@@ -1486,10 +1594,14 @@ fn run_fix(args: &[String]) -> ExitCode {
         }
     }
     let Some(root) = target else {
-        eprintln!("error: usage: fdai-code-analyzer fix [--dry-run|--apply] [--format json|diff] <path>");
+        eprintln!("error: usage: fdai-code-analyzer fix [--dry-run|--apply] [--exclude-tests] [--format json|diff] <path>");
         return ExitCode::from(2);
     };
-    let rep = autofix::generate_verified_autofixes(&root, apply);
+    if fs::symlink_metadata(&root).map_or(true, |m| m.file_type().is_symlink()) {
+        eprintln!("error: target root does not exist or is a symlink: {}", root.display());
+        return ExitCode::from(2);
+    }
+    let rep = autofix::generate_verified_autofixes_with_options(&root, apply, exclude_tests);
     if format.eq_ignore_ascii_case("diff") {
         print!("{}", autofix::render_unified_diff(&rep));
         return ExitCode::SUCCESS;

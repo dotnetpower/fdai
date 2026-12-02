@@ -2195,6 +2195,15 @@ fn dir_of_path(path: &str) -> &str {
         if unit.language == Language::IaCWorkflow {
             let file_id = edb.intern(&unit.path);
             extract_workflow_yaml(unit, file_id, &mut edb, &script_entry_nodes);
+            let low_p = unit.path.to_ascii_lowercase();
+            if low_p.ends_with(".tf")
+                || low_p.ends_with(".hcl")
+                || low_p.ends_with(".sql")
+                || low_p.ends_with("dockerfile")
+                || low_p.contains("dockerfile.")
+            {
+                let _ = crate::structured_polyglot_ast::extract_structured_polyglot_unit(&unit.path, &unit.content, Language::IaCWorkflow, &mut edb);
+            }
         }
     }
 

@@ -538,8 +538,36 @@ fn check_conjunctive_guards_satisfiable(guards: &[&str]) -> SmtVerdict {
         }
     }
 
-    // Congruence Closure over variable equality pairs (`x == y`)
+    // Congruence Closure + 3-Hop Transitive Equality Union-Find (`var_eq_uf`) over `x == y`
     if !var_eq_pairs.is_empty() {
+        let mut var_eq_uf: BTreeMap<String, String> = BTreeMap::new();
+        let uf_find = |uf: &mut BTreeMap<String, String>, x: &str| -> String {
+            let mut cur = x.to_owned();
+            while let Some(p) = uf.get(&cur) {
+                if p == &cur {
+                    break;
+                }
+                cur = p.clone();
+            }
+            uf.entry(cur.clone()).or_insert_with(|| cur.clone());
+            cur
+        };
+        for (a, b) in &var_eq_pairs {
+            let ra = uf_find(&mut var_eq_uf, a);
+            let rb = uf_find(&mut var_eq_uf, b);
+            if ra != rb {
+                var_eq_uf.insert(rb, ra);
+            }
+        }
+        for (a, b) in &var_neq_pairs {
+            let ra = uf_find(&mut var_eq_uf, a);
+            let rb = uf_find(&mut var_eq_uf, b);
+            if ra == rb {
+                return SmtVerdict::Unsat {
+                    reason: format!("unsat_transitive_eq_neq({a} ==* {b} && {a} != {b})"),
+                };
+            }
+        }
         for (a, b) in &var_eq_pairs {
             if var_neq_pairs.contains(&(a.clone(), b.clone()))
                 || var_neq_pairs.contains(&(b.clone(), a.clone()))
@@ -737,6 +765,11 @@ mod tests {
         assert!(matches!(
             check_guards_satisfiable(&["is_numeric(id)", "id == \"42\""]),
             SmtVerdict::Sat
+        ));
+        // 4. 3-hop transitive equality vs inequality: x == y && y == z && x != z => UNSAT!
+        assert!(matches!(
+            check_guards_satisfiable(&["x == y", "y == z", "x != z"]),
+            SmtVerdict::Unsat { .. }
         ));
     }
 }

@@ -2171,3 +2171,85 @@ pub fn run_juliet_c_60_benchmark() -> OwaspBenchmarkReceipt {
     ];
     eval_labeled_suite(cases, &fdql_rules)
 }
+
+/// Runs real end-to-end verification of Enterprise DX capabilities (`bench --dx-verify`, `RT-ML-24`):
+/// 1) AST-Verified Auto-Fix (dry-run immutability + TSX/Python re-parse + re-scan elimination 100%)
+/// 2) SHA-256 Incremental EDB Cache (cold 0% -> warm 100% hit rate)
+/// 3) Pure-Rust LSP (`initialize -> didOpen -> publishDiagnostics -> codeAction -> didClose`) roundtrip latency.
+#[must_use]
+pub fn run_dx_verify_benchmark() -> serde_json::Value {
+    let t0 = Instant::now();
+    let tmp = std::env::temp_dir().join(format!("fdai_dx_verify_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = std::fs::create_dir_all(&tmp);
+    let _ = std::fs::write(
+        tmp.join("db.py"),
+        "def conn():\n    return connect('host=db.prod.internal sslmode=disable')\n",
+    );
+    let _ = std::fs::write(
+        tmp.join("App.tsx"),
+        "export function C({ h }: { h: string }) {\n  return <div dangerouslySetInnerHTML={{ __html: h }} />;\n}\n",
+    );
+
+    let af_dry = analyzer_cli::autofix::generate_verified_autofixes_with_options(&tmp, false, false);
+    let af_apply = analyzer_cli::autofix::generate_verified_autofixes_with_options(&tmp, true, false);
+    let af_after = analyzer_cli::autofix::generate_verified_autofixes_with_options(&tmp, false, false);
+
+    let cache_dir = tmp.join(".edb-cache");
+    let units = analyzer_cli::scanner::collect_repo_units(&tmp, 100).units;
+    let c_cold = analyzer_cli::inc_cache::load_or_update_incremental_cache(&cache_dir, &units);
+    let c_warm = analyzer_cli::inc_cache::load_or_update_incremental_cache(&cache_dir, &units);
+
+    let t_lsp = Instant::now();
+    let mut state = analyzer_cli::lsp::LspServerState::default();
+    let r1 = analyzer_cli::lsp::handle_lsp_jsonrpc_with_state(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        &mut state,
+    )
+    .unwrap_or_default();
+    let r2 = analyzer_cli::lsp::handle_lsp_jsonrpc_with_state(
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///app/db.py","languageId":"python","version":1,"text":"def c():\n    return connect('host=db.prod.internal sslmode=disable')\n"}}}"#,
+        &mut state,
+    )
+    .unwrap_or_default();
+    let r3 = analyzer_cli::lsp::handle_lsp_jsonrpc_with_state(
+        r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///app/db.py"},"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":50}},"context":{"diagnostics":[{"code":"fdai-ql/db-postgres-sslmode-disable"}]}}}"#,
+        &mut state,
+    )
+    .unwrap_or_default();
+    let lsp_ms = (t_lsp.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+
+    let _ = std::fs::remove_dir_all(&tmp);
+    let all_pass = af_dry.patches_verified >= 2
+        && af_dry.patches_applied == 0
+        && af_apply.patches_applied >= 2
+        && af_after.patches_generated == 0
+        && c_cold.cache_hits == 0
+        && (c_warm.hit_rate_pct - 100.0).abs() < f64::EPSILON
+        && r1.contains("fdai-code-analyzer-lsp")
+        && r2.contains("fdai-ql/db-postgres-sslmode-disable")
+        && r3.contains("sslmode=verify-full");
+
+    serde_json::json!({
+        "schema_version": "fdai.dx_verify_benchmark.v1",
+        "all_pass": all_pass,
+        "autofix": {
+            "dry_generated": af_dry.patches_generated,
+            "dry_verified": af_dry.patches_verified,
+            "dry_applied": af_dry.patches_applied,
+            "applied_count": af_apply.patches_applied,
+            "remaining_after_apply": af_after.patches_generated
+        },
+        "incremental_edb_cache": {
+            "cold_hit_rate_pct": c_cold.hit_rate_pct,
+            "warm_hit_rate_pct": c_warm.hit_rate_pct,
+            "saved_bytes": c_warm.saved_bytes
+        },
+        "lsp_roundtrip": {
+            "elapsed_ms": lsp_ms,
+            "diagnostics_emitted": r2.contains("publishDiagnostics"),
+            "quickfix_resolved_from_buffer": r3.contains("sslmode=verify-full")
+        },
+        "total_elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0
+    })
+}

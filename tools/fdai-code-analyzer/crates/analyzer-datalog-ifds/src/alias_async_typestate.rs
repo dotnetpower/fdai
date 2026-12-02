@@ -110,6 +110,7 @@ pub fn apply_alias_and_async_overlay(edb: &mut CodeEdb) -> AliasAsyncOverlay {
     let mut async_edges_added = 0_usize;
     let mut closure_edges_added = 0_usize;
     let mut middleware_edges_added = 0_usize;
+    let mut capped_functions = 0_usize;
 
     // 1. Alias & Async/Promise/Closure propagation within each function (bounded <= 64 edges/fn).
     for node_ids in by_fn.values() {
@@ -218,6 +219,7 @@ pub fn apply_alias_and_async_overlay(edb: &mut CodeEdb) -> AliasAsyncOverlay {
                             async_edges_added += 1;
                             fn_added += 1;
                             if fn_added >= 64 {
+                                capped_functions += 1;
                                 break;
                             }
                         }
@@ -225,6 +227,12 @@ pub fn apply_alias_and_async_overlay(edb: &mut CodeEdb) -> AliasAsyncOverlay {
                 }
             }
         }
+    }
+    if capped_functions > 0 {
+        edb.add_coverage_limit(
+            "analysis.alias_overlay_capped",
+            format!("{capped_functions} function(s) reached per-function alias/async edge cap (64)"),
+        );
     }
 
     // 2. Middleware pipeline flow (`app.use(mw)` / `router.use(mw)` -> subsequent route handlers in file).
@@ -314,19 +322,22 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
             continue;
         }
 
-        let mut open_site: Option<u32> = None;
+        let mut open_site: Option<(u32, u32)> = None;
+        let mut close_line: Option<u32> = None;
         let mut has_close_or_raii = fn_snip.contains("with ")
             || fn_snip.contains("defer ")
             || fn_snip.contains("using (")
             || fn_snip.contains("try (");
 
-        let mut lock_site: Option<u32> = None;
+        let mut lock_site: Option<(u32, u32)> = None;
+        let mut unlock_line: Option<u32> = None;
         let mut has_unlock_or_guard = fn_snip.contains("defer ")
             || fn_snip.contains("with ")
             || fn_snip.contains("lock_guard")
             || fn_snip.contains("scoped_lock")
             || fn_snip.contains("unique_lock");
 
+        let mut return_lines: Vec<u32> = Vec::new();
         let mut has_privileged_op: Option<u32> = None;
         let mut has_authz_guard = false;
 
@@ -340,8 +351,12 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
             let Some(n) = edb.nodes.get(nid as usize) else {
                 continue;
             };
+            let line_no = n.span.start_line;
             let low = edb.sym(n.code_snippet).to_ascii_lowercase();
             let callee = edb.sym(n.name).to_ascii_lowercase();
+            if n.kind == NodeKind::Return || low.starts_with("return") {
+                return_lines.push(line_no);
+            }
 
             // Typestate 1: Manual resource open vs close (C/C++/Python/Java/Go explicit leak pattern)
             if (low.contains("fopen(") || low.contains("os.open(") || low.contains("fileinputstream("))
@@ -349,7 +364,7 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
                 && !low.contains("defer ")
                 && open_site.is_none()
             {
-                open_site = Some(nid);
+                open_site = Some((nid, line_no));
             }
             if low.contains("fclose(")
                 || low.contains(".close(")
@@ -359,6 +374,7 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
                 || callee == "close"
             {
                 has_close_or_raii = true;
+                close_line = Some(close_line.map_or(line_no, |c| c.min(line_no)));
             }
 
             // Typestate 2: Manual mutex acquire vs release
@@ -369,7 +385,7 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
                 && !low.contains("defer ")
                 && lock_site.is_none()
             {
-                lock_site = Some(nid);
+                lock_site = Some((nid, line_no));
             }
             if low.contains("pthread_mutex_unlock(")
                 || low.contains(".release(")
@@ -379,6 +395,7 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
                 || callee.contains("release")
             {
                 has_unlock_or_guard = true;
+                unlock_line = Some(unlock_line.map_or(line_no, |u| u.min(line_no)));
             }
 
             // Typestate 3: Privileged admin route missing authorization check
@@ -405,8 +422,11 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
             }
         }
 
-        if let Some(alloc_id) = open_site {
-            if !has_close_or_raii && fn_node.language != Language::Rust {
+        if let Some((alloc_id, open_ln)) = open_site {
+            let early_return_before_cleanup = close_line.is_some_and(|cl| {
+                return_lines.iter().any(|&rl| rl > open_ln && rl < cl)
+            });
+            if (!has_close_or_raii || early_return_before_cleanup) && fn_node.language != Language::Rust {
                 out.push(TypestateViolation {
                     rule_id: String::from("fdai-ql/typestate-unclosed-resource-leak"),
                     cwe_id: String::from("CWE-775"),
@@ -420,8 +440,11 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
             }
         }
 
-        if let Some(lock_id) = lock_site {
-            if !has_unlock_or_guard {
+        if let Some((lock_id, lock_ln)) = lock_site {
+            let early_return_before_cleanup = unlock_line.is_some_and(|ul| {
+                return_lines.iter().any(|&rl| rl > lock_ln && rl < ul)
+            });
+            if !has_unlock_or_guard || early_return_before_cleanup {
                 out.push(TypestateViolation {
                     rule_id: String::from("fdai-ql/typestate-unreleased-mutex-lock"),
                     cwe_id: String::from("CWE-667"),

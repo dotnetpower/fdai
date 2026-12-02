@@ -10,16 +10,16 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
-use analyzer_datalog_ifds::IncrementalSummaryCache;
+use analyzer_datalog_ifds::{apply_alias_and_async_overlay, IncrementalSummaryCache};
 use analyzer_edb::{AnalysisBudget, Language};
-use analyzer_frontends::treesitter_ast::has_treesitter_syntax_error;
+use analyzer_frontends::treesitter_ast::has_treesitter_syntax_error_for_path;
 use analyzer_frontends::{extract_units_to_edb, SourceUnit};
 use analyzer_rules::{analyze_edb_with_rules, default_flow_rules, MadCatalog};
 use serde::{Deserialize, Serialize};
 
-use crate::scanner::collect_repo_units;
+use crate::scanner::collect_repo_units_with_options;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifiedPatch {
@@ -113,7 +113,7 @@ pub fn propose_single_line_fix(rule_id: &str, line: &str) -> Option<String> {
     None
 }
 
-fn verify_reparse_clean(content: &str, lang: Language) -> bool {
+fn verify_reparse_clean(content: &str, lang: Language, path: &str) -> bool {
     match lang {
         Language::Rust => syn::parse_file(content).is_ok(),
         Language::Python
@@ -121,17 +121,89 @@ fn verify_reparse_clean(content: &str, lang: Language) -> bool {
         | Language::Java
         | Language::CSharp
         | Language::Go
-        | Language::CCpp => !has_treesitter_syntax_error(content, lang),
+        | Language::CCpp => !has_treesitter_syntax_error_for_path(content, lang, path),
         _ => true,
     }
+}
+
+/// Strictly validates that `rel` stays confined inside `root` with ZERO symlinked ancestor
+/// directories, zero `..` traversal components, and a non-symlink regular target file (`RT-ML-01`).
+fn is_confined_non_symlink_under_root(root: &Path, rel: &str) -> Option<PathBuf> {
+    let rel_path = Path::new(rel);
+    if rel_path.is_absolute() {
+        return None;
+    }
+    let canon_root = fs::canonicalize(root).ok()?;
+    let mut cur = root.to_path_buf();
+    for comp in rel_path.components() {
+        match comp {
+            Component::Normal(seg) => {
+                cur.push(seg);
+                let meta = fs::symlink_metadata(&cur).ok()?;
+                if meta.file_type().is_symlink() {
+                    return None;
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    let meta = fs::symlink_metadata(&cur).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return None;
+    }
+    let canon_target = fs::canonicalize(&cur).ok()?;
+    if !canon_target.starts_with(&canon_root) {
+        return None;
+    }
+    Some(canon_target)
+}
+
+/// Atomically writes `bytes` to a non-symlink sibling temporary file and renames over `target` (`RT-ML-17`).
+fn write_atomic_non_symlink(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = target.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing parent directory")
+    })?;
+    let fname = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("patch");
+    let tmp_path = parent.join(format!(".{fname}.fdai-tmp-{}", std::process::id()));
+    if fs::symlink_metadata(&tmp_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing to write to symlinked temp path",
+        ));
+    }
+    fs::write(&tmp_path, bytes)?;
+    fs::rename(&tmp_path, target)
 }
 
 /// Scans `root`, generates candidate remediations, verifies every patch with both AST re-parse
 /// and re-scan elimination proofs, and optionally writes verified patches when `apply_changes == true`.
 #[must_use]
 pub fn generate_verified_autofixes(root: &Path, apply_changes: bool) -> AutoFixReport {
-    let collected = collect_repo_units(root, 5_000);
-    let edb = extract_units_to_edb(&collected.units);
+    generate_verified_autofixes_with_options(root, apply_changes, false)
+}
+
+/// Scans `root` with optional `--exclude-tests` filtering, verifies every patch with path-aware
+/// AST re-parse + Alias/Async re-scan elimination + zero new errors (`no_new_errors`), and
+/// atomically writes confined non-symlink patches when `apply_changes == true`.
+#[must_use]
+pub fn generate_verified_autofixes_with_options(
+    root: &Path,
+    apply_changes: bool,
+    exclude_tests: bool,
+) -> AutoFixReport {
+    if fs::symlink_metadata(root).map_or(true, |m| m.file_type().is_symlink()) {
+        return AutoFixReport {
+            schema_version: String::from("fdai.ast_verified_autofix.v2"),
+            ..AutoFixReport::default()
+        };
+    }
+    let collected = collect_repo_units_with_options(root, 5_000, exclude_tests);
+    let mut edb = extract_units_to_edb(&collected.units);
+    let _ = apply_alias_and_async_overlay(&mut edb);
     let mad = MadCatalog::builtin_default();
     let rules = default_flow_rules();
     let mut cache = IncrementalSummaryCache::new();
@@ -159,6 +231,8 @@ pub fn generate_verified_autofixes(root: &Path, apply_changes: bool) -> AutoFixR
             .get(&finding.file)
             .cloned()
             .unwrap_or_else(|| unit.content.clone());
+        let uses_crlf = current_content.contains("\r\n");
+        let line_sep = if uses_crlf { "\r\n" } else { "\n" };
         let lines: Vec<&str> = current_content.lines().collect();
         let line_idx = finding.line.saturating_sub(1) as usize;
         let Some(&orig_line) = lines.get(line_idx) else {
@@ -173,21 +247,39 @@ pub fn generate_verified_autofixes(root: &Path, apply_changes: bool) -> AutoFixR
 
         let mut new_lines: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
         new_lines[line_idx] = patched_line.clone();
-        let mut patched_content = new_lines.join("\n");
+        let mut patched_content = new_lines.join(line_sep);
         if current_content.ends_with('\n') {
-            patched_content.push('\n');
+            patched_content.push_str(line_sep);
         }
 
-        // Proof 1: AST Re-Parse (0 syntax regressions)
-        let reparse_verified = verify_reparse_clean(&patched_content, unit.language);
+        // Proof 1: Path-aware AST Re-Parse (supports `.tsx`/`.jsx` & C macro normalization)
+        let reparse_verified = verify_reparse_clean(&patched_content, unit.language, &unit.path);
 
-        // Proof 2: Re-Scan Elimination (finding disappears at target line)
+        // Baseline single-file error count before patch
+        let base_unit = SourceUnit {
+            path: unit.path.clone(),
+            content: current_content.clone(),
+            language: unit.language,
+        };
+        let mut base_edb = extract_units_to_edb(&[base_unit]);
+        let _ = apply_alias_and_async_overlay(&mut base_edb);
+        let mut b_cache = IncrementalSummaryCache::new();
+        let base_rep = analyze_edb_with_rules(
+            &base_edb,
+            &mad,
+            &rules,
+            AnalysisBudget::default(),
+            &mut b_cache,
+        );
+
+        // Proof 2: Re-Scan Elimination + Zero New Errors (`no_new_errors`, RT-ML-05)
         let rescan_unit = SourceUnit {
             path: unit.path.clone(),
             content: patched_content.clone(),
             language: unit.language,
         };
-        let rescan_edb = extract_units_to_edb(&[rescan_unit]);
+        let mut rescan_edb = extract_units_to_edb(&[rescan_unit]);
+        let _ = apply_alias_and_async_overlay(&mut rescan_edb);
         let mut r_cache = IncrementalSummaryCache::new();
         let rescan_rep = analyze_edb_with_rules(
             &rescan_edb,
@@ -200,16 +292,17 @@ pub fn generate_verified_autofixes(root: &Path, apply_changes: bool) -> AutoFixR
             .findings
             .iter()
             .any(|f| f.rule_id == finding.rule_id && f.line == finding.line);
-        let rescan_eliminated = !still_present;
+        let no_new_errors = rescan_rep.findings.len() < base_rep.findings.len()
+            || (base_rep.findings.is_empty() && rescan_rep.findings.is_empty());
+        let rescan_eliminated = !still_present && no_new_errors;
 
         let mut applied = false;
         if apply_changes && reparse_verified && rescan_eliminated {
-            let full_path = root.join(&finding.file);
-            let is_sym = fs::symlink_metadata(&full_path)
-                .is_ok_and(|m| m.file_type().is_symlink());
-            if !is_sym && fs::write(&full_path, patched_content.as_bytes()).is_ok() {
-                applied = true;
-                applied_per_file.insert(finding.file.clone(), patched_content);
+            if let Some(confined_target) = is_confined_non_symlink_under_root(root, &finding.file) {
+                if write_atomic_non_symlink(&confined_target, patched_content.as_bytes()).is_ok() {
+                    applied = true;
+                    applied_per_file.insert(finding.file.clone(), patched_content);
+                }
             }
         }
 
@@ -231,7 +324,7 @@ pub fn generate_verified_autofixes(root: &Path, apply_changes: bool) -> AutoFixR
         .count();
     let patches_applied = patches.iter().filter(|p| p.applied).count();
     AutoFixReport {
-        schema_version: String::from("fdai.ast_verified_autofix.v1"),
+        schema_version: String::from("fdai.ast_verified_autofix.v2"),
         patches_generated: patches.len(),
         patches_verified,
         patches_applied,
