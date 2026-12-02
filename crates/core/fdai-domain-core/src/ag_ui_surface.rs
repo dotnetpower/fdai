@@ -128,25 +128,58 @@ fn round2(v: f64) -> f64 {
 
 fn short_node_label(id: &str) -> String {
     let clean = sanitize_text(id, 240);
-    let tail = clean.rsplit('/').next().unwrap_or(&clean);
+    let mut parts = clean.rsplit('/');
+    let tail = parts.next().unwrap_or(&clean);
     if tail.is_empty() {
-        clean.chars().take(28).collect()
-    } else {
-        tail.chars().take(28).collect()
+        return clean.chars().take(36).collect();
     }
+    if tail.eq_ignore_ascii_case("default") {
+        if let Some(prev) = parts.next() {
+            if !prev.is_empty() {
+                return format!("{prev}/{tail}").chars().take(36).collect();
+            }
+        }
+    }
+    tail.chars().take(36).collect()
 }
 
 fn classify_node_kind(id: &str) -> &'static str {
     let low = id.to_ascii_lowercase();
-    if low.contains("virtualnetworks") && low.contains("/subnets/") {
+    // 0. Resource Group IDs (e.g. `scope-.../resource-group/rg-fdaiaks-dev-wus2` or `/resourcegroups/rg-...`)
+    // MUST be checked first so RG names containing `aks`, `vm`, or `psql` are never misclassified as workloads.
+    if ((low.contains("/resource-group/")
+        || low.contains("/resourcegroups/")
+        || low.contains("resource-group"))
+        && !low.contains("/providers/"))
+        || low.starts_with("rg/")
+    {
+        return "rg";
+    }
+    // 1. Prioritize explicit ARM child/resource-type segments before generic resource-name substrings
+    // so `/privatednszonegroups/default`, `/disks/avatar-worker-01-os`, or `/runcommands/...` classify accurately.
+    if low.contains("/privatednszonegroups/") {
+        "dns"
+    } else if low.contains("/runcommands/") {
+        "run_command"
+    } else if low.contains("/disks/") || low.contains("manageddisks") {
+        "disk"
+    } else if low.contains("/privateendpoints/") || low.contains("privateendpoints") {
+        "pe"
+    } else if low.contains("/networkinterfaces/") || low.contains("networkinterfaces") {
+        "nic"
+    } else if low.contains("virtualnetworks") && low.contains("/subnets/") {
         "subnet"
-    } else if low.contains("virtualnetworks") || low.contains("vnet") {
+    } else if low.contains("/dbforpostgresql/") || low.contains("postgresql") || low.contains("postgres") || low.contains("/psql-") {
+        "postgres"
+    } else if low.contains("/dbformysql/") || low.contains("/microsoft.sql/") || low.contains("/documentdb/") || low.contains("/microsoft.cache/") || low.contains("/databases/") {
+        "database"
+    } else if low.contains("/virtualnetworks/") || low.contains("virtualnetworks") || low.contains("vnet") {
         "vnet"
-    } else if low.contains("subnets") || low.contains("subnet") {
+    } else if low.contains("/subnets/") || low.contains("subnet") {
         "subnet"
     } else if low.contains("networksecuritygroups") || low.contains("nsg") {
         "nsg"
-    } else if low.contains("privateendpoints") || low.contains("-pe") || low.contains("/pe-") {
+    } else if low.contains("-pe") || low.contains("/pe-") {
         "pe"
     } else if low.contains("azurefirewalls") || low.contains("afw") || low.contains("firewall") {
         "firewall"
@@ -156,7 +189,7 @@ fn classify_node_kind(id: &str) -> &'static str {
         "lb"
     } else if low.contains("publicipaddresses") || low.contains("public-ip") {
         "pip"
-    } else if low.contains("networkinterfaces") || low.contains("/nic") {
+    } else if low.contains("/nic") {
         "nic"
     } else if low.contains("routetables") || low.contains("route-table") {
         "route_table"
@@ -172,12 +205,10 @@ fn classify_node_kind(id: &str) -> &'static str {
         "aks"
     } else if low.contains("virtualmachinescalesets") || low.contains("vmss") {
         "vmss"
-    } else if low.contains("virtualmachines") || low.contains("/vm-") || low.contains("worker-") {
+    } else if low.contains("/virtualmachines/") || low.contains("/vm-") || low.contains("worker-") {
         "vm"
     } else if low.contains("keyvault") || low.contains("/vaults/") {
         "keyvault"
-    } else if low.contains("postgresql") || low.contains("postgres") {
-        "postgres"
     } else if low.contains("storageaccounts") || low.contains("storage") {
         "storage"
     } else if low.contains("containerapps") {
@@ -222,8 +253,10 @@ pub fn icon_path_for_node_kind(kind: &str) -> &'static str {
         "aks" | "pod" => "/azure-icons/kubernetes-services.svg",
         "vm" => "/azure-icons/virtual-machine.svg",
         "vmss" => "/azure-icons/vm-scale-sets.svg",
+        "disk" => "/azure-icons/storage-account.svg",
+        "run_command" => "/azure-icons/resource-graph.svg",
         "keyvault" => "/azure-icons/key-vault.svg",
-        "postgres" => "/azure-icons/postgresql.svg",
+        "postgres" | "database" => "/azure-icons/postgresql.svg",
         "storage" => "/azure-icons/storage-account.svg",
         "container_app" => "/azure-icons/container-apps.svg",
         "acr" => "/azure-icons/container-registry.svg",
@@ -254,13 +287,37 @@ fn node_kind_labels(kind: &str) -> (&'static str, &'static str) {
         "pod" => ("K8s Pod", "Pod"),
         "vm" => ("가상머신", "VM"),
         "vmss" => ("VMSS", "VMSS"),
+        "disk" => ("디스크", "Disk"),
+        "run_command" => ("실행 명령", "Run Command"),
         "keyvault" => ("키 볼트", "Key Vault"),
         "postgres" => ("PostgreSQL", "PostgreSQL"),
+        "database" => ("데이터베이스", "Database"),
         "storage" => ("스토리지", "Storage"),
+        "container_app" => ("컨테이너 앱", "Container App"),
+        "acr" => ("컨테이너 레지스트리", "ACR"),
+        "identity" => ("관리 ID", "Managed Identity"),
+        "dns" => ("DNS 영역", "DNS Zone"),
         "rg" => ("리소스 그룹", "Resource Group"),
         "monitor" => ("관측/모니터", "Observer"),
         "policy" => ("상태/정책", "State/Policy"),
         _ => ("리소스", "Resource"),
+    }
+}
+
+fn edge_link_labels(link_type: &str) -> (&'static str, &'static str) {
+    match link_type.trim().to_ascii_lowercase().as_str() {
+        "contains" => ("포함", "contains"),
+        "attached_to" => ("연결", "attached"),
+        "private_endpoint_to" => ("PE 연결", "private EP"),
+        "routes_to" => ("라우팅", "routes to"),
+        "peered_with" => ("피어링", "peered"),
+        "uses_subnet" => ("서브넷", "subnet"),
+        "protected_by" => ("보안 적용", "protected by"),
+        "depends_on" => ("의존", "depends on"),
+        "member_of" => ("소속", "member of"),
+        "hosted_on" => ("호스팅", "hosted on"),
+        "accesses" => ("접근", "accesses"),
+        _ => ("연결", "linked"),
     }
 }
 
@@ -347,7 +404,33 @@ pub fn build_topology_graph_surface(
     let mut sorted_edges: Vec<&GraphEdgeInput> = edges.iter().collect();
     sorted_edges.sort_by_key(|e| (e.hop_depth.clamp(1, 3), e.from_id.as_str(), e.to_id.as_str()));
 
-    // Collect nodes with minimum hop depth (root = 0, others = 1..=3).
+    // 3-Zone directional layering:
+    //   slot 0 = Parent Scope (inbound `contains`, e.g. Resource Group containing the seed)
+    //   slot 1 = Target / Seed (Hop 0)
+    //   slot 2 = Direct Connected (Hop 1)
+    //   slot 3 = 2-Hop Impact
+    //   slot 4 = 3-Hop Scope
+    let mut seed_set: BTreeSet<String> = BTreeSet::new();
+    for e in &sorted_edges {
+        let root_c = sanitize_text(&e.root_id, 240);
+        if !root_c.is_empty() {
+            seed_set.insert(root_c);
+        }
+    }
+    let mut parent_rg_set: BTreeSet<String> = BTreeSet::new();
+    for e in &sorted_edges {
+        let root_c = sanitize_text(&e.root_id, 240);
+        let from_c = sanitize_text(&e.from_id, 240);
+        let to_c = sanitize_text(&e.to_id, 240);
+        let ltype = e.link_type.trim().to_ascii_lowercase();
+        if ltype == "contains"
+            && (to_c == root_c || seed_set.contains(&to_c) || classify_node_kind(&from_c) == "rg")
+            && !seed_set.contains(&from_c)
+        {
+            parent_rg_set.insert(from_c);
+        }
+    }
+
     let mut node_layer: BTreeMap<String, usize> = BTreeMap::new();
     let mut bounded_edges: Vec<GraphEdgeInput> = Vec::new();
     let mut seen_edge_keys: BTreeSet<(String, String, String)> = BTreeSet::new();
@@ -363,20 +446,38 @@ pub fn build_topology_graph_surface(
         if from_c.is_empty() || to_c.is_empty() || from_c == to_c {
             continue;
         }
+        // Suppress redundant transitive RG --contains--> child-of-seed shortcut edges when RG already contains seed.
+        if ltype.eq_ignore_ascii_case("contains")
+            && parent_rg_set.contains(&from_c)
+            && !seed_set.contains(&to_c)
+            && e.hop_depth >= 2
+        {
+            continue;
+        }
         if !seen_edge_keys.insert((from_c.clone(), to_c.clone(), ltype.clone())) {
             continue;
         }
         let depth = e.hop_depth.clamp(1, 3);
-        let from_is_root = from_c == root_c;
-        let to_is_root = to_c == root_c;
-        let (from_depth, to_depth) = if from_is_root {
-            (0, depth)
-        } else if to_is_root {
-            (depth, 0)
+        let from_is_seed = seed_set.contains(&from_c) || from_c == root_c;
+        let to_is_seed = seed_set.contains(&to_c) || to_c == root_c;
+        let from_is_parent = parent_rg_set.contains(&from_c) && !from_is_seed;
+        let to_is_parent = parent_rg_set.contains(&to_c) && !to_is_seed;
+        let (from_slot, to_slot) = if from_is_parent && to_is_seed {
+            (0, 1)
+        } else if from_is_seed && to_is_parent {
+            (1, 0)
+        } else if from_is_seed {
+            (1, (1 + depth).min(4))
+        } else if to_is_seed {
+            ((1 + depth).min(4), 1)
+        } else if from_is_parent {
+            (0, (1 + depth).min(4))
+        } else if to_is_parent {
+            ((1 + depth).min(4), 0)
         } else if e.direction.eq_ignore_ascii_case("inbound") {
-            (depth, depth.saturating_sub(1))
+            ((1 + depth).min(4), depth.clamp(1, 4))
         } else {
-            (depth.saturating_sub(1), depth)
+            (depth.clamp(1, 4), (1 + depth).min(4))
         };
 
         let cur_nodes = node_layer.len();
@@ -385,14 +486,17 @@ pub fn build_topology_graph_surface(
         if cur_nodes + new_needed > MAX_GRAPH_NODES {
             continue;
         }
-        node_layer
-            .entry(from_c.clone())
-            .and_modify(|d| *d = (*d).min(from_depth))
-            .or_insert(from_depth);
-        node_layer
-            .entry(to_c.clone())
-            .and_modify(|d| *d = (*d).min(to_depth))
-            .or_insert(to_depth);
+        let assign_slot = |map: &mut BTreeMap<String, usize>, id: &str, slot: usize| {
+            map.entry(id.to_string())
+                .and_modify(|cur| {
+                    if slot == 1 || (slot == 0 && *cur != 1) || (*cur > 1 && slot < *cur) {
+                        *cur = slot;
+                    }
+                })
+                .or_insert(slot);
+        };
+        assign_slot(&mut node_layer, &from_c, from_slot);
+        assign_slot(&mut node_layer, &to_c, to_slot);
 
         bounded_edges.push(GraphEdgeInput {
             root_id: root_c,
@@ -412,10 +516,10 @@ pub fn build_topology_graph_surface(
         return None;
     }
 
-    // Group nodes into columns 0..=3.
-    let mut columns: [Vec<String>; 4] = Default::default();
+    // Group nodes into directional 5-slot columns (0=Parent, 1=Seed, 2=Direct, 3=2-Hop, 4=3-Hop).
+    let mut columns: [Vec<String>; 5] = Default::default();
     for (nid, layer) in &node_layer {
-        columns[(*layer).min(3)].push(nid.clone());
+        columns[(*layer).min(4)].push(nid.clone());
     }
 
     // 2-pass Barycenter ordering to minimize edge crossings between adjacent layers.
@@ -463,9 +567,9 @@ pub fn build_topology_graph_surface(
         .filter(|(_, c)| !c.is_empty())
         .collect();
 
-    const NODE_W: f64 = 216.0;
+    const NODE_W: f64 = 232.0;
     const NODE_H: f64 = 52.0;
-    const COL_GAP: f64 = 286.0;
+    const COL_GAP: f64 = 304.0;
     const ROW_GAP: f64 = 70.0;
     const PAD_X: f64 = 24.0;
     const HEADER_H: f64 = 42.0;
@@ -481,19 +585,21 @@ pub fn build_topology_graph_surface(
     let mut pos_map: BTreeMap<String, (f64, f64, usize)> = BTreeMap::new();
     let mut node_values: Vec<Value> = Vec::new();
     let mut col_headers: Vec<Value> = Vec::new();
-    for (col_idx, (hop_layer, col_nodes)) in active_cols.iter().enumerate() {
+    for (col_idx, (slot_layer, col_nodes)) in active_cols.iter().enumerate() {
         let col_height = (col_nodes.len().saturating_sub(1) as f64) * ROW_GAP + NODE_H;
         let top_offset =
             HEADER_H + PAD_Y + ((vb_h - HEADER_H - PAD_Y * 2.0 - col_height).max(0.0) / 2.0);
         let x = round2(PAD_X + (col_idx as f64) * COL_GAP);
-        let (hdr_ko, hdr_en) = match hop_layer {
-            0 => ("시드 리소스 (Hop 0)", "Seed (Hop 0)"),
-            1 => ("직접 연결 (Hop 1)", "Direct (Hop 1)"),
-            2 => ("연쇄 영향 (Hop 2)", "2-Hop Impact"),
-            _ => ("확장 범위 (Hop 3)", "3-Hop Scope"),
+        let (hdr_ko, hdr_en, zone_slug, zone_ko, zone_en, display_hop) = match slot_layer {
+            0 => ("상위 소속", "Parent Scope", "parent", "상위 소속", "Parent", 1_usize),
+            1 => ("핵심 대상", "Target (Seed)", "seed", "핵심 대상", "Target", 0_usize),
+            2 => ("직접 연결 (1-Hop)", "Direct (1-Hop)", "direct", "직접 연결", "Direct", 1_usize),
+            3 => ("연쇄 영향 (2-Hop)", "2-Hop Impact", "impact", "연쇄 영향", "2-Hop", 2_usize),
+            _ => ("확장 범위 (3-Hop)", "3-Hop Scope", "scope", "확장 범위", "3-Hop", 3_usize),
         };
         col_headers.push(json!({
-            "hop": hop_layer,
+            "hop": display_hop,
+            "zone": zone_slug,
             "x": x,
             "w": NODE_W,
             "label_ko": hdr_ko,
@@ -504,7 +610,7 @@ pub fn build_topology_graph_surface(
             let y = round2(top_offset + (row_idx as f64) * ROW_GAP);
             let kind = classify_node_kind(nid);
             let (kind_ko, kind_en) = node_kind_labels(kind);
-            pos_map.insert(nid.clone(), (x, y, *hop_layer));
+            pos_map.insert(nid.clone(), (x, y, *slot_layer));
             node_values.push(json!({
                 "id": nid,
                 "label": short_node_label(nid),
@@ -512,29 +618,44 @@ pub fn build_topology_graph_surface(
                 "kind_label_ko": kind_ko,
                 "kind_label_en": kind_en,
                 "icon": icon_path_for_node_kind(kind),
-                "hop": hop_layer,
+                "hop": display_hop,
+                "zone": zone_slug,
+                "zone_label_ko": zone_ko,
+                "zone_label_en": zone_en,
                 "x": x,
                 "y": y,
                 "w": NODE_W,
                 "h": NODE_H,
-                "is_seed": *hop_layer == 0,
+                "is_seed": *slot_layer == 1,
             }));
         }
     }
 
     let mut edge_values: Vec<Value> = Vec::new();
+    let mut pair_counts: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let t_spread: [f64; 5] = [0.50, 0.36, 0.64, 0.42, 0.58];
     for e in &bounded_edges {
-        let (Some(&(fx, fy, _)), Some(&(tx, ty, _))) =
+        let (Some(&(fx, fy, f_slot)), Some(&(tx, ty, t_slot))) =
             (pos_map.get(&e.from_id), pos_map.get(&e.to_id))
         else {
             continue;
         };
+        if f_slot == t_slot && bounded_edges.len() > 1 {
+            let has_cross_col = bounded_edges.iter().any(|oe| {
+                matches!(
+                    (pos_map.get(&oe.from_id), pos_map.get(&oe.to_id)),
+                    (Some(&(_, _, a)), Some(&(_, _, b))) if a != b
+                )
+            });
+            if has_cross_col {
+                continue;
+            }
+        }
         let (x1, y1, x2, y2) = if fx < tx {
             (fx + NODE_W, fy + NODE_H / 2.0, tx, ty + NODE_H / 2.0)
         } else if fx > tx {
             (fx, fy + NODE_H / 2.0, tx + NODE_W, ty + NODE_H / 2.0)
         } else {
-            // Same-column link curves gently along the right edge.
             (fx + NODE_W, fy + NODE_H / 2.0, tx + NODE_W, ty + NODE_H / 2.0)
         };
         let path_d = if (fx - tx).abs() < 1.0 {
@@ -564,15 +685,30 @@ pub fn build_topology_graph_surface(
                 round2(y2)
             )
         };
+        let pair_key = (f_slot.min(t_slot), f_slot.max(t_slot));
+        let idx_in_pair = *pair_counts.entry(pair_key).and_modify(|c| *c += 1).or_insert(0);
+        let t = t_spread[idx_in_pair % t_spread.len()];
+        let (lbl_ko, lbl_en) = edge_link_labels(&e.link_type);
+        let (lbl_x, lbl_y) = if (fx - tx).abs() < 1.0 {
+            (round2(x1 + 36.0), round2((y1 + y2) / 2.0))
+        } else {
+            let omt = 1.0 - t;
+            let mid_x = (x1 + x2) / 2.0;
+            let bx = omt.powi(3) * x1 + 3.0 * omt.powi(2) * t * mid_x + 3.0 * omt * t.powi(2) * mid_x + t.powi(3) * x2;
+            let by = omt.powi(3) * y1 + 3.0 * omt.powi(2) * t * y1 + 3.0 * omt * t.powi(2) * y2 + t.powi(3) * y2;
+            (round2(bx), round2(by))
+        };
         edge_values.push(json!({
             "from": e.from_id,
             "to": e.to_id,
             "link_type": e.link_type,
+            "label_ko": lbl_ko,
+            "label_en": lbl_en,
             "direction": e.direction,
             "hop_depth": e.hop_depth,
             "path_d": path_d,
-            "mid_x": round2((x1 + x2) / 2.0),
-            "mid_y": round2((y1 + y2) / 2.0),
+            "mid_x": lbl_x,
+            "mid_y": lbl_y,
         }));
     }
 
@@ -1206,6 +1342,97 @@ mod tests {
 
         assert!(validate_ag_ui_action("expand_hop").is_ok());
         assert!(validate_ag_ui_action("execute_delete_vm").is_err());
+    }
+
+    #[test]
+    fn topology_graph_3zone_parent_seed_child_and_arm_kind_classification() {
+        // 1. ARM path segment priority: disks & runcommands under a worker/VM name must not become `vm`
+        assert_eq!(
+            classify_node_kind("/subscriptions/s/resourcegroups/rg/providers/microsoft.compute/disks/avatar-worker-01-os"),
+            "disk"
+        );
+        assert_eq!(
+            classify_node_kind("/subscriptions/s/resourcegroups/rg/providers/microsoft.compute/virtualmachines/vm-fdai-ci/runcommands/fdai-ci-register"),
+            "run_command"
+        );
+        assert_eq!(
+            classify_node_kind("scope-ddcc51d93c16973d/resource-group/rg-fdaiaks-dev-wus2"),
+            "rg",
+            "Resource Group whose name contains `aks` must still classify as `rg`"
+        );
+        assert_eq!(
+            classify_node_kind("scope-ddcc51d93c16973d/resource-group/rg-fdai-vm-private-access-wus2"),
+            "rg",
+            "Resource Group whose name contains `vm` must still classify as `rg`"
+        );
+        assert_eq!(
+            classify_node_kind("scope-s/resource-group/rg-x/providers/microsoft.network/privateendpoints/pe-db/privatednszonegroups/default"),
+            "dns",
+            "Private DNS zone group under Private Endpoint must classify as `dns`"
+        );
+        assert_eq!(
+            short_node_label("scope-s/resource-group/rg-x/providers/microsoft.network/privateendpoints/pe-db/privatednszonegroups/default"),
+            "privatednszonegroups/default"
+        );
+        assert_eq!(
+            classify_node_kind("/subscriptions/s/resourcegroups/rg/providers/microsoft.dbforpostgresql/flexibleservers/psql-fdai-dev-wus3"),
+            "postgres"
+        );
+
+        // 2. 3-Zone directional layout: Parent RG (left) -> Seed DB (center) -> Direct PE (right)
+        let db_id = "/subscriptions/s/resourcegroups/rg-db/providers/microsoft.dbforpostgresql/flexibleservers/psql-fdai-dev";
+        let rg_id = "rg/rg-db";
+        let pe_id = "/subscriptions/s/resourcegroups/rg-db/providers/microsoft.network/privateendpoints/pe-psql-fdai-dev";
+        let edges = vec![
+            GraphEdgeInput {
+                root_id: db_id.to_string(),
+                from_id: rg_id.to_string(),
+                to_id: db_id.to_string(),
+                link_type: "contains".to_string(),
+                direction: "inbound".to_string(),
+                hop_depth: 1,
+            },
+            GraphEdgeInput {
+                root_id: db_id.to_string(),
+                from_id: pe_id.to_string(),
+                to_id: db_id.to_string(),
+                link_type: "private_endpoint_to".to_string(),
+                direction: "inbound".to_string(),
+                hop_depth: 1,
+            },
+            // Redundant transitive RG -> PE shortcut at hop 2 should be suppressed
+            GraphEdgeInput {
+                root_id: db_id.to_string(),
+                from_id: rg_id.to_string(),
+                to_id: pe_id.to_string(),
+                link_type: "contains".to_string(),
+                direction: "outbound".to_string(),
+                hop_depth: 2,
+            },
+        ];
+        let surf = build_topology_graph_surface("topo-db-3zone", &edges, "2026-11-30 KST")
+            .expect("3-zone topology surface");
+        let j = surf.to_json();
+        let nodes = j["payload"]["nodes"].as_array().unwrap();
+        let sedges = j["payload"]["edges"].as_array().unwrap();
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(sedges.len(), 2, "redundant hop-2 RG->PE contains shortcut must be suppressed");
+
+        let find_node = |id: &str| nodes.iter().find(|n| n["id"].as_str() == Some(id)).unwrap();
+        let n_rg = find_node(rg_id);
+        let n_db = find_node(db_id);
+        let n_pe = find_node(pe_id);
+        assert_eq!(n_rg["zone"], "parent");
+        assert_eq!(n_db["zone"], "seed");
+        assert_eq!(n_pe["zone"], "direct");
+        assert!(n_rg["x"].as_f64().unwrap() < n_db["x"].as_f64().unwrap());
+        assert!(n_db["x"].as_f64().unwrap() < n_pe["x"].as_f64().unwrap());
+        assert_eq!(n_db["kind"], "postgres");
+        assert_eq!(n_pe["kind"], "pe");
+
+        // Edge Korean/English localized labels must be emitted
+        assert!(sedges.iter().any(|e| e["label_ko"] == "포함" && e["label_en"] == "contains"));
+        assert!(sedges.iter().any(|e| e["label_ko"] == "PE 연결" && e["label_en"] == "private EP"));
     }
 }
 

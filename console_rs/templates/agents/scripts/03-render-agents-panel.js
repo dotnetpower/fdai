@@ -144,6 +144,8 @@
         node.classList.toggle("is-selected", isSel);
         node.setAttribute("aria-selected", String(isSel));
         node.setAttribute("aria-pressed", String(isSel));
+        if (isSel) node.setAttribute("aria-current", "true");
+        else node.removeAttribute("aria-current");
         node.classList.toggle("is-dimmed", !visibleSet.has(nm));
       });
       document.querySelectorAll("#agConstellationEdges [data-edge]").forEach((edge) => {
@@ -172,7 +174,7 @@
           if (liveMode) {
             leadNodes.push(createEl("button", {
               type: "button", className: "cs-btn cs-btn-sm",
-              style: "min-height:22px;padding:1px 8px;margin-left:8px",
+              style: "min-height:28px;padding:2px 8px;margin-left:8px",
               attrs: { "data-retry-panel": "agents" },
               text: "다시 시도",
               onClick: (ev) => {
@@ -245,7 +247,10 @@
               );
               const tr = createEl("tr", {
                 className: a.name === agState.selected ? "ag-table-row-active is-selected" : "",
-                attrs: { "data-ag-row": a.name, "aria-selected": String(a.name === agState.selected) },
+                attrs: Object.assign(
+                  { "data-ag-row": a.name, "aria-selected": String(a.name === agState.selected) },
+                  a.name === agState.selected ? { "aria-current": "true" } : {}
+                ),
                 style: "cursor:pointer",
                 onClick: (ev) => {
                   if (ev.target instanceof Element && ev.target.closest("button")) return;
@@ -316,7 +321,10 @@
           const pct = (evCount != null && maxEv > 0) ? Math.round((evCount / maxEv) * 100) : 0;
           return createEl("article", {
             className: `ag-roster-tile is-clickable${!a.observed ? " is-unobserved" : ""}${a.name === agState.selected ? " is-selected" : ""}${a.justPulsed ? " is-pulsing" : ""}`,
-            attrs: { "data-ag-card": a.name, "aria-selected": String(a.name === agState.selected) },
+            attrs: Object.assign(
+              { "data-ag-card": a.name, "aria-selected": String(a.name === agState.selected) },
+              a.name === agState.selected ? { "aria-current": "true" } : {}
+            ),
             onClick: (ev) => {
               if (ev.target instanceof Element && ev.target.closest("button, a")) return;
               agState.selected = a.name;
@@ -330,7 +338,10 @@
               createEl("button", {
                 type: "button",
                 className: "ag-tile-title-btn",
-                attrs: { "aria-label": `${a.name} · ${a.shortRole} 상세 보기` },
+                attrs: Object.assign(
+                  { "aria-label": `${a.name} · ${a.shortRole} 상세 보기`, "aria-pressed": String(a.name === agState.selected) },
+                  a.name === agState.selected ? { "aria-current": "true" } : {}
+                ),
                 onClick: (ev) => {
                   agState.selected = a.name;
                   agState.userPicked = true;
@@ -714,6 +725,8 @@
         node.classList.toggle("is-selected", isSel);
         node.setAttribute("aria-selected", String(isSel));
         node.setAttribute("aria-pressed", String(isSel));
+        if (isSel) node.setAttribute("aria-current", "true");
+        else node.removeAttribute("aria-current");
         node.classList.toggle("is-dimmed", !visible);
       });
       document.querySelectorAll("#agOrgEdges [data-org-edge]").forEach((edge) => {
@@ -731,7 +744,7 @@
               createEl("button", {
                 type: "button",
                 className: "cs-btn cs-btn-sm",
-                style: "min-height:22px;padding:1px 8px;margin-left:4px",
+                style: "min-height:28px;padding:2px 8px;margin-left:4px",
                 text: "검색 초기화",
                 onClick: () => {
                   const inp = document.getElementById("orgResourceSearch");

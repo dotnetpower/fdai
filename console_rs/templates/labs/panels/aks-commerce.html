@@ -8,32 +8,32 @@
                   </div>
                   <div class="toolbar-inline">
                     <div class="seg-group" role="group" aria-label="데모 서비스 시나리오">
-                      <button type="button" class="seg-btn is-active" data-aks-service="order-fulfillment">주문 처리</button>
-                      <button type="button" class="seg-btn" data-aks-service="catalog-browse">카탈로그 조회</button>
+                      <button type="button" class="seg-btn is-active" data-aks-service="order-fulfillment" aria-pressed="true">주문 처리</button>
+                      <button type="button" class="seg-btn" data-aks-service="catalog-browse" aria-pressed="false">카탈로그 조회</button>
                     </div>
                     <span class="cs-badge tone-neutral" id="slAksOverallBadge"><span class="cs-dot"></span>미측정</span>
                   </div>
                 </div>
                 <div class="sl-topo-flow" id="slAksTopo" role="group" aria-label="AKS 커머스 4계층 서비스 흐름">
-                  <button type="button" class="sl-topo-node" data-topo-node="gateway" aria-label="1단계 에지 로드밸런서 계층 상세 보기" data-ut-title="1단계 · 에지 · 로드밸런서 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
+                  <button type="button" class="sl-topo-node" aria-pressed="false" data-topo-node="gateway" aria-label="1단계 에지 로드밸런서 계층 상세 보기" data-ut-title="1단계 · 에지 · 로드밸런서 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
                     <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">1</span><img class="sl-az-ico" src="/azure-icons/application-gateway.svg" alt="" loading="lazy" decoding="async"><strong>에지 · 로드밸런서</strong></div>
                     <span class="cs-status-inline tone-neutral" data-node-badge><span class="cs-dot"></span>미측정</span>
                     <div class="cell-mono" data-node-metric>미측정</div>
                   </button>
                   <span class="cs-flow-arrow" aria-hidden="true">→</span>
-                  <button type="button" class="sl-topo-node" data-topo-node="orders" aria-label="2단계 컴퓨트 AKS 워크로드 계층 상세 보기" data-ut-title="2단계 · 컴퓨트 · AKS 워크로드" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
+                  <button type="button" class="sl-topo-node" aria-pressed="false" data-topo-node="orders" aria-label="2단계 컴퓨트 AKS 워크로드 계층 상세 보기" data-ut-title="2단계 · 컴퓨트 · AKS 워크로드" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
                     <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">2</span><img class="sl-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" loading="lazy" decoding="async"><strong>컴퓨트 · AKS 워크로드</strong></div>
                     <span class="cs-status-inline tone-neutral" data-node-badge><span class="cs-dot"></span>미측정</span>
                     <div class="cell-mono" data-node-metric>미측정</div>
                   </button>
                   <span class="cs-flow-arrow" aria-hidden="true">→</span>
-                  <button type="button" class="sl-topo-node" data-topo-node="postgres" aria-label="3단계 데이터베이스 스토리지 계층 상세 보기" data-ut-title="3단계 · 데이터베이스 · 스토리지 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
+                  <button type="button" class="sl-topo-node" aria-pressed="false" data-topo-node="postgres" aria-label="3단계 데이터베이스 스토리지 계층 상세 보기" data-ut-title="3단계 · 데이터베이스 · 스토리지 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
                     <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">3</span><img class="sl-az-ico" src="/azure-icons/postgresql.svg" alt="" loading="lazy" decoding="async"><strong>데이터베이스 · 스토리지</strong></div>
                     <span class="cs-status-inline tone-neutral" data-node-badge><span class="cs-dot"></span>미측정</span>
                     <div class="cell-mono" data-node-metric>미측정</div>
                   </button>
                   <span class="cs-flow-arrow" aria-hidden="true">→</span>
-                  <button type="button" class="sl-topo-node" data-topo-node="redis" aria-label="4단계 네트워크 캐시 계층 상세 보기" data-ut-title="4단계 · 네트워크 · 캐시 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
+                  <button type="button" class="sl-topo-node" aria-pressed="false" data-topo-node="redis" aria-label="4단계 네트워크 캐시 계층 상세 보기" data-ut-title="4단계 · 네트워크 · 캐시 계층" data-ut-val="미측정" data-ut-body="실측 관측 데이터를 불러오는 중입니다." data-ut-meta="클릭하여 노드 상세 근거 보기" data-ut-tone="neutral">
                     <div class="sl-icon-pair"><span class="sl-topo-step-num" aria-hidden="true">4</span><img class="sl-az-ico" src="/azure-icons/cache-redis.svg" alt="" loading="lazy" decoding="async"><strong>네트워크 · 캐시</strong></div>
                     <span class="cs-status-inline tone-neutral" data-node-badge><span class="cs-dot"></span>미측정</span>
                     <div class="cell-mono" data-node-metric>미측정</div>
@@ -153,7 +153,7 @@
                 <div class="sl-unmeasured-note" id="slAksGapNote">
                   <strong>근거 공백 (Evidence Gap):</strong> 수집 상태 확인 중...
                 </div>
-                <div class="insp-kv"><span>제안 조치</span><strong class="cell-mono" id="slAksActionName">—</strong></div>
+                <div class="insp-kv"><span>제안 조치</span><strong class="cell-mono" id="slAksActionName">-</strong></div>
                 <div class="insp-kv"><span>독립 효과 검증 (Vidar)</span><strong id="slAksEffectText">미측정</strong></div>
               </div>
             </section>

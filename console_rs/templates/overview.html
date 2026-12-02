@@ -48,14 +48,14 @@
 <div class="ov-live-bar" id="ovLiveHydrationBanner" role="status" aria-live="polite">
   <div class="ov-live-bar-left">
     <span class="cs-badge" id="ovLiveStateBadge"><span class="cs-dot"></span>Live 연결 확인 중</span>
-    <span class="cell-mono" id="ovLivePulseMeta" data-live-reltime=""></span>
+    <time class="cell-mono" id="ovLivePulseMeta" data-fdai-reltime="" data-live-reltime=""></time>
   </div>
   <div class="toolbar-inline">
     <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovLiveInlineRetryBtn" hidden aria-label="실시간 API 연결 다시 시도">다시 시도</button>
     <button type="button" class="cs-btn cs-btn-sm" id="ovLiveRefreshBtn" aria-label="실시간 운영 기록 수동 새로고침" data-ut-title="실시간 데이터 새로고침 (조회 전용)" data-ut-body="현재 패널의 실측 운영 원장·API 데이터를 다시 조회합니다. 시스템 상태는 변경하지 않습니다.">새로고침</button>
   </div>
 </div>
-<div class="cs-empty-state" id="ovLiveErrorCallout" role="alert" hidden>
+<div class="cs-empty-state fdai-empty-elegant" id="ovLiveErrorCallout" role="alert" hidden>
   <div class="cs-empty-state-head">
     <h3 class="cs-empty-state-title" id="ovLiveErrorTitle">실시간 데이터를 불러오지 못했습니다</h3>
     <span class="cs-badge tone-sre" id="ovLiveErrorBadge"><span class="cs-dot"></span>응답 지연 · 미측정</span>
@@ -138,9 +138,9 @@
       <div class="drawer-head adv-drawer-head">
         <div class="adv-drawer-head-top">
           <div class="adv-drawer-badges">
-            <span class="cs-badge tone-neutral">조회 전용 · 상세 근거</span>
+            <span class="ov-drawer-boundary-note">조회 전용 · 상세 근거</span>
           </div>
-          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기" data-ut-title="드로어 닫기" data-ut-body="상세 보기 드로어를 닫습니다 (Esc).">
+          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
           </button>
         </div>
@@ -150,12 +150,12 @@
         </div>
       </div>
       <div class="drawer-body">
+        <p id="fdaiDrawerBody" class="drawer-desc" data-drawer-block="summary"></p>
         <dl id="fdaiDrawerFacts" class="drawer-facts"></dl>
-        <p id="fdaiDrawerBody" class="drawer-desc"></p>
       </div>
       <div class="drawer-foot">
         <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat" data-ut-title="이 항목 AI 질문 (조회 전용)" data-ut-body="현재 드로어에 열린 항목의 문맥을 전달해 읽기 전용 AI 채팅을 엽니다. 변경 작업은 실행하지 않습니다.">이 항목 채팅으로 질문</button>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 드로어 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>

@@ -21,7 +21,7 @@
       "agent-gateway": "/api/v4/labs/agent-gateway/summary"
     };
 
-    /* Safe DOM helpers — zero innerHTML assignment across all labs interactions */
+    /* Safe DOM helpers: zero innerHTML assignment across all labs interactions */
     const SVG_NS = "http://www.w3.org/2000/svg";
 
     function safeAssetSrc(src, fallback) {
@@ -901,7 +901,9 @@
         if (svc === "order-fulfillment" || svc === "catalog-browse") {
           activeAksService = svc;
           document.querySelectorAll("[data-aks-service]").forEach((b) => {
-            b.classList.toggle("is-active", b.getAttribute("data-aks-service") === activeAksService);
+            const on = b.getAttribute("data-aks-service") === activeAksService;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
           });
         }
         const chaos = (sp.get("chaos") || "").trim();
@@ -989,7 +991,9 @@
             if (snap.aksService === "order-fulfillment" || snap.aksService === "catalog-browse") {
               activeAksService = snap.aksService;
               document.querySelectorAll("[data-aks-service]").forEach((b) => {
-                b.classList.toggle("is-active", b.getAttribute("data-aks-service") === activeAksService);
+                const on = b.getAttribute("data-aks-service") === activeAksService;
+                b.classList.toggle("is-active", on);
+                b.setAttribute("aria-pressed", String(on));
               });
             }
           }
@@ -1048,7 +1052,7 @@
     function makeCell(text, cls) {
       const td = document.createElement("td");
       if (cls) td.className = cls;
-      td.textContent = text == null ? "—" : String(text);
+      td.textContent = text == null ? "-" : String(text);
       return td;
     }
 
@@ -1058,7 +1062,11 @@
       const td = document.createElement("td");
       td.colSpan = colSpan;
       td.className = "cell-muted";
-      td.textContent = message || "수집된 데이터 없음";
+      const box = document.createElement("div");
+      box.className = "fdai-empty-elegant";
+      box.setAttribute("role", "status");
+      box.textContent = message || "수집된 데이터 없음 (미측정)";
+      td.appendChild(box);
       tr.appendChild(td);
       tbody.replaceChildren(tr);
     }
@@ -1102,7 +1110,7 @@
     }
 
     function humanizeDisplayText(val) {
-      if (val == null) return "—";
+      if (val == null) return "-";
       const raw = String(val);
       return cleanParens(humanizeSlugLabel(redactMachineIds(raw)));
     }
@@ -1111,7 +1119,7 @@
       const el = document.getElementById(id);
       if (!el) return;
       if (val == null) {
-        el.textContent = "—";
+        el.textContent = "-";
         return;
       }
       const preserveRaw = el.tagName === "CODE" || Boolean(el.closest(".drawer-tech-details"));
@@ -1211,7 +1219,7 @@
         img.alt = "";
         const copy = document.createElement("div");
         const strong = document.createElement("strong");
-        strong.textContent = r.name || "—";
+        strong.textContent = r.name || "-";
         const sub = document.createElement("div");
         sub.className = "wb-item-sub";
         sub.textContent = r.sub || "";
@@ -1233,14 +1241,14 @@
             meta: "변경 영향 시뮬레이션 · lab-sandbox",
             summary: r.sub || "변경 영향 분석 대상 리소스입니다.",
             primaryFacts: [
-              ["대상 리소스", r.name || "—"],
+              ["대상 리소스", r.name || "-"],
               ["영향 수준", r.sev || "미측정"],
-              ["연관 리뷰", activeTwinPrKey || "—"],
+              ["연관 리뷰", activeTwinPrKey || "-"],
               ["격리 범위", "lab-sandbox (운영 변이 0건)"]
             ],
             techFacts: [
-              ["원본 리뷰 키", document.getElementById("slTwinRawKey")?.textContent || "—"],
-              ["원본 리소스 유형", document.getElementById("slTwinRawType")?.textContent || "—"]
+              ["원본 리뷰 키", document.getElementById("slTwinRawKey")?.textContent || "-"],
+              ["원본 리소스 유형", document.getElementById("slTwinRawType")?.textContent || "-"]
             ],
             href: Sel.buildUrl("ontology", r.name || ""),
             hrefLabel: "온톨로지 보기 →"
@@ -1738,7 +1746,7 @@
         sp.textContent = "기술 항목";
         const code = document.createElement("code");
         code.className = "cell-mono";
-        code.textContent = "—";
+        code.textContent = "-";
         row.append(sp, code);
         frag.appendChild(row);
       } else {
@@ -1748,7 +1756,7 @@
           const sp = document.createElement("span");
           sp.textContent = String(k);
           const structured = v !== null && typeof v === "object";
-          const src = structured ? JSON.stringify(v, null, 2) : (v == null || v === "" ? "—" : String(v));
+          const src = structured ? JSON.stringify(v, null, 2) : (v == null || v === "" ? "-" : String(v));
           const block = structured || langHint || src.includes("\n") || /^\s*[\[{]/.test(src)
             || /^(?:az|kubectl|terraform|psql|bash)\s/.test(src);
           const code = block ? createLabCodeBlock(src, structured ? "json" : langHint || "", String(k))
@@ -1812,7 +1820,7 @@
             const dt = document.createElement("dt");
             dt.textContent = String(k);
             const dd = document.createElement("dd");
-            dd.textContent = v == null || v === "" ? "—" : String(v);
+            dd.textContent = v == null || v === "" ? "-" : String(v);
             cell.append(dt, dd);
             grid.appendChild(cell);
           });
@@ -1940,6 +1948,7 @@
       }
       el.textContent = msg;
       el.hidden = false;
+      window.fdaiAnnounce?.(String(msg || ""));
       if (toastTimer) window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => { el.hidden = true; }, 2800);
     }

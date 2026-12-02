@@ -691,6 +691,12 @@
               const rgSpan = mkEl("span");
               govHighlightInto(rgSpan, `${rgName}`, qVal);
               wrap.appendChild(rgSpan);
+              if (typeof mkGovCopyChip === "function" && rgName && rgName !== "—") {
+                wrap.appendChild(mkGovCopyChip(rgName, "복사"));
+              }
+              if (typeof mkGovRelTime === "function" && (rg.updated_at || rg.last_observed_at)) {
+                wrap.appendChild(mkGovRelTime(rg.updated_at || rg.last_observed_at));
+              }
               td1.appendChild(wrap);
               tr.appendChild(td1);
               tr.appendChild(mkEl("td", { className: "cell-muted" }, `관측 리소스 ${Number(rg.resource_count || 0).toLocaleString("ko-KR")}건`));

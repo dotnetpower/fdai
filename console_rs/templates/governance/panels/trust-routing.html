@@ -76,10 +76,10 @@
         <table class="cs-table" id="tbl-trust-routing" data-sortable aria-label="최근 티어 라우팅 및 검증기 판단 이력">
           <thead><tr><th scope="col">시각</th><th scope="col">대상 · 이벤트</th><th scope="col">티어</th><th scope="col">판정 근거</th><th scope="col">검증 결과</th></tr></thead>
           <tbody>
-            <tr><td class="cell-mono">19:42:10</td><td class="cell-strong">prod-aks-02 · CPU 포화 예측</td><td><span class="cs-badge tone-live">T0</span></td><td class="cell-muted">RULE-SRE-014 조건 일치 (LLM 미사용)</td><td><span class="cs-badge tone-live">즉시 판정</span></td></tr>
-            <tr><td class="cell-mono">19:39:22</td><td class="cell-strong">kv-prod-kr · 임시 방화벽 예외 만료</td><td><span class="cs-badge tone-sre">T1</span></td><td class="cell-muted">온톨로지 접근 경계 + MCSB-NS-02 정책 대조</td><td><span class="cs-badge tone-live">승인 요청 생성</span></td></tr>
-            <tr><td class="cell-mono">19:34:05</td><td class="cell-strong">billing-api · 간헐적 p99 지연 스파이크</td><td><span class="cs-badge tone-human">T2</span></td><td class="cell-muted">복수 메트릭 상충 → 혼합 모델 교차 검증</td><td><span class="cs-badge tone-neutral">안전 보류 (Abstain)</span></td></tr>
-            <tr><td class="cell-mono">19:21:48</td><td class="cell-strong">pg-orders-kr · 연결 풀 92% 포화</td><td><span class="cs-badge tone-human">T2</span></td><td class="cell-muted">트랜잭션 락 + 배포 이력 복합 상관 분석</td><td><span class="cs-badge tone-live">검증기 통과</span></td></tr>
+            <tr data-fdai-nav-row="1" tabindex="0"><td class="cell-mono">19:42:10</td><td class="cell-strong">prod-aks-02 · CPU 포화 예측</td><td><span class="cs-badge tone-live">T0</span></td><td class="cell-muted">RULE-SRE-014 조건 일치 (LLM 미사용)</td><td><span class="cs-badge tone-live">즉시 판정</span></td></tr>
+            <tr data-fdai-nav-row="1" tabindex="0"><td class="cell-mono">19:39:22</td><td class="cell-strong">kv-prod-kr · 임시 방화벽 예외 만료</td><td><span class="cs-badge tone-sre">T1</span></td><td class="cell-muted">온톨로지 접근 경계 + MCSB-NS-02 정책 대조</td><td><span class="cs-badge tone-live">승인 요청 생성</span></td></tr>
+            <tr data-fdai-nav-row="1" tabindex="0"><td class="cell-mono">19:34:05</td><td class="cell-strong">billing-api · 간헐적 p99 지연 스파이크</td><td><span class="cs-badge tone-human">T2</span></td><td class="cell-muted">복수 메트릭 상충 → 혼합 모델 교차 검증</td><td><span class="cs-badge tone-neutral">안전 보류 (Abstain)</span></td></tr>
+            <tr data-fdai-nav-row="1" tabindex="0"><td class="cell-mono">19:21:48</td><td class="cell-strong">pg-orders-kr · 연결 풀 92% 포화</td><td><span class="cs-badge tone-human">T2</span></td><td class="cell-muted">트랜잭션 락 + 배포 이력 복합 상관 분석</td><td><span class="cs-badge tone-live">검증기 통과</span></td></tr>
           </tbody>
         </table>
       </div>

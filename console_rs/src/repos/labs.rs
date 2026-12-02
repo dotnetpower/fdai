@@ -1139,7 +1139,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             if has_audit_window {
                 String::from("audit:postgres-7d-window")
             } else {
-                String::from("—")
+                String::from("-")
             }
         });
     let audit_digest = cm
@@ -2429,7 +2429,7 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
             "base_acc": if t2_calls > 0 { format!("호출 {t2_calls}회") } else { String::from("미측정 (호출 기록 없음)") },
             "base_tok": base_tok_str,
             "base_lat": "미수집",
-            "base_miss": if t2_calls > 0 { "충돌 0건" } else { "—" },
+            "base_miss": if t2_calls > 0 { "충돌 0건" } else { "-" },
             "cand_name": t1_model,
             "cand_display_name": "임베딩 사전 선택 (T1)",
             "cand_acc": if t1_calls > 0 { format!("호출 {t1_calls}회 · 우선 처리") } else { String::from("미측정 (호출 기록 없음)") },

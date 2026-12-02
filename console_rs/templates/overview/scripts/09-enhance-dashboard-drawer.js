@@ -15,6 +15,10 @@
         const signal = drawerRichAbort ? drawerRichAbort.signal : undefined;
 
         const itemId = (triggerEl.getAttribute("data-drawer-item-id") || "").trim();
+        if (itemId && (panelId === "dashboard" || panelId === "dashboard-v2")
+          && window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set({ item: itemId }, { push: false });
+        }
         const isLive = isLiveModeActive();
         const rich = createEl("div", "ov-dr-rich");
 
@@ -32,20 +36,17 @@
             ["활성 스코프", scopeText],
             ["데이터 모드", isLive ? "실시간 운영 기록 (Live)" : "모의 시연 표본 (Sample)"],
             ["고유 식별자", itemId || "패널 요약"],
-            ["검증 기준", "미측정 0 대체 금지 · 조회 전용"],
           ]));
           rich.appendChild(sScope);
 
-          rich.appendChild(drCheckPills("안전장치 및 추적 경계", [
-            { label: "조회 전용 · 승인 없이 변경 불가", color: "var(--sig-live)" },
-            { label: itemId ? "고유 URL(?item=) 복원 지원" : "패널 기준 추적", color: "var(--sig-auto)" },
-            { label: tone === "sec" ? "보안 우선 검토" : tone === "sre" ? "안정성 주의" : "정책 위반 0건", color: tone === "sec" ? "var(--sig-sec)" : tone === "sre" ? "var(--sig-sre)" : "var(--sig-live)" },
-          ]));
+          /* The fixed safeguard pills repeated on every item; one quiet boundary line replaces them. */
+          const toneNote = tone === "sec" ? " · 보안 우선 검토" : tone === "sre" ? " · 안정성 주의" : "";
+          rich.appendChild(drBoundaryNote(
+            `조회 전용 · 미측정 값은 0으로 대체하지 않습니다${itemId ? " · 고유 URL(?item=)로 복원됩니다" : ""}${toneNote}`
+          ));
 
           const journeyActs = [];
-          if (rawHref) {
-            journeyActs.push({ label: rawHrefLabel, href: rawHref });
-          }
+          /* The trigger's own link (rawHref) is the footer jump; drActionsSection promotes it to the primary action. */
           if (panelId === "dashboard-v2" && itemId) {
             journeyActs.push({ label: "온톨로지 관계도에서 의존성 확인", href: ovBuildItemUrl("ontology", itemId) });
             journeyActs.push({ label: "감사 기록에서 리소스 이력 조회", href: ovBuildItemUrl("audit", itemId) });
@@ -72,8 +73,8 @@
               dedupActs.push(a);
             }
           });
-          if (dedupActs.length) {
-            rich.appendChild(drActionsSection(dedupActs.slice(0, 3)));
+          if (dedupActs.length || rawHref) {
+            rich.appendChild(drActionsSection(dedupActs));
           }
           mountRichDrawerSlot(rich, false);
           return;
@@ -208,7 +209,7 @@
 
           const sUnobs = drSection("상태 미수집 우선 복구 대상 (Top 3)", "실측 조회");
           const unobsList = createEl("div", "ov-dr-list");
-          unobsList.appendChild(createEl("div", "ov-dr-loading", "상태 미수집 리소스 상위 항목을 불러오는 중..."));
+          unobsList.appendChild(drLoading("상태 미수집 리소스 상위 항목을 불러오는 중"));
           sUnobs.appendChild(unobsList);
           rich.appendChild(sUnobs);
 
@@ -277,7 +278,7 @@
 
           const sSec = drSection("코드 보안 취약점 최우선 항목 (Top 3)", "실측 조회");
           const secBox = createEl("div", "ov-dr-list");
-          secBox.appendChild(createEl("div", "ov-dr-loading", "보안 스캔 심각도 분포와 최우선 CVE를 불러오는 중..."));
+          secBox.appendChild(drLoading("보안 스캔 심각도 분포와 최우선 CVE를 불러오는 중"));
           sSec.appendChild(secBox);
           rich.appendChild(sSec);
 
@@ -311,7 +312,7 @@
               frag.appendChild(drItemLink({
                 icon: "/azure-icons/key-vault.svg",
                 title: `${cve} · ${it.repo || "저장소"}`,
-                sub: `${scanner} 탐지 · ${it.priority || "우선순위"} · 조치 기한 ${it.due_days || "—"}일`,
+                sub: `${scanner} 탐지 · ${it.priority || "우선순위"} · 조치 기한 ${it.due_days || "-"}일`,
                 badge: sevKo,
                 tone: it.severity === "critical" ? "sec" : "sre",
                 href: ovBuildItemUrl("code-security", it.issue_id || cve),
@@ -347,7 +348,7 @@
 
           const sQueue = drSection("대기 중인 승인 요청 미리보기 (Top 4)", "실측 조회");
           const qList = createEl("div", "ov-dr-list");
-          qList.appendChild(createEl("div", "ov-dr-loading", "실제 승인 대기열 항목을 불러오는 중..."));
+          qList.appendChild(drLoading("실제 승인 대기열 항목을 불러오는 중"));
           sQueue.appendChild(qList);
           rich.appendChild(sQueue);
 
@@ -427,7 +428,7 @@
 
           const sGuard = drSection("6대 결정론적 안전 가드 요약", "실측 조회");
           const gList = createEl("div", "ov-dr-list");
-          gList.appendChild(createEl("div", "ov-dr-loading", "6대 안전 가드 평가 현황을 불러오는 중..."));
+          gList.appendChild(drLoading("6대 안전 가드 평가 현황을 불러오는 중"));
           sGuard.appendChild(gList);
           rich.appendChild(sGuard);
 
@@ -468,7 +469,7 @@
         if (itemId === "signal:security") {
           const sSec = drSection("보안 취약점 심각도 분포 및 최우선 CVE (Top 4)", `총 ${fmtNum(sig.code_security_issues)}건`);
           const secList = createEl("div", "ov-dr-list");
-          secList.appendChild(createEl("div", "ov-dr-loading", "코드 보안 스캔 결과를 불러오는 중..."));
+          secList.appendChild(drLoading("코드 보안 스캔 결과를 불러오는 중"));
           sSec.appendChild(secList);
           rich.appendChild(sSec);
 
@@ -506,7 +507,7 @@
               frag.appendChild(drItemLink({
                 icon: "/azure-icons/key-vault.svg",
                 title: `${cve} · ${it.repo || "저장소"}`,
-                sub: `${scanner} · ${it.priority || "우선순위"} · 조치 기한 ${it.due_days || "—"}일`,
+                sub: `${scanner} · ${it.priority || "우선순위"} · 조치 기한 ${it.due_days || "-"}일`,
                 badge: ovHumanize.severity(it.severity || "medium"),
                 tone: it.severity === "critical" ? "sec" : "sre",
                 href: ovBuildItemUrl("code-security", it.issue_id || cve),
@@ -689,7 +690,7 @@
           const rBadge = document.getElementById("ovInspBadge")?.textContent?.trim();
           const rAxisOp = document.getElementById("ovInspAxisOp")?.textContent?.trim();
           if (rName && rName !== "선택된 실측 리소스 없음") {
-            return `[${panelTitle} · ${scopeLabel} · ${modeLabel}] 선택 리소스 '${rName}' (상태: ${rBadge || "관측"}, 운영: ${rAxisOp || "—"})의 6축 기록 상태 근거와 권장 점검 항목을 요약해 줘.`;
+            return `[${panelTitle} · ${scopeLabel} · ${modeLabel}] 선택 리소스 '${rName}' (상태: ${rBadge || "관측"}, 운영: ${rAxisOp || "-"})의 6축 기록 상태 근거와 권장 점검 항목을 요약해 줘.`;
           }
         }
         if (panelId === "operating-outcomes") {
@@ -941,6 +942,45 @@
           window.requestAnimationFrame(handleDataModeTransition);
         }
       });
+      /* W8-040 & W8-042: Delegated rehydrate & one-click row copy chip handlers (DOM API textContent only) */
+      document.addEventListener("click", (ev) => {
+        if (!(ev.target instanceof Element)) return;
+        const rehydrateBtn = ev.target.closest("[data-ov-rehydrate]");
+        if (rehydrateBtn) {
+          const targetPanel = rehydrateBtn.getAttribute("data-ov-rehydrate") || undefined;
+          hydrateActivePanel(targetPanel, { force: true });
+          if (typeof window.fdaiAnnounce === "function") {
+            window.fdaiAnnounce("선택한 패널 데이터를 다시 조회합니다.");
+          }
+          return;
+        }
+        const copyBtn = ev.target.closest("[data-ov-copy-text]");
+        if (copyBtn) {
+          ev.stopPropagation();
+          const txt = copyBtn.getAttribute("data-ov-copy-text") || "";
+          if (!txt) return;
+          if (typeof window.fdaiCopyChip === "function") {
+            window.fdaiCopyChip(copyBtn, txt);
+          } else if (typeof window.fdaiCopyText === "function") {
+            window.fdaiCopyText(txt, "항목 요약");
+            flashBtnFeedback(copyBtn, "복사됨", 1200);
+          } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            navigator.clipboard.writeText(txt).then(() => {
+              flashBtnFeedback(copyBtn, "복사됨", 1200);
+              if (window.fdaiShowToast) window.fdaiShowToast("요약을 클립보드에 복사했습니다.");
+            }).catch((_e) => { window.__fdaiReportDiag?.("overview", _e); });
+          }
+          if (typeof window.fdaiAnnounce === "function") {
+            window.fdaiAnnounce("행 요약을 클립보드에 복사했습니다.");
+          }
+        }
+      });
+      if (window.fdaiTableNav && typeof window.fdaiTableNav.attach === "function") {
+        ["tbl-cost-eff", "tbl-llm-models"].forEach((tid) => {
+          const el = document.getElementById(tid);
+          if (el) window.fdaiTableNav.attach(el);
+        });
+      }
       /* R089: Motion-safe scroll behavior helper */
       function ovScrollBehavior() {
         if (document.documentElement.getAttribute("data-reduced-motion") === "true") return "auto";
@@ -1233,10 +1273,13 @@
       /* C100-026 + W2-025: Keyboard (Enter/Space) drilldown for dashboard KPI cards & control-assurance guard rows */
       document.querySelectorAll('.panel-view[data-panel-id="dashboard"] .kpi-card, .panel-view[data-panel-id="control-assurance"] .ov-guard-row').forEach((card) => {
         card.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            card.click();
-          }
+          if (ev.key !== "Enter" && ev.key !== " ") return;
+          /* Native buttons/links already activate from the keyboard, and the shell opens
+             [data-drawer-title] items itself. A synthetic click here would not count as a user
+             gesture, so the keyboard-opened panel could not be closed with Back. */
+          if (card.matches("button, a[href]") || card.hasAttribute("data-drawer-title")) return;
+          ev.preventDefault();
+          card.click();
         });
       });
       /* W2-030: Inline retry button in live banner */

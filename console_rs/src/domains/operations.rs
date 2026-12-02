@@ -1902,7 +1902,7 @@ async fn api_operations_hil_decision(
                     "approval_id": approval_id,
                     "decision": decision,
                     "error": "bearer_token_required",
-                    "reason": "DB 직접 HIL 승인·거절 기록에는 유효한 Bearer 인증 토큰이 필요합니다."
+                    "reason": "DB 직접 담당자 승인·거절 기록에는 유효한 Bearer 인증 토큰이 필요합니다."
                 }),
             );
         };
@@ -4688,5 +4688,62 @@ mod tests {
         assert!(redacted.contains("[REDACTED_SECRET]"));
         let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE...";
         assert_eq!(redact_ledger_snippet(pem, 200), "[REDACTED_PRIVATE_KEY_BLOCK]");
+    }
+
+    #[test]
+    fn operations_wave8_ux_and_invariants_contract() {
+        // W8-048: No raw em-dash (U+2014) in operations templates/scripts
+        assert!(
+            !TEMPLATE.contains('\u{2014}'),
+            "Wave 8 W8-048 invariant: operations template must not contain raw em-dash (U+2014)"
+        );
+
+        // W8-049: Legacy terminology replaced with plain Korean labels
+        for legacy_term in [
+            "감사 원장",
+            "관측 사각지대",
+            "조회 전용 투영",
+            "실측 투영",
+            "Var HIL",
+            "DB 직접 HIL",
+            "철통방어",
+        ] {
+            assert!(
+                !TEMPLATE.contains(legacy_term),
+                "Wave 8 W8-049 invariant: legacy/forbidden term found in template: {legacy_term}"
+            );
+        }
+
+        // W8-050 ~ W8-057: Required Wave 8 hooks and primitives
+        for required_hook in [
+            "font-variant-numeric: tabular-nums",
+            "data-fdai-nav-row",
+            "fdai-row-focused",
+            "FdaiUrlState.set",
+            "fdaiAnnounce",
+            "fdai-copy-chip",
+            "ops-hil-copy-chips",
+            "data-fdai-reltime",
+            "fdai-empty-elegant",
+            ":root[data-contrast=\"high\"]",
+            "fdaiIsChatOpen",
+            "fdaiIsDeepLinkInspectorSuppressed",
+            "pagehide",
+        ] {
+            assert!(
+                TEMPLATE.contains(required_hook),
+                "Wave 8 invariant: missing required hook: {required_hook}"
+            );
+        }
+
+        // Zero dashed borders & preserved inline inspector head
+        assert!(
+            !TEMPLATE.contains("border: 1px dashed") && !TEMPLATE.contains("border-style: dashed"),
+            "Wave 8 W8-056 invariant: dashed borders are prohibited"
+        );
+        assert!(
+            TEMPLATE.contains("fdaiSetInlineInspectorContent"),
+            "Wave 8 W8-053 invariant: inline inspector must preserve .cs-float-inline-head"
+        );
     }
 }

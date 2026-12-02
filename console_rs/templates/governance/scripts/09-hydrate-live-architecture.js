@@ -584,7 +584,7 @@
       const archLink = panel.querySelector('a[href*="/governance/architecture"]');
       if (archLink && payload.target_id) archLink.setAttribute("href", selBuildUrl("architecture", payload.target_id));
       const hilLink = panel.querySelector('a[href="/operations/hil-queue"] span');
-      if (hilLink) hilLink.textContent = "관련 승인 대기열(HIL Queue) 보기";
+      if (hilLink) hilLink.textContent = "관련 승인 대기열 보기";
       applyBlastHopSelection(activeHop);
     }
 
@@ -724,7 +724,8 @@
             metaEl.appendChild(mkStatusInline(filtered.length ? "live" : "neutral", `표시 ${Math.min(filtered.length, window.__govPromoLimit)} / 실측 전체 ${rows.length}건`));
           }
           if (!filtered.length) {
-            const emptyBox = mkEl("div", { className: "cs-empty-state" });
+            window.fdaiAnnounce?.(rows.length ? "조건에 일치하는 승격 심사 대상이 없습니다." : "수집된 승격 심사 대상이 없습니다.");
+            const emptyBox = mkEl("div", { className: "cs-empty-state fdai-empty-elegant" });
             emptyBox.appendChild(mkEl("div", { className: "cs-empty-state-title" }, rows.length ? "조건에 일치하는 승격 심사 대상이 없습니다" : "수집된 승격 심사 대상이 없습니다"));
             emptyBox.appendChild(mkEl("p", { className: "cs-empty-state-desc" }, rows.length
               ? "상태 필터나 검색어를 초기화하면 전체 관찰 대상 목록을 다시 볼 수 있습니다."
@@ -735,6 +736,10 @@
               resetBtn.addEventListener("click", () => {
                 const i = document.getElementById("govPromoSearch"); if (i) i.value = "";
                 window.__govPromoLimit = 12;
+                if (window.FdaiUrlState && activeGovernancePanelId() === "promotion-gates") {
+                  window.FdaiUrlState.set({ q: null, state: null });
+                }
+                window.fdaiAnnounce?.("승격 심사 필터가 초기화되었습니다.");
                 document.querySelector('[data-promo-filter="all"]')?.click();
               });
               actBar.appendChild(resetBtn);
@@ -763,6 +768,7 @@
             const btn = mkEl("button", {
               type: "button",
               className: `gov-promo-row${idx === 0 ? " is-active" : ""}`,
+              "data-fdai-nav-row": "1",
               "data-promo-id": r.pid,
               "data-promo-state": r.stateKey
             });
@@ -1105,9 +1111,21 @@
                   tabindex: "0",
                   "data-knowledge-item": itemKey
                 });
-                tr.appendChild(mkEl("td", { className: "cell-strong" }, titleTxt));
+                const kTitleTd = mkEl("td", { className: "cell-strong" });
+                kTitleTd.appendChild(mkEl("span", null, titleTxt));
+                if (typeof mkGovCopyChip === "function") {
+                  kTitleTd.appendChild(mkEl("span", { style: "margin-left:6px" }));
+                  kTitleTd.appendChild(mkGovCopyChip(it.rule_id || itemKey, it.rule_id || "ID 복사"));
+                }
+                tr.appendChild(kTitleTd);
                 tr.appendChild(mkEl("td", { className: "cell-muted" }, kindKo));
-                tr.appendChild(mkEl("td", { className: "cell-mono" }, "미측정"));
+                const kTimeTd = mkEl("td", { className: "cell-mono" });
+                if (typeof mkGovRelTime === "function" && (it.updated_at || it.indexed_at)) {
+                  kTimeTd.appendChild(mkGovRelTime(it.updated_at || it.indexed_at));
+                } else {
+                  kTimeTd.textContent = "미측정";
+                }
+                tr.appendChild(kTimeTd);
                 tr.appendChild(mkEl("td", { className: "cell-muted" }, ruleKo ? `${rtypeKo} · ${ruleKo}` : rtypeKo));
                 const td5 = mkEl("td");
                 td5.appendChild(mkStatusInline("live", "색인 완료"));

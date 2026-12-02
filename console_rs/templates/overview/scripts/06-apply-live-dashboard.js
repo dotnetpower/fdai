@@ -684,7 +684,7 @@
         const sc = data.status_counts && typeof data.status_counts === "object" ? data.status_counts : {};
         ["all", "live", "sre", "sec", "delayed", "uncollected"].forEach((k) => {
           const strong = document.querySelector(`#ovResStatStrip [data-res-quick="${k}"] strong`);
-          if (strong) strong.textContent = typeof sc[k] === "number" ? sc[k].toLocaleString() : "—";
+          if (strong) strong.textContent = typeof sc[k] === "number" ? sc[k].toLocaleString() : "-";
         });
 
         const rgs = data.facets && Array.isArray(data.facets.resource_groups) ? data.facets.resource_groups : [];

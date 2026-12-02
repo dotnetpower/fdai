@@ -591,7 +591,7 @@
       heimdall: "Heimdall (실시간 감지·모니터링)",
       mimir: "Mimir (원인 분석·추론)",
       forseti: "Forseti (위험·정책 판단)",
-      var: "Var (승인·HIL 게이트)",
+      var: "Var (담당자 승인 게이트)",
       thor: "Thor (안전 조치 실행)",
       vidar: "Vidar (독립 효과 검증)",
       saga: "Saga (감사·증적 기록)",
@@ -888,9 +888,28 @@
     const panelLastFetchedAt = new Map();
     const GOV_STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
+    function mkGovCopyChip(value, label) {
+      const raw = String(value || "").trim();
+      const btn = mkEl("button", {
+        type: "button",
+        className: "fdai-copy-chip",
+        "data-copy-value": raw,
+        "aria-label": `${label || raw} 복사`
+      }, String(label || raw));
+      return btn;
+    }
+
+    function mkGovRelTime(isoOrText) {
+      const raw = String(isoOrText || "").trim();
+      const disp = raw ? (typeof hTimestamp === "function" ? hTimestamp(raw) : raw) : "미측정";
+      const attrs = { "data-fdai-reltime": raw };
+      if (raw && /^\d{4}-\d{2}-\d{2}/.test(raw)) attrs.datetime = raw;
+      return mkEl("time", attrs, disp);
+    }
+
     function mkFilterEmptyTd(colSpan, message, onReset, resetLabel) {
       const td = mkEl("td", { colspan: String(colSpan) });
-      const box = mkEl("div", { className: "gov-filter-empty-box" });
+      const box = mkEl("div", { className: "gov-filter-empty-box fdai-empty-elegant" });
       box.appendChild(mkEl("span", null, message));
       if (typeof onReset === "function") {
         const btn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, resetLabel || "필터 초기화");
@@ -898,6 +917,7 @@
         box.appendChild(btn);
       }
       td.appendChild(box);
+      window.fdaiAnnounce?.(message);
       return td;
     }
 

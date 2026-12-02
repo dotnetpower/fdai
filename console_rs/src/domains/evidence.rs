@@ -6565,4 +6565,53 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn wave8_evidence_plain_korean_no_em_dash_and_nav_row_invariants() {
+        // W8-081: No em-dash (U+2014) in evidence template UI text
+        assert!(
+            !TEMPLATE.contains('\u{2014}'),
+            "Wave 8 W8-081 violation: raw em-dash (U+2014) found in evidence template"
+        );
+
+        // W8-082: Legacy jargon purged in favor of plain Korean
+        for legacy in [
+            "추가 전용 감사 원장",
+            "감사 원장",
+            "관측 사각지대",
+            "조회 전용 투영",
+            "실측 투영",
+            "담당자 승인 대기(HIL)",
+            "담당자 승인 대기 (HIL)",
+            "승인 대기(HIL)",
+        ] {
+            assert!(
+                !TEMPLATE.contains(legacy),
+                "Wave 8 W8-082 violation: legacy term `{legacy}` found in evidence template"
+            );
+        }
+
+        // W8-083..W8-089: Shared Wave 8 primitives wired across evidence panels
+        for required in [
+            "data-fdai-nav-row",
+            "fdai-row-focused",
+            "fdai-copy-chip",
+            "data-fdai-reltime",
+            "fdaiAnnounce",
+            "fdai-empty-elegant",
+            "evAuditActiveFilters",
+            "evBeSyncIndicator",
+            "evConvSyncIndicator",
+            "ev-rep-export-bar",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "Wave 8 W8-083..089 missing required primitive `{required}` in evidence template"
+            );
+        }
+
+        // Calm Slate & security invariants preserved
+        assert!(!TEMPLATE.contains("dashed"), "dashed border forbidden in evidence template");
+        assert!(!TEMPLATE.contains(".innerHTML"), "innerHTML forbidden in evidence template");
+    }
 }

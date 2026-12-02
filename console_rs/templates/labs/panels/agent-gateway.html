@@ -8,7 +8,7 @@
                 </div>
                 <div class="toolbar-inline">
                   <span class="cs-status-inline tone-live" id="agGatewayStatusBadge"><span class="cs-dot"></span>MCP+A2A 읽기 전용 활성</span>
-                  <time class="cell-mono cell-muted ag-meta-chip" id="agProbeLatencyMeta" data-live-reltime="" datetime="" aria-live="polite">프로브 대기</time>
+                  <time class="cell-mono cell-muted ag-meta-chip" id="agProbeLatencyMeta" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">프로브 대기</time>
                   <button type="button" class="cs-btn cs-btn-sm" id="agProbeConnBtn" data-ut-title="게이트웨이 연결 상태 프로브" data-ut-body="MCP 요약과 A2A Agent Card 엔드포인트 응답 시간 및 정상 연결 여부를 즉시 점검합니다.">연결 상태 점검</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn">JSONL 내보내기</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="agChecklistBtn">미연결 도구 점검 등록</button>
@@ -73,17 +73,17 @@
                     <div class="cs-endpoint-pill ag-endpoint-pill">
                       <span class="cs-endpoint-pill-method">POST</span>
                       <span class="cs-endpoint-pill-url" id="agEpMcp">/mcp/v1</span>
-                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn" data-ag-copy-ep="mcp" aria-label="MCP 엔드포인트 복사">복사</button>
+                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="mcp" data-copy-value="/mcp/v1" aria-label="MCP 엔드포인트 복사">복사</button>
                     </div>
                     <div class="cs-endpoint-pill ag-endpoint-pill">
                       <span class="cs-endpoint-pill-method">GET</span>
                       <span class="cs-endpoint-pill-url" id="agEpCard">/.well-known/agent.json</span>
-                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn" data-ag-copy-ep="a2a_card" aria-label="Agent Card URL 복사">복사</button>
+                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="a2a_card" data-copy-value="/.well-known/agent.json" aria-label="Agent Card URL 복사">복사</button>
                     </div>
                     <div class="cs-endpoint-pill ag-endpoint-pill">
                       <span class="cs-endpoint-pill-method">POST</span>
                       <span class="cs-endpoint-pill-url" id="agEpA2a">/a2a/v1</span>
-                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn" data-ag-copy-ep="a2a_rpc" aria-label="A2A RPC 엔드포인트 복사">복사</button>
+                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="a2a_rpc" data-copy-value="/a2a/v1" aria-label="A2A RPC 엔드포인트 복사">복사</button>
                     </div>
                   </div>
                 </div>
@@ -463,7 +463,7 @@
                       </div>
                       <div>
                         <label class="cs-label" for="agInspHop">A2A Hop Depth</label>
-                        <input type="number" id="agInspHop" class="cs-input" aria-label="A2A Hop Depth 입력" value="0" min="0" max="5">
+                        <input type="number" id="agInspHop" class="cs-input" maxlength="2" aria-label="A2A Hop Depth 입력" value="0" min="0" max="5">
                       </div>
                     </div>
 

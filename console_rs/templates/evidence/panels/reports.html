@@ -25,7 +25,7 @@
           <div class="ev-rep-masthead-kicker">
             <span class="cs-badge tone-neutral" id="evRepCatBadge">종합 운영 요약</span>
             <span class="cs-badge tone-neutral" id="evRepAvailBadge"><span class="cs-dot"></span>데이터 불러오는 중</span>
-            <span class="ev-reltime-chip" id="evRepLastGenAt" data-live-reltime="" hidden></span>
+            <time class="ev-reltime-chip" id="evRepLastGenAt" data-live-reltime="" data-fdai-reltime="" hidden></time>
           </div>
           <h3 class="wb-center-title ev-rep-hero-title" id="evRepTitle"></h3>
           <p class="wb-center-sub ev-rep-hero-sub" id="evRepSub"></p>
@@ -45,22 +45,27 @@
               <option value="en">언어: English (EN)</option>
             </select>
           </div>
-          <div class="ev-rep-head-actions">
-            <button type="button" class="cs-btn cs-btn-sm" id="evRepFocusToggle" aria-pressed="false" data-ut-title="집중 읽기 모드 전환" data-ut-body="좌측 보고서 목록을 접어 보고서 본문과 차트를 넓게 표시합니다." data-ut-tone="neutral">목록 접기</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="evRepPrintPdf" aria-label="보고서 인쇄 및 PDF 저장" data-ut-title="인쇄 · PDF 저장" data-ut-body="문서 위변조 확인 코드(SHA-256)를 계산한 뒤 브라우저 인쇄 대화상자를 열어 텍스트 검색 가능한 PDF로 저장합니다. (읽기 전용)" data-ut-tone="neutral">인쇄 · PDF 저장</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="evRepPdf" aria-label="요약 운영 보고서 PDF 다운로드" data-ut-title="요약 운영 보고서 PDF 다운로드" data-ut-body="Executive Summary: 핵심 요약 · 4대 영역 · 시각화 차트 · 무결성 확인 코드 · 오늘 날짜 파일명" data-ut-tone="auto">요약 PDF 다운로드</button>
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepPdfDetailed" aria-label="상세 운영 보고서 PDF 다운로드" data-ut-title="상세 운영 보고서 PDF 다운로드" data-ut-body="상세 운영 보고서: 문제 리소스 전체 · 모니터링 자산 분포 · 관측 커버리지 · 15-에이전트 활동 · FDAI 거버넌스 원칙 증명 포함" data-ut-tone="auto">상세 PDF 다운로드</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="evRepShiftHandover" aria-label="교대 핸드오버 패키지 마크다운 다운로드" data-ut-title="교대 핸드오버 패키지 (.md)" data-ut-body="현재 운영 보고서·진행 장애·승인 대기·무결성 요약을 교대 인수인계용 Markdown 패키지로 즉시 저장합니다. (읽기 전용)" data-ut-tone="neutral">교대 핸드오버 (.md)</button>
-            <div class="cs-action-menu" id="evRepExportMenu">
-              <button type="button" class="cs-btn cs-btn-sm" id="evRepExportMenuBtn" aria-label="보고서 추가 내보내기 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evRepExportMenuPop" data-ut-title="보고서 추가 내보내기" data-ut-body="JSON·Markdown 파일 저장 또는 문서 확인 코드(SHA-256)·고유 링크를 복사합니다. (읽기 전용)" data-ut-tone="neutral">내보내기 ▾</button>
-              <div class="cs-action-menu-pop" id="evRepExportMenuPop" role="menu" aria-label="보고서 내보내기 옵션" hidden>
-                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepJson">JSON 파일 내보내기</button>
-                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepMd">Markdown 내보내기</button>
-                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyMetaJson">보고서 메타데이터 JSON 복사</button>
-                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepScratchpad">메모장에 스냅샷 추가</button>
-                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepAddChecklist">보고서 검토 체크리스트 추가</button>
-                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyHash">문서 확인 코드(SHA-256) 복사</button>
-                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyLink">보고서 고유 링크 복사</button>
+          <div class="ev-rep-head-actions ev-rep-export-bar" role="toolbar" aria-label="운영 보고서 프리뷰 및 내보내기 도구">
+            <div class="ev-rep-action-group ev-rep-action-primary">
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepPdfDetailed" aria-label="상세 운영 보고서 PDF 다운로드" data-ut-title="상세 운영 보고서 PDF 다운로드" data-ut-body="상세 운영 보고서: 문제 리소스 전체 · 모니터링 자산 분포 · 관측 커버리지 · 15-에이전트 활동 · FDAI 거버넌스 원칙 증명 포함" data-ut-tone="auto">상세 PDF 다운로드</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepPdf" aria-label="요약 운영 보고서 PDF 다운로드" data-ut-title="요약 운영 보고서 PDF 다운로드" data-ut-body="Executive Summary: 핵심 요약 · 4대 영역 · 시각화 차트 · 무결성 확인 코드 · 오늘 날짜 파일명" data-ut-tone="auto">요약 PDF 다운로드</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepPrintPdf" aria-label="보고서 인쇄 및 PDF 저장" data-ut-title="인쇄 · PDF 저장" data-ut-body="문서 위변조 확인 코드(SHA-256)를 계산한 뒤 브라우저 인쇄 대화상자를 열어 텍스트 검색 가능한 PDF로 저장합니다. (읽기 전용)" data-ut-tone="neutral">인쇄 · PDF</button>
+            </div>
+            <span class="ev-rep-action-divider" aria-hidden="true"></span>
+            <div class="ev-rep-action-group ev-rep-action-secondary">
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepFocusToggle" aria-pressed="false" data-ut-title="집중 읽기 모드 전환" data-ut-body="좌측 보고서 목록을 접어 보고서 본문과 차트를 넓게 표시합니다." data-ut-tone="neutral">목록 접기</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepShiftHandover" aria-label="교대 핸드오버 패키지 마크다운 다운로드" data-ut-title="교대 핸드오버 패키지 (.md)" data-ut-body="현재 운영 보고서·진행 장애·승인 대기·무결성 요약을 교대 인수인계용 Markdown 패키지로 즉시 저장합니다. (읽기 전용)" data-ut-tone="neutral">교대 핸드오버 (.md)</button>
+              <div class="cs-action-menu" id="evRepExportMenu">
+                <button type="button" class="cs-btn cs-btn-sm" id="evRepExportMenuBtn" aria-label="보고서 JSON · Markdown 내보내기 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evRepExportMenuPop" data-ut-title="JSON · Markdown 내보내기 및 링크 복사" data-ut-body="JSON·Markdown 파일 저장 또는 문서 확인 코드(SHA-256)·고유 링크를 복사합니다. (읽기 전용)" data-ut-tone="neutral">JSON · MD ▾</button>
+                <div class="cs-action-menu-pop" id="evRepExportMenuPop" role="menu" aria-label="보고서 내보내기 옵션" hidden>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepJson">JSON 파일 내보내기</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepMd">Markdown 내보내기</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyMetaJson">보고서 메타데이터 JSON 복사</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepScratchpad">메모장에 스냅샷 추가</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepAddChecklist">보고서 검토 체크리스트 추가</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyHash">문서 확인 코드(SHA-256) 복사</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyLink">보고서 고유 링크 복사</button>
+                </div>
               </div>
             </div>
           </div>

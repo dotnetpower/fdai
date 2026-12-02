@@ -363,7 +363,9 @@
               const compactStatus = compactTrajectoryStatus(tr);
               const startedClock = meta.started ? String(meta.started).split(" ").pop() : "";
               const latestTs = (tr.steps && tr.steps[0] && (tr.steps[0].timestamp || tr.steps[0].ts || tr.steps[0].timeIso)) || tr.updatedAt || tr.createdAt || "";
-              const timeAttrs = latestTs ? { "data-live-reltime": String(latestTs), title: String(latestTs) } : {};
+              const timeAttrs = latestTs
+                ? { "data-live-reltime": String(latestTs), "data-fdai-reltime": String(latestTs), datetime: String(latestTs), title: String(latestTs) }
+                : {};
               const btn = createEl("button", {
                 type: "button",
                 className: `wb-item ag-tj-item${isSelectedGrp ? " is-active" : ""}`,
@@ -397,7 +399,7 @@
                     avatarStack,
                     createEl("span", { className: "ag-tj-kind-tag", text: kindInfo.label })
                   ),
-                  createEl("span", { attrs: timeAttrs, text: startedClock || (meta.modes[0] || "관찰 전용") })
+                  createEl("time", { attrs: timeAttrs, text: startedClock || (meta.modes[0] || "관찰 전용") })
                 )
               );
               frag.appendChild(btn);
@@ -653,7 +655,7 @@
                 ? createEl("button", {
                     type: "button",
                     className: "ag-pill-btn is-active",
-                    style: "min-height:24px;padding:1px 8px;font-size:12px",
+                    style: "min-height:28px;padding:2px 8px;font-size:12px",
                     attrs: { "data-no-float-open": "true" },
                     text: "규칙 필터 해제 ×",
                     onClick: () => {
@@ -927,7 +929,13 @@
                     ),
                     createEl("span", { className: "ag-tj-step-when" },
                       createEl("strong", { text: s.offset || "+0ms" }),
-                      createEl("span", { text: s.time || "—" })
+                      (() => {
+                        const iso = s.timestamp || s.ts || s.timeIso || (s.payload && (s.payload.created_at || s.payload.timestamp)) || "";
+                        return createEl("time", {
+                          attrs: iso ? { "data-fdai-reltime": String(iso), datetime: String(iso), title: String(iso) } : {},
+                          text: s.time || "—"
+                        });
+                      })()
                     )
                   ),
                   createEl("span", { className: "ag-tj-step-summary", text: summaryHeadline }),
@@ -1205,7 +1213,13 @@
                   openDomainInspector("actPayloadInspector", ev.currentTarget);
                 }
               },
-                createEl("td", { className: "cell-mono", text: row.time }),
+                createEl("td", { className: "cell-mono" }, (() => {
+                  const rowIso = row.timestamp || row.ts || row.timeIso || (row.payload && (row.payload.created_at || row.payload.timestamp)) || "";
+                  return createEl("time", {
+                    attrs: rowIso ? { "data-fdai-reltime": String(rowIso), datetime: String(rowIso), title: String(rowIso) } : {},
+                    text: row.time || "—"
+                  });
+                })()),
                 createEl("td", null,
                   createEl("span", { style: "display:inline-flex;align-items:center;gap:6px" },
                     createIconEl(row.agent, "ag-icon ag-icon-sm"),

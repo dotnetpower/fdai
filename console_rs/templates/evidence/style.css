@@ -1278,7 +1278,7 @@
       .ev-excluded-grid { grid-template-columns: minmax(0, 1fr); }
       .ev-lifecycle-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    /* Executive Report Briefing UI — Premium Editorial Typography & Rich Visuals (zero colored left/top rails) */
+    /* Executive Report Briefing UI: Premium Editorial Typography & Rich Visuals (zero colored left/top rails) */
     #evReportsWb.is-focus-reading {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -1680,7 +1680,7 @@
       color: var(--cs-text-soft);
       line-height: 1.4;
     }
-    /* Report Tables — readable 14px body & roomy cells */
+    /* Report Tables: readable 14px body & roomy cells */
     #evReportsWb .ev-rep-table th {
       font-size: 13px;
       font-weight: 700;
@@ -1741,7 +1741,7 @@
     }
 
     /* ==========================================================================
-       Control Plane v3 Element-Level Refinement Layer — Evidence Domain (6 Panels)
+       Control Plane v3 Element-Level Refinement Layer: Evidence Domain (6 Panels)
        Crisp 4px/3px/2px geometry, zero nested double boxes, hairline row dividers,
        quiet ghost secondary controls, tabular numerals, 0 colored left/top rails.
        ========================================================================== */
@@ -2577,6 +2577,134 @@
     .console-app[data-war-room="1"] .aud-drawer-backdrop {
       top: var(--cs-war-room-offset, 0px);
       z-index: 64;
+    }
+
+    /* Wave 8 (W8-081..089): Calm Slate table nav, copy chips, sync indicators, filter chips, export hierarchy, elegant empty state */
+    body[data-domain="evidence"] .aud-row.fdai-row-focused,
+    body[data-domain="evidence"] .ev-art-card.fdai-row-focused,
+    body[data-domain="evidence"] .wb-item.fdai-row-focused {
+      background: var(--cs-hover-tint);
+      outline: 2px solid var(--cs-text-soft);
+      outline-offset: -2px;
+    }
+    body[data-domain="evidence"] .ev-wf-time,
+    body[data-domain="evidence"] .ev-wf-time-main,
+    body[data-domain="evidence"] .ev-wf-time-sub,
+    body[data-domain="evidence"] .ev-wf-bar-ms,
+    body[data-domain="evidence"] .ev-rca-tl-offset,
+    body[data-domain="evidence"] .ev-rca-tl-time,
+    body[data-domain="evidence"] time[data-fdai-reltime] {
+      font-variant-numeric: tabular-nums;
+    }
+    .ev-copy-chip-host {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ev-copy-chip-host:empty {
+      display: none;
+    }
+    body[data-domain="evidence"] .fdai-copy-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 9px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+    body[data-domain="evidence"] .fdai-copy-chip:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-text-soft);
+    }
+    body[data-domain="evidence"] .fdai-copy-chip.is-copied {
+      background: var(--cs-shade);
+      border-color: var(--cs-text-soft);
+    }
+    .ev-sync-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-bg);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ev-sync-indicator[hidden] {
+      display: none;
+    }
+    .ev-active-filters-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 7px 14px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-bg);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .ev-active-filters-bar[hidden] {
+      display: none;
+    }
+    .ev-active-filters-chips {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ev-active-filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-shade);
+      color: var(--cs-text);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .ev-rep-export-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ev-rep-action-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ev-rep-action-divider {
+      width: 1px;
+      height: 20px;
+      background: var(--cs-hairline);
+      display: inline-block;
+    }
+    body[data-domain="evidence"] .fdai-empty-elegant {
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius, 4px);
+      background: var(--cs-bg);
+      padding: 20px 18px;
+      font-size: 12.5px;
+    }
+    body[data-domain="evidence"] .ev-trace-head-meta {
+      flex-wrap: wrap;
     }
     .console-app[data-war-room="1"] .cs-sticky-inspector {
       top: calc(var(--cs-topbar-h, 52px) + var(--cs-war-room-offset, 36px) + 12px);

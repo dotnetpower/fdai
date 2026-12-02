@@ -374,6 +374,7 @@
   }
 
   function setSelectedItemInUrl(itemId, opts = {}) {
+    let didChange = false;
     try {
       const url = new URL(location.href);
       const clean = itemId == null ? "" : String(itemId).trim();
@@ -394,6 +395,7 @@
       }
       const next = `${url.pathname}${url.search}${url.hash}`;
       const changed = next !== `${location.pathname}${location.search}${location.hash}`;
+      didChange = changed;
       if (changed) {
         if (opts.push) history.pushState({ panelId: currentPanelId, itemId: clean || null }, "", next);
         else history.replaceState({ panelId: currentPanelId, itemId: clean || null }, "", next);
@@ -405,6 +407,7 @@
         }));
       }
     } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
+    return didChange;
   }
 
   function buildItemUrl(panelId, itemId, extraParams) {
@@ -421,10 +424,138 @@
     return qs ? `${base}?${qs}` : base;
   }
 
+  // <fdai-detail-panel-kit>
+  // Shared detail-panel interaction contract (shared drawer, floating drawer, inline inspector).
+  // Pure helpers only: no DOM lookups by id and no globals, so the contract is unit-testable.
+  const FdaiDetailPanelKit = (function () {
+    const SHEET_MAX_WIDTH = 640;
+    const FOCUSABLE_SELECTOR = [
+      "a[href]", "button:not([disabled])", "input:not([disabled])", "select:not([disabled])",
+      "textarea:not([disabled])", "summary", "[tabindex]"
+    ].join(", ");
+
+    function isFocusableNow(el) {
+      if (!el || typeof el.focus !== "function") return false;
+      if (el.hidden || el.disabled) return false;
+      if (typeof el.getAttribute === "function") {
+        if (el.getAttribute("tabindex") === "-1") return false;
+        if (el.getAttribute("type") === "hidden") return false;
+        if (el.getAttribute("aria-hidden") === "true") return false;
+      }
+      if (typeof el.closest === "function" && el.closest("[hidden], [inert]")) return false;
+      if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) return false;
+      return true;
+    }
+
+    function focusableWithin(root) {
+      if (!root || typeof root.querySelectorAll !== "function") return [];
+      return Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isFocusableNow);
+    }
+
+    // Keeps Tab / Shift+Tab inside `root`. Returns true when the key was handled.
+    function trapTabKey(event, root, activeEl) {
+      if (!event || event.key !== "Tab" || !root) return false;
+      const items = focusableWithin(root);
+      if (!items.length) {
+        event.preventDefault();
+        if (typeof root.focus === "function") root.focus();
+        return true;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const inside = Boolean(activeEl && typeof root.contains === "function" && root.contains(activeEl));
+      if (!inside) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return true;
+      }
+      if (event.shiftKey && activeEl === first) {
+        event.preventDefault();
+        last.focus();
+        return true;
+      }
+      if (!event.shiftKey && activeEl === last) {
+        event.preventDefault();
+        first.focus();
+        return true;
+      }
+      return false;
+    }
+
+    // overlay: floats above the page (modal); docked: pinned beside the canvas (non-modal);
+    // sheet: full-width panel on narrow viewports (modal).
+    function resolveMode(input) {
+      const width = Number(input && input.width);
+      if (input && input.docked === true) return "docked";
+      if (Number.isFinite(width) && width > 0 && width <= SHEET_MAX_WIDTH) return "sheet";
+      return "overlay";
+    }
+
+    function isModalMode(mode) {
+      return mode !== "docked";
+    }
+
+    // Tracks the single history entry a user-opened detail panel may own, so that closing the
+    // panel from the UI and pressing the browser Back button converge on the same history state.
+    function createHistoryLedger(env) {
+      const readHref = env && typeof env.href === "function" ? env.href : () => "";
+      let pushedHref = "";
+      return {
+        // Only an explicit user gesture that opens a closed panel may add a history entry.
+        // Deep links, background refresh and switching items inside an open panel replace.
+        shouldPush(userGesture, alreadyOpen) {
+          return userGesture === true && alreadyOpen !== true;
+        },
+        recordOpen(didPush, alreadyOpen) {
+          if (didPush === true) pushedHref = readHref();
+          else if (alreadyOpen === true && pushedHref) pushedHref = readHref();
+          else pushedHref = "";
+        },
+        // True only when the current entry is still the one this panel pushed.
+        takeBack() {
+          const ok = Boolean(pushedHref) && readHref() === pushedHref;
+          pushedHref = "";
+          return ok;
+        },
+        reset() { pushedHref = ""; },
+        ownsEntry() { return Boolean(pushedHref) && readHref() === pushedHref; },
+      };
+    }
+
+    function prefersReducedMotion(win) {
+      try {
+        return Boolean(win && typeof win.matchMedia === "function"
+          && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      } catch (_e) {
+        return false;
+      }
+    }
+
+    function scrollBehavior(win) {
+      return prefersReducedMotion(win) ? "auto" : "smooth";
+    }
+
+    return {
+      SHEET_MAX_WIDTH, FOCUSABLE_SELECTOR, focusableWithin, trapTabKey, resolveMode, isModalMode,
+      createHistoryLedger, prefersReducedMotion, scrollBehavior,
+    };
+  })();
+  // </fdai-detail-panel-kit>
+  window.FdaiDetailPanelKit = FdaiDetailPanelKit;
+  const DETAIL_CLOSE_LABEL = "상세 패널 닫기";
+  const drawerHistory = FdaiDetailPanelKit.createHistoryLedger({ href: () => location.href });
+  const floatHistory = FdaiDetailPanelKit.createHistoryLedger({ href: () => location.href });
+  function applyDetailMode(el, docked) {
+    if (!el || typeof el.setAttribute !== "function") return "";
+    const mode = FdaiDetailPanelKit.resolveMode({ width: window.innerWidth, docked: docked === true });
+    el.setAttribute("data-detail-mode", mode);
+    return mode;
+  }
+
   function focusItemElement(el) {
     if (!el || !(el instanceof Element)) return;
     try {
-      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.scrollIntoView({ block: "center", behavior: FdaiDetailPanelKit.scrollBehavior(window) });
     } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
     el.classList.remove("is-deeplink-focus");
     void el.offsetWidth;
@@ -844,7 +975,13 @@
         closeExplorer();
       }, true);
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeExplorer();
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        // One layer per Escape: an open detail panel is the top layer and closes first.
+        if (typeof isDetailLayerOpen === "function" && isDetailLayerOpen()) return;
+        const exp = document.getElementById("fdaiExplorer");
+        if (!exp || exp.hidden) return;
+        closeExplorer();
+        e.preventDefault();
       });
     }
   }
@@ -2055,6 +2192,22 @@
         { action: "clip-hist", label: "> 최근 복사 이력 복구 (최대 10건)", domLbl: "액션", run: () => {
           if (window.fdaiClipboardHistory && typeof window.fdaiClipboardHistory.openModal === "function") window.fdaiClipboardHistory.openModal();
         }},
+        { action: "recent-panels", label: "> 최근 방문 패널 기록 보기 (MRU)", domLbl: "액션", run: () => {
+          if (window.fdaiRecentPanels && typeof window.fdaiRecentPanels.openModal === "function") window.fdaiRecentPanels.openModal();
+        }},
+        { action: "share-url", label: "> 현재 패널 공유 링크 복사", domLbl: "액션", run: () => {
+          if (typeof window.fdaiCopyText === "function") window.fdaiCopyText(location.href, tUi("현재 패널 공유 링크를 복사했습니다.", "Copied canonical panel link."));
+        }},
+        { action: "conn-check", label: "> 서버 연결 · 상태 즉시 점검", domLbl: "액션", run: () => {
+          if (window.fdaiConnectionGuard && typeof window.fdaiConnectionGuard.checkNow === "function") window.fdaiConnectionGuard.checkNow();
+        }},
+        { action: "table-nav-hint", label: "> 테이블 키보드 탐색 (j/k/Enter) 첫 행 포커스", domLbl: "액션", run: () => {
+          if (window.fdaiTableNav && typeof window.fdaiTableNav.focusFirst === "function") window.fdaiTableNav.focusFirst();
+        }},
+        { action: "print-view", label: "> 현재 화면 인쇄 미리보기", domLbl: "액션", run: () => {
+          if (typeof window.fdaiPrintView === "function") window.fdaiPrintView();
+          else window.print();
+        }},
         { action: "reload", label: "> 현재 화면 강제 새로고침", domLbl: "액션", run: () => location.reload() },
       ];
       const renderList = () => {
@@ -2379,10 +2532,35 @@
 
   let activeDrawerItemId = null;
 
-  function openDrawerFrom(el) {
-    if (chatOpen) toggleChatSidebar(false);
-    lastDrawerTrigger = el;
+  function isDetailLayerOpen() {
     const bd = document.getElementById("fdaiDrawerBackdrop");
+    const fd = document.getElementById("fdaiFloatDrawer");
+    return Boolean((bd && !bd.hidden) || (fd && !fd.hidden) || activeInlineInspector);
+  }
+  function activeModalDetailRoot() {
+    const bd = document.getElementById("fdaiDrawerBackdrop");
+    if (bd && !bd.hidden) return document.getElementById("fdaiDrawerPanel") || bd.querySelector(".drawer-panel");
+    const fd = document.getElementById("fdaiFloatDrawer");
+    if (fd && !fd.hidden && fd.getAttribute("aria-modal") === "true") return fd;
+    return null;
+  }
+  // True when focus sits in another dialog stacked above the detail panel (command palette, modals).
+  function isOtherDialogFocused(root) {
+    const active = document.activeElement;
+    if (!active || typeof active.closest !== "function") return false;
+    const other = active.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"], #fdaiCmdBackdrop');
+    if (!other) return false;
+    if (other.id === "fdaiFloatDrawer" || other.id === "fdaiDrawerPanel") return false;
+    if (activeInlineInspector && (other === activeInlineInspector || activeInlineInspector.contains(other))) return false;
+    return !(root && (other === root || root.contains(other)));
+  }
+  function openDrawerFrom(el, openOpts) {
+    if (chatOpen) toggleChatSidebar(false);
+    const bd = document.getElementById("fdaiDrawerBackdrop");
+    const drawerWasOpen = Boolean(bd && !bd.hidden);
+    const prevDrawerItemId = activeDrawerItemId;
+    // Keep the original trigger when the open panel only switches items, so focus returns to it.
+    if (!drawerWasOpen || !bd.contains(el)) lastDrawerTrigger = el;
     const t = document.getElementById("fdaiDrawerTitle");
     const m = document.getElementById("fdaiDrawerMeta");
     const b = document.getElementById("fdaiDrawerBody");
@@ -2403,9 +2581,12 @@
 
     if (itemId) {
       activeDrawerItemId = itemId;
-      setSelectedItemInUrl(itemId, { push: false });
+      const wantPush = drawerHistory.shouldPush(Boolean(openOpts && openOpts.userGesture === true), drawerWasOpen);
+      const urlChanged = setSelectedItemInUrl(itemId, { push: wantPush });
+      drawerHistory.recordOpen(wantPush && urlChanged === true, drawerWasOpen);
     } else {
       activeDrawerItemId = null;
+      drawerHistory.reset();
     }
 
     if (t) {
@@ -2431,6 +2612,11 @@
       b.className = rawBody ? "drawer-summary-card" : "drawer-desc";
       b.textContent = rawBody;
       b.hidden = !rawBody;
+      b.setAttribute("data-drawer-block", "summary");
+      // Block order contract: head -> one-line summary -> key facts -> next actions -> collapsed evidence.
+      if (f && b.parentNode && b.parentNode === f.parentNode && b.nextElementSibling !== f) {
+        b.parentNode.insertBefore(b, f);
+      }
     }
     if (f) {
       const rawFacts = el.getAttribute("data-drawer-facts") || "";
@@ -2454,7 +2640,7 @@
       });
 
       const gridHtml = primaryRows.length
-        ? `<div class="drawer-kv-grid">${primaryRows.map(([k, v]) => `
+        ? `<div class="drawer-kv-grid" data-drawer-block="facts">${primaryRows.map(([k, v]) => `
             <div class="drawer-kv-cell">
               <dt>${escD(tD(k))}</dt>
               <dd>${escD(tD(v) || "—")}</dd>
@@ -2462,7 +2648,7 @@
         : "";
 
       const techHtml = autoTechRows.length
-        ? `<details class="drawer-tech-details">
+        ? `<details class="drawer-tech-details" data-drawer-block="evidence">
             <summary><span>${escD(tD(`기술 상세 (${autoTechRows.length}개 항목)`))}</span><span class="drawer-tech-hint">${escD(tD("펼쳐서 확인"))}</span></summary>
             <div class="drawer-tech-list">${autoTechRows.map(([k, v]) => `
               <div class="drawer-tech-row"><span>${escD(tD(k))}</span><code class="cell-mono">${escD(v || "—")}</code></div>`).join("")}
@@ -2471,22 +2657,42 @@
         : "";
       f.innerHTML = `${gridHtml}${techHtml}`;
     }
+    const panelEl = document.getElementById("fdaiDrawerPanel") || bd?.querySelector(".drawer-panel");
+    const closeBtn = document.getElementById("fdaiDrawerClose");
+    if (panelEl) {
+      panelEl.querySelector(".drawer-head")?.setAttribute("data-drawer-block", "head");
+      applyDetailMode(panelEl, false);
+    }
+    if (closeBtn) closeBtn.setAttribute("aria-label", tD(DETAIL_CLOSE_LABEL));
     if (foot) {
+      foot.setAttribute("data-drawer-block", "actions");
       let copyBtn = document.getElementById("fdaiDrawerCopyLink");
       if (!copyBtn) {
         copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.id = "fdaiDrawerCopyLink";
-        copyBtn.className = "cs-btn cs-btn-sm";
-        copyBtn.textContent = "링크 복사";
         copyBtn.addEventListener("click", () => {
           const shareUrl = location.href;
           if (navigator.clipboard?.writeText) navigator.clipboard.writeText(shareUrl).catch(() => {});
           showToast("현재 항목의 고유 URL을 복사했습니다.");
         });
-        foot.prepend(copyBtn);
+        // The share action is a quiet icon tool in the head; the footer keeps only actions.
+        if (closeBtn && closeBtn.parentNode && panelEl && panelEl.contains(closeBtn)) {
+          copyBtn.className = "icon-btn drawer-copy-btn";
+          copyBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 11.5a3.5 3.5 0 005 0l2.5-2.5a3.5 3.5 0 00-5-5L10 5"/><path d="M11.5 8.5a3.5 3.5 0 00-5 0L4 11a3.5 3.5 0 005 5l1-1"/></svg>`;
+          closeBtn.parentNode.insertBefore(copyBtn, closeBtn);
+        } else {
+          copyBtn.className = "cs-btn cs-btn-sm";
+          copyBtn.textContent = "링크 복사";
+          foot.prepend(copyBtn);
+        }
       }
-      copyBtn.textContent = tD("링크 복사");
+      if (copyBtn.classList.contains("drawer-copy-btn")) {
+        copyBtn.setAttribute("aria-label", tD("현재 항목 링크 복사"));
+        copyBtn.title = tD("링크 복사");
+      } else {
+        copyBtn.textContent = tD("링크 복사");
+      }
       copyBtn.hidden = !itemId;
 
       let jmp = document.getElementById("fdaiDrawerJump");
@@ -2496,6 +2702,7 @@
         jmp.className = "cs-btn cs-btn-sm cs-btn-accent";
         foot.prepend(jmp);
       }
+      jmp.removeAttribute("data-drawer-merged");
       const rawHref = (el.getAttribute("data-drawer-href") || "").trim();
       if (rawHref) {
         const hashMatch = rawHref.match(/^#tab=([a-z0-9-]+)$/i);
@@ -2506,22 +2713,58 @@
       } else {
         jmp.hidden = true;
       }
+      // Exactly one accent (primary) action per panel: the jump link when present, else the chat ask.
+      const askBtn = document.getElementById("fdaiDrawerAskChat");
+      if (askBtn) askBtn.classList.toggle("cs-btn-accent", jmp.hidden);
     }
     if (bd) bd.hidden = false;
-    document.getElementById("fdaiDrawerClose")?.focus();
+    const drawerBodyEl = panelEl?.querySelector(".drawer-body");
+    // New item: start at the top. Same item refreshed in place: keep the reading position.
+    if (drawerBodyEl && (!drawerWasOpen || prevDrawerItemId !== activeDrawerItemId)) drawerBodyEl.scrollTop = 0;
+    if (!drawerWasOpen || !panelEl || !panelEl.contains(document.activeElement)) {
+      closeBtn?.focus();
+    }
   }
 
-  function closeDrawer() {
+  function closeDrawer(closeOpts) {
+    const how = closeOpts && typeof closeOpts === "object" ? closeOpts : {};
     const bd = document.getElementById("fdaiDrawerBackdrop");
     if (bd) bd.hidden = true;
+    const closedItemId = activeDrawerItemId;
     if (activeDrawerItemId) {
       activeDrawerItemId = null;
-      setSelectedItemInUrl(null, { clearCompat: false });
+      if (how.fromHistory === true) {
+        // Back/Forward already moved the URL; never rewrite it here.
+        drawerHistory.reset();
+      } else if (how.viaUi === true && drawerHistory.takeBack()) {
+        // The panel owns the current history entry: closing equals Back, so no dead entry remains.
+        history.back();
+      } else {
+        drawerHistory.reset();
+        setSelectedItemInUrl(null, { clearCompat: false });
+      }
+    } else {
+      drawerHistory.reset();
     }
-    lastDrawerTrigger?.focus?.();
+    restoreDrawerTriggerFocus(closedItemId);
+  }
+
+  // Return focus to the element that opened the panel. Live refreshes re-render rows, so when the
+  // original trigger is detached or hidden, fall back to the visible element for the same item.
+  function restoreDrawerTriggerFocus(itemId) {
+    const isUsable = (el) => Boolean(el && el.isConnected && typeof el.getClientRects === "function" && el.getClientRects().length > 0);
+    let target = isUsable(lastDrawerTrigger) ? lastDrawerTrigger : null;
+    if (!target && itemId) {
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      target = Array.from(document.querySelectorAll("[data-drawer-item-id]")).find((el) =>
+        el.getAttribute("data-drawer-item-id") === itemId && isUsable(el) && !(bd && bd.contains(el))) || null;
+    }
+    if (target && typeof target.focus === "function") target.focus();
   }
 
   function wirePageInteractions() {
+    // Every domain template ships its own drawer markup; one name for the close control everywhere.
+    document.querySelectorAll("#fdaiDrawerClose, #fdaiFloatDrawerClose").forEach((b) => b.setAttribute("aria-label", DETAIL_CLOSE_LABEL));
     document.querySelectorAll("[data-toggle-explorer]").forEach((b) => b.addEventListener("click", toggleExplorer));
     document.querySelectorAll("[data-jump-panel]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -2688,7 +2931,7 @@
       if (!(e.target instanceof Element)) return;
       const el = e.target.closest("[data-drawer-title]");
       if (!el) return;
-      openDrawerFrom(el);
+      openDrawerFrom(el, { userGesture: isUserOpenEvent(e) });
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
@@ -2696,12 +2939,12 @@
       const el = e.target.closest("[data-drawer-title]");
       if (!el || el.tagName === "BUTTON" || el.tagName === "A") return;
       e.preventDefault();
-      openDrawerFrom(el);
+      openDrawerFrom(el, { userGesture: isUserOpenEvent(e) });
     });
-    document.getElementById("fdaiDrawerClose")?.addEventListener("click", closeDrawer);
-    document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", closeDrawer);
+    document.getElementById("fdaiDrawerClose")?.addEventListener("click", () => closeDrawer({ viaUi: true }));
+    document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", () => closeDrawer({ viaUi: true }));
     document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (e) => {
-      if (e.target === e.currentTarget) closeDrawer();
+      if (e.target === e.currentTarget) closeDrawer({ viaUi: true });
     });
     document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", () => {
       const t = document.getElementById("fdaiDrawerTitle")?.textContent || currentPanelTitle;
@@ -3765,7 +4008,7 @@
       scrim.id = "fdaiFloatDrawerScrim";
       scrim.className = "cs-float-drawer-scrim";
       scrim.hidden = true;
-      scrim.addEventListener("click", () => closeFloatingDrawer(false));
+      scrim.addEventListener("click", () => closeFloatingDrawer(false, { viaUi: true }));
       document.body.appendChild(scrim);
     }
     if (!drawer) {
@@ -3785,14 +4028,14 @@
           <div class="cs-float-inline-actions">
             <span class="cs-badge tone-live" id="fdaiFloatDrawerBadge" hidden></span>
             <button type="button" class="cs-btn cs-btn-sm cs-pin-btn" data-float-pin aria-pressed="false">핀 고정</button>
-            <button type="button" class="icon-btn" id="fdaiFloatDrawerClose" aria-label="상세 사이드바 닫기">${ICONS.close}</button>
+            <button type="button" class="icon-btn" id="fdaiFloatDrawerClose" aria-label="상세 패널 닫기">${ICONS.close}</button>
           </div>
         </div>
         <div class="cs-float-drawer-body" id="fdaiFloatDrawerBody"></div>
         <div class="cs-float-drawer-foot" id="fdaiFloatDrawerFoot"></div>
       `;
       document.body.appendChild(drawer);
-      document.getElementById("fdaiFloatDrawerClose")?.addEventListener("click", () => closeFloatingDrawer(false));
+      document.getElementById("fdaiFloatDrawerClose")?.addEventListener("click", () => closeFloatingDrawer(false, { viaUi: true }));
       drawer.querySelector("[data-float-pin]")?.addEventListener("click", () => toggleInspectorPin());
     }
     return { scrim, drawer };
@@ -3813,6 +4056,12 @@
     if (scrim) scrim.hidden = !anyOpen || docked || noScrim;
     if (drawer) drawer.classList.toggle("is-pin-docked", docked && hasOpenGeneric);
     if (activeInlineInspector) activeInlineInspector.classList.toggle("is-pin-docked", docked && hasOpenInline);
+    // Mode contract: overlay/sheet are modal; a pin-docked panel sits beside the canvas and is non-modal.
+    if (drawer) {
+      const mode = applyDetailMode(drawer, docked && hasOpenGeneric);
+      drawer.setAttribute("aria-modal", FdaiDetailPanelKit.isModalMode(mode) ? "true" : "false");
+    }
+    if (activeInlineInspector) applyDetailMode(activeInlineInspector, docked && hasOpenInline);
     const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
     document.querySelectorAll("[data-float-pin]").forEach((btn) => {
       const on = drawerPinned && canDockInspector();
@@ -3884,9 +4133,19 @@
 
   let lastShellUserGestureAt = 0;
   document.addEventListener("pointerdown", () => { lastShellUserGestureAt = Date.now(); }, true);
+  // True only while a trusted Enter/Space keydown is being dispatched. Row and card handlers turn
+  // that key into a synthetic click on their detail button; such a click is still a user open.
+  let shellKeyActivationInFlight = false;
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") lastShellUserGestureAt = Date.now();
+    if (e.key !== "Enter" && e.key !== " ") return;
+    lastShellUserGestureAt = Date.now();
+    if (e.isTrusted !== true) return;
+    shellKeyActivationInFlight = true;
+    window.setTimeout(() => { shellKeyActivationInFlight = false; }, 0);
   }, true);
+  function isUserOpenEvent(e) {
+    return Boolean(e && (e.isTrusted === true || shellKeyActivationInFlight)) && isRecentUserGesture();
+  }
   const dismissedDeepLinkInspectorKeys = new Set();
   function currentDeepLinkSuppressKey() {
     const pid = panelFromLocation() || currentPanelId || "";
@@ -3913,7 +4172,7 @@
     if (pid && item) dismissedDeepLinkInspectorKeys.add(`${pid}::${item}`);
   };
 
-  function closeFloatingDrawer(skipRelease) {
+  function closeFloatingDrawer(skipRelease, closeOpts) {
     const scrim = document.getElementById("fdaiFloatDrawerScrim");
     const drawer = document.getElementById("fdaiFloatDrawer");
     const wasOpen = Boolean((drawer && !drawer.hidden) || activeInlineInspector);
@@ -3923,7 +4182,15 @@
     }
     if (activeFloatItemId) {
       activeFloatItemId = null;
-      setSelectedItemInUrl(null, { clearCompat: false });
+      if (closeOpts && closeOpts.viaUi === true && floatHistory.takeBack()) {
+        // The panel owns the current history entry: closing equals Back.
+        history.back();
+      } else {
+        floatHistory.reset();
+        setSelectedItemInUrl(null, { clearCompat: false });
+      }
+    } else {
+      floatHistory.reset();
     }
     if (scrim) scrim.hidden = true;
     if (drawer) {
@@ -3968,11 +4235,22 @@
       asideEl.setAttribute("data-float-inspector", "panel");
     }
     portalInlineInspectorToBody(asideEl);
-    lastFloatDrawerTrigger = triggerEl || document.activeElement;
+    const inlineWasActive = activeInlineInspector === asideEl && asideEl.classList.contains("is-float-open");
+    // Never record the panel itself as the element to return focus to.
+    if (triggerEl) lastFloatDrawerTrigger = triggerEl;
+    else if (!asideEl.contains(document.activeElement)) lastFloatDrawerTrigger = document.activeElement;
     activeInlineInspector = asideEl;
     asideEl.classList.add("is-float-open");
     asideEl.scrollTop = 0;
     syncInspectorPinState();
+    // Same focus contract as the shared drawer: an explicit user open moves focus to the panel's
+    // close control; background refresh and deep-link opens never steal focus.
+    if (userGesture && !inlineWasActive) {
+      const focusTarget = asideEl.querySelector(".cs-float-inline-head [data-float-close]");
+      if (focusTarget && typeof focusTarget.focus === "function") {
+        try { focusTarget.focus({ preventScroll: true }); } catch (_e) { focusTarget.focus(); }
+      }
+    }
     return true;
   }
   window.fdaiOpenInlineInspector = openInlineInspector;
@@ -4097,9 +4375,9 @@
           const head = document.createElement("div");
           head.className = "cs-float-inline-head";
           const label = aside.getAttribute("aria-label") || `${panelTitle} 상세`;
-          head.innerHTML = `<span class="cs-float-inline-title">${label}</span><div class="cs-float-inline-actions"><button type="button" class="cs-btn cs-btn-sm cs-pin-btn" data-float-pin aria-pressed="false">핀 고정</button><button type="button" class="icon-btn" data-float-close aria-label="상세 사이드바 닫기">${ICONS.close}</button></div>`;
+          head.innerHTML = `<span class="cs-float-inline-title">${label}</span><div class="cs-float-inline-actions"><button type="button" class="cs-btn cs-btn-sm cs-pin-btn" data-float-pin aria-pressed="false">핀 고정</button><button type="button" class="icon-btn" data-float-close aria-label="상세 패널 닫기">${ICONS.close}</button></div>`;
           head.querySelector("[data-float-pin]")?.addEventListener("click", toggleInspectorPin);
-          head.querySelector("[data-float-close]")?.addEventListener("click", closeFloatingDrawer);
+          head.querySelector("[data-float-close]")?.addEventListener("click", () => closeFloatingDrawer(false, { viaUi: true }));
           aside.prepend(head);
         }
         // Inject reopen toggle button in toolbar/center header
@@ -4152,12 +4430,19 @@
       dismissedDeepLinkInspectorKeys.delete(suppressKey);
     }
     if (chatOpen) toggleChatSidebar(false);
-    lastFloatDrawerTrigger = opts.triggerEl || document.activeElement;
+    const existingFloat = document.getElementById("fdaiFloatDrawer");
+    const floatWasOpen = Boolean(existingFloat && !existingFloat.hidden);
+    const prevFloatItemId = activeFloatItemId;
+    if (opts.triggerEl) lastFloatDrawerTrigger = opts.triggerEl;
+    else if (!floatWasOpen || !existingFloat.contains(document.activeElement)) lastFloatDrawerTrigger = document.activeElement;
     if (opts.itemId) {
       activeFloatItemId = String(opts.itemId).trim();
-      setSelectedItemInUrl(activeFloatItemId, { push: false });
+      const wantPush = floatHistory.shouldPush(userGesture, floatWasOpen);
+      const urlChanged = setSelectedItemInUrl(activeFloatItemId, { push: wantPush });
+      floatHistory.recordOpen(wantPush && urlChanged === true, floatWasOpen);
     } else {
       activeFloatItemId = null;
+      floatHistory.reset();
     }
     const { scrim, drawer } = ensureFloatDrawer();
     const t = document.getElementById("fdaiFloatDrawerTitle");
@@ -4202,7 +4487,7 @@
         if (navigator.clipboard?.writeText) navigator.clipboard.writeText(location.href).catch(() => {});
         showToast("현재 항목의 고유 URL을 복사했습니다.");
       });
-      document.getElementById("fdaiFloatDrawerDismiss")?.addEventListener("click", () => closeFloatingDrawer(false));
+      document.getElementById("fdaiFloatDrawerDismiss")?.addEventListener("click", () => closeFloatingDrawer(false, { viaUi: true }));
       document.getElementById("fdaiFloatDrawerAsk")?.addEventListener("click", () => {
         const focusContext = opts.focusContext && typeof opts.focusContext === "object"
           ? opts.focusContext
@@ -4222,7 +4507,10 @@
     scrim.hidden = false;
     drawer.hidden = false;
     syncInspectorPinState();
-    document.getElementById("fdaiFloatDrawerClose")?.focus();
+    if (bodyEl && (!floatWasOpen || prevFloatItemId !== activeFloatItemId)) bodyEl.scrollTop = 0;
+    if (!floatWasOpen || !drawer.contains(document.activeElement)) {
+      document.getElementById("fdaiFloatDrawerClose")?.focus();
+    }
   }
   function setInlineInspectorContent(asideEl, nodes) {
     if (!asideEl) return;
@@ -4440,6 +4728,11 @@
 
   window.addEventListener("popstate", () => {
     dismissedDeepLinkInspectorKeys.clear();
+    // Back/Forward is the source of truth: close a shared drawer whose item left the URL, without rewriting history.
+    const popBd = document.getElementById("fdaiDrawerBackdrop");
+    if (popBd && !popBd.hidden && (getSelectedItemFromUrl() || "") !== (activeDrawerItemId || "")) {
+      closeDrawer({ fromHistory: true });
+    }
     closeFloatingDrawer();
     const pid = panelFromLocation();
     if (pid && document.querySelector(`.panel-view[data-panel-id="${pid}"]`)) {
@@ -4470,19 +4763,30 @@
       const closeBtn = document.getElementById("slCloseSettingsBtn");
       if (closeBtn) closeBtn.click();
       else openSettingsOverlay("settings-general");
+    } else if (e.key === "Tab") {
+      // Modal detail panels keep keyboard focus inside; docked (non-modal) panels do not trap.
+      const trapRoot = activeModalDetailRoot();
+      if (trapRoot && !isOtherDialogFocused(trapRoot)) {
+        FdaiDetailPanelKit.trapTabKey(e, trapRoot, document.activeElement);
+      }
     } else if (e.key === "Escape") {
+      // One layer per Escape: skip when another handler already consumed this key press.
+      if (e.defaultPrevented) return;
       const cmd = document.getElementById("fdaiCmdBackdrop");
-      if (cmd && !cmd.hidden) { cmd.hidden = true; return; }
+      if (cmd && !cmd.hidden) { cmd.hidden = true; e.preventDefault(); return; }
       const helpPop = document.getElementById("fdaiPageHelpPop");
       if (helpPop && !helpPop.hidden) {
         helpPop.hidden = true;
         document.getElementById("fdaiPageHelpBtn")?.setAttribute("aria-expanded", "false");
+        e.preventDefault();
         return;
       }
+      // A dialog stacked above the detail panel owns this Escape through its own handler.
+      if (isDetailLayerOpen() && isOtherDialogFocused(activeModalDetailRoot())) return;
       const fd = document.getElementById("fdaiFloatDrawer");
-      if ((fd && !fd.hidden) || activeInlineInspector) { closeFloatingDrawer(); return; }
+      if ((fd && !fd.hidden) || activeInlineInspector) { closeFloatingDrawer(false, { viaUi: true }); e.preventDefault(); return; }
       const bd = document.getElementById("fdaiDrawerBackdrop");
-      if (bd && !bd.hidden) { closeDrawer(); return; }
+      if (bd && !bd.hidden) { closeDrawer({ viaUi: true }); e.preventDefault(); return; }
       if (chatOpen && !chatFullscreen && dockHistoryOpen) { dockHistoryOpen = false; syncChatVisibility(); return; }
       if (chatFullscreen) { setChatFullscreen(false); return; }
       if (chatOpen) toggleChatSidebar(false);
@@ -8857,38 +9161,9 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
       }
     });
 
-    // C100-012: Drawer keyboard focus trap & trigger focus restoration
-    let lastFocusBeforeDrawer = null;
-    const drawerBd = document.getElementById("fdaiDrawerBackdrop");
-    const drawerPanel = document.getElementById("fdaiDrawerPanel");
-    if (drawerBd && drawerPanel && typeof MutationObserver === "function") {
-      const obs = new MutationObserver(() => {
-        if (!drawerBd.hidden) {
-          lastFocusBeforeDrawer = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          const firstFocusable = drawerPanel.querySelector("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
-          if (firstFocusable instanceof HTMLElement) firstFocusable.focus();
-        } else if (lastFocusBeforeDrawer && document.contains(lastFocusBeforeDrawer)) {
-          lastFocusBeforeDrawer.focus();
-          lastFocusBeforeDrawer = null;
-        }
-      });
-      obs.observe(drawerBd, { attributes: true, attributeFilter: ["hidden"] });
-      drawerPanel.addEventListener("keydown", (e) => {
-        if (e.key !== "Tab" || drawerBd.hidden) return;
-        const focusables = Array.from(drawerPanel.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"))
-          .filter((el) => el instanceof HTMLElement && el.offsetParent !== null);
-        if (!focusables.length) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      });
-    }
+    // C100-012: the shared drawer focus trap and trigger focus restoration live in one place:
+    // FdaiDetailPanelKit.trapTabKey (document keydown) plus openDrawerFrom/closeDrawer. A second
+    // observer here used to move the initial focus off the close button and re-focus a hidden one.
 
     // C100-007 & C100-008: Keyboard shortcuts modal (?) & Vim-style 2-key jump (g + o/p/a/v/e/s/l)
     let kbdBackdrop = null;
@@ -11013,8 +11288,491 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
       }
     });
 
+    // === FDAI Console v4 Wave 8 Perfection & Elegance Runtime (W8-021..W8-029) ===
+    (() => {
+      // W8-027: Global screen-reader polite live announcer
+      const ensureAnnouncer = () => {
+        let node = document.getElementById("fdaiSrAnnouncer");
+        if (!node && document.body) {
+          node = document.createElement("div");
+          node.id = "fdaiSrAnnouncer";
+          node.className = "fdai-sr-announcer";
+          node.setAttribute("role", "status");
+          node.setAttribute("aria-live", "polite");
+          node.setAttribute("aria-atomic", "true");
+          document.body.appendChild(node);
+        }
+        return node;
+      };
+      let w8AnnounceClearId = null;
+      window.fdaiAnnounce = function fdaiAnnounce(message) {
+        const msg = String(message || "").trim();
+        if (!msg) return;
+        const node = ensureAnnouncer();
+        if (!node) return;
+        node.textContent = "";
+        window.requestAnimationFrame(() => {
+          node.textContent = msg;
+        });
+        if (w8AnnounceClearId) window.clearTimeout(w8AnnounceClearId);
+        w8AnnounceClearId = window.setTimeout(() => {
+          if (node) node.textContent = "";
+        }, 4000);
+      };
+
+      // W8-026: DOM-only Empty State & Copy Chip factories (zero innerHTML)
+      window.fdaiEmptyState = {
+        create(opts) {
+          const cfg = opts || {};
+          const wrap = document.createElement("div");
+          wrap.className = cfg.error ? "fdai-error-recover" : "fdai-empty-elegant";
+          wrap.setAttribute("role", cfg.error ? "alert" : "status");
+          const title = document.createElement("p");
+          title.className = cfg.error ? "fdai-error-recover-title" : "fdai-empty-elegant-title";
+          title.textContent = cfg.title || tUi("아직 수집되지 않은 항목", "No measured items yet");
+          wrap.appendChild(title);
+          if (cfg.description) {
+            const desc = document.createElement("p");
+            desc.className = cfg.error ? "fdai-error-recover-desc" : "fdai-empty-elegant-desc";
+            desc.textContent = String(cfg.description);
+            wrap.appendChild(desc);
+          }
+          if (typeof cfg.onRetry === "function") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "cs-btn cs-btn-sm";
+            btn.textContent = cfg.retryLabel || tUi("다시 조회", "Retry");
+            btn.addEventListener("click", cfg.onRetry);
+            wrap.appendChild(btn);
+          }
+          return wrap;
+        },
+      };
+
+      window.fdaiCopyChip = {
+        create(opts) {
+          const cfg = opts || {};
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "fdai-copy-chip";
+          const val = String(cfg.value || "");
+          btn.setAttribute("data-copy-value", val);
+          btn.setAttribute("aria-label", cfg.ariaLabel || tUi("값 복사", "Copy value"));
+          btn.textContent = cfg.label || val;
+          return btn;
+        },
+      };
+      document.addEventListener("click", (ev) => {
+        const target = ev.target && ev.target.closest ? ev.target.closest(".fdai-copy-chip[data-copy-value]") : null;
+        if (!target) return;
+        const val = target.getAttribute("data-copy-value") || "";
+        if (!val) return;
+        if (typeof window.fdaiCopyText === "function") {
+          window.fdaiCopyText(val, tUi("식별자를 클립보드에 복사했습니다.", "Copied identifier to clipboard."));
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(val).catch(() => {});
+        }
+        target.classList.add("is-copied");
+        window.fdaiAnnounce(tUi("복사되었습니다.", "Copied to clipboard."));
+        window.setTimeout(() => target.classList.remove("is-copied"), 1500);
+      });
+
+      // W8-021: Global Keyboard Table Row Navigation (j / k / Enter / Home / End / Esc)
+      let w8ActiveTableRow = null;
+      const isRowVisible = (tr) => {
+        if (!tr || !tr.isConnected) return false;
+        const panel = tr.closest(".panel-view, section[data-panel], [data-panel-view]");
+        if (panel && (panel.hidden || panel.classList.contains("hidden") || getComputedStyle(panel).display === "none")) return false;
+        const rect = tr.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+      const collectNavRows = () => {
+        const explicit = Array.from(document.querySelectorAll("tbody tr[data-fdai-nav-row='1']")).filter(isRowVisible);
+        if (explicit.length > 0) return explicit;
+        return Array.from(document.querySelectorAll(".table-wrap table tbody tr, table.cs-table tbody tr")).filter(isRowVisible);
+      };
+      const focusTableRow = (row) => {
+        if (w8ActiveTableRow && w8ActiveTableRow !== row) w8ActiveTableRow.classList.remove("fdai-row-focused");
+        w8ActiveTableRow = row || null;
+        if (!w8ActiveTableRow) return false;
+        w8ActiveTableRow.classList.add("fdai-row-focused");
+        if (!w8ActiveTableRow.hasAttribute("tabindex")) w8ActiveTableRow.setAttribute("tabindex", "0");
+        try { w8ActiveTableRow.scrollIntoView({ block: "nearest", behavior: "auto" }); } catch (_e) {}
+        try { w8ActiveTableRow.focus({ preventScroll: true }); } catch (_e) {}
+        return true;
+      };
+      window.fdaiTableNav = {
+        step(delta) {
+          const rows = collectNavRows();
+          if (rows.length === 0) return false;
+          const idx = w8ActiveTableRow ? rows.indexOf(w8ActiveTableRow) : -1;
+          const nextIdx = idx < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, idx + delta));
+          return focusTableRow(rows[nextIdx]);
+        },
+        focusFirst() {
+          const rows = collectNavRows();
+          return rows.length > 0 ? focusTableRow(rows[0]) : false;
+        },
+        focusLast() {
+          const rows = collectNavRows();
+          return rows.length > 0 ? focusTableRow(rows[rows.length - 1]) : false;
+        },
+        activate() {
+          if (!w8ActiveTableRow || !w8ActiveTableRow.isConnected) return false;
+          const primary = w8ActiveTableRow.querySelector("button:not(:disabled), a[href]");
+          if (primary) { primary.click(); return true; }
+          w8ActiveTableRow.click();
+          return true;
+        },
+        clear() {
+          if (w8ActiveTableRow) w8ActiveTableRow.classList.remove("fdai-row-focused");
+          w8ActiveTableRow = null;
+        },
+        getActiveRow: () => w8ActiveTableRow,
+      };
+
+      // W8-022: Two-Stroke Domain Quick Chords (g + o/p/a/g/e/c/l/s)
+      const CHORD_ROUTES = [
+        { key: "o", labelKo: "전체 현황", labelEn: "Overview", path: "/overview/dashboard" },
+        { key: "p", labelKo: "운영", labelEn: "Operations", path: "/operations/live" },
+        { key: "a", labelKo: "에이전트", labelEn: "Agents", path: "/agents" },
+        { key: "g", labelKo: "거버넌스", labelEn: "Governance", path: "/governance/rules" },
+        { key: "e", labelKo: "감사 · 이력", labelEn: "Evidence", path: "/evidence/audit" },
+        { key: "c", labelKo: "채팅", labelEn: "Chat", path: "/chat" },
+        { key: "l", labelKo: "실험실", labelEn: "Labs", path: "/labs" },
+        { key: "s", labelKo: "설정", labelEn: "Settings", path: "/settings/general" },
+      ];
+      let w8ChordArmed = false;
+      let w8ChordTimerId = null;
+      let w8ChordHud = null;
+      const ensureChordHud = () => {
+        if (w8ChordHud && w8ChordHud.isConnected) return w8ChordHud;
+        if (!document.body) return null;
+        const hud = document.createElement("div");
+        hud.id = "fdaiChordHud";
+        hud.className = "fdai-chord-hud";
+        hud.hidden = true;
+        hud.setAttribute("role", "status");
+        const head = document.createElement("div");
+        head.style.fontWeight = "600";
+        head.textContent = tUi("빠른 도메인 이동 (g + 키)", "Quick Domain Jump (g + key)");
+        hud.appendChild(head);
+        const grid = document.createElement("div");
+        grid.className = "fdai-chord-grid";
+        for (const item of CHORD_ROUTES) {
+          const row = document.createElement("div");
+          row.className = "fdai-chord-item";
+          const k = document.createElement("kbd");
+          k.className = "fdai-chord-key";
+          k.textContent = item.key;
+          const lbl = document.createElement("span");
+          lbl.textContent = tUi(item.labelKo, item.labelEn);
+          row.appendChild(k);
+          row.appendChild(lbl);
+          grid.appendChild(row);
+        }
+        hud.appendChild(grid);
+        document.body.appendChild(hud);
+        w8ChordHud = hud;
+        return hud;
+      };
+      const disarmChord = () => {
+        w8ChordArmed = false;
+        if (w8ChordTimerId) { window.clearTimeout(w8ChordTimerId); w8ChordTimerId = null; }
+        if (w8ChordHud) w8ChordHud.hidden = true;
+      };
+      window.fdaiQuickChord = {
+        routes: CHORD_ROUTES.slice(),
+        arm() {
+          w8ChordArmed = true;
+          const hud = ensureChordHud();
+          if (hud) hud.hidden = false;
+          if (w8ChordTimerId) window.clearTimeout(w8ChordTimerId);
+          w8ChordTimerId = window.setTimeout(disarmChord, 1900);
+        },
+        disarm: disarmChord,
+        isArmed: () => w8ChordArmed,
+      };
+
+      // W8-023: Smart Relative Time auto-updater (<time data-fdai-reltime="...">)
+      const formatRelativeTimeKoEn = (isoStr) => {
+        const ts = Date.parse(String(isoStr || ""));
+        if (!Number.isFinite(ts)) return null;
+        const diffSec = Math.round((Date.now() - ts) / 1000);
+        if (Math.abs(diffSec) < 45) return tUi("방금 전", "just now");
+        const absMin = Math.round(Math.abs(diffSec) / 60);
+        if (absMin < 60) return diffSec >= 0 ? tUi(`${absMin}분 전`, `${absMin}m ago`) : tUi(`${absMin}분 후`, `in ${absMin}m`);
+        const absHr = Math.round(absMin / 60);
+        if (absHr < 24) return diffSec >= 0 ? tUi(`${absHr}시간 전`, `${absHr}h ago`) : tUi(`${absHr}시간 후`, `in ${absHr}h`);
+        const absDay = Math.round(absHr / 24);
+        return diffSec >= 0 ? tUi(`${absDay}일 전`, `${absDay}d ago`) : tUi(`${absDay}일 후`, `in ${absDay}d`);
+      };
+      const refreshRelTimes = () => {
+        const nodes = document.querySelectorAll("[data-fdai-reltime]");
+        for (const el of nodes) {
+          const iso = el.getAttribute("data-fdai-reltime") || el.getAttribute("datetime") || "";
+          const label = formatRelativeTimeKoEn(iso);
+          if (!label) continue;
+          if (el.textContent !== label) el.textContent = label;
+          const exact = window.fdaiTimezone && typeof window.fdaiTimezone.format === "function" ? window.fdaiTimezone.format(iso) : iso;
+          if (exact && el.getAttribute("title") !== exact) el.setAttribute("title", exact);
+        }
+      };
+      let w8RelTimeIntervalId = window.setInterval(() => {
+        if (document.visibilityState !== "hidden") refreshRelTimes();
+      }, 30000);
+      window.fdaiRelTime = {
+        refresh: refreshRelTimes,
+        format: formatRelativeTimeKoEn,
+      };
+      refreshRelTimes();
+
+      // W8-024: Connection Resilience & Offline Recovery Guard
+      let w8ConnBanner = null;
+      const ensureConnBanner = () => {
+        if (w8ConnBanner && w8ConnBanner.isConnected) return w8ConnBanner;
+        const topbar = document.querySelector(".topbar");
+        if (!topbar || !topbar.parentNode) return null;
+        const bar = document.createElement("div");
+        bar.id = "fdaiConnBanner";
+        bar.className = "fdai-conn-banner";
+        bar.hidden = true;
+        bar.setAttribute("role", "status");
+        bar.setAttribute("aria-live", "polite");
+        const left = document.createElement("div");
+        left.style.display = "inline-flex";
+        left.style.alignItems = "center";
+        left.style.gap = "8px";
+        const dot = document.createElement("span");
+        dot.className = "fdai-conn-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const msg = document.createElement("span");
+        msg.id = "fdaiConnMsg";
+        left.appendChild(dot);
+        left.appendChild(msg);
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "cs-btn cs-btn-xs";
+        retry.textContent = tUi("지금 다시 연결", "Reconnect now");
+        retry.addEventListener("click", () => { window.fdaiConnectionGuard.checkNow(); });
+        bar.appendChild(left);
+        bar.appendChild(retry);
+        topbar.parentNode.insertBefore(bar, topbar.nextSibling);
+        w8ConnBanner = bar;
+        return bar;
+      };
+      const setConnBannerState = (state, message) => {
+        const bar = ensureConnBanner();
+        if (!bar) return;
+        const msgEl = document.getElementById("fdaiConnMsg");
+        bar.setAttribute("data-state", state);
+        if (state === "online") {
+          bar.hidden = true;
+        } else {
+          if (msgEl) msgEl.textContent = message;
+          bar.hidden = false;
+        }
+      };
+      window.fdaiConnectionGuard = {
+        getState: () => (navigator.onLine ? "online" : "offline"),
+        setState: setConnBannerState,
+        async checkNow() {
+          try {
+            const res = await fetch("/healthz", { cache: "no-store" });
+            if (res.ok) {
+              setConnBannerState("online", "");
+              window.fdaiAnnounce(tUi("콘솔 서버 연결이 정상입니다.", "Console server connection is healthy."));
+              if (typeof window.fdaiToast === "function") window.fdaiToast(tUi("콘솔 서버 연결 정상", "Console server connected"));
+              return true;
+            }
+          } catch (_e) {}
+          setConnBannerState("degraded", tUi("콘솔 서버와 연결이 일시적으로 불안정합니다. 자동 재연결을 시도합니다.", "Connection to console server is degraded. Retrying automatically."));
+          return false;
+        },
+      };
+      window.addEventListener("offline", () => {
+        setConnBannerState("offline", tUi("네트워크 오프라인 상태입니다. 연결이 복구되면 자동으로 동기화됩니다.", "You are offline. Live updates will resume automatically."));
+        window.fdaiAnnounce(tUi("네트워크 연결이 끊어졌습니다.", "Network offline."));
+      });
+      window.addEventListener("online", () => {
+        setConnBannerState("online", "");
+        window.fdaiAnnounce(tUi("네트워크 연결이 복구되었습니다.", "Network connection restored."));
+      });
+      window.addEventListener("fdai:connection-state", (ev) => {
+        const d = (ev && ev.detail) || {};
+        if (d.state === "degraded") {
+          setConnBannerState("degraded", d.message || tUi("실시간 스트림 재연결 중입니다.", "Reconnecting live stream."));
+        } else if (d.state === "online") {
+          setConnBannerState("online", "");
+        }
+      });
+
+      // W8-025: Subtle Top Workspace Scroll Progress Indicator
+      let w8ScrollProgressBar = null;
+      let w8ScrollProgressRaf = 0;
+      const ensureScrollProgress = () => {
+        if (w8ScrollProgressBar && w8ScrollProgressBar.isConnected) return w8ScrollProgressBar;
+        if (!document.body) return null;
+        const track = document.createElement("div");
+        track.className = "fdai-scroll-progress";
+        track.setAttribute("aria-hidden", "true");
+        const fill = document.createElement("div");
+        fill.className = "fdai-scroll-progress-bar";
+        track.appendChild(fill);
+        document.body.appendChild(track);
+        w8ScrollProgressBar = fill;
+        return fill;
+      };
+      const updateScrollProgressFor = (scroller) => {
+        const fill = ensureScrollProgress();
+        if (!fill || !scroller) return;
+        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const pct = maxScroll > 40 ? Math.min(100, Math.max(0, (scroller.scrollTop / maxScroll) * 100)) : 0;
+        fill.style.width = `${pct.toFixed(1)}%`;
+      };
+      const bindScrollProgress = () => {
+        const scroller = document.querySelector(".workspace, main.main-stage, #fdaiMain, .content-scroll") || document.scrollingElement;
+        if (!scroller) return;
+        const onScroll = () => {
+          if (w8ScrollProgressRaf) return;
+          w8ScrollProgressRaf = window.requestAnimationFrame(() => {
+            w8ScrollProgressRaf = 0;
+            updateScrollProgressFor(scroller);
+          });
+        };
+        scroller.addEventListener("scroll", onScroll, { passive: true });
+        updateScrollProgressFor(scroller);
+      };
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindScrollProgress, { once: true });
+      else bindScrollProgress();
+      window.fdaiScrollProgress = { refresh: bindScrollProgress };
+
+      // W8-028: Recent Panels MRU History (up to 8 entries)
+      const RECENT_PANELS_KEY = "fdai-console-recent-panels-v8";
+      const readRecentPanels = () => {
+        try {
+          const raw = JSON.parse(localStorage.getItem(RECENT_PANELS_KEY) || "[]");
+          return Array.isArray(raw) ? raw.filter((x) => x && typeof x.path === "string" && x.path.startsWith("/") && !x.path.startsWith("//")).slice(0, 8) : [];
+        } catch (_e) { return []; }
+      };
+      const recordCurrentPanelVisit = () => {
+        try {
+          const path = location.pathname;
+          if (!path || !path.startsWith("/") || path.startsWith("//")) return;
+          const title = (document.querySelector(".page-title, h1")?.textContent || document.title || path).trim().slice(0, 80);
+          const list = readRecentPanels().filter((x) => x.path !== path);
+          list.unshift({ path, title, visitedAt: new Date().toISOString() });
+          localStorage.setItem(RECENT_PANELS_KEY, JSON.stringify(list.slice(0, 8)));
+        } catch (_e) {}
+      };
+      recordCurrentPanelVisit();
+      window.fdaiRecentPanels = {
+        list: readRecentPanels,
+        record: recordCurrentPanelVisit,
+        openModal() {
+          const items = readRecentPanels();
+          if (items.length === 0) {
+            if (typeof window.fdaiToast === "function") window.fdaiToast(tUi("최근 방문 기록이 없습니다.", "No recent panel visits yet."));
+            return;
+          }
+          let bd = document.getElementById("fdaiRecentPanelsModal");
+          if (!bd) {
+            bd = document.createElement("div");
+            bd.id = "fdaiRecentPanelsModal";
+            bd.className = "fdai-modal-backdrop";
+            const dlg = document.createElement("section");
+            dlg.className = "fdai-modal";
+            dlg.setAttribute("role", "dialog");
+            dlg.setAttribute("aria-modal", "true");
+            const h = document.createElement("h3");
+            h.textContent = tUi("최근 방문 패널 (MRU)", "Recently Visited Panels");
+            const ul = document.createElement("div");
+            ul.id = "fdaiRecentPanelsList";
+            ul.className = "fdai-checklist-list";
+            const closeBtn = document.createElement("button");
+            closeBtn.type = "button";
+            closeBtn.className = "cs-btn cs-btn-sm";
+            closeBtn.style.marginTop = "12px";
+            closeBtn.textContent = tUi("닫기", "Close");
+            closeBtn.addEventListener("click", () => { bd.hidden = true; });
+            dlg.appendChild(h);
+            dlg.appendChild(ul);
+            dlg.appendChild(closeBtn);
+            bd.appendChild(dlg);
+            bd.addEventListener("click", (ev) => { if (ev.target === bd) bd.hidden = true; });
+            document.body.appendChild(bd);
+          }
+          const ul = document.getElementById("fdaiRecentPanelsList");
+          if (ul) {
+            ul.textContent = "";
+            for (const it of items) {
+              const a = document.createElement("a");
+              a.className = "fdai-checklist-item";
+              a.href = it.path;
+              const left = document.createElement("span");
+              left.textContent = it.title || it.path;
+              const right = document.createElement("time");
+              right.setAttribute("data-fdai-reltime", it.visitedAt || "");
+              right.textContent = formatRelativeTimeKoEn(it.visitedAt) || it.path;
+              a.appendChild(left);
+              a.appendChild(right);
+              ul.appendChild(a);
+            }
+          }
+          bd.hidden = false;
+        },
+      };
+
+      // Keyboard wiring for Table Nav (j/k/Enter/Esc) & Two-Stroke Domain Chord (g+key)
+      document.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (isTypingTarget(e.target)) return;
+        if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return;
+        const openModal = document.querySelector(".fdai-modal-backdrop:not([hidden]), .cmd-backdrop:not([hidden])");
+        if (openModal) {
+          if (e.key === "Escape") {
+            const rbd = document.getElementById("fdaiRecentPanelsModal");
+            if (rbd && !rbd.hidden) { e.preventDefault(); rbd.hidden = true; }
+          }
+          return;
+        }
+        const key = String(e.key || "");
+        const lower = key.toLowerCase();
+        if (w8ChordArmed) {
+          const hit = CHORD_ROUTES.find((r) => r.key === lower);
+          disarmChord();
+          if (hit) {
+            e.preventDefault();
+            location.assign(hit.path);
+            return;
+          }
+        }
+        if (lower === "g" && !e.shiftKey) {
+          e.preventDefault();
+          window.fdaiQuickChord.arm();
+          return;
+        }
+        if (lower === "j" && !e.shiftKey) {
+          if (window.fdaiTableNav.step(1)) e.preventDefault();
+        } else if (lower === "k" && !e.shiftKey) {
+          if (window.fdaiTableNav.step(-1)) e.preventDefault();
+        } else if (key === "Enter" && w8ActiveTableRow && document.activeElement === w8ActiveTableRow) {
+          if (window.fdaiTableNav.activate()) e.preventDefault();
+        } else if (key === "Escape" && w8ActiveTableRow) {
+          window.fdaiTableNav.clear();
+        }
+      });
+
+      window.addEventListener("pagehide", () => {
+        disarmChord();
+        if (w8RelTimeIntervalId) { window.clearInterval(w8RelTimeIntervalId); w8RelTimeIntervalId = null; }
+        if (w8AnnounceClearId) { window.clearTimeout(w8AnnounceClearId); w8AnnounceClearId = null; }
+        if (w8ScrollProgressRaf) { window.cancelAnimationFrame(w8ScrollProgressRaf); w8ScrollProgressRaf = 0; }
+      });
+    })();
+
     window.fdaiConsoleApi = {
-      version: "v4-wave7",
+      version: "v4-wave8",
       savedViews: window.fdaiSavedViews,
       notifications: window.fdaiNotifications,
       refreshControl: window.fdaiRefreshControl,
@@ -11031,6 +11789,15 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
       runbookChecklist: window.fdaiRunbookChecklist,
       storageDoctor: window.fdaiStorageDoctor,
       clipboardHistory: window.fdaiClipboardHistory,
+      tableNav: window.fdaiTableNav,
+      quickChord: window.fdaiQuickChord,
+      relTime: window.fdaiRelTime,
+      connectionGuard: window.fdaiConnectionGuard,
+      scrollProgress: window.fdaiScrollProgress,
+      emptyState: window.fdaiEmptyState,
+      copyChip: window.fdaiCopyChip,
+      announce: window.fdaiAnnounce,
+      recentPanels: window.fdaiRecentPanels,
       exportCsv: window.fdaiExportTableCsv,
       exportJsonl: window.fdaiExportJsonl,
       exportBrief: window.fdaiExportExecutiveBrief,
@@ -11050,6 +11817,7 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
         bytes: window.fdaiFormatBytes,
         durationMs: window.fdaiFormatDurationMs,
         timestamp: window.fdaiTimezone.format,
+        relativeTime: window.fdaiRelTime.format,
       },
     };
   })();

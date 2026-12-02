@@ -140,7 +140,7 @@
         title: `${branch.label || branch.branch_id} · What-If 분기`,
         badge: label,
         tone,
-        meta: `${report.target?.label || report.target?.id || "—"} · 실행 권한 없음`,
+        meta: `${report.target?.label || report.target?.id || "-"} · 실행 권한 없음`,
         summary: `개입 do(${report.treatment_node}=${branch.do_value}) 적용 시 '${report.outcome_node}' 예측값은 ${branch.predicted_outcome} ${unit}이며 Conformal 신뢰구간은 ${intervalTxt}입니다. 시뮬레이션은 운영 변경 권한을 부여하지 않습니다.`,
         primaryFacts: [
           ["예측 결과", `${branch.predicted_outcome} ${unit}`],
@@ -149,10 +149,10 @@
           ["억제 / 불확실 엣지", `억제 ${branch.inhibited_edges} · 불확실 ${branch.uncertain_edges}`]
         ],
         techFacts: [
-          ["ActionType", branch.action_type_id || report.action_type_id || "—"],
-          ["Scenario Digest", branch.scenario_digest || "—"],
-          ["Comparison Digest", report.comparison_digest || "—"],
-          ["Ontology Grounding", `${report.ontology_grounding || "—"} (${report.ontology_revision || "—"})`],
+          ["ActionType", branch.action_type_id || report.action_type_id || "-"],
+          ["Scenario Digest", branch.scenario_digest || "-"],
+          ["Comparison Digest", report.comparison_digest || "-"],
+          ["Ontology Grounding", `${report.ontology_grounding || "-"} (${report.ontology_revision || "-"})`],
           ["Execution Authority", "false (lab-sandbox · 운영 변이 0건)"]
         ],
         href: Sel.buildUrl("rules", report.action_type_id || ""),
@@ -173,11 +173,11 @@
         if (prevSimReport) {
           const prevRec = (prevSimReport.branches || []).find((b) => b.branch_id === prevSimReport.recommended_branch_id);
           const curRec = (report.branches || []).find((b) => b.branch_id === report.recommended_branch_id);
-          const prevLbl = prevRec ? `${prevRec.label || prevRec.branch_id} (${prevRec.predicted_outcome ?? "—"})` : "보류";
-          const curLbl = curRec ? `${curRec.label || curRec.branch_id} (${curRec.predicted_outcome ?? "—"})` : "보류";
+          const prevLbl = prevRec ? `${prevRec.label || prevRec.branch_id} (${prevRec.predicted_outcome ?? "-"})` : "보류";
+          const curLbl = curRec ? `${curRec.label || curRec.branch_id} (${curRec.predicted_outcome ?? "-"})` : "보류";
           const sameDigest = prevSimReport.comparison_digest && prevSimReport.comparison_digest === report.comparison_digest;
           setBadge(document.getElementById("slSimSnapBadge"), sameDigest ? "tone-neutral" : "tone-live", sameDigest ? "직전 스냅샷과 동일" : "직전 스냅샷 대비 변경");
-          setTxt("slSimSnapDiffText", `직전 [${prevSimReport.scenario_kind || "—"}: ${prevLbl}] → 현재 [${report.scenario_kind || "—"}: ${curLbl}]`);
+          setTxt("slSimSnapDiffText", `직전 [${prevSimReport.scenario_kind || "-"}: ${prevLbl}] → 현재 [${report.scenario_kind || "-"}: ${curLbl}]`);
           diffBar.hidden = false;
         } else {
           diffBar.hidden = true;
@@ -186,7 +186,7 @@
 
       const simRunIso = report.simulated_at || report.recorded_at || new Date().toISOString();
       const groundingTxt = report.ontology_grounding === "measured_postgres_ontology"
-        ? `실측 온톨로지 (${report.ontology_revision || "—"}) · Pure-Rust CoW 엔진`
+        ? `실측 온톨로지 (${report.ontology_revision || "-"}) · Pure-Rust CoW 엔진`
         : "구조 인과 모델 (온톨로지 미연결) · Pure-Rust CoW 엔진";
       const grEl = document.getElementById("slSimGrounding");
       if (grEl) {
@@ -201,7 +201,7 @@
         "slSimRecBranch",
         recBranch ? `${recBranch.label || recBranch.branch_id} (${recBranch.predicted_outcome} ${recBranch.outcome_unit || ""})` : "보류 (불확실·비수렴)"
       );
-      setTxt("slSimCompDigest", report.comparison_digest ? `${String(report.comparison_digest).slice(0, 18)}…` : "—");
+      setTxt("slSimCompDigest", report.comparison_digest ? `${String(report.comparison_digest).slice(0, 18)}…` : "-");
       setBadge(
         document.getElementById("slSimFidelityBadge"),
         report.ontology_grounding === "measured_postgres_ontology" ? "tone-sre" : "tone-neutral",
@@ -248,7 +248,7 @@
             const tdCost = makeCell(b.cost_delta || "미측정 (단가 미수집)", "");
             const tdStatus = document.createElement("td");
             tdStatus.appendChild(makeInlineStatusSpan(tone, stLabel));
-            const tdHash = makeCell(b.scenario_digest ? `${String(b.scenario_digest).slice(0, 12)}…` : "—", "cell-mono");
+            const tdHash = makeCell(b.scenario_digest ? `${String(b.scenario_digest).slice(0, 12)}…` : "-", "cell-mono");
             tr.append(tdName, tdDo, tdPred, tdConv, tdCost, tdStatus, tdHash);
             frag.appendChild(tr);
           });
@@ -265,7 +265,7 @@
         "slSimBlastMeta",
         report.target && typeof report.target.direct_links === "number"
           ? `대상: ${report.target.label || report.target.id} · 직접 링크 ${report.target.direct_links}건`
-          : `대상: ${report.target?.label || report.target?.id || "—"} · 온톨로지 링크 미수집`
+          : `대상: ${report.target?.label || report.target?.id || "-"} · 온톨로지 링크 미수집`
       );
       const blastList = document.getElementById("slSimBlastList");
       if (blastList) {
@@ -299,15 +299,15 @@
                 title: n.label || n.id,
                 badge: `${n.hop}-Hop 영향`,
                 tone: n.hop === 1 ? "tone-sre" : "tone-neutral",
-                meta: `연결 유형: ${n.via_link || "—"} · ${report.ontology_revision || "—"}`,
-                summary: `시뮬레이션 대상 '${report.target?.label || report.target?.id || "—"}'에서 ${n.hop}-Hop('${n.via_link}')으로 연결된 실제 온톨로지 리소스입니다.`,
+                meta: `연결 유형: ${n.via_link || "-"} · ${report.ontology_revision || "-"}`,
+                summary: `시뮬레이션 대상 '${report.target?.label || report.target?.id || "-"}'에서 ${n.hop}-Hop('${n.via_link}')으로 연결된 실제 온톨로지 리소스입니다.`,
                 primaryFacts: [
-                  ["리소스 유형", n.resource_type || "—"],
+                  ["리소스 유형", n.resource_type || "-"],
                   ["전파 거리", `${n.hop}-Hop`],
-                  ["관계 유형", n.via_link || "—"],
+                  ["관계 유형", n.via_link || "-"],
                   ["격리 범위", "lab-sandbox (운영 변이 0건)"]
                 ],
-                techFacts: [["원본 리소스 ID", n.id || "—"]],
+                techFacts: [["원본 리소스 ID", n.id || "-"]],
                 href: Sel.buildUrl("ontology", n.id || ""),
                 hrefLabel: "온톨로지 보기 →"
               });
@@ -425,7 +425,7 @@
         renderTwinSimReport(env.data);
         setTwinSimValidation("입력 검증 통과 · CoW 시뮬레이션 완료 (운영 변이 0건)", true);
         const recBr = (env.data.branches || []).find((b) => b.branch_id === env.data.recommended_branch_id);
-        const recSummary = recBr ? `${recBr.label || recBr.branch_id} (${recBr.predicted_outcome ?? "—"})` : "보류";
+        const recSummary = recBr ? `${recBr.label || recBr.branch_id} (${recBr.predicted_outcome ?? "-"})` : "보류";
         labPushActivity("assurance-twin-simulate", `${target} · ${scenarioKind} → ${env.data.recommended_branch_id || "hold"}`, "assurance-twin");
         labNotify("사전 검증 시뮬레이션 완료", `${target} · ${scenarioKind} · 추천 분기: ${recSummary} (운영 변이 0건)`, "live", `${location.pathname}${location.search}`);
         toast("What-If 다중 분기 시뮬레이션이 완료되었습니다 (운영 변이 0건).");
@@ -491,18 +491,18 @@
       const branches = Array.isArray(lastSimReport.branches) ? lastSimReport.branches : [];
       const risky = branches.filter((b) => b.verdict !== "safe" && b.verdict !== "recommended");
       const detail = risky.length > 0
-        ? `${lastSimReport.target?.label || lastSimReport.target?.id || "대상"} · ${lastSimReport.scenario_kind || "—"} · 주의/실패 분기 ${risky.length}건 검토`
-        : `${lastSimReport.target?.label || lastSimReport.target?.id || "대상"} · ${lastSimReport.scenario_kind || "—"} · 추천 분기 ${lastSimReport.recommended_branch_id || "—"} 승인 전 점검`;
+        ? `${lastSimReport.target?.label || lastSimReport.target?.id || "대상"} · ${lastSimReport.scenario_kind || "-"} · 주의/실패 분기 ${risky.length}건 검토`
+        : `${lastSimReport.target?.label || lastSimReport.target?.id || "대상"} · ${lastSimReport.scenario_kind || "-"} · 추천 분기 ${lastSimReport.recommended_branch_id || "-"} 승인 전 점검`;
       labAddChecklistItem("[사전 검증] 시뮬레이션 실패·검토 분기 점검", detail, ev.currentTarget, "assurance-twin");
     });
 
     document.getElementById("slSimScratchpadBtn")?.addEventListener("click", (ev) => {
       if (!lastSimReport) return;
       const rec = (lastSimReport.branches || []).find((b) => b.branch_id === lastSimReport.recommended_branch_id);
-      const recTxt = rec ? `${rec.label || rec.branch_id} (${rec.predicted_outcome ?? "—"} ${rec.outcome_unit || ""})` : "보류";
+      const recTxt = rec ? `${rec.label || rec.branch_id} (${rec.predicted_outcome ?? "-"} ${rec.outcome_unit || ""})` : "보류";
       labAppendScratchpadSnapshot(
         `변경 영향 시뮬레이션 · ${lastSimReport.target?.label || lastSimReport.target?.id || "대상"}`,
-        `시나리오: ${lastSimReport.scenario_kind || "—"} | 추천 분기: ${recTxt} | 다이제스트: ${String(lastSimReport.comparison_digest || "—").slice(0, 16)} | 운영 변이 0건`,
+        `시나리오: ${lastSimReport.scenario_kind || "-"} | 추천 분기: ${recTxt} | 다이제스트: ${String(lastSimReport.comparison_digest || "-").slice(0, 16)} | 운영 변이 0건`,
         ev.currentTarget
       );
     });
@@ -543,6 +543,6 @@
       }
       const targetName = lastSimReport.target?.label || lastSimReport.target?.id || "대상 리소스";
       const rec = lastSimReport.recommended_branch_id || "없음(검토 보류)";
-      const prompt = `변경 영향 시뮬레이션(${lastSimReport.scenario_kind}) 결과를 해석해 주세요.\n대상: ${targetName} · 추천 분기: ${rec} · 비교 해시: ${lastSimReport.comparison_digest || "—"}\n운영 리소스 무영향 · 샌드박스 전용. 실행이 아닌 근거와 리스크 비교 설명만 요청합니다.`;
+      const prompt = `변경 영향 시뮬레이션(${lastSimReport.scenario_kind}) 결과를 해석해 주세요.\n대상: ${targetName} · 추천 분기: ${rec} · 비교 해시: ${lastSimReport.comparison_digest || "-"}\n운영 리소스 무영향 · 샌드박스 전용. 실행이 아닌 근거와 리스크 비교 설명만 요청합니다.`;
       window.fdaiOpenChatWithPrompt(prompt);
     });

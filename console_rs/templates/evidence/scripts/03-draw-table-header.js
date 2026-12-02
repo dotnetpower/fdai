@@ -22,11 +22,11 @@
       } else {
         drawTableHeader();
         rows.forEach(function (row, rIdx) {
-          var ownerDisp = humanizePdfAgentOwner(row.owner || "—");
-          var resDisp = fmtInlineNumbersKo(row.result || "—");
+          var ownerDisp = humanizePdfAgentOwner(row.owner || "-");
+          var resDisp = fmtInlineNumbersKo(row.result || "-");
           var stInfo = classifyVerifyRowStatus(resDisp);
           var col4Txt = allRowsSameTime ? stInfo.label : formattedRowTimes[rIdx];
-          var vals = [row.item || "—", ownerDisp, resDisp, col4Txt];
+          var vals = [row.item || "-", ownerDisp, resDisp, col4Txt];
           ctx.font = "400 13px " + FONT_SANS;
           var wrappedCols = vals.map(function (v, ci) {
             return wrapCanvasLines(ctx, v, colWidths[ci] - 18);
@@ -69,7 +69,7 @@
           var expOutcome = bs.expected_outcome || bs.expectedOutcome || "";
           var statusDisp = fmtInlineNumbersKo(bs.status || "미측정");
           ctx.font = "400 13px " + FONT_SANS;
-          var areaLines = wrapCanvasLines(ctx, bs.area || "—", leftColW - 10);
+          var areaLines = wrapCanvasLines(ctx, bs.area || "-", leftColW - 10);
           var rLines = wrapCanvasLines(ctx, "현황  " + fmtInlineNumbersKo(bs.reason || ""), rightColW);
           ctx.font = "600 13px " + FONT_SANS;
           var aLines = wrapCanvasLines(ctx, "권고  " + fmtInlineNumbersKo(bs.recommendation || ""), rightColW);
@@ -157,7 +157,7 @@
             var wrapped = cells.map(function (val, ci) {
               var maxW = Math.max(40, tColWidths[ci] - 16);
               ctx.font = (ci === 0 ? "600 " : "400 ") + "12.5px " + FONT_SANS;
-              var allLines = wrapCanvasLines(ctx, fmtInlineNumbersKo(String(val == null || val === "" ? "—" : val)), maxW);
+              var allLines = wrapCanvasLines(ctx, fmtInlineNumbersKo(String(val == null || val === "" ? "-" : val)), maxW);
               if (allLines.length > 2) {
                 var second = truncateToWidth(ctx, allLines[1] + " " + allLines[2], maxW);
                 return [allLines[0], second];
@@ -174,7 +174,7 @@
             var rx = M;
             wrapped.forEach(function (lines, ci) {
               if (ci === statusCol) {
-                drawStatusMarker(rx + 8, y + 10, lines[0] || "—", statusTone);
+                drawStatusMarker(rx + 8, y + 10, lines[0] || "-", statusTone);
               } else {
                 ctx.fillStyle = ci === 0 ? BRAND.ink : (ci === cells.length - 1 ? BRAND.muted : BRAND.body);
                 ctx.font = (ci === 0 ? "600 " : "400 ") + "12.5px " + FONT_SANS;
@@ -209,7 +209,7 @@
           "식별된 문제 리소스 및 위험 항목 상세",
           detailedData ? "실측 운영 원장 · 상태 저장소 기반" : "상세 원천 미수집",
           160,
-          "장애, 코드 보안 취약점, 담당자 승인 대기(HIL) 및 활성 이상 탐지 항목을 원천 그대로 분류합니다."
+          "장애, 코드 보안 취약점, 담당자 승인 대기 및 활성 이상 탐지 항목을 원천 그대로 분류합니다."
         );
         if (!pr) {
           ctx.fillStyle = BRAND.muted;
@@ -226,7 +226,7 @@
               var st = String(it.projected_state || "unknown");
               var isClosed = st === "resolved" || st === "closed";
               return {
-                cells: [it.id || "—", st, it.severity_ko || it.projected_severity || "—", it.title || "—", fmtPdfDateShort(it.canonical_opened_at)],
+                cells: [it.id || "-", st, it.severity_ko || it.projected_severity || "-", it.title || "-", fmtPdfDateShort(it.canonical_opened_at)],
                 statusCol: 2,
                 statusTone: isClosed ? "live" : "sec"
               };
@@ -242,7 +242,7 @@
             dCs.slice(0, 24).map(function (it) {
               var sevLow = String(it.severity || "").toLowerCase();
               return {
-                cells: [it.repo || "—", it.severity_ko || it.severity || "—", it.rule_id || "—", it.title || "—", it.file_path || "—"],
+                cells: [it.repo || "-", it.severity_ko || it.severity || "-", it.rule_id || "-", it.title || "-", it.file_path || "-"],
                 statusCol: 1,
                 statusTone: (sevLow === "critical" || sevLow === "high" || sevLow === "error") ? "sec" : "human"
               };
@@ -251,13 +251,13 @@
           );
 
           var dHil = Array.isArray(pr.hil_pending) ? pr.hil_pending : [];
-          drawSubTitle("3) 담당자 승인 대기 (HIL) 전체 목록", fmtNum(dHil.length) + "건 · 승인 전 실행 없음");
+          drawSubTitle("3) 담당자 승인 대기 전체 목록", fmtNum(dHil.length) + "건 · 승인 전 실행 없음");
           drawDetailedTable(
             ["정책 기준", "제안 조치", "심각도", "대상 리소스", "만료 시각"],
             [270, 200, 96, 276, 190],
             dHil.slice(0, 24).map(function (it) {
               return {
-                cells: [it.rule_label_ko || it.rule_id || "—", it.action_label_ko || it.action_type || "—", it.severity_ko || it.severity || "—", it.target_resource_ref || "—", fmtPdfDateShort(it.expires_at)],
+                cells: [it.rule_label_ko || it.rule_id || "-", it.action_label_ko || it.action_type || "-", it.severity_ko || it.severity || "-", it.target_resource_ref || "-", fmtPdfDateShort(it.expires_at)],
                 statusCol: 2,
                 statusTone: "human"
               };
@@ -272,7 +272,7 @@
             [260, 100, 240, 432],
             dFind.slice(0, 20).map(function (it) {
               return {
-                cells: [it.rule_label_ko || it.rule_id || it.key || "—", it.severity_ko || it.severity || "—", it.resource_ref || "—", it.summary || "—"],
+                cells: [it.rule_label_ko || it.rule_id || it.key || "-", it.severity_ko || it.severity || "-", it.resource_ref || "-", it.summary || "-"],
                 statusCol: 1,
                 statusTone: "sre"
               };
@@ -316,7 +316,7 @@
             byType.slice(0, 15).map(function (it) {
               var pct = Number(it.share_pct || 0);
               return {
-                cells: [it.type_label_ko || it.type || "—", it.type || "—", fmtNum(it.count || 0) + "개 (" + pct.toFixed(1) + "%)"],
+                cells: [it.type_label_ko || it.type || "-", it.type || "-", fmtNum(it.count || 0) + "개 (" + pct.toFixed(1) + "%)"],
                 barRatio: pct / 100
               };
             }),
@@ -330,7 +330,7 @@
             ["리소스 그룹", "모니터링 자산 수"],
             [732, 300],
             byRg.slice(0, 12).map(function (it) {
-              return [it.resource_group || "—", fmtNum(it.count || 0) + "개"];
+              return [it.resource_group || "-", fmtNum(it.count || 0) + "개"];
             }),
             "수집된 리소스 그룹 없음 (실측 확인)"
           );
@@ -341,8 +341,8 @@
             ["리소스명", "유형", "리소스 그룹", "위치 · 상태"],
             [290, 260, 262, 220],
             sRes.slice(0, 24).map(function (it) {
-              var locSt = [it.location || "", it.provisioning_state || ""].filter(Boolean).join(" · ") || "—";
-              return [it.id || "—", it.type_label_ko || it.type || "—", it.resource_group || "—", locSt];
+              var locSt = [it.location || "", it.provisioning_state || ""].filter(Boolean).join(" · ") || "-";
+              return [it.id || "-", it.type_label_ko || it.type || "-", it.resource_group || "-", locSt];
             }),
             "수집된 리소스 목록 없음 (실측 확인)"
           );
@@ -353,7 +353,7 @@
           "관측 커버리지 · 15-에이전트 판테온 활동",
           winLabel + " 실측 기준",
           160,
-          "상태 전이 수집 완전성과 FDAI 15-에이전트 판테온의 기간 내 감사 원장 처리 분포를 기록합니다."
+          "상태 전이 수집 완전성과 FDAI 15-에이전트 판테온의 기간 내 운영 이력 처리 분포를 기록합니다."
         );
         if (!ob) {
           ctx.fillStyle = BRAND.muted;
@@ -369,7 +369,7 @@
             covByState.slice(0, 20).map(function (it) {
               var pct = Number(it.complete_pct || 0);
               return {
-                cells: [it.state_type || "—", fmtNum(it.complete || 0) + " / " + fmtNum(it.total || 0) + "건", pct.toFixed(1) + "%"],
+                cells: [it.state_type || "-", fmtNum(it.complete || 0) + " / " + fmtNum(it.total || 0) + "건", pct.toFixed(1) + "%"],
                 barRatio: pct / 100
               };
             }),
@@ -383,7 +383,7 @@
             ["에이전트", "담당 역할", "처리 건수", "주요 실행 모드"],
             [180, 412, 200, 240],
             agAct.slice(0, 20).map(function (it) {
-              return [it.agent || "—", it.role_ko || "—", fmtNum(it.count || 0) + "건", it.primary_mode || "감시 전용"];
+              return [it.agent || "-", it.role_ko || "-", fmtNum(it.count || 0) + "건", it.primary_mode || "감시 전용"];
             }),
             "해당 기간 기록된 에이전트 활동 없음 (실측 확인)"
           );
@@ -409,7 +409,7 @@
             [90, 280, 140, 522],
             principles.map(function (it) {
               return {
-                cells: [it.id || "—", it.principle || "—", it.status || "—", it.evidence || "—"],
+                cells: [it.id || "-", it.principle || "-", it.status || "-", it.evidence || "-"],
                 statusCol: 2,
                 statusTone: it.tone || "live"
               };
@@ -423,7 +423,7 @@
             ["정책 ID", "데이터군", "목적", "보관 등급", "삭제 방식"],
             [230, 200, 252, 170, 180],
             retPols.slice(0, 30).map(function (it) {
-              return [it.policy_id || "—", it.fact_family || "—", it.purpose || "—", it.archive_class || "—", it.deletion_method || "—"];
+              return [it.policy_id || "-", it.fact_family || "-", it.purpose || "-", it.archive_class || "-", it.deletion_method || "-"];
             }),
             "등록된 데이터 보관 정책 없음 (실측 확인)"
           );
@@ -442,16 +442,16 @@
           pairSrc.forEach(function (s, pi) {
             var sx = M + pi * (srcHalfW + srcGap);
             var cellW = isOddLast ? CW : srcHalfW;
-            var asOfSrc = parseIsoDateSafe(s.asOf) ? fmtPdfDateTime(s.asOf, false) : (s.asOf || "—");
+            var asOfSrc = parseIsoDateSafe(s.asOf) ? fmtPdfDateTime(s.asOf, false) : (s.asOf || "-");
             var pal = tonePal(s.tone);
             ctx.fillStyle = pal.bar;
             ctx.fillRect(sx, y + 5, 6, 6);
             ctx.fillStyle = BRAND.ink;
             ctx.font = "600 13px " + FONT_SANS;
-            ctx.fillText(s.name || "—", sx + 14, y);
+            ctx.fillText(s.name || "-", sx + 14, y);
             ctx.fillStyle = pal.fg;
             ctx.font = "600 12.5px " + FONT_SANS;
-            var stTxt = fmtInlineNumbersKo(String(s.state || "—").replace(/\s*\(not-measured\)/gi, ""));
+            var stTxt = fmtInlineNumbersKo(String(s.state || "-").replace(/\s*\(not-measured\)/gi, ""));
             ctx.fillText(stTxt, sx + cellW - ctx.measureText(stTxt).width, y + 1);
             ctx.fillStyle = BRAND.soft;
             ctx.font = "400 12px " + FONT_SANS;
@@ -542,13 +542,13 @@
       lastObservedPanel = tabId;
     }
 
-    /* 1. AUDIT LOG — Human-First Event Stream + Progressive-Disclosure Forensic Drawer */
+    /* 1. AUDIT LOG: Human-First Event Stream + Progressive-Disclosure Forensic Drawer */
     /* Sample dataset (rendered ONLY when Sample mode is explicitly selected) */
     var SAMPLE_AUDIT_RECORDS = [
       {
         seq: 86647, dateGroup: "오늘 · 2026-11-26", action: "human_approval.granted",
         title: "prod-aks-02 노드풀 증설(3→5) · 승인자 최종 승인 완료",
-        sub: "승인번호 HIL-8841 · 승인자(김운영)와 실행자(Thor) 분리 확인",
+        sub: "담당자 승인번호 #8841 · 승인자(김운영)와 실행자(Thor) 분리 확인",
         actor: "김운영", actorRole: "김운영 · 운영 승인자", actorInitial: "김", agentIcon: "",
         approver: "김운영 (Owner · Entra verified)", risk: "A3 · 고위험",
         target: "prod-aks-02", targetIcon: "/azure-icons/kubernetes-services.svg",
@@ -556,9 +556,9 @@
         tone: "live", status: "승인 완료", time: "2026-11-26 19:43:18 UTC", shortTime: "19:43:18",
         entryHash: "sha256:c41b9e70a32f8091b74e2d56a8f104e2390b771c", prevHash: "sha256:9f4a82e0b19d771c44ef02a183b6d55e1209c10e", prevSeq: 86641,
         idem: "idem-aks-scale-9918-approve", rollback: "rb-aks-pool-rev4809", recordedPhase: "dispatch",
-        summaryNote: "운영 승인자 김운영 님이 HIL-8841 요청을 검토해 승인했습니다. 승인자 식별자와 실제 실행 주체(Thor)가 분리되어 원장에 기록되었으며, 실행 대기열로 안전 전달되었습니다.",
+        summaryNote: "운영 승인자 김운영 님이 담당자 승인 요청 #8841을 검토해 승인했습니다. 승인자 식별자와 실제 실행 주체(Thor)가 분리되어 원장에 기록되었으며, 실행 대기열로 안전 전달되었습니다.",
         preLines: [
-          { type: "del", text: "승인 상태: 담당자 승인 대기 (HIL-8841)" },
+          { type: "del", text: "승인 상태: 담당자 담당자 승인 대기 (요청 #8841)" },
           { type: "del", text: "실행 권한: 잠금 상태 (미응답 시 자동 거부)" }
         ],
         postLines: [
@@ -636,22 +636,22 @@
       {
         seq: 86641, dateGroup: "어제 · 2026-11-25", action: "risk_gate.unified",
         title: "prod-aks-02 노드풀 증설(3→5) · 담당자 승인 요청 생성",
-        sub: "CPU P95 94.2% 급증 · 고위험(A3) 판정으로 HIL-8841 등록",
+        sub: "CPU P95 94.2% 급증 · 고위험(A3) 판정으로 담당자 승인 요청 #8841 등록",
         actor: "Var", actorRole: "Var · 위험 평가", actorInitial: "", agentIcon: "/agent-icons/var.svg",
-        approver: "승인 요청 (HIL-8841)", risk: "A3 · 고위험",
+        approver: "승인 요청 (승인 #8841)", risk: "A3 · 고위험",
         target: "prod-aks-02", targetIcon: "/azure-icons/kubernetes-services.svg",
         corr: "corr-8a91f", mode: "승인 후 조치", cat: "approval", window: "7d",
         tone: "human", status: "담당자 승인 대기", time: "2026-11-25 19:41:05 UTC", shortTime: "19:41:05",
         entryHash: "sha256:9f4a82e0b19d771c44ef02a183b6d55e1209c10e", prevHash: "sha256:7c2b10a94f31e882a100c9b72e418a6d330119a4", prevSeq: 86640,
         idem: "idem-aks-scale-9918", rollback: "rb-aks-pool-rev4809", recordedPhase: "intent",
-        summaryNote: "프로덕션 AKS 노드풀 증설(3 → 5 노드)이 영향 반경 기준(A3 고위험)에 해당해 사전 모의 실행(Dry-Run)과 대상 잠금 후 담당자 승인(HIL-8841)을 요청했습니다.",
+        summaryNote: "프로덕션 AKS 노드풀 증설(3 → 5 노드)이 영향 반경 기준(A3 고위험)에 해당해 사전 모의 실행(Dry-Run)과 대상 잠금 후 담당자 승인(요청 #8841)을 요청했습니다.",
         preLines: [
           { type: "del", text: "노드풀 수량: 3개 (CPU P95 94.2%)" },
           { type: "del", text: "승인 상태: 미요청" }
         ],
         postLines: [
           { type: "add", text: "제안 수량: 5개 (사전 모의 실행 통과 · 대상 잠금 완료)" },
-          { type: "add", text: "승인 상태: 담당자 승인 대기 (HIL-8841)" }
+          { type: "add", text: "승인 상태: 담당자 담당자 승인 대기 (요청 #8841)" }
         ],
         raw: { seq: 86641, action_kind: "risk_gate.unified", correlation_id: "corr-8a91f", actor: "fdai.agent.var", authority_mode: "hil_approved", tier: "t1", decision: "hil", risk_class: "A3", target: "prod-aks-02", idempotency_key: "idem-aks-scale-9918", rollback_reference: "rb-aks-pool-rev4809", redaction_applied: true }
       },
@@ -680,21 +680,21 @@
       {
         seq: 86639, dateGroup: "어제 · 2026-11-25", action: "policy_gate.security_block",
         title: "kv-prod-kr 만료된 방화벽 예외 자동 회수 보류 · 보안 승인 요청",
-        sub: "만료 CIDR 1건 감지 · 보안 정책상 승인자 검토(HIL-8839) 요구",
+        sub: "만료 CIDR 1건 감지 · 보안 정책상 담당자 승인 검토(요청 #8839) 요구",
         actor: "Forseti", actorRole: "Forseti · 정책·규칙", actorInitial: "", agentIcon: "/agent-icons/forseti.svg",
-        approver: "보안 승인 대기 (HIL-8839)", risk: "A3 · 보안 거버넌스",
+        approver: "보안 담당자 승인 대기 (요청 #8839)", risk: "A3 · 보안 거버넌스",
         target: "kv-prod-kr", targetIcon: "/azure-icons/key-vault.svg",
         corr: "corr-8a90c", mode: "승인 후 조치", cat: "approval", window: "7d",
         tone: "sec", status: "정책 차단 · 승인 필요", time: "2026-11-25 19:40:44 UTC", shortTime: "19:40:44",
         entryHash: "sha256:3e88f102c88d5b90112a7e4490cd2f17008904fd", prevHash: "sha256:1a9d440c71b2e603981c4a0f223b7c9e88118821", prevSeq: 86638,
         idem: "idem-kv-fw-8839", rollback: "rb-kv-firewall-policy-v12", recordedPhase: "intent",
-        summaryNote: "Key Vault(kv-prod-kr) 임시 방화벽 예외의 유효 기간이 만료되어 회수를 제안했으나, 보안 정책에 따라 자동 변경을 보류하고 승인자 검토(HIL-8839)를 요청했습니다.",
+        summaryNote: "Key Vault(kv-prod-kr) 임시 방화벽 예외의 유효 기간이 만료되어 회수를 제안했으나, 보안 정책에 따라 자동 변경을 보류하고 담당자 승인 검토(요청 #8839)를 요청했습니다.",
         preLines: [
           { type: "del", text: "방화벽 예외 만료 시각: 2026-11-25 19:30 UTC (만료됨)" },
           { type: "del", text: "허용 CIDR: 임시 1건 유지 중" }
         ],
         postLines: [
-          { type: "add", text: "정책 판정: 자동 회수 보류 → 담당자 승인(HIL-8839) 분기" },
+          { type: "add", text: "정책 판정: 자동 회수 보류 → 담당자 승인(요청 #8839) 분기" },
           { type: "add", text: "제안 작업: 만료된 임시 CIDR 1건 안전 회수" }
         ],
         raw: { seq: 86639, action_kind: "policy_gate.security_block", correlation_id: "corr-8a90c", actor: "fdai.agent.forseti", authority_mode: "hil_approved", decision: "hil", target: "kv-prod-kr", policy_id: "rego.kv.no_expired_exception" }
@@ -768,7 +768,7 @@
       {
         seq: 86635, dateGroup: "이번 주 · 2026-11-24", action: "human_approval.granted",
         title: "st-audit-archive-kr 불변 보존 잠금(WORM) 연장 · 승인자 확인",
-        sub: "컴플라이언스 365일 보존 정책 연장 승인 (HIL-8812)",
+        sub: "컴플라이언스 365일 보존 정책 연장 승인 (#8812)",
         actor: "김운영", actorRole: "김운영 · 운영 승인자", actorInitial: "김", agentIcon: "",
         approver: "김운영 (Owner · Entra verified)", risk: "A2 · 컴플라이언스",
         target: "st-audit-archive-kr", targetIcon: "/azure-icons/storage-account.svg",
@@ -776,7 +776,7 @@
         tone: "live", status: "승인 완료", time: "2026-11-24 14:09:33 UTC", shortTime: "14:09:33",
         entryHash: "sha256:2f71c443a908b2147e55d09c81f4a310772031ae", prevHash: "sha256:55c910a8e3b247109d44f61a8b20c3e71148ad02", prevSeq: 86634,
         idem: "idem-worm-retain-365", rollback: "해당 없음 (보존 연장)", recordedPhase: "close",
-        summaryNote: "감사 아카이브 스토리지의 불변 보존 기간을 180일에서 365일로 연장하는 변경 요청(HIL-8812)을 승인자가 확인·승인하고 적용 완료했습니다.",
+        summaryNote: "감사 아카이브 스토리지의 불변 보존 기간을 180일에서 365일로 연장하는 담당자 승인 요청(#8812)을 승인자가 확인·승인하고 적용 완료했습니다.",
         preLines: [
           { type: "del", text: "불변 보존 기간: 180일" }
         ],
@@ -921,12 +921,12 @@
       document.getElementById("evAuditSub").textContent = subText || "표시할 감사 기록이 없습니다.";
       setBadge(document.getElementById("evAuditBadge"), "neutral", "기록 없음");
       var authPill = document.getElementById("evAuditAuthPill");
-      if (authPill) authPill.textContent = "—";
+      if (authPill) authPill.textContent = "-";
       document.getElementById("evAudit5w1h").replaceChildren(
-        makeKvCell("대상 리소스", "—"),
-        makeKvCell("담당 주체", "—"),
-        makeKvCell("승인 · 권한 주체", "—"),
-        makeKvCell("발생 시각", "—")
+        makeKvCell("대상 리소스", "-"),
+        makeKvCell("담당 주체", "-"),
+        makeKvCell("승인 · 권한 주체", "-"),
+        makeKvCell("발생 시각", "-")
       );
       document.getElementById("evAuditSummaryNote").textContent = subText || "수집된 감사 기록이 없습니다.";
       document.getElementById("evAuditPhases").replaceChildren();
@@ -938,10 +938,10 @@
       if (cryptoDisc) cryptoDisc.open = false;
       var techRowsEl = document.getElementById("evAuditTechRows");
       if (techRowsEl) techRowsEl.replaceChildren();
-      document.getElementById("evAuditHashVal").textContent = "—";
-      document.getElementById("evAuditPrevHashVal").textContent = "—";
+      document.getElementById("evAuditHashVal").textContent = "-";
+      document.getElementById("evAuditPrevHashVal").textContent = "-";
       document.getElementById("evAuditChainCheck").textContent = "선택된 기록 없음";
-      document.getElementById("evAuditTechIds").textContent = "—";
+      document.getElementById("evAuditTechIds").textContent = "-";
       document.getElementById("evAuditJsonMeta").textContent = "기록 없음";
       renderHighlightedCodeInto(
         document.getElementById("evAuditJsonBlockHost"),
@@ -1142,20 +1142,20 @@
       if (techRowsEl) {
         var techList = [
           makeTechRow("원장 시퀀스 번호", "#" + rec.seq),
-          makeTechRow("사건 추적 번호", rec.corr || "—"),
-          makeTechRow("원본 액션 키", rec.action || "—"),
-          makeTechRow("원본 행위자", (rec.raw && rec.raw.actor) || rec.actor || "—"),
-          makeTechRow("원본 대상 참조", rec.targetRef || rec.target || "—")
+          makeTechRow("사건 추적 번호", rec.corr || "-"),
+          makeTechRow("원본 액션 키", rec.action || "-"),
+          makeTechRow("원본 행위자", (rec.raw && rec.raw.actor) || rec.actor || "-"),
+          makeTechRow("원본 대상 참조", rec.targetRef || rec.target || "-")
         ];
         if (rec.auditWriter) techList.push(makeTechRow("감사 기록 주체", rec.auditWriter));
         if (rec.ruleId) techList.push(makeTechRow("발동 규칙 ID", rec.ruleId));
         if (rec.actionType) techList.push(makeTechRow("원본 조치 키", rec.actionType));
         if (rec.approvalId) techList.push(makeTechRow("승인 요청 ID", rec.approvalId));
-        techList.push(makeTechRow("기록 시각 (UTC 원본)", rec.time || "—"));
+        techList.push(makeTechRow("기록 시각 (UTC 원본)", rec.time || "-"));
         techRowsEl.replaceChildren.apply(techRowsEl, techList);
       }
-      document.getElementById("evAuditHashVal").textContent = rec.entryHash || "—";
-      document.getElementById("evAuditPrevHashVal").textContent = rec.prevHash || "—";
+      document.getElementById("evAuditHashVal").textContent = rec.entryHash || "-";
+      document.getElementById("evAuditPrevHashVal").textContent = rec.prevHash || "-";
       document.getElementById("evAuditChainCheck").textContent = liveBridgeState.integrityAlert
         ? (rec.prevSeq > 0
           ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 무결성 경고 · 체인 결손 점검 필요")
@@ -1234,10 +1234,48 @@
 
     var lastAuditVerifiedAt = "";
 
+    function renderAuditActiveFiltersBar(resultCount) {
+      var bar = document.getElementById("evAuditActiveFilters");
+      if (!bar) return;
+      var chips = [];
+      if (auditState.q && auditState.q.trim()) chips.push("검색: " + auditState.q.trim());
+      if (auditState.cat && auditState.cat !== "all") chips.push("유형: " + auditState.cat);
+      if (auditState.win && auditState.win !== "all") chips.push("기간: " + windowLabelKo(auditState.win));
+      if (auditState.mode && auditState.mode !== "all") chips.push("권한: " + auditState.mode);
+      if (auditState.agent && auditState.agent !== "all") chips.push("주체: " + auditState.agent);
+      if (auditState.sev && auditState.sev !== "all") chips.push("중요도: " + auditState.sev);
+      if (auditState.status) chips.push("상태: " + auditState.status);
+      if (auditState.corr) chips.push("추적 ID: " + auditState.corr);
+      if (chips.length === 0) {
+        bar.hidden = true;
+        bar.replaceChildren();
+        return;
+      }
+      bar.hidden = false;
+      var chipWrap = mk("div", { className: "ev-active-filters-chips" }, [
+        mk("span", { text: "적용 필터 (" + chips.length + "):" })
+      ].concat(chips.map(function (lbl) {
+        return mk("span", { className: "ev-active-filter-chip", text: lbl });
+      })));
+      var resetAllBtn = mk("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        id: "evAuditResetAllChips",
+        text: "모든 필터 초기화",
+        onClick: function () {
+          resetAuditFilters(false);
+          announceEvidenceLive("모든 감사 필터를 초기화했습니다.");
+        }
+      });
+      bar.replaceChildren(chipWrap, resetAllBtn);
+      announceEvidenceLive("운영 이력 필터 적용 결과 " + fmtNum(resultCount) + "건");
+    }
+
     function renderAuditList() {
       syncAuditKpiActive();
       syncAuditResetButton();
       var list = filteredAuditRecords();
+      renderAuditActiveFiltersBar(list.length);
       var countEl = document.getElementById("evAuditCount");
       var tbody = document.getElementById("evAuditTbody");
       if (isEvidenceLiveMode() && livePanelStatus.audit === "loading") {
@@ -1375,9 +1413,10 @@
         var targetSpan = mk("span");
         safeHighlightText(targetSpan, targetDisplay, auditQ, "terms");
         var tr = mk("tr", {
-          className: "aud-row" + (active ? " is-selected" : ""),
+          className: "aud-row" + (active ? " is-selected fdai-row-focused" : ""),
           tabIndex: 0,
           role: "button",
+          "data-fdai-nav-row": "1",
           "data-audit-seq": r.seq,
           "data-item-id": "audit:" + r.seq,
           "aria-selected": String(active),
@@ -1388,9 +1427,8 @@
             "data-ut-title": "기록 시각 (" + activeTzLabel + ")",
             "data-ut-val": rowClock,
             "data-ut-body": rowFullTime + " · " + r.actorRole,
-            "data-ut-tone": "neutral",
-            text: rowClock
-          }),
+            "data-ut-tone": "neutral"
+          }, [makeRelTimeEl(r.time, rowClock)]),
           mk("td", null, [
             mk("div", { className: "aud-actor-cell" }, [
               avatar,
@@ -1419,6 +1457,9 @@
       if (evColPickerInstances.evAuditTable && typeof evColPickerInstances.evAuditTable.apply === "function") {
         evColPickerInstances.evAuditTable.apply();
       }
+      if (window.fdaiTableNav && typeof window.fdaiTableNav.refresh === "function") {
+        try { window.fdaiTableNav.refresh(document.getElementById("evAuditTable")); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
+      }
 
       var selected = list.find(function (r) { return r.seq === auditState.selectedSeq; }) || list[0];
       renderAuditDetail(selected);
@@ -1428,6 +1469,22 @@
       var tbody = document.getElementById("evAuditTbody");
       if (!tbody || tbody.dataset.delegated) return;
       tbody.dataset.delegated = "1";
+      function focusAndSyncRow(targetTr) {
+        if (!targetTr) return;
+        Array.prototype.forEach.call(tbody.querySelectorAll("tr.aud-row[data-fdai-nav-row]"), function (rowEl) {
+          rowEl.classList.toggle("fdai-row-focused", rowEl === targetTr);
+        });
+        targetTr.focus();
+        var seq = Number(targetTr.getAttribute("data-audit-seq"));
+        if (Number.isFinite(seq)) {
+          auditState.selectedSeq = seq;
+          var rec = AUDIT_RECORDS.find(function (r) { return r.seq === seq; });
+          if (rec) {
+            renderAuditDetail(rec);
+            announceEvidenceLive("감사 기록 #" + rec.seq + " · " + rec.title);
+          }
+        }
+      }
       function activateRow(tr) {
         if (!tr) return;
         var seq = Number(tr.getAttribute("data-audit-seq"));
@@ -1450,18 +1507,20 @@
           activateRow(tr);
           return;
         }
-        if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Home" || ev.key === "End") {
+        var isNext = ev.key === "ArrowDown" || ev.key === "j" || ev.key === "J";
+        var isPrev = ev.key === "ArrowUp" || ev.key === "k" || ev.key === "K";
+        if (isNext || isPrev || ev.key === "Home" || ev.key === "End") {
           var rows = Array.prototype.slice.call(tbody.querySelectorAll("tr.aud-row[data-audit-seq]"));
           var idx = rows.indexOf(tr);
           if (idx === -1 || !rows.length) return;
           var nextIdx = idx;
-          if (ev.key === "ArrowDown") nextIdx = Math.min(rows.length - 1, idx + 1);
-          else if (ev.key === "ArrowUp") nextIdx = Math.max(0, idx - 1);
+          if (isNext) nextIdx = Math.min(rows.length - 1, idx + 1);
+          else if (isPrev) nextIdx = Math.max(0, idx - 1);
           else if (ev.key === "Home") nextIdx = 0;
           else if (ev.key === "End") nextIdx = rows.length - 1;
           if (nextIdx !== idx) {
             ev.preventDefault();
-            rows[nextIdx].focus();
+            focusAndSyncRow(rows[nextIdx]);
           }
         }
       });

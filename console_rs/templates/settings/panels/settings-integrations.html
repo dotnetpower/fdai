@@ -65,7 +65,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">최근 웹훅 테스트: HTTP 200 OK · 04:35:00</div>
+                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">최근 웹훅 테스트: HTTP 200 OK · <time id="slWebhookLastTime" class="cell-mono" data-fdai-reltime="2026-11-26T04:35:00Z">04:35:00</time></div>
                   <details class="cs-disclosure" id="slWebhookProbeBox" hidden>
                     <summary><span>웹훅 주소 안전성 사전 점검 (내부망 우회 차단 · 주소 마스킹)</span><span class="disc-meta">실제 전송 없음 · 경계 검증</span></summary>
                     <div class="disc-body" style="display:grid;gap:8px">
@@ -156,7 +156,7 @@ Action boundary: Notification only (approval required in Console)</pre>
                           <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Webhook">Webhook</button>
                           <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Email">Email</button>
                           <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="DLQ">DLQ (실패·재시도)</button>
-                          <span class="cs-badge tone-neutral" id="slDelivRetryDlqBadge"><span class="cs-dot"></span>재시도/DLQ: —</span>
+                          <span class="cs-badge tone-neutral" id="slDelivRetryDlqBadge"><span class="cs-dot"></span>재시도/DLQ: -</span>
                           <input type="search" class="cs-input sl-inline-search" id="slDelivSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="전송 ID·항목 검색..." aria-label="알림 전송 이력 검색">
                           <button type="button" class="cs-btn cs-btn-sm" id="slDelivSaveViewBtn" aria-label="현재 알림 전송 이력 보기 저장">보기 저장</button>
                           <button type="button" class="cs-btn cs-btn-sm" id="slDelivScratchpadBtn" aria-label="알림 전송 이력 스냅샷을 메모장에 추가">메모장에 스냅샷 추가</button>

@@ -138,7 +138,54 @@
           });
         })));
       }
-      return mk("div", { className: "cs-empty-state" }, nodes);
+      return mk("div", { className: "cs-empty-state fdai-empty-elegant" }, nodes);
+    }
+
+    function makeCopyChip(label, value, toastMsg) {
+      var rawVal = String(value == null ? "" : value).trim();
+      var shortVal = rawVal.length > 26 ? (rawVal.slice(0, 14) + ".." + rawVal.slice(-8)) : rawVal;
+      var chipLabel = label ? (label + ": " + shortVal) : shortVal;
+      var copyBadge = mk("span", { className: "ev-copy-chip-state", "aria-hidden": "true", text: "복사" });
+      var btn = mk("button", {
+        type: "button",
+        className: "fdai-copy-chip",
+        "data-copy-value": rawVal,
+        "aria-label": (label || "추적 ID") + " " + rawVal + " 복사",
+        "data-ut-title": (label || "추적 ID") + " 복사",
+        "data-ut-body": "클릭하면 " + rawVal + " 값을 클립보드에 복사합니다.",
+        "data-ut-tone": "neutral",
+        onClick: function () {
+          if (!rawVal) return;
+          copyText(rawVal, toastMsg || ((label || "추적 ID") + "를 클립보드에 복사했습니다."), btn);
+          btn.classList.add("is-copied");
+          copyBadge.textContent = "✓ 복사됨";
+          setTimeout(function () {
+            btn.classList.remove("is-copied");
+            copyBadge.textContent = "복사";
+          }, 1500);
+        }
+      }, [
+        mk("span", { text: chipLabel }),
+        copyBadge
+      ]);
+      return btn;
+    }
+
+    function makeRelTimeEl(isoRaw, displayText, extraClass) {
+      var raw = String(isoRaw == null ? "" : isoRaw).trim();
+      var dt = raw ? parseIsoDateSafe(raw) : null;
+      var iso = dt ? dt.toISOString() : "";
+      var attrs = {
+        className: extraClass || null,
+        text: displayText != null ? String(displayText) : (raw ? safeFormatTimezone(raw, "full") : "-")
+      };
+      if (iso) {
+        attrs["data-fdai-reltime"] = iso;
+        attrs["data-live-reltime"] = iso;
+        attrs.dateTime = iso;
+        attrs.title = safeFormatTimezone(iso, "full") + " (" + formatRelTimeKo(iso) + ")";
+      }
+      return mk("time", attrs);
     }
 
     function setPanelBusy(panelId, busy) {
@@ -769,9 +816,9 @@
     }
     function safeFormatTimezone(raw, kind) {
       var fmtKind = kind || "full";
-      if (raw == null || raw === "") return fmtKind === "clock" ? "—" : (fmtKind === "date" ? "실시간" : "미측정");
+      if (raw == null || raw === "") return fmtKind === "clock" ? "-" : (fmtKind === "date" ? "실시간" : "미측정");
       var s = String(raw).trim();
-      if (!s || s === "-" || s === "—") return fmtKind === "clock" ? "—" : (fmtKind === "date" ? "실시간" : "미측정");
+      if (!s || s === "-" || s === "\u2014") return fmtKind === "clock" ? "-" : (fmtKind === "date" ? "실시간" : "미측정");
       var tz = getActiveEvidenceTz();
       if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
         try {
@@ -823,7 +870,7 @@
       var iso = String(raw).replace(" UTC", "Z").replace(" ", "T");
       if (api && typeof api.localClock === "function") {
         var clk = api.localClock(iso);
-        if (clk && clk !== iso && clk !== "—") return clk;
+        if (clk && clk !== iso && clk !== "\u2014") return clk;
       }
       if (api && typeof api.timestamp === "function") {
         var out = api.timestamp(iso);
@@ -1059,7 +1106,7 @@
       var t = String(rawTarget || "").trim();
       var r = String(ruleId || "").trim();
       var isPolicyTarget = /\.rego$/i.test(t) || /^policies\//i.test(t) || t === "*.rego";
-      var isConcreteResource = !!(t && !isPolicyTarget && !/[\uAC00-\uD7A3]/.test(t) && !/^(all|none|unknown|-|—|n\/a|\*)$/i.test(t) && !/\s/.test(t));
+      var isConcreteResource = !!(t && !isPolicyTarget && !/[\uAC00-\uD7A3]/.test(t) && !/^(all|none|unknown|-|\u2014|n\/a|\*)$/i.test(t) && !/\s/.test(t));
       if (isPolicyTarget || (!isConcreteResource && r)) {
         var isConcreteRule = !!(r && !/\.rego$/i.test(r) && !/^policies\//i.test(r) && !/\*/.test(r));
         return {
@@ -1238,13 +1285,13 @@
     function makeKvCell(label, value) {
       return mk("div", { className: "drawer-kv-cell" }, [
         mk("dt", { text: label }),
-        mk("dd", { text: value == null || value === "" ? "—" : String(value) })
+        mk("dd", { text: value == null || value === "" ? "-" : String(value) })
       ]);
     }
     function makeTechRow(label, value) {
       return mk("div", { className: "drawer-tech-row" }, [
         mk("span", { text: label }),
-        mk("code", { className: "cell-mono", text: value == null || value === "" ? "—" : String(value) })
+        mk("code", { className: "cell-mono", text: value == null || value === "" ? "-" : String(value) })
       ]);
     }
 
@@ -1324,9 +1371,12 @@
 
     var toastTimer = null;
     function announceEvidenceLive(msg) {
+      var txt = evTr(msg || "");
+      if (txt && typeof window.fdaiAnnounce === "function") {
+        try { window.fdaiAnnounce(txt); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
+      }
       var sr = document.getElementById("evSrLive");
       if (!sr) return;
-      var txt = evTr(msg || "");
       sr.textContent = "";
       if (txt) {
         setTimeout(function () { sr.textContent = txt; }, 20);
@@ -2058,7 +2108,7 @@
       }
       function fmtPdfDateShort(iso) {
         var dt = parseIsoDateSafe(iso);
-        if (!dt) return iso ? String(iso) : "—";
+        if (!dt) return iso ? String(iso) : "-";
         var pad = function (n) { return String(n).padStart(2, "0"); };
         return dt.getFullYear() + "." + pad(dt.getMonth() + 1) + "." + pad(dt.getDate()) + " " + pad(dt.getHours()) + ":" + pad(dt.getMinutes());
       }
@@ -2091,7 +2141,7 @@
           Vidar: "Vidar · 효과 검증",
           Njord: "Njord · 비용 거버넌스"
         };
-        return String(owner || "—").split(/\s*·\s*/).map(function (part) {
+        return String(owner || "-").split(/\s*·\s*/).map(function (part) {
           var k = part.trim();
           return roleMap[k] || k;
         }).join(" / ");

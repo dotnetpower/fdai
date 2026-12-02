@@ -1,4 +1,4 @@
-    /* Settings domain-scoped styles — shared CSS tokens only, >= 12px, 0 colored left/top bars */
+    /* Settings domain-scoped styles - shared CSS tokens only, >= 12px, 0 colored left/top bars */
     body[data-settings-fullscreen="true"] #fdaiRail {
       display: none;
     }
@@ -828,7 +828,7 @@
     }
 
     /* =====================================================================
-       Control Plane v3 — Settings Domain (8 Panels) Element-Level Refinement
+       Control Plane v3 - Settings Domain (8 Panels) Element-Level Refinement
        Reuses shared tokens (--cs-edge, --cs-card-lift, --cs-hover-tint,
        --cs-ctl-shadow, --cs-radius 4px, --cs-radius-sm 3px, --cs-radius-badge 3px,
        --sig-*-soft). Zero colored left/top rails, type floor >= 12px.
@@ -1435,7 +1435,7 @@
       max-width: 1120px;
       padding: 16px 24px 36px;
     }
-    /* W6-107: High contrast mode (:root[data-contrast="high"]) — 0 colored rails, >= 12px floor */
+    /* W6-107: High contrast mode (:root[data-contrast="high"]) - 0 colored rails, >= 12px floor */
     :root[data-contrast="high"] .settings-body .settings-group,
     :root[data-contrast="high"] .sl-prov-path-card,
     :root[data-contrast="high"] .sl-prov-stage-row,
@@ -1517,6 +1517,45 @@
       }
       .settings-row > .cs-select,
       .settings-row > input[type="text"].cs-input { flex: 1 1 200px; }
+    }
+    /* W8-113/W8-114/W8-116: Form rhythm, >=28px small touch targets, tabular-nums cards, copy chips */
+    body[data-domain="settings_labs"] .settings-body .settings-row {
+      min-height: 44px;
+      padding: 12px 4px;
+      gap: 12px 20px;
+      align-items: center;
+    }
+    body[data-domain="settings_labs"] .settings-body .settings-group {
+      gap: 12px;
+    }
+    body[data-domain="settings_labs"] .settings-body .seg-btn,
+    body[data-domain="settings_labs"] .settings-body .cs-btn.cs-btn-sm,
+    body[data-domain="settings_labs"] .settings-body .sl-deliv-chip,
+    body[data-domain="settings_labs"] .settings-body .fdai-copy-chip,
+    body[data-domain="settings_labs"] .settings-nav-btn,
+    body[data-domain="settings_labs"] .sl-close-btn {
+      min-height: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    body[data-domain="settings_labs"] .settings-body .cs-switch {
+      min-height: 28px;
+      min-width: 44px;
+    }
+    .sl-prov-path-card,
+    .sl-prov-stage-row,
+    #slProvCoverageStrip,
+    [data-panel-id="settings-models"] .settings-group,
+    [data-panel-id="settings-models"] .sl-venue-strip,
+    [data-panel-id="settings-models"] .cs-badge,
+    .fdai-copy-chip {
+      font-variant-numeric: tabular-nums;
+    }
+    [data-fdai-nav-row="1"].fdai-row-focused {
+      background: var(--cs-hover-tint);
+      outline: 1.5px solid color-mix(in srgb, var(--cs-accent) 48%, var(--cs-edge));
+      outline-offset: -1.5px;
     }
     @container (max-width: 1020px) {
       .sl-2col-cards, .sl-radio-grid, .sl-infra-grid, .sl-t2-grid, .sl-collector-grid { grid-template-columns: minmax(0, 1fr); }

@@ -18,7 +18,7 @@
         </select>
         <button type="button" class="cs-btn cs-btn-sm" id="wfOpenInspectorBtn" data-ut-title="단계 편집기 · 메타 · 7대 안전장치" data-ut-body="우측 단계 편집기 및 7대 안전장치 정적 검증 패널을 엽니다.">단계 편집기</button>
         <button type="button" class="cs-btn cs-btn-sm" id="wfDryRunBtn" data-ut-title="7대 안전장치 정적 검증 · 비실행" data-ut-body="Shadow 잠금·트리거·정책 가드·자가승인 금지·ActionType·anti_scope·독립 검증 7개 항목을 결정론적으로 검증합니다. 실제 리소스 변경이나 Azure Dry-Run은 실행하지 않습니다.">7대 안전장치 정적 검증</button>
-        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="wfSaveDraftBtn" data-ut-title="Shadow 초안 저장" data-ut-body="편집 중인 워크플로를 관찰 전용(Shadow) 초안으로 PostgreSQL 감사 원장에 저장합니다 (실행 권한 부여 없음).">초안 저장 (Shadow)</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="wfSaveDraftBtn" data-ut-title="Shadow 초안 저장" data-ut-body="편집 중인 워크플로를 관찰 전용(Shadow) 초안으로 PostgreSQL 감사 기록에 저장합니다 (실행 권한 부여 없음).">초안 저장 (Shadow)</button>
         <details class="gov-filter-popover">
           <summary>도구 ▾</summary>
           <div class="gov-filter-popover-menu">
@@ -91,13 +91,13 @@ default_mode: shadow</div>
             <label class="wf-field"><span class="wf-field-lbl">워크플로 이름</span><input type="text" class="cs-input" id="wfMetaNameInput" maxlength="200" value="draft-pg-pool-advisory" aria-label="워크플로 이름"></label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
               <label class="wf-field"><span class="wf-field-lbl">버전</span><input type="text" class="cs-input" id="wfMetaVersionInput" maxlength="200" value="1.0.0" aria-label="워크플로 버전"></label>
-              <label class="wf-field"><span class="wf-field-lbl">최소 정확도</span><input type="number" class="cs-input" id="wfMetaAccuracyInput" min="0.90" max="1.00" step="0.01" value="0.98" aria-label="최소 정확도"></label>
+              <label class="wf-field"><span class="wf-field-lbl">최소 정확도</span><input type="number" class="cs-input" id="wfMetaAccuracyInput" min="0.90" max="1.00" step="0.01" maxlength="8" value="0.98" aria-label="최소 정확도"></label>
             </div>
             <label class="wf-field"><span class="wf-field-lbl">설명</span><input type="text" class="cs-input" id="wfMetaDescInput" maxlength="200" value="" aria-label="워크플로 설명"></label>
             <label class="wf-field"><span class="wf-field-lbl">중지 조건 · 금지 범위 (anti_scope)</span><textarea class="cs-input" id="wfMetaAntiScopeInput" rows="2" style="height:auto;padding:6px 8px" aria-label="중지 조건 및 금지 범위"></textarea></label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-              <label class="wf-field"><span class="wf-field-lbl">최소 Shadow (일)</span><input type="number" class="cs-input" id="wfMetaShadowDaysInput" min="14" max="365" value="21" aria-label="최소 모의 실행 일수"></label>
-              <label class="wf-field"><span class="wf-field-lbl">최소 표본 (건)</span><input type="number" class="cs-input" id="wfMetaMinSamplesInput" min="20" max="1000" value="40" aria-label="최소 표본 건수"></label>
+              <label class="wf-field"><span class="wf-field-lbl">최소 Shadow (일)</span><input type="number" class="cs-input" id="wfMetaShadowDaysInput" min="14" max="365" maxlength="4" value="21" aria-label="최소 모의 실행 일수"></label>
+              <label class="wf-field"><span class="wf-field-lbl">최소 표본 (건)</span><input type="number" class="cs-input" id="wfMetaMinSamplesInput" min="20" max="1000" maxlength="6" value="40" aria-label="최소 표본 건수"></label>
             </div>
           </div>
         </div>

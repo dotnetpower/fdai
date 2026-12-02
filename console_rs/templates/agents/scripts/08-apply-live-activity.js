@@ -151,7 +151,7 @@
           const cleanExplicitSummary = isKoreanSummary
             ? rawSummary
             : (copy.targetDisplay && copy.ruleKo
-                ? `${copy.targetDisplay} · ${copy.ruleKo}${reasonKo ? ` — ${reasonKo}` : ""}`
+                ? `${copy.targetDisplay} · ${copy.ruleKo}${reasonKo ? ` : ${reasonKo}` : ""}`
                 : (reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence));
           const summaryText = reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence;
           return {
@@ -1021,7 +1021,7 @@
           + (skillState.risk !== "all" ? 1 : 0)
           + (skillState.category !== "all" ? 1 : 0) + (skillState.agent !== "all" ? 1 : 0) + (skillState.q.trim() ? 1 : 0);
         skBtn.hidden = n === 0;
-        if (n > 0) skBtn.textContent = `필터 ${n}개 해제 ×`;
+        if (n > 0) skBtn.textContent = `필터 초기화 (${n})`;
       }
       const capBtn = document.getElementById("capFilterResetBtn");
       if (capBtn) {
@@ -1029,7 +1029,7 @@
           + (capState.promo !== "all" ? 1 : 0)
           + (capState.role !== "all" ? 1 : 0) + (capState.q.trim() ? 1 : 0) + (capState.agent !== "all" ? 1 : 0) + (capState.status !== "all" ? 1 : 0);
         capBtn.hidden = n === 0;
-        if (n > 0) capBtn.textContent = `필터 ${n}개 해제 ×`;
+        if (n > 0) capBtn.textContent = `필터 초기화 (${n})`;
       }
     }
 

@@ -148,7 +148,7 @@
         var rows = filteredAuditRecords();
         if (liveBridgeState.integrityAlert) {
           safeAddChecklistItem(
-            "감사 원장 해시 체인 결손 점검",
+            "운영 이력 해시 체인 결손 점검",
             "무결성 경고 감지 · 필터 표시 " + rows.length + "건 · 시각 " + safeFormatTimezone(new Date().toISOString(), "full"),
             { panel: "audit", severity: "critical" },
             this
@@ -165,7 +165,7 @@
         }
         safeAddChecklistItem(
           "감사 점검 #" + targetRec.seq + " · " + (targetRec.title || targetRec.action),
-          "대상: " + (targetRec.targetLabel || targetRec.target || "미지정") + " · 상태: " + (targetRec.status || "—") + " · 시각: " + safeFormatTimezone(targetRec.time, "full"),
+          "대상: " + (targetRec.targetLabel || targetRec.target || "미지정") + " · 상태: " + (targetRec.status || "-") + " · 시각: " + safeFormatTimezone(targetRec.time, "full"),
           { panel: "audit", seq: targetRec.seq, corr: targetRec.corr || null },
           this
         );
@@ -302,12 +302,12 @@
         "### " + evTr(rec.title || ("감사 기록 #" + rec.seq)),
         "- **시퀀스**: #" + rec.seq,
         "- **발생 시각 (KST)**: " + hzKstTimestamp(rec.time),
-        "- **담당 주체**: " + (rec.actorRole || rec.actor || "—"),
+        "- **담당 주체**: " + (rec.actorRole || rec.actor || "-"),
         "- **대상 리소스**: " + (rec.targetLabel || rec.target || "대상 미지정"),
-        "- **권한 방식**: " + (rec.mode || "—"),
-        "- **처리 결과**: " + (rec.status || "—"),
-        "- **상관 ID**: `" + (rec.corr || "—") + "`",
-        "- **SHA-256 지문**: `" + (rec.entryHash || "—") + "`",
+        "- **권한 방식**: " + (rec.mode || "-"),
+        "- **처리 결과**: " + (rec.status || "-"),
+        "- **상관 ID**: `" + (rec.corr || "-") + "`",
+        "- **SHA-256 지문**: `" + (rec.entryHash || "-") + "`",
         "",
         "> " + evTr(rec.summaryNote || rec.sub || "")
       ].join("\n");
@@ -326,7 +326,7 @@
         if (!rec) { showToast("체크리스트에 추가할 감사 항목이 없습니다."); return; }
         safeAddChecklistItem(
           "감사 레코드 #" + rec.seq + " · " + (rec.title || rec.action),
-          "대상: " + (rec.targetLabel || rec.target || "미지정") + " · 주체: " + (rec.actorRole || rec.actor || "—") + " · SHA-256: " + (rec.entryHash || "—"),
+          "대상: " + (rec.targetLabel || rec.target || "미지정") + " · 주체: " + (rec.actorRole || rec.actor || "-") + " · SHA-256: " + (rec.entryHash || "-"),
           { panel: "audit", seq: rec.seq, corr: rec.corr || null },
           this
         );
@@ -339,10 +339,10 @@
         var body = [
           "- 시퀀스: #" + rec.seq,
           "- 발생 시각 (KST): " + hzKstTimestamp(rec.time),
-          "- 담당 주체: " + (rec.actorRole || rec.actor || "—"),
+          "- 담당 주체: " + (rec.actorRole || rec.actor || "-"),
           "- 대상 리소스: " + (rec.targetLabel || rec.target || "대상 미지정"),
-          "- 처리 결과: " + (rec.status || "—"),
-          "- SHA-256: " + (rec.entryHash || "—")
+          "- 처리 결과: " + (rec.status || "-"),
+          "- SHA-256: " + (rec.entryHash || "-")
         ].join("\n");
         safeAppendScratchpad("감사 #" + rec.seq + " · " + (rec.title || ""), body, { panel: "audit", seq: rec.seq }, this);
       });
@@ -433,7 +433,7 @@
         safeExportJsonl(
           lines,
           "audit-ledger-export.jsonl",
-          "필터링된 감사 원장 " + rows.length + "건(해시 체인 검증 메타 포함)을 JSONL로 내보냈습니다.",
+          "필터링된 운영 이력 " + rows.length + "건(해시 체인 검증 메타 포함)을 JSONL로 내보냈습니다.",
           document.getElementById("evAuditExportMenuBtn")
         );
       });
@@ -555,7 +555,7 @@
         ticks: ["0ms", "1.2s", "2.4s", "3.6s", "4.8s"], defaultSpan: 3,
         lifecycle: [
           { step: "1. 제안", state: "완료", current: false }, { step: "2. 정책 평가", state: "통과", current: false },
-          { step: "3. 담당자 승인", state: "대기 (HIL-8841)", current: true }, { step: "4. 실행", state: "예정", current: false },
+          { step: "3. 담당자 승인", state: "담당자 승인 대기 (#8841)", current: true }, { step: "4. 실행", state: "예정", current: false },
           { step: "5. 독립 관측", state: "예정", current: false }, { step: "6. 종결", state: "예정", current: false }
         ],
         spans: [
@@ -563,7 +563,7 @@
           { seq: 86640, name: "2. 규칙 평가", actor: "Forseti", icon: "/agent-icons/forseti.svg", left: 11, width: 17, color: "var(--sig-live)", offset: "+340ms", dur: "640ms", tier: "T0/T1 · Enforce", status: "매칭 통과", lineageKey: "rule", body: "결정론적 규칙 rule.aks.cpu_saturation.v3(5분간 CPU P95 > 90%)가 LLM 호출 없이 매칭되었습니다.", auditSeq: 86640 },
           { seq: 86640, name: "3. 온톨로지 해석", actor: "Muninn", icon: "/agent-icons/muninn.svg", left: 27, width: 21, color: "var(--sig-auto)", offset: "+980ms", dur: "920ms", tier: "T1 · Enforce", status: "관계 해석", lineageKey: "ontology", body: "AKSCluster(prod-aks-02) -> DEPENDS_ON -> Postgres(pg-orders-kr) 및 SERVES -> checkout-api 2-Hop 의존성을 확인했습니다.", auditSeq: 86640 },
           { seq: 86641, name: "4. 위험 판정", actor: "Var", icon: "/agent-icons/var.svg", left: 47, width: 25, color: "var(--sig-sre)", offset: "+1.9s", dur: "1.2s", tier: "T1 · A3 승인 필요", status: "승인 분기", lineageKey: "decision", body: "노드풀 3->5 증설은 영향 반경 > 3 노드(고위험 A3)에 해당해 담당자 승인 필수 판정을 내리고 감사 #86641을 봉인했습니다.", auditSeq: 86641 },
-          { seq: 86641, name: "5. 승인 대기", actor: "Var", icon: "/agent-icons/var.svg", left: 70, width: 19, color: "var(--sig-human)", offset: "+3.1s", dur: "대기 중", tier: "HIL-8841 · Enforce", status: "대기", lineageKey: "audit", body: "승인 요청 HIL-8841이 등록되었습니다. 미응답 시 자동 거부 정책이 적용되며 만료 12분 전입니다.", auditSeq: 86641 },
+          { seq: 86641, name: "5. 승인 대기", actor: "Var", icon: "/agent-icons/var.svg", left: 70, width: 19, color: "var(--sig-human)", offset: "+3.1s", dur: "대기 중", tier: "담당자 승인 #8841 · Enforce", status: "대기", lineageKey: "audit", body: "담당자 승인 요청 #8841이 등록되었습니다. 미응답 시 자동 거부 정책이 적용되며 만료 12분 전입니다.", auditSeq: 86641 },
           { seq: 86641, name: "6. 독립 효과 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 89, width: 11, color: "var(--cs-hairline)", offset: "예정", dur: "-", tier: "예정 · 미실행", status: "미실행", lineageKey: "audit", body: "담당자 승인과 Thor 실행 완료 후 Vidar가 독립 메트릭으로 정상 회복 여부를 확인합니다.", auditSeq: 86641 }
         ],
         lineage: [
@@ -571,7 +571,7 @@
           { key: "rule", stage: "(규칙)", title: "rule.aks.cpu_saturation.v3 [결정론적 매칭]", meta: "cpu_p95 > 90% for 5m · T0/T1" },
           { key: "ontology", stage: "(온톨로지)", title: "AKSCluster(prod-aks-02) -> Postgres(pg-orders-kr)", meta: "Muninn 스냅샷 v14 · 관계 6,842 검증" },
           { key: "decision", stage: "(판정)", title: "Var RiskGate -> 고위험(A3) 담당자 승인 필수", meta: "7대 안전장치: 롤백·잠금·사전검증 충족" },
-          { key: "audit", stage: "(감사)", title: "Saga 원장 #86641 · HIL-8841 봉인", meta: "sha256:9f4a...c10e · 결손 0건" }
+          { key: "audit", stage: "(감사)", title: "Saga 원장 #86641 · 승인 #8841 봉인", meta: "sha256:9f4a...c10e · 결손 0건" }
         ]
       },
       "corr-8a90c": {
@@ -580,7 +580,7 @@
         ticks: ["0ms", "600ms", "1.2s", "1.8s", "2.4s"], defaultSpan: 1,
         lifecycle: [
           { step: "1. 제안", state: "완료", current: false }, { step: "2. 정책 평가", state: "차단(승인)", current: false },
-          { step: "3. 담당자 승인", state: "대기 (HIL-8839)", current: true }, { step: "4. 실행", state: "예정", current: false },
+          { step: "3. 담당자 승인", state: "담당자 승인 대기 (#8839)", current: true }, { step: "4. 실행", state: "예정", current: false },
           { step: "5. 독립 관측", state: "예정", current: false }, { step: "6. 종결", state: "예정", current: false }
         ],
         spans: [
@@ -588,14 +588,14 @@
           { seq: 86639, name: "2. 보안 정책 평가", actor: "Forseti", icon: "/agent-icons/forseti.svg", left: 17, width: 26, color: "var(--sig-sec)", offset: "+410ms", dur: "620ms", tier: "T0 · Rego", status: "차단", lineageKey: "rule", body: "rego.kv.no_expired_exception 정책에 따라 만료 예외 회수 초안을 생성하고 자동 실행을 차단했습니다.", auditSeq: 86639 },
           { seq: 86639, name: "3. 영향 범위 조회", actor: "Mimir", icon: "/agent-icons/mimir.svg", left: 42, width: 22, color: "var(--sig-auto)", offset: "+1.0s", dur: "520ms", tier: "T1 · 온톨로지", status: "영향 2서비스", lineageKey: "ontology", body: "Key Vault 비밀 참조 서비스 2건(checkout-api, billing-worker)이 사설 엔드포인트로 통신 중임을 확인했습니다.", auditSeq: 86639 },
           { seq: 86639, name: "4. 위험 등급 산정", actor: "Var", icon: "/agent-icons/var.svg", left: 63, width: 17, color: "var(--sig-human)", offset: "+1.5s", dur: "420ms", tier: "A3 · 보안 변경", status: "승인 필수", lineageKey: "decision", body: "보안 경계 변경은 반드시 보안 담당자 승인이 필요합니다.", auditSeq: 86639 },
-          { seq: 86639, name: "5. 승인 요청 전송", actor: "Var", icon: "/agent-icons/var.svg", left: 79, width: 13, color: "var(--sig-human)", offset: "+2.0s", dur: "400ms", tier: "HIL-8839", status: "대기", lineageKey: "audit", body: "승인 요청 HIL-8839를 생성하고 감사 #86639에 해시 봉인했습니다.", auditSeq: 86639 },
+          { seq: 86639, name: "5. 승인 요청 전송", actor: "Var", icon: "/agent-icons/var.svg", left: 79, width: 13, color: "var(--sig-human)", offset: "+2.0s", dur: "400ms", tier: "담당자 승인 #8839", status: "대기", lineageKey: "audit", body: "담당자 승인 요청 #8839를 생성하고 감사 #86639에 해시 봉인했습니다.", auditSeq: 86639 },
           { seq: 86639, name: "6. 사후 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 92, width: 8, color: "var(--cs-hairline)", offset: "예정", dur: "-", tier: "예정", status: "미실행", lineageKey: "audit", body: "승인 후 CIDR 제거 적용 및 서비스 정상 인증 여부를 검증할 예정입니다.", auditSeq: 86639 }
         ],
         lineage: [
           { key: "input", stage: "(입력)", title: "Key Vault 네트워크 ACL 스냅샷 · kv-prod-kr", meta: "8초 전 수집 · heimdall-security" },
           { key: "rule", stage: "(규칙)", title: "rego.kv.no_expired_exception [보안 정책]", meta: "만료된 IP 예외 자동 차단 · T0" },
           { key: "ontology", stage: "(온톨로지)", title: "KeyVault(kv-prod-kr) <- READS_SECRET <- checkout-api", meta: "사설 엔드포인트 우회 영향 없음 확인" },
-          { key: "decision", stage: "(판정)", title: "Var -> 보안 변경 승인 필수 (HIL-8839)", meta: "승인자·실행자 분리 원칙 적용" },
+          { key: "decision", stage: "(판정)", title: "Var -> 보안 변경 담당자 승인 필수 (#8839)", meta: "승인자·실행자 분리 원칙 적용" },
           { key: "audit", stage: "(감사)", title: "Saga 원장 #86639 봉인 완료", meta: "sha256:3e88...04fd · 결손 0건" }
         ]
       },
@@ -663,14 +663,14 @@
     }
 
     function renderTraceEmpty(titleText, subText, badgeText, emptyActions) {
-      document.getElementById("evTraceStatDuration").textContent = isEvidenceLiveMode() && livePanelStatus.trace === "not-measured" ? "미측정" : "—";
-      document.getElementById("evTraceStatComplete").textContent = isEvidenceLiveMode() && livePanelStatus.trace === "not-measured" ? "미측정" : "—";
+      document.getElementById("evTraceStatDuration").textContent = isEvidenceLiveMode() && livePanelStatus.trace === "not-measured" ? "미측정" : "-";
+      document.getElementById("evTraceStatComplete").textContent = isEvidenceLiveMode() && livePanelStatus.trace === "not-measured" ? "미측정" : "-";
       setBadge(document.getElementById("evTraceModeBadge"), "neutral", badgeText || "수집된 데이터 없음");
       document.getElementById("evTraceTitle").textContent = titleText || "수집된 실행 추적 기록 없음";
       document.getElementById("evTraceSub").textContent = subText || "표시할 실행 단계가 없습니다.";
-      document.getElementById("evTraceTarget").textContent = "—";
+      document.getElementById("evTraceTarget").textContent = "-";
       document.getElementById("evTraceResIcon").src = "/azure-icons/monitor.svg";
-      document.getElementById("evTraceTicks").replaceChildren(mk("span", { text: "—" }));
+      document.getElementById("evTraceTicks").replaceChildren(mk("span", { text: "-" }));
       var acts = Array.isArray(emptyActions) ? emptyActions : [];
       if (acts.length === 0 && isEvidenceLiveMode() && livePanelStatus.trace === "not-measured") {
         acts = [
@@ -696,10 +696,10 @@
       document.getElementById("evTraceLineage").replaceChildren(
         mk("div", { className: "ev-empty-box" }, [mk("span", { text: "판단 근거 흐름 정보가 없습니다." })])
       );
-      document.getElementById("evTraceSelTitle").textContent = "—";
-      document.getElementById("evTraceSelActor").textContent = "—";
-      document.getElementById("evTraceSelMeta").textContent = "—";
-      document.getElementById("evTraceSelTier").textContent = "—";
+      document.getElementById("evTraceSelTitle").textContent = "-";
+      document.getElementById("evTraceSelActor").textContent = "-";
+      document.getElementById("evTraceSelMeta").textContent = "-";
+      document.getElementById("evTraceSelTier").textContent = "-";
       document.getElementById("evTraceSelBody").textContent = subText || "선택된 실행 단계가 없습니다.";
       var techEl = document.getElementById("evTraceSelTechRows");
       if (techEl) techEl.replaceChildren();
@@ -744,6 +744,28 @@
       document.getElementById("evTraceSub").textContent = "총 " + tr.spans.length + "단계 · 소요 " + tr.duration + " · 현재 단계 상태: " + activeStatusLead + ": 단계를 누르면 근거가 연동됩니다.";
       document.getElementById("evTraceTarget").textContent = hzClean(hzResourceType(tr.target));
       document.getElementById("evTraceResIcon").src = safeAssetSrc(tr.targetIcon || "/azure-icons/monitor.svg");
+      var traceCorrHost = document.getElementById("evTraceCorrChipHost");
+      if (traceCorrHost) {
+        traceCorrHost.replaceChildren();
+        if (traceState.id) {
+          traceCorrHost.appendChild(makeCopyChip("추적 ID", traceState.id, "사건 추적 ID를 클립보드에 복사했습니다."));
+        }
+      }
+      var traceHeadTime = document.getElementById("evTraceHeadTime");
+      if (traceHeadTime) {
+        var spanIso = activeSpan && (activeSpan.recordedAt || activeSpan.startedAt || "");
+        var spanDt = spanIso ? parseIsoDateSafe(spanIso) : null;
+        if (spanDt) {
+          var isoVal = spanDt.toISOString();
+          traceHeadTime.setAttribute("data-fdai-reltime", isoVal);
+          traceHeadTime.setAttribute("data-live-reltime", isoVal);
+          traceHeadTime.setAttribute("datetime", isoVal);
+          traceHeadTime.textContent = safeFormatTimezone(isoVal, "full") + " (" + formatRelTimeKo(isoVal) + ")";
+          traceHeadTime.hidden = false;
+        } else {
+          traceHeadTime.hidden = true;
+        }
+      }
       document.getElementById("evTraceTicks").replaceChildren.apply(
         document.getElementById("evTraceTicks"),
         (tr.ticks || []).map(function (t) { return mk("span", { text: t }); })
@@ -952,17 +974,17 @@
         var techRowsHost = document.getElementById("evTraceSelTechRows");
         if (techRowsHost) {
           var traceTechRows = [
-            makeTechRow("사건 추적 번호", traceState.id || "—"),
-            makeTechRow("원본 이벤트 키", activeSpan.rawKind || activeSpan.name || "—"),
-            makeTechRow("원본 기록 출처", activeSpan.rawSource || "—")
+            makeTechRow("사건 추적 번호", traceState.id || "-"),
+            makeTechRow("원본 이벤트 키", activeSpan.rawKind || activeSpan.name || "-"),
+            makeTechRow("원본 기록 출처", activeSpan.rawSource || "-")
           ];
           if (activeSpan.rawStepId) traceTechRows.push(makeTechRow("원본 단계 ID", activeSpan.rawStepId));
-          var spanStartStr = (activeSpan.startedAt || activeSpan.recordedAt) ? safeFormatTimezone(activeSpan.startedAt || activeSpan.recordedAt, "full") : "—";
+          var spanStartStr = (activeSpan.startedAt || activeSpan.recordedAt) ? safeFormatTimezone(activeSpan.startedAt || activeSpan.recordedAt, "full") : "-";
           var spanEndStr = activeSpan.endedAt ? safeFormatTimezone(activeSpan.endedAt, "full") : spanStartStr;
           traceTechRows.push(
-            makeTechRow("연결 운영 이력 번호", activeSpan.auditSeq ? ("#" + activeSpan.auditSeq) : "—"),
+            makeTechRow("연결 운영 이력 번호", activeSpan.auditSeq ? ("#" + activeSpan.auditSeq) : "-"),
             makeTechRow("시작 · 종료 시각", spanStartStr === spanEndStr ? spanStartStr : (spanStartStr + " → " + spanEndStr)),
-            makeTechRow("기록 시각 (UTC 원본)", activeSpan.recordedAt || "—")
+            makeTechRow("기록 시각 (UTC 원본)", activeSpan.recordedAt || "-")
           );
           var spanPayloadObj = {
             correlation_id: traceState.id || null,
@@ -1004,6 +1026,9 @@
           }
           setAuditDrawerOpen(true);
           renderAuditList();
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            try { window.FdaiUrlState.set({ tab: "audit", item: targetAuditItem || null, corr: traceState.id || null }); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
+          }
           jumpToTab("audit", targetAuditItem ? { itemId: targetAuditItem } : {});
           if (targetAuditItem) applyDeepLinkForPanel("audit", targetAuditItem);
         }
@@ -1090,7 +1115,7 @@
         var durTxt = typeof pickSpan.durationMs === "number" ? safeFormatDurationMs(pickSpan.durationMs) : (pickSpan.latencyLabel || pickSpan.offset || "미측정");
         safeAddChecklistItem(
           "병목 스팬 조사 · " + (pickSpan.name || "단계") + " (" + durTxt + ")",
-          "상관 ID: " + (traceState.id || "—") + " · 담당 주체: " + (pickSpan.actor || "—") + " · 상태: " + (pickSpan.status || "—"),
+          "상관 ID: " + (traceState.id || "-") + " · 담당 주체: " + (pickSpan.actor || "-") + " · 상태: " + (pickSpan.status || "-"),
           { panel: "trace", correlation_id: traceState.id || null, duration_ms: pickSpan.durationMs || null },
           this
         );
@@ -1333,7 +1358,7 @@
           { offset: "T+8.6s", kind: "incident", title: "checkout-api 503 응답 412건 급증 · SLO 경보", source: "실행 추적 corr-8a91f", timestamp: "2026-11-25T19:31:48Z", isCausal: true }
         ],
         competingHypotheses: [
-          { verdict: "adopted", verdictLabel: "근거 확인", title: "배포 Rev#4810 커넥션 해제 누락", supporting: "배포 14.2초 후 커넥션 98/100 급증 · 온톨로지 의존 경로 일치", missingOrRefuting: "독립 관측 및 감사 원장 대조 완료" },
+          { verdict: "adopted", verdictLabel: "근거 확인", title: "배포 Rev#4810 커넥션 해제 누락", supporting: "배포 14.2초 후 커넥션 98/100 급증 · 온톨로지 의존 경로 일치", missingOrRefuting: "독립 관측 및 운영 이력 대조 완료" },
           { verdict: "abstained", verdictLabel: "근거 부족 보류", title: "AKS-DB 네트워크 패킷 손실", supporting: "지연 급증 시점과 중첩 가능성", missingOrRefuting: "네트워크 패킷 손실 원천 지표 미연결 (0 대체 금지)" },
           { verdict: "refuted", verdictLabel: "반증 기각 (비인과)", title: "cdn-cache-warmup · nightly-backup-job", supporting: "동일 시간대 실행 로그 존재", missingOrRefuting: "의존 경로 0건 및 스토리지 IOPS 정상(1.4ms)으로 기각" }
         ],
@@ -1346,11 +1371,11 @@
           scopeNote: "ORDERS → PG_ORDERS → checkout-api 2-Hop 직접 영향 확인"
         },
         linkedHil: [
-          { ruleLabelKo: "AKS 노드풀 탄력 확장 정책", actionLabelKo: "노드풀 증설 (3→5) · HIL-8841", severityKo: "높음", target: "prod-aks-02", expiresAt: "2026-11-26T20:00:00Z" }
+          { ruleLabelKo: "AKS 노드풀 탄력 확장 정책", actionLabelKo: "노드풀 증설 (3→5) · 승인 #8841", severityKo: "높음", target: "prod-aks-02", expiresAt: "2026-11-26T20:00:00Z" }
         ],
         actionNote: "근거가 확정된 원인에 대해 롤백/확장 초안이 승인 요청 흐름에 연결되었습니다. (콘솔 직접 실행 불가)",
         actions: [
-          { label: "승인 요청 HIL-8841 검토하기", href: "/operations/hil-queue" },
+          { label: "담당자 승인 요청 #8841 검토하기", href: "/operations/hil-queue" },
           { label: "관련 장애 대응(INC-2026-1142) 열기", href: "/operations/incidents" },
           { label: "RCA 보고서 프리뷰 열기", tab: "reports" }
         ],
@@ -1685,6 +1710,40 @@
 
       document.getElementById("evRcaTitle").textContent = c.title;
       document.getElementById("evRcaSub").textContent = c.sub;
+      var rcaCorrHost = document.getElementById("evRcaCorrChipHost");
+      if (rcaCorrHost) {
+        rcaCorrHost.replaceChildren();
+        var rcaCopyId = String(c.corr || rcaState.caseId || "").trim();
+        if (rcaCopyId) {
+          rcaCorrHost.appendChild(makeCopyChip("추적 ID", rcaCopyId, "원인 분석 추적 ID를 클립보드에 복사했습니다."));
+        }
+      }
+      var rcaAuditBtn = document.getElementById("evRcaOpenAuditLink");
+      if (rcaAuditBtn) {
+        var rcaCorrVal = String(c.corr || "").trim();
+        if (rcaCorrVal || c.auditSeq) {
+          rcaAuditBtn.hidden = false;
+          rcaAuditBtn.setAttribute("data-rca-corr", rcaCorrVal);
+          rcaAuditBtn.setAttribute("data-rca-audit-seq", c.auditSeq ? String(c.auditSeq) : "");
+          if (!rcaAuditBtn.dataset.boundWave8) {
+            rcaAuditBtn.dataset.boundWave8 = "1";
+            rcaAuditBtn.addEventListener("click", function () {
+              var corrArg = rcaAuditBtn.getAttribute("data-rca-corr") || "";
+              var seqArg = Number(rcaAuditBtn.getAttribute("data-rca-audit-seq") || "0") || null;
+              if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+                try { window.FdaiUrlState.set({ tab: "audit", corr: corrArg || null, item: seqArg ? ("audit:" + seqArg) : null }); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
+              }
+              if (typeof jumpFromRcaToAudit === "function") {
+                jumpFromRcaToAudit(corrArg, seqArg);
+              } else {
+                jumpToTab("audit", seqArg ? { itemId: "audit:" + seqArg } : {});
+              }
+            });
+          }
+        } else {
+          rcaAuditBtn.hidden = true;
+        }
+      }
       setBadge(document.getElementById("evRcaStatusBadge"), c.badgeTone, c.badgeLabel);
       var evCountBadgeEl = document.getElementById("evRcaEvidenceCountBadge");
       if (evCountBadgeEl) {
@@ -1919,10 +1978,10 @@
               return mk("div", { className: "ev-rca-tl-row" }, [
                 mk("span", { className: "ev-rca-tl-offset", text: offsetTxt }),
                 mk("div", { className: "ev-rca-tl-copy" }, [
-                  mk("span", { className: "ev-rca-tl-title", text: ev.title || "—" }),
+                  mk("span", { className: "ev-rca-tl-title", text: ev.title || "-" }),
                   mk("span", { className: "ev-rca-tl-src", text: ev.source || "" })
                 ]),
-                mk("span", { className: "ev-rca-tl-time", text: ev.timestamp ? safeFormatTimezone(ev.timestamp, "full") : "—" })
+                makeRelTimeEl(ev.timestamp, ev.timestamp ? safeFormatTimezone(ev.timestamp, "full") : "-", "ev-rca-tl-time")
               ]);
             })
           );
@@ -1945,11 +2004,11 @@
               return mk("tr", null, [
                 mk("td", null, [makeStatusInlineEl(hTone, h.verdictLabel || h.verdict_label || hKindTxt)]),
                 mk("td", { style: { fontWeight: "600" } }, [
-                  mk("div", { text: h.title || "—" }),
+                  mk("div", { text: h.title || "-" }),
                   mk("span", { className: "cell-muted", style: { fontSize: "12px", fontWeight: "500" }, text: hKindTxt })
                 ]),
-                mk("td", { text: h.supporting || "—" }),
-                mk("td", { className: "cell-muted", text: h.missingOrRefuting || h.missing_or_refuting || "—" })
+                mk("td", { text: h.supporting || "-" }),
+                mk("td", { className: "cell-muted", text: h.missingOrRefuting || h.missing_or_refuting || "-" })
               ]);
             })
           );
@@ -2084,9 +2143,9 @@
             mk("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
           ]),
           mk("div", { className: "drawer-tech-list" }, [
-            makeTechRow("사건 ID", rcaState.caseId || "—"),
-            makeTechRow("사건 추적 번호", c.corr || "—"),
-            makeTechRow("노드 식별자", selectedNode.id || "—"),
+            makeTechRow("사건 ID", rcaState.caseId || "-"),
+            makeTechRow("사건 추적 번호", c.corr || "-"),
+            makeTechRow("노드 식별자", selectedNode.id || "-"),
             mk("div", { className: "ev-code-host", style: { marginTop: "4px" } }, [
               createHighlightedCodeBlock(JSON.stringify(rcaSnippetObj, null, 2), "json", {
                 title: "RCA 근거 스니펫 (JSON)",

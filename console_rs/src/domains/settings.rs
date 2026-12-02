@@ -7094,4 +7094,64 @@ mod tests {
             assert_eq!(resp.status(), StatusCode::OK);
         }
     }
+
+    #[test]
+    fn settings_wave8_hardening_invariants() {
+        // W8-113: Zero-defect contract remains intact
+        for forbidden in [
+            "innerHTML",
+            "href=\"#\"",
+            "href='#'",
+            "dashed",
+            "function hydrateAllLivePanels",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "settings template must preserve zero-defect contract (forbidden: {forbidden})"
+            );
+        }
+
+        // W8-112: Zero em-dash (U+2014) in settings templates/styles/scripts
+        assert!(
+            !TEMPLATE.contains('\u{2014}'),
+            "settings template must not contain em-dash (U+2014); use plain punctuation"
+        );
+
+        // W8-111: Every text/search/url/email/number <input> must declare maxlength
+        let mut cursor = TEMPLATE;
+        while let Some(idx) = cursor.find("<input") {
+            let rest = &cursor[idx..];
+            let Some(end) = rest.find('>') else {
+                break;
+            };
+            let tag = &rest[..=end];
+            let non_text_type = tag.contains("type=\"checkbox\"")
+                || tag.contains("type=\"radio\"")
+                || tag.contains("type=\"file\"")
+                || tag.contains("type=\"hidden\"");
+            if !non_text_type {
+                assert!(
+                    tag.contains("maxlength="),
+                    "settings <input> missing maxlength attribute: {tag}"
+                );
+            }
+            cursor = &rest[end + 1..];
+        }
+
+        // W8-114..W8-119: Wave 8 shared primitive bindings & small-target height floor
+        for marker in [
+            "min-height: 28px;",
+            "fdaiAnnounce",
+            "fdai-copy-chip",
+            "data-fdai-nav-row=\"1\"",
+            "fdaiUnsavedGuard",
+            "data-fdai-reltime",
+            "fdai-empty-elegant",
+        ] {
+            assert!(
+                TEMPLATE.contains(marker),
+                "settings template missing Wave 8 invariant marker: {marker}"
+            );
+        }
+    }
 }

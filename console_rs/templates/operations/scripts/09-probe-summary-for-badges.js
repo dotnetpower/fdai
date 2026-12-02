@@ -13,9 +13,9 @@
       if (res.ok && res.data && (res.data.measurement_status === "measured" || res.data.measurement_status === "partial")) {
         hydrateSummaryBadges(res.data.data);
       } else {
-        setHubBadge("hubBadgeIncidents", "—", "장애 대응 미측정");
-        setHubBadge("hubBadgeCodeSecurity", "—", "코드 보안 미측정");
-        setHubBadge("hubBadgeHilQueue", "—", "승인 요청 미측정");
+        setHubBadge("hubBadgeIncidents", "-", "장애 대응 미측정");
+        setHubBadge("hubBadgeCodeSecurity", "-", "코드 보안 미측정");
+        setHubBadge("hubBadgeHilQueue", "-", "승인 요청 미측정");
       }
     }
 
@@ -1131,6 +1131,13 @@
     const cleanupOpsIntervalsAndStreams = () => {
       stopLiveSse();
       if (opsGlobalRefreshTimer) { clearInterval(opsGlobalRefreshTimer); opsGlobalRefreshTimer = null; }
+      if (typeof opsPresentationFrame === "number" && opsPresentationFrame) {
+        cancelAnimationFrame(opsPresentationFrame);
+        opsPresentationFrame = 0;
+      }
+      if (typeof opsPresentationObserver !== "undefined" && opsPresentationObserver) {
+        try { opsPresentationObserver.disconnect(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
+      }
       if (opsActiveAbortCtrl) { try { opsActiveAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); } }
       if (summaryAbortCtrl) { try { summaryAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); } }
     };
@@ -1200,7 +1207,7 @@
       const feed = document.getElementById("opsLivePulseFeed");
       const seq = payload.audit_latest_seq ?? payload.audit_total ?? "";
       const wm = payload.journal_watermark ?? "";
-      const lat = typeof payload.db_latency_ms === "number" ? `${payload.db_latency_ms}ms` : "—";
+      const lat = typeof payload.db_latency_ms === "number" ? `${payload.db_latency_ms}ms` : "-";
       const ev = payload.latest_event && typeof payload.latest_event === "object" ? payload.latest_event : null;
       const lin = payload.latest_lineage && typeof payload.latest_lineage === "object" ? payload.latest_lineage : null;
       const evSum = ev ? hEvent(ev) : null;
@@ -1258,6 +1265,10 @@
       const activeTag = (document.activeElement?.tagName || "").toUpperCase();
       const isEditing = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
       const chatActive = Boolean(window.fdaiIsChatOpen && window.fdaiIsChatOpen());
+      const deepSuppressed = Boolean(
+        window.fdaiIsDeepLinkInspectorSuppressed &&
+        window.fdaiIsDeepLinkInspectorSuppressed(curPanel)
+      );
       const overlayOpen = Boolean(
         (document.getElementById("incCreateModal") && !document.getElementById("incCreateModal").hidden) ||
         document.querySelector('[data-float-inspector="panel"].is-float-open') ||
@@ -1266,7 +1277,7 @@
       const hoveringChart = Boolean(document.querySelector("#liveHeatmapGrid:hover, #aqChartHost:hover"));
       const liveAutoPaused = document.getElementById("livePauseBtn")?.getAttribute("aria-pressed") === "true";
       const cooldownMs = OPS_CATALOG_SLOW_PANELS.has(curPanel) ? 60000 : 15000;
-      if (hasDelta && !liveAutoPaused && !chatActive && !overlayOpen && !isEditing && !hoveringChart && nowMs - lastDeltaRefreshAt >= cooldownMs) {
+      if (hasDelta && !liveAutoPaused && !chatActive && !deepSuppressed && !overlayOpen && !isEditing && !hoveringChart && nowMs - lastDeltaRefreshAt >= cooldownMs) {
         lastDeltaRefreshAt = nowMs;
         probeActivePanelApi(curPanel, { fromPulse: true });
       }

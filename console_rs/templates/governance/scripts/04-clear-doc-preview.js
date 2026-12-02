@@ -95,6 +95,10 @@
         const resetDocs = isEmptyDataset ? null : () => {
           const i = document.getElementById("govDocSearch"); if (i) i.value = "";
           docVisibleLimit = 25;
+          if (window.FdaiUrlState && activeGovernancePanelId() === "documents") {
+            window.FdaiUrlState.set({ q: null, col: null });
+          }
+          window.fdaiAnnounce?.("문서 검색 필터가 초기화되었습니다.");
           document.querySelector('#govDocWorkbench [data-doc-col="all"]')?.click();
         };
         tr.appendChild(mkFilterEmptyTd(6, msg, resetDocs, "필터 초기화"));
@@ -121,7 +125,11 @@
           .replace(/\bnetwork\.load-balancer\b/gi, "부하 분산 장치");
         td1.appendChild(mkEl("span", { className: "gov-rule-title" }, cleanDocName));
         const originTag = d.origin === "user" ? " · 사용자" : "";
-        td1.appendChild(mkEl("span", { className: "gov-rule-id" }, `${d.version}${originTag}`));
+        const subMetaWrap = mkEl("span", { className: "gov-rule-id", style: "display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap" });
+        subMetaWrap.appendChild(mkEl("span", null, `${d.version}${originTag}`));
+        if (typeof mkGovCopyChip === "function" && d.id) subMetaWrap.appendChild(mkGovCopyChip(d.id, d.id));
+        if (typeof mkGovRelTime === "function" && (d.updatedAt || d.updated_at)) subMetaWrap.appendChild(mkGovRelTime(d.updatedAt || d.updated_at));
+        td1.appendChild(subMetaWrap);
         tr.appendChild(td1);
         tr.appendChild(mkEl("td", { className: "cell-muted" }, hCollection(d.collection)));
         tr.appendChild(mkEl("td", { className: "cell-mono", "data-sort-val": String(d.chunksCount) }, String(d.chunksCount)));
@@ -1173,7 +1181,8 @@
           if (ivNote) ivNote.value = String(item.interview?.note || "");
           if (ivFb) { ivFb.hidden = true; ivFb.textContent = ""; }
           if (ivSaveBtn) {
-            ivSaveBtn.onclick = async () => {
+            if (ivSaveBtn.__fdaiClickHandler) ivSaveBtn.removeEventListener("click", ivSaveBtn.__fdaiClickHandler);
+            ivSaveBtn.__fdaiClickHandler = async () => {
               const selected = [];
               ivChoicesEl?.querySelectorAll("input:checked").forEach((el) => {
                 if (el.value) selected.push(el.value);
@@ -1217,7 +1226,7 @@
                   setBadgeEl(ivBadge, "live", "인터뷰 응답 저장됨", true);
                   if (ivFb) {
                     ivFb.style.color = "var(--sig-live-text)";
-                    ivFb.textContent = "보안 확인 인터뷰 응답이 PostgreSQL 감사 원장에 저장되었습니다 (실행 권한 부여 없음).";
+                    ivFb.textContent = "보안 확인 인터뷰 응답이 PostgreSQL 감사 기록에 저장되었습니다 (실행 권한 부여 없음).";
                     ivFb.hidden = false;
                   }
                 } else if (ivFb) {
@@ -1235,12 +1244,14 @@
                 ivSaveBtn.disabled = false;
               }
             };
+            ivSaveBtn.addEventListener("click", ivSaveBtn.__fdaiClickHandler);
           }
           if (ivAskBtn) {
-            ivAskBtn.onclick = () => {
+            if (ivAskBtn.__fdaiClickHandler) ivAskBtn.removeEventListener("click", ivAskBtn.__fdaiClickHandler);
+            ivAskBtn.__fdaiClickHandler = () => {
               const optLines = choices.map((ch, idx) => `${idx + 1}. [${ch.code}] ${ch.title_ko || ch.title_en}`);
               const prompt = [
-                `[보안 취약점 확인 에이전트 인터뷰 — ${item.id}]`,
+                `[보안 취약점 확인 에이전트 인터뷰: ${item.id}]`,
                 `제목: ${item.title}`,
                 `관측 한계: ${ivReq?.reason_unobservable_ko || "내부 패치·구성 자동 관측 불가"}`,
                 `선택지:`,
@@ -1251,6 +1262,7 @@
                 window.fdaiOpenChatWithPrompt(prompt);
               }
             };
+            ivAskBtn.addEventListener("click", ivAskBtn.__fdaiClickHandler);
           }
         }
       }
@@ -1482,7 +1494,10 @@
       if (prevBtn) { prevBtn.hidden = false; prevBtn.disabled = offset <= 0; }
       if (nextBtn) {
         nextBtn.hidden = false;
-        nextBtn.onclick = null;
+        if (nextBtn.__fdaiClickHandler) {
+          nextBtn.removeEventListener("click", nextBtn.__fdaiClickHandler);
+          nextBtn.__fdaiClickHandler = null;
+        }
         nextBtn.textContent = "다음 →";
         nextBtn.disabled = offset + limit >= totalFiltered;
       }

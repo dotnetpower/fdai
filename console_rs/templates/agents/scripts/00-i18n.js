@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Agents Domain i18n Catalog & Rules (ko <-> en)
+/* FDAI Console v4 - Agents Domain i18n Catalog & Rules (ko <-> en)
  * Covers all 6 panels (agents, pantheon, handover, agent-activity, skills, capabilities),
  * static HTML/SVG/attributes, dynamic JS strings/interpolations, and Rust API labels.
  * DOM-safe text/attribute mutations only; relies on window.fdaiV4I18n.registerCatalog / registerRules.
@@ -158,7 +158,7 @@
     "검증 해시": "Verification hash",
     "검증 해시 복사": "Copy verification hash",
     "원장 시퀀스": "Ledger sequence",
-    "상관 작업 ID": "Correlation ID",
+    "추적 작업 ID": "Trace ID",
     "이벤트 토픽 / 액션 키": "Event topic / action key",
     "이벤트 페이로드": "Event payload",
     "원본 규칙 ID": "Raw rule ID",
@@ -1603,7 +1603,7 @@
     "스냅샷 추가 ✓": "Snapshot Added ✓",
     "집중 모드": "Focus Mode",
     "인쇄": "Print",
-    "교대 핸드오버 패키지 (.md)": "Shift Handover Package (.md)",
+    "교대 인수인계 패키지 (.md)": "Shift Handover Package (.md)",
     "다운로드 ✓": "Downloaded ✓",
     "새 토론 발언으로 이동": "Jump to new deliberation message",
     "체크리스트 추가": "Add to Checklist",
@@ -2015,12 +2015,12 @@
       const tb = tr(body);
       return tb === body ? full : `· ${tb}`;
     }],
-    [/^(.+?)\s+—\s+(.+)$/, (full, left, right) => {
+    [/^(.+?)\s+\u2014\s+(.+)$/, (full, left, right) => {
       if (!KO_RE.test(left) && !KO_RE.test(right)) return full;
       const tl = tr(left);
       const trr = tr(right);
       if (tl === left && trr === right) return full;
-      return `${tl} — ${trr}`;
+      return `${tl} : ${trr}`;
     }],
     [/^(.+?)\s*\((관찰 전용|자동 적용|사전 검증|권고 전용|미측정|표본|실측)\)$/, (full, head, mode) => {
       const th = tr(head);

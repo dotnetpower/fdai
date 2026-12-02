@@ -159,6 +159,7 @@
       const stamp = isoTs || new Date().toISOString();
       if (el) {
         el.setAttribute("data-live-reltime", stamp);
+        el.setAttribute("data-fdai-reltime", stamp);
         el.setAttribute("datetime", stamp);
         el.dataset.tzClockOnly = "1";
         labStampTzEl(el, stamp, probeOk ? "최종 프로브 " : "프로브 실패 ", "");
@@ -234,6 +235,10 @@
       if (labsAutoRefreshTimerId !== null) {
         labClearInterval(labsAutoRefreshTimerId);
         labsAutoRefreshTimerId = null;
+      }
+      if (typeof toastTimer === "number" || toastTimer) {
+        window.clearTimeout(toastTimer);
+        toastTimer = null;
       }
       if (typeof stopChaosTimer === "function") stopChaosTimer("대기 (300초 상한)");
       labClearAllIntervals();
@@ -504,7 +509,13 @@
         if (navEl.tagName === "A" && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0)) return;
         if (navEl.tagName === "A") ev.preventDefault();
         const pid = navEl.getAttribute("data-sl-nav") || navEl.getAttribute("data-lab-tab");
-        if (pid) navigateToLabPanel(pid);
+        if (pid) {
+          document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]").forEach((c) => {
+            c.setAttribute("aria-pressed", String(c.getAttribute("data-sl-nav") === pid));
+          });
+          navigateToLabPanel(pid);
+          window.fdaiAnnounce?.(`${pid} 실험 패널로 이동했습니다.`);
+        }
       });
     }
 
@@ -989,7 +1000,12 @@
     }
 
     document.querySelectorAll("[data-topo-node]").forEach((node) => {
-      node.addEventListener("click", () => openNodeDrawer(node.getAttribute("data-topo-node"), node));
+      node.addEventListener("click", () => {
+        document.querySelectorAll("[data-topo-node]").forEach((n) => {
+          n.setAttribute("aria-pressed", String(n === node));
+        });
+        openNodeDrawer(node.getAttribute("data-topo-node"), node);
+      });
     });
 
     const SAMPLE_CHAOS_EFFECTS = {
@@ -1090,8 +1106,8 @@
           ["수집 출처", srcLabel]
         ],
         techFacts: [
-          ["원본 지표 키", sig.name || "—"],
-          ["원본 출처 키", sig.source || "—"],
+          ["원본 지표 키", sig.name || "-"],
+          ["원본 출처 키", sig.source || "-"],
           ["서비스 시나리오", activeAksService]
         ],
         itemId,
@@ -1118,16 +1134,16 @@
         meta: `기록 시각: ${H.timestamp(trItem.recorded_at)} · 격리 범위: lab-sandbox`,
         summary: `'${trItem.subject || "관측 대상"}'의 ${stKo}가 '${fromKo}'에서 '${toKo}'로 전환되었으며 근거 완전성은 ${Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"}입니다.`,
         primaryFacts: [
-          ["대상 리소스", trItem.subject || "—"],
+          ["대상 리소스", trItem.subject || "-"],
           ["상태 항목", stKo],
           ["상태 변화", `${fromKo} → ${toKo}`],
           ["근거 완전성", Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"]
         ],
         techFacts: [
           ["전환 ID", trItem.raw_transition_id || tid],
-          ["원본 상태 유형 키", trItem.state_type || "—"],
-          ["원본 상태 전이", `${trItem.from_state || "—"} → ${trItem.to_state || "—"}`],
-          ["원본 기록 시각", trItem.recorded_at || "—"]
+          ["원본 상태 유형 키", trItem.state_type || "-"],
+          ["원본 상태 전이", `${trItem.from_state || "-"} → ${trItem.to_state || "-"}`],
+          ["원본 기록 시각", trItem.recorded_at || "-"]
         ],
         itemId: `tr:${tid}`,
         skipUrl: !!(opts && opts.skipUrl),
@@ -1161,7 +1177,7 @@
           nameCell.setAttribute("data-ut-title", label);
           nameCell.setAttribute("data-ut-val", s.current || "미측정");
           nameCell.setAttribute("data-ut-body", `기준선: ${s.baseline || "미측정"} · 출처: ${srcLabel}`);
-          nameCell.setAttribute("data-ut-meta", `원본 지표 키: ${s.name} · 원본 출처: ${s.source || "—"}`);
+          nameCell.setAttribute("data-ut-meta", `원본 지표 키: ${s.name} · 원본 출처: ${s.source || "-"}`);
           nameCell.setAttribute("data-ut-tone", isGap ? "neutral" : "live");
         }
         const curCell = makeCell(s.current, isGap ? "cell-muted" : "cell-mono");
@@ -1213,7 +1229,7 @@
         const tsCell = makeCell(H.timestamp(item.recorded_at), "cell-mono");
         if (item.recorded_at) labStampTzEl(tsCell, item.recorded_at, "", "");
         tr.append(
-          makeCell(item.subject || "—", "cell-strong"),
+          makeCell(item.subject || "-", "cell-strong"),
           makeCell(stKo, ""),
           makeCell(`${fromKo} → ${toKo}`, ""),
           makeCell(compTxt, "cell-mono"),

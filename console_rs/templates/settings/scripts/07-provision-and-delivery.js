@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Settings Provision, Onboarding & Delivery History Module
+/* FDAI Console v4 - Settings Provision, Onboarding & Delivery History Module
  * 100% DOM API rendering, Live/Sample isolation, URL = View State SSOT.
  */
 (function () {
@@ -40,14 +40,14 @@
   function mkBadge(tone, text) {
     const span = el("span", `cs-badge tone-${safeTone(tone)}`);
     span.appendChild(el("span", "cs-dot"));
-    span.appendChild(document.createTextNode(String(text || "—")));
+    span.appendChild(document.createTextNode(String(text || "-")));
     return span;
   }
 
   function mkStatusInline(tone, text) {
     const span = el("span", `cs-status-inline tone-${safeTone(tone)}`);
     span.appendChild(el("span", "cs-dot"));
-    span.appendChild(document.createTextNode(String(text || "—")));
+    span.appendChild(document.createTextNode(String(text || "-")));
     return span;
   }
 
@@ -63,7 +63,7 @@
   }
 
   function mkEmptyBox(title, desc) {
-    const box = el("div", "sl-unmeasured-box");
+    const box = el("div", "sl-unmeasured-box fdai-empty-elegant");
     box.appendChild(el("strong", "", title));
     if (desc) box.appendChild(el("p", "wb-item-sub", desc));
     return box;
@@ -388,7 +388,7 @@
   }
 
   function shortClock(iso) {
-    if (!iso) return "—";
+    if (!iso) return "-";
     if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
       try {
         const out = window.fdaiTimezone.format(iso, { timeOnly: true });
@@ -436,7 +436,7 @@
       unconfigured: "미구성",
       measured: "실측",
     };
-    return map[k] || String(code || "—");
+    return map[k] || String(code || "-");
   }
 
   function humanProbeName(id) {
@@ -618,7 +618,7 @@
         copy.appendChild(el("strong", "", `${sym} ${r.label}`));
         copy.appendChild(el("span", "wb-item-sub", r.detail));
         row.appendChild(copy);
-        row.appendChild(mkStatusInline(tone, r.badge || "—"));
+        row.appendChild(mkStatusInline(tone, r.badge || "-"));
         row.addEventListener("click", () => {
           provStageStep = idx;
           renderProvisionTab();
@@ -632,7 +632,7 @@
         });
         frag.appendChild(row);
       } else {
-        const kv = mkKv(r.label, mkStatusInline(tone, r.badge || "—"));
+        const kv = mkKv(r.label, mkStatusInline(tone, r.badge || "-"));
         frag.appendChild(kv);
       }
     });
@@ -839,7 +839,7 @@
         titleWrap.appendChild(el("strong", "", cl.name || cl.cluster_ref));
         const powerKo = POWER_STATE_KO[cl.power_state] || cl.power_state || "미확인";
         const poolKo = cl.has_user_node_pool ? "작업 노드 풀 있음" : "시스템 노드만 있음";
-        titleWrap.appendChild(el("p", "wb-item-sub", `${cl.resource_group || "—"} · ${cl.location || "—"} · ${powerKo} · ${poolKo}`));
+        titleWrap.appendChild(el("p", "wb-item-sub", `${cl.resource_group || "-"} · ${cl.location || "-"} · ${powerKo} · ${poolKo}`));
         head.appendChild(titleWrap);
 
         const stTone = cl.observation_status === "approved_for_execution"
@@ -998,7 +998,7 @@
       const streamEl = document.getElementById("slProvStreamState");
       const runIdEl = document.getElementById("slProvRunId");
       if (streamEl) streamEl.textContent = "GET /api/v4/operations/provision 연결됨";
-      if (runIdEl) runIdEl.textContent = runId || "—";
+      if (runIdEl) runIdEl.textContent = runId || "-";
 
       const sumBody = document.getElementById("slProvSummaryBody");
       if (sumBody) {
@@ -1042,7 +1042,7 @@
           label: "2단계 · 배포 환경 사전 점검",
           detail: "필수 인프라·네트워크·정책 선행 조건 검증",
           tone: pf.length ? "live" : "neutral",
-          badge: pf.length ? `리비전 ${pfRev ?? "—"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
+          badge: pf.length ? `리비전 ${pfRev ?? "-"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
         },
         {
           id: "stage-3-signature",
@@ -1201,7 +1201,7 @@
   }
 
   // =========================================================================
-  // 2. Settings Integrations — Delivery History & Breakers Tab
+  // 2. Settings Integrations - Delivery History & Breakers Tab
   // =========================================================================
 
   const SAMPLE_DELIV_ROWS = [
@@ -1356,7 +1356,13 @@
         stTd.appendChild(mkStatusInline(r.tone, r.status));
         trEl.appendChild(stTd);
         trEl.appendChild(el("td", "cell-mono", r.latency));
-        trEl.appendChild(el("td", "cell-mono", r.rawCreatedAt ? shortClock(r.rawCreatedAt) : r.time));
+        const tdTime = document.createElement("td");
+        tdTime.className = "cell-mono";
+        const timeEl = document.createElement("time");
+        if (r.rawCreatedAt) timeEl.setAttribute("data-fdai-reltime", String(r.rawCreatedAt));
+        timeEl.textContent = r.rawCreatedAt ? shortClock(r.rawCreatedAt) : (r.time || "-");
+        tdTime.appendChild(timeEl);
+        trEl.appendChild(tdTime);
         frag.appendChild(trEl);
       });
       tbody.replaceChildren(frag);
@@ -1383,7 +1389,7 @@
             const chName = b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널";
             nodes.push(
               mkKv(
-                `${chName} 어댑터 (${b.adapter_id || "—"})`,
+                `${chName} 어댑터 (${b.adapter_id || "-"})`,
                 mkBadge(closed ? "live" : "sre", `${humanMode(b.mode)} · ${humanMode(b.reason || "healthy")}`)
               )
             );
@@ -1440,7 +1446,7 @@
         return {
           id: it.delivery_id || "deliv",
           ch,
-          ref: `${it.scope_ref || "기본 범위"} · 대화 ${convNum || "—"}`,
+          ref: `${it.scope_ref || "기본 범위"} · 대화 ${convNum || "-"}`,
           tone: ok ? "live" : (it.last_error_code ? "sec" : "sre"),
           status: ok
             ? `전송 완료 (${it.attempt_count || 1}회)`
@@ -1724,7 +1730,7 @@
         mode: isLiveMode() ? "live" : "sample",
         section: provSection,
         deployment_path: selectedPath,
-        run_id: document.getElementById("slProvRunId")?.textContent?.trim() || "—",
+        run_id: document.getElementById("slProvRunId")?.textContent?.trim() || "-",
         progress: document.getElementById("slProvProgressSummary")?.textContent?.trim() || "미측정",
         active_tab: provTab,
         stages: rows.map((r) => ({ id: r.id, label: r.label, tone: r.tone, badge: r.badge })),
@@ -1878,7 +1884,7 @@
       const lines = [
         `# FDAI 초기 설정 체크리스트 (${doneCnt} / ${items.length} 완료 · ${pct}%)`,
         "",
-        ...items.map((it) => `- [${it.done ? "x" : " "}] **${it.title}**${it.detail ? ` — ${it.detail}` : ""}`),
+        ...items.map((it) => `- [${it.done ? "x" : " "}] **${it.title}**${it.detail ? ` - ${it.detail}` : ""}`),
       ];
       safeCopyText(lines.join("\n"), "초기 설정 체크리스트 마크다운 요약을 복사했습니다.");
     });
@@ -1990,7 +1996,11 @@
       btn.addEventListener("click", () => {
         const val = btn.getAttribute("data-sl-font-scale") || "100";
         applyFontScale(val);
-        showToast(`폰트 스케일이 ${val}%로 적용되었습니다.`);
+        const msg = `폰트 스케일이 ${val}%로 즉시 적용되었습니다.`;
+        const hint = document.getElementById("slBrowserSavedHint");
+        if (hint) { hint.textContent = msg; hint.hidden = false; }
+        window.fdaiAnnounce?.(msg);
+        showToast(msg);
       });
     });
 
@@ -2276,7 +2286,11 @@
       btn.addEventListener("click", () => {
         const mode = btn.getAttribute("data-sl-contrast") || "standard";
         applyContrastMode(mode);
-        showToast(mode === "high" ? "고대비 모드를 활성화했습니다." : "표준 대비 모드로 전환했습니다.");
+        const msg = mode === "high" ? "고대비 모드가 즉시 적용되었습니다." : "표준 대비 모드로 전환되었습니다.";
+        const hint = document.getElementById("slBrowserSavedHint");
+        if (hint) { hint.textContent = msg; hint.hidden = false; }
+        window.fdaiAnnounce?.(msg);
+        showToast(msg);
       });
     });
 
@@ -2296,7 +2310,14 @@
           try { localStorage.setItem("fdai-display-tz", tz); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
           window.dispatchEvent(new CustomEvent("fdai:timezone-change", { detail: { timezone: tz } }));
         }
-        showToast(`표시 시간대가 ${tz === "UTC" ? "UTC" : "KST (Asia/Seoul)"} 기준으로 전환되었습니다.`);
+        const tzLabel = tz === "UTC" ? "UTC" : "KST (Asia/Seoul)";
+        const msg = `표시 시간대가 ${tzLabel} 기준으로 즉시 적용되었습니다.`;
+        const hint = document.getElementById("slBrowserSavedHint");
+        if (hint) { hint.textContent = msg; hint.hidden = false; }
+        const envTzLegend = document.getElementById("slEnvTzLegend");
+        if (envTzLegend) envTzLegend.textContent = tz === "UTC" ? "· 표시 기준 시각: UTC (협정 세계시)" : "· 표시 기준 시각: KST (한국 표준시)";
+        window.fdaiAnnounce?.(msg);
+        showToast(msg);
       });
     });
 
@@ -2307,8 +2328,39 @@
         || "Asia/Seoul";
       document.documentElement.setAttribute("data-display-tz", nextTz);
       syncTzButtons(nextTz);
+      const envTzLegend = document.getElementById("slEnvTzLegend");
+      if (envTzLegend) envTzLegend.textContent = nextTz === "UTC" ? "· 표시 기준 시각: UTC (협정 세계시)" : "· 표시 기준 시각: KST (한국 표준시)";
       renderProvisionTab();
       renderDeliveryTab();
+    });
+
+    // W8-116: Provision run ID & model deployment ID one-click copy chips (DOM API / textContent only)
+    document.querySelectorAll(".fdai-copy-chip[data-copy-target], .fdai-copy-chip[data-copy-value]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const targetId = chip.getAttribute("data-copy-target");
+        const rawVal = targetId
+          ? (document.getElementById(targetId)?.textContent || "").trim()
+          : (chip.getAttribute("data-copy-value") || "").trim();
+        if (!rawVal || rawVal === "-" || rawVal === "미측정") {
+          const emptyMsg = "복사할 식별자가 아직 수집되지 않았습니다.";
+          window.fdaiAnnounce?.(emptyMsg);
+          showToast(emptyMsg);
+          return;
+        }
+        const origLabel = chip.textContent;
+        const done = () => {
+          chip.textContent = "복사됨";
+          const okMsg = `식별자 ${rawVal}을(를) 클립보드에 복사했습니다.`;
+          window.fdaiAnnounce?.(okMsg);
+          showToast(okMsg);
+          window.setTimeout(() => { chip.textContent = origLabel; }, 1400);
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(rawVal).then(done).catch(done);
+        } else {
+          done();
+        }
+      });
     });
 
     // W7-099: Browser storage doctor (fdaiStorageDoctor) summary + temp cache cleanup

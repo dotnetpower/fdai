@@ -956,9 +956,17 @@
         const started = s.created_at ? H.timestamp(s.created_at) : "—";
         const mod = s.moderator_agent || "Odin";
         const sha = s.transcript_sha256 ? ` · ${String(s.transcript_sha256).slice(0, 18)}…` : "";
-        metaEl.textContent = delibT(
-          `중재: ${mod} · 시각: ${started}${sha}`,
-          `Moderator: ${mod} · Time: ${started}${sha}`
+        const timeEl = document.createElement("time");
+        if (s.created_at) {
+          timeEl.setAttribute("data-fdai-reltime", String(s.created_at));
+          timeEl.setAttribute("datetime", String(s.created_at));
+          timeEl.title = String(s.created_at);
+        }
+        timeEl.textContent = started;
+        metaEl.replaceChildren(
+          document.createTextNode(delibT(`중재: ${mod} · 시각: `, `Moderator: ${mod} · Time: `)),
+          timeEl,
+          document.createTextNode(sha)
         );
       }
       delibClearEl(statsEl);
@@ -1475,7 +1483,18 @@
         timeMeta.className = "cs-delib-turn-meta";
         timeMeta.style.marginLeft = "auto";
         const clock = t.created_at ? H.localClock(t.created_at) : "";
-        timeMeta.textContent = `#${displayNo}${clock ? ` · ${clock}` : ""}`;
+        timeMeta.appendChild(document.createTextNode(`#${displayNo}`));
+        if (clock) {
+          timeMeta.appendChild(document.createTextNode(" · "));
+          const turnTime = document.createElement("time");
+          if (t.created_at) {
+            turnTime.setAttribute("data-fdai-reltime", String(t.created_at));
+            turnTime.setAttribute("datetime", String(t.created_at));
+            turnTime.title = String(t.created_at);
+          }
+          turnTime.textContent = clock;
+          timeMeta.appendChild(turnTime);
+        }
         head.appendChild(timeMeta);
         bubble.appendChild(head);
 
@@ -1770,7 +1789,12 @@
           topRow.className = "delib-sess-top";
           const cadTone = (DELIB_CADENCE_META[s.cadence] && DELIB_CADENCE_META[s.cadence].tone) || "neutral";
           topRow.appendChild(delibMakeBadge(delibCadLabel(s.cadence), cadTone));
-          const when = document.createElement("span");
+          const when = document.createElement("time");
+          if (s.created_at) {
+            when.setAttribute("data-fdai-reltime", String(s.created_at));
+            when.setAttribute("datetime", String(s.created_at));
+            when.title = String(s.created_at);
+          }
           when.textContent = s.created_at ? H.localClock(s.created_at) : "";
           topRow.appendChild(when);
           btn.appendChild(topRow);
@@ -1890,7 +1914,7 @@
       delibState.loading = true;
       const wbBusyEl = document.getElementById("delibWorkbench");
       if (wbBusyEl) wbBusyEl.setAttribute("aria-busy", "true");
-      // Only show initial loading message before first load — never flicker during background refreshes!
+      // Only show initial loading message before first load - never flicker during background refreshes!
       if (!silent && !delibState.loaded) {
         renderDeliberationsPane();
       }
@@ -2388,7 +2412,7 @@
       if (prog) prog.hidden = false;
       if (progTxt) progTxt.textContent = delibT(
         "운영자 개입을 Var가 중재하여 담당 에이전트가 실시간 리서치 후 응답을 작성 중입니다...",
-        "Var is mediating your question — specialist agent is researching live data to reply..."
+        "Var is mediating your question: specialist agent is researching live data to reply..."
       );
       try {
         const res = await fetch(`/api/v4/agents/deliberations/${encodeURIComponent(curId)}/intervene`, {

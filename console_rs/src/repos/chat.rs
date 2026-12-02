@@ -206,6 +206,7 @@ pub struct ChatDbEvidence {
     pub policies_total: i64,
     pub audits_total: i64,
     pub incidents_total: i64,
+    pub hil_pending_total: i64,
     pub deliveries_total: i64,
     pub llm_invocations_total: i64,
     pub focus_cost_export_count: i64,
@@ -583,10 +584,12 @@ pub fn is_resource_state_prompt(prompt: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
     let ko_terms = [
         "중지", "멈춰", "멈춘", "정지", "할당 해제", "할당해제", "실패", "비정상", "저하",
-        "사용 불가", "준비되지", "실행 중", "전원", "데이터베이스", "가상 머신", "가상머신",
-        "클러스터", "노드", "스토리지", "캐시", "컨테이너", "앱 서비스", "함수", "헬스",
-        "건강", "전체 상태", "환경 상태", "문제", "이상", "이슈", "오류", "에러", "네트워크",
-        "서브넷", "방화벽", "피어링", "꺼져", "꺼진",
+        "사용 불가", "준비되지", "실행 중", "실행중", "전원", "데이터베이스", "디비", "포스트그레스",
+        "피에스큐엘", "가상 머신", "가상머신", "브이엠", "클러스터", "노드", "스토리지", "캐시", "컨테이너",
+        "컨테이너앱", "프라이빗엔드포인트", "프라이빗디엔에스존그룹",
+        "앱 서비스", "함수", "헬스", "건강", "전체 상태", "환경 상태", "문제", "이상", "이슈",
+        "오류", "에러", "네트워크", "서브넷", "방화벽", "피어링", "꺼져", "꺼진", "죽은",
+        "죽어있", "터진", "살아있",
     ];
     if ko_terms.iter().any(|k| trimmed.contains(k)) {
         return true;
@@ -617,7 +620,7 @@ pub fn is_change_or_freshness_prompt(prompt: &str) -> bool {
     let ko_terms = [
         "24시간", "변경", "변화", "바뀐", "수정된", "생성된", "삭제된", "오래된 데이터",
         "신선도", "마지막 갱신", "최근 갱신", "언제 것", "언제 수집", "타임라인",
-        "상태 이벤트", "전이",
+        "상태 이벤트", "전이", "활성 스냅샷", "가장 오래된",
     ];
     if ko_terms.iter().any(|k| trimmed.contains(k)) {
         return true;
@@ -771,9 +774,14 @@ pub fn is_security_prompt(prompt: &str) -> bool {
         "rotation", "guest", "wildcard", "role assignment", "managed identity", "mcsb",
         "wara", "exposure", "exposed", "hardening", "posture", "zero trust",
         "private endpoint", "private cluster", "shared key", "ddos", "diagnostic",
-        "blob", "container registry", "acr", "risk",
+        "blob", "container registry", "risk",
     ];
-    en_terms.iter().any(|k| lower.contains(k))
+    if en_terms.iter().any(|k| lower.contains(k)) {
+        return true;
+    }
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .any(|tok| tok == "acr")
 }
 
 fn extract_bilingual_rag_terms(prompt: &str) -> Vec<String> {
@@ -917,7 +925,7 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
         (SELECT count(*) FROM operator_incident_projection), \
         (SELECT count(*) FROM conversation_outbound_delivery), \
         (SELECT count(*) FROM llm_invocation), \
-        (SELECT GREATEST(0, count(*) FILTER (WHERE action_kind = 'HIL_REQUESTED') - count(*) FILTER (WHERE action_kind IN ('HIL_TIMEOUT', 'HIL_APPROVED', 'HIL_DENIED', 'HIL_REJECTED'))) FROM audit_log)";
+        (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
 
     match db.query_single_readonly(consolidated_sql).await {
         Ok(res) => {
@@ -1249,6 +1257,60 @@ pub fn format_iso_utc_to_kst(iso: &str) -> String {
     }
     let _ = year;
     format!("{month}월 {day}일 {hour:02}:{minute:02}:{second:02} KST")
+}
+
+/// Convert UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`) to ASCII English/ISO local display (`YYYY-MM-DD HH:MM:SS KST`).
+#[must_use]
+pub fn format_iso_utc_to_kst_en(iso: &str) -> String {
+    let trimmed = iso.trim();
+    if trimmed.len() < 19 {
+        return "unmeasured".to_string();
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return "unmeasured".to_string();
+    }
+    let Ok(mut year) = trimmed[0..4].parse::<u32>() else {
+        return "unmeasured".to_string();
+    };
+    let Ok(mut month) = trimmed[5..7].parse::<u32>() else {
+        return "unmeasured".to_string();
+    };
+    let Ok(mut day) = trimmed[8..10].parse::<u32>() else {
+        return "unmeasured".to_string();
+    };
+    let Ok(mut hour) = trimmed[11..13].parse::<u32>() else {
+        return "unmeasured".to_string();
+    };
+    let Ok(minute) = trimmed[14..16].parse::<u32>() else {
+        return "unmeasured".to_string();
+    };
+    let Ok(second) = trimmed[17..19].parse::<u32>() else {
+        return "unmeasured".to_string();
+    };
+    if month == 0 || month > 12 || day == 0 || day > 31 || hour > 23 || minute > 59 || second > 59 {
+        return "unmeasured".to_string();
+    }
+    hour += 9;
+    if hour >= 24 {
+        hour -= 24;
+        day += 1;
+        let dim = days_in_month(year, month);
+        if day > dim {
+            day = 1;
+            month += 1;
+            if month > 12 {
+                month = 1;
+                year += 1;
+            }
+        }
+    }
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} KST")
 }
 
 /// Build an event-centric Korean sentence using actual target resource, triggered rule,
@@ -2990,6 +3052,7 @@ pub async fn query_multihop_ontology_graph(
                   LIMIT 8) \
              ) l ON TRUE \
              WHERE g.hop_depth < {hops} \
+               AND NOT (g.link_type = 'contains' AND g.direction = 'inbound') \
                AND NOT ((CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) = ANY(g.path_ids)) \
          ) \
          SELECT DISTINCT root_id, from_id, to_id, link_type, direction, hop_depth, array_to_string(path_ids, ' -> ') \
@@ -3569,7 +3632,8 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                    COALESCE(search_document, '') \
                    FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 10";
     let meta_sql = "SELECT (SELECT count(*) FROM conversation_outbound_delivery), \
-                    (SELECT count(*) FROM llm_invocation)";
+                    (SELECT count(*) FROM llm_invocation), \
+                    (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
     let subs_sql = "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), split_part(id, '/', 3)) AS sub_key, \
                     count(*) \
                     FROM ontology_resource WHERE object_type = 'Resource' \
@@ -3645,7 +3709,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     let latest_audit_at = cell_str(ar, 2);
     let hil_requested = cell_i64(ar, 3).unwrap_or(0);
     let hil_timeout = cell_i64(ar, 4).unwrap_or(0);
-    let hil_pending = (hil_requested - hil_timeout).max(0);
+    let hil_pending = cell_i64(&mr, 2).unwrap_or_else(|| (hil_requested - hil_timeout).max(0));
     let deliveries_total = cell_i64(&mr, 0).unwrap_or(0);
     let llm_total = cell_i64(&mr, 1).unwrap_or(0);
 
@@ -4187,7 +4251,9 @@ pub async fn query_chat_evidence_with_form(
     }
 
     let form_verified_absence = semantic_form.is_some_and(|f| {
-        !f.absent_catalog_types.is_empty()
+        f.absent_catalog_types
+            .iter()
+            .any(|t| !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t))
             && f.matched_catalog_types.is_empty()
             && f.target_name_fragments.is_empty()
             && f.target_resource_groups.is_empty()
@@ -4409,7 +4475,8 @@ pub async fn query_chat_evidence_with_form(
                          (SELECT count(*) FROM document_version WHERE active = true), \
                          (SELECT count(*) FROM catalog_search_generation_document), \
                          (SELECT count(*) FROM ontology_resource WHERE object_type = 'FrameworkControl'), \
-                         (SELECT count(*) FROM ontology_link)";
+                         (SELECT count(*) FROM ontology_link), \
+                         (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
     let recent_changes_sql = "SELECT split_part(id, '/', 3), \
                               COALESCE(NULLIF(trim(properties->>'type'), ''), object_type), \
                               count(*), \
@@ -4494,6 +4561,7 @@ pub async fn query_chat_evidence_with_form(
     let catalog_documents_total = cell_i64(cr, 22).unwrap_or(0);
     let framework_controls_total = cell_i64(cr, 23).unwrap_or(0);
     let links_count_fingerprint = cell_i64(cr, 24).unwrap_or(0);
+    let hil_pending_total = cell_i64(cr, 25).unwrap_or(0);
 
     // Fingerprint-validated in-memory snapshot cache (instant invalidation on any DB resource/link/doc change)
     let snap_fingerprint = format!(
@@ -6076,6 +6144,7 @@ pub async fn query_chat_evidence_with_form(
         policies_total,
         audits_total,
         incidents_total,
+        hil_pending_total,
         deliveries_total,
         llm_invocations_total,
         focus_cost_export_count,

@@ -15,18 +15,18 @@
                 </div>
                 <div class="settings-group sl-readonly-group">
                   <div class="insp-title">잠금 보호 핵심 안전 규칙 (해제 불가)</div>
-                  <div class="settings-row" data-sl-item-id="policy:shadow-invariant">
+                  <div class="settings-row" data-sl-item-id="policy:shadow-invariant" data-fdai-nav-row="1" tabindex="0">
                     <div><strong>신규 자동화 시범 관찰(Shadow) 모드 시작</strong><div class="wb-item-sub">심사 게이트를 통과하기 전까지 신규 기능은 실제 인프라를 바꾸지 않고 제안만 기록합니다.</div></div>
                     <span class="cs-status-inline tone-live" data-ut-title="시범 관찰 시작 규칙" data-ut-body="신규 자동화 기능은 승격 심사를 통과하기 전까지 시범 관찰(Shadow) 모드로만 동작해 실제 변경을 막습니다." data-ut-tone="live"><span class="cs-dot"></span>고정 보호</span>
                   </div>
-                  <div class="settings-row" data-sl-item-id="policy:no-zero-invariant">
+                  <div class="settings-row" data-sl-item-id="policy:no-zero-invariant" data-fdai-nav-row="1" tabindex="0">
                     <div><strong>미수집 지표 0 대체 금지 · 무응답 자동 거부</strong><div class="wb-item-sub">수집 실패 값은 미수집으로 분리하고, 승인 시간이 지나 응답이 없으면 항상 자동 거부합니다.</div></div>
                     <span class="cs-status-inline tone-live" data-ut-title="침묵 자동 거부 · 미수집 분리" data-ut-body="승인 요청이 만료되면 자동으로 거부 처리되며, 수집되지 않은 지표는 0으로 꾸미지 않고 미수집으로 표시합니다." data-ut-tone="live"><span class="cs-dot"></span>고정 보호</span>
                   </div>
                 </div>
                 <div class="settings-group">
                   <div class="insp-title">조정 가능한 실행 · 위험 한도 정책</div>
-                  <div class="settings-row" data-sl-item-id="policy:autonomy-profile">
+                  <div class="settings-row" data-sl-item-id="policy:autonomy-profile" data-fdai-nav-row="1" tabindex="0">
                     <div><strong>자율성 프로필 (고영향 변경)</strong><div class="wb-item-sub">변경 시 조치를 제안만 할지, 단일·다중 승인 후 실행할지 전체 제어 방식이 바뀝니다.</div></div>
                     <select class="cs-select" id="slAutonomyProfile" aria-label="자율성 프로필" data-sl-control data-high-impact="true" data-initial-value="multi-operator-shadow">
                       <option value="multi-operator-shadow" selected>다중 운영자 · 시범 관찰 기본</option>
@@ -62,11 +62,11 @@
                   </div>
                   <div class="settings-row" data-sl-item-id="policy:turn-budget">
                     <div><strong>조사 에이전트 단일 턴 최대 예산 (초)</strong><div class="wb-item-sub" id="slTurnBudgetHint">환경 기본값: 30초 · 허용 범위 10~300초</div></div>
-                    <input type="number" class="cs-input" id="slTurnBudget" min="10" max="300" value="60" style="min-width:100px;width:100px" aria-label="조사 턴 예산 초" aria-describedby="slTurnBudgetHint" aria-invalid="false" data-sl-control data-initial-value="60">
+                    <input type="number" class="cs-input" id="slTurnBudget" maxlength="3" min="10" max="300" value="60" style="min-width:100px;width:100px" aria-label="조사 턴 예산 초" aria-describedby="slTurnBudgetHint" aria-invalid="false" data-sl-control data-initial-value="60">
                   </div>
                   <div class="settings-row" data-sl-item-id="policy:batch-concurrency">
                     <div><strong>배치 동시 실행 상한</strong><div class="wb-item-sub" id="slBatchConcHint">환경 기본값: 2 · 폭주 방지를 위한 동시성 제한 (1~4)</div></div>
-                    <input type="number" class="cs-input" id="slBatchConcurrency" min="1" max="4" value="2" style="min-width:100px;width:100px" aria-label="배치 동시 실행 상한" aria-describedby="slBatchConcHint" aria-invalid="false" data-sl-control data-initial-value="2">
+                    <input type="number" class="cs-input" id="slBatchConcurrency" maxlength="2" min="1" max="4" value="2" style="min-width:100px;width:100px" aria-label="배치 동시 실행 상한" aria-describedby="slBatchConcHint" aria-invalid="false" data-sl-control data-initial-value="2">
                   </div>
                   <details class="cs-disclosure" id="slRuntimeJsonDisclosure" data-sl-item-id="policy:availability-policy" style="margin-top:4px">
                     <summary><span>고급 · 리소스 가용성 탐지 정책 (JSON)</span><span class="disc-meta" id="slJsonStatus">JSON 구문 유효 · 정적 안전 규칙 검증 통과</span></summary>

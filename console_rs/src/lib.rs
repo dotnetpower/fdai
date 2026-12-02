@@ -577,6 +577,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v4/console/capabilities", get(api_console_capabilities))
         .route("/api/v4/console/routes", get(api_console_routes))
         .route("/api/v4/console/changelog", get(api_console_changelog))
+        .route("/api/v4/console/shortcuts", get(api_console_shortcuts))
+        .route("/api/v4/console/design-tokens", get(api_console_design_tokens))
         .route("/api/v4/live/pulse", get(api_live_pulse_stream))
         // Legacy mockup path redirects so zero links ever 404
         .route("/mockup-overview.html", get(|| async { Redirect::temporary("/overview") }))
@@ -821,6 +823,8 @@ async fn api_console_capabilities(State(state): State<AppState>) -> Response {
                 "capabilities": "/api/v4/console/capabilities",
                 "routes": "/api/v4/console/routes",
                 "changelog": "/api/v4/console/changelog",
+                "shortcuts": "/api/v4/console/shortcuts",
+                "design_tokens": "/api/v4/console/design-tokens",
                 "live_pulse": "/api/v4/live/pulse"
             },
             "security_headers": [
@@ -831,7 +835,7 @@ async fn api_console_capabilities(State(state): State<AppState>) -> Response {
                 "permissions-policy: camera=(), microphone=(), geolocation=()"
             ],
             "features": [
-                "command-palette-actions-27",
+                "command-palette-actions-32",
                 "saved-views",
                 "column-picker",
                 "secret-redacted-json-jsonl-export",
@@ -853,7 +857,16 @@ async fn api_console_capabilities(State(state): State<AppState>) -> Response {
                 "on-call-war-room",
                 "runbook-checklist",
                 "storage-doctor",
-                "clipboard-history-redacted"
+                "clipboard-history-redacted",
+                "keyboard-table-nav-jk",
+                "two-stroke-domain-chords",
+                "smart-relative-time",
+                "offline-connection-guard",
+                "sr-live-announcer",
+                "recent-panels-mru",
+                "scroll-progress-indicator",
+                "shortcuts-catalog-api",
+                "design-tokens-api"
             ]
         })),
     )
@@ -869,8 +882,8 @@ async fn api_console_changelog() -> Response {
         ],
         Json(json!({
             "service": "fdai-console-v4",
-            "latest_wave": 7,
-            "total_verified_upgrades": 760,
+            "latest_wave": 8,
+            "total_verified_upgrades": 880,
             "waves": [
                 { "wave": 1, "items": 112, "focus": "Core UX, >=12px, solid hairlines, shortcuts, safe CSV, Permissions-Policy" },
                 { "wave": 2, "items": 108, "focus": "Diagnostics console, API latency p50, secret-redacted JSON copy, density, pin bookmarks" },
@@ -878,15 +891,89 @@ async fn api_console_changelog() -> Response {
                 { "wave": 4, "items": 108, "focus": "Universal search API, dedup Notification Center, font scale, JSONL & Executive Brief" },
                 { "wave": 5, "items": 108, "focus": "Capabilities API, workspace backup/restore, Operator Scratchpad, Focus Mode, perf" },
                 { "wave": 6, "items": 108, "focus": "Routes catalog API (66/66), BroadcastChannel multi-tab sync, Shift Handover, KST/UTC, AAA contrast" },
-                { "wave": 7, "items": 108, "focus": "Changelog API, On-Call War Room bar, Runbook Checklist, Storage Doctor, Clipboard History, 66/66 Playwright E2E" }
+                { "wave": 7, "items": 108, "focus": "Changelog API, On-Call War Room bar, Runbook Checklist, Storage Doctor, Clipboard History, 66/66 Playwright E2E" },
+                { "wave": 8, "items": 120, "focus": "Perfection & Elegance Suite: keyboard table nav (j/k), g+key domain chords, smart relative time, offline connection guard, SR live announcer, shortcuts & design-tokens APIs, 8-domain plain-Korean & accessibility polish" }
             ],
             "security_guarantees": [
                 "zero_non_test_unwrap",
                 "zero_inline_onclick",
                 "zero_open_redirect_saved_views",
                 "csv_formula_injection_defense",
-                "secret_redacted_exports_and_clipboard"
+                "secret_redacted_exports_and_clipboard",
+                "zero_malformed_thead_tags"
             ]
+        })),
+    )
+        .into_response()
+}
+
+async fn api_console_shortcuts() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(json!({
+            "service": "fdai-console-v4",
+            "version": "v4-wave8",
+            "global_shortcuts": [
+                { "keys": "Ctrl+K", "action": "command_palette", "label": "명령 팔레트 열기 (32개 액션)" },
+                { "keys": "Ctrl+Shift+N", "action": "notification_center", "label": "통합 알림 센터" },
+                { "keys": "Ctrl+Shift+H", "action": "shift_handover", "label": "교대근무 핸드오버 패키지" },
+                { "keys": "Ctrl+Shift+S", "action": "scratchpad", "label": "운영자 빠른 메모장" },
+                { "keys": "Ctrl+Shift+F", "action": "focus_mode", "label": "집중 · 프레젠테이션 모드" },
+                { "keys": "Ctrl+Shift+W", "action": "war_room", "label": "온콜 워룸 상단 바" },
+                { "keys": "Ctrl+Shift+L", "action": "runbook_checklist", "label": "운영 체크리스트" },
+                { "keys": "Ctrl+Shift+T", "action": "timezone_toggle", "label": "표시 시간대 전환 (KST/UTC)" }
+            ],
+            "table_navigation": [
+                { "keys": "j", "action": "next_row", "label": "다음 테이블 행 포커스" },
+                { "keys": "k", "action": "prev_row", "label": "이전 테이블 행 포커스" },
+                { "keys": "Enter", "action": "open_row_detail", "label": "포커스된 행 상세 열기" },
+                { "keys": "Escape", "action": "clear_row_focus", "label": "행 포커스 해제" }
+            ],
+            "domain_chords": [
+                { "chord": "g o", "domain": "overview", "path": "/overview/dashboard" },
+                { "chord": "g p", "domain": "operations", "path": "/operations/live" },
+                { "chord": "g a", "domain": "agents", "path": "/agents" },
+                { "chord": "g g", "domain": "governance", "path": "/governance/rules" },
+                { "chord": "g e", "domain": "evidence", "path": "/evidence/audit" },
+                { "chord": "g c", "domain": "chat", "path": "/chat" },
+                { "chord": "g l", "domain": "labs", "path": "/labs" },
+                { "chord": "g s", "domain": "settings", "path": "/settings/general" }
+            ]
+        })),
+    )
+        .into_response()
+}
+
+async fn api_console_design_tokens(State(state): State<AppState>) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(json!({
+            "service": "fdai-console-v4",
+            "design_system": "calm-slate",
+            "api_version": "v4-wave8",
+            "min_font_size_px": 12,
+            "themes": ["light", "dark", "system"],
+            "contrast_modes": ["standard", "high"],
+            "domains_registered": 8,
+            "total_panels": domains::all_panel_ids().len(),
+            "enabled_panels": state.stencil.enabled_panels.len(),
+            "visual_invariants": {
+                "zero_colored_left_or_top_accent_bars": true,
+                "zero_dashed_borders": true,
+                "transparent_agent_chat_replies": true,
+                "neutral_user_chat_fill": true,
+                "tabular_numeric_alignment": true,
+                "reduced_motion_honored": true,
+                "print_layout_optimized": true
+            }
         })),
     )
         .into_response()
@@ -1352,8 +1439,9 @@ mod tests {
         );
         let bytes = resp.into_body().collect().await?.to_bytes();
         let val: serde_json::Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(val["latest_wave"], 7);
-        assert_eq!(val["waves"].as_array().map(|a| a.len()), Some(7));
+        assert_eq!(val["latest_wave"], 8);
+        assert_eq!(val["total_verified_upgrades"], 880);
+        assert_eq!(val["waves"].as_array().map(|a| a.len()), Some(8));
         Ok(())
     }
 
@@ -1776,6 +1864,56 @@ mod tests {
         let body5 = String::from_utf8(resp5.into_body().collect().await?.to_bytes().to_vec())?;
         assert!(body5.starts_with("Bearer eyJ"), "expected signed HS256 JWT, got: {body5}");
         assert_eq!(body5.split('.').count(), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+
+        let sc_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/v4/console/shortcuts").body(Body::empty())?)
+            .await?;
+        assert_eq!(sc_resp.status(), StatusCode::OK);
+        assert_eq!(
+            sc_resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let sc_val: serde_json::Value =
+            serde_json::from_slice(&sc_resp.into_body().collect().await?.to_bytes())?;
+        assert_eq!(sc_val["version"], "v4-wave8");
+        assert_eq!(sc_val["domain_chords"].as_array().map(|a| a.len()), Some(8));
+        assert_eq!(sc_val["table_navigation"].as_array().map(|a| a.len()), Some(4));
+
+        let dt_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/v4/console/design-tokens").body(Body::empty())?)
+            .await?;
+        assert_eq!(dt_resp.status(), StatusCode::OK);
+        let dt_val: serde_json::Value =
+            serde_json::from_slice(&dt_resp.into_body().collect().await?.to_bytes())?;
+        assert_eq!(dt_val["design_system"], "calm-slate");
+        assert_eq!(dt_val["api_version"], "v4-wave8");
+        assert_eq!(dt_val["min_font_size_px"], 12);
+        assert_eq!(dt_val["visual_invariants"]["zero_colored_left_or_top_accent_bars"], true);
+        assert_eq!(dt_val["visual_invariants"]["zero_dashed_borders"], true);
+
+        let cap_resp = app
+            .oneshot(Request::builder().uri("/api/v4/console/capabilities").body(Body::empty())?)
+            .await?;
+        assert_eq!(cap_resp.status(), StatusCode::OK);
+        let cap_val: serde_json::Value =
+            serde_json::from_slice(&cap_resp.into_body().collect().await?.to_bytes())?;
+        let feats = cap_val["features"]
+            .as_array()
+            .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        assert!(feats.contains(&"command-palette-actions-32"));
+        assert!(feats.contains(&"keyboard-table-nav-jk"));
+        assert!(feats.contains(&"two-stroke-domain-chords"));
+        assert!(feats.contains(&"shortcuts-catalog-api"));
+        assert!(feats.contains(&"design-tokens-api"));
         Ok(())
     }
 }

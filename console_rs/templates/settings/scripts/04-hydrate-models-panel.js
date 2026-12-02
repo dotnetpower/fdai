@@ -139,13 +139,13 @@
             tr.setAttribute("data-sl-item-aliases", [cap.name, cap.family].filter(Boolean).join("\n"));
             tr.tabIndex = 0;
             const u = usageByCap.get(cap.name);
-            const tierKo = cap.tier === "T1" ? "T1 경량" : (cap.tier === "T2" ? "T2 심층" : String(cap.tier || "—"));
-            const tpmTxt = cap.capacity_tpm ? `${Math.round(cap.capacity_tpm / 1000)}K TPM` : "—";
+            const tierKo = cap.tier === "T1" ? "T1 경량" : (cap.tier === "T2" ? "T2 심층" : String(cap.tier || "-"));
+            const tpmTxt = cap.capacity_tpm ? `${Math.round(cap.capacity_tpm / 1000)}K TPM` : "-";
             const usageTxt = u ? `${u.calls}회 · $${u.total_cost_usd}` : "호출 이력 없음";
             const cells = [
               [String(cap.family || capKey), "cell-strong"],
               [`${cap.publisher || "미측정"} · ${tierKo}`, "cell-muted"],
-              [`${cap.sku || "—"} · ${tpmTxt}`, "cell-mono"],
+              [`${cap.sku || "-"} · ${tpmTxt}`, "cell-mono"],
               [usageTxt, "cell-mono"],
               [roleKo, ""]
             ];
@@ -203,7 +203,7 @@
             if (actTools.childElementCount === 0) {
               const dash = document.createElement("span");
               dash.className = "cell-muted";
-              dash.textContent = "—";
+              dash.textContent = "-";
               tdAct.appendChild(dash);
             } else {
               tdAct.appendChild(actTools);
@@ -222,17 +222,17 @@
                 : " 아직 기록된 호출 이력이 없습니다."),
               facts: [
                 ["공급자 · 계층", `${cap.publisher || "미측정"} · ${tierKo}`],
-                ["할당량 (SKU)", `${cap.sku || "—"} · ${tpmTxt}`],
+                ["할당량 (SKU)", `${cap.sku || "-"} · ${tpmTxt}`],
                 ["실측 호출 · 비용", usageTxt],
                 ["선택 방식", cap.selection_mode === "pinned" ? "고정 바인딩" : String(cap.selection_mode || "자동")],
                 ["최근 사용 시각", u?.last_used ? slHumanize.ts(u.last_used) : "기록 없음"]
               ],
               techFacts: [
                 ["원본 기능 키", capKey],
-                ["모델 패밀리", String(cap.family || "—")],
-                ["모델 버전", String(cap.version || "—")],
-                ["호출 정책", String(cap.invocation || "—")],
-                ["프롬프트/완료 토큰", u ? `${u.prompt_tokens ?? 0} / ${u.completion_tokens ?? 0}` : "—"]
+                ["모델 패밀리", String(cap.family || "-")],
+                ["모델 버전", String(cap.version || "-")],
+                ["호출 정책", String(cap.invocation || "-")],
+                ["프롬프트/완료 토큰", u ? `${u.prompt_tokens ?? 0} / ${u.completion_tokens ?? 0}` : "-"]
               ],
               footerLinks: [
                 { href: buildCrossPanelUrl("llm-cost", capKey), label: "AI 모델 비용 현황 보기 →" }
@@ -373,6 +373,7 @@
             tr.className = "sl-selectable";
             tr.setAttribute("data-iam-role", role);
             tr.setAttribute("data-sl-item-id", itemId);
+            tr.setAttribute("data-fdai-nav-row", "1");
             tr.tabIndex = 0;
 
             const tdUser = document.createElement("td");
@@ -400,7 +401,7 @@
               subtitle: `사용자 · 권한 (IAM) · ${kindLabel}`,
               badgeText: `${roleKo} (${role})`,
               badgeTone: role === "Owner" ? "human" : "live",
-              body: `${dispName} 주체에 ${roleKo}(${role}) 역할이 할당되어 있습니다. 사유: ${u.justification || "—"}`,
+              body: `${dispName} 주체에 ${roleKo}(${role}) 역할이 할당되어 있습니다. 사유: ${u.justification || "-"}`,
               facts: [
                 ["주체 유형", kindLabel],
                 ["부여 역할", `${roleKo} (${role})`],
@@ -427,6 +428,7 @@
             tr.className = "sl-selectable";
             tr.setAttribute("data-iam-role", role);
             tr.setAttribute("data-sl-item-id", itemId);
+            tr.setAttribute("data-fdai-nav-row", "1");
             tr.tabIndex = 0;
             const tdActor = document.createElement("td");
             tdActor.className = "cell-strong";
@@ -464,7 +466,7 @@
               techFacts: [
                 ["원본 주체 식별자", rawActor],
                 ["원본 역할 코드", role],
-                ["최근 관측 ISO", String(a.last_seen || "—")]
+                ["최근 관측 ISO", String(a.last_seen || "-")]
               ],
               footerLinks: [
                 { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 보기 →" }
@@ -499,6 +501,7 @@
           const tr = document.createElement("tr");
           tr.className = "sl-selectable";
           tr.setAttribute("data-sl-item-id", itemId);
+          tr.setAttribute("data-fdai-nav-row", "1");
           tr.tabIndex = 0;
           const tdAg = document.createElement("td");
           tdAg.className = "cell-strong";
@@ -515,7 +518,7 @@
           const tdCov = document.createElement("td");
           const covBadge = document.createElement("span");
           const tone = cov === "covered" ? "live" : (cov === "single-point" ? "sre" : "neutral");
-          const lbl = cov === "covered" ? "✓ 충분" : (cov === "single-point" ? "! 단일 담당" : "— 미배정");
+          const lbl = cov === "covered" ? "✓ 충분" : (cov === "single-point" ? "! 단일 담당" : "- 미배정");
           covBadge.className = `cs-status-inline tone-${tone}`;
           const dot = document.createElement("span");
           dot.className = "cs-dot";
@@ -551,7 +554,7 @@
       }
       if (d.assignment_readiness) {
         const rd = d.assignment_readiness;
-        setTxt("slIamStewardReadiness", `모드: ${rd.mode || "shadow"} · 리비전 #${rd.revision ?? "—"} · 케이스 ${rd.cases_total ?? 0}건`);
+        setTxt("slIamStewardReadiness", `모드: ${rd.mode || "shadow"} · 리비전 #${rd.revision ?? "-"} · 케이스 ${rd.cases_total ?? 0}건`);
       }
 
       const inboxTitle = document.getElementById("slIamInboxTitle");
@@ -601,7 +604,7 @@
             st.textContent = `${slHumanize.role(reqRole)} (${reqRole}) 권한 요청 · ${reqId}`;
             const sub = document.createElement("div");
             sub.className = "wb-item-sub";
-            sub.textContent = `대상: ${slHumanize.actor(req.target_subject_id)} · 요청자: ${slHumanize.actor(req.requester_subject_id)} · 범위: ${slHumanize.scopeLabel(req.scope || "subscription")} · 사유: ${req.reason || "—"}`;
+            sub.textContent = `대상: ${slHumanize.actor(req.target_subject_id)} · 요청자: ${slHumanize.actor(req.requester_subject_id)} · 범위: ${slHumanize.scopeLabel(req.scope || "subscription")} · 사유: ${req.reason || "-"}`;
             info.append(st, sub);
             const b = document.createElement("span");
             b.className = isSelfOwned ? "cs-badge tone-sec" : "cs-badge tone-human";
@@ -670,8 +673,8 @@
               ],
               techFacts: [
                 ["요청 식별자", reqId],
-                ["원본 대상 키", String(req.target_subject_id || "—")],
-                ["원본 요청자 키", String(req.requester_subject_id || "—")]
+                ["원본 대상 키", String(req.target_subject_id || "-")],
+                ["원본 요청자 키", String(req.requester_subject_id || "-")]
               ]
             });
           });
@@ -690,7 +693,7 @@
             st.textContent = `${dec.decision === "approve" ? "권한 승인 제안 기록" : "권한 요청 반려 기록"} · ${reqId}`;
             const sub = document.createElement("div");
             sub.className = "wb-item-sub";
-            sub.textContent = `검토자: ${slHumanize.actor(dec.actor_subject_id)} · 시각: ${slHumanize.ts(rec.recorded_at)} · 사유: ${dec.reason || "—"}`;
+            sub.textContent = `검토자: ${slHumanize.actor(dec.actor_subject_id)} · 시각: ${slHumanize.ts(rec.recorded_at)} · 사유: ${dec.reason || "-"}`;
             info.append(st, sub);
             const b = document.createElement("span");
             b.className = "cs-status-inline";
@@ -712,8 +715,8 @@
               ],
               techFacts: [
                 ["요청 식별자", reqId],
-                ["저장 키", String(rec.key || "—")],
-                ["원본 기록 ISO", String(rec.recorded_at || "—")]
+                ["저장 키", String(rec.key || "-")],
+                ["원본 기록 ISO", String(rec.recorded_at || "-")]
               ]
             });
           });
@@ -866,7 +869,7 @@
           evRow.textContent = `근거: ${String(lp.evidence || "PostgreSQL 실측")}`;
           const scopeRow = document.createElement("div");
           scopeRow.className = "wb-item-sub";
-          scopeRow.textContent = `관측 범위: ${String(lp.scope || "—")}`;
+          scopeRow.textContent = `관측 범위: ${String(lp.scope || "-")}`;
           const badgeRow = document.createElement("div");
           badgeRow.className = "toolbar-inline";
           const b1 = document.createElement("span");
@@ -1058,10 +1061,10 @@
               ],
               techFacts: [
                 ["원본 정책 식별자", polId],
-                ["원본 패밀리 키", String(p.fact_family || "—")],
-                ["원본 아카이브 코드", String(p.archive_class || "—")],
-                ["원본 삭제 코드", String(p.deletion_method || "—")],
-                ["핫/웜 보존(초)", `${p.hot_retention_seconds ?? "—"} / ${p.warm_retention_seconds ?? "—"}`]
+                ["원본 패밀리 키", String(p.fact_family || "-")],
+                ["원본 아카이브 코드", String(p.archive_class || "-")],
+                ["원본 삭제 코드", String(p.deletion_method || "-")],
+                ["핫/웜 보존(초)", `${p.hot_retention_seconds ?? "-"} / ${p.warm_retention_seconds ?? "-"}`]
               ]
             });
           });
@@ -1161,7 +1164,7 @@
               ],
               techFacts: [
                 ["메모 식별자", memId],
-                ["원본 범위 키", String(it.scope_ref || "—")],
+                ["원본 범위 키", String(it.scope_ref || "-")],
                 ["출처 테이블", String(it.source_table || "operator_memory")]
               ]
             });
@@ -1232,7 +1235,7 @@
                   ["최근 갱신 시각", updatedKo]
                 ],
                 techFacts: [
-                  ["온톨로지 리소스 ID", String(sc.resource_id || "—")],
+                  ["온톨로지 리소스 ID", String(sc.resource_id || "-")],
                   ["객체 유형", String(sc.object_type || "Resource")],
                   ["리비전", String(sc.revision ?? 0)]
                 ],

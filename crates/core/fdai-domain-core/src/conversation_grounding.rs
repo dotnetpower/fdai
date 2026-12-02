@@ -1465,6 +1465,58 @@ fn is_concrete_instance_identifier(tok: &str) -> bool {
         return false;
     }
     let low = t.to_ascii_lowercase();
+    // Ignore ordinary English numeric-hyphenated durations/counts/ordinals like `7-day`, `30-day`,
+    // `24-hour`, `2-week`, `1-month`, `3-hop`, `2-step`, `3-tier`, `0-shot`, `24-hr`.
+    if let Some((num_part, unit_part)) = low.split_once('-') {
+        if !num_part.is_empty()
+            && num_part.bytes().all(|b| b.is_ascii_digit())
+            && matches!(
+                unit_part,
+                "day"
+                    | "days"
+                    | "week"
+                    | "weeks"
+                    | "month"
+                    | "months"
+                    | "year"
+                    | "years"
+                    | "hour"
+                    | "hours"
+                    | "hr"
+                    | "hrs"
+                    | "min"
+                    | "mins"
+                    | "minute"
+                    | "minutes"
+                    | "sec"
+                    | "secs"
+                    | "second"
+                    | "seconds"
+                    | "hop"
+                    | "hops"
+                    | "step"
+                    | "steps"
+                    | "tier"
+                    | "tiers"
+                    | "way"
+                    | "fold"
+                    | "part"
+                    | "level"
+                    | "phase"
+                    | "stage"
+                    | "turn"
+                    | "turns"
+                    | "shot"
+                    | "node"
+                    | "nodes"
+                    | "item"
+                    | "items"
+                    | "match"
+            )
+        {
+            return false;
+        }
+    }
     let ascii_id = t
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
@@ -2174,9 +2226,14 @@ mod tests {
             "observed_fact",
             false,
             &[String::from("aks-fdai-dev-wus3")],
-            "`aks-fdai-dev-wus3`의 `step-1`, `tier-2`, `phase-1`, `err-500`, `rc-1`, `beta-2` 항목을 검토하세요.",
+            "`aks-fdai-dev-wus3`의 `step-1`, `tier-2`, `phase-1`, `err-500`, `rc-1`, `beta-2`, 7-day, 30-day, 24-hour, 3-hop 항목을 검토하세요.",
         );
-        assert!(prose_ok.passed, "prose tokens must not false-positive: {:?}", prose_ok.violations);
+        assert!(prose_ok.passed, "prose/duration tokens must not false-positive: {:?}", prose_ok.violations);
+        assert!(!is_concrete_instance_identifier("7-day"));
+        assert!(!is_concrete_instance_identifier("30-day"));
+        assert!(!is_concrete_instance_identifier("24-hour"));
+        assert!(!is_concrete_instance_identifier("3-hop"));
+        assert!(is_concrete_instance_identifier("rg-vm-wus2"));
         let en_fc = build_fail_closed_evidence_answer_localized(
             EpistemicMode::ObservedFact,
             None,

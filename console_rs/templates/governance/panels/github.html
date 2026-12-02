@@ -5,7 +5,7 @@
     <button type="button" class="stat-pill" data-drawer-title="GitHub 연동 · 24h 런북 인용" data-drawer-meta="도메인: governance · 상태: 근거 링크 첨부" data-drawer-facts="항목|24h 런북 인용;현재 값|28회;최다 인용|aks-oomkill.md (14회);증적|커밋 SHA 보존" data-drawer-body="장애 분석과 AI 채팅 답변에서 GitHub 런북이 28회 인용되었습니다."><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">24h 런북 인용</span><span class="stat-pill-v">28회</span></button>
     <button type="button" class="stat-pill" data-drawer-title="GitHub 연동 · 쓰기 권한" data-drawer-meta="도메인: governance · 상태: 조회 전용 / PR 전용" data-drawer-facts="항목|직접 푸시 권한;현재 값|차단;상태|조회 전용;설명|직접 푸시 불가;보조|보호됨" data-drawer-body="지식 커넥터 토큰에는 읽기 권한만 부여되어 저장소 직접 수정이 불가능합니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">직접 쓰기 권한</span><span class="stat-pill-v">차단</span></button>
   </div>
-  <section class="cs-connector-empty" id="githubEmptyOnboarding" hidden aria-label="GitHub 연동 미연결 안내">
+  <section class="cs-connector-empty fdai-empty-elegant" id="githubEmptyOnboarding" hidden aria-label="GitHub 연동 미연결 안내">
     <div class="card-head" style="margin:0">
       <div>
         <h3 class="card-title">GitHub 저장소 연동 · 미연결 상태</h3>
@@ -44,17 +44,17 @@
         <button type="button" class="wb-item is-active" data-wb-item data-wb-title="org/ops-runbooks" data-wb-sub="GitHub App (읽기 전용) · main@8f3a1c9 · 19:35:00" data-wb-body="운영 런북 92건 동기화 완료 · 최근 24시간 장애 분석 19회 인용 (주요 문서: aks-oomkill.md, pg-pool-tuning.md, kv-cert-rotate.md)" data-wb-tone="live" data-wb-status="동기화 완료" data-wb-time="19:35:00" data-wb-ai="커밋 8f3a1c9 · README 다이제스트 검증 일치">
           <div class="wb-item-top"><span>org/ops-runbooks</span></div>
           <div class="wb-item-sub">main@8f3a1c9 · 런북 92건 · 24h 인용 19회</div>
-          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><span class="cell-mono">19:35:00</span></div>
+          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><time class="cell-mono" data-fdai-reltime="19:35:00">19:35:00</time></div>
         </button>
         <button type="button" class="wb-item" data-wb-item data-wb-title="org/infra-terraform" data-wb-sub="GitHub App (읽기 전용) · main@2d9e0a1 · 19:22:00" data-wb-body="Azure Landing Zone 및 VNet/NSG IaC 기준선 58건 연동 · 구성 드리프트 대조에 6회 인용" data-wb-tone="live" data-wb-status="동기화 완료" data-wb-time="19:22:00" data-wb-ai="커밋 2d9e0a1 · 기준선 해시 검증 완료">
           <div class="wb-item-top"><span>org/infra-terraform</span></div>
           <div class="wb-item-sub">main@2d9e0a1 · IaC 기준선 58건 · 인용 6회</div>
-          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><span class="cell-mono">19:22:00</span></div>
+          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><time class="cell-mono" data-fdai-reltime="19:22:00">19:22:00</time></div>
         </button>
         <button type="button" class="wb-item" data-wb-item data-wb-title="org/sec-policies-rego" data-wb-sub="GitHub App (읽기 전용) · main@c41b7e0 · 18:50:00" data-wb-body="MCSB 보안 정책 및 예외 만료 규칙 문서 34건 동기화 · 보안 검토 3회 인용" data-wb-tone="live" data-wb-status="동기화 완료" data-wb-time="18:50:00" data-wb-ai="커밋 c41b7e0 · 정책 출처 검증 일치">
           <div class="wb-item-top"><span>org/sec-policies-rego</span></div>
           <div class="wb-item-sub">main@c41b7e0 · 보안 문서 34건 · 인용 3회</div>
-          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><span class="cell-mono">18:50:00</span></div>
+          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><time class="cell-mono" data-fdai-reltime="18:50:00">18:50:00</time></div>
         </button>
       </div>
     </div>
@@ -77,9 +77,9 @@
         <div class="insp-card">
           <div class="insp-title">최근 인용된 런북 파일</div>
           <ul class="gov-timeline-list">
-            <li class="gov-timeline-item"><strong>runbooks/aks-oomkill.md</strong><span class="cell-muted">24h 14회 인용 · 연결: prod-aks-02 · RULE-SRE-014</span></li>
-            <li class="gov-timeline-item"><strong>runbooks/pg-pool-tuning.md</strong><span class="cell-muted">24h 9회 인용 · 연결: pg-orders-kr · RULE-SRE-022</span></li>
-            <li class="gov-timeline-item"><strong>runbooks/kv-firewall-revoke.md</strong><span class="cell-muted">24h 5회 인용 · 연결: kv-prod-kr · RULE-SEC-008</span></li>
+            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/aks-oomkill.md" aria-label="runbooks/aks-oomkill.md 경로 복사">runbooks/aks-oomkill.md</button><span class="cell-muted">24h 14회 인용 · 연결: prod-aks-02 · RULE-SRE-014</span></li>
+            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/pg-pool-tuning.md" aria-label="runbooks/pg-pool-tuning.md 경로 복사">runbooks/pg-pool-tuning.md</button><span class="cell-muted">24h 9회 인용 · 연결: pg-orders-kr · RULE-SRE-022</span></li>
+            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/kv-firewall-revoke.md" aria-label="runbooks/kv-firewall-revoke.md 경로 복사">runbooks/kv-firewall-revoke.md</button><span class="cell-muted">24h 5회 인용 · 연결: kv-prod-kr · RULE-SEC-008</span></li>
           </ul>
         </div>
         <div class="insp-card">

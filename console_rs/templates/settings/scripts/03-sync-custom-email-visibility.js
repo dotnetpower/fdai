@@ -42,7 +42,7 @@
       const pyCnt = document.getElementById("slDiagPythonCount");
       if (pyCnt) pyCnt.textContent = "미수집";
       const tsEl = document.getElementById("slDiagTimestamp");
-      if (tsEl) tsEl.textContent = "—";
+      if (tsEl) tsEl.textContent = "-";
       const diagPulse = document.getElementById("slDiagLivePulse");
       if (diagPulse) diagPulse.textContent = reasonText || "미연결";
       document.querySelectorAll("#slDiagServiceTable tr[data-diag-service]").forEach((tr) => {
@@ -51,10 +51,10 @@
         const rssCell = tr.querySelector("[data-diag-rss]");
         const upCell = tr.querySelector("[data-diag-uptime]");
         const statusCell = tr.querySelector("[data-diag-status]");
-        if (httpCell) httpCell.textContent = "—";
-        if (p95Cell) p95Cell.textContent = "—";
-        if (rssCell) rssCell.textContent = "—";
-        if (upCell) upCell.textContent = "—";
+        if (httpCell) httpCell.textContent = "-";
+        if (p95Cell) p95Cell.textContent = "-";
+        if (rssCell) rssCell.textContent = "-";
+        if (upCell) upCell.textContent = "-";
         renderStatusBadge(
           statusCell,
           "neutral",
@@ -205,27 +205,27 @@
               track.appendChild(fill);
               p95Cell.replaceChildren(document.createTextNode(`${svc.latency_ms} ms`), track);
             }
-            if (rssCell) rssCell.textContent = svc.rss_mb != null ? `${svc.rss_mb} MB` : "—";
-            if (upCell) upCell.textContent = svc.uptime ? String(svc.uptime) : "—";
+            if (rssCell) rssCell.textContent = svc.rss_mb != null ? `${svc.rss_mb} MB` : "-";
+            if (upCell) upCell.textContent = svc.uptime ? String(svc.uptime) : "-";
             renderStatusBadge(
               statusCell,
               svc.status === "healthy" ? "live" : "sre",
               svc.status === "healthy" ? "✓ 정상" : "! 저하"
             );
           } else {
-            if (httpCell) httpCell.textContent = "—";
+            if (httpCell) httpCell.textContent = "-";
             if (p95Cell) {
               const unmTrack = document.createElement("span");
               unmTrack.className = "sl-mini-track cs-track-unmeasured";
               unmTrack.setAttribute("aria-hidden", "true");
-              p95Cell.replaceChildren(document.createTextNode("—"), unmTrack);
+              p95Cell.replaceChildren(document.createTextNode("-"), unmTrack);
             }
-            if (rssCell) rssCell.textContent = "—";
-            if (upCell) upCell.textContent = "—";
+            if (rssCell) rssCell.textContent = "-";
+            if (upCell) upCell.textContent = "-";
             renderStatusBadge(
               statusCell,
               "neutral",
-              "— 미연결",
+              "- 미연결",
               "미수집 상태",
               "로컬 대상 포트가 비활성 상태입니다. 미도달 서비스를 0ms 또는 정상으로 위장하지 않습니다."
             );
@@ -233,7 +233,7 @@
           slItemRegistry.set(itemId, {
             itemId,
             title: koName,
-            subtitle: `시스템 상태 진단 · 포트 :${svc.port ?? "—"}`,
+            subtitle: `시스템 상태 진단 · 포트 :${svc.port ?? "-"}`,
             badgeText: measured ? (svc.status === "healthy" ? "정상 응답" : "응답 주의") : "미연결 (미측정)",
             badgeTone: measured ? (svc.status === "healthy" ? "live" : "sre") : "neutral",
             body: slHumanize.serviceDesc(svcKey) + (measured
@@ -247,7 +247,7 @@
             ],
             techFacts: [
               ["원본 서비스 식별자", svcKey],
-              ["대상 포트", `:${svc.port ?? "—"}`],
+              ["대상 포트", `:${svc.port ?? "-"}`],
               ["헬스체크 경로", String(svc.healthz_path || "/healthz")],
               ["HTTP 상태 코드", svc.http_status != null ? String(svc.http_status) : "미도달"],
               ["측정 상태 코드", String(svc.measurement_state || "not-measured")]
@@ -308,7 +308,7 @@
             const techFacts = [["인프라 컴포넌트 키", cid], ["측정 상태", String(c.measurement_status || "not-measured")]];
             if (c.tech && typeof c.tech === "object") {
               Object.entries(c.tech).forEach(([k, v]) => {
-                techFacts.push([k, v == null ? "—" : String(v)]);
+                techFacts.push([k, v == null ? "-" : String(v)]);
               });
             }
             slItemRegistry.set(itemId, {
@@ -373,6 +373,10 @@
           offlineBadge.textContent = `부분 실측: 핵심 인프라 ${measuredInfraCnt}/${totalInfraCnt} 연결 · 로컬 서비스 0/6 미기동 (인프라 우선 표시)`;
         }
       }
+      const diagEmptyNotice = document.getElementById("slDiagEmptyNotice");
+      if (diagEmptyNotice) {
+        diagEmptyNotice.hidden = !allSvcsOffline;
+      }
       if (!fromPulse && svcDisc && !String(pendingDeepLinkItemId || "").startsWith("service:")) {
         svcDisc.open = !infraFirst;
       }
@@ -411,7 +415,12 @@
             secrets_included: false,
             dsn_included: false
           };
-      copyTextWithFeedback(ev.currentTarget, JSON.stringify(summary, null, 2), "마스킹된 지원 진단 요약을 클립보드에 복사했습니다 (시크릿·DSN 제외).");
+      const copyMsg = "마스킹된 지원 진단 요약을 클립보드에 복사했습니다 (시크릿·DSN 제외).";
+      copyTextWithFeedback(ev.currentTarget, JSON.stringify(summary, null, 2), copyMsg);
+      window.fdaiAnnounce?.(copyMsg);
+    });
+    document.getElementById("slDiagEmptyCopyBtn")?.addEventListener("click", () => {
+      document.getElementById("slDiagCopyBtn")?.click();
     });
 
     function filterMemory(opts) {
@@ -654,7 +663,7 @@
     // R070: Graceful shared .cs-empty-state presentation for 0-service / 0-webhook / 0-memory edge cases
     function createEmptyNoticeBox(titleText, detailText) {
       const box = document.createElement("div");
-      box.className = "cs-empty-state";
+      box.className = "cs-empty-state fdai-empty-elegant";
       if (titleText) {
         const head = document.createElement("div");
         head.className = "cs-empty-state-head";
@@ -923,7 +932,7 @@
       if (healthyEl) healthyEl.textContent = "미측정";
       setBadgeElement(document.getElementById("slEnvCollectorUnmeasured"), "neutral", "미측정 · 데이터 없음");
       const checkedEl = document.getElementById("slEnvCheckedAt");
-      if (checkedEl) checkedEl.textContent = "—";
+      if (checkedEl) checkedEl.textContent = "-";
       const pulseEl = document.getElementById("slEnvLivePulse");
       if (pulseEl) pulseEl.textContent = "미연결";
       const colTitle = document.getElementById("slCollectorSectionTitle");
@@ -1009,7 +1018,7 @@
       setTxt("slIamHumanAccess", "미수집");
       setTxt("slIamManagedCount", "0명");
       setTxt("slIamPendingSummary", "0건");
-      setTxt("slIamAuditTotal", "—");
+      setTxt("slIamAuditTotal", "-");
       setTxt("slIamUsersTitle", "사용자 · 관측 주체 디렉터리 (미수집)");
       setTxt("slIamUserTableHeadCol3", "범위 · 활동");
       const tbody = document.getElementById("slIamUserTbody");
@@ -1223,7 +1232,7 @@
       }
       const checkedEl = document.getElementById("slEnvCheckedAt");
       if (checkedEl) {
-        checkedEl.textContent = d.checked_at ? slHumanize.ts(d.checked_at) : "—";
+        checkedEl.textContent = d.checked_at ? slHumanize.ts(d.checked_at) : "-";
       }
 
       const listEl = document.getElementById("slCollectorList");
@@ -1312,7 +1321,7 @@
                 ["원본 프로브 키", rawId],
                 ["원본 상태 코드", String(c.probe_status || "not-measured")],
                 ["원본 실패 분류", c.failure_class ? String(c.failure_class) : "없음"],
-                ["원본 관측 ISO", String(c.observed_at || "—")]
+                ["원본 관측 ISO", String(c.observed_at || "-")]
               ],
               footerLinks: [
                 { href: buildCrossPanelUrl("settings-diagnostics", "infra:postgres"), label: "시스템 상태 진단 보기 →" }
@@ -1334,7 +1343,7 @@
         const rows = [
           ["실행 환경", slHumanize.env(d.venue)],
           ["환경 프로필 리비전", d.environment_profile?.revision != null ? `리비전 ${d.environment_profile.revision}` : "미측정"],
-          ["DB 크기 · 활성 연결", d.db_size ? `${d.db_size} · ${d.db_active_connections ?? "—"}개` : "미측정"],
+          ["DB 크기 · 활성 연결", d.db_size ? `${d.db_size} · ${d.db_active_connections ?? "-"}개` : "미측정"],
           ["운영 보존 정책", `${d.retention_policy_count ?? 0}건`],
           ["MCP 카탈로그", d.mcp_catalog?.revision != null ? `리비전 ${d.mcp_catalog.revision}` : "미측정"],
           ["라이선스 상태", d.licensing?.notice && d.licensing.notice !== "none" ? String(d.licensing.notice) : "정상 (특이사항 없음)"]

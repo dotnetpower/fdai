@@ -263,19 +263,37 @@
       vrTier = b.getAttribute("data-vr-tier") || "all";
       vrPage = 1;
       document.querySelectorAll("[data-vr-tier]").forEach((x) => { const on = x === b; x.classList.toggle("is-active", on); x.setAttribute("aria-selected", String(on)); });
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ tier: vrTier === "all" ? null : vrTier });
+      } else if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ tier: vrTier === "all" ? null : vrTier });
+      }
       renderVulnRisk();
+      window.fdaiAnnounce?.(`취약점 등급 필터 적용: ${document.querySelectorAll("#vrTableBody tr[data-vr-id]").length}건 표시`);
     }));
     document.querySelectorAll("[data-vr-exp]").forEach((b) => b.addEventListener("click", () => {
       vrExp = b.getAttribute("data-vr-exp") || "all";
       vrPage = 1;
       document.querySelectorAll("[data-vr-exp]").forEach((x) => x.classList.toggle("is-active", x === b));
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ exp: vrExp === "all" ? null : vrExp });
+      } else if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ exp: vrExp === "all" ? null : vrExp });
+      }
       renderVulnRisk();
+      window.fdaiAnnounce?.(`취약점 노출 필터 적용: ${document.querySelectorAll("#vrTableBody tr[data-vr-id]").length}건 표시`);
     }));
     document.querySelectorAll("[data-vr-conf]").forEach((b) => b.addEventListener("click", () => {
       vrConf = b.getAttribute("data-vr-conf") || "all";
       vrPage = 1;
       document.querySelectorAll("[data-vr-conf]").forEach((x) => x.classList.toggle("is-active", x === b));
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ conf: vrConf === "all" ? null : vrConf });
+      } else if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ conf: vrConf === "all" ? null : vrConf });
+      }
       renderVulnRisk();
+      window.fdaiAnnounce?.(`취약점 신뢰도 필터 적용: ${document.querySelectorAll("#vrTableBody tr[data-vr-id]").length}건 표시`);
     }));
     const vrSearch = document.getElementById("vrSearchInput");
     const vrClear = document.getElementById("vrSearchClear");
@@ -312,7 +330,13 @@
       document.querySelectorAll("[data-vr-tier]").forEach((x) => { const on = x.getAttribute("data-vr-tier") === "all"; x.classList.toggle("is-active", on); x.setAttribute("aria-selected", String(on)); });
       document.querySelectorAll("[data-vr-exp]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-vr-exp") === "all"));
       document.querySelectorAll("[data-vr-conf]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-vr-conf") === "all"));
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ tier: null, exp: null, conf: null, kev: null, q: null });
+      } else if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ tier: null, exp: null, conf: null, kev: null, q: null });
+      }
       renderVulnRisk();
+      window.fdaiAnnounce?.("취약점·위험 예측 필터를 초기화했습니다.");
       showToast("취약점·위험 예측 필터를 초기화했습니다.");
     });
     document.getElementById("vrBriefBtn")?.addEventListener("click", (ev) => {
@@ -521,9 +545,9 @@
         domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", "현재 관측 (After)")),
         mkTechDetails([
           ["항목 키", cur.id],
-          ["원본 규칙", cur.rawRuleRef || "—"],
-          ["원본 리소스", cur.rawResourceRef || "—"],
-          ["사유 코드", cur.rawReasonCode || "—"],
+          ["원본 규칙", cur.rawRuleRef || "-"],
+          ["원본 리소스", cur.rawResourceRef || "-"],
+          ["사유 코드", cur.rawReasonCode || "-"],
         ])
       );
     }
@@ -551,7 +575,15 @@
       if (!rows.length) {
         if (pagerHost) pagerHost.replaceChildren();
         tbody.replaceChildren(
-          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: "최근 7일 실측 기준 또는 선택한 판정 조건에 해당하는 기준선 이탈 항목이 없습니다." }))
+          domEl(
+            "tr",
+            null,
+            domEl(
+              "td",
+              { attrs: { colspan: "5" } },
+              domEl("div", { className: "cs-empty-state ops-wb-empty fdai-empty-elegant" }, domEl("span", { text: "최근 7일 실측 기준 또는 선택한 판정 조건에 해당하는 기준선 이탈 항목이 없습니다 (미수집 0 대체 금지)." }))
+            )
+          )
         );
         renderBaselineInspector(null);
         return;
@@ -789,7 +821,7 @@
       { type: "AKS 클러스터", icon: "/azure-icons/kubernetes-services.svg", pct: 100, count: "14/14", cells: [["정상", "live"], ["정상", "live"], ["정상", "live"], ["정상", "live"], ["검증됨", "live"]], detail: "모든 클러스터 파드 수명주기·메트릭·활동 로그가 정상 수집되고 있습니다." },
       { type: "PostgreSQL", icon: "/azure-icons/postgresql.svg", pct: 83, count: "10/12", cells: [["정상", "live"], ["정상", "live"], ["지연", "sre"], ["정상", "live"], ["해당없음", "neutral"]], detail: "진단 로그 2개 인스턴스(pg-analytics-kr 외 1)가 30분 지연 상태입니다." },
       { type: "Key Vault", icon: "/azure-icons/key-vault.svg", pct: 100, count: "8/8", cells: [["정상", "live"], ["정상", "live"], ["정상", "live"], ["정상", "live"], ["해당없음", "neutral"]], detail: "감사 로그·비밀 접근 규칙 100% 연결 완료." },
-      { type: "Front Door WAF", icon: "/azure-icons/waf-policy.svg", pct: 40, count: "2/5", cells: [["누락", "sec"], ["만료", "sre"], ["미수집", "neutral"], ["부분", "sre"], ["해당없음", "neutral"]], detail: "WAF 메트릭 수집기 미연결 및 진단 설정 누락 3건 — 미수집 상태는 0으로 대체하지 않습니다." },
+      { type: "Front Door WAF", icon: "/azure-icons/waf-policy.svg", pct: 40, count: "2/5", cells: [["누락", "sec"], ["만료", "sre"], ["미수집", "neutral"], ["부분", "sre"], ["해당없음", "neutral"]], detail: "WAF 메트릭 수집기 미연결 및 진단 설정 누락 3건: 미수집 상태는 0으로 대체하지 않습니다." },
     ];
     let detSel = { row: 3, col: "진단 설정" };
     const DET_COLS = ["메트릭", "활동 로그", "진단 설정", "규칙 연결", "복구 검증"];
@@ -1155,7 +1187,7 @@
         const resetBtn = WF_CARDS.length
           ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "필터 초기화", attrs: { "data-no-float-open": "true" }, on: { click: resetWfFilters } })
           : null;
-        sched.replaceChildren(domEl("div", { className: "cs-empty-state ops-wb-empty" }, domEl("span", { text: msg }), resetBtn));
+        sched.replaceChildren(domEl("div", { className: "cs-empty-state ops-wb-empty fdai-empty-elegant" }, domEl("span", { text: msg }), resetBtn));
         return;
       }
       const frag = document.createDocumentFragment();

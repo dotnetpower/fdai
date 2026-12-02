@@ -1136,7 +1136,7 @@
             }
           }
         }
-        // Card 3 sparkline: human/HIL count line from real time_buckets
+        // Card 3 sparkline: human approval count line from real time_buckets
         if (cards[2]) {
           const svg2 = cards[2].querySelector("svg.kpi-spark");
           if (svg2) {

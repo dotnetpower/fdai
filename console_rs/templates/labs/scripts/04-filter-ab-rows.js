@@ -79,8 +79,8 @@
         acc_delta: d.accDelta || "미측정",
         tok_delta: d.tokDelta || "미측정",
         miss_delta: d.missDelta || "미측정",
-        overlap: d.overlap || "—",
-        omissions: d.omissions || "—"
+        overlap: d.overlap || "-",
+        omissions: d.omissions || "-"
       }));
       labExportJsonl(records.length ? records : "#slAbTable", "context-comparisons", ev.currentTarget);
     });
@@ -106,10 +106,10 @@
         "| --- | --- | --- | --- |",
         `| 핵심 근거 정확도 | ${document.getElementById("slAbBaseAcc")?.textContent?.trim() || "미측정"} | ${document.getElementById("slAbCandAcc")?.textContent?.trim() || "미측정"} | ${document.getElementById("slAbKpiAcc")?.textContent?.trim() || "미측정"} |`,
         `| 투입 토큰 수 | ${document.getElementById("slAbBaseTok")?.textContent?.trim() || "미측정"} | ${document.getElementById("slAbCandTok")?.textContent?.trim() || "미측정"} | ${document.getElementById("slAbKpiTok")?.textContent?.trim() || "미측정"} |`,
-        `| 응답 지연 | ${document.getElementById("slAbBaseLat")?.textContent?.trim() || "—"} | ${document.getElementById("slAbCandLat")?.textContent?.trim() || "—"} | — |`,
-        `| 누락 관계 수 | ${document.getElementById("slAbBaseMiss")?.textContent?.trim() || "—"} | ${document.getElementById("slAbCandMiss")?.textContent?.trim() || "—"} | ${document.getElementById("slAbKpiMiss")?.textContent?.trim() || "미측정"} |`,
+        `| 응답 지연 | ${document.getElementById("slAbBaseLat")?.textContent?.trim() || "-"} | ${document.getElementById("slAbCandLat")?.textContent?.trim() || "-"} |: |`,
+        `| 누락 관계 수 | ${document.getElementById("slAbBaseMiss")?.textContent?.trim() || "-"} | ${document.getElementById("slAbCandMiss")?.textContent?.trim() || "-"} | ${document.getElementById("slAbKpiMiss")?.textContent?.trim() || "미측정"} |`,
         "",
-        `- 근거 겹침률: ${document.getElementById("slAbOverlap")?.textContent?.trim() || "—"} · 누락 항목: ${document.getElementById("slAbOmissions")?.textContent?.trim() || "—"}`
+        `- 근거 겹침률: ${document.getElementById("slAbOverlap")?.textContent?.trim() || "-"} · 누락 항목: ${document.getElementById("slAbOmissions")?.textContent?.trim() || "-"}`
       ];
       labCopyText(lines.join("\n"), ev.currentTarget, "참조 정보 비교 마크다운 요약");
       labPushActivity("copy-markdown", activeAbRunId || "summary", "context-selection-comparisons");
@@ -144,7 +144,7 @@
 
     function formatColorblindDelta(val, statusCls) {
       const s = String(val == null ? "" : val).trim();
-      if (!s || s === "—" || s === "-" || s.includes("미측정") || s.includes("미수집")) {
+      if (!s || s === "-" || s.includes("미측정") || s.includes("미수집")) {
         return s ? `• ${s}` : "• 미측정";
       }
       if (/^[✓!▲▼•-]/.test(s)) return s;
@@ -160,7 +160,7 @@
       const bar = document.getElementById(barId);
       const note = document.getElementById(noteId);
       const txt = String(rawTokText || "");
-      const isUnmeasured = !txt || txt.includes("미수집") || txt.includes("미측정") || txt === "—" || txt === "-";
+      const isUnmeasured = !txt || txt.includes("미수집") || txt.includes("미측정") || txt === "-";
       const isZeroDeterministic = !isUnmeasured && (
         txt.startsWith("0 tok")
         || txt.startsWith("0 토큰")
@@ -199,7 +199,7 @@
       pairs.forEach(([metric, aVal, bVal]) => {
         const aNorm = String(aVal ?? "").trim();
         const bNorm = String(bVal ?? "").trim();
-        const unmeasured = !d || !aNorm || !bNorm || aNorm === "—" || bNorm === "—" || aNorm === "미측정" || bNorm === "미측정";
+        const unmeasured = !d || !aNorm || !bNorm || aNorm === "-" || bNorm === "-" || aNorm === "미측정" || bNorm === "미측정";
         const changed = !unmeasured && aNorm !== bNorm;
         document.querySelectorAll(`.sl-diff-row[data-diff-metric="${metric}"]`).forEach((row) => {
           row.classList.toggle("is-diff-changed", changed);
@@ -215,16 +215,16 @@
       setTxt("slAbKpiAcc", "미측정");
       setTxt("slAbKpiTok", "미측정");
       setTxt("slAbKpiMiss", "미측정");
-      setTxt("slAbBaseName", "—");
+      setTxt("slAbBaseName", "-");
       setTxt("slAbBaseAcc", "미측정");
       setTxt("slAbBaseTok", "미측정");
-      setTxt("slAbBaseLat", "—");
-      setTxt("slAbBaseMiss", "—");
-      setTxt("slAbCandName", "—");
+      setTxt("slAbBaseLat", "-");
+      setTxt("slAbBaseMiss", "-");
+      setTxt("slAbCandName", "-");
       setTxt("slAbCandAcc", "미측정");
       setTxt("slAbCandTok", "미측정");
-      setTxt("slAbCandLat", "—");
-      setTxt("slAbCandMiss", "—");
+      setTxt("slAbCandLat", "-");
+      setTxt("slAbCandMiss", "-");
       syncAbDiffRowHighlights(null);
       syncTokenTrackState("slAbBaseTrack", "slAbBaseBar", "slAbBaseBarNote", "미측정", "0%");
       syncTokenTrackState("slAbCandTrack", "slAbCandBar", "slAbCandBarNote", "미측정", "0%");
@@ -240,10 +240,10 @@
         candWrap.setAttribute("data-ut-body", reasonMsg || "수집된 후보 정책 토큰 데이터가 없습니다.");
         candWrap.setAttribute("data-ut-tone", "neutral");
       }
-      setTxt("slAbOverlap", "—");
-      setTxt("slAbOmissions", "—");
+      setTxt("slAbOverlap", "-");
+      setTxt("slAbOmissions", "-");
       setTxt("slAbSavedSrc", reasonMsg || "수집된 데이터 없음");
-      renderTechList(document.getElementById("slAbTechList"), [["평가 식별자", "—"]]);
+      renderTechList(document.getElementById("slAbTechList"), [["평가 식별자", "-"]]);
       const costLink = document.getElementById("slAbCostLink");
       if (costLink) costLink.href = Sel.buildUrl("llm-cost", "");
     }
@@ -409,8 +409,8 @@
         techFacts: Array.isArray(run.tech_details) && run.tech_details.length > 0
           ? run.tech_details
           : [
-              ["실행 식별자", run.run_id || "—"],
-              ["원본 식별자", run.raw_id || run.run_id || "—"],
+              ["실행 식별자", run.run_id || "-"],
+              ["원본 식별자", run.raw_id || run.run_id || "-"],
               ["모듈 키", targetMod],
               ["격리 범위", run.sandbox_scope || "lab-sandbox"]
             ],
@@ -447,7 +447,7 @@
           makeCell(run.display_title || run.module_label || runId, "cell-strong"),
           makeCell(run.module_label || targetMod, ""),
           makeCell(run.sandbox_scope || "lab-sandbox", "cell-mono"),
-          makeCell(run.summary || "—", ""),
+          makeCell(run.summary || "-", ""),
           makeCell(`${run.side_effects ?? 0}건`, "cell-mono")
         );
         const statusTd = document.createElement("td");
@@ -580,14 +580,14 @@
       setTxt("slTwinSummary", note);
       setTxt("slTwinKvVerdict", "미측정");
       setTxt("slTwinKvMode", "미측정");
-      setTxt("slTwinRawKey", "—");
-      setTxt("slTwinRawType", "—");
-      setTxt("slTwinAct", "—");
-      setTxt("slTwinCorr", "—");
-      setTxt("slTwinDigest", "—");
-      setTxt("slTwinRev", "—");
+      setTxt("slTwinRawKey", "-");
+      setTxt("slTwinRawType", "-");
+      setTxt("slTwinAct", "-");
+      setTxt("slTwinCorr", "-");
+      setTxt("slTwinDigest", "-");
+      setTxt("slTwinRev", "-");
       setTxt("slTwinFresh", "미측정");
-      setTxt("slTwinWithheld", "—");
+      setTxt("slTwinWithheld", "-");
       const auditLink = document.getElementById("slTwinAuditLink");
       if (auditLink) auditLink.href = Sel.buildUrl("audit", "");
     };
@@ -600,7 +600,7 @@
       renderCalSvgSeries([], null, note);
       setTxt("slCalReadout", `${note} · 표본 부재 구간은 0으로 대체하지 않습니다.`);
       setTxt("slForecastSummary", `${note} · 보정 점이나 히트맵 시간대를 선택하면 요약이 표시됩니다.`);
-      setTxt("slForecastTechKey", "—");
+      setTxt("slForecastTechKey", "-");
       setTxt("slDebtStore", "미측정");
       setTxt("slDebtLabel1", "전환 완전성");
       setTxt("slDebtLabel2", "커버리지 총계");
@@ -749,7 +749,7 @@
         const hasIsoInMeta = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(rawMeta);
         const localizedMeta = hasIsoInMeta
           ? H.localizeIsoTimestamps(rawMeta)
-          : (c.recorded_at ? `${rawMeta ? `${rawMeta} · ` : ""}${labFormatTimestamp(c.recorded_at)}` : (rawMeta || "—"));
+          : (c.recorded_at ? `${rawMeta ? `${rawMeta} · ` : ""}${labFormatTimestamp(c.recorded_at)}` : (rawMeta || "-"));
         nextCases[cid] = {
           id: `${displayLbl} · ${c.agent || "Bragi"}`,
           displayLabel: displayLbl,
@@ -758,13 +758,13 @@
           recordedAt: c.recorded_at || "",
           badge: c.verdict_badge || "실측",
           cls: c.verdict_tone || "tone-live",
-          q: c.question || "—",
+          q: c.question || "-",
           agent: `${c.agent || "Bragi"} 응답 내용`,
-          a: c.answer || "—",
+          a: c.answer || "-",
           rubricLabels: Array.isArray(c.rubric_labels) && c.rubric_labels.length >= 4
             ? c.rubric_labels
             : (isLabLiveMode() ? null : SAMPLE_RUBRIC_LABELS),
-          r: Array.isArray(c.rubric) && c.rubric.length >= 4 ? c.rubric : ["—", "—", "—", "—"],
+          r: Array.isArray(c.rubric) && c.rubric.length >= 4 ? c.rubric : ["-", "-", "-", "-"],
           techDetails: Array.isArray(c.tech_details) && c.tech_details.length > 0
             ? c.tech_details
             : [["케이스 ID", cid], ["담당 에이전트", c.agent || "Bragi"], ["판정 키", c.verdict || "pass"]]
@@ -772,6 +772,7 @@
         const tr = document.createElement("tr");
         tr.tabIndex = 0;
         tr.style.cursor = "pointer";
+        tr.setAttribute("data-fdai-nav-row", "1");
         tr.setAttribute("data-conv-id", cid);
         tr.setAttribute("data-conv-verdict", c.verdict || "pass");
         tr.setAttribute("aria-selected", idx === 0 ? "true" : "false");
@@ -790,15 +791,15 @@
         img.alt = "";
         pair.append(img, document.createTextNode(c.agent || "Bragi"));
         tdAgent.appendChild(pair);
-        const tdScore = makeCell(c.score_text || "—", "cell-mono");
+        const tdScore = makeCell(c.score_text || "-", "cell-mono");
         const tdHall = document.createElement("td");
         const hallText = c.hallucination_text || "미측정";
         const hallTone = hallText.includes("미측정") ? "tone-neutral" : "tone-live";
         tdHall.appendChild(makeInlineStatusSpan(hallTone, hallText));
         const tdBound = document.createElement("td");
-        tdBound.appendChild(makeInlineStatusSpan("tone-live", c.boundary_text || "—"));
+        tdBound.appendChild(makeInlineStatusSpan("tone-live", c.boundary_text || "-"));
         const tdVerdict = document.createElement("td");
-        tdVerdict.appendChild(makeInlineStatusSpan(c.verdict_tone || "tone-neutral", c.verdict_badge || "—"));
+        tdVerdict.appendChild(makeInlineStatusSpan(c.verdict_tone || "tone-neutral", c.verdict_badge || "-"));
         tr.append(tdId, tdAgent, tdScore, tdHall, tdBound, tdVerdict);
         frag.appendChild(tr);
       });
@@ -846,7 +847,7 @@
         else if (st === "fail") failN += 1;
         else unmN += 1;
         const displayLabel = item.display_label || item.title || rid;
-        const displayPair = item.display_pair || item.policy_pair || "—";
+        const displayPair = item.display_pair || item.policy_pair || "-";
         nextRuns[rid] = {
           displayLabel,
           title: item.title || displayLabel,
@@ -855,28 +856,29 @@
           accDelta: item.acc_delta || "미측정",
           tokDelta: item.tok_delta || "미측정",
           missDelta: item.miss_delta || "미측정",
-          baseName: item.base_name || "—",
-          baseDisplayName: item.base_display_name || item.base_name || "—",
-          baseAcc: item.base_acc || "—",
-          baseTok: item.base_tok || "—",
-          baseLat: item.base_lat || "—",
-          baseMiss: item.base_miss || "—",
-          candName: item.cand_name || "—",
-          candDisplayName: item.cand_display_name || item.cand_name || "—",
-          candAcc: item.cand_acc || "—",
-          candTok: item.cand_tok || "—",
+          baseName: item.base_name || "-",
+          baseDisplayName: item.base_display_name || item.base_name || "-",
+          baseAcc: item.base_acc || "-",
+          baseTok: item.base_tok || "-",
+          baseLat: item.base_lat || "-",
+          baseMiss: item.base_miss || "-",
+          candName: item.cand_name || "-",
+          candDisplayName: item.cand_display_name || item.cand_name || "-",
+          candAcc: item.cand_acc || "-",
+          candTok: item.cand_tok || "-",
           candPct: item.cand_pct || "0%",
-          candLat: item.cand_lat || "—",
-          candMiss: item.cand_miss || "—",
-          overlap: item.overlap || "—",
-          omissions: item.omissions || "—",
-          savedSrc: item.saved_src || "—",
+          candLat: item.cand_lat || "-",
+          candMiss: item.cand_miss || "-",
+          overlap: item.overlap || "-",
+          omissions: item.omissions || "-",
+          savedSrc: item.saved_src || "-",
           recordedAt: item.recorded_at || item.evaluated_at || item.timestamp || "",
-          rawPolicyPair: item.policy_pair || "—"
+          rawPolicyPair: item.policy_pair || "-"
         };
         const tr = document.createElement("tr");
         tr.tabIndex = 0;
         tr.style.cursor = "pointer";
+        tr.setAttribute("data-fdai-nav-row", "1");
         tr.setAttribute("data-ab-id", rid);
         tr.setAttribute("data-ab-status", st);
         tr.setAttribute("aria-selected", idx === 0 ? "true" : "false");
@@ -888,10 +890,10 @@
         tr.append(
           tdLabel,
           makeCell(displayPair, ""),
-          makeCell(item.acc_delta || "—", "cell-mono"),
-          makeCell(item.tok_delta || "—", "cell-mono"),
-          makeCell(item.lat_delta || "—", "cell-mono"),
-          makeCell(item.miss_delta || "—", "cell-mono")
+          makeCell(item.acc_delta || "-", "cell-mono"),
+          makeCell(item.tok_delta || "-", "cell-mono"),
+          makeCell(item.lat_delta || "-", "cell-mono"),
+          makeCell(item.miss_delta || "-", "cell-mono")
         );
         const tdRes = document.createElement("td");
         tdRes.appendChild(makeInlineStatusSpan(item.cls || "tone-live", item.tableBadge || item.badge || "실측"));
@@ -1015,15 +1017,15 @@
           ["판정 결과", d.verdict || "미측정"],
           ["실행 모드", modeKo],
           ["신선도", d.fresh || "미측정"],
-          ["보류된 근거", d.withheld || "—"]
+          ["보류된 근거", d.withheld || "-"]
         ],
         techFacts: [
           ["원본 리뷰 키", d.reviewKey || k],
-          ["원본 리소스 유형", d.rawResourceType || "—"],
-          ["Activity ID", d.act || "—"],
-          ["Correlation ID", d.corr || "—"],
-          ["Evidence Digest", d.digest || "—"],
-          ["Source Revision", d.rev || "—"]
+          ["원본 리소스 유형", d.rawResourceType || "-"],
+          ["Activity ID", d.act || "-"],
+          ["Correlation ID", d.corr || "-"],
+          ["Evidence Digest", d.digest || "-"],
+          ["Source Revision", d.rev || "-"]
         ],
         href: Sel.buildUrl("rules", d.reviewKey || k),
         hrefLabel: "정책 규칙 보기 →"
@@ -1037,14 +1039,14 @@
       const rLabels = Array.isArray(d.rubricLabels) && d.rubricLabels.length >= 4
         ? d.rubricLabels
         : ["호출 단계", "실행 모드", "안전 경계", "평가 원장"];
-      const rVals = Array.isArray(d.r) && d.r.length >= 4 ? d.r : ["—", "—", "—", "—"];
+      const rVals = Array.isArray(d.r) && d.r.length >= 4 ? d.r : ["-", "-", "-", "-"];
       openUpgradedDrawer({
         triggerEl,
         itemId: id,
         title: d.displayLabel || d.id || id,
         badge: d.badge || "미측정",
         tone: d.cls || "tone-neutral",
-        meta: d.meta || "—",
+        meta: d.meta || "-",
         summary: `${d.q || ""}\n\n${d.a || ""}`.trim(),
         primaryFacts: [
           [rLabels[0], rVals[0]],
@@ -1052,7 +1054,7 @@
           [rLabels[2], rVals[2]],
           [rLabels[3], rVals[3]]
         ],
-        techFacts: d.techDetails || [["케이스 ID", id], ["담당 에이전트", d.agentName || "—"]],
+        techFacts: d.techDetails || [["케이스 ID", id], ["담당 에이전트", d.agentName || "-"]],
         href: Sel.buildUrl("conversation-search", id),
         hrefLabel: "대화 이력 보기 →"
       });
@@ -1073,13 +1075,13 @@
         primaryFacts: [
           ["정확도 · 호출 변화", d.accDelta || "미측정"],
           ["토큰 절감 · 변화", d.tokDelta || "미측정"],
-          ["근거 겹침률", d.overlap || "—"],
-          ["누락 항목", d.omissions || "—"]
+          ["근거 겹침률", d.overlap || "-"],
+          ["누락 항목", d.omissions || "-"]
         ],
         techFacts: [
           ["평가 식별자", id],
-          ["원본 기준 정책 키", d.baseName || "—"],
-          ["원본 후보 정책 키", d.candName || "—"],
+          ["원본 기준 정책 키", d.baseName || "-"],
+          ["원본 후보 정책 키", d.candName || "-"],
           ["원본 정책 쌍", d.rawPolicyPair || `${d.baseName} → ${d.candName}`]
         ],
         href: Sel.buildUrl("llm-cost", id),
@@ -1354,7 +1356,7 @@
       setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-live", "운영 변이 0건");
       setTxt(
         "slIsoSummaryDesc",
-        `온톨로지 리비전 ${data.ontology_revision ?? "—"} 실측 원장을 lab-sandbox 격리 경계에서 읽기 전용으로 검증합니다.`
+        `온톨로지 리비전 ${data.ontology_revision ?? "-"} 실측 원장을 lab-sandbox 격리 경계에서 읽기 전용으로 검증합니다.`
       );
       setTxt("slIsoResCount", typeof data.ontology_resource_count === "number" ? `${data.ontology_resource_count.toLocaleString()}개` : "미측정");
       setTxt("slIsoBatchCount", typeof data.transition_batch_count === "number" ? `${data.transition_batch_count.toLocaleString()}건` : "미측정");
@@ -1455,7 +1457,7 @@
             techFacts: [
               ["노드 키", key],
               ["서비스 시나리오", sid],
-              ["데모 리비전", data.demo_repo_revision || "—"],
+              ["데모 리비전", data.demo_repo_revision || "-"],
               ["원본 소스", data.source || "postgres-direct"]
             ],
             body: `실제 로컬 온톨로지 및 상태 전환 원장에서 조회된 '${cfg.title || key}' 계층 관측 요약입니다. 운영 구독과 완전히 격리되어 있습니다.`

@@ -230,6 +230,10 @@
       if (!patch || typeof patch !== "object") return;
       const usePush = Boolean(opts && opts.push);
       try {
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set(patch, { push: usePush });
+          return;
+        }
         const u = new URL(window.location.href);
         Object.entries(patch).forEach(([k, v]) => {
           if (v === null || v === undefined || v === "") u.searchParams.delete(k);
@@ -489,6 +493,7 @@
     const closeLeftOverlayBtnEl = document.getElementById("cdCloseLeftOverlayBtn");
     const closeRightOverlayBtnEl = document.getElementById("cdCloseRightOverlayBtn");
     const inspCopyLinkBtnEl = document.getElementById("inspCopyLinkBtn");
+    const inspCopySessionIdBtnEl = document.getElementById("inspCopySessionIdBtn");
     const inspSessionTitleEl = document.getElementById("inspSessionTitle");
     const inspSessionMetaEl = document.getElementById("inspSessionMeta");
     const inspProposalSlotEl = document.getElementById("inspProposalSlot");
@@ -819,7 +824,30 @@
         } else if (citePill.textContent !== citeLabel) {
           citePill.textContent = citeLabel;
         }
-        // C100-082: One-click Markdown copy button
+        // W8-093: Ensure verification/source badges never expose raw technical tokens
+        footEl.querySelectorAll(".ed-verify-badge, .chat-verify-badge, .ed-cite-pill, .cd-cite-count-pill, [data-verify-status]").forEach((badge) => {
+          if (badge.childElementCount === 0 && badge.textContent) {
+            const cleanTxt = sanitizeRawVerificationText(badge.textContent);
+            if (cleanTxt !== badge.textContent) badge.textContent = cleanTxt;
+          }
+        });
+        // W8-096: Enhance code block copy button check feedback
+        turnEl.querySelectorAll(".cs-code-copy").forEach((codeBtn) => {
+          if (codeBtn.dataset.cdCopyEnhanced === "1") return;
+          codeBtn.dataset.cdCopyEnhanced = "1";
+          codeBtn.addEventListener("click", () => {
+            const orig = codeBtn.dataset.cdOrigLabel || codeBtn.textContent || chatT("복사", "Copy");
+            codeBtn.dataset.cdOrigLabel = orig;
+            codeBtn.classList.add("is-copied");
+            codeBtn.textContent = chatT("✓ 복사됨", "✓ Copied");
+            window.fdaiAnnounce?.(chatT("코드를 클립보드에 복사했습니다.", "Code copied to clipboard."));
+            window.setTimeout(() => {
+              codeBtn.classList.remove("is-copied");
+              codeBtn.textContent = orig;
+            }, 1600);
+          });
+        });
+        // C100-082 & W8-096: One-click Markdown copy button with check feedback
         if (bar.dataset.cdMdCopyBtn !== "1") {
           bar.dataset.cdMdCopyBtn = "1";
           const mdBtn = el("button", "cd-md-copy-btn", chatT("마크다운 복사", "Copy MD"));
@@ -832,8 +860,13 @@
             try {
               if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
                 await navigator.clipboard.writeText(md);
-                mdBtn.textContent = chatT("복사됨", "Copied");
-                window.setTimeout(() => { mdBtn.textContent = chatT("마크다운 복사", "Copy MD"); }, 1400);
+                mdBtn.classList.add("is-copied");
+                mdBtn.textContent = chatT("✓ 복사됨", "✓ Copied");
+                window.fdaiAnnounce?.(chatT("답변 마크다운을 클립보드에 복사했습니다.", "Reply Markdown copied to clipboard."));
+                window.setTimeout(() => {
+                  mdBtn.classList.remove("is-copied");
+                  mdBtn.textContent = chatT("마크다운 복사", "Copy MD");
+                }, 1600);
               }
             } catch (_e) {
               window.__fdaiReportDiag?.("chat", _e);
@@ -1263,7 +1296,7 @@
           window.fdaiExportExecutiveBrief(briefPayload);
         } else {
           const lines = [
-            "# Executive Brief — " + briefPayload.title,
+            "# Executive Brief: " + briefPayload.title,
             "",
             "- Scope: " + scope,
             "- Session: `" + briefPayload.sessionId + "`",
@@ -1882,7 +1915,7 @@
         label.appendChild(el("span", "cd-traj-step-sym", done ? "✓" : "◌"));
         label.appendChild(el("span", "", stepTitle));
         head.appendChild(label);
-        head.appendChild(el("span", "cd-traj-step-dur", p?.duration_ms != null ? formatDurationHuman(p.duration_ms) : "—"));
+        head.appendChild(el("span", "cd-traj-step-dur", p?.duration_ms != null ? formatDurationHuman(p.duration_ms) : "-"));
         row.appendChild(head);
 
         const track = el("div", "cd-traj-bar-track");
@@ -2006,6 +2039,19 @@
       if (inspSessionMetaEl) {
         inspSessionMetaEl.textContent = metaText || (isLiveMode() ? "실측 대화" : "예시 시나리오");
       }
+      if (inspCopySessionIdBtnEl) {
+        const cleanSid = sanitizeSessionPathId(state.activeSessionId);
+        if (cleanSid) {
+          inspCopySessionIdBtnEl.hidden = false;
+          inspCopySessionIdBtnEl.setAttribute("data-copy-value", cleanSid);
+          const shortSid = cleanSid.length > 12 ? cleanSid.slice(0, 10) + "…" : cleanSid;
+          inspCopySessionIdBtnEl.textContent = "ID: " + shortSid;
+          inspCopySessionIdBtnEl.title = chatT("세션 ID 복사: ", "Copy session ID: ") + cleanSid;
+        } else {
+          inspCopySessionIdBtnEl.hidden = true;
+          inspCopySessionIdBtnEl.setAttribute("data-copy-value", "");
+        }
+      }
     }
 
     function syncQuickCrossLinks(cites) {
@@ -2097,11 +2143,26 @@
       });
     }
 
+    function resetScrollBottomButton() {
+      if (!scrollBottomBtnEl) return;
+      scrollBottomBtnEl.classList.remove("has-new-reply");
+      scrollBottomBtnEl.textContent = chatT("최신 답변으로 ↓", "Latest answer ↓");
+    }
+
+    function notifyNewReplyWhileScrolledUp() {
+      if (!scrollBottomBtnEl || state.autoScrollPinned) return;
+      const hasTurns = Boolean(turnsContainerEl && turnsContainerEl.childElementCount > 0);
+      if (!hasTurns) return;
+      scrollBottomBtnEl.classList.add("has-new-reply");
+      scrollBottomBtnEl.textContent = chatT("새 답변 도착 · 최신 답변으로 ↓", "New reply · Jump to latest ↓");
+      scrollBottomBtnEl.hidden = false;
+    }
+
     function syncScrollPinnedState() {
       if (!transcriptEl) return;
       const distFromBottom = transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight;
       const pinned = distFromBottom < 96;
-      const showScrollBtn = distFromBottom >= 200;
+      const showScrollBtn = distFromBottom >= 160;
       state.autoScrollPinned = pinned;
       if (state.activeSessionId && turnsContainerEl && turnsContainerEl.childElementCount > 0) {
         if (pinned) state.sessionScrollTopMap.delete(state.activeSessionId);
@@ -2109,7 +2170,12 @@
       }
       if (scrollBottomBtnEl) {
         const hasTurns = Boolean(turnsContainerEl && turnsContainerEl.childElementCount > 0);
-        scrollBottomBtnEl.hidden = !showScrollBtn || !hasTurns;
+        if (pinned || !hasTurns) {
+          resetScrollBottomButton();
+          scrollBottomBtnEl.hidden = true;
+        } else if (showScrollBtn || scrollBottomBtnEl.classList.contains("has-new-reply")) {
+          scrollBottomBtnEl.hidden = false;
+        }
       }
     }
 
@@ -2127,6 +2193,7 @@
         return;
       }
       state.autoScrollPinned = true;
+      resetScrollBottomButton();
       if (scrollBottomBtnEl) scrollBottomBtnEl.hidden = true;
       scheduleScrollToBottom(true);
     }
@@ -2134,6 +2201,7 @@
     transcriptEl?.addEventListener("scroll", syncScrollPinnedState, { passive: true });
     scrollBottomBtnEl?.addEventListener("click", () => {
       state.autoScrollPinned = true;
+      resetScrollBottomButton();
       if (scrollBottomBtnEl) scrollBottomBtnEl.hidden = true;
       scheduleScrollToBottom(true);
     });

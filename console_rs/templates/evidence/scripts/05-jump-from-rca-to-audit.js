@@ -38,7 +38,7 @@
                   : (ci.tab === "audit" && c.corr
                     ? buildPanelItemUrl("audit", "", { corr: c.corr })
                     : buildPanelItemUrl(ci.tab || "audit", ""))));
-            var tagTxt = ci.sourceTag || ci.source_tag || (ci.tab === "trace" ? "실행 추적" : (ci.tab === "audit" ? "감사 원장" : "온톨로지"));
+            var tagTxt = ci.sourceTag || ci.source_tag || (ci.tab === "trace" ? "실행 추적" : (ci.tab === "audit" ? "운영 이력" : "온톨로지"));
             var tsTxt = ci.timestamp ? hzLocalClock(ci.timestamp) : "→";
             var cardChildren = [
               mk("div", { className: "ev-rca-cite-top" }, [
@@ -218,7 +218,7 @@
           : "";
         safeAddChecklistItem(
           "RCA 후속 조치 · " + (c.title || rcaState.caseId),
-          "판정: " + (c.badgeLabel || "—") + " · 상관 ID: " + (c.corr || "—") + extraCheck,
+          "판정: " + (c.badgeLabel || "-") + " · 상관 ID: " + (c.corr || "-") + extraCheck,
           { panel: "rca", case_id: rcaState.caseId, correlation_id: c.corr || null },
           this
         );
@@ -279,7 +279,7 @@
       var bodyLines = [
         "# " + mdTableCell(evTr(c.title || rcaState.caseId)),
         "- Case ID: " + mdTableCell(rcaState.caseId),
-        "- Correlation ID: " + mdTableCell(c.corr || "—"),
+        "- Correlation ID: " + mdTableCell(c.corr || "-"),
         "- Verdict: " + mdTableCell(evTr(c.badgeLabel || "")),
         "- Data Mode: " + mdTableCell(boundary.export_mode) + " (sample_boundary=" + String(!!boundary.sample_boundary) + ")",
         "- Exported At (UTC): " + mdTableCell(boundary.exported_at),
@@ -297,7 +297,7 @@
       });
       bodyLines.push("", evTr("## 3. 인과 사슬"), "");
       (c.nodes || []).forEach(function (n, i) {
-        bodyLines.push((i + 1) + ". **" + mdTableCell(evTr(n.role)) + " — " + mdTableCell(evTr(n.title)) + "** (" + mdTableCell(evTr(n.sub || "")) + "): " + mdTableCell(evTr(n.detail || "")));
+        bodyLines.push((i + 1) + ". **" + mdTableCell(evTr(n.role)) + ": " + mdTableCell(evTr(n.title)) + "** (" + mdTableCell(evTr(n.sub || "")) + "): " + mdTableCell(evTr(n.detail || "")));
       });
       bodyLines.push("", evTr("## 4. T0 기준 사건 타임라인"), "");
       (c.timelineEvents || []).forEach(function (ev) {
@@ -325,9 +325,9 @@
           ? "인과 가설 검증됨 (헌법 제3조: 상관≠인과 충족)"
           : (c.caseKind === "hypothesis" ? "정책 가설 · 인과 검증 중" : "상관 신호 관측 · 인과 미확정(보류)");
         var briefMd = [
-          "# Executive Brief — " + evTr(c.title || rcaState.caseId),
+          "# Executive Brief: " + evTr(c.title || rcaState.caseId),
           "- **Case ID**: " + rcaState.caseId,
-          "- **Correlation ID**: " + (c.corr || "—"),
+          "- **Correlation ID**: " + (c.corr || "-"),
           "- **Causal Classification (Art. 3)**: " + evTr(causalDistinction),
           "- **Evidence Citations**: " + (Array.isArray(c.citations) ? c.citations.length : 0) + " · **Excluded Correlation Signals**: " + (Array.isArray(c.excluded) ? c.excluded.length : 0),
           "- **Data Mode**: " + boundary.export_mode + " · **Exported (KST)**: " + hzKstTimestamp(boundary.exported_at),
@@ -609,7 +609,7 @@
       preserveScroll(gal, function () {
         gal.replaceChildren.apply(
           gal,
-          list.map(function (a) {
+          list.map(function (a, idx) {
             var on = a.id === beState.selectedId;
             function digestDot(ok, lbl) {
               return mk("span", { className: "ev-digest-dot-item " + (ok ? "is-present" : "is-absent") }, [
@@ -619,7 +619,7 @@
             }
             return mk("button", {
               type: "button",
-              className: "ev-art-card" + (on ? " is-active is-selected" : ""),
+              className: "ev-art-card" + (on ? " is-active is-selected fdai-row-focused" : ""),
               "data-be-id": a.id,
               "data-item-id": "artifact:" + a.id,
               "aria-selected": String(on),
@@ -633,14 +633,28 @@
                 beState.selectedId = a.id;
                 setUrlSelectedItem("artifact:" + a.id);
                 renderBrowserEvidence();
+              },
+              onKeydown: function (e) {
+                var nextIdx = null;
+                if (e.key === "ArrowDown") nextIdx = Math.min(list.length - 1, idx + 1);
+                else if (e.key === "ArrowUp") nextIdx = Math.max(0, idx - 1);
+                else if (e.key === "Home") nextIdx = 0;
+                else if (e.key === "End") nextIdx = list.length - 1;
+                if (nextIdx !== null && nextIdx !== idx && list[nextIdx]) {
+                  e.preventDefault();
+                  var targetId = list[nextIdx].id;
+                  beState.selectedId = targetId;
+                  setUrlSelectedItem("artifact:" + targetId);
+                  renderBrowserEvidence();
+                  announceEvidenceLive("웹 수집 기록 " + (nextIdx + 1) + " / " + list.length + ": " + list[nextIdx].host);
+                  var focusEl = gal.querySelector('[data-be-id="' + CSS.escape(targetId) + '"]');
+                  if (focusEl) focusEl.focus();
+                }
               }
             }, [
               mk("div", { className: "ev-art-thumb" }, [
                 mk("div", { className: "ev-art-thumb-bar" }, [
-                  mk("span", {
-                    "data-live-reltime": String(a.capturedRaw || a.captured || ""),
-                    text: hzKstTimestamp(a.capturedRaw || a.captured)
-                  }),
+                  makeRelTimeEl(a.capturedRaw || a.captured || "", hzKstTimestamp(a.capturedRaw || a.captured)),
                   mk("span", { text: "원문 비노출" })
                 ]),
                 mk("div", { className: "ev-digest-dots", "aria-label": "3종 검증 지문 상태" }, [
@@ -669,9 +683,19 @@
         );
       });
 
-      var item = list.find(function (a) { return a.id === beState.selectedId; }) || list[0];
+      var itemIdx = list.findIndex(function (a) { return a.id === beState.selectedId; });
+      if (itemIdx < 0) itemIdx = 0;
+      var item = list[itemIdx];
       var capturedRaw = item.capturedRaw || item.captured || "";
       var capturedKst = hzKstTimestamp(capturedRaw);
+      var beSyncEl = document.getElementById("evBeSyncIndicator");
+      if (beSyncEl) {
+        beSyncEl.textContent = "목록 동기화 · " + (itemIdx + 1) + " / " + list.length;
+        beSyncEl.hidden = false;
+      }
+      if (hasBeFilter) {
+        announceEvidenceLive("웹 수집 기록 필터 결과 " + list.length + "건");
+      }
       var beTitleEl = document.getElementById("evBeTitle");
       if (beTitleEl) {
         beTitleEl.replaceChildren();
@@ -682,7 +706,13 @@
       var beRelEl = document.getElementById("evBeRelTime");
       if (beRelEl) {
         var relStr = formatRelTimeKo(capturedRaw);
-        beRelEl.setAttribute("data-live-reltime", String(capturedRaw));
+        var capDt = parseIsoDateSafe(capturedRaw);
+        var capIso = capDt ? capDt.toISOString() : String(capturedRaw);
+        beRelEl.setAttribute("data-live-reltime", capIso);
+        if (capDt) {
+          beRelEl.setAttribute("data-fdai-reltime", capIso);
+          beRelEl.setAttribute("datetime", capIso);
+        }
         beRelEl.textContent = relStr === "미측정" ? evTr("신선도 미측정") : (evTr("수집 신선도: ") + evTr(relStr));
         beRelEl.hidden = false;
       }
@@ -901,10 +931,10 @@
         ],
         turns: [
           { role: "operator", author: "운영자", time: "19:34:00", text: "pg-orders-kr 커넥션 풀 급증 원인이 방금 배포된 Rev#4810 때문인지 근거와 함께 확인해 줘." },
-          { role: "assistant", author: "Bragi", icon: "/agent-icons/bragi.svg", time: "19:34:05", text: "Mimir 원인 분석 결과 배포 Rev#4810의 비동기 예외 경로에서 커넥션 해제 누락이 확인되었습니다(신뢰도 0.91 · 감사 #86605). 동시에 발생한 cdn-cache-warmup은 온톨로지 의존성이 없어 원인에서 제외했습니다. 롤백 및 노드풀 증설은 고위험(A3) 작업이므로 승인 요청 HIL-8841에 연결해 두었습니다." }
+          { role: "assistant", author: "Bragi", icon: "/agent-icons/bragi.svg", time: "19:34:05", text: "Mimir 원인 분석 결과 배포 Rev#4810의 비동기 예외 경로에서 커넥션 해제 누락이 확인되었습니다(신뢰도 0.91 · 감사 #86605). 동시에 발생한 cdn-cache-warmup은 온톨로지 의존성이 없어 원인에서 제외했습니다. 롤백 및 노드풀 증설은 고위험(A3) 작업이므로 담당자 승인 요청 #8841에 연결해 두었습니다." }
         ],
         after: [
-          { role: "operator", author: "운영자", time: "19:35:02", text: "좋아, HIL-8841에서 승인 검토할게." }
+          { role: "operator", author: "운영자", time: "19:35:02", text: "좋아, 담당자 승인 #8841에서 승인 검토할게." }
         ]
       },
       {
@@ -915,7 +945,7 @@
         before: [{ role: "operator", author: "운영자", time: "19:20:40", text: "kv-prod-kr에 오늘 만료되는 방화벽 예외가 남아 있나?" }],
         turns: [
           { role: "operator", author: "운영자", time: "19:22:00", text: "만료된 임시 IP 예외를 회수하면 checkout-api 커넥션이나 비밀 조회에 영향이 없는지 확인하고 승인 요청 올려 줘." },
-          { role: "assistant", author: "Bragi", icon: "/agent-icons/bragi.svg", time: "19:22:07", text: "Muninn 온톨로지 조회 결과 checkout-api와 billing-worker는 모두 사설 엔드포인트(Private Endpoint)로 통신 중이어서 공용 IP 예외 회수 시 서비스 영향이 없습니다. Forseti 보안 정책에 따라 자동 실행은 차단하고 승인 요청 HIL-8839를 생성했습니다." }
+          { role: "assistant", author: "Bragi", icon: "/agent-icons/bragi.svg", time: "19:22:07", text: "Muninn 온톨로지 조회 결과 checkout-api와 billing-worker는 모두 사설 엔드포인트(Private Endpoint)로 통신 중이어서 공용 IP 예외 회수 시 서비스 영향이 없습니다. Forseti 보안 정책에 따라 자동 실행은 차단하고 담당자 승인 요청 #8839를 생성했습니다." }
         ],
         after: [{ role: "assistant", author: "Var", icon: "/agent-icons/var.svg", time: "19:22:09", text: "운영 이력 #86639에 사전 의도 봉인을 완료했습니다." }]
       },
@@ -1026,11 +1056,11 @@
       document.getElementById("evConvRefs").replaceChildren(
         mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: "참조 근거 없음" })
       );
-      document.getElementById("evConvMetaId").textContent = "—";
+      document.getElementById("evConvMetaId").textContent = "-";
       var metaSum = document.getElementById("evConvMetaSummary");
-      if (metaSum) metaSum.textContent = "—";
-      document.getElementById("evConvMetaChannel").textContent = "—";
-      document.getElementById("evConvMetaTime").textContent = "—";
+      if (metaSum) metaSum.textContent = "-";
+      document.getElementById("evConvMetaChannel").textContent = "-";
+      document.getElementById("evConvMetaTime").textContent = "-";
       document.getElementById("evConvMetaEvidence").replaceChildren(
         mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: "연결된 실행 기록 없음" })
       );
@@ -1153,7 +1183,7 @@
             var dateClock = c.time ? (hzLocalDate(c.time).slice(5) + " " + hzLocalClock(c.time)) : c.shortTime;
             return mk("button", {
               type: "button",
-              className: "wb-item" + (on ? " is-active is-selected" : ""),
+              className: "wb-item" + (on ? " is-active is-selected fdai-row-focused" : ""),
               "data-conv-id": c.id,
               "data-item-id": "conv:" + c.id,
               "aria-selected": String(on),
@@ -1162,10 +1192,30 @@
                 convState.selectedId = c.id;
                 setUrlSelectedItem("conv:" + c.id);
                 renderConversations();
+              },
+              onKeydown: function (e) {
+                var nextIdx = null;
+                if (e.key === "ArrowDown") nextIdx = Math.min(list.length - 1, idx + 1);
+                else if (e.key === "ArrowUp") nextIdx = Math.max(0, idx - 1);
+                else if (e.key === "Home") nextIdx = 0;
+                else if (e.key === "End") nextIdx = list.length - 1;
+                if (nextIdx !== null && nextIdx !== idx && list[nextIdx]) {
+                  e.preventDefault();
+                  var targetId = list[nextIdx].id;
+                  convState.selectedId = targetId;
+                  setUrlSelectedItem("conv:" + targetId);
+                  renderConversations();
+                  announceEvidenceLive("대화 이력 " + (nextIdx + 1) + " / " + list.length + ": " + list[nextIdx].title);
+                  var focusEl = listEl.querySelector('[data-conv-id="' + CSS.escape(targetId) + '"]');
+                  if (focusEl) focusEl.focus();
+                }
               }
             }, [
               mk("div", { className: "wb-item-top" }, [titleSpan]),
-              mk("div", { className: "wb-item-sub", text: dateClock + " · " + c.channel }),
+              mk("div", { className: "wb-item-sub" }, [
+                makeRelTimeEl(c.time, dateClock),
+                mk("span", { text: " · " + c.channel })
+              ]),
               mk("div", { className: "wb-item-meta" }, [
                 makeStatusInlineEl(c.tone, c.status),
                 mk("span", { className: "cell-muted", text: distinctTag })
@@ -1175,7 +1225,14 @@
         );
       });
 
-      var item = list.find(function (c) { return c.id === convState.selectedId; }) || list[0];
+      var convIdx = list.findIndex(function (c) { return c.id === convState.selectedId; });
+      if (convIdx < 0) convIdx = 0;
+      var item = list[convIdx];
+      var convSyncEl = document.getElementById("evConvSyncIndicator");
+      if (convSyncEl) {
+        convSyncEl.textContent = "목록 동기화 · " + (convIdx + 1) + " / " + list.length;
+        convSyncEl.hidden = false;
+      }
       document.getElementById("evConvTitle").textContent = item.title;
       document.getElementById("evConvSub").textContent = item.channel + " · " + safeFormatTimezone(item.time, "full");
       setBadge(document.getElementById("evConvBadge"), item.tone, item.status);
@@ -1226,7 +1283,19 @@
       var metaSumEl = document.getElementById("evConvMetaSummary");
       if (metaSumEl) metaSumEl.textContent = item.status || "전달 완료";
       document.getElementById("evConvMetaChannel").textContent = item.channel;
-      document.getElementById("evConvMetaTime").textContent = safeFormatTimezone(item.time, "full");
+      var convMetaTimeEl = document.getElementById("evConvMetaTime");
+      if (convMetaTimeEl) {
+        var convDt = parseIsoDateSafe(item.time);
+        if (convDt) {
+          var convIso = convDt.toISOString();
+          convMetaTimeEl.setAttribute("data-fdai-reltime", convIso);
+          convMetaTimeEl.setAttribute("datetime", convIso);
+          convMetaTimeEl.title = safeFormatTimezone(convIso, "full") + " (" + formatRelTimeKo(convIso) + ")";
+        } else {
+          convMetaTimeEl.removeAttribute("data-fdai-reltime");
+        }
+        convMetaTimeEl.textContent = safeFormatTimezone(item.time, "full");
+      }
       renderHighlightedCodeInto(
         document.getElementById("evConvJsonBlock"),
         JSON.stringify({
@@ -1406,7 +1475,7 @@
         if (!item) { showToast("체크리스트에 추가할 대화 이력이 없습니다."); return; }
         safeAddChecklistItem(
           "대화 추적 · " + (item.title || item.id),
-          "세션: " + (item.sessionId || item.id) + " · 채널: " + (item.channel || "—") + " · 시각: " + safeFormatTimezone(item.time, "full"),
+          "세션: " + (item.sessionId || item.id) + " · 채널: " + (item.channel || "-") + " · 시각: " + safeFormatTimezone(item.time, "full"),
           { panel: "conversation-search", conversation_id: item.id, correlation_id: item.corr || null },
           this
         );
@@ -1634,7 +1703,7 @@
         },
         rows: [
           { item: "근본 원인: orders-service Rev#4810", owner: "Mimir", result: "신뢰도 0.94 (+14.2s 선행)", asOf: "2026-11-25 19:31 UTC" },
-          { item: "권고 조치: Rev#4809 롤백 (A3)", owner: "Var", result: "승인 요청 HIL-8841 등록", asOf: "2026-11-25 19:41 UTC" },
+          { item: "권고 조치: Rev#4809 롤백 (A3)", owner: "Var", result: "담당자 승인 요청 #8841 등록", asOf: "2026-11-25 19:41 UTC" },
           { item: "보류 가설: 네트워크 패킷 손실", owner: "Mimir", result: "데이터 없음 (미수집)", asOf: "미기록" }
         ],
         sources: [

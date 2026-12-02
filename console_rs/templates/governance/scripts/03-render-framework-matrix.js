@@ -43,11 +43,12 @@
         if (showIvBtn) {
           const pendingCnt = pendingItems.length;
           ivBtn.textContent = pendingCnt > 0 ? `에이전트 인터뷰 (${pendingCnt}건 미식별)` : "에이전트 인터뷰 재검토";
-          ivBtn.onclick = () => {
+          if (ivBtn.__fdaiClickHandler) ivBtn.removeEventListener("click", ivBtn.__fdaiClickHandler);
+          ivBtn.__fdaiClickHandler = () => {
             const pending = pendingItems.slice(0, 5);
             const lines = pending.map((it, i) => `${i + 1}. [${it.id}] ${it.titleKo || it.title} (영역: ${it.domainKo || it.domain}, 담당: ${it.ownerSlot || "governance-owner"}, 선택지 ${(it.choices || []).length}개)`);
             const prompt = [
-              `[아키텍처 평가 에이전트 인터뷰 요청 — ${fw.title}]`,
+              `[아키텍처 평가 에이전트 인터뷰 요청: ${fw.title}]`,
               `현재 구독에서 자동 관측으로 확정되지 않은 미식별 문항에 대해 사용자 인터뷰를 진행해 주세요.`,
               `원칙: 한 번에 1~2문항씩 쉬운 한국어로 질문하고, 사용자의 답변을 공식 선택지 코드로 구조화해 확인을 받은 뒤 요약해 주세요. 자동 측정되지 않은 값을 임의로 추정하거나 통과 처리하지 마세요.`,
               ``,
@@ -58,6 +59,7 @@
               window.fdaiOpenChatWithPrompt(prompt);
             }
           };
+          ivBtn.addEventListener("click", ivBtn.__fdaiClickHandler);
         }
       }
       const domCacheKey = `${fwKey}:${isEn ? "en" : "ko"}`;
@@ -121,6 +123,7 @@
         const tr = mkEl("tr", {
           className: `gov-rule-row${idx === 0 ? " is-selected" : ""}`,
           "data-select-fw-ctrl": it.id,
+          "data-fdai-nav-row": "1",
           tabindex: "0"
         });
         const td1 = mkEl("td");

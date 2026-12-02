@@ -24,7 +24,7 @@
         patch_pr_proposed: csEntT("안전 패치 PR 제안됨", "Safe Patch PR Proposed"),
         verified_fixed: csEntT("재스캔 검증 완료", "Verified Fixed"),
       };
-      return m[mode] || mode || "—";
+      return m[mode] || mode || "-";
     }
 
     function csEntT(ko, en) {
@@ -355,7 +355,7 @@
           null,
           domEl("td", { className: "cell-strong", text: r.display_name || r.repo_id }),
           domEl("td", { text: `${r.scm_provider || "local"} · ${r.default_branch || "main"}` }),
-          domEl("td", { className: "ops-mono", text: r.last_commit_sha ? String(r.last_commit_sha).slice(0, 10) : "—" }),
+          domEl("td", { className: "ops-mono", text: r.last_commit_sha ? String(r.last_commit_sha).slice(0, 10) : "-" }),
           domEl("td", null, domEl("span", { className: "cs-badge tone-neutral", text: r.exposure_tier || "internal" })),
           domEl("td", { className: "ops-mono", text: r.last_scanned_at ? shortClock(r.last_scanned_at) : csEntT("미스캔", "Never") }),
           domEl("td", null, scanBtn)
@@ -379,7 +379,7 @@
           "tr",
           null,
           domEl("td", { className: "ops-mono", text: String(run.run_id || "").slice(0, 22) }),
-          domEl("td", { className: "cell-strong", text: `${run.repo_id || "—"} @ ${String(run.commit_sha || "").slice(0, 8)}` }),
+          domEl("td", { className: "cell-strong", text: `${run.repo_id || "-"} @ ${String(run.commit_sha || "").slice(0, 8)}` }),
           domEl("td", null, covBadge),
           domEl("td", { className: "ops-mono", text: diffTxt }),
           domEl("td", { text: `${run.issues_count ?? 0} / SBOM ${run.sbom_count ?? 0}` }),
@@ -390,7 +390,7 @@
       const osvFresh = ent.osv_db_freshness || {};
       const osvSummaryText = osvFresh.available
         ? `OSV 오프라인 DB: ${Number(osvFresh.total_advisories || 0).toLocaleString()}건 어드바이저리 · ${Array.isArray(osvFresh.ecosystems) ? osvFresh.ecosystems.length : 0}개 생태계 · ${osvFresh.stale ? csEntT("갱신 권장(14일 경과)", "Stale (>14d)") : `${osvFresh.age_days ?? 0}일 전 갱신 (최신)`}`
-        : csEntT("OSV 오프라인 DB 미구축 — 우측 버튼으로 6개 생태계 DB를 동기화하세요.", "OSV offline DB missing — click Refresh to sync 6 ecosystems.");
+        : csEntT("OSV 오프라인 DB 미구축: 우측 버튼으로 6개 생태계 DB를 동기화하세요.", "OSV offline DB missing: click Refresh to sync 6 ecosystems.");
       const osvRefreshBtn = domEl("button", {
         type: "button",
         className: "cs-btn cs-btn-sm",
@@ -815,13 +815,13 @@
           },
         }),
         domEl("span", { className: "cs-badge tone-live", text: "NTIA SBOM Minimum Elements" }),
-        domEl("span", { className: "cs-badge tone-live", text: "MITRE CWE 5.0 (228 CWEs · 24대 프레임워크 100% · 30 Packs)" }),
+        domEl("span", { className: "cs-badge tone-live", text: "MITRE CWE 5.0 (276 CWEs · 32대 프레임워크 100% · 38 Packs)" }),
         domEl("a", {
           className: "cs-badge tone-live",
           href: "/api/v4/operations/code-security/framework-scorecard",
           target: "_blank",
           rel: "noopener noreferrer",
-          text: "24대 프레임워크(ATT&CK v16·CVSS4·SLSA·WAF·FinOps·7대 안전장치) 스코어카드 JSON",
+          text: "32대 프레임워크(ATT&CK v16·ATLAS·Zero-Trust·PKI·Agent Sandbox·PR MD) 스코어카드 JSON",
         }),
         domEl("span", { className: "cs-badge tone-live", text: "CISA KEV · EPSS · 15 Ecosystems" }),
         domEl("span", { className: "cs-badge tone-live", text: "HOT 메타인지 · Rung-2/3 인과 온톨로지" }),
@@ -1141,8 +1141,8 @@
           domEl("td", { className: "ops-mono", text: p.group_id }),
           domEl("td", null, domEl("span", { className: `cs-badge tone-${p.mode === "export_blocked" ? "danger" : "live"}`, text: csEntPackModeLabel(p.mode) })),
           domEl("td", { className: "ops-mono", text: String(p.pack_digest || "").slice(0, 18) }),
-          domEl("td", { text: `${p.actor_oid || "—"} / ${p.approver_oid || "—"}` }),
-          domEl("td", { className: "ops-mono", text: p.created_at ? shortClock(p.created_at) : "—" })
+          domEl("td", { text: `${p.actor_oid || "-"} / ${p.approver_oid || "-"}` }),
+          domEl("td", { className: "ops-mono", text: p.created_at ? shortClock(p.created_at) : "-" })
         )
       );
       const packCard = domEl(
@@ -1318,8 +1318,8 @@
           mkBadge(reachTone, reachLabel, true)
         ),
         mkKvGrid([
-          [csEntT("우선순위 · 위험 점수", "Priority · Risk Score"), `${cur.enterprisePriority || cur.prio} · ${cur.riskScore100 != null ? `${cur.riskScore100}/100` : "—"}`],
-          [csEntT("수정 그룹 · 판정 상태", "Fix Group · Triage"), `${cur.fixGroupId || "—"} · ${csEntTriageLabel(cur.triageState)}`],
+          [csEntT("우선순위 · 위험 점수", "Priority · Risk Score"), `${cur.enterprisePriority || cur.prio} · ${cur.riskScore100 != null ? `${cur.riskScore100}/100` : "-"}`],
+          [csEntT("수정 그룹 · 판정 상태", "Fix Group · Triage"), `${cur.fixGroupId || "-"} · ${csEntTriageLabel(cur.triageState)}`],
         ]),
         wlSection,
         guardSection
@@ -1392,7 +1392,7 @@
                 button: saveAdjBtn,
                 target: `${cur.id} → ${csEntTriageLabel(decision)}`,
                 impact: csEntT(
-                  `[${cur.id}] 이슈를 '${csEntTriageLabel(decision)}' 상태로 감사 원장에 기록합니다.`,
+                  `[${cur.id}] 이슈를 '${csEntTriageLabel(decision)}' 상태로 운영 이력에 기록합니다.`,
                   `Persist triage decision '${decision}' for [${cur.id}] to the audit ledger.`
                 ),
                 reason: rationale,

@@ -3,17 +3,17 @@
     <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 보관 아티팩트" data-drawer-meta="격리 브라우저 수집 보관소" data-drawer-facts="상태|실측 조회 중;민감정보 마스킹|수집 시 자동 적용" data-drawer-body="외부 웹 페이지에서 수집한 정보는 원문을 직접 실행하지 않고 민감정보 마스킹 후 3종 검증 지문으로 보관합니다.">
       <span class="cs-dot" style="background:var(--sig-live)"></span>
       <span class="stat-pill-k">보관 아티팩트</span>
-      <span class="stat-pill-v" id="evBeStatTotal">—</span>
+      <span class="stat-pill-v" id="evBeStatTotal">-</span>
     </button>
     <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 프롬프트 인젝션 탐지" data-drawer-meta="신뢰 경계 보호" data-drawer-facts="상태|실측 조회 중" data-drawer-body="외부 웹 문서에 숨겨진 프롬프트 인젝션 패턴을 탐지해 자동 격리하고 경고로 표시합니다.">
       <span class="cs-dot" style="background:var(--sig-sec)"></span>
       <span class="stat-pill-k">프롬프트 인젝션 차단</span>
-      <span class="stat-pill-v" id="evBeStatInj">—</span>
+      <span class="stat-pill-v" id="evBeStatInj">-</span>
     </button>
     <button type="button" class="stat-pill" data-drawer-title="웹 수집 기록 · 자동 삭제 중지 (법적 보류)" data-drawer-meta="법적 보류 보관 정책" data-drawer-facts="상태|실측 조회 중" data-drawer-body="법적 보류가 지정된 증적은 보관 기간이 만료되어도 자동 삭제되지 않습니다.">
       <span class="cs-dot" style="background:var(--sig-human)"></span>
       <span class="stat-pill-k">자동 삭제 중지 (법적 보류)</span>
-      <span class="stat-pill-v" id="evBeStatHold">—</span>
+      <span class="stat-pill-v" id="evBeStatHold">-</span>
     </button>
   </div>
 
@@ -52,7 +52,8 @@
           <p class="wb-center-sub" id="evBeSub"></p>
         </div>
         <div class="toolbar-inline">
-          <span class="ev-reltime-chip" id="evBeRelTime" data-live-reltime="" hidden></span>
+          <span class="ev-sync-indicator" id="evBeSyncIndicator" aria-live="polite" hidden></span>
+          <time class="ev-reltime-chip" id="evBeRelTime" data-live-reltime="" data-fdai-reltime="" hidden></time>
           <span class="cs-badge tone-neutral" id="evBeBadge"><span class="cs-dot"></span>실측 조회 중</span>
           <button type="button" class="cs-btn cs-btn-sm" id="evBeCopyLink" data-ut-title="웹 수집 기록 고유 링크 복사" data-ut-body="선택한 격리 브라우저 아티팩트로 바로 이동하는 딥링크를 복사합니다." data-ut-tone="neutral">링크 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" id="evBeAddChecklist" data-ut-title="웹 수집 실패·점검 항목 체크리스트 등록" data-ut-body="선택한 웹 수집 아티팩트의 수집 실패·지문 누락·인젝션 차단 점검 항목을 운영 체크리스트에 등록합니다." data-ut-tone="neutral">체크리스트 등록</button>
@@ -61,7 +62,7 @@
         </div>
       </div>
       <div class="wb-center-body">
-        <div class="cs-empty-state" id="evBeEmptyUnified" hidden></div>
+        <div class="cs-empty-state fdai-empty-elegant" id="evBeEmptyUnified" hidden></div>
         <div id="evBeDetailBody" style="display:grid;gap:12px">
           <div class="ev-alert-card" id="evBeAlert" role="alert" hidden>
             <strong id="evBeAlertTitle">프롬프트 인젝션 패턴 탐지 · 격리 처리됨</strong>
@@ -84,10 +85,10 @@
             <div class="insp-title">출발 → 최종 호스트 리다이렉트 추적</div>
             <div class="ev-redirect-flow" id="evBeRedirect"></div>
             <dl class="drawer-kv-grid">
-              <div class="drawer-kv-cell"><dt>리다이렉트 판정</dt><dd id="evBeRedirectPolicy">—</dd></div>
-              <div class="drawer-kv-cell"><dt>정제 · 마스킹 검증</dt><dd id="evBeSanitize">—</dd></div>
-              <div class="drawer-kv-cell"><dt>보관 상태</dt><dd id="evBeRetentionVal">—</dd></div>
-              <div class="drawer-kv-cell"><dt>자동 삭제 중지 (법적 보류)</dt><dd id="evBeHoldVal">—</dd></div>
+              <div class="drawer-kv-cell"><dt>리다이렉트 판정</dt><dd id="evBeRedirectPolicy">-</dd></div>
+              <div class="drawer-kv-cell"><dt>정제 · 마스킹 검증</dt><dd id="evBeSanitize">-</dd></div>
+              <div class="drawer-kv-cell"><dt>보관 상태</dt><dd id="evBeRetentionVal">-</dd></div>
+              <div class="drawer-kv-cell"><dt>자동 삭제 중지 (법적 보류)</dt><dd id="evBeHoldVal">-</dd></div>
               <div class="drawer-kv-cell"><dt>아티팩트 크기</dt><dd id="evBeSizeVal">미측정</dd></div>
             </dl>
           </div>
@@ -123,7 +124,7 @@
 
   <div class="ev-withheld-strip" id="evBeWithheldStrip" role="note" aria-label="보류된 스냅샷 사유 요약">
     <div>
-      <strong id="evBeWithheldTitle">보류된 스냅샷 (미측정)</strong> —
+      <strong id="evBeWithheldTitle">보류된 스냅샷 (미측정)</strong>:
       <span id="evBeWithheldDetail">실측 조회 중...</span>
     </div>
     <span class="cs-status-inline tone-sre"><span class="cs-dot" style="background:var(--sig-sre)"></span>검증 실패 원문 자동 제외</span>
