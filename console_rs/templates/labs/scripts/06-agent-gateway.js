@@ -206,6 +206,7 @@
           document.execCommand("copy");
           ta.remove();
         }
+        window.fdaiAnnounce?.("클립보드에 복사되었습니다.");
         if (btnEl) {
           btnEl.textContent = "복사됨 ✓";
           window.setTimeout(() => { btnEl.textContent = defaultLabel; }, 1600);
@@ -531,6 +532,7 @@
         const nowIso = new Date().toISOString();
         if (metaEl) {
           metaEl.setAttribute("data-live-reltime", nowIso);
+          metaEl.setAttribute("data-fdai-reltime", nowIso);
           metaEl.setAttribute("datetime", nowIso);
         }
         if (sumRes.ok && cardRes.ok) {
@@ -1155,6 +1157,11 @@
         if (epMcp) epMcp.title = mcpUrl;
         if (epCard) epCard.title = cardUrl;
         if (epA2a) epA2a.title = a2aUrl;
+        const copyMap = { mcp: mcpUrl, a2a_card: cardUrl, a2a_rpc: a2aUrl };
+        Object.keys(copyMap).forEach((k) => {
+          const b = document.querySelector(`#agEndpointRow [data-ag-copy-ep="${k}"]`);
+          if (b) b.setAttribute("data-copy-value", copyMap[k]);
+        });
       }
       if (data.manifest_sha256) {
         agState.manifestSha256 = String(data.manifest_sha256);
@@ -1199,6 +1206,7 @@
           const metaEl = document.getElementById("agProbeLatencyMeta");
           if (metaEl) {
             metaEl.setAttribute("data-live-reltime", nowIso);
+            metaEl.setAttribute("data-fdai-reltime", nowIso);
             metaEl.setAttribute("datetime", nowIso);
             metaEl.dataset.tzClockOnly = "1";
             labStampTzEl(metaEl, nowIso, `연결 정상 · ${labFormatDurationMs(ms)} · `, "");

@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Settings Domain i18n Catalog & Rules (ko <-> en)
+/* FDAI Console v4 - Settings Domain i18n Catalog & Rules (ko <-> en)
  *
  * Loaded via settings.html before 01-settings-ids.js.
  * Uses the load-order-independent queues provided by fdai-console-i18n.js.
@@ -319,8 +319,8 @@
     "인증 방식: 쿠버네티스 읽기 전용 권한 · 차단 사유 없음":
       "Auth: Kubernetes read-only role · No block reasons",
     "Azure FOCUS 비용 내보내기 수집기": "Azure FOCUS Cost Export Collector",
-    "Azure FOCUS 일일 비용 내보내기 컨테이너 — 미수집 상태 (0원으로 대체하지 않음)":
-      "Azure FOCUS daily cost export container — Uncollected (never substituted with 0)",
+    "Azure FOCUS 일일 비용 내보내기 컨테이너 - 미수집 상태 (0원으로 대체하지 않음)":
+      "Azure FOCUS daily cost export container - Uncollected (never substituted with 0)",
     "차단 · 누락 근거 사유 펼치기 (2건)": "Expand block & missing evidence reasons (2)",
     "근거 코드 확인": "View evidence codes",
     "• 스토리지 계정 FOCUS 내보내기 경로 미연결 (": "• Storage account FOCUS export path not connected (",
@@ -650,9 +650,9 @@
     "조회 대기": "Awaiting query",
     "실측 모드에서 데이터 보존 정책을 불러옵니다.": "Data retention policies load in Live mode.",
     "압축 이력 · 3건": "Compaction History · 3",
-    "— 14건 → 4건 압축 (출처 14건 연결 유지)": "— Compacted 14 → 4 (all 14 provenance links preserved)",
-    "— 9건 → 3건 압축 (만료 메모 2건 자동 정리)": "— Compacted 9 → 3 (2 expired memories auto-pruned)",
-    "— 6건 → 2건 압축 (중복 라벨 메모 통합)": "— Compacted 6 → 2 (duplicate-label memories merged)",
+    ": 14건 → 4건 압축 (출처 14건 연결 유지)": ": Compacted 14 → 4 (all 14 provenance links preserved)",
+    ": 9건 → 3건 압축 (만료 메모 2건 자동 정리)": ": Compacted 9 → 3 (2 expired memories auto-pruned)",
+    ": 6건 → 2건 압축 (중복 라벨 메모 통합)": ": Compacted 6 → 2 (duplicate-label memories merged)",
 
     // ===== JS 01..05 Action Help, Buttons, Statuses, Labels, Tooltips, Errors =====
     "서버 저장 요청": "Request Server Save",
@@ -1326,7 +1326,7 @@
       "No registered users or audit-observed principals found. Assign the first user using the form above.",
     "✓ 충분": "✓ Covered",
     "! 단일 담당": "! Single steward",
-    "— 미배정": "— Unassigned",
+    "- 미배정": "- Unassigned",
     "사용자 · 권한 (IAM) · 15-판테온 스튜어드십": "Users & Permissions (IAM) · 15-Pantheon Stewardship",
     "커버리지 상태": "Coverage Status",
     "에이전트 키": "Agent Key",
@@ -1642,7 +1642,7 @@
       (_m, desc, r) => `${tr(desc)} Currently uncollected (reason: '${tr(r)}'). Uncollected values are never substituted with 0.`],
     [/^현재 미수집 상태이며 사유는 '(.+?)'입니다\. 수집되지 않은 값을 0으로 대체하지 않습니다\.$/,
       (_m, r) => `Currently uncollected (reason: '${tr(r)}'). Uncollected values are never substituted with 0.`],
-    [/^(.+?) · (\d+|—)개$/, (_m, sz, cnt) => `${sz} · ${cnt} active`],
+    [/^(.+?) · (\d+|-)개$/, (_m, sz, cnt) => `${sz} · ${cnt} active`],
 
     // Diagnostics & Live Pulse / Boundary
     [/^Sample 모드 진단 타임스탬프 갱신 · (.+)$/, (_m, ts) => `Sample mode diagnostic timestamp refreshed · ${ts}`],

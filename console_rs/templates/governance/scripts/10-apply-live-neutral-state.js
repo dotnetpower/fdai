@@ -233,7 +233,7 @@
         const noteEl = panel.querySelector("[data-ginsp-note]");
         if (noteEl) noteEl.textContent = msg;
         const hilLink = panel.querySelector('a[href="/operations/hil-queue"] span');
-        if (hilLink) hilLink.textContent = "관련 승인 대기열(HIL Queue) 보기";
+        if (hilLink) hilLink.textContent = "관련 승인 대기열 보기";
         const lbl = document.getElementById("govBlastListLabel");
         if (lbl) lbl.textContent = val;
         const cnt = document.getElementById("govBlastListCount");
@@ -1242,10 +1242,24 @@
       clearEl(listEl);
       const card = mkEl("div", { className: "insp-card" });
       if (!filtered.length) {
-        card.appendChild(mkEl("p", { className: "cell-muted", style: "margin:0;font-size:12.5px" }, "선택한 모드 조건에 일치하는 표준 변경 템플릿이 없습니다."));
+        window.fdaiAnnounce?.("선택한 모드 조건에 일치하는 표준 변경 템플릿이 없습니다.");
+        const emptyEl = mkEl("div", { className: "fdai-empty-elegant" });
+        emptyEl.appendChild(mkEl("p", { className: "cell-muted", style: "margin:0;font-size:12.5px" }, "선택한 모드 조건에 일치하는 표준 변경 템플릿이 없습니다."));
+        const rst = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, "필터 초기화");
+        rst.addEventListener("click", () => {
+          const sel = document.getElementById("govChgModeFilter");
+          if (sel) sel.value = "all";
+          if (window.FdaiUrlState && activeGovernancePanelId() === "change-policies") {
+            window.FdaiUrlState.set({ mode: null }, { push: true });
+          }
+          window.fdaiAnnounce?.("변경 정책 필터가 초기화되었습니다.");
+          renderChangePolicyTemplates();
+        });
+        emptyEl.appendChild(rst);
+        card.appendChild(emptyEl);
       } else {
         filtered.forEach((tpl) => {
-          const row = mkEl("div", { className: "insp-kv" });
+          const row = mkEl("div", { className: "insp-kv", "data-fdai-nav-row": "1", tabindex: "0" });
           const idTxt = String(tpl.template_id || tpl.id || tpl.name || "std.template");
           const risk = String(tpl.risk_class || "A2");
           const mode = String(tpl.autonomy_mode || tpl.mode || "Shadow");

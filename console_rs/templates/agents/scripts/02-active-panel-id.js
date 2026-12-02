@@ -34,15 +34,23 @@
     function syncAgentUrlParams(patch, opts) {
       const options = opts || {};
       try {
+        const normalized = {};
+        Object.entries(patch || {}).forEach(([k, v]) => {
+          normalized[k] = (v == null || v === "" || v === "all" || v === false) ? null : String(v);
+        });
+        if (!options.pathname && window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set(normalized, { push: Boolean(options.push) });
+          return;
+        }
         const url = new URL(location.href);
         if (options.pathname) {
           url.pathname = options.pathname;
         }
-        Object.entries(patch || {}).forEach(([k, v]) => {
-          if (v == null || v === "" || v === "all" || v === false) {
+        Object.entries(normalized).forEach(([k, v]) => {
+          if (v == null) {
             url.searchParams.delete(k);
           } else {
-            url.searchParams.set(k, String(v));
+            url.searchParams.set(k, v);
           }
         });
         const nextUrl = `${url.pathname}${url.search}`;
@@ -664,8 +672,10 @@
       }
     }
 
+    let activeDrawerAgent = null;
     function openSafeAgentDrawer(a, opts) {
       if (!a) return;
+      activeDrawerAgent = a;
       if (opts && (opts.auto === true || opts.fromPulse === true || opts.source === "deeplink")) {
         if (shouldSuppressAutoInspector("agents", a.id || a.name, opts)) return;
       }
@@ -705,9 +715,14 @@
           foot.prepend(copyBtn);
         }
         copyBtn.hidden = false;
-        copyBtn.onclick = (ev) => {
-          Sel.copyLink("agents", a.id, `${a.name} 고유 링크`, ev.currentTarget);
-        };
+        if (copyBtn.dataset.fdaiBound !== "1") {
+          copyBtn.dataset.fdaiBound = "1";
+          copyBtn.addEventListener("click", (ev) => {
+            const cur = activeDrawerAgent;
+            if (!cur) return;
+            Sel.copyLink("agents", cur.id, `${cur.name} 고유 링크`, ev.currentTarget);
+          });
+        }
 
         let jmp = document.getElementById("fdaiDrawerJump");
         if (!jmp) {
@@ -720,11 +735,14 @@
       }
 
       const askBtn = document.getElementById("fdaiDrawerAskChat");
-      if (askBtn) {
-        askBtn.onclick = () => {
+      if (askBtn && askBtn.dataset.fdaiBound !== "1") {
+        askBtn.dataset.fdaiBound = "1";
+        askBtn.addEventListener("click", () => {
+          const cur = activeDrawerAgent;
+          if (!cur) return;
           closeSafeAgentDrawer({ clearSelection: false });
-          askInChat(buildAgentChatPrompt(a));
-        };
+          askInChat(buildAgentChatPrompt(cur));
+        });
       }
 
       bd.hidden = false;
@@ -1003,7 +1021,30 @@
         createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px" },
           createBadgeEl(a.tone, a.statusLabel),
           createEl("span", { className: "cell-mono", style: "font-size:12px;color:var(--cs-text-soft)", text: a.observed && a.since ? a.since : "미측정" })
-        )
+        ),
+        (() => {
+          const latestCorr = (Array.isArray(a.liveRecentItems) && a.liveRecentItems[0] && a.liveRecentItems[0].correlation_id)
+            ? String(a.liveRecentItems[0].correlation_id).trim()
+            : "";
+          const chipRow = createEl("div", { className: "ag-copy-chip-row" });
+          const makeCopyChip = (label, rawVal) => createEl("button", {
+            type: "button",
+            className: "fdai-copy-chip",
+            attrs: { "data-copy-value": rawVal, "aria-label": `${label} 복사: ${rawVal}`, title: `${label} 클릭하여 복사` },
+            onClick: (ev) => {
+              copyText(rawVal, label, ev.currentTarget);
+              window.fdaiAnnounce?.(`${label} ${rawVal} 복사됨`);
+            }
+          },
+            createEl("span", { className: "fdai-copy-chip-k", text: label }),
+            createEl("code", { className: "fdai-copy-chip-v", text: rawVal })
+          );
+          chipRow.appendChild(makeCopyChip("에이전트 ID", a.id || a.name.toLowerCase()));
+          if (latestCorr) {
+            chipRow.appendChild(makeCopyChip("추적 ID", latestCorr));
+          }
+          return chipRow;
+        })()
       );
 
       const richBlocks = buildRichAgentBlocks(a, opts);

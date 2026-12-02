@@ -296,11 +296,16 @@
       stroke: var(--cs-text-soft);
       stroke-width: 1.25;
     }
-    .ag-cnode:focus-visible .ag-node-box,
     .ag-cnode.is-selected .ag-node-box {
       stroke: var(--sig-live);
       stroke-width: 1.5;
       fill: var(--cs-shade);
+    }
+    .ag-cnode:focus-visible .ag-node-box {
+      stroke: var(--sig-live);
+      stroke-width: 2;
+      fill: var(--cs-shade);
+      filter: drop-shadow(0 0 4px var(--cs-focus-ring));
     }
     .ag-cnode.is-dimmed { opacity: 0.25; }
     .ag-cnode.is-idle-node { opacity: 0.78; }
@@ -1733,7 +1738,7 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      min-height: 26px;
+      min-height: 28px;
       padding: 2px 9px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
@@ -2775,7 +2780,7 @@
       .ag-obs-dot.is-ping { animation: none; }
     }
 
-    /* Off-Path Autonomous Pantheon Deliberations (Control Plane v3 — angular, zero colored rails, >= 12px) */
+    /* Off-Path Autonomous Pantheon Deliberations (Control Plane v3 - angular, zero colored rails, >= 12px) */
     .delib-shell { display: grid; gap: 12px; }
     .delib-shell[hidden] { display: none !important; }
     .delib-header-card { padding: 10px 14px; display: grid; gap: 10px; }
@@ -3663,8 +3668,8 @@
     .cs-delib-expand-btn {
       margin-top: 6px;
       font-size: 12px;
-      min-height: 24px;
-      padding: 2px 8px;
+      min-height: 28px;
+      padding: 3px 9px;
     }
     #delibTurnList [data-turn-idx]:focus-visible {
       outline: 2px solid var(--sig-live);
@@ -3819,6 +3824,115 @@
       top: 12px;
       max-height: calc(100vh - 96px);
       overflow-y: auto;
+    }
+
+    /* Wave 8 W8-062/W8-063/W8-065/W8-066/W8-068: Focus Rings, Tabular Nums, Copy Chips, >=28px Targets & 993px/390px Overflow Safety */
+    .ag-tile-title-btn:focus-visible,
+    .ag-roster-tile:focus-visible,
+    .ag-roster-table tbody tr:focus-visible,
+    .ag-cnode[aria-current="true"]:focus-visible {
+      outline: 2px solid var(--sig-live);
+      outline-offset: 2px;
+    }
+    .ag-tile-title-btn[aria-pressed="true"] {
+      color: var(--cs-text);
+    }
+    .ag-copy-chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .ag-copy-chip-row .fdai-copy-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 28px;
+      padding: 2px 8px;
+      font-size: 12px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-surface-2, var(--cs-shade));
+      color: var(--cs-text);
+      cursor: pointer;
+    }
+    .ag-copy-chip-row .fdai-copy-chip:focus-visible {
+      outline: 2px solid var(--sig-live);
+      outline-offset: 1px;
+    }
+    .ag-match-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 28px;
+      padding: 2px 9px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ag-pill-btn,
+    .ag-status-chip,
+    .cs-delib-expand-btn,
+    .cs-mention-chip {
+      min-height: 28px;
+    }
+    .delib-tok-kpi strong,
+    .delib-sess-meta,
+    .delib-sess-top time,
+    .cs-delib-turn-meta,
+    .ag-tj-item-status-row,
+    .ag-tj-step-when,
+    .ag-tj-item-foot time {
+      font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 993px) {
+      .ag-const-grid,
+      .ag-org-split,
+      .ag-handover-grid,
+      .ag-catalog-wb,
+      .ag-act-3pane,
+      .delib-grid {
+        grid-template-columns: minmax(0, 1fr) !important;
+      }
+      .ag-unified-bar,
+      .ag-notice-bar,
+      .ag-filter-row,
+      .card-head {
+        flex-wrap: wrap;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .ag-catalog-list-col,
+      .surface-card,
+      .wb-col-inspector,
+      .facet-rail {
+        min-width: 0;
+        max-width: 100%;
+      }
+    }
+    @media (max-width: 390px) {
+      .ag-unified-bar,
+      .ag-notice-bar,
+      .ag-filter-row,
+      .stat-strip {
+        flex-wrap: wrap;
+        gap: 6px;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .ag-filter-row .search-wrap,
+      .ag-filter-row .cs-select,
+      .ag-filter-row .cs-input {
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .ag-roster-table,
+      .ag-ho-table,
+      .ag-log-table {
+        display: block;
+        overflow-x: auto;
+        max-width: 100%;
+      }
     }
 
     @media print {

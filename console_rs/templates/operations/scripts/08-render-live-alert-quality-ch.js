@@ -311,7 +311,7 @@
         if (Array.isArray(findings)) {
           findings.forEach((f) => {
             const delivTxt = typeof f.observed_deliveries === "number"
-              ? `전달 ${f.observed_deliveries}건 / 에피소드 ${f.source_episodes ?? "—"}`
+              ? `전달 ${f.observed_deliveries}건 / 에피소드 ${f.source_episodes ?? "-"}`
               : hMode(rep?.payload?.assessment?.coverage || "measured");
             const winMin = planEval && planEval.window_seconds ? `${Math.round(planEval.window_seconds / 60)}분 창` : "15분 창";
             rows.push({
@@ -322,7 +322,7 @@
               rawObservation: "",
               rawResourceRef: rep?.payload?.assessment?.scope_ref || "",
               count: delivTxt,
-              rec: planEval ? `${hMetric(planEval.metric_ref)} > ${planThreshold || "—"} (${winMin})` : hRes(f.guidance || "임계치 검토"),
+              rec: planEval ? `${hMetric(planEval.metric_ref)} > ${planThreshold || "-"} (${winMin})` : hRes(f.guidance || "임계치 검토"),
               pick: `${f.rule_ref || "rule:unknown"}|${planAxis}|${planThreshold}`,
             });
           });
@@ -588,7 +588,7 @@
           rawConversationId: it.conversation_id || "",
           rawRef: `${it.scope_ref || ""} / ${it.conversation_id || ""}`,
           ch,
-          ref: `${hSub(it.scope_ref)} · 대화 ${convNum || "—"}`,
+          ref: `${hSub(it.scope_ref)} · 대화 ${convNum || "-"}`,
           tone: ok ? "live" : (it.last_error_code ? "sec" : "sre"),
           status: ok ? `전송 완료 (${it.attempt_count || 1}회)` : `${hMode(it.state || "pending")}${it.last_error_code ? " · " + it.last_error_code : ""}`,
           latency: latencyText,
@@ -637,7 +637,7 @@
         } else {
           breakers.forEach((b) => {
             const closed = String(b.mode || "").toLowerCase() === "closed";
-            children.push(mkKv(`${b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널"} 어댑터 (${b.adapter_id || "—"})`, mkBadge(closed ? "live" : "sre", `${hMode(b.mode || "—")} · ${hMode(b.reason || "healthy")}`, true)));
+            children.push(mkKv(`${b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널"} 어댑터 (${b.adapter_id || "-"})`, mkBadge(closed ? "live" : "sre", `${hMode(b.mode || "-")} · ${hMode(b.reason || "healthy")}`, true)));
           });
         }
         children.push(
@@ -709,7 +709,7 @@
           id: b.candidate_id || "bp",
           state: isMat ? "materialized" : "draft",
           tone: isMat ? "live" : "sre",
-          stateLabel: `${stKo} · 신뢰도 ${b.confidence || "—"}`,
+          stateLabel: `${stKo} · 신뢰도 ${b.confidence || "-"}`,
           title: humanizeIncidentText(b.intent || b.candidate_id || "자동화 템플릿"),
           scope: `${hSub(b.resource_scope)} · ${schedKo}`,
           iso: b.shadow_only ? "모의 실행 전용 (격리)" : "샌드박스 거버넌스 격리",
@@ -793,7 +793,7 @@
             procEventKindKo(e.kind),
             String(e.kind || "").includes("completed") ? "live" : (String(e.kind || "").includes("waiting") ? "human" : "sre"),
           ]),
-          target: p.target_resource_id || "—",
+          target: p.target_resource_id || "-",
           workflow: `${wfKo} · v${p.workflow_version || "1.0.0"}`,
           rawWorkflow: `${p.workflow_ref || "workflow"}@${p.workflow_version || "1.0.0"}`,
           revision: `리비전 ${p.revision ?? 0} · ${shortClock(p.updated_at)}`,
@@ -927,7 +927,7 @@
         const active = String(c.state || "").toLowerCase() === "active";
         const taskKo = humanizeWorkflowSlug(c.task_id || "후속 점검");
         const sumKo = humanizeIncidentText(c.result_summary || "재검증 예약");
-        const fullDigest = String(c.result_digest || "—");
+        const fullDigest = String(c.result_digest || "-");
         const shortDigest = fullDigest.length > 12 ? `${fullDigest.slice(0, 10)}…` : fullDigest;
         return {
           id: c.anchor_id || "anchor",
@@ -938,7 +938,7 @@
           state: active ? "active" : "expired",
           tone: active ? "live" : "neutral",
           label: active ? "예약 활성" : hMode(c.state || "만료"),
-          exp: c.expires_at ? hTime(c.expires_at) : "—",
+          exp: c.expires_at ? hTime(c.expires_at) : "-",
           digest: shortDigest,
         };
       });
@@ -1035,7 +1035,7 @@
 
       PROV_TAB_ROWS.readiness = probes.map((p) => {
         const ok = p.status === "passed" || p.status === "ok";
-        const lat = typeof p.latency_ms === "number" ? `${p.latency_ms.toFixed(1)}ms` : "—";
+        const lat = typeof p.latency_ms === "number" ? `${p.latency_ms.toFixed(1)}ms` : "-";
         return { id: p.probe_id || "probe", label: humanizeProbeName(p.probe_id), mono: false, tone: ok ? "live" : "sre", badge: `${ok ? "통과" : hMode(p.status || "점검 필요")} · ${lat}` };
       });
 
@@ -1054,7 +1054,7 @@
           detail: "필수 인프라·네트워크·정책 선행 조건 검증",
           mono: false,
           tone: pf.length ? "live" : "neutral",
-          badge: pf.length ? `리비전 ${pf[0]?.payload?.revision ?? "—"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
+          badge: pf.length ? `리비전 ${pf[0]?.payload?.revision ?? "-"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
         },
         {
           id: "stage-3-signature",
@@ -1078,7 +1078,7 @@
           detail: snaps[0] ? `활성 스냅샷 기준 ${snaps[0].resource_count || 0}개 리소스 · ${snaps[0].link_count || 0}개 관계 적재` : "인벤토리 스냅샷 수집 대기",
           mono: false,
           tone: snaps[0] && (snaps[0].status === "active" || snaps[0].status === "superseded") ? "live" : "neutral",
-          badge: snaps[0] ? `${hMode(snaps[0].status || "—")} · ${snaps[0].resource_count || 0}개` : "미수집",
+          badge: snaps[0] ? `${hMode(snaps[0].status || "-")} · ${snaps[0].resource_count || 0}개` : "미수집",
         },
         {
           id: "stage-6-control-plane",

@@ -1,4 +1,4 @@
-    /* Labs domain-scoped styles — shared CSS tokens only, >= 12px, 0 colored left/top bars */
+    /* Labs domain-scoped styles: shared CSS tokens only, >= 12px, 0 colored left/top bars */
     body[data-domain="settings_labs"] .content-wrap > .sl-form-hint {
       order: 2;
       margin: 0;
@@ -1205,7 +1205,7 @@
       word-break: keep-all;
     }
 
-    /* Prompt Studio — Full-Width 2-Column Split */
+    /* Prompt Studio: Full-Width 2-Column Split */
     .ag-prompt-studio {
       overflow: hidden;
     }
@@ -1350,7 +1350,7 @@
       max-height: min(68vh, 680px);
     }
 
-    /* Catalog & Governance Explorer — Category-Tabbed Workbench */
+    /* Catalog & Governance Explorer: Category-Tabbed Workbench */
     .ag-catalog-card {
       padding: 0;
       overflow: hidden;
@@ -1741,7 +1741,7 @@
       border-bottom: 0;
     }
 
-    /* Interactive Playground — Full-Width Split */
+    /* Interactive Playground: Full-Width Split */
     .ag-playground-card {
       padding: 18px 20px;
     }
@@ -2106,7 +2106,7 @@
     @media (max-width: 640px) {
       .sl-sim-controls { grid-template-columns: minmax(0, 1fr); }
     }
-    /* Wave 2 Labs Enhancements (W2-088..096) — Calm Slate, >= 12px, solid hairlines only, 0 colored left/top rails */
+    /* Wave 2 Labs Enhancements (W2-088..096): Calm Slate, >= 12px, solid hairlines only, 0 colored left/top rails */
     .sl-quick-jump-bar {
       display: flex;
       flex-wrap: wrap;
@@ -2201,7 +2201,7 @@
       padding: 8px 0 10px;
       gap: 8px 10px;
     }
-    /* Wave 3 Labs Enhancements (W3-088..096) — Highlight, Column Picker, Dark Contrast & Mobile (<640px) */
+    /* Wave 3 Labs Enhancements (W3-088..096): Highlight, Column Picker, Dark Contrast & Mobile (<640px) */
     .sl-fc-search {
       min-height: 30px;
       width: 168px;
@@ -2291,7 +2291,7 @@
         right: auto;
       }
     }
-    /* Wave 5 Labs Focus Mode (W5-094, W5-095) — Quiet full-width focus, >= 12px, solid hairlines only */
+    /* Wave 5 Labs Focus Mode (W5-094, W5-095): Quiet full-width focus, >= 12px, solid hairlines only */
     .console-app[data-focus-mode="1"] .content-wrap > .sl-form-hint {
       display: none;
     }
@@ -2322,7 +2322,7 @@
     .ag-api-meta-row .ag-api-chip {
       margin-top: 0;
     }
-    /* Wave 6 High-Contrast Accessibility Mode (W6-095) — Theme tokens only, 0 hardcoded colors/left-rails */
+    /* Wave 6 High-Contrast Accessibility Mode (W6-095): Theme tokens only, 0 hardcoded colors/left-rails */
     :root[data-contrast="high"] .surface-card,
     :root[data-contrast="high"] .cs-prompt-copy,
     :root[data-contrast="high"] .ag-kpi-grid,
@@ -2364,7 +2364,7 @@
       outline: 2px solid var(--cs-text);
       outline-offset: 2px;
     }
-    /* Wave 7 Incident War Room Alignment (W7-095) — Calm Slate, >= 12px, solid hairlines only */
+    /* Wave 7 Incident War Room Alignment (W7-095): Calm Slate, >= 12px, solid hairlines only */
     .console-app[data-war-room="1"] .panel-view:not([hidden]) {
       max-width: none;
       width: 100%;
@@ -2384,4 +2384,118 @@
     }
     .console-app[data-war-room="1"] .sl-launcher-grid {
       gap: 10px;
+    }
+
+    /* Wave 8 Labs Domain Refinement (W8-103..109): Calm Slate, >= 12px, solid hairlines only, 0 colored left/top rails */
+    body[data-domain="settings_labs"] .panel-view:not([hidden]) {
+      display: grid;
+      gap: 14px;
+    }
+    body[data-domain="settings_labs"] .panel-view .surface-card + .surface-card {
+      margin-top: 0;
+    }
+    body[data-domain="settings_labs"] .panel-view .card-head {
+      gap: 10px 14px;
+    }
+    body[data-domain="settings_labs"] .panel-view .card-title {
+      letter-spacing: -0.01em;
+    }
+    body[data-domain="settings_labs"] .panel-view .card-desc {
+      line-height: 1.5;
+    }
+    /* W8-104: Launcher & AKS scenario cards subtle hover motion + keyboard focus-visible */
+    .sl-launcher-card:not(.is-info-tile),
+    .sl-topo-node,
+    .seg-btn[data-aks-service] {
+      transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+    }
+    .sl-launcher-card:not(.is-info-tile):hover,
+    .sl-topo-node:hover {
+      transform: translateY(-1px);
+    }
+    .sl-launcher-card[aria-pressed="true"],
+    .sl-topo-node[aria-pressed="true"] {
+      border-color: var(--sig-live);
+      background: var(--cs-hover-tint);
+    }
+    .seg-btn[data-aks-service]:focus-visible,
+    .sl-launcher-card:focus-visible,
+    .sl-topo-node:focus-visible,
+    .fdai-copy-chip:focus-visible {
+      outline: 2px solid var(--sig-live);
+      outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .sl-launcher-card:not(.is-info-tile):hover,
+      .sl-topo-node:hover {
+        transform: none;
+      }
+    }
+    :root[data-reduced-motion="true"] .sl-launcher-card:not(.is-info-tile):hover,
+    :root[data-reduced-motion="true"] .sl-topo-node:hover,
+    body[data-reduced-motion="true"] .sl-launcher-card:not(.is-info-tile):hover,
+    body[data-reduced-motion="true"] .sl-topo-node:hover {
+      transform: none;
+    }
+    /* W8-105: Assurance Twin & Forecast Learning tabular-nums + dark/high-contrast chart readability */
+    #slSimBranchTable td,
+    #slTwinPrTable td,
+    .sl-sim-snapshot-diff,
+    .sl-venue-item strong,
+    .sl-venue-item code,
+    .sl-fc-metrics-wrap td,
+    .sl-hm-cell,
+    .sl-ratio-row,
+    #slForecastLatencyChip,
+    #slAbDeltaStrip strong,
+    #slConvScoreSummary strong {
+      font-variant-numeric: tabular-nums;
+    }
+    :root[data-theme="dark"] #fdaiMain .sl-cal-svg line {
+      stroke-opacity: 0.85;
+    }
+    :root[data-theme="dark"] #fdaiMain .sl-cal-svg .sl-cal-axis-title,
+    :root[data-theme="dark"] #fdaiMain .sl-cal-svg .sl-cal-ideal-lbl {
+      fill: var(--cs-text);
+      opacity: 0.92;
+    }
+    :root[data-contrast="high"] #fdaiMain .sl-cal-svg text,
+    :root[data-contrast="high"] #fdaiMain .sl-cal-svg .sl-cal-axis-title,
+    :root[data-contrast="high"] #fdaiMain .sl-cal-svg .sl-cal-ideal-lbl {
+      fill: var(--cs-text);
+      opacity: 1;
+      font-weight: 600;
+    }
+    :root[data-contrast="high"] #fdaiMain .sl-hm-cell,
+    :root[data-contrast="high"] #fdaiMain .sl-sim-blast-chip {
+      border-color: var(--cs-text-soft);
+      color: var(--cs-text);
+    }
+    /* W8-106: Keyboard table navigation row focus without colored left rail */
+    #fdaiMain .cs-table tbody tr[data-fdai-nav-row="1"].fdai-row-focused {
+      background: var(--cs-hover-tint);
+      outline: 2px solid var(--sig-live);
+      outline-offset: -2px;
+    }
+    /* W8-107/W8-108/W8-109: Copy chips, elegant empty states, >= 28px small button hit targets */
+    #fdaiMain .cs-btn-sm,
+    #fdaiMain .ag-ep-copy-btn,
+    #fdaiMain .fdai-copy-chip,
+    #fdaiMain .sl-filter-chip,
+    #fdaiMain .seg-btn {
+      min-height: 28px;
+      font-size: 12px;
+    }
+    #fdaiMain .fdai-empty-elegant {
+      padding: 16px 18px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius);
+      background: var(--cs-shade);
+      color: var(--cs-text-soft);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    #fdaiMain td > .fdai-empty-elegant {
+      margin: 4px 0;
+      text-align: center;
     }

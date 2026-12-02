@@ -1,0 +1,462 @@
+// Detail panel contract: shared drawer, floating drawer, inline inspector and the dashboard
+// drawer block layout. Pure helpers are extracted by their source markers and evaluated in a
+// bare vm context; structural contracts are asserted against the shipped sources.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const ROOT = path.join(__dirname, "..");
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+const SHELL = read("assets/js/fdai-console-shell.js");
+const SHARED_CSS = read("assets/css/fdai-console-shared.css");
+const OV_HTML = read("templates/overview.html");
+const OV_CSS = read("templates/overview/style.css");
+const OV_08 = read("templates/overview/scripts/08-ov-not-measured-field-ko.js");
+const OV_09 = read("templates/overview/scripts/09-enhance-dashboard-drawer.js");
+const OV_01 = read("templates/overview/scripts/01-escape-html.js");
+
+function between(src, startMarker, endMarker) {
+  const a = src.indexOf(startMarker);
+  const b = src.indexOf(endMarker, a + 1);
+  assert.ok(a >= 0 && b > a, `markers ${startMarker} .. ${endMarker} must exist in order`);
+  return src.slice(a, b);
+}
+
+function functionSource(src, signature) {
+  const start = src.indexOf(signature);
+  assert.ok(start >= 0, `${signature} must exist`);
+  let depth = 0;
+  for (let i = src.indexOf("{", start); i < src.length; i += 1) {
+    if (src[i] === "{") depth += 1;
+    else if (src[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  throw new Error(`unterminated ${signature}`);
+}
+
+function loadKit() {
+  const code = between(SHELL, "// <fdai-detail-panel-kit>", "// </fdai-detail-panel-kit>");
+  return vm.runInNewContext(`${code}\n;FdaiDetailPanelKit`, {});
+}
+
+function loadPlanner() {
+  const block = between(OV_08, "// <ov-drawer-blocks>", "function readDrawerJump()");
+  const safe = functionSource(OV_01, "function safeRouteHref(raw, fallback)");
+  return vm.runInNewContext(`${safe}\n${block}\n;({ planDrawerActions, drNormalizeHref, DR_MAX_SECONDARY_ACTIONS })`, { URL });
+}
+
+function fakeEl(name, extra) {
+  return Object.assign({
+    name,
+    focused: 0,
+    hidden: false,
+    disabled: false,
+    focus() { this.focused += 1; },
+    getAttribute() { return null; },
+    closest() { return null; },
+    getClientRects() { return [1]; },
+  }, extra || {});
+}
+
+function fakeRoot(items) {
+  return {
+    focused: 0,
+    focus() { this.focused += 1; },
+    querySelectorAll() { return items; },
+    contains(el) { return items.includes(el); },
+  };
+}
+
+function tabEvent(shiftKey) {
+  return { key: "Tab", shiftKey: Boolean(shiftKey), prevented: 0, preventDefault() { this.prevented += 1; } };
+}
+
+// ---------------------------------------------------------------- stage 2: keyboard and focus
+
+test("focus trap wraps Tab and Shift+Tab at the panel edges", () => {
+  const kit = loadKit();
+  const a = fakeEl("a"); const b = fakeEl("b"); const c = fakeEl("c");
+  const root = fakeRoot([a, b, c]);
+
+  let ev = tabEvent(false);
+  assert.equal(kit.trapTabKey(ev, root, c), true);
+  assert.equal(ev.prevented, 1);
+  assert.equal(a.focused, 1);
+
+  ev = tabEvent(true);
+  assert.equal(kit.trapTabKey(ev, root, a), true);
+  assert.equal(c.focused, 1);
+
+  ev = tabEvent(false);
+  assert.equal(kit.trapTabKey(ev, root, b), false, "middle element keeps native Tab order");
+  assert.equal(ev.prevented, 0);
+});
+
+test("focus trap pulls outside focus back in and survives an empty panel", () => {
+  const kit = loadKit();
+  const a = fakeEl("a"); const b = fakeEl("b");
+  const root = fakeRoot([a, b]);
+  const outside = fakeEl("outside");
+
+  assert.equal(kit.trapTabKey(tabEvent(false), root, outside), true);
+  assert.equal(a.focused, 1);
+  assert.equal(kit.trapTabKey(tabEvent(true), root, outside), true);
+  assert.equal(b.focused, 1);
+  assert.equal(kit.trapTabKey(tabEvent(false), root, null), true);
+
+  const empty = fakeRoot([]);
+  const ev = tabEvent(false);
+  assert.equal(kit.trapTabKey(ev, empty, null), true);
+  assert.equal(ev.prevented, 1);
+  assert.equal(empty.focused, 1);
+});
+
+test("focus trap ignores invalid input and non-focusable controls", () => {
+  const kit = loadKit();
+  const a = fakeEl("a");
+  const root = fakeRoot([a]);
+  assert.equal(kit.trapTabKey(null, root, a), false);
+  assert.equal(kit.trapTabKey({ key: "Enter", preventDefault() {} }, root, a), false);
+  assert.equal(kit.trapTabKey(tabEvent(false), null, a), false);
+  assert.deepEqual(Array.from(kit.focusableWithin(null)), []);
+  assert.deepEqual(Array.from(kit.focusableWithin({})), []);
+
+  const hidden = fakeEl("hidden", { hidden: true });
+  const disabled = fakeEl("disabled", { disabled: true });
+  const negative = fakeEl("neg", { getAttribute: (k) => (k === "tabindex" ? "-1" : null) });
+  const inHidden = fakeEl("inHidden", { closest: () => ({}) });
+  const noBox = fakeEl("noBox", { getClientRects: () => [] });
+  const ok = fakeEl("ok");
+  const got = kit.focusableWithin(fakeRoot([hidden, disabled, negative, inHidden, noBox, ok]));
+  assert.deepEqual(Array.from(got).map((el) => el.name), ["ok"]);
+});
+
+// ---------------------------------------------------------------- stage 3: presentation modes
+
+test("presentation mode resolves to overlay, docked or sheet; only docked is non-modal", () => {
+  const kit = loadKit();
+  assert.equal(kit.SHEET_MAX_WIDTH, 640);
+  assert.equal(kit.resolveMode({ width: 1440, docked: false }), "overlay");
+  assert.equal(kit.resolveMode({ width: 1600, docked: true }), "docked");
+  assert.equal(kit.resolveMode({ width: 390 }), "sheet");
+  assert.equal(kit.resolveMode({ width: 640 }), "sheet");
+  assert.equal(kit.resolveMode({ width: 641 }), "overlay");
+  for (const bad of [undefined, null, {}, { width: NaN }, { width: -5 }, { width: "abc" }, { width: 0 }]) {
+    assert.equal(kit.resolveMode(bad), "overlay", `invalid input ${JSON.stringify(bad)} falls back to overlay`);
+  }
+  assert.equal(kit.resolveMode({ width: 390, docked: "yes" }), "sheet", "docked must be strictly true");
+  assert.equal(kit.isModalMode("overlay"), true);
+  assert.equal(kit.isModalMode("sheet"), true);
+  assert.equal(kit.isModalMode("docked"), false);
+});
+
+// ---------------------------------------------------------------- stage 2: history and URL state
+
+test("history ledger pushes only for a user gesture that opens a closed panel", () => {
+  const kit = loadKit();
+  const ledger = kit.createHistoryLedger({ href: () => "x" });
+  assert.equal(ledger.shouldPush(true, false), true);
+  assert.equal(ledger.shouldPush(true, true), false, "switching items inside an open panel replaces");
+  assert.equal(ledger.shouldPush(false, false), false, "deep link and background opens replace");
+  assert.equal(ledger.shouldPush("true", false), false, "only a strict boolean counts as a gesture");
+  assert.equal(ledger.shouldPush(undefined, undefined), false);
+});
+
+test("history ledger lets UI close go Back only while the panel owns the current entry", () => {
+  const kit = loadKit();
+  let href = "/overview/dashboard";
+  const ledger = kit.createHistoryLedger({ href: () => href });
+
+  // Deep link: nothing pushed, so closing must not leave the page.
+  ledger.recordOpen(false, false);
+  assert.equal(ledger.ownsEntry(), false);
+  assert.equal(ledger.takeBack(), false);
+
+  // User opens an item: pushed entry is owned, close goes Back exactly once.
+  href = "/overview/dashboard?item=a";
+  ledger.recordOpen(true, false);
+  assert.equal(ledger.ownsEntry(), true);
+  assert.equal(ledger.takeBack(), true);
+  assert.equal(ledger.takeBack(), false, "a second close never goes Back twice");
+
+  // Switching items in the open panel rewrites the same entry and keeps ownership.
+  href = "/overview/dashboard?item=a";
+  ledger.recordOpen(true, false);
+  href = "/overview/dashboard?item=b";
+  ledger.recordOpen(false, true);
+  assert.equal(ledger.ownsEntry(), true);
+
+  // Another navigation changed the URL: ownership is lost, close falls back to replace.
+  href = "/operations/incidents";
+  assert.equal(ledger.ownsEntry(), false);
+  assert.equal(ledger.takeBack(), false);
+
+  href = "/overview/dashboard?item=c";
+  ledger.recordOpen(true, false);
+  ledger.reset();
+  assert.equal(ledger.takeBack(), false);
+
+  const noEnv = kit.createHistoryLedger();
+  noEnv.recordOpen(true, false);
+  assert.equal(noEnv.takeBack(), false, "an unreadable location never triggers Back");
+});
+
+test("shared drawer close paths separate UI close, history close and programmatic close", () => {
+  const close = functionSource(SHELL, "function closeDrawer(closeOpts)");
+  const fromHistory = close.slice(close.indexOf("how.fromHistory === true"), close.indexOf("how.viaUi === true"));
+  assert.ok(!/setSelectedItemInUrl|history\.back/.test(fromHistory), "Back/Forward close must not rewrite the URL");
+  assert.match(close, /how\.viaUi === true && drawerHistory\.takeBack\(\)\) \{[^}]*history\.back\(\)/s);
+  assert.match(close, /setSelectedItemInUrl\(null, \{ clearCompat: false \}\)/);
+  assert.match(close, /const closedItemId = activeDrawerItemId;/);
+  assert.match(close, /restoreDrawerTriggerFocus\(closedItemId\);\s*\}$/, "focus returns to the trigger");
+
+  const open = functionSource(SHELL, "function openDrawerFrom(el, openOpts)");
+  assert.match(open, /drawerHistory\.shouldPush\(Boolean\(openOpts && openOpts\.userGesture === true\), drawerWasOpen\)/);
+  assert.match(open, /closeBtn\?\.focus\(\)/, "focus moves into the panel on open");
+  assert.match(open, /drawerBodyEl\.scrollTop = 0/);
+
+  // Programmatic callers (panel navigation, chat hand-off) must keep the replace behaviour.
+  const bare = SHELL.match(/\bcloseDrawer\(\);/g) || [];
+  assert.equal(bare.length, 3);
+  assert.ok(SHELL.includes("closeDrawer({ fromHistory: true })"), "popstate closes the drawer without a URL write");
+});
+
+test("Escape closes one layer per key press", () => {
+  const esc = between(SHELL, '} else if (e.key === "Escape") {\n      // One layer per Escape', "// Component-First Crisp 1:1 SVG Chart Reflow");
+  assert.match(esc, /if \(e\.defaultPrevented\) return;/);
+  assert.match(esc, /closeFloatingDrawer\(false, \{ viaUi: true \}\); e\.preventDefault\(\); return;/);
+  assert.match(esc, /closeDrawer\(\{ viaUi: true \}\); e\.preventDefault\(\); return;/);
+  assert.ok(esc.indexOf("closeFloatingDrawer(") < esc.indexOf("closeDrawer({ viaUi"), "top layer closes first");
+  assert.match(SHELL, /if \(e\.key !== "Escape" \|\| e\.defaultPrevented\) return;\s*\n[^\n]*\n?\s*if \(typeof isDetailLayerOpen === "function" && isDetailLayerOpen\(\)\) return;/);
+  assert.match(SHELL, /FdaiDetailPanelKit\.trapTabKey\(e, trapRoot, document\.activeElement\)/);
+});
+
+test("reduced motion disables scripted smooth scrolling", () => {
+  const kit = loadKit();
+  const win = (matches) => ({ matchMedia: (q) => ({ matches: matches && q === "(prefers-reduced-motion: reduce)" }) });
+  assert.equal(kit.scrollBehavior(win(true)), "auto");
+  assert.equal(kit.scrollBehavior(win(false)), "smooth");
+  assert.equal(kit.scrollBehavior(undefined), "smooth");
+  assert.equal(kit.scrollBehavior({}), "smooth");
+  assert.equal(kit.prefersReducedMotion({ matchMedia() { throw new Error("blocked"); } }), false);
+  const focusItem = functionSource(SHELL, "function focusItemElement(");
+  assert.match(focusItem, /FdaiDetailPanelKit\.scrollBehavior\(window\)/);
+  assert.ok(!/behavior:\s*"smooth"/.test(focusItem));
+});
+
+// ---------------------------------------------------------------- stage 3: CSS and a11y contract
+
+test("all three detail surfaces share one width token, one motion and a reduced-motion guard", () => {
+  const css = between(SHARED_CSS, "/* <fdai-detail-panel-contract>", "/* </fdai-detail-panel-contract> */");
+  assert.match(css, /--detail-panel-w:\s*clamp\(420px, 35vw, 520px\)/);
+  assert.match(css, /\.drawer-panel \{[^}]*width: var\(--detail-panel-w\)[^}]*animation: csFloatSlideIn var\(--detail-panel-motion\)/s);
+  assert.match(css, /\.cs-float-drawer:not\(\.is-pin-docked\) \{\s*width: var\(--detail-panel-w\)/);
+  assert.match(css, /\[data-float-inspector="panel"\]\.is-float-open:not\(\.is-pin-docked\) \{\s*width: var\(--detail-panel-w\) !important/);
+  assert.match(css, /--detail-panel-motion:\s*0\.16s/);
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  for (const sel of [".drawer-panel", ".cs-float-drawer", '[data-float-inspector="panel"].is-float-open']) {
+    assert.ok(reduced.includes(sel), `${sel} is covered by the reduced-motion rule`);
+  }
+  assert.match(reduced, /animation: none !important/);
+  const sheet = css.slice(css.indexOf("@media (max-width: 640px)"), css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(sheet, /width: 100vw/);
+  assert.match(sheet, /min-width: 44px;\s*min-height: 44px/);
+  assert.ok(!/border-(top|left):\s*[2-9]px/.test(css), "no colored top/left rails");
+  // Pinned panels keep their own dock width contract.
+  assert.match(SHARED_CSS, /\.cs-float-drawer\.is-pin-docked \{\s*width: var\(--drawer-dock-w\) !important/);
+});
+
+test("close label, dialog semantics and mode attribute are unified", () => {
+  assert.ok(!SHELL.includes("상세 사이드바 닫기"));
+  assert.ok(!OV_HTML.includes("상세 드로어 닫기"));
+  assert.match(SHELL, /const DETAIL_CLOSE_LABEL = "상세 패널 닫기";/);
+  assert.match(OV_HTML, /id="fdaiDrawerClose" aria-label="상세 패널 닫기"/);
+  assert.match(OV_HTML, /id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle"/);
+  assert.match(SHELL, /el\.setAttribute\("data-detail-mode", mode\)/);
+  assert.match(SHELL, /setAttribute\("aria-modal", [^)]*isModalMode/);
+  for (const cat of ["assets/js/fdai-console-i18n-catalog.js", "templates/overview/scripts/00-overview-i18n.js"]) {
+    assert.match(read(cat), /"상세 패널 닫기": "Close detail panel"/);
+  }
+});
+
+test("deep-link and data contracts are preserved", () => {
+  for (const id of ["fdaiDrawerBackdrop", "fdaiDrawerPanel", "fdaiDrawerTitle", "fdaiDrawerMeta", "fdaiDrawerFacts",
+    "fdaiDrawerBody", "fdaiDrawerAskChat", "fdaiDrawerDismiss", "fdaiDrawerClose"]) {
+    assert.ok(OV_HTML.includes(`id="${id}"`), `${id} stays in the template`);
+  }
+  for (const attr of ["data-drawer-title", "data-drawer-item-id", "data-drawer-facts", "data-drawer-tech",
+    "data-drawer-href", "data-drawer-href-label"]) {
+    assert.ok(SHELL.includes(attr), `${attr} is still read by the shell`);
+  }
+  assert.ok(SHELL.includes('id = "fdaiDrawerCopyLink"') && SHELL.includes('id = "fdaiDrawerJump"'));
+  assert.match(SHELL, /params\.set\("item", clean\)/);
+  assert.ok(OV_HTML.includes("조회 전용 · 상세 근거"), "read-only boundary stays visible");
+  assert.ok(OV_09.includes("미측정 값은 0으로 대체하지 않습니다"), "not-measured rule stays visible");
+  assert.ok(OV_08.includes("read_only_boundary: true") && OV_08.includes("technical_metadata"), "JSON snapshot keeps its fields");
+});
+
+// ---------------------------------------------------------------- stage 1: dashboard drawer blocks
+
+test("action planner yields one primary, at most two secondary and keeps the rest", () => {
+  const { planDrawerActions, DR_MAX_SECONDARY_ACTIONS } = loadPlanner();
+  assert.equal(DR_MAX_SECONDARY_ACTIONS, 2);
+  const plan = planDrawerActions([
+    { label: "장애 타임라인 열기 →", href: "/operations/incidents?item=x" },
+    { label: "감사 기록", href: "/evidence/audit?item=x" },
+    { label: "승인 대기열", href: "/operations/hil-queue" },
+    { label: "연동 상태", href: "/settings/integrations" },
+  ], null);
+  assert.equal(plan.primary.label, "장애 타임라인 열기", "trailing arrow is presentation, not label");
+  assert.deepEqual(Array.from(plan.secondary, (a) => a.href), ["/evidence/audit?item=x", "/operations/hil-queue"]);
+  assert.deepEqual(Array.from(plan.overflow, (a) => a.href), ["/settings/integrations"]);
+  assert.equal(plan.primaryFromJump, false);
+});
+
+test("action planner merges the footer jump link instead of duplicating it", () => {
+  const { planDrawerActions } = loadPlanner();
+  const jump = { label: "장애 상세 열기 →", href: "/operations/incidents?item=x" };
+  const dup = planDrawerActions([
+    { label: "감사 기록", href: "/evidence/audit" },
+    { label: "같은 목적지", href: "/operations/incidents/?item=x" },
+    { label: "감사 기록 중복", href: "/evidence/audit" },
+  ], jump);
+  assert.equal(dup.primary.label, "장애 상세 열기");
+  assert.equal(dup.primaryFromJump, true);
+  assert.deepEqual(Array.from(dup.secondary, (a) => a.label), ["감사 기록"]);
+  assert.equal(dup.overflow.length, 0);
+
+  const only = planDrawerActions([], jump);
+  assert.equal(only.primary.href, "/operations/incidents?item=x");
+  assert.equal(only.secondary.length, 0);
+});
+
+test("action planner rejects unsafe or empty input", () => {
+  const { planDrawerActions } = loadPlanner();
+  for (const bad of [undefined, null, "x", 42, {}]) {
+    const p = planDrawerActions(bad, null);
+    assert.equal(p.primary, null);
+    assert.equal(p.secondary.length + p.overflow.length, 0);
+  }
+  const p = planDrawerActions([
+    null,
+    { label: "", href: "/a" },
+    { label: "외부", href: "https://example.invalid/x" },
+    { label: "스크립트", href: "javascript:alert(1)" },
+    { label: "프로토콜 상대", href: "//example.invalid" },
+  ], { label: "외부 점프", href: "https://example.invalid/y" });
+  const all = [p.primary, ...p.secondary, ...p.overflow].filter(Boolean);
+  assert.equal(p.primaryFromJump, false, "an unsafe jump link is never promoted");
+  assert.ok(all.length >= 1);
+  for (const a of all) assert.equal(a.href, "/overview/dashboard", "unsafe targets collapse to the safe fallback");
+  assert.equal(all.length, 1, "collapsed fallbacks are de-duplicated");
+
+  let clicked = 0;
+  const withClick = planDrawerActions([{ label: "필터 적용", onClick: () => { clicked += 1; } }], null);
+  withClick.primary.onClick();
+  assert.equal(clicked, 1);
+  assert.equal(withClick.primary.href, "");
+});
+
+test("dashboard drawer is laid out as head, key facts, next actions and one collapsed evidence block", () => {
+  // Block order in the template: head -> summary -> facts host -> foot.
+  const order = ["drawer-head adv-drawer-head", 'id="fdaiDrawerBody"', 'id="fdaiDrawerFacts"', 'class="drawer-foot"']
+    .map((needle) => OV_HTML.indexOf(needle));
+  assert.ok(order.every((idx) => idx >= 0));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.ok(!/cs-badge[^>]*>조회 전용 · 상세 근거/.test(OV_HTML), "the constant badge became a quiet note");
+
+  const open = functionSource(SHELL, "function openDrawerFrom(el, openOpts)");
+  for (const block of ["head", "summary", "facts", "evidence", "actions"]) {
+    assert.ok(open.includes(`"data-drawer-block", "${block}"`) || open.includes(`data-drawer-block="${block}"`), `shell tags block ${block}`);
+  }
+  assert.match(open, /askBtn\.classList\.toggle\("cs-btn-accent", jmp\.hidden\)/, "one accent action at a time");
+  assert.match(open, /copyBtn\.className = "icon-btn drawer-copy-btn"/, "copy link is a head icon tool");
+  assert.match(open, /copyBtn\.setAttribute\("aria-label"/);
+
+  const mount = functionSource(OV_08, "function mountRichDrawerSlot(richRoot, keepDefaultGrid)");
+  assert.match(mount, /if \(actionsSec\) richRoot\.appendChild\(actionsSec\);/, "actions always follow the facts");
+  assert.match(mount, /child\.setAttribute\("data-drawer-block", "facts"\)/);
+  assert.match(mount, /evidence\.setAttribute\("data-drawer-block", "evidence"\)/);
+  assert.match(mount, /factsHost\.insertBefore\(richRoot, evidence\)/, "evidence is the last block");
+  assert.match(mount, /querySelectorAll\("\.ov-dr-evidence-extra"\)\)\.forEach\(\(node\) => node\.remove\(\)\)/, "re-mount never stacks extras");
+  assert.match(mount, /jumpEl\.setAttribute\("data-drawer-merged", "1"\)/);
+  assert.equal((mount.match(/createEl\("details"/g) || []).length, 1, "exactly one collapsible evidence block");
+  assert.ok(!OV_08.includes('createEl("details", "cs-disclosure ov-dr-json-details")'), "JSON snapshot is no longer its own collapse");
+  assert.match(OV_CSS, /details\.drawer-tech-details:not\(\[open\]\) > \.ov-dr-evidence-extra \{ display: none; \}/);
+
+  const actions = functionSource(OV_08, "function drActionsSection(actions)");
+  assert.match(actions, /drSection\("다음 행동"\)/);
+  assert.ok(!actions.includes("`${idx + 1}. "), "no numbered prefixes");
+  assert.match(actions, /"ov-dr-action is-primary"/);
+});
+
+test("repeated boilerplate is gone and lazy sections load as accessible skeletons", () => {
+  assert.ok(!OV_09.includes('["검증 기준", "미측정 0 대체 금지 · 조회 전용"]'));
+  assert.ok(!OV_09.includes('drCheckPills("안전장치 및 추적 경계"'));
+  assert.match(OV_09, /rich\.appendChild\(drBoundaryNote\(/);
+  assert.ok(!/createEl\("div", "ov-dr-loading", "[^"]*불러오는 중/.test(OV_09), "no loading text nodes");
+  assert.equal((OV_09.match(/drLoading\("/g) || []).length, 5);
+  const loading = functionSource(OV_08, "function drLoading(label)");
+  assert.match(loading, /setAttribute\("role", "status"\)/);
+  assert.match(loading, /setAttribute\("aria-busy", "true"\)/);
+  assert.match(loading, /setAttribute\("aria-label", label/);
+  assert.match(loading, /cs-skeleton cs-skel-line/);
+  assert.match(OV_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ov-dr-action \{ transition: none; \}\s*\.ov-dr-skeleton \.cs-skeleton \{ animation: none; \}/);
+  // Empty-state messages stay as readable text.
+  assert.ok((OV_09.match(/createEl\("div", "ov-dr-loading", "/g) || []).length >= 5);
+});
+
+function loadFocusRestore(trigger, candidates, backdrop) {
+  const code = functionSource(SHELL, "function restoreDrawerTriggerFocus(itemId)");
+  const document = {
+    getElementById: (id) => (id === "fdaiDrawerBackdrop" ? backdrop : null),
+    querySelectorAll: (sel) => (sel === "[data-drawer-item-id]" ? candidates : []),
+  };
+  return vm.runInNewContext(`let lastDrawerTrigger = trigger;\n${code}\n;restoreDrawerTriggerFocus`, { document, trigger });
+}
+
+function focusProbe(opts) {
+  const el = {
+    isConnected: opts.connected !== false,
+    focused: 0,
+    getClientRects: () => (opts.visible === false ? [] : [{}]),
+    getAttribute: (name) => (name === "data-drawer-item-id" ? opts.item || null : null),
+    focus() { el.focused += 1; },
+  };
+  return el;
+}
+
+test("closing returns focus to the trigger, or to the re-rendered element of the same item", () => {
+  const live = focusProbe({ item: "a" });
+  loadFocusRestore(live, [], null)("a");
+  assert.equal(live.focused, 1, "a connected, visible trigger gets focus back");
+
+  const detached = focusProbe({ item: "a", connected: false });
+  const hidden = focusProbe({ item: "a", visible: false });
+  const inPanel = focusProbe({ item: "a" });
+  const other = focusProbe({ item: "b" });
+  const rerendered = focusProbe({ item: "a" });
+  const backdrop = { contains: (el) => el === inPanel };
+  loadFocusRestore(detached, [hidden, inPanel, other, rerendered], backdrop)("a");
+  assert.deepEqual([detached, hidden, inPanel, other, rerendered].map((el) => el.focused), [0, 0, 0, 0, 1]);
+
+  // No item id, nothing usable, or a null trigger: never throws and never focuses another item.
+  loadFocusRestore(detached, [other], backdrop)("");
+  loadFocusRestore(null, [other], backdrop)("a");
+  loadFocusRestore(hidden, [], null)(null);
+  assert.equal(other.focused, 0);
+  assert.equal(hidden.focused, 0);
+});
+
+test("one focus owner for the shared drawer and keyboard opens count as user opens", () => {
+  assert.ok(!SHELL.includes("lastFocusBeforeDrawer"), "the legacy observer that fought the kit focus is gone");
+  assert.match(SHELL, /if \(e\.isTrusted !== true\) return;\s*shellKeyActivationInFlight = true;\s*window\.setTimeout\(\(\) => \{ shellKeyActivationInFlight = false; \}, 0\);/);
+  const userOpen = functionSource(SHELL, "function isUserOpenEvent(e)");
+  assert.match(userOpen, /e\.isTrusted === true \|\| shellKeyActivationInFlight\)\) && isRecentUserGesture\(\)/);
+  assert.equal((SHELL.match(/openDrawerFrom\(el, \{ userGesture: isUserOpenEvent\(e\) \}\);/g) || []).length, 2);
+  assert.match(OV_09, /if \(card\.matches\("button, a\[href\]"\) \|\| card\.hasAttribute\("data-drawer-title"\)\) return;/);
+});

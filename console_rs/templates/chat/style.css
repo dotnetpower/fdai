@@ -76,7 +76,7 @@
       grid-template-columns: 0px minmax(0, 1fr) 0px;
     }
 
-    /* Left Session Rail — calm secondary surface */
+    /* Left Session Rail - calm secondary surface */
     .cd-left-rail {
       grid-column: 1;
       grid-row: 1;
@@ -637,7 +637,7 @@
       white-space: nowrap;
     }
 
-    /* Center Conversation Stage — crisp primary surface */
+    /* Center Conversation Stage - crisp primary surface */
     .cd-stage {
       grid-column: 2;
       grid-row: 1;
@@ -805,17 +805,26 @@
       transform: translateX(-50%);
       z-index: 18;
       appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 28px;
       border: 1px solid var(--cs-edge);
       background: var(--cs-card);
       color: var(--cs-text);
-      border-radius: var(--cs-radius);
-      padding: 5px 12px;
+      border-radius: 999px;
+      padding: 5px 14px;
       font-size: 12px;
       font-weight: 600;
       box-shadow: var(--cs-card-lift);
       cursor: pointer;
       white-space: nowrap;
-      transition: background-color 120ms ease, transform 120ms ease;
+      transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+    }
+
+    .cd-scroll-bottom-btn.has-new-reply {
+      border-color: var(--cs-hairline);
+      background: var(--cs-shade);
     }
 
     .cd-scroll-bottom-btn:hover {
@@ -834,7 +843,13 @@
 
     .cd-turns-list .chat-turn-user .chat-bubble-user {
       background: var(--cs-shade);
+      border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius);
+      padding: 10px 14px;
+      line-height: 1.6;
+      color: var(--cs-text);
+      word-break: keep-all;
+      overflow-wrap: break-word;
     }
 
     .cd-turns-list .chat-turn-agent + .chat-turn-user {
@@ -842,7 +857,7 @@
     }
 
     .cd-turns-list .chat-turn-user + .chat-turn-agent {
-      margin-top: 12px;
+      margin-top: 14px;
     }
 
     .cd-turns-list .chat-turn-agent {
@@ -861,6 +876,56 @@
       padding: 0;
       min-width: 0;
       max-width: 100%;
+      line-height: 1.65;
+      color: var(--cs-text);
+    }
+
+    .cd-turns-list .chat-turn-agent .agent-prose p {
+      margin: 0;
+      line-height: 1.65;
+    }
+
+    .cd-turns-list .chat-turn-agent .agent-prose p + p {
+      margin-top: 0.85em;
+    }
+
+    .cd-turns-list .chat-turn-agent .agent-prose ul,
+    .cd-turns-list .chat-turn-agent .agent-prose ol {
+      margin: 0.65em 0;
+      padding-left: 1.35em;
+      line-height: 1.65;
+    }
+
+    .cd-turns-list .chat-turn-agent .agent-prose li + li {
+      margin-top: 0.35em;
+    }
+
+    .cd-turns-list .chat-turn-agent .agent-prose h2,
+    .cd-turns-list .chat-turn-agent .agent-prose h3,
+    .cd-turns-list .chat-turn-agent .agent-prose h4 {
+      margin: 1.2em 0 0.45em;
+      line-height: 1.4;
+      letter-spacing: -0.01em;
+    }
+
+    .cd-turns-list .chat-turn-agent .agent-prose > :first-child {
+      margin-top: 0;
+    }
+
+    .cd-stage .cs-code-copy,
+    .cd-right-rail .cs-code-copy {
+      min-height: 28px;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+
+    .cd-stage .cs-code-copy.is-copied,
+    .cd-right-rail .cs-code-copy.is-copied,
+    .cd-md-copy-btn.is-copied,
+    .cd-insp-link-btn.is-copied {
+      background: var(--cs-shade);
+      border-color: var(--cs-hairline);
+      color: var(--cs-text);
+      font-weight: 600;
     }
 
     .cd-turns-list .chat-turn-meta {
@@ -916,9 +981,9 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 22px;
-      height: 20px;
-      padding: 0 6px;
+      min-width: 28px;
+      min-height: 28px;
+      padding: 0 7px;
       margin: 0 2px;
       border-radius: var(--cs-radius-badge);
       border: 1px solid var(--ed-line, var(--cs-edge));
@@ -1291,8 +1356,8 @@
 
     .cd-preset-tab {
       appearance: none;
-      min-height: 26px;
-      padding: 3px 9px;
+      min-height: 28px;
+      padding: 4px 10px;
       border: 1px solid transparent;
       border-radius: 999px;
       background: transparent;
@@ -1348,8 +1413,8 @@
     .cd-cite-toggle-btn,
     .cd-cite-json-btn {
       appearance: none;
-      min-height: 26px;
-      padding: 2px 8px;
+      min-height: 28px;
+      padding: 3px 9px;
       border: 1px solid var(--cs-edge);
       border-radius: 7px;
       background: var(--cs-card);
@@ -1464,8 +1529,8 @@
 
     .cd-last-retry-btn {
       appearance: none;
-      min-height: 26px;
-      padding: 3px 10px;
+      min-height: 28px;
+      padding: 4px 10px;
       border: 1px solid var(--cs-edge);
       border-radius: 7px;
       background: var(--cs-shade);
@@ -1481,8 +1546,8 @@
 
     .cd-last-retry-dismiss {
       appearance: none;
-      min-width: 24px;
-      min-height: 24px;
+      min-width: 28px;
+      min-height: 28px;
       border: 0;
       border-radius: 6px;
       background: transparent;
@@ -1520,7 +1585,7 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      min-height: 24px;
+      min-height: 28px;
       padding: 2px 8px;
       border: 1px solid var(--cs-edge);
       border-radius: 999px;
@@ -2045,8 +2110,8 @@
 
     .cd-attachment-chip > button {
       flex: 0 0 auto;
-      width: 20px;
-      height: 20px;
+      min-width: 28px;
+      min-height: 28px;
       padding: 0;
       display: inline-flex;
       align-items: center;
@@ -2083,7 +2148,7 @@
       white-space: nowrap;
     }
 
-    /* Right Evidence Inspector — calm secondary surface */
+    /* Right Evidence Inspector - calm secondary surface */
     .cd-right-rail {
       grid-column: 3;
       grid-row: 1;
@@ -2278,12 +2343,16 @@
 
     .cd-insp-link-btn {
       appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 28px;
       border: 1px solid var(--cs-edge);
       background: var(--cs-card);
       box-shadow: var(--cs-ctl-shadow);
       color: var(--cs-text);
       border-radius: var(--cs-radius-sm);
-      padding: 3px 8px;
+      padding: 3px 9px;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
@@ -2611,8 +2680,19 @@
         padding-left: 32px;
         padding-right: 32px;
       }
-      #cdComposerHint {
-        display: none;
+    }
+
+    @media (max-width: 993px) {
+      .cd-starter-grid {
+        grid-template-columns: 1fr;
+      }
+      .cd-live-strip {
+        flex-wrap: wrap;
+        max-width: 100%;
+      }
+      .cd-composer-foot {
+        flex-wrap: wrap;
+        gap: 4px 10px;
       }
     }
 
@@ -2803,6 +2883,36 @@
       .cd-icon-toggle.is-icon-only {
         min-width: 34px;
         min-height: 34px;
+      }
+      #cdComposerHint {
+        font-size: 12px;
+        white-space: normal;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .cd-workspace,
+      .cd-stage,
+      .cd-transcript,
+      .cd-welcome-hero,
+      .cd-starter-grid,
+      .cd-starter-card,
+      .cd-composer-dock,
+      .cd-composer-shell {
+        min-width: 0;
+        max-width: 100%;
+        overflow-x: clip;
+      }
+      .cd-live-strip {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        width: 100%;
+      }
+      .cd-live-metric-pill {
+        width: 100%;
+        min-width: 0;
+        justify-content: space-between;
       }
     }
 
@@ -3086,7 +3196,7 @@
       transition-duration: 0.01ms !important;
     }
 
-    /* R090: Clean conversation print view — hide chrome/rails/composer, expand transcript */
+    /* R090: Clean conversation print view - hide chrome/rails/composer, expand transcript */
     @media print {
       #fdaiTopbar,
       #fdaiRail,

@@ -42,7 +42,11 @@
     document.querySelectorAll("[data-aks-service]").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeAksService = btn.getAttribute("data-aks-service") || "order-fulfillment";
-        document.querySelectorAll("[data-aks-service]").forEach((b) => b.classList.toggle("is-active", b === btn));
+        document.querySelectorAll("[data-aks-service]").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
         saveLabFilterState();
         if (getActivePanelId() === "aks-commerce") {
           setLabUrlParams({ service: activeAksService === "order-fulfillment" ? null : activeAksService });
@@ -356,8 +360,8 @@
       );
       setTxt("slTwinKvVerdict", d.verdict || "미측정");
       setTxt("slTwinKvMode", modeKo);
-      setTxt("slTwinRawKey", d.reviewKey || "—");
-      setTxt("slTwinRawType", d.rawResourceType || "—");
+      setTxt("slTwinRawKey", d.reviewKey || "-");
+      setTxt("slTwinRawType", d.rawResourceType || "-");
       setTxt("slTwinAct", d.act);
       setTxt("slTwinCorr", d.corr);
       setTxt("slTwinDigest", d.digest);
@@ -366,7 +370,7 @@
       setTxt("slTwinWithheld", d.withheld);
       const auditLink = document.getElementById("slTwinAuditLink");
       if (auditLink) {
-        const refVal = d.corr && d.corr !== "—" && !d.corr.includes("unmeasured") ? d.corr : "";
+        const refVal = d.corr && d.corr !== "-" && !d.corr.includes("unmeasured") ? d.corr : "";
         auditLink.href = Sel.buildUrl("audit", refVal);
       }
     }
@@ -509,7 +513,7 @@
     });
     document.getElementById("slTwinCopyHashBtn")?.addEventListener("click", (ev) => {
       const hashText = (document.getElementById("slTwinDigest")?.textContent || "").trim();
-      if (!hashText || hashText === "—" || /미측정|미수집|unavailable|not-measured/i.test(hashText)) {
+      if (!hashText || hashText === "-" || /미측정|미수집|unavailable|not-measured/i.test(hashText)) {
         toast("복사할 무결성 해시가 아직 없습니다.");
         return;
       }
@@ -973,7 +977,7 @@
         row.setAttribute("data-ut-body", it.utBody || it.note || "로컬 원장 실측");
         row.setAttribute("data-ut-tone", it.tone || "neutral");
         const strong = document.createElement("strong");
-        strong.textContent = it.label || it.key || "—";
+        strong.textContent = it.label || it.key || "-";
         const track = document.createElement("div");
         track.className = "sl-ratio-track";
         const fill = document.createElement("div");
@@ -1046,7 +1050,7 @@
       const fallbackLabels = isLabLiveMode() ? LIVE_DEFAULT_RUBRIC_LABELS : SAMPLE_RUBRIC_LABELS;
       for (let i = 0; i < 4; i++) {
         let lbl = Array.isArray(labels) && labels[i] ? String(labels[i]) : fallbackLabels[i];
-        let val = Array.isArray(values) && values[i] != null ? String(values[i]) : "—";
+        let val = Array.isArray(values) && values[i] != null ? String(values[i]) : "-";
         if (!(Array.isArray(labels) && labels[i]) && val.includes(": ")) {
           const colonIdx = val.indexOf(": ");
           if (colonIdx > 0 && colonIdx <= 16) {
@@ -1055,7 +1059,7 @@
           }
         }
         setTxt(`slRubricLabel${i + 1}`, lbl);
-        setTxt(`slRubric${i + 1}`, val || "—");
+        setTxt(`slRubric${i + 1}`, val || "-");
       }
     }
 
@@ -1254,8 +1258,8 @@
         p.textContent = "미측정 (수집된 데이터 없음)";
         ans.replaceChildren(p);
       }
-      setRubricRows(isLabLiveMode() ? LIVE_DEFAULT_RUBRIC_LABELS : SAMPLE_RUBRIC_LABELS, ["—", "—", "—", "—"]);
-      renderTechList(document.getElementById("slConvTechList"), [["케이스 식별자", "—"]]);
+      setRubricRows(isLabLiveMode() ? LIVE_DEFAULT_RUBRIC_LABELS : SAMPLE_RUBRIC_LABELS, ["-", "-", "-", "-"]);
+      renderTechList(document.getElementById("slConvTechList"), [["케이스 식별자", "-"]]);
       const convLink = document.getElementById("slConvSearchLink");
       if (convLink) convLink.href = Sel.buildUrl("conversation-search", "");
     }
@@ -1288,7 +1292,7 @@
         ans.replaceChildren(p);
       }
       setRubricRows(d.rubricLabels, d.r);
-      renderTechList(document.getElementById("slConvTechList"), d.techDetails || [["케이스 ID", cid], ["담당 에이전트", d.agentName || "—"]]);
+      renderTechList(document.getElementById("slConvTechList"), d.techDetails || [["케이스 ID", cid], ["담당 에이전트", d.agentName || "-"]]);
       const convLink = document.getElementById("slConvSearchLink");
       if (convLink) convLink.href = Sel.buildUrl("conversation-search", cid);
       const convModelsLink = document.getElementById("slConvModelsLink");

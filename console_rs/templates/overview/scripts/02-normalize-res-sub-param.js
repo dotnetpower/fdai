@@ -503,7 +503,7 @@
       const OUTCOME_RULES_BASE = [
         { id: "rule.aks.cpu_saturation", name: "AKS CPU 포화 예측", domain: "sre", auth: "observe", resource: "prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", d1: 2, d7: 11, d30: 42, d90: 124, a1: 1, a7: 2, a30: 5, a90: 14, auto30: null, ch: "Teams · 확인 완료 (3분)", href: "/operations/incidents", desc: "노드 풀 CPU 사용률이 5분 내 85% 임계치에 도달할 추세를 사전 포착했습니다. 감시 전용 권한이므로 변경 없이 핵심 알림만 발송합니다." },
         { id: "rule.oom.memory_pressure", name: "컨테이너 메모리 부족 위험", domain: "sre", auth: "observe", resource: "orders-api-pod", icon: "/azure-icons/kubernetes-services.svg", d1: 1, d7: 7, d30: 24, d90: 71, a1: 1, a7: 2, a30: 4, a90: 11, auto30: null, ch: "Teams · 메모리 한도 검토", href: "/operations/incidents", desc: "컨테이너 작업 세트 메모리가 OOM 한도의 88%를 지속 초과해 재시작 위험을 사전에 감지하고 운영자에게 알렸습니다." },
-        { id: "rule.kv.temp_ip_expiry", name: "Key Vault 임시 예외 만료", domain: "sec", auth: "approval", resource: "kv-prod-kr", icon: "/azure-icons/key-vault.svg", d1: 1, d7: 8, d30: 31, d90: 88, a1: 1, a7: 2, a30: 6, a90: 16, auto30: 4, ch: "승인 요청 HIL-8841 대기", href: "/operations/hil-queue", desc: "임시 허용 IP 예외 규칙이 만료 시각을 경과해 보안 노출 위험을 감지하고 승인 후 회수 초안을 생성했습니다." },
+        { id: "rule.kv.temp_ip_expiry", name: "Key Vault 임시 예외 만료", domain: "sec", auth: "approval", resource: "kv-prod-kr", icon: "/azure-icons/key-vault.svg", d1: 1, d7: 8, d30: 31, d90: 88, a1: 1, a7: 2, a30: 6, a90: 16, auto30: 4, ch: "담당자 승인 요청 8841 대기", href: "/operations/hil-queue", desc: "임시 허용 IP 예외 규칙이 만료 시각을 경과해 보안 노출 위험을 감지하고 승인 후 회수 초안을 생성했습니다." },
         { id: "rule.pg.pool_exhaustion", name: "PostgreSQL 연결 풀 포화", domain: "sre", auth: "approval", resource: "pg-orders-kr", icon: "/azure-icons/postgresql.svg", d1: 1, d7: 6, d30: 28, d90: 79, a1: 0, a7: 1, a30: 4, a90: 10, auto30: 8, ch: "Pager · 읽기 복제본 분산", href: "/operations/hil-queue", desc: "연결 풀 점유율 92% 급증과 p95 지연 상승을 포착하고 읽기 복제본 분산 조치를 승인 관문으로 전달했습니다." },
         { id: "rule.redis.latency_spike", name: "Redis 응답 지연 급증", domain: "sre", auth: "auto", resource: "kr-central-redis", icon: "/azure-icons/cache-redis.svg", d1: 3, d7: 14, d30: 52, d90: 158, a1: 0, a7: 0, a30: 1, a90: 3, auto30: 51, ch: "자동 회복 · 알림 억제", href: "/evidence/audit", desc: "일시적 응답 지연 급증을 자동 조치 권한으로 즉시 완화하고 반복 알림 51건을 억제했습니다." },
         { id: "rule.nsg.open_port_drift", name: "방화벽 개방 포트 변경 감지", domain: "cfg", auth: "observe", resource: "nsg-prod-edge", icon: "/azure-icons/network-security-group.svg", d1: 1, d7: 5, d30: 19, d90: 54, a1: 0, a7: 1, a30: 3, a90: 8, auto30: null, ch: "Slack · 변경 담당자 확인", href: "/operations/configuration-baselines", desc: "기준선 외 포트 개방 변경을 즉시 감지해 보안·네트워크 담당자에게 변경 이력과 함께 알렸습니다." },
@@ -879,12 +879,16 @@
         });
       });
       function updateOutcomeFilterChrome() {
+        const hasSearch = Boolean(String(outSearch || "").trim());
         const clr = document.getElementById("ovOutSearchClear");
-        if (clr) clr.hidden = !String(outSearch || "").trim();
+        if (clr) clr.hidden = !hasSearch;
         const rst = document.getElementById("ovOutResetFilterBtn");
         if (rst) {
-          const active = outDomain !== "all" || Boolean(String(outSearch || "").trim());
-          rst.hidden = !active;
+          const count = (outDomain !== "all" ? 1 : 0) + (hasSearch ? 1 : 0);
+          rst.hidden = count === 0;
+          if (count > 0) {
+            rst.textContent = `필터 ${count}개 · 필터 초기화 ×`;
+          }
         }
       }
       const debouncedOutcomeSearch = ovDebounce(() => {
@@ -939,6 +943,9 @@
         });
         updateOutcomeFilterChrome();
         syncOutcomeFiltersToUrl(false);
+        if (typeof window.fdaiAnnounce === "function") {
+          window.fdaiAnnounce("운영 성과 필터를 초기화했습니다.");
+        }
         if (isLiveModeActive()) hydrateActivePanel("operating-outcomes", { force: true });
         else renderOutcomeTrend();
       });
@@ -1240,6 +1247,15 @@
       /* W3-026: Control-Assurance guard search + Esc reset */
       const ctrlSearchInp = document.getElementById("ovCtrlGuardSearch");
       const ctrlSearchClr = document.getElementById("ovCtrlGuardSearchClear");
+      const ctrlResetBtn = document.getElementById("ovCtrlResetFilterBtn");
+      function updateCtrlFilterResetChrome() {
+        if (!ctrlResetBtn) return;
+        const hasQ = Boolean(String(ctrlSearchInp?.value || "").trim());
+        const unmetOn = document.getElementById("ovCtrlUnmetChip")?.getAttribute("aria-pressed") === "true";
+        const count = (hasQ ? 1 : 0) + (unmetOn ? 1 : 0);
+        ctrlResetBtn.hidden = count === 0;
+        if (count > 0) ctrlResetBtn.textContent = `필터 ${count}개 · 필터 초기화 ×`;
+      }
       function filterControlGuards(rawQ) {
         const q = String(rawQ || "").trim().toLowerCase();
         if (ctrlSearchClr) ctrlSearchClr.hidden = !q;
@@ -1254,9 +1270,13 @@
             if (q && typeof window.fdaiHighlightText === "function") window.fdaiHighlightText(row, q);
           }
         });
+        updateCtrlFilterResetChrome();
         const meta = document.getElementById("ovCtrlGuardMeta");
         if (meta && q) {
           setInlineStatus(meta, visible > 0 ? "live" : "sre", `검색 결과 ${visible}건`);
+          if (typeof window.fdaiAnnounce === "function") {
+            window.fdaiAnnounce(`안전 통제 가드 검색 결과 ${visible}건`);
+          }
         }
       }
       ctrlSearchInp?.addEventListener("input", (ev) => filterControlGuards(ev.target.value));
@@ -1269,6 +1289,20 @@
       ctrlSearchClr?.addEventListener("click", () => {
         if (ctrlSearchInp) { ctrlSearchInp.value = ""; ctrlSearchInp.focus(); }
         filterControlGuards("");
+      });
+      ctrlResetBtn?.addEventListener("click", () => {
+        if (ctrlSearchInp) ctrlSearchInp.value = "";
+        const unmetBtn = document.getElementById("ovCtrlUnmetChip");
+        if (unmetBtn && unmetBtn.getAttribute("aria-pressed") === "true") {
+          unmetBtn.click();
+        }
+        filterControlGuards("");
+        if (typeof window.fdaiAnnounce === "function") {
+          window.fdaiAnnounce("안전 통제 필터를 초기화했습니다.");
+        }
+      });
+      document.getElementById("ovCtrlUnmetChip")?.addEventListener("click", () => {
+        window.requestAnimationFrame(updateCtrlFilterResetChrome);
       });
 
       /* W3-027: Verticals selected detail JSON safe copy + fdaiPushActivity */
@@ -2032,7 +2066,7 @@
       let liveAbortCtrl = null;
 
       function fmtNum(v) {
-        if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+        if (typeof v !== "number" || !Number.isFinite(v)) return "-";
         if (typeof window.fdaiFormatNumber === "function") return window.fdaiFormatNumber(v);
         return v.toLocaleString();
       }

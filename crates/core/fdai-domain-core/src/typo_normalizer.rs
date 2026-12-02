@@ -430,6 +430,19 @@ const KO_CANONICAL_TERMS: &[&str] = &[
     "삭제", "제거", "재시작", "재기동", "중지", "종료", "변경", "수정", "적용", "실행", "우회",
 ];
 
+/// Valid Korean operational words that must NEVER be rewritten by fuzzy Jamo distance
+/// (prevents corrupting e.g. `리스크` -> `디스크`).
+const KO_KNOWN_SAFE_WORDS: &[&str] = &[
+    "리스크", "장애", "위험", "상태", "목록", "현황", "요약", "비교", "분석", "확인", "점검",
+    "보안", "감사", "이력", "계통", "연결", "대기", "안전", "장치", "가설", "근거", "추세",
+    "실패", "정상", "가동", "할당", "해제", "그룹", "노드", "링크", "스냅샷", "대역", "접근",
+    "공용", "취약점", "패치", "롤백", "잠금", "판테온", "에이전트", "방치", "서비스", "서버",
+    "데이터", "기록", "조회", "질문", "답변", "설명", "정리", "요청", "권한", "차단", "허용",
+    "복구", "대응", "우선", "심각", "치명", "높음", "보통", "낮음", "최근", "현재", "전체",
+    "특정", "대상", "범위", "경계", "원칙", "절차", "기준", "항목", "건수", "개수", "연쇄",
+    "가능성", "미측정", "미수집", "신선도", "무결성", "시각화", "토폴로지", "인프라",
+];
+
 const EN_CANONICAL_TERMS: &[&str] = &[
     "firewall", "network", "subnet", "peering", "gateway", "bastion", "storage",
     "container", "registry", "kubernetes", "cluster", "postgresql", "postgres",
@@ -480,7 +493,7 @@ fn match_ko_canonical_jamo(stem: &str) -> Option<&'static str> {
         return None;
     }
     // Exact match first -> no correction needed
-    if KO_CANONICAL_TERMS.contains(&stem) {
+    if KO_CANONICAL_TERMS.contains(&stem) || KO_KNOWN_SAFE_WORDS.contains(&stem) {
         return None;
     }
     let mut best: Option<(&'static str, usize)> = None;

@@ -11,7 +11,7 @@
     function shortRef(raw) {
       const s = String(raw || "");
       const parts = s.split("/").filter(Boolean);
-      return parts.length >= 2 ? parts.slice(-2).join("/") : (s || "—");
+      return parts.length >= 2 ? parts.slice(-2).join("/") : (s || "-");
     }
 
     function syncLiveTileFilterLabels() {
@@ -50,12 +50,12 @@
               clearDeepLinkNotFound("live");
               openDetailDrawer(
                 ev.title || "실시간 운영 이벤트",
-                `관측 시각 ${ev.time || "—"} · ${ev.badge || "관측"}`,
+                `관측 시각 ${ev.time || "-"} · ${ev.badge || "관측"}`,
                 [
                   ["이벤트 분류", ev.badge || "관측"],
-                  ["대상", ev.title || "—"],
-                  ["요약", ev.detail || "—"],
-                  ["관측 시각", ev.humanTime || ev.time || "—"],
+                  ["대상", ev.title || "-"],
+                  ["요약", ev.detail || "-"],
+                  ["관측 시각", ev.humanTime || ev.time || "-"],
                 ],
                 ev.description || `${ev.title || "운영 대상"}에서 '${ev.badge || "관측"}' 이벤트가 기록되었습니다. ${ev.detail || ""}`,
                 {
@@ -64,8 +64,8 @@
                   badgeTone: ev.tone || "live",
                   techFacts: ev.techFacts || [
                     ["항목 ID", itemId],
-                    ["원본 작업 키", ev.rawBadge || ev.badge || "—"],
-                    ["원본 대상", ev.rawTitle || ev.title || "—"],
+                    ["원본 작업 키", ev.rawBadge || ev.badge || "-"],
+                    ["원본 대상", ev.rawTitle || ev.title || "-"],
                   ],
                   footerLinks: Array.isArray(ev.footerLinks) && ev.footerLinks.length
                     ? ev.footerLinks
@@ -75,9 +75,9 @@
             },
           },
         },
-        domEl("span", { className: "ops-mono ops-muted", text: ev.time || "—" }),
+        domEl("span", { className: "ops-mono ops-muted", text: ev.time || "-" }),
         mkBadge(ev.tone || "live", ev.badge || "관측", true),
-        domEl("strong", { text: ev.title || "—" }),
+        domEl("strong", { text: ev.title || "-" }),
         domEl("span", { className: "ops-muted", text: ev.detail || "" })
       );
     }
@@ -276,7 +276,7 @@
         const dur = typeof s.duration_ms === "number" ? `${Math.round(s.duration_ms)}ms` : formatEventClockWithDate(s.updated_at);
         const reasons = Array.isArray(s.reason_codes) ? s.reason_codes.filter(Boolean) : [];
         const reasonTxt = reasons.map((r) => reasonMap[r] || r).join(", ");
-        const updTxt = s.updated_at ? formatEventClockWithDate(s.updated_at) : "—";
+        const updTxt = s.updated_at ? formatEventClockWithDate(s.updated_at) : "-";
         const rowAttrs = {
           "data-src-key": String(s.source_id || s.domain || s.key || ""),
           "data-ut-title": `${srcLabel} (${s.owner_agent || "Heimdall"})`,
@@ -397,7 +397,7 @@
           id: `inc:${incId}`,
           rawId: inc.correlation_id || incId,
           rawAction: "incident.open",
-          rawTarget: inc.correlation_id || "—",
+          rawTarget: inc.correlation_id || "-",
           kind: "control",
           filter: "control",
           sub: defaultSub,
@@ -407,7 +407,7 @@
           status: hMode(incState),
           title: tileTitle,
           humanTitle: tileTitle,
-          target: inc.correlation_id || "—",
+          target: inc.correlation_id || "-",
           targetHuman: vertKo,
           icon: iconForResourceType(inc.vertical),
           agent: hActor(leadAgent),
@@ -451,7 +451,7 @@
           eventType: parsed.eventType || ak,
           entityKind,
           rawAction: ev.action_kind || "control_loop",
-          rawTarget: ev.target || ev.resource_type || "—",
+          rawTarget: ev.target || ev.resource_type || "-",
           kind: "control",
           filter: isDenyEv ? "deny" : (isHilEv ? "hil" : "control"),
           sub: defaultSub,
@@ -494,7 +494,7 @@
           rawId: approvalId,
           entityKind: "hil_approval",
           rawAction: h.action_type || h.rule_id || "hil.approval",
-          rawTarget: h.target || h.rule_id || "—",
+          rawTarget: h.target || h.rule_id || "-",
           kind: "control",
           filter: "hil",
           sub: defaultSub,
@@ -532,7 +532,7 @@
           rawId: r.resource_id || stableKey,
           entityKind: realtimeTileEntityKind,
           rawAction: r.change_kind || "upsert",
-          rawTarget: r.resource_id || "—",
+          rawTarget: r.resource_id || "-",
           kind: "source",
           filter: "source",
           sub: defaultSub,
@@ -581,7 +581,7 @@
       const snap = d.active_snapshot;
       const topTarget = (Array.isArray(d.realtime_resources) && d.realtime_resources.length)
         ? (leafResourceName(d.realtime_resources[0].resource_id) || shortRef(d.realtime_resources[0].resource_id))
-        : (snap && snap.snapshot_id ? "인벤토리 스냅샷" : "—");
+        : (snap && snap.snapshot_id ? "인벤토리 스냅샷" : "-");
       const srcHealth = normalizeLiveSourceHealth(d);
       const liveIncidents = normalizeLiveIncidents(d.incidents);
       const derivedLatestAt = d.latest_event_at
@@ -1271,7 +1271,7 @@
           label,
           count: out === "violated" ? "이탈 1건" : (out === "compliant" ? "0건" : "미관측"),
           time: shortClock(it.evaluated_at || it.updated_at),
-          before: `기준 규칙: ${ruleKo}\n기준 세대: ${it.generation_id || "—"}`,
+          before: `기준 규칙: ${ruleKo}\n기준 세대: ${it.generation_id || "-"}`,
           after: `평가 판정: ${label}\n사유: ${reasonKo}\n대상 리소스: ${leafName}`,
           note: `${leafName}(${hRes(it.resource_ref)})의 '${ruleKo}' 기준선 평가 결과는 '${label}'입니다 (사유: ${reasonKo}). 조회 전용이며 자동 덮어쓰기를 수행하지 않습니다.`,
         };

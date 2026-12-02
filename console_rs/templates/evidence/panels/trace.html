@@ -51,9 +51,11 @@
         <h3 class="wb-center-title" id="evTraceTitle">실행 추적 불러오는 중...</h3>
         <p class="wb-center-sub" id="evTraceSub">각 단계를 선택하면 상세 요약과 단계별 판단 흐름이 함께 강조됩니다.</p>
       </div>
-      <div class="ev-item-row">
+      <div class="ev-item-row ev-trace-head-meta">
         <img class="ev-icon-md" id="evTraceResIcon" src="/azure-icons/monitor.svg" alt="" loading="lazy" decoding="async">
         <strong id="evTraceTarget" style="font-size:13px">-</strong>
+        <span class="ev-copy-chip-host" id="evTraceCorrChipHost"></span>
+        <time class="ev-reltime-chip" id="evTraceHeadTime" data-fdai-reltime="" hidden></time>
       </div>
     </div>
 

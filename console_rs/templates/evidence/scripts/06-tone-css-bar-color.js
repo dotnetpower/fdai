@@ -304,8 +304,8 @@
       document.getElementById("evRepTable").replaceChildren(
         mk("tr", null, [mk("td", { colspan: "4", className: "cell-muted", text: "표시할 검증 항목이 없습니다." })])
       );
-      document.getElementById("evRepHashVal").textContent = "—";
-      document.getElementById("evRepProvKind").textContent = "—";
+      document.getElementById("evRepHashVal").textContent = "-";
+      document.getElementById("evRepProvKind").textContent = "-";
       document.getElementById("evRepSourceCount").textContent = "0개 출처";
       document.getElementById("evRepSources").replaceChildren();
     }
@@ -319,6 +319,12 @@
         return;
       }
       el.setAttribute("data-live-reltime", raw);
+      var genDt = parseIsoDateSafe(raw);
+      if (genDt) {
+        var genIso = genDt.toISOString();
+        el.setAttribute("data-fdai-reltime", genIso);
+        el.setAttribute("datetime", genIso);
+      }
       el.textContent = evTr("최근 생성: ") + hzKstTimestamp(raw);
       el.hidden = false;
     }
@@ -509,7 +515,7 @@
           scHost.replaceChildren.apply(
             scHost,
             scs.map(function (sc) {
-              var hlTxt = String(sc.headline || "—");
+              var hlTxt = String(sc.headline || "-");
               var dtTxt = String(sc.detail || "");
               var isUnmeasuredSc = /미측정|미수집/.test(hlTxt);
               var explicitRatio = typeof sc.ratio === "number" && Number.isFinite(sc.ratio) ? sc.ratio : null;
@@ -580,7 +586,7 @@
               var dueDisp = parseIsoDateSafe(dec.dueAt || dec.due_at) ? hzTimestamp(dec.dueAt || dec.due_at) : (dec.dueAt || dec.due_at || "지정 필요");
               return mk("tr", null, [
                 mk("td", null, [makeBadgeEl(dec.tone || "human", dec.kind || "검토 권고")]),
-                mk("td", null, [mk("strong", { text: dec.title || "—" })]),
+                mk("td", null, [mk("strong", { text: dec.title || "-" })]),
                 mk("td", { text: (dec.reason || "") + (dec.impact ? (" · " + dec.impact) : "") }),
                 mk("td", null, [
                   mk("div", { text: dec.owner || "지정 필요" }),
@@ -880,9 +886,9 @@
         if (!rep) { showToast("추가할 보고서가 없습니다."); return; }
         computeReportContentHash(rep).then(function (digest) {
           var body = [
-            "- 보고서 ID: " + (rep.id || "—"),
+            "- 보고서 ID: " + (rep.id || "-"),
             "- 기간 / 범위: " + (repState.win || "7d") + " / " + (repState.scope || "all"),
-            "- 무결성 요약: " + (rep.integritySummary || "—"),
+            "- 무결성 요약: " + (rep.integritySummary || "-"),
             "- 확인 코드(SHA-256): " + digest,
             "- 생성 시각 (KST): " + hzKstTimestamp(rep.generatedAt || new Date().toISOString())
           ].join("\n");
@@ -1051,8 +1057,8 @@
           fdai_principles: [
             { id: "P1-P2", principle: "의도·온톨로지 기반 관측", status: "준수 (Sample)", tone: "live", evidence: "연결 자산 148개 · 온톨로지 관계 312건 · 커버리지 42/42건 (100%)" },
             { id: "P4", principle: "결정론 우선 (T0/T1) · 비혼합", status: "준수 (Sample)", tone: "live", evidence: "규칙 기반 자동 처리율 99.1% · 활성 에이전트 4개 계층 기록" },
-            { id: "P7", principle: "안전 자율성 · 7대 안전장치 · 승인/실행 분리", status: "승인 경계 활성", tone: "human", evidence: "승인 대기 1건 (HIL-8841 · 승인 전 변경 미실행) · 승인자/실행자 100% 분리" },
-            { id: "P6-P8", principle: "독립 효과 검증 · 변경 불가 감사 체인", status: "검증 완료", tone: "live", evidence: "독립 효과 검증 42/42 통과 · 감사 원장 누락 0건" },
+            { id: "P7", principle: "안전 자율성 · 7대 안전장치 · 승인/실행 분리", status: "승인 경계 활성", tone: "human", evidence: "승인 대기 1건 (승인 #8841 · 승인 전 변경 미실행) · 승인자/실행자 100% 분리" },
+            { id: "P6-P8", principle: "독립 효과 검증 · 변경 불가 감사 체인", status: "검증 완료", tone: "live", evidence: "독립 효과 검증 42/42 통과 · 운영 이력 누락 0건" },
             { id: "P9", principle: "미측정 0 대체 금지 · 읽기 전용 경계", status: "강제 적용", tone: "live", evidence: "외부 과금 원천 미수집 분리 표기 (0 대체 금지) · read_only=true" }
           ]
         }
@@ -1681,9 +1687,9 @@
 
       auditState.selectedSeq = null;
       setAuditDrawerOpen(false);
-      applyAuditKpiCard("evAuditKpiAll", "—", "실시간 운영 이력 불러오는 중...", "전체 감사 기록 (PostgreSQL 실측)", "조회 중", "PostgreSQL 운영 이력에서 실측 기록을 조회합니다.");
-      applyAuditKpiCard("evAuditKpiApproval", "—", "승인 · 정책 차단 실측 조회 중...", "담당자 승인 · 정책 차단", "조회 중", "승인자·실행자 분리 기록 및 정책 차단 실측 건수를 표시합니다.");
-      applyAuditKpiCard("evAuditKpiAction", "—", "실행 · 롤백 실측 조회 중...", "실행 완료 · 롤백 복구", "조회 중", "실측 원장에 기록된 실행 및 롤백 건수를 표시합니다.");
+      applyAuditKpiCard("evAuditKpiAll", "-", "실시간 운영 이력 불러오는 중...", "전체 감사 기록 (PostgreSQL 실측)", "조회 중", "PostgreSQL 운영 이력에서 실측 기록을 조회합니다.");
+      applyAuditKpiCard("evAuditKpiApproval", "-", "승인 · 정책 차단 실측 조회 중...", "담당자 승인 · 정책 차단", "조회 중", "승인자·실행자 분리 기록 및 정책 차단 실측 건수를 표시합니다.");
+      applyAuditKpiCard("evAuditKpiAction", "-", "실행 · 롤백 실측 조회 중...", "실행 완료 · 롤백 복구", "조회 중", "실측 원장에 기록된 실행 및 롤백 건수를 표시합니다.");
       applyAuditKpiCard("evAuditKpiIntegrity", "확인 중", "변경 불가 운영 이력 무결성 확인 중", "원장 무결성 자동 검증", "확인 중", "변경 불가 운영 이력의 위변조 방지 연결을 검증합니다.");
       renderAuditRatioBar(null, false);
       setSelectOptions(document.getElementById("evAuditAgent"), [{ value: "all", label: "주체: 전체" }], "all");
@@ -1695,7 +1701,7 @@
       traceState.spanIdx = 0;
       setSelectOptions(document.getElementById("evTraceSelector"), [{ value: "", label: "추적 사건 불러오는 중..." }], "");
       var traceCnt = document.getElementById("evTraceStatCount");
-      if (traceCnt) traceCnt.textContent = "—";
+      if (traceCnt) traceCnt.textContent = "-";
       setPillDrawerAttrs("evTraceStatCount", "PostgreSQL 실측 조회", "상태|실측 조회 중");
       setPillDrawerAttrs("evTraceStatDuration", "PostgreSQL 실측 조회", "상태|실측 조회 중");
       setPillDrawerAttrs("evTraceStatComplete", "PostgreSQL 실측 조회", "상태|실측 조회 중");
@@ -1706,9 +1712,9 @@
       var rcaDone = document.getElementById("evRcaStatDone");
       var rcaRate = document.getElementById("evRcaStatRate");
       var rcaTime = document.getElementById("evRcaStatTime");
-      if (rcaDone) rcaDone.textContent = "—";
-      if (rcaRate) rcaRate.textContent = "—";
-      if (rcaTime) rcaTime.textContent = "—";
+      if (rcaDone) rcaDone.textContent = "-";
+      if (rcaRate) rcaRate.textContent = "-";
+      if (rcaTime) rcaTime.textContent = "-";
       setPillDrawerAttrs("evRcaStatDone", "PostgreSQL 실측 조회", "상태|실측 조회 중");
       setPillDrawerAttrs("evRcaStatRate", "PostgreSQL 실측 조회", "상태|실측 조회 중");
       setPillDrawerAttrs("evRcaStatTime", "PostgreSQL 실측 조회", "상태|실측 조회 중");
@@ -1716,7 +1722,7 @@
       beState.selectedId = "";
       ["evBeStatTotal", "evBeStatInj", "evBeStatMask", "evBeStatHold"].forEach(function (id) {
         var el = document.getElementById(id);
-        if (el) el.textContent = "—";
+        if (el) el.textContent = "-";
         setPillDrawerAttrs(id, "PostgreSQL 실측 조회", "상태|실측 조회 중");
       });
       setBrowserWithheldStrip("보류된 스냅샷 (미측정)", "실측 조회 중...");

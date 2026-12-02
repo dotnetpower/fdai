@@ -434,7 +434,7 @@
           : `${unitTxt} · 시연 총 ${sumTotal.toLocaleString()}건 · 마지막 칸 현재 ${nowSlotStartTxt}`;
       }
 
-      const peakTarget = isLiveData ? (topTarget || "—") : "prod-aks-02";
+      const peakTarget = isLiveData ? (topTarget || "-") : "prod-aks-02";
       const frag = document.createDocumentFragment();
       /* Top X-axis header: 8 groups of 6 columns = 48 columns, right edge aligned to NOW */
       frag.appendChild(domEl("span", { className: "ops-hm-col-lbl" }));
@@ -493,7 +493,7 @@
           const label = `${nowPrefix}${slotRangeTxt} (${tzLabel}) · 총 ${total.toLocaleString()}건 (관측/자동 ${auto} · 승인 ${hil} · 차단 ${deny})`;
           const utTitle = `${nowPrefix}${slotRangeTxt} (${tzLabel})`;
           const utVal = `총 ${total.toLocaleString()}건`;
-          const utMeta = `관측/자동 ${auto} · 승인 ${hil} · 차단 ${deny}${peakTarget && peakTarget !== "—" ? ` · ${peakTarget}` : ""}`;
+          const utMeta = `관측/자동 ${auto} · 승인 ${hil} · 차단 ${deny}${peakTarget && peakTarget !== "-" ? ` · ${peakTarget}` : ""}`;
           const utTone = deny > 0 ? "sec" : (hil > 0 ? "human" : (total > 0 || isNowCell ? "live" : "neutral"));
 
           if (!bestReadout || total > bestReadout.total) {
@@ -509,7 +509,7 @@
               role: "gridcell",
               tabindex: isNowCell ? "0" : "-1",
               "data-hm-label": label,
-              "data-hm-peak": peakTarget || "—",
+              "data-hm-peak": peakTarget || "-",
               "data-hm-now": isNowCell ? "1" : "",
               "data-ut-title": utTitle,
               "data-ut-val": utVal,
@@ -533,7 +533,7 @@
           cell.classList.add("is-selected");
           lastSelectedCell = cell;
           const lbl = cell.getAttribute("data-hm-label") || "";
-          const pk = cell.getAttribute("data-hm-peak") || "—";
+          const pk = cell.getAttribute("data-hm-peak") || "-";
           if (hmReadout && lbl) {
             hmReadout.replaceChildren(
               domEl("span", null, domEl("strong", { text: lbl })),
@@ -617,12 +617,12 @@
         } else if (bestReadout && bestReadout.total > 0) {
           hmReadout.replaceChildren(
             domEl("span", null, domEl("strong", { text: bestReadout.label })),
-            domEl("span", { className: "ops-mono", text: `현재 구간 ${nowSlotStartTxt} · 주요 대상: ${bestReadout.peak || "—"}` })
+            domEl("span", { className: "ops-mono", text: `현재 구간 ${nowSlotStartTxt} · 주요 대상: ${bestReadout.peak || "-"}` })
           );
         } else if (nowReadout) {
           hmReadout.replaceChildren(
             domEl("span", null, domEl("strong", { text: nowReadout.label })),
-            domEl("span", { className: "ops-mono", text: `주요 대상: ${nowReadout.peak || "—"}` })
+            domEl("span", { className: "ops-mono", text: `주요 대상: ${nowReadout.peak || "-"}` })
           );
         }
       }
@@ -763,7 +763,7 @@
           {
             type: "button",
             className: "ops-tile",
-            attrs: { "data-tile-id": t.id },
+            attrs: { "data-tile-id": t.id, "data-fdai-nav-row": "1" },
           },
           domEl(
             "div",
@@ -859,7 +859,7 @@
               ["처리 계층", t.tier],
               ["권한 모드", hCleanParens(t.mode)],
               ["단계 진행", `${t.stage} / 5`],
-              ["구독 범위", hSub(t.sub || "—")],
+              ["구독 범위", hSub(t.sub || "-")],
             ],
             `${t.reason}: 조회 전용 화면이며 모든 운영 변경은 승인 요청과 7대 안전장치를 거쳐 격리 실행됩니다.`,
             {
@@ -1007,7 +1007,7 @@
               },
             })
           : null;
-        grid.replaceChildren(domEl("div", { className: "ops-wb-empty", style: "grid-column:1/-1" }, domEl("span", { text: emptyMsg }), resetBtn));
+        grid.replaceChildren(domEl("div", { className: "cs-empty-state ops-wb-empty fdai-empty-elegant", style: "grid-column:1/-1" }, domEl("span", { text: emptyMsg }), resetBtn));
         replaceInspectorBody(
           detail,
           mkEmptyBox(
@@ -1036,7 +1036,7 @@
         const queueTxt = typeof n.queue === "number" ? `대기열 ${n.queue}건` : "대기열 미측정";
 
         const displayName = n.displayName || n.id;
-        const hostLabel = n.hostLabel || n.sub || "—";
+        const hostLabel = n.hostLabel || n.sub || "-";
         if (!n.connected) {
           frag.appendChild(
             domEl(
@@ -1077,7 +1077,7 @@
           return;
         }
 
-        const vramLabel = hasVram ? `${vramNum}% (${n.vramGiB || "—"})` : (n.vramGiB || "미측정");
+        const vramLabel = hasVram ? `${vramNum}% (${n.vramGiB || "-"})` : (n.vramGiB || "미측정");
         const utilLabel = `${hasUtil ? utilNum + "%" : "미측정"} · ${tempTxt} · ${powerTxt}`;
         frag.appendChild(
           domEl(
@@ -1178,14 +1178,14 @@
           "div",
           { className: "insp-card" },
           domEl("div", { className: "insp-title", text: "검증 파이프라인 · 권장 조치" }),
-          mkKv("파이프라인", cur.pipeline || "—"),
-          mkKv("권장·조치 증적", cur.action || "—")
+          mkKv("파이프라인", cur.pipeline || "-"),
+          mkKv("권장·조치 증적", cur.action || "-")
         ),
         mkTechDetails([
           ["GPU 식별자", cur.id],
           ["원본 리소스 참조", cur.rawResourceRef || cur.sub],
-          ["관측 원천", cur.rawSource || "—"],
-          ["저장소 키", cur.rawKey || "—"],
+          ["관측 원천", cur.rawSource || "-"],
+          ["저장소 키", cur.rawKey || "-"],
         ]),
       ];
       if (!cur.connected) {

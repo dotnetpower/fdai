@@ -238,7 +238,7 @@
       const measured = payload.measurement_status === "measured";
       syncStreamingMarks(measured);
       const lat = typeof payload.db_latency_ms === "number" ? `${payload.db_latency_ms}ms` : "미측정";
-      const auditTotal = payload.audit_total != null ? Number(payload.audit_total).toLocaleString() : "—";
+      const auditTotal = payload.audit_total != null ? Number(payload.audit_total).toLocaleString() : "-";
       const pulseLine = measured
         ? `실시간 연결됨 · DB 응답 ${lat}`
         : "실시간 미연결";
@@ -305,7 +305,7 @@
       const badge = document.getElementById("slLiveBoundaryBadge");
       const text = document.getElementById("slLiveBoundaryText");
       if (!res.ok || !res.data) {
-        // R080: Graceful degradation on DB/API outage — safe read-only mode + zero crash + retry button
+        // R080: Graceful degradation on DB/API outage - safe read-only mode + zero crash + retry button
         syncStreamingMarks(false);
         syncReadonlyPills(false);
         setBadgeElement(badge, "neutral", "실시간 미연결 · 안전 읽기 전용");

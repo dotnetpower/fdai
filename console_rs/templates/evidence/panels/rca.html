@@ -3,17 +3,17 @@
     <button type="button" class="stat-pill" data-drawer-title="원인 분석 · 분석 사건 현황" data-drawer-meta="PostgreSQL 실측 조회" data-drawer-facts="상태|실측 조회 중" data-drawer-body="근거가 부족한 가설은 추측해 확정하지 않고 명시적으로 보류합니다.">
       <span class="cs-dot" style="background:var(--sig-live)"></span>
       <span class="stat-pill-k">분석 사건</span>
-      <span class="stat-pill-v" id="evRcaStatDone">—</span>
+      <span class="stat-pill-v" id="evRcaStatDone">-</span>
     </button>
     <button type="button" class="stat-pill" data-drawer-title="원인 분석 · 근거 충족률" data-drawer-meta="헌법 제3조 상관≠인과 준수" data-drawer-facts="상태|실측 조회 중;상관·인과 분리|100% 적용" data-drawer-body="동시에 발생한 관련 없는 이벤트는 별도 영역으로 분리해 원인으로 오인하지 않습니다.">
       <span class="cs-dot" style="background:var(--sig-live)"></span>
       <span class="stat-pill-k">근거 충족률</span>
-      <span class="stat-pill-v" id="evRcaStatRate">—</span>
+      <span class="stat-pill-v" id="evRcaStatRate">-</span>
     </button>
     <button type="button" class="stat-pill" data-drawer-title="원인 분석 · 평균 분석 시간" data-drawer-meta="토폴로지·시계열 상관 탐색" data-drawer-facts="상태|실측 조회 중" data-drawer-body="배포 이력, 지표 급변 시점, 리소스 의존 관계를 결합해 인과 사슬을 도출합니다.">
       <span class="cs-dot" style="background:var(--sig-live)"></span>
       <span class="stat-pill-k">평균 분석 시간</span>
-      <span class="stat-pill-v" id="evRcaStatTime">—</span>
+      <span class="stat-pill-v" id="evRcaStatTime">-</span>
     </button>
   </div>
 
@@ -45,6 +45,8 @@
           <select class="cs-select" id="evRcaCaseSelect" aria-label="원인 분석 사건 선택" style="height:32px;font-size:12.5px">
             <option value="">원인 분석 사건 불러오는 중...</option>
           </select>
+          <span class="ev-copy-chip-host" id="evRcaCorrChipHost"></span>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaOpenAuditLink" data-ut-title="연계 운영 이력으로 이동" data-ut-body="이 원인 분석 사건의 추적 ID와 연결된 운영 이력 상세로 이동합니다. (읽기 전용)" data-ut-tone="auto" hidden>운영 이력 보기 →</button>
           <span class="cs-badge tone-neutral" id="evRcaEvidenceCountBadge" data-ut-title="인과 근거 건수 요약" data-ut-body="현재 선택된 원인 분석 사건에 연결된 인과 단계 및 근거 인용 건수를 표시합니다." data-ut-tone="neutral"><span class="cs-dot"></span>근거 집계 중</span>
           <span class="cs-badge tone-neutral" id="evRcaCausalKindBadge" data-ut-title="헌법 제3조 · 상관관계 ≠ 인과관계" data-ut-body="인과 사슬로 검증된 가설과 동시 발생 상관 신호를 명확히 구분해 표기합니다." data-ut-tone="auto"><span class="cs-dot"></span>상관 ≠ 인과 검증</span>
           <span class="cs-badge tone-neutral" id="evRcaStatusBadge"><span class="cs-dot"></span>실측 조회 중</span>

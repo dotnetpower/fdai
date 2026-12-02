@@ -1,4 +1,4 @@
-  /* FDAI Console v4 — Labs Domain i18n Catalog & Rules (ko -> en)
+  /* FDAI Console v4: Labs Domain i18n Catalog & Rules (ko -> en)
    * Load-order independent registration for all 7 labs panels, JS dynamic strings,
    * and Rust /api/v4/labs/* API response strings.
    */

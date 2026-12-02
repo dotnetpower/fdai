@@ -202,9 +202,9 @@
       var s = String(str || "").trim();
       if (!s) return false;
       if (/^(disk|system)$/i.test(s)) return true;
-      return /(?:^|[\s(·—:'"])(compute\.|network\.|data\.|security\.|storage\.|messaging\.|monitoring\.|measurement\.|fdai\.|control_loop\.|hil\.|risk_gate\.|observation-campaign\.|remediate\.|no_neighbour_found|no_rule_matches|config_drift|policies\/|resource:)/i.test(s)
+      return /(?:^|[\s(·:'"-])(compute\.|network\.|data\.|security\.|storage\.|messaging\.|monitoring\.|measurement\.|fdai\.|control_loop\.|hil\.|risk_gate\.|observation-campaign\.|remediate\.|no_neighbour_found|no_rule_matches|config_drift|policies\/|resource:)/i.test(s)
         || /\.rego\b/i.test(s)
-        || /\bdisk(?:의|\s·|\s—|\s)/i.test(s);
+        || /\bdisk(?:의|\s·|\s-|\s)/i.test(s);
     }
 
     function mapLiveAuditItem(item) {
@@ -723,7 +723,7 @@
       var minEpoch = spans.length ? Math.min.apply(null, spans.map(function (s) { return Number(s.epoch_s || 0); })) : 0;
       var maxEpoch = spans.length ? Math.max.apply(null, spans.map(function (s) { return Number(s.epoch_s || 0); })) : 0;
       var totalSec = Math.max(0, maxEpoch - minEpoch);
-      var durLabel = spans.length === 0 ? "—" : (totalSec >= 60 ? (Math.floor(totalSec / 60) + "분" + (totalSec % 60 > 0 ? (" " + (totalSec % 60) + "초") : "")) : (totalSec > 0 ? (totalSec + "초") : "< 1초"));
+      var durLabel = spans.length === 0 ? "-" : (totalSec >= 60 ? (Math.floor(totalSec / 60) + "분" + (totalSec % 60 > 0 ? (" " + (totalSec % 60) + "초") : "")) : (totalSec > 0 ? (totalSec + "초") : "< 1초"));
 
       var mappedSpans = spans.map(function (sp, idx) {
         var ep = Number(sp.epoch_s || minEpoch);
@@ -832,7 +832,7 @@
         }
         renderTraceEmpty(
           "일치하는 실행 추적 기록을 찾을 수 없습니다",
-          "입력하신 사건 추적 번호(" + (cid || "—") + ")에 연결된 워크플로 또는 감사 기록이 없습니다. 최근 사건 목록으로 돌아가거나 다시 시도해 주세요.",
+          "입력하신 사건 추적 번호(" + (cid || "-") + ")에 연결된 워크플로 또는 감사 기록이 없습니다. 최근 사건 목록으로 돌아가거나 다시 시도해 주세요.",
           "추적 기록 없음",
           [
             { label: "최근 목록으로 복귀", accent: true, onClick: function () { if (lookupReset) lookupReset.click(); else hydrateEvidencePanel("trace"); } },
@@ -853,7 +853,7 @@
       var traceTargetIcon = safeAssetSrc(data.target_icon || "/azure-icons/monitor.svg");
       var wfTicks;
       if (spans.length === 0) {
-        wfTicks = ["—"];
+        wfTicks = ["-"];
       } else if (totalSec > 0) {
         wfTicks = [
           "시작",
@@ -1050,7 +1050,7 @@
                 role: "정책 위반 평가", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)",
                 icon: "/agent-icons/forseti.svg",
                 title: h0.rule_label_ko || hzRuleId(h0.rule_id || "정책 규칙"),
-                sub: "감사 #" + (h0.seq || "—") + " · OPA 평가",
+                sub: "감사 #" + (h0.seq || "-") + " · OPA 평가",
                 detail: h0.rca_cause || summaryKo
               }
             : {
@@ -1059,14 +1059,14 @@
                 icon: "/azure-icons/monitor.svg",
                 title: "직접 상태 전이 없음",
                 sub: "연관 전이 0건 · 추측 금지",
-                detail: "사건 추적 번호(" + (c.correlation_id || "—") + ")와 직접 연결된 상태 변경 이력이 기록되지 않아 전파 경로를 추측하지 않고 보류했습니다.",
+                detail: "사건 추적 번호(" + (c.correlation_id || "-") + ")와 직접 연결된 상태 변경 이력이 기록되지 않아 전파 경로를 추측하지 않고 보류했습니다.",
                 uncertain: true
               });
 
         var causalGates = Array.isArray(c.causal_gates) && c.causal_gates.length > 0
           ? c.causal_gates
           : [
-              { key: "temporal", label: "시간 선행성 (Δt)", status: t0 ? "met" : (isHypCase ? "met" : "not-measured"), detail: t0 ? ("연관 상태 전이 " + matchedTrans.length + "건 선행 확인") : (isHypCase ? "감사 원장 기록 시점 기준 정책 위반 도출" : "직접 연결된 선행 상태 전이 미확인") },
+              { key: "temporal", label: "시간 선행성 (Δt)", status: t0 ? "met" : (isHypCase ? "met" : "not-measured"), detail: t0 ? ("연관 상태 전이 " + matchedTrans.length + "건 선행 확인") : (isHypCase ? "운영 이력 기록 시점 기준 정책 위반 도출" : "직접 연결된 선행 상태 전이 미확인") },
               { key: "topology", label: "온톨로지 의존 경로", status: isGrounded ? "met" : "not-measured", detail: isGrounded ? "대상 리소스·규칙 경로 매칭 확인" : "직접 인과 토폴로지 경로 미확정" },
               { key: "evidence", label: "독립 관측 근거", status: isGrounded ? "met" : "unmet", detail: "연관 전이 " + matchedTrans.length + "건 · 가설 " + matchedHyps.length + "건 대조" },
               { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "무관한 동시 관측 전이 " + exclSource.length + "건 원인에서 분리" }
@@ -1088,7 +1088,7 @@
                 verdictLabel: isGrounded ? "근거 확인" : "근거 부족 보류",
                 title: titleKo,
                 supporting: summaryKo + " (" + actorKo + ")",
-                missingOrRefuting: isGrounded ? "감사 원장 및 관측 기록과 일치" : "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집 (0 대체 금지)"
+                missingOrRefuting: isGrounded ? "운영 이력 및 관측 기록과 일치" : "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집 (0 대체 금지)"
               }
             ].concat(exclSource.slice(0, 2).map(function (ex) {
               return {
@@ -1103,7 +1103,7 @@
         var citations = (Array.isArray(c.evidence_citations) && c.evidence_citations.length > 0)
           ? c.evidence_citations
           : [
-              { sourceTag: "감사 원장", title: "관련 감사 기록 필터링해 보기", summary: "사건 추적 번호 " + (c.correlation_id || "—") + " 기준 운영 이력 조회", tab: "audit" },
+              { sourceTag: "운영 이력", title: "관련 감사 기록 필터링해 보기", summary: "사건 추적 번호 " + (c.correlation_id || "-") + " 기준 운영 이력 조회", tab: "audit" },
               { sourceTag: "실행 추적", title: "단계별 실행 흐름 보기", summary: "감지 → 정책 → 승인 → 실행 → 검증 워터폴", tab: "trace" }
             ];
 
@@ -1152,7 +1152,7 @@
           blastRadius: blastRadius,
           linkedHil: Array.isArray(c.linked_hil) ? c.linked_hil : [],
           additionalChecks: isGrounded ? [] : [
-            "사건 추적 번호(" + (c.correlation_id || "—") + ") 기준 배포·설정 변경 감사 기록 확인",
+            "사건 추적 번호(" + (c.correlation_id || "-") + ") 기준 배포·설정 변경 감사 기록 확인",
             "대상 리소스의 상태 전이 수집 파이프라인 및 의존성 스냅샷 최신화 확인"
           ],
           nodes: [
@@ -1236,7 +1236,7 @@
             actorRaw: h.actor || "Mimir",
             openedAt: h.created_at || "",
             title: hKey + " · " + ruleKo + " 위반 원인 가설",
-            sub: "핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 감사 원장(#" + hSeq + ")에 봉인되었습니다. (반복 " + repeatCount + "건 · 감시 전용)",
+            sub: "핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 운영 이력(#" + hSeq + ")에 봉인되었습니다. (반복 " + repeatCount + "건 · 감시 전용)",
             badgeTone: "live",
             badgeLabel: "근거 확인 · 정책 가설 기록",
             causalGates: [
@@ -1264,7 +1264,7 @@
             nodes: [
               { id: "root", x: 12, role: "정책 위반 가설", roleColor: "var(--sig-sec-text)", stroke: "var(--sig-sec)", icon: hIcon, title: ruleKo, sub: "규칙 " + (hRule || "OPA"), detail: causeRaw },
               { id: "prop", x: 282, role: "결정론 규칙 평가", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)", icon: "/agent-icons/forseti.svg", title: "OPA Rego 기준 대조", sub: "감사 #" + hSeq + " · T0/T1", detail: causeRaw },
-              { id: "fail", x: 552, role: "현재 상태", roleColor: "var(--sig-live-text)", stroke: "var(--sig-live)", icon: "/agent-icons/mimir.svg", title: "상태: 정책 가설 기록", sub: "반복 " + repeatCount + "건 · 감시 전용", detail: "감사 원장 #" + hSeq + "에 원인 분석 가설이 기록되었습니다. 실제 변경은 담당자 승인 절차를 거칩니다." }
+              { id: "fail", x: 552, role: "현재 상태", roleColor: "var(--sig-live-text)", stroke: "var(--sig-live)", icon: "/agent-icons/mimir.svg", title: "상태: 정책 가설 기록", sub: "반복 " + repeatCount + "건 · 감시 전용", detail: "운영 이력 #" + hSeq + "에 원인 분석 가설이 기록되었습니다. 실제 변경은 담당자 승인 절차를 거칩니다." }
             ],
             edges: [
               { x1: 208, x2: 282, label: "규칙 일치" },
@@ -1279,7 +1279,7 @@
             }),
             citations: [
               { sourceTag: "감사 #" + hSeq, title: ruleKo + " (rca.hypothesis)", summary: causeRaw, timestamp: h.created_at || "", tab: "audit", auditSeq: hSeq },
-              { sourceTag: "실행 추적", title: "연관 실행 흐름 보기", summary: "사건 추적 번호 " + (hCorr || "—"), tab: "trace" }
+              { sourceTag: "실행 추적", title: "연관 실행 흐름 보기", summary: "사건 추적 번호 " + (hCorr || "-"), tab: "trace" }
             ],
             actionNote: "정책 위반 원인 가설이 불변 원장에 기록되었습니다. 교정 조치는 담당자 승인 요청을 통해 실행됩니다.",
             actions: [
@@ -1526,7 +1526,7 @@
           scorecards: Array.isArray(r.scorecards) ? r.scorecards.map(function (sc) {
             return {
               area: sc.area || "",
-              headline: sc.headline || "—",
+              headline: sc.headline || "-",
               detail: sc.detail || "",
               scopeLabel: sc.scope_label || sc.scopeLabel || "",
               ratio: typeof sc.ratio === "number" ? sc.ratio : null,
@@ -1539,7 +1539,7 @@
               kind: dec.kind || "검토 권고",
               severity: dec.severity || "",
               tone: safeTone(dec.tone || "human"),
-              title: dec.title || "—",
+              title: dec.title || "-",
               reason: dec.reason || "",
               impact: dec.impact || "",
               owner: dec.owner || "지정 필요",

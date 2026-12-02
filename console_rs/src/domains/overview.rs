@@ -3155,4 +3155,45 @@ mod tests {
         assert_eq!(upstream["metric_states"]["auto-resolution"], json!("measured"));
         assert_eq!(upstream["metric_states"]["mttr"], json!("measured"));
     }
+
+    #[test]
+    fn overview_template_enforces_wave8_invariants() {
+        assert!(
+            !TEMPLATE.contains('\u{2014}'),
+            "overview template must not expose em-dash (U+2014)"
+        );
+        for legacy_term in [
+            "감사 원장",
+            "관측 사각지대",
+            "조회 전용 투영",
+            "실측 투영",
+            "HIL-",
+        ] {
+            assert!(
+                !TEMPLATE.contains(legacy_term),
+                "overview template must not contain legacy term: {legacy_term}"
+            );
+        }
+        for forbidden in ["innerHTML", "onclick="] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "overview template must not contain forbidden pattern: {forbidden}"
+            );
+        }
+        for required in [
+            "font-variant-numeric: tabular-nums",
+            "fdai-empty-elegant",
+            "data-fdai-reltime",
+            "data-fdai-nav-row=\"1\"",
+            "fdai-copy-chip",
+            "fdaiAnnounce",
+            "fdaiSetInlineInspectorContent",
+            "FdaiUrlState.set",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "overview template missing Wave 8 invariant: {required}"
+            );
+        }
+    }
 }

@@ -626,12 +626,12 @@
         return s.replace(/\)\s*\(/g, " · ").replace(/\s{2,}/g, " ");
       },
       rule(raw) {
-        if (!raw) return "—";
+        if (!raw) return "-";
         if (window.fdaiV4Humanize?.ruleId) return window.fdaiV4Humanize.ruleId(raw);
         return String(raw);
       },
       remediation(raw) {
-        if (!raw) return "—";
+        if (!raw) return "-";
         if (window.fdaiV4Humanize?.remediationAction) return window.fdaiV4Humanize.remediationAction(raw);
         return String(raw);
       },
@@ -656,7 +656,7 @@
       retentionPolicyName(policyId, famKo) {
         const pid = String(policyId || "").trim();
         if (!pid) return famKo || "보존 정책";
-        if (famKo && famKo !== "—") return `${famKo} 정책`;
+        if (famKo && famKo !== "-") return `${famKo} 정책`;
         return pid.replace(/[_-]+/g, " ");
       },
       serviceName(raw) {
@@ -682,7 +682,7 @@
       },
       retentionText(raw) {
         const s = String(raw || "").trim();
-        if (!s) return "—";
+        if (!s) return "-";
         const map = {
           partition_purge: "파티션 단위 삭제",
           soft_delete: "소프트 삭제",
@@ -924,7 +924,7 @@
           badgeTone: inBrowser ? "neutral" : "live",
           body: desc,
           facts: [
-            ["현재 설정 값", String(curVal || "—")],
+            ["현재 설정 값", String(curVal || "-")],
             ["적용 범위", scopeLabel],
             ["동기화 상태", document.getElementById("slGeneralStatusBadge")?.textContent?.trim() || modeTag]
           ],
@@ -946,10 +946,10 @@
           badgeTone: isGroup ? "live" : "neutral",
           body: isGroup
             ? `${cells[0] || "권한 그룹"}은(는) '${cells[1] || "정의된 작업"}' 범위만 허용하며 IAM 변경·리소스 그룹 삭제·시크릿 유출을 차단합니다.`
-            : `${cells[0] || "역할"}은(는) Entra 그룹 '${cells[1] || "—"}'에 매핑되며 권장 Azure 권한은 '${cells[2] || "—"}'입니다.`,
+            : `${cells[0] || "역할"}은(는) Entra 그룹 '${cells[1] || "-"}'에 매핑되며 권장 Azure 권한은 '${cells[2] || "-"}'입니다.`,
           facts: isGroup
-            ? [["할 수 있는 작업", cells[1] || "—"], ["할당 에이전트", cells[2] || "—"], ["기본 범위", cells[3] || "—"]]
-            : [["Entra 그룹", cells[1] || "—"], ["권장 Azure IAM", cells[2] || "—"], ["승인 권한", cells[3] || "—"]],
+            ? [["할 수 있는 작업", cells[1] || "-"], ["할당 에이전트", cells[2] || "-"], ["기본 범위", cells[3] || "-"]]
+            : [["Entra 그룹", cells[1] || "-"], ["권장 Azure IAM", cells[2] || "-"], ["승인 권한", cells[3] || "-"]],
           techFacts: [
             ["항목 식별자", itemId],
             ["검증 API", "/api/v4/settings/iam/azure-groups"]
@@ -971,7 +971,7 @@
           badgeTone: itemId.includes("invariant") ? "live" : "human",
           body: desc,
           facts: [
-            ["현재 적용 값", String(curVal || "—").slice(0, 120)],
+            ["현재 적용 값", String(curVal || "-").slice(0, 120)],
             ["적용 경계", itemId.includes("invariant") ? "헌법 불변식 (해제 불가)" : "고영향/실행 한도 정책"],
             ["정책 리비전", document.getElementById("slRuntimeRevBadge")?.textContent?.trim() || "미측정"]
           ],
@@ -1314,7 +1314,7 @@
     // R043: Click & keyboard sortable tables (numeric ms/MB/port/count + Korean localeCompare)
     function parseSortableCell(td, isNum) {
       const raw = (td?.textContent || "").trim();
-      if (!raw || raw === "—" || raw === "-" || raw === "미수집" || raw === "미측정") {
+      if (!raw || raw === "\u2014" || raw === "-" || raw === "미수집" || raw === "미측정") {
         return isNum ? Number.POSITIVE_INFINITY : "\uffff";
       }
       if (isNum) {

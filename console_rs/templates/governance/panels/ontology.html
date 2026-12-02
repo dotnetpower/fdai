@@ -44,7 +44,7 @@
       <div class="onto-kg-workbench">
         <div class="onto-kg-viewport cs-canvas-stage graph-canvas-stage cs-zoom-host" id="fdaiOntologyKgViewport" role="region" aria-label="온톨로지 지식 그래프 인터랙티브 캔버스">
           <div class="onto-kg-scroll-inner" id="fdaiOntologyKgScrollInner" tabindex="0">
-            <canvas id="fdaiOntologyKgCanvas" role="img" tabindex="0" aria-label="온톨로지 지식 그래프 캔버스 — 드래그 이동, 휠 확대/축소, 노드 드래그 및 클릭 선택 지원" hidden></canvas>
+            <canvas id="fdaiOntologyKgCanvas" role="img" tabindex="0" aria-label="온톨로지 지식 그래프 캔버스: 드래그 이동, 휠 확대/축소, 노드 드래그 및 클릭 선택 지원" hidden></canvas>
             <svg id="fdaiOntologyKgLiveSvg" class="graph-canvas-svg" style="width:100%;height:100%;display:block" viewBox="0 0 980 500" role="img" aria-label="PostgreSQL 실측 온톨로지 지식 그래프"></svg>
           </div>
           <div class="onto-kg-overlay" id="ontoKgOverlayHint" hidden><span></span></div>
@@ -193,7 +193,7 @@
           <button type="button" class="tree-node-btn" data-gnode-id="mi" data-gnode-name="mi-orders-workload" data-gnode-type="Managed Identity" data-gnode-status="최소 권한 RBAC 검증" data-gnode-lineage="mi-orders-wl - -▶ prod-aks-02" data-gnode-note="비밀값 없는 OIDC 워크로드 인증."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/managed-identity.svg" width="16" height="16" loading="lazy" decoding="async" alt="">mi-orders-wl</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="vnet" data-gnode-name="vnet-prod-kr" data-gnode-type="Virtual Network" data-gnode-status="10.24.0.0/16 Private" data-gnode-lineage="vnet-prod-kr ···▶ prod-aks-02" data-gnode-note="사설 네트워크 경계 및 NSG 보호."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/virtual-network.svg" width="16" height="16" loading="lazy" decoding="async" alt="">vnet-prod-kr</span><span class="cs-dot" style="background:var(--sig-auto)"></span></button>
           <div class="tree-group-lbl">유출 리소스 (Outgoing · 4)</div>
-          <button type="button" class="tree-node-btn" data-gnode-id="pg" data-gnode-name="pg-orders-kr" data-gnode-type="PostgreSQL Flexible" data-gnode-status="연결 풀 92% 주의" data-gnode-lineage="prod-aks-02 ══▶ pg-orders-kr (1.8ms)" data-gnode-note="Private Endpoint 1.8ms. HIL-8841 승인 대기."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/postgresql.svg" width="16" height="16" loading="lazy" decoding="async" alt="">pg-orders-kr</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
+          <button type="button" class="tree-node-btn" data-gnode-id="pg" data-gnode-name="pg-orders-kr" data-gnode-type="PostgreSQL Flexible" data-gnode-status="연결 풀 92% 주의" data-gnode-lineage="prod-aks-02 ══▶ pg-orders-kr (1.8ms)" data-gnode-note="Private Endpoint 1.8ms. 승인 요청 #8841 대기 중."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/postgresql.svg" width="16" height="16" loading="lazy" decoding="async" alt="">pg-orders-kr</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="redis" data-gnode-name="kr-central-redis" data-gnode-type="Azure Cache for Redis" data-gnode-status="정상 (적중 98.4%)" data-gnode-lineage="prod-aks-02 ──▶ kr-central-redis" data-gnode-note="19:41 지연 자동 회복 검증 완료."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/cache-redis.svg" width="16" height="16" loading="lazy" decoding="async" alt="">kr-central-redis</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="sb" data-gnode-name="sb-orders-events" data-gnode-type="Azure Service Bus" data-gnode-status="정상 · 180 msg/s" data-gnode-lineage="prod-aks-02 ──▶ sb-orders-events" data-gnode-note="비동기 주문 이벤트 브로커."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/service-bus.svg" width="16" height="16" loading="lazy" decoding="async" alt="">sb-orders-events</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
           <button type="button" class="tree-node-btn" data-gnode-id="law" data-gnode-name="law-prod-monitor" data-gnode-type="Azure Monitor" data-gnode-status="지연 12초 · 정상" data-gnode-lineage="prod-aks-02 ···▶ law-prod-monitor" data-gnode-note="관측 시계열 및 진단 로그 수집."><span style="display:inline-flex;align-items:center;gap:6px"><img src="/azure-icons/monitor.svg" width="16" height="16" loading="lazy" decoding="async" alt="">law-prod-monitor</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
@@ -412,7 +412,7 @@
               <circle cx="722" cy="274" r="3.5" fill="var(--sig-human)"/>
               <image href="/azure-icons/vm-scale-sets.svg" x="436" y="281" width="28" height="28"/>
               <text x="474" y="291" font-size="12.5" font-weight="700" fill="var(--cs-text)">nodepool-user (VMSS)</text>
-              <text x="474" y="311" font-size="12" fill="var(--sig-human-text)">4→6 확장 초안 · HIL-8841</text>
+              <text x="474" y="311" font-size="12" fill="var(--sig-human-text)">4→6 확장 초안 · 승인 #8841</text>
               <!-- Nested Child 4 -->
               <rect x="424" y="346" width="312" height="72" rx="4" fill="var(--cs-bg)" stroke="var(--cs-hairline)" stroke-width="1"/>
               <image href="/azure-icons/network-security-group.svg" x="436" y="367" width="28" height="28"/>
@@ -420,7 +420,7 @@
               <text x="474" y="397" font-size="12" fill="var(--cs-text-soft)">DenyPublic · 정책 위반 0</text>
             </g>
             <!-- Outgoing Official Azure Icon Nodes -->
-            <g class="graph-node" tabindex="0" data-gnode-id="pg" data-gnode-name="pg-orders-kr" data-gnode-type="Azure PostgreSQL Flexible" data-gnode-status="연결 풀 92% 주의" data-gnode-lineage="prod-aks-02 ══▶ pg-orders-kr (1.8ms)" data-gnode-note="Private Endpoint 1.8ms 경로. 연결 풀 138/150 포화로 HIL-8841 승인 대기 중.">
+            <g class="graph-node" tabindex="0" data-gnode-id="pg" data-gnode-name="pg-orders-kr" data-gnode-type="Azure PostgreSQL Flexible" data-gnode-status="연결 풀 92% 주의" data-gnode-lineage="prod-aks-02 ══▶ pg-orders-kr (1.8ms)" data-gnode-note="Private Endpoint 1.8ms 경로. 연결 풀 138/150 포화로 승인 요청 #8841 대기 중.">
               <rect x="948" y="24" width="196" height="68" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/>
               <circle cx="1131" cy="37" r="3.5" fill="var(--sig-sre)"/>
               <image href="/azure-icons/postgresql.svg" x="956" y="43" width="28" height="28"/>
@@ -478,7 +478,7 @@
             <div class="inst-tl-events">
               <button type="button" class="signal-chip" data-drawer-title="배포 Rev#4810 (19:15)" data-drawer-meta="orders-api · 감사 #86605" data-drawer-facts="변경|Rev#4810;연관|pg-orders-kr 풀 증가" data-drawer-body="orders-api 배포 이후 연결 풀 점유가 62%에서 92%로 상승했습니다.">19:15 배포 Rev#4810</button>
               <button type="button" class="signal-chip" data-drawer-title="HPA Pod 확장 (+2)" data-drawer-meta="prod-aks-02 · 자동 처리" data-drawer-facts="조치|Pod 4→6;결과|응답 시간 유지" data-drawer-body="수평 확장으로 5xx 급증을 완화했습니다.">19:28 HPA +2 확장</button>
-              <button type="button" class="signal-chip" data-drawer-title="HIL-8841 승인 요청" data-drawer-meta="Var · A3 승인 대기" data-drawer-facts="대상|pg-orders-kr;롤백|18초 검증" data-drawer-body="연결 풀 150→240 증설 초안이 승인 요청에 등록되었습니다.">19:36 HIL-8841 등록</button>
+              <button type="button" class="signal-chip" data-drawer-title="승인 요청 #8841" data-drawer-meta="Var · A3 승인 대기" data-drawer-facts="대상|pg-orders-kr;롤백|18초 검증" data-drawer-body="연결 풀 150→240 증설 초안이 승인 요청에 등록되었습니다.">19:36 승인 #8841 등록</button>
               <button type="button" class="signal-chip" data-drawer-title="Redis 자동 회복 검증" data-drawer-meta="Vidar · 감사 #86638" data-drawer-facts="지연|142ms→2ms;알림|억제됨" data-drawer-body="일시적 지연 후 정상 복귀가 독립 관측으로 확인되었습니다.">19:41 Redis 회복</button>
             </div>
           </div>

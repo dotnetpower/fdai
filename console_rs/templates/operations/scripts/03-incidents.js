@@ -347,7 +347,7 @@
           attrs: { "data-no-float-open": "true" },
           on: {
             click: () => {
-              incFilter = "all"; incQuery = "";
+              incFilter = "all"; incSevFilter = "all"; incQuery = "";
               const inp = document.getElementById("incSearchInput"); if (inp) inp.value = "";
               document.getElementById("incSearchClear")?.setAttribute("hidden", "");
               document.querySelectorAll("[data-inc-filter]").forEach((c) => {
@@ -355,7 +355,18 @@
                 c.classList.toggle("is-active", on);
                 c.setAttribute("aria-pressed", String(on));
               });
+              document.querySelectorAll("[data-inc-sev]").forEach((s) => {
+                const on = s.getAttribute("data-inc-sev") === "all";
+                s.classList.toggle("is-active", on);
+                s.setAttribute("aria-pressed", String(on));
+              });
+              if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+                window.FdaiUrlState.set({ status: null, severity: null, q: null });
+              } else if (typeof window.fdaiOpsUrlSet === "function") {
+                window.fdaiOpsUrlSet({ status: null, severity: null, q: null });
+              }
               renderIncidents();
+              window.fdaiAnnounce?.(`장애 필터 초기화: ${filteredIncidents().length}건 표시`);
             },
           },
         });
@@ -383,7 +394,7 @@
             {
               type: "button",
               className: `wb-item${isSel ? " is-active" : ""}`,
-              attrs: { role: "option", "aria-selected": String(isSel), "data-inc-id": it.id },
+              attrs: { role: "option", "aria-selected": String(isSel), "data-inc-id": it.id, "data-fdai-nav-row": "1" },
               on: {
                 click: () => {
                   selectedIncId = it.id;
@@ -1056,7 +1067,7 @@
           on: {
             click: (ev) => opsAppendScratchpad(
               `장애 ${cur.id} · ${cur.title}`,
-              `심각도: ${cur.severity || "—"} | 상태: ${cur.status || "—"} | 리소스: ${cur.rawResource || cur.resource || cur.sub || "—"}\n요약: ${cur.aiSummary || ""}\n권장 조치: ${cur.recommendedAction || ""}`,
+              `심각도: ${cur.severity || "-"} | 상태: ${cur.status || "-"} | 리소스: ${cur.rawResource || cur.resource || cur.sub || "-"}\n요약: ${cur.aiSummary || ""}\n권장 조치: ${cur.recommendedAction || ""}`,
               ev.currentTarget
             ),
           },
@@ -1360,11 +1371,23 @@
           c.classList.toggle("is-active", on);
           c.setAttribute("aria-pressed", String(on));
         });
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set({
+            status: incFilter === "all" ? null : incFilter,
+            severity: incSevFilter === "all" ? null : incSevFilter,
+          });
+        } else if (typeof window.fdaiOpsUrlSet === "function") {
+          window.fdaiOpsUrlSet({
+            status: incFilter === "all" ? null : incFilter,
+            severity: incSevFilter === "all" ? null : incSevFilter,
+          });
+        }
         renderIncidents();
         const cntEl = document.getElementById("incListCount");
         if (cntEl) cntEl.setAttribute("data-filter-seq", String(incFilterSeq));
         const cnt = filteredIncidents().length;
         const lbl = nextFilter === "all" ? `전체 장애 ${cnt}건 복원` : `${chip.textContent || nextFilter} 필터 적용 (${cnt}건)`;
+        window.fdaiAnnounce?.(lbl);
         showToast(lbl);
       });
     });
@@ -1382,6 +1405,7 @@
           window.fdaiOpsUrlSet({ severity: incSevFilter === "all" ? null : incSevFilter });
         }
         renderIncidents();
+        window.fdaiAnnounce?.(`장애 심각도 필터 적용: ${filteredIncidents().length}건 표시`);
       });
     });
     document.getElementById("incHandoverBtn")?.addEventListener("click", (ev) => {
@@ -1394,7 +1418,7 @@
             `# FDAI Operations Shift Handover (${opsFormatTime(new Date().toISOString())})`,
             `Active Incidents: ${rows.filter((r) => r.tone !== "live").length} / Total: ${rows.length}`,
             "",
-            ...rows.slice(0, 15).map((r) => `- **${r.id}** [${r.severity || "—"} · ${r.status || "—"}] ${r.title} — ${r.recommendedAction || r.aiSummary || ""}`),
+            ...rows.slice(0, 15).map((r) => `- **${r.id}** [${r.severity || "-"} · ${r.status || "-"}] ${r.title}: ${r.recommendedAction || r.aiSummary || ""}`),
           ].join("\n");
           const blob = new Blob([md + "\n"], { type: "text/markdown;charset=utf-8;" });
           const url = URL.createObjectURL(blob);
@@ -1420,7 +1444,7 @@
         "FDAI 운영 장애 대응 브리핑",
         [
           `- 전체 표시: ${rows.length}건 (미해결 ${unresolved.length}건)`,
-          ...rows.slice(0, 10).map((r) => `- **${r.id}** [${r.severity || "—"} / ${r.status || "—"}] ${r.title} (${r.resource || r.sub || "—"})`),
+          ...rows.slice(0, 10).map((r) => `- **${r.id}** [${r.severity || "-"} / ${r.status || "-"}] ${r.title} (${r.resource || r.sub || "-"})`),
         ],
         ev.currentTarget
       );

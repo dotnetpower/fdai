@@ -5016,6 +5016,15 @@
       rg: "/azure-icons/resource-groups.svg",
       keyvault: "/azure-icons/key-vault.svg",
       postgres: "/azure-icons/postgresql.svg",
+      database: "/azure-icons/postgresql.svg",
+      disk: "/azure-icons/storage-account.svg",
+      run_command: "/azure-icons/resource-graph.svg",
+      container_app: "/azure-icons/container-apps.svg",
+      acr: "/azure-icons/container-registry.svg",
+      identity: "/azure-icons/managed-identity.svg",
+      dns: "/azure-icons/dns-zones.svg",
+      apim: "/azure-icons/api-management-services.svg",
+      openai: "/azure-icons/azure-openai.svg",
       storage: "/azure-icons/storage-account.svg",
       monitor: "/azure-icons/monitor.svg",
       policy: "/azure-icons/alerts.svg",
@@ -5154,9 +5163,10 @@
             "marker-end": `url(#${markerId})`,
           });
           edgeLayer.appendChild(path);
-          if (e.link_type && Number.isFinite(e.mid_x) && Number.isFinite(e.mid_y)) {
-            const rawLbl = String(e.link_type).slice(0, 16);
-            const pillW = Math.max(48, rawLbl.length * 6.8 + 12);
+          if ((e.label_ko || e.label_en || e.link_type) && Number.isFinite(e.mid_x) && Number.isFinite(e.mid_y)) {
+            const rawLbl = String(isEn ? (e.label_en || e.link_type || "") : (e.label_ko || e.link_type || "")).slice(0, 18);
+            const hasCjk = /[\u3130-\uD7AF]/.test(rawLbl);
+            const pillW = Math.max(46, Math.round(rawLbl.length * (hasCjk ? 11.2 : 6.8) + 16));
             const pill = svgNode("rect", "ed-agui-edge-pill", {
               x: String(Number(e.mid_x) - pillW / 2),
               y: String(Number(e.mid_y) - 11),
@@ -5190,7 +5200,8 @@
             ref.el.classList.toggle("is-highlight", linked);
           });
           const kLbl = isEn ? (n.kind_label_en || n.kind) : (n.kind_label_ko || n.kind);
-          selLabel.textContent = `${n.label} (${kLbl} · Hop ${n.hop})`;
+          const zLbl = isEn ? (n.zone_label_en || `Hop ${n.hop}`) : (n.zone_label_ko || `Hop ${n.hop}`);
+          selLabel.textContent = `${n.label} (${kLbl} · ${zLbl})`;
           expandBtn.hidden = false;
           askBtn.hidden = typeof o.onQuickAsk !== "function";
         };
@@ -5220,10 +5231,11 @@
           g.appendChild(iconImg);
           const tMain = svgNode("text", "ed-agui-node-title", { x: "42", y: "22" });
           const rawName = String(n.label || "");
-          tMain.textContent = rawName.length > 20 ? `${rawName.slice(0, 19)}…` : rawName;
+          tMain.textContent = rawName.length > 24 ? `${rawName.slice(0, 23)}…` : rawName;
           const tSub = svgNode("text", "ed-agui-node-sub", { x: "42", y: "39" });
           const kLbl = isEn ? (n.kind_label_en || n.kind || "Resource") : (n.kind_label_ko || n.kind || "리소스");
-          tSub.textContent = `${kLbl} · Hop ${Number(n.hop) || 0}`;
+          const zLbl = isEn ? (n.zone_label_en || `Hop ${Number(n.hop) || 0}`) : (n.zone_label_ko || `Hop ${Number(n.hop) || 0}`);
+          tSub.textContent = `${kLbl} · ${zLbl}`;
           g.append(tMain, tSub);
           g.addEventListener("click", () => selectNode(n));
           g.addEventListener("keydown", (ev) => {

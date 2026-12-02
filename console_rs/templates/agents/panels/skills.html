@@ -16,12 +16,12 @@
       <button type="button" class="tree-node-btn" data-skill-kind="action_type"><span>개별 실행 작업</span><span class="tab-count" id="skillKindAtCnt">—</span></button>
       <div class="tree-group-lbl" style="margin-top:8px">위험등급 (A0~A4)</div>
       <div class="ag-status-chips" role="group" aria-label="도구 위험등급 필터" style="display:flex;flex-wrap:wrap;gap:4px">
-        <button type="button" class="ag-pill-btn is-active" data-skill-risk="all" aria-pressed="true" style="min-height:24px;padding:2px 7px;font-size:12px">전체 <span class="tab-count" id="skillRiskAllCnt">—</span></button>
-        <button type="button" class="ag-pill-btn" data-skill-risk="A0" aria-pressed="false" style="min-height:24px;padding:2px 7px;font-size:12px">A0 읽기 <span class="tab-count" id="skillRiskA0Cnt">—</span></button>
-        <button type="button" class="ag-pill-btn" data-skill-risk="A1" aria-pressed="false" style="min-height:24px;padding:2px 7px;font-size:12px">A1 저위험 <span class="tab-count" id="skillRiskA1Cnt">—</span></button>
-        <button type="button" class="ag-pill-btn" data-skill-risk="A2" aria-pressed="false" style="min-height:24px;padding:2px 7px;font-size:12px">A2 제안 <span class="tab-count" id="skillRiskA2Cnt">—</span></button>
-        <button type="button" class="ag-pill-btn" data-skill-risk="A3" aria-pressed="false" style="min-height:24px;padding:2px 7px;font-size:12px">A3 고위험 <span class="tab-count" id="skillRiskA3Cnt">—</span></button>
-        <button type="button" class="ag-pill-btn" data-skill-risk="A4" aria-pressed="false" style="min-height:24px;padding:2px 7px;font-size:12px">A4 차단 <span class="tab-count" id="skillRiskA4Cnt">—</span></button>
+        <button type="button" class="ag-pill-btn is-active" data-skill-risk="all" aria-pressed="true" style="min-height:28px;padding:2px 8px;font-size:12px">전체 <span class="tab-count" id="skillRiskAllCnt">—</span></button>
+        <button type="button" class="ag-pill-btn" data-skill-risk="A0" aria-pressed="false" style="min-height:28px;padding:2px 8px;font-size:12px">A0 읽기 <span class="tab-count" id="skillRiskA0Cnt">—</span></button>
+        <button type="button" class="ag-pill-btn" data-skill-risk="A1" aria-pressed="false" style="min-height:28px;padding:2px 8px;font-size:12px">A1 저위험 <span class="tab-count" id="skillRiskA1Cnt">—</span></button>
+        <button type="button" class="ag-pill-btn" data-skill-risk="A2" aria-pressed="false" style="min-height:28px;padding:2px 8px;font-size:12px">A2 제안 <span class="tab-count" id="skillRiskA2Cnt">—</span></button>
+        <button type="button" class="ag-pill-btn" data-skill-risk="A3" aria-pressed="false" style="min-height:28px;padding:2px 8px;font-size:12px">A3 고위험 <span class="tab-count" id="skillRiskA3Cnt">—</span></button>
+        <button type="button" class="ag-pill-btn" data-skill-risk="A4" aria-pressed="false" style="min-height:28px;padding:2px 8px;font-size:12px">A4 차단 <span class="tab-count" id="skillRiskA4Cnt">—</span></button>
       </div>
       <div class="tree-group-lbl" style="margin-top:8px">카테고리 · 허용 에이전트</div>
       <select class="cs-select" id="skillCategoryFilter" aria-label="카테고리 필터" style="width:100%">
@@ -36,7 +36,8 @@
           <p class="card-desc" id="skillListCount">실측 확인 중...</p>
         </div>
         <div class="ag-filter-row">
-          <button type="button" class="ag-pill-btn" id="skillFilterResetBtn" hidden>필터 해제 ×</button>
+          <span class="cs-badge cs-badge-neutral ag-match-badge" id="skillMatchBadge" role="status" aria-live="polite" hidden>일치 0건</span>
+          <button type="button" class="ag-pill-btn" id="skillFilterResetBtn" hidden>필터 초기화</button>
           <span class="cs-status-inline" id="skillRiskSummaryLine" role="status" aria-label="도구 위험등급 요약"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>위험등급 집계 중</span>
           <button type="button" class="cs-btn cs-btn-sm" id="skillExportJsonlBtn" aria-label="도구 카탈로그 JSONL 내보내기">도구 JSONL</button>
           <div class="search-wrap">

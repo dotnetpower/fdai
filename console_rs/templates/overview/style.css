@@ -1689,7 +1689,7 @@
     }
 
     /* =====================================================================
-       Operating Outcomes (/overview/operating-outcomes) — Editorial Refinement
+       Operating Outcomes (/overview/operating-outcomes) - Editorial Refinement
        Scoped strictly to .panel-view[data-panel-id="operating-outcomes"].
        Reuses dashboard shared tokens (--cs-edge, --cs-card-lift, --cs-hover-tint,
        --cs-radius, --cs-radius-sm, --sig-sre-soft). Zero colored left/top rails,
@@ -1884,7 +1884,7 @@
     /* =====================================================================
        Overview Remaining 5 Panels Editorial Refinement
        (dashboard-v2, control-assurance, verticals, cost-governance, llm-cost)
-       Strictly scoped via :is(...) — dashboard & operating-outcomes untouched.
+       Strictly scoped via :is(...) - dashboard & operating-outcomes untouched.
        Tokens: --cs-edge, --cs-card-lift, --cs-hover-tint, --cs-radius (4px),
        --cs-radius-sm (3px), --cs-radius-badge (3px), --sig-*-soft.
        Zero colored left/top rails, font-size >= 12px, light/dark safe.
@@ -2115,3 +2115,160 @@
     .console-app[data-war-room="1"] .page-head {
       margin-top: 4px;
     }
+
+    /* W8-039: Tabular numerals and hover readability across KPI, cost-governance & llm-cost */
+    .panel-view :is(.kpi-val, .kpi-foot, .kpi-card .cs-badge, .ov-fin-metric strong, .ov-fin-metric span, .ov-bar-val, .ov-funnel strong, .ov-vertical-num),
+    .panel-view:is([data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.cell-mono, .insp-kv strong, .cs-badge) {
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }
+    .panel-view .kpi-card,
+    .panel-view .ov-fin-metric {
+      transition: border-color 0.14s ease, background-color 0.14s ease;
+    }
+    .panel-view .kpi-card:hover,
+    .panel-view .ov-fin-metric:hover {
+      border-color: var(--cs-hairline);
+      background: var(--cs-hover-tint);
+    }
+
+    /* W8-042: Table row keyboard focus & inline copy action layout */
+    .ov-row-act-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .panel-view .cs-table tbody tr[data-fdai-nav-row="1"]:focus-visible,
+    .panel-view .cs-table tbody tr[data-fdai-nav-row="1"].fdai-row-focused {
+      outline: 2px solid var(--cs-accent, #2563eb);
+      outline-offset: -2px;
+      background: var(--cs-hover-tint);
+    }
+
+    /* W8-043: Verticals card grid responsive zero-overflow (1440/993/390) & equal height */
+    #ovVerticalCards.ov-grid-3 {
+      align-items: stretch;
+    }
+    #ovVerticalCards .ov-vertical-card {
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow-wrap: anywhere;
+      word-break: keep-all;
+    }
+    #ovVerticalCards .ov-vertical-card .card-head,
+    #ovVerticalCards .ov-vertical-card .kpi-foot,
+    #ovVerticalCards .ov-vertical-card .ov-vertical-num {
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 993px) {
+      #ovVerticalCards.ov-grid-3 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 640px) {
+      #ovVerticalCards.ov-grid-3 {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #ovVerticalCards .ov-vertical-card .card-head,
+      #ovVerticalCards .ov-vertical-card .kpi-foot {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+    }
+
+    /* W8-046: Interactive hit targets >= 28px & high-contrast :focus-visible (no colored left/top rail, solid borders only, >= 12px) */
+    .panel-view :is(.cs-btn-sm, .seg-btn, .ov-tip-btn, .ov-active-filter-chip, .fdai-copy-chip, .ov-gl-zoom-btn, .ov-gl-jump-pill) {
+      min-height: 28px;
+      font-size: max(12px, 0.75rem);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .panel-view .ov-tip-btn {
+      min-width: 28px;
+    }
+    .panel-view :is(button, a, select, input, [tabindex="0"]):focus-visible {
+      outline: 2px solid var(--cs-accent, #2563eb);
+      outline-offset: 2px;
+    }
+
+    /* <ov-drawer-blocks> head -> key facts -> next actions -> one collapsed evidence block */
+    #fdaiDrawerPanel .drawer-desc[data-drawer-block="summary"] {
+      margin: 0 0 12px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--cs-text);
+    }
+    .ov-drawer-boundary-note,
+    .ov-dr-note {
+      margin: 0;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--cs-text-soft);
+    }
+    .ov-dr-action {
+      min-height: 36px;
+      width: 100%;
+      font-family: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .ov-dr-action-label { min-width: 0; overflow-wrap: anywhere; }
+    .ov-dr-action-arrow { flex: 0 0 auto; color: var(--cs-text-soft); }
+    .ov-dr-action.is-primary {
+      border-color: color-mix(in srgb, var(--sig-live) 42%, var(--cs-hairline));
+      background: color-mix(in srgb, var(--sig-live) 9%, var(--cs-card));
+      color: var(--sig-live-text);
+      font-weight: 600;
+    }
+    .ov-dr-action.is-primary .ov-dr-action-arrow { color: inherit; }
+    .ov-dr-action.is-primary:hover,
+    .ov-dr-action.is-primary:focus-visible {
+      border-color: color-mix(in srgb, var(--sig-live) 60%, var(--cs-hairline));
+      background: color-mix(in srgb, var(--sig-live) 16%, var(--cs-card));
+    }
+    :root[data-theme="dark"] .ov-dr-action.is-primary {
+      border-color: color-mix(in srgb, var(--sig-live) 42%, var(--cs-hairline));
+      background: color-mix(in srgb, var(--sig-live) 12%, var(--cs-card));
+    }
+    .ov-dr-action:focus-visible {
+      outline: 2px solid var(--sig-live-text, currentColor);
+      outline-offset: 2px;
+    }
+    .ov-dr-skeleton {
+      display: grid;
+      gap: 8px;
+      padding: 6px 2px;
+    }
+    .ov-dr-evidence-extra {
+      display: grid;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--cs-hairline);
+      min-width: 0;
+    }
+    .ov-dr-evidence-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text-soft);
+    }
+    details.drawer-tech-details:not([open]) > .ov-dr-evidence-extra { display: none; }
+    @media (max-width: 640px) {
+      .ov-dr-action { min-height: 44px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ov-dr-action { transition: none; }
+      .ov-dr-skeleton .cs-skeleton { animation: none; }
+    }
+    /* </ov-drawer-blocks> */

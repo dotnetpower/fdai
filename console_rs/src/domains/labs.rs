@@ -2296,4 +2296,71 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn labs_template_wave8_domain_refinement_contract() {
+        let ssr = TEMPLATE.split("<script").next().unwrap_or(TEMPLATE);
+        let style_block = ssr
+            .split("<style>")
+            .nth(1)
+            .and_then(|s| s.split("</style>").next())
+            .unwrap_or("");
+        let body_markup = ssr.split("<body").nth(1).unwrap_or(ssr);
+
+        // W8-103: SSR cs-badge count must remain <= 12.
+        let ssr_badge_count = body_markup.matches("cs-badge").count();
+        assert!(
+            ssr_badge_count <= 12,
+            "Wave 8 SSR cs-badge count must stay <= 12, found {ssr_badge_count}"
+        );
+
+        // W8-101: Every non-checkbox <input> in SSR body must declare maxlength.
+        let mut rest = body_markup;
+        while let Some(idx) = rest.find("<input") {
+            let after = &rest[idx..];
+            let end = after.find('>').unwrap_or(after.len());
+            let tag = &after[..end];
+            if !tag.contains("type=\"checkbox\"") {
+                assert!(
+                    tag.contains("maxlength="),
+                    "labs non-checkbox <input> must declare maxlength: {tag}"
+                );
+            }
+            rest = &after[end..];
+        }
+
+        // W8-102: Zero em-dash (U+2014) in labs templates, styles, and scripts.
+        assert!(
+            !TEMPLATE.contains('\u{2014}'),
+            "labs template must replace em-dash (U+2014) with plain punctuation"
+        );
+
+        // W8-104..W8-109: Motion/a11y, tabular-nums, keyboard row nav, copy chip, reltime, empty-elegant, announce, hit targets.
+        for required in [
+            "data-fdai-nav-row",
+            "fdai-copy-chip",
+            "data-fdai-reltime",
+            "fdai-empty-elegant",
+            "fdaiAnnounce",
+            "aria-pressed=\"true\"",
+            "aria-pressed=\"false\"",
+            "font-variant-numeric: tabular-nums;",
+            "min-height: 28px;",
+            "pagehide",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 8 refinement contract item: {required}"
+            );
+        }
+
+        assert!(
+            !style_block.contains("dashed"),
+            "labs scoped CSS must not use dashed borders"
+        );
+        assert!(
+            !style_block.contains("border-left:"),
+            "labs scoped CSS must not add colored left accent rails"
+        );
+    }
 }

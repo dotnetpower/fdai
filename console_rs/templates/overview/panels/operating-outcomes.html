@@ -41,6 +41,18 @@
     </div>
   </div>
 
+  <div class="cs-empty-state fdai-empty-elegant" id="ovOutEmptyState" role="status" hidden>
+    <div class="cs-empty-state-head">
+      <h3 class="cs-empty-state-title">선택한 조건의 운영 성과 데이터가 아직 수집되지 않았습니다</h3>
+      <span class="cs-badge"><span class="cs-dot"></span>미측정 · 0 대체 금지</span>
+    </div>
+    <p class="cs-empty-state-desc">미측정 항목은 0으로 대체하지 않습니다. 기간·영역 필터를 초기화하거나 다시 조회해 주세요.</p>
+    <div class="cs-empty-state-actions">
+      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-ov-rehydrate="operating-outcomes">다시 조회</button>
+      <a class="cs-btn cs-btn-sm" href="/evidence/audit">운영 이력 보기 →</a>
+    </div>
+  </div>
+
   <!-- Tier 1 KPI Strip: quiet metadata labels instead of decorative badges -->
   <div class="kpi-grid" aria-label="운영 성과 핵심 지표">
     <button type="button" class="kpi-card" id="ovOutKpiDetectCard" data-drawer-item-id="outcome:detected" data-drawer-title="규칙 탐지 문제 (30일)" data-drawer-meta="운영 성과 · 1순위 문제 발견" data-drawer-facts="기간|30일;탐지 문제|186건;SRE|78건;보안|54건;설정·변경|36건;비용|18건" data-drawer-body="활성 운영 규칙으로 사전 포착한 전체 문제 건수입니다. 자율 조치 권한 여부와 무관하게 24시간 상시 탐지합니다." data-drawer-href="/governance/rules" data-drawer-href-label="운영 규칙 카탈로그 열기 →">

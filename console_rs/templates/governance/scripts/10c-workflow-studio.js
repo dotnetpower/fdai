@@ -2,7 +2,7 @@
     const WF_STEP_KIND_META = {
       trigger: { labelKo: "트리거 (Heimdall)", labelEn: "Trigger (Heimdall)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "T0" },
       gate: { labelKo: "정책·영향 가드 (Forseti)", labelEn: "Policy & Risk Guard (Forseti)", dot: "var(--sig-sre)", color: "var(--sig-sre-text)", badge: "Guard" },
-      approval: { labelKo: "담당자 승인 (Var)", labelEn: "Human Approval (Var)", dot: "var(--sig-human)", color: "var(--sig-human-text)", badge: "HIL" },
+      approval: { labelKo: "담당자 승인 (Var)", labelEn: "Human Approval (Var)", dot: "var(--sig-human)", color: "var(--sig-human-text)", badge: "승인" },
       action: { labelKo: "격리 실행 (Thor · Shadow)", labelEn: "Isolated Action (Thor · Shadow)", dot: "var(--sig-auto)", color: "var(--cs-text)", badge: "Shadow" },
       verify: { labelKo: "독립 검증·감사 (Vidar·Saga)", labelEn: "Verify & Audit (Vidar·Saga)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "Verify" }
     };
@@ -466,7 +466,7 @@
           "aria-label": `${nd.title} · ${nd.sub}${issueSuffix}`,
           style: "cursor:pointer"
         });
-        g.appendChild(mkSvgEl("title", null, `${nd.title} (${nd.agent}) — ${nd.sub}${issueSuffix}`));
+        g.appendChild(mkSvgEl("title", null, `${nd.title} (${nd.agent}): ${nd.sub}${issueSuffix}`));
         g.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: String(x), y: String(y), width: String(cardW), height: String(cardH), rx: "4", fill: "transparent", "pointer-events": "all" }));
         g.appendChild(mkSvgEl("rect", {
           x: String(x),
@@ -992,7 +992,7 @@
         localWorkflowDraftActive = false;
         syncWorkflowStudioUi(false, true);
         showWfValidation(wfStudioT(
-          `Shadow 초안 '${wfStudioState.name}'이 PostgreSQL 감사 원장에 저장되었습니다 (Rev #${saved?.revision || 1} · 실행 권한 부여 없음).`,
+          `Shadow 초안 '${wfStudioState.name}'이 PostgreSQL 감사 기록에 저장되었습니다 (Rev #${saved?.revision || 1} · 실행 권한 부여 없음).`,
           `Shadow draft '${wfStudioState.name}' saved to PostgreSQL audit ledger (Rev #${saved?.revision || 1} · no execution authority).`
         ));
         if (typeof probeGovernanceApi === "function") {

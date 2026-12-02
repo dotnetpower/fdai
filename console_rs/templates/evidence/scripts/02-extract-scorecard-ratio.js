@@ -1,5 +1,5 @@
       function extractScorecardRatio(sc) {
-        var hlTxt = String(sc.headline || "—");
+        var hlTxt = String(sc.headline || "-");
         var dtTxt = String(sc.detail || "");
         if (/미측정|미수집/.test(hlTxt)) return { unmeasured: true, ratio: null, label: "" };
         if (typeof sc.ratio === "number" && Number.isFinite(sc.ratio)) {
@@ -479,7 +479,7 @@
           ty += 28;
         }
 
-        /* Zone 3: In This Report — Editorial Table of Contents (fills former dead void, no duplicate KPIs) */
+        /* Zone 3: In This Report: Editorial Table of Contents (fills former dead void, no duplicate KPIs) */
         var tocY = Math.max(ty + 54, 720);
         c.fillStyle = "#94A3B8";
         c.font = "700 12px " + FONT_SANS;
@@ -688,7 +688,7 @@
             }
 
             /* Editorial bold headline metric */
-            var hlTxt = fmtInlineNumbersKo(sc.headline || "—");
+            var hlTxt = fmtInlineNumbersKo(sc.headline || "-");
             ctx.fillStyle = BRAND.ink;
             ctx.font = "700 26px " + FONT_SANS;
             ctx.fillText(wrapCanvasLines(ctx, hlTxt, innerW)[0], sx + padX, y + 42);
@@ -879,7 +879,7 @@
             dueDisp = rawDue || "기한 미지정";
           }
 
-          var cleanDecTitle = humanizePdfTechText(dec.title || "—");
+          var cleanDecTitle = humanizePdfTechText(dec.title || "-");
           var cleanReason = humanizePdfTechText(dec.reason || "").replace(/^심각도\s*[가-힣]+\s*·\s*/, "");
           var cleanImpact = humanizePdfTechText(dec.impact || "");
           var reasonFull = cleanReason + (cleanImpact ? (" · " + cleanImpact) : "");
@@ -1151,7 +1151,7 @@
 
       /* ===== SECTION 05: VERIFICATION BREAKDOWN TABLE (AGENT ROLES · STATUS · NO BROKEN MONO KOREAN) ===== */
       var formattedRowTimes = rows.map(function (rw) {
-        return parseIsoDateSafe(rw.asOf) ? fmtPdfDateShort(rw.asOf) : (rw.asOf || "—");
+        return parseIsoDateSafe(rw.asOf) ? fmtPdfDateShort(rw.asOf) : (rw.asOf || "-");
       });
       var allRowsSameTime = formattedRowTimes.length > 1 && formattedRowTimes.every(function (t) { return t === formattedRowTimes[0]; });
       var sec5Right = allRowsSameTime ? ("확인 시각: " + formattedRowTimes[0] + " KST") : "실제 운영 데이터 기준 (읽기 전용)";

@@ -502,6 +502,121 @@ pub fn validate_spdx_2_3_compliance(doc: &Value) -> Value {
     })
 }
 
+/// Generates an OpenVEX v0.2.0 document from SCA findings using code-graph reachability proof:
+/// - `reachable` -> `status: "affected"`
+/// - `direct_unused` / `transitive_only` -> `status: "not_affected"`, `justification: "vulnerable_code_not_in_execute_path"`.
+#[must_use]
+pub fn to_openvex_0_2_0(repo_name: &str, findings: &[crate::ScaFinding]) -> Value {
+    let ts_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let rfc3339_ts = unix_s_to_rfc3339(ts_unix);
+    let seed = crate::osv::sha256_hex_bytes(
+        format!("fdai-openvex-0.2.0|{repo_name}|{}", findings.len()).as_bytes(),
+    );
+    let statements: Vec<Value> = findings
+        .iter()
+        .map(|f| {
+            let reachable = matches!(
+                f.code_reachability,
+                crate::reachability::CodeReachabilityStatus::Reachable
+            );
+            if reachable {
+                json!({
+                    "vulnerability": {
+                        "name": f.rule_id,
+                        "aliases": f.aliases,
+                        "description": f.summary
+                    },
+                    "products": [{
+                        "@id": f.purl,
+                        "identifiers": { "purl": f.purl }
+                    }],
+                    "status": "affected",
+                    "action_statement": match &f.fixed_version {
+                        Some(v) => format!("Upgrade {} to {v}", f.package_name),
+                        None => format!("Mitigate or replace vulnerable dependency {}", f.package_name),
+                    },
+                    "timestamp": rfc3339_ts
+                })
+            } else {
+                json!({
+                    "vulnerability": {
+                        "name": f.rule_id,
+                        "aliases": f.aliases,
+                        "description": f.summary
+                    },
+                    "products": [{
+                        "@id": f.purl,
+                        "identifiers": { "purl": f.purl }
+                    }],
+                    "status": "not_affected",
+                    "justification": "vulnerable_code_not_in_execute_path",
+                    "impact_statement": format!(
+                        "FDAI code-graph reachability confirmed '{}' ({}) is not imported/invoked in repository execute path",
+                        f.package_name,
+                        f.code_reachability.as_str()
+                    ),
+                    "timestamp": rfc3339_ts
+                })
+            }
+        })
+        .collect();
+    json!({
+        "@context": "https://openvex.dev/ns/v0.2.0",
+        "@id": format!("https://openvex.fdai.local/docs/{repo_name}-{}", &seed[..16]),
+        "author": "FDAI Code Security Analyzer",
+        "role": "automated-reachability-vex-generator",
+        "timestamp": rfc3339_ts,
+        "version": 1,
+        "statements": statements
+    })
+}
+
+/// Validates an OpenVEX v0.2.0 JSON document (mandatory context, author, timestamp, and justified `not_affected` waivers).
+#[must_use]
+pub fn validate_openvex_compliance(doc: &Value) -> Value {
+    let ctx_ok = doc
+        .get("@context")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.contains("openvex.dev/ns/v0.2"));
+    let has_id = doc
+        .get("@id")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    let has_author = doc
+        .get("author")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    let has_timestamp = doc
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.len() >= 20 && s.contains('T') && s.ends_with('Z'));
+    let stmts = doc
+        .get("statements")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let unjustified_not_affected = stmts
+        .iter()
+        .filter(|s| {
+            s.get("status").and_then(Value::as_str) == Some("not_affected")
+                && s.get("justification")
+                    .and_then(Value::as_str)
+                    .is_none_or(|j| j.trim().is_empty())
+        })
+        .count();
+    let compliant = ctx_ok && has_id && has_author && has_timestamp && unjustified_not_affected == 0;
+    json!({
+        "openvex_0_2_compliant": compliant,
+        "has_timestamp": has_timestamp,
+        "has_author": has_author,
+        "statements_total": stmts.len(),
+        "unjustified_not_affected_count": unjustified_not_affected
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,6 +643,69 @@ mod tests {
         // RFC 3339 UTC timestamp & NTIA Minimum Elements self-validation.
         assert_eq!(unix_s_to_rfc3339(0), "1970-01-01T00:00:00Z");
         assert_eq!(unix_s_to_rfc3339(1_700_000_000), "2023-11-14T22:13:20Z");
+
+        // OpenVEX 0.2.0 reachability-driven export & compliance check
+        let findings = vec![
+            crate::ScaFinding {
+                rule_id: String::from("CVE-2026-10001"),
+                advisory_id: String::from("GHSA-demo-0001"),
+                aliases: vec![String::from("CVE-2026-10001")],
+                cwe_ids: vec![String::from("CWE-502")],
+                ecosystem: String::from("PyPI"),
+                package_name: String::from("pillow"),
+                installed_version: String::from("12.2.0"),
+                fixed_version: Some(String::from("12.2.1")),
+                purl: String::from("pkg:pypi/pillow@12.2.0"),
+                lockfile_path: String::from("requirements.txt"),
+                lockfile_line: 1,
+                severity: String::from("critical"),
+                cvss_score: Some(9.8),
+                summary: String::from("Reachable demo CVE"),
+                direct: true,
+                code_reachability: crate::reachability::CodeReachabilityStatus::Reachable,
+                reachable_sites: Vec::new(),
+                is_kev: true,
+                kev_date_added: None,
+                epss_score: Some(0.92),
+                exploitability_score: 0.95,
+                introduced_by: Vec::new(),
+            },
+            crate::ScaFinding {
+                rule_id: String::from("CVE-2026-10002"),
+                advisory_id: String::from("GHSA-demo-0002"),
+                aliases: vec![String::from("CVE-2026-10002")],
+                cwe_ids: vec![String::from("CWE-400")],
+                ecosystem: String::from("PyPI"),
+                package_name: String::from("unused-dep"),
+                installed_version: String::from("1.0.0"),
+                fixed_version: Some(String::from("1.0.1")),
+                purl: String::from("pkg:pypi/unused-dep@1.0.0"),
+                lockfile_path: String::from("requirements.txt"),
+                lockfile_line: 2,
+                severity: String::from("medium"),
+                cvss_score: Some(5.3),
+                summary: String::from("Unreachable transitive demo CVE"),
+                direct: false,
+                code_reachability: crate::reachability::CodeReachabilityStatus::TransitiveOnly,
+                reachable_sites: Vec::new(),
+                is_kev: false,
+                kev_date_added: None,
+                epss_score: Some(0.02),
+                exploitability_score: 0.1,
+                introduced_by: Vec::new(),
+            },
+        ];
+        let vex = to_openvex_0_2_0("fdai-demo", &findings);
+        let verdict = validate_openvex_compliance(&vex);
+        assert_eq!(verdict["openvex_0_2_compliant"], serde_json::json!(true));
+        assert_eq!(verdict["statements_total"], serde_json::json!(2));
+        assert_eq!(verdict["unjustified_not_affected_count"], serde_json::json!(0));
+        assert_eq!(vex["statements"][0]["status"], serde_json::json!("affected"));
+        assert_eq!(vex["statements"][1]["status"], serde_json::json!("not_affected"));
+        assert_eq!(
+            vex["statements"][1]["justification"],
+            serde_json::json!("vulnerable_code_not_in_execute_path")
+        );
         let cdx = to_cyclonedx_1_5("demo-app", &[]);
         let v = validate_cyclonedx_ntia_compliance(&cdx);
         assert_eq!(v.get("ntia_minimum_elements_compliant").and_then(Value::as_bool), Some(true));

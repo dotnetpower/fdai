@@ -72,34 +72,104 @@ pub fn apply_scip_overlay(edb: &mut CodeEdb, overlay: &ScipSemanticOverlay) -> u
         }
     }
 
-    let fn_by_qual: BTreeMap<String, u32> = edb
+    let fn_by_qual: BTreeMap<String, usize> = edb
         .functions
         .iter()
-        .map(|f| (edb.sym(f.qual_name).to_owned(), f.fn_node_id))
+        .enumerate()
+        .map(|(idx, f)| (edb.sym(f.qual_name).to_owned(), idx))
         .collect();
 
+    // CHA/RTA subtype map: super_type -> concrete subtype names
+    let mut subtypes_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for entry in overlay.types.iter().take(MAX_SCIP_ENTRIES) {
+        for sup in &entry.super_types {
+            subtypes_of
+                .entry(sup.clone())
+                .or_default()
+                .push(entry.type_name.clone());
+        }
+    }
+
     for rc in overlay.resolved_calls.iter().take(MAX_SCIP_ENTRIES) {
-        let Some(&callee_fn_id) = fn_by_qual.get(&rc.callee_qual_name) else {
+        let mut target_fn_indices: Vec<usize> = Vec::new();
+        if let Some(&f_idx) = fn_by_qual.get(&rc.callee_qual_name) {
+            target_fn_indices.push(f_idx);
+        }
+        // CHA/RTA virtual dispatch expansion: if `SuperType::method` has concrete subtypes, link them too.
+        if let Some((owner, method)) = rc.callee_qual_name.rsplit_once("::") {
+            if let Some(subs) = subtypes_of.get(owner) {
+                for sub in subs.iter().take(4) {
+                    if let Some(&sub_idx) = fn_by_qual.get(&format!("{sub}::{method}")) {
+                        if !target_fn_indices.contains(&sub_idx) {
+                            target_fn_indices.push(sub_idx);
+                        }
+                    }
+                }
+            }
+        }
+        if target_fn_indices.is_empty() {
             continue;
-        };
-        let matching_call = edb.nodes.iter().find(|n| {
-            n.kind == NodeKind::CallSite
-                && n.span.start_line == rc.line
-                && edb.sym(n.span.file_id) == rc.file
-        });
-        if let Some(call_node) = matching_call {
-            let src = call_node.enclosing_fn;
-            let cs_id = call_node.id.saturating_add(100_000);
-            edb.add_edge(
-                src,
-                callee_fn_id,
-                EdgeKind::Call,
-                "",
-                cs_id,
-                "",
-                SemanticTier::TierBScip,
-            );
-            applied += 1;
+        }
+        let matching_call = edb
+            .nodes
+            .iter()
+            .find(|n| {
+                n.kind == NodeKind::CallSite
+                    && n.span.start_line == rc.line
+                    && edb.sym(n.span.file_id) == rc.file
+            })
+            .map(|n| (n.id, n.enclosing_fn));
+        if let Some((call_id, src)) = matching_call {
+            let cs_id = call_id.saturating_add(100_000);
+            let incoming_args: Vec<u32> = edb
+                .edges
+                .iter()
+                .filter(|e| e.dst == call_id && e.kind == EdgeKind::DefUse)
+                .map(|e| e.src)
+                .collect();
+            for f_idx in target_fn_indices {
+                let Some((callee_fn_id, params, returns)) = edb.functions.get(f_idx).map(|fm| {
+                    (
+                        fm.fn_node_id,
+                        fm.param_node_ids.clone(),
+                        fm.return_node_ids.clone(),
+                    )
+                }) else {
+                    continue;
+                };
+                edb.add_edge(
+                    src,
+                    callee_fn_id,
+                    EdgeKind::Call,
+                    "",
+                    cs_id,
+                    "",
+                    SemanticTier::TierBScip,
+                );
+                for (&arg_id, &param_id) in incoming_args.iter().zip(params.iter()) {
+                    edb.add_edge(
+                        arg_id,
+                        param_id,
+                        EdgeKind::ArgToParam,
+                        "",
+                        cs_id,
+                        "",
+                        SemanticTier::TierBScip,
+                    );
+                }
+                for ret_id in returns {
+                    edb.add_edge(
+                        ret_id,
+                        call_id,
+                        EdgeKind::ReturnToCall,
+                        "",
+                        cs_id,
+                        "",
+                        SemanticTier::TierBScip,
+                    );
+                }
+                applied += 1;
+            }
         }
     }
 
@@ -107,6 +177,63 @@ pub fn apply_scip_overlay(edb: &mut CodeEdb, overlay: &ScipSemanticOverlay) -> u
         edb.finalize();
     }
     applied
+}
+
+/// Bounded, symlink-safe auto-discovery of Tier-B semantic overlays under a repository root:
+/// - `<root>/.fdai/scip-overlay.json`, `<root>/index.scip.json`, `<root>/scip-overlay.json`
+/// - `<root>/.fdai/tier-b/*.ll` (LLVM-IR) and `*.class` (JVM bytecode) up to 32 files.
+pub fn auto_discover_tier_b_overlays(root: &std::path::Path, edb: &mut CodeEdb) -> usize {
+    const MAX_OVERLAY_BYTES: u64 = 16 * 1024 * 1024;
+    const MAX_DIR_OVERLAYS: usize = 32;
+    let mut total_applied = 0_usize;
+
+    let read_safe = |p: &std::path::Path| -> Option<Vec<u8>> {
+        let meta = std::fs::symlink_metadata(p).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_OVERLAY_BYTES {
+            return None;
+        }
+        std::fs::read(p).ok()
+    };
+
+    for rel in [".fdai/scip-overlay.json", "index.scip.json", "scip-overlay.json"] {
+        let candidate = root.join(rel);
+        if let Some(bytes) = read_safe(&candidate) {
+            if let Ok(raw) = String::from_utf8(bytes) {
+                if let Ok(overlay) = serde_json::from_str::<ScipSemanticOverlay>(&raw) {
+                    total_applied += apply_scip_overlay(edb, &overlay);
+                }
+            }
+        }
+    }
+
+    let tier_b_dir = root.join(".fdai").join("tier-b");
+    if let Ok(meta) = std::fs::symlink_metadata(&tier_b_dir) {
+        if !meta.file_type().is_symlink() && meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&tier_b_dir) {
+                let mut entries: Vec<_> = rd.flatten().collect();
+                entries.sort_by_key(|e| e.file_name());
+                for entry in entries.into_iter().take(MAX_DIR_OVERLAYS) {
+                    let p = entry.path();
+                    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    if name.ends_with(".ll") {
+                        if let Some(bytes) = read_safe(&p) {
+                            if let Ok(ir_txt) = String::from_utf8(bytes) {
+                                total_applied += apply_llvm_ir_overlay(edb, name, &ir_txt);
+                            }
+                        }
+                    } else if name.ends_with(".class") {
+                        if let Some(bytes) = read_safe(&p) {
+                            if let Some(summary) = parse_jvm_class_bytes(&bytes) {
+                                total_applied += apply_jvm_class_overlay(edb, &summary);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    total_applied
 }
 
 /// Parsed JVM `.class` structural metadata (Pure-Rust JVMS §4 parser).

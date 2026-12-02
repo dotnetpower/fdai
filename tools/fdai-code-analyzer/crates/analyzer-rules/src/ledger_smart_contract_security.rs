@@ -186,7 +186,8 @@ pub fn evaluate_ledger_smart_contract_node(
     let has_mnemonic = (lower.contains("mnemonic") || lower.contains("seed_phrase"))
         && raw_snip.split_whitespace().count() >= 12
         && !lower.contains("example")
-        && !lower.contains("redacted");
+        && (!lower.contains("redacted") && !lower.contains("contains("))
+        && !lower.contains("fdai-ql/");
     let has_hex_privkey = (lower.contains("private_key") || lower.contains("wallet_key"))
         && raw_snip.contains("0x")
         && raw_snip
@@ -194,7 +195,7 @@ pub fn evaluate_ledger_smart_contract_node(
             .nth(1)
             .is_some_and(|r| r.len() >= 64 && r.as_bytes().iter().take(64).all(u8::is_ascii_hexdigit))
         && !lower.contains("example")
-        && !lower.contains("redacted");
+        && (!lower.contains("redacted") && !lower.contains("contains("));
     if has_mnemonic || has_hex_privkey {
         hits.push(LedgerSmartContractHit::new(
             "fdai-ql/sc-private-key-mnemonic-literal",

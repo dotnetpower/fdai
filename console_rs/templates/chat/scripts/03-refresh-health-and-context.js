@@ -7,7 +7,14 @@
         const readySummary = document.getElementById("inspReadySummary");
         if (ctxModeBadge) ctxModeBadge.textContent = "Sample";
         if (inspCtxSourceEl) inspCtxSourceEl.textContent = "Sample 시뮬레이션 (실측 DB 격리됨)";
-        if (ctxTime) ctxTime.textContent = formatKstTime(new Date().toISOString());
+        if (ctxTime) {
+          const nowIso = new Date().toISOString();
+          ctxTime.setAttribute("data-ts-iso", nowIso);
+          ctxTime.setAttribute("datetime", nowIso);
+          ctxTime.setAttribute("data-fdai-reltime", nowIso);
+          ctxTime.textContent = formatKstTime(nowIso);
+          window.fdaiRefreshReltime?.();
+        }
         if (readySummary) readySummary.textContent = "Sample 격리";
         if (readinessGridEl) {
           readinessGridEl.replaceChildren(
@@ -171,15 +178,27 @@
           await navigator.clipboard.writeText(textToCopy);
         }
         recordChatActivity("copy_deeplink", cleanSid || "chat");
-        if (triggerBtn) triggerBtn.classList.add("is-active");
+        if (triggerBtn) {
+          triggerBtn.classList.add("is-active", "is-copied");
+          if (triggerBtn.classList.contains("fdai-copy-chip")) {
+            const orig = triggerBtn.dataset.cdOrigLabel || triggerBtn.textContent || chatT("링크 복사", "Copy link");
+            triggerBtn.dataset.cdOrigLabel = orig;
+            triggerBtn.textContent = chatT("✓ 복사됨", "✓ Copied");
+            setTimeout(() => {
+              triggerBtn.classList.remove("is-active", "is-copied");
+              triggerBtn.textContent = orig;
+            }, 1600);
+          } else {
+            setTimeout(() => {
+              triggerBtn.classList.remove("is-active", "is-copied");
+            }, 1600);
+          }
+        }
         showMicroToast(
           cleanSid && hasPersistedTurns
             ? "대화 고유 URL(/chat/sessions/…)을 복사했습니다"
             : "새 대화이므로 기본 채팅 URL(/chat)을 복사했습니다",
         );
-        setTimeout(() => {
-          if (triggerBtn) triggerBtn.classList.remove("is-active");
-        }, 1600);
       } catch (err) {
         window.__fdaiReportDiag?.("chat", err);
         showMicroToast("링크를 복사하지 못했습니다. 주소창에서 직접 복사해 주세요");
@@ -342,6 +361,26 @@
 
     shareLinkBtnEl?.addEventListener("click", () => copySessionDeepLink(shareLinkBtnEl));
     inspCopyLinkBtnEl?.addEventListener("click", () => copySessionDeepLink(inspCopyLinkBtnEl));
+    inspCopySessionIdBtnEl?.addEventListener("click", async () => {
+      const sid = sanitizeSessionPathId(inspCopySessionIdBtnEl.getAttribute("data-copy-value") || state.activeSessionId);
+      if (!sid) return;
+      try {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") throw new Error("Clipboard API unavailable");
+        await navigator.clipboard.writeText(sid);
+        const orig = inspCopySessionIdBtnEl.dataset.cdOrigLabel || inspCopySessionIdBtnEl.textContent || ("ID: " + sid.slice(0, 10));
+        inspCopySessionIdBtnEl.dataset.cdOrigLabel = orig;
+        inspCopySessionIdBtnEl.classList.add("is-copied");
+        inspCopySessionIdBtnEl.textContent = chatT("✓ 복사됨", "✓ Copied");
+        showMicroToast(chatT("세션 ID를 클립보드에 복사했습니다", "Session ID copied to clipboard"));
+        setTimeout(() => {
+          inspCopySessionIdBtnEl.classList.remove("is-copied");
+          inspCopySessionIdBtnEl.textContent = orig;
+        }, 1600);
+      } catch (err) {
+        window.__fdaiReportDiag?.("chat", err);
+        showMicroToast(chatT("세션 ID를 복사하지 못했습니다", "Could not copy session ID"));
+      }
+    });
     function triggerChatPrintView() {
       if (state.streaming || turnsContainerEl?.getAttribute("aria-busy") === "true" || !turnsContainerEl?.children.length) {
         showMicroToast("불러온 대화가 있어야 인쇄할 수 있습니다. 답변 생성 중에는 완료 후 다시 시도해 주세요");
@@ -382,7 +421,7 @@
         }
         const turns = turnsContainerEl ? Array.from(turnsContainerEl.querySelectorAll(".chat-turn-user, .chat-turn-agent")) : [];
         const lines = [
-          "# Shift Handover — " + title,
+          "# Shift Handover: " + title,
           "",
           "- Session: `" + (state.activeSessionId || "active") + "`",
           "- Scope: " + scope,
@@ -960,6 +999,7 @@
       const btn = ev.target instanceof Element ? ev.target.closest("[data-starter]") : null;
       if (!btn) return;
       const q = (chatIsEn() ? btn.getAttribute("data-starter-en") : "") || btn.getAttribute("data-starter") || "";
+      if (inputEl) inputEl.focus();
       if (q) submitPrompt(q);
     });
 

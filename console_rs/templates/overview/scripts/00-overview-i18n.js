@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Overview Domain i18n Catalog & Pattern Rules (ko -> en)
+/* FDAI Console v4 - Overview Domain i18n Catalog & Pattern Rules (ko -> en)
  *
  * Registered via window.fdaiV4I18n.registerCatalog / registerRules (with load-order-safe queues).
  * Covers all 7 overview panels: dashboard, dashboard-v2, operating-outcomes,
@@ -1074,6 +1074,16 @@
     "실시간 갱신됨": "Live Updated",
     "리소스 감지": "Resource Detected",
     "Live 실측 연동 · 스트림 복구됨": "Live Connected · Stream Restored",
+    "다음 행동": "Next actions",
+    "추가 이동 경로": "More routes",
+    "기술 근거 · 원본 스냅샷": "Technical evidence · raw snapshot",
+    "상세 패널 닫기": "Close detail panel",
+    "링크 복사": "Copy link",
+    "현재 항목 링크 복사": "Copy link to this item",
+    "불러오는 중": "Loading",
+    "관련 상세 화면 열기": "Open related detail",
+    "읽기 전용": "Read-only",
+    "펼쳐서 확인": "Expand to view",
     "권장 다음 행동": "Recommended Next Actions",
     "원장 · 기술 근거 스냅샷 (읽기 전용)": "Ledger & Technical Evidence Snapshot (Read-only)",
     "안전 불변식": "Safety Invariant",
@@ -1227,16 +1237,16 @@
       "kv-prod-kr firewall exception expiry delay detected; scheduled for escalation to proactive review alert.",
     "pg-orders-kr 연결 풀 증설, kv-prod-kr 방화벽 예외 회수 등 12건이 담당자 승인을 기다리고 있습니다.":
       "12 items including pg-orders-kr connection pool expansion and kv-prod-kr firewall exception revocation await steward approval.",
-    "노드 풀 CPU 85% 초과 예상 — 사전 자동 확장 기준을 검토할 수 있습니다.":
-      "Node pool CPU expected to exceed 85% — review proactive auto-scaling criteria.",
+    "노드 풀 CPU 85% 초과 예상: 사전 자동 확장 기준을 검토할 수 있습니다.":
+      "Node pool CPU expected to exceed 85%: review proactive auto-scaling criteria.",
     "권한 과다 부여 및 만료 예정 인증서 8건을 사전에 격리 분석했습니다.":
       "Proactively isolated and analyzed 8 over-privileged roles and expiring certificates.",
-    "노드 풀 CPU 추세 +5m 임계 도달 예측 — 사전 확장 초안을 검토할 수 있습니다.":
-      "Node pool CPU forecast to hit threshold in +5m — review proactive scale-out draft.",
+    "노드 풀 CPU 추세 +5m 임계 도달 예측: 사전 확장 초안을 검토할 수 있습니다.":
+      "Node pool CPU forecast to hit threshold in +5m: review proactive scale-out draft.",
     "임시 IP 방화벽 예외 규칙 만료 지연이 감지되어 승인 요청에 연결되었습니다.":
       "Temporary IP firewall exception expiry delay detected and linked to an approval request.",
-    "연결 풀 78% 접근 — 읽기 복제본 분산 제안 초안을 검토해 주세요.":
-      "Connection pool approaching 78% — please review the read-replica offload draft.",
+    "연결 풀 78% 접근: 읽기 복제본 분산 제안 초안을 검토해 주세요.":
+      "Connection pool approaching 78%: please review the read-replica offload draft.",
     "일시적 응답 지연(142ms)이 자동 회복되어 운영자 알림 노이즈를 생략했습니다.":
       "Transient latency (142ms) auto-recovered; operator alert noise suppressed.",
     "야간 유휴 노드 6대 축소 권고 (활용률 P95 14%) · Njord 분석":
@@ -1607,7 +1617,7 @@
     [/^평균 지연\s+(\d+ms)$/, (_m, ms) => `Avg latency ${ms}`],
     [/^검증기 통과\s+([\d.]+%)$/, (_m, p) => `Verifier pass ${p}`],
     [/^임계치\s*([><=]+\s*[\d.]+%)(\s*대비\s*([+-]?[\d.]+%p?))?$/, (_m, th, _d, diff) => `Threshold ${th}${diff ? ` (${diff})` : ""}`],
-    [/^미귀속\s+([\d,]+)건 재검증( 중)?(\s*—\s*임계 대비\s*([+-]?[\d.]+%p?))?$/, (_m, n, _ing, _d, diff) => `Re-verifying ${n} unattributed${diff ? ` (${diff} vs. threshold)` : ""}`],
+    [/^미귀속\s+([\d,]+)건 재검증( 중)?(\s*[-·:]\s*임계 대비\s*([+-]?[\d.]+%p?))?$/, (_m, n, _ing, _d, diff) => `Re-verifying ${n} unattributed${diff ? ` (${diff} vs. threshold)` : ""}`],
     [/^전체 관측 지출의\s+([\d.]+%)$/, (_m, p) => `${p} of observed spend`],
     [/^T0 규칙 처리로\s+([\d.]+%)\s*호출 절감$/, (_m, p) => `${p} calls saved via T0 rules`],
     [/^(추정|확정)\s+([+-]?\$[\d,]+(?:\.\d+)?\/월)$/, (_m, kind, amt) => `${kind === "추정" ? "Est." : "Verified"} ${amt.replace("/월", "/mo")}`],
@@ -1664,7 +1674,7 @@
       if (/^(CVE-[\d-]+) 탐지$/.test(msg)) return `${res} ${msg.match(/CVE-[\d-]+/)[0]} detected`;
       return `${res} ${msg}`;
     }],
-    [/^(HIL-\d+)\s+([a-zA-Z0-9._-]+)\s+(예외 회수 승인 요청|연결 풀 증설 승인 요청)$/, (_m, id, res, act) => `${id} ${res} ${act === "예외 회수 승인 요청" ? "exception revocation approval" : "conn pool scale-up approval"}`],
+    [/^(담당자 승인\s+\d+)\s+([a-zA-Z0-9._-]+)\s+(예외 회수 승인 요청|연결 풀 증설 승인 요청)$/, (_m, id, res, act) => `${id} ${res} ${act === "예외 회수 승인 요청" ? "exception revocation approval" : "conn pool scale-up approval"}`],
     [/^(.+?)\s+\(운영 이력\s+([\d,]+)건 대조\)$/, (_m, head, n) => `${tr(head)} (reconciled with ${n} audit events)`],
     [/^운영 이력\s+([\d,]+)건 대조$/, (_m, n) => `reconciled with ${n} audit events`],
     [/^실행\s+([\d,]+)회$/, (_m, n) => `${n} runs`],

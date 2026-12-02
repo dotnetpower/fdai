@@ -1219,7 +1219,7 @@
             if (statusEl) statusEl.textContent = String(msg);
             return;
           }
-          if (statusEl) statusEl.textContent = docT("추출 및 계통 탐지 완료 — 중앙 패널에서 확인하세요.", "Extraction & lineage check complete — confirm in center panel.");
+          if (statusEl) statusEl.textContent = docT("추출 및 계통 탐지 완료: 중앙 패널에서 확인하세요.", "Extraction & lineage check complete: confirm in center panel.");
           renderDocUploadLineageBox(jsonResp.data);
         } catch (_err) {
           if (statusEl) statusEl.textContent = docT("업로드 분석 중 네트워크 오류가 발생했습니다.", "Network error during upload analysis.");

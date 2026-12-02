@@ -153,6 +153,7 @@
                 role: "option",
                 "aria-selected": String(isSel),
                 "data-hil-id": it.id,
+                "data-fdai-nav-row": "1",
                 title: it.rawTarget || it.humanTitle || primaryTitle,
               },
               on: {
@@ -221,7 +222,7 @@
       const stLabel = dec ? (dec.kind === "approve" ? "승인 기록됨" : "거절 기록됨") : cur.status;
       const stTone = safeTone(dec ? (dec.kind === "approve" ? "live" : "sec") : cur.tone);
       const safeguards = Array.isArray(cur.safeguards) ? cur.safeguards : [];
-      const isUnverifiedSg = (v) => /^(?:미확인|미정의|미측정|없음|—|-)$/i.test(String(v || "").trim());
+      const isUnverifiedSg = (v) => /^(?:미확인|미정의|미측정|없음|\u2014|-)$/i.test(String(v || "").trim());
       const unverifiedSgList = safeguards.filter(([, v]) => isUnverifiedSg(v));
       const verifiedSgCount = safeguards.length - unverifiedSgList.length;
       const sgHeaderTxt = unverifiedSgList.length
@@ -325,7 +326,7 @@
                   attrs: {
                     role: "listitem",
                     tabindex: "0",
-                    "aria-label": `${k}: ${unv ? "미확인" : "확인"} — ${hCleanParens(v)}`,
+                    "aria-label": `${k}: ${unv ? "미확인" : "확인"} - ${hCleanParens(v)}`,
                     "data-ut-title": `안전장치 · ${k}`,
                     "data-ut-val": String(v ?? ""),
                     "data-ut-meta": tipDesc,
@@ -756,10 +757,46 @@
         );
       }
 
+      const hilTargetCopyVal = String(cur.rawTarget || cur.targetHuman || cur.sub || "").trim();
+      const mkHilCopyChip = (label, rawVal, kindLabel) => domEl("button", {
+        type: "button",
+        className: "fdai-copy-chip",
+        text: label,
+        attrs: {
+          "data-copy-value": rawVal,
+          "data-no-float-open": "true",
+          "aria-label": `${kindLabel} 복사: ${rawVal}`,
+        },
+        on: {
+          click: async (ev) => {
+            ev.stopPropagation();
+            try {
+              if (typeof window.fdaiCopyText === "function") {
+                await window.fdaiCopyText(rawVal, kindLabel);
+              } else if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(rawVal);
+              }
+              flashBtnFeedback(ev.currentTarget, "복사됨 ✓", 1500);
+              window.fdaiAnnounce?.(`${kindLabel} 복사 완료`);
+              showToast(`${kindLabel}을(를) 클립보드에 복사했습니다.`);
+            } catch (_e) {
+              window.__fdaiReportDiag?.("operations", _e);
+              showToast("클립보드 복사 권한을 확인해 주세요.");
+            }
+          },
+        },
+      });
+      const hilCopyChipsRow = domEl(
+        "div",
+        { className: "ops-hil-copy-chips", attrs: { "aria-label": "요청 및 대상 식별자 복사" } },
+        cur.id ? mkHilCopyChip(`요청 ID: ${String(cur.id).slice(0, 22)}`, String(cur.id), "요청 ID") : null,
+        hilTargetCopyVal ? mkHilCopyChip(`대상 ID: ${hilTargetCopyVal.slice(0, 26)}`, hilTargetCopyVal, "대상 ID") : null
+      );
+
       replaceInspectorBody(
         inspEl,
         mkSummaryCard(hCleanParens(cur.aiSummary)),
-        domEl("div", { className: "insp-card" }, ...hilActionChildren),
+        domEl("div", { className: "insp-card" }, ...hilActionChildren, hilCopyChipsRow),
         hilTechRows.length ? mkTechDetails(hilTechRows) : null
       );
       window.fdaiTip?.enhance?.(centerEl);
@@ -822,6 +859,16 @@
         if (incPanel && !incPanel.hidden && selectedIncId) {
           const activeRow = document.querySelector(`[data-inc-id="${CSS.escape(selectedIncId)}"]`);
           const insp = document.getElementById("incInspectorPane");
+          if (insp && typeof openInlineInspectorPane === "function") {
+            e.preventDefault();
+            openInlineInspectorPane(insp, activeRow);
+            return;
+          }
+        }
+        const hilPanel = document.querySelector('[data-panel-id="hil-queue"]');
+        if (hilPanel && !hilPanel.hidden && selectedHilId) {
+          const activeRow = document.querySelector(`[data-hil-id="${CSS.escape(selectedHilId)}"]`);
+          const insp = document.getElementById("hilInspectorPane");
           if (insp && typeof openInlineInspectorPane === "function") {
             e.preventDefault();
             openInlineInspectorPane(insp, activeRow);
@@ -1430,7 +1477,7 @@
             on: {
               click: (ev) => opsAppendScratchpad(
                 `코드 보안 ${cur.id} · ${cleanTitle}`,
-                `심각도: ${cur.sev} (${cur.prio}) | 위치: ${cleanLocLabel} | 규칙: ${cur.ruleId || cur.weaknessClass || "—"}`,
+                `심각도: ${cur.sev} (${cur.prio}) | 위치: ${cleanLocLabel} | 규칙: ${cur.ruleId || cur.weaknessClass || "-"}`,
                 ev.currentTarget
               ),
             },
@@ -1463,14 +1510,14 @@
       const techRows = [
         ["이슈 식별자", cur.id],
         ...(rawOriginalTitle && rawOriginalTitle !== cleanTitle ? [["원본 스캐너 제목", rawOriginalTitle]] : []),
-        ["권고 / CVE ID", Array.isArray(cur.advisoryIds) && cur.advisoryIds.length ? cur.advisoryIds.join(", ") : "—"],
-        ["CWE 분류", Array.isArray(cur.cweIds) && cur.cweIds.length ? cur.cweIds.join(", ") : "—"],
-        ["규칙 ID", cur.ruleId || cur.weaknessClass || "—"],
+        ["권고 / CVE ID", Array.isArray(cur.advisoryIds) && cur.advisoryIds.length ? cur.advisoryIds.join(", ") : "-"],
+        ["CWE 분류", Array.isArray(cur.cweIds) && cur.cweIds.length ? cur.cweIds.join(", ") : "-"],
+        ["규칙 ID", cur.ruleId || cur.weaknessClass || "-"],
         ["상대 파일 위치", cleanLocLabel],
         ...(rawLocLabel && rawLocLabel !== cleanLocLabel ? [["원본 스캔 경로", rawLocLabel]] : []),
-        ["스캔 커밋 SHA", cur.commitSha || "—"],
+        ["스캔 커밋 SHA", cur.commitSha || "-"],
         ["정규화 우선순위 / 원시 우선순위", cur.rawPriority && cur.rawPriority !== cur.prio ? `${cur.prio} (원시 스캐너: ${cur.rawPriority})` : cur.prio],
-        ["심각도 판정 근거", cur.severityRationale || "—"],
+        ["심각도 판정 근거", cur.severityRationale || "-"],
         ["관측 시각", opsFormatTime(cur.time)],
       ];
 
@@ -1663,14 +1710,28 @@
       csSev = b.getAttribute("data-cs-sev") || "all";
       csPage = 1;
       document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x === b));
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ sev: csSev === "all" ? null : csSev });
+      } else if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ sev: csSev === "all" ? null : csSev });
+      }
       renderCodeSecurity();
+      const cnt = document.querySelectorAll("#csTableBody tr[data-cs-id]").length;
+      window.fdaiAnnounce?.(`코드 보안 심각도 필터 적용: ${cnt}건 표시`);
     }));
     document.querySelectorAll("[data-cs-lang]").forEach((b) => b.addEventListener("click", (ev) => {
       ev.stopPropagation();
       csLang = b.getAttribute("data-cs-lang") || "all";
       csPage = 1;
       document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x === b));
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ lang: csLang === "all" ? null : csLang });
+      } else if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ lang: csLang === "all" ? null : csLang });
+      }
       renderCodeSecurity();
+      const cnt = document.querySelectorAll("#csTableBody tr[data-cs-id]").length;
+      window.fdaiAnnounce?.(`코드 보안 언어 필터 적용: ${cnt}건 표시`);
     }));
     const csSearch = document.getElementById("csSearchInput");
     const csClear = document.getElementById("csSearchClear");
@@ -1683,10 +1744,13 @@
       if (csClear) csClear.hidden = true;
       document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-sev") === "all"));
       document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-lang") === "all"));
-      if (typeof window.fdaiOpsUrlSet === "function") {
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ sev: null, lang: null, severity: null, status: null, scope: null, q: null });
+      } else if (typeof window.fdaiOpsUrlSet === "function") {
         window.fdaiOpsUrlSet({ sev: null, lang: null, severity: null, status: null, scope: null, q: null });
       }
       renderCodeSecurity();
+      window.fdaiAnnounce?.("코드 보안 필터를 초기화했습니다.");
       showToast("코드 보안 필터를 초기화했습니다.");
     });
     document.getElementById("csSaveViewBtn")?.addEventListener("click", (ev) => {

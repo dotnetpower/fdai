@@ -17,6 +17,7 @@
                       <span class="cs-badge tone-live" id="slModelsChipT0"><span class="cs-dot"></span>T0 규칙 우선</span>
                       <span class="cs-badge tone-neutral" id="slModelsChipT1"><span class="cs-dot"></span>T1 자동 선택</span>
                       <span class="cs-badge tone-human" id="slModelsChipT2"><span class="cs-dot"></span>T2 공급자 분리</span>
+                      <button type="button" class="fdai-copy-chip" id="slModelsDeploymentCopyBtn" data-copy-value="gpt-4.1-mini-kr" aria-label="활성 모델 배포 ID 복사">배포 ID 복사</button>
                     </div>
                   </div>
                   <div class="cs-stepper sl-tier-stepper" role="list" aria-label="AI 라우팅 3단계 흐름">
@@ -93,7 +94,7 @@
                   <div class="card-head" style="margin-top:6px">
                     <div class="wb-item-sub" id="slT1ProbeFeedback" role="status" aria-live="polite">열 제목을 클릭하면 T1 속도 측정 결과를 정렬할 수 있습니다.</div>
                     <div class="toolbar-inline">
-                      <span class="cs-badge tone-neutral" id="slT1FastestChip" hidden><span class="cs-dot"></span>최저 지연: —</span>
+                      <span class="cs-badge tone-neutral" id="slT1FastestChip" hidden><span class="cs-dot"></span>최저 지연: -</span>
                       <div class="sl-col-picker-wrap">
                         <button type="button" class="cs-btn cs-btn-sm" id="slT1ColPickerBtn" aria-expanded="false" aria-controls="slT1ColPickerMenu">컬럼 선택</button>
                         <div class="sl-col-picker-menu" id="slT1ColPickerMenu" role="menu" hidden></div>
@@ -336,7 +337,7 @@
                         <tr class="sl-selectable" data-sl-item-id="model:gpt-4.1-mini-kr" tabindex="0"><td class="cell-strong">대화 내레이터 · 요약 (gpt-4.1-mini-kr)</td><td class="cell-muted">Azure OpenAI · 경량 (T1)</td><td class="cell-mono">글로벌 표준 · 분당 150K 토큰</td><td class="cell-mono">310 ms</td><td>대화 내레이터 · 요약</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t1="gpt-4.1-mini-kr">T1 적용</button></td></tr>
                         <tr class="sl-selectable" data-sl-item-id="model:gpt-5-reasoning-kr" tabindex="0"><td class="cell-strong">원인 분석 심층 추론 (gpt-5-reasoning-kr)</td><td class="cell-muted">Azure OpenAI · 심층 주 모델</td><td class="cell-mono">글로벌 표준 · 분당 120K 토큰</td><td class="cell-mono">1,240 ms</td><td>근본 원인 분석</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2p="openai:gpt-5-reasoning">T2 주</button></td></tr>
                         <tr class="sl-selectable" data-sl-item-id="model:claude-sonnet-4.5-verifier" tabindex="0"><td class="cell-strong">독립 교차 검증기 (claude-sonnet-4.5-verifier)</td><td class="cell-muted">Anthropic · 교차 검증</td><td class="cell-mono">예약 처리량 · 20 단위</td><td class="cell-mono">980 ms</td><td>독립 교차 검증</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2s="anthropic:claude-sonnet-4.5">T2 검증</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="model:vision-diagram-extractor" tabindex="0"><td class="cell-strong">아키텍처 이미지 분석 (vision-diagram-extractor)</td><td class="cell-muted">Azure OpenAI · 시각 분석</td><td class="cell-mono">미할당</td><td class="cell-mono">—</td><td>아키텍처 이미지 분석</td><td><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>미수집</span></td><td><span class="cell-muted">—</span></td></tr>
+                        <tr class="sl-selectable" data-sl-item-id="model:vision-diagram-extractor" tabindex="0"><td class="cell-strong">아키텍처 이미지 분석 (vision-diagram-extractor)</td><td class="cell-muted">Azure OpenAI · 시각 분석</td><td class="cell-mono">미할당</td><td class="cell-mono">-</td><td>아키텍처 이미지 분석</td><td><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>미수집</span></td><td><span class="cell-muted">-</span></td></tr>
                       </tbody>
                     </table>
                   </div>

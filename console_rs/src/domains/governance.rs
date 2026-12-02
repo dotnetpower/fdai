@@ -6136,4 +6136,123 @@ mod tests {
 
         Ok(())
     }
+
+    #[test]
+    fn governance_wave8_ui_invariants_hold() -> Result<(), String> {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let gov_dir = manifest_dir.join("templates/governance");
+        let panels_dir = gov_dir.join("panels");
+        let scripts_dir = gov_dir.join("scripts");
+        let gov_html = std::fs::read_to_string(manifest_dir.join("templates/governance.html"))
+            .map_err(|e| format!("failed to read governance.html: {e}"))?;
+        let gov_css = std::fs::read_to_string(gov_dir.join("style.css"))
+            .map_err(|e| format!("failed to read governance/style.css: {e}"))?;
+
+        let legacy_terms = [
+            "HIL",
+            "감사 원장",
+            "관측 사각지대",
+            "조회 전용 투영",
+            "실측 투영",
+        ];
+
+        // 1. Panels: every non-boolean/file/range/hidden <input> has maxlength, 0 em-dash, 0 legacy terms.
+        let mut all_panels = gov_html.clone();
+        for entry in std::fs::read_dir(&panels_dir)
+            .map_err(|e| format!("failed to read panels dir: {e}"))?
+        {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("html") {
+                continue;
+            }
+            let name = path.display().to_string();
+            let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            all_panels.push_str(&content);
+
+            assert!(
+                !content.contains('\u{2014}'),
+                "W8-071 violation: em-dash U+2014 remains in {name}"
+            );
+            for term in legacy_terms {
+                assert!(
+                    !content.contains(term),
+                    "W8-071 violation: legacy term `{term}` remains in {name}"
+                );
+            }
+
+            let mut rest = content.as_str();
+            while let Some(idx) = rest.find("<input") {
+                let after = &rest[idx..];
+                let end = after.find('>').unwrap_or(after.len());
+                let tag = &after[..end];
+                let exempt = tag.contains("type=\"checkbox\"")
+                    || tag.contains("type=\"file\"")
+                    || tag.contains("type=\"range\"")
+                    || tag.contains("type=\"hidden\"");
+                if !exempt {
+                    assert!(
+                        tag.contains("maxlength="),
+                        "W8-070 violation: missing maxlength in {name}: {tag}"
+                    );
+                }
+                rest = &after[end.min(after.len())..];
+            }
+        }
+
+        // 2. Scripts: zero `.onclick =` assignments and zero legacy terminology.
+        let mut all_scripts = String::new();
+        for entry in std::fs::read_dir(&scripts_dir)
+            .map_err(|e| format!("failed to read scripts dir: {e}"))?
+        {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("js") {
+                continue;
+            }
+            let name = path.display().to_string();
+            let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            all_scripts.push_str(&content);
+
+            assert!(
+                !content.contains(".onclick =") && !content.contains(".onclick="),
+                "W8-072 violation: `.onclick =` remains in {name}"
+            );
+            for term in legacy_terms {
+                assert!(
+                    !content.contains(term),
+                    "W8-071 violation: legacy term `{term}` remains in {name}"
+                );
+            }
+        }
+
+        // 3. Wave 8 primitives wired across governance CSS, templates, and scripts.
+        assert!(
+            gov_css.contains("min-height: 28px;"),
+            "W8-073 violation: min-height: 28px missing in governance/style.css"
+        );
+        assert!(
+            all_panels.contains("data-fdai-nav-row=\"1\"")
+                && all_scripts.contains("\"data-fdai-nav-row\": \"1\""),
+            "W8-074 violation: data-fdai-nav-row missing in governance tables"
+        );
+        assert!(
+            all_panels.contains("fdai-copy-chip") && all_scripts.contains("fdai-copy-chip"),
+            "W8-077 violation: .fdai-copy-chip missing in governance views"
+        );
+        assert!(
+            all_panels.contains("data-fdai-reltime") && all_scripts.contains("data-fdai-reltime"),
+            "W8-077 violation: data-fdai-reltime missing in governance views"
+        );
+        assert!(
+            all_panels.contains("fdai-empty-elegant")
+                && all_scripts.contains("fdai-empty-elegant")
+                && all_scripts.contains("fdaiAnnounce"),
+            "W8-078 violation: .fdai-empty-elegant or fdaiAnnounce missing"
+        );
+        assert!(
+            all_scripts.contains("pagehide") && all_scripts.contains("govTrackedTimeouts"),
+            "W8-079 violation: pagehide timer cleanup missing"
+        );
+
+        Ok(())
+    }
 }

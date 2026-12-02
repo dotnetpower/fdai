@@ -2,8 +2,8 @@
   <div class="stat-strip" aria-label="담당자 · 인수인계 핵심 요약">
     <span class="stat-pill" style="cursor:default"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">담당자 배정</span><span class="stat-pill-v" id="hoStatAssigned">미측정</span></span>
     <button type="button" class="stat-pill" id="hoQuickBusFactor" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">단독 담당 위험</span><span class="stat-pill-v" id="hoStatRisk">미측정</span></button>
-    <button type="button" class="cs-btn cs-btn-sm" id="hoShiftPkgBtn" aria-label="교대 핸드오버 패키지 마크다운 다운로드">교대 핸드오버 패키지 (.md)</button>
-    <button type="button" class="cs-btn cs-btn-sm" id="hoBulkChecklistBtn" aria-label="미배정 스튜어드 항목을 운영 체크리스트에 일괄 추가">미배정 일괄 체크리스트 추가</button>
+    <button type="button" class="cs-btn cs-btn-sm" id="hoShiftPkgBtn" aria-label="교대 인수인계 패키지 마크다운 다운로드">교대 인수인계 패키지 (.md)</button>
+    <button type="button" class="cs-btn cs-btn-sm" id="hoBulkChecklistBtn" aria-label="미배정 담당자 항목을 운영 체크리스트에 일괄 추가">미배정 일괄 체크리스트 추가</button>
     <span class="cs-status-inline" id="hoFilterSummary" role="status" style="margin-left:auto"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>담당자 현황 확인 중</span>
   </div>
   <div class="ag-ho-diff-bar" id="hoDirtyBar" hidden>
@@ -114,9 +114,9 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--cs-text-soft)">
           <span id="hoProgressMeta">실측 프로젝션 확인 중</span>
           <span style="display:inline-flex;align-items:center;gap:6px">
-            <button type="button" class="ag-pill-btn" id="hoIncompleteOnlyBtn" aria-pressed="false" aria-label="미완료 체크리스트 항목만 보기" style="min-height:24px;padding:1px 8px;font-size:12px">미완료만 보기</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="hoCopyMdBtn" aria-label="인수인계 마크다운 요약 복사" style="min-height:24px;padding:1px 8px;font-size:12px">마크다운 요약 복사</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="hoPrintBtn" aria-label="인수인계 체크리스트 인쇄" style="min-height:24px;padding:1px 8px;font-size:12px">인쇄</button>
+            <button type="button" class="ag-pill-btn" id="hoIncompleteOnlyBtn" aria-pressed="false" aria-label="미완료 체크리스트 항목만 보기" style="min-height:28px;padding:2px 8px;font-size:12px">미완료만 보기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="hoCopyMdBtn" aria-label="인수인계 마크다운 요약 복사" style="min-height:28px;padding:2px 8px;font-size:12px">마크다운 요약 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="hoPrintBtn" aria-label="인수인계 체크리스트 인쇄" style="min-height:28px;padding:2px 8px;font-size:12px">인쇄</button>
             <strong id="hoProgressPct">—</strong>
           </span>
         </div>

@@ -211,6 +211,15 @@
               : `${list.length} / ${SKILLS.length}개 표시`)
           : "미측정 (수집된 데이터 없음)";
       }
+      const matchBadge = document.getElementById("skillMatchBadge");
+      if (matchBadge) {
+        const hasFilter = skillState.facet !== "all" || skillState.kind !== "all" || skillState.risk !== "all"
+          || skillState.category !== "all" || skillState.agent !== "all" || Boolean(skillState.q.trim());
+        matchBadge.hidden = !measured || !hasFilter;
+        if (measured && hasFilter) {
+          matchBadge.textContent = `일치 ${list.length} / ${SKILLS.length}건`;
+        }
+      }
 
       const listEl = document.getElementById("skillListBody");
       if (listEl) {
@@ -674,6 +683,15 @@
               ? `${visibleList.length} / ${list.length}건 표시 (전체 ${CAPABILITIES.length}건)`
               : `${list.length} / ${CAPABILITIES.length}건 표시`)
           : "미측정 (수집된 데이터 없음)";
+      }
+      const capMatchBadge = document.getElementById("capMatchBadge");
+      if (capMatchBadge) {
+        const hasCapFilter = capState.cat !== "all" || capState.effect !== "all" || capState.promo !== "all"
+          || capState.role !== "all" || capState.agent !== "all" || capState.status !== "all" || Boolean(capState.q.trim());
+        capMatchBadge.hidden = !measured || !hasCapFilter;
+        if (measured && hasCapFilter) {
+          capMatchBadge.textContent = `일치 ${list.length} / ${CAPABILITIES.length}건`;
+        }
       }
 
       const listEl = document.getElementById("capListBody");

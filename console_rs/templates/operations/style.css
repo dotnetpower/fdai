@@ -2275,6 +2275,79 @@
       top: 44px;
       z-index: 6;
     }
+
+    /* Wave 8 W8-050: Unified 7-hub summary strip spacing rhythm & tabular-nums */
+    .panel-view[data-panel-id="live"] .ops-coverage-strip,
+    .panel-view[data-panel-id="incidents"] .ops-inc-kpi-strip,
+    .panel-view[data-panel-id="incidents"] .ops-coverage-strip,
+    .panel-view[data-panel-id="code-security"] .cs-ent-kpi-strip,
+    .panel-view[data-panel-id="code-security"] .ops-coverage-strip,
+    .panel-view[data-panel-id="hil-queue"] .ops-coverage-strip,
+    .panel-view[data-panel-id="alert-quality"] .cs-guide-strip,
+    .panel-view[data-panel-id="alert-quality"] .ops-inline-bar,
+    .panel-view[data-panel-id="workflow-apps"] .ops-wf-kpi-bar,
+    .panel-view[data-panel-id="workflow-apps"] .ops-coverage-strip,
+    .panel-view[data-panel-id="change-requests"] .ops-coverage-strip,
+    .panel-view[data-panel-id="change-requests"] .ops-inline-bar {
+      gap: 8px 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="live"] .ops-coverage-strip strong,
+    .panel-view[data-panel-id="incidents"] .ops-inc-kpi-val,
+    .panel-view[data-panel-id="code-security"] .cs-ent-kpi-strip strong,
+    .panel-view[data-panel-id="hil-queue"] .ops-coverage-strip strong,
+    .panel-view[data-panel-id="alert-quality"] .cs-badge,
+    .panel-view[data-panel-id="workflow-apps"] .ops-wf-kpi-btn,
+    .panel-view[data-panel-id="change-requests"] .cs-badge {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Wave 8 W8-056: Alert quality & detection readiness bars dark/high-contrast readability */
+    .panel-view[data-panel-id="detection-readiness"] .ops-meter-track,
+    .panel-view[data-panel-id="alert-quality"] .ops-meter-track {
+      border: 1px solid var(--cs-hairline);
+      background: var(--cs-shade);
+    }
+    :root[data-theme="dark"] .panel-view[data-panel-id="alert-quality"] .ops-aq-bar,
+    :root[data-theme="dark"] .panel-view[data-panel-id="alert-quality"] svg rect[tabindex="0"] {
+      fill-opacity: 0.82;
+      stroke: color-mix(in srgb, var(--cs-text) 28%, transparent);
+      stroke-width: 1;
+    }
+    :root[data-theme="dark"] .panel-view[data-panel-id="detection-readiness"] .ops-matrix-table td,
+    :root[data-theme="dark"] .panel-view[data-panel-id="detection-readiness"] .ops-matrix-table th {
+      border-color: var(--cs-edge);
+      color: var(--cs-text);
+    }
+    :root[data-theme="dark"] .panel-view[data-panel-id="detection-readiness"] .ops-meter-track {
+      border-color: var(--cs-edge);
+      background: color-mix(in srgb, var(--cs-text) 10%, transparent);
+    }
+    :root[data-contrast="high"] .panel-view[data-panel-id="alert-quality"] .ops-aq-bar,
+    :root[data-contrast="high"] .panel-view[data-panel-id="alert-quality"] svg rect[tabindex="0"] {
+      fill-opacity: 1;
+      stroke: var(--cs-text);
+      stroke-width: 1.5;
+    }
+    :root[data-contrast="high"] .panel-view[data-panel-id="detection-readiness"] .ops-matrix-table td,
+    :root[data-contrast="high"] .panel-view[data-panel-id="detection-readiness"] .ops-matrix-table th,
+    :root[data-contrast="high"] .panel-view[data-panel-id="detection-readiness"] .ops-meter-track {
+      border-color: var(--cs-text);
+      color: var(--cs-text);
+    }
+    /* Wave 8 W8-051/W8-053: Focused nav row & copy chip alignment inside operations */
+    .panel-view [data-fdai-nav-row="1"].fdai-row-focused {
+      outline: 2px solid var(--cs-ink);
+      outline-offset: -2px;
+    }
+    :root[data-theme="dark"] .panel-view [data-fdai-nav-row="1"].fdai-row-focused {
+      outline-color: var(--cs-text);
+    }
+    .ops-hil-copy-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
     }
     .ops-safeguard-item {
       border: 0;

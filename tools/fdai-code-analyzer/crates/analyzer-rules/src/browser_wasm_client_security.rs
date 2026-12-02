@@ -137,16 +137,26 @@ pub fn evaluate_browser_wasm_client_node(
         ));
     }
 
-    // 7. JavaScript Prototype Pollution via Deep Merge on Untrusted Payload (CWE-1321)
-    if (lower.contains("_.merge(") || lower.contains("deepmerge(") || lower.contains("extend(true,"))
+    // 7. JavaScript Prototype Pollution via Deep Merge or Direct `__proto__` Mutation (CWE-1321)
+    let is_deep_merge_pollution = (lower.contains("_.merge(")
+        || lower.contains("deepmerge(")
+        || lower.contains("extend(true,"))
         && (lower.contains("req.body") || lower.contains("json.parse(") || lower.contains("userinput"))
-        && !lower.contains("__proto__")
-    {
+        && !lower.contains("__proto__");
+    let is_direct_proto_mutation = (compact_low.contains("[\"__proto__\"]")
+        || compact_low.contains("['__proto__']")
+        || compact_low.contains(".__proto__."))
+        && compact_low.contains('=')
+        && !compact_low.contains("===")
+        && !compact_low.contains("!==")
+        && !compact_low.contains("==")
+        && !compact_low.contains("!=");
+    if is_deep_merge_pollution || is_direct_proto_mutation {
         hits.push(BrowserWasmClientHit::new(
             "fdai-ql/client-prototype-pollution-merge",
             "CWE-1321",
             "JS-Prototype",
-            "Recursive deep merge on untrusted JSON/req.body without __proto__/constructor guard",
+            "Recursive deep merge on untrusted JSON/req.body or direct __proto__ mutation without guard",
             "error",
         ));
     }

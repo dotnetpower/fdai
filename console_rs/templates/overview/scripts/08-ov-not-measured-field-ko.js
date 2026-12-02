@@ -75,7 +75,7 @@
           }
           return true;
         } catch (_renderErr) {
-          /* R080: Graceful Degradation — never crash UI on unexpected partial schema */
+          /* R080: Graceful Degradation - never crash UI on unexpected partial schema */
           applyLivePanelEmptyState(panelId, "실측 응답 형식을 해석하는 중 일시 오류가 발생했습니다");
           showOvErrorCallout(
             "일부 실측 데이터를 안전하게 표시할 수 없습니다",
@@ -783,6 +783,13 @@
           const dropNote = ovDroppedPulseCount > 0 ? ` · 누락 프레임 ${ovDroppedPulseCount}건 보정` : "";
           nextText = `실시간 관측 중 · ${deltaNote}${dropNote} · ${formatPulseAge(lastPulseRxAt)}`;
         }
+        if (refTs > 0) {
+          const iso = new Date(refTs).toISOString();
+          if (metaEl.getAttribute("data-fdai-reltime") !== iso) {
+            metaEl.setAttribute("data-fdai-reltime", iso);
+            metaEl.setAttribute("datetime", iso);
+          }
+        }
         if (nextText !== lastPulseMetaText) {
           lastPulseMetaText = nextText;
           metaEl.textContent = nextText;
@@ -1199,7 +1206,7 @@
         const grid = createEl("div", "ov-dr-stat-grid");
         stats.forEach(([label, val]) => {
           const box = createEl("div", "ov-dr-stat");
-          const valEl = createEl("strong", "ov-dr-stat-val", val || "—");
+          const valEl = createEl("strong", "ov-dr-stat-val", val || "-");
           valEl.title = val || "";
           box.append(createEl("span", "ov-dr-stat-label", label), valEl);
           grid.appendChild(box);
@@ -1239,25 +1246,133 @@
         return a;
       }
 
-      function drActionsSection(actions) {
-        const sec = drSection("권장 다음 행동");
-        const list = createEl("div", "ov-dr-actions");
-        actions.forEach((act, idx) => {
+      // <ov-drawer-blocks>
+      // Dashboard detail drawer block contract:
+      //   1 head (shell) -> 2 key facts -> 3 next actions (1 primary + max 2 secondary) -> 4 one collapsed evidence block.
+      // Nothing is dropped: actions beyond the visible limit and the JSON snapshot move into block 4.
+      const DR_MAX_SECONDARY_ACTIONS = 2;
+      const DR_ACTION_FALLBACK_HREF = "/overview/dashboard";
+
+      function drNormalizeHref(raw) {
+        const s = String(raw == null ? "" : raw).trim();
+        if (!s) return "";
+        try {
+          const u = new URL(s, "http://fdai.invalid");
+          const qs = Array.from(u.searchParams.entries())
+            .map(([k, v]) => `${k}=${v}`)
+            .sort()
+            .join("&");
+          const path = u.pathname.replace(/\/+$/, "") || "/";
+          return `${path}?${qs}${u.hash}`;
+        } catch (_e) {
+          return s;
+        }
+      }
+
+      function drCleanActionLabel(label) {
+        return String(label == null ? "" : label).replace(/\s*→\s*$/, "").trim();
+      }
+
+      // Pure planner. `jump` is the shell footer link ({label, href}) when the trigger declares one.
+      function planDrawerActions(actions, jump) {
+        const seen = new Set();
+        const list = [];
+        (Array.isArray(actions) ? actions : []).forEach((act) => {
+          if (!act) return;
+          const label = drCleanActionLabel(act.label);
+          if (!label) return;
           if (typeof act.onClick === "function") {
-            const btn = createEl("button", "ov-dr-action");
-            btn.type = "button";
-            btn.append(createEl("span", "", `${idx + 1}. ${act.label}`), createEl("span", "", "→"));
-            btn.addEventListener("click", act.onClick);
-            list.appendChild(btn);
+            list.push({ label, href: "", onClick: act.onClick, key: "" });
             return;
           }
-          const a = createEl("a", "ov-dr-action");
-          a.href = safeRouteHref(act.href, "/overview/dashboard");
-          a.append(createEl("span", "", `${idx + 1}. ${act.label}`), createEl("span", "", "→"));
-          list.appendChild(a);
+          const href = safeRouteHref(act.href, DR_ACTION_FALLBACK_HREF);
+          const key = drNormalizeHref(href);
+          if (seen.has(key)) return;
+          seen.add(key);
+          list.push({ label, href, onClick: null, key });
         });
+        let primary = null;
+        // An unsafe or empty jump target is never promoted (safeRouteHref would swap in a fallback).
+        const jumpRaw = String(jump && jump.href ? jump.href : "").trim();
+        const jumpHref = jumpRaw && safeRouteHref(jumpRaw, DR_ACTION_FALLBACK_HREF) === jumpRaw ? jumpRaw : "";
+        const jumpKey = jumpHref ? drNormalizeHref(jumpHref) : "";
+        if (jumpKey) {
+          const idx = list.findIndex((a) => a.key === jumpKey);
+          const jumpLabel = drCleanActionLabel(jump.label);
+          if (idx >= 0) {
+            primary = list.splice(idx, 1)[0];
+            if (jumpLabel) primary.label = jumpLabel;
+          } else {
+            primary = { label: jumpLabel || "관련 상세 화면 열기", href: jumpHref, onClick: null, key: jumpKey };
+          }
+        } else if (list.length) {
+          primary = list.shift();
+        }
+        return {
+          primary,
+          secondary: list.slice(0, DR_MAX_SECONDARY_ACTIONS),
+          overflow: list.slice(DR_MAX_SECONDARY_ACTIONS),
+          primaryFromJump: Boolean(jumpKey),
+        };
+      }
+
+      function readDrawerJump() {
+        const jmp = document.getElementById("fdaiDrawerJump");
+        if (!jmp) return null;
+        if (jmp.hidden && jmp.getAttribute("data-drawer-merged") !== "1") return null;
+        const href = (jmp.getAttribute("href") || "").trim();
+        if (!href) return null;
+        return { label: jmp.textContent || "", href };
+      }
+
+      function drActionNode(act, className) {
+        const node = createEl(act.onClick ? "button" : "a", className);
+        if (act.onClick) {
+          node.type = "button";
+          node.addEventListener("click", act.onClick);
+        } else {
+          node.href = act.href;
+        }
+        const arrow = createEl("span", "ov-dr-action-arrow", "→");
+        arrow.setAttribute("aria-hidden", "true");
+        node.append(createEl("span", "ov-dr-action-label", act.label), arrow);
+        return node;
+      }
+
+      function drActionsSection(actions) {
+        const plan = planDrawerActions(actions, readDrawerJump());
+        const sec = drSection("다음 행동");
+        sec.setAttribute("data-drawer-block", "actions");
+        const list = createEl("div", "ov-dr-actions");
+        if (plan.primary) list.appendChild(drActionNode(plan.primary, "ov-dr-action is-primary"));
+        plan.secondary.forEach((act) => list.appendChild(drActionNode(act, "ov-dr-action")));
         sec.appendChild(list);
+        sec.hidden = !plan.primary && !plan.secondary.length;
+        sec.ovOverflowActions = plan.overflow.map((act) => drActionNode(act, "ov-dr-action is-overflow"));
+        sec.ovPrimaryFromJump = plan.primaryFromJump;
         return sec;
+      }
+
+      // Skeleton placeholder for lazily loaded drawer sections (no spinner text; label stays accessible).
+      function drLoading(label) {
+        const box = createEl("div", "ov-dr-loading ov-dr-skeleton");
+        box.setAttribute("role", "status");
+        box.setAttribute("aria-live", "polite");
+        box.setAttribute("aria-busy", "true");
+        box.setAttribute("aria-label", label || "불러오는 중");
+        ["", "is-med", "is-short"].forEach((mod) => {
+          const bar = createEl("span", `cs-skeleton cs-skel-line ${mod}`.trim());
+          bar.setAttribute("aria-hidden", "true");
+          box.appendChild(bar);
+        });
+        return box;
+      }
+
+      // One quiet line replaces the boundary boilerplate that used to repeat on every item.
+      function drBoundaryNote(text) {
+        const note = createEl("p", "ov-dr-note", text);
+        note.setAttribute("data-drawer-block", "note");
+        return note;
       }
 
       function drCheckPills(title, pills) {
@@ -1293,17 +1408,56 @@
 
       let lastDrawerTriggerEl = null;
 
+      function drEvidenceExtra(className, title, metaText) {
+        const wrap = createEl("div", `ov-dr-evidence-extra ${className}`.trim());
+        const head = createEl("div", "ov-dr-evidence-head");
+        head.appendChild(createEl("span", "", title));
+        if (metaText) head.appendChild(createEl("span", "disc-meta", metaText));
+        wrap.appendChild(head);
+        return wrap;
+      }
+
       function mountRichDrawerSlot(richRoot, keepDefaultGrid) {
         const factsHost = document.getElementById("fdaiDrawerFacts");
         if (!factsHost) return;
         const oldRich = factsHost.querySelector("#ovDrawerRichSlot");
-        if (oldRich) oldRich.remove();
+        if (oldRich && oldRich !== richRoot) oldRich.remove();
+        // Mount can run more than once per open (locale switch, live refresh): never stack extras.
+        Array.from(factsHost.querySelectorAll(".ov-dr-evidence-extra")).forEach((node) => node.remove());
         const kvGrid = factsHost.querySelector(".drawer-kv-grid");
         if (kvGrid) kvGrid.hidden = !keepDefaultGrid;
-        const techDetails = factsHost.querySelector(".drawer-tech-details");
         richRoot.id = "ovDrawerRichSlot";
 
-        if (lastDrawerTriggerEl && !richRoot.querySelector(".ov-dr-json-details")) {
+        // Block 3: a single "next actions" section, always after the facts.
+        let actionsSec = richRoot.querySelector('[data-drawer-block="actions"]');
+        if (!actionsSec && readDrawerJump()) {
+          actionsSec = drActionsSection([]);
+        }
+        if (actionsSec) richRoot.appendChild(actionsSec);
+        // Block 2: everything else in the rich slot is key-fact content.
+        Array.from(richRoot.children).forEach((child) => {
+          if (child !== actionsSec && !child.hasAttribute("data-drawer-block")) {
+            child.setAttribute("data-drawer-block", "facts");
+          }
+        });
+        // The footer jump link is merged into the primary action so one destination is shown once.
+        const jumpEl = document.getElementById("fdaiDrawerJump");
+        if (jumpEl && actionsSec && !actionsSec.hidden && actionsSec.ovPrimaryFromJump) {
+          jumpEl.hidden = true;
+          jumpEl.setAttribute("data-drawer-merged", "1");
+        }
+
+        // Block 4: one collapsed evidence block (technical rows + overflow routes + JSON snapshot).
+        const extras = [];
+        const overflow = actionsSec && Array.isArray(actionsSec.ovOverflowActions) ? actionsSec.ovOverflowActions : [];
+        if (overflow.length) {
+          const more = drEvidenceExtra("ov-dr-more-actions", "추가 이동 경로");
+          const list = createEl("div", "ov-dr-actions");
+          overflow.forEach((node) => list.appendChild(node));
+          more.appendChild(list);
+          extras.push(more);
+        }
+        if (lastDrawerTriggerEl) {
           const trg = lastDrawerTriggerEl;
           const panelNode = trg.closest(".panel-view[data-panel-id]");
           const payload = {
@@ -1316,20 +1470,36 @@
             technical_metadata: parseKvPairsAttr(trg.getAttribute("data-drawer-tech")),
             canonical_href: (trg.getAttribute("data-drawer-href") || "").trim() || null,
           };
-          const details = createEl("details", "cs-disclosure ov-dr-json-details");
-          const sum = createEl("summary");
-          sum.appendChild(createEl("span", "", "원장 · 기술 근거 스냅샷 (JSON)"));
-          sum.appendChild(createEl("span", "disc-meta", "읽기 전용"));
+          const snap = drEvidenceExtra("ov-dr-json-details", "원장 · 기술 근거 스냅샷 (JSON)", "읽기 전용");
           const host = createEl("div", "ov-dr-code-host");
           host.appendChild(
             buildOvCodeBlock(JSON.stringify(payload, null, 2), "json", "원장 · 기술 근거 스냅샷 (읽기 전용)", "220px")
           );
-          details.append(sum, host);
-          richRoot.appendChild(details);
+          snap.appendChild(host);
+          extras.push(snap);
         }
 
-        if (techDetails) {
-          factsHost.insertBefore(richRoot, techDetails);
+        let evidence = factsHost.querySelector(".drawer-tech-details");
+        if (extras.length) {
+          if (!evidence) {
+            evidence = createEl("details", "drawer-tech-details");
+            evidence.setAttribute("data-ov-created", "1");
+            const sum = createEl("summary");
+            sum.append(createEl("span", "", ""), createEl("span", "drawer-tech-hint", "펼쳐서 확인"));
+            evidence.appendChild(sum);
+          }
+          evidence.setAttribute("data-drawer-block", "evidence");
+          const sumLabel = evidence.querySelector("summary span");
+          if (sumLabel) sumLabel.textContent = "기술 근거 · 원본 스냅샷";
+          extras.forEach((node) => evidence.appendChild(node));
+        } else if (evidence && evidence.getAttribute("data-ov-created") === "1") {
+          evidence.remove();
+          evidence = null;
+        }
+
+        if (evidence) {
+          if (evidence.parentNode !== factsHost) factsHost.appendChild(evidence);
+          factsHost.insertBefore(richRoot, evidence);
         } else {
           factsHost.appendChild(richRoot);
         }
@@ -1337,6 +1507,7 @@
           window.fdaiCodeHighlight.enhanceAll(document.getElementById("fdaiDrawerPanel") || richRoot);
         }
       }
+      // </ov-drawer-blocks>
 
       function extractRgFromArmPath(rawPath) {
         const m = String(rawPath || "").match(/\/resource-group\/([^/]+)/i) || String(rawPath || "").match(/\/resourceGroups\/([^/]+)/i);

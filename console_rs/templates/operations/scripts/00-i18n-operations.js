@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Operations Domain i18n Catalog & Rules (ko <-> en)
+/* FDAI Console v4 - Operations Domain i18n Catalog & Rules (ko <-> en)
  * Covers all 20 operations panels, dynamic scripts, drawers, toasts, charts,
  * 2-step inline confirmations, and Rust API validation/event messages.
  */
@@ -93,7 +93,7 @@
     "알림 품질": "Alert Quality",
     "탐지 커버리지": "Detection Readiness",
     "상태: 전체": "Status: All",
-    "마지막 갱신 — KST": "Last updated — KST",
+    "마지막 갱신 - KST": "Last updated - KST",
     "심각도 전체": "All Severities",
     "정렬: 만료 임박순": "Sort: Expiring Soon",
     "정렬: 긴급도 우선": "Sort: Urgency First",
@@ -477,8 +477,8 @@
     "동기화 중": "Syncing",
 
     // Vulnerability Risk panel
-    "acr-prod/legacy-pdf, acr-prod/ocr-worker — 스캔 이력 없음(0건 안전으로 표시하지 않음)":
-      "acr-prod/legacy-pdf, acr-prod/ocr-worker — No scan history (never shown as 0 safe)",
+    "acr-prod/legacy-pdf, acr-prod/ocr-worker: 스캔 이력 없음(0건 안전으로 표시하지 않음)":
+      "acr-prod/legacy-pdf, acr-prod/ocr-worker: No scan history (never shown as 0 safe)",
 
     // Workflow Apps panel
     "모의 실행 (Shadow)과 실제 적용 (Enforce) 상태를 구분해 단계별로 추적합니다.":
@@ -666,8 +666,8 @@
     "Var 대기": "Var standby",
     "WAF OWASP 규칙이 1차 차단 중이나 인코딩 우회 가능성이 남아 코드 패치 PR이 필수입니다.":
       "WAF OWASP rules provide primary mitigation, but encoding bypass remains possible; code patch PR is required.",
-    "WAF 메트릭 수집기 미연결 및 진단 설정 누락 3건 — 미수집 상태는 0으로 대체하지 않습니다.":
-      "WAF metric collector disconnected and 3 missing diagnostic settings — uncollected state is never substituted with 0.",
+    "WAF 메트릭 수집기 미연결 및 진단 설정 누락 3건: 미수집 상태는 0으로 대체하지 않습니다.":
+      "WAF metric collector disconnected and 3 missing diagnostic settings: uncollected state is never substituted with 0.",
     "WAF 진단 로그 원천 관측": "Raw WAF diagnostic log observation",
     "[사용 불가]": "[Unavailable]",
     "[추천]": "[Recommended]",
@@ -692,7 +692,7 @@
     "kv-prod-kr (전체 비밀 읽기)": "kv-prod-kr (all secrets read)",
     "kv-prod-kr ACL 회수 재확인": "kv-prod-kr ACL revocation recheck",
     "kv-prod-kr 만료 임시 IP 예외 2건 45분 잔존: HIL-8839 즉시 회수 대기":
-      "kv-prod-kr: 2 expired temp IP exceptions 45m overdue — awaiting HIL-8839 revocation",
+      "kv-prod-kr: 2 expired temp IP exceptions 45m overdue - awaiting HIL-8839 revocation",
     "kv-prod-kr 만료 임시 IP 예외 회수": "Revoke expired temp IP exceptions on kv-prod-kr",
     "kv-prod-kr 만료 임시 방화벽 예외 잔존": "Expired temp firewall exceptions remaining on kv-prod-kr",
     "kv-prod-kr 방화벽 예외": "kv-prod-kr firewall exception",
@@ -1185,7 +1185,7 @@
     "승인 실행": "Approved execution",
     "승인 없이 실행 불가": "Cannot run without approval",
     "승인 완료": "Approved",
-    "승인 요청 #8839에서 완화 검토 →": "Review mitigation in HIL #8839 →",
+    "승인 요청 #8839에서 완화 검토 →": "Review mitigation in Approval #8839 →",
     "승인 요청 HIL-8841 등록 · Teams/Console 채널 도달 2/2 확인":
       "Registered HIL-8841 · Verified delivery to 2/2 channels (Teams/Console)",
     "승인 요청 ID": "Approval request ID",
@@ -1994,8 +1994,8 @@
       "Decision must be either approve or reject.",
     "승인·거절 사유는 제어문자 없이 5자 이상 2000자 이하로 입력해야 합니다.":
       "Approval/rejection rationale must be 5–2000 characters with no control characters.",
-    "DB 직접 HIL 승인·거절 기록에는 유효한 Bearer 인증 토큰이 필요합니다.":
-      "A valid Bearer authentication token is required for direct DB HIL decision logging.",
+    "DB 직접 담당자 승인·거절 기록에는 유효한 Bearer 인증 토큰이 필요합니다.":
+      "A valid Bearer authentication token is required for direct DB human approval decision logging.",
     "미식별 클라이언트": "Unidentified client",
     "로컬 소켓": "Local socket",
   };
@@ -2239,8 +2239,8 @@
     [/^(.+?) · 시연 총 ([0-9,]+)건 · 마지막 칸 현재 (.+)$/, (_, u, n, t) => `${tr(u)} · Demo total ${n} · Last cell ${t}`],
     [/^(.+?) · 신규 활동 0건(.*)$/, (_, u, tail) => `${tr(u)} · 0 new events${tr(tail)}`],
     [/^(.+?) · 활성 ([0-9,]+)칸 · 총 ([0-9,]+)건(.*)$/, (_, u, c, n, tail) => `${tr(u)} · ${c} active buckets · ${n} total${tr(tail)}`],
-    [/^(.*) \(([^)]+)\) · 총 ([0-9,]+)건 \(관측\/자동 ([0-9,]+) · 승인 ([0-9,]+) · 차단 ([0-9,]+)\)$/, (_, r, tz, tot, a, h, d) => `${tr(r)} (${tz}) · Total ${tot} (Obs/Auto ${a} · HIL ${h} · Block ${d})`],
-    [/^관측\/자동 ([0-9,]+) · 승인 ([0-9,]+) · 차단 ([0-9,]+)(.*)$/, (_, a, h, d, tail) => `Obs/Auto ${a} · HIL ${h} · Block ${d}${tail}`],
+    [/^(.*) \(([^)]+)\) · 총 ([0-9,]+)건 \(관측\/자동 ([0-9,]+) · 승인 ([0-9,]+) · 차단 ([0-9,]+)\)$/, (_, r, tz, tot, a, h, d) => `${tr(r)} (${tz}) · Total ${tot} (Obs/Auto ${a} · Approval ${h} · Block ${d})`],
+    [/^관측\/자동 ([0-9,]+) · 승인 ([0-9,]+) · 차단 ([0-9,]+)(.*)$/, (_, a, h, d, tail) => `Obs/Auto ${a} · Approval ${h} · Block ${d}${tail}`],
     [/^\((.+?) · (.+?) 이후 DB 신규 유입 없음 · 새 이벤트 발생 시 자동 갱신\)$/, (_, ts, age) => `(${ts} · No new DB events since ${tr(age)} · auto-refreshes on new events)`],
 
     // Table pagination, showing counts, filters, show more/less

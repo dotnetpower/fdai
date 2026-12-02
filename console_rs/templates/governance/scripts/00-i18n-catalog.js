@@ -50,7 +50,7 @@
     "Heimdall (실시간 감지·모니터링)": "Heimdall (Real-time Detection & Monitoring)",
     "Mimir (원인 분석·추론)": "Mimir (Root-Cause Analysis & Reasoning)",
     "Forseti (위험·정책 판단)": "Forseti (Risk & Policy Adjudication)",
-    "Var (승인·HIL 게이트)": "Var (Approval & HIL Gate)",
+    "Var (담당자 승인 게이트)": "Var (Human Approval Gate)",
     "Thor (안전 조치 실행)": "Thor (Safe Action Execution)",
     "Vidar (독립 효과 검증)": "Vidar (Independent Effect Verification)",
     "Saga (감사·증적 기록)": "Saga (Audit & Evidence Ledger)",
@@ -138,7 +138,7 @@
     "6. 연결된 탐지 규칙 · 에이전트 관측 리소스": "6. Linked Detection Rules · Agent-Observed Resources",
     "확인 후보": "Candidate",
     "관측됨": "Observed",
-    "보안 확인 인터뷰 응답이 PostgreSQL 감사 원장에 저장되었습니다 (실행 권한 부여 없음).":
+    "보안 확인 인터뷰 응답이 PostgreSQL 감사 기록에 저장되었습니다 (실행 권한 부여 없음).":
       "Security verification interview saved to PostgreSQL audit ledger (no execution authority granted).",
     "거버넌스 쓰기 작업에는 유효한 Authorization 또는 x-fdai-operator-token 인증 헤더가 필요합니다.":
       "Governance write operations require a valid Authorization or x-fdai-operator-token authentication header.",
@@ -863,7 +863,7 @@
       "Continuously collects Activity Logs from 3 Azure subscriptions.",
     "Azure 구독 내 모든 관측 리소스의 정규화 기준 객체입니다.":
       "Normalized canonical object for all observed resources in Azure subscriptions.",
-    "HIL-8841 승인 요청": "Approval Request HIL-8841",
+    "승인 요청 #8841": "Approval Request #8841",
     "HPA Pod 확장 (+2)": "HPA Pod Scale-Out (+2)",
     "Heimdall 관측 → orders_slo_hourly / Freyr 예측": "Heimdall Observation → orders_slo_hourly / Freyr Forecast",
     "Heimdall 관측 스트림 입력": "Heimdall Telemetry Stream Input",
@@ -875,7 +875,7 @@
     "OWASP 3.2 차단 활성": "OWASP 3.2 Blocking Active",
     "PDF, Word, PPTX, Markdown 운영 문서 52건이 안전 검사 후 보관 중입니다.":
       "52 operational documents (PDF, Word, PPTX, Markdown) stored after security scanning.",
-    "Private Endpoint 1.8ms. HIL-8841 승인 대기.": "Private Endpoint 1.8ms. Awaiting HIL-8841 approval.",
+    "Private Endpoint 1.8ms. 승인 요청 #8841 대기 중.": "Private Endpoint 1.8ms. Awaiting approval #8841.",
     "Reader 검증 완료": "Reader Verified",
     "Redis 자동 회복 검증": "Redis Auto-Recovery Verified",
     "T0 78.4%, T1 16.8%, T2 4.8% 처리 비율 막대": "T0 78.4%, T1 16.8%, T2 4.8% resolution ratio bar",
@@ -1103,8 +1103,8 @@
       "Ontology Data Lineage Continuous Semantic-Zoom WebGL Graph",
     "온톨로지 스키마 그래프": "Ontology Schema Graph",
     "온톨로지 지식 그래프 인터랙티브 캔버스": "Interactive Ontology Knowledge Graph Canvas",
-    "온톨로지 지식 그래프 캔버스 — 드래그 이동, 휠 확대/축소, 노드 드래그 및 클릭 선택 지원":
-      "Ontology Knowledge Graph Canvas — drag to pan, wheel to zoom, drag/click nodes",
+    "온톨로지 지식 그래프 캔버스: 드래그 이동, 휠 확대/축소, 노드 드래그 및 클릭 선택 지원":
+      "Ontology Knowledge Graph Canvas: drag to pan, wheel to zoom, drag/click nodes",
     "온톨로지는 의미 검증 전용이며 실행 권한을 부여하지 않습니다":
       "Ontology is for meaning verification only and grants no execution authority",
     "완전": "Complete",
@@ -1419,16 +1419,16 @@
     "# 선택된 워크플로가 없습니다.": "# No workflow selected.",
 
     // ── Round 2 Live E2E 0-leak additions (8 remaining panels) ──
-    "필수 활성 (기한부 HIL 예외 허용)": "Mandatory Active (Time-Bound HIL Exemption Allowed)",
+    "필수 활성 (기한부 담당자 승인 예외 허용)": "Mandatory Active (Time-Bound Human Approval Exemption Allowed)",
     "원본 변경 주체": "Original Change Principal",
     "구독 보안 가드": "Subscription Security Guard",
     "구독 보안 가드 (Subscription Shield)": "Subscription Security Guard (Subscription Shield)",
-    "구독 보안 가드 필수 보안 규칙(Critical/High · Var HIL 기한부 예외만 허용)":
-      "Subscription Security Guard Mandatory Rule (Critical/High · Time-Bound Var HIL Exemption Only)",
+    "구독 보안 가드 필수 보안 규칙(Critical/High · Var 담당자 승인 기한부 예외만 허용)":
+      "Subscription Security Guard Mandatory Rule (Critical/High · Time-Bound Var Approval Exemption Only)",
     "이 구독 보안 가드 규칙은 헌법적 보안 안전 바닥(잠금 필수)이므로 비활성화하거나 예외 처리할 수 없습니다.":
       "This Subscription Security Guard rule is a constitutional security floor (hard-locked) and cannot be disabled or exempted.",
-    "심각도가 Critical 또는 High인 구독 보안 가드 운영 규칙은 비활성화할 수 없습니다(기한부 HIL 예외만 허용).":
-      "Critical or High Subscription Security Guard rules cannot be disabled (time-bound HIL exemptions only).",
+    "심각도가 Critical 또는 High인 구독 보안 가드 운영 규칙은 비활성화할 수 없습니다(기한부 담당자 승인 예외만 허용).":
+      "Critical or High Subscription Security Guard rules cannot be disabled (time-bound approval exemptions only).",
     "이 구독 보안 가드 규칙은 헌법적 보안 안전 바닥(절대 잠금)이므로 기한부 예외를 생성할 수 없습니다.":
       "This Subscription Security Guard rule is a constitutional security floor (hard-locked) and cannot have time-bound exemptions.",
     "구독 보안 가드 · 공격 경로 및 핵심 차단점":
@@ -1495,7 +1495,7 @@
     "드라이런": "Dry-Run",
     "멱등키": "Idempotency Key",
     "2단계 감사": "2-Phase Audit",
-    "관련 승인 대기열(HIL Queue) 보기": "View Related Approval Queue (HIL)",
+    "관련 승인 대기열 보기": "View Related Approval Queue",
     "조건 미달": "Criteria Unmet",
     "운영자 검토 판정 없음": "No Operator Review Verdicts",
     "기록된 승격 · 강등 감사 이력 없음": "No Promotion or Demotion Audit History Recorded",

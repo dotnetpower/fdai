@@ -497,7 +497,7 @@
         tdAct.appendChild(btn);
       } else {
         tdAct.className = "cell-muted";
-        tdAct.textContent = "—";
+        tdAct.textContent = "-";
       }
 
       tr.append(tdModel, tdTier, tdVer, tdQuota, tdSt, tdAct);
@@ -662,7 +662,7 @@
           ? `OK (${it.probe_total_ms ?? "-"}ms / TTFT ${it.probe_ttft_ms ?? "-"}ms)`
           : it.probe_ok === false
             ? t("대기/워밍업", "Warmup")
-            : "—";
+            : "-";
       const c5 = document.createElement("td");
       c5.className = "wb-item-sub";
       c5.textContent = it.message || "";

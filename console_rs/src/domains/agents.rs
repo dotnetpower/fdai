@@ -3330,5 +3330,95 @@ mod tests {
         }
         Ok(())
     }
+
+    #[tokio::test]
+    async fn agents_wave8_invariants_zero_onclick_emdash_and_full_maxlength(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let panels_dir = manifest_dir.join("templates/agents/panels");
+        let scripts_dir = manifest_dir.join("templates/agents/scripts");
+
+        // W8-059: Every non-checkbox/radio <input> in panels/*.html must declare maxlength
+        for entry in std::fs::read_dir(&panels_dir)? {
+            let path = entry?.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("html") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&path)?;
+            for (idx, line) in content.lines().enumerate() {
+                if !line.contains("<input") {
+                    continue;
+                }
+                if line.contains("type=\"checkbox\"") || line.contains("type=\"radio\"") {
+                    continue;
+                }
+                assert!(
+                    line.contains("maxlength="),
+                    "W8-059 violation: {} line {} missing maxlength: {}",
+                    path.display(),
+                    idx + 1,
+                    line.trim()
+                );
+            }
+            assert!(
+                !content.contains(" — "),
+                "W8-060 violation: em-dash phrase found in {}",
+                path.display()
+            );
+        }
+
+        // W8-060 & W8-061: Zero `.onclick =` and zero prose em-dash ` — ` in scripts/*.js
+        for entry in std::fs::read_dir(&scripts_dir)? {
+            let path = entry?.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("js") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&path)?;
+            assert!(
+                !content.contains(".onclick ="),
+                "W8-061 violation: `.onclick =` found in {}",
+                path.display()
+            );
+            assert!(
+                !content.contains(" — "),
+                "W8-060 violation: em-dash phrase ` — ` found in {}",
+                path.display()
+            );
+        }
+
+        let style_css = std::fs::read_to_string(manifest_dir.join("templates/agents/style.css"))?;
+        assert!(
+            !style_css.contains(" — "),
+            "W8-060 violation: em-dash phrase found in style.css"
+        );
+        assert!(
+            !style_css.contains("dashed"),
+            "W8-068 violation: dashed border token found in style.css"
+        );
+
+        let app = build_router(offline_state());
+        let resp = app
+            .oneshot(Request::builder().uri("/agents").body(Body::empty())?)
+            .await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = String::from_utf8_lossy(&resp.into_body().collect().await?.to_bytes())
+            .into_owned();
+        for hook in [
+            "fdai-empty-elegant",
+            "fdai-copy-chip",
+            "data-fdai-reltime",
+            "fdaiAnnounce",
+            "FdaiUrlState.set",
+            "skillMatchBadge",
+            "capMatchBadge",
+            "aria-current",
+        ] {
+            assert!(
+                html.contains(hook),
+                "missing Wave 8 primitive/hook `{hook}` in rendered /agents HTML"
+            );
+        }
+        Ok(())
+    }
 }
 

@@ -13,9 +13,10 @@ pub mod treesitter_ast;
 
 pub use tier_a_polyglot::{extract_units_to_edb, extract_units_with_props, SourceUnit};
 pub use tier_b_overlay::{
-    apply_jvm_class_overlay, apply_llvm_ir_overlay, apply_scip_overlay, decode_jvm_bytecode_ops,
-    parse_dotnet_pe_metadata, parse_jvm_class_bytes, DotNetMetadataSummary, JvmBytecodeOp,
-    JvmClassSummary, ScipResolvedCall, ScipSemanticOverlay, ScipTypeEntry,
+    apply_jvm_class_overlay, apply_llvm_ir_overlay, apply_scip_overlay,
+    auto_discover_tier_b_overlays, decode_jvm_bytecode_ops, parse_dotnet_pe_metadata,
+    parse_jvm_class_bytes, DotNetMetadataSummary, JvmBytecodeOp, JvmClassSummary, ScipResolvedCall,
+    ScipSemanticOverlay, ScipTypeEntry,
 };
 
 #[cfg(test)]
@@ -134,5 +135,95 @@ mod tests {
             .edges
             .iter()
             .any(|e| e.kind == EdgeKind::Free && e.tier == SemanticTier::TierBLlvmIr));
+    }
+
+    #[test]
+    fn wave20_split_js_fragments_bundle_with_iife_body_and_bounded_snippets() {
+        let mut long_body = String::from("(function () {\n  \"use strict\";\n");
+        for i in 0..24 {
+            long_body.push_str(&format!("  const v{i} = \"padding_line_for_snippet_bound_{i}\";\n"));
+        }
+        let units = vec![
+            SourceUnit {
+                path: String::from("templates/demo/scripts/01-open.js"),
+                language: Language::TypeScript,
+                content: long_body,
+            },
+            SourceUnit {
+                path: String::from("templates/demo/scripts/02-close.js"),
+                language: Language::TypeScript,
+                content: String::from("  function emitToken() {\n    return Math.random();\n  }\n})();\n"),
+            },
+        ];
+        let edb = extract_units_to_edb(&units);
+        assert!(
+            !edb.coverage_limits
+                .iter()
+                .any(|c| c.code == "frontend.treesitter_syntax_error"),
+            "split JS IIFE fragments should bundle without syntax errors: {:?}",
+            edb.coverage_limits
+        );
+        let rand_call = edb.nodes.iter().find(|n| edb.sym(n.name) == "Math.random");
+        assert!(rand_call.is_some(), "IIFE inner Math.random() call must be extracted");
+        if let Some(n) = rand_call {
+            assert_eq!(edb.sym(n.span.file_id), "templates/demo/scripts/02-close.js");
+            assert_eq!(n.span.start_line, 2);
+        }
+        for n in &edb.nodes {
+            assert!(
+                edb.sym(n.code_snippet).len() <= 1024,
+                "oversized node snippet was not bounded: len={}",
+                edb.sym(n.code_snippet).len()
+            );
+        }
+    }
+
+    #[test]
+    fn wave21_callgraph_stdlib_exempt_impl_qual_and_tier_b_auto_discovery() {
+        let units = vec![
+            SourceUnit {
+                path: String::from("src/a.rs"),
+                language: Language::Rust,
+                content: String::from(
+                    "pub struct Alpha;\nimpl Alpha { pub fn new() -> Self { Alpha } }\n\
+                     pub fn make() { let _v: Vec<u8> = Vec::new(); let _a = Alpha::new(); }\n",
+                ),
+            },
+            SourceUnit {
+                path: String::from("src/b.rs"),
+                language: Language::Rust,
+                content: String::from(
+                    "pub struct Beta;\nimpl Beta { pub fn new() -> Self { Beta } }\n",
+                ),
+            },
+        ];
+        let mut edb = extract_units_to_edb(&units);
+        assert!(
+            !edb.coverage_limits
+                .iter()
+                .any(|c| c.code == "frontend.ambiguous_dispatch"),
+            "Vec::new and Alpha::new should resolve without ambiguous_dispatch: {:?}",
+            edb.coverage_limits
+        );
+        // Verify Tier-B SCIP auto-discovery from isolated temp dir
+        let tmp = std::env::temp_dir().join(format!("fdai_tierb_auto_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(std::fs::create_dir_all(tmp.join(".fdai")).is_ok());
+        let overlay = ScipSemanticOverlay {
+            producer: String::from("rust-analyzer-scip"),
+            types: vec![ScipTypeEntry {
+                symbol_qual_name: String::from("src/a.rs::make"),
+                type_name: String::from("AlphaService"),
+                super_types: vec![String::from("ServiceTrait")],
+            }],
+            resolved_calls: Vec::new(),
+        };
+        if let Ok(raw) = serde_json::to_string(&overlay) {
+            let _ = std::fs::write(tmp.join(".fdai/scip-overlay.json"), raw);
+        }
+        let applied = auto_discover_tier_b_overlays(&tmp, &mut edb);
+        assert!(applied >= 1, "expected Tier-B SCIP overlay auto-discovery to apply >= 1 fact");
+        assert!(edb.type_facts.iter().any(|t| t.tier == SemanticTier::TierBScip));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

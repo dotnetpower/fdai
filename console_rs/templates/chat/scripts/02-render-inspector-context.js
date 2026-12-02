@@ -55,8 +55,13 @@
       const rawObsIso = ctxData.observed_at || ctxData.server_time || ctxData.latest_audit_at || "";
       const nextTimeText = formatKstTime(rawObsIso);
       if (ctxTime) {
-        if (rawObsIso) ctxTime.setAttribute("data-ts-iso", String(rawObsIso));
+        if (rawObsIso) {
+          ctxTime.setAttribute("data-ts-iso", String(rawObsIso));
+          ctxTime.setAttribute("datetime", String(rawObsIso));
+          ctxTime.setAttribute("data-fdai-reltime", String(rawObsIso));
+        }
         if (ctxTime.textContent !== nextTimeText) ctxTime.textContent = nextTimeText;
+        window.fdaiRefreshReltime?.();
       }
       if (nextCtxSig === state.contextSignature) return;
       state.contextSignature = nextCtxSig;
@@ -223,8 +228,10 @@
     function showMicroToast(message) {
       if (!microToastEl || !message) return;
       clearTimeout(state.microToastTimer);
-      microToastEl.textContent = String(message);
+      const msgText = String(message);
+      microToastEl.textContent = msgText;
       microToastEl.hidden = false;
+      window.fdaiAnnounce?.(msgText);
       state.microToastTimer = setTimeout(() => {
         if (microToastEl) microToastEl.hidden = true;
       }, 2200);
@@ -1187,7 +1194,7 @@
       sendBtnEl.classList.toggle("is-empty", trimmedLen === 0 || overLimit || isOffline);
       sendBtnEl.disabled = trimmedLen === 0 || overLimit || isOffline;
       sendBtnEl.title = isOffline
-        ? chatT("네트워크 오프라인 — 연결 복구 후 전송할 수 있습니다", "Offline — reconnect to send")
+        ? chatT("네트워크 오프라인 · 연결 복구 후 전송할 수 있습니다", "Offline · reconnect to send")
         : chatT("질문 전송 (Enter · 줄바꿈 Shift+Enter)", "Send question (Enter · Shift+Enter newline)");
       const offlineBannerEl = document.getElementById("cdOfflineBanner");
       if (offlineBannerEl) offlineBannerEl.hidden = !isOffline;
@@ -1576,9 +1583,15 @@
             if (["trajectory", "evidence", "done"].includes(evName)) queueMicrotask(annotateTurnButtons);
             if (evName === "delta" || evName === "done") {
               removeLiveWaitCard();
+              if (!state.autoScrollPinned) {
+                notifyNewReplyWhileScrolledUp();
+              }
               if (evName === "delta" && liveStatusPhase !== "streaming") {
                 liveStatusPhase = "streaming";
                 updateLiveStatusBadge();
+              }
+              if (evName === "done") {
+                window.fdaiAnnounce?.(chatT("새 AI 운영 답변이 도착했습니다.", "New AI operations reply arrived."));
               }
             } else if (evName === "status" && payload) {
               if (payload.preview) {

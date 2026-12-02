@@ -133,7 +133,9 @@ pub fn evaluate_backend_framework_node(
         ));
     }
 
-    if lower.contains("spelexpressionparser") || (lower.contains("parseexpression(") && !lower.contains("simpleevaluationcontext")) {
+    if (lower.contains("spelexpressionparser") || lower.contains("parseexpression("))
+        && !lower.contains("simpleevaluationcontext")
+    {
         hits.push(BackendFrameworkHit::new(
             "fdai-ql/fw-spring-spel-injection",
             "CWE-917",

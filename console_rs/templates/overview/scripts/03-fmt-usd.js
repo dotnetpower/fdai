@@ -288,7 +288,7 @@
       };
 
       function ovCleanKvText(val) {
-        return String(val == null ? "" : val).replace(/[|;\r\n]+/g, " ").trim() || "—";
+        return String(val == null ? "" : val).replace(/[|;\r\n]+/g, " ").trim() || "-";
       }
 
       function ovFormatKv(pairs) {
@@ -607,7 +607,7 @@
         const seen = new Set();
         return (labels || []).map((raw, idx, arr) => {
           const txt = String(raw || "").trim();
-          if (!txt || txt === "—") return "";
+          if (!txt || txt === "-") return "";
           if (idx === arr.length - 1) return txt;
           if (seen.has(txt)) return "";
           seen.add(txt);
@@ -1183,7 +1183,7 @@
           liveResState.totalCount = 0;
           liveResState.filteredCount = 0;
           liveResState.coveragePct = null;
-          sec.querySelectorAll("#ovResStatStrip [data-res-quick] strong").forEach((s) => { s.textContent = "—"; });
+          sec.querySelectorAll("#ovResStatStrip [data-res-quick] strong").forEach((s) => { s.textContent = "-"; });
           if (resSub && Array.from(resSub.options).some((o) => o.value === "prod-core-kr")) {
             restoreSelectOptions(resSub, [["all", "스코프: 전체 실측"]], "all");
           }
@@ -1208,7 +1208,7 @@
           set("ovOutRuleCountBadge", `실측 규칙 ${stateLabel}`);
           set("ovOutcomeTrendTitle", `규칙 평가 추이 vs 담당자 승인 요청 (${stateLabel})`);
           set("ovOutAlertSub", msg);
-          set("ovOutTopAlertCount", "—");
+          set("ovOutTopAlertCount", "-");
           set("ovOutChChat", stateLabel);
           set("ovOutChHil", stateLabel);
           set("ovOutChPager", stateLabel);

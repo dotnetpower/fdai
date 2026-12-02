@@ -309,6 +309,8 @@
       const frag = document.createDocumentFragment();
       filteredItems.slice(0, 25).forEach((it) => {
         const card = chgEl("div", "insp-card");
+        card.setAttribute("data-fdai-nav-row", "1");
+        card.setAttribute("tabindex", "0");
         const cid = String(it.change_id || "");
         if (cid) card.setAttribute("data-chg-id", cid);
         if (deepItem && (cid.toLowerCase() === deepItem || cid.toLowerCase().includes(deepItem))) {
@@ -316,17 +318,17 @@
           matchedCard = card;
         }
         const head = chgEl("div", "ops-tile-head");
-        head.appendChild(chgEl("strong", "ops-mono", `${it.change_id || "—"} · ${it.summary || it.target_scope || ""}`));
+        head.appendChild(chgEl("strong", "ops-mono", `${it.change_id || "-"} · ${it.summary || it.target_scope || ""}`));
         const badge = chgEl("span", `cs-badge tone-${it.state === "rolled_back" ? "sec" : it.state === "pending_approval" ? "human" : "live"}`);
         badge.appendChild(chgEl("span", "cs-dot"));
-        badge.appendChild(document.createTextNode(`${it.state || "—"} · ${it.risk_tier || "—"}`));
+        badge.appendChild(document.createTextNode(`${it.state || "-"} · ${it.risk_tier || "-"}`));
         head.appendChild(badge);
         card.appendChild(head);
         card.appendChild(
           chgEl(
             "p",
             "card-sub",
-            `${it.change_model || "normal"} · ${it.promotion_mode || "shadow"} · ${it.target_scope || "—"} · ${it.requested_by || "—"}`
+            `${it.change_model || "normal"} · ${it.promotion_mode || "shadow"} · ${it.target_scope || "-"} · ${it.requested_by || "-"}`
           )
         );
         frag.appendChild(card);
@@ -400,7 +402,7 @@
           matchedWin = card;
         }
         const head = chgEl("div", "ops-tile-head");
-        head.appendChild(chgEl("strong", "", `${w.title || w.window_id || "—"}`));
+        head.appendChild(chgEl("strong", "", `${w.title || w.window_id || "-"}`));
         const tone = w.window_kind === "blackout" ? "sec" : w.window_kind === "freeze" ? "sre" : "live";
         const badge = chgEl("span", `cs-badge tone-${tone}`);
         badge.appendChild(chgEl("span", "cs-dot"));
@@ -408,13 +410,28 @@
         head.appendChild(badge);
         card.appendChild(head);
         const fmtChgTz = (iso) => {
-          if (!iso) return "—";
+          if (!iso) return "-";
           if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
             try { return String(window.fdaiTimezone.format(iso) || iso); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
           }
           return String(iso);
         };
-        card.appendChild(chgEl("p", "card-sub ops-mono", `${w.scope_pattern || "*"} · ${fmtChgTz(w.start_utc)} → ${fmtChgTz(w.end_utc)} (${w.timezone || "UTC"})`));
+        const mkRelTime = (iso) => {
+          const tEl = document.createElement("time");
+          if (iso) {
+            tEl.setAttribute("datetime", String(iso));
+            tEl.setAttribute("data-fdai-reltime", String(iso));
+          }
+          tEl.textContent = fmtChgTz(iso);
+          return tEl;
+        };
+        const subP = chgEl("p", "card-sub ops-mono");
+        subP.appendChild(document.createTextNode(`${w.scope_pattern || "*"} · `));
+        subP.appendChild(mkRelTime(w.start_utc));
+        subP.appendChild(document.createTextNode(" → "));
+        subP.appendChild(mkRelTime(w.end_utc));
+        subP.appendChild(document.createTextNode(` (${w.timezone || "UTC"})`));
+        card.appendChild(subP);
         frag.appendChild(card);
       });
       host.replaceChildren(frag);
@@ -437,8 +454,8 @@
       if (measured && Array.isArray(items) && items.length > 0) {
         items.slice(0, 10).forEach((u) => {
           const card = chgEl("div", "insp-card");
-          card.appendChild(chgEl("strong", "ops-mono", `${u.finding_id || "—"} · ${u.severity || "—"}`));
-          card.appendChild(chgEl("p", "card-sub", `${u.resource_id || "—"} · ${u.actor_principal || "—"} (${u.source_feed || "—"})`));
+          card.appendChild(chgEl("strong", "ops-mono", `${u.finding_id || "-"} · ${u.severity || "-"}`));
+          card.appendChild(chgEl("p", "card-sub", `${u.resource_id || "-"} · ${u.actor_principal || "-"} (${u.source_feed || "-"})`));
           nodes.push(card);
         });
       }
@@ -572,7 +589,7 @@
         const md = [
           `## Change Requests (${chgTypeFilter} · ${rows.length})`,
           ...(rows.length
-            ? rows.slice(0, 25).map((it) => `- **${it.change_id || "—"}** [${it.change_model || "normal"} / ${it.state || "—"} / ${it.risk_tier || "—"}] ${it.summary || it.target_scope || ""}`)
+            ? rows.slice(0, 25).map((it) => `- **${it.change_id || "-"}** [${it.change_model || "normal"} / ${it.state || "-"} / ${it.risk_tier || "-"}] ${it.summary || it.target_scope || ""}`)
             : ["- (No change requests)"]),
         ].join("\n");
         try {

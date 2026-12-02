@@ -36,7 +36,7 @@
     }
 
     function opsFormatTime(val, opts) {
-      if (val == null || val === "") return "—";
+      if (val == null || val === "") return "-";
       const raw = String(val);
       if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
         const parsed = typeof val === "number" ? val : Date.parse(raw);
@@ -53,7 +53,7 @@
     }
 
     function shortClock(iso) {
-      if (iso == null || iso === "") return "—";
+      if (iso == null || iso === "") return "-";
       if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
         const parsed = typeof iso === "number" ? iso : Date.parse(String(iso));
         if (Number.isFinite(parsed)) {
@@ -76,7 +76,7 @@
       }
       const s = String(iso);
       const m = s.match(/(\d{2}:\d{2}:\d{2})/);
-      return m ? m[1] : (s.slice(0, 19) || "—");
+      return m ? m[1] : (s.slice(0, 19) || "-");
     }
 
     function localTzLabel() {
@@ -169,7 +169,7 @@
     let liveHeatmapLastNowSlotMs = 0;
 
     function formatEventClockWithDate(isoOrMs) {
-      if (isoOrMs == null || isoOrMs === "") return "—";
+      if (isoOrMs == null || isoOrMs === "") return "-";
       if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
         const parsed = typeof isoOrMs === "number" ? isoOrMs : Date.parse(String(isoOrMs));
         if (Number.isFinite(parsed)) {
@@ -194,7 +194,7 @@
     function formatEventFreshnessKo(isoOrMs) {
       if (!isoOrMs) return "기록 없음";
       const d = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(String(isoOrMs));
-      if (Number.isNaN(d.getTime())) return "—";
+      if (Number.isNaN(d.getTime())) return "-";
       const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
       if (diffSec < 60) return diffSec < 5 ? "방금 전" : `${diffSec}초 전`;
       const mins = Math.floor(diffSec / 60);
@@ -361,7 +361,7 @@
         eventType: ev.event_type || ev.action_kind || "",
         isPolicyBundle,
         rawBadge: ev.action_kind || "event",
-        rawTitle: ev.target || ev.resource_type || ev.action_kind || "—",
+        rawTitle: ev.target || ev.resource_type || ev.action_kind || "-",
         eventMs: Date.parse(String(ev.created_at || "")) || 0,
         time: formatEventClockWithDate(ev.created_at),
         humanTime: hTime(ev.created_at),
@@ -559,7 +559,7 @@
         ? value
         : domEl("strong", {
             className: opts.mono ? "ops-mono" : "",
-            text: value == null || value === "" ? "—" : String(value),
+            text: value == null || value === "" ? "-" : String(value),
           });
       return domEl("div", { className: "insp-kv" }, domEl("span", { text: label }), valNode);
     }
@@ -600,7 +600,7 @@
         : null;
       return domEl(
         "div",
-        { className: "cs-empty-state ops-unmeasured" },
+        { className: "cs-empty-state ops-unmeasured fdai-empty-elegant" },
         domEl("strong", { className: "cs-empty-title", text: title }),
         domEl("span", { className: "cs-empty-desc ops-muted", text: body }),
         ...(extraChildren || []),
@@ -843,7 +843,7 @@
 
     function hSub(raw) {
       const s = String(raw || "").trim();
-      if (!s || s === "미지정" || s === "—") return s || "미지정";
+      if (!s || s === "미지정" || s === "-" || s === "\u2014") return s || "미지정";
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.shortSubscription === "function") {
         return window.fdaiV4Humanize.shortSubscription(s);
       }
@@ -1184,7 +1184,7 @@
         "div",
         { className: "drawer-kv-grid" },
         ...valid.map(([k, v]) =>
-          domEl("div", { className: "drawer-kv-cell" }, domEl("dt", { text: k }), domEl("dd", { text: v == null || v === "" ? "—" : String(v) }))
+          domEl("div", { className: "drawer-kv-cell" }, domEl("dt", { text: k }), domEl("dd", { text: v == null || v === "" ? "-" : String(v) }))
         )
       );
     }
@@ -1593,7 +1593,7 @@
 
     function opsFormatNumber(n) {
       const num = Number(n);
-      if (!Number.isFinite(num)) return String(n ?? "—");
+      if (!Number.isFinite(num)) return String(n ?? "-");
       if (typeof window.fdaiFormatNumber === "function") {
         try { return String(window.fdaiFormatNumber(num)); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }

@@ -883,12 +883,13 @@
 
     // Immediate browser-scope preference persistence (`window.fdaiV4Prefs`)
     let browserSavedHintTimer = null;
-    function flashBrowserSavedHint() {
+    function flashBrowserSavedHint(previewMsg) {
       const hint = document.getElementById("slBrowserSavedHint");
       if (!hint) return;
+      hint.textContent = previewMsg || "브라우저에 저장됨";
       hint.hidden = false;
       if (browserSavedHintTimer) window.clearTimeout(browserSavedHintTimer);
-      browserSavedHintTimer = window.setTimeout(() => { hint.hidden = true; }, 1800);
+      browserSavedHintTimer = window.setTimeout(() => { hint.hidden = true; }, 2200);
     }
 
     function applyBrowserPrefsToControls() {
@@ -1395,6 +1396,9 @@
         if (globalBtn) globalBtn.setAttribute("aria-pressed", String(resolved === "dark"));
         window.dispatchEvent(new CustomEvent("fdai:theme-change", { detail: { theme: resolved, preference: mode } }));
         const label = mode === "dark" ? "다크" : (mode === "system" ? "시스템" : "라이트");
+        const msg = `테마가 ${label} 모드로 즉시 적용되었습니다.`;
+        flashBrowserSavedHint(msg);
+        window.fdaiAnnounce?.(msg);
         toast(`테마가 ${label} 모드로 전환되었습니다.`);
       });
     });
@@ -1418,7 +1422,17 @@
           else app.removeAttribute("data-density");
         }
         syncDensityButtonsFromDom();
+        const msg = `보기 밀도가 ${target === "compact" ? "조밀" : "기본"} 모드로 즉시 적용되었습니다.`;
+        flashBrowserSavedHint(msg);
+        window.fdaiAnnounce?.(msg);
         toast(`보기 밀도가 ${target === "compact" ? "조밀" : "기본"} 모드로 전환되었습니다.`);
+      });
+    });
+    ["slIamUserSubject", "slIamStewardId", "slIamReqReason"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("input", (ev) => {
+        const val = (ev.currentTarget?.value || "").trim();
+        if (val) window.fdaiUnsavedGuard?.markDirty?.("settings-iam");
+        else window.fdaiUnsavedGuard?.clear?.("settings-iam");
       });
     });
     syncDensityButtonsFromDom();
@@ -1808,20 +1822,37 @@
       if (!testBtn) return;
       runWithSubmitLock(testBtn, async () => {
         const ch = testBtn.getAttribute("data-sl-webhook-test") || "Webhook";
+        const isoNow = new Date().toISOString();
         const ts = `${nowTime()} KST`;
+        const renderWebhookFeedback = (prefix, suffix, isErr) => {
+          if (!res) return;
+          res.classList.toggle("sl-hint-err", Boolean(isErr));
+          if (!isErr) res.setAttribute("data-sl-tested", "true");
+          const timeEl = document.createElement("time");
+          timeEl.id = "slWebhookLastTime";
+          timeEl.className = "cell-mono";
+          timeEl.setAttribute("data-fdai-reltime", isoNow);
+          timeEl.textContent = ts;
+          res.replaceChildren(
+            document.createTextNode(prefix),
+            timeEl,
+            document.createTextNode(suffix || "")
+          );
+          window.fdaiAnnounce?.(`${prefix}${ts}${suffix || ""}`);
+        };
         const urlId = testBtn.getAttribute("data-sl-url-target");
         const urlEl = urlId ? document.getElementById(urlId) : null;
         const testUrl = urlEl?.getAttribute("data-revealed") || urlEl?.getAttribute("data-masked") || "";
         const res = document.getElementById("slWebhookLastResult");
         if (!isLiveMode()) {
           const safe = isSafeSampleWebhookUrl(testUrl);
-          if (res) {
-            res.classList.toggle("sl-hint-err", !safe);
-            res.setAttribute("data-sl-tested", "true");
-            res.textContent = safe
-              ? `최근 웹훅 테스트: ${ch} → SSRF·마스킹 경계 통과 (원격 전송 미측정) · ${maskSampleWebhookUrl(testUrl)} · ${ts} (단방향 알림 경계)`
-              : `최근 웹훅 테스트 차단 (400): ${ch} · HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다. · ${ts}`;
-          }
+          renderWebhookFeedback(
+            safe
+              ? `최근 웹훅 테스트: ${ch} → SSRF·마스킹 경계 통과 (원격 전송 미측정) · ${maskSampleWebhookUrl(testUrl)} · `
+              : `최근 웹훅 테스트 차단 (400): ${ch} · HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다. · `,
+            safe ? " (단방향 알림 경계)" : "",
+            !safe
+          );
           toast(safe
             ? `Sample 모드: ${ch} 경계 점검 완료 (실제 전송 없음)`
             : `${ch} 차단됨 (400): HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.`);
@@ -1834,10 +1865,7 @@
         });
         if (!apiRes.ok) {
           const errMsg = apiRes.data?.message || "HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.";
-          if (res) {
-            res.classList.add("sl-hint-err");
-            res.textContent = `최근 웹훅 테스트 차단 (${apiRes.status}): ${ch} · ${errMsg} · ${ts}`;
-          }
+          renderWebhookFeedback(`최근 웹훅 테스트 차단 (${apiRes.status}): ${ch} · ${errMsg} · `, "", true);
           toast(`${ch} 차단됨 (${apiRes.status}): ${errMsg}`);
           return;
         }
@@ -1846,11 +1874,7 @@
         const stateLabel = verifiedRemote
           ? "원격 경계 검증 완료"
           : "SSRF·마스킹 경계 통과 (원격 전송 미측정)";
-        if (res) {
-          res.classList.remove("sl-hint-err");
-          res.setAttribute("data-sl-tested", "true");
-          res.textContent = `최근 웹훅 테스트: ${ch} → ${stateLabel}${maskedLabel} · ${ts} (단방향 알림 경계)`;
-        }
+        renderWebhookFeedback(`최근 웹훅 테스트: ${ch} → ${stateLabel}${maskedLabel} · `, " (단방향 알림 경계)", false);
         toast(`${ch} 점검 완료 (${stateLabel})`);
       });
     });
@@ -1878,7 +1902,9 @@
       const detail = res.data?.delivery_status === "verified_boundary"
         ? "원격 경계 검증 완료"
         : "SSRF·권한 경계 확인 완료 (원격 전송 미측정)";
-      toast(`Teams A1 승인 콜백 경계 점검 완료 (${detail})`);
+      const a1Msg = `Teams A1 승인 콜백 경계 점검 완료 (${detail})`;
+      window.fdaiAnnounce?.(a1Msg);
+      toast(a1Msg);
     }));
     const webhookProbeBtn = document.getElementById("slWebhookProbeBtn");
     document.getElementById("slWebhookProbeInput")?.addEventListener("keydown", (ev) => {

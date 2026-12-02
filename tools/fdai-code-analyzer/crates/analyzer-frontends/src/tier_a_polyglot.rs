@@ -13,7 +13,10 @@ use analyzer_edb::{
 };
 
 use crate::rust_syn_ast::{extract_rust_syn_file, RustPendingCall};
-use crate::treesitter_ast::{extract_treesitter_file, TsPendingCall};
+use crate::treesitter_ast::{
+    extract_treesitter_file, extract_treesitter_js_bundle, has_treesitter_syntax_error,
+    TsPendingCall,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceUnit {
@@ -839,6 +842,49 @@ fn extract_workflow_yaml(unit: &SourceUnit, file_id: SymId, edb: &mut CodeEdb, s
             );
         }
 
+        // Wave-21/22 IaC: Emit compact IacResource node for Cloud IAM/K8s Drift, Storage/KMS, IMDSv1, and Container Build Secrets
+        let is_wave22_iac = trim_low.contains("sts:assumerole")
+            || trim_low.contains("role_definition_name")
+            || trim_low.contains("google_service_account_key")
+            || compact_t.contains("failurepolicy:ignore")
+            || trim_low.contains("encryptionconfiguration")
+            || compact_t.contains("automountserviceaccounttoken:true")
+            || trim_low.contains("configuration-snippet")
+            || trim_low.contains("server-snippet")
+            || compact_t.contains("versioning_enabled=false")
+            || compact_t.contains("deletion_window_in_days=0")
+            || compact_t.contains("deletion_window_in_days=1")
+            || compact_t.contains("http_put_response_hop_limit=")
+            || trim_low.starts_with("add http://")
+            || trim_low.starts_with("add https://")
+            || trim_low.starts_with("arg ")
+            || trim_low.starts_with("env ")
+            || compact_t.contains("encrypt=false")
+            || compact_t.contains("seccompprofile:")
+            || compact_t.contains("procmount:unmasked")
+            || compact_t.contains("shareprocessnamespace:true")
+            || compact_t.contains("network_policy_default_deny=false")
+            || compact_t.contains("pid:\"host\"")
+            || compact_t.contains("pid:host")
+            || trim_low.contains("network_acls")
+            || compact_t.contains("private_cluster_enabled=false")
+            || trim_low.contains("download-artifact")
+            || trim_low.contains("helm_secret_password")
+            || compact_t.contains("xpack.security.enabled:false")
+            || trim_low.contains("protected-mode no");
+        if is_wave22_iac && !is_wave12_iac && !is_wave13_iac {
+            let _ = edb.add_node(
+                NodeKind::IacResource,
+                Language::IaCWorkflow,
+                "iac.wave22_directive",
+                &format!("{}::L{line_no}::wave22_iac", unit.path),
+                "EnterpriseCloudIamK8sDirective",
+                wf_fn,
+                span,
+                trimmed,
+            );
+        }
+
         // Untrusted GitHub Actions expression source (`github.event.*`)
         if trimmed.contains("${{")
             && (trimmed.contains("github.event.issue.")
@@ -949,6 +995,25 @@ pub fn extract_units_to_edb(units: &[SourceUnit]) -> CodeEdb {
     extract_units_with_props(units, &empty_props)
 }
 
+/// Returns the parent directory if `path` is a numbered JS template fragment (e.g. `.../01-foo.js`,
+/// `.../10b-bar.js`) that may be concatenated in order inside a single `<script>` IIFE wrapper.
+fn numbered_js_fragment_dir(path: &str) -> Option<&str> {
+    if !path.ends_with(".js") {
+        return None;
+    }
+    let (dir, fname) = path.rsplit_once('/')?;
+    let bytes = fname.as_bytes();
+    if bytes.len() >= 4 && bytes[0].is_ascii_digit() && bytes[1].is_ascii_digit() {
+        let rest = &fname[2..];
+        if rest.starts_with('-')
+            || (rest.len() >= 2 && rest.as_bytes()[0].is_ascii_lowercase() && rest.as_bytes()[1] == b'-')
+        {
+            return Some(dir);
+        }
+    }
+    None
+}
+
 /// Extracts all source units plus optional static `.properties` key-value configuration resources.
 #[must_use]
 pub fn extract_units_with_props(
@@ -962,9 +1027,103 @@ pub fn extract_units_with_props(
     let mut script_entry_nodes: BTreeMap<String, u32> = BTreeMap::new();
     let mut next_call_site_id = 1_u32;
 
+    // Pre-pass: combine ordered numbered JS template fragments (`00-*.js`..`11-*.js`) in the same
+    // directory when any fragment has a standalone syntax error (e.g. split IIFE across includes).
+    let mut bundled_indices: BTreeSet<usize> = BTreeSet::new();
+    let mut js_frag_groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (idx, unit) in units.iter().enumerate() {
+        if unit.language == Language::TypeScript {
+            if let Some(dir) = numbered_js_fragment_dir(&unit.path) {
+                js_frag_groups.entry(dir).or_default().push(idx);
+            }
+        }
+    }
+    for (dir, mut idxs) in js_frag_groups {
+        if idxs.len() < 2 {
+            continue;
+        }
+        idxs.sort_by(|&a, &b| units[a].path.cmp(&units[b].path));
+        let any_has_err = idxs
+            .iter()
+            .any(|&i| has_treesitter_syntax_error(&units[i].content, Language::TypeScript));
+        if !any_has_err {
+            continue;
+        }
+        let mut combined = String::new();
+        let mut line_map: Vec<(SymId, u32)> = Vec::new();
+        let mut first_file_id = None;
+        let mut first_file_node = 0_u32;
+        for &i in &idxs {
+            let unit = &units[i];
+            let fid = edb.intern(&unit.path);
+            let fspan = SourceSpan {
+                file_id: fid,
+                start_line: 1,
+                start_col: 1,
+                end_line: u32::try_from(unit.content.lines().count().max(1)).unwrap_or(1),
+                end_col: 1,
+            };
+            let fnode = edb.add_node(
+                NodeKind::File,
+                unit.language,
+                &unit.path,
+                &unit.path,
+                "File",
+                0,
+                fspan,
+                &unit.path,
+            );
+            script_entry_nodes.insert(unit.path.clone(), fnode);
+            if first_file_id.is_none() {
+                first_file_id = Some(fid);
+                first_file_node = fnode;
+            }
+            for (l_idx, line) in unit.content.lines().enumerate() {
+                combined.push_str(line);
+                combined.push('\n');
+                line_map.push((fid, u32::try_from(l_idx + 1).unwrap_or(1)));
+            }
+            if unit.content.is_empty() {
+                combined.push('\n');
+                line_map.push((fid, 1));
+            }
+        }
+        if let Some(fallback_fid) = first_file_id {
+            let mut ts_calls: Vec<TsPendingCall> = Vec::new();
+            let bundle_path = format!("{dir}/__bundle__.js");
+            if extract_treesitter_js_bundle(
+                &bundle_path,
+                &combined,
+                &line_map,
+                fallback_fid,
+                first_file_node,
+                &mut edb,
+                &mut ts_calls,
+                &mut fn_by_bare,
+                &mut fn_by_qual,
+                &mut next_call_site_id,
+                resource_props,
+            ) {
+                for tc in ts_calls {
+                    pending_calls.push(PendingCall {
+                        call_node_id: tc.call_node_id,
+                        call_site_id: tc.call_site_id,
+                        callee_name: tc.callee_name,
+                        arg_nodes: tc.arg_nodes,
+                        lhs_node: tc.lhs_node,
+                        enclosing_fn: tc.enclosing_fn,
+                    });
+                }
+                for i in idxs {
+                    bundled_indices.insert(i);
+                }
+            }
+        }
+    }
+
     // Pass 1: code files (non-IaC) first so workflows can cross-link into script entrypoints.
-    for unit in units {
-        if unit.language == Language::IaCWorkflow {
+    for (unit_idx, unit) in units.iter().enumerate() {
+        if unit.language == Language::IaCWorkflow || bundled_indices.contains(&unit_idx) {
             continue;
         }
         let file_id = edb.intern(&unit.path);
@@ -1613,6 +1772,200 @@ pub fn extract_units_with_props(
         }
     }
 
+/// Recognizes standard-library and well-known external framework receiver/module qualifiers
+/// so calls like `Vec::new()`, `Command::new()`, `BTreeSet::new()`, `Math.random()`, `JSON.parse()`
+/// are NEVER mis-linked to unrelated repository functions sharing the bare method name (`new`, `get`, `parse`).
+fn is_external_stdlib_qualifier(callee_name: &str) -> bool {
+    let head = callee_name
+        .split("::")
+        .next()
+        .unwrap_or(callee_name)
+        .split('.')
+        .next()
+        .unwrap_or(callee_name);
+    if callee_name.contains("::")
+        && matches!(
+            head,
+            "std"
+                | "core"
+                | "alloc"
+                | "Vec"
+                | "String"
+                | "BTreeMap"
+                | "BTreeSet"
+                | "HashMap"
+                | "HashSet"
+                | "VecDeque"
+                | "Arc"
+                | "Rc"
+                | "Box"
+                | "Cell"
+                | "RefCell"
+                | "Mutex"
+                | "RwLock"
+                | "OnceLock"
+                | "LazyLock"
+                | "Cow"
+                | "Path"
+                | "PathBuf"
+                | "Command"
+                | "File"
+                | "OpenOptions"
+                | "Instant"
+                | "Duration"
+                | "SystemTime"
+                | "Regex"
+                | "Router"
+                | "Sse"
+                | "HeaderMap"
+                | "HeaderValue"
+                | "StatusCode"
+                | "HttpConnector"
+                | "TokioExecutor"
+                | "Client"
+                | "Builder"
+                | "fs"
+                | "io"
+                | "env"
+                | "fmt"
+                | "mem"
+                | "ptr"
+                | "slice"
+                | "str"
+                | "thread"
+                | "sync"
+                | "time"
+                | "net"
+                | "process"
+                | "serde_json"
+                | "tokio"
+                | "axum"
+                | "hyper"
+                | "reqwest"
+                | "sqlx"
+                | "syn"
+                | "chrono"
+                | "uuid"
+        )
+    {
+        return true;
+    }
+    if callee_name.contains('.')
+        && matches!(
+            head,
+            "Math"
+                | "Object"
+                | "Array"
+                | "JSON"
+                | "Promise"
+                | "Date"
+                | "RegExp"
+                | "Number"
+                | "String"
+                | "Boolean"
+                | "Symbol"
+                | "Reflect"
+                | "Intl"
+                | "URL"
+                | "URLSearchParams"
+                | "Map"
+                | "Set"
+                | "WeakMap"
+                | "WeakSet"
+                | "console"
+                | "document"
+                | "window"
+                | "navigator"
+                | "location"
+                | "localStorage"
+                | "sessionStorage"
+                | "crypto"
+                | "process"
+                | "Buffer"
+                | "os"
+                | "sys"
+                | "re"
+                | "json"
+                | "subprocess"
+                | "hashlib"
+                | "hmac"
+                | "secrets"
+                | "random"
+                | "pathlib"
+                | "shutil"
+                | "urllib"
+                | "http"
+                | "fmt"
+                | "exec"
+                | "filepath"
+                | "strings"
+                | "strconv"
+                | "Files"
+                | "Paths"
+                | "Arrays"
+                | "Collections"
+                | "Objects"
+                | "System"
+                | "Runtime"
+        )
+    {
+        return true;
+    }
+    false
+}
+
+fn is_ubiquitous_trait_or_accessor_method(bare: &str) -> bool {
+    matches!(
+        bare,
+        "len"
+            | "is_empty"
+            | "as_str"
+            | "as_bytes"
+            | "as_ref"
+            | "clone"
+            | "to_string"
+            | "to_owned"
+            | "default"
+            | "fmt"
+            | "eq"
+            | "cmp"
+            | "hash"
+            | "iter"
+            | "into_iter"
+            | "push"
+            | "pop"
+            | "clear"
+            | "count"
+            | "estimated_bytes"
+            | "prefersReducedMotion"
+            | "get"
+            | "set"
+            | "index"
+            | "keys"
+            | "values"
+            | "items"
+            | "String"
+            | "Name"
+            | "Error"
+            | "Close"
+            | "Write"
+            | "Read"
+            | "Reset"
+            | "Next"
+            | "Header"
+            | "Status"
+            | "Bind"
+            | "Render"
+            | "JSON"
+            | "Copy"
+            | "Abort"
+    )
+}
+
+fn dir_of_path(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(d, _)| d)
+}
+
     // Pass 2: Resolve cross-file interprocedural calls (`ArgToParam` & `ReturnToCall`).
     for pc in pending_calls {
         let bare = pc
@@ -1622,17 +1975,58 @@ pub fn extract_units_with_props(
             .unwrap_or(&pc.callee_name)
             .to_owned();
 
-        let caller_file_id = edb
+        let (caller_file_id, caller_lang) = edb
             .nodes
             .get(pc.call_node_id as usize)
-            .map(|n| n.span.file_id);
+            .map(|n| (Some(n.span.file_id), Some(n.language)))
+            .unwrap_or((None, None));
+        let caller_dir = caller_file_id
+            .map(|fid| dir_of_path(edb.sym(fid)).to_owned())
+            .unwrap_or_default();
 
         let mut matched_indices: Vec<usize> = if let Some(&q_idx) = fn_by_qual.get(&pc.callee_name) {
             vec![q_idx]
+        } else if is_external_stdlib_qualifier(&pc.callee_name)
+            || (is_ubiquitous_trait_or_accessor_method(&bare)
+                && fn_by_bare.get(&bare).is_some_and(|l| l.len() > 4))
+        {
+            Vec::new()
+        } else if pc.callee_name.contains("::") {
+            // Type/module-qualified Rust/C++ call (`Foo::bar`): match only suffix-compatible qualified targets,
+            // never mis-link `ExternalType::new()` to an unrelated `OtherType::new()`.
+            let suffix = format!("::{}", pc.callee_name);
+            let mut qual_hits: Vec<usize> = fn_by_qual
+                .iter()
+                .filter(|(k, _)| k.as_str() == pc.callee_name.as_str() || k.ends_with(&suffix))
+                .map(|(_, &idx)| idx)
+                .collect();
+            if qual_hits.is_empty() && (pc.callee_name.starts_with("self::") || pc.callee_name.starts_with("Self::")) {
+                if let Some(list) = fn_by_bare.get(&bare) {
+                    qual_hits = list
+                        .iter()
+                        .copied()
+                        .filter(|&fi| {
+                            edb.functions.get(fi).is_some_and(|fm| {
+                                Some(fm.file_id) == caller_file_id && Some(fm.language) == caller_lang
+                            })
+                        })
+                        .collect();
+                }
+            }
+            qual_hits
         } else if let Some(list) = fn_by_bare.get(&bare) {
-            // Lexical scope preference: if an inner/same-file function matches `bare`,
-            // prefer same-file definitions over unrelated helpers with the same method name!
-            let same_file: Vec<usize> = list
+            // 1. Strict language scoping (never link Rust call to JS/Python helper of same name!)
+            let same_lang: Vec<usize> = list
+                .iter()
+                .copied()
+                .filter(|&fi| {
+                    edb.functions
+                        .get(fi)
+                        .is_some_and(|fm| caller_lang.is_none_or(|l| fm.language == l))
+                })
+                .collect();
+            // 2. Lexical same-file preference
+            let same_file: Vec<usize> = same_lang
                 .iter()
                 .copied()
                 .filter(|&fi| {
@@ -1641,10 +2035,45 @@ pub fn extract_units_with_props(
                         .is_some_and(|fm| Some(fm.file_id) == caller_file_id)
                 })
                 .collect();
-            if !same_file.is_empty() {
+            let scoped = if !same_file.is_empty() {
                 same_file
             } else {
-                list.clone()
+                // 3. Same-directory / module locality preference
+                let same_dir: Vec<usize> = same_lang
+                    .iter()
+                    .copied()
+                    .filter(|&fi| {
+                        edb.functions
+                            .get(fi)
+                            .is_some_and(|fm| !caller_dir.is_empty() && dir_of_path(edb.sym(fm.file_id)) == caller_dir)
+                    })
+                    .collect();
+                if !same_dir.is_empty() {
+                    same_dir
+                } else {
+                    same_lang
+                }
+            };
+            // 4. Arity compatibility disambiguation when multiple candidates remain
+            if scoped.len() > 1 {
+                let arity = pc.arg_nodes.len();
+                let arity_matched: Vec<usize> = scoped
+                    .iter()
+                    .copied()
+                    .filter(|&fi| {
+                        edb.functions.get(fi).is_some_and(|fm| {
+                            let p = fm.param_node_ids.len();
+                            p == arity || (pc.callee_name.contains('.') && p + 1 == arity)
+                        })
+                    })
+                    .collect();
+                if !arity_matched.is_empty() {
+                    arity_matched
+                } else {
+                    scoped
+                }
+            } else {
+                scoped
             }
         } else {
             Vec::new()

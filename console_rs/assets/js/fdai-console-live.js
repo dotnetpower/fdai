@@ -2622,6 +2622,12 @@
       hydrateGlobalSubscriptionSelects().catch(() => {});
       startGlobalLivePulse();
     });
+    window.addEventListener("fdai:live-pulse", () => {
+      try {
+        window.dispatchEvent(new CustomEvent("fdai:connection-state", { detail: { state: "online" } }));
+        if (window.fdaiRelTime && typeof window.fdaiRelTime.refresh === "function") window.fdaiRelTime.refresh();
+      } catch (_e) {}
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         stopHeartbeatScrollLoop();

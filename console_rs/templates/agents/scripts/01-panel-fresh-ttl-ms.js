@@ -783,7 +783,7 @@
           }
         }));
       }
-      return createEl("div", { className: "cs-empty-state" },
+      return createEl("div", { className: "cs-empty-state fdai-empty-elegant" },
         createEl("span", { className: "cs-empty-state-title", text: o.title || "표시할 항목이 없습니다." }),
         o.desc ? createEl("span", { className: "cs-empty-state-desc", text: o.desc }) : null,
         actions.childNodes.length > 0 ? actions : null

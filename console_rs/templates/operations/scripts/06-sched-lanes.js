@@ -120,9 +120,14 @@
       const selTaskKo = selectedSched.humanTask || humanizeWorkflowSlug(selectedSched.task);
       const durText = opsFormatDurationMs(s.ms);
       const runTimeText = opsFormatTime(s.t);
+      const runTimeIso = String(s.rawTime || s.startedAt || s.t || "");
+      const runTimeNode = domEl("time", {
+        attrs: runTimeIso ? { "data-fdai-reltime": runTimeIso, datetime: runTimeIso } : undefined,
+        text: runTimeText,
+      });
       replaceInspectorBody(
         insp,
-        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: selTaskKo }), domEl("p", { className: "card-desc", text: `실행 시각 ${runTimeText} · 상태 ${s.st}` })), domEl("div", { className: "toolbar-inline" }, mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id))),
+        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: selTaskKo }), domEl("p", { className: "card-desc" }, "실행 시각 ", runTimeNode, ` · 상태 ${s.st}`)), domEl("div", { className: "toolbar-inline" }, mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id))),
         mkSummaryCard(`${selTaskKo} 정기 작업 실행(${s.st}) 기록입니다. 소요: ${durText}.`),
         mkKvGrid([
           ["실행 시각", runTimeText],
@@ -263,7 +268,13 @@
               domEl(
                 "div",
                 { className: "toolbar-inline", style: "justify-content:flex-end;gap:6px" },
-                domEl("span", { text: opsFormatTime(t.time) }),
+                domEl("time", {
+                  attrs: {
+                    "data-fdai-reltime": String(t.rawTime || t.updatedAt || t.time || ""),
+                    datetime: String(t.rawTime || t.updatedAt || t.time || ""),
+                  },
+                  text: opsFormatTime(t.time),
+                }),
                 domEl("button", {
                   type: "button",
                   className: "cs-btn cs-btn-sm",
@@ -533,7 +544,7 @@
                     },
                   },
                   copyEl,
-                  mkStatusInline(st, r.badge || "—", true)
+                  mkStatusInline(st, r.badge || "-", true)
                 )
               );
               return;
@@ -551,7 +562,7 @@
                   reflectSelectedItemUrl(rowId);
                 },
               },
-            }, left, mkStatusInline(r.tone || "neutral", r.badge || "—", true)));
+            }, left, mkStatusInline(r.tone || "neutral", r.badge || "-", true)));
           });
           el.replaceChildren(frag);
         }
@@ -866,7 +877,7 @@
           }
           syncLiveTileFilterLabels();
           renderLiveTiles();
-          renderLiveHeatmap([], "—", { dayBuckets: [], anchorAt: "", emptyMessage: msg });
+          renderLiveHeatmap([], "-", { dayBuckets: [], anchorAt: "", emptyMessage: msg });
           renderLiveTickerFromItems([], msg);
           break;
         }
@@ -1059,7 +1070,7 @@
           if (covEl) {
             covEl.replaceChildren(
               mkBadge("neutral", `배포 상태: ${msg}`, true),
-              domEl("span", { className: "ops-coverage-item" }, "최근 실행 ", domEl("strong", { className: "ops-mono", text: "—" })),
+              domEl("span", { className: "ops-coverage-item" }, "최근 실행 ", domEl("strong", { className: "ops-mono", text: "-" })),
               domEl("span", { className: "ops-coverage-item" }, "준비 프로브 ", domEl("strong", { text: "미측정" }))
             );
           }
@@ -1145,9 +1156,9 @@
     function clearAllPanelsForLive(reasonMsg) {
       hydratedPanels.clear();
       resetInteractiveModeState();
-      setHubBadge("hubBadgeIncidents", "—", "장애 대응 실측 조회 중");
-      setHubBadge("hubBadgeCodeSecurity", "—", "코드 보안 실측 조회 중");
-      setHubBadge("hubBadgeHilQueue", "—", "승인 요청 실측 조회 중");
+      setHubBadge("hubBadgeIncidents", "-", "장애 대응 실측 조회 중");
+      setHubBadge("hubBadgeCodeSecurity", "-", "코드 보안 실측 조회 중");
+      setHubBadge("hubBadgeHilQueue", "-", "승인 요청 실측 조회 중");
       const opsSel = document.getElementById("opsSubFilter");
       if (opsSel) {
         const opts = liveKnownSubs.length

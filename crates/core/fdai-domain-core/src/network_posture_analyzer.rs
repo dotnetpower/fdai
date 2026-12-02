@@ -651,7 +651,7 @@ impl NetworkDeepPostureReport {
         ));
         for pe in self.pe_failed.iter().take(6) {
             lines.push(format!(
-                "  * [PE Failed] {} (rg={}, state={}, conn={}, cross_sub={}, target_in_snapshot={})",
+                "  * [PE Failed] {} (rg={}, state={}, connection={}, cross-subscription={}, target-in-snapshot={})",
                 pe.pe_name,
                 pe.resource_group,
                 pe.provisioning_state,
@@ -662,7 +662,7 @@ impl NetworkDeepPostureReport {
         }
         for pe in self.pe_disconnected.iter().take(6) {
             lines.push(format!(
-                "  * [PE Disconnected] {} (rg={}, state={}, conn={}, cross_sub={}, target_in_snapshot={})",
+                "  * [PE Disconnected] {} (rg={}, state={}, connection={}, cross-subscription={}, target-in-snapshot={})",
                 pe.pe_name,
                 pe.resource_group,
                 pe.provisioning_state,

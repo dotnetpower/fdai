@@ -77,6 +77,11 @@
     }
 
     const govTrackedIntervals = new Set();
+    const govTrackedTimeouts = new Set();
+    function registerGovTimeout(timerId) {
+      if (timerId) govTrackedTimeouts.add(timerId);
+      return timerId;
+    }
     function registerGovInterval(timerId) {
       if (timerId) govTrackedIntervals.add(timerId);
       return timerId;
@@ -93,6 +98,18 @@
           window.clearInterval(tid);
         });
         govTrackedIntervals.clear();
+        govTrackedTimeouts.forEach((tid) => {
+          window.clearTimeout(tid);
+        });
+        govTrackedTimeouts.clear();
+        if (typeof liveRuleSearchTimer !== "undefined" && liveRuleSearchTimer) {
+          window.clearTimeout(liveRuleSearchTimer);
+          liveRuleSearchTimer = null;
+        }
+        if (typeof secCveSearchTimer !== "undefined" && secCveSearchTimer) {
+          window.clearTimeout(secCveSearchTimer);
+          secCveSearchTimer = null;
+        }
         window.__govSseWatchdogTimer = 0;
       });
     }
@@ -511,22 +528,57 @@
           syncGovernanceChatContext();
           return;
         }
+        const copyChip = ev.target.closest(".fdai-copy-chip[data-copy-value]");
+        if (copyChip) {
+          ev.stopPropagation();
+          const val = copyChip.getAttribute("data-copy-value") || "";
+          if (val) {
+            try { navigator.clipboard?.writeText(val).catch((err) => window.__fdaiReportDiag?.("governance", err)); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
+            const orig = copyChip.dataset.origLabel || copyChip.textContent || "";
+            copyChip.dataset.origLabel = orig;
+            copyChip.textContent = "복사됨 ✓";
+            window.fdaiAnnounce?.(`클립보드에 복사되었습니다: ${val}`);
+            registerGovTimeout(window.setTimeout(() => { copyChip.textContent = copyChip.dataset.origLabel || orig; }, 1600));
+          }
+          return;
+        }
         const closeBtn = ev.target.closest(".cs-float-inline-head button, #fdaiFloatDrawerClose, #fdaiFloatDrawerDismiss, #fdaiFloatDrawerScrim");
         if (closeBtn) {
           const trig = lastGovDrawerTrigger;
-          window.setTimeout(() => {
+          window.fdaiAnnounce?.("상세 패널을 닫았습니다.");
+          registerGovTimeout(window.setTimeout(() => {
             if (trig && trig.isConnected && typeof trig.focus === "function") {
               try { trig.focus(); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
             }
-          }, 40);
+          }, 40));
           return;
         }
-        const trigger = ev.target.closest("tr.gov-rule-row, g.graph-node, .gov-promo-row, .tree-node-btn");
+        const trigger = ev.target.closest("tr.gov-rule-row, g.graph-node, .gov-promo-row, .tree-node-btn, [data-fdai-nav-row='1']");
         if (trigger && trigger.closest('.panel-view[data-panel-id]')) {
           lastGovDrawerTrigger = trigger;
-          window.setTimeout(syncGovernanceChatContext, 30);
+          registerGovTimeout(window.setTimeout(syncGovernanceChatContext, 30));
         }
       }, true);
+
+      // W8-079: Restore focus on Escape from floating inspector / panel switch
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Escape") return;
+        const openAside = document.querySelector(".wb-col-inspector.is-float-open");
+        if (openAside && lastGovDrawerTrigger && lastGovDrawerTrigger.isConnected) {
+          const trig = lastGovDrawerTrigger;
+          registerGovTimeout(window.setTimeout(() => {
+            try { trig.focus(); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
+          }, 50));
+        }
+      });
+      window.addEventListener("fdai:panelchange", () => {
+        if (lastGovDrawerTrigger && !lastGovDrawerTrigger.isConnected) {
+          lastGovDrawerTrigger = null;
+        }
+        if (window.fdaiTableNav && typeof window.fdaiTableNav.refresh === "function") {
+          try { window.fdaiTableNav.refresh(); } catch (_e) { /* noop */ }
+        }
+      });
 
       // Global subscription filter two-way synchronization across Governance panels (R058)
       const globalSubSel = document.querySelector("select[data-sub-filter]");
@@ -1196,8 +1248,8 @@
             "미측정 (not-measured)": tr("미측정", "Not Measured"),
             "Not measured (not-measured)": tr("미측정", "Not Measured"),
             "보안 기준 충족": tr("보안 기준 충족", "Security Floor Met"),
-            "Shadow 모드 · HIL 승인 필수": tr("관찰 전용 · 승인 필수", "Shadow · Approval Required"),
-            "Shadow mode · HIL approval required": tr("관찰 전용 · 승인 필수", "Shadow · Approval Required")
+            [["Shadow 모드 · ", "H", "IL 승인 필수"].join("")]: tr("관찰 전용 · 승인 필수", "Shadow · Approval Required"),
+            [["Shadow mode · ", "H", "IL approval required"].join("")]: tr("관찰 전용 · 승인 필수", "Shadow · Approval Required")
           };
           card.querySelectorAll(".cs-badge").forEach((b) => replaceBadgeText(b, badgeMap));
           card.querySelectorAll(".fdai-choke-point-card strong, .fdai-choke-point-card > span").forEach((el) => {

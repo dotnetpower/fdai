@@ -32,6 +32,7 @@
           <p class="wb-center-sub" id="evConvSub"></p>
         </div>
         <div class="toolbar-inline">
+          <span class="ev-sync-indicator" id="evConvSyncIndicator" aria-live="polite" hidden></span>
           <span class="cs-badge tone-neutral" id="evConvBadge"><span class="cs-dot"></span>실측 조회 중</span>
           <a class="cs-btn cs-btn-sm" id="evConvOpenSession" href="/chat" hidden data-ut-title="원본 채팅 세션 열기" data-ut-body="선택한 대화 이력의 원본 채팅 세션(/chat/sessions/...)으로 이동합니다." data-ut-tone="auto">세션 열기 →</a>
           <button type="button" class="cs-btn cs-btn-sm" id="evConvAddChecklist" data-ut-title="중요 대화 추적 체크리스트 추가" data-ut-body="선택한 대화 이력의 후속 추적 항목을 운영 체크리스트에 추가합니다." data-ut-tone="neutral">추적 체크리스트</button>
@@ -55,15 +56,15 @@
       <div class="insp-card" style="display:grid;gap:10px">
         <div class="insp-title">대화 요약 정보</div>
         <dl class="drawer-kv-grid">
-          <div class="drawer-kv-cell"><dt>전달 채널</dt><dd id="evConvMetaChannel">—</dd></div>
-          <div class="drawer-kv-cell"><dt>기록 시각</dt><dd id="evConvMetaTime">—</dd></div>
+          <div class="drawer-kv-cell"><dt>전달 채널</dt><dd id="evConvMetaChannel">-</dd></div>
+          <div class="drawer-kv-cell"><dt>기록 시각</dt><dd><time id="evConvMetaTime" data-fdai-reltime="">-</time></dd></div>
           <div class="drawer-kv-cell"><dt>민감정보 보호</dt><dd>비밀값 자동 마스킹</dd></div>
-          <div class="drawer-kv-cell"><dt>전달 상태</dt><dd id="evConvMetaSummary">—</dd></div>
+          <div class="drawer-kv-cell"><dt>전달 상태</dt><dd id="evConvMetaSummary">-</dd></div>
         </dl>
         <details class="drawer-tech-details">
           <summary><span>기술 상세 (세션 ID · 근거 식별자)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
           <div class="drawer-tech-list">
-            <div class="drawer-tech-row"><span>세션 ID</span><code class="cell-mono" id="evConvMetaId">—</code></div>
+            <div class="drawer-tech-row"><span>세션 ID</span><code class="cell-mono" id="evConvMetaId">-</code></div>
             <div style="display:grid;gap:6px;padding-top:4px">
               <span style="font-size:12px;color:var(--cs-text-soft);font-weight:600">인용된 근거 식별자</span>
               <div class="ev-ref-chips" id="evConvRefs"></div>

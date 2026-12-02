@@ -87,7 +87,7 @@
           { id: "WAF-PE-04", fw: "fw-waf" }
         ],
         findings: [
-          { res: "pg-orders-kr", meta: "19:38:00 · 연결 138/150 (92%) · HIL-8841 생성" }
+          { res: "pg-orders-kr", meta: "19:38:00 · 연결 138/150 (92%) · 승인 #8841 생성" }
         ]
       },
       {
@@ -846,7 +846,7 @@
         if (rule.lockedMandatory || rule.activationPolicy === "locked_constitutional_floor") {
           badgesEl.appendChild(mkStatusInline("sec", "절대 잠금 (비활성화·예외 불가)"));
         } else if (rule.source === "Subscription Shield" && rule.exemptionAllowed) {
-          badgesEl.appendChild(mkStatusInline("live", "필수 활성 (기한부 HIL 예외 허용)"));
+          badgesEl.appendChild(mkStatusInline("live", "필수 활성 (기한부 담당자 승인 예외 허용)"));
         } else {
           badgesEl.appendChild(mkStatusInline(rule.enabled ? "live" : "neutral", rule.enabled ? (rule.mandatoryActive ? "필수 활성 (ON)" : "활성 (ON)") : "비활성 (OFF)"));
         }
@@ -939,7 +939,7 @@
       const ivCard = document.getElementById("inspAssessmentInterviewCard");
       if (ivCard) ivCard.hidden = true;
       set("inspActState", rule.actState);
-      set("inspActPolicy", rule.mandatoryActive ? "필수 활성화 (Critical/High — 비활성화 불가)" : "선택 관리 (Medium/Low — 관리자 ON/OFF 전환 가능)");
+      set("inspActPolicy", rule.mandatoryActive ? "필수 활성화 (Critical/High: 비활성화 불가)" : "선택 관리 (Medium/Low: 관리자 ON/OFF 전환 가능)");
       set("inspActActors", rule.actActors);
       set("inspActAt", rule.actAt);
 
@@ -953,7 +953,7 @@
         if (rule.origin === "candidate" || String(rule.id || "").startsWith("rc-")) {
           quickBtn.disabled = false;
           quickBtn.setAttribute("data-action-id", "govCandidatePromoteBtn");
-          quickBtn.textContent = "Shadow → Enforce 승격 검토 (Var HIL)";
+          quickBtn.textContent = "Shadow → Enforce 승격 검토 (Var 담당자 승인)";
           quickBtn.className = "cs-btn cs-btn-sm cs-btn-accent";
         } else if (rule.lockedMandatory || rule.activationPolicy === "locked_constitutional_floor") {
           quickBtn.disabled = true;
@@ -963,7 +963,7 @@
         } else if (rule.mandatoryActive) {
           quickBtn.disabled = true;
           quickBtn.removeAttribute("data-action-id");
-          quickBtn.textContent = "필수 활성 잠금 (기한부 HIL 예외만 허용)";
+          quickBtn.textContent = "필수 활성 잠금 (기한부 담당자 승인 예외만 허용)";
           quickBtn.className = "cs-btn cs-btn-sm";
         } else if (rule.enabled) {
           quickBtn.disabled = false;
@@ -1149,7 +1149,8 @@
           if (ivNote) ivNote.value = String(ctrl.interview?.note || "");
           if (ivFb) { ivFb.hidden = true; ivFb.textContent = ""; }
           if (ivSaveBtn) {
-            ivSaveBtn.onclick = async () => {
+            if (ivSaveBtn.__fdaiClickHandler) ivSaveBtn.removeEventListener("click", ivSaveBtn.__fdaiClickHandler);
+            ivSaveBtn.__fdaiClickHandler = async () => {
               const selected = [];
               ivChoicesEl?.querySelectorAll("input:checked").forEach((el) => {
                 if (el.value) selected.push(el.value);
@@ -1216,12 +1217,14 @@
                 ivSaveBtn.disabled = false;
               }
             };
+            ivSaveBtn.addEventListener("click", ivSaveBtn.__fdaiClickHandler);
           }
           if (ivAskBtn) {
-            ivAskBtn.onclick = () => {
+            if (ivAskBtn.__fdaiClickHandler) ivAskBtn.removeEventListener("click", ivAskBtn.__fdaiClickHandler);
+            ivAskBtn.__fdaiClickHandler = () => {
               const optLines = effectiveChoices.map((ch, idx) => `${idx + 1}. [${ch.code}] ${ch.title_ko || ch.title_en}`);
               const prompt = [
-                `[평가 문항 에이전트 인터뷰 — ${ctrl.id}]`,
+                `[평가 문항 에이전트 인터뷰: ${ctrl.id}]`,
                 `평가: ${fwKey.replace(/^fw-/, "").toUpperCase()} / 영역: ${dispDomain}`,
                 `질문: ${dispTitle}`,
                 `현재 FDAI 상태: ${ctrl.status} (${ctrl.cov})`,
@@ -1235,6 +1238,7 @@
                 window.fdaiOpenChatWithPrompt(prompt);
               }
             };
+            ivAskBtn.addEventListener("click", ivAskBtn.__fdaiClickHandler);
           }
         }
       }
@@ -1468,6 +1472,10 @@
           ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
             const el = document.getElementById(id); if (el) el.value = "all";
           });
+          if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
+            window.FdaiUrlState.set({ q: null, cat: null, sev: null, src: null, mode: null });
+          }
+          window.fdaiAnnounce?.("규칙 검색 필터가 초기화되었습니다.");
           renderRulesTable();
         };
         tr.appendChild(mkFilterEmptyTd(7, msg, resetRules, "필터 초기화"));
@@ -1484,6 +1492,7 @@
         const tr = mkEl("tr", {
           className: `gov-rule-row${r.id === selectedRuleId ? " is-selected" : ""}`,
           "data-select-rule": r.id,
+          "data-fdai-nav-row": "1",
           "aria-selected": String(r.id === selectedRuleId),
           tabindex: "0"
         });

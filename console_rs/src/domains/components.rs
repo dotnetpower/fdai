@@ -239,4 +239,14 @@ mod tests {
         assert!(!tpl.contains("aria-label=\"데이터 모드\""));
         assert_eq!(tpl.matches("</body>").count(), 1);
     }
+
+    #[test]
+    fn components_templates_have_valid_thead_and_wave8_section() {
+        let tpl = embedded_domain_html("components");
+        let tpl_v2 = embedded_domain_html("components_v2");
+        assert!(!tpl.contains("<th scope=\"col\"ead>"), "components.html must not contain malformed thead tag");
+        assert!(!tpl_v2.contains("<th scope=\"col\"ead>"), "components_v2.html must not contain malformed thead tag");
+        assert!(tpl.contains("id=\"sec-wave8-elegance\""), "components.html must document Wave 8 primitives");
+        assert!(tpl.contains("fdai-skip-link"), "components.html must expose accessible skip link");
+    }
 }

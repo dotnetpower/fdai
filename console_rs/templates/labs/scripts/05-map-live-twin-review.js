@@ -5,7 +5,7 @@
       const rawResList = Array.isArray(rev.resources) ? rev.resources : [];
       const humanResList = rawResList.map((r) => ({
         ico: r.ico,
-        name: H.localizeIsoTimestamps(H.humanizeResourceTokens(r.name || "—")),
+        name: H.localizeIsoTimestamps(H.humanizeResourceTokens(r.name || "-")),
         sub: H.localizeIsoTimestamps(H.humanizeResourceTokens(r.sub || "")),
         sev: H.severity(r.sev) || r.sev || "미측정",
         cls: r.cls || "tone-neutral"
@@ -13,7 +13,7 @@
       return {
         reviewKey: rawKey,
         displayRef,
-        rawResourceType: rev.raw_resource_type || "—",
+        rawResourceType: rev.raw_resource_type || "-",
         rawRemediation: rev.raw_remediation ? H.remediationAction(rev.raw_remediation) : "",
         mode: rev.mode || "shadow",
         verdictCls: rev.verdict_tone || "tone-neutral",
@@ -26,12 +26,12 @@
         before: (Array.isArray(rev.before) ? rev.before : []).map(String),
         after: (Array.isArray(rev.after) ? rev.after : []).map(String),
         res: humanResList,
-        act: rev.activity_id || "—",
-        corr: rev.correlation_id || "—",
-        digest: rev.evidence_digest || "—",
-        rev: rev.source_revision || "—",
+        act: rev.activity_id || "-",
+        corr: rev.correlation_id || "-",
+        digest: rev.evidence_digest || "-",
+        rev: rev.source_revision || "-",
         fresh: rev.freshness || "미측정",
-        withheld: rev.withheld || "—"
+        withheld: rev.withheld || "-"
       };
     }
 
@@ -105,14 +105,14 @@
         setTxt("slTwinSummary", "수집된 사전 검증 리뷰가 없습니다 (미측정).");
         setTxt("slTwinKvVerdict", "미측정");
         setTxt("slTwinKvMode", "미측정");
-        setTxt("slTwinRawKey", "—");
-        setTxt("slTwinRawType", "—");
-        setTxt("slTwinAct", "—");
-        setTxt("slTwinCorr", "—");
-        setTxt("slTwinDigest", "—");
-        setTxt("slTwinRev", "—");
+        setTxt("slTwinRawKey", "-");
+        setTxt("slTwinRawType", "-");
+        setTxt("slTwinAct", "-");
+        setTxt("slTwinCorr", "-");
+        setTxt("slTwinDigest", "-");
+        setTxt("slTwinRev", "-");
         setTxt("slTwinFresh", "미측정");
-        setTxt("slTwinWithheld", "—");
+        setTxt("slTwinWithheld", "-");
         return;
       }
 
@@ -392,7 +392,7 @@
             fill: tone === "live" ? "var(--sig-live)" : "var(--sig-sre)",
             utTitle: `벤치마크 보정 · ${mechLabel}`,
             utVal: `${pct}%`,
-            utMeta: `표본 ${bin.total ?? 0}건 · 통과 ${bin.passed ?? 0}건 · 키: ${bin.mechanism || "—"}`,
+            utMeta: `표본 ${bin.total ?? 0}건 · 통과 ${bin.passed ?? 0}건 · 키: ${bin.mechanism || "-"}`,
             utTone: tone,
             tip: `${mechLabel}: 통과 ${bin.passed ?? 0}/${bin.total ?? 0} (${pct}%)`
           };
@@ -506,16 +506,16 @@
           const frag = document.createDocumentFragment();
           agentSummary.forEach((row) => {
             const tr = document.createElement("tr");
-            const capLabel = String(row.display_capability || row.capability_id || "—").replace(/\s*\(T[012]\)\s*$/i, "");
-            const capCell = makeCell(`${capLabel} · ${row.model_key || "—"}`, "cell-strong");
+            const capLabel = String(row.display_capability || row.capability_id || "-").replace(/\s*\(T[012]\)\s*$/i, "");
+            const capCell = makeCell(`${capLabel} · ${row.model_key || "-"}`, "cell-strong");
             if (row.capability_id) {
               capCell.setAttribute("data-ut-title", capLabel);
               capCell.setAttribute("data-ut-val", `${row.calls ?? 0}회 호출`);
-              capCell.setAttribute("data-ut-meta", `원본 기능 키: ${row.capability_id} · 모델: ${row.model_key || "—"}`);
+              capCell.setAttribute("data-ut-meta", `원본 기능 키: ${row.capability_id} · 모델: ${row.model_key || "-"}`);
             }
             tr.append(
               capCell,
-              makeCell(row.tier || "—", "cell-mono"),
+              makeCell(row.tier || "-", "cell-mono"),
               makeCell(H.mode(row.mode), ""),
               makeCell(String(row.calls ?? 0), "cell-mono"),
               makeCell(String(row.avg_prompt_tokens ?? 0), "cell-mono"),

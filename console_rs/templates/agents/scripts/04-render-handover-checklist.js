@@ -211,7 +211,7 @@
       }
       try {
         const lines = [
-          `# FDAI 교대 핸드오버 패키지 (${formatLocalTime(Date.now())})`,
+          `# FDAI 교대 인수인계 패키지 (${formatLocalTime(Date.now())})`,
           "",
           "## 15개 에이전트 주 · 백업 담당자",
           ...AGENTS.map((a) => `- **${a.name}** (${a.shortRole}): 주 ${a.primary || "미지정"} / 백업 ${a.backup || (a.name === "Loki" ? "자율 예외" : "미지정")} · ${a.sla || "—"}`)
@@ -226,7 +226,7 @@
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         flashButtonFeedback(ev.currentTarget, "다운로드 ✓", 1800);
-        showLocalToast("교대 핸드오버 패키지(.md)를 다운로드했습니다.");
+        showLocalToast("교대 인수인계 패키지(.md)를 다운로드했습니다.");
       } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
     });
     document.getElementById("hoBulkChecklistBtn")?.addEventListener("click", (ev) => {
@@ -274,14 +274,32 @@
       const sVal = document.getElementById("hoEditSla")?.value || a.sla;
       const errEl = document.getElementById("hoEditError");
       if (errEl) { errEl.hidden = true; errEl.textContent = ""; }
+      const pInput = document.getElementById("hoEditPrimary");
+      const bInput = document.getElementById("hoEditBackup");
+      pInput?.removeAttribute("aria-invalid");
+      bInput?.removeAttribute("aria-invalid");
       if (!pVal || pVal === "미지정" || pVal === "미측정") {
-        if (errEl) { errEl.textContent = i18nText("주 담당자 이름은 필수 입력 항목입니다."); errEl.hidden = false; }
-        document.getElementById("hoEditPrimary")?.focus();
+        const msg = i18nText("주 담당자 이름은 필수 입력 항목입니다.");
+        if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+        pInput?.setAttribute("aria-invalid", "true");
+        pInput?.focus();
+        window.fdaiAnnounce?.(msg, "assertive");
+        return;
+      }
+      if (pVal.length < 2) {
+        const msg = i18nText("주 담당자 이름은 최소 2자 이상 입력해 주세요.");
+        if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+        pInput?.setAttribute("aria-invalid", "true");
+        pInput?.focus();
+        window.fdaiAnnounce?.(msg, "assertive");
         return;
       }
       if (bVal && pVal.toLowerCase() === bVal.toLowerCase()) {
-        if (errEl) { errEl.textContent = i18nText("주 담당자와 백업 담당자는 서로 다른 사람이어야 합니다."); errEl.hidden = false; }
-        document.getElementById("hoEditBackup")?.focus();
+        const msg = i18nText("주 담당자와 백업 담당자는 서로 다른 사람이어야 합니다.");
+        if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+        bInput?.setAttribute("aria-invalid", "true");
+        bInput?.focus();
+        window.fdaiAnnounce?.(msg, "assertive");
         return;
       }
       a.stewardMeasured = true;
@@ -298,7 +316,11 @@
       renderHandoverTable();
       renderHandoverChecklist();
       renderOrgInspector(orgState.selected);
-      if (saved) showLocalToast(`${a.name} 담당자 변경안을 이 브라우저에 저장했습니다. 서버 설정과 실행 권한은 변경하지 않았습니다.`);
+      if (saved) {
+        const okMsg = `${a.name} 담당자 변경안을 이 브라우저에 저장했습니다. 서버 설정과 실행 권한은 변경하지 않았습니다.`;
+        showLocalToast(okMsg);
+        window.fdaiAnnounce?.(okMsg);
+      }
     });
     document.getElementById("hoEditBox")?.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -355,7 +377,11 @@
       renderHandoverTable();
       renderHandoverChecklist();
       renderOrgInspector(orgState.selected);
-      if (saved) showLocalToast("브라우저의 임시 수정 내역을 원래 상태로 되돌렸습니다. 서버 설정은 변경하지 않았습니다.");
+      if (saved) {
+        const resetMsg = "브라우저의 임시 수정 내역을 원래 상태로 되돌렸습니다. 서버 설정은 변경하지 않았습니다.";
+        showLocalToast(resetMsg);
+        window.fdaiAnnounce?.(resetMsg);
+      }
     });
     document.getElementById("hoTargetSelect")?.addEventListener("change", (e) => {
       hoState.target = e.target.value || "Heimdall";

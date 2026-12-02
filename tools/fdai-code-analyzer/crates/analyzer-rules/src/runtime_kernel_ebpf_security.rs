@@ -171,10 +171,11 @@ pub fn evaluate_runtime_kernel_ebpf_node(
     }
 
     // 9. Disabled ASLR / Stack Protector / Executable Stack (`randomize_va_space=0`, `-z execstack`, CWE-693)
-    if compact_low.contains("randomize_va_space=0")
+    if (compact_low.contains("randomize_va_space=0")
         || lower.contains("-fno-stack-protector")
         || lower.contains("-z execstack")
-        || lower.contains("-no-pie")
+        || (lower.contains("-no-pie") && !lower.contains("elf-no-pie")))
+        && !lower.contains(".test(")
     {
         hits.push(RuntimeKernelEbpfHit::new(
             "fdai-ql/rt-exploit-mitigations-disabled",

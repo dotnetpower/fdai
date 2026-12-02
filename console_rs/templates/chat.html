@@ -335,7 +335,8 @@
                       <div class="cd-insp-session-row">
                         <span class="cd-insp-session-name" id="inspSessionTitle">새 운영 대화</span>
                         <div class="cd-insp-session-actions">
-                          <button type="button" class="cd-insp-link-btn" id="inspCopyLinkBtn" data-ut-title="대화 링크 복사" data-ut-body="이 대화의 고유 주소를 클립보드에 복사합니다.">링크 복사</button>
+                          <button type="button" class="fdai-copy-chip cd-insp-link-btn" id="inspCopySessionIdBtn" data-copy-value="" hidden aria-label="세션 ID 복사" data-ut-title="세션 ID 복사" data-ut-body="현재 대화의 세션 식별자를 클립보드에 복사합니다.">세션 ID 복사</button>
+                          <button type="button" class="fdai-copy-chip cd-insp-link-btn" id="inspCopyLinkBtn" data-ut-title="대화 링크 복사" data-ut-body="이 대화의 고유 주소를 클립보드에 복사합니다.">링크 복사</button>
                           <button type="button" class="cd-insp-link-btn" id="cdExportBtn" data-ut-title="대화 인쇄 · PDF 저장" data-ut-body="현재 화면에 불러온 대화를 브라우저 인쇄 화면에서 인쇄하거나 PDF로 저장합니다. 서버 데이터는 변경하지 않습니다.">인쇄 · PDF</button>
                         </div>
                       </div>
@@ -357,7 +358,7 @@
                       </div>
                       <div class="cd-traj-timeline" id="inspTrajTimeline" aria-label="단계별 실행 흐름"></div>
                       <div class="cd-traj-legend" aria-label="실행 상태 범례">
-                        <span>✓ 완료 · ◌ 대기 ·: 미측정</span>
+                        <span>✓ 완료 · ◌ 대기 · - 미측정</span>
                         <span>시각 KST</span>
                       </div>
                     </div>
@@ -409,7 +410,7 @@
                         <span class="cd-insp-meta-txt" id="inspCtxModeBadge">Live</span>
                       </div>
                       <div class="cd-insp-kv"><span>데이터 출처</span><strong id="inspCtxSource">확인 중</strong></div>
-                      <div class="cd-insp-kv"><span>최근 관측 시각 (KST)</span><strong id="inspCtxTime">미측정</strong></div>
+                      <div class="cd-insp-kv"><span>최근 관측 시각 (KST)</span><strong><time id="inspCtxTime" data-fdai-reltime="">미측정</time></strong></div>
                       <div class="cd-insp-kv"><span>실행 권한</span><strong>조회 전용 · 실측 자료</strong></div>
                       <details class="drawer-tech-details" id="inspTechMeta">
                         <summary>기술 메타 보기</summary>

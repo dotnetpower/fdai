@@ -1223,7 +1223,7 @@
     function handleLivePulse(payload) {
       if (!isEvidenceLiveMode() || !payload) return;
       if (payload.measurement_status && payload.measurement_status !== "measured") return;
-      /* R037: Power-save when tab is backgrounded — defer until tab becomes visible */
+      /* R037: Power-save when tab is backgrounded: defer until tab becomes visible */
       if (document.hidden) {
         deferredPulsePending = true;
         return;
@@ -1254,7 +1254,7 @@
         var evSummary = ev.action_kind ? hzEventSummary(ev) : null;
         var evNote = evSummary ? ("최근 기록: " + evSummary.title) : "실시간 원장 감시 중";
         var latNote = latency !== null ? (" · 응답 " + latency + "ms") : "";
-        badge.setAttribute("data-ut-body", "실시간 동기화 중 · 누적 감사 " + (total !== null ? fmtNum(total) + "건" : "—") + latNote + " · " + evNote);
+        badge.setAttribute("data-ut-body", "실시간 동기화 중 · 누적 감사 " + (total !== null ? fmtNum(total) + "건" : "-") + latNote + " · " + evNote);
       }
 
       var activePanel = activeEvidencePanelId();
@@ -1623,6 +1623,29 @@
         renderLiveBridgeBadge();
         renderPanelById(activeEvidencePanelId());
       });
+      function refreshEvidenceRelTimes() {
+        var nodes = document.querySelectorAll("[data-fdai-reltime]");
+        Array.prototype.forEach.call(nodes, function (el) {
+          var iso = el.getAttribute("data-fdai-reltime");
+          if (!iso) return;
+          var dt = parseIsoDateSafe(iso);
+          if (!dt) return;
+          var rel = formatRelTimeKo(iso);
+          el.title = safeFormatTimezone(iso, "full") + " (" + rel + ")";
+          if (el.id === "evBeRelTime") {
+            el.textContent = rel === "미측정" ? evTr("신선도 미측정") : (evTr("수집 신선도: ") + evTr(rel));
+          } else if (el.id === "evTraceHeadTime") {
+            el.textContent = safeFormatTimezone(iso, "full") + " (" + rel + ")";
+          }
+        });
+      }
+      var evRelTimeInterval = setInterval(refreshEvidenceRelTimes, 60000);
+      window.addEventListener("pagehide", function () {
+        if (evRelTimeInterval) {
+          clearInterval(evRelTimeInterval);
+          evRelTimeInterval = null;
+        }
+      });
       window.addEventListener("fdai:timezone-change", function (ev) {
         var det = ev && ev.detail;
         var nextTz = (det && typeof det === "object" ? (det.timezone || det.tz || det.value || "") : (det || ""));
@@ -1637,6 +1660,7 @@
         var active = activeEvidencePanelId();
         renderLiveBridgeBadge();
         renderPanelById(active);
+        refreshEvidenceRelTimes();
         if (active === "audit" && auditState.drawerOpen) {
           var selRec = AUDIT_RECORDS.find(function (r) { return r.seq === auditState.selectedSeq; }) || AUDIT_RECORDS[0];
           if (selRec) renderAuditDetail(selRec);

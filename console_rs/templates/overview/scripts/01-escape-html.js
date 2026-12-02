@@ -106,7 +106,7 @@
           category: "db", sub: "prod-core-kr", rg: "rg-commerce-prod", status: "sre", statusLabel: "SRE 주의",
           tone: "tone-sre", icon: "/azure-icons/postgresql.svg", lineage: "Private Link 1.8ms · 읽기 복제본 검토",
           axes: { resource: "주의 (연결 풀 78%)", operation: "Degraded 주의", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (99.99%)", observation: "최신 (18초 전)" },
-          note: "연결 풀 사용률 78% 접근: HIL-8841 읽기 복제본 분산 승인 요청 대기 중입니다.",
+          note: "연결 풀 사용률 78% 접근: 담당자 승인 요청 8841 읽기 복제본 분산 승인 대기 중입니다.",
           actionHref: "/operations/hil-queue",
         },
         {
@@ -152,7 +152,7 @@
         {
           id: "kv-prod-kr", name: "kv-prod-kr", type: "Microsoft.KeyVault/vaults",
           category: "security", sub: "sec-shared-hub", rg: "rg-sec-hub", status: "sec", statusLabel: "보안 이상",
-          tone: "tone-sec", icon: "/azure-icons/key-vault.svg", lineage: "임시 IP 예외 2건 만료 · HIL-8839",
+          tone: "tone-sec", icon: "/azure-icons/key-vault.svg", lineage: "임시 IP 예외 2건 만료 · 담당자 승인 8839",
           axes: { resource: "보안 점검 필요", operation: "Non-Compliant", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (100%)", observation: "최신 (11초 전)" },
           note: "만료된 임시 IP 방화벽 예외 규칙 2건의 회수 승인 요청 #8839이 대기 중입니다.",
           actionHref: "/operations/hil-queue",
@@ -512,9 +512,9 @@
         set("ovInspName", "선택된 실측 리소스 없음");
         set("ovInspType", "미측정 · 조건 일치 항목 없음");
         set("ovInspSub", "실측 스코프");
-        set("ovInspScopeSub", "—");
-        set("ovInspRg", "—");
-        set("ovInspLineage", "—");
+        set("ovInspScopeSub", "-");
+        set("ovInspRg", "-");
+        set("ovInspLineage", "-");
         set("ovInspAxisResource", "미측정");
         set("ovInspAxisOp", "미측정");
         set("ovInspAxisProv", "미측정");
@@ -527,7 +527,7 @@
       }
 
       function humanizeResourceAxis(lens, r) {
-        const raw = (r && r.axes && r.axes[lens]) || (r && r.statusLabel) || "—";
+        const raw = (r && r.axes && r.axes[lens]) || (r && r.statusLabel) || "-";
         if (lens === "resource") {
           const rtypeRaw = (r && (r.resource_type || r.type)) || "";
           const typeKo = rtypeRaw ? ovHumanize.resourceType(rtypeRaw) : "";
@@ -549,8 +549,11 @@
         resState.selectedId = item.id;
         if (syncUrl && item.id) {
           ovSetSelectedItem(item.id, true);
+          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+            window.FdaiUrlState.set({ item: item.id }, { push: false });
+          }
         }
-        const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val == null ? "—" : String(val); };
+        const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val == null ? "-" : String(val); };
         const ico = document.getElementById("ovInspIcon");
         if (ico) ico.src = safeRouteHref(item.icon, "/azure-icons/monitor.svg");
         const typeKo = ovHumanize.resourceType(item.resource_type || item.type || "");
@@ -565,17 +568,17 @@
         const parsedSub = (rawResId.match(/^(scope-[^/]+)/i) || [])[1] || (rawResId.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "";
         const resolvedSub = item.subscription_display || item.subscription || item.sub || parsedSub || "";
         const resolvedRg = item.rg || item.resource_group || parsedRg || "";
-        const shortSub = ovHumanize.shortResource(resolvedSub) || "—";
+        const shortSub = ovHumanize.shortResource(resolvedSub) || "-";
         set("ovInspSub", item.group_label ? `${item.group_label}: ${shortSub}` : shortSub);
-        set("ovInspScopeSub", ovHumanize.shortSub(resolvedSub) || "—");
-        set("ovInspRg", ovHumanize.shortResource(resolvedRg) || "—");
-        set("ovInspLineage", item.lineage || "—");
+        set("ovInspScopeSub", ovHumanize.shortSub(resolvedSub) || "-");
+        set("ovInspRg", ovHumanize.shortResource(resolvedRg) || "-");
+        set("ovInspLineage", item.lineage || "-");
         const axes = item.axes || {};
         set("ovInspAxisResource", humanizeResourceAxis("resource", item));
-        set("ovInspAxisOp", axes.operation || "—");
-        set("ovInspAxisProv", axes.provisioning || "—");
-        set("ovInspAxisServing", axes.serving || "—");
-        set("ovInspAxisAvail", axes.availability || "—");
+        set("ovInspAxisOp", axes.operation || "-");
+        set("ovInspAxisProv", axes.provisioning || "-");
+        set("ovInspAxisServing", axes.serving || "-");
+        set("ovInspAxisAvail", axes.availability || "-");
         set("ovInspAxisObs", humanizeResourceAxis("observation", item));
         set("ovInspNote", item.note ? String(item.note).replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m)) : "");
         renderInspectorCodeSnapshot(item);
@@ -603,10 +606,10 @@
             facts: ovFormatKv([
               ["리소스 유형", typeKo || "운영 리소스"],
               ["1. 리소스 종합", humanizeResourceAxis("resource", item)],
-              ["2. 운영 상태", axes.operation || "—"],
-              ["3. 프로비저닝", axes.provisioning || "—"],
-              ["4. 서빙 상태", axes.serving || "—"],
-              ["5. 가용성 · 6. 신선도", `${axes.availability || "—"} · ${humanizeResourceAxis("observation", item)}`],
+              ["2. 운영 상태", axes.operation || "-"],
+              ["3. 프로비저닝", axes.provisioning || "-"],
+              ["4. 서빙 상태", axes.serving || "-"],
+              ["5. 가용성 · 6. 신선도", `${axes.availability || "-"} · ${humanizeResourceAxis("observation", item)}`],
             ]),
             tech: ovFormatKv([
               ["항목 식별자", item.id || ""],
@@ -636,7 +639,7 @@
 
       function buildOvEmptyStateCard(opts) {
         const o = opts || {};
-        const box = createEl("div", "cs-empty-state");
+        const box = createEl("div", "cs-empty-state fdai-empty-elegant");
         box.setAttribute("role", "status");
         box.setAttribute("data-no-float-open", "");
         const head = createEl("div", "cs-empty-state-head");
@@ -703,9 +706,9 @@
         }
         const summaryEl = document.getElementById("ovResResultSummary");
         if (summaryEl) {
-          const shownStr = isLive && !isLiveMeasured ? "—" : fmtNum(items.length);
+          const shownStr = isLive && !isLiveMeasured ? "-" : fmtNum(items.length);
           const totalStr = isLive
-            ? (isLiveMeasured ? fmtNum(liveResState.filteredCount || liveResState.totalCount) : "—")
+            ? (isLiveMeasured ? fmtNum(liveResState.filteredCount || liveResState.totalCount) : "-")
             : fmtNum(2213);
           const covStr = isLive
             ? (isLiveMeasured && typeof liveResState.coveragePct === "number" ? fmtPct(liveResState.coveragePct) : "미측정")
@@ -737,7 +740,7 @@
           if (prevBtn) prevBtn.disabled = liveResState.offset <= 0;
           if (nextBtn) nextBtn.disabled = liveResState.offset + liveResState.limit >= liveResState.filteredCount;
         } else {
-          if (pageMeta) pageMeta.textContent = isLive ? "— / —" : "1 / 1";
+          if (pageMeta) pageMeta.textContent = isLive ? "- / -" : "1 / 1";
           if (prevBtn) prevBtn.disabled = true;
           if (nextBtn) nextBtn.disabled = true;
         }
@@ -1026,8 +1029,8 @@
               tdName.appendChild(btn);
 
               tr.appendChild(tdName);
-              tr.appendChild(createEl("td", "cell-mono", r.sub || "—"));
-              tr.appendChild(createEl("td", "", r.rg || "—"));
+              tr.appendChild(createEl("td", "cell-mono", r.sub || "-"));
+              tr.appendChild(createEl("td", "", r.rg || "-"));
               tr.appendChild(createEl("td", "", humanizeResourceAxis(resState.lens, r)));
 
               const tdStatus = document.createElement("td");
@@ -1146,7 +1149,7 @@
         const vLabel = RES_VIEW_LABELS[resState.view] || "구독별 맵";
         const items = activeResourceList();
         const totalTxt = isLiveModeActive()
-          ? (liveResState.active ? (liveResState.filteredCount || liveResState.totalCount).toLocaleString() : "—")
+          ? (liveResState.active ? (liveResState.filteredCount || liveResState.totalCount).toLocaleString() : "-")
           : "2,213";
         setInlineStatus(
           vBadge,

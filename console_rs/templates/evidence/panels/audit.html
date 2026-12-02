@@ -3,17 +3,17 @@
     <div class="aud-kpi-strip" role="group" aria-label="감사 로그 핵심 요약 및 빠른 필터">
       <button type="button" class="aud-kpi-cell is-active" id="evAuditKpiAll" data-aud-kpi="all" data-ut-title="전체 감사 기록" data-ut-val="확인 중" data-ut-body="관측·승인·실행·검증을 거친 전체 운영 감사 이력입니다." data-ut-tone="live">
         <span class="aud-kpi-label"><span class="cs-dot" style="background:var(--sig-live)"></span>전체 감사 기록</span>
-        <span class="aud-kpi-val">—</span>
+        <span class="aud-kpi-val">-</span>
         <span class="aud-kpi-sub">실시간 운영 이력 불러오는 중...</span>
       </button>
       <button type="button" class="aud-kpi-cell" id="evAuditKpiApproval" data-aud-kpi="approval" data-ut-title="담당자 승인 · 정책 차단" data-ut-val="확인 중" data-ut-body="승인자와 실행자를 분리해 기록하고 고위험 정책 위반을 차단합니다." data-ut-tone="human">
         <span class="aud-kpi-label"><span class="cs-dot" style="background:var(--sig-human)"></span>승인 · 정책 차단</span>
-        <span class="aud-kpi-val">—</span>
+        <span class="aud-kpi-val">-</span>
         <span class="aud-kpi-sub">승인 · 정책 차단 실측 조회 중...</span>
       </button>
       <button type="button" class="aud-kpi-cell" id="evAuditKpiAction" data-aud-kpi="action" data-ut-title="실행 완료 · 롤백 복구" data-ut-val="확인 중" data-ut-body="실행 후 독립 관측으로 효과를 검증하며 이상 시 안전 복구합니다." data-ut-tone="sre">
         <span class="aud-kpi-label"><span class="cs-dot" style="background:var(--sig-sre)"></span>실행 · 롤백 복구</span>
-        <span class="aud-kpi-val">—</span>
+        <span class="aud-kpi-val">-</span>
         <span class="aud-kpi-sub">실행 · 롤백 실측 조회 중...</span>
       </button>
       <button type="button" class="aud-kpi-cell" id="evAuditKpiIntegrity" data-aud-kpi="integrity" data-ut-title="원장 무결성 자동 검증" data-ut-val="확인 중" data-ut-body="수정·삭제가 불가능한 변경 불가 운영 이력으로 위변조 여부를 자동 검증합니다." data-ut-tone="live">
@@ -89,13 +89,14 @@
             <div class="cs-action-menu-pop" id="evAuditExportMenuPop" role="menu" aria-label="감사 로그 내보내기 옵션" hidden>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditExportCsv">CSV 표 내보내기</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditExportJson">감사 증적 JSON 번들</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditExportJsonl">감사 원장 JSONL 내보내기</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditExportJsonl">운영 이력 JSONL 내보내기</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evAuditCopyChainJson">해시 체인 검증 요약 JSON 복사</button>
             </div>
           </div>
         </div>
       </div>
       <div class="ev-partial-retry-bar" id="evAuditPartialRetry" role="status" aria-live="polite" hidden></div>
+      <div class="ev-active-filters-bar" id="evAuditActiveFilters" role="region" aria-label="적용된 감사 필터" hidden></div>
 
       <div class="aud-subbar">
         <div class="wb-filter-chips" role="group" aria-label="감사 카테고리 필터" id="evAuditChips">
@@ -144,7 +145,7 @@
       <div class="aud-drawer-head-top">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span class="cs-badge tone-neutral" id="evAuditBadge"><span class="cs-dot"></span>대기 중</span>
-          <span class="aud-auth-pill" id="evAuditAuthPill">—</span>
+          <span class="aud-auth-pill" id="evAuditAuthPill">-</span>
         </div>
         <div class="toolbar-inline" style="flex-shrink:0">
           <button type="button" class="cs-btn cs-btn-sm" id="evAuditDrawerChecklist" aria-label="감사 레코드 체크리스트 바로 추가" data-ut-title="운영 체크리스트로 바로 추가" data-ut-body="선택한 감사 레코드(#시퀀스·대상·지문)를 운영 체크리스트 후속 점검 항목으로 추가합니다." data-ut-tone="neutral">체크리스트</button>

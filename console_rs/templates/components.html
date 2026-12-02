@@ -1060,11 +1060,11 @@
   </style>
 </head>
 <body>
-  <a class="skip-link" href="#fdaiMain">본문으로 바로가기</a>
+  <a class="skip-link fdai-skip-link" href="#fdaiMain">본문으로 바로가기</a>
   <div class="shell">
     <header class="topbar">
       <a class="brand-lockup" href="/overview">
-        <img class="brand-logo" src="/brand/fdai-favicon.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">
+        <img class="brand-logo" src="/brand/fdai-favicon.svg" alt="" width="22" height="22" decoding="async" loading="lazy" />
         <span class="brand-wordmark">FDAI</span>
         <span class="brand-sep" aria-hidden="true"></span>
         <span class="brand-product">운영 콘솔</span>
@@ -1585,7 +1585,7 @@
                 <div class="specimen-title"><span>인터랙티브 데이터 테이블 (DataTable)</span><span class="specimen-src">행 선택 지원</span></div>
                 <div class="table-wrap" style="box-shadow:none;">
                   <table class="cs-table" id="demoTable" aria-label="컴포넌트 데이터 표">
-                    <th scope="col"ead>
+                    <thead>
                       <tr><th scope="col">리소스</th><th scope="col">도메인</th><th scope="col" class="col-num">위험도</th><th scope="col" class="col-nowrap">처리 상태</th></tr>
                     </thead>
                     <tbody>
@@ -2347,6 +2347,44 @@ az network nic show --name nic-prod-vm-01 \
             <!-- @include: components/code-security-workbench.html -->
           </section>
 
+          <section class="cat-section" data-section="wave8_elegance" id="sec-wave8-elegance">
+            <div class="sec-head">
+              <div>
+                <h3>Wave 8 우아함 · 접근성 · 키보드 · 복원력 공용 프리미티브 (8종)</h3>
+                <p>8개 도메인·66개 패널이 공유하는 <code class="inline-code">fdaiConsoleApi v4-wave8</code> 공용 UI 프리미티브: 테이블 키보드 행 탐색(<code class="inline-code">j/k/Enter</code>), 2-스트로크 도메인 점프(<code class="inline-code">g+key</code>), 스마트 상대 시각(<code class="inline-code">data-fdai-reltime</code>), 오프라인/재연결 가드, 조용한 빈 상태(<code class="inline-code">.fdai-empty-elegant</code>), 원클릭 복사 칩(<code class="inline-code">.fdai-copy-chip</code>), 상단 스크롤 진행선, 스크린리더 라이브 아나운서(<code class="inline-code">fdaiAnnounce</code>)를 제공합니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-console-shell.js (v4-wave8)</span>
+            </div>
+            <div class="specimen-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>조용한 빈 상태 · 오류 복구 (.fdai-empty-elegant)</span><span class="specimen-src">실선 헤어라인 · 0 대체 금지</span></div>
+                <div class="fdai-empty-elegant" style="padding:18px;border:1px solid var(--cs-hairline);border-radius:8px;background:var(--cs-card);text-align:center;">
+                  <div style="font-size:14px;font-weight:600;color:var(--cs-text);">아직 수집되지 않은 항목</div>
+                  <p style="margin:6px 0 12px;font-size:13px;color:var(--cs-text-soft);">실측 데이터가 도착하면 자동으로 표시됩니다. 미측정 값을 0으로 대체하지 않습니다.</p>
+                  <button type="button" class="cs-btn cs-btn-sm">다시 조회</button>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>원클릭 복사 칩 · 스마트 상대 시각 (.fdai-copy-chip)</span><span class="specimen-src">tabular-nums · DOM API</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                  <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" data-copy-value="trc-9f21a4b8">추적 ID: trc-9f21a4b8 · 복사</button>
+                  <span class="status-pill pill-neutral" style="font-variant-numeric:tabular-nums;"><time data-fdai-reltime="2026-12-01T13:20:00Z">방금 전 동기화</time></span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>키보드 탐색 · 2-스트로크 도메인 점프 (g+key)</span><span class="specimen-src">tableNav · quickChord</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:12.5px;color:var(--cs-text-soft);">
+                  <span class="status-pill pill-neutral"><kbd>j</kbd>/<kbd>k</kbd> 행 이동</span>
+                  <span class="status-pill pill-neutral"><kbd>Enter</kbd> 상세 열기</span>
+                  <span class="status-pill pill-neutral"><kbd>g</kbd>+<kbd>o</kbd> 전체 현황</span>
+                  <span class="status-pill pill-neutral"><kbd>g</kbd>+<kbd>p</kbd> 운영</span>
+                  <span class="status-pill pill-neutral"><kbd>g</kbd>+<kbd>a</kbd> 에이전트</span>
+                  <span class="status-pill pill-neutral"><kbd>g</kbd>+<kbd>e</kbd> 감사·이력</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section class="cat-section" data-section="inventory">
             <div class="sec-head">
               <div>
@@ -2357,7 +2395,7 @@ az network nic show --name nic-prod-vm-01 \
             </div>
             <div class="table-wrap">
               <table class="cs-table" aria-label="컴포넌트 데이터 표">
-                <th scope="col"ead>
+                <thead>
                   <tr>
                     <th scope="col" class="col-nowrap">파일</th>
                     <th scope="col" class="col-nowrap">영역</th>

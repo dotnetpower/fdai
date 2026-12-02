@@ -54,6 +54,7 @@
             <button type="button" class="search-clear" id="ovCtrlGuardSearchClear" aria-label="통제 축 검색어 지우기" hidden>×</button>
           </div>
           <button type="button" class="seg-btn" id="ovCtrlUnmetChip" aria-pressed="false" data-ut-title="미충족 항목만 보기" data-ut-body="임계치 미충족·추적 중·미측정 안전 가드만 필터링해 표시합니다.">미충족 항목만 보기</button>
+          <button type="button" class="ov-active-filter-chip" id="ovCtrlResetFilterBtn" hidden data-ut-title="안전 통제 필터 초기화" data-ut-body="검색어와 미충족 필터를 기본값으로 되돌립니다.">필터 초기화 ×</button>
           <span class="cs-status-inline" id="ovCtrlGuardMeta" role="status" aria-live="polite"><span class="cs-dot" style="background:var(--sig-live)"></span><span>미측정 1건 분리</span></span>
         </div>
       </div>
@@ -116,7 +117,7 @@
             <div class="ov-meter-fill" style="width:97.2%;background:var(--sig-sre)"></div>
             <div class="ov-meter-threshold" style="left:98%" aria-hidden="true"></div>
           </div>
-          <div class="ov-guard-meta"><span>관측값: 97.2% (미귀속 2건 재검증 중 — 임계 대비 -0.8%p)</span><span>임계치: &gt;= 98.0%</span></div>
+          <div class="ov-guard-meta"><span>관측값: 97.2% (미귀속 2건 재검증 중 · 임계 대비 -0.8%p)</span><span>임계치: &gt;= 98.0%</span></div>
         </div>
 
         <div class="ov-guard-row is-unmeasured" tabindex="0" role="button" data-guard-code="external_settlement_guard" data-drawer-title="6. 외부 비용 정산 일치율" data-drawer-badge="미측정" data-drawer-tone="neutral" data-drawer-meta="안전 통제 현황 · 수집기 연동 대기" data-drawer-facts="평가 상태|미측정 (0% 대체 없음);원인|Azure 비용 내보내기(FOCUS) 미연결;조치|비용 수집기 연결 후 자동 평가" data-drawer-tech="가드 코드|external_settlement_guard;항목 식별자|guard:external_settlement_guard" data-drawer-body="외부 비용 정산 데이터가 아직 연결되지 않아 정산 일치율을 미측정으로 유지합니다." data-drawer-item-id="guard:external_settlement_guard" data-drawer-href="/settings/integrations" data-drawer-href-label="수집기 연동 설정 →">
@@ -124,13 +125,16 @@
             <div class="ov-guard-title"><strong>6. 외부 비용 정산 일치율</strong></div>
             <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미측정</span></span>
           </div>
-          <div class="cs-subpanel">
+          <div class="cs-subpanel fdai-empty-elegant">
             <div class="ov-ctrl-bar-split">
               <div class="ov-uncollected-copy">
                 <span>비용 수집기 미연결로 정산 일치율을 미측정으로 표시합니다.</span>
-                <small>조치: 비용 수집기 연결 후 다음 정산 주기부터 자동 평가</small>
+                <small>조치: 비용 수집기 연결 후 다음 정산 주기부터 자동 평가 (0% 대체 없음)</small>
               </div>
-              <a class="cs-btn cs-btn-sm" href="/settings/integrations">수집기 연동 확인 →</a>
+              <div class="toolbar-inline">
+                <button type="button" class="cs-btn cs-btn-sm" data-ov-rehydrate="control-assurance">다시 조회</button>
+                <a class="cs-btn cs-btn-sm" href="/settings/integrations">수집기 연동 확인 →</a>
+              </div>
             </div>
           </div>
         </div>

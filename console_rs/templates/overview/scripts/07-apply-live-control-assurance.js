@@ -135,7 +135,7 @@
               ["평가 상태", g.status === "pass" ? "통과" : (g.status === "fail" ? "위반 감지" : "추적 중")],
               ["측정 비율", `${pctVal.toFixed(1)}%`],
               ["관측 근거", g.detail || "실측 집계"],
-              ["안전 임계치", g.threshold || "—"],
+              ["안전 임계치", g.threshold || "-"],
             ]),
             tech: ovFormatKv([
               ["가드 코드", g.code || ""],
@@ -420,7 +420,7 @@
               name: "미귀속 (별도 분리)",
               muted: true,
               ev: fmtNum(unattr),
-              comp: "—",
+              comp: "-",
               rate: "분리됨",
               riskTone: "",
               riskLabel: "귀속 대기",
@@ -722,7 +722,7 @@
               tone: rc.status === "completed" ? "live" : "neutral",
               meta: `비용 거버넌스 · ${timeKo}`,
               facts: ovFormatKv([
-                ["대상 스코프", rc.scope_label || "—"],
+                ["대상 스코프", rc.scope_label || "-"],
                 ["실행 상태", statusKo],
                 ["관측 레코드", `${fmtNum(rc.observation_count)}건`],
                 ["절감 권고", `${fmtNum(rc.recommendation_count)}건`],
@@ -891,6 +891,7 @@
               const timeKo = ovHumanize.timestamp(rc.recorded_at);
               const runItemId = `cost-run:${rc.run_id || ""}`;
               tr.setAttribute("data-row-tone", isOk ? "live" : "neutral");
+              tr.setAttribute("data-fdai-nav-row", "1");
               tr.tabIndex = 0;
               tr.style.cursor = "pointer";
               setDrawerAttrs(tr, {
@@ -899,7 +900,7 @@
                 tone: isOk ? "live" : "neutral",
                 meta: `비용 거버넌스 실행 이력 · ${timeKo}`,
                 facts: ovFormatKv([
-                  ["대상 스코프", rc.scope_label || "—"],
+                  ["대상 스코프", rc.scope_label || "-"],
                   ["실행 상태", statusKo],
                   ["관측 레코드", `${fmtNum(rc.observation_count)}건`],
                   ["절감 권고", `${fmtNum(rc.recommendation_count)}건`],
@@ -918,11 +919,18 @@
               });
               tr.appendChild(createEl("td", "cell-strong cell-mono", String(rc.run_id || "").slice(0, 22)));
               tr.appendChild(createEl("td", "", `${rc.package_id || "cost-governance"} (${rc.venue || "local"})`));
-              tr.appendChild(createEl("td", "cell-mono", rc.scope_label || "—"));
+              tr.appendChild(createEl("td", "cell-mono", rc.scope_label || "-"));
               tr.appendChild(createEl("td", "cell-mono", `관측 ${fmtNum(rc.observation_count)} / 권고 ${fmtNum(rc.recommendation_count)}`));
               tr.appendChild(createEl("td", "cell-mono", timeKo));
               const tdSt = document.createElement("td");
-              tdSt.appendChild(createEl("span", `cs-badge ${isOk ? "tone-live" : ""}`.trim(), statusKo));
+              const stWrap = createEl("span", "ov-row-act-wrap");
+              stWrap.appendChild(createEl("span", `cs-badge ${isOk ? "tone-live" : ""}`.trim(), statusKo));
+              const cpBtn = createEl("button", "fdai-copy-chip", "복사");
+              cpBtn.type = "button";
+              cpBtn.setAttribute("data-ov-copy-text", `${rc.run_id || runItemId} | ${rc.scope_label || "전체"} | ${statusKo}`);
+              cpBtn.setAttribute("aria-label", `${rc.run_id || "실행 ID"} 요약 복사`);
+              stWrap.appendChild(cpBtn);
+              tdSt.appendChild(stWrap);
               tr.appendChild(tdSt);
               frag.appendChild(tr);
             });
@@ -1267,6 +1275,7 @@
             tr.tabIndex = 0;
             tr.setAttribute("data-row-tone", isT2 ? "human" : "live");
             tr.setAttribute("data-llm-tier", isT2 ? "T2" : "T1");
+            tr.setAttribute("data-fdai-nav-row", "1");
             const tdName = createEl("td", "cell-strong");
             const span = createEl("span", "ov-icon-row");
             const ico = createEl("img", "ov-az-ico");
@@ -1280,13 +1289,14 @@
             tdTier.appendChild(createEl("span", `cs-badge ${isT2 ? "tone-human" : "tone-live"}`, isT2 ? "T2 심층" : "T1 경량"));
 
             const tdAct = document.createElement("td");
-            tdAct.appendChild(makeDrawerButton("사용 내역", {
+            const actWrap = createEl("span", "ov-row-act-wrap");
+            actWrap.appendChild(makeDrawerButton("사용 내역", {
               title: `${m.model_key}: ${tierLabel}`,
               badge: isT2 ? "T2 심층" : "T1 경량",
               tone: isT2 ? "human" : "live",
               meta: `AI 모델 비용 · ${activeLlmRange} 실측 집계`,
               facts: ovFormatKv([
-                ["모델 배포", m.model_key || "—"],
+                ["모델 배포", m.model_key || "-"],
                 ["호출 계층", tierLabel],
                 ["호출 수", `${fmtNum(m.invocations)}회`],
                 ["입력 / 출력 토큰", `${fmtNum(m.prompt_tokens)} / ${fmtNum(m.completion_tokens)}`],
@@ -1303,6 +1313,12 @@
               href: ovBuildItemUrl("audit", mItemId),
               hrefLabel: "호출 감사 이력 열기 →",
             }));
+            const llmCpBtn = createEl("button", "fdai-copy-chip", "복사");
+            llmCpBtn.type = "button";
+            llmCpBtn.setAttribute("data-ov-copy-text", `${mItemId} | ${fmtNum(m.invocations)}회 | ${fmtUsd(m.cost_total_usd)}`);
+            llmCpBtn.setAttribute("aria-label", `${m.model_key || mItemId} 요약 복사`);
+            actWrap.appendChild(llmCpBtn);
+            tdAct.appendChild(actWrap);
             tr.append(
               tdName,
               tdTier,

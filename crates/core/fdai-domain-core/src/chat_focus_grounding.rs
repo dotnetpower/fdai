@@ -278,6 +278,66 @@ pub fn is_non_resource_concept_label(label: &str) -> bool {
         || low.starts_with("governance.policy-bundle")
         || low.ends_with("/evaluation-result")
         || low.ends_with("_evaluation_result")
+        || [
+            "human-in-the-loop",
+            "human in the loop",
+            "hil ",
+            " hil",
+            "hil_",
+            "hil-",
+            "approval",
+            "incident",
+            "alert",
+            "governance",
+            "framework",
+            "compliance",
+            "control",
+            "policy",
+            "rule",
+            "audit",
+            "ontology",
+            "graph",
+            "topology",
+            "broken_link",
+            "broken link",
+            "isolated_node",
+            "isolated node",
+            "connected_node",
+            "connected node",
+            "cost",
+            "billing",
+            "spend",
+            "finops",
+            "focus_cost",
+            "code_security",
+            "code-security",
+            "code_finding",
+            "code-finding",
+            "vulnerability",
+            "cve",
+            "snapshot",
+            "freshness",
+            "telemetry",
+            "metric",
+            "control_loop",
+            "control-loop",
+            "승인",
+            "결재",
+            "인시던트",
+            "경보",
+            "규칙",
+            "정책",
+            "거버넌스",
+            "감사",
+            "온톨로지",
+            "그래프",
+            "노드",
+            "링크",
+            "비용",
+            "과금",
+        ]
+        .iter()
+        .any(|needle| low.contains(needle))
 }
 
 fn extract_token_prefix(haystack: &str, prefixes: &[&str]) -> Option<String> {
@@ -652,7 +712,12 @@ mod tests {
         assert_eq!(sanitize_entity_kind("malicious_custom_kind"), "");
         assert!(is_non_resource_concept_label("opa/evaluation-result"));
         assert!(is_non_resource_concept_label("rego-policy"));
+        assert!(is_non_resource_concept_label("human-in-the-loop request"));
+        assert!(is_non_resource_concept_label("governance rule"));
+        assert!(is_non_resource_concept_label("audit log entry"));
+        assert!(is_non_resource_concept_label("ontology.graph"));
         assert!(!is_non_resource_concept_label("compute.vm"));
         assert!(!is_non_resource_concept_label("cache.redis"));
+        assert!(!is_non_resource_concept_label("cosmosdb"));
     }
 }
