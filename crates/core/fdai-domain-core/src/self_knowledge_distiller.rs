@@ -1228,12 +1228,15 @@ fn distill_system_knowledge_catalog(workspace_root: &Path) -> Vec<ProductKnowled
             .first()
             .cloned()
             .unwrap_or_else(|| format!("{title} ({kid})"));
-        let mut logic_steps = Vec::new();
+        let mut logic_steps_ko = Vec::new();
+        let mut logic_steps_en = Vec::new();
         for d in &designed {
-            logic_steps.push(format!("[설계 계약] {d}"));
+            logic_steps_ko.push(format!("[설계 계약] {d}"));
+            logic_steps_en.push(format!("[Design Contract] {d}"));
         }
         for i in &implemented {
-            logic_steps.push(format!("[현행 구현] {i}"));
+            logic_steps_ko.push(format!("[현행 구현] {i}"));
+            logic_steps_en.push(format!("[Current Implementation] {i}"));
         }
 
         let mut acronyms = extract_acronyms_from_text(title);
@@ -1265,8 +1268,8 @@ fn distill_system_knowledge_catalog(workspace_root: &Path) -> Vec<ProductKnowled
             one_line_summary_en: summary_en.clone(),
             core_definition_ko: core_ko,
             core_definition_en: designed.join(" "),
-            logic_steps_ko: logic_steps.clone(),
-            logic_steps_en: logic_steps,
+            logic_steps_ko,
+            logic_steps_en,
             grammar_facts_ko: Vec::new(),
             grammar_facts_en: Vec::new(),
             boundaries_ko: limitations.clone(),

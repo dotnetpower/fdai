@@ -485,7 +485,31 @@ pub fn parse_and_validate_question_form(
     let requested_concepts = extract_clean_string_vec(obj.get("requested_concepts"), 8);
     let mut matched_catalog_types = Vec::new();
     let mut absent_catalog_types = Vec::new();
+    let mut extra_locations_from_concepts: Vec<String> = Vec::new();
+    let mut extra_rgs_from_concepts: Vec<String> = Vec::new();
     for concept in &requested_concepts {
+        // Never treat an observed Azure location (e.g. `koreacentral`, `westus3`) or observed
+        // resource group (`rg-fdai-dev-wus3`) as an absent resource type!
+        if let Some(loc_match) = catalog
+            .observed_locations
+            .iter()
+            .find(|loc| loc.eq_ignore_ascii_case(concept))
+        {
+            if !extra_locations_from_concepts.iter().any(|x| x == loc_match) {
+                extra_locations_from_concepts.push(loc_match.clone());
+            }
+            continue;
+        }
+        if let Some(rg_match) = catalog
+            .observed_resource_groups
+            .iter()
+            .find(|rg| rg.eq_ignore_ascii_case(concept))
+        {
+            if !extra_rgs_from_concepts.iter().any(|x| x == rg_match) {
+                extra_rgs_from_concepts.push(rg_match.clone());
+            }
+            continue;
+        }
         if let Some((exact_ty, cnt)) = catalog
             .observed_resource_types
             .iter()
@@ -499,20 +523,50 @@ pub fn parse_and_validate_question_form(
                 absent_catalog_types.push(concept.clone());
             }
         } else {
-            // Also check substring match against observed canonical type names (e.g. "firewall" -> "network.firewall")
+            // Also check substring match against observed canonical type names (e.g. "firewall" -> "network.firewall"),
+            // while rejecting overly generic segments (`service`, `account`, `cluster`, `server`) that would conflate
+            // distinct Azure services (e.g. `SignalR Service` != `communication-service`).
             let c_low = concept.to_ascii_lowercase();
-            let sub_matches: Vec<String> = catalog
-                .observed_resource_types
-                .iter()
-                .filter(|(t, cnt)| {
-                    *cnt > 0
-                        && c_low.len() >= 3
-                        && t.to_ascii_lowercase()
-                            .split(|ch: char| ch == '.' || ch == '-' || ch == '_')
-                            .any(|seg| seg == c_low)
-                })
-                .map(|(t, _)| t.clone())
-                .collect();
+            let is_generic_seg = matches!(
+                c_low.as_str(),
+                "service"
+                    | "services"
+                    | "server"
+                    | "servers"
+                    | "account"
+                    | "accounts"
+                    | "resource"
+                    | "resources"
+                    | "cluster"
+                    | "clusters"
+                    | "instance"
+                    | "instances"
+                    | "group"
+                    | "groups"
+                    | "app"
+                    | "apps"
+                    | "store"
+                    | "data"
+                    | "azure"
+                    | "workspace"
+                    | "workspaces"
+            );
+            let sub_matches: Vec<String> = if is_generic_seg {
+                Vec::new()
+            } else {
+                catalog
+                    .observed_resource_types
+                    .iter()
+                    .filter(|(t, cnt)| {
+                        *cnt > 0
+                            && c_low.len() >= 3
+                            && t.to_ascii_lowercase()
+                                .split(|ch: char| ch == '.' || ch == '-' || ch == '_')
+                                .any(|seg| seg == c_low)
+                    })
+                    .map(|(t, _)| t.clone())
+                    .collect()
+            };
             if sub_matches.is_empty() {
                 if !absent_catalog_types.iter().any(|x| x == concept) {
                     absent_catalog_types.push(concept.clone());
@@ -523,6 +577,38 @@ pub fn parse_and_validate_question_form(
                         matched_catalog_types.push(m);
                     }
                 }
+            }
+        }
+    }
+
+    // Deterministic cross-service anti-conflation guard: prevent LLM from mapping an absent Azure
+    // service onto a superficially similar observed type (e.g. `SignalR Service` -> `communication-service`,
+    // `Cosmos DB` -> `postgresql-server`, `Service Fabric`/`ADX` -> `kubernetes-cluster`).
+    let norm_lc = format!(
+        "{} {}",
+        obj.get("normalized_question")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        requested_concepts.join(" ")
+    )
+    .to_ascii_lowercase();
+    for (service_kw, forbidden_conflated, canonical_absent, allowed_co_mention) in [
+        ("signalr", "communication-service", "azure-signalr-service", "communication"),
+        ("cosmos", "postgresql-server", "azure-cosmos-db", "postgres"),
+        ("service fabric", "kubernetes-cluster", "azure-service-fabric", "aks"),
+        ("data explorer", "kubernetes-cluster", "azure-data-explorer", "aks"),
+        ("kusto", "kubernetes-cluster", "azure-data-explorer", "aks"),
+        ("quantum", "ai-project", "azure-quantum", "foundry"),
+    ] {
+        if norm_lc.contains(service_kw) && !norm_lc.contains(allowed_co_mention) {
+            let before_len = matched_catalog_types.len();
+            matched_catalog_types.retain(|t| !t.eq_ignore_ascii_case(forbidden_conflated));
+            if matched_catalog_types.len() < before_len
+                && !absent_catalog_types
+                    .iter()
+                    .any(|x| x.to_ascii_lowercase().contains(service_kw))
+            {
+                absent_catalog_types.push(canonical_absent.to_string());
             }
         }
     }
@@ -540,7 +626,7 @@ pub fn parse_and_validate_question_form(
             })
             .collect();
 
-    let target_resource_groups: Vec<String> =
+    let mut target_resource_groups: Vec<String> =
         extract_clean_string_vec(obj.get("target_resource_groups"), 6)
             .into_iter()
             .filter_map(|cand| {
@@ -551,8 +637,13 @@ pub fn parse_and_validate_question_form(
                     .cloned()
             })
             .collect();
+    for rg in extra_rgs_from_concepts {
+        if !target_resource_groups.iter().any(|x| x.eq_ignore_ascii_case(&rg)) {
+            target_resource_groups.push(rg);
+        }
+    }
 
-    let target_locations: Vec<String> = extract_clean_string_vec(obj.get("target_locations"), 6)
+    let mut target_locations: Vec<String> = extract_clean_string_vec(obj.get("target_locations"), 6)
         .into_iter()
         .filter_map(|cand| {
             catalog
@@ -562,6 +653,11 @@ pub fn parse_and_validate_question_form(
                 .cloned()
         })
         .collect();
+    for loc in extra_locations_from_concepts {
+        if !target_locations.iter().any(|x| x.eq_ignore_ascii_case(&loc)) {
+            target_locations.push(loc);
+        }
+    }
 
     let target_name_fragments = extract_clean_string_vec(obj.get("target_name_fragments"), 6);
     let normalized_question: String = obj
@@ -603,6 +699,53 @@ pub fn parse_and_validate_question_form(
 /// disclosure (never refused, never disguised as observed fact).
 #[must_use]
 pub fn build_epistemic_prompt_contract(mode: EpistemicMode, snapshot_kst: &str) -> String {
+    build_epistemic_prompt_contract_localized(mode, snapshot_kst, false)
+}
+
+#[must_use]
+pub fn build_epistemic_prompt_contract_localized(
+    mode: EpistemicMode,
+    snapshot_kst: &str,
+    english: bool,
+) -> String {
+    if english {
+        return match mode {
+            EpistemicMode::VerifiedAbsence => format!(
+                "\n\n[EPISTEMIC CONTRACT: VERIFIED ABSENCE ({snapshot_kst})]\n\
+                 - Direct matches for the requested resource/concept are 0 in the measured ontology snapshot.\n\
+                 - Lead with a clear verdict in English that the requested resource/configuration is NOT observed (0 matches) in the current snapshot.\n\
+                 - Do NOT substitute unrelated resources (VMs, workers, AKS nodes) as matching answers.\n\
+                 - You may briefly note genuinely related observed resource types (only those explicitly listed in evidence) as architectural context."
+            ),
+            EpistemicMode::OntologyInference => format!(
+                "\n\n[EPISTEMIC CONTRACT: ONTOLOGY-GROUNDED INFERENCE ({snapshot_kst})]\n\
+                 - The operator explicitly asked for reasoning/cause/impact inference. DO NOT refuse to answer.\n\
+                 - Actively reason using ONLY the provided ontology resources, links, state transitions, rules, incidents, and audit history.\n\
+                 - Write 100% in English with three clearly labeled sections:\n\
+                   1) **Observed Facts**: exact measured entities, counts, states, and timestamps from evidence.\n\
+                   2) **Ontology-Grounded Inference**: explicitly state that this section is an inference derived from observed ontology evidence, and explain the reasoning chain step by step.\n\
+                   3) **Assumptions, Uncertainty & Verification Steps**: what cannot yet be proven with 100% certainty and what read-only check confirms it.\n\
+                 - NEVER fabricate resource IDs, numbers, or links, and NEVER output any Korean characters."
+            ),
+            EpistemicMode::OntologyForecast => format!(
+                "\n\n[EPISTEMIC CONTRACT: ONTOLOGY & TREND FORECAST ({snapshot_kst})]\n\
+                 - The operator explicitly asked for a forecast/prediction. DO NOT refuse to answer.\n\
+                 - Actively forecast likely risks, bottlenecks, or operational trends grounded strictly in observed ontology topology, resource states, rules, and incidents.\n\
+                 - Write 100% in English with three clearly labeled sections:\n\
+                   1) **Measured Baseline**: exact current counts, states, and trends from evidence.\n\
+                   2) **Ontology & Trend Forecast**: explicitly state that this section is a projection based on current observations and trends (not a guaranteed future fact), and present concrete scenarios.\n\
+                   3) **Assumptions, Risk Factors & Read-Only Pre-Checks**: assumptions, missing telemetry axes if any, and safe verification steps.\n\
+                 - NEVER invent unmeasured numbers (never replace unmeasured cost/metrics with 0) or non-existent resource IDs, and NEVER output any Korean characters."
+            ),
+            EpistemicMode::ObservedFact => format!(
+                "\n\n[EPISTEMIC CONTRACT: OBSERVED FACT ({snapshot_kst})]\n\
+                 - Answer strictly in English from the provided evidence. Every resource ID, count, state, and timestamp MUST match the evidence.\n\
+                 - If a requested metric axis is unmeasured (e.g. cost export = 0 or live telemetry not collected), state it is unmeasured and never substitute 0.\n\
+                 - Do not fabricate resource IDs, cite unrelated resources, or output any Korean characters."
+            ),
+            _ => String::new(),
+        };
+    }
     match mode {
         EpistemicMode::VerifiedAbsence => format!(
             "\n\n[EPISTEMIC CONTRACT: VERIFIED ABSENCE ({snapshot_kst})]\n\
@@ -1240,7 +1383,10 @@ pub fn detect_epistemic_request_fallback(prompt: &str) -> Option<EpistemicMode> 
     }
     let inference_markers = [
         "추론", "원인", "왜 ", "이유", "영향 범위", "파급", "장애가 나면", "죽으면", "연쇄",
+        "괜찮을까", "괜찮은 상태", "해도 될까", "나을까", "몇 점", "시한폭탄", "먼저 손봐야",
+        "퇴근해도", "우선순위 추천", "제일 먼저 검토", "주의사항", "온보딩",
         "infer", "root cause", "why did", "why is", "blast radius", "impact if",
+        "is it safe to", "should i fix", "most urgent", "before going home",
     ];
     if inference_markers.iter().any(|m| prompt.contains(m) || lc.contains(m)) {
         return Some(EpistemicMode::OntologyInference);

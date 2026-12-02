@@ -304,17 +304,19 @@ pub fn convert_dubeolsik_en_to_ko(token: &str) -> Option<String> {
         return None;
     }
     let low = t.to_ascii_lowercase();
-    // Never touch common English tech words or ordinary English words
+    // Never touch common English tech words, ordinary English words, or PascalCase/CamelCase
+    // cloud/product proper nouns (e.g. `SignalR`, `KeyVault`, `CosmosDB`, `OpenAI`, `ServiceBus`).
     if EN_KNOWN_WORDS.contains(&low.as_str()) {
         return None;
     }
-    // Heuristic: real English words almost always contain a/e/i/o/u/y in plausible positions
-    // and never have weird mixed-case like `flthTM` or consonant clusters like `qkdghkqur` / `tkrwp` / `dlsdlejsxm`.
+    let starts_upper = t.as_bytes().first().is_some_and(u8::is_ascii_uppercase);
     let has_mixed_upper = t.bytes().skip(1).any(|b| b.is_ascii_uppercase())
         && t.bytes().any(|b| b.is_ascii_lowercase());
-    let has_english_vowel = low
+    let vowel_count = low
         .bytes()
-        .any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'));
+        .filter(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
+        .count();
+    let has_english_vowel = vowel_count > 0;
     let max_consonant_run = {
         let mut best = 0usize;
         let mut cur = 0usize;
@@ -328,7 +330,9 @@ pub fn convert_dubeolsik_en_to_ko(token: &str) -> Option<String> {
         }
         best
     };
-    if !has_mixed_upper && has_english_vowel && max_consonant_run < 4 {
+    if (!has_mixed_upper && has_english_vowel && max_consonant_run < 4)
+        || (starts_upper && vowel_count >= 2 && max_consonant_run < 4)
+    {
         return None;
     }
     let jamos: Vec<char> = t.chars().filter_map(dubeolsik_key_to_jamo).collect();
@@ -343,7 +347,23 @@ pub fn convert_dubeolsik_en_to_ko(token: &str) -> Option<String> {
     let has_orphan_jamo = composed
         .chars()
         .any(|c| (0x3131..=0x3163).contains(&(c as u32)));
-    if syl_count >= 2 && !has_orphan_jamo {
+    if syl_count < 2 || has_orphan_jamo {
+        return None;
+    }
+    // Only accept Dubeolsik EN->KO conversion when the decoded Hangul matches a recognizable
+    // Korean operational/common term (never emit nonsense syllables like `SignalR` -> `냐후믺`).
+    let is_recognized_ko = KO_CANONICAL_TERMS
+        .iter()
+        .chain(KO_KNOWN_SAFE_WORDS.iter())
+        .any(|term| composed == *term || composed.starts_with(term))
+        || match_ko_canonical_jamo(&composed).is_some()
+        || [
+            "삭제", "제거", "재시작", "재부팅", "중지", "시작", "안녕", "알려", "보여", "누구",
+            "어디", "언제", "얼마", "뭐야", "있어", "없어",
+        ]
+        .iter()
+        .any(|w| composed.contains(w));
+    if is_recognized_ko {
         Some(composed)
     } else {
         None
@@ -441,6 +461,9 @@ const KO_KNOWN_SAFE_WORDS: &[&str] = &[
     "복구", "대응", "우선", "심각", "치명", "높음", "보통", "낮음", "최근", "현재", "전체",
     "특정", "대상", "범위", "경계", "원칙", "절차", "기준", "항목", "건수", "개수", "연쇄",
     "가능성", "미측정", "미수집", "신선도", "무결성", "시각화", "토폴로지", "인프라",
+    "이외", "이외에", "제외", "외에", "계정", "사용자", "관리자", "소유자", "역할", "주체",
+    "구성원", "멤버", "예산", "청구", "과금", "소진", "요금", "단가", "지출", "할인", "계약",
+    "누가", "누구", "어디", "언제", "무엇", "어느", "어떤",
 ];
 
 const EN_CANONICAL_TERMS: &[&str] = &[
@@ -484,7 +507,8 @@ fn split_punct(tok: &str) -> (&str, &str, &str) {
 }
 
 fn match_ko_canonical_jamo(stem: &str) -> Option<&'static str> {
-    if stem.chars().count() < 2 {
+    let stem_syllables = stem.chars().count();
+    if stem_syllables < 2 {
         return None;
     }
     let stem_jamo = decompose_hangul_jamo(stem);
@@ -496,8 +520,16 @@ fn match_ko_canonical_jamo(stem: &str) -> Option<&'static str> {
     if KO_CANONICAL_TERMS.contains(&stem) || KO_KNOWN_SAFE_WORDS.contains(&stem) {
         return None;
     }
+    let stem_first_char = stem.chars().next();
     let mut best: Option<(&'static str, usize)> = None;
     for &cand in KO_CANONICAL_TERMS {
+        if stem_syllables == 2 {
+            // For 2-syllable Korean words, require identical first syllable and never fuzzy-rewrite
+            // common pronouns like "나는" (blocks false positives such as 동료->종료, 나눈->나는, 이외->예외).
+            if cand == "나는" || cand == "내가" || cand.chars().next() != stem_first_char {
+                continue;
+            }
+        }
         let cand_jamo = decompose_hangul_jamo(cand);
         let cand_len = cand_jamo.chars().count();
         let max_len = stem_jamo_len.max(cand_len);
@@ -750,6 +782,13 @@ mod tests {
             "안녕하세요 반갑습니다",
             "현재 리소스 현황 요약해 줘",
             "방화벽이 구성되어 있나?",
+            "구독에 admin 이외에 어떤 사용자 계정이 있어?",
+            "구독에서 누가 Owner 권한을 갖고 있어?",
+            "우리 팀 동료 누구누구 있는지 알고 있어?",
+            "지금 내가 너랑 나눈 채팅 대화 기록을 다른 운영자도 볼 수 있어?",
+            "리소스 그룹별 이번 달 월간 예산 소진율(%)을 표로 알려줘",
+            "운영 중인 Azure SignalR Service 인스턴스 목록 보여줘",
+            "Azure KeyVault와 CosmosDB와 OpenAI와 ServiceBus 상태 확인",
             "check spring script string strict cluster status",
         ] {
             let r = normalize_operator_prompt_typos(clean);

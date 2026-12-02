@@ -190,7 +190,7 @@
         <header class="adv-drawer-head">
           <div class="adv-drawer-head-top">
             <div class="adv-drawer-badges" id="advSharedDrawerBadges"></div>
-            <button type="button" class="cs-btn cs-btn-sm adv-drawer-close-btn" id="advSharedCloseBtn" aria-label="상세 드로어 닫기">닫기 (Esc)</button>
+            <button type="button" class="cs-btn cs-btn-sm adv-drawer-close-btn" id="advSharedCloseBtn" aria-label="상세 패널 닫기">닫기 (Esc)</button>
           </div>
           <div class="adv-drawer-title-block">
             <h2 id="advSharedDrawerTitle">권장사항 상세</h2>

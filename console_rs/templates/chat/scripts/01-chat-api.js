@@ -76,10 +76,13 @@
       return String(raw)
         .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
         .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
+        .replace(/\b(Basic\s+)[A-Za-z0-9+/=]{8,}/gi, "$1[REDACTED]")
+        .replace(/\bDefaultEndpointsProtocol=https?;[^\s"']*AccountKey=[^;\s"']+/gi, "DefaultEndpointsProtocol=https;AccountKey=[REDACTED]")
         .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
-        .replace(/\b(?:ghp_|github_pat_|glpat-|sk-)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]")
+        .replace(/\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?):\/\/([^:\s/@]+):([^@\s/]+)@/gi, "$1:[REDACTED]@")
+        .replace(/\b(?:ghp_|gho_|ghu_|ghs_|github_pat_|glpat-|sk-|xox[baprs]-|AIza)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]")
         .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]")
-        .replace(/\b(AccountKey|SharedAccessKey|password|passwd|api_key|apikey|client_secret|access_token|refresh_token|token|secret|sig)=([^;\s&"']+)/gi, "$1=[REDACTED]")
+        .replace(/([?&;\s]|^)(AccountKey|SharedAccessKey|password|passwd|api_key|apikey|client_secret|access_token|refresh_token|token|secret|sig)=([^;\s&"']+)/gi, "$1$2=[REDACTED]")
         .replace(/\b(x-api-key|authorization)\s*:\s*([^\r\n;]+)/gi, "$1: [REDACTED]");
     }
 
@@ -679,7 +682,7 @@
             return;
           }
           try {
-            await navigator.clipboard.writeText(md);
+            await navigator.clipboard.writeText(redactSecretsClient(md));
             showMicroToast(chatT("표를 마크다운으로 복사했습니다", "Copied table as Markdown"));
           } catch (_e) {
             showMicroToast(chatT("표를 복사하지 못했습니다", "Could not copy table"));
@@ -859,7 +862,7 @@
             if (!md) return;
             try {
               if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-                await navigator.clipboard.writeText(md);
+                await navigator.clipboard.writeText(redactSecretsClient(md));
                 mdBtn.classList.add("is-copied");
                 mdBtn.textContent = chatT("✓ 복사됨", "✓ Copied");
                 window.fdaiAnnounce?.(chatT("답변 마크다운을 클립보드에 복사했습니다.", "Reply Markdown copied to clipboard."));
@@ -2121,13 +2124,45 @@
       }
     }
 
+    function abortActiveStreamSafely(reason) {
+      if (state.abortController) {
+        try {
+          state.abortController.abort(reason || "aborted");
+        } catch (_e) {
+          /* ignore already-aborted controller */
+        }
+        state.abortController = null;
+      }
+      state.streaming = false;
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("pagehide", () => {
+        abortActiveStreamSafely("pagehide");
+      });
+    }
+
     function fetchJsonDedup(url, opts) {
       const o = opts || {};
       if (!o.signal && window.fdaiV4Live && typeof window.fdaiV4Live.fetchJsonSafe === "function") {
         return window.fdaiV4Live.fetchJsonSafe(url, { force: Boolean(o.force) }).catch(() => null);
       }
-      return fetch(url, { headers: { Accept: "application/json" }, signal: o.signal })
-        .then((r) => (r.ok ? r.json() : null));
+      const ownedCtrl = !o.signal && typeof AbortController === "function" ? new AbortController() : null;
+      const timerId = ownedCtrl
+        ? setTimeout(() => {
+            try {
+              ownedCtrl.abort("timeout");
+            } catch (_e) {
+              /* ignore */
+            }
+          }, Math.max(1000, Number(o.timeoutMs) || 15000))
+        : 0;
+      const signal = o.signal || (ownedCtrl ? ownedCtrl.signal : undefined);
+      return fetch(url, { headers: { Accept: "application/json" }, signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .finally(() => {
+          if (timerId) clearTimeout(timerId);
+        });
     }
 
     function scheduleScrollToBottom(force) {

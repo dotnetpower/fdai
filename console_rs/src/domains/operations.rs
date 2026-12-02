@@ -143,6 +143,10 @@ pub fn router() -> Router<AppState> {
             get(api_cs_framework_scorecard),
         )
         .route(
+            "/api/v4/operations/code-security/attack-paths",
+            get(api_cs_attack_paths),
+        )
+        .route(
             "/api/v4/operations/code-security/compliance-summary",
             get(api_cs_compliance_summary),
         )
@@ -2598,6 +2602,18 @@ async fn api_cs_framework_scorecard() -> Response {
             "panel": "code-security",
             "observed_unix_ms": now_unix_ms(),
             "data": cs_ent::security_framework_scorecard_json()
+        }),
+    )
+}
+
+async fn api_cs_attack_paths() -> Response {
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "observed_unix_ms": now_unix_ms(),
+            "data": cs_ent::code_to_cloud_attack_paths_json()
         }),
     )
 }

@@ -8,6 +8,27 @@
   <style>
 /* @include: chat/style.css */
   </style>
+  <style data-fdai-block="fdai-top-level-panels">
+/* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
+.fdai-close-icon { display: block; flex: 0 0 auto; pointer-events: none; }
+#evAuditDrawerClose, #delibDrawerCloseBtn, #incCreateCloseBtn {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; padding: 0;
+}
+#evAuditDrawer .aud-drawer-head-top { flex-wrap: wrap; row-gap: 8px; }
+#evAuditDrawer .aud-drawer-head-top > .toolbar-inline { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; min-width: 0; margin-left: auto; }
+@media (max-width: 480px) {
+  .drawer-head:not(.adv-drawer-head) { align-items: flex-start; gap: 8px; }
+  .drawer-head:not(.adv-drawer-head) > :first-child { flex: 1 1 0; min-width: 0; }
+  .drawer-head .drawer-title, .drawer-head .drawer-meta { overflow-wrap: anywhere; }
+  #evAuditDrawer .aud-drawer-head-top > .toolbar-inline { flex: 1 1 100%; }
+  .aud-drawer-title, .aud-drawer-meta { overflow-wrap: anywhere; }
+  .delib-drawer-top, .ops-modal-head { flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+  .delib-drawer-title-wrap, .ops-modal-head > :first-child { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .delib-drawer-tabs { flex-wrap: wrap; }
+  #evAuditDrawerClose, #delibDrawerCloseBtn, #incCreateCloseBtn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+}
+/* </fdai-top-level-panels> */
+  </style>
 </head>
 <body data-domain="chat" data-domain-label="AI 채팅" data-open-chat-default="false">
   <div id="fdaiShellRoot" class="console-app">
@@ -458,14 +479,14 @@
           <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
           <p id="fdaiDrawerMeta" class="drawer-meta"></p>
         </div>
-        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기">
+        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
         </button>
       </div>
       <div class="drawer-body" id="fdaiDrawerBody"></div>
       <div class="drawer-foot">
         <a class="cs-btn cs-btn-accent" id="fdaiDrawerDeepLink" href="/overview/dashboard" hidden>원본 화면에서 보기 →</a>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss">닫기</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>

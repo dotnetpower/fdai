@@ -85,6 +85,35 @@ pub struct K8sWorkloadPostureReport {
 #[must_use]
 pub fn is_k8s_workload_prompt(prompt: &str) -> bool {
     let low = prompt.to_ascii_lowercase();
+    let explicit_aks_k8s = low.contains("aks")
+        || low.contains("k8s")
+        || low.contains("kubernetes")
+        || prompt.contains("쿠버네티스")
+        || prompt.contains("에이케이에스");
+    // Never trigger AKS/K8s workload probes on non-K8s Azure/cloud services (ACR, Service Fabric,
+    // ADX/Kusto, SignalR, OpenShift, AWS EKS, GCP GKE, Chaos Studio) unless AKS/K8s is explicitly asked.
+    let non_aks_service = [
+        "service fabric",
+        "data explorer",
+        "kusto",
+        "signalr",
+        "container registry",
+        "openshift",
+        "chaos studio",
+        "aws ",
+        "eks",
+        "gcp ",
+        "gke",
+        "cloud run",
+        "cosmos",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
+        || prompt.contains("레지스트리")
+        || low.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "acr");
+    if non_aks_service && !explicit_aks_k8s {
+        return false;
+    }
     let en_hits = [
         "aks",
         "k8s",
@@ -95,7 +124,6 @@ pub fn is_k8s_workload_prompt(prompt: &str) -> bool {
         "statefulset",
         "daemonset",
         "namespace",
-        "container",
         "crashloop",
         "oomkill",
         "imagepull",
@@ -115,9 +143,7 @@ pub fn is_k8s_workload_prompt(prompt: &str) -> bool {
         "디플로이먼트",
         "네임스페이스",
         "쿠버네티스",
-        "클러스터",
-        "컨테이너",
-        "워크로드",
+        "에이케이에스",
         "주문서비스",
         "주문 서비스",
         "상품서비스",
@@ -128,7 +154,17 @@ pub fn is_k8s_workload_prompt(prompt: &str) -> bool {
         "장바구니",
         "스토어",
     ];
-    ko_hits.iter().any(|k| prompt.contains(k))
+    if ko_hits.iter().any(|k| prompt.contains(k)) {
+        return true;
+    }
+    // Generic `클러스터` / `컨테이너` / `워크로드` only trigger K8s when not paired with container-app/registry/other clusters
+    if (prompt.contains("클러스터") || prompt.contains("워크로드"))
+        && !low.contains("container app")
+        && !prompt.contains("컨테이너 앱")
+    {
+        return true;
+    }
+    false
 }
 
 /// Extract normalized service/workload search tokens from Korean or English prompts.

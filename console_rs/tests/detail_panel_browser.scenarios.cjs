@@ -301,6 +301,110 @@ async function run(harness) {
       await shot(page, `route-${route.split("/")[1]}`);
       await context.close();
     }
+
+    // 5. Sidebar: keyboard open moves focus in, Escape returns it, subtab-only panels are listed.
+    {
+      const { context, page, errors } = await newPage({ width: 1440, height: 900 });
+      await page.goto(`${origin}/operations/incidents`, { waitUntil: "load" });
+      await page.waitForTimeout(600);
+      const RAIL = '#fdaiRail [data-rail-domain="operations"]';
+      const state = () => page.evaluate((q) => {
+        const btn = document.querySelector(q);
+        const exp = document.getElementById("fdaiExplorer");
+        const act = document.activeElement;
+        return {
+          expanded: btn ? btn.getAttribute("aria-expanded") : null,
+          controls: btn ? btn.getAttribute("aria-controls") : null,
+          open: Boolean(exp && !exp.hidden),
+          focusInExplorer: Boolean(exp && act && exp.contains(act)),
+          focusOnRail: act === btn,
+          children: exp ? Array.from(exp.querySelectorAll(".explorer-link.is-child"), (a) => a.getAttribute("data-exp-panel")) : [],
+          childHrefs: exp ? Array.from(exp.querySelectorAll(".explorer-link.is-child"), (a) => a.getAttribute("href")) : [],
+          current: exp ? Array.from(exp.querySelectorAll('[aria-current="page"]'), (a) => a.getAttribute("data-exp-panel")) : [],
+        };
+      }, RAIL);
+      const before = await state();
+      await page.focus(RAIL);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      const opened = await state();
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(300);
+      const closed = await state();
+      await page.click(RAIL);
+      await page.waitForTimeout(300);
+      const byMouse = await state();
+      measures.sidebar = { before, opened, closed, byMouse, errors: errors.slice(0, 3) };
+      check("sidebar: rail button exposes a collapsed popup", before.expanded === "false" && before.controls === "fdaiExplorer", before);
+      check("sidebar: keyboard open expands and moves focus into the menu", opened.open && opened.expanded === "true" && opened.focusInExplorer, opened);
+      check("sidebar: subtab-only panels are listed with links", opened.children.length >= 1 && opened.childHrefs.every((h) => typeof h === "string" && h.startsWith("/operations/")), opened.children);
+      check("sidebar: exactly the open panel is aria-current page", opened.current.join(",") === "incidents", opened.current);
+      check("sidebar: Escape collapses and returns focus to the rail button", !closed.open && closed.expanded === "false" && closed.focusOnRail, closed);
+      check("sidebar: pointer open keeps focus on the rail button", byMouse.open && byMouse.expanded === "true" && !byMouse.focusInExplorer, byMouse);
+      check("sidebar: no page error", errors.length === 0, errors.slice(0, 3));
+      await shot(page, "sidebar-desktop");
+      await context.close();
+    }
+
+    // 6. Narrow viewport: sidebar touch targets.
+    {
+      const { context, page, errors } = await newPage({ width: 390, height: 844 });
+      await page.goto(`${origin}/operations/incidents`, { waitUntil: "load" });
+      await page.waitForTimeout(600);
+      const touch = await page.evaluate(() => {
+        const box = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+        const vis = (el) => Boolean(el && el.getClientRects().length);
+        const rail = Array.from(document.querySelectorAll("#fdaiRail .rail-btn")).filter(vis);
+        const opener = rail.find((b) => b.hasAttribute("data-rail-domain"));
+        if (opener) opener.click();
+        const exp = document.getElementById("fdaiExplorer");
+        const links = exp ? Array.from(exp.querySelectorAll(".explorer-link, .explorer-more-btn, .icon-btn")).filter(vis) : [];
+        return { rail: rail.map(box), links: links.map(box), docOverflowX: document.documentElement.scrollWidth - innerWidth };
+      });
+      measures.touch = touch;
+      // The rail may be hidden on a narrow viewport; sizes are asserted for whatever is rendered.
+      check("w390: rendered rail buttons are at least 44px", touch.rail.every(([w, h]) => w >= 44 && h >= 44), touch.rail);
+      check("w390: rendered explorer links and controls are at least 44px tall", touch.links.every(([, h]) => h >= 44), touch.links);
+      check("w390: sidebar causes no horizontal overflow", touch.docOverflowX <= 0, touch.docOverflowX);
+      check("w390 sidebar: no page error", errors.length === 0, errors.slice(0, 3));
+      await shot(page, "sidebar-390");
+      await context.close();
+    }
+    // 7. Floating drawer anatomy on a narrow viewport.
+    {
+      const { context, page, errors } = await newPage({ width: 390, height: 844 });
+      await page.goto(`${origin}/operations/incidents`, { waitUntil: "load" });
+      await page.waitForTimeout(600);
+      const float = await page.evaluate(() => {
+        if (typeof window.fdaiOpenFloatingDrawer !== "function") return null;
+        window.fdaiOpenFloatingDrawer({ title: "T", meta: "m", body: "b", footerLinks: [{ href: "/operations/incidents?item=i-1", label: "A" }, { href: "javascript:alert(1)", label: "X" }, { href: "/governance/rules", label: "B" }] });
+        const vis = (el) => Boolean(el && el.getClientRects().length);
+        const act = document.getElementById("fdaiFloatDrawerActions");
+        const foot = document.getElementById("fdaiFloatDrawerFoot");
+        const top = (el) => (vis(el) ? el.getBoundingClientRect().top : -1);
+        const links = act ? Array.from(act.querySelectorAll("a")).filter(vis) : [];
+        return {
+          order: [top(document.getElementById("fdaiFloatDrawerBody")), top(act), top(foot)],
+          hrefs: links.map((a) => a.getAttribute("href")),
+          accents: links.filter((a) => a.classList.contains("cs-btn-accent")).length,
+          linkHeights: links.map((a) => Math.round(a.getBoundingClientRect().height)),
+          footIds: foot ? Array.from(foot.querySelectorAll("button, a")).filter(vis).map((el) => el.id) : [],
+          footAccents: foot ? foot.querySelectorAll(".cs-btn-accent").length : -1,
+          copyHidden: (document.getElementById("fdaiFloatDrawerCopyLink") || {}).hidden,
+          overflowX: document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+      measures.float = float;
+      const f = float || { order: [-1, -1, -1], hrefs: [], linkHeights: [], footIds: [] };
+      check("float: body, next actions and foot render in order", f.order[0] >= 0 && f.order[0] < f.order[1] && f.order[1] < f.order[2], float);
+      check("float: unsafe link dropped, deep link kept, one primary", f.hrefs.join("|") === "/operations/incidents?item=i-1|/governance/rules" && f.accents === 1, float);
+      check("float: footer keeps only ask-chat and close without a second accent", f.footIds.join(",") === "fdaiFloatDrawerAsk,fdaiFloatDrawerDismiss" && f.footAccents === 0, float);
+      check("float: action links are 44px touch targets without overflow", f.linkHeights.length === 2 && f.linkHeights.every((h) => h >= 44) && f.overflowX <= 0, float);
+      check("float: no copy tool without a deep-linkable item", f.copyHidden === true, float);
+      check("float: no page error", errors.length === 0, errors.slice(0, 3));
+      await shot(page, "float-390");
+      await context.close();
+    }
   } catch (err) {
     check("scenario run completed", false, String(err && err.stack ? err.stack : err).slice(0, 600));
   } finally {

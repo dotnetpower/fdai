@@ -9,6 +9,27 @@
 /* @include: operations/style.css */
 /* @include: components/code-security-workbench.css */
   </style>
+  <style data-fdai-block="fdai-top-level-panels">
+/* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
+.fdai-close-icon { display: block; flex: 0 0 auto; pointer-events: none; }
+#evAuditDrawerClose, #delibDrawerCloseBtn, #incCreateCloseBtn {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; padding: 0;
+}
+#evAuditDrawer .aud-drawer-head-top { flex-wrap: wrap; row-gap: 8px; }
+#evAuditDrawer .aud-drawer-head-top > .toolbar-inline { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; min-width: 0; margin-left: auto; }
+@media (max-width: 480px) {
+  .drawer-head:not(.adv-drawer-head) { align-items: flex-start; gap: 8px; }
+  .drawer-head:not(.adv-drawer-head) > :first-child { flex: 1 1 0; min-width: 0; }
+  .drawer-head .drawer-title, .drawer-head .drawer-meta { overflow-wrap: anywhere; }
+  #evAuditDrawer .aud-drawer-head-top > .toolbar-inline { flex: 1 1 100%; }
+  .aud-drawer-title, .aud-drawer-meta { overflow-wrap: anywhere; }
+  .delib-drawer-top, .ops-modal-head { flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+  .delib-drawer-title-wrap, .ops-modal-head > :first-child { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .delib-drawer-tabs { flex-wrap: wrap; }
+  #evAuditDrawerClose, #delibDrawerCloseBtn, #incCreateCloseBtn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+}
+/* </fdai-top-level-panels> */
+  </style>
 </head>
 <body data-domain="operations" data-domain-label="운영" data-open-chat-default="false">
   <div id="fdaiShellRoot" class="console-app">
@@ -207,7 +228,7 @@
           <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
           <p id="fdaiDrawerMeta" class="drawer-meta"></p>
         </div>
-        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기">
+        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
         </button>
       </div>
@@ -217,7 +238,7 @@
       </div>
       <div class="drawer-foot">
         <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat">이 항목 채팅으로 질문</button>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss">닫기</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>
@@ -814,6 +835,100 @@
   </script>
   <script>
 /* @include: operations/scripts/b2-01-main.js */
+  </script>
+  <script data-fdai-block="fdai-top-level-panels-script">
+/* <fdai-top-level-panels-script> Audit, deliberation and incident surfaces: SVG close icon, focus trap, focus return. */
+(function () {
+  "use strict";
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var LABEL = "상세 패널 닫기";
+  var FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
+  var SURFACES = [
+    { root: "evAuditDrawer", close: "evAuditDrawerClose", label: LABEL },
+    { root: "delibDrawerBackdrop", dialog: "delibDrawerPanel", close: "delibDrawerCloseBtn", label: LABEL },
+    { root: "incCreateModal", close: "incCreateCloseBtn", label: "" }
+  ].map(function (s) {
+    var root = document.getElementById(s.root);
+    if (!root) return null;
+    var dialog = (s.dialog && document.getElementById(s.dialog)) || root.querySelector('[role="dialog"]') || root;
+    return { root: root, dialog: dialog, close: document.getElementById(s.close), label: s.label, open: false, opener: null };
+  }).filter(Boolean);
+  if (!SURFACES.length) return;
+  var lastOutside = null;
+  function inside(node) { return SURFACES.some(function (s) { return s.root.contains(node); }); }
+  function isOpen(s) { return !s.root.hidden && s.root.getAttribute("aria-hidden") !== "true" && s.root.getClientRects().length > 0; }
+  function closeIcon() {
+    var svg = document.createElementNS(SVG_NS, "svg");
+    [["class", "fdai-close-icon"], ["width", "14"], ["height", "14"], ["viewBox", "0 0 14 14"], ["fill", "none"], ["stroke", "currentColor"],
+      ["stroke-width", "1.6"], ["stroke-linecap", "round"], ["aria-hidden", "true"], ["focusable", "false"]].forEach(function (a) { svg.setAttribute(a[0], a[1]); });
+    var path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", "M3 3l8 8M11 3l-8 8");
+    svg.appendChild(path);
+    return svg;
+  }
+  function dressClose(s) {
+    var btn = s.close;
+    if (!btn) return;
+    if (!btn.querySelector("svg")) {
+      while (btn.firstChild) btn.removeChild(btn.firstChild);
+      btn.appendChild(closeIcon());
+    }
+    if (s.label) btn.setAttribute("aria-label", s.label);
+    if (!btn.getAttribute("data-ut-title")) btn.setAttribute("data-ut-title", btn.getAttribute("aria-label") || LABEL);
+    if (!btn.getAttribute("data-ut-body")) btn.setAttribute("data-ut-body", "패널을 닫고 이전 화면으로 돌아갑니다 (Esc).");
+  }
+  function focusables(s) {
+    return Array.prototype.filter.call(s.dialog.querySelectorAll(FOCUSABLE), function (el) { return el.getClientRects().length > 0; });
+  }
+  function sync(s) {
+    var now = isOpen(s);
+    if (now === s.open) return;
+    s.open = now;
+    var active = document.activeElement;
+    if (now) {
+      s.opener = active && active !== document.body && !inside(active) ? active : lastOutside;
+      if (!s.dialog.contains(active)) {
+        var target = s.close || focusables(s)[0];
+        if (target) target.focus({ preventScroll: true });
+      }
+    } else {
+      var op = s.opener;
+      s.opener = null;
+      if (op && !op.isConnected && op.id) op = document.getElementById(op.id);
+      if (op && op.isConnected && (!active || active === document.body || s.root.contains(active))) op.focus({ preventScroll: true });
+    }
+  }
+  function syncAll() { SURFACES.forEach(sync); }
+  function remember(ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest(FOCUSABLE) : null;
+    if (el && !inside(el)) lastOutside = el;
+  }
+  document.addEventListener("focusin", remember, true);
+  document.addEventListener("pointerdown", remember, true);
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Tab") return;
+    syncAll();
+    var s = SURFACES.filter(function (x) { return x.open && x.dialog.getAttribute("aria-modal") === "true"; }).pop();
+    if (!s) return;
+    var active = document.activeElement;
+    var other = active && active.closest ? active.closest('[role="dialog"][aria-modal="true"]') : null;
+    if (other && other !== s.dialog && !s.dialog.contains(other)) return;
+    var list = focusables(s);
+    var first = list[0];
+    var last = list[list.length - 1];
+    if (!first) { ev.preventDefault(); return; }
+    if (!s.dialog.contains(active)) { ev.preventDefault(); first.focus(); }
+    else if (ev.shiftKey && active === first) { ev.preventDefault(); last.focus(); }
+    else if (!ev.shiftKey && active === last) { ev.preventDefault(); first.focus(); }
+  }, true);
+  var observer = new MutationObserver(syncAll);
+  SURFACES.forEach(function (s) {
+    dressClose(s);
+    observer.observe(s.root, { attributes: true, attributeFilter: ["hidden", "aria-hidden", "class", "style"] });
+    sync(s);
+  });
+})();
+/* </fdai-top-level-panels-script> */
   </script>
 </body>
 </html>

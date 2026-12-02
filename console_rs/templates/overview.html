@@ -8,6 +8,27 @@
   <style>
 /* @include: overview/style.css */
   </style>
+  <style data-fdai-block="fdai-top-level-panels">
+/* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
+.fdai-close-icon { display: block; flex: 0 0 auto; pointer-events: none; }
+#evAuditDrawerClose, #delibDrawerCloseBtn, #incCreateCloseBtn {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; padding: 0;
+}
+#evAuditDrawer .aud-drawer-head-top { flex-wrap: wrap; row-gap: 8px; }
+#evAuditDrawer .aud-drawer-head-top > .toolbar-inline { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; min-width: 0; margin-left: auto; }
+@media (max-width: 480px) {
+  .drawer-head:not(.adv-drawer-head) { align-items: flex-start; gap: 8px; }
+  .drawer-head:not(.adv-drawer-head) > :first-child { flex: 1 1 0; min-width: 0; }
+  .drawer-head .drawer-title, .drawer-head .drawer-meta { overflow-wrap: anywhere; }
+  #evAuditDrawer .aud-drawer-head-top > .toolbar-inline { flex: 1 1 100%; }
+  .aud-drawer-title, .aud-drawer-meta { overflow-wrap: anywhere; }
+  .delib-drawer-top, .ops-modal-head { flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+  .delib-drawer-title-wrap, .ops-modal-head > :first-child { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .delib-drawer-tabs { flex-wrap: wrap; }
+  #evAuditDrawerClose, #delibDrawerCloseBtn, #incCreateCloseBtn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+}
+/* </fdai-top-level-panels> */
+  </style>
 </head>
 <body data-domain="overview" data-domain-label="전체 현황" data-open-chat-default="false">
   <div id="fdaiShellRoot" class="console-app">

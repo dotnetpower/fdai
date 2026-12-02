@@ -146,7 +146,7 @@ pub fn parse_t0_opa_eval_reason(raw: &str) -> T0OpaEvalSummary {
 
     for part in token_slice.split(',') {
         // Strip trailing Korean/English prose if separated by whitespace after the last number
-        let p = part.trim().split_whitespace().next().unwrap_or("");
+        let p = part.split_whitespace().next().unwrap_or("");
         if let Some(v) = p.strip_prefix("resources=") {
             if let Ok(n) = v.parse::<u64>() {
                 resources_evaluated = n;
@@ -335,9 +335,69 @@ pub fn is_non_resource_concept_label(label: &str) -> bool {
             "링크",
             "비용",
             "과금",
+            "user account",
+            "user_account",
+            "user-account",
+            "role-assignment",
+            "role_assignment",
+            "role assignment",
+            "authorization.role-assignment",
+            "rbac",
+            "principal",
+            "entra",
+            "directory",
+            "사용자 계정",
+            "관리자 계정",
+            "디렉터리 계정",
+            "사용자",
+            "관리자",
+            "권한",
+            "역할",
+            "chat",
+            "delete",
+            "block",
+            "safeguard",
+            "read-only",
+            "readonly",
+            "procedure",
+            "차단",
+            "절차",
+            "읽기 전용",
+            "조회 전용",
+            "azure resource",
+            "azure resources",
+            "cloud resource",
+            "cloud resources",
+            "all resources",
+            "koreacentral",
+            "westus3",
+            "westus2",
+            "eastus",
+            "eastus2",
         ]
         .iter()
         .any(|needle| low.contains(needle))
+        || matches!(
+            low.as_str(),
+            "resource"
+                | "resources"
+                | "리소스"
+                | "리전"
+                | "region"
+                | "location"
+                | "action-group"
+                | "notification"
+                | "alert channel"
+                | "알림 채널"
+                | "governance.control"
+                | "change-management"
+                | "resource-maintenance"
+                | "maintenance.window"
+                | "maintenance window"
+                | "deployment safety"
+                | "드라이런"
+                | "dry-run"
+        )
 }
 
 fn extract_token_prefix(haystack: &str, prefixes: &[&str]) -> Option<String> {
@@ -566,6 +626,7 @@ pub fn classify_chat_focus_domain(
 /// - The target is a non-resource operational ledger AND
 /// - EITHER real PostgreSQL ledger evidence was verified (`ledger_evidence_found == true`)
 ///   OR the operator's question text itself carries an unambiguous non-resource ledger signature.
+///
 /// An unverified spoofed client `focus_context` with `ledger_evidence_found == false` NEVER suppresses absence!
 #[must_use]
 pub fn should_suppress_resource_absence_receipt(
@@ -716,6 +777,8 @@ mod tests {
         assert!(is_non_resource_concept_label("governance rule"));
         assert!(is_non_resource_concept_label("audit log entry"));
         assert!(is_non_resource_concept_label("ontology.graph"));
+        assert!(is_non_resource_concept_label("user account"));
+        assert!(is_non_resource_concept_label("authorization.role-assignment"));
         assert!(!is_non_resource_concept_label("compute.vm"));
         assert!(!is_non_resource_concept_label("cache.redis"));
         assert!(!is_non_resource_concept_label("cosmosdb"));
