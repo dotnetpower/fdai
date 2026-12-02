@@ -36,6 +36,9 @@ pub struct FdqlRule {
     /// Negative patterns that suppress match when present on the same AST snippet (with comments stripped).
     #[serde(default)]
     pub pattern_not: Vec<String>,
+    /// Optional AST node kind filter (`call_site`, `expr`, `var`, `iac_resource`).
+    #[serde(default)]
+    pub ast_kinds: Vec<String>,
     /// Optional fix template supporting `$METAVAR` interpolation.
     #[serde(default)]
     pub fix_template: Option<String>,
@@ -372,6 +375,14 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
                     .languages
                     .iter()
                     .any(|l| l.eq_ignore_ascii_case("all") || l.eq_ignore_ascii_case(lang_str))
+            {
+                continue;
+            }
+            if !rule.ast_kinds.is_empty()
+                && !rule
+                    .ast_kinds
+                    .iter()
+                    .any(|k| k.eq_ignore_ascii_case(node.kind.as_str()))
             {
                 continue;
             }
@@ -776,11 +787,61 @@ pub fn builtin_fdql_enterprise_ruleset() -> Vec<FdqlRule> {
                 patterns: vec![pat.to_owned()],
                 pattern_either: Vec::new(),
                 pattern_not: vec![neg.to_owned()],
+                ast_kinds: Vec::new(),
                 fix_template: Some(fix.to_owned()),
             });
         }
     }
     rules
+}
+
+/// Real-world production API FDQL ruleset (targeting authentic Python/JS/TS/Go/Rust/Java/C#/C/C++/IaC
+/// standard library and framework APIs rather than synthetic placeholders).
+#[must_use]
+pub fn builtin_realworld_production_fdql_ruleset() -> Vec<FdqlRule> {
+    type ProdSpec<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+    );
+    let specs: &[ProdSpec<'_>] = &[
+        ("fdql/prod/py-subprocess-shell-true", "CWE-78", "error", "Python subprocess invoked with shell=True", "python", "subprocess.$FN(..., shell=True)", "shlex", "subprocess.$FN(..., shell=False)"),
+        ("fdql/prod/py-os-system", "CWE-78", "error", "Python os.system executes shell command string", "python", "os.system($CMD)", "shlex", "subprocess.run([$CMD], shell=False)"),
+        ("fdql/prod/py-yaml-unsafe-load", "CWE-502", "error", "Python PyYAML unsafe_load/FullLoader deserialization", "python", "yaml.unsafe_load($DOC)", "safe_load", "yaml.safe_load($DOC)"),
+        ("fdql/prod/py-pickle-loads", "CWE-502", "error", "Python pickle.loads arbitrary code execution", "python", "pickle.loads($DATA)", "json.loads", "json.loads($DATA)"),
+        ("fdql/prod/py-requests-verify-false", "CWE-295", "error", "Python requests TLS verification disabled", "python", "requests.$M(..., verify=False)", "verify=True", "requests.$M(..., verify=True)"),
+        ("fdql/prod/py-hashlib-md5", "CWE-328", "warning", "Python hashlib.md5 weak hash", "python", "hashlib.md5($X)", "usedforsecurity=False", "hashlib.sha256($X)"),
+        ("fdql/prod/ts-child-process-exec", "CWE-78", "error", "Node.js child_process.exec invokes shell", "typescript", "child_process.exec($CMD)", "execFile", "child_process.execFile($CMD)"),
+        ("fdql/prod/ts-crypto-md5", "CWE-328", "warning", "Node.js crypto.createHash('md5') weak digest", "typescript", "crypto.createHash('md5')", "sha256", "crypto.createHash('sha256')"),
+        ("fdql/prod/ts-tls-reject-false", "CWE-295", "error", "Node.js TLS rejectUnauthorized disabled", "typescript", "rejectUnauthorized: false", "rejectUnauthorized: true", "rejectUnauthorized: true"),
+        ("fdql/prod/go-tls-insecure-skip", "CWE-295", "error", "Go TLS InsecureSkipVerify enabled", "go", "InsecureSkipVerify: true", "InsecureSkipVerify: false", "InsecureSkipVerify: false"),
+        ("fdql/prod/go-md5-new", "CWE-328", "warning", "Go crypto/md5 weak hash", "go", "md5.New()", "sha256", "sha256.New()"),
+        ("fdql/prod/java-runtime-exec", "CWE-78", "error", "Java Runtime.getRuntime().exec command execution", "java", "Runtime.getRuntime().exec($CMD)", "ProcessBuilder", "new ProcessBuilder($CMD)"),
+        ("fdql/prod/java-jackson-default-typing", "CWE-502", "error", "Java Jackson enableDefaultTyping RCE", "java", "$MAPPER.enableDefaultTyping()", "activateDefaultTyping", "$MAPPER.activateDefaultTyping(ptv)"),
+        ("fdql/prod/rust-mem-transmute", "CWE-704", "error", "Rust std::mem::transmute unchecked type cast", "rust", "mem::transmute($X)", "try_into", "$X.try_into()"),
+        ("fdql/prod/c-strcpy-unbounded", "CWE-120", "error", "C unbounded strcpy buffer overflow", "cpp", "strcpy($DST, $SRC)", "strncpy", "snprintf($DST, sizeof($DST), \"%s\", $SRC)"),
+        ("fdql/prod/php-unserialize", "CWE-502", "error", "PHP unserialize without allowed_classes=false", "php", "unserialize($DATA)", "allowed_classes", "json_decode($DATA, true)"),
+    ];
+    specs
+        .iter()
+        .map(|&(id, cwe, sev, title, lang, pat, neg, fix)| FdqlRule {
+            id: id.to_owned(),
+            cwe_id: cwe.to_owned(),
+            severity: sev.to_owned(),
+            title: title.to_owned(),
+            languages: vec![lang.to_owned()],
+            patterns: vec![pat.to_owned()],
+            pattern_either: Vec::new(),
+            pattern_not: vec![neg.to_owned()],
+            ast_kinds: vec![String::from("call_site"), String::from("expr")],
+            fix_template: Some(fix.to_owned()),
+        })
+        .collect()
 }
 
 #[cfg(test)]

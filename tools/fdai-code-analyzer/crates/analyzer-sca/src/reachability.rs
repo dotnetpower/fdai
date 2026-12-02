@@ -556,6 +556,86 @@ pub fn evaluate_function_level_reachability(
     }
 }
 
+/// Transitive call-graph reachability proof from application entrypoints (HTTP routes / `main`)
+/// through interprocedural `Call` edges to a vulnerable third-party library symbol.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TransitiveCallGraphReachability {
+    pub reachable_from_entrypoint: bool,
+    pub call_chain: Vec<String>,
+    pub hops: usize,
+}
+
+/// Runs bounded BFS from `entrypoints` over interprocedural `call_graph` edges (`fn_name -> callees`)
+/// to prove whether any vulnerable symbol of `dep_norm_name` is transitively reachable from an entrypoint.
+#[must_use]
+pub fn evaluate_transitive_callgraph_reachability(
+    entrypoints: &[String],
+    call_graph: &BTreeMap<String, Vec<String>>,
+    dep_norm_name: &str,
+    advisory_symbols: &[String],
+) -> TransitiveCallGraphReachability {
+    let mut targets: Vec<String> = advisory_symbols
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    if targets.is_empty() {
+        targets.extend(
+            known_vulnerable_symbols_for_package(dep_norm_name)
+                .iter()
+                .map(|s| s.to_ascii_lowercase()),
+        );
+    }
+    if targets.is_empty() || entrypoints.is_empty() {
+        return TransitiveCallGraphReachability::default();
+    }
+
+    let is_target = |callee: &str| -> bool {
+        let cl = callee.to_ascii_lowercase();
+        let short = cl.rsplit(['.', ':']).next().unwrap_or(&cl);
+        targets.iter().any(|t| {
+            cl == *t || cl.ends_with(&format!(".{t}")) || short == t.rsplit('.').next().unwrap_or(t)
+        })
+    };
+
+    let mut queue: std::collections::VecDeque<Vec<String>> = std::collections::VecDeque::new();
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    for ep in entrypoints {
+        if visited.insert(ep.clone()) {
+            queue.push_back(vec![ep.clone()]);
+        }
+    }
+
+    while let Some(path) = queue.pop_front() {
+        if path.len() > 8 {
+            continue;
+        }
+        let Some(curr) = path.last() else {
+            continue;
+        };
+        if let Some(callees) = call_graph.get(curr) {
+            for callee in callees {
+                if is_target(callee) {
+                    let mut full = path.clone();
+                    full.push(callee.clone());
+                    let hops = full.len().saturating_sub(1);
+                    return TransitiveCallGraphReachability {
+                        reachable_from_entrypoint: true,
+                        call_chain: full,
+                        hops,
+                    };
+                }
+                if visited.insert(callee.clone()) {
+                    let mut next = path.clone();
+                    next.push(callee.clone());
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+
+    TransitiveCallGraphReachability::default()
+}
+
 /// Computes a bounded `[0.0, 100.0]` composite exploitability priority score combining
 /// CVSS severity (`0..=10`), EPSS probability (`0..=1`), CISA KEV presence, and
 /// Function-Level Call-Graph Reachability tier so P0 triage drops unreachable SCA noise.
@@ -612,6 +692,20 @@ mod tests {
         let risk_trans = compute_composite_exploit_risk_score(9.8, 0.92, true, "transitive_only");
         assert!(risk_kev_fn >= 95.0);
         assert!(risk_trans < 20.0);
+
+        // Transitive entrypoint -> helper -> yaml.load BFS proof
+        let mut cg: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        cg.insert(String::from("app::upload_handler"), vec![String::from("cfg::parse_doc")]);
+        cg.insert(String::from("cfg::parse_doc"), vec![String::from("yaml.load")]);
+        let tr = evaluate_transitive_callgraph_reachability(
+            &[String::from("app::upload_handler")],
+            &cg,
+            "pyyaml",
+            &[],
+        );
+        assert!(tr.reachable_from_entrypoint);
+        assert_eq!(tr.hops, 2);
+        assert_eq!(tr.call_chain, vec!["app::upload_handler", "cfg::parse_doc", "yaml.load"]);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod fdql_taint_compiler;
 pub mod fdql_engine;
 pub mod enterprise_zero_day_exploit_chain_resilience_security;
 pub mod enterprise_devsecops_iac_terraform_helm_security;
@@ -143,8 +144,12 @@ pub use enterprise_devsecops_iac_terraform_helm_security::{
     devsecops_iac_helm_coverage, evaluate_devsecops_iac_helm_node, DevSecOpsIacHelmHit,
 };
 pub use fdql_engine::{
-    builtin_fdql_enterprise_ruleset, eval_wcoj_relational_taint, evaluate_fdql_ruleset,
-    match_metavar_pattern, parse_fdql_or_semgrep_rules, FdqlMatch, FdqlRule, WcojRelationalHit,
+    builtin_fdql_enterprise_ruleset, builtin_realworld_production_fdql_ruleset,
+    eval_wcoj_relational_taint, evaluate_fdql_ruleset, match_metavar_pattern,
+    parse_fdql_or_semgrep_rules, FdqlMatch, FdqlRule, WcojRelationalHit,
+};
+pub use fdql_taint_compiler::{
+    evaluate_fdql_taint_rules, parse_fdql_taint_rules, FdqlTaintFinding, FdqlTaintRule,
 };
 pub use enterprise_zero_day_exploit_chain_resilience_security::{
     evaluate_exploit_chain_resilience_node, exploit_chain_resilience_coverage,

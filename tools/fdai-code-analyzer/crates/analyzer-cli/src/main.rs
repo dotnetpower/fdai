@@ -8,7 +8,7 @@
 mod bench;
 mod sarif;
 
-use analyzer_cli::{autofix, inc_cache, lsp, scanner};
+use analyzer_cli::{autofix, edb_shard_cache, head_to_head, inc_cache, lsp, scanner};
 
 use std::env;
 use std::fs;
@@ -25,14 +25,16 @@ use analyzer_frontends::{
 use analyzer_image::{analyze_container_image, compare_image_reports, image_report_to_sarif, ImageScanReport};
 use analyzer_rules::{
     analyze_edb_with_rules_and_fdql, apply_audited_suppressions,
-    builtin_fdql_enterprise_ruleset, default_flow_rules, matches_rule_pack, mitre_atlas_coverage,
-    mitre_attack_coverage, owasp_cicd_top10_coverage, parse_fdql_or_semgrep_rules,
-    supported_rule_packs, FdqlRule, MadCatalog, CWE_COMPLIANCE_CATALOG,
+    builtin_fdql_enterprise_ruleset, builtin_realworld_production_fdql_ruleset, default_flow_rules,
+    evaluate_fdql_taint_rules, matches_rule_pack, mitre_atlas_coverage, mitre_attack_coverage,
+    owasp_cicd_top10_coverage, parse_fdql_or_semgrep_rules, parse_fdql_taint_rules,
+    supported_rule_packs, FdqlRule, FdqlTaintRule, MadCatalog, CWE_COMPLIANCE_CATALOG,
 };
 use analyzer_sca::{
     osv::{build_compact_index_from_dir, write_sharded_osv_index},
     reachability::{
-        compute_composite_exploit_risk_score, evaluate_function_level_reachability, SourceUnitRef,
+        compute_composite_exploit_risk_score, evaluate_function_level_reachability,
+        evaluate_transitive_callgraph_reachability, SourceUnitRef,
     },
     run_sca_analysis,
     sbom::{
@@ -112,7 +114,7 @@ fn print_usage() {
            fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu] [--with-kev] [--index-only]\n\
            fdai-code-analyzer cwe-catalog [--format json|md]\n\
            fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json|report.openvex.json>\n\
-           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--dx-verify] [--oss-dir <dir>]\n\
+           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>]\n\
            fdai-code-analyzer scorecard\n\
            fdai-code-analyzer --version"
     );
@@ -342,10 +344,14 @@ fn run_scan(args: &[String]) -> ExitCode {
     }
 
     let collected = scanner::collect_repo_units_with_options(&target_path, max_files, exclude_tests);
-    let incremental_cache_stats = edb_cache_dir
-        .as_ref()
-        .map(|cache_dir| inc_cache::load_or_update_incremental_cache(cache_dir, &collected.units));
-    let mut edb = extract_units_to_edb(&collected.units);
+    let (mut edb, incremental_cache_stats, shard_cache_receipt) = if let Some(ref cache_dir) = edb_cache_dir {
+        let stats = inc_cache::load_or_update_incremental_cache(cache_dir, &collected.units);
+        let (sharded_edb, shard_rec) =
+            edb_shard_cache::extract_units_with_shard_cache(cache_dir, &collected.units);
+        (sharded_edb, Some(stats), Some(shard_rec))
+    } else {
+        (extract_units_to_edb(&collected.units), None, None)
+    };
     let _alias_overlay = apply_alias_and_async_overlay(&mut edb);
     for cl in collected.coverage_limits {
         edb.add_coverage_limit(cl.code, cl.detail);
@@ -417,10 +423,13 @@ fn run_scan(args: &[String]) -> ExitCode {
         .unwrap_or_default();
 
     let mut extra_fdql_rules: Vec<FdqlRule> = if include_fdql {
-        builtin_fdql_enterprise_ruleset()
+        let mut r = builtin_realworld_production_fdql_ruleset();
+        r.extend(builtin_fdql_enterprise_ruleset());
+        r
     } else {
         Vec::new()
     };
+    let mut extra_taint_rules: Vec<FdqlTaintRule> = Vec::new();
     let mut expanded_rule_files: Vec<PathBuf> = Vec::new();
     for rp in &fdql_rules_paths {
         collect_rule_files(rp, &mut expanded_rule_files, 0);
@@ -429,7 +438,10 @@ fn run_scan(args: &[String]) -> ExitCode {
         match read_bounded_non_symlink(rp, MAX_AUX_FILE_BYTES)
             .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()))
         {
-            Ok(raw) => extra_fdql_rules.extend(parse_fdql_or_semgrep_rules(&raw)),
+            Ok(raw) => {
+                extra_fdql_rules.extend(parse_fdql_or_semgrep_rules(&raw));
+                extra_taint_rules.extend(parse_fdql_taint_rules(&raw));
+            }
             Err(reason) => edb.add_coverage_limit("fdql.unsafe_rules_file", reason),
         }
     }
@@ -442,6 +454,40 @@ fn run_scan(args: &[String]) -> ExitCode {
         budget,
         &mut cache,
     );
+    if !extra_taint_rules.is_empty() {
+        for tf in evaluate_fdql_taint_rules(&edb, &extra_taint_rules) {
+            if let Some(sink_n) = edb.nodes.get(tf.sink_node_id as usize) {
+                let fpath = edb.sym(sink_n.span.file_id).to_owned();
+                let fline = sink_n.span.start_line.max(1);
+                if !report
+                    .findings
+                    .iter()
+                    .any(|f| f.rule_id == tf.rule_id && f.file == fpath && f.line == fline)
+                {
+                    let pid = format!("path:taint:{}:{}", tf.rule_id, tf.sink_node_id);
+                    report.findings.push(analyzer_rules::AnalyzerFinding {
+                        finding_id: format!("fdai:taint:{}", tf.sink_node_id),
+                        path_id: pid,
+                        rule_id: tf.rule_id,
+                        cwe_id: tf.cwe_id,
+                        title: tf.title.clone(),
+                        severity: tf.severity,
+                        language: sink_n.language.as_str().to_owned(),
+                        file: fpath,
+                        line: fline,
+                        col: sink_n.span.start_col.max(1),
+                        message: format!("{} (mode:taint, {} hops)", tf.title, tf.hop_count),
+                        steps: Vec::new(),
+                        owasp_top10: String::new(),
+                        cwe_top25_rank: None,
+                        fix_summary: String::new(),
+                        fix_example: String::new(),
+                        hot_meta: analyzer_rules::FindingHotMeta::default(),
+                    });
+                }
+            }
+        }
+    }
     if !rule_pack.eq_ignore_ascii_case("all") {
         report
             .findings
@@ -584,7 +630,7 @@ fn run_scan(args: &[String]) -> ExitCode {
             ]
         });
         let mut rep = run_sca_analysis(&target_path, resolved_db.as_deref(), &src_refs, &forbidden);
-        // Function-Level Call-Graph Reachable SCA + CVSS/EPSS/KEV Composite Risk enrichment (`RT-ML-07`)
+        // Function-Level & Transitive Call-Graph Reachable SCA + CVSS/EPSS/KEV Composite Risk (`RT-ML-07`, Stage 4)
         let invoked_callees: std::collections::BTreeSet<String> = edb
             .nodes
             .iter()
@@ -592,12 +638,38 @@ fn run_scan(args: &[String]) -> ExitCode {
             .map(|n| edb.sym(n.qual_name).to_owned())
             .filter(|s| !s.is_empty())
             .collect();
+        let entrypoints: Vec<String> = edb
+            .functions
+            .iter()
+            .filter(|f| f.is_route_entry || edb.sym(f.bare_name) == "main")
+            .map(|f| edb.sym(f.qual_name).to_owned())
+            .collect();
+        let mut call_graph: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for n in &edb.nodes {
+            if n.kind == analyzer_edb::NodeKind::CallSite && n.enclosing_fn != 0 {
+                if let Some(encl) = edb.nodes.get(n.enclosing_fn as usize) {
+                    let caller = edb.sym(encl.qual_name).to_owned();
+                    let callee = edb.sym(n.qual_name).to_owned();
+                    if !caller.is_empty() && !callee.is_empty() {
+                        call_graph.entry(caller).or_default().push(callee);
+                    }
+                }
+            }
+        }
         for sf in &mut rep.findings {
+            let norm_pkg = sf.package_name.to_ascii_lowercase().replace('_', "-");
             let fn_proof = evaluate_function_level_reachability(
-                &sf.package_name.to_ascii_lowercase().replace('_', "-"),
+                &norm_pkg,
                 &[],
                 &invoked_callees,
                 sf.code_reachability,
+            );
+            let trans_proof = evaluate_transitive_callgraph_reachability(
+                &entrypoints,
+                &call_graph,
+                &norm_pkg,
+                &[],
             );
             let cvss_val = sf.cvss_score.unwrap_or(match sf.severity.as_str() {
                 "CRITICAL" => 9.5,
@@ -605,16 +677,21 @@ fn run_scan(args: &[String]) -> ExitCode {
                 "MEDIUM" => 5.5,
                 _ => 3.0,
             });
+            let eff_tier = if trans_proof.reachable_from_entrypoint {
+                "function_reachable"
+            } else {
+                fn_proof.tier.as_str()
+            };
             let composite = compute_composite_exploit_risk_score(
                 cvss_val,
                 sf.epss_score.unwrap_or(0.05),
                 sf.is_kev,
-                &fn_proof.tier,
+                eff_tier,
             );
             sf.exploitability_score = composite;
             sf.summary = format!(
-                "{} [reach_tier={}, composite_risk={:.1}]",
-                sf.summary, fn_proof.tier, composite
+                "{} [reach_tier={}, transitive_hops={}, composite_risk={:.1}]",
+                sf.summary, eff_tier, trans_proof.hops, composite
             );
         }
         if let Some(ref sbom_p) = sbom_out_path {
@@ -697,6 +774,7 @@ fn run_scan(args: &[String]) -> ExitCode {
             "rule_packs_count": supported_rule_packs().len(),
             "exclude_tests": exclude_tests,
             "incremental_cache_stats": incremental_cache_stats,
+            "shard_cache_receipt": shard_cache_receipt,
             "zero_cve_scanner": true,
             "constitutional_invariants": {
                 "execution_authority": false,
@@ -773,6 +851,7 @@ fn run_bench(args: &[String]) -> ExitCode {
     let mut real_cve_commits = false;
     let mut juliet_c = false;
     let mut dx_verify = false;
+    let mut head_to_head_dir: Option<PathBuf> = None;
     let mut oss_dir: Option<PathBuf> = None;
     let mut i = 0_usize;
     while i < args.len() {
@@ -808,6 +887,9 @@ fn run_bench(args: &[String]) -> ExitCode {
         } else if args[i] == "--dx-verify" {
             dx_verify = true;
             i += 1;
+        } else if args[i] == "--head-to-head" && i + 1 < args.len() {
+            head_to_head_dir = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
         } else if args[i] == "--oss-dir" && i + 1 < args.len() {
             oss_dir = Some(PathBuf::from(&args[i + 1]));
             i += 2;
@@ -818,6 +900,24 @@ fn run_bench(args: &[String]) -> ExitCode {
             i += 2;
         } else {
             i += 1;
+        }
+    }
+
+    if let Some(dir) = head_to_head_dir {
+        if !dir.is_dir() {
+            eprintln!("error: head-to-head directory does not exist: {}", dir.display());
+            return ExitCode::from(2);
+        }
+        let receipt = head_to_head::run_head_to_head_benchmark(&dir);
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
         }
     }
 

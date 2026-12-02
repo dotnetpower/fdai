@@ -52,10 +52,15 @@ pub fn evaluate_frontend_spa_mobile_node(
     }
 
     // 1. React `dangerouslySetInnerHTML` Without DOMPurify Sanitization (CWE-79)
-    if lower.contains("dangerouslysetinnerhtml")
+    // AST-precision guard: require actual JSX attribute (`dangerouslySetInnerHTML=`) or object property
+    // (`dangerouslySetInnerHTML:`), NEVER matching JSX-runtime prop-name comparisons like `key === 'dangerouslySetInnerHTML'`.
+    if (compact_low.contains("dangerouslysetinnerhtml=")
+        || compact_low.contains("dangerouslysetinnerhtml:"))
         && lower.contains("__html")
         && !lower.contains("dompurify")
         && !lower.contains("sanitizehtml")
+        && !lower.contains("escapehtml")
+        && !lower.contains("sanitize(")
     {
         hits.push(FrontendSpaMobileHit::new(
             "fdai-ql/spa-react-dangerously-set-innerhtml-unsanitized",

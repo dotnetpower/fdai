@@ -90,6 +90,63 @@ pub fn propose_single_line_fix(rule_id: &str, line: &str) -> Option<String> {
     if line.contains("encrypt = false") {
         return Some(line.replace("encrypt = false", "encrypt = true"));
     }
+    if line.contains("InsecureSkipVerify: true") {
+        return Some(line.replace("InsecureSkipVerify: true", "InsecureSkipVerify: false"));
+    }
+    if line.contains("privileged: true") {
+        return Some(line.replace("privileged: true", "privileged: false"));
+    }
+    if line.contains("runAsNonRoot: false") {
+        return Some(line.replace("runAsNonRoot: false", "runAsNonRoot: true"));
+    }
+    if line.contains("failurePolicy: Ignore") {
+        return Some(line.replace("failurePolicy: Ignore", "failurePolicy: Fail"));
+    }
+    if line.contains("http_tokens = \"optional\"") {
+        return Some(line.replace("http_tokens = \"optional\"", "http_tokens = \"required\""));
+    }
+    if line.contains("default_action = \"Allow\"") {
+        return Some(line.replace("default_action = \"Allow\"", "default_action = \"Deny\""));
+    }
+    if line.contains("private_cluster_enabled = false") {
+        return Some(line.replace("private_cluster_enabled = false", "private_cluster_enabled = true"));
+    }
+    if line.contains("expand_entities=True") {
+        return Some(line.replace("expand_entities=True", "expand_entities=False"));
+    }
+    if line.contains("follow_symlinks_on_write=True") {
+        return Some(line.replace("follow_symlinks_on_write=True", "follow_symlinks_on_write=False"));
+    }
+    if line.contains("allow_null_origin: true") {
+        return Some(line.replace("allow_null_origin: true", "allow_null_origin: false"));
+    }
+    if line.contains("max_recv_message_length=-1") {
+        return Some(line.replace("max_recv_message_length=-1", "max_recv_message_length=4194304"));
+    }
+    if line.contains("allow_any_host_header=True") {
+        return Some(line.replace("allow_any_host_header=True", "allow_any_host_header=False"));
+    }
+    if line.contains("setAllowUniversalAccessFromFileURLs(true)") {
+        return Some(line.replace(
+            "setAllowUniversalAccessFromFileURLs(true)",
+            "setAllowUniversalAccessFromFileURLs(false)",
+        ));
+    }
+    if line.contains("prod_sourcemap: true") {
+        return Some(line.replace("prod_sourcemap: true", "prod_sourcemap: false"));
+    }
+    if line.contains("createHash('md5')") || line.contains("createHash(\"md5\")") {
+        return Some(
+            line.replace("createHash('md5')", "createHash('sha256')")
+                .replace("createHash(\"md5\")", "createHash(\"sha256\")"),
+        );
+    }
+    if line.contains("createHash('sha1')") || line.contains("createHash(\"sha1\")") {
+        return Some(
+            line.replace("createHash('sha1')", "createHash('sha256')")
+                .replace("createHash(\"sha1\")", "createHash(\"sha256\")"),
+        );
+    }
     if line.contains("postMessage(") && line.contains("\"*\"") {
         return Some(line.replace("\"*\"", "\"https://app.example.com\""));
     }

@@ -421,7 +421,46 @@ fn collect_all_sinks_single_pass<'a>(
         let name = edb.sym(node.name);
         let qual = edb.sym(node.qual_name);
         let snip = edb.sym(node.code_snippet);
+        let rtype = edb.sym(node.type_name);
         mad.for_each_matching_sink_kind(name, qual, snip, |kind| {
+            // Language & Receiver-Scoped MaD v2 Precision Guards:
+            // - Python/TS `dict.update()` is NOT Java `JdbcTemplate.update()` SQLi
+            // - TS/Hono `req.query()` / `c.req.query()` is NOT SQLi
+            // - TS/Hono JSX helper bare `raw(docType)` is NOT Django `objects.raw()` SQLi
+            if kind == "sql-injection" {
+                let name_low = name.to_ascii_lowercase();
+                let qual_low = qual.to_ascii_lowercase();
+                let short_name = name_low.rsplit(['.', ':']).next().unwrap_or(&name_low);
+                if short_name == "update"
+                    && (node.language == Language::Python
+                        || node.language == Language::TypeScript
+                        || rtype == "python.dict"
+                        || qual_low.contains("context.")
+                        || qual_low.contains("dict.")
+                        || qual_low.contains("config.")
+                        || qual_low.contains("headers.")
+                        || qual_low.contains("params.")
+                        || qual_low.contains("environ."))
+                {
+                    return;
+                }
+                if short_name == "raw"
+                    && !qual_low.contains("objects.raw")
+                    && !qual_low.contains("knex.raw")
+                    && !qual_low.contains("db.raw")
+                    && !qual_low.contains("sql.raw")
+                {
+                    return;
+                }
+                if short_name == "query"
+                    && (qual_low.contains("req.query")
+                        || qual_low.contains("request.query")
+                        || qual_low.contains("url.query")
+                        || qual_low.contains("document.query"))
+                {
+                    return;
+                }
+            }
             if let Some(&rule_kind) = allowed_kinds.get(kind) {
                 by_kind.entry(rule_kind).or_default().push(node.id);
             }
@@ -1005,9 +1044,27 @@ pub fn analyze_edb_with_rules_and_fdql(
         a.file
             .cmp(&b.file)
             .then_with(|| a.line.cmp(&b.line))
-            .then_with(|| a.rule_id.cmp(&b.rule_id))
+            .then_with(|| a.cwe_id.cmp(&b.cwe_id))
+            .then_with(|| {
+                let rank = |s: &str| match s {
+                    "error" => 0_u8,
+                    "warning" => 1,
+                    _ => 2,
+                };
+                rank(&a.severity)
+                    .cmp(&rank(&b.severity))
+                    .then_with(|| b.steps.len().cmp(&a.steps.len()))
+                    .then_with(|| a.rule_id.cmp(&b.rule_id))
+            })
     });
-    findings.dedup_by(|a, b| a.rule_id == b.rule_id && a.file == b.file && a.line == b.line);
+    // Canonical `(file, line, rule_id)` deduplication + CWE-same-line consolidation for overlapping SRP engines
+    findings.dedup_by(|a, b| {
+        a.file == b.file
+            && a.line == b.line
+            && (a.rule_id == b.rule_id
+                || (a.cwe_id == b.cwe_id
+                    && matches!(a.cwe_id.as_str(), "CWE-190" | "CWE-1004" | "CWE-614")))
+    });
 
     let stage1_pruned_avg_pct = if prune_pcts.is_empty() {
         0.0
@@ -2188,7 +2245,20 @@ fn evaluate_structural_node_slice(
 
             // Wave-11: C/C++ Integer Overflow in malloc(n * sizeof(...)) (CWE-190) & Unchecked NULL malloc (CWE-476)
             if node.language == Language::CCpp && (callee_lower == "malloc" || callee_lower == "calloc") {
-                if callee_lower == "malloc" && lower.contains('*') {
+                let malloc_has_true_mul = lower
+                    .find("malloc(")
+                    .map(|p| &lower[p + "malloc(".len()..])
+                    .is_some_and(|args| {
+                        let cleaned = args
+                            .replace("char*)", ")")
+                            .replace("char *)", ")")
+                            .replace("void*)", ")")
+                            .replace("void *)", ")")
+                            .replace("int*)", ")")
+                            .replace("uint8_t*)", ")");
+                        cleaned.contains(" * ") || (cleaned.contains('*') && !cleaned.contains("*)") && !cleaned.contains("/*"))
+                    });
+                if callee_lower == "malloc" && malloc_has_true_mul {
                     push_structural_finding(
                         edb,
                         node,
@@ -2355,7 +2425,34 @@ fn evaluate_structural_node_slice(
         // Wave-11: C/C++ Integer Overflow in malloc(n * sizeof(...)) (CWE-190) & Unchecked NULL malloc (CWE-476)
         if node.language == Language::CCpp && (lower.contains("malloc(") || lower.contains("calloc(")) {
             if let Some((_, after_m)) = lower.split_once("malloc(") {
-                if after_m.contains('*') {
+                let bytes = after_m.as_bytes();
+                let mut depth = 1_usize;
+                let mut has_true_mul = false;
+                for (idx, &b) in bytes.iter().enumerate() {
+                    match b {
+                        b'(' => depth = depth.saturating_add(1),
+                        b')' => {
+                            depth = depth.saturating_sub(1);
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        b'*' => {
+                            let prev = idx.checked_sub(1).and_then(|p| bytes.get(p).copied()).unwrap_or(b' ');
+                            let next_non_ws = bytes[idx + 1..]
+                                .iter()
+                                .copied()
+                                .find(|c| !c.is_ascii_whitespace())
+                                .unwrap_or(b' ');
+                            if prev != b'/' && next_non_ws != b')' && next_non_ws != b'/' && next_non_ws != b'*' {
+                                has_true_mul = true;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if has_true_mul {
                     push_structural_finding(
                         edb,
                         node,
