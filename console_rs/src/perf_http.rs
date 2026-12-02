@@ -9,11 +9,58 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::hash::Hash;
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 
 pub const MIN_GZIP_COMPRESS_BYTES: usize = 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PerfTelemetrySnapshot {
+    pub gzip_responses: u64,
+    pub gzip_bytes_saved: u64,
+    pub static_304_hits: u64,
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+}
+
+static TELEM_GZIP_RESPONSES: AtomicU64 = AtomicU64::new(0);
+static TELEM_GZIP_BYTES_SAVED: AtomicU64 = AtomicU64::new(0);
+static TELEM_STATIC_304_HITS: AtomicU64 = AtomicU64::new(0);
+static TELEM_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+static TELEM_CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
+
+pub fn record_gzip_saved(raw_len: usize, compressed_len: usize) {
+    TELEM_GZIP_RESPONSES.fetch_add(1, Ordering::Relaxed);
+    let saved = raw_len.saturating_sub(compressed_len) as u64;
+    if saved > 0 {
+        TELEM_GZIP_BYTES_SAVED.fetch_add(saved, Ordering::Relaxed);
+    }
+}
+
+pub fn record_static_304() {
+    TELEM_STATIC_304_HITS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn record_cache_hit() {
+    TELEM_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn record_cache_miss() {
+    TELEM_CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[must_use]
+pub fn perf_telemetry_snapshot() -> PerfTelemetrySnapshot {
+    PerfTelemetrySnapshot {
+        gzip_responses: TELEM_GZIP_RESPONSES.load(Ordering::Relaxed),
+        gzip_bytes_saved: TELEM_GZIP_BYTES_SAVED.load(Ordering::Relaxed),
+        static_304_hits: TELEM_STATIC_304_HITS.load(Ordering::Relaxed),
+        cache_hits: TELEM_CACHE_HITS.load(Ordering::Relaxed),
+        cache_misses: TELEM_CACHE_MISSES.load(Ordering::Relaxed),
+    }
+}
 
 #[must_use]
 pub fn fnv1a_64(bytes: &[u8]) -> u64 {
@@ -144,6 +191,7 @@ where
     {
         if !bypass_cache {
             if let Some(hit) = self.read_fresh(&key).await {
+                record_cache_hit();
                 return hit;
             }
         }
@@ -159,10 +207,12 @@ where
 
         if !bypass_cache {
             if let Some(hit) = self.read_fresh(&key).await {
+                record_cache_hit();
                 return hit;
             }
         }
 
+        record_cache_miss();
         let value = loader().await;
         self.insert(key.clone(), value.clone()).await;
 
@@ -187,6 +237,7 @@ where
     {
         if !bypass_cache {
             if let Some(hit) = self.read_fresh(&key).await {
+                record_cache_hit();
                 return Ok(hit);
             }
         }
@@ -202,10 +253,12 @@ where
 
         if !bypass_cache {
             if let Some(hit) = self.read_fresh(&key).await {
+                record_cache_hit();
                 return Ok(hit);
             }
         }
 
+        record_cache_miss();
         let res = loader().await;
         if let Ok(ref value) = res {
             self.insert(key.clone(), value.clone()).await;

@@ -1870,8 +1870,28 @@
     refreshTip();
   }
 
+  function stopGlobalAgeTimer() {
+    if (globalAgeTimer) {
+      clearInterval(globalAgeTimer);
+      globalAgeTimer = null;
+    }
+  }
+
+  function startGlobalAgeTimer() {
+    if (globalAgeTimer || document.visibilityState === "hidden") return;
+    globalAgeTimer = setInterval(() => {
+      if (globalWaveRafId) return;
+      if (document.visibilityState === "hidden") {
+        stopGlobalAgeTimer();
+        return;
+      }
+      renderGlobalPulsePill();
+    }, 1000);
+  }
+
   function stopGlobalLivePulse() {
     stopHeartbeatScrollLoop();
+    stopGlobalAgeTimer();
     if (globalPulseEs) {
       try { globalPulseEs.close(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
       globalPulseEs = null;
@@ -1944,13 +1964,7 @@
         renderGlobalPulsePill();
       };
       globalPulseEs = es;
-      if (!globalAgeTimer) {
-        globalAgeTimer = setInterval(() => {
-          if (globalWaveRafId) return;
-          if (document.visibilityState === "hidden") return;
-          renderGlobalPulsePill();
-        }, 1000);
-      }
+      startGlobalAgeTimer();
     } catch (_err) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _err); }
   }
 
@@ -2673,9 +2687,11 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         stopHeartbeatScrollLoop();
+        stopGlobalAgeTimer();
       } else {
         renderGlobalPulsePill();
         syncHeartbeatScrollLoop();
+        if (globalPulseEs) startGlobalAgeTimer();
       }
     });
     window.addEventListener("beforeunload", stopGlobalLivePulse);

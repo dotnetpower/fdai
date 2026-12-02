@@ -97,6 +97,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fdai-console-v4 listening on http://{addr} (db_configured={db_configured} settings_writes_allowed={settings_writes_allowed} operator_url={operator_url})");
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
 }

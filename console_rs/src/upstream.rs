@@ -1,7 +1,7 @@
 //! Pure-Rust upstream HTTP client for services_rs/operator-service (:8010).
 //! Preserves fail-closed and not-measured semantics (never fabricates 0 when offline).
 
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
 use hyper::{Method, Request, Uri};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
@@ -15,6 +15,8 @@ use tokio::sync::RwLock;
 const UPSTREAM_LOOPBACK_CONNECT_TIMEOUT_MS: u64 = 300;
 const UPSTREAM_REMOTE_CONNECT_TIMEOUT_MS: u64 = 1_500;
 const UPSTREAM_REQUEST_TIMEOUT_MS: u64 = 5_000;
+const UPSTREAM_BODY_TIMEOUT_MS: u64 = 5_000;
+const MAX_UPSTREAM_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const UPSTREAM_UNREACHABLE_BACKOFF_MS: u64 = 5_000;
 const UPSTREAM_FAILURE_THRESHOLD: u64 = 2;
 const UPSTREAM_POOL_MAX_IDLE_PER_HOST: usize = 32;
@@ -356,7 +358,12 @@ impl UpstreamClient {
         self.unreachable_until_ms.store(0, Ordering::Relaxed);
 
         let status = resp.status().as_u16();
-        let Ok(collected) = resp.into_body().collect().await else {
+        let Ok(Ok(collected)) = tokio::time::timeout(
+            Duration::from_millis(UPSTREAM_BODY_TIMEOUT_MS),
+            Limited::new(resp.into_body(), MAX_UPSTREAM_RESPONSE_BYTES).collect(),
+        )
+        .await
+        else {
             return UpstreamOutcome {
                 reachable: true,
                 status,

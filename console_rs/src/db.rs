@@ -222,6 +222,32 @@ impl DbHandle {
         self.cfg.is_some()
     }
 
+    /// Deterministic non-secret fingerprint of the configured PostgreSQL target
+    /// (`host:port/database@user`) so in-process TTL caches never leak across
+    /// different DB endpoints (or between live and unreachable test handles).
+    #[must_use]
+    pub fn cache_scope_key(&self) -> u64 {
+        let Some(cfg) = self.cfg.as_ref() else {
+            return 0;
+        };
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for part in [
+            cfg.host.as_bytes(),
+            b":",
+            cfg.port.to_string().as_bytes(),
+            b"/",
+            cfg.database.as_bytes(),
+            b"@",
+            cfg.user.as_bytes(),
+        ] {
+            for &b in part {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+
     #[must_use]
     pub fn mutations_allowed(&self) -> bool {
         self.allow_mutations && self.cfg.is_some()

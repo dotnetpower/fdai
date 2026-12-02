@@ -608,10 +608,30 @@ async fn page_operations(State(state): State<AppState>) -> Response {
 }
 
 async fn api_operations_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    static OPS_SUMMARY_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
+        OnceLock::new();
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_summary(&state.db).await)
+            let cache = OPS_SUMMARY_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(5), 8)
+            });
+            let db_scope = state.db.cache_scope_key();
+            let db = state.db.clone();
+            let val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = ops_repo::fetch_summary(&db).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
+            Some(val)
         } else {
             None
         }
@@ -920,21 +940,29 @@ async fn build_live_stream_payload(
     seq: u64,
     event_kind: &'static str,
 ) -> Value {
-    static OPS_LIVE_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u8, Value>> =
+    static OPS_LIVE_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
         OnceLock::new();
     let db_fut = async {
         if state.db.is_configured() {
             let cache = OPS_LIVE_DB_CACHE.get_or_init(|| {
-                crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(4), 1)
+                crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(4), 8)
             });
+            let db_scope = state.db.cache_scope_key();
             let db = state.db.clone();
-            Some(
-                cache
-                    .get_or_load(0, false, || async move {
-                        ops_repo::fetch_live_stream_snapshot(&db).await
-                    })
-                    .await,
-            )
+            let val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = ops_repo::fetch_live_stream_snapshot(&db).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
+            Some(val)
         } else {
             None
         }

@@ -1756,7 +1756,7 @@ async fn api_evidence_reports_export_pdf(
     static PDF_COMPILE_SEM: std::sync::OnceLock<tokio::sync::Semaphore> =
         std::sync::OnceLock::new();
     static PDF_RESULT_CACHE: std::sync::OnceLock<
-        crate::perf_http::SingleflightTtlCache<String, Vec<u8>>,
+        crate::perf_http::SingleflightTtlCache<String, hyper::body::Bytes>,
     > = std::sync::OnceLock::new();
 
     let variant_slug = match variant {
@@ -1798,11 +1798,12 @@ async fn api_evidence_reports_export_pdf(
                 .map(|(path, bytes)| crate::pdf_engine::VirtualAsset { path, bytes })
                 .collect();
 
-            tokio::task::spawn_blocking(move || {
+            let raw = tokio::task::spawn_blocking(move || {
                 crate::pdf_engine::compile_typst_to_pdf(&source, &vassets)
             })
             .await
-            .map_err(|_| String::from("vector_pdf_worker_failed"))?
+            .map_err(|_| String::from("vector_pdf_worker_failed"))??;
+            Ok::<hyper::body::Bytes, String>(hyper::body::Bytes::from(raw))
         })
         .await;
 

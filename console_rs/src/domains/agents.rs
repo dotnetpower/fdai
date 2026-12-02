@@ -13,7 +13,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use futures_util::stream::{self, Stream, StreamExt};
+use futures_util::stream::{self, StreamExt};
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Bytes;
 use hyper::Request as HyperRequest;
@@ -1247,48 +1247,68 @@ async fn api_agents_activity(
     json_no_store(StatusCode::OK, env)
 }
 
+type AgentsProbeResult = (&'static str, bool, u16, u64, Value);
+
 async fn resolve_stream_probe(
     state: &AppState,
     auth: Option<&str>,
-) -> (&'static str, bool, u16, u64, Value) {
-    let started = Instant::now();
-    let up = state.upstream.get_json("/agents/activity", auth).await;
-    if up.reachable && up.status == 200 {
-        if let Some(mut payload) = up.payload {
-            let mut source = "operator-service";
-            let needs_stream_db = match payload.as_object() {
-                None => true,
-                Some(obj) => {
-                    obj.get("audit_total").and_then(Value::as_i64).is_none()
-                        || !has_non_empty_array(obj, &["recent", "items", "events"])
-                        || obj.get("inventory_telemetry").and_then(Value::as_object).is_none()
+) -> AgentsProbeResult {
+    static AGENTS_PROBE_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, AgentsProbeResult>> =
+        OnceLock::new();
+    let cache = AGENTS_PROBE_CACHE.get_or_init(|| {
+        crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(4), 16)
+    });
+    let key = crate::perf_http::fnv1a_64(auth.unwrap_or("").as_bytes())
+        ^ state.db.cache_scope_key()
+        ^ crate::perf_http::fnv1a_64(state.operator_url.as_bytes());
+    let loaded = cache
+        .get_or_try_load(key, false, || async {
+            let started = Instant::now();
+            let up = state.upstream.get_json("/agents/activity", auth).await;
+            if up.reachable && up.status == 200 {
+                if let Some(mut payload) = up.payload {
+                    let mut source = "operator-service";
+                    let needs_stream_db = match payload.as_object() {
+                        None => true,
+                        Some(obj) => {
+                            obj.get("audit_total").and_then(Value::as_i64).is_none()
+                                || !has_non_empty_array(obj, &["recent", "items", "events"])
+                                || obj
+                                    .get("inventory_telemetry")
+                                    .and_then(Value::as_object)
+                                    .is_none()
+                        }
+                    };
+                    if state.db.is_configured() && needs_stream_db {
+                        let db_snap = repos::agents::fetch_stream_snapshot(&state.db).await;
+                        if merge_agents_db_enrichment(&mut payload, &db_snap) {
+                            source = "operator-service+postgres";
+                        }
+                    }
+                    let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    return Ok((source, true, up.status, latency_ms, payload));
                 }
-            };
-            if state.db.is_configured() && needs_stream_db {
+            }
+            if state.db.is_configured() {
+                let db_started = Instant::now();
                 let db_snap = repos::agents::fetch_stream_snapshot(&state.db).await;
-                if merge_agents_db_enrichment(&mut payload, &db_snap) {
-                    source = "operator-service+postgres";
+                if is_db_measured(&db_snap) {
+                    let latency_ms = db_snap
+                        .get("db_latency_ms")
+                        .and_then(Value::as_u64)
+                        .unwrap_or_else(|| {
+                            u64::try_from(db_started.elapsed().as_millis()).unwrap_or(u64::MAX)
+                        });
+                    return Ok(("postgres-direct", true, up.status, latency_ms, db_snap));
                 }
             }
             let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            return (source, true, up.status, latency_ms, payload);
-        }
+            Err(("console-v4-rust", false, up.status, latency_ms, Value::Null))
+        })
+        .await;
+    match loaded {
+        Ok(res) | Err(res) => res,
     }
-    if state.db.is_configured() {
-        let db_started = Instant::now();
-        let db_snap = repos::agents::fetch_stream_snapshot(&state.db).await;
-        if is_db_measured(&db_snap) {
-            let latency_ms = db_snap
-                .get("db_latency_ms")
-                .and_then(Value::as_u64)
-                .unwrap_or_else(|| {
-                    u64::try_from(db_started.elapsed().as_millis()).unwrap_or(u64::MAX)
-                });
-            return ("postgres-direct", true, up.status, latency_ms, db_snap);
-        }
-    }
-    let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    ("console-v4-rust", false, up.status, latency_ms, Value::Null)
 }
 
 fn stream_audit_total(payload: &Value) -> i64 {
@@ -1342,8 +1362,12 @@ fn ensure_observer_relay_started(operator_url: &str) {
     tokio::spawn(async move {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_millis(800)));
+        connector.set_nodelay(true);
         let client: HyperClient<HttpConnector, Empty<Bytes>> =
-            HyperClient::builder(TokioExecutor::new()).build(connector);
+            HyperClient::builder(TokioExecutor::new())
+                .pool_max_idle_per_host(8)
+                .pool_idle_timeout(Duration::from_secs(60))
+                .build(connector);
         let mut backoff_secs: u64 = 2;
 
         loop {
@@ -1393,9 +1417,10 @@ fn ensure_observer_relay_started(operator_url: &str) {
                                     continue;
                                 }
                                 buf.push_str(s);
-                                while let Some(idx) = buf.find("\n\n") {
-                                    let block = buf[..idx].to_string();
-                                    buf.drain(..idx + 2);
+                                let mut cursor = 0_usize;
+                                while let Some(rel_idx) = buf[cursor..].find("\n\n") {
+                                    let block = &buf[cursor..cursor + rel_idx];
+                                    cursor += rel_idx + 2;
                                     let mut data_lines: Vec<&str> = Vec::new();
                                     for line in block.lines() {
                                         let trimmed = line.trim_end_matches('\r');
@@ -1411,6 +1436,9 @@ fn ensure_observer_relay_started(operator_url: &str) {
                                         let _ = tx.send(parsed);
                                     }
                                 }
+                                if cursor > 0 {
+                                    buf.drain(..cursor);
+                                }
                             }
                         }
                     }
@@ -1423,13 +1451,35 @@ fn ensure_observer_relay_started(operator_url: &str) {
     });
 }
 
+const MAX_AGENTS_SSE_CONNECTIONS: usize = 32;
+static AGENTS_SSE_LIMITER: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
+
+fn agents_sse_limiter() -> std::sync::Arc<tokio::sync::Semaphore> {
+    std::sync::Arc::clone(AGENTS_SSE_LIMITER.get_or_init(|| {
+        std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_AGENTS_SSE_CONNECTIONS))
+    }))
+}
+
 async fn api_agents_stream(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> (
-    [(HeaderName, &'static str); 3],
-    Sse<impl Stream<Item = Result<Event, Infallible>>>,
-) {
+) -> Response {
+    let Ok(sse_permit) = agents_sse_limiter().try_acquire_owned() else {
+        let mut resp = json_no_store(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "domain": "agents",
+                "error": "agents_sse_capacity_reached",
+                "max_connections": MAX_AGENTS_SSE_CONNECTIONS,
+                "reason": "agents SSE concurrent connection cap reached"
+            }),
+        );
+        resp.headers_mut().insert(
+            header::RETRY_AFTER,
+            axum::http::HeaderValue::from_static("5"),
+        );
+        return resp;
+    };
     let lease = SseLeaseDropGuard::acquire(state.active_sse.clone());
     ensure_observer_relay_started(&state.operator_url);
     let observer_rx = observer_relay_sender().subscribe();
@@ -1480,9 +1530,11 @@ async fn api_agents_stream(
             next_hb,
             observer_rx,
             lease,
+            sse_permit,
         ),
-        |(st, auth_hdr, seq, misses, prev_total, next_hb_at, mut obs_rx, guard)| async move {
+        |(st, auth_hdr, seq, misses, prev_total, next_hb_at, mut obs_rx, guard, permit)| async move {
             if seq > MAX_SSE_HEARTBEATS {
+                drop(permit);
                 drop(guard);
                 return None;
             }
@@ -1513,7 +1565,7 @@ async fn api_agents_stream(
                                     .data(relay_body.to_string());
                                 return Some((
                                     Ok::<Event, Infallible>(ev),
-                                    (st, auth_hdr, seq, misses, prev_total, next_hb_at, obs_rx, guard),
+                                    (st, auth_hdr, seq, misses, prev_total, next_hb_at, obs_rx, guard, permit),
                                 ));
                             }
                             Err(broadcast::error::RecvError::Lagged(_)) => continue,
@@ -1553,6 +1605,7 @@ async fn api_agents_stream(
                         tokio::time::Instant::now() + Duration::from_secs(SSE_POLL_BASE_SECS),
                         obs_rx,
                         guard,
+                        permit,
                     ),
                 ));
             }
@@ -1609,6 +1662,7 @@ async fn api_agents_stream(
                     tokio::time::Instant::now() + Duration::from_secs(next_wait),
                     obs_rx,
                     guard,
+                    permit,
                 ),
             ))
         },
@@ -1630,6 +1684,7 @@ async fn api_agents_stream(
         ],
         sse,
     )
+        .into_response()
 }
 
 async fn api_agents_skills(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -1813,7 +1868,11 @@ fn core_delib_http_client() -> &'static HyperClient<HttpConnector, Full<Bytes>> 
     CORE_DELIB_HTTP_CLIENT.get_or_init(|| {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_millis(800)));
-        HyperClient::builder(TokioExecutor::new()).build(connector)
+        connector.set_nodelay(true);
+        HyperClient::builder(TokioExecutor::new())
+            .pool_max_idle_per_host(16)
+            .pool_idle_timeout(Duration::from_secs(60))
+            .build(connector)
     })
 }
 

@@ -677,7 +677,30 @@ async fn api_overview_summary(State(state): State<AppState>, headers: HeaderMap)
     let any_measured = sources.iter().any(|(_, o)| is_measured(o));
     if !any_measured {
         if should_fallback_to_db(&state, &sources) {
-            let db_val = overview_repo::fetch_summary(&state.db).await;
+            static SUMMARY_DB_CACHE: std::sync::OnceLock<
+                crate::perf_http::SingleflightTtlCache<u64, Value>,
+            > = std::sync::OnceLock::new();
+            let cache = SUMMARY_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(
+                    std::time::Duration::from_secs(5),
+                    8,
+                )
+            });
+            let db_scope = state.db.cache_scope_key();
+            let db = state.db.clone();
+            let db_val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = overview_repo::fetch_summary(&db).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
             return build_db_envelope(
                 &state,
                 "summary",
@@ -827,15 +850,23 @@ async fn api_overview_dashboard(
                     32,
                 )
             });
-            let cache_key = format!("{subscription}:{window}");
+            let cache_key = format!("{}:{subscription}:{window}", state.db.cache_scope_key());
             let db = state.db.clone();
             let sub_owned = subscription.clone();
             let win_owned = window.to_string();
-            let db_val = cache
-                .get_or_load(cache_key, false, || async move {
-                    overview_repo::fetch_dashboard(&db, &sub_owned, &win_owned).await
+            let db_val = match cache
+                .get_or_try_load(cache_key, false, || async move {
+                    let v = overview_repo::fetch_dashboard(&db, &sub_owned, &win_owned).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
                 })
-                .await;
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
             return build_db_envelope(
                 &state,
                 "dashboard",

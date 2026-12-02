@@ -4383,12 +4383,16 @@
   }
   window.fdaiOpenInlineInspector = openInlineInspector;
   window.fdaiToggleInspectorPin = toggleInspectorPin;
+  let inspResizeRaf = 0;
   window.addEventListener("resize", () => {
-    if (dispatchingInspectorResize) return;
-    if (activeInlineInspector || (document.getElementById("fdaiFloatDrawer") && !document.getElementById("fdaiFloatDrawer").hidden)) {
-      syncInspectorPinState(true);
-    }
-  });
+    if (dispatchingInspectorResize || inspResizeRaf) return;
+    inspResizeRaf = window.requestAnimationFrame(() => {
+      inspResizeRaf = 0;
+      if (activeInlineInspector || (document.getElementById("fdaiFloatDrawer") && !document.getElementById("fdaiFloatDrawer").hidden)) {
+        syncInspectorPinState(true);
+      }
+    });
+  }, { passive: true });
 
   // Convert all 25 Group A (21) + Group B (4) panels to Full-Width Default + Right Floating Slide-Over Drawer
   function initFloatingInspectors() {
@@ -5211,9 +5215,14 @@
       }
     });
     domObs.observe(main, { childList: true, subtree: true });
+    let chartResizeRaf = 0;
     window.addEventListener("resize", () => {
-      chartSvgs.forEach((svg) => reflowChartSvg1to1(svg));
-    });
+      if (chartResizeRaf) return;
+      chartResizeRaf = window.requestAnimationFrame(() => {
+        chartResizeRaf = 0;
+        chartSvgs.forEach((svg) => reflowChartSvg1to1(svg));
+      });
+    }, { passive: true });
     const refreshCharts = () => {
       window.requestAnimationFrame(() => {
         scanAll();

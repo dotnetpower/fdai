@@ -629,6 +629,16 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
 /// (or `FDAI_RESOLVED_MODELS_PATH` if explicitly set) and returns a secret/tenant-free
 /// projection for `/api/v4/settings/models` enrichment.
 pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
+    struct CachedResolvedModels {
+        path: PathBuf,
+        len: u64,
+        mtime_ns: u128,
+        projection: Value,
+    }
+    static RESOLVED_MODELS_CACHE: std::sync::OnceLock<
+        std::sync::RwLock<Option<CachedResolvedModels>>,
+    > = std::sync::OnceLock::new();
+
     let mut candidates: Vec<PathBuf> = Vec::with_capacity(3);
     if let Ok(env_path) = std::env::var("FDAI_RESOLVED_MODELS_PATH") {
         let trimmed = env_path.trim();
@@ -639,19 +649,31 @@ pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
     candidates.push(workspace_root.join("resolved-models-local.json"));
     candidates.push(workspace_root.join("resolved-models.json"));
 
-    let (source_name, parsed) = candidates.into_iter().find_map(|path| {
-        if !path.is_file() {
-            return None;
+    let chosen_path = candidates.into_iter().find(|path| path.is_file())?;
+    let meta = std::fs::metadata(&chosen_path).ok()?;
+    let file_len = meta.len();
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+
+    let cache = RESOLVED_MODELS_CACHE.get_or_init(|| std::sync::RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some(hit) = guard.as_ref() {
+            if hit.path == chosen_path && hit.len == file_len && hit.mtime_ns == mtime_ns {
+                return Some(hit.projection.clone());
+            }
         }
-        let raw = std::fs::read_to_string(&path).ok()?;
-        let val = serde_json::from_str::<Value>(&raw).ok()?;
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("resolved-models.json")
-            .to_string();
-        Some((name, val))
-    })?;
+    }
+
+    let raw = std::fs::read_to_string(&chosen_path).ok()?;
+    let parsed = serde_json::from_str::<Value>(&raw).ok()?;
+    let source_name = chosen_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("resolved-models.json")
+        .to_string();
 
     let region = parsed
         .get("region")
@@ -836,7 +858,7 @@ pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
         Value::Null
     };
 
-    Some(json!({
+    let projection = json!({
         "has_model_settings": !capabilities.is_empty() || !endpoint_inventory.is_empty(),
         "region": region,
         "mixed_model_mode": mixed_model_mode,
@@ -846,7 +868,16 @@ pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
         "model_routing": model_routing,
         "narrator": narrator,
         "t2_model_policy": t2_model_policy
-    }))
+    });
+    if let Ok(mut guard) = cache.write() {
+        *guard = Some(CachedResolvedModels {
+            path: chosen_path,
+            len: file_len,
+            mtime_ns,
+            projection: projection.clone(),
+        });
+    }
+    Some(projection)
 }
 
 pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {

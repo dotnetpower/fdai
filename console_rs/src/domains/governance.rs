@@ -28,9 +28,24 @@ const RULES_LIST_CACHE_TTL_SECS: u64 = 20;
 const RULES_LIST_CACHE_MAX_ENTRIES: usize = 32;
 
 static RULES_LIST_CACHE: OnceLock<RwLock<HashMap<String, RulesListCacheEntry>>> = OnceLock::new();
+static RULES_LIST_SINGLEFLIGHT: OnceLock<
+    tokio::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+> = OnceLock::new();
 
 fn rules_list_cache() -> &'static RwLock<HashMap<String, RulesListCacheEntry>> {
     RULES_LIST_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+async fn acquire_rules_singleflight_lock(key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    let map_lock = RULES_LIST_SINGLEFLIGHT.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
+    let mut map = map_lock.lock().await;
+    if map.len() > RULES_LIST_CACHE_MAX_ENTRIES * 2 {
+        map.retain(|_, v| std::sync::Arc::strong_count(v) > 1);
+    }
+    std::sync::Arc::clone(
+        map.entry(key.to_string())
+            .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))),
+    )
 }
 
 fn rules_cache_key(path: &str, auth: Option<&str>) -> String {
@@ -1461,6 +1476,7 @@ async fn api_governance_rules(
         if let Ok(guard) = rules_list_cache().read() {
             if let Some(entry) = guard.get(&key) {
                 if entry.fetched_at.elapsed().as_secs() < RULES_LIST_CACHE_TTL_SECS {
+                    crate::perf_http::record_cache_hit();
                     return if entry.is_postgres {
                         postgres_measured_envelope(&entry.endpoint, entry.payload.clone(), contract)
                     } else {
@@ -1473,6 +1489,29 @@ async fn api_governance_rules(
     } else {
         None
     };
+    let _rules_flight_lock = match cache_key.as_deref() {
+        Some(k) => Some(acquire_rules_singleflight_lock(k).await),
+        None => None,
+    };
+    let _rules_flight_guard = match _rules_flight_lock.as_ref() {
+        Some(lk) => Some(lk.lock().await),
+        None => None,
+    };
+    if let Some(key) = cache_key.as_deref() {
+        if let Ok(guard) = rules_list_cache().read() {
+            if let Some(entry) = guard.get(key) {
+                if entry.fetched_at.elapsed().as_secs() < RULES_LIST_CACHE_TTL_SECS {
+                    crate::perf_http::record_cache_hit();
+                    return if entry.is_postgres {
+                        postgres_measured_envelope(&entry.endpoint, entry.payload.clone(), contract)
+                    } else {
+                        measured_envelope(&entry.endpoint, entry.payload.clone(), contract)
+                    };
+                }
+            }
+        }
+        crate::perf_http::record_cache_miss();
+    }
     let fw_param = params
         .get("framework")
         .or_else(|| params.get("source"))
@@ -3860,12 +3899,27 @@ async fn api_governance_rule_request_verify(
 }
 
 const INTERVIEW_QUEUE_CACHE_TTL_SECS: u64 = 30;
-static INTERVIEW_QUEUE_CACHE: OnceLock<RwLock<Option<(Instant, Value)>>> = OnceLock::new();
+static INTERVIEW_QUEUE_CACHE: OnceLock<
+    std::sync::Arc<crate::perf_http::SingleflightTtlCache<u64, Value>>,
+> = OnceLock::new();
+
+fn interview_queue_cache() -> &'static std::sync::Arc<crate::perf_http::SingleflightTtlCache<u64, Value>>
+{
+    INTERVIEW_QUEUE_CACHE.get_or_init(|| {
+        std::sync::Arc::new(crate::perf_http::SingleflightTtlCache::new(
+            std::time::Duration::from_secs(INTERVIEW_QUEUE_CACHE_TTL_SECS),
+            8,
+        ))
+    })
+}
 
 fn invalidate_interview_queue_cache() {
-    if let Some(lock) = INTERVIEW_QUEUE_CACHE.get() {
-        if let Ok(mut guard) = lock.write() {
-            *guard = None;
+    if let Some(cache) = INTERVIEW_QUEUE_CACHE.get() {
+        let c = std::sync::Arc::clone(cache);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                c.invalidate_all().await;
+            });
         }
     }
 }
@@ -3877,26 +3931,20 @@ async fn api_governance_interviews_queue(
     if let Err(msg) = validate_auth_header_strict(&headers) {
         return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
     }
-    let cache = INTERVIEW_QUEUE_CACHE.get_or_init(|| RwLock::new(None));
-    let cached = cache.read().ok().and_then(|g| {
-        g.as_ref().and_then(|(ts, val)| {
-            if ts.elapsed().as_secs() < INTERVIEW_QUEUE_CACHE_TTL_SECS {
-                Some(val.clone())
+    let db_scope = state.db.cache_scope_key();
+    let db = state.db.clone();
+    let loaded = interview_queue_cache()
+        .get_or_try_load(db_scope, false, || async move {
+            let fresh = gov_repo::fetch_governance_interview_queue(&db).await;
+            if is_repo_measured(&fresh) {
+                Ok(fresh)
             } else {
-                None
+                Err(fresh)
             }
         })
-    });
-    let data = if let Some(hit) = cached {
-        hit
-    } else {
-        let fresh = gov_repo::fetch_governance_interview_queue(&state.db).await;
-        if is_repo_measured(&fresh) {
-            if let Ok(mut w) = cache.write() {
-                *w = Some((Instant::now(), fresh.clone()));
-            }
-        }
-        fresh
+        .await;
+    let data = match loaded {
+        Ok(v) | Err(v) => v,
     };
     let mstate = data
         .get("measurement_status")
@@ -4128,7 +4176,7 @@ async fn api_governance_security_unknown_vulns(
 }
 
 const SHIELD_LIVE_CACHE_TTL_SECS: u64 = 30;
-static SUBSCRIPTION_SHIELD_LIVE_CACHE: OnceLock<RwLock<Option<(Instant, Value)>>> =
+static SUBSCRIPTION_SHIELD_LIVE_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
     OnceLock::new();
 
 async fn api_governance_security_subscription_shield(
@@ -4188,29 +4236,26 @@ async fn api_governance_security_subscription_shield(
     }
 
     if state.db.is_configured() {
-        let cache = SUBSCRIPTION_SHIELD_LIVE_CACHE.get_or_init(|| RwLock::new(None));
-        let cached = cache
-            .read()
-            .ok()
-            .and_then(|g| {
-                g.as_ref().and_then(|(ts, val)| {
-                    if ts.elapsed().as_secs() < SHIELD_LIVE_CACHE_TTL_SECS {
-                        Some(val.clone())
-                    } else {
-                        None
-                    }
-                })
-            });
-        let data = if let Some(hit) = cached {
-            hit
-        } else {
-            let fresh = gov_repo::fetch_live_subscription_shield_projection(&state.db).await;
-            if is_repo_measured(&fresh) {
-                if let Ok(mut w) = cache.write() {
-                    *w = Some((Instant::now(), fresh.clone()));
+        let cache = SUBSCRIPTION_SHIELD_LIVE_CACHE.get_or_init(|| {
+            crate::perf_http::SingleflightTtlCache::new(
+                std::time::Duration::from_secs(SHIELD_LIVE_CACHE_TTL_SECS),
+                8,
+            )
+        });
+        let db_scope = state.db.cache_scope_key();
+        let db = state.db.clone();
+        let loaded = cache
+            .get_or_try_load(db_scope, false, || async move {
+                let fresh = gov_repo::fetch_live_subscription_shield_projection(&db).await;
+                if is_repo_measured(&fresh) {
+                    Ok(fresh)
+                } else {
+                    Err(fresh)
                 }
-            }
-            fresh
+            })
+            .await;
+        let data = match loaded {
+            Ok(v) | Err(v) => v,
         };
         if is_repo_measured(&data) {
             return postgres_measured_envelope(

@@ -2674,14 +2674,21 @@
   });
 
   // Re-sweep dynamically revealed/swapped Sample/Tab/Drawer subtrees in English mode.
+  let i18nClickSweepTimer = 0;
   document.addEventListener("click", (ev) => {
     if (currentLang !== "en") return;
     const t = ev.target && ev.target.closest
       ? ev.target.closest('[data-data-mode], [role="tab"], .subtab-btn, .tab-btn, .seg-btn, [data-rules-tab], [data-cost-tab], [data-onto-tab], [data-drawer-title]')
       : null;
     if (!t) return;
-    window.setTimeout(() => { if (currentLang === "en") applyLocale("en", document); }, 35);
-    window.setTimeout(() => { if (currentLang === "en") applyLocale("en", document); }, 180);
+    if (i18nClickSweepTimer) window.clearTimeout(i18nClickSweepTimer);
+    i18nClickSweepTimer = window.setTimeout(() => {
+      i18nClickSweepTimer = 0;
+      if (currentLang === "en") {
+        const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
+        applyLocale("en", activePanel || document.body);
+      }
+    }, 120);
   }, true);
 
   function bootI18n() {

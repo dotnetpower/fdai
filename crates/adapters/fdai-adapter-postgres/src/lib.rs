@@ -18,7 +18,8 @@ const PG_IO_TIMEOUT: Duration = Duration::from_secs(15);
 const PG_POOL_MAX_IDLE_PER_DSN: usize = 24;
 const PG_POOL_IDLE_TTL: Duration = Duration::from_secs(60);
 const PG_READ_BUF_CAPACITY: usize = 16 * 1024;
-const PG_MAX_FRAME_BYTES: i32 = 64 * 1024 * 1024;
+const PG_MAX_FRAME_BYTES: i32 = 16 * 1024 * 1024;
+const MAX_ERROR_DRAIN_FRAMES: usize = 64;
 
 struct PooledPgConn {
     client: PgWireClient,
@@ -430,12 +431,19 @@ impl PgWireClient {
                     return Ok(res);
                 }
                 b'E' => {
-                    // Drain until ReadyForQuery so connection state is known (or drop if broken).
+                    // Drain up to MAX_ERROR_DRAIN_FRAMES until ReadyForQuery so connection state is known.
                     let err_msg = format!("postgres query error: {}", String::from_utf8_lossy(&body));
-                    while let Ok((t2, b2)) = self.read_frame().await {
-                        if t2 == b'Z' {
-                            self.tx_status = b2.first().copied().unwrap_or(b'E');
-                            break;
+                    self.tx_status = b'E';
+                    let mut drained = 0_usize;
+                    while drained < MAX_ERROR_DRAIN_FRAMES {
+                        drained += 1;
+                        match self.read_frame().await {
+                            Ok((b'Z', b2)) => {
+                                self.tx_status = b2.first().copied().unwrap_or(b'E');
+                                break;
+                            }
+                            Ok(_) => {}
+                            Err(_) => break,
                         }
                     }
                     return Err(err_msg);

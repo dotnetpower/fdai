@@ -13,11 +13,13 @@ use hyper::body::Bytes;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Instant;
 use tokio::sync::RwLock;
 
 use crate::perf_http::{
     accepts_gzip_encoding, etag_matches_if_none_match, fnv1a_etag_hex, gzip_compress_bytes,
-    is_compressible_content_type, short_content_hash, MIN_GZIP_COMPRESS_BYTES,
+    is_compressible_content_type, record_gzip_saved, record_static_304, short_content_hash,
+    MIN_GZIP_COMPRESS_BYTES,
 };
 use crate::AppState;
 
@@ -86,6 +88,7 @@ struct CachedStaticFile {
     gzip: Option<Bytes>,
     etag: String,
     content_type: &'static str,
+    inserted_at: Instant,
 }
 
 static SHARED_CSS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
@@ -184,6 +187,7 @@ fn serve_prebuilt_response(
         .and_then(|v| v.to_str().ok())
     {
         if etag_matches_if_none_match(inm, &prebuilt.etag) {
+            record_static_304();
             let mut resp = StatusCode::NOT_MODIFIED.into_response();
             let h = resp.headers_mut();
             h.insert(header::ETAG, etag_val);
@@ -200,6 +204,7 @@ fn serve_prebuilt_response(
 
     if wants_gzip {
         if let Some(gz) = prebuilt.gzip.as_ref() {
+            record_gzip_saved(prebuilt.raw.len(), gz.len());
             let mut resp = (StatusCode::OK, gz.clone()).into_response();
             let h = resp.headers_mut();
             h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
@@ -464,6 +469,7 @@ fn build_cached_file_response(entry: &CachedStaticFile, headers: &HeaderMap) -> 
         .and_then(|v| v.to_str().ok())
     {
         if etag_matches_if_none_match(inm, &entry.etag) {
+            record_static_304();
             let mut resp = StatusCode::NOT_MODIFIED.into_response();
             let h = resp.headers_mut();
             h.insert(header::ETAG, etag_val);
@@ -553,13 +559,21 @@ async fn serve_contained_file(base_dir: &Path, rel: &str, headers: &HeaderMap) -
                 gzip,
                 etag,
                 content_type,
+                inserted_at: Instant::now(),
             };
             let resp = build_cached_file_response(&entry, headers);
             if !dev_reload && entry.raw.len() <= MAX_ICON_CACHE_BYTES {
                 let mut guard = contained_file_cache().write().await;
-                if guard.len() < MAX_ICON_CACHE_ENTRIES {
-                    guard.insert(candidate, entry);
+                if guard.len() >= MAX_ICON_CACHE_ENTRIES && !guard.contains_key(&candidate) {
+                    if let Some(oldest_key) = guard
+                        .iter()
+                        .min_by_key(|(_, e)| e.inserted_at)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.remove(&oldest_key);
+                    }
                 }
+                guard.insert(candidate, entry);
             }
             resp
         }

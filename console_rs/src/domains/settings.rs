@@ -89,7 +89,11 @@ fn diagnostic_http_client() -> &'static Client<HttpConnector, Full<Bytes>> {
     DIAG_HTTP_CLIENT.get_or_init(|| {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_millis(200)));
-        Client::builder(TokioExecutor::new()).build(connector)
+        connector.set_nodelay(true);
+        Client::builder(TokioExecutor::new())
+            .pool_max_idle_per_host(16)
+            .pool_idle_timeout(Duration::from_secs(60))
+            .build(connector)
     })
 }
 
