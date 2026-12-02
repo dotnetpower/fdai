@@ -21,3 +21,4 @@ analyzer-sca = { path = "../analyzer-sca" }
 analyzer-image = { path = "../analyzer-image" }
 serde.workspace = true
 serde_json.workspace = true
+syn.workspace = true

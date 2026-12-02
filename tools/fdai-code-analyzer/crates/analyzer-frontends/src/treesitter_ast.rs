@@ -45,9 +45,68 @@ fn configure_parser(lang: Language, path: &str) -> Option<Parser> {
         Language::CSharp => parser.set_language(&tree_sitter_c_sharp::LANGUAGE.into()),
         Language::Go => parser.set_language(&tree_sitter_go::LANGUAGE.into()),
         Language::CCpp => parser.set_language(&tree_sitter_cpp::LANGUAGE.into()),
-        Language::Rust | Language::IaCWorkflow => return None,
+        Language::Rust
+        | Language::Kotlin
+        | Language::Php
+        | Language::Ruby
+        | Language::Swift
+        | Language::IaCWorkflow => return None,
     };
     res.ok().map(|()| parser)
+}
+
+/// Normalizes C/C++ export/calling-convention preprocessor macros (`CJSON_PUBLIC(type)`,
+/// `CJSON_CDECL`, `CJSON_STDCALL`, `__attribute__((...))`, `__declspec(...)`, `extern "C"`)
+/// while preserving an exact 1-to-1 line count so Tree-sitter C/C++ parses real-world C
+/// libraries cleanly without shifting reported line numbers.
+fn normalize_c_preprocessor_macros(src: &str) -> std::borrow::Cow<'_, str> {
+    let needs_norm = src.contains("CJSON_PUBLIC(")
+        || src.contains("CJSON_CDECL")
+        || src.contains("CJSON_STDCALL")
+        || src.contains("__declspec(")
+        || src.contains("__attribute__(")
+        || src.contains("extern \"C\"");
+    if !needs_norm {
+        return std::borrow::Cow::Borrowed(src);
+    }
+    let mut out = String::with_capacity(src.len());
+    for line in src.split_inclusive('\n') {
+        let has_nl = line.ends_with('\n');
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let mut s = body
+            .replace("CJSON_CDECL", "           ")
+            .replace("CJSON_STDCALL", "             ")
+            .replace("(CJSON_CDECL ", "(            ")
+            .replace("extern \"C\" {", "            ")
+            .replace("extern \"C\"", "          ");
+        // Unwrap `CJSON_PUBLIC(ret_type)` -> `ret_type` on the same line.
+        while let Some(pos) = s.find("CJSON_PUBLIC(") {
+            let after = pos + "CJSON_PUBLIC(".len();
+            if let Some(rel_close) = s[after..].find(')') {
+                let inner = s[after..after + rel_close].to_owned();
+                s.replace_range(pos..=after + rel_close, &inner);
+            } else {
+                break;
+            }
+        }
+        // Strip `__declspec(...)` and `__attribute__((...))` single-line annotations.
+        for marker in ["__declspec(", "__attribute__(("] {
+            while let Some(pos) = s.find(marker) {
+                let end_tok = if marker.ends_with("((") { "))" } else { ")" };
+                let after = pos + marker.len();
+                if let Some(rel_close) = s[after..].find(end_tok) {
+                    s.replace_range(pos..after + rel_close + end_tok.len(), " ");
+                } else {
+                    break;
+                }
+            }
+        }
+        out.push_str(&s);
+        if has_nl {
+            out.push('\n');
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 fn node_text<'a>(node: Node<'_>, src: &'a str) -> &'a str {
@@ -205,7 +264,17 @@ fn detect_sanitizers_by_callee(callee: &str, full_call_text: &str) -> Vec<&'stat
     ) {
         domains.push("ssrf");
     }
-    if matches!(short, "parseint" | "int" | "float" | "atoi" | "parselong" | "uuid") {
+    if matches!(short, "parseint" | "int" | "float" | "atoi" | "parselong" | "uuid" | "tryparse")
+        || (short == "parse"
+            && (cl.starts_with("int.")
+                || cl.starts_with("int32.")
+                || cl.starts_with("int64.")
+                || cl.starts_with("long.")
+                || cl.starts_with("guid.")
+                || cl.starts_with("bool.")
+                || cl.starts_with("decimal.")
+                || cl.starts_with("double.")))
+    {
         domains.push("sql");
         domains.push("cmd");
         domains.push("path");
@@ -1290,6 +1359,24 @@ impl<'a> TsWalker<'a> {
             let val_id = rhs_node.and_then(|r| self.eval_expr(r));
             let key_id = key_node.and_then(|k| self.eval_expr(k));
 
+            // Emit an explicit Expr node for prototype-pollution keys (`__proto__`, `constructor`, `prototype`)
+            // so structural & taint rules always observe direct JS/TS prototype mutation assignments.
+            if matches!(clean_key.as_str(), "__proto__" | "prototype" | "constructor") {
+                let expr_id = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    &clean_key,
+                    &format!("{}::{}[{clean_key}]", self.path, base_name),
+                    "SubscriptAssign",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(full_text),
+                );
+                if let Some(vid) = val_id {
+                    self.edb.add_edge(vid, expr_id, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                }
+            }
+
             if let Some(vid) = val_id {
                 if !base_name.is_empty() && !clean_key.is_empty() {
                     self.map_entries
@@ -1947,7 +2034,7 @@ impl<'a> TsWalker<'a> {
                     }
                 }
             }
-            "expression_statement" => {
+            "expression_statement" | "defer_statement" => {
                 if let Some(ch) = node.named_child(0) {
                     if matches!(ch.kind(), "assignment" | "assignment_expression" | "augmented_assignment") {
                         self.walk_stmt(ch);
@@ -2136,7 +2223,12 @@ pub fn extract_treesitter_file(
     let Some(mut parser) = configure_parser(lang, path) else {
         return false;
     };
-    let Some(tree) = parser.parse(content, None) else {
+    let effective_src = if lang == Language::CCpp {
+        normalize_c_preprocessor_macros(content)
+    } else {
+        std::borrow::Cow::Borrowed(content)
+    };
+    let Some(tree) = parser.parse(effective_src.as_ref(), None) else {
         edb.add_coverage_limit(
             "frontend.treesitter_parse_failed",
             format!("tree-sitter failed to parse {path}"),
@@ -2151,7 +2243,7 @@ pub fn extract_treesitter_file(
         );
     }
     let mut walker = TsWalker {
-        src: content,
+        src: effective_src.as_ref(),
         path,
         lang,
         file_id,

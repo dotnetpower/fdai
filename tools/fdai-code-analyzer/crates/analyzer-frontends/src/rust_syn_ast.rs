@@ -150,7 +150,10 @@ fn expr_to_compact_str(expr: &Expr) -> String {
                 arg_s.join(", ")
             )
         }
-        Expr::Call(c) => format!("{}(...)", expr_to_compact_str(&c.func)),
+        Expr::Call(c) => {
+            let arg_s: Vec<String> = c.args.iter().take(4).map(expr_to_compact_str).collect();
+            format!("{}({})", expr_to_compact_str(&c.func), arg_s.join(", "))
+        }
         Expr::Paren(p) => expr_to_compact_str(&p.expr),
         Expr::Reference(r) => expr_to_compact_str(&r.expr),
         Expr::Repeat(r) => format!(

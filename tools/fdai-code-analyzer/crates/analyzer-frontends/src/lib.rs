@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod structured_polyglot_ast;
 pub mod rust_syn_ast;
 pub mod tier_a_polyglot;
 pub mod tier_b_overlay;

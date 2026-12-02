@@ -12,6 +12,7 @@ workspace = true
 analyzer-edb = { path = "../analyzer-edb" }
 analyzer-datalog-ifds = { path = "../analyzer-datalog-ifds" }
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 analyzer-frontends = { path = "../analyzer-frontends" }

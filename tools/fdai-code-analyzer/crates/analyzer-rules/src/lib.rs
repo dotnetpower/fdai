@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod fdql_engine;
 pub mod enterprise_zero_day_exploit_chain_resilience_security;
 pub mod enterprise_devsecops_iac_terraform_helm_security;
 pub mod enterprise_frontend_spa_mobile_webview_security;
@@ -141,6 +142,10 @@ pub use enterprise_frontend_spa_mobile_webview_security::{
 pub use enterprise_devsecops_iac_terraform_helm_security::{
     devsecops_iac_helm_coverage, evaluate_devsecops_iac_helm_node, DevSecOpsIacHelmHit,
 };
+pub use fdql_engine::{
+    builtin_fdql_enterprise_ruleset, eval_wcoj_relational_taint, evaluate_fdql_ruleset,
+    match_metavar_pattern, parse_fdql_or_semgrep_rules, FdqlMatch, FdqlRule, WcojRelationalHit,
+};
 pub use enterprise_zero_day_exploit_chain_resilience_security::{
     evaluate_exploit_chain_resilience_node, exploit_chain_resilience_coverage,
     ExploitChainResilienceHit,
@@ -190,7 +195,8 @@ pub use compliance::{
     InlineSuppressionDirective, SuppressedFindingRecord, CWE_COMPLIANCE_CATALOG,
 };
 pub use engine::{
-    analyze_edb_with_rules, apply_audited_suppressions, default_flow_rules, AnalysisReport,
+    analyze_edb_with_rules, analyze_edb_with_rules_and_fdql, apply_audited_suppressions,
+    default_flow_rules, AnalysisReport,
     AnalyzerFinding, FindingStep, FlowRuleSpec,
 };
 pub use mad_loader::{MadCatalog, MadEntry, MadEntryKind};

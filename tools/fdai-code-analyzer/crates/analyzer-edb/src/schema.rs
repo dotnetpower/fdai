@@ -8,7 +8,7 @@ use crate::budget::CoverageLimit;
 use crate::csr::{ColumnarRelation, CsrGraph};
 use crate::interner::{fnv1a64, sha256_hex, StringInterner, SymId};
 
-/// Supported ecosystems (8 languages + IaC/CI workflows).
+/// Supported ecosystems (12 languages + IaC/CI workflows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Language {
     Rust,
@@ -18,6 +18,10 @@ pub enum Language {
     CSharp,
     Go,
     CCpp,
+    Kotlin,
+    Php,
+    Ruby,
+    Swift,
     IaCWorkflow,
 }
 
@@ -32,6 +36,10 @@ impl Language {
             Self::CSharp => "csharp",
             Self::Go => "go",
             Self::CCpp => "cpp",
+            Self::Kotlin => "kotlin",
+            Self::Php => "php",
+            Self::Ruby => "ruby",
+            Self::Swift => "swift",
             Self::IaCWorkflow => "iac_workflow",
         }
     }
@@ -51,8 +59,16 @@ impl Language {
             || lower.ends_with(".cjs")
         {
             Some(Self::TypeScript)
-        } else if lower.ends_with(".java") || lower.ends_with(".kt") {
+        } else if lower.ends_with(".java") {
             Some(Self::Java)
+        } else if lower.ends_with(".kt") || lower.ends_with(".kts") {
+            Some(Self::Kotlin)
+        } else if lower.ends_with(".php") {
+            Some(Self::Php)
+        } else if lower.ends_with(".rb") {
+            Some(Self::Ruby)
+        } else if lower.ends_with(".swift") {
+            Some(Self::Swift)
         } else if lower.ends_with(".cs") || lower.ends_with(".cshtml") {
             Some(Self::CSharp)
         } else if lower.ends_with(".go") {
@@ -68,6 +84,8 @@ impl Language {
         } else if lower.ends_with(".yml")
             || lower.ends_with(".yaml")
             || lower.ends_with(".tf")
+            || lower.ends_with(".hcl")
+            || lower.ends_with(".sql")
             || lower.ends_with("dockerfile")
             || lower.contains("dockerfile.")
         {

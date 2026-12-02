@@ -47,12 +47,21 @@ echo "==> [4a/7] 48-Case Multi-Language Real-World Blind CVE Benchmark Suite"
 echo "==> [4b/8] 64-Case Multi-File Interprocedural Blind CVE Benchmark Suite"
 "${BIN}" bench --multifile-cve
 
-echo "==> [4c/8] 80-Case Enterprise 3-Hop & Exploit-Chain Blind CVE Benchmark Suite"
+echo "==> [4c/11] 80-Case Enterprise 3-Hop & Exploit-Chain Blind CVE Benchmark Suite"
 "${BIN}" bench --enterprise-80
+
+echo "==> [4d/11] 100-Case Mega-Leap Static Analysis Core 2.0 Blind Suite (FDQL 1,056 + WCOJ + Typestate + 12 Langs + C# ABI15 + C Macros)"
+"${BIN}" bench --core2-100
+
+echo "==> [4e/11] 100-Case Real-World Historical CVE Vulnerable-vs-Patched Commit-Pair Suite"
+"${BIN}" bench --real-cve-commits
+
+echo "==> [4f/11] 60-Case NIST Juliet C/C++ Memory/Buffer/Format/Integer/Typestate Suite"
+"${BIN}" bench --juliet-c
 
 DEFAULT_OSS_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/fdai-code-security/oss-corpus"
 if [ -d "${DEFAULT_OSS_DIR}" ]; then
-  echo "==> [4d/8] Real-World External 6-Ecosystem OSS Corpus Blind Audit (${DEFAULT_OSS_DIR})"
+  echo "==> [4g/11] Real-World External 6-Ecosystem OSS Corpus Blind Audit (${DEFAULT_OSS_DIR})"
   "${BIN}" bench --oss-dir "${DEFAULT_OSS_DIR}"
 fi
 
