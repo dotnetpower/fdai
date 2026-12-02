@@ -11,6 +11,7 @@ pub mod domains;
 pub mod governance_security_policy;
 pub mod lineage_graph_layout;
 pub mod pdf_engine;
+pub mod perf_http;
 pub mod repos;
 pub mod shell;
 pub mod stencil;
@@ -43,11 +44,12 @@ use crate::db::{cell_i64, cell_str, DbHandle};
 use crate::upstream::UpstreamClient;
 
 const MAX_GLOBAL_PULSE_STREAMS: usize = 128;
-const MAX_PULSE_TICKS: u64 = 12;
+const MAX_PULSE_TICKS: u64 = 150;
 const MAX_LIVE_PULSE_HISTORY: usize = 600;
 const LIVE_PULSE_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 static GLOBAL_PULSE_SEM: OnceLock<Semaphore> = OnceLock::new();
 static PULSE_CACHE: OnceLock<tokio::sync::RwLock<Option<(Instant, serde_json::Value)>>> = OnceLock::new();
+static PULSE_REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static LIVE_PULSE_HISTORY: OnceLock<tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>>> =
     OnceLock::new();
 
@@ -57,6 +59,10 @@ fn global_pulse_semaphore() -> &'static Semaphore {
 
 fn pulse_cache() -> &'static tokio::sync::RwLock<Option<(Instant, serde_json::Value)>> {
     PULSE_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
+}
+
+fn pulse_refresh_lock() -> &'static tokio::sync::Mutex<()> {
+    PULSE_REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
 fn live_pulse_history() -> &'static tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>> {
@@ -184,9 +190,24 @@ pub struct AppState {
     pub azure_icons_dir: PathBuf,
     pub agent_icons_dir: PathBuf,
     pub stencil: Arc<stencil::StencilPolicy>,
+    pub stencil_script_tag: Arc<str>,
     pub self_knowledge: fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore,
     pub trust_easy_auth: bool,
     pub easy_auth_assertion_key: Option<String>,
+}
+
+fn build_stencil_script_tag(policy: &stencil::StencilPolicy) -> Arc<str> {
+    if !policy.active {
+        return Arc::from("");
+    }
+    let safe_json = policy
+        .to_bootstrap_json()
+        .to_string()
+        .replace("</", "<\\/")
+        .replace("<!--", "<\\!--");
+    Arc::from(format!(
+        "<script>window.__FDAI_V4_STENCIL__={safe_json};</script>\n"
+    ))
 }
 
 fn trust_easy_auth_from_env() -> bool {
@@ -223,6 +244,8 @@ impl AppState {
             fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore::new(
                 repo_root.clone(),
             );
+        let stencil_policy = stencil::StencilPolicy::from_current_env_fail_closed();
+        let stencil_script_tag = build_stencil_script_tag(&stencil_policy);
         Self {
             workspace_root: repo_root,
             operator_url,
@@ -234,7 +257,8 @@ impl AppState {
             brand_dir,
             azure_icons_dir,
             agent_icons_dir,
-            stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
+            stencil: Arc::new(stencil_policy),
+            stencil_script_tag,
             self_knowledge,
             trust_easy_auth: trust_easy_auth_from_env(),
             easy_auth_assertion_key: easy_auth_assertion_key_from_env(),
@@ -257,6 +281,8 @@ impl AppState {
             fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore::new(
                 repo_root.clone(),
             );
+        let stencil_policy = stencil::StencilPolicy::from_current_env_fail_closed();
+        let stencil_script_tag = build_stencil_script_tag(&stencil_policy);
         Self {
             workspace_root: repo_root,
             operator_url,
@@ -268,7 +294,8 @@ impl AppState {
             brand_dir,
             azure_icons_dir,
             agent_icons_dir,
-            stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
+            stencil: Arc::new(stencil_policy),
+            stencil_script_tag,
             self_knowledge,
             trust_easy_auth: trust_easy_auth_from_env(),
             easy_auth_assertion_key: easy_auth_assertion_key_from_env(),
@@ -277,8 +304,18 @@ impl AppState {
 
     #[must_use]
     pub fn with_stencil(mut self, policy: stencil::StencilPolicy) -> Self {
+        self.stencil_script_tag = build_stencil_script_tag(&policy);
         self.stencil = Arc::new(policy);
         self
+    }
+
+    #[must_use]
+    pub fn stencil_script_tag(&self) -> Option<&str> {
+        if self.stencil_script_tag.is_empty() {
+            None
+        } else {
+            Some(self.stencil_script_tag.as_ref())
+        }
     }
 
     #[must_use]
@@ -423,6 +460,13 @@ async fn enforce_stencil_menu_gate(
     }
 
     let resp = next.run(req).await;
+    if resp
+        .extensions()
+        .get::<shell::StencilScriptInjected>()
+        .is_some()
+    {
+        return resp;
+    }
     let is_html = resp
         .headers()
         .get(header::CONTENT_TYPE)
@@ -437,17 +481,11 @@ async fn enforce_stencil_menu_gate(
         return Response::from_parts(parts, Body::empty());
     };
     let html = String::from_utf8_lossy(&bytes);
-    let safe_json = state
-        .stencil
-        .to_bootstrap_json()
-        .to_string()
-        .replace("</", "<\\/")
-        .replace("<!--", "<\\!--");
-    let script = format!("<script>window.__FDAI_V4_STENCIL__={safe_json};</script>\n");
+    let script = state.stencil_script_tag.as_ref();
     let injected = if let Some(pos) = html.find("</head>") {
         let mut out = String::with_capacity(html.len() + script.len());
         out.push_str(&html[..pos]);
-        out.push_str(&script);
+        out.push_str(script);
         out.push_str(&html[pos..]);
         out
     } else {
@@ -455,6 +493,53 @@ async fn enforce_stencil_menu_gate(
     };
     parts.headers.remove(header::CONTENT_LENGTH);
     Response::from_parts(parts, Body::from(injected))
+}
+
+async fn compress_gzip_response(req: Request<Body>, next: Next) -> Response {
+    let wants_gzip = req
+        .headers()
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(perf_http::accepts_gzip_encoding);
+
+    let resp = next.run(req).await;
+    if !wants_gzip || resp.status() != StatusCode::OK {
+        return resp;
+    }
+    if resp.headers().contains_key(header::CONTENT_ENCODING) {
+        return resp;
+    }
+    let compressible = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(perf_http::is_compressible_content_type);
+    if !compressible {
+        return resp;
+    }
+
+    let (mut parts, body) = resp.into_parts();
+    let Ok(bytes) = to_bytes(body, 16 * 1024 * 1024).await else {
+        return Response::from_parts(parts, Body::empty());
+    };
+    if bytes.len() < perf_http::MIN_GZIP_COMPRESS_BYTES {
+        return Response::from_parts(parts, Body::from(bytes));
+    }
+    if let Some(gz) = perf_http::gzip_compress_bytes(&bytes, flate2::Compression::new(4)) {
+        if gz.len() < bytes.len() {
+            parts.headers.remove(header::CONTENT_LENGTH);
+            parts.headers.insert(
+                header::CONTENT_ENCODING,
+                HeaderValue::from_static("gzip"),
+            );
+            parts.headers.insert(
+                header::VARY,
+                HeaderValue::from_static("Accept-Encoding"),
+            );
+            return Response::from_parts(parts, Body::from(gz));
+        }
+    }
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 fn stencil_blocked_response(
@@ -599,6 +684,7 @@ pub fn build_router(state: AppState) -> Router {
             gate_state,
             enforce_stencil_menu_gate,
         ))
+        .layer(middleware::from_fn(compress_gzip_response))
         .layer(middleware::from_fn(apply_security_headers))
         .layer(cors)
         .with_state(state)
@@ -1184,22 +1270,56 @@ async fn sample_live_pulse(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, p
     })
 }
 
-async fn sample_live_pulse_cached(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, prev_watermark: &mut i64) -> serde_json::Value {
+fn apply_pulse_deltas(
+    cached: &serde_json::Value,
+    tick: u64,
+    prev_audit_seq: &mut i64,
+    prev_watermark: &mut i64,
+) -> serde_json::Value {
+    let mut v = cached.clone();
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("tick".to_string(), json!(tick));
+        let cur_seq = obj
+            .get("audit_latest_seq")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        let cur_wm = obj
+            .get("journal_watermark")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        let da = if *prev_audit_seq > 0 {
+            (cur_seq - *prev_audit_seq).max(0)
+        } else {
+            0
+        };
+        let dw = if *prev_watermark > 0 {
+            (cur_wm - *prev_watermark).max(0)
+        } else {
+            0
+        };
+        *prev_audit_seq = cur_seq;
+        *prev_watermark = cur_wm;
+        obj.insert("delta_audit".to_string(), json!(da));
+        obj.insert("delta_watermark".to_string(), json!(dw));
+    }
+    v
+}
+
+async fn sample_live_pulse_cached(
+    db: &DbHandle,
+    tick: u64,
+    prev_audit_seq: &mut i64,
+    prev_watermark: &mut i64,
+) -> serde_json::Value {
     if let Some((ts, cached)) = pulse_cache().read().await.as_ref() {
         if ts.elapsed() < Duration::from_secs(3) {
-            let mut v = cached.clone();
-            if let Some(obj) = v.as_object_mut() {
-                obj.insert("tick".to_string(), json!(tick));
-                let cur_seq = obj.get("audit_latest_seq").and_then(serde_json::Value::as_i64).unwrap_or(0);
-                let cur_wm = obj.get("journal_watermark").and_then(serde_json::Value::as_i64).unwrap_or(0);
-                let da = if *prev_audit_seq > 0 { (cur_seq - *prev_audit_seq).max(0) } else { 0 };
-                let dw = if *prev_watermark > 0 { (cur_wm - *prev_watermark).max(0) } else { 0 };
-                *prev_audit_seq = cur_seq;
-                *prev_watermark = cur_wm;
-                obj.insert("delta_audit".to_string(), json!(da));
-                obj.insert("delta_watermark".to_string(), json!(dw));
-            }
-            return v;
+            return apply_pulse_deltas(cached, tick, prev_audit_seq, prev_watermark);
+        }
+    }
+    let _singleflight = pulse_refresh_lock().lock().await;
+    if let Some((ts, cached)) = pulse_cache().read().await.as_ref() {
+        if ts.elapsed() < Duration::from_secs(3) {
+            return apply_pulse_deltas(cached, tick, prev_audit_seq, prev_watermark);
         }
     }
     let fresh = sample_live_pulse(db, tick, prev_audit_seq, prev_watermark).await;
@@ -1914,6 +2034,146 @@ mod tests {
         assert!(feats.contains(&"two-stroke-domain-chords"));
         assert!(feats.contains(&"shortcuts-catalog-api"));
         assert!(feats.contains(&"design-tokens-api"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn static_assets_serve_precompressed_gzip_etag_304_and_immutable_cache()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+        let ver = assets::asset_version_token("fdai-console-shell.js");
+        let uri = format!("/assets/fdai-console-shell.js?v={ver}");
+
+        let gz_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&uri)
+                    .header(header::ACCEPT_ENCODING, "br, gzip, deflate")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(gz_resp.status(), StatusCode::OK);
+        assert_eq!(
+            gz_resp
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            gz_resp
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=31536000, immutable")
+        );
+        let etag = gz_resp
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        assert!(etag.starts_with('"') && etag.ends_with('"'));
+        let gz_bytes = gz_resp.into_body().collect().await?.to_bytes();
+        assert!(
+            gz_bytes.len() < assets::SHARED_SHELL_JS.len() / 3,
+            "expected >=67% gzip savings on shell.js (gz={} raw={})",
+            gz_bytes.len(),
+            assets::SHARED_SHELL_JS.len()
+        );
+
+        let mut dec = flate2::read::GzDecoder::new(gz_bytes.as_ref());
+        let mut decoded = String::new();
+        std::io::Read::read_to_string(&mut dec, &mut decoded)?;
+        assert_eq!(decoded, assets::SHARED_SHELL_JS);
+
+        let not_mod = app
+            .oneshot(
+                Request::builder()
+                    .uri(&uri)
+                    .header(header::IF_NONE_MATCH, etag)
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
+        let empty = not_mod.into_body().collect().await?.to_bytes();
+        assert!(empty.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn html_pages_compress_with_gzip_preserve_no_store_and_conditionally_load_scripts()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+
+        let ov_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/overview/dashboard")
+                    .header(header::ACCEPT_ENCODING, "gzip")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(ov_resp.status(), StatusCode::OK);
+        assert_eq!(
+            ov_resp
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            ov_resp
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let gz_bytes = ov_resp.into_body().collect().await?.to_bytes();
+        let mut dec = flate2::read::GzDecoder::new(gz_bytes.as_ref());
+        let mut ov_html = String::new();
+        std::io::Read::read_to_string(&mut dec, &mut ov_html)?;
+        assert!(
+            gz_bytes.len() < ov_html.len() / 3,
+            "expected >=67% gzip savings on overview HTML (gz={} raw={})",
+            gz_bytes.len(),
+            ov_html.len()
+        );
+        assert!(ov_html.contains("/assets/fdai-console-i18n.js?v="));
+        assert!(ov_html.contains("/assets/fdai-advisor-inline.js?v="));
+        assert!(!ov_html.contains("src=\"/assets/fdai-console-i18n-catalog.js"));
+        assert!(!ov_html.contains("src=\"/assets/fdai-chat-engine.js"));
+        assert!(!ov_html.contains("src=\"/assets/fdai-subscription-shield-inline.js"));
+
+        let chat_resp = app
+            .oneshot(Request::builder().uri("/chat").body(Body::empty())?)
+            .await?;
+        assert_eq!(chat_resp.status(), StatusCode::OK);
+        let chat_html = String::from_utf8(chat_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(chat_html.contains("/assets/fdai-chat-engine.js?v="));
+        assert!(!chat_html.contains("src=\"/assets/fdai-advisor-inline.js"));
+        assert!(!chat_html.contains("src=\"/assets/fdai-subscription-shield-inline.js"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sse_streams_are_never_gzip_compressed() -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v4/live/pulse")
+                    .header(header::ACCEPT_ENCODING, "gzip, deflate")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(
+            resp.headers().get(header::CONTENT_ENCODING).is_none(),
+            "SSE text/event-stream must never be gzip-buffered"
+        );
         Ok(())
     }
 }

@@ -52,7 +52,6 @@ use crate::{
         short_id_label, short_resource_id, submit_azure_support_ticket_if_armed,
         upsert_persisted_chat_session, ChatDbEvidence,
     },
-    shell::{finalize_v4_html, html_response},
     AppState, SseLeaseDropGuard,
 };
 use fdai_domain_core::ag_ui_surface::{
@@ -2522,7 +2521,7 @@ async fn page_chat_session(
 
 async fn page_chat(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("chat");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "chat",
         "command-deck-chat",
@@ -2536,8 +2535,9 @@ async fn page_chat(State(state): State<AppState>) -> Response {
             "readOnlyBoundary": true,
             "unmeasuredNeverZero": true
         }),
+        state.stencil_script_tag(),
     );
-    let mut resp = html_response(html);
+    let mut resp = crate::shell::html_response_with_stencil_injected(html);
     apply_security_headers(resp.headers_mut(), None);
     resp
 }

@@ -420,7 +420,6 @@ fn validate_security_filter_enums(params: &HashMap<String, String>) -> Result<()
 
 use crate::{
     repos::governance as gov_repo,
-    shell::{finalize_v4_html, html_response},
     upstream::UpstreamOutcome,
     AppState,
 };
@@ -777,7 +776,7 @@ pub fn router() -> Router<AppState> {
 
 async fn page_governance(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("governance");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "governance",
         "rules",
@@ -788,8 +787,9 @@ async fn page_governance(State(state): State<AppState>) -> Response {
             "execution_authority": false,
             "not_measured_never_zero": true
         }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 fn extract_auth(headers: &HeaderMap) -> Option<&str> {

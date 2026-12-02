@@ -1,14 +1,24 @@
-//! Static asset and icon serving with strict path-traversal containment.
+//! Static asset and icon serving with strict path-traversal containment,
+//! pre-compressed gzip caching, zero-copy static bytes, and ETag/304 support.
 
 use axum::{
     extract::{Path as AxumPath, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::get,
     Router,
 };
+use flate2::Compression;
+use hyper::body::Bytes;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+use tokio::sync::RwLock;
 
+use crate::perf_http::{
+    accepts_gzip_encoding, etag_matches_if_none_match, fnv1a_etag_hex, gzip_compress_bytes,
+    is_compressible_content_type, short_content_hash, MIN_GZIP_COMPRESS_BYTES,
+};
 use crate::AppState;
 
 pub const SHARED_CSS: &str = include_str!("../assets/css/fdai-console-shared.css");
@@ -20,6 +30,218 @@ pub const CHAT_ENGINE_JS: &str = include_str!("../assets/js/fdai-chat-engine.js"
 pub const ADVISOR_INLINE_JS: &str = include_str!("../assets/js/fdai-advisor-inline.js");
 pub const SUBSCRIPTION_SHIELD_INLINE_JS: &str =
     include_str!("../assets/js/fdai-subscription-shield-inline.js");
+
+const MAX_ICON_CACHE_ENTRIES: usize = 256;
+const MAX_ICON_CACHE_BYTES: usize = 256 * 1024;
+
+struct PrebuiltAsset {
+    raw: Bytes,
+    gzip: Option<Bytes>,
+    etag: String,
+    version: String,
+}
+
+impl PrebuiltAsset {
+    fn from_static(src: &'static str) -> Self {
+        let bytes = src.as_bytes();
+        let etag = fnv1a_etag_hex(bytes);
+        let version = short_content_hash(bytes);
+        let gzip = if bytes.len() >= MIN_GZIP_COMPRESS_BYTES {
+            gzip_compress_bytes(bytes, Compression::default())
+                .filter(|gz| gz.len() < bytes.len())
+                .map(Bytes::from)
+        } else {
+            None
+        };
+        Self {
+            raw: Bytes::from_static(bytes),
+            gzip,
+            etag,
+            version,
+        }
+    }
+
+    fn from_owned(src: String) -> Self {
+        let bytes = src.into_bytes();
+        let etag = fnv1a_etag_hex(&bytes);
+        let version = short_content_hash(&bytes);
+        let gzip = if bytes.len() >= MIN_GZIP_COMPRESS_BYTES {
+            gzip_compress_bytes(&bytes, Compression::default())
+                .filter(|gz| gz.len() < bytes.len())
+                .map(Bytes::from)
+        } else {
+            None
+        };
+        Self {
+            raw: Bytes::from(bytes),
+            gzip,
+            etag,
+            version,
+        }
+    }
+}
+
+struct CachedStaticFile {
+    raw: Bytes,
+    gzip: Option<Bytes>,
+    etag: String,
+    content_type: &'static str,
+}
+
+static SHARED_CSS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static SHARED_SHELL_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static CODE_HIGHLIGHT_JS_PREBUILT: OnceLock<Option<PrebuiltAsset>> = OnceLock::new();
+static LIVE_CLIENT_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static I18N_CATALOG_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static I18N_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static CHAT_ENGINE_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static ADVISOR_INLINE_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static SUBSCRIPTION_SHIELD_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static CONTAINED_FILE_CACHE: OnceLock<RwLock<HashMap<PathBuf, CachedStaticFile>>> = OnceLock::new();
+
+fn contained_file_cache() -> &'static RwLock<HashMap<PathBuf, CachedStaticFile>> {
+    CONTAINED_FILE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn prebuilt_shared_css() -> &'static PrebuiltAsset {
+    SHARED_CSS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(SHARED_CSS))
+}
+fn prebuilt_shared_shell_js() -> &'static PrebuiltAsset {
+    SHARED_SHELL_JS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(SHARED_SHELL_JS))
+}
+fn prebuilt_live_client_js() -> &'static PrebuiltAsset {
+    LIVE_CLIENT_JS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(LIVE_CLIENT_JS))
+}
+fn prebuilt_i18n_catalog_js() -> &'static PrebuiltAsset {
+    I18N_CATALOG_JS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(I18N_CATALOG_JS))
+}
+fn prebuilt_i18n_js() -> &'static PrebuiltAsset {
+    I18N_JS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(I18N_JS))
+}
+fn prebuilt_chat_engine_js() -> &'static PrebuiltAsset {
+    CHAT_ENGINE_JS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(CHAT_ENGINE_JS))
+}
+fn prebuilt_advisor_inline_js() -> &'static PrebuiltAsset {
+    ADVISOR_INLINE_JS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(ADVISOR_INLINE_JS))
+}
+fn prebuilt_subscription_shield_js() -> &'static PrebuiltAsset {
+    SUBSCRIPTION_SHIELD_JS_PREBUILT
+        .get_or_init(|| PrebuiltAsset::from_static(SUBSCRIPTION_SHIELD_INLINE_JS))
+}
+
+fn extract_code_highlight_source(shell: &str) -> Option<String> {
+    let start = "  const FDAI_HL_MAX_CHARS";
+    let end = "  window.fdaiRenderInlineCodeText = fdaiRenderInlineCodeText;";
+    shell.split_once(start).and_then(|(_, rest)| {
+        rest.split_once(end)
+            .map(|(body, _)| format!("(function(){{\n{start}{body}{end}\n}})();"))
+    })
+}
+
+fn prebuilt_code_highlight_js() -> Option<&'static PrebuiltAsset> {
+    CODE_HIGHLIGHT_JS_PREBUILT
+        .get_or_init(|| extract_code_highlight_source(SHARED_SHELL_JS).map(PrebuiltAsset::from_owned))
+        .as_ref()
+}
+
+/// Returns the deterministic 8-hex content hash token for a built-in static asset,
+/// enabling immutable cache-busting query strings (`?v=<hash>`) in rendered HTML.
+#[must_use]
+pub fn asset_version_token(asset_file: &str) -> &'static str {
+    match asset_file {
+        "fdai-console-shared.css" => prebuilt_shared_css().version.as_str(),
+        "fdai-console-shell.js" => prebuilt_shared_shell_js().version.as_str(),
+        "fdai-console-live.js" => prebuilt_live_client_js().version.as_str(),
+        "fdai-console-i18n-catalog.js" => prebuilt_i18n_catalog_js().version.as_str(),
+        "fdai-console-i18n.js" => prebuilt_i18n_js().version.as_str(),
+        "fdai-chat-engine.js" => prebuilt_chat_engine_js().version.as_str(),
+        "fdai-advisor-inline.js" => prebuilt_advisor_inline_js().version.as_str(),
+        "fdai-subscription-shield-inline.js" => prebuilt_subscription_shield_js().version.as_str(),
+        _ => "v4",
+    }
+}
+
+fn has_version_query(uri: &Uri) -> bool {
+    uri.query()
+        .is_some_and(|q| q.split('&').any(|kv| kv.starts_with("v=") && kv.len() > 2))
+}
+
+fn serve_prebuilt_response(
+    headers: &HeaderMap,
+    uri: &Uri,
+    prebuilt: &PrebuiltAsset,
+    content_type: &'static str,
+) -> Response {
+    let cache_control = if has_version_query(uri) {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=300, must-revalidate"
+    };
+    let etag_val = HeaderValue::from_str(&prebuilt.etag)
+        .unwrap_or_else(|_| HeaderValue::from_static("\"v4\""));
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
+        if etag_matches_if_none_match(inm, &prebuilt.etag) {
+            let mut resp = StatusCode::NOT_MODIFIED.into_response();
+            let h = resp.headers_mut();
+            h.insert(header::ETAG, etag_val);
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_control));
+            h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            return resp;
+        }
+    }
+
+    let wants_gzip = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(accepts_gzip_encoding);
+
+    if wants_gzip {
+        if let Some(gz) = prebuilt.gzip.as_ref() {
+            let mut resp = (StatusCode::OK, gz.clone()).into_response();
+            let h = resp.headers_mut();
+            h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+            h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_control));
+            h.insert(header::ETAG, etag_val);
+            h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            return resp;
+        }
+    }
+
+    let mut resp = (StatusCode::OK, prebuilt.raw.clone()).into_response();
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_control));
+    h.insert(header::ETAG, etag_val);
+    h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    resp
+}
+
+fn serve_embedded_asset(
+    headers: &HeaderMap,
+    uri: &Uri,
+    rel_path: &str,
+    embedded: &'static str,
+    prebuilt: &PrebuiltAsset,
+    content_type: &'static str,
+) -> Response {
+    if crate::template_loader::dev_reload_enabled() {
+        let body = crate::template_loader::asset_text(rel_path, embedded);
+        return (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            body.into_owned(),
+        )
+            .into_response();
+    }
+    serve_prebuilt_response(headers, uri, prebuilt, content_type)
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -51,157 +273,154 @@ pub fn router() -> Router<AppState> {
         .route("/agent-icons/{*path}", get(serve_agent_icon))
 }
 
-async fn serve_shared_css() -> Response {
-    let body = crate::template_loader::asset_text("css/fdai-console-shared.css", SHARED_CSS);
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body.into_owned(),
+async fn serve_shared_css(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "css/fdai-console-shared.css",
+        SHARED_CSS,
+        prebuilt_shared_css(),
+        "text/css; charset=utf-8",
     )
-        .into_response()
 }
 
-async fn serve_shared_shell_js() -> Response {
-    let body = crate::template_loader::asset_text("js/fdai-console-shell.js", SHARED_SHELL_JS);
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body.into_owned(),
+async fn serve_shared_shell_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-console-shell.js",
+        SHARED_SHELL_JS,
+        prebuilt_shared_shell_js(),
+        "application/javascript; charset=utf-8",
     )
-        .into_response()
 }
 
-async fn serve_code_highlight_js() -> Response {
-    let shell = crate::template_loader::asset_text("js/fdai-console-shell.js", SHARED_SHELL_JS);
-    // The catalog uses the same renderer without starting the Console shell or its background jobs.
-    let start = "  const FDAI_HL_MAX_CHARS";
-    let end = "  window.fdaiRenderInlineCodeText = fdaiRenderInlineCodeText;";
-    let source = shell.split_once(start).and_then(|(_, rest)| {
-        rest.split_once(end).map(|(body, _)| format!("(function(){{\n{start}{body}{end}\n}})();"))
-    });
-    match source {
-        Some(source) => (
-            StatusCode::OK,
-            [
-                (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            source,
-        ).into_response(),
+async fn serve_code_highlight_js(headers: HeaderMap, uri: Uri) -> Response {
+    if crate::template_loader::dev_reload_enabled() {
+        let shell = crate::template_loader::asset_text("js/fdai-console-shell.js", SHARED_SHELL_JS);
+        return match extract_code_highlight_source(&shell) {
+            Some(source) => (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                source,
+            )
+                .into_response(),
+            None => {
+                eprintln!("code_highlight_asset_unavailable reason=renderer_boundaries_missing");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Shared syntax renderer unavailable",
+                )
+                    .into_response()
+            }
+        };
+    }
+    match prebuilt_code_highlight_js() {
+        Some(prebuilt) => {
+            serve_prebuilt_response(&headers, &uri, prebuilt, "application/javascript; charset=utf-8")
+        }
         None => {
             eprintln!("code_highlight_asset_unavailable reason=renderer_boundaries_missing");
-            (StatusCode::INTERNAL_SERVER_ERROR, "Shared syntax renderer unavailable").into_response()
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Shared syntax renderer unavailable",
+            )
+                .into_response()
         }
     }
 }
 
-async fn serve_live_client_js() -> Response {
-    let body = crate::template_loader::asset_text("js/fdai-console-live.js", LIVE_CLIENT_JS);
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body.into_owned(),
+async fn serve_live_client_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-console-live.js",
+        LIVE_CLIENT_JS,
+        prebuilt_live_client_js(),
+        "application/javascript; charset=utf-8",
     )
-        .into_response()
 }
 
-async fn serve_i18n_catalog_js() -> Response {
-    let body =
-        crate::template_loader::asset_text("js/fdai-console-i18n-catalog.js", I18N_CATALOG_JS);
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body.into_owned(),
+async fn serve_i18n_catalog_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-console-i18n-catalog.js",
+        I18N_CATALOG_JS,
+        prebuilt_i18n_catalog_js(),
+        "application/javascript; charset=utf-8",
     )
-        .into_response()
 }
 
-async fn serve_i18n_js() -> Response {
-    let body = crate::template_loader::asset_text("js/fdai-console-i18n.js", I18N_JS);
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body.into_owned(),
+async fn serve_i18n_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-console-i18n.js",
+        I18N_JS,
+        prebuilt_i18n_js(),
+        "application/javascript; charset=utf-8",
     )
-        .into_response()
 }
 
-async fn serve_chat_engine_js() -> Response {
-    let body = crate::template_loader::asset_text("js/fdai-chat-engine.js", CHAT_ENGINE_JS);
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body.into_owned(),
+async fn serve_chat_engine_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-chat-engine.js",
+        CHAT_ENGINE_JS,
+        prebuilt_chat_engine_js(),
+        "application/javascript; charset=utf-8",
     )
-        .into_response()
 }
 
-async fn serve_advisor_inline_js() -> Response {
-    let body = crate::template_loader::asset_text("js/fdai-advisor-inline.js", ADVISOR_INLINE_JS);
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body.into_owned(),
+async fn serve_advisor_inline_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-advisor-inline.js",
+        ADVISOR_INLINE_JS,
+        prebuilt_advisor_inline_js(),
+        "application/javascript; charset=utf-8",
     )
-        .into_response()
 }
 
-async fn serve_subscription_shield_inline_js() -> Response {
-    let body = crate::template_loader::asset_text(
+async fn serve_subscription_shield_inline_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
         "js/fdai-subscription-shield-inline.js",
         SUBSCRIPTION_SHIELD_INLINE_JS,
-    );
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body.into_owned(),
+        prebuilt_subscription_shield_js(),
+        "application/javascript; charset=utf-8",
     )
-        .into_response()
 }
 
 async fn serve_brand_asset(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(rel): AxumPath<String>,
 ) -> Response {
-    serve_contained_file(&state.brand_dir, &rel).await
+    serve_contained_file(&state.brand_dir, &rel, &headers).await
 }
 
 async fn serve_azure_icon(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(rel): AxumPath<String>,
 ) -> Response {
-    serve_contained_file(&state.azure_icons_dir, &rel).await
+    serve_contained_file(&state.azure_icons_dir, &rel, &headers).await
 }
 
 async fn serve_agent_icon(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(rel): AxumPath<String>,
 ) -> Response {
-    serve_contained_file(&state.agent_icons_dir, &rel).await
+    serve_contained_file(&state.agent_icons_dir, &rel, &headers).await
 }
 
 fn sanitize_relative_path(raw: &str) -> Option<PathBuf> {
@@ -237,11 +456,76 @@ fn content_type_for_path(path: &Path) -> &'static str {
     }
 }
 
-async fn serve_contained_file(base_dir: &Path, rel: &str) -> Response {
+fn build_cached_file_response(entry: &CachedStaticFile, headers: &HeaderMap) -> Response {
+    let etag_val = HeaderValue::from_str(&entry.etag)
+        .unwrap_or_else(|_| HeaderValue::from_static("\"icon\""));
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
+        if etag_matches_if_none_match(inm, &entry.etag) {
+            let mut resp = StatusCode::NOT_MODIFIED.into_response();
+            let h = resp.headers_mut();
+            h.insert(header::ETAG, etag_val);
+            h.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            );
+            h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            return resp;
+        }
+    }
+
+    let wants_gzip = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(accepts_gzip_encoding);
+    if wants_gzip {
+        if let Some(gz) = entry.gzip.as_ref() {
+            let mut resp = (StatusCode::OK, gz.clone()).into_response();
+            let h = resp.headers_mut();
+            h.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(entry.content_type),
+            );
+            h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            h.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            );
+            h.insert(header::ETAG, etag_val);
+            h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            return resp;
+        }
+    }
+
+    let mut resp = (StatusCode::OK, entry.raw.clone()).into_response();
+    let h = resp.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(entry.content_type),
+    );
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    h.insert(header::ETAG, etag_val);
+    h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    resp
+}
+
+async fn serve_contained_file(base_dir: &Path, rel: &str, headers: &HeaderMap) -> Response {
     let Some(clean_rel) = sanitize_relative_path(rel) else {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     };
     let candidate = base_dir.join(clean_rel);
+    let dev_reload = crate::template_loader::dev_reload_enabled();
+    if !dev_reload {
+        let guard = contained_file_cache().read().await;
+        if let Some(hit) = guard.get(&candidate) {
+            return build_cached_file_response(hit, headers);
+        }
+    }
     let Ok(base_canon) = tokio::fs::canonicalize(base_dir).await else {
         return (StatusCode::NOT_FOUND, "Not Found").into_response();
     };
@@ -252,15 +536,33 @@ async fn serve_contained_file(base_dir: &Path, rel: &str) -> Response {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
     match tokio::fs::read(&file_canon).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [
-                (header::CONTENT_TYPE, content_type_for_path(&file_canon)),
-                (header::CACHE_CONTROL, "public, max-age=300"),
-            ],
-            bytes,
-        )
-            .into_response(),
+        Ok(bytes) => {
+            let content_type = content_type_for_path(&file_canon);
+            let etag = fnv1a_etag_hex(&bytes);
+            let gzip = if is_compressible_content_type(content_type)
+                && bytes.len() >= MIN_GZIP_COMPRESS_BYTES
+            {
+                gzip_compress_bytes(&bytes, Compression::default())
+                    .filter(|gz| gz.len() < bytes.len())
+                    .map(Bytes::from)
+            } else {
+                None
+            };
+            let entry = CachedStaticFile {
+                raw: Bytes::from(bytes),
+                gzip,
+                etag,
+                content_type,
+            };
+            let resp = build_cached_file_response(&entry, headers);
+            if !dev_reload && entry.raw.len() <= MAX_ICON_CACHE_BYTES {
+                let mut guard = contained_file_cache().write().await;
+                if guard.len() < MAX_ICON_CACHE_ENTRIES {
+                    guard.insert(candidate, entry);
+                }
+            }
+            resp
+        }
         Err(_) => (StatusCode::NOT_FOUND, "Not Found").into_response(),
     }
 }

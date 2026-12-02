@@ -822,14 +822,14 @@ async fn run_pipeline(
                 let live_ref = format!("{login_server}/fdai/aks-observer@{digest}");
                 if live_ref != original_image {
                     let manifest_path = spec.bundle_dir.join("observer_manifests.yaml");
-                    if let Ok(raw_yaml) = std::fs::read_to_string(&manifest_path) {
+                    if let Ok(raw_yaml) = tokio::fs::read_to_string(&manifest_path).await {
                         let updated = raw_yaml.replace(&original_image, &live_ref);
-                        let _ = std::fs::write(&manifest_path, updated);
+                        let _ = tokio::fs::write(&manifest_path, updated).await;
                     }
                     let plan_path = spec.bundle_dir.join("plan.json");
-                    if let Ok(raw_plan) = std::fs::read_to_string(&plan_path) {
+                    if let Ok(raw_plan) = tokio::fs::read_to_string(&plan_path).await {
                         let updated = raw_plan.replace(&original_image, &live_ref);
-                        let _ = std::fs::write(&plan_path, updated);
+                        let _ = tokio::fs::write(&plan_path, updated).await;
                     }
                 }
                 resolved_image = live_ref.clone();

@@ -14,6 +14,7 @@ fdai-adapter-postgres = { path = "../crates/adapters/fdai-adapter-postgres" }
 fdai-contracts = { path = "../crates/contracts/fdai-contracts" }
 fdai-domain-core = { path = "../crates/core/fdai-domain-core" }
 fdai-http-runtime = { path = "../crates/adapters/fdai-http-runtime" }
+flate2 = { workspace = true }
 futures-util = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }

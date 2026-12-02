@@ -15243,4 +15243,62 @@ tr.fdai-row-focused {
     transition: none !important;
   }
 }
+/* Detail-panel anatomy and type roles: panel title 15px, body 13px, summary 14px, label 12px.
+   Shared drawer and floating drawer use the same 16px/20px spacing rhythm. */
+.drawer-title,
+.cs-float-drawer-title { font-size: 15px; line-height: 1.4; }
+.drawer-meta,
+.cs-float-drawer-sub { font-size: 12px; line-height: 1.5; }
+.cs-float-drawer-sub { margin-top: 4px; }
+.drawer-body,
+.cs-float-drawer-body { padding: 16px 20px; gap: 16px; font-size: 13px; line-height: 1.6; }
+.drawer-summary-card { padding: 12px 16px; font-size: 14px; }
+.drawer-kv-cell { gap: 4px; padding: 8px 12px; }
+.cs-float-drawer-head { padding: 16px 20px; }
+.cs-float-drawer-foot { padding: 12px 20px; }
+.cs-float-drawer-head .drawer-copy-btn { margin-left: 0; }
+.cs-float-drawer-head .drawer-copy-btn[hidden] { display: none !important; }
+
+/* Next actions: one primary link and quiet secondary links between the scrolling body and the foot. */
+.cs-float-drawer { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.drawer-next-actions {
+  display: grid;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--cs-hairline-soft);
+  background: var(--cs-card);
+  min-width: 0;
+}
+.drawer-next-actions[hidden] { display: none !important; }
+.drawer-block-title { margin: 0; color: var(--cs-text-soft); font-size: 12px; font-weight: 600; line-height: 1.5; }
+.drawer-next-list { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.drawer-next-list .cs-btn { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+
+/* Sidebar: hub child links, navigation cue and one focus treatment shared with the detail panels. */
+.explorer-link.is-child { padding-left: 28px; color: var(--cs-text-soft); font-size: 12.5px; }
+.explorer-link.is-child.is-active { color: var(--cs-text); }
+.rail-btn:focus-visible,
+.explorer-link:focus-visible,
+.explorer-more-btn:focus-visible,
+.nav-explorer .icon-btn:focus-visible {
+  outline: 2px solid var(--sig-live-text, currentColor);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+@media (max-width: 640px) {
+  .rail-btn { width: 44px; height: 44px; }
+  .explorer-link,
+  .explorer-more-btn { min-height: 44px; }
+  .nav-explorer .icon-btn { min-width: 44px; min-height: 44px; }
+  .drawer-next-list .cs-btn { min-height: 44px; flex: 1 1 100%; justify-content: flex-start; }
+}
 /* </fdai-detail-panel-contract> */
+
+/* Performance: skip offscreen layout/paint for large tables and hidden panel sections */
+.panel-view[hidden] {
+  content-visibility: hidden;
+}
+tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 42px;
+}

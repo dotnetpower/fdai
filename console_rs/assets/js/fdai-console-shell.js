@@ -159,6 +159,43 @@
     ["conversation-delivery", "settings-integrations"]
   ]);
 
+  // <fdai-nav-child-panels>
+  // Subtab-only panels stay discoverable: the explorer lists them as child links of their hub
+  // and the command palette can search them. Labels mirror the hub tab's data-panel-title.
+  const NAV_CHILD_PANELS = [
+    { id: "gpu", parent: "live", label: "GPU 현황" },
+    { id: "vulnerability-risk", parent: "code-security", label: "취약점 · 위험 예측" },
+    { id: "configuration-baselines", parent: "code-security", label: "설정 기준선" },
+    { id: "processes", parent: "workflow-apps", label: "실행 중인 작업" },
+    { id: "scheduler-runs", parent: "workflow-apps", label: "정기 작업 이력" },
+    { id: "background-tasks", parent: "workflow-apps", label: "백그라운드 작업" },
+    { id: "change-calendar", parent: "change-requests", label: "변경 캘린더 · 프리즈" },
+    { id: "detection-readiness", parent: "alert-quality", label: "탐지 커버리지" },
+    { id: "automation-blueprints", parent: "workflow-builder", label: "자동화 템플릿" }
+  ];
+  function navChildPanelsFor(parentId, isEnabled) {
+    if (!parentId) return [];
+    const allow = typeof isEnabled === "function" ? isEnabled : () => true;
+    return NAV_CHILD_PANELS.filter((c) => c.parent === parentId && allow(c.id) === true);
+  }
+  // Session-scoped disclosure state for the explorer's collapsed sub menus.
+  const EXPLORER_SUB_STORAGE_KEY = "fdai_explorer_sub_expanded_v1";
+  function parseExplorerSubExpanded(raw) {
+    const out = {};
+    if (typeof raw !== "string" || !raw) return out;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return out;
+      Object.keys(parsed).slice(0, 32).forEach((k) => {
+        if (parsed[k] === true && /^[a-z0-9_-]{1,48}$/i.test(k)) out[k] = true;
+      });
+    } catch (_e) {
+      return {};
+    }
+    return out;
+  }
+  // </fdai-nav-child-panels>
+
   const PANEL_DOMAIN_MAP = (() => {
     const map = new Map();
     NAV_DOMAINS.forEach((d) => {
@@ -681,7 +718,13 @@
   let explorerPinned = false;
   let explorerDomainId = activeDomain === "chat" ? "overview" : (activeDomain === "labs" ? "labs_only" : (activeDomain === "settings" ? "settings_only" : activeDomain));
   let explorerShowAll = false;
-  let explorerSubExpanded = {};
+  let explorerSubExpanded = (() => {
+    try { return parseExplorerSubExpanded(window.sessionStorage.getItem(EXPLORER_SUB_STORAGE_KEY)); } catch (_e) { return {}; }
+  })();
+  function persistExplorerSubExpanded() {
+    try { window.sessionStorage.setItem(EXPLORER_SUB_STORAGE_KEY, JSON.stringify(explorerSubExpanded)); } catch (_e) { /* storage unavailable: keep in-memory state */ }
+  }
+  let explorerReturnFocusEl = null;
 
   const SAMPLE_MENU_BADGES = {
     incidents: "3",
@@ -796,23 +839,51 @@
     if (isShellLiveMode()) renderExplorerContents();
   });
 
-  function closeExplorer() {
+  function syncRailExpandedState() {
+    const explorer = document.getElementById("fdaiExplorer");
+    const open = Boolean(explorer && !explorer.hidden);
+    document.querySelectorAll("#fdaiRail [data-rail-domain], #railLabsBtn").forEach((btn) => {
+      const dom = btn.id === "railLabsBtn" ? "labs_only" : btn.getAttribute("data-rail-domain");
+      btn.setAttribute("aria-expanded", String(open && !explorerShowAll && explorerDomainId === dom));
+    });
+  }
+
+  function focusExplorerEntry() {
+    const explorer = document.getElementById("fdaiExplorer");
+    if (!explorer || explorer.hidden) return;
+    const entry = explorer.querySelector('.explorer-link[aria-current="page"]')
+      || explorer.querySelector(".explorer-link")
+      || explorer.querySelector("#closeExplorerBtn");
+    if (entry && typeof entry.focus === "function") entry.focus();
+  }
+
+  function closeExplorer(opts) {
     const explorer = document.getElementById("fdaiExplorer");
     if (!explorer || explorer.hidden) return;
     explorerPinned = false;
     explorer.classList.remove("is-pinned");
     explorer.hidden = true;
+    syncRailExpandedState();
+    const back = explorerReturnFocusEl;
+    explorerReturnFocusEl = null;
+    if (opts && opts.restoreFocus === true && back && back.isConnected && typeof back.focus === "function") back.focus();
   }
 
   function renderExplorerLink(it, domId) {
     const tExp = (ko) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko) : ko);
     const activeParentId = PANEL_NAV_PARENT_MAP.get(currentPanelId);
-    const isActive = it.id === currentPanelId || it.id === activeParentId;
-    const badge = resolveMenuBadge(it.id);
-    const dot = isActive ? `<span class="explorer-active-dot" aria-hidden="true"></span>` : "";
+    const isChild = it.child === true;
+    const isCurrent = it.id === currentPanelId;
+    const isActive = isCurrent || (!isChild && it.id === activeParentId);
+    const badge = isChild ? "" : resolveMenuBadge(it.id);
+    const dot = isCurrent ? `<span class="explorer-active-dot" aria-hidden="true"></span>` : "";
     const badgeHtml = badge ? `<span class="explorer-badge">${tExp(badge)}</span>` : "";
-    const ariaCur = isActive ? ` aria-current="page"` : "";
-    return `<a class="explorer-link${it.sub ? " is-sub" : ""}${isActive ? " is-active" : ""}" href="${panelUrl(it.id)}"${ariaCur} data-exp-domain="${domId}" data-exp-panel="${it.id}"><span class="explorer-link-label">${dot}${tExp(it.label)}</span>${badgeHtml}</a>`;
+    // The exact panel is the current page; a hub whose child panel is open is only marked as its ancestor.
+    const ariaCur = isCurrent ? ` aria-current="page"` : (isActive ? ` aria-current="true"` : "");
+    const childHtml = isChild
+      ? ""
+      : navChildPanelsFor(it.id, isStencilPanelEnabled).map((c) => renderExplorerLink({ id: c.id, label: c.label, child: true }, domId)).join("");
+    return `<a class="explorer-link${it.sub ? " is-sub" : ""}${isChild ? " is-child" : ""}${isActive ? " is-active" : ""}" href="${panelUrl(it.id)}"${ariaCur} data-exp-domain="${domId}" data-exp-panel="${it.id}"><span class="explorer-link-label">${dot}${tExp(it.label)}</span>${badgeHtml}</a>${childHtml}`;
   }
 
   function renderExplorerContents() {
@@ -843,7 +914,8 @@
     const renderDomainSection = (d) => {
       const primary = d.items.filter((it) => !it.sub);
       const secondary = d.items.filter((it) => it.sub);
-      const hasActiveSub = secondary.some((it) => it.id === currentPanelId);
+      const activeHubId = PANEL_NAV_PARENT_MAP.get(currentPanelId);
+      const hasActiveSub = secondary.some((it) => it.id === currentPanelId || it.id === activeHubId);
       const showSub = explorerShowAll || hasActiveSub || Boolean(explorerSubExpanded[d.id]);
       const primaryHtml = primary.map((it) => renderExplorerLink(it, d.id)).join("");
       const secondaryHtml = secondary.length
@@ -875,18 +947,25 @@
       e.stopPropagation();
       explorerShowAll = !explorerShowAll;
       renderExplorerContents();
+      syncRailExpandedState();
+      // The re-render replaced the control; keep the keyboard position on it.
+      document.getElementById("explorerScopeBtn")?.focus();
     });
     document.getElementById("closeExplorerBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      closeExplorer();
+      closeExplorer({ restoreFocus: true });
     });
     explorer.querySelectorAll("[data-exp-more]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const k = btn.getAttribute("data-exp-more");
         if (k) {
-          explorerSubExpanded[k] = !explorerSubExpanded[k];
+          if (explorerSubExpanded[k]) delete explorerSubExpanded[k];
+          else explorerSubExpanded[k] = true;
+          persistExplorerSubExpanded();
           renderExplorerContents();
+          const again = Array.from(explorer.querySelectorAll("[data-exp-more]")).find((b) => b.getAttribute("data-exp-more") === k);
+          if (again) again.focus();
         }
       });
     });
@@ -904,7 +983,7 @@
 
   let currentPanelId = "";
 
-  function openExplorerForDomain(domId) {
+  function openExplorerForDomain(domId, opts) {
     window.fdaiTip?.hide?.();
     const explorer = document.getElementById("fdaiExplorer");
     if (!explorer) return;
@@ -912,10 +991,15 @@
       closeExplorer();
       return;
     }
+    const opener = document.activeElement;
+    if (opener instanceof HTMLElement && opener.closest("#fdaiRail, [data-toggle-explorer]")) explorerReturnFocusEl = opener;
     explorerDomainId = domId;
     explorerShowAll = false;
     explorer.hidden = false;
     renderExplorerContents();
+    syncRailExpandedState();
+    // Keyboard activation moves into the menu; pointer activation keeps the pointer context.
+    if (opts && opts.focusFirst === true) focusExplorerEntry();
   }
 
   function renderRailAndExplorer() {
@@ -923,7 +1007,7 @@
     const explorer = document.getElementById("fdaiExplorer");
     if (rail) {
       const topHtml = NAV_DOMAINS.filter((d) => d.id !== "settings_labs").map((d) => `
-        <button type="button" class="rail-btn${d.id === activeDomain ? " is-active" : ""}"${d.id === activeDomain ? ` aria-current="page"` : ""} data-rail-domain="${d.id}" data-tip="${d.label}" aria-label="${d.label} 하위 메뉴 열기">
+        <button type="button" class="rail-btn${d.id === activeDomain ? " is-active" : ""}"${d.id === activeDomain ? ` aria-current="page"` : ""} data-rail-domain="${d.id}" data-tip="${d.label}" aria-label="${d.label} 하위 메뉴 열기" aria-haspopup="true" aria-expanded="false" aria-controls="fdaiExplorer">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d.icon}"/></svg>
         </button>
       `).join("");
@@ -934,20 +1018,20 @@
       rail.innerHTML = `
         <div class="rail-group">${topHtml}</div>
         <div class="rail-group">
-          ${hasLabsEnabled ? `<button type="button" class="rail-btn${isLabsActive ? " is-active" : ""}"${isLabsActive ? ` aria-current="page"` : ""} id="railLabsBtn" data-tip="개발 전용 실험실" aria-label="개발 전용 실험실 메뉴 열기">${ICONS.labs}</button>` : ""}
-          <button type="button" class="rail-btn${isSettingsActive ? " is-active" : ""}"${isSettingsActive ? ` aria-current="page"` : ""} id="railSettingsBtn" data-tip="설정 (Ctrl+,)" aria-label="설정 열기">${ICONS.settings}</button>
+          ${hasLabsEnabled ? `<button type="button" class="rail-btn${isLabsActive ? " is-active" : ""}"${isLabsActive ? ` aria-current="page"` : ""} id="railLabsBtn" data-tip="개발 전용 실험실" aria-label="개발 전용 실험실 메뉴 열기" aria-haspopup="true" aria-expanded="false" aria-controls="fdaiExplorer">${ICONS.labs}</button>` : ""}
+          <button type="button" class="rail-btn${isSettingsActive ? " is-active" : ""}"${isSettingsActive ? ` aria-current="page"` : ""} id="railSettingsBtn" data-rail-navigates="true" data-tip="설정 화면으로 이동 (Ctrl+,)" aria-label="설정 화면으로 이동">${ICONS.settings}</button>
         </div>
       `;
       rail.querySelectorAll("[data-rail-domain]").forEach((btn) => {
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
           const domId = btn.getAttribute("data-rail-domain");
-          if (domId) openExplorerForDomain(domId);
+          if (domId) openExplorerForDomain(domId, { focusFirst: e.detail === 0 });
         });
       });
       document.getElementById("railLabsBtn")?.addEventListener("click", (e) => {
         e.stopPropagation();
-        openExplorerForDomain("labs_only");
+        openExplorerForDomain("labs_only", { focusFirst: e.detail === 0 });
       });
       document.getElementById("railSettingsBtn")?.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -980,7 +1064,9 @@
         if (typeof isDetailLayerOpen === "function" && isDetailLayerOpen()) return;
         const exp = document.getElementById("fdaiExplorer");
         if (!exp || exp.hidden) return;
-        closeExplorer();
+        // Return to the rail only when the keyboard position is inside the menu or already on the rail.
+        const at = document.activeElement;
+        closeExplorer({ restoreFocus: Boolean(at instanceof Element && (exp.contains(at) || at.closest("#fdaiRail"))) });
         e.preventDefault();
       });
     }
@@ -1070,6 +1156,9 @@
         return;
       }
       inner.textContent = "";
+      if (!window.fdaiChatEngine || typeof window.fdaiChatEngine.renderStoredTurn !== "function") {
+        await ensureChatEngineLoaded();
+      }
       if (window.fdaiChatEngine && typeof window.fdaiChatEngine.renderStoredTurn === "function") {
         turns.forEach((turn) => {
           window.fdaiChatEngine.renderStoredTurn(inner, turn, {
@@ -1830,6 +1919,14 @@
     const chip = document.getElementById("chatAttachmentChip");
     if (chip) chip.hidden = true;
 
+    if (isShellLiveMode() && !(window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") && !(extraOpts && extraOpts._chatEngineRetry)) {
+      ensureChatEngineLoaded().then((ok) => {
+        if (ok) {
+          appendUserAndAgentTurn(text, Object.assign({}, extraOpts || {}, { _chatEngineRetry: true }));
+        }
+      });
+      return;
+    }
     if (isShellLiveMode() && window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") {
       const busySel = document.getElementById("chatBusyMode");
       const busyModeVal = busySel ? busySel.value : "queue";
@@ -2077,7 +2174,10 @@
       document.getElementById("fdaiCmdClose")?.addEventListener("click", () => { bd.hidden = true; });
       const inp = document.getElementById("fdaiCmdInput");
       const allItems = [];
-      NAV_DOMAINS.forEach((d) => d.items.forEach((it) => allItems.push({ dom: d.id, domLbl: d.label, file: d.file, id: it.id, label: it.label })));
+      NAV_DOMAINS.forEach((d) => d.items.forEach((it) => {
+        allItems.push({ dom: d.id, domLbl: d.label, file: d.file, id: it.id, label: it.label });
+        navChildPanelsFor(it.id, isStencilPanelEnabled).forEach((c) => allItems.push({ dom: d.id, domLbl: d.label, file: d.file, id: c.id, label: c.label }));
+      }));
       if (isStencilPanelEnabled("command-deck-chat")) {
         allItems.push({ dom: "chat", domLbl: "AI 채팅", file: "/chat", id: "command-deck-chat", label: "AI 채팅 (우측 사이드바 · 3단 전체화면)" });
       }
@@ -2368,9 +2468,31 @@
     if (inp) { inp.value = ""; inp.dispatchEvent(new Event("input")); inp.focus(); }
   }
 
+  let chatEngineLoadPromise = null;
+  function ensureChatEngineLoaded() {
+    if (window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") {
+      return Promise.resolve(true);
+    }
+    if (chatEngineLoadPromise) return chatEngineLoadPromise;
+    chatEngineLoadPromise = new Promise((resolve) => {
+      const ver = window.__FDAI_V4_BOOTSTRAP__?.assetVersions?.chatEngine;
+      const src = ver ? `/assets/fdai-chat-engine.js?v=${encodeURIComponent(ver)}` : "/assets/fdai-chat-engine.js";
+      const s = document.createElement("script");
+      s.src = src;
+      s.async = true;
+      s.onload = () => resolve(Boolean(window.fdaiChatEngine));
+      s.onerror = () => { chatEngineLoadPromise = null; resolve(false); };
+      (document.head || document.documentElement).appendChild(s);
+    });
+    return chatEngineLoadPromise;
+  }
+
   function toggleChatSidebar(forceState) {
     chatOpen = typeof forceState === "boolean" ? forceState : !chatOpen;
-    if (chatOpen) closeFloatingDrawer();
+    if (chatOpen) {
+      closeFloatingDrawer();
+      ensureChatEngineLoaded();
+    }
     if (!chatOpen) { chatFullscreen = false; dockHistoryOpen = false; }
     syncChatVisibility();
     syncShellChatUrl();
@@ -2643,7 +2765,7 @@
         ? `<div class="drawer-kv-grid" data-drawer-block="facts">${primaryRows.map(([k, v]) => `
             <div class="drawer-kv-cell">
               <dt>${escD(tD(k))}</dt>
-              <dd>${escD(tD(v) || "—")}</dd>
+              <dd>${escD(tD(v) || "-")}</dd>
             </div>`).join("")}</div>`
         : "";
 
@@ -2651,7 +2773,7 @@
         ? `<details class="drawer-tech-details" data-drawer-block="evidence">
             <summary><span>${escD(tD(`기술 상세 (${autoTechRows.length}개 항목)`))}</span><span class="drawer-tech-hint">${escD(tD("펼쳐서 확인"))}</span></summary>
             <div class="drawer-tech-list">${autoTechRows.map(([k, v]) => `
-              <div class="drawer-tech-row"><span>${escD(tD(k))}</span><code class="cell-mono">${escD(v || "—")}</code></div>`).join("")}
+              <div class="drawer-tech-row"><span>${escD(tD(k))}</span><code class="cell-mono">${escD(v || "-")}</code></div>`).join("")}
             </div>
           </details>`
         : "";
@@ -4027,14 +4149,20 @@
           </div>
           <div class="cs-float-inline-actions">
             <span class="cs-badge tone-live" id="fdaiFloatDrawerBadge" hidden></span>
+            <button type="button" class="icon-btn drawer-copy-btn" id="fdaiFloatDrawerCopyLink" aria-label="현재 항목 링크 복사" hidden><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 11.5a3.5 3.5 0 005 0l2.5-2.5a3.5 3.5 0 00-5-5L10 5"/><path d="M11.5 8.5a3.5 3.5 0 00-5 0L4 11a3.5 3.5 0 005 5l1-1"/></svg></button>
             <button type="button" class="cs-btn cs-btn-sm cs-pin-btn" data-float-pin aria-pressed="false">핀 고정</button>
             <button type="button" class="icon-btn" id="fdaiFloatDrawerClose" aria-label="상세 패널 닫기">${ICONS.close}</button>
           </div>
         </div>
         <div class="cs-float-drawer-body" id="fdaiFloatDrawerBody"></div>
+        <section class="drawer-next-actions" id="fdaiFloatDrawerActions" data-drawer-block="actions" aria-labelledby="fdaiFloatDrawerActionsTitle" hidden></section>
         <div class="cs-float-drawer-foot" id="fdaiFloatDrawerFoot"></div>
       `;
       document.body.appendChild(drawer);
+      document.getElementById("fdaiFloatDrawerCopyLink")?.addEventListener("click", () => {
+        if (navigator.clipboard?.writeText) navigator.clipboard.writeText(location.href).catch(() => {});
+        showToast("현재 항목의 고유 URL을 복사했습니다.");
+      });
       document.getElementById("fdaiFloatDrawerClose")?.addEventListener("click", () => closeFloatingDrawer(false, { viaUi: true }));
       drawer.querySelector("[data-float-pin]")?.addEventListener("click", () => toggleInspectorPin());
     }
@@ -4420,6 +4548,32 @@
   }
   let activeFloatItemId = null;
 
+  // <fdai-float-actions>
+  // Pure planner for the floating drawer's "next actions" block: the first valid link is the single
+  // primary action, the rest stay as secondary links. Nothing valid is dropped; empty, duplicate
+  // and script-scheme links are rejected.
+  function planFloatDrawerActions(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const src = Array.isArray(o.footerLinks) && o.footerLinks.length
+      ? o.footerLinks
+      : (o.href ? [{ href: o.href, label: o.hrefLabel || "관련 화면 열기 →" }] : []);
+    const seen = new Set();
+    const out = [];
+    src.forEach((l) => {
+      if (!l || typeof l !== "object") return;
+      const href = String(l.href == null ? "" : l.href).trim();
+      const label = String(l.label == null ? "" : l.label).trim();
+      if (!href || !label) return;
+      if (/^(javascript|data|vbscript):/i.test(href.replace(/\s+/g, ""))) return;
+      const key = href + "|" + label;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ href, label, primary: out.length === 0 });
+    });
+    return out;
+  }
+  // </fdai-float-actions>
+
   function openFloatingDrawer(opts = {}) {
     const userGesture = isRecentUserGesture(opts);
     const suppressKey = currentDeepLinkSuppressKey();
@@ -4474,19 +4628,22 @@
         bodyEl.innerHTML = `${proseHtml}${factsHtml}${techHtml}`;
       }
     }
+    const floatActions = planFloatDrawerActions(opts);
+    const actionsEl = document.getElementById("fdaiFloatDrawerActions");
+    if (actionsEl) {
+      actionsEl.innerHTML = floatActions.length
+        ? `<h4 class="drawer-block-title" id="fdaiFloatDrawerActionsTitle">다음 행동</h4><div class="drawer-next-list">${floatActions.map((l) => `<a class="cs-btn cs-btn-sm${l.primary ? " cs-btn-accent" : ""}" href="${escapeShellHtml(l.href)}">${escapeShellHtml(l.label)}</a>`).join("")}</div>`
+        : "";
+      actionsEl.hidden = floatActions.length === 0;
+    }
+    const floatCopyBtn = document.getElementById("fdaiFloatDrawerCopyLink");
+    if (floatCopyBtn) floatCopyBtn.hidden = !activeFloatItemId;
     if (footEl) {
-      const resolvedLinks = (opts.footerLinks && opts.footerLinks.length)
-        ? opts.footerLinks
-        : (opts.href ? [{ href: opts.href, label: opts.hrefLabel || "관련 화면 열기 →" }] : []);
-      const links = resolvedLinks.map((l) => `<a class="cs-btn cs-btn-sm cs-btn-accent" href="${escapeShellHtml(l.href)}">${escapeShellHtml(l.label)}</a>`).join("");
-      const copyBtn = activeFloatItemId ? `<button type="button" class="cs-btn cs-btn-sm" id="fdaiFloatDrawerCopyLink">링크 복사</button>` : "";
+      // Footer anatomy matches the shared drawer: ask in chat + close. Links live in the actions block,
+      // copy-link is a head tool, so there is one accent action at a time.
       const askPrompt = opts.askChatPrompt || (opts.title ? `${opts.title} 항목의 원인 자료와 권장 조치를 설명해 줘.` : "");
-      const ask = askPrompt ? `<button type="button" class="cs-btn cs-btn-sm" id="fdaiFloatDrawerAsk">AI 채팅에 묻기</button>` : "";
-      footEl.innerHTML = `<div class="toolbar-inline">${links}${copyBtn}</div><div class="toolbar-inline">${ask}<button type="button" class="cs-btn cs-btn-sm" id="fdaiFloatDrawerDismiss">닫기</button></div>`;
-      document.getElementById("fdaiFloatDrawerCopyLink")?.addEventListener("click", () => {
-        if (navigator.clipboard?.writeText) navigator.clipboard.writeText(location.href).catch(() => {});
-        showToast("현재 항목의 고유 URL을 복사했습니다.");
-      });
+      const ask = askPrompt ? `<button type="button" class="cs-btn cs-btn-sm${floatActions.length ? "" : " cs-btn-accent"}" id="fdaiFloatDrawerAsk">이 항목 채팅으로 질문</button>` : "";
+      footEl.innerHTML = `<div class="toolbar-inline">${ask}<button type="button" class="cs-btn cs-btn-sm" id="fdaiFloatDrawerDismiss">닫기</button></div>`;
       document.getElementById("fdaiFloatDrawerDismiss")?.addEventListener("click", () => closeFloatingDrawer(false, { viaUi: true }));
       document.getElementById("fdaiFloatDrawerAsk")?.addEventListener("click", () => {
         const focusContext = opts.focusContext && typeof opts.focusContext === "object"
@@ -5033,7 +5190,26 @@
     };
     scanAll();
     const main = document.getElementById("fdaiMain") || document.body;
-    const domObs = new MutationObserver(() => scanAll());
+    let svgScanTimer = 0;
+    const scheduleSvgScan = () => {
+      if (svgScanTimer) return;
+      svgScanTimer = window.setTimeout(() => {
+        svgScanTimer = 0;
+        window.requestAnimationFrame(scanAll);
+      }, 60);
+    };
+    const domObs = new MutationObserver((records) => {
+      for (let i = 0; i < records.length; i += 1) {
+        const added = records[i].addedNodes;
+        for (let j = 0; j < added.length; j += 1) {
+          const n = added[j];
+          if (n instanceof SVGSVGElement || (n instanceof Element && n.querySelector("svg"))) {
+            scheduleSvgScan();
+            return;
+          }
+        }
+      }
+    });
     domObs.observe(main, { childList: true, subtree: true });
     window.addEventListener("resize", () => {
       chartSvgs.forEach((svg) => reflowChartSvg1to1(svg));
@@ -5966,8 +6142,15 @@
       hideTip();
     }, true);
 
+    // Focus tooltips are a keyboard affordance. Programmatic focus (a panel moving focus to its close
+    // button) and pointer focus must not pop a tooltip over the content.
+    let tipKeyNavAt = 0;
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Tab" || String(e.key || "").startsWith("Arrow")) tipKeyNavAt = Date.now();
+    }, true);
     document.addEventListener("focusin", (e) => {
       if (!(e.target instanceof Element)) return;
+      if (Date.now() - tipKeyNavAt > 600) return;
       const found = resolveTooltipForTarget(e.target);
       if (found) {
         activeHoverEl = found.el;
@@ -6240,7 +6423,26 @@
     };
     scanDiagrams();
     const obsRoot = document.getElementById("fdaiMain") || document.body;
-    const obs = new MutationObserver(() => scanDiagrams());
+    let diagScanTimer = 0;
+    const scheduleDiagScan = () => {
+      if (diagScanTimer) return;
+      diagScanTimer = window.setTimeout(() => {
+        diagScanTimer = 0;
+        window.requestAnimationFrame(scanDiagrams);
+      }, 80);
+    };
+    const obs = new MutationObserver((records) => {
+      for (let i = 0; i < records.length; i += 1) {
+        const added = records[i].addedNodes;
+        for (let j = 0; j < added.length; j += 1) {
+          const n = added[j];
+          if (n instanceof SVGSVGElement || (n instanceof Element && n.querySelector("svg"))) {
+            scheduleDiagScan();
+            return;
+          }
+        }
+      }
+    });
     obs.observe(obsRoot, { childList: true, subtree: true });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -6507,7 +6709,32 @@
     };
     enhanceKeyboard(document);
     if (!window.__fdaiA11yObs && main) {
-      window.__fdaiA11yObs = new MutationObserver(() => enhanceKeyboard(main));
+      let a11yTimer = 0;
+      const a11yQueue = new Set();
+      window.__fdaiA11yObs = new MutationObserver((records) => {
+        for (let i = 0; i < records.length; i += 1) {
+          const added = records[i].addedNodes;
+          for (let j = 0; j < added.length; j += 1) {
+            if (added[j] instanceof Element) a11yQueue.add(added[j]);
+          }
+        }
+        if (a11yQueue.size > 0 && !a11yTimer) {
+          a11yTimer = window.setTimeout(() => {
+            a11yTimer = 0;
+            window.requestAnimationFrame(() => {
+              const items = Array.from(a11yQueue);
+              a11yQueue.clear();
+              if (items.length > 20) {
+                enhanceKeyboard(main);
+              } else {
+                for (let k = 0; k < items.length; k += 1) {
+                  if (items[k].isConnected) enhanceKeyboard(items[k]);
+                }
+              }
+            });
+          }, 80);
+        }
+      });
       window.__fdaiA11yObs.observe(main, { childList: true, subtree: true });
     }
   }
@@ -9435,7 +9662,12 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
     }
     refreshRelativeTimes();
     const relTimeIntervalId = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") refreshRelativeTimes();
+      if (document.visibilityState !== "hidden") {
+        refreshRelativeTimes();
+        if (window.fdaiRelTime && typeof window.fdaiRelTime.refresh === "function") {
+          window.fdaiRelTime.refresh();
+        }
+      }
     }, 30000);
     window.addEventListener("pagehide", () => { try { window.clearInterval(relTimeIntervalId); } catch (_e) {} });
     window.fdaiRefreshRelativeTimes = refreshRelativeTimes;
@@ -11518,9 +11750,6 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
           if (exact && el.getAttribute("title") !== exact) el.setAttribute("title", exact);
         }
       };
-      let w8RelTimeIntervalId = window.setInterval(() => {
-        if (document.visibilityState !== "hidden") refreshRelTimes();
-      }, 30000);
       window.fdaiRelTime = {
         refresh: refreshRelTimes,
         format: formatRelativeTimeKoEn,

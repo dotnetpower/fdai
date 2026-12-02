@@ -24,7 +24,6 @@ use tokio::sync::Semaphore;
 use crate::{
     repos::code_security_enterprise as cs_ent,
     repos::operations as ops_repo,
-    shell::{finalize_v4_html, html_response},
     upstream::UpstreamOutcome,
     AppState, SseLeaseDropGuard,
 };
@@ -594,7 +593,7 @@ fn aggregate_upstream_response(
 
 async fn page_operations(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("operations");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "operations",
         "live",
@@ -603,8 +602,9 @@ async fn page_operations(State(state): State<AppState>) -> Response {
             "panels": PANELS,
             "endpoints": API_ENDPOINTS
         }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 async fn api_operations_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -920,9 +920,21 @@ async fn build_live_stream_payload(
     seq: u64,
     event_kind: &'static str,
 ) -> Value {
+    static OPS_LIVE_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u8, Value>> =
+        OnceLock::new();
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_live_stream_snapshot(&state.db).await)
+            let cache = OPS_LIVE_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(4), 1)
+            });
+            let db = state.db.clone();
+            Some(
+                cache
+                    .get_or_load(0, false, || async move {
+                        ops_repo::fetch_live_stream_snapshot(&db).await
+                    })
+                    .await,
+            )
         } else {
             None
         }

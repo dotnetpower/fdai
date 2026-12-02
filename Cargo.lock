@@ -603,6 +603,7 @@ dependencies = [
  "fdai-contracts",
  "fdai-domain-core",
  "fdai-http-runtime",
+ "flate2",
  "futures-util",
  "http-body-util",
  "hyper",

@@ -26,7 +26,9 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::{
-    shell::{canonical_panel_path, finalize_v4_html, html_response},
+    shell::{
+        canonical_panel_path, finalize_v4_html_with_stencil, html_response_with_stencil_injected,
+    },
     AppState,
 };
 
@@ -62,7 +64,7 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
             let handler = move |State(state): State<AppState>| async move {
                 let tpl = crate::template_loader::domain_html(dom);
                 let all_ids = domain_panel_ids(dom);
-                let html = finalize_v4_html(
+                let html = finalize_v4_html_with_stencil(
                     &tpl,
                     dom,
                     pid,
@@ -72,8 +74,9 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
                         "isolatedSandbox": dom == "labs",
                         "overlaySupported": dom == "settings"
                     }),
+                    state.stencil_script_tag(),
                 );
-                html_response(html)
+                html_response_with_stencil_injected(html)
             };
             router = router.route(&path, get(handler));
 

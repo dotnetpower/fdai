@@ -33,7 +33,6 @@ use tokio::sync::broadcast;
 
 use crate::{
     repos,
-    shell::{finalize_v4_html, html_response},
     AppState, SseLeaseDropGuard,
 };
 
@@ -543,7 +542,7 @@ fn render_agents_shell(
     deliberation_session_id: Option<&str>,
 ) -> Response {
     let tpl = crate::template_loader::domain_html("agents");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "agents",
         default_panel,
@@ -563,8 +562,9 @@ fn render_agents_shell(
                 "capabilities": "/api/v4/agents/capabilities"
             }
         }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 async fn page_agents(State(state): State<AppState>) -> Response {

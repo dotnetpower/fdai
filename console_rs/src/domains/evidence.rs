@@ -21,7 +21,6 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::{
-    shell::{finalize_v4_html, html_response},
     upstream::UpstreamOutcome,
     AppState,
 };
@@ -129,7 +128,7 @@ pub fn router() -> Router<AppState> {
 
 async fn page_evidence(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("evidence");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "evidence",
         "audit",
@@ -147,8 +146,9 @@ async fn page_evidence(State(state): State<AppState>) -> Response {
                 "reports_detailed": "/api/v4/evidence/reports/detailed"
             }
         }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 async fn api_evidence_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -1753,29 +1753,80 @@ async fn api_evidence_reports_export_pdf(
         })
         .collect();
 
-    let composed = wef_vector_pdf::compose_wef_report_typst(
-        &payload,
-        variant,
-        lang,
-        is_sample,
-        &credits,
-        &content_sha,
-    );
-    let source = composed.typst_source;
-    let vassets: Vec<crate::pdf_engine::VirtualAsset> = composed
-        .virtual_svgs
-        .into_iter()
-        .map(|(path, bytes)| crate::pdf_engine::VirtualAsset { path, bytes })
-        .collect();
+    static PDF_COMPILE_SEM: std::sync::OnceLock<tokio::sync::Semaphore> =
+        std::sync::OnceLock::new();
+    static PDF_RESULT_CACHE: std::sync::OnceLock<
+        crate::perf_http::SingleflightTtlCache<String, Vec<u8>>,
+    > = std::sync::OnceLock::new();
 
-    let compiled = tokio::task::spawn_blocking(move || {
-        crate::pdf_engine::compile_typst_to_pdf(&source, &vassets)
-    })
-    .await;
+    let variant_slug = match variant {
+        wef_vector_pdf::PdfVariant::Detailed => "detailed",
+        wef_vector_pdf::PdfVariant::Executive => "executive",
+    };
+    let lang_slug = match lang {
+        wef_vector_pdf::PdfLang::En => "en",
+        wef_vector_pdf::PdfLang::Ko => "ko",
+    };
+    let cache_key = format!("{variant_slug}:{lang_slug}:{is_sample}:{content_sha}");
+    let pdf_cache = PDF_RESULT_CACHE.get_or_init(|| {
+        crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(60), 8)
+    });
 
-    let pdf_bytes = match compiled {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(err_msg)) => {
+    let pdf_result = pdf_cache
+        .get_or_try_load(cache_key, false, || async {
+            let sem = PDF_COMPILE_SEM.get_or_init(|| tokio::sync::Semaphore::new(3));
+            let _permit = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                sem.acquire(),
+            )
+            .await
+            .map_err(|_| String::from("vector_pdf_busy_timeout"))?
+            .map_err(|_| String::from("vector_pdf_semaphore_closed"))?;
+
+            let composed = wef_vector_pdf::compose_wef_report_typst(
+                &payload,
+                variant,
+                lang,
+                is_sample,
+                &credits,
+                &content_sha,
+            );
+            let source = composed.typst_source;
+            let vassets: Vec<crate::pdf_engine::VirtualAsset> = composed
+                .virtual_svgs
+                .into_iter()
+                .map(|(path, bytes)| crate::pdf_engine::VirtualAsset { path, bytes })
+                .collect();
+
+            tokio::task::spawn_blocking(move || {
+                crate::pdf_engine::compile_typst_to_pdf(&source, &vassets)
+            })
+            .await
+            .map_err(|_| String::from("vector_pdf_worker_failed"))?
+        })
+        .await;
+
+    let pdf_bytes = match pdf_result {
+        Ok(bytes) => bytes,
+        Err(err_msg) if err_msg == "vector_pdf_busy_timeout" => {
+            let mut resp = json_api_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({
+                    "schema_version": SCHEMA_VERSION,
+                    "domain": "evidence",
+                    "panel": "reports",
+                    "error": "vector_pdf_busy_timeout",
+                    "detail": "PDF compiler queue saturated; retry shortly",
+                    "read_only": true
+                }),
+            );
+            resp.headers_mut().insert(
+                header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("5"),
+            );
+            return resp;
+        }
+        Err(err_msg) => {
             return json_api_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({
@@ -1788,27 +1839,6 @@ async fn api_evidence_reports_export_pdf(
                 }),
             );
         }
-        Err(_) => {
-            return json_api_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "domain": "evidence",
-                    "panel": "reports",
-                    "error": "vector_pdf_worker_failed",
-                    "read_only": true
-                }),
-            );
-        }
-    };
-
-    let variant_slug = match variant {
-        wef_vector_pdf::PdfVariant::Detailed => "detailed",
-        wef_vector_pdf::PdfVariant::Executive => "executive",
-    };
-    let lang_slug = match lang {
-        wef_vector_pdf::PdfLang::En => "en",
-        wef_vector_pdf::PdfLang::Ko => "ko",
     };
     let raw_id = report_id
         .as_deref()

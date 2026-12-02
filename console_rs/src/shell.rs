@@ -5,6 +5,13 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// Response extension marker indicating `window.__FDAI_V4_STENCIL__` was already
+/// injected during 1-pass HTML assembly so the stencil middleware skips `to_bytes`.
+#[derive(Clone, Copy, Debug)]
+pub struct StencilScriptInjected;
 
 /// Maps a canonical FDAI Console v4 panel ID to its unique domain-scoped HTTP path (zero `#tab=`).
 pub fn canonical_panel_path(panel_id: &str) -> String {
@@ -121,18 +128,25 @@ fn rewrite_hash_tab_links(input: &str) -> String {
     out
 }
 
-/// Rewrites any remaining mockup HTML relative links to canonical Pure-Rust Axum routes
-/// and injects the v4 runtime bootstrap script before `</body>`.
-pub fn finalize_v4_html(
-    raw_html: &str,
-    domain: &str,
-    default_panel: &str,
-    operator_url: &str,
-    extra_bootstrap: Value,
-) -> String {
+struct PreNormalizedTemplate {
+    before_head_close: String,
+    between_head_and_body: String,
+    after_body_close: String,
+    has_head_close: bool,
+    has_body_close: bool,
+}
+
+fn normalize_and_split_template(raw_html: &str) -> PreNormalizedTemplate {
+    let css_v = crate::assets::asset_version_token("fdai-console-shared.css");
+    let shell_v = crate::assets::asset_version_token("fdai-console-shell.js");
+    let css_href = format!("href=\"/assets/fdai-console-shared.css?v={css_v}\"");
+    let shell_src = format!("src=\"/assets/fdai-console-shell.js?v={shell_v}\"");
+
     let base_rewritten = raw_html
-        .replace("href=\"fdai-console-shared.css\"", "href=\"/assets/fdai-console-shared.css\"")
-        .replace("src=\"fdai-console-shell.js\"", "src=\"/assets/fdai-console-shell.js\"")
+        .replace("href=\"fdai-console-shared.css\"", &css_href)
+        .replace("href=\"/assets/fdai-console-shared.css\"", &css_href)
+        .replace("src=\"fdai-console-shell.js\"", &shell_src)
+        .replace("src=\"/assets/fdai-console-shell.js\"", &shell_src)
         .replace("mockup-overview.html", "/overview")
         .replace("mockup-operations.html", "/operations")
         .replace("mockup-agents.html", "/agents")
@@ -156,6 +170,111 @@ pub fn finalize_v4_html(
         .replace("overview-amethyst-teal.html", "/overview/dashboard");
     let rewritten = rewrite_hash_tab_links(&base_rewritten);
 
+    let (before_head_close, after_head, has_head_close) = match rewritten.find("</head>") {
+        Some(pos) => (rewritten[..pos].to_string(), &rewritten[pos..], true),
+        None => (String::new(), rewritten.as_str(), false),
+    };
+    let (between_head_and_body, after_body_close, has_body_close) = match after_head.rfind("</body>")
+    {
+        Some(pos) => (
+            after_head[..pos].to_string(),
+            after_head[pos + "</body>".len()..].to_string(),
+            true,
+        ),
+        None => (after_head.to_string(), String::new(), false),
+    };
+
+    PreNormalizedTemplate {
+        before_head_close,
+        between_head_and_body,
+        after_body_close,
+        has_head_close,
+        has_body_close,
+    }
+}
+
+fn cached_normalized_template(domain: &str) -> Option<&'static PreNormalizedTemplate> {
+    if crate::template_loader::dev_reload_enabled() {
+        return None;
+    }
+    static CACHE: OnceLock<HashMap<&'static str, PreNormalizedTemplate>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| {
+        let mut m = HashMap::with_capacity(10);
+        for key in [
+            "overview",
+            "operations",
+            "agents",
+            "governance",
+            "evidence",
+            "settings",
+            "labs",
+            "chat",
+            "components",
+            "components_v2",
+        ] {
+            let embedded = crate::template_loader::embedded_domain_html(key);
+            m.insert(key, normalize_and_split_template(embedded));
+        }
+        m
+    });
+    map.get(domain)
+}
+
+fn build_deferred_scripts_for_domain(domain: &str) -> String {
+    let live_v = crate::assets::asset_version_token("fdai-console-live.js");
+    let i18n_v = crate::assets::asset_version_token("fdai-console-i18n.js");
+    let mut out = format!(
+        "<script defer src=\"/assets/fdai-console-live.js?v={live_v}\"></script>\n<script defer src=\"/assets/fdai-console-i18n.js?v={i18n_v}\"></script>\n"
+    );
+    if domain == "chat" {
+        let chat_v = crate::assets::asset_version_token("fdai-chat-engine.js");
+        out.push_str(&format!(
+            "<script defer src=\"/assets/fdai-chat-engine.js?v={chat_v}\"></script>\n"
+        ));
+    }
+    if matches!(domain, "overview" | "governance" | "operations" | "settings") {
+        let adv_v = crate::assets::asset_version_token("fdai-advisor-inline.js");
+        out.push_str(&format!(
+            "<script defer src=\"/assets/fdai-advisor-inline.js?v={adv_v}\"></script>\n"
+        ));
+    }
+    if matches!(domain, "operations" | "governance") {
+        let sh_v = crate::assets::asset_version_token("fdai-subscription-shield-inline.js");
+        out.push_str(&format!(
+            "<script defer src=\"/assets/fdai-subscription-shield-inline.js?v={sh_v}\"></script>\n"
+        ));
+    }
+    out
+}
+
+/// Rewrites any remaining mockup HTML relative links to canonical Pure-Rust Axum routes
+/// and injects the v4 runtime bootstrap script (plus optional 1-pass stencil script) before `</body>`.
+pub fn finalize_v4_html_with_stencil(
+    raw_html: &str,
+    domain: &str,
+    default_panel: &str,
+    operator_url: &str,
+    extra_bootstrap: Value,
+    stencil_script: Option<&str>,
+) -> String {
+    let owned_fallback;
+    let parts = if let Some(cached) = cached_normalized_template(domain) {
+        if raw_html.len() == crate::template_loader::embedded_domain_html(domain).len()
+            && std::ptr::eq(
+                raw_html.as_ptr(),
+                crate::template_loader::embedded_domain_html(domain).as_ptr(),
+            )
+        {
+            cached
+        } else {
+            owned_fallback = normalize_and_split_template(raw_html);
+            &owned_fallback
+        }
+    } else {
+        owned_fallback = normalize_and_split_template(raw_html);
+        &owned_fallback
+    };
+
     let bootstrap_obj = json!({
         "engine": "pure-rust-axum",
         "version": "v4",
@@ -163,27 +282,59 @@ pub fn finalize_v4_html(
         "defaultPanel": default_panel,
         "canonicalPath": canonical_panel_path(default_panel),
         "operatorUrl": operator_url,
+        "assetVersions": {
+            "i18nCatalog": crate::assets::asset_version_token("fdai-console-i18n-catalog.js"),
+            "chatEngine": crate::assets::asset_version_token("fdai-chat-engine.js")
+        },
         "extra": extra_bootstrap
     });
     let safe_json = bootstrap_obj
         .to_string()
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--");
-    let inject = format!(
-        "<script>window.__FDAI_V4_BOOTSTRAP__={safe_json};(function(){{try{{var p=JSON.parse(localStorage.getItem(\"fdai-console-browser-prefs\")||\"{{}}\");if(p&&(p.lang===\"en\"||p.lang===\"ko\")){{document.documentElement.lang=p.lang;document.documentElement.setAttribute(\"data-locale\",p.lang);}}}}catch(_e){{}}}})();</script>\n<script defer src=\"/assets/fdai-console-live.js\"></script>\n<script defer src=\"/assets/fdai-console-i18n-catalog.js\"></script>\n<script defer src=\"/assets/fdai-console-i18n.js\"></script>\n<script defer src=\"/assets/fdai-chat-engine.js\"></script>\n<script defer src=\"/assets/fdai-advisor-inline.js\"></script>\n<script defer src=\"/assets/fdai-subscription-shield-inline.js\"></script>\n</body>"
+    let deferred_scripts = build_deferred_scripts_for_domain(domain);
+    let body_closing = if parts.has_body_close { "</body>" } else { "" };
+    let inject_body = format!(
+        "<script>window.__FDAI_V4_BOOTSTRAP__={safe_json};(function(){{try{{var p=JSON.parse(localStorage.getItem(\"fdai-console-browser-prefs\")||\"{{}}\");if(p&&(p.lang===\"en\"||p.lang===\"ko\")){{document.documentElement.lang=p.lang;document.documentElement.setAttribute(\"data-locale\",p.lang);}}}}catch(_e){{}}}})();</script>\n{deferred_scripts}{body_closing}"
     );
 
-    if let Some(pos) = rewritten.rfind("</body>") {
-        let mut out = String::with_capacity(rewritten.len() + inject.len());
-        out.push_str(&rewritten[..pos]);
-        out.push_str(&inject);
-        out.push_str(&rewritten[pos + "</body>".len()..]);
-        out
+    let head_inject = stencil_script.unwrap_or("");
+    let total_len = parts.before_head_close.len()
+        + head_inject.len()
+        + parts.between_head_and_body.len()
+        + inject_body.len()
+        + parts.after_body_close.len();
+    let mut out = String::with_capacity(total_len);
+    if parts.has_head_close {
+        out.push_str(&parts.before_head_close);
+        out.push_str(head_inject);
+        out.push_str(&parts.between_head_and_body);
     } else {
-        let mut out = rewritten;
-        out.push_str(&inject);
-        out
+        out.push_str(head_inject);
+        out.push_str(&parts.between_head_and_body);
     }
+    out.push_str(&inject_body);
+    out.push_str(&parts.after_body_close);
+    out
+}
+
+/// Rewrites any remaining mockup HTML relative links to canonical Pure-Rust Axum routes
+/// and injects the v4 runtime bootstrap script before `</body>`.
+pub fn finalize_v4_html(
+    raw_html: &str,
+    domain: &str,
+    default_panel: &str,
+    operator_url: &str,
+    extra_bootstrap: Value,
+) -> String {
+    finalize_v4_html_with_stencil(
+        raw_html,
+        domain,
+        default_panel,
+        operator_url,
+        extra_bootstrap,
+        None,
+    )
 }
 
 /// Normalizes operator-facing Korean UI strings across all Console v4 domains,
@@ -273,6 +424,12 @@ pub fn html_response(body: String) -> Response {
         Html(body),
     )
         .into_response()
+}
+
+pub fn html_response_with_stencil_injected(body: String) -> Response {
+    let mut resp = html_response(body);
+    resp.extensions_mut().insert(StencilScriptInjected);
+    resp
 }
 
 #[cfg(test)]

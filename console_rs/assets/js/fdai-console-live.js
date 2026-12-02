@@ -479,7 +479,7 @@
   const PULSE_WAVE_MID_Y = 15;
   const PULSE_WAVE_STEP = (PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X * 2) / PULSE_WAVE_BUCKETS;
   const PULSE_WAVE_BRIDGE_SEC = 5;
-  const PULSE_WAVE_RAF_MIN_MS = 33;
+  const PULSE_WAVE_RAF_MIN_MS = 80;
   const PULSE_WAVE_STORAGE_KEY = "fdai_v4_live_wave_v1";
   const pulseWaveMap = new Map();
 
@@ -1672,19 +1672,61 @@
 
   let plainKoObserverStarted = false;
   let plainKoRaf = 0;
+  const plainKoPendingRoots = new Set();
+  function flushPlainKoreanPending() {
+    plainKoRaf = 0;
+    if (isEnglishLocale() || plainKoPendingRoots.size === 0) {
+      plainKoPendingRoots.clear();
+      return;
+    }
+    const batch = Array.from(plainKoPendingRoots);
+    plainKoPendingRoots.clear();
+    if (batch.length > 24) {
+      applyPlainKoreanDom(document.body);
+      return;
+    }
+    for (let i = 0; i < batch.length; i += 1) {
+      const node = batch[i];
+      if (!node || !node.isConnected) continue;
+      if (node.nodeType === 1) {
+        if (PLAIN_KO_SKIP_TAGS.has(node.tagName)) continue;
+        if (node.closest && node.closest("code, pre, .cs-code-block, [data-plain-ko-skip]")) continue;
+        applyPlainKoreanDom(node);
+      } else if (node.nodeType === 3) {
+        const p = node.parentElement;
+        if (!p || PLAIN_KO_SKIP_TAGS.has(p.tagName)) continue;
+        if (p.closest && p.closest("code, pre, .cs-code-block, [data-plain-ko-skip]")) continue;
+        const orig = node.nodeValue;
+        if (orig && orig.trim()) {
+          const next = plainKoreanUiText(orig);
+          if (next !== orig) node.nodeValue = next;
+        }
+      }
+    }
+  }
   function bootPlainKoreanDomObserver() {
     if (plainKoObserverStarted || !document.body) return;
     plainKoObserverStarted = true;
     applyPlainKoreanDom(document.body);
     if (typeof MutationObserver === "function") {
-      const obs = new MutationObserver(() => {
-        if (isEnglishLocale() || plainKoRaf) return;
-        plainKoRaf = window.requestAnimationFrame(() => {
-          plainKoRaf = 0;
-          applyPlainKoreanDom(document.body);
-        });
+      const obs = new MutationObserver((records) => {
+        if (isEnglishLocale()) return;
+        for (let i = 0; i < records.length; i += 1) {
+          const rec = records[i];
+          if (rec.type === "childList" && rec.addedNodes.length > 0) {
+            for (let j = 0; j < rec.addedNodes.length; j += 1) {
+              const n = rec.addedNodes[j];
+              if (n && (n.nodeType === 1 || n.nodeType === 3)) {
+                plainKoPendingRoots.add(n);
+              }
+            }
+          }
+        }
+        if (plainKoPendingRoots.size > 0 && !plainKoRaf) {
+          plainKoRaf = window.requestAnimationFrame(flushPlainKoreanPending);
+        }
       });
-      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+      obs.observe(document.body, { childList: true, subtree: true });
     }
   }
 

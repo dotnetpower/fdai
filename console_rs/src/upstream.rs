@@ -12,9 +12,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
-const UPSTREAM_CONNECT_TIMEOUT_MS: u64 = 150;
+const UPSTREAM_LOOPBACK_CONNECT_TIMEOUT_MS: u64 = 300;
+const UPSTREAM_REMOTE_CONNECT_TIMEOUT_MS: u64 = 1_500;
 const UPSTREAM_REQUEST_TIMEOUT_MS: u64 = 5_000;
 const UPSTREAM_UNREACHABLE_BACKOFF_MS: u64 = 5_000;
+const UPSTREAM_FAILURE_THRESHOLD: u64 = 2;
+const UPSTREAM_POOL_MAX_IDLE_PER_HOST: usize = 32;
+const UPSTREAM_POOL_IDLE_TIMEOUT_SECS: u64 = 90;
 const LOCAL_CLI_PROBE_TIMEOUT_MS: u64 = 1_500;
 const LOCAL_CLI_PROBE_BACKOFF_MS: u64 = 5_000;
 const LOCAL_SESSION_HEADER: &str = "x-fdai-local-session";
@@ -46,6 +50,7 @@ pub struct UpstreamClient {
     base_url: String,
     http: Client<HttpConnector, Full<Bytes>>,
     unreachable_until_ms: Arc<AtomicU64>,
+    consecutive_failures: Arc<AtomicU64>,
     local_cli_session: Arc<RwLock<Option<String>>>,
     local_cli_probe_backoff_until_ms: Arc<AtomicU64>,
 }
@@ -60,13 +65,28 @@ pub struct UpstreamOutcome {
 impl UpstreamClient {
     pub fn new(base_url: String) -> Self {
         let trimmed = base_url.trim_end_matches('/').to_string();
+        let default_connect_ms = if is_loopback_base_url(&trimmed) {
+            UPSTREAM_LOOPBACK_CONNECT_TIMEOUT_MS
+        } else {
+            UPSTREAM_REMOTE_CONNECT_TIMEOUT_MS
+        };
+        let connect_ms = std::env::var("FDAI_UPSTREAM_CONNECT_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&ms| (50..=10_000).contains(&ms))
+            .unwrap_or(default_connect_ms);
         let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_millis(UPSTREAM_CONNECT_TIMEOUT_MS)));
-        let http = Client::builder(TokioExecutor::new()).build(connector);
+        connector.set_connect_timeout(Some(Duration::from_millis(connect_ms)));
+        connector.set_nodelay(true);
+        let http = Client::builder(TokioExecutor::new())
+            .pool_max_idle_per_host(UPSTREAM_POOL_MAX_IDLE_PER_HOST)
+            .pool_idle_timeout(Duration::from_secs(UPSTREAM_POOL_IDLE_TIMEOUT_SECS))
+            .build(connector);
         Self {
             base_url: trimmed,
             http,
             unreachable_until_ms: Arc::new(AtomicU64::new(0)),
+            consecutive_failures: Arc::new(AtomicU64::new(0)),
             local_cli_session: Arc::new(RwLock::new(None)),
             local_cli_probe_backoff_until_ms: Arc::new(AtomicU64::new(0)),
         }
@@ -319,16 +339,20 @@ impl UpstreamClient {
         )
         .await
         else {
-            self.unreachable_until_ms.store(
-                now_epoch_ms().saturating_add(UPSTREAM_UNREACHABLE_BACKOFF_MS),
-                Ordering::Relaxed,
-            );
+            let fails = self.consecutive_failures.fetch_add(1, Ordering::Relaxed) + 1;
+            if fails >= UPSTREAM_FAILURE_THRESHOLD {
+                self.unreachable_until_ms.store(
+                    now_epoch_ms().saturating_add(UPSTREAM_UNREACHABLE_BACKOFF_MS),
+                    Ordering::Relaxed,
+                );
+            }
             return UpstreamOutcome {
                 reachable: false,
                 status: 0,
                 payload: None,
             };
         };
+        self.consecutive_failures.store(0, Ordering::Relaxed);
         self.unreachable_until_ms.store(0, Ordering::Relaxed);
 
         let status = resp.status().as_u16();

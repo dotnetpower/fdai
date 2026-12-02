@@ -22,11 +22,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-use crate::{
-    repos,
-    shell::{finalize_v4_html, html_response},
-    AppState,
-};
+use crate::{repos, AppState};
 
 #[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_SETTINGS;
@@ -767,7 +763,7 @@ pub fn has_distinct_t2_publishers(primary: &str, secondary: &str) -> bool {
 
 async fn page_settings(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("settings");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "settings",
         "settings-general",
@@ -779,8 +775,9 @@ async fn page_settings(State(state): State<AppState>) -> Response {
             "readableFormWidthPx": 860,
             "labsRoute": "/labs"
         }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 async fn api_settings_overlay(State(state): State<AppState>, headers: HeaderMap) -> Response {

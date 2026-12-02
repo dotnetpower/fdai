@@ -9,14 +9,15 @@ use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU32;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex as TokioMutex;
 use tokio_rustls::TlsConnector;
 
 const PG_IO_TIMEOUT: Duration = Duration::from_secs(15);
-const PG_POOL_MAX_IDLE_PER_DSN: usize = 12;
+const PG_POOL_MAX_IDLE_PER_DSN: usize = 24;
 const PG_POOL_IDLE_TTL: Duration = Duration::from_secs(60);
+const PG_READ_BUF_CAPACITY: usize = 16 * 1024;
 const PG_MAX_FRAME_BYTES: i32 = 64 * 1024 * 1024;
 
 struct PooledPgConn {
@@ -145,35 +146,33 @@ pub struct PgQueryResult {
 }
 
 enum PgStream {
-    Plain(TcpStream),
-    Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
+    Plain(BufReader<TcpStream>),
+    Tls(Box<BufReader<tokio_rustls::client::TlsStream<TcpStream>>>),
 }
 
 impl PgStream {
+    fn plain(tcp: TcpStream) -> Self {
+        let _ = tcp.set_nodelay(true);
+        Self::Plain(BufReader::with_capacity(PG_READ_BUF_CAPACITY, tcp))
+    }
+    fn tls(tls: tokio_rustls::client::TlsStream<TcpStream>) -> Self {
+        Self::Tls(Box::new(BufReader::with_capacity(PG_READ_BUF_CAPACITY, tls)))
+    }
     async fn write_all(&mut self, buf: &[u8]) -> Result<(), String> {
         tokio::time::timeout(PG_IO_TIMEOUT, async {
             match self {
-                Self::Plain(s) => s.write_all(buf).await.map_err(|e| e.to_string()),
-                Self::Tls(s) => s.write_all(buf).await.map_err(|e| e.to_string()),
+                Self::Plain(s) => s.get_mut().write_all(buf).await.map_err(|e| e.to_string()),
+                Self::Tls(s) => s.get_mut().write_all(buf).await.map_err(|e| e.to_string()),
             }
         })
         .await
         .map_err(|_| String::from("postgres write timeout"))?
     }
-    async fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), String> {
-        tokio::time::timeout(PG_IO_TIMEOUT, async {
-            match self {
-                Self::Plain(s) => s.read_exact(buf).await.map(|_| ()).map_err(|e| e.to_string()),
-                Self::Tls(s) => s.read_exact(buf).await.map(|_| ()).map_err(|e| e.to_string()),
-            }
-        })
-        .await
-        .map_err(|_| String::from("postgres read timeout"))?
-    }
-    async fn read_u8(&mut self) -> Result<u8, String> {
-        let mut b = [0_u8; 1];
-        self.read_exact(&mut b).await?;
-        Ok(b[0])
+    async fn read_exact_unbounded(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        match self {
+            Self::Plain(s) => s.read_exact(buf).await.map(|_| ()).map_err(|e| e.to_string()),
+            Self::Tls(s) => s.read_exact(buf).await.map(|_| ()).map_err(|e| e.to_string()),
+        }
     }
 }
 
@@ -182,13 +181,16 @@ pub struct PgWireClient {
     tx_status: u8,
 }
 
-fn build_tls_connector() -> TlsConnector {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let cfg = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    TlsConnector::from(Arc::new(cfg))
+fn build_tls_connector() -> &'static TlsConnector {
+    static CONNECTOR: OnceLock<TlsConnector> = OnceLock::new();
+    CONNECTOR.get_or_init(|| {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let cfg = rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        TlsConnector::from(Arc::new(cfg))
+    })
 }
 
 fn encode_startup_message(user: &str, database: &str) -> Vec<u8> {
@@ -264,6 +266,7 @@ impl PgWireClient {
             .await
             .map_err(|_| format!("postgres tcp connect timeout ({addr})"))?
             .map_err(|e| format!("postgres tcp connect failed ({addr}): {e}"))?;
+        let _ = tcp.set_nodelay(true);
         let mut stream = if cfg.ssl_mode != PgSslMode::Disable {
             let ssl_req: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f];
             tokio::time::timeout(PG_IO_TIMEOUT, tcp.write_all(&ssl_req))
@@ -282,14 +285,14 @@ impl PgWireClient {
                     .await
                     .map_err(|_| String::from("postgres TLS handshake timeout"))?
                     .map_err(|e| format!("postgres TLS handshake failed: {e}"))?;
-                PgStream::Tls(Box::new(tls))
+                PgStream::tls(tls)
             } else if cfg.ssl_mode == PgSslMode::Require {
                 return Err(String::from("postgres server refused required SSL/TLS"));
             } else {
-                PgStream::Plain(tcp)
+                PgStream::plain(tcp)
             }
         } else {
-            PgStream::Plain(tcp)
+            PgStream::plain(tcp)
         };
         stream.write_all(&encode_startup_message(&cfg.user, &cfg.database)).await?;
         let mut client = Self { stream, tx_status: b'I' };
@@ -302,18 +305,24 @@ impl PgWireClient {
     }
 
     async fn read_frame(&mut self) -> Result<(u8, Vec<u8>), String> {
-        let tag = self.stream.read_u8().await?;
-        let mut len_buf = [0_u8; 4];
-        self.stream.read_exact(&mut len_buf).await?;
-        let len = i32::from_be_bytes(len_buf);
+        let mut hdr = [0_u8; 5];
+        self.stream.read_exact_unbounded(&mut hdr).await?;
+        let tag = hdr[0];
+        let len = i32::from_be_bytes([hdr[1], hdr[2], hdr[3], hdr[4]]);
         if !(4..=PG_MAX_FRAME_BYTES).contains(&len) {
             return Err(format!("invalid PGv3 frame length: {len}"));
         }
         let mut body = vec![0_u8; (len - 4) as usize];
         if !body.is_empty() {
-            self.stream.read_exact(&mut body).await?;
+            self.stream.read_exact_unbounded(&mut body).await?;
         }
         Ok((tag, body))
+    }
+
+    async fn read_frame_timed(&mut self) -> Result<(u8, Vec<u8>), String> {
+        tokio::time::timeout(PG_IO_TIMEOUT, self.read_frame())
+            .await
+            .map_err(|_| String::from("postgres read timeout"))?
     }
 
     async fn complete_handshake(&mut self, cfg: &PgConnectionConfig) -> Result<(), String> {
@@ -321,7 +330,7 @@ impl PgWireClient {
         let mut scram_client_first_bare = String::new();
         let mut expected_server_sig: Option<Vec<u8>> = None;
         loop {
-            let (tag, body) = self.read_frame().await?;
+            let (tag, body) = self.read_frame_timed().await?;
             match tag {
                 b'R' => {
                     if body.len() < 4 {
@@ -377,6 +386,12 @@ impl PgWireClient {
         let mut payload = sql.as_bytes().to_vec();
         payload.push(0);
         self.stream.write_all(&encode_typed_msg(b'Q', &payload)).await?;
+        tokio::time::timeout(PG_IO_TIMEOUT, self.read_simple_query_response())
+            .await
+            .map_err(|_| String::from("postgres read timeout"))?
+    }
+
+    async fn read_simple_query_response(&mut self) -> Result<PgQueryResult, String> {
         let mut res = PgQueryResult::default();
         loop {
             let (tag, body) = self.read_frame().await?;
