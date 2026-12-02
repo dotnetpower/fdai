@@ -460,3 +460,193 @@ test("one focus owner for the shared drawer and keyboard opens count as user ope
   assert.equal((SHELL.match(/openDrawerFrom\(el, \{ userGesture: isUserOpenEvent\(e\) \}\);/g) || []).length, 2);
   assert.match(OV_09, /if \(card\.matches\("button, a\[href\]"\) \|\| card\.hasAttribute\("data-drawer-title"\)\) return;/);
 });
+
+// ---------------------------------------------------------------- anatomy, sidebar discoverability, touch targets
+
+function loadFloatPlanner() {
+  const code = between(SHELL, "// <fdai-float-actions>", "// </fdai-float-actions>");
+  return vm.runInNewContext(`${code}\n;planFloatDrawerActions`, {});
+}
+
+function loadNavChildren() {
+  const code = between(SHELL, "// <fdai-nav-child-panels>", "// </fdai-nav-child-panels>");
+  return vm.runInNewContext(`${code}\n;({ NAV_CHILD_PANELS, navChildPanelsFor, parseExplorerSubExpanded, EXPLORER_SUB_STORAGE_KEY })`, {});
+}
+
+test("float action planner keeps every valid link, one primary, and rejects unsafe input", () => {
+  const plan = loadFloatPlanner();
+  const three = plan({ footerLinks: [{ href: "/a", label: "A" }, { href: "/b?item=x", label: "B" }, { href: "/c", label: "C" }], href: "/ignored" });
+  assert.deepEqual(JSON.parse(JSON.stringify(three)), [
+    { href: "/a", label: "A", primary: true },
+    { href: "/b?item=x", label: "B", primary: false },
+    { href: "/c", label: "C", primary: false },
+  ]);
+  const single = plan({ href: "/operations/incidents?item=i-1" });
+  assert.equal(single.length, 1);
+  assert.equal(single[0].primary, true);
+  assert.equal(single[0].href, "/operations/incidents?item=i-1", "deep link survives untouched");
+  assert.ok(single[0].label.length > 0, "fallback label");
+  assert.equal(plan({ footerLinks: [{ href: "/a", label: "A" }, { href: "/a", label: "A" }] }).length, 1, "exact duplicates collapse");
+  const unsafe = plan({ footerLinks: [null, 7, { href: "", label: "x" }, { href: "/x", label: " " }, { href: " java\tscript:alert(1)", label: "x" }, { href: "DATA:text/html,x", label: "x" }, { href: "/ok", label: "OK" }] });
+  assert.deepEqual(Array.from(unsafe, (l) => l.href), ["/ok"]);
+  assert.equal(unsafe[0].primary, true, "primary is the first valid link");
+  for (const bad of [undefined, null, "", 3, [], {}, { footerLinks: "nope" }, { footerLinks: [] }]) assert.equal(plan(bad).length, 0);
+});
+
+test("floating drawer shares the shared drawer anatomy: head tools, actions block, two-button foot", () => {
+  const ensure = functionSource(SHELL, "function ensureFloatDrawer()");
+  assert.match(ensure, /class="icon-btn drawer-copy-btn" id="fdaiFloatDrawerCopyLink" aria-label="현재 항목 링크 복사" hidden>/, "copy link is a head icon tool");
+  const order = ['id="fdaiFloatDrawerBody"', 'id="fdaiFloatDrawerActions"', 'id="fdaiFloatDrawerFoot"'].map((n) => ensure.indexOf(n));
+  assert.ok(order.every((i) => i >= 0));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "body, next actions, foot");
+  assert.match(ensure, /id="fdaiFloatDrawerActions" data-drawer-block="actions"/);
+  assert.match(ensure, /id="fdaiFloatDrawerClose" aria-label="상세 패널 닫기"/);
+
+  const open = between(SHELL, "function openFloatingDrawer(opts = {})", "function setInlineInspectorContent(");
+  assert.match(open, /floatCopyBtn\.hidden = !activeFloatItemId/, "no copy tool without a deep-linkable item");
+  assert.match(open, /actionsEl\.hidden = floatActions\.length === 0/);
+  assert.match(open, /다음 행동/);
+  const foot = open.slice(open.indexOf("footEl.innerHTML = "), open.indexOf("\n", open.indexOf("footEl.innerHTML = ")));
+  assert.equal((foot.match(/<button /g) || []).length, 1, "foot template: optional ask + close only");
+  assert.ok(foot.includes("${ask}") && foot.includes('id="fdaiFloatDrawerDismiss"'));
+  assert.ok(!foot.includes("<a ") && !foot.includes("CopyLink"), "links and copy left the foot");
+  assert.match(open, /cs-btn cs-btn-sm\$\{floatActions\.length \? "" : " cs-btn-accent"\}" id="fdaiFloatDrawerAsk">이 항목 채팅으로 질문</, "one accent action at a time, same ask label as the shared drawer");
+  assert.ok(!SHELL.includes(">AI 채팅에 묻기</button>"), "float ask label is unified");
+  // Contracts other scripts rely on stay intact.
+  for (const id of ["fdaiFloatDrawerClose", "fdaiFloatDrawerDismiss", "fdaiFloatDrawerAsk", "fdaiFloatDrawerCopyLink", "fdaiFloatDrawerFoot", "fdaiFloatDrawerBody"]) {
+    assert.ok(SHELL.includes(`"${id}"`), `${id} is still addressable`);
+  }
+  assert.match(open, /setSelectedItemInUrl\(activeFloatItemId, \{ push: wantPush \}\)/);
+  assert.match(SHARED_CSS, /\.cs-float-drawer \{ grid-template-rows: auto minmax\(0, 1fr\) auto auto; \}/);
+  assert.match(SHARED_CSS, /\.drawer-next-actions\[hidden\] \{ display: none !important; \}/);
+  // Unmeasured shared-drawer values fall back to a plain hyphen, never an em dash or a zero.
+  const shared = functionSource(SHELL, "function openDrawerFrom(el, openOpts)");
+  assert.ok(!shared.includes('|| "\u2014"'));
+  assert.ok(shared.includes('escD(tD(v) || "-")'));
+});
+
+test("close labels use one term and the dashboard incident status is stated once", () => {
+  const ADVISOR = read("assets/js/fdai-advisor-inline.js");
+  const I18N = read("assets/js/fdai-console-i18n.js");
+  assert.ok(!ADVISOR.includes("상세 드로어 닫기"));
+  assert.ok(ADVISOR.includes('aria-label="상세 패널 닫기"'));
+  for (const ko of ["상세 패널 닫기", "설정 화면으로 이동", "다음 행동", "현재 항목 링크 복사", "이 항목 채팅으로 질문"]) {
+    assert.ok(I18N.includes(`["${ko}", "`), `English pair for ${ko}`);
+  }
+  assert.ok(OV_09.includes('drSection("인시던트 핵심 상태");'));
+  assert.ok(OV_09.includes('["진행 상태", matchedObs.status || "관측 중"]'), "the status fact itself is kept");
+});
+
+test("subtab-only panels are discoverable from the explorer and the command palette", () => {
+  const nav = loadNavChildren();
+  const OPS_HTML = read("templates/operations.html");
+  const GOV_HTML = read("templates/governance.html");
+  assert.equal(nav.NAV_CHILD_PANELS.length, 9);
+  assert.equal(new Set(nav.NAV_CHILD_PANELS.map((c) => c.id)).size, 9, "ids are unique");
+  for (const c of nav.NAV_CHILD_PANELS) {
+    assert.ok(SHELL.includes(`["${c.id}", "${c.parent}"]`), `${c.id} agrees with PANEL_NAV_PARENT_MAP`);
+    const tab = `data-panel-tab="${c.id}" data-hub-owner="${c.parent}" data-panel-title="${c.label}"`;
+    assert.ok(OPS_HTML.includes(tab) || GOV_HTML.includes(tab), `${c.id} label and hub mirror the hub tab`);
+  }
+  assert.deepEqual(Array.from(nav.navChildPanelsFor("workflow-apps"), (c) => c.id), ["processes", "scheduler-runs", "background-tasks"]);
+  assert.deepEqual(Array.from(nav.navChildPanelsFor("workflow-apps", (id) => id !== "processes"), (c) => c.id), ["scheduler-runs", "background-tasks"], "disabled panels stay hidden");
+  assert.equal(nav.navChildPanelsFor("workflow-apps", () => "yes").length, 0, "only a strict true enables a panel");
+  for (const bad of ["", null, undefined, "dashboard", "gpu", 7]) assert.equal(nav.navChildPanelsFor(bad).length, 0);
+
+  const link = functionSource(SHELL, "function renderExplorerLink(it, domId)");
+  assert.match(link, /navChildPanelsFor\(it\.id, isStencilPanelEnabled\)\.map\(\(c\) => renderExplorerLink\(\{ id: c\.id, label: c\.label, child: true \}, domId\)\)/);
+  assert.match(link, /isChild\s*\? ""\s*: navChildPanelsFor/, "children never nest again");
+  assert.match(link, /isCurrent \? ` aria-current="page"` : \(isActive \? ` aria-current="true"` : ""\)/, "exactly one current page");
+  assert.match(link, /href="\$\{panelUrl\(it\.id\)\}"/, "child links use the canonical panel URL");
+  assert.match(SHELL, /navChildPanelsFor\(it\.id, isStencilPanelEnabled\)\.forEach\(\(c\) => allItems\.push\(/, "command palette lists child panels");
+});
+
+test("explorer sub-menu state is parsed defensively from session storage", () => {
+  const nav = loadNavChildren();
+  const parse = (raw) => JSON.parse(JSON.stringify(nav.parseExplorerSubExpanded(raw)));
+  assert.deepEqual(parse('{"operations":true,"governance":false,"x":1}'), { operations: true });
+  for (const bad of [null, undefined, "", "{", "[true]", "null", "7", '"s"', 5, {}]) assert.deepEqual(parse(bad), {});
+  assert.deepEqual(parse('{"<img onerror=1>":true,"__proto__":true,"ok_1":true}'), { ok_1: true }, "only plain domain ids survive");
+  const many = {};
+  for (let i = 0; i < 100; i += 1) many[`d${i}`] = true;
+  assert.ok(Object.keys(parse(JSON.stringify(many))).length <= 32, "bounded");
+  assert.match(SHELL, /parseExplorerSubExpanded\(window\.sessionStorage\.getItem\(EXPLORER_SUB_STORAGE_KEY\)\)/);
+  assert.match(SHELL, /persistExplorerSubExpanded\(\);\s*renderExplorerContents\(\);/);
+});
+
+function loadCloseExplorer(explorer, railButtons, returnEl) {
+  const code = `${functionSource(SHELL, "function syncRailExpandedState()")}\n${functionSource(SHELL, "function closeExplorer(opts)")}`;
+  const document = {
+    getElementById: (id) => (id === "fdaiExplorer" ? explorer : null),
+    querySelectorAll: () => railButtons,
+  };
+  return vm.runInNewContext(
+    `let explorerPinned = true; let explorerShowAll = false; let explorerDomainId = "operations"; let explorerReturnFocusEl = returnEl;\n${code}\n;({ closeExplorer, syncRailExpandedState, pinned: () => explorerPinned, pending: () => explorerReturnFocusEl })`,
+    { document, returnEl },
+  );
+}
+
+function railProbe(domain) {
+  const attrs = { "data-rail-domain": domain };
+  return { id: "", attrs, focused: 0, isConnected: true, getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; }, focus() { this.focused += 1; } };
+}
+
+test("closing the explorer syncs aria-expanded and returns focus only when asked", () => {
+  const mkExplorer = () => ({ hidden: false, classList: { remove() {} } });
+  const ops = railProbe("operations"); const gov = railProbe("governance");
+
+  let explorer = mkExplorer();
+  let api = loadCloseExplorer(explorer, [ops, gov], ops);
+  api.syncRailExpandedState();
+  assert.deepEqual([ops.attrs["aria-expanded"], gov.attrs["aria-expanded"]], ["true", "false"], "only the open domain is expanded");
+  api.closeExplorer({ restoreFocus: true });
+  assert.equal(explorer.hidden, true);
+  assert.equal(api.pinned(), false);
+  assert.deepEqual([ops.attrs["aria-expanded"], gov.attrs["aria-expanded"]], ["false", "false"]);
+  assert.equal(ops.focused, 1, "Escape and the close button return to the rail button");
+  assert.equal(api.pending(), null);
+
+  // Outside click, link navigation and rail toggle close without stealing focus.
+  explorer = mkExplorer();
+  api = loadCloseExplorer(explorer, [ops, gov], ops);
+  api.closeExplorer();
+  api.closeExplorer({ restoreFocus: "yes" });
+  assert.equal(ops.focused, 1);
+
+  // A detached opener or an already closed / missing explorer never throws or focuses.
+  const gone = railProbe("operations"); gone.isConnected = false;
+  loadCloseExplorer(mkExplorer(), [], gone).closeExplorer({ restoreFocus: true });
+  loadCloseExplorer({ hidden: true, classList: { remove() {} } }, [], ops).closeExplorer({ restoreFocus: true });
+  loadCloseExplorer(null, [], ops).closeExplorer({ restoreFocus: true });
+  loadCloseExplorer(mkExplorer(), [], null).closeExplorer({ restoreFocus: true });
+  assert.equal(gone.focused, 0);
+  assert.equal(ops.focused, 1);
+});
+
+test("sidebar keyboard flow, navigation cue and focus tooltips are wired", () => {
+  const open = functionSource(SHELL, "function openExplorerForDomain(domId, opts)");
+  assert.match(open, /if \(opts && opts\.focusFirst === true\) focusExplorerEntry\(\);/);
+  assert.equal((SHELL.match(/\{ focusFirst: e\.detail === 0 \}/g) || []).length, 2, "only keyboard activation moves focus into the menu");
+  assert.match(SHELL, /closeExplorer\(\{ restoreFocus: true \}\);/);
+  assert.match(SHELL, /closeExplorer\(\{ restoreFocus: Boolean\(at instanceof Element && \(exp\.contains\(at\) \|\| at\.closest\("#fdaiRail"\)\)\) \}\);/);
+  assert.match(SHELL, /if \(typeof isDetailLayerOpen === "function" && isDetailLayerOpen\(\)\) return;/, "Escape still closes one layer");
+  assert.equal((SHELL.match(/aria-haspopup="true" aria-expanded="false" aria-controls="fdaiExplorer"/g) || []).length, 2);
+  assert.match(SHELL, /id="railSettingsBtn" data-rail-navigates="true" data-tip="설정 화면으로 이동 \(Ctrl\+,\)" aria-label="설정 화면으로 이동"/, "the settings button says it navigates and has no aria-expanded");
+  assert.match(SHELL, /if \(Date\.now\(\) - tipKeyNavAt > 600\) return;\s*const found = resolveTooltipForTarget\(e\.target\);/, "programmatic focus shows no tooltip");
+});
+
+test("sidebar and next-action touch targets, focus ring and type roles", () => {
+  const zone = between(SHARED_CSS, "/* <fdai-detail-panel-contract>", "/* </fdai-detail-panel-contract> */");
+  const mobile = zone.slice(zone.lastIndexOf("@media (max-width: 640px)"));
+  assert.match(mobile, /\.rail-btn \{ width: 44px; height: 44px; \}/);
+  assert.match(mobile, /\.explorer-link,\s*\.explorer-more-btn \{ min-height: 44px; \}/);
+  assert.match(mobile, /\.nav-explorer \.icon-btn \{ min-width: 44px; min-height: 44px; \}/);
+  assert.match(mobile, /\.drawer-next-list \.cs-btn \{ min-height: 44px;/);
+  assert.match(zone, /\.rail-btn:focus-visible,\s*\.explorer-link:focus-visible,\s*\.explorer-more-btn:focus-visible,\s*\.nav-explorer \.icon-btn:focus-visible \{\s*outline: 2px solid var\(--sig-live-text, currentColor\);\s*outline-offset: 2px;/);
+  assert.match(zone, /\.drawer-title,\s*\.cs-float-drawer-title \{ font-size: 15px;/);
+  assert.match(zone, /\.drawer-body,\s*\.cs-float-drawer-body \{ padding: 16px 20px; gap: 16px; font-size: 13px;/);
+  assert.ok(!/border-(left|top):\s*[2-9]px/.test(zone), "no coloured rails");
+  const sizes = Array.from(zone.matchAll(/font-size:\s*([0-9.]+)px/g), (m) => Number(m[1]));
+  assert.ok(sizes.length > 0 && sizes.every((n) => n >= 12), "nothing below 12px");
+  assert.match(zone, /@media \(prefers-reduced-motion: reduce\) \{[^}]*animation: none !important;\s*transition: none !important;/);
+});

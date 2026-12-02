@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod fdql_taint_compiler;
+pub mod fdql_engine;
 pub mod enterprise_zero_day_exploit_chain_resilience_security;
 pub mod enterprise_devsecops_iac_terraform_helm_security;
 pub mod enterprise_frontend_spa_mobile_webview_security;
@@ -141,6 +143,14 @@ pub use enterprise_frontend_spa_mobile_webview_security::{
 pub use enterprise_devsecops_iac_terraform_helm_security::{
     devsecops_iac_helm_coverage, evaluate_devsecops_iac_helm_node, DevSecOpsIacHelmHit,
 };
+pub use fdql_engine::{
+    builtin_fdql_enterprise_ruleset, builtin_realworld_production_fdql_ruleset,
+    eval_wcoj_relational_taint, evaluate_fdql_ruleset, match_metavar_pattern,
+    parse_fdql_or_semgrep_rules, FdqlMatch, FdqlRule, WcojRelationalHit,
+};
+pub use fdql_taint_compiler::{
+    evaluate_fdql_taint_rules, parse_fdql_taint_rules, FdqlTaintFinding, FdqlTaintRule,
+};
 pub use enterprise_zero_day_exploit_chain_resilience_security::{
     evaluate_exploit_chain_resilience_node, exploit_chain_resilience_coverage,
     ExploitChainResilienceHit,
@@ -190,7 +200,8 @@ pub use compliance::{
     InlineSuppressionDirective, SuppressedFindingRecord, CWE_COMPLIANCE_CATALOG,
 };
 pub use engine::{
-    analyze_edb_with_rules, apply_audited_suppressions, default_flow_rules, AnalysisReport,
+    analyze_edb_with_rules, analyze_edb_with_rules_and_fdql, apply_audited_suppressions,
+    default_flow_rules, AnalysisReport,
     AnalyzerFinding, FindingStep, FlowRuleSpec,
 };
 pub use mad_loader::{MadCatalog, MadEntry, MadEntryKind};
@@ -1852,5 +1863,35 @@ extensions:
         assert!(matches_rule_pack("frontend-spa-mobile", "fdai-ql/spa-postmessage-wildcard-origin", "CWE-346"));
         assert!(matches_rule_pack("devsecops-iac-helm", "fdai-ql/iac-azure-aks-api-public-no-authorized-ip", "CWE-284"));
         assert!(matches_rule_pack("exploit-chain-resilience", "fdai-ql/chain-zip-bomb-unbounded-decompress", "CWE-409"));
+    }
+
+    #[test]
+    fn hypernova_core3_aliased_import_receiver_scoped_mad_and_mode_taint_e2e() {
+        let u = SourceUnit {
+            path: String::from("app.py"),
+            language: Language::Python,
+            content: String::from(
+                "from subprocess import (\n    Popen as sp_popen,\n)\n@app.get('/exec')\ndef run_cmd():\n    cmd = request.args.get('cmd')\n    ctx = {}\n    ctx.update(cmd)\n    return sp_popen(cmd, shell=True)\n",
+            ),
+        };
+        let edb = extract_units_to_edb(&[u]);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+        // 1. Aliased multi-line import `sp_popen` -> `subprocess.Popen` MUST detect command injection!
+        assert!(
+            rep.findings.iter().any(|f| f.rule_id == "fdai-ql/command-injection"),
+            "expected aliased subprocess.Popen command-injection; got {:?}",
+            rep.findings
+        );
+        // 2. Python `ctx.update(req.args)` on dict MUST NOT false-positive as SQL injection!
+        assert!(
+            !rep.findings.iter().any(|f| f.rule_id == "fdai-ql/sql-injection"),
+            "unexpected Python dict.update SQLi FP: {:?}",
+            rep.findings
+        );
+        // 3. Real-world production FDQL ruleset >= 40 rules
+        assert!(builtin_realworld_production_fdql_ruleset().len() >= 40);
     }
 }

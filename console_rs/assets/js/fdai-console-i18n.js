@@ -728,6 +728,11 @@
     ["이 화면 질문하기", "Ask about this view"],
     ["이 항목 채팅으로 질문", "Ask in chat"],
     ["상세 드로어 닫기", "Close detail drawer"],
+    ["상세 패널 닫기", "Close detail panel"],
+    ["설정 화면으로 이동", "Go to settings"],
+    ["설정 화면으로 이동 (Ctrl+,)", "Go to settings (Ctrl+,)"],
+    ["다음 행동", "Next actions"],
+    ["현재 항목 링크 복사", "Copy link to this item"],
     ["고유 링크 복사", "Copy deep link"],
     ["링크 복사", "Copy link"],
     ["복사", "Copy"],
@@ -2512,12 +2517,42 @@
     };
   })();
 
+  let enCatalogLoadPromise = null;
+  function ensureEnglishCatalogLoaded() {
+    if (window.__FDAI_I18N_CATALOG__ && typeof window.__FDAI_I18N_CATALOG__ === "object") {
+      return Promise.resolve(true);
+    }
+    if (enCatalogLoadPromise) return enCatalogLoadPromise;
+    enCatalogLoadPromise = new Promise((resolve) => {
+      const ver = window.__FDAI_V4_BOOTSTRAP__?.assetVersions?.i18nCatalog;
+      const s = document.createElement("script");
+      s.src = ver ? `/assets/fdai-console-i18n-catalog.js?v=${encodeURIComponent(ver)}` : "/assets/fdai-console-i18n-catalog.js";
+      s.async = true;
+      s.onload = () => {
+        TRANSLATION_CACHE.clear();
+        if (currentLang === "en" && document.body) {
+          applyLocale("en", document);
+        }
+        resolve(true);
+      };
+      s.onerror = () => {
+        enCatalogLoadPromise = null;
+        resolve(false);
+      };
+      (document.head || document.documentElement).appendChild(s);
+    });
+    return enCatalogLoadPromise;
+  }
+
   function applyLocale(lang, root) {
     const resolved = lang === "en" || lang === "ko" ? lang : readStoredLang();
     const prevLang = currentLang;
     currentLang = resolved;
     document.documentElement.lang = resolved;
     document.documentElement.setAttribute("data-locale", resolved);
+    if (resolved === "en" && !window.__FDAI_I18N_CATALOG__) {
+      ensureEnglishCatalogLoaded();
+    }
 
     if (!document.body) return resolved;
 
@@ -2639,14 +2674,21 @@
   });
 
   // Re-sweep dynamically revealed/swapped Sample/Tab/Drawer subtrees in English mode.
+  let i18nClickSweepTimer = 0;
   document.addEventListener("click", (ev) => {
     if (currentLang !== "en") return;
     const t = ev.target && ev.target.closest
       ? ev.target.closest('[data-data-mode], [role="tab"], .subtab-btn, .tab-btn, .seg-btn, [data-rules-tab], [data-cost-tab], [data-onto-tab], [data-drawer-title]')
       : null;
     if (!t) return;
-    window.setTimeout(() => { if (currentLang === "en") applyLocale("en", document); }, 35);
-    window.setTimeout(() => { if (currentLang === "en") applyLocale("en", document); }, 180);
+    if (i18nClickSweepTimer) window.clearTimeout(i18nClickSweepTimer);
+    i18nClickSweepTimer = window.setTimeout(() => {
+      i18nClickSweepTimer = 0;
+      if (currentLang === "en") {
+        const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
+        applyLocale("en", activePanel || document.body);
+      }
+    }, 120);
   }, true);
 
   function bootI18n() {

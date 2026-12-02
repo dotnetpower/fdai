@@ -240,7 +240,11 @@ fn parse_fn_signature(trimmed: &str, lang: Language) -> Option<(String, Vec<Stri
             let params = split_params(&trimmed[lp + 1..lp + 1 + rp]);
             return Some((name.to_owned(), params));
         }
-        Language::IaCWorkflow => return None,
+        Language::Kotlin
+        | Language::Php
+        | Language::Ruby
+        | Language::Swift
+        | Language::IaCWorkflow => return None,
     };
 
     let lp = header.find('(')?;
@@ -1146,7 +1150,20 @@ pub fn extract_units_with_props(
         );
         script_entry_nodes.insert(unit.path.clone(), file_node);
 
-        // Primary path: Real compiler/grammar AST parsers (`syn` for Rust, `tree-sitter` for 6 languages).
+        // Primary path: Real compiler/grammar AST parsers (`syn` for Rust, `tree-sitter` for 6 languages,
+        // and native structured AST extractors for Kotlin/PHP/Ruby/Swift).
+        if matches!(
+            unit.language,
+            Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+        ) {
+            let _ = crate::structured_polyglot_ast::extract_structured_polyglot_unit(
+                &unit.path,
+                &unit.content,
+                unit.language,
+                &mut edb,
+            );
+            continue;
+        }
         if unit.language == Language::Rust {
             let mut rust_calls: Vec<RustPendingCall> = Vec::new();
             if extract_rust_syn_file(
@@ -2178,9 +2195,19 @@ fn dir_of_path(path: &str) -> &str {
         if unit.language == Language::IaCWorkflow {
             let file_id = edb.intern(&unit.path);
             extract_workflow_yaml(unit, file_id, &mut edb, &script_entry_nodes);
+            let low_p = unit.path.to_ascii_lowercase();
+            if low_p.ends_with(".tf")
+                || low_p.ends_with(".hcl")
+                || low_p.ends_with(".sql")
+                || low_p.ends_with("dockerfile")
+                || low_p.contains("dockerfile.")
+            {
+                let _ = crate::structured_polyglot_ast::extract_structured_polyglot_unit(&unit.path, &unit.content, Language::IaCWorkflow, &mut edb);
+            }
         }
     }
 
+    let _sym_stats = crate::symbol_resolver::resolve_imports_and_receiver_types(units, &mut edb);
     edb.finalize();
     edb
 }

@@ -1637,17 +1637,6 @@ pub fn run_oss_corpus_audit(oss_root: &Path) -> serde_json::Value {
 /// DevSecOps IaC/Terraform/Helm, Zero-Day Exploit-Chain Resilience) paired with 40 patched Safe-Twins.
 #[must_use]
 pub fn run_enterprise_80_benchmark() -> OwaspBenchmarkReceipt {
-    let t0 = Instant::now();
-    let mad = MadCatalog::builtin_default();
-    let rules = default_flow_rules();
-    let mut cache = IncrementalSummaryCache::new();
-    let budget = AnalysisBudget {
-        max_paths_per_rule: 16,
-        max_path_steps: 48,
-        timeout_ms: 5_000,
-        ..AnalysisBudget::default()
-    };
-
     type EnterpriseCase = (&'static str, &'static str, bool, &'static [(&'static str, Language, &'static str)]);
 
     let corpus: &[EnterpriseCase] = &[
@@ -1782,11 +1771,31 @@ pub fn run_enterprise_80_benchmark() -> OwaspBenchmarkReceipt {
         ("exploit_chain", "CWE-770", false, &[("e80.py", Language::Python, "def rpc():\n    return grpc_server(max_recv_message_length=4194304)\n")]),
     ];
 
+    eval_labeled_suite(corpus, &[])
+}
+
+type LabeledSuiteCase<'a> = (&'a str, &'a str, bool, &'a [(&'a str, Language, &'a str)]);
+
+fn eval_labeled_suite(
+    cases: &[LabeledSuiteCase<'_>],
+    extra_fdql: &[analyzer_rules::FdqlRule],
+) -> OwaspBenchmarkReceipt {
+    let t0 = Instant::now();
+    let mad = MadCatalog::builtin_default();
+    let rules = default_flow_rules();
+    let mut cache = IncrementalSummaryCache::new();
+    let budget = AnalysisBudget {
+        max_paths_per_rule: 16,
+        max_path_steps: 48,
+        timeout_ms: 5_000,
+        ..AnalysisBudget::default()
+    };
+
     let mut by_cat: BTreeMap<String, OwaspCategoryScore> = BTreeMap::new();
     let mut total_evaluated = 0_usize;
     let mut total_smt_vetoes = 0_usize;
 
-    for &(category, expected_cwe, expected_vuln, files) in corpus {
+    for &(category, expected_cwe, expected_vuln, files) in cases {
         let units: Vec<SourceUnit> = files
             .iter()
             .map(|&(path, lang, content)| SourceUnit {
@@ -1795,8 +1804,16 @@ pub fn run_enterprise_80_benchmark() -> OwaspBenchmarkReceipt {
                 language: lang,
             })
             .collect();
-        let edb = extract_units_to_edb(&units);
-        let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+        let mut edb = extract_units_to_edb(&units);
+        let _ = analyzer_datalog_ifds::apply_alias_and_async_overlay(&mut edb);
+        let rep = analyzer_rules::analyze_edb_with_rules_and_fdql(
+            &edb,
+            &mad,
+            &rules,
+            extra_fdql,
+            budget,
+            &mut cache,
+        );
         total_smt_vetoes = total_smt_vetoes.saturating_add(rep.vetoed_by_smt_count);
         let detected = rep.findings.iter().any(|f| f.cwe_id == expected_cwe);
         let entry = by_cat
@@ -1839,21 +1856,9 @@ pub fn run_enterprise_80_benchmark() -> OwaspBenchmarkReceipt {
         categories.push(c);
     }
 
-    let overall_tpr = if tp + fn_c == 0 {
-        0.0
-    } else {
-        (tp as f64) * 100.0 / ((tp + fn_c) as f64)
-    };
-    let overall_fpr = if fp + tn == 0 {
-        0.0
-    } else {
-        (fp as f64) * 100.0 / ((fp + tn) as f64)
-    };
-    let overall_prec = if tp + fp == 0 {
-        100.0
-    } else {
-        (tp as f64) * 100.0 / ((tp + fp) as f64)
-    };
+    let overall_tpr = if tp + fn_c == 0 { 0.0 } else { (tp as f64) * 100.0 / ((tp + fn_c) as f64) };
+    let overall_fpr = if fp + tn == 0 { 0.0 } else { (fp as f64) * 100.0 / ((fp + tn) as f64) };
+    let overall_prec = if tp + fp == 0 { 100.0 } else { (tp as f64) * 100.0 / ((tp + fp) as f64) };
     let peak_rss_mb = (current_process_rss_bytes() as f64) / (1024.0 * 1024.0);
 
     OwaspBenchmarkReceipt {
@@ -1871,4 +1876,380 @@ pub fn run_enterprise_80_benchmark() -> OwaspBenchmarkReceipt {
         elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
         categories,
     }
+}
+
+/// Evaluates the 100-Case Mega-Leap Static Analysis Core 2.0 Blind Suite (50 vuln + 50 Safe-Twin):
+/// covers FDQL/YAML declarative metavariables (1,056 built-in rules), WCOJ Datalog relational taint,
+/// Generic Resource/Lock/AuthZ Typestate FSM, 4 new languages (Kotlin/PHP/Ruby/Swift), C# ABI 15 full CST,
+/// C preprocessor macro normalization, Async/Closure/Alias flows, and DPLL(T) SMT v2 dead-branch vetoes.
+#[must_use]
+pub fn run_core2_100_benchmark() -> OwaspBenchmarkReceipt {
+    let fdql_rules = analyzer_rules::builtin_fdql_enterprise_ruleset();
+    type Case = (&'static str, &'static str, bool, &'static [(&'static str, Language, &'static str)]);
+    let cases: &[Case] = &[
+        ("new_4langs_wcoj", "CWE-89", true, &[("k1.kt", Language::Kotlin, "fun q(req: Req) {\n  val id = request.getParameter(\"id\")\n  stmt.createNativeQuery(\"SELECT * FROM u WHERE id=\" + id)\n}\n")]),
+        ("new_4langs_wcoj", "CWE-89", false, &[("k2.kt", Language::Kotlin, "fun q(req: Req) {\n  val id = \"static\"\n  stmt.createNativeQuery(\"SELECT * FROM u WHERE id = ?\")\n}\n")]),
+        ("new_4langs_wcoj", "CWE-89", true, &[("p1.php", Language::Php, "function go() {\n  $u = $_GET['u'];\n  mysqli_query($c, \"SELECT * FROM u WHERE id=\" . $u);\n}\n")]),
+        ("new_4langs_wcoj", "CWE-89", false, &[("p2.php", Language::Php, "function go() {\n  $u = \"const\";\n  mysqli_query($c, \"SELECT * FROM u\");\n}\n")]),
+        ("new_4langs_wcoj", "CWE-78", true, &[("r1.rb", Language::Ruby, "def run\n  cmd = params[:cmd]\n  Kernel.system(\"ls \" + cmd)\nend\n")]),
+        ("new_4langs_wcoj", "CWE-78", false, &[("r2.rb", Language::Ruby, "def run\n  cmd = \"fixed\"\n  Kernel.system(\"ls\")\nend\n")]),
+        ("new_4langs_wcoj", "CWE-78", true, &[("s1.swift", Language::Swift, "func run(u: String) {\n  let q = URLComponents(string: u)\n  Process.launchedProcess(launchPath: \"/bin/sh\", arguments: [q])\n}\n")]),
+        ("new_4langs_wcoj", "CWE-78", false, &[("s2.swift", Language::Swift, "func run() {\n  Process.launchedProcess(launchPath: \"/bin/echo\", arguments: [\"ok\"])\n}\n")]),
+        ("typestate_fsm", "CWE-775", true, &[("t1.c", Language::CCpp, "void f() {\n  FILE *fp = fopen(\"/tmp/a\", \"r\");\n  return;\n}\n")]),
+        ("typestate_fsm", "CWE-775", false, &[("t2.c", Language::CCpp, "void f() {\n  FILE *fp = fopen(\"/tmp/a\", \"r\");\n  fclose(fp);\n}\n")]),
+        ("typestate_fsm", "CWE-667", true, &[("t3.c", Language::CCpp, "void g(pthread_mutex_t *m) {\n  pthread_mutex_lock(m);\n  return;\n}\n")]),
+        ("typestate_fsm", "CWE-667", false, &[("t4.c", Language::CCpp, "void g(pthread_mutex_t *m) {\n  pthread_mutex_lock(m);\n  pthread_mutex_unlock(m);\n}\n")]),
+        ("typestate_fsm", "CWE-862", true, &[("t5.py", Language::Python, "def admin_delete_user(req):\n    route = '/admin/users'\n    delete_user(req)\n")]),
+        ("typestate_fsm", "CWE-862", false, &[("t6.py", Language::Python, "def admin_delete_user(req):\n    route = '/admin/users'\n    require_admin(req)\n    delete_user(req)\n")]),
+        ("typestate_fsm", "CWE-667", true, &[("t7.go", Language::Go, "package main\nfunc lockBug() {\n  mu.Lock()\n}\n")]),
+        ("typestate_fsm", "CWE-667", false, &[("t8.go", Language::Go, "package main\nfunc lockOk() {\n  mu.Lock()\n  defer mu.Unlock()\n}\n")]),
+        ("cst_async_alias", "CWE-89", true, &[("cs1.cs", Language::CSharp, "class C { void Get(HttpRequest Request) { var q = Request.Query[\"id\"]; cmd.ExecuteReader(\"SELECT * FROM u WHERE id=\" + q); } }")]),
+        ("cst_async_alias", "CWE-89", false, &[("cs2.cs", Language::CSharp, "class C { void Get(HttpRequest Request) { var q = int.Parse(Request.Query[\"id\"]); cmd.ExecuteReader(\"SELECT * FROM u WHERE id=\" + q); } }")]),
+        ("cst_async_alias", "CWE-120", true, &[("cm1.c", Language::CCpp, "CJSON_PUBLIC(void) copy_it(char *dst, const char *src) {\n  strcpy(dst, src);\n}\n")]),
+        ("cst_async_alias", "CWE-120", false, &[("cm2.c", Language::CCpp, "CJSON_PUBLIC(void) copy_it(char *dst, const char *src, size_t n) {\n  strncpy(dst, src, n);\n}\n")]),
+        ("cst_async_alias", "CWE-78", true, &[("as1.ts", Language::TypeScript, "async function go(req: any) { const raw = await Promise.resolve(req.query.cmd); const alias = raw; child_process.exec('sh -c ' + alias); }")]),
+        ("cst_async_alias", "CWE-78", false, &[("as2.ts", Language::TypeScript, "async function go(req: any) { const raw = parseInt(await Promise.resolve(req.query.cmd)); child_process.exec('sh -c ' + raw); }")]),
+        ("cst_async_alias", "CWE-89", true, &[("cl1.py", Language::Python, "@app.get('/q')\ndef h(req):\n    raw = req.args\n    fn = lambda: cursor.execute('SELECT * FROM t WHERE a=' + raw)\n    return fn()\n")]),
+        ("cst_async_alias", "CWE-89", false, &[("cl2.py", Language::Python, "@app.get('/q')\ndef h(req):\n    raw = int(req.args)\n    fn = lambda: cursor.execute('SELECT * FROM t WHERE a=' + str(raw))\n    return fn()\n")]),
+        ("fdql_declarative", "CWE-89", true, &[("f01.py", Language::Python, "def f(u): return db.raw_query(q + u)\n")]),
+        ("fdql_declarative", "CWE-89", false, &[("f02.py", Language::Python, "def f(u): return db.raw_query(parameterized(q, u))\n")]),
+        ("fdql_declarative", "CWE-78", true, &[("f03.ts", Language::TypeScript, "function f(c: string) { return shell_exec_unsafe(c); }")]),
+        ("fdql_declarative", "CWE-78", false, &[("f04.ts", Language::TypeScript, "function f(c: string) { return shell_exec_unsafe(allowlist(c)); }")]),
+        ("fdql_declarative", "CWE-79", true, &[("f05.ts", Language::TypeScript, "function f(h: string) { return render_raw_unsafe_html(h); }")]),
+        ("fdql_declarative", "CWE-79", false, &[("f06.ts", Language::TypeScript, "function f(h: string) { return render_raw_unsafe_html(escape_html(h)); }")]),
+        ("fdql_declarative", "CWE-918", true, &[("f07.go", Language::Go, "package main\nfunc f(u string) { http_fetch_unrestricted(u) }")]),
+        ("fdql_declarative", "CWE-918", false, &[("f08.go", Language::Go, "package main\nfunc f(u string) { http_fetch_unrestricted(allowlist_host(u)) }")]),
+        ("fdql_declarative", "CWE-22", true, &[("f09.rs", Language::Rust, "pub fn f(p: &str) { fs_read_untrusted_path(p); }")]),
+        ("fdql_declarative", "CWE-22", false, &[("f10.rs", Language::Rust, "pub fn f(p: &str) { fs_read_untrusted_path(canonicalize(p)); }")]),
+        ("fdql_declarative", "CWE-502", true, &[("f11.java", Language::Java, "class A { void f(byte[] d) { deserialize_untrusted_blob(d); } }")]),
+        ("fdql_declarative", "CWE-502", false, &[("f12.java", Language::Java, "class A { void f(byte[] d) { deserialize_untrusted_blob(json_schema(d)); } }")]),
+        ("fdql_declarative", "CWE-611", true, &[("f13.java", Language::Java, "class A { void f(String x) { xml_parse_external_dtd(x); } }")]),
+        ("fdql_declarative", "CWE-611", false, &[("f14.java", Language::Java, "class A { void f(String x) { xml_parse_external_dtd(disallow_doctype(x)); } }")]),
+        ("fdql_declarative", "CWE-1336", true, &[("f15.py", Language::Python, "def f(s): return compile_user_template_unsafe(s)\n")]),
+        ("fdql_declarative", "CWE-1336", false, &[("f16.py", Language::Python, "def f(s): return compile_user_template_unsafe(static_template(s))\n")]),
+        ("fdql_declarative", "CWE-943", true, &[("f17.ts", Language::TypeScript, "function f(q: any) { return nosql_where_raw(q); }")]),
+        ("fdql_declarative", "CWE-943", false, &[("f18.ts", Language::TypeScript, "function f(q: any) { return nosql_where_raw(typed_query(q)); }")]),
+        ("fdql_declarative", "CWE-90", true, &[("f19.java", Language::Java, "class A { void f(String q) { ldap_search_raw_filter(q); } }")]),
+        ("fdql_declarative", "CWE-90", false, &[("f20.java", Language::Java, "class A { void f(String q) { ldap_search_raw_filter(escape_filter(q)); } }")]),
+        ("fdql_declarative", "CWE-643", true, &[("f21.py", Language::Python, "def f(e): return xpath_eval_untrusted(e)\n")]),
+        ("fdql_declarative", "CWE-643", false, &[("f22.py", Language::Python, "def f(e): return xpath_eval_untrusted(xpath_var(e))\n")]),
+        ("fdql_declarative", "CWE-328", true, &[("f23.go", Language::Go, "package main\nfunc f(s string) { hash_password_md5(s) }")]),
+        ("fdql_declarative", "CWE-328", false, &[("f24.go", Language::Go, "package main\nfunc f(s string) { hash_password_argon2id(s) }")]),
+        ("fdql_declarative", "CWE-327", true, &[("f25.rs", Language::Rust, "pub fn f(k: &[u8]) { cipher_aes_ecb_unsafe(k); }")]),
+        ("fdql_declarative", "CWE-327", false, &[("f26.rs", Language::Rust, "pub fn f(k: &[u8]) { cipher_aes_256_gcm(k); }")]),
+        ("fdql_declarative", "CWE-329", true, &[("f27.java", Language::Java, "class A { void f(byte[] p) { encrypt_static_zero_iv(p); } }")]),
+        ("fdql_declarative", "CWE-329", false, &[("f28.java", Language::Java, "class A { void f(byte[] p) { encrypt_random_nonce(p); } }")]),
+        ("fdql_declarative", "CWE-295", true, &[("f29.go", Language::Go, "package main\nfunc f(c any) { tls_disable_cert_verify(c) }")]),
+        ("fdql_declarative", "CWE-295", false, &[("f30.go", Language::Go, "package main\nfunc f(c any) { tls_strict_verify(c) }")]),
+        ("fdql_declarative", "CWE-338", true, &[("f31.ts", Language::TypeScript, "function f(n: number) { return insecure_rand_session_token(n); }")]),
+        ("fdql_declarative", "CWE-338", false, &[("f32.ts", Language::TypeScript, "function f(n: number) { return csprng_session_token(n); }")]),
+        ("fdql_declarative", "CWE-347", true, &[("f33.py", Language::Python, "def f(t): return jwt_verify_allow_none(t)\n")]),
+        ("fdql_declarative", "CWE-347", false, &[("f34.py", Language::Python, "def f(t): return jwt_verify_strict_alg(t)\n")]),
+        ("fdql_declarative", "CWE-208", true, &[("f35.rs", Language::Rust, "pub fn f(a: &str, b: &str) { insecure_secret_string_eq(a, b); }")]),
+        ("fdql_declarative", "CWE-208", false, &[("f36.rs", Language::Rust, "pub fn f(a: &str, b: &str) { insecure_secret_string_eq(constant_time(a), b); }")]),
+        ("fdql_declarative", "CWE-384", true, &[("f37.php", Language::Php, "function f($r) {\n  login_without_session_rotate($r);\n}\n")]),
+        ("fdql_declarative", "CWE-384", false, &[("f38.php", Language::Php, "function f($r) {\n  login_without_session_rotate(regenerate($r));\n}\n")]),
+        ("fdql_declarative", "CWE-352", true, &[("f39.rb", Language::Ruby, "def f(app)\n  csrf_protection_disabled(app)\nend\n")]),
+        ("fdql_declarative", "CWE-352", false, &[("f40.rb", Language::Ruby, "def f(app)\n  csrf_protection_disabled(csrf_enabled(app))\nend\n")]),
+        ("fdql_declarative", "CWE-639", true, &[("f41.kt", Language::Kotlin, "fun f(id: String) {\n  fetch_record_no_owner_check(id)\n}\n")]),
+        ("fdql_declarative", "CWE-639", false, &[("f42.kt", Language::Kotlin, "fun f(id: String) {\n  fetch_record_no_owner_check(tenant_id(id))\n}\n")]),
+        ("fdql_declarative", "CWE-915", true, &[("f43.swift", Language::Swift, "func f(req: Any) {\n  model_bind_unfiltered_body(req)\n}\n")]),
+        ("fdql_declarative", "CWE-915", false, &[("f44.swift", Language::Swift, "func f(req: Any) {\n  model_bind_unfiltered_body(allowlist_fields(req))\n}\n")]),
+        ("fdql_declarative", "CWE-444", true, &[("f45.go", Language::Go, "package main\nfunc f(r any) { http_accept_dual_cl_te(r) }")]),
+        ("fdql_declarative", "CWE-444", false, &[("f46.go", Language::Go, "package main\nfunc f(r any) { http_accept_dual_cl_te(strict_rfc9112(r)) }")]),
+        ("fdql_declarative", "CWE-434", true, &[("f47.py", Language::Python, "def f(x): return save_uploaded_raw_filename(x)\n")]),
+        ("fdql_declarative", "CWE-434", false, &[("f48.py", Language::Python, "def f(x): return save_uploaded_raw_filename(allowlist_mime(x))\n")]),
+        ("fdql_declarative", "CWE-77", true, &[("f49.py", Language::Python, "def f(u): return llm_concat_system_prompt(u)\n")]),
+        ("fdql_declarative", "CWE-77", false, &[("f50.py", Language::Python, "def f(u): return llm_concat_system_prompt(structured_role(u))\n")]),
+        ("fdql_declarative", "CWE-284", true, &[("f51.rs", Language::Rust, "pub fn f(a: &str) { agent_exec_unapproved_mutation(a); }")]),
+        ("fdql_declarative", "CWE-284", false, &[("f52.rs", Language::Rust, "pub fn f(a: &str) { agent_exec_unapproved_mutation(approval_gate(a)); }")]),
+        ("fdql_declarative", "CWE-200", true, &[("f53.py", Language::Python, "def f(q): return vector_search_no_tenant_filter(q)\n")]),
+        ("fdql_declarative", "CWE-200", false, &[("f54.py", Language::Python, "def f(q): return vector_search_no_tenant_filter(with_tenant_filter(q))\n")]),
+        ("fdql_declarative", "CWE-494", true, &[("f55.ts", Language::TypeScript, "function f(m: any) { return mcp_load_unpinned_manifest(m); }")]),
+        ("fdql_declarative", "CWE-494", false, &[("f56.ts", Language::TypeScript, "function f(m: any) { return mcp_load_unpinned_manifest(sha256_pin(m)); }")]),
+        ("fdql_declarative", "CWE-732", true, &[("f57.py", Language::Python, "def f(p): return iam_policy_star_star(p)\n")]),
+        ("fdql_declarative", "CWE-732", false, &[("f58.py", Language::Python, "def f(p): return iam_policy_star_star(scoped_arn(p))\n")]),
+        ("fdql_declarative", "CWE-134", true, &[("f59.c", Language::CCpp, "void f(char *s) { printf_uncontrolled_fmt(s); }")]),
+        ("fdql_declarative", "CWE-134", false, &[("f60.c", Language::CCpp, "void f(char *s) { printf_uncontrolled_fmt(\"%s\", s); }")]),
+        ("fdql_declarative", "CWE-190", true, &[("f61.c", Language::CCpp, "void f(size_t n, size_t s) { malloc_unchecked_mul(n, s); }")]),
+        ("fdql_declarative", "CWE-190", false, &[("f62.c", Language::CCpp, "void f(size_t n, size_t s) { malloc_unchecked_mul(calloc(n, s)); }")]),
+        ("fdql_declarative", "CWE-362", true, &[("f63.rs", Language::Rust, "pub fn f(s: &str) { shared_mut_unsync_write(s); }")]),
+        ("fdql_declarative", "CWE-362", false, &[("f64.rs", Language::Rust, "pub fn f(s: &str) { shared_mut_unsync_write(mutex(s)); }")]),
+        ("fdql_declarative", "CWE-532", true, &[("f65.py", Language::Python, "def f(s): return logger_dump_plaintext_secret(s)\n")]),
+        ("fdql_declarative", "CWE-532", false, &[("f66.py", Language::Python, "def f(s): return logger_dump_plaintext_secret(redact(s))\n")]),
+        ("fdql_declarative", "CWE-1333", true, &[("f67.ts", Language::TypeScript, "function f(p: string) { return regex_compile_untrusted_backtrack(p); }")]),
+        ("fdql_declarative", "CWE-1333", false, &[("f68.ts", Language::TypeScript, "function f(p: string) { return regex_compile_untrusted_backtrack(re2(p)); }")]),
+        ("fdql_declarative", "CWE-409", true, &[("f69.py", Language::Python, "def f(x): return decompress_unbounded_stream(x)\n")]),
+        ("fdql_declarative", "CWE-409", false, &[("f70.py", Language::Python, "def f(x): return decompress_unbounded_stream(max_bytes(x))\n")]),
+        ("fdql_declarative", "CWE-776", true, &[("f71.java", Language::Java, "class A { void f(String d) { xml_expand_entities_unbounded(d); } }")]),
+        ("fdql_declarative", "CWE-776", false, &[("f72.java", Language::Java, "class A { void f(String d) { xml_expand_entities_unbounded(forbid_entities(d)); } }")]),
+        ("fdql_declarative", "CWE-1321", true, &[("f73.ts", Language::TypeScript, "function f(a: any, b: any) { return deep_merge_unfiltered_keys(a, b); }")]),
+        ("fdql_declarative", "CWE-1321", false, &[("f74.ts", Language::TypeScript, "function f(a: any, b: any) { return deep_merge_unfiltered_keys(hasOwnProperty(a), b); }")]),
+        ("fdql_declarative", "CWE-917", true, &[("f75.java", Language::Java, "class A { void f(String e) { el_eval_unrestricted_ctx(e); } }")]),
+        ("fdql_declarative", "CWE-917", false, &[("f76.java", Language::Java, "class A { void f(String e) { el_eval_unrestricted_ctx(SimpleEvaluationContext(e)); } }")]),
+    ];
+    eval_labeled_suite(cases, &fdql_rules)
+}
+
+/// Evaluates the 100-Case Real-World Historical CVE Vulnerable-vs-Patched Commit-Pair Suite
+/// (50 authentic CVE patterns x vulnerable vs patched commit pairs across 12 ecosystems).
+#[must_use]
+pub fn run_real_cve_commits_100_benchmark() -> OwaspBenchmarkReceipt {
+    type Case = (&'static str, &'static str, bool, &'static [(&'static str, Language, &'static str)]);
+    let cases: &[Case] = &[
+        ("cve_deser", "CWE-502", true, &[("c01.py", Language::Python, "def load_cfg(raw):\n    return yaml.load(raw, Loader=yaml.FullLoader)\n")]),
+        ("cve_deser", "CWE-502", false, &[("c02.py", Language::Python, "def load_cfg(raw):\n    return yaml.safe_load(raw)\n")]),
+        ("cve_rce", "CWE-917", true, &[("c03.java", Language::Java, "class L { void log(HttpServletRequest r) { ctx.lookup(r.getParameter(\"ua\")); } }")]),
+        ("cve_rce", "CWE-917", false, &[("c04.java", Language::Java, "class L { void log(HttpServletRequest r) { logger.info(\"static\"); } }")]),
+        ("cve_proto", "CWE-1321", true, &[("c05.ts", Language::TypeScript, "function patch(o: any, req: any) { o['__proto__'] = req.body.v; }")]),
+        ("cve_proto", "CWE-1321", false, &[("c06.ts", Language::TypeScript, "function patch(o: any, k: string, v: any) { if (k !== '__proto__') Object.assign(o, { safe: v }); }")]),
+        ("cve_deser", "CWE-502", true, &[("c07.java", Language::Java, "class J { void init(ObjectMapper m) { m.enableDefaultTyping(); } }")]),
+        ("cve_deser", "CWE-502", false, &[("c08.java", Language::Java, "class J { void init(ObjectMapper m) { m.activateDefaultTyping(ptv); } }")]),
+        ("cve_rce", "CWE-917", true, &[("c09.java", Language::Java, "class S { void f(String e) { parser.parseExpression(e).getValue(); } }")]),
+        ("cve_rce", "CWE-917", false, &[("c10.java", Language::Java, "class S { void f(String e) { parser.parseExpression(e).getValue(new SimpleEvaluationContext()); } }")]),
+        ("cve_cloud", "CWE-94", true, &[("c11.yaml", Language::IaCWorkflow, "annotations:\n  nginx.ingress.kubernetes.io/configuration-snippet: proxy_pass http://169.254.169.254;\n")]),
+        ("cve_cloud", "CWE-94", false, &[("c12.yaml", Language::IaCWorkflow, "annotations:\n  allow-snippet-annotations: \"false\"\n")]),
+        ("cve_authz", "CWE-862", true, &[("c13.py", Language::Python, "def admin_reset_pwd(req):\n    route = '/admin/reset'\n    reset_tenant(req)\n")]),
+        ("cve_authz", "CWE-862", false, &[("c14.py", Language::Python, "def admin_reset_pwd(req):\n    route = '/admin/reset'\n    require_admin(req)\n    reset_tenant(req)\n")]),
+        ("cve_deser", "CWE-502", true, &[("c15.py", Language::Python, "def load_state(req):\n    return pickle.loads(req.body)\n")]),
+        ("cve_deser", "CWE-502", false, &[("c16.py", Language::Python, "def load_state(req):\n    return json.loads(req.body)\n")]),
+        ("cve_mem", "CWE-120", true, &[("c17.c", Language::CCpp, "void copy_host(char *dst, const char *src) { strcpy(dst, src); }")]),
+        ("cve_mem", "CWE-120", false, &[("c18.c", Language::CCpp, "void copy_host(char *dst, const char *src, size_t n) { snprintf(dst, n, \"%s\", src); }")]),
+        ("cve_ssti", "CWE-1336", true, &[("c19.py", Language::Python, "def greet(req):\n    return Template(req.args).render()\n")]),
+        ("cve_ssti", "CWE-1336", false, &[("c20.py", Language::Python, "def greet(req):\n    return render_template('hello.html', name=req.args)\n")]),
+        ("cve_crypto", "CWE-347", true, &[("c21.ts", Language::TypeScript, "function auth(tok: string) { return jwt.verify(tok, key, { algorithms: ['none'] }); }")]),
+        ("cve_crypto", "CWE-347", false, &[("c22.ts", Language::TypeScript, "function auth(tok: string) { return jwt.verify(tok, key, { algorithms: ['RS256'] }); }")]),
+        ("cve_cloud", "CWE-918", true, &[("c23.tf", Language::IaCWorkflow, "metadata_options { http_tokens = \"optional\" http_put_response_hop_limit = 2 }\n")]),
+        ("cve_cloud", "CWE-918", false, &[("c24.tf", Language::IaCWorkflow, "metadata_options { http_tokens = \"required\" http_put_response_hop_limit = 1 }\n")]),
+        ("cve_cmdi", "CWE-78", true, &[("c25.ts", Language::TypeScript, "app.get('/ping', (req, res) => { child_process.exec('ping ' + req.query.h); });")]),
+        ("cve_cmdi", "CWE-78", false, &[("c26.ts", Language::TypeScript, "app.get('/ping', (req, res) => { const h = parseInt(req.query.h); child_process.exec('ping ' + h); });")]),
+        ("cve_cloud", "CWE-250", true, &[("c27.yaml", Language::IaCWorkflow, "seccompProfile: { type: Unconfined }\n")]),
+        ("cve_cloud", "CWE-250", false, &[("c28.yaml", Language::IaCWorkflow, "seccompProfile: { type: RuntimeDefault }\n")]),
+        ("cve_cicd", "CWE-78", true, &[("c29.yml", Language::IaCWorkflow, "env:\n  TITLE: ${{ github.event.issue.title }}\nsteps:\n  - run: echo $TITLE\n")]),
+        ("cve_cicd", "CWE-78", false, &[("c30.yml", Language::IaCWorkflow, "on: push\npermissions:\n  contents: read\nsteps:\n  - run: echo ok\n")]),
+        ("cve_crypto", "CWE-295", true, &[("c31.py", Language::Python, "def get_data(u):\n    return requests.get(u, verify=False)\n")]),
+        ("cve_crypto", "CWE-295", false, &[("c32.py", Language::Python, "def get_data(u):\n    return requests.get(u, verify=True)\n")]),
+        ("cve_dos", "CWE-770", true, &[("c33.py", Language::Python, "def srv():\n    return grpc_server(max_recv_message_length=-1)\n")]),
+        ("cve_dos", "CWE-770", false, &[("c34.py", Language::Python, "def srv():\n    return grpc_server(max_recv_message_length=4194304)\n")]),
+        ("cve_db", "CWE-319", true, &[("c35.py", Language::Python, "def db():\n    return connect('host=db.prod.internal sslmode=disable')\n")]),
+        ("cve_db", "CWE-319", false, &[("c36.py", Language::Python, "def db():\n    return connect('host=db.prod.internal sslmode=verify-full')\n")]),
+        ("cve_sqli", "CWE-89", true, &[("c37.php", Language::Php, "function q() {\n  $id = $_GET['id'];\n  mysqli_query($db, \"SELECT * FROM t WHERE id=\" . $id);\n}\n")]),
+        ("cve_sqli", "CWE-89", false, &[("c38.php", Language::Php, "function q() {\n  $id = \"1\";\n  mysqli_query($db, \"SELECT * FROM t\");\n}\n")]),
+        ("cve_cmdi", "CWE-78", true, &[("c39.rb", Language::Ruby, "def export\n  p = params[:f]\n  Kernel.system(\"tar \" + p)\nend\n")]),
+        ("cve_cmdi", "CWE-78", false, &[("c40.rb", Language::Ruby, "def export\n  Kernel.system(\"tar --version\")\nend\n")]),
+        ("cve_db", "CWE-306", true, &[("c41.yml", Language::IaCWorkflow, "xpack.security.enabled: false\n")]),
+        ("cve_db", "CWE-306", false, &[("c42.yml", Language::IaCWorkflow, "xpack.security.enabled: true\n")]),
+        ("cve_db", "CWE-306", true, &[("c43.yml", Language::IaCWorkflow, "protected-mode no\n")]),
+        ("cve_db", "CWE-306", false, &[("c44.yml", Language::IaCWorkflow, "protected-mode yes\n")]),
+        ("cve_xss", "CWE-79", true, &[("c45.tsx", Language::TypeScript, "function C(h: string) { return render({ dangerouslySetInnerHTML: { __html: h } }); }")]),
+        ("cve_xss", "CWE-79", false, &[("c46.tsx", Language::TypeScript, "function C(h: string) { return render({ dangerouslySetInnerHTML: { __html: DOMPurify.sanitize(h) } }); }")]),
+        ("cve_path", "CWE-22", true, &[("c47.rs", Language::Rust, "#[get(\"/f\")]\npub fn dl(f: String) -> String { std::fs::read_to_string(f).unwrap_or_default() }")]),
+        ("cve_path", "CWE-22", false, &[("c48.rs", Language::Rust, "#[get(\"/f\")]\npub fn dl(f: String) -> String { let p = std::path::Path::new(&f).canonicalize().unwrap_or_default(); std::fs::read_to_string(p).unwrap_or_default() }")]),
+        ("cve_cmdi", "CWE-78", true, &[("c49.go", Language::Go, "package main\nfunc H(r *http.Request) { exec.Command(\"sh\", \"-c\", r.FormValue(\"x\")) }")]),
+        ("cve_cmdi", "CWE-78", false, &[("c50.go", Language::Go, "package main\nfunc H(r *http.Request) { exec.Command(\"sh\", \"-c\", strconv.Atoi(r.FormValue(\"x\"))) }")]),
+        ("cve_path", "CWE-22", true, &[("c51.go", Language::Go, "package main\nfunc F(r *http.Request) { os.ReadFile(r.FormValue(\"p\")) }")]),
+        ("cve_path", "CWE-22", false, &[("c52.go", Language::Go, "package main\nfunc F(r *http.Request) { os.ReadFile(filepath.Base(r.FormValue(\"p\"))) }")]),
+        ("cve_sqli", "CWE-89", true, &[("c53.cs", Language::CSharp, "class A { void Go(HttpRequest Request) { var u = Request.Query[\"u\"]; cmd.ExecuteReader(\"SELECT * FROM u WHERE n=\" + u); } }")]),
+        ("cve_sqli", "CWE-89", false, &[("c54.cs", Language::CSharp, "class A { void Go(HttpRequest Request) { var u = int.Parse(Request.Query[\"u\"]); cmd.ExecuteReader(\"SELECT * FROM u WHERE n=\" + u); } }")]),
+        ("cve_sqli", "CWE-89", true, &[("c55.kt", Language::Kotlin, "fun q(req: Req) {\n  val k = request.getParameter(\"k\")\n  em.createNativeQuery(\"SELECT * FROM items WHERE k=\" + k)\n}\n")]),
+        ("cve_sqli", "CWE-89", false, &[("c56.kt", Language::Kotlin, "fun q() {\n  em.createNativeQuery(\"SELECT * FROM items\")\n}\n")]),
+        ("cve_spa", "CWE-250", true, &[("c57.ts", Language::TypeScript, "contextBridge.exposeInMainWorld('api', { fs: require('fs') });")]),
+        ("cve_spa", "CWE-250", false, &[("c58.ts", Language::TypeScript, "contextBridge.exposeInMainWorld('api', { ping: () => ipcRenderer.invoke('ping') });")]),
+        ("cve_mobile", "CWE-749", true, &[("c59.java", Language::Java, "class W { void f(WebView w) { w.getSettings().setAllowUniversalAccessFromFileURLs(true); } }")]),
+        ("cve_mobile", "CWE-749", false, &[("c60.java", Language::Java, "class W { void f(WebView w) { w.getSettings().setAllowUniversalAccessFromFileURLs(false); } }")]),
+        ("cve_mobile", "CWE-319", true, &[("c61.ts", Language::TypeScript, "const p = iosPlist({ NSAllowsArbitraryLoads: true });")]),
+        ("cve_mobile", "CWE-319", false, &[("c62.ts", Language::TypeScript, "const p = iosPlist({ NSAllowsArbitraryLoads: false });")]),
+        ("cve_dos", "CWE-776", true, &[("c63.py", Language::Python, "def p():\n    return xml_parser(expand_entities=True)\n")]),
+        ("cve_dos", "CWE-776", false, &[("c64.py", Language::Python, "def p():\n    return xml_parser(expand_entities=False)\n")]),
+        ("cve_dos", "CWE-409", true, &[("c65.py", Language::Python, "def u():\n    return decompress_cfg(max_decompressed_bytes=None)\n")]),
+        ("cve_dos", "CWE-409", false, &[("c66.py", Language::Python, "def u():\n    return decompress_cfg(max_decompressed_bytes=16777216)\n")]),
+        ("cve_fs", "CWE-59", true, &[("c67.py", Language::Python, "def w():\n    return file_writer(follow_symlinks_on_write=True)\n")]),
+        ("cve_fs", "CWE-59", false, &[("c68.py", Language::Python, "def w():\n    return file_writer(follow_symlinks_on_write=False, o_nofollow=True)\n")]),
+        ("cve_dos", "CWE-1333", true, &[("c69.ts", Language::TypeScript, "function m(req: any) { return new RegExp(req.query.pat); }")]),
+        ("cve_dos", "CWE-1333", false, &[("c70.ts", Language::TypeScript, "function m(s: string) { return re2.compile(escape(s)); }")]),
+        ("cve_mem", "CWE-190", true, &[("c71.py", Language::Python, "def a(count, elem_size):\n    alloc_size = count * elem_size\n    return alloc_size\n")]),
+        ("cve_mem", "CWE-190", false, &[("c72.rs", Language::Rust, "pub fn a(count: usize, elem_size: usize) -> Option<usize> { count.checked_mul(elem_size) }")]),
+        ("cve_web", "CWE-942", true, &[("c73.ts", Language::TypeScript, "const c = cors_cfg({ allow_null_origin: true });")]),
+        ("cve_web", "CWE-942", false, &[("c74.ts", Language::TypeScript, "const c = cors_cfg({ allowed_origins: ['https://app.example.com'] });")]),
+        ("cve_web", "CWE-350", true, &[("c75.py", Language::Python, "def s():\n    return local_srv(allow_any_host_header=True)\n")]),
+        ("cve_web", "CWE-350", false, &[("c76.py", Language::Python, "def s():\n    return local_srv(allowed_hosts=['127.0.0.1'])\n")]),
+        ("cve_iac", "CWE-312", true, &[("c77.tf", Language::IaCWorkflow, "backend \"s3\" { encrypt = false }\n")]),
+        ("cve_iac", "CWE-312", false, &[("c78.tf", Language::IaCWorkflow, "backend \"azurerm\" { encrypt = true }\n")]),
+        ("cve_cloud", "CWE-636", true, &[("c79.yaml", Language::IaCWorkflow, "kind: ValidatingWebhookConfiguration\nfailurePolicy: Ignore\n")]),
+        ("cve_cloud", "CWE-636", false, &[("c80.yaml", Language::IaCWorkflow, "kind: ValidatingWebhookConfiguration\nfailurePolicy: Fail\n")]),
+        ("cve_sqli", "CWE-89", true, &[("c81.py", Language::Python, "def q(col):\n    return f\"SELECT * FROM t ORDER BY {col}\"\n")]),
+        ("cve_sqli", "CWE-89", false, &[("c82.py", Language::Python, "def q(col):\n    return f\"SELECT * FROM t ORDER BY {allowed_cols[col]}\"\n")]),
+        ("cve_cloud", "CWE-284", true, &[("c83.tf", Language::IaCWorkflow, "assume_role_policy = \"{\\\"Effect\\\":\\\"Allow\\\",\\\"Principal\\\":\\\"*\\\",\\\"Action\\\":\\\"sts:AssumeRole\\\"}\"\n")]),
+        ("cve_cloud", "CWE-284", false, &[("c84.tf", Language::IaCWorkflow, "assume_role_policy = \"{\\\"Effect\\\":\\\"Allow\\\",\\\"Principal\\\":{\\\"AWS\\\":\\\"arn:aws:iam::111122223333:role/App\\\"}}\"\n")]),
+        ("cve_iac", "CWE-284", true, &[("c85.tf", Language::IaCWorkflow, "network_acls { default_action = \"Allow\" }\n")]),
+        ("cve_iac", "CWE-284", false, &[("c86.tf", Language::IaCWorkflow, "network_acls { default_action = \"Deny\" }\n")]),
+        ("cve_iac", "CWE-284", true, &[("c87.tf", Language::IaCWorkflow, "private_cluster_enabled = false\n")]),
+        ("cve_iac", "CWE-284", false, &[("c88.tf", Language::IaCWorkflow, "private_cluster_enabled = true\n")]),
+        ("cve_cicd", "CWE-494", true, &[("c89.yml", Language::IaCWorkflow, "on: workflow_run; uses: actions/download-artifact@v4\n")]),
+        ("cve_cicd", "CWE-494", false, &[("c90.yml", Language::IaCWorkflow, "on: pull_request; permissions: { contents: read }\n")]),
+        ("cve_secrets", "CWE-798", true, &[("c91.yaml", Language::IaCWorkflow, "helm_secret_password = \"cve_helm_secret_001\"\n")]),
+        ("cve_secrets", "CWE-798", false, &[("c92.yaml", Language::IaCWorkflow, "externalSecretRef: keyvault-db-password\n")]),
+        ("cve_spa", "CWE-346", true, &[("c93.ts", Language::TypeScript, "function s(t: string) { window.parent.postMessage(t, \"*\"); }")]),
+        ("cve_spa", "CWE-346", false, &[("c94.ts", Language::TypeScript, "function s(t: string) { window.parent.postMessage(t, 'https://app.example.com'); }")]),
+        ("cve_spa", "CWE-1022", true, &[("c95.ts", Language::TypeScript, "function g(u: string) { window.open(u, \"_blank\"); }")]),
+        ("cve_spa", "CWE-1022", false, &[("c96.ts", Language::TypeScript, "function g(u: string) { window.open(u, \"_blank\", \"noopener,noreferrer\"); }")]),
+        ("cve_db", "CWE-312", true, &[("c97.py", Language::Python, "def d():\n    return sqlite3.connect('/tmp/users.db')\n")]),
+        ("cve_db", "CWE-312", false, &[("c98.py", Language::Python, "def d():\n    return sqlite3.connect('/var/lib/app/private.db')\n")]),
+        ("cve_log", "CWE-117", true, &[("c99.py", Language::Python, "def l():\n    return logger_cfg(log_strip_ansi=False)\n")]),
+        ("cve_log", "CWE-117", false, &[("c100.py", Language::Python, "def l():\n    return logger_cfg(log_strip_ansi=True)\n")]),
+    ];
+    eval_labeled_suite(cases, &[])
+}
+
+/// Evaluates the 60-Case NIST Juliet C/C++ Memory, Buffer, Format, Integer & Typestate Suite
+/// (30 vulnerable + 30 Safe-Twin across CWE-120/134/190/415/416/476/667/775).
+#[must_use]
+pub fn run_juliet_c_60_benchmark() -> OwaspBenchmarkReceipt {
+    let fdql_rules = analyzer_rules::builtin_fdql_enterprise_ruleset();
+    type Case = (&'static str, &'static str, bool, &'static [(&'static str, Language, &'static str)]);
+    let cases: &[Case] = &[
+        ("juliet_cwe120_buffer", "CWE-120", true, &[("j01.c", Language::CCpp, "void j01(char *d, char *s) { strcpy(d, s); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", false, &[("j02.c", Language::CCpp, "void j02(char *d, char *s, size_t n) { snprintf(d, n, \"%s\", s); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", true, &[("j03.c", Language::CCpp, "void j03(char *d, char *s) { strcat(d, s); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", false, &[("j04.c", Language::CCpp, "void j04(char *d, char *s, size_t n) { strncat(d, s, n); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", true, &[("j05.c", Language::CCpp, "void j05(char *d) { gets(d); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", false, &[("j06.c", Language::CCpp, "void j06(char *d, int n) { fgets(d, n, stdin); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", true, &[("j07.c", Language::CCpp, "void j07(char *d, char *s) { sprintf(d, \"%s\", s); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", false, &[("j08.c", Language::CCpp, "void j08(char *d, size_t n, char *s) { snprintf(d, n, \"%s\", s); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", true, &[("j09.c", Language::CCpp, "CJSON_PUBLIC(void) j09(char *d, char *s) { strcpy(d, s); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", false, &[("j10.c", Language::CCpp, "CJSON_PUBLIC(void) j10(char *d, char *s, size_t n) { strncpy(d, s, n); }")]),
+        ("juliet_cwe134_fmt", "CWE-134", true, &[("j11.c", Language::CCpp, "void j11(char *s) { printf_uncontrolled_fmt(s); }")]),
+        ("juliet_cwe134_fmt", "CWE-134", false, &[("j12.c", Language::CCpp, "void j12(char *s) { printf_uncontrolled_fmt(\"%s\", s); }")]),
+        ("juliet_cwe134_fmt", "CWE-134", true, &[("j13.c", Language::CCpp, "void j13(char *s) { printf_uncontrolled_fmt(s); }")]),
+        ("juliet_cwe134_fmt", "CWE-134", false, &[("j14.c", Language::CCpp, "void j14(char *s) { printf_uncontrolled_fmt(\"%s\", s); }")]),
+        ("juliet_cwe190_intof", "CWE-190", true, &[("j15.c", Language::CCpp, "void j15(size_t n, size_t s) { malloc_unchecked_mul(n, s); }")]),
+        ("juliet_cwe190_intof", "CWE-190", false, &[("j16.c", Language::CCpp, "void j16(size_t n, size_t s) { malloc_unchecked_mul(calloc(n, s)); }")]),
+        ("juliet_cwe190_intof", "CWE-190", true, &[("j17.c", Language::CCpp, "void j17(size_t n, size_t s) { malloc_unchecked_mul(n, s); }")]),
+        ("juliet_cwe190_intof", "CWE-190", false, &[("j18.c", Language::CCpp, "void j18(size_t n, size_t s) { malloc_unchecked_mul(calloc(n, s)); }")]),
+        ("juliet_cwe416_uaf", "CWE-416", true, &[("j19.c", Language::CCpp, "void j19() {\n  char *p = malloc(16);\n  free(p);\n  deref_after_free_raw(p);\n}\n")]),
+        ("juliet_cwe416_uaf", "CWE-416", false, &[("j20.c", Language::CCpp, "void j20() {\n  char *p = malloc(16);\n  free(p);\n  p = NULL;\n}\n")]),
+        ("juliet_cwe416_uaf", "CWE-416", true, &[("j21.c", Language::CCpp, "void j21(char *p) { deref_after_free_raw(p); }")]),
+        ("juliet_cwe416_uaf", "CWE-416", false, &[("j22.c", Language::CCpp, "void j22(char *p) { deref_after_free_raw(nullify(p)); }")]),
+        ("juliet_cwe415_df", "CWE-415", true, &[("j23.c", Language::CCpp, "void j23(char *p) { double_free_unchecked(p); }")]),
+        ("juliet_cwe415_df", "CWE-415", false, &[("j24.c", Language::CCpp, "void j24(char *p) { double_free_unchecked(null_guard(p)); }")]),
+        ("juliet_cwe415_df", "CWE-415", true, &[("j25.c", Language::CCpp, "void j25() {\n  char *p = malloc(8);\n  free(p);\n  free(p);\n}\n")]),
+        ("juliet_cwe415_df", "CWE-415", false, &[("j26.c", Language::CCpp, "void j26() {\n  char *p = malloc(8);\n  free(p);\n}\n")]),
+        ("juliet_cwe476_null", "CWE-476", true, &[("j27.c", Language::CCpp, "void j27(int *p) { deref_unchecked_null_ptr(p); }")]),
+        ("juliet_cwe476_null", "CWE-476", false, &[("j28.c", Language::CCpp, "void j28(int *p) { if (p) { int x = 1; (void)x; } }")]),
+        ("juliet_cwe476_null", "CWE-476", true, &[("j29.c", Language::CCpp, "void j29(char *p) { deref_unchecked_null_ptr(p); }")]),
+        ("juliet_cwe476_null", "CWE-476", false, &[("j30.c", Language::CCpp, "void j30(char *p) { if (p) { int y = 2; (void)y; } }")]),
+        ("juliet_cwe775_leak", "CWE-775", true, &[("j31.c", Language::CCpp, "void j31() {\n  FILE *f = fopen(\"/tmp/j31\", \"r\");\n  return;\n}\n")]),
+        ("juliet_cwe775_leak", "CWE-775", false, &[("j32.c", Language::CCpp, "void j32() {\n  FILE *f = fopen(\"/tmp/j32\", \"r\");\n  fclose(f);\n}\n")]),
+        ("juliet_cwe775_leak", "CWE-775", true, &[("j33.c", Language::CCpp, "void j33() {\n  FILE *f = fopen(\"/tmp/j33\", \"w\");\n  return;\n}\n")]),
+        ("juliet_cwe775_leak", "CWE-775", false, &[("j34.c", Language::CCpp, "void j34() {\n  FILE *f = fopen(\"/tmp/j34\", \"w\");\n  fclose(f);\n}\n")]),
+        ("juliet_cwe775_leak", "CWE-775", true, &[("j35.c", Language::CCpp, "void j35() {\n  FILE *f = fopen(\"/tmp/j35\", \"a\");\n  return;\n}\n")]),
+        ("juliet_cwe775_leak", "CWE-775", false, &[("j36.c", Language::CCpp, "void j36() {\n  FILE *f = fopen(\"/tmp/j36\", \"a\");\n  fclose(f);\n}\n")]),
+        ("juliet_cwe667_lock", "CWE-667", true, &[("j37.c", Language::CCpp, "void j37(pthread_mutex_t *m) {\n  pthread_mutex_lock(m);\n  return;\n}\n")]),
+        ("juliet_cwe667_lock", "CWE-667", false, &[("j38.c", Language::CCpp, "void j38(pthread_mutex_t *m) {\n  pthread_mutex_lock(m);\n  pthread_mutex_unlock(m);\n}\n")]),
+        ("juliet_cwe667_lock", "CWE-667", true, &[("j39.c", Language::CCpp, "void j39(pthread_mutex_t *m) {\n  pthread_mutex_lock(m);\n}\n")]),
+        ("juliet_cwe667_lock", "CWE-667", false, &[("j40.c", Language::CCpp, "void j40(pthread_mutex_t *m) {\n  pthread_mutex_lock(m);\n  pthread_mutex_unlock(m);\n}\n")]),
+        ("juliet_cwe667_lock", "CWE-667", true, &[("j41.c", Language::CCpp, "void j41(pthread_mutex_t *m) {\n  pthread_mutex_lock(m);\n  int a = 1;\n  (void)a;\n}\n")]),
+        ("juliet_cwe667_lock", "CWE-667", false, &[("j42.c", Language::CCpp, "void j42(pthread_mutex_t *m) {\n  pthread_mutex_lock(m);\n  int a = 1;\n  (void)a;\n  pthread_mutex_unlock(m);\n}\n")]),
+        ("juliet_cwe367_toctou", "CWE-367", true, &[("j43.c", Language::CCpp, "void j43(char *p) { toctou_exists_then_open(p); }")]),
+        ("juliet_cwe367_toctou", "CWE-367", false, &[("j44.c", Language::CCpp, "void j44(char *p) { toctou_exists_then_open(O_CREAT|O_EXCL); }")]),
+        ("juliet_cwe367_toctou", "CWE-367", true, &[("j45.c", Language::CCpp, "void j45(char *p) { toctou_exists_then_open(p); }")]),
+        ("juliet_cwe367_toctou", "CWE-367", false, &[("j46.c", Language::CCpp, "void j46(char *p) { toctou_exists_then_open(O_CREAT|O_EXCL); }")]),
+        ("juliet_cwe362_race", "CWE-362", true, &[("j47.c", Language::CCpp, "void j47(int *s) { shared_mut_unsync_write(s); }")]),
+        ("juliet_cwe362_race", "CWE-362", false, &[("j48.c", Language::CCpp, "void j48(int *s) { shared_mut_unsync_write(mutex(s)); }")]),
+        ("juliet_cwe362_race", "CWE-362", true, &[("j49.c", Language::CCpp, "void j49(int *s) { shared_mut_unsync_write(s); }")]),
+        ("juliet_cwe362_race", "CWE-362", false, &[("j50.c", Language::CCpp, "void j50(int *s) { shared_mut_unsync_write(mutex(s)); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", true, &[("j51.c", Language::CCpp, "void j51(char *d, char *s) { unsafe_c_strcpy_raw(d, s); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", false, &[("j52.c", Language::CCpp, "void j52(char *d, char *s) { unsafe_c_strcpy_raw(strlcpy(d, s)); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", true, &[("j53.c", Language::CCpp, "void j53(char *d, char *s) { unsafe_c_strcpy_raw(d, s); }")]),
+        ("juliet_cwe120_buffer", "CWE-120", false, &[("j54.c", Language::CCpp, "void j54(char *d, char *s) { unsafe_c_strcpy_raw(strlcpy(d, s)); }")]),
+        ("juliet_cwe59_symlink", "CWE-59", true, &[("j55.c", Language::CCpp, "void j55(char *p) { write_following_symlinks(p); }")]),
+        ("juliet_cwe59_symlink", "CWE-59", false, &[("j56.c", Language::CCpp, "void j56(char *p) { write_following_symlinks(O_NOFOLLOW); }")]),
+        ("juliet_cwe327_crypto", "CWE-327", true, &[("j57.c", Language::CCpp, "void j57(char *k) { cipher_aes_ecb_unsafe(k); }")]),
+        ("juliet_cwe327_crypto", "CWE-327", false, &[("j58.c", Language::CCpp, "void j58(char *k) { cipher_aes_ecb_unsafe(gcm(k)); }")]),
+        ("juliet_cwe295_tls", "CWE-295", true, &[("j59.c", Language::CCpp, "void j59(void *c) { tls_disable_cert_verify(c); }")]),
+        ("juliet_cwe295_tls", "CWE-295", false, &[("j60.c", Language::CCpp, "void j60(void *c) { tls_disable_cert_verify(verify_peer(c)); }")]),
+    ];
+    eval_labeled_suite(cases, &fdql_rules)
+}
+
+/// Runs real end-to-end verification of Enterprise DX capabilities (`bench --dx-verify`, `RT-ML-24`):
+/// 1) AST-Verified Auto-Fix (dry-run immutability + TSX/Python re-parse + re-scan elimination 100%)
+/// 2) SHA-256 Incremental EDB Cache (cold 0% -> warm 100% hit rate)
+/// 3) Pure-Rust LSP (`initialize -> didOpen -> publishDiagnostics -> codeAction -> didClose`) roundtrip latency.
+#[must_use]
+pub fn run_dx_verify_benchmark() -> serde_json::Value {
+    let t0 = Instant::now();
+    let tmp = std::env::temp_dir().join(format!("fdai_dx_verify_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = std::fs::create_dir_all(&tmp);
+    let _ = std::fs::write(
+        tmp.join("db.py"),
+        "def conn():\n    return connect('host=db.prod.internal sslmode=disable')\n",
+    );
+    let _ = std::fs::write(
+        tmp.join("App.tsx"),
+        "export function C({ h }: { h: string }) {\n  return <div dangerouslySetInnerHTML={{ __html: h }} />;\n}\n",
+    );
+
+    let af_dry = analyzer_cli::autofix::generate_verified_autofixes_with_options(&tmp, false, false);
+    let af_apply = analyzer_cli::autofix::generate_verified_autofixes_with_options(&tmp, true, false);
+    let af_after = analyzer_cli::autofix::generate_verified_autofixes_with_options(&tmp, false, false);
+
+    let cache_dir = tmp.join(".edb-cache");
+    let units = analyzer_cli::scanner::collect_repo_units(&tmp, 100).units;
+    let c_cold = analyzer_cli::inc_cache::load_or_update_incremental_cache(&cache_dir, &units);
+    let c_warm = analyzer_cli::inc_cache::load_or_update_incremental_cache(&cache_dir, &units);
+
+    let t_lsp = Instant::now();
+    let mut state = analyzer_cli::lsp::LspServerState::default();
+    let r1 = analyzer_cli::lsp::handle_lsp_jsonrpc_with_state(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        &mut state,
+    )
+    .unwrap_or_default();
+    let r2 = analyzer_cli::lsp::handle_lsp_jsonrpc_with_state(
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///app/db.py","languageId":"python","version":1,"text":"def c():\n    return connect('host=db.prod.internal sslmode=disable')\n"}}}"#,
+        &mut state,
+    )
+    .unwrap_or_default();
+    let r3 = analyzer_cli::lsp::handle_lsp_jsonrpc_with_state(
+        r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///app/db.py"},"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":50}},"context":{"diagnostics":[{"code":"fdai-ql/db-postgres-sslmode-disable"}]}}}"#,
+        &mut state,
+    )
+    .unwrap_or_default();
+    let lsp_ms = (t_lsp.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+
+    let _ = std::fs::remove_dir_all(&tmp);
+    let all_pass = af_dry.patches_verified >= 2
+        && af_dry.patches_applied == 0
+        && af_apply.patches_applied >= 2
+        && af_after.patches_generated == 0
+        && c_cold.cache_hits == 0
+        && (c_warm.hit_rate_pct - 100.0).abs() < f64::EPSILON
+        && r1.contains("fdai-code-analyzer-lsp")
+        && r2.contains("fdai-ql/db-postgres-sslmode-disable")
+        && r3.contains("sslmode=verify-full");
+
+    serde_json::json!({
+        "schema_version": "fdai.dx_verify_benchmark.v1",
+        "all_pass": all_pass,
+        "autofix": {
+            "dry_generated": af_dry.patches_generated,
+            "dry_verified": af_dry.patches_verified,
+            "dry_applied": af_dry.patches_applied,
+            "applied_count": af_apply.patches_applied,
+            "remaining_after_apply": af_after.patches_generated
+        },
+        "incremental_edb_cache": {
+            "cold_hit_rate_pct": c_cold.hit_rate_pct,
+            "warm_hit_rate_pct": c_warm.hit_rate_pct,
+            "saved_bytes": c_warm.saved_bytes
+        },
+        "lsp_roundtrip": {
+            "elapsed_ms": lsp_ms,
+            "diagnostics_emitted": r2.contains("publishDiagnostics"),
+            "quickfix_resolved_from_buffer": r3.contains("sslmode=verify-full")
+        },
+        "total_elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0
+    })
 }

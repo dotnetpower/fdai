@@ -3,10 +3,16 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod alias_async_typestate;
 pub mod datalog;
 pub mod ifds;
 pub mod stage1_prune;
 pub mod wcoj;
+
+pub use alias_async_typestate::{
+    apply_alias_and_async_overlay, build_alias_and_async_overlay, evaluate_generic_typestate,
+    AliasAsyncOverlay, TypestateViolation,
+};
 
 pub use datalog::{
     eval_stratified_program, stratify_program, Atom, DatalogEvalOutcome, DatalogProgram,

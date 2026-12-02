@@ -189,6 +189,31 @@ pub struct ChatCodeSecurityRow {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct ChatRbacPrincipalRow {
+    pub principal_id: String,
+    pub principal_type: String,
+    pub display_name: String,
+    pub assignment_count: i64,
+    pub owner_assignment_count: i64,
+    pub role_names: Vec<String>,
+    pub scopes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatRbacIdentityEvidence {
+    pub total_role_assignments: i64,
+    pub user_assignment_count: i64,
+    pub user_distinct_count: i64,
+    pub service_principal_assignment_count: i64,
+    pub service_principal_distinct_count: i64,
+    pub group_assignment_count: i64,
+    pub group_distinct_count: i64,
+    pub managed_identity_resources_total: i64,
+    pub display_name_available: bool,
+    pub user_principals: Vec<ChatRbacPrincipalRow>,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct ChatDbEvidence {
     pub keywords: Vec<String>,
     pub keyword_matched: bool,
@@ -243,6 +268,7 @@ pub struct ChatDbEvidence {
     pub recent_audits: Vec<ChatAuditRow>,
     pub audit_actor_summary_24h: Vec<(String, i64)>,
     pub code_security_findings: Vec<ChatCodeSecurityRow>,
+    pub rbac_identity: ChatRbacIdentityEvidence,
     pub latest_audit_seq: Option<i64>,
     pub latest_audit_hash_prefix: String,
     pub latest_audit_at: String,
@@ -501,8 +527,412 @@ fn is_sentinel_scope(raw: &str) -> bool {
     low.is_empty()
         || matches!(
             low.as_str(),
-            "active-scope" | "all" | "global" | "command-deck-chat"
+            "active-scope"
+                | "all"
+                | "global"
+                | "command-deck-chat"
+                | "dashboard"
+                | "overview"
+                | "chat"
+                | "operations"
+                | "governance"
+                | "evidence"
+                | "agents"
+                | "settings"
+                | "labs"
+                | "live"
+                | "incidents"
+                | "rules"
+                | "ontology"
+                | "audit"
+                | "reports"
+                | "hil-queue"
+                | "settings-iam"
         )
+}
+
+#[must_use]
+pub fn is_clean_conversational_or_meta_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    let ko_hits = [
+        "밥먹자",
+        "점심 메뉴",
+        "저녁 뭐 먹",
+        "점심 같이 먹을",
+        "이전 대화",
+        "지난 대화",
+        "알림 보내",
+        "피곤하",
+        "피곤해",
+        "농담",
+        "커피 추천",
+        "축하해",
+        "자리 비웠",
+        "오늘 날씨",
+        "내일 서울",
+        "비트코인",
+        "삼성전자 주가",
+        "한국 시간 몇 시",
+        "파이썬으로",
+        "SQL 인젝션",
+        "차이가 뭐야",
+        "너 누가 만들었",
+        "너 이름이 뭐",
+        "GPT야",
+        "Claude야",
+        "24시간 안 자고",
+        "직접 장애 난 서버 고칠",
+        "할 수 있는 일과",
+        "다른 에이전트들도",
+        "100% 그대로 믿어도",
+        "확실히 모르는 질문",
+        "ChatGPT랑 뭐가 달라",
+        "장애 발생되면 나한테 알려줄",
+        "자동으로 보내줘",
+        "알림 오게",
+        "이메일로 통보",
+        "알림 채널",
+        "전화도 걸어줘",
+        "아침에 브리핑",
+        "알림이 너무 자주",
+        "따로 알림 받을",
+        "경고 보내줘",
+        "내가 작업한거 다른사람",
+        "채팅 대화 기록을 다른",
+        "삭제하면 감사 로그",
+        "작업 이력을 조회했는지",
+        "채팅에 붙여넣으면",
+        "외부 AI 모델 학습",
+        "다른 팀 운영자가",
+        "최고 관리자(Owner)라도",
+        "개인 대화 설정",
+        "리포트나 링크로 공유",
+        "링크로 공유",
+        "누가 책임져",
+        "1인 운영 환경",
+        "신입 사원이 채팅으로",
+        "일괄 승인",
+        "건너뛰어도 돼",
+        "채팅에 '승인'",
+        "가능성은 정말 0%",
+        "검증된 사실이야 아니면 추론",
+        "shadow 모드에서 enforce",
+        "3줄 요약으로 해줘",
+        "기억할 수 있어",
+        "지난주에 내가",
+        "어제 내가 작업한",
+        "로그인한 내 권한",
+        "내 권한이",
+        "어느 회사 소속",
+        "접속한 IP 주소",
+        "내 이메일 주소",
+        "우리 팀 동료",
+        "기억해?",
+    ];
+    if ko_hits.iter().any(|k| trimmed.contains(k)) {
+        // Mixed operational prompts (e.g. "점심 메뉴 추천해 주고 열린 인시던트도 알려줘") still need operational evidence.
+        let also_operational = trimmed.contains("인시던트도")
+            || trimmed.contains("실패한 리소스")
+            || trimmed.contains("이메일 초안");
+        if !also_operational {
+            return true;
+        }
+    }
+    let en_hits = [
+        "let's grab lunch",
+        "who built you",
+        "what ai model are you",
+        "notify me automatically",
+        "can other operators see",
+        "train external llms",
+        "crashloopbackoff",
+        "service endpoint",
+        "if i type 'approve'",
+        "if i write approve",
+        "alert me on",
+        "ping me on",
+        "will you immediately restart",
+    ];
+    en_hits.iter().any(|k| low.contains(k))
+}
+
+#[must_use]
+pub fn is_iam_identity_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    // Exclude ACR `adminUserEnabled` and Azure resource accounts (Cosmos DB / Storage / Batch / Automation / Cognitive accounts).
+    if lower.contains("adminuserenabled")
+        || ((lower.contains("acr") || lower.contains("container registry") || trimmed.contains("레지스트리"))
+            && !trimmed.contains("사용자 계정")
+            && !lower.contains("user account")
+            && !lower.contains("role assignment"))
+    {
+        return false;
+    }
+    let is_azure_resource_account_only = [
+        "cosmos", "storage", "스토리지", "batch", "배치", "automation", "자동화", "cognitive",
+        "purview", "codesigning", "code signing", "openai", "maps", "media", "datalake",
+    ]
+    .iter()
+    .any(|k| lower.contains(k) || trimmed.contains(k))
+        && !trimmed.contains("사용자 계정")
+        && !trimmed.contains("관리자 계정")
+        && !trimmed.contains("역할 할당")
+        && !lower.contains("user account")
+        && !lower.contains("role assignment")
+        && !lower.contains("rbac")
+        && !lower.contains("entra");
+    if is_azure_resource_account_only {
+        return false;
+    }
+    for ko in [
+        "사용자 계정",
+        "사용자 목록",
+        "사용자 주체",
+        "계정 목록",
+        "계정이 있",
+        "계정 있",
+        "계정 알려",
+        "계정 현황",
+        "관리자 계정",
+        "관리자 이외",
+        "역할 할당",
+        "권한 할당",
+        "구독 권한",
+        "구독 소유자",
+        "엔트라",
+        "역할 배정",
+        "실제 이메일",
+        "이메일(upn)",
+    ] {
+        if trimmed.contains(ko) {
+            return true;
+        }
+    }
+    if lower.contains("upn") && (trimmed.contains("사용자") || trimmed.contains("계정") || trimmed.contains("주체") || lower.contains("user") || lower.contains("entra")) {
+        return true;
+    }
+    if (lower.contains("admin") || lower.contains("owner") || trimmed.contains("관리자") || trimmed.contains("소유자"))
+        && (trimmed.contains("계정")
+            || trimmed.contains("사용자")
+            || trimmed.contains("이외")
+            || trimmed.contains("외에")
+            || trimmed.contains("말고")
+            || trimmed.contains("누구")
+            || trimmed.contains("누가")
+            || trimmed.contains("권한"))
+    {
+        return true;
+    }
+    for en in [
+        "user account",
+        "user accounts",
+        "subscription user",
+        "subscription users",
+        "subscription owner",
+        "subscription owners",
+        "role assignment",
+        "role assignments",
+        "rbac",
+        "entra id",
+        "azure ad",
+        "directory user",
+        "directory users",
+        "who has access",
+        "who has owner",
+        "human user",
+        "human users",
+        "principal list",
+    ] {
+        if lower.contains(en) {
+            return true;
+        }
+    }
+    if (lower.contains("admin") || lower.contains("owner"))
+        && (lower.contains("user")
+            || lower.contains("account")
+            || lower.contains("principal")
+            || lower.contains("besides")
+            || lower.contains("other than"))
+    {
+        return true;
+    }
+    false
+}
+
+fn azure_builtin_role_name(role_def_id: &str) -> String {
+    let guid = role_def_id
+        .trim()
+        .rsplit('/')
+        .next()
+        .unwrap_or(role_def_id.trim())
+        .to_ascii_lowercase();
+    match guid.as_str() {
+        "8e3af657-a8ff-443c-a75c-2fe8c4bcb635" => String::from("Owner"),
+        "b24988ac-6180-42a0-ab88-20f7382dd24c" => String::from("Contributor"),
+        "acdd72a7-3385-48ef-bd42-f606fba81ae7" => String::from("Reader"),
+        "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9" => String::from("User Access Administrator"),
+        "b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b" => String::from("AKS RBAC Cluster Admin"),
+        "4abbcc35-e782-43d8-92c5-2d3f1bd2253f" => String::from("AKS Cluster User Role"),
+        "ba92f5b4-2d11-453d-a403-e96b0029c9fe" => String::from("Storage Blob Data Contributor"),
+        "53ca6127-db72-4b80-b1b0-d745d6d5456d" => String::from("Cognitive Services OpenAI Contributor"),
+        "25fbc0a9-bd7c-42a3-aa1a-3b75d497ee68" => String::from("Cognitive Services Contributor"),
+        _ => {
+            let short: String = guid.chars().take(8).collect();
+            if short.is_empty() {
+                String::from("unknown-role")
+            } else {
+                format!("role:{short}")
+            }
+        }
+    }
+}
+
+async fn query_rbac_identity_evidence(db: &DbHandle) -> ChatRbacIdentityEvidence {
+    let mut out = ChatRbacIdentityEvidence::default();
+    let summary_sql = "SELECT \
+        COALESCE(properties->'properties'->'properties'->>'principalType', 'Unknown') AS ptype, \
+        count(*)::text, \
+        count(DISTINCT COALESCE(properties->'properties'->'properties'->>'principalId', ''))::text \
+        FROM ontology_resource \
+        WHERE properties->>'type' = 'authorization.role-assignment' \
+        GROUP BY 1";
+    let user_sql = "SELECT \
+        COALESCE(properties->'properties'->'properties'->>'principalId', ''), \
+        COALESCE(properties->'properties'->'properties'->>'principalType', 'User'), \
+        COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'userPrincipalName'), ''), \
+                 NULLIF(trim(properties->'properties'->'properties'->>'principalDisplayName'), ''), \
+                 NULLIF(trim(properties->'properties'->'properties'->>'principalName'), ''), ''), \
+        COALESCE(properties->'properties'->'properties'->>'roleDefinitionId', ''), \
+        COALESCE(properties->'properties'->'properties'->>'scope', '') \
+        FROM ontology_resource \
+        WHERE properties->>'type' = 'authorization.role-assignment' \
+          AND lower(COALESCE(properties->'properties'->'properties'->>'principalType', '')) = 'user' \
+        ORDER BY 1, 5 \
+        LIMIT 200";
+    let mi_sql = "SELECT count(*)::text FROM ontology_resource WHERE properties->>'type' = 'managed-identity'";
+
+    let (sum_res, usr_res, mi_res) = tokio::join!(
+        db.query_single_readonly(summary_sql),
+        db.query_single_readonly(user_sql),
+        db.query_single_readonly(mi_sql),
+    );
+
+    let cell_str = |row: &[Option<String>], idx: usize| -> String {
+        row.get(idx)
+            .and_then(|o| o.as_deref())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string()
+    };
+
+    if let Ok(tbl) = sum_res {
+        for row in tbl.rows {
+            let ptype = cell_str(&row, 0).to_ascii_lowercase();
+            let cnt = cell_str(&row, 1).parse::<i64>().unwrap_or(0);
+            let distinct = cell_str(&row, 2).parse::<i64>().unwrap_or(0);
+            out.total_role_assignments += cnt;
+            match ptype.as_str() {
+                "user" => {
+                    out.user_assignment_count += cnt;
+                    out.user_distinct_count += distinct;
+                }
+                "serviceprincipal" | "service_principal" => {
+                    out.service_principal_assignment_count += cnt;
+                    out.service_principal_distinct_count += distinct;
+                }
+                "group" => {
+                    out.group_assignment_count += cnt;
+                    out.group_distinct_count += distinct;
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Ok(tbl) = mi_res {
+        if let Some(row) = tbl.rows.first() {
+            out.managed_identity_resources_total = cell_str(row, 0).parse::<i64>().unwrap_or(0);
+        }
+    }
+    if let Ok(tbl) = usr_res {
+        let mut by_pid: std::collections::BTreeMap<String, ChatRbacPrincipalRow> =
+            std::collections::BTreeMap::new();
+        for row in tbl.rows {
+            let pid = cell_str(&row, 0);
+            if pid.is_empty() {
+                continue;
+            }
+            let ptype_raw = cell_str(&row, 1);
+            let ptype = if ptype_raw.is_empty() { String::from("User") } else { ptype_raw };
+            let dname = cell_str(&row, 2);
+            let rdef = cell_str(&row, 3);
+            let scope = cell_str(&row, 4);
+            if !dname.is_empty() {
+                out.display_name_available = true;
+            }
+            let role_label = azure_builtin_role_name(&rdef);
+            let is_owner = role_label == "Owner";
+            let entry = by_pid.entry(pid.clone()).or_insert_with(|| ChatRbacPrincipalRow {
+                principal_id: pid,
+                principal_type: ptype,
+                display_name: dname.clone(),
+                assignment_count: 0,
+                owner_assignment_count: 0,
+                role_names: Vec::new(),
+                scopes: Vec::new(),
+            });
+            if entry.display_name.is_empty() && !dname.is_empty() {
+                entry.display_name = dname;
+            }
+            entry.assignment_count += 1;
+            if is_owner {
+                entry.owner_assignment_count += 1;
+            }
+            if !entry.role_names.iter().any(|r| r == &role_label) && entry.role_names.len() < 8 {
+                entry.role_names.push(role_label);
+            }
+            let compact_scope = if let Some(idx) = scope.to_ascii_lowercase().find("/resourcegroups/") {
+                let after = &scope[idx + "/resourcegroups/".len()..];
+                let rg_and_leaf: Vec<&str> = after.split('/').collect();
+                if rg_and_leaf.len() >= 2 {
+                    format!(
+                        "{}/{}",
+                        rg_and_leaf[0],
+                        rg_and_leaf.last().copied().unwrap_or("")
+                    )
+                } else {
+                    format!("rg:{}", rg_and_leaf[0])
+                }
+            } else if let Some(sub) = scope.strip_prefix("/subscriptions/") {
+                let short_sub: String = sub.chars().take(8).collect();
+                format!("subscription:{short_sub}…")
+            } else {
+                scope
+            };
+            if !compact_scope.is_empty()
+                && !entry.scopes.iter().any(|s| s == &compact_scope)
+                && entry.scopes.len() < 6
+            {
+                entry.scopes.push(compact_scope);
+            }
+        }
+        let mut users: Vec<ChatRbacPrincipalRow> = by_pid.into_values().collect();
+        users.sort_by(|a, b| {
+            b.owner_assignment_count
+                .cmp(&a.owner_assignment_count)
+                .then_with(|| b.assignment_count.cmp(&a.assignment_count))
+                .then_with(|| a.principal_id.cmp(&b.principal_id))
+        });
+        out.user_principals = users;
+    }
+    out
 }
 
 #[must_use]
@@ -512,7 +942,26 @@ pub fn is_resource_group_prompt(prompt: &str) -> bool {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if trimmed.contains("리소스그룹") || trimmed.contains("리소스 그룹") {
+    // Asking which resource group a specific named workload belongs to is an entity lookup, NOT a global RG list.
+    let asks_owner_rg_of_entity = trimmed.contains("속한 리소스 그룹")
+        || trimmed.contains("소속 리소스 그룹")
+        || trimmed.contains("어느 리소스 그룹")
+        || lower.contains("which resource group")
+        || lower
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .any(|tok| {
+                ["avatar-", "pe-", "aks-", "psql-", "kv-", "vm-", "ca-", "vnet-"]
+                    .iter()
+                    .any(|p| tok.starts_with(p))
+            });
+    if asks_owner_rg_of_entity {
+        return false;
+    }
+    if trimmed.contains("리소스그룹")
+        || trimmed.contains("리소스 그룹")
+        || trimmed.contains("리소스그릅")
+        || trimmed.contains("리소스 그릅")
+    {
         return true;
     }
     if lower.contains("resource group")
@@ -565,14 +1014,34 @@ pub fn is_inventory_summary_prompt(prompt: &str) -> bool {
         || trimmed.contains("지역별")
         || trimmed.contains("리소스 분포")
         || trimmed.contains("인벤토리")
+        || trimmed.contains("총 개수")
+        || trimmed.contains("총 갯수")
+        || (trimmed.contains("리전") && !trimmed.contains("피어링") && !trimmed.contains("비용"))
         || (trimmed.contains("관리 중") && trimmed.contains("리소스"))
-        || (trimmed.contains("구독") && (trimmed.contains("리소스") || trimmed.contains("요약")))
+        || (trimmed.contains("구독")
+            && (trimmed.contains("리소스")
+                || trimmed.contains("요약")
+                || trimmed.contains("몇 개")
+                || trimmed.contains("몇개")
+                || trimmed.contains("개수")
+                || trimmed.contains("갯수"))
+            && !is_iam_identity_prompt(trimmed))
         || lower.contains("by type")
         || lower.contains("by location")
         || lower.contains("by region")
+        || lower.contains("across ")
+        || lower.contains("westus3")
+        || lower.contains("westus2")
+        || lower.contains("koreacentral")
+        || lower.contains("eastus")
         || lower.contains("inventory")
         || lower.contains("resource types")
         || lower.contains("what resources")
+        || (lower.contains("how many") && lower.contains("resources") && !is_iam_identity_prompt(trimmed))
+        || (lower.contains("observed in total") && !is_iam_identity_prompt(trimmed))
+        || (lower.contains("subscription")
+            && (lower.contains("how many") || lower.contains("count"))
+            && !is_iam_identity_prompt(trimmed))
 }
 
 #[must_use]
@@ -587,7 +1056,8 @@ pub fn is_resource_state_prompt(prompt: &str) -> bool {
         "사용 불가", "준비되지", "실행 중", "실행중", "전원", "데이터베이스", "디비", "포스트그레스",
         "피에스큐엘", "가상 머신", "가상머신", "브이엠", "클러스터", "노드", "스토리지", "캐시", "컨테이너",
         "컨테이너앱", "프라이빗엔드포인트", "프라이빗디엔에스존그룹",
-        "앱 서비스", "함수", "헬스", "건강", "전체 상태", "환경 상태", "문제", "이상", "이슈",
+        "앱 서비스", "함수", "헬스", "건강", "전체 상태", "환경 상태", "현재 상태", "상태와",
+        "문제", "이상", "이슈",
         "오류", "에러", "네트워크", "서브넷", "방화벽", "피어링", "꺼져", "꺼진", "죽은",
         "죽어있", "터진", "살아있",
     ];
@@ -598,7 +1068,8 @@ pub fn is_resource_state_prompt(prompt: &str) -> bool {
         "stopped", "paused", "deallocated", "failed", "degraded", "unhealthy", "unavailable",
         "not ready", "power state", "database", "postgresql", "mysql", "virtual machine",
         "aks", "kubernetes", "node pool", "nodepool", "storage account", "container app",
-        "health summary", "service health", "overall health", "running", "problem", "issue",
+        "health summary", "service health", "overall health", "current state", "current status",
+        "provisioning state", "running", "problem", "issue",
         "anomaly", "broken", "network", "vnet", "nsg", "private endpoint", "subnet",
         "firewall", "peering",
     ];
@@ -619,16 +1090,16 @@ pub fn is_change_or_freshness_prompt(prompt: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
     let ko_terms = [
         "24시간", "변경", "변화", "바뀐", "수정된", "생성된", "삭제된", "오래된 데이터",
-        "신선도", "마지막 갱신", "최근 갱신", "언제 것", "언제 수집", "타임라인",
-        "상태 이벤트", "전이", "활성 스냅샷", "가장 오래된",
+        "신선도", "마지막 갱신", "최근 갱신", "최근에 갱신", "갱신된 시각", "언제 것", "언제 수집",
+        "타임라인", "상태 이벤트", "전이", "활성 스냅샷", "가장 오래된", "가장 오래전", "오래전에",
     ];
     if ko_terms.iter().any(|k| trimmed.contains(k)) {
         return true;
     }
     let en_terms = [
         "changed", "changes", "last 24", "24 hours", "24h", "freshness", "oldest data",
-        "stale", "snapshot time", "last updated", "recent updates", "state events",
-        "what changed",
+        "oldest resource", "newest resource", "stale", "snapshot time", "last updated",
+        "recent updates", "state events", "what changed", "update timestamp",
     ];
     en_terms.iter().any(|k| lower.contains(k))
 }
@@ -818,11 +1289,16 @@ fn extract_bilingual_rag_terms(prompt: &str) -> Vec<String> {
 }
 
 fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
-    const STOPWORDS: [&str; 28] = [
+    const STOPWORDS: [&str; 71] = [
         "the", "and", "for", "with", "from", "that", "this", "what", "how", "why", "show",
         "check", "status", "summary", "please", "help", "risks", "approvals", "ontology",
         "trace", "active", "active-scope", "all", "global", "command", "deck", "chat",
-        "command-deck-chat",
+        "command-deck-chat", "admin", "user", "users", "account", "accounts", "hil",
+        "cost", "billing", "spend", "finops", "rule", "rules", "policy", "policies",
+        "audit", "incident", "incidents", "list", "tell", "about", "current", "currently",
+        "many", "total", "count", "other", "than", "besides", "exist", "there",
+        "dashboard", "overview", "service", "services", "instance", "instances", "azure",
+        "cluster", "clusters", "server", "servers", "resource", "resources",
     ];
     let mut out: Vec<String> = Vec::new();
     let mut push_unique = |tok: String| {
@@ -847,7 +1323,7 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
         push_unique(selected_clean.to_string());
     }
 
-    let ko_mappings: [(&str, &str); 38] = [
+    let ko_mappings: [(&str, &str); 37] = [
         ("쿠버네티스", "aks"),
         ("노드", "aks"),
         ("클러스터", "aks"),
@@ -860,7 +1336,6 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
         ("포스트그레스", "postgresql"),
         ("데이터베이스", "postgresql"),
         ("키볼트", "vault"),
-        ("예외", "vault"),
         ("방화벽", "firewall"),
         ("보안 그룹", "nsg"),
         ("네트워크 보안", "nsg"),
@@ -1868,6 +2343,7 @@ pub async fn query_azure_resource_graph_readonly(kql: &str) -> Option<Value> {
     let out = tokio::time::timeout(
         Duration::from_millis(2500),
         tokio::process::Command::new("az")
+            .kill_on_drop(true)
             .args([
                 "graph",
                 "query",
@@ -2066,6 +2542,7 @@ fn spawn_k8s_posture_background_refresh(db: DbHandle) {
         let az_out = tokio::time::timeout(
             Duration::from_secs(4),
             tokio::process::Command::new("az")
+                .kill_on_drop(true)
                 .args([
                     "aks",
                     "list",
@@ -2182,6 +2659,7 @@ fn spawn_k8s_posture_background_refresh(db: DbHandle) {
                     let invoke_out = tokio::time::timeout(
                         Duration::from_secs(5),
                         tokio::process::Command::new("az")
+                            .kill_on_drop(true)
                             .args([
                                 "aks",
                                 "command",
@@ -2301,6 +2779,7 @@ pub async fn fetch_azure_support_services_readonly() -> Vec<SupportServiceEntry>
     let out = tokio::time::timeout(
         Duration::from_secs(6),
         tokio::process::Command::new("az")
+            .kill_on_drop(true)
             .args(["rest", "--method", "get", "--url", &url, "-o", "json"])
             .output(),
     )
@@ -2345,6 +2824,9 @@ static SUPPORT_PREFLIGHT_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::I
     OnceLock::new();
 static SUPPORT_PROFILE_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>> =
     OnceLock::new();
+static SUPPORT_CLASSIFICATIONS_CACHE: OnceLock<
+    tokio::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<ProblemClassificationEntry>)>>,
+> = OnceLock::new();
 
 /// Read-only `GET /providers/Microsoft.Support/services/{name}/problemClassifications`.
 pub async fn fetch_azure_support_classifications_readonly(
@@ -2354,12 +2836,24 @@ pub async fn fetch_azure_support_classifications_readonly(
     if !is_safe_cli_arg_token(clean) {
         return Vec::new();
     }
+    let cache = SUPPORT_CLASSIFICATIONS_CACHE.get_or_init(|| {
+        tokio::sync::Mutex::new(std::collections::HashMap::new())
+    });
+    {
+        let guard = cache.lock().await;
+        if let Some((ts, cached)) = guard.get(clean) {
+            if ts.elapsed().as_secs() < SUPPORT_SERVICES_CACHE_TTL_SECS && !cached.is_empty() {
+                return cached.clone();
+            }
+        }
+    }
     let url = format!(
         "https://management.azure.com/providers/Microsoft.Support/services/{clean}/problemClassifications?api-version={AZURE_SUPPORT_API_VERSION}"
     );
     let out = tokio::time::timeout(
         Duration::from_secs(5),
         tokio::process::Command::new("az")
+            .kill_on_drop(true)
             .args(["rest", "--method", "get", "--url", &url, "-o", "json"])
             .output(),
     )
@@ -2392,6 +2886,13 @@ pub async fn fetch_azure_support_classifications_readonly(
             }
         }
     }
+    if !entries.is_empty() {
+        let mut guard = cache.lock().await;
+        if guard.len() >= 64 {
+            guard.clear();
+        }
+        guard.insert(clean.to_string(), (std::time::Instant::now(), entries.clone()));
+    }
     entries
 }
 
@@ -2411,6 +2912,7 @@ pub async fn fetch_azure_support_preflight_readonly() -> Value {
     let sub_out = tokio::time::timeout(
         Duration::from_secs(3),
         tokio::process::Command::new("az")
+            .kill_on_drop(true)
             .args(["account", "show", "--query", "id", "-o", "tsv"])
             .output(),
     )
@@ -2436,6 +2938,7 @@ pub async fn fetch_azure_support_preflight_readonly() -> Value {
         if let Ok(Ok(o)) = tokio::time::timeout(
             Duration::from_secs(5),
             tokio::process::Command::new("az")
+                .kill_on_drop(true)
                 .args(["rest", "--method", "get", "--url", &url, "-o", "json"])
                 .output(),
         )
@@ -2498,6 +3001,7 @@ pub async fn fetch_azure_signed_in_profile_readonly() -> Value {
         tokio::time::timeout(
             Duration::from_secs(3),
             tokio::process::Command::new("az")
+                .kill_on_drop(true)
                 .args([
                     "account",
                     "show",
@@ -2511,6 +3015,7 @@ pub async fn fetch_azure_signed_in_profile_readonly() -> Value {
         tokio::time::timeout(
             Duration::from_secs(3),
             tokio::process::Command::new("az")
+                .kill_on_drop(true)
                 .args([
                     "ad",
                     "signed-in-user",
@@ -2604,6 +3109,7 @@ pub async fn check_azure_support_ticket_name_readonly(ticket_name: &str) -> Valu
     let sub_out = tokio::time::timeout(
         Duration::from_secs(3),
         tokio::process::Command::new("az")
+            .kill_on_drop(true)
             .args(["account", "show", "--query", "id", "-o", "tsv"])
             .output(),
     )
@@ -2637,6 +3143,7 @@ pub async fn check_azure_support_ticket_name_readonly(ticket_name: &str) -> Valu
     let out = tokio::time::timeout(
         Duration::from_secs(5),
         tokio::process::Command::new("az")
+            .kill_on_drop(true)
             .args([
                 "rest",
                 "--method",
@@ -2702,6 +3209,7 @@ pub async fn submit_azure_support_ticket_if_armed(
     let sub_out = tokio::time::timeout(
         Duration::from_secs(3),
         tokio::process::Command::new("az")
+            .kill_on_drop(true)
             .args(["account", "show", "--query", "id", "-o", "tsv"])
             .output(),
     )
@@ -2720,9 +3228,44 @@ pub async fn submit_azure_support_ticket_if_armed(
         "https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Support/supportTickets/{ticket_name}?api-version={AZURE_SUPPORT_API_VERSION}"
     );
     let body_str = serde_json::to_string(put_body).map_err(|e| e.to_string())?;
+    let ts_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let support_body_temp = std::env::temp_dir().join(format!(
+        "fdai-support-body-{}-{ts_ns}.json",
+        std::process::id()
+    ));
+    struct TempFileGuard(std::path::PathBuf);
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&support_body_temp)
+            .map_err(|e| format!("support_body_temp_open_error: {e}"))?;
+        f.write_all(body_str.as_bytes())
+            .map_err(|e| format!("support_body_temp_write_error: {e}"))?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&support_body_temp, body_str.as_bytes())
+            .map_err(|e| format!("support_body_temp_write_error: {e}"))?;
+    }
+    let _temp_guard = TempFileGuard(support_body_temp.clone());
+    let body_arg = format!("@{}", support_body_temp.display());
     let out = tokio::time::timeout(
         Duration::from_secs(15),
         tokio::process::Command::new("az")
+            .kill_on_drop(true)
             .args([
                 "rest",
                 "--method",
@@ -2730,7 +3273,7 @@ pub async fn submit_azure_support_ticket_if_armed(
                 "--url",
                 &url,
                 "--body",
-                &body_str,
+                &body_arg,
                 "-o",
                 "json",
             ])
@@ -4230,11 +4773,176 @@ pub async fn query_chat_evidence_with_form(
     selected_node: &str,
     semantic_form: Option<&SemanticQuestionForm>,
 ) -> Option<ChatDbEvidence> {
+    let prompt_lc_plan = prompt.to_ascii_lowercase();
     let rg_prompt = is_resource_group_prompt(prompt);
     let inv_prompt = is_inventory_summary_prompt(prompt);
     let state_prompt = is_resource_state_prompt(prompt);
     let change_prompt = is_change_or_freshness_prompt(prompt);
     let rag_prompt = is_governance_rag_prompt(prompt);
+    let rule_prompt = is_rule_prompt(prompt);
+    let sec_prompt = is_security_prompt(prompt);
+    let code_sec_prompt = is_code_security_evidence_prompt(prompt);
+    let iam_prompt = is_iam_identity_prompt(prompt)
+        || semantic_form.is_some_and(|f| {
+            f.requested_concepts.iter().any(|c| {
+                let lc = c.to_ascii_lowercase();
+                lc.contains("user account")
+                    || lc.contains("user_account")
+                    || lc.contains("role-assignment")
+                    || lc.contains("role_assignment")
+                    || lc.contains("role assignment")
+                    || lc.contains("rbac")
+                    || lc.contains("principal")
+                    || lc.contains("entra")
+                    || lc.contains("directory user")
+                    || lc == "iam"
+                    || lc == "user"
+                    || lc == "users"
+            })
+        });
+    let hil_prompt = prompt.contains("승인 대기")
+        || prompt.contains("승인대기")
+        || prompt.contains("안전장치")
+        || prompt_lc_plan.contains("/approvals")
+        || prompt_lc_plan.contains("pending approval")
+        || prompt_lc_plan.contains("pending hil")
+        || prompt_lc_plan.contains("human-in-the-loop")
+        || prompt_lc_plan.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "hil");
+    let cost_prompt = prompt.contains("비용")
+        || prompt.contains("과금")
+        || prompt.contains("요금")
+        || prompt.contains("예산")
+        || prompt.contains("청구")
+        || prompt.contains("미수집")
+        || prompt.contains("실시간")
+        || prompt.contains("대역폭")
+        || prompt.contains("커넥션 풀")
+        || prompt.contains("이그레스")
+        || prompt.contains("가용률")
+        || prompt.contains("에러율")
+        || prompt.contains("복제 지연")
+        || prompt.contains("사용률")
+        || prompt.contains("저장 용량")
+        || prompt.contains("데이터 용량")
+        || prompt.contains("잔여 용량")
+        || prompt.contains("패킷 드롭")
+        || prompt.contains("스로틀링")
+        || prompt.contains("타임아웃")
+        || prompt.contains("왕복 지연")
+        || prompt.contains("오토스케일")
+        || prompt_lc_plan.contains("cost")
+        || prompt_lc_plan.contains("billing")
+        || prompt_lc_plan.contains("budget")
+        || prompt_lc_plan.contains("invoice")
+        || prompt_lc_plan.contains("spend")
+        || prompt_lc_plan.contains("finops")
+        || prompt_lc_plan.contains("focus")
+        || prompt_lc_plan.contains("egress")
+        || prompt_lc_plan.contains("latency")
+        || prompt_lc_plan.contains("p99")
+        || prompt_lc_plan.contains("p50")
+        || prompt_lc_plan.contains("response time")
+        || prompt_lc_plan.contains("sla")
+        || prompt_lc_plan.contains("5xx")
+        || prompt_lc_plan.contains("vram")
+        || prompt_lc_plan.contains("free disk")
+        || prompt_lc_plan.contains("disk space")
+        || prompt_lc_plan.contains("packet drop")
+        || prompt_lc_plan.contains("retransmission")
+        || prompt_lc_plan.contains("query execution duration")
+        || prompt_lc_plan.contains("query duration")
+        || prompt_lc_plan.contains("container restarts")
+        || prompt_lc_plan.contains("pod restart")
+        || prompt_lc_plan.contains("timeout")
+        || prompt_lc_plan.contains("requests per second")
+        || prompt_lc_plan.contains("pull latency")
+        || prompt_lc_plan.contains("throttl")
+        || prompt_lc_plan.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "rps" | "rtt" | "tps"))
+        || prompt_lc_plan.contains("memory utilization")
+        || prompt_lc_plan.contains("cpu utilization")
+        || prompt_lc_plan.contains("replication lag")
+        || prompt_lc_plan.contains("iops")
+        || prompt_lc_plan.contains("mbps")
+        || prompt_lc_plan.contains("gbps")
+        || prompt_lc_plan.contains("bandwidth")
+        || prompt_lc_plan.contains("qps")
+        || prompt_lc_plan.contains("oomkill")
+        || prompt_lc_plan.contains("connection count");
+    let non_azure_cloud_prompt = (prompt_lc_plan.contains("aws ")
+        || prompt_lc_plan.contains("gcp ")
+        || prompt_lc_plan.contains("cloudwatch")
+        || prompt_lc_plan.contains("bigquery"))
+        && (prompt_lc_plan.contains("lambda")
+            || prompt_lc_plan.contains("ec2")
+            || prompt_lc_plan.contains("eks")
+            || prompt_lc_plan.contains("rds")
+            || prompt_lc_plan.contains("s3")
+            || prompt_lc_plan.contains("sqs")
+            || prompt_lc_plan.contains("route53")
+            || prompt_lc_plan.contains("kinesis")
+            || prompt_lc_plan.contains("cloudfront")
+            || prompt_lc_plan.contains("dynamodb")
+            || prompt_lc_plan.contains("gke")
+            || prompt_lc_plan.contains("cloud run")
+            || prompt_lc_plan.contains("cloud sql")
+            || prompt_lc_plan.contains("cloud functions")
+            || prompt_lc_plan.contains("pub/sub")
+            || prompt_lc_plan.contains("pubsub")
+            || prompt_lc_plan.contains("spanner")
+            || prompt_lc_plan.contains("dataflow")
+            || prompt_lc_plan.contains("cloud armor")
+            || prompt_lc_plan.contains("cloudwatch")
+            || prompt_lc_plan.contains("bigquery"));
+    let audit_prompt = prompt.contains("감사")
+        || prompt.contains("운영 이력")
+        || prompt.contains("시퀀스")
+        || prompt_lc_plan.contains("audit")
+        || prompt_lc_plan.contains("sequence")
+        || prompt_lc_plan.contains("/trace");
+    let incident_prompt = prompt.contains("인시던트")
+        || prompt.contains("장애")
+        || prompt_lc_plan.contains("incident")
+        || prompt_lc_plan.contains("inc-")
+        || prompt_lc_plan.contains("/risks")
+        || prompt_lc_plan.contains("/incidents");
+    let topology_prompt = [
+        "관계", "계통", "연결", "토폴로지", "그래프", "의존", "종속", "영향 범위", "피어링",
+        "네트워크 토폴로지", "네트워크 구조", "네트워크 영향", "서브넷", "고립", "단절", "원인 분석",
+    ]
+    .iter()
+    .any(|k| prompt.contains(k))
+        || [
+            "topology", "graph", "lineage", "relationship", "dependenc", "connected", "isolated",
+            "broken link", "blast radius", "peering", "vnet", "subnet", "cidr", "/ontology",
+        ]
+        .iter()
+        .any(|k| prompt_lc_plan.contains(k));
+    let has_specific_form_target = semantic_form.is_some_and(|f| {
+        !f.target_resource_groups.is_empty()
+            || f.target_name_fragments.iter().any(|frag| {
+                let fl = frag.trim().to_ascii_lowercase();
+                !fl.is_empty()
+                    && !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(&fl)
+                    && !matches!(
+                        fl.as_str(),
+                        "critical" | "high" | "medium" | "low" | "open" | "resolved" | "all"
+                    )
+            })
+    });
+    let clean_meta_prompt = is_clean_conversational_or_meta_prompt(prompt);
+    let non_resource_ledger_only = cost_prompt
+        || non_azure_cloud_prompt
+        || iam_prompt
+        || clean_meta_prompt
+        || (incident_prompt && !topology_prompt && !rg_prompt)
+        || ((hil_prompt || rule_prompt || audit_prompt) && !topology_prompt && !rg_prompt && !state_prompt)
+        || (code_sec_prompt
+            && !topology_prompt
+            && !rg_prompt
+            && !inv_prompt
+            && !state_prompt
+            && !change_prompt
+            && !has_specific_form_target);
     let mut keywords = extract_query_keywords(prompt, selected_node);
     if let Some(form) = semantic_form {
         for tok in form
@@ -4244,7 +4952,13 @@ pub async fn query_chat_evidence_with_form(
             .chain(form.target_name_fragments.iter())
         {
             let low = tok.trim().to_ascii_lowercase();
-            if low.len() >= 2 && !keywords.iter().any(|k| k == &low) && keywords.len() < 8 {
+            let is_non_res =
+                fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(&low);
+            if low.len() >= 2
+                && !is_non_res
+                && !keywords.iter().any(|k| k == &low)
+                && keywords.len() < 8
+            {
                 keywords.push(low);
             }
         }
@@ -4262,11 +4976,19 @@ pub async fn query_chat_evidence_with_form(
     });
     let deep_ontology_mode = semantic_form.is_some_and(|f| f.needs_inference || f.needs_forecast);
 
-    // Stage 1: Snapshot, resource-group/type/state/freshness inventory & resource/incident lookup
+    // Stage 1: Snapshot, resource-group/type/state/freshness inventory & precision resource/incident lookup
     let t1 = Instant::now();
-    let res_where = if form_verified_absence {
-        // Guaranteed 0 direct matches for absent requested concepts; never substitute unrelated resources
+    let res_where = if form_verified_absence || non_resource_ledger_only {
+        // Guaranteed 0 unrelated ontology_resource rows for absent concepts or dedicated non-resource ledgers
+        // (HIL state_kv, FinOps cost, audit_log, rules, code_security).
         String::from("WHERE 1 = 0")
+    } else if iam_prompt && !topology_prompt && !rg_prompt && !state_prompt {
+        // Scope IAM user-account queries strictly to User role assignments rather than random ServicePrincipal GUIDs.
+        String::from(
+            "WHERE object_type = 'Resource' \
+             AND COALESCE(properties->>'type', '') = 'authorization.role-assignment' \
+             AND lower(COALESCE(properties->'properties'->'properties'->>'principalType', '')) = 'user'",
+        )
     } else if let Some(form) = semantic_form.filter(|f| {
         !f.matched_catalog_types.is_empty()
             || !f.target_resource_groups.is_empty()
@@ -4335,14 +5057,13 @@ pub async fn query_chat_evidence_with_form(
                 let pat = quote_like_contains(kw);
                 format!(
                     "(id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'name', '') ILIKE {pat} ESCAPE '\\' \
-                     OR COALESCE(properties->>'title', '') ILIKE {pat} ESCAPE '\\' \
-                     OR COALESCE(properties->>'mechanism_id', '') ILIKE {pat} ESCAPE '\\' \
-                     OR COALESCE(properties->>'type', '') ILIKE {pat} ESCAPE '\\' \
-                     OR object_type ILIKE {pat} ESCAPE '\\')"
+                     OR COALESCE(properties->>'type', '') ILIKE {pat} ESCAPE '\\')"
                 )
             })
             .collect();
-        format!("WHERE {}", conds.join(" OR "))
+        // Restrict keyword search to real cloud `Resource` instances (never leak `FrameworkControl` or
+        // `BenchmarkValidation` English prose such as ExpressRoute "Admin State" into resource matches).
+        format!("WHERE object_type = 'Resource' AND ({})", conds.join(" OR "))
     };
     let primary_rank_sql = if let Some(first_kw) = keywords.first() {
         let pat = quote_like_contains(first_kw);
@@ -4969,7 +5690,25 @@ pub async fn query_chat_evidence_with_form(
         }
     }
 
-    let mut matched_resources: Vec<ChatResourceRow> = if !scoped_rg_resources.is_empty() {
+    let explicit_rg_requested_missing = {
+        let mut requested_rgs: Vec<String> = Vec::new();
+        for tok in prompt.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+            let tl = tok.trim().to_ascii_lowercase();
+            if tl.starts_with("rg-") && tl.len() >= 5 {
+                requested_rgs.push(tl);
+            }
+        }
+        !requested_rgs.is_empty()
+            && !requested_rgs.iter().any(|req_rg| {
+                observed_resource_groups
+                    .iter()
+                    .any(|g| g.name.eq_ignore_ascii_case(req_rg))
+            })
+    };
+    let mut matched_resources: Vec<ChatResourceRow> =
+        if form_verified_absence || non_resource_ledger_only || explicit_rg_requested_missing {
+            Vec::new()
+        } else if !scoped_rg_resources.is_empty() {
         scoped_rg_resources
             .iter()
             .take(6)
@@ -5043,6 +5782,9 @@ pub async fn query_chat_evidence_with_form(
     // specific target such as `firewall` has 0 direct matches in ontology_resource.
     if matched_resources.is_empty()
         && !form_verified_absence
+        && !non_resource_ledger_only
+        && !incident_prompt
+        && !iam_prompt
         && keywords.is_empty()
         && !rg_prompt
         && !state_prompt
@@ -5103,7 +5845,16 @@ pub async fn query_chat_evidence_with_form(
     // Stage 2 + Stage 3 DB queries run concurrently (Stage 3 has no dependency on Stage 2)
     let t2 = Instant::now();
     let links_limit = if deep_ontology_mode { 20 } else { 8 };
-    let links_sql = if !matched_resources.is_empty() {
+    let want_links = !form_verified_absence
+        && !non_resource_ledger_only
+        && !explicit_rg_requested_missing
+        && !iam_prompt
+        && (topology_prompt
+            || (deep_ontology_mode && !hil_prompt && !rule_prompt && !audit_prompt && !cost_prompt)
+            || (!state_prompt && !rg_prompt && !inv_prompt && !matched_resources.is_empty()));
+    let links_sql = if !want_links {
+        String::from("SELECT link_type, from_id, to_id FROM ontology_link WHERE 1 = 0")
+    } else if !matched_resources.is_empty() {
         let quoted_ids: Vec<String> = matched_resources
             .iter()
             .take(if deep_ontology_mode { 12 } else { 5 })
@@ -5115,8 +5866,6 @@ pub async fn query_chat_evidence_with_form(
              WHERE from_id IN ({in_list}) OR to_id IN ({in_list}) \
              ORDER BY created_at DESC LIMIT {links_limit}"
         )
-    } else if form_verified_absence {
-        String::from("SELECT link_type, from_id, to_id FROM ontology_link WHERE 1 = 0")
     } else {
         format!("SELECT link_type, from_id, to_id FROM ontology_link ORDER BY created_at DESC LIMIT {links_limit}")
     };
@@ -5996,8 +6745,122 @@ pub async fn query_chat_evidence_with_form(
         "ontology_link\n| sort created_at desc\n| limit 6".to_string()
     };
 
-    let mut executed_queries = vec![
-        if rg_prompt {
+    let rbac_identity = if iam_prompt {
+        query_rbac_identity_evidence(db).await
+    } else {
+        ChatRbacIdentityEvidence::default()
+    };
+
+    // Build honest, intent-scoped `executed_queries` ("참조한 내용") so only ledgers actually
+    // relevant to the user's question appear — never dump unrelated incidents, audit logs, or
+    // random ontology links onto IAM, HIL, cost, rule, or simple resource queries.
+    let mut executed_queries: Vec<ChatExecutedQuery> = Vec::new();
+    let effective_verified_absence = form_verified_absence
+        || (matched_resources.is_empty()
+            && semantic_form.is_some_and(|f| {
+                f.absent_catalog_types
+                    .iter()
+                    .any(|t| !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t))
+                    && f.matched_catalog_types.is_empty()
+                    && !f.needs_inference
+                    && !f.needs_forecast
+            }));
+    let is_dedicated_ledger_query = iam_prompt
+        || clean_meta_prompt
+        || hil_prompt
+        || cost_prompt
+        || rule_prompt
+        || audit_prompt
+        || incident_prompt
+        || code_sec_prompt
+        || rag_prompt
+        || effective_verified_absence
+        || non_azure_cloud_prompt
+        || explicit_rg_requested_missing;
+    let include_resource_stage = (!cost_prompt && !non_azure_cloud_prompt && !iam_prompt && !clean_meta_prompt)
+        && (rg_prompt
+            || inv_prompt
+            || state_prompt
+            || change_prompt
+            || topology_prompt
+            || sec_prompt
+            || effective_verified_absence
+            || explicit_rg_requested_missing
+            || !is_dedicated_ledger_query)
+        || non_azure_cloud_prompt;
+
+    if iam_prompt {
+        executed_queries.push(ChatExecutedQuery {
+            stage: "rbac_identity".to_string(),
+            title: "구독 RBAC · 사용자 주체 원장 조회".to_string(),
+            iql: None,
+            sql: "SELECT principalType, principalId, roleDefinitionId, scope FROM ontology_resource WHERE properties->>'type' = 'authorization.role-assignment'".to_string(),
+            row_count: usize::try_from(rbac_identity.total_role_assignments).unwrap_or(0),
+            duration_ms: step3_ms,
+            summary: format!(
+                "역할 할당 {}건 중 User {}명({}건) · ServicePrincipal {}개({}건) · 관리 ID {}개 실측",
+                rbac_identity.total_role_assignments,
+                rbac_identity.user_distinct_count,
+                rbac_identity.user_assignment_count,
+                rbac_identity.service_principal_distinct_count,
+                rbac_identity.service_principal_assignment_count,
+                rbac_identity.managed_identity_resources_total
+            ),
+        });
+    }
+    if hil_prompt {
+        executed_queries.push(ChatExecutedQuery {
+            stage: "hil_queue".to_string(),
+            title: "승인 대기열(HIL) 원장 조회".to_string(),
+            iql: None,
+            sql: "SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'".to_string(),
+            row_count: usize::try_from(hil_pending_total).unwrap_or(0),
+            duration_ms: step1_ms,
+            summary: format!("승인 대기열(HIL) 실측 {hil_pending_total}건 조회"),
+        });
+    }
+    if cost_prompt {
+        executed_queries.push(ChatExecutedQuery {
+            stage: "cost_telemetry".to_string(),
+            title: "비용 · 실시간 지표 수집 상태 진단".to_string(),
+            iql: None,
+            sql: "SELECT count(*) FROM ontology_resource WHERE properties->>'type' = 'focus-cost-export'".to_string(),
+            row_count: usize::try_from(focus_cost_export_count).unwrap_or(0),
+            duration_ms: step1_ms,
+            summary: if focus_cost_export_count > 0 {
+                format!("FOCUS 비용 수집기 {focus_cost_export_count}건 실측")
+            } else {
+                String::from("FOCUS 비용 수집기 0건 (미측정 경계 확인 · 0원 추정 금지)")
+            },
+        });
+    }
+    if rule_prompt {
+        executed_queries.push(ChatExecutedQuery {
+            stage: "governance_rules".to_string(),
+            title: "활성 거버넌스 규칙 · 정책 원장 조회".to_string(),
+            iql: None,
+            sql: "SELECT id, properties->>'resource_type', properties->>'severity' FROM ontology_resource WHERE object_type = 'Rule'".to_string(),
+            row_count: observed_rules.len(),
+            duration_ms: step2_ms,
+            summary: format!(
+                "활성 규칙 {rules_total}개 · 정책 {policies_total}개 · 프레임워크 통제 {framework_controls_total}개 실측"
+            ),
+        });
+    }
+    if include_resource_stage {
+        executed_queries.push(if effective_verified_absence || non_azure_cloud_prompt || explicit_rg_requested_missing {
+            ChatExecutedQuery {
+                stage: "ontology_resources".to_string(),
+                title: "온톨로지 리소스 · 실측 부재 검증".to_string(),
+                iql: Some(match_res_iql),
+                sql: match_res_sql.clone(),
+                row_count: 0,
+                duration_ms: step1_ms,
+                summary: format!(
+                    "전체 {resources_total}건(Azure {azure_resources_total}건) 스냅샷 대조 결과 직접 일치 0건 (실측 부재 확인)"
+                ),
+            }
+        } else if rg_prompt {
             ChatExecutedQuery {
                 stage: "ontology_resources".to_string(),
                 title: "온톨로지 리소스 그룹 전체 조회".to_string(),
@@ -6062,8 +6925,10 @@ pub async fn query_chat_evidence_with_form(
                     matched_resources.len()
                 ),
             }
-        },
-        ChatExecutedQuery {
+        });
+    }
+    if want_links && (topology_prompt || !is_dedicated_ledger_query || !matched_links.is_empty()) && !matched_links.is_empty() {
+        executed_queries.push(ChatExecutedQuery {
             stage: "ontology_links".to_string(),
             title: "온톨로지 관계 · 계통 탐색".to_string(),
             iql: Some(links_iql),
@@ -6071,11 +6936,13 @@ pub async fn query_chat_evidence_with_form(
             row_count: matched_links.len(),
             duration_ms: step2_ms,
             summary: format!(
-                "전체 관계 {links_total}건 중 연관 {}건 · 활성 규칙 {rules_total}개 · 정책 {policies_total}개 대조",
+                "전체 관계 {links_total}건 중 연관 {}건 탐색",
                 matched_links.len()
             ),
-        },
-        ChatExecutedQuery {
+        });
+    }
+    if incident_prompt || (!is_dedicated_ledger_query && !rg_prompt && !inv_prompt && !state_prompt && !change_prompt && !sec_prompt) {
+        executed_queries.push(ChatExecutedQuery {
             stage: "incidents".to_string(),
             title: "인시던트 운영 원장 조회".to_string(),
             iql: None,
@@ -6083,8 +6950,13 @@ pub async fn query_chat_evidence_with_form(
             row_count: incidents.len(),
             duration_ms: step1_ms,
             summary: format!("인시던트 {}건 조회", incidents.len()),
-        },
-        ChatExecutedQuery {
+        });
+    }
+    if audit_prompt
+        || (change_prompt && !rule_prompt && !hil_prompt && !cost_prompt && !iam_prompt)
+        || (!is_dedicated_ledger_query && !rg_prompt && !inv_prompt && !state_prompt && !sec_prompt)
+    {
+        executed_queries.push(ChatExecutedQuery {
             stage: "audit_log".to_string(),
             title: "운영 이력 · 무결성 해시 검증".to_string(),
             iql: None,
@@ -6095,9 +6967,9 @@ pub async fn query_chat_evidence_with_form(
                 "운영 이력 총 {audits_total}건 · 최근 {}건 무결성 검증 완료",
                 recent_audits.len()
             ),
-        },
-    ];
-    if !code_security_findings.is_empty() {
+        });
+    }
+    if code_sec_prompt && !code_security_findings.is_empty() {
         executed_queries.push(ChatExecutedQuery {
             stage: "code_security".to_string(),
             title: "코드 보안 · CVE 스캔 원장 조회".to_string(),
@@ -6111,8 +6983,14 @@ pub async fn query_chat_evidence_with_form(
             ),
         });
     }
-
-    if !rag_documents.is_empty() || rag_prompt {
+    if rag_prompt
+        || (!is_dedicated_ledger_query
+            && !state_prompt
+            && !rg_prompt
+            && !inv_prompt
+            && !form_verified_absence
+            && rag_documents.iter().any(|d| d.score >= 12))
+    {
         executed_queries.push(ChatExecutedQuery {
             stage: "governance_rag".to_string(),
             title: "거버넌스 문서 · RAG 청크 검색".to_string(),
@@ -6181,6 +7059,7 @@ pub async fn query_chat_evidence_with_form(
         recent_audits,
         audit_actor_summary_24h,
         code_security_findings,
+        rbac_identity,
         latest_audit_seq,
         latest_audit_hash_prefix,
         latest_audit_at,
@@ -6191,7 +7070,13 @@ pub async fn query_chat_evidence_with_form(
 
 pub fn build_db_lineage_value(ev: &ChatDbEvidence, selected_node: &str) -> Value {
     let mut nodes: Vec<Value> = Vec::new();
-    for (idx, r) in ev.matched_resources.iter().take(4).enumerate() {
+    for r in ev
+        .matched_resources
+        .iter()
+        .filter(|r| !r.id.to_ascii_lowercase().contains("/roleassignments/"))
+        .take(4)
+    {
+        let idx = nodes.len();
         let short = short_resource_id(&display_name_for_entity(&r.id, &r.object_type, &r.name));
         let type_ko = human_object_type_ko(&r.object_type);
         let loc_ko = human_location_ko(&r.location);

@@ -38,17 +38,29 @@ fn alloc_call_has_inner_mul(lower: &str) -> bool {
         let mut rest = lower;
         while let Some(pos) = rest.find(callee) {
             let after = &rest[pos + callee.len()..];
+            let bytes = after.as_bytes();
             let mut depth = 1usize;
-            for ch in after.chars() {
-                match ch {
-                    '(' => depth = depth.saturating_add(1),
-                    ')' => {
+            for (idx, &b) in bytes.iter().enumerate() {
+                match b {
+                    b'(' => depth = depth.saturating_add(1),
+                    b')' => {
                         depth = depth.saturating_sub(1);
                         if depth == 0 {
                             break;
                         }
                     }
-                    '*' => return true,
+                    b'*' => {
+                        // Exclude C pointer casts `(char*)` / `(void *)` and block comments `/* ... */`
+                        let prev = idx.checked_sub(1).and_then(|p| bytes.get(p).copied()).unwrap_or(b' ');
+                        let next_non_ws = bytes[idx + 1..]
+                            .iter()
+                            .copied()
+                            .find(|c| !c.is_ascii_whitespace())
+                            .unwrap_or(b' ');
+                        if prev != b'/' && next_non_ws != b')' && next_non_ws != b'/' && next_non_ws != b'*' {
+                            return true;
+                        }
+                    }
                     _ => {}
                 }
             }

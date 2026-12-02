@@ -1558,7 +1558,7 @@
         }
       };
       updateLiveStatusBadge();
-      liveTimer = trackChatInterval(window.setInterval(updateLiveStatusBadge, 100));
+      liveTimer = trackChatInterval(window.setInterval(updateLiveStatusBadge, 250));
       state.activeLiveTimer = liveTimer;
       try {
         if (!window.fdaiChatEngine || typeof window.fdaiChatEngine.streamTurn !== "function") {

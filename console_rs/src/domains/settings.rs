@@ -22,11 +22,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-use crate::{
-    repos,
-    shell::{finalize_v4_html, html_response},
-    AppState,
-};
+use crate::{repos, AppState};
 
 #[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_SETTINGS;
@@ -93,7 +89,11 @@ fn diagnostic_http_client() -> &'static Client<HttpConnector, Full<Bytes>> {
     DIAG_HTTP_CLIENT.get_or_init(|| {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_millis(200)));
-        Client::builder(TokioExecutor::new()).build(connector)
+        connector.set_nodelay(true);
+        Client::builder(TokioExecutor::new())
+            .pool_max_idle_per_host(16)
+            .pool_idle_timeout(Duration::from_secs(60))
+            .build(connector)
     })
 }
 
@@ -767,7 +767,7 @@ pub fn has_distinct_t2_publishers(primary: &str, secondary: &str) -> bool {
 
 async fn page_settings(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("settings");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "settings",
         "settings-general",
@@ -779,8 +779,9 @@ async fn page_settings(State(state): State<AppState>) -> Response {
             "readableFormWidthPx": 860,
             "labsRoute": "/labs"
         }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 async fn api_settings_overlay(State(state): State<AppState>, headers: HeaderMap) -> Response {

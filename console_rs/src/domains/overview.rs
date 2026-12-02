@@ -26,7 +26,6 @@ use serde_json::{json, Value};
 
 use crate::{
     repos::overview as overview_repo,
-    shell::{finalize_v4_html, html_response},
     upstream::UpstreamOutcome,
     AppState,
 };
@@ -641,7 +640,7 @@ fn value_f64(v: &Value, key: &str) -> Option<f64> {
 
 async fn page_overview(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("overview");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "overview",
         "dashboard",
@@ -650,8 +649,9 @@ async fn page_overview(State(state): State<AppState>) -> Response {
             "panels": PANELS,
             "endpoints": API_ENDPOINTS,
         }),
+        state.stencil_script_tag(),
     );
-    with_security_headers(html_response(html))
+    with_security_headers(crate::shell::html_response_with_stencil_injected(html))
 }
 
 async fn api_overview_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -677,7 +677,30 @@ async fn api_overview_summary(State(state): State<AppState>, headers: HeaderMap)
     let any_measured = sources.iter().any(|(_, o)| is_measured(o));
     if !any_measured {
         if should_fallback_to_db(&state, &sources) {
-            let db_val = overview_repo::fetch_summary(&state.db).await;
+            static SUMMARY_DB_CACHE: std::sync::OnceLock<
+                crate::perf_http::SingleflightTtlCache<u64, Value>,
+            > = std::sync::OnceLock::new();
+            let cache = SUMMARY_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(
+                    std::time::Duration::from_secs(5),
+                    8,
+                )
+            });
+            let db_scope = state.db.cache_scope_key();
+            let db = state.db.clone();
+            let db_val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = overview_repo::fetch_summary(&db).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
             return build_db_envelope(
                 &state,
                 "summary",
@@ -818,7 +841,32 @@ async fn api_overview_dashboard(
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
         if should_fallback_to_db(&state, &sources) {
-            let db_val = overview_repo::fetch_dashboard(&state.db, &subscription, window).await;
+            static DASHBOARD_DB_CACHE: std::sync::OnceLock<
+                crate::perf_http::SingleflightTtlCache<String, Value>,
+            > = std::sync::OnceLock::new();
+            let cache = DASHBOARD_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(
+                    std::time::Duration::from_secs(5),
+                    32,
+                )
+            });
+            let cache_key = format!("{}:{subscription}:{window}", state.db.cache_scope_key());
+            let db = state.db.clone();
+            let sub_owned = subscription.clone();
+            let win_owned = window.to_string();
+            let db_val = match cache
+                .get_or_try_load(cache_key, false, || async move {
+                    let v = overview_repo::fetch_dashboard(&db, &sub_owned, &win_owned).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
             return build_db_envelope(
                 &state,
                 "dashboard",

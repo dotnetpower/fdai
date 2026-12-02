@@ -53,6 +53,7 @@ pub fn evaluate_deser_ssti_xxe_node(
     // 1. Jinja2 SSTI / autoescape=False (CWE-1336)
     if (lower.contains("jinja2.environment(") && compact_low.contains("autoescape=false"))
         || (lower.contains("jinja2.template(") && !lower.contains("sandboxedenvironment") && !lower.contains("jinja2.template(\"") && !lower.contains("jinja2.template('"))
+        || (lower.contains("template(") && lower.contains(".render(") && !lower.contains("render_template(") && !lower.contains("sandboxedenvironment") && !lower.contains("template(\"") && !lower.contains("template('"))
     {
         hits.push(DeserSstiXxeHit::new(
             "fdai-ql/ssti-jinja2-autoescape-off",
@@ -104,15 +105,18 @@ pub fn evaluate_deser_ssti_xxe_node(
         ));
     }
 
-    // 5. Java SnakeYAML Unsafe Constructor Deserialization (CVE-2022-1471 class, CWE-502)
-    if (compact_low.contains("newyaml().load(") || (lower.contains("new yaml()") && lower.contains(".load(")))
-        && !lower.contains("safeconstructor")
+    // 5. Java SnakeYAML & Python PyYAML Unsafe Loader Deserialization (CVE-2020-14343 / CVE-2022-1471, CWE-502)
+    if ((compact_low.contains("newyaml().load(") || (lower.contains("new yaml()") && lower.contains(".load(")))
+        && !lower.contains("safeconstructor"))
+        || (lower.contains("yaml.load(")
+            && (lower.contains("fullloader") || lower.contains("unsafeloader"))
+            && !lower.contains("safeloader"))
     {
         hits.push(DeserSstiXxeHit::new(
             "fdai-ql/deser-snakeyaml-unsafe-constructor",
             "CWE-502",
-            "DESER-JVM",
-            "SnakeYAML Yaml.load() without SafeConstructor allows arbitrary Java gadget instantiation",
+            "DESER-YAML",
+            "Unsafe YAML loader (PyYAML FullLoader/UnsafeLoader or SnakeYAML without SafeConstructor) allows arbitrary object instantiation",
             "error",
         ));
     }

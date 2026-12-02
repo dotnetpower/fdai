@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 
 use crate::{
     repos::labs as labs_repo,
-    shell::{finalize_v4_html, html_response},
     upstream::UpstreamOutcome,
     AppState,
 };
@@ -428,7 +427,7 @@ where
 
 async fn page_labs(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("labs");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "labs",
         "labs",
@@ -440,8 +439,9 @@ async fn page_labs(State(state): State<AppState>) -> Response {
             "schemaVersion": SCHEMA_VERSION,
             "apiBase": "/api/v4/labs"
         }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 fn merge_db_enrichment(payload: &mut Value, db_val: &Value) {

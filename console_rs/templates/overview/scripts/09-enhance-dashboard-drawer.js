@@ -575,7 +575,8 @@
               : (matchedObs.raw_vertical === "change_safety" || matchedObs.raw_vertical === "change-safety")
                 ? "변경 안전 (Change Safety)"
                 : "운영 일반";
-            const sInc = drSection("인시던트 핵심 상태", matchedObs.status || "관측 중");
+            /* The status is shown once, in the "진행 상태" fact below; the section head does not repeat it. */
+            const sInc = drSection("인시던트 핵심 상태");
             sInc.appendChild(drStatGrid([
               ["운영 영역", vertKo],
               ["심각도", ovHumanize.severity(matchedObs.raw_severity || "medium")],

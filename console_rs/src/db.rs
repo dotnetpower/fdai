@@ -4,14 +4,13 @@
 
 use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgQueryResult, PgWireClient};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::Semaphore;
 
 const MAX_CONCURRENT_PG_QUERIES: usize = 16;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(8);
-
-const STATEMENT_TIMEOUT_MS: u64 = 8_000;
 
 /// Rejects multi-statement SQL injections and non-read-only leading statements before
 /// dispatching to `BEGIN TRANSACTION READ ONLY`. Allows a single trailing semicolon and
@@ -65,13 +64,68 @@ pub struct DbHealthSnapshot {
     pub last_error_code: Option<String>,
 }
 
+struct DbHealthAtomic {
+    configured: bool,
+    // 0 = None, 1 = Some(false), 2 = Some(true)
+    reachable: AtomicU8,
+    // 0 = None, >0 = Some(epoch_s)
+    last_observed_epoch_s: AtomicU64,
+    // 0 = None, 1 = pg_query_failed, 2 = pg_query_timeout
+    last_error_code: AtomicU8,
+}
+
+impl DbHealthAtomic {
+    fn new(configured: bool) -> Self {
+        Self {
+            configured,
+            reachable: AtomicU8::new(0),
+            last_observed_epoch_s: AtomicU64::new(0),
+            last_error_code: AtomicU8::new(0),
+        }
+    }
+
+    fn record_ok(&self, ts: u64) {
+        self.reachable.store(2, Ordering::Relaxed);
+        self.last_observed_epoch_s.store(ts, Ordering::Relaxed);
+        self.last_error_code.store(0, Ordering::Relaxed);
+    }
+
+    fn record_err(&self, ts: u64, is_timeout: bool) {
+        self.reachable.store(1, Ordering::Relaxed);
+        self.last_observed_epoch_s.store(ts, Ordering::Relaxed);
+        self.last_error_code
+            .store(if is_timeout { 2 } else { 1 }, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> DbHealthSnapshot {
+        let reachable = match self.reachable.load(Ordering::Relaxed) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        };
+        let ts = self.last_observed_epoch_s.load(Ordering::Relaxed);
+        let last_observed_epoch_s = if ts == 0 { None } else { Some(ts) };
+        let last_error_code = match self.last_error_code.load(Ordering::Relaxed) {
+            1 => Some(String::from("pg_query_failed")),
+            2 => Some(String::from("pg_query_timeout")),
+            _ => None,
+        };
+        DbHealthSnapshot {
+            configured: self.configured,
+            reachable,
+            last_observed_epoch_s,
+            last_error_code,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DbHandle {
     cfg: Option<PgConnectionConfig>,
     allow_mutations: bool,
     allow_settings_writes: bool,
     sem: Arc<Semaphore>,
-    health: Arc<RwLock<DbHealthSnapshot>>,
+    health: Arc<DbHealthAtomic>,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -142,12 +196,7 @@ impl DbHandle {
             allow_mutations,
             allow_settings_writes: allow_mutations,
             sem: Arc::new(Semaphore::new(MAX_CONCURRENT_PG_QUERIES)),
-            health: Arc::new(RwLock::new(DbHealthSnapshot {
-                configured,
-                reachable: None,
-                last_observed_epoch_s: None,
-                last_error_code: None,
-            })),
+            health: Arc::new(DbHealthAtomic::new(configured)),
         }
     }
 
@@ -173,6 +222,32 @@ impl DbHandle {
         self.cfg.is_some()
     }
 
+    /// Deterministic non-secret fingerprint of the configured PostgreSQL target
+    /// (`host:port/database@user`) so in-process TTL caches never leak across
+    /// different DB endpoints (or between live and unreachable test handles).
+    #[must_use]
+    pub fn cache_scope_key(&self) -> u64 {
+        let Some(cfg) = self.cfg.as_ref() else {
+            return 0;
+        };
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for part in [
+            cfg.host.as_bytes(),
+            b":",
+            cfg.port.to_string().as_bytes(),
+            b"/",
+            cfg.database.as_bytes(),
+            b"@",
+            cfg.user.as_bytes(),
+        ] {
+            for &b in part {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+
     #[must_use]
     pub fn mutations_allowed(&self) -> bool {
         self.allow_mutations && self.cfg.is_some()
@@ -184,7 +259,7 @@ impl DbHandle {
     }
 
     pub async fn health_snapshot(&self) -> DbHealthSnapshot {
-        self.health.read().await.clone()
+        self.health.snapshot()
     }
 
     pub async fn query_readonly(&self, sql: &str) -> Result<PgQueryResult, String> {
@@ -197,74 +272,27 @@ impl DbHandle {
             .acquire()
             .await
             .map_err(|_| String::from("db_semaphore_closed"))?;
-        let guarded = format!(
-            "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT_MS}ms'; {safe_sql}; COMMIT;"
-        );
+        let guarded = format!("BEGIN TRANSACTION READ ONLY; {safe_sql}; COMMIT;");
         let run = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &guarded)).await;
         let ts = now_epoch_s();
         match run {
             Ok(Ok(res)) => {
-                let mut st = self.health.write().await;
-                st.reachable = Some(true);
-                st.last_observed_epoch_s = Some(ts);
-                st.last_error_code = None;
+                self.health.record_ok(ts);
                 Ok(res)
             }
             Ok(Err(_)) => {
-                let mut st = self.health.write().await;
-                st.reachable = Some(false);
-                st.last_observed_epoch_s = Some(ts);
-                st.last_error_code = Some(String::from("pg_query_failed"));
+                self.health.record_err(ts, false);
                 Err(String::from("pg_query_failed"))
             }
             Err(_) => {
-                let mut st = self.health.write().await;
-                st.reachable = Some(false);
-                st.last_observed_epoch_s = Some(ts);
-                st.last_error_code = Some(String::from("pg_query_timeout"));
+                self.health.record_err(ts, true);
                 Err(String::from("pg_query_timeout"))
             }
         }
     }
 
     pub async fn query_single_readonly(&self, sql: &str) -> Result<PgQueryResult, String> {
-        let safe_sql = reject_unsafe_readonly_sql(sql)?;
-        let Some(cfg) = self.cfg.as_ref() else {
-            return Err(String::from("db_unconfigured"));
-        };
-        let _permit = self
-            .sem
-            .acquire()
-            .await
-            .map_err(|_| String::from("db_semaphore_closed"))?;
-        let guarded = format!(
-            "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT_MS}ms'; {safe_sql}; COMMIT;"
-        );
-        let run = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &guarded)).await;
-        let ts = now_epoch_s();
-        match run {
-            Ok(Ok(res)) => {
-                let mut st = self.health.write().await;
-                st.reachable = Some(true);
-                st.last_observed_epoch_s = Some(ts);
-                st.last_error_code = None;
-                Ok(res)
-            }
-            Ok(Err(_)) => {
-                let mut st = self.health.write().await;
-                st.reachable = Some(false);
-                st.last_observed_epoch_s = Some(ts);
-                st.last_error_code = Some(String::from("pg_query_failed"));
-                Err(String::from("pg_query_failed"))
-            }
-            Err(_) => {
-                let mut st = self.health.write().await;
-                st.reachable = Some(false);
-                st.last_observed_epoch_s = Some(ts);
-                st.last_error_code = Some(String::from("pg_query_timeout"));
-                Err(String::from("pg_query_timeout"))
-            }
-        }
+        self.query_readonly(sql).await
     }
 
     pub async fn execute_audited_kv_mutation(

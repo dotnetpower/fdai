@@ -525,8 +525,8 @@ pub fn discover_chained_attack_paths_with_calibration(
             if attack_paths.len() + found_for_sig.len() >= MAX_TOTAL_ATTACK_PATHS {
                 break;
             }
-            let mut queue: VecDeque<(Vec<String>, Vec<String>, Vec<String>, Vec<String>)> =
-                VecDeque::new();
+            type AttackBfsEntry = (Vec<String>, Vec<String>, Vec<String>, Vec<String>);
+            let mut queue: VecDeque<AttackBfsEntry> = VecDeque::new();
             let mut init_inhibited = Vec::new();
             let mut init_uncertain = Vec::new();
             match anchor.waf_protected {

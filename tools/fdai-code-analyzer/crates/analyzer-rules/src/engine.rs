@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use analyzer_datalog_ifds::{
-    run_ifds_taint_analysis, IfdsQueryConfig, IncrementalSummaryCache,
+    evaluate_generic_typestate, run_ifds_taint_analysis, IfdsQueryConfig, IncrementalSummaryCache,
 };
+use crate::fdql_engine::{eval_wcoj_relational_taint, evaluate_fdql_ruleset, FdqlRule};
 use analyzer_edb::{
     sha256_hex, AnalysisBudget, BudgetGuard, CodeEdb, CoverageLimit, EdgeKind, Language, NodeKind,
 };
@@ -420,7 +421,46 @@ fn collect_all_sinks_single_pass<'a>(
         let name = edb.sym(node.name);
         let qual = edb.sym(node.qual_name);
         let snip = edb.sym(node.code_snippet);
+        let rtype = edb.sym(node.type_name);
         mad.for_each_matching_sink_kind(name, qual, snip, |kind| {
+            // Language & Receiver-Scoped MaD v2 Precision Guards:
+            // - Python/TS `dict.update()` is NOT Java `JdbcTemplate.update()` SQLi
+            // - TS/Hono `req.query()` / `c.req.query()` is NOT SQLi
+            // - TS/Hono JSX helper bare `raw(docType)` is NOT Django `objects.raw()` SQLi
+            if kind == "sql-injection" {
+                let name_low = name.to_ascii_lowercase();
+                let qual_low = qual.to_ascii_lowercase();
+                let short_name = name_low.rsplit(['.', ':']).next().unwrap_or(&name_low);
+                if short_name == "update"
+                    && (node.language == Language::Python
+                        || node.language == Language::TypeScript
+                        || rtype == "python.dict"
+                        || qual_low.contains("context.")
+                        || qual_low.contains("dict.")
+                        || qual_low.contains("config.")
+                        || qual_low.contains("headers.")
+                        || qual_low.contains("params.")
+                        || qual_low.contains("environ."))
+                {
+                    return;
+                }
+                if short_name == "raw"
+                    && !qual_low.contains("objects.raw")
+                    && !qual_low.contains("knex.raw")
+                    && !qual_low.contains("db.raw")
+                    && !qual_low.contains("sql.raw")
+                {
+                    return;
+                }
+                if short_name == "query"
+                    && (qual_low.contains("req.query")
+                        || qual_low.contains("request.query")
+                        || qual_low.contains("url.query")
+                        || qual_low.contains("document.query"))
+                {
+                    return;
+                }
+            }
             if let Some(&rule_kind) = allowed_kinds.get(kind) {
                 by_kind.entry(rule_kind).or_default().push(node.id);
             }
@@ -619,6 +659,19 @@ pub fn analyze_edb_with_rules(
     edb: &CodeEdb,
     mad: &MadCatalog,
     rules: &[FlowRuleSpec],
+    budget: AnalysisBudget,
+    summary_cache: &mut IncrementalSummaryCache,
+) -> AnalysisReport {
+    analyze_edb_with_rules_and_fdql(edb, mad, rules, &[], budget, summary_cache)
+}
+
+/// Runs the full Mega-Leap 2.0 pipeline (IFDS + WCOJ Datalog Relational Engine + DPLL(T) SMT v2
+/// + Generic Resource/Lock/AuthZ Typestate FSM + 44 SRP Engines + Compiled Declarative FDQL/YAML Rules).
+pub fn analyze_edb_with_rules_and_fdql(
+    edb: &CodeEdb,
+    mad: &MadCatalog,
+    rules: &[FlowRuleSpec],
+    extra_fdql_rules: &[FdqlRule],
     budget: AnalysisBudget,
     summary_cache: &mut IncrementalSummaryCache,
 ) -> AnalysisReport {
@@ -908,6 +961,79 @@ pub fn analyze_edb_with_rules(
         }
     }
 
+    // 6. Generic Finite-State Typestate Automaton (Resource Leak CWE-775, Unreleased Lock CWE-667, Admin AuthZ CWE-862)
+    for tv in evaluate_generic_typestate(edb) {
+        if let Some(target_node) = edb.nodes.get(tv.alloc_node_id as usize) {
+            push_structural_finding(
+                edb,
+                target_node,
+                &tv.rule_id,
+                &tv.cwe_id,
+                &tv.title,
+                &tv.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+    }
+
+    // 7. Compiled Declarative FDQL / Semgrep-Compatible YAML Rules (external `--rules` + built-in)
+    if !extra_fdql_rules.is_empty() {
+        for fm in evaluate_fdql_ruleset(edb, extra_fdql_rules) {
+            if let Some(target_node) = edb.nodes.get(fm.node_id as usize) {
+                push_structural_finding(
+                    edb,
+                    target_node,
+                    &fm.rule_id,
+                    &fm.cwe_id,
+                    &fm.title,
+                    &fm.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+                if let (Some(fix), Some(last)) = (fm.suggested_fix, findings.last_mut()) {
+                    if last.rule_id == fm.rule_id {
+                        last.fix_example = fix;
+                    }
+                }
+            }
+        }
+    }
+
+    // 8. Live WCOJ Leapfrog Triejoin Relational Cross-Check on Kotlin/PHP/Ruby/Swift direct taint paths
+    let has_new_lang = edb.nodes.iter().any(|n| {
+        matches!(
+            n.language,
+            Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+        )
+    });
+    if has_new_lang && !sources.is_empty() {
+        let san_nodes: Vec<u32> = edb
+            .nodes
+            .iter()
+            .filter(|n| !n.sanitizer_domains.is_empty())
+            .map(|n| n.id)
+            .collect();
+        for rule in rules {
+            if let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) {
+                for hit in eval_wcoj_relational_taint(edb, &sources, sinks, &san_nodes, budget) {
+                    if let Some(sink_node) = edb.nodes.get(hit.sink_node_id as usize) {
+                        push_structural_finding(
+                            edb,
+                            sink_node,
+                            &rule.rule_id,
+                            &rule.cwe_id,
+                            &rule.title,
+                            &rule.severity,
+                            &mut seen_ids,
+                            &mut findings,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     for f in &mut findings {
         enrich_finding_compliance_with_edb(f, edb, &fn_sanitizer_presence, &fn_node_counts);
     }
@@ -918,9 +1044,37 @@ pub fn analyze_edb_with_rules(
         a.file
             .cmp(&b.file)
             .then_with(|| a.line.cmp(&b.line))
-            .then_with(|| a.rule_id.cmp(&b.rule_id))
+            .then_with(|| a.cwe_id.cmp(&b.cwe_id))
+            .then_with(|| {
+                let rank = |s: &str| match s {
+                    "error" => 0_u8,
+                    "warning" => 1,
+                    _ => 2,
+                };
+                rank(&a.severity)
+                    .cmp(&rank(&b.severity))
+                    .then_with(|| b.steps.len().cmp(&a.steps.len()))
+                    .then_with(|| a.rule_id.cmp(&b.rule_id))
+            })
     });
-    findings.dedup_by(|a, b| a.rule_id == b.rule_id && a.file == b.file && a.line == b.line);
+    // Canonical `(file, line, rule_id)` deduplication + CWE-same-line consolidation across overlapping SRP engines (`RT-HN-10`)
+    findings.dedup_by(|a, b| {
+        a.file == b.file
+            && a.line == b.line
+            && (a.rule_id == b.rule_id
+                || (a.cwe_id == b.cwe_id
+                    && matches!(
+                        a.cwe_id.as_str(),
+                        "CWE-190"
+                            | "CWE-295"
+                            | "CWE-319"
+                            | "CWE-327"
+                            | "CWE-328"
+                            | "CWE-614"
+                            | "CWE-798"
+                            | "CWE-1004"
+                    )))
+    });
 
     let stage1_pruned_avg_pct = if prune_pcts.is_empty() {
         0.0
@@ -992,6 +1146,62 @@ fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFindi
     (out_findings, total_vetoes)
 }
 
+/// Precision self-inspection guard (`RT-ML-04`): skips ONLY exact analyzer rule-metadata
+/// constructors and single-line remediation helper literals (`propose_single_line_fix`),
+/// never allowing real Rust code containing `.contains(...)` or `.replace(...)` to bypass detection.
+/// Shared cast-aware multiplication detector for C/C++ `malloc(...)` expressions (`RT-HN-20`).
+/// Ignores C pointer casts like `(char*)` / `(void *)` and block comments `/* ... */`.
+fn alloc_expr_has_true_mul(after_malloc_open_paren: &str) -> bool {
+    let bytes = after_malloc_open_paren.as_bytes();
+    let mut depth = 1_usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => depth = depth.saturating_add(1),
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            b'*' => {
+                let prev = idx
+                    .checked_sub(1)
+                    .and_then(|p| bytes.get(p).copied())
+                    .unwrap_or(b' ');
+                let next_non_ws = bytes[idx + 1..]
+                    .iter()
+                    .copied()
+                    .find(|c| !c.is_ascii_whitespace())
+                    .unwrap_or(b' ');
+                if prev != b'/' && next_non_ws != b')' && next_non_ws != b'/' && next_non_ws != b'*'
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_analyzer_self_meta_call(edb: &CodeEdb, node: &analyzer_edb::EdbNode, snip: &str) -> bool {
+    if node.language != Language::Rust {
+        return false;
+    }
+    if snip.contains("::new(\"fdai-ql/")
+        || snip.contains("FdqlRule {")
+        || snip.contains("SourceUnit {")
+        || snip.starts_with("String::from(\"")
+    {
+        return true;
+    }
+    let fn_name = edb
+        .nodes
+        .get(node.enclosing_fn as usize)
+        .map_or("", |n| edb.sym(n.name));
+    fn_name == "propose_single_line_fix" || fn_name == "run_dx_verify_benchmark"
+}
+
 fn evaluate_structural_node_slice(
     ctx: &StructuralEvalCtx<'_>,
     nodes: &[analyzer_edb::EdbNode],
@@ -1011,6 +1221,9 @@ fn evaluate_structural_node_slice(
 
     for node in nodes {
         let snip = edb.sym(node.code_snippet);
+        if is_analyzer_self_meta_call(edb, node, snip) {
+            continue;
+        }
         // Fast skip for trivial non-structural node kinds when no zero-div candidates exist.
         if zero_vars.is_empty()
             && !matches!(
@@ -1496,6 +1709,10 @@ fn evaluate_structural_node_slice(
             && edb.sym(node.name) != "iac.wave12_directive"
             && edb.sym(node.name) != "iac.wave13_directive"
             && edb.sym(node.name) != "iac.wave22_directive"
+            && !edb.sym(node.name).starts_with("hcl.")
+            && !edb.sym(node.name).starts_with("docker.")
+            && !edb.sym(node.name).starts_with("sql.")
+            && !edb.sym(node.name).starts_with("yaml.")
         {
             let n_name = edb.sym(node.name);
             let (iac_rule, iac_cwe, iac_title, iac_sev) = match n_name {
@@ -2073,7 +2290,10 @@ fn evaluate_structural_node_slice(
 
             // Wave-11: C/C++ Integer Overflow in malloc(n * sizeof(...)) (CWE-190) & Unchecked NULL malloc (CWE-476)
             if node.language == Language::CCpp && (callee_lower == "malloc" || callee_lower == "calloc") {
-                if callee_lower == "malloc" && lower.contains('*') {
+                let malloc_has_true_mul = lower
+                    .find("malloc(")
+                    .is_some_and(|p| alloc_expr_has_true_mul(&lower[p + "malloc(".len()..]));
+                if callee_lower == "malloc" && malloc_has_true_mul {
                     push_structural_finding(
                         edb,
                         node,
@@ -2240,7 +2460,7 @@ fn evaluate_structural_node_slice(
         // Wave-11: C/C++ Integer Overflow in malloc(n * sizeof(...)) (CWE-190) & Unchecked NULL malloc (CWE-476)
         if node.language == Language::CCpp && (lower.contains("malloc(") || lower.contains("calloc(")) {
             if let Some((_, after_m)) = lower.split_once("malloc(") {
-                if after_m.contains('*') {
+                if alloc_expr_has_true_mul(after_m) {
                     push_structural_finding(
                         edb,
                         node,

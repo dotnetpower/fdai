@@ -24,7 +24,6 @@ use tokio::sync::Semaphore;
 use crate::{
     repos::code_security_enterprise as cs_ent,
     repos::operations as ops_repo,
-    shell::{finalize_v4_html, html_response},
     upstream::UpstreamOutcome,
     AppState, SseLeaseDropGuard,
 };
@@ -142,6 +141,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/operations/code-security/framework-scorecard",
             get(api_cs_framework_scorecard),
+        )
+        .route(
+            "/api/v4/operations/code-security/attack-paths",
+            get(api_cs_attack_paths),
         )
         .route(
             "/api/v4/operations/code-security/compliance-summary",
@@ -594,7 +597,7 @@ fn aggregate_upstream_response(
 
 async fn page_operations(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("operations");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "operations",
         "live",
@@ -603,15 +606,36 @@ async fn page_operations(State(state): State<AppState>) -> Response {
             "panels": PANELS,
             "endpoints": API_ENDPOINTS
         }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 async fn api_operations_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    static OPS_SUMMARY_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
+        OnceLock::new();
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_summary(&state.db).await)
+            let cache = OPS_SUMMARY_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(5), 8)
+            });
+            let db_scope = state.db.cache_scope_key();
+            let db = state.db.clone();
+            let val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = ops_repo::fetch_summary(&db).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
+            Some(val)
         } else {
             None
         }
@@ -920,9 +944,29 @@ async fn build_live_stream_payload(
     seq: u64,
     event_kind: &'static str,
 ) -> Value {
+    static OPS_LIVE_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
+        OnceLock::new();
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_live_stream_snapshot(&state.db).await)
+            let cache = OPS_LIVE_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(4), 8)
+            });
+            let db_scope = state.db.cache_scope_key();
+            let db = state.db.clone();
+            let val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = ops_repo::fetch_live_stream_snapshot(&db).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
+            Some(val)
         } else {
             None
         }
@@ -2558,6 +2602,18 @@ async fn api_cs_framework_scorecard() -> Response {
             "panel": "code-security",
             "observed_unix_ms": now_unix_ms(),
             "data": cs_ent::security_framework_scorecard_json()
+        }),
+    )
+}
+
+async fn api_cs_attack_paths() -> Response {
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "observed_unix_ms": now_unix_ms(),
+            "data": cs_ent::code_to_cloud_attack_paths_json()
         }),
     )
 }

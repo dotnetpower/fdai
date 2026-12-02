@@ -457,9 +457,257 @@ pub fn evaluate_dependency_reachability(
     }
 }
 
+/// Function-level call-graph reachability proof linking a vulnerable package CVE to an
+/// actual invoked vulnerable symbol in application source code (`CodeEdb`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FunctionReachabilityProof {
+    pub tier: String,
+    pub matched_symbols: Vec<String>,
+    pub noise_suppressed: bool,
+}
+
+/// Canonical high-risk vulnerable symbol table per package (used when OSV advisory omits
+/// `ecosystem_specific.imports` or for offline function-level reachability proofs).
+#[must_use]
+pub fn known_vulnerable_symbols_for_package(pkg_norm: &str) -> &'static [&'static str] {
+    match pkg_norm {
+        "pyyaml" | "yaml" => &["yaml.load", "unsafe_load", "full_load"],
+        "lodash" => &["merge", "defaultsdeep", "template", "set", "zipobjectdeep"],
+        "jackson-databind" => &["enabledefaulttyping", "activateDefaultTyping", "readvalue"],
+        "fastjson" => &["parseobject", "parse"],
+        "log4j-core" => &["lookup", "error", "info", "warn"],
+        "pyjwt" | "jsonwebtoken" => &["decode", "verify"],
+        "jinja2" => &["template", "from_string"],
+        "pillow" => &["image.open", "load"],
+        "urllib3" | "requests" => &["poolmanager", "urlopen", "request", "get", "post"],
+        "axios" => &["get", "post", "request"],
+        "tar" | "tarfile" => &["extractall", "extract"],
+        "lxml" | "xml2js" => &["parse", "fromstring", "parsestring"],
+        "express" => &["static", "redirect", "sendfile"],
+        "openssl" => &["ssl_ctx", "evp_decrypt", "x509_verify"],
+        _ => &[],
+    }
+}
+
+/// Evaluates function-level reachability by intersecting an advisory's vulnerable symbols
+/// against the set of functions/methods actually invoked in `CodeEdb`.
+#[must_use]
+pub fn evaluate_function_level_reachability(
+    dep_norm_name: &str,
+    advisory_symbols: &[String],
+    invoked_callees: &BTreeSet<String>,
+    import_status: CodeReachabilityStatus,
+) -> FunctionReachabilityProof {
+    if import_status == CodeReachabilityStatus::DirectUnused
+        || import_status == CodeReachabilityStatus::TransitiveOnly
+    {
+        return FunctionReachabilityProof {
+            tier: import_status.as_str().to_owned(),
+            matched_symbols: Vec::new(),
+            noise_suppressed: true,
+        };
+    }
+
+    let mut targets: Vec<String> = advisory_symbols
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    if targets.is_empty() {
+        targets.extend(
+            known_vulnerable_symbols_for_package(dep_norm_name)
+                .iter()
+                .map(|s| s.to_ascii_lowercase()),
+        );
+    }
+
+    let mut matched = Vec::new();
+    for callee in invoked_callees {
+        let cl = callee.to_ascii_lowercase();
+        let short = cl.rsplit(['.', ':']).next().unwrap_or(&cl);
+        for t in &targets {
+            if (cl == *t
+                || cl.ends_with(&format!(".{t}"))
+                || short == t.rsplit('.').next().unwrap_or(t))
+                && !matched.contains(callee)
+            {
+                matched.push(callee.clone());
+            }
+        }
+    }
+
+    if !matched.is_empty() {
+        FunctionReachabilityProof {
+            tier: String::from("function_reachable"),
+            matched_symbols: matched,
+            noise_suppressed: false,
+        }
+    } else if !targets.is_empty() {
+        FunctionReachabilityProof {
+            tier: String::from("import_only_uncalled_symbol"),
+            matched_symbols: Vec::new(),
+            noise_suppressed: true,
+        }
+    } else {
+        FunctionReachabilityProof {
+            tier: String::from("import_reachable"),
+            matched_symbols: Vec::new(),
+            noise_suppressed: false,
+        }
+    }
+}
+
+/// Transitive call-graph reachability proof from application entrypoints (HTTP routes / `main`)
+/// through interprocedural `Call` edges to a vulnerable third-party library symbol.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TransitiveCallGraphReachability {
+    pub reachable_from_entrypoint: bool,
+    pub call_chain: Vec<String>,
+    pub hops: usize,
+}
+
+/// Runs bounded BFS from `entrypoints` over interprocedural `call_graph` edges (`fn_name -> callees`)
+/// to prove whether any vulnerable symbol of `dep_norm_name` is transitively reachable from an entrypoint.
+#[must_use]
+pub fn evaluate_transitive_callgraph_reachability(
+    entrypoints: &[String],
+    call_graph: &BTreeMap<String, Vec<String>>,
+    dep_norm_name: &str,
+    advisory_symbols: &[String],
+) -> TransitiveCallGraphReachability {
+    let mut targets: Vec<String> = advisory_symbols
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    if targets.is_empty() {
+        targets.extend(
+            known_vulnerable_symbols_for_package(dep_norm_name)
+                .iter()
+                .map(|s| s.to_ascii_lowercase()),
+        );
+    }
+    if targets.is_empty() || entrypoints.is_empty() {
+        return TransitiveCallGraphReachability::default();
+    }
+
+    let is_target = |callee: &str| -> bool {
+        let cl = callee.to_ascii_lowercase();
+        let short = cl.rsplit(['.', ':']).next().unwrap_or(&cl);
+        targets.iter().any(|t| {
+            cl == *t || cl.ends_with(&format!(".{t}")) || short == t.rsplit('.').next().unwrap_or(t)
+        })
+    };
+
+    const MAX_BFS_VISITED: usize = 4_096;
+    let mut queue: std::collections::VecDeque<Vec<String>> = std::collections::VecDeque::new();
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    for ep in entrypoints {
+        if visited.len() < MAX_BFS_VISITED && visited.insert(ep.clone()) {
+            queue.push_back(vec![ep.clone()]);
+        }
+    }
+
+    while let Some(path) = queue.pop_front() {
+        if path.len() > 8 || visited.len() >= MAX_BFS_VISITED {
+            continue;
+        }
+        let Some(curr) = path.last() else {
+            continue;
+        };
+        if let Some(callees) = call_graph.get(curr) {
+            for callee in callees {
+                if is_target(callee) {
+                    let mut full = path.clone();
+                    full.push(callee.clone());
+                    let hops = full.len().saturating_sub(1);
+                    return TransitiveCallGraphReachability {
+                        reachable_from_entrypoint: true,
+                        call_chain: full,
+                        hops,
+                    };
+                }
+                if visited.insert(callee.clone()) {
+                    let mut next = path.clone();
+                    next.push(callee.clone());
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+
+    TransitiveCallGraphReachability::default()
+}
+
+/// Computes a bounded `[0.0, 100.0]` composite exploitability priority score combining
+/// CVSS severity (`0..=10`), EPSS probability (`0..=1`), CISA KEV presence, and
+/// Function-Level Call-Graph Reachability tier so P0 triage drops unreachable SCA noise.
+#[must_use]
+pub fn compute_composite_exploit_risk_score(
+    cvss_score: f64,
+    epss_prob: f64,
+    in_cisa_kev: bool,
+    reachability_tier: &str,
+) -> f64 {
+    let base = (cvss_score.clamp(0.0, 10.0) / 10.0) * 55.0;
+    let epss_pts = epss_prob.clamp(0.0, 1.0) * 25.0;
+    let kev_pts = if in_cisa_kev { 20.0 } else { 0.0 };
+    let reach_mult = match reachability_tier {
+        "function_reachable" => 1.0,
+        "import_reachable" => 0.75,
+        "import_only_uncalled_symbol" => 0.30,
+        "direct_unused" => 0.20,
+        _ => 0.15,
+    };
+    (((base + epss_pts + kev_pts) * reach_mult).clamp(0.0, 100.0) * 100.0).round() / 100.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_level_reachability_and_epss_kev_composite_risk_suppress_noise() {
+        let mut invoked = BTreeSet::new();
+        invoked.insert(String::from("yaml.load"));
+        let p_hit = evaluate_function_level_reachability(
+            "pyyaml",
+            &[],
+            &invoked,
+            CodeReachabilityStatus::Reachable,
+        );
+        assert_eq!(p_hit.tier, "function_reachable");
+        assert!(!p_hit.noise_suppressed);
+        assert_eq!(p_hit.matched_symbols, vec![String::from("yaml.load")]);
+
+        let mut safe_invoked = BTreeSet::new();
+        safe_invoked.insert(String::from("yaml.safe_load"));
+        let p_miss = evaluate_function_level_reachability(
+            "pyyaml",
+            &[],
+            &safe_invoked,
+            CodeReachabilityStatus::Reachable,
+        );
+        assert_eq!(p_miss.tier, "import_only_uncalled_symbol");
+        assert!(p_miss.noise_suppressed);
+
+        let risk_kev_fn = compute_composite_exploit_risk_score(9.8, 0.92, true, "function_reachable");
+        let risk_trans = compute_composite_exploit_risk_score(9.8, 0.92, true, "transitive_only");
+        assert!(risk_kev_fn >= 95.0);
+        assert!(risk_trans < 20.0);
+
+        // Transitive entrypoint -> helper -> yaml.load BFS proof
+        let mut cg: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        cg.insert(String::from("app::upload_handler"), vec![String::from("cfg::parse_doc")]);
+        cg.insert(String::from("cfg::parse_doc"), vec![String::from("yaml.load")]);
+        let tr = evaluate_transitive_callgraph_reachability(
+            &[String::from("app::upload_handler")],
+            &cg,
+            "pyyaml",
+            &[],
+        );
+        assert!(tr.reachable_from_entrypoint);
+        assert_eq!(tr.hops, 2);
+        assert_eq!(tr.call_chain, vec!["app::upload_handler", "cfg::parse_doc", "yaml.load"]);
+    }
 
     #[test]
     fn resolves_python_pillow_to_pil_and_rust_hyphen_crate_imports() {

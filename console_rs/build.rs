@@ -269,8 +269,13 @@ fn assemble_entry(templates_root: &Path, rel: &str, depth: usize) -> Result<Stri
 }
 
 fn assemble_all_templates() {
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let manifest_dir = PathBuf::from(
+        env::var("CARGO_MANIFEST_DIR")
+            .unwrap_or_else(|_| fail_build("CARGO_MANIFEST_DIR is not set")),
+    );
+    let out_dir = PathBuf::from(
+        env::var("OUT_DIR").unwrap_or_else(|_| fail_build("OUT_DIR is not set")),
+    );
     let templates_root = manifest_dir.join("templates");
 
     println!("cargo:rerun-if-changed=build.rs");

@@ -3,10 +3,7 @@
 use axum::{extract::State, response::Response, routing::get, Router};
 use serde_json::json;
 
-use crate::{
-    shell::{finalize_v4_html, html_response},
-    AppState,
-};
+use crate::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -16,28 +13,30 @@ pub fn router() -> Router<AppState> {
 
 async fn page_components(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("components");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "components",
         "components",
         &state.operator_url,
         json!({ "catalog": true }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 /// Serves the v2 editorial component studio. The v1 catalog stays untouched at `/components`
 /// so both versions can be compared side by side.
 async fn page_components_v2(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("components_v2");
-    let html = finalize_v4_html(
+    let html = crate::shell::finalize_v4_html_with_stencil(
         &tpl,
         "components",
         "components-v2",
         &state.operator_url,
         json!({ "catalog": true, "catalogVersion": 2 }),
+        state.stencil_script_tag(),
     );
-    html_response(html)
+    crate::shell::html_response_with_stencil_injected(html)
 }
 
 #[cfg(test)]

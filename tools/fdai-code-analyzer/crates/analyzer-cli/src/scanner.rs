@@ -168,6 +168,8 @@ pub fn is_test_or_example_path(rel_path: &str) -> bool {
             "tests"
                 | "test"
                 | "__tests__"
+                | "runtime-tests"
+                | "tower-test"
                 | "spec"
                 | "fixtures"
                 | "examples"
@@ -180,13 +182,18 @@ pub fn is_test_or_example_path(rel_path: &str) -> bool {
         return true;
     }
     let fname = segs.last().copied().unwrap_or("");
-    fname.starts_with("test_")
+    fname == "test.c"
+        || fname.starts_with("test_")
         || fname.ends_with("_test.go")
         || fname.ends_with("_test.rs")
+        || fname.ends_with("_mock.rs")
         || fname.ends_with("_test.py")
         || fname.ends_with(".test.ts")
+        || fname.ends_with(".test.tsx")
         || fname.ends_with(".test.js")
+        || fname.ends_with(".test.jsx")
         || fname.ends_with(".spec.ts")
+        || fname.ends_with(".spec.tsx")
         || fname.ends_with(".spec.js")
 }
 
