@@ -147,6 +147,18 @@ pub fn propose_single_line_fix(rule_id: &str, line: &str) -> Option<String> {
                 .replace("createHash(\"sha1\")", "createHash(\"sha256\")"),
         );
     }
+    if line.contains("yaml.unsafe_load(") {
+        return Some(line.replace("yaml.unsafe_load(", "yaml.safe_load("));
+    }
+    if line.contains("pickle.loads(") {
+        return Some(line.replace("pickle.loads(", "json.loads("));
+    }
+    if line.contains("md5.New()") {
+        return Some(line.replace("md5.New()", "sha256.New()"));
+    }
+    if line.contains("sha1.New()") {
+        return Some(line.replace("sha1.New()", "sha256.New()"));
+    }
     if line.contains("postMessage(") && line.contains("\"*\"") {
         return Some(line.replace("\"*\"", "\"https://app.example.com\""));
     }
@@ -158,12 +170,14 @@ pub fn propose_single_line_fix(rule_id: &str, line: &str) -> Option<String> {
             let after = pos + "__html:".len();
             if let Some(rel_end) = line[after..].find('}') {
                 let expr = line[after..after + rel_end].trim();
-                let mut patched = line.to_owned();
-                patched.replace_range(
-                    after..after + rel_end,
-                    &format!(" DOMPurify.sanitize({expr}) "),
-                );
-                return Some(patched);
+                if !expr.is_empty() {
+                    let mut patched = line.to_owned();
+                    patched.replace_range(
+                        after..after + rel_end,
+                        &format!(" DOMPurify.sanitize({expr}) "),
+                    );
+                    return Some(patched);
+                }
             }
         }
     }

@@ -465,6 +465,27 @@ fn run_scan(args: &[String]) -> ExitCode {
                     .any(|f| f.rule_id == tf.rule_id && f.file == fpath && f.line == fline)
                 {
                     let pid = format!("path:taint:{}:{}", tf.rule_id, tf.sink_node_id);
+                    let mut steps = Vec::new();
+                    if let Some(src_n) = edb.nodes.get(tf.src_node_id as usize) {
+                        steps.push(analyzer_rules::FindingStep {
+                            node_id: tf.src_node_id,
+                            file: edb.sym(src_n.span.file_id).to_owned(),
+                            line: src_n.span.start_line.max(1),
+                            col: src_n.span.start_col.max(1),
+                            role: String::from("source"),
+                            edge_kind: String::from("source"),
+                            snippet: edb.sym(src_n.code_snippet).to_owned(),
+                        });
+                    }
+                    steps.push(analyzer_rules::FindingStep {
+                        node_id: tf.sink_node_id,
+                        file: fpath.clone(),
+                        line: fline,
+                        col: sink_n.span.start_col.max(1),
+                        role: String::from("sink"),
+                        edge_kind: String::from("wcoj_taint"),
+                        snippet: edb.sym(sink_n.code_snippet).to_owned(),
+                    });
                     report.findings.push(analyzer_rules::AnalyzerFinding {
                         finding_id: format!("fdai:taint:{}", tf.sink_node_id),
                         path_id: pid,
@@ -477,7 +498,7 @@ fn run_scan(args: &[String]) -> ExitCode {
                         line: fline,
                         col: sink_n.span.start_col.max(1),
                         message: format!("{} (mode:taint, {} hops)", tf.title, tf.hop_count),
-                        steps: Vec::new(),
+                        steps,
                         owasp_top10: String::new(),
                         cwe_top25_rank: None,
                         fix_summary: String::new(),
@@ -646,6 +667,20 @@ fn run_scan(args: &[String]) -> ExitCode {
             .collect();
         let mut call_graph: std::collections::BTreeMap<String, Vec<String>> =
             std::collections::BTreeMap::new();
+        // Include resolved interprocedural `EdgeKind::Call` edges (`RT-HN-08`)
+        for e in &edb.edges {
+            if e.kind == analyzer_edb::EdgeKind::Call {
+                if let (Some(src_n), Some(dst_n)) =
+                    (edb.nodes.get(e.src as usize), edb.nodes.get(e.dst as usize))
+                {
+                    let caller = edb.sym(src_n.qual_name).to_owned();
+                    let callee = edb.sym(dst_n.qual_name).to_owned();
+                    if !caller.is_empty() && !callee.is_empty() {
+                        call_graph.entry(caller).or_default().push(callee);
+                    }
+                }
+            }
+        }
         for n in &edb.nodes {
             if n.kind == analyzer_edb::NodeKind::CallSite && n.enclosing_fn != 0 {
                 if let Some(encl) = edb.nodes.get(n.enclosing_fn as usize) {
@@ -1768,6 +1803,11 @@ fn run_scorecard() -> ExitCode {
         "ast_verified_autofix": true,
         "incremental_edb_cache": true,
         "pure_rust_lsp_server": true,
+        "symbol_import_alias_resolver": true,
+        "fdql_mode_taint_compiler": true,
+        "true_serialized_edb_shards": true,
+        "transitive_callgraph_sca": true,
+        "head_to_head_competitor_bench": true,
         "tier_b_auto_discovery": true,
         "zero_alloc_mad_engine": true,
         "o1_indexed_mad_engine": true,

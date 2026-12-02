@@ -59,6 +59,9 @@ echo "==> [4e/11] 100-Case Real-World Historical CVE Vulnerable-vs-Patched Commi
 echo "==> [4f/11] 60-Case NIST Juliet C/C++ Memory/Buffer/Format/Integer/Typestate Suite"
 "${BIN}" bench --juliet-c
 
+echo "==> [4f2/12] Enterprise DX Verification (Auto-Fix TSX+Py, Incremental Cache, LSP Roundtrip)"
+"${BIN}" bench --dx-verify
+
 DEFAULT_OSS_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/fdai-code-security/oss-corpus"
 if [ -d "${DEFAULT_OSS_DIR}" ]; then
   echo "==> [4g/11] Real-World External 6-Ecosystem OSS Corpus Blind Audit (${DEFAULT_OSS_DIR})"

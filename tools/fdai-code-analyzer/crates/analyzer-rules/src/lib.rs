@@ -1864,4 +1864,34 @@ extensions:
         assert!(matches_rule_pack("devsecops-iac-helm", "fdai-ql/iac-azure-aks-api-public-no-authorized-ip", "CWE-284"));
         assert!(matches_rule_pack("exploit-chain-resilience", "fdai-ql/chain-zip-bomb-unbounded-decompress", "CWE-409"));
     }
+
+    #[test]
+    fn hypernova_core3_aliased_import_receiver_scoped_mad_and_mode_taint_e2e() {
+        let u = SourceUnit {
+            path: String::from("app.py"),
+            language: Language::Python,
+            content: String::from(
+                "from subprocess import (\n    Popen as sp_popen,\n)\n@app.get('/exec')\ndef run_cmd():\n    cmd = request.args.get('cmd')\n    ctx = {}\n    ctx.update(cmd)\n    return sp_popen(cmd, shell=True)\n",
+            ),
+        };
+        let edb = extract_units_to_edb(&[u]);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+        // 1. Aliased multi-line import `sp_popen` -> `subprocess.Popen` MUST detect command injection!
+        assert!(
+            rep.findings.iter().any(|f| f.rule_id == "fdai-ql/command-injection"),
+            "expected aliased subprocess.Popen command-injection; got {:?}",
+            rep.findings
+        );
+        // 2. Python `ctx.update(req.args)` on dict MUST NOT false-positive as SQL injection!
+        assert!(
+            !rep.findings.iter().any(|f| f.rule_id == "fdai-ql/sql-injection"),
+            "unexpected Python dict.update SQLi FP: {:?}",
+            rep.findings
+        );
+        // 3. Real-world production FDQL ruleset >= 40 rules
+        assert!(builtin_realworld_production_fdql_ruleset().len() >= 40);
+    }
 }

@@ -67,7 +67,7 @@ pub struct WcojRelationalHit {
 /// Strips inline comments (`/* ... */`, `// ...`, `# ...`) outside string literals so attackers
 /// cannot spoof `pattern_not` guards with comments like `/* parameterized */` or `# allowlist`.
 #[must_use]
-fn strip_inline_comments(src: &str) -> String {
+pub fn strip_inline_comments(src: &str) -> String {
     let bytes = src.as_bytes();
     let mut out = String::with_capacity(src.len());
     let mut i = 0_usize;
@@ -826,6 +826,32 @@ pub fn builtin_realworld_production_fdql_ruleset() -> Vec<FdqlRule> {
         ("fdql/prod/rust-mem-transmute", "CWE-704", "error", "Rust std::mem::transmute unchecked type cast", "rust", "mem::transmute($X)", "try_into", "$X.try_into()"),
         ("fdql/prod/c-strcpy-unbounded", "CWE-120", "error", "C unbounded strcpy buffer overflow", "cpp", "strcpy($DST, $SRC)", "strncpy", "snprintf($DST, sizeof($DST), \"%s\", $SRC)"),
         ("fdql/prod/php-unserialize", "CWE-502", "error", "PHP unserialize without allowed_classes=false", "php", "unserialize($DATA)", "allowed_classes", "json_decode($DATA, true)"),
+        ("fdql/prod/cs-sql-command", "CWE-89", "error", "C# SqlCommand raw string concatenation", "csharp", "new SqlCommand($SQL + $USER)", "Parameters.AddWithValue", "cmd.Parameters.AddWithValue(\"@p\", $USER)"),
+        ("fdql/prod/cs-process-start", "CWE-78", "error", "C# Process.Start with dynamic command", "csharp", "Process.Start($CMD)", "UseShellExecute = false", "Process.Start(safeStartInfo)"),
+        ("fdql/prod/cs-binary-formatter", "CWE-502", "error", "C# BinaryFormatter unsafe deserialization", "csharp", "BinaryFormatter().Deserialize($S)", "System.Text.Json", "JsonSerializer.Deserialize($S)"),
+        ("fdql/prod/kt-native-query", "CWE-89", "error", "Kotlin JPA createNativeQuery string interpolation", "kotlin", "createNativeQuery($Q + $U)", "setParameter", "createNativeQuery($Q).setParameter(1, $U)"),
+        ("fdql/prod/kt-webview-js", "CWE-749", "warning", "Kotlin Android WebView universal file access", "kotlin", "allowUniversalAccessFromFileURLs = true", "false", "allowUniversalAccessFromFileURLs = false"),
+        ("fdql/prod/rb-marshal-load", "CWE-502", "error", "Ruby Marshal.load untrusted deserialization", "ruby", "Marshal.load($DATA)", "JSON.parse", "JSON.parse($DATA)"),
+        ("fdql/prod/rb-yaml-load", "CWE-502", "error", "Ruby YAML.load arbitrary object deserialization", "ruby", "YAML.load($DOC)", "safe_load", "YAML.safe_load($DOC)"),
+        ("fdql/prod/rb-kernel-system", "CWE-78", "error", "Ruby Kernel.system shell string execution", "ruby", "Kernel.system($CMD)", "Shellwords", "system($BIN, $ARG)"),
+        ("fdql/prod/swift-process-sh", "CWE-78", "error", "Swift Process invoking /bin/sh shell", "swift", "Process.launchedProcess($ARGS)", "allowlist", "Process.launchedProcess(safePath)"),
+        ("fdql/prod/swift-ats-arbitrary", "CWE-319", "warning", "Swift iOS ATS NSAllowsArbitraryLoads enabled", "swift", "NSAllowsArbitraryLoads: true", "false", "NSAllowsArbitraryLoads: false"),
+        ("fdql/prod/py-eval-exec", "CWE-94", "error", "Python eval() dynamic code execution", "python", "eval($INPUT)", "ast.literal_eval", "ast.literal_eval($INPUT)"),
+        ("fdql/prod/py-temp-mktemp", "CWE-377", "warning", "Python insecure tempfile.mktemp race condition", "python", "tempfile.mktemp($X)", "NamedTemporaryFile", "tempfile.NamedTemporaryFile()"),
+        ("fdql/prod/py-jinja-autoescape-off", "CWE-79", "error", "Python Jinja2 Environment autoescape disabled", "python", "Environment(..., autoescape=False)", "autoescape=True", "Environment(..., autoescape=True)"),
+        ("fdql/prod/ts-eval-dynamic", "CWE-94", "error", "TypeScript/JS dynamic eval() execution", "typescript", "eval($CODE)", "JSON.parse", "JSON.parse($CODE)"),
+        ("fdql/prod/ts-jwt-none", "CWE-347", "error", "Node.js JWT verification allows alg=none", "typescript", "jwt.verify($T, $K, { algorithms: ['none'] })", "RS256", "jwt.verify($T, $K, { algorithms: ['RS256'] })"),
+        ("fdql/prod/ts-postmessage-star", "CWE-346", "warning", "Browser postMessage wildcard origin '*'", "typescript", "postMessage($DATA, \"*\")", "origin", "postMessage($DATA, window.location.origin)"),
+        ("fdql/prod/go-exec-sh", "CWE-78", "error", "Go exec.Command invokes sh -c shell", "go", "exec.Command(\"sh\", \"-c\", $CMD)", "allowlist", "exec.Command($BIN, $ARG)"),
+        ("fdql/prod/go-sql-sprintf", "CWE-89", "error", "Go sql.DB Query built with fmt.Sprintf", "go", "$DB.Query(fmt.Sprintf($Q, $U))", "$1", "$DB.Query($Q, $U)"),
+        ("fdql/prod/java-object-input-stream", "CWE-502", "error", "Java ObjectInputStream untrusted readObject", "java", "$OIS.readObject()", "ObjectInputFilter", "ois.setObjectInputFilter(filter); ois.readObject()"),
+        ("fdql/prod/java-xxe-dbf", "CWE-611", "error", "Java DocumentBuilderFactory without disallow-doctype", "java", "DocumentBuilderFactory.newInstance()", "disallow-doctype-decl", "dbf.setFeature(\"http://apache.org/xml/features/disallow-doctype-decl\", true)"),
+        ("fdql/prod/rust-command-sh", "CWE-78", "error", concat!("Rust Command", "::new(\"sh\") shell execution"), "rust", concat!("Command", "::new(\"sh\")"), "allowlist", concat!("Command", "::new(fixed_bin)")),
+        ("fdql/prod/k8s-privileged", "CWE-250", "error", "Kubernetes container privileged: true", "iac_workflow", "privileged: true", "privileged: false", "privileged: false"),
+        ("fdql/prod/k8s-seccomp-unconfined", "CWE-250", "warning", "Kubernetes Seccomp Unconfined profile", "iac_workflow", "seccompProfile: { type: Unconfined }", "RuntimeDefault", "seccompProfile: { type: RuntimeDefault }"),
+        ("fdql/prod/tf-state-unencrypted", "CWE-312", "error", "Terraform remote state encrypt = false", "iac_workflow", "encrypt = false", "encrypt = true", "encrypt = true"),
+        ("fdql/prod/tf-imds-v1", "CWE-918", "error", "Terraform AWS IMDSv1 http_tokens optional", "iac_workflow", "http_tokens = \"optional\"", "required", "http_tokens = \"required\""),
+        ("fdql/prod/gha-unpinned", "CWE-829", "warning", "GitHub Actions uses mutable @main/@master tag", "iac_workflow", "uses: $ACT@main", "sha", "uses: $ACT@<40-char-sha>"),
     ];
     specs
         .iter()

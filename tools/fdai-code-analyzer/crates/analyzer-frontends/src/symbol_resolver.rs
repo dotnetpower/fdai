@@ -24,12 +24,48 @@ pub struct SymbolResolutionStats {
     pub calls_rewritten: usize,
 }
 
+/// Collapses multi-line parenthesized Python imports (`from pkg import (\n a as b,\n)`) and
+/// multi-line braced JS/TS/Rust imports (`import {\n a as b,\n} from 'pkg'`) into single logical lines (`RT-HN-06`).
+fn normalize_multiline_imports(content: &str) -> Vec<String> {
+    let mut logical: Vec<String> = Vec::new();
+    let mut acc = String::new();
+    let mut in_multi = false;
+    let mut close_ch = ')';
+
+    for raw in content.lines() {
+        let t = raw.trim();
+        if in_multi {
+            acc.push(' ');
+            acc.push_str(t);
+            if t.contains(close_ch) {
+                logical.push(std::mem::take(&mut acc));
+                in_multi = false;
+            }
+            continue;
+        }
+        if (t.starts_with("from ") && t.contains("import (") && !t.contains(')'))
+            || (t.starts_with("import {") && !t.contains('}'))
+            || (t.starts_with("use ") && t.contains('{') && !t.contains('}'))
+        {
+            close_ch = if t.contains('(') { ')' } else { '}' };
+            acc.push_str(t);
+            in_multi = true;
+        } else {
+            logical.push(t.to_owned());
+        }
+    }
+    if !acc.is_empty() {
+        logical.push(acc);
+    }
+    logical
+}
+
 fn parse_unit_aliases_and_types(
     unit: &SourceUnit,
     aliases: &mut BTreeMap<String, String>,
     recv_types: &mut BTreeMap<String, String>,
 ) {
-    for raw in unit.content.lines() {
+    for raw in normalize_multiline_imports(&unit.content) {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
             continue;
@@ -46,11 +82,12 @@ fn parse_unit_aliases_and_types(
                         }
                     }
                 }
-                // `from os import system as run_sys` / `from subprocess import Popen as sp_popen`
+                // `from os import system as run_sys` / `from subprocess import (Popen as sp_popen,)`
                 if let Some(rest) = line.strip_prefix("from ") {
                     if let Some((mod_part, imp_part)) = rest.split_once(" import ") {
                         let m = mod_part.trim();
-                        for item in imp_part.split(',') {
+                        let cleaned_imp = imp_part.trim().trim_matches(['(', ')']);
+                        for item in cleaned_imp.split(',') {
                             let it = item.trim();
                             if let Some((sym, alias)) = it.split_once(" as ") {
                                 let s = sym.trim();
@@ -92,6 +129,28 @@ fn parse_unit_aliases_and_types(
                 }
             }
             Language::TypeScript => {
+                // Local TS receiver type inference (`new Map()`, `new Set()`, `RT-HN-13`)
+                if let Some((lhs, rhs)) = line.split_once('=') {
+                    if !rhs.starts_with('=') {
+                        let v = lhs
+                            .trim()
+                            .trim_start_matches("const ")
+                            .trim_start_matches("let ")
+                            .trim_start_matches("var ")
+                            .split(':')
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        let rl = rhs.trim();
+                        if !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                            if rl.starts_with("new Map") {
+                                recv_types.insert(v.to_owned(), String::from("ts.Map"));
+                            } else if rl.starts_with("new Set") {
+                                recv_types.insert(v.to_owned(), String::from("ts.Set"));
+                            }
+                        }
+                    }
+                }
                 // `import * as cp from 'child_process'` / `import { exec as runCmd } from 'child_process'`
                 if line.starts_with("import ") && line.contains(" from ") {
                     if let Some((left, right)) = line.split_once(" from ") {
@@ -166,6 +225,23 @@ fn parse_unit_aliases_and_types(
                     }
                 }
             }
+            Language::Java => {
+                // Local Java receiver types: `Map<..> m = ...`, `JdbcTemplate jt = ...` (`RT-HN-13`)
+                if let Some((lhs, _)) = line.split_once('=') {
+                    let tokens: Vec<&str> = lhs.split_whitespace().collect();
+                    if tokens.len() >= 2 {
+                        let var = tokens[tokens.len() - 1];
+                        let ty = tokens[tokens.len() - 2];
+                        if var.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                            if ty.starts_with("Map") || ty.starts_with("HashMap") {
+                                recv_types.insert(var.to_owned(), String::from("java.util.Map"));
+                            } else if ty.contains("JdbcTemplate") {
+                                recv_types.insert(var.to_owned(), String::from("java.spring.JdbcTemplate"));
+                            }
+                        }
+                    }
+                }
+            }
             Language::Rust => {
                 // `use std::fs as sfs;`
                 if let Some(rest) = line.strip_prefix("use ") {
@@ -176,7 +252,15 @@ fn parse_unit_aliases_and_types(
                 }
             }
             Language::Go => {
-                // `ex "os/exec"`
+                // `ex "os/exec"` + local `db, _ := sql.Open(...)` -> `go.sql.DB` (`RT-HN-13`)
+                if line.contains("sql.Open(") {
+                    if let Some((lhs, _)) = line.split_once(":=").or_else(|| line.split_once('=')) {
+                        let var = lhs.split(',').next().unwrap_or("").trim();
+                        if !var.is_empty() && var.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                            recv_types.insert(var.to_owned(), String::from("go.sql.DB"));
+                        }
+                    }
+                }
                 if line.contains('"') && !line.contains('(') && !line.contains('=') {
                     let parts: Vec<&str> = line.split_whitespace().collect();
                     if parts.len() == 2 && parts[1].starts_with('"') && parts[1].ends_with('"') {
@@ -269,11 +353,19 @@ pub fn resolve_imports_and_receiver_types(
     let mut calls_rewritten = 0_usize;
     for (idx, nq, nt) in rewrites {
         let q_sym = nq.as_deref().map(|s| edb.intern(s));
+        let tail_sym = nq
+            .as_deref()
+            .and_then(|s| s.rsplit(['.', ':']).next())
+            .filter(|t| !t.is_empty())
+            .map(|t| edb.intern(t));
         let t_sym = nt.as_deref().map(|s| edb.intern(s));
         if let Some(node) = edb.nodes.get_mut(idx) {
             if let Some(qs) = q_sym {
                 node.qual_name = qs;
                 calls_rewritten += 1;
+            }
+            if let Some(tail_sym) = tail_sym {
+                node.name = tail_sym;
             }
             if let Some(ts) = t_sym {
                 node.type_name = ts;

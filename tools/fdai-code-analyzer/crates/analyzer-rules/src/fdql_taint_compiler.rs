@@ -13,10 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use analyzer_edb::{AnalysisBudget, CodeEdb, NodeKind};
 use serde::{Deserialize, Serialize};
 
-use crate::fdql_engine::{eval_wcoj_relational_taint, match_metavar_pattern};
+use crate::fdql_engine::{
+    eval_wcoj_relational_taint, match_metavar_pattern, strip_inline_comments,
+};
 use crate::smt_veto::{is_node_chain_feasible, SmtVerdict};
 
-/// Declarative `mode: taint` rule with source, sanitizer, and sink metavariable patterns.
+/// Declarative `mode: taint` rule with source, propagator, sanitizer, and sink metavariable patterns.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FdqlTaintRule {
     pub id: String,
@@ -27,6 +29,8 @@ pub struct FdqlTaintRule {
     pub languages: Vec<String>,
     #[serde(default)]
     pub sources: Vec<String>,
+    #[serde(default)]
+    pub propagators: Vec<String>,
     #[serde(default)]
     pub sanitizers: Vec<String>,
     #[serde(default)]
@@ -58,6 +62,18 @@ pub fn parse_fdql_taint_rules(raw_text: &str) -> Vec<FdqlTaintRule> {
                 .into_iter()
                 .filter(|r| !r.sources.is_empty() && !r.sinks.is_empty())
                 .collect();
+        }
+    }
+    if trimmed.starts_with('{') {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if let Some(arr) = val.get("rules") {
+                if let Ok(v) = serde_json::from_value::<Vec<FdqlTaintRule>>(arr.clone()) {
+                    return v
+                        .into_iter()
+                        .filter(|r| !r.sources.is_empty() && !r.sinks.is_empty())
+                        .collect();
+                }
+            }
         }
     }
 
@@ -98,6 +114,9 @@ pub fn parse_fdql_taint_rules(raw_text: &str) -> Vec<FdqlTaintRule> {
         } else if line.starts_with("pattern-sources:") {
             section = "sources";
             is_taint_mode = true;
+        } else if line.starts_with("pattern-propagators:") {
+            section = "propagators";
+            is_taint_mode = true;
         } else if line.starts_with("pattern-sanitizers:") {
             section = "sanitizers";
         } else if line.starts_with("pattern-sinks:") {
@@ -111,6 +130,7 @@ pub fn parse_fdql_taint_rules(raw_text: &str) -> Vec<FdqlTaintRule> {
             if !p.is_empty() {
                 match section {
                     "sources" => cur.sources.push(p),
+                    "propagators" => cur.propagators.push(p),
                     "sanitizers" => cur.sanitizers.push(p),
                     "sinks" => cur.sinks.push(p),
                     _ => {}
@@ -189,25 +209,27 @@ pub fn evaluate_fdql_taint_rules(edb: &CodeEdb, rules: &[FdqlTaintRule]) -> Vec<
             {
                 continue;
             }
-            let snip = edb.sym(node.code_snippet);
-            if snip.is_empty() || snip.len() > 2048 {
+            let raw_snip = edb.sym(node.code_snippet);
+            if raw_snip.is_empty() || raw_snip.len() > 2048 {
                 continue;
             }
+            // Strip inline comments before matching so attackers cannot spoof sanitizers with `/* sanitize(x) */` (`RT-HN-04`).
+            let snip = strip_inline_comments(raw_snip);
             if rule.sources.iter().any(|p| {
                 let mut b = BTreeMap::new();
-                match_metavar_pattern(p, snip, &mut b)
+                match_metavar_pattern(p, &snip, &mut b)
             }) {
                 src_nodes.push(node.id);
             }
             if rule.sanitizers.iter().any(|p| {
                 let mut b = BTreeMap::new();
-                match_metavar_pattern(p, snip, &mut b)
+                match_metavar_pattern(p, &snip, &mut b)
             }) {
                 san_nodes.push(node.id);
             }
             if rule.sinks.iter().any(|p| {
                 let mut b = BTreeMap::new();
-                match_metavar_pattern(p, snip, &mut b)
+                match_metavar_pattern(p, &snip, &mut b)
             }) {
                 sink_nodes.push(node.id);
             }

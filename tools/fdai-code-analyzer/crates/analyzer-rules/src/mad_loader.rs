@@ -470,6 +470,7 @@ impl MadCatalog {
                     return false;
                 };
                 name == e.member_name
+                    || qual == e.member_name
                     || ends_with_sep(qual, "::", &e.member_name)
                     || ends_with_sep(qual, ".", &e.member_name)
                     || contains_bounded_pattern(snippet, &e.member_name)
@@ -478,6 +479,7 @@ impl MadCatalog {
         self.entries.iter().any(|e| {
             e.entry_kind == MadEntryKind::Source
                 && (name == e.member_name
+                    || qual == e.member_name
                     || ends_with_sep(qual, "::", &e.member_name)
                     || ends_with_sep(qual, ".", &e.member_name)
                     || contains_bounded_pattern(snippet, &e.member_name))
@@ -497,6 +499,7 @@ impl MadCatalog {
                     return false;
                 };
                 name == e.member_name
+                    || qual == e.member_name
                     || ends_with_sep(name, ".", &e.member_name)
                     || ends_with_sep(qual, ".", &e.member_name)
                     || ends_with_sep(qual, "::", &e.member_name)
@@ -505,6 +508,7 @@ impl MadCatalog {
         self.entries.iter().any(|e| {
             e.entry_kind == MadEntryKind::Neutral
                 && (name == e.member_name
+                    || qual == e.member_name
                     || ends_with_sep(name, ".", &e.member_name)
                     || ends_with_sep(qual, ".", &e.member_name)
                     || ends_with_sep(qual, "::", &e.member_name))
@@ -517,6 +521,7 @@ impl MadCatalog {
             e.entry_kind == MadEntryKind::Sink
                 && e.security_kind == security_kind
                 && (name == e.member_name
+                    || qual == e.member_name
                     || ends_with_sep(name, ".", &e.member_name)
                     || ends_with_sep(name, "::", &e.member_name)
                     || ends_with_sep(qual, ".", &e.member_name)
@@ -540,6 +545,7 @@ impl MadCatalog {
                 for &idx in idxs {
                     if let Some(e) = self.entries.get(idx) {
                         if name == e.member_name
+                            || qual == e.member_name
                             || ends_with_sep(name, ".", &e.member_name)
                             || ends_with_sep(name, "::", &e.member_name)
                             || ends_with_sep(qual, ".", &e.member_name)
@@ -554,7 +560,8 @@ impl MadCatalog {
                 if let Some(idxs) = self.sink_by_tail.get(q_tail) {
                     for &idx in idxs {
                         if let Some(e) = self.entries.get(idx) {
-                            if ends_with_sep(qual, ".", &e.member_name)
+                            if qual == e.member_name
+                                || ends_with_sep(qual, ".", &e.member_name)
                                 || ends_with_sep(qual, "::", &e.member_name)
                             {
                                 on_match(e.security_kind.as_str());
@@ -579,6 +586,7 @@ impl MadCatalog {
                 continue;
             }
             if name == e.member_name
+                || qual == e.member_name
                 || ends_with_sep(name, ".", &e.member_name)
                 || ends_with_sep(name, "::", &e.member_name)
                 || ends_with_sep(qual, ".", &e.member_name)

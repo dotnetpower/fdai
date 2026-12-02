@@ -1057,13 +1057,23 @@ pub fn analyze_edb_with_rules_and_fdql(
                     .then_with(|| a.rule_id.cmp(&b.rule_id))
             })
     });
-    // Canonical `(file, line, rule_id)` deduplication + CWE-same-line consolidation for overlapping SRP engines
+    // Canonical `(file, line, rule_id)` deduplication + CWE-same-line consolidation across overlapping SRP engines (`RT-HN-10`)
     findings.dedup_by(|a, b| {
         a.file == b.file
             && a.line == b.line
             && (a.rule_id == b.rule_id
                 || (a.cwe_id == b.cwe_id
-                    && matches!(a.cwe_id.as_str(), "CWE-190" | "CWE-1004" | "CWE-614")))
+                    && matches!(
+                        a.cwe_id.as_str(),
+                        "CWE-190"
+                            | "CWE-295"
+                            | "CWE-319"
+                            | "CWE-327"
+                            | "CWE-328"
+                            | "CWE-614"
+                            | "CWE-798"
+                            | "CWE-1004"
+                    )))
     });
 
     let stage1_pruned_avg_pct = if prune_pcts.is_empty() {
@@ -1139,6 +1149,41 @@ fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFindi
 /// Precision self-inspection guard (`RT-ML-04`): skips ONLY exact analyzer rule-metadata
 /// constructors and single-line remediation helper literals (`propose_single_line_fix`),
 /// never allowing real Rust code containing `.contains(...)` or `.replace(...)` to bypass detection.
+/// Shared cast-aware multiplication detector for C/C++ `malloc(...)` expressions (`RT-HN-20`).
+/// Ignores C pointer casts like `(char*)` / `(void *)` and block comments `/* ... */`.
+fn alloc_expr_has_true_mul(after_malloc_open_paren: &str) -> bool {
+    let bytes = after_malloc_open_paren.as_bytes();
+    let mut depth = 1_usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => depth = depth.saturating_add(1),
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            b'*' => {
+                let prev = idx
+                    .checked_sub(1)
+                    .and_then(|p| bytes.get(p).copied())
+                    .unwrap_or(b' ');
+                let next_non_ws = bytes[idx + 1..]
+                    .iter()
+                    .copied()
+                    .find(|c| !c.is_ascii_whitespace())
+                    .unwrap_or(b' ');
+                if prev != b'/' && next_non_ws != b')' && next_non_ws != b'/' && next_non_ws != b'*'
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn is_analyzer_self_meta_call(edb: &CodeEdb, node: &analyzer_edb::EdbNode, snip: &str) -> bool {
     if node.language != Language::Rust {
         return false;
@@ -2247,17 +2292,7 @@ fn evaluate_structural_node_slice(
             if node.language == Language::CCpp && (callee_lower == "malloc" || callee_lower == "calloc") {
                 let malloc_has_true_mul = lower
                     .find("malloc(")
-                    .map(|p| &lower[p + "malloc(".len()..])
-                    .is_some_and(|args| {
-                        let cleaned = args
-                            .replace("char*)", ")")
-                            .replace("char *)", ")")
-                            .replace("void*)", ")")
-                            .replace("void *)", ")")
-                            .replace("int*)", ")")
-                            .replace("uint8_t*)", ")");
-                        cleaned.contains(" * ") || (cleaned.contains('*') && !cleaned.contains("*)") && !cleaned.contains("/*"))
-                    });
+                    .is_some_and(|p| alloc_expr_has_true_mul(&lower[p + "malloc(".len()..]));
                 if callee_lower == "malloc" && malloc_has_true_mul {
                     push_structural_finding(
                         edb,
@@ -2425,34 +2460,7 @@ fn evaluate_structural_node_slice(
         // Wave-11: C/C++ Integer Overflow in malloc(n * sizeof(...)) (CWE-190) & Unchecked NULL malloc (CWE-476)
         if node.language == Language::CCpp && (lower.contains("malloc(") || lower.contains("calloc(")) {
             if let Some((_, after_m)) = lower.split_once("malloc(") {
-                let bytes = after_m.as_bytes();
-                let mut depth = 1_usize;
-                let mut has_true_mul = false;
-                for (idx, &b) in bytes.iter().enumerate() {
-                    match b {
-                        b'(' => depth = depth.saturating_add(1),
-                        b')' => {
-                            depth = depth.saturating_sub(1);
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        b'*' => {
-                            let prev = idx.checked_sub(1).and_then(|p| bytes.get(p).copied()).unwrap_or(b' ');
-                            let next_non_ws = bytes[idx + 1..]
-                                .iter()
-                                .copied()
-                                .find(|c| !c.is_ascii_whitespace())
-                                .unwrap_or(b' ');
-                            if prev != b'/' && next_non_ws != b')' && next_non_ws != b'/' && next_non_ws != b'*' {
-                                has_true_mul = true;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                if has_true_mul {
+                if alloc_expr_has_true_mul(after_m) {
                     push_structural_finding(
                         edb,
                         node,

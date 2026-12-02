@@ -8,8 +8,9 @@
 #![deny(clippy::all)]
 
 use std::path::Path;
-use std::process::Command;
-use std::time::Instant;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use analyzer_datalog_ifds::{apply_alias_and_async_overlay, IncrementalSummaryCache};
 use analyzer_edb::AnalysisBudget;
@@ -19,6 +20,67 @@ use serde_json::{json, Value};
 
 use crate::edb_shard_cache::extract_units_with_shard_cache;
 use crate::scanner::collect_repo_units_with_options;
+
+const H2H_SUBPROCESS_TIMEOUT_SECS: u64 = 45;
+static H2H_NONCE: AtomicU64 = AtomicU64::new(1);
+
+fn current_rss_mb() -> f64 {
+    let bytes = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmHWM:") || l.starts_with("VmRSS:"))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(|kb| kb * 1024)
+        })
+        .unwrap_or(0);
+    (((bytes as f64) / (1024.0 * 1024.0)) * 100.0).round() / 100.0
+}
+
+/// Runs an external competitor subprocess with bounded wall-clock timeout, bounded stdout drain
+/// (preventing POSIX 64 KiB pipe deadlocks), and kill-on-expiry (`RT-HN-02`).
+fn run_cmd_bounded_timeout(mut cmd: Command, timeout_secs: u64) -> Option<(bool, Vec<u8>)> {
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdout_reader = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(out, 16 * 1024 * 1024), &mut buf);
+            buf
+        })
+    });
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let buf = stdout_reader
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
+                return Some((status.success(), buf));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(h) = stdout_reader {
+                        let _ = h.join();
+                    }
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolBenchRow {
@@ -30,14 +92,13 @@ pub struct ToolBenchRow {
 
 fn measure_local_trivy(target_dir: &Path) -> ToolBenchRow {
     let t0 = Instant::now();
-    let out = Command::new("trivy")
-        .args(["fs", "--quiet", "--format", "json", "--scanners", "vuln,misconfig,secret"])
-        .arg(target_dir)
-        .output();
-    match out {
-        Ok(res) => {
+    let mut cmd = Command::new("trivy");
+    cmd.args(["fs", "--quiet", "--format", "json", "--scanners", "vuln,misconfig,secret", "--"])
+        .arg(target_dir);
+    match run_cmd_bounded_timeout(cmd, H2H_SUBPROCESS_TIMEOUT_SECS) {
+        Some((_, stdout)) => {
             let elapsed_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
-            let count = serde_json::from_slice::<Value>(&res.stdout)
+            let count = serde_json::from_slice::<Value>(&stdout)
                 .ok()
                 .and_then(|v| v.get("Results").and_then(Value::as_array).cloned())
                 .map_or(0, |arr| {
@@ -56,7 +117,7 @@ fn measure_local_trivy(target_dir: &Path) -> ToolBenchRow {
                 findings_count: count,
             }
         }
-        Err(_) => ToolBenchRow {
+        None => ToolBenchRow {
             tool: String::from("trivy"),
             available: false,
             elapsed_ms: 0.0,
@@ -66,8 +127,19 @@ fn measure_local_trivy(target_dir: &Path) -> ToolBenchRow {
 }
 
 fn measure_local_semgrep(target_dir: &Path) -> ToolBenchRow {
-    // Run semgrep completely offline with a compact deterministic security config if installed.
-    let tmp_cfg = std::env::temp_dir().join(format!("fdai_h2h_sg_{}.yml", std::process::id()));
+    let nonce = H2H_NONCE.fetch_add(1, Ordering::Relaxed);
+    let tmp_cfg = std::env::temp_dir().join(format!(
+        "fdai_h2h_sg_{}_{nonce}.yml",
+        std::process::id()
+    ));
+    if std::fs::symlink_metadata(&tmp_cfg).is_ok_and(|m| m.file_type().is_symlink()) {
+        return ToolBenchRow {
+            tool: String::from("semgrep"),
+            available: false,
+            elapsed_ms: 0.0,
+            findings_count: 0,
+        };
+    }
     let cfg_body = r#"rules:
   - id: sg-py-shell-true
     pattern: subprocess.$FN(..., shell=True, ...)
@@ -87,17 +159,17 @@ fn measure_local_semgrep(target_dir: &Path) -> ToolBenchRow {
 "#;
     let _ = std::fs::write(&tmp_cfg, cfg_body);
     let t0 = Instant::now();
-    let out = Command::new("semgrep")
-        .args(["--config"])
+    let mut cmd = Command::new("semgrep");
+    cmd.args(["--config"])
         .arg(&tmp_cfg)
-        .args(["--json", "--quiet", "--metrics=off"])
-        .arg(target_dir)
-        .output();
+        .args(["--json", "--quiet", "--metrics=off", "--"])
+        .arg(target_dir);
+    let out = run_cmd_bounded_timeout(cmd, H2H_SUBPROCESS_TIMEOUT_SECS);
     let _ = std::fs::remove_file(&tmp_cfg);
     match out {
-        Ok(res) if res.status.success() || !res.stdout.is_empty() => {
+        Some((ok, stdout)) if ok || !stdout.is_empty() => {
             let elapsed_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
-            let count = serde_json::from_slice::<Value>(&res.stdout)
+            let count = serde_json::from_slice::<Value>(&stdout)
                 .ok()
                 .and_then(|v| v.get("results").and_then(Value::as_array).map(Vec::len))
                 .unwrap_or(0);
@@ -121,7 +193,14 @@ fn measure_local_semgrep(target_dir: &Path) -> ToolBenchRow {
 /// warm serialized EDB shard cache) vs locally installed `semgrep` and `trivy` on `oss_dir`.
 #[must_use]
 pub fn run_head_to_head_benchmark(oss_dir: &Path) -> Value {
-    let cache_dir = std::env::temp_dir().join(format!("fdai_h2h_shards_{}", std::process::id()));
+    let nonce = H2H_NONCE.fetch_add(1, Ordering::Relaxed);
+    let cache_dir = std::env::temp_dir().join(format!(
+        "fdai_h2h_shards_{}_{nonce}",
+        std::process::id()
+    ));
+    if std::fs::symlink_metadata(&cache_dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return json!({"error": "refused symlinked temp shard directory"});
+    }
     let _ = std::fs::remove_dir_all(&cache_dir);
 
     let collected = collect_repo_units_with_options(oss_dir, 10_000, true);
@@ -166,6 +245,7 @@ pub fn run_head_to_head_benchmark(oss_dir: &Path) -> Value {
         "schema_version": "fdai.head_to_head_competitor_bench.v1",
         "target_dir": oss_dir.display().to_string(),
         "prod_files_scanned": collected.units.len(),
+        "fdai_peak_rss_mb": current_rss_mb(),
         "fdai_cold": {
             "elapsed_ms": fdai_cold_ms,
             "findings": rep_cold.findings.len(),

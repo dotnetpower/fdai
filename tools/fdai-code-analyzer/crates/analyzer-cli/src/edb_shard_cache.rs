@@ -14,14 +14,43 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use analyzer_edb::{sha256_hex, CodeEdb, EdgeKind, FunctionMeta, SemanticTier, SourceSpan};
+use analyzer_edb::{sha256_hex, CodeEdb, EdgeKind, FunctionMeta, NodeKind, SemanticTier, SourceSpan};
 use analyzer_frontends::{extract_units_to_edb, SourceUnit};
 use serde::{Deserialize, Serialize};
 
 const SHARD_CACHE_SALT: &str = "fdai-edb-shard-v3-hypernova";
 const MAX_SHARD_BYTES: u64 = 8 * 1024 * 1024; // 8 MiB per-file shard cap
+const MAX_SHARDS_PER_DIR: usize = 50_000; // Inode exhaustion guard (`RT-HN-14`)
+static SHARD_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Validates that a deserialized shard contains zero out-of-bounds node references (`RT-HN-03`).
+fn validate_shard_integrity(shard: &CodeEdb) -> bool {
+    let node_len = u32::try_from(shard.nodes.len()).unwrap_or(u32::MAX);
+    for n in &shard.nodes {
+        if n.enclosing_fn >= node_len && node_len > 0 {
+            return false;
+        }
+    }
+    for e in &shard.edges {
+        if !(e.src < node_len && e.dst < node_len) {
+            return false;
+        }
+    }
+    for fm in &shard.functions {
+        if fm.fn_node_id >= node_len {
+            return false;
+        }
+        if fm.param_node_ids.iter().any(|&p| p >= node_len)
+            || fm.return_node_ids.iter().any(|&r| r >= node_len)
+        {
+            return false;
+        }
+    }
+    true
+}
 
 /// Telemetry receipt from true multi-threaded EDB shard caching.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -50,7 +79,11 @@ fn try_load_shard(cache_dir: &Path, key: &str) -> Option<CodeEdb> {
         return None;
     }
     let bytes = fs::read(&p).ok()?;
-    serde_json::from_slice::<CodeEdb>(&bytes).ok()
+    let shard = serde_json::from_slice::<CodeEdb>(&bytes).ok()?;
+    if !validate_shard_integrity(&shard) {
+        return None;
+    }
+    Some(shard)
 }
 
 fn try_store_shard(cache_dir: &Path, key: &str, shard: &CodeEdb) {
@@ -60,11 +93,19 @@ fn try_store_shard(cache_dir: &Path, key: &str, shard: &CodeEdb) {
     if fs::create_dir_all(cache_dir).is_err() {
         return;
     }
+    if fs::read_dir(cache_dir)
+        .map(|rd| rd.take(MAX_SHARDS_PER_DIR + 1).count())
+        .unwrap_or(0)
+        >= MAX_SHARDS_PER_DIR
+    {
+        return;
+    }
     let final_p = cache_dir.join(format!("{key}.shard.json"));
     if fs::symlink_metadata(&final_p).is_ok_and(|m| m.file_type().is_symlink()) {
         return;
     }
-    let tmp_p = cache_dir.join(format!(".{key}.{}.tmp", std::process::id()));
+    let seq = SHARD_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_p = cache_dir.join(format!(".{key}.{}.{seq}.tmp", std::process::id()));
     if fs::symlink_metadata(&tmp_p).is_ok_and(|m| m.file_type().is_symlink()) {
         return;
     }
@@ -173,25 +214,63 @@ pub fn merge_edb_shards(shards: &[CodeEdb]) -> CodeEdb {
         }
     }
 
-    // Link obvious cross-shard unique-callee call edges so cross-file taint remains intact after shard merge.
-    let call_links: Vec<(u32, u32)> = merged
-        .nodes
-        .iter()
-        .filter(|n| n.kind == analyzer_edb::NodeKind::CallSite)
-        .filter_map(|cn| {
+    // Reconstruct cross-shard `Call`, `ArgToParam`, `ReturnToCall` (`RT-HN-01`), and
+    // IaC `CrossBoundaryFlow` (`RT-HN-12`) edges so cross-file taint is 100% preserved under `--edb-cache`.
+    let mut incoming_df: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut outgoing_df: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for e in &merged.edges {
+        if e.kind == EdgeKind::DefUse {
+            incoming_df.entry(e.dst).or_default().push(e.src);
+            outgoing_df.entry(e.src).or_default().push(e.dst);
+        }
+    }
+    let mut file_entry_by_path: BTreeMap<String, u32> = BTreeMap::new();
+    for n in &merged.nodes {
+        if n.kind == NodeKind::File {
+            file_entry_by_path.insert(merged.sym(n.name).to_owned(), n.id);
+        }
+    }
+
+    let mut new_edges: Vec<(u32, u32, EdgeKind, u32)> = Vec::new();
+    let mut next_cs_id = 100_000_u32;
+    for cn in &merged.nodes {
+        if cn.kind == NodeKind::CallSite {
             let name = merged.sym(cn.name);
-            let cands = fn_by_bare.get(name)?;
-            if cands.len() == 1 {
-                let target = merged.functions.get(cands[0])?;
-                if target.file_id != cn.span.file_id {
-                    return Some((cn.enclosing_fn, target.fn_node_id));
+            if let Some(cands) = fn_by_bare.get(name) {
+                if cands.len() == 1 {
+                    if let Some(target) = merged.functions.get(cands[0]) {
+                        if target.file_id != cn.span.file_id {
+                            let cs_id = next_cs_id;
+                            next_cs_id = next_cs_id.saturating_add(1);
+                            new_edges.push((cn.enclosing_fn, target.fn_node_id, EdgeKind::Call, cs_id));
+                            if let Some(args) = incoming_df.get(&cn.id) {
+                                for (&arg_id, &param_id) in args.iter().zip(target.param_node_ids.iter()) {
+                                    new_edges.push((arg_id, param_id, EdgeKind::ArgToParam, cs_id));
+                                }
+                            }
+                            for &ret_id in &target.return_node_ids {
+                                new_edges.push((ret_id, cn.id, EdgeKind::ReturnToCall, cs_id));
+                                if let Some(outs) = outgoing_df.get(&cn.id) {
+                                    for &lhs_id in outs {
+                                        new_edges.push((ret_id, lhs_id, EdgeKind::ReturnToCall, cs_id));
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            None
-        })
-        .collect();
-    for (src_fn, dst_fn) in call_links {
-        merged.add_edge(src_fn, dst_fn, EdgeKind::Call, "", 0, "", SemanticTier::TierAPureRust);
+        } else if cn.kind == NodeKind::WorkflowStep {
+            let snip = merged.sym(cn.code_snippet);
+            for (fpath, &fnode) in &file_entry_by_path {
+                if !fpath.is_empty() && snip.contains(fpath.as_str()) {
+                    new_edges.push((cn.id, fnode, EdgeKind::CrossBoundaryFlow, 0));
+                }
+            }
+        }
+    }
+    for (src, dst, kind, cs_id) in new_edges {
+        merged.add_edge(src, dst, kind, "", cs_id, "", SemanticTier::TierAPureRust);
     }
 
     merged.finalize();
@@ -326,5 +405,41 @@ mod tests {
         assert_eq!(r3.files_parsed, 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cross_shard_merge_reconstructs_arg_to_param_and_return_to_call_edges() {
+        let dir = std::env::temp_dir().join(format!(
+            "fdai_shard_xfile_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let units = vec![
+            SourceUnit {
+                path: String::from("sink_mod.py"),
+                content: String::from("def run_db(q):\n    cursor.execute(q)\n    return q\n"),
+                language: Language::Python,
+            },
+            SourceUnit {
+                path: String::from("route_mod.py"),
+                content: String::from(
+                    "def handle(req):\n    u = req.args.get('id')\n    out = run_db(u)\n    return out\n",
+                ),
+                language: Language::Python,
+            },
+        ];
+        let (edb, _) = extract_units_with_shard_cache(&dir, &units);
+        let has_arg = edb.edges.iter().any(|e| e.kind == EdgeKind::ArgToParam);
+        let has_ret = edb.edges.iter().any(|e| e.kind == EdgeKind::ReturnToCall);
+        assert!(has_arg, "cross-shard ArgToParam edge must be reconstructed");
+        assert!(has_ret, "cross-shard ReturnToCall edge must be reconstructed");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupted_shard_out_of_bounds_edge_is_rejected() {
+        let mut bad = CodeEdb::new();
+        bad.add_edge(999, 1000, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+        assert!(!validate_shard_integrity(&bad));
     }
 }

@@ -597,16 +597,17 @@ pub fn evaluate_transitive_callgraph_reachability(
         })
     };
 
+    const MAX_BFS_VISITED: usize = 4_096;
     let mut queue: std::collections::VecDeque<Vec<String>> = std::collections::VecDeque::new();
     let mut visited: BTreeSet<String> = BTreeSet::new();
     for ep in entrypoints {
-        if visited.insert(ep.clone()) {
+        if visited.len() < MAX_BFS_VISITED && visited.insert(ep.clone()) {
             queue.push_back(vec![ep.clone()]);
         }
     }
 
     while let Some(path) = queue.pop_front() {
-        if path.len() > 8 {
+        if path.len() > 8 || visited.len() >= MAX_BFS_VISITED {
             continue;
         }
         let Some(curr) = path.last() else {
