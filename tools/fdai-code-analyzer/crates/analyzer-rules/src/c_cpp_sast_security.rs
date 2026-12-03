@@ -92,16 +92,18 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
 
     let mut hits: Vec<CCppSecurityHit> = Vec::new();
 
-    // Pass 1: per-function direct taint & NULL-init summaries + intraprocedural call-graph propagation
-    // (propagates taint across helper source functions `data = source_fn(data)` and sink helpers `sink_fn(data)`
-    // within the same translation unit without ever conflating unrelated functions!).
+    // Pass 1: per-function direct taint & NULL-init summaries + intra-file & cross-TU call-graph propagation
+    // (propagates taint across same-file helpers, function-pointer targets `funcPtr = sinkFn`, and unique
+    // extern cross-TU helpers without ever conflating unrelated functions!).
     let mut fn_tainted: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut fn_null_source: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut fn_name_by_file: BTreeMap<(analyzer_edb::SymId, String), u32> = BTreeMap::new();
+    let mut fn_name_global: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     for (&fn_id, fn_nodes) in &by_fn {
         if let Some(fnode) = edb.nodes.get(fn_id as usize) {
             let fname = edb.sym(fnode.name).to_ascii_lowercase();
-            fn_name_by_file.insert((fnode.span.file_id, fname), fn_id);
+            fn_name_by_file.insert((fnode.span.file_id, fname.clone()), fn_id);
+            fn_name_global.entry(fname).or_default().push(fn_id);
         }
         for &nid in fn_nodes {
             let Some(n) = edb.nodes.get(nid as usize) else {
@@ -116,8 +118,8 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
             }
         }
     }
-    // 2 fixed-point rounds for same-file source-helper return & sink-helper argument propagation
-    for _ in 0..2 {
+    // 4 fixed-point rounds for same-file, function-pointer, and unique cross-TU source/sink propagation
+    for _ in 0..4 {
         let mut add_tainted = Vec::new();
         let mut add_null = Vec::new();
         for (&caller_id, fn_nodes) in &by_fn {
@@ -129,11 +131,31 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
                 let Some(n) = edb.nodes.get(nid as usize) else {
                     continue;
                 };
+                let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+                // Function-pointer assignment `void (*funcPtr)(...) = target_sink;`
+                if sl.contains("funcptr") && sl.contains('=') {
+                    if let Some((_, rhs)) = sl.split_once('=') {
+                        let target = rhs.trim().trim_end_matches(';').trim().trim_start_matches('&');
+                        if let Some(&callee_id) = fn_name_by_file.get(&(fid, target.to_owned())) {
+                            if fn_tainted.contains(&caller_id) {
+                                add_tainted.push(callee_id);
+                            }
+                            if fn_null_source.contains(&caller_id) {
+                                add_null.push(callee_id);
+                            }
+                        }
+                    }
+                }
                 if n.kind != NodeKind::CallSite {
                     continue;
                 }
                 let callee_name = edb.sym(n.name).to_ascii_lowercase();
-                if let Some(&callee_id) = fn_name_by_file.get(&(fid, callee_name)) {
+                let resolved_callee = fn_name_by_file.get(&(fid, callee_name.clone())).copied().or_else(|| {
+                    fn_name_global
+                        .get(&callee_name)
+                        .and_then(|v| if v.len() == 1 { Some(v[0]) } else { None })
+                });
+                if let Some(callee_id) = resolved_callee {
                     if callee_id == caller_id {
                         continue;
                     }
@@ -144,8 +166,7 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
                     if fn_null_source.contains(&callee_id) {
                         add_null.push(caller_id);
                     }
-                    // Caller passes tainted `data` into same-file sink helper:
-                    let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+                    // Caller passes tainted `data` into same-file or cross-TU sink helper:
                     if fn_tainted.contains(&caller_id) && sl.contains("data") {
                         add_tainted.push(callee_id);
                     }
@@ -155,11 +176,15 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
                 }
             }
         }
+        let mut changed = false;
         for id in add_tainted {
-            fn_tainted.insert(id);
+            changed |= fn_tainted.insert(id);
         }
         for id in add_null {
-            fn_null_source.insert(id);
+            changed |= fn_null_source.insert(id);
+        }
+        if !changed {
+            break;
         }
     }
 

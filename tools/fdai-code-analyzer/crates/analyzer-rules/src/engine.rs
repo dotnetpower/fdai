@@ -1557,93 +1557,117 @@ pub fn analyze_edb_with_rules_and_fdql(
         }
     }
 
+    // Compute language presence bitflags in a single O(V) pass so language-specific passes skip in 0ms
+    let (mut has_rust, mut has_go, mut has_script, mut has_ccpp, mut has_java_or_js) =
+        (false, false, false, false, false);
+    for n in &edb.nodes {
+        match n.language {
+            Language::Rust => has_rust = true,
+            Language::Go => has_go = true,
+            Language::Php | Language::Ruby | Language::IaCWorkflow => has_script = true,
+            Language::CCpp => has_ccpp = true,
+            Language::Java | Language::TypeScript => has_java_or_js = true,
+            _ => {}
+        }
+    }
+
     // Pure-Rust generic semantic & interprocedural 25-CWE security pass
-    for (nid, rule_id, cwe_id, title, severity) in
-        crate::rust_sast_security::evaluate_rust_sast_security(edb)
-    {
-        if let Some(node) = edb.nodes.get(nid as usize) {
-            push_structural_finding(
-                edb,
-                node,
-                rule_id,
-                cwe_id,
-                title,
-                severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+    if has_rust {
+        for (nid, rule_id, cwe_id, title, severity) in
+            crate::rust_sast_security::evaluate_rust_sast_security(edb)
+        {
+            if let Some(node) = edb.nodes.get(nid as usize) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    rule_id,
+                    cwe_id,
+                    title,
+                    severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
     }
 
     // Pure-Rust generic Go 25-CWE semantic & dataflow security pass
-    for (nid, rule_id, cwe_id, title, severity) in
-        crate::go_sast_security::evaluate_go_sast_security(edb)
-    {
-        if let Some(node) = edb.nodes.get(nid as usize) {
-            push_structural_finding(
-                edb,
-                node,
-                rule_id,
-                cwe_id,
-                title,
-                severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+    if has_go {
+        for (nid, rule_id, cwe_id, title, severity) in
+            crate::go_sast_security::evaluate_go_sast_security(edb)
+        {
+            if let Some(node) = edb.nodes.get(nid as usize) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    rule_id,
+                    cwe_id,
+                    title,
+                    severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
     }
 
     // Pure-Rust generic Bash/Shell, PHP & Ruby semantic security pass
-    for (nid, rule_id, cwe_id, title, severity) in
-        crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb)
-    {
-        if let Some(node) = edb.nodes.get(nid as usize) {
-            push_structural_finding(
-                edb,
-                node,
-                rule_id,
-                cwe_id,
-                title,
-                severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+    if has_script {
+        for (nid, rule_id, cwe_id, title, severity) in
+            crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb)
+        {
+            if let Some(node) = edb.nodes.get(nid as usize) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    rule_id,
+                    cwe_id,
+                    title,
+                    severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
     }
 
     // Pure-Rust generic C/C++ function-scoped security pass
-    for (nid, rule_id, cwe_id, title, severity) in
-        crate::c_cpp_sast_security::evaluate_c_cpp_sast_security(edb)
-    {
-        if let Some(node) = edb.nodes.get(nid as usize) {
-            push_structural_finding(
-                edb,
-                node,
-                rule_id,
-                cwe_id,
-                title,
-                severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+    if has_ccpp {
+        for (nid, rule_id, cwe_id, title, severity) in
+            crate::c_cpp_sast_security::evaluate_c_cpp_sast_security(edb)
+        {
+            if let Some(node) = edb.nodes.get(nid as usize) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    rule_id,
+                    cwe_id,
+                    title,
+                    severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
     }
 
     // Pure-Rust generic Library-Boundary Real-World CVE pass (Java Zip Slip / EL RCE, JS Prototype Pollution / Zip Slip / Library CMDi)
-    for (nid, rule_id, cwe_id, title, severity) in
-        crate::library_cve_security::evaluate_library_cve_security(edb)
-    {
-        if let Some(node) = edb.nodes.get(nid as usize) {
-            push_structural_finding(
-                edb,
-                node,
-                rule_id,
-                cwe_id,
-                title,
-                severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+    if has_java_or_js {
+        for (nid, rule_id, cwe_id, title, severity) in
+            crate::library_cve_security::evaluate_library_cve_security(edb)
+        {
+            if let Some(node) = edb.nodes.get(nid as usize) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    rule_id,
+                    cwe_id,
+                    title,
+                    severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
     }
 

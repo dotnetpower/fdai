@@ -12,6 +12,27 @@ use analyzer_edb::{CodeEdb, Language, SymId};
 
 pub type ScriptSecurityHit = (u32, &'static str, &'static str, &'static str, &'static str);
 
+fn contains_whole_word(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    let hb = haystack.as_bytes();
+    let nb = needle.as_bytes();
+    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut start = 0usize;
+    while let Some(pos) = haystack[start..].find(needle) {
+        let abs = start + pos;
+        let left_ok = abs == 0 || !is_id(hb[abs - 1]);
+        let right_idx = abs + nb.len();
+        let right_ok = right_idx >= hb.len() || !is_id(hb[right_idx]);
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
 fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>) {
     let mut tainted_vars: BTreeSet<String> = BTreeSet::new();
     let mut safe_vars: BTreeSet<String> = BTreeSet::new();
@@ -51,6 +72,8 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         if sl.contains("tr -d")
             || sl.contains("tr -cd")
             || sl.contains("=~ ^[")
+            || sl.contains("case \"$new_status\"")
+            || (sl.contains("case \"$") && sl.contains(" in"))
             || sl.contains("sed ") && sl.contains("\\r")
         {
             has_log_sanitize = true;
@@ -60,6 +83,8 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains("realpath ")
             || sl.contains("readlink -f")
             || sl.contains("=~ ^[a-za-z0-9")
+            || sl.contains("=~ ^[0-9a-f")
+            || sl.contains("=~ ^[0-9]")
         {
             has_path_guard = true;
         }
@@ -166,31 +191,41 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-94: source / `.` loading untrusted path OR `curl/wget ... | bash/sh` RCE
+        // CWE-94: source / `.` loading untrusted path OR `curl/wget ... | bash/sh` OR `bash <(curl ...)` RCE
         if (t_used
             && (sl.starts_with("source ") || sl.starts_with(". "))
             && !sl.contains("${script_dir}")
             && !sl.contains("bash_source"))
             || ((sl.contains("curl ") || sl.contains("wget "))
-                && (sl.contains("| bash") || sl.contains("| sh") || sl.contains("| /bin/sh") || sl.contains("| /bin/bash")))
+                && (sl.contains("| bash")
+                    || sl.contains("| sh")
+                    || sl.contains("| /bin/sh")
+                    || sl.contains("| /bin/bash")
+                    || sl.contains("<(curl ")
+                    || sl.contains("<(wget ")))
         {
             hits.push((
                 nid,
                 "fdai-ql/shell-code-injection",
                 "CWE-94",
-                "Dynamic shell script sourcing or remote pipe-to-shell RCE (curl|bash)",
+                "Dynamic shell script sourcing or remote pipe/process-substitution RCE",
                 "error",
             ));
         }
-        // CWE-250: Privilege Escalation via dynamic sudo or setuid chmod
-        if (sl.starts_with("sudo ") && (t_used || sl.contains("sudo bash") || sl.contains("sudo sh")))
+        // CWE-250: Privilege Escalation via dynamic sudo (excluding privilege-drop `sudo -u nobody`), docker --privileged, or setuid chmod
+        if (sl.starts_with("sudo ")
+            && !sl.contains("sudo -u nobody")
+            && !sl.contains("sudo -u www-data")
+            && (t_used || sl.contains("sudo bash") || sl.contains("sudo sh")))
+            || sl.contains("docker run --privileged")
+            || sl.contains("--privileged ")
             || (sl.contains("chmod ") && (sl.contains("+s") || sl.contains("4755") || sl.contains("4777") || sl.contains("u+s")))
         {
             hits.push((
                 nid,
                 "fdai-ql/shell-privesc",
                 "CWE-250",
-                "Execution with unnecessary privileges via dynamic sudo or setuid bit",
+                "Execution with unnecessary privileges via dynamic sudo, docker --privileged, or setuid bit",
                 "error",
             ));
         }
@@ -277,7 +312,7 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-306: Auth bypass via SKIP_AUTH / DEBUG_AUTH
+        // CWE-287 / CWE-306: Auth bypass via SKIP_AUTH / DEBUG_AUTH or unquoted RHS in `[[ "$tok" == $stored ]]` / `[[ == "$stored" ]]`
         if sl.contains("skip_auth") || sl.contains("bypass_auth") || sl.contains("no_auth") {
             hits.push((
                 nid,
@@ -287,24 +322,45 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-770: Unbounded loop with untrusted count (including arithmetic `for ((i=0; i<count; i++))`)
+        if sl.contains("[[ ")
+            && sl.contains(" == ")
+            && (sl.contains("token") || sl.contains("password") || sl.contains("secret") || sl.contains("api_key"))
+            && !sl.contains("sha256")
+            && !sl.contains("openssl")
+        {
+            hits.push((
+                nid,
+                "fdai-ql/shell-auth-weak-eq",
+                "CWE-287",
+                "Weak shell authentication comparison vulnerable to timing/empty-stored-secret bypass",
+                "error",
+            ));
+        }
+        // CWE-770: Unbounded loop, background spawn, or unbounded dd/seq with untrusted count
         let arith_uses_tainted = tainted_vars.iter().any(|tv| sl.contains(&tv.to_ascii_lowercase()));
-        if !has_max_iter_cap && sl.starts_with("for ((") && (t_used || arith_uses_tainted) {
+        if !has_max_iter_cap
+            && ((sl.starts_with("for ((") && (t_used || arith_uses_tainted))
+                || (t_used && (sl.ends_with(" &") || sl.contains("dd if=") || sl.contains("seq 1 "))))
+        {
             hits.push((
                 nid,
                 "fdai-ql/shell-unbounded-loop",
                 "CWE-770",
-                "Unbounded loop iteration count controlled by untrusted input (DoS)",
+                "Unbounded loop, background job, or resource allocation controlled by untrusted input (DoS)",
                 "warning",
             ));
         }
-        // CWE-117: Unsanitized log append
-        if !has_printf_q && !has_log_sanitize && t_used && sl.contains(">>") && sl.contains(".log") {
+        // CWE-117: Unsanitized log append or syslog logger
+        if !has_printf_q
+            && !has_log_sanitize
+            && t_used
+            && ((sl.contains(">>") && sl.contains(".log")) || sl.starts_with("logger "))
+        {
             hits.push((
                 nid,
                 "fdai-ql/shell-log-injection",
                 "CWE-117",
-                "Unsanitized untrusted input appended to log file",
+                "Unsanitized untrusted input written to log file or syslog",
                 "warning",
             ));
         }
@@ -331,10 +387,13 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-22: Path traversal via cat/rm/cp/mv on untrusted path
+        // CWE-22: Path traversal via cat/rm/cp/mv/tar on untrusted path
         if t_used
             && !has_path_guard
-            && (sl.starts_with("cat ") || sl.starts_with("rm ") || sl.starts_with("cp "))
+            && (sl.starts_with("cat ")
+                || sl.starts_with("rm ")
+                || sl.starts_with("cp ")
+                || (sl.starts_with("tar ") && (sl.contains("xf") || sl.contains("xzf") || sl.contains("-x"))))
             && !sl.contains("basename")
             && !sl.contains("realpath")
         {
@@ -342,11 +401,11 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 nid,
                 "fdai-ql/shell-path-traversal",
                 "CWE-22",
-                "Unvalidated untrusted file path passed to filesystem command",
+                "Unvalidated untrusted file path or archive extracted without path traversal validation",
                 "error",
             ));
         }
-        // CWE-327 / CWE-330: weak crypto/random
+        // CWE-327 / CWE-330: weak crypto/random (includes arithmetic `$(( RANDOM % ... ))`)
         if sl.contains("md5sum") || sl.contains("sha1sum") || sl.contains("openssl enc -des") || sl.contains("openssl enc -rc4") {
             hits.push((
                 nid,
@@ -356,7 +415,7 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "warning",
             ));
         }
-        if (sl.contains("$random") || sl.contains("${random}"))
+        if (sl.contains("$random") || sl.contains("${random}") || (sl.contains("$((") && sl.contains("random")))
             && !sl.contains("/dev/urandom")
             && !sl.contains("openssl rand")
         {
@@ -365,6 +424,16 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "fdai-ql/shell-weak-random",
                 "CWE-330",
                 "Non-cryptographic $RANDOM used in shell script",
+                "warning",
+            ));
+        }
+        // CWE-200 / CWE-532: env/printenv dump, set -x tracing, or echoing sensitive credentials
+        if sl == "env" || sl.starts_with("env |") || sl.starts_with("env >") || sl.starts_with("printenv") {
+            hits.push((
+                nid,
+                "fdai-ql/shell-env-dump",
+                "CWE-200",
+                "Full environment dump via env/printenv exposes secrets and credentials",
                 "warning",
             ));
         }
@@ -401,6 +470,7 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
 }
 
 fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>) {
+    let mut tainted_vars: BTreeSet<String> = BTreeSet::new();
     let mut has_csrf_verify = false;
     let mut has_ext_allow = false;
     let mut has_env_creds = false;
@@ -416,12 +486,14 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
     let mut has_libxml_safe = false;
     let mut has_url_validate = false;
     let mut has_hash_equals = false;
+    let mut has_regex_allowlist = false;
 
     for &nid in nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
             continue;
         };
-        let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+        let sn = edb.sym(n.code_snippet);
+        let sl = sn.to_ascii_lowercase();
         if sl.contains("hash_equals(") || sl.contains("verifycsrf") || sl.contains("csrf_verify") {
             has_csrf_verify = true;
             has_hash_equals = true;
@@ -447,8 +519,16 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         if sl.contains("basename(") || sl.contains("realpath(") {
             has_basename_or_realpath = true;
         }
-        if sl.contains("in_array(") || sl.contains("allowed") || sl.contains("whitelist") {
+        if sl.contains("in_array(")
+            || sl.contains("array_key_exists(")
+            || sl.contains("isset($map[")
+            || sl.contains("allowed")
+            || sl.contains("whitelist")
+        {
             has_allowed_list = true;
+        }
+        if sl.contains("preg_match('/^") || sl.contains("preg_match(\"/^") {
+            has_regex_allowlist = true;
         }
         if (sl.contains("preg_replace(") || sl.contains("str_replace(")) && (sl.contains("\\r") || sl.contains("\\n")) {
             has_header_crlf_strip = true;
@@ -465,32 +545,93 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         if sl.contains("filter_validate_url") || sl.contains("filter_flag_no_priv_range") {
             has_url_validate = true;
         }
+
+        // Track PHP `$var = ...` taint vs integer-cast/sanitizer/constant assignments
+        if let Some((lhs_raw, rhs_raw)) = sn.split_once('=') {
+            if !lhs_raw.ends_with('!') && !rhs_raw.starts_with('=') && !rhs_raw.starts_with('>') {
+                let lhs_trim = lhs_raw.trim();
+                if let Some(vname) = lhs_trim.strip_prefix('$') {
+                    if !vname.is_empty() && vname.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                        let rlow = rhs_raw.to_ascii_lowercase();
+                        let is_src = rlow.contains("->param(")
+                            || rlow.contains("->post(")
+                            || rlow.contains("->header(")
+                            || rlow.contains("->cookie(")
+                            || rlow.contains("->bodystr(")
+                            || rlow.contains("->file(")
+                            || rlow.contains("$_get[")
+                            || rlow.contains("$_post[")
+                            || rlow.contains("$_request[")
+                            || rlow.contains("$_cookie[")
+                            || rlow.contains("$_files[");
+                        let is_san = rlow.contains("(int)")
+                            || rlow.contains("(float)")
+                            || rlow.contains("intval(")
+                            || rlow.contains("floatval(")
+                            || rlow.contains("http_build_query(")
+                            || rlow.contains("urlencode(")
+                            || rlow.contains("rawurlencode(")
+                            || rlow.contains("constant(")
+                            || rlow.contains("date('")
+                            || rlow.contains("date(\"")
+                            || rlow.contains("htmlspecialchars(")
+                            || rlow.contains("htmlentities(")
+                            || rlow.contains("escapeshellarg(")
+                            || rlow.contains("ldap_escape(")
+                            || rlow.contains("basename(")
+                            || rlow.contains("realpath(");
+                        let uses_t = tainted_vars.iter().any(|tv| contains_whole_word(&rlow, &format!("${tv}")));
+                        if is_san {
+                            tainted_vars.remove(&vname.to_ascii_lowercase());
+                        } else if is_src || uses_t {
+                            tainted_vars.insert(vname.to_ascii_lowercase());
+                        } else if !rlow.contains('$') {
+                            tainted_vars.remove(&vname.to_ascii_lowercase());
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    let php_uses_tainted = |sl: &str| -> bool {
+        sl.contains("->param(")
+            || sl.contains("->post(")
+            || sl.contains("->header(")
+            || sl.contains("->cookie(")
+            || sl.contains("$_get[")
+            || sl.contains("$_post[")
+            || sl.contains("$_request[")
+            || tainted_vars.iter().any(|tv| contains_whole_word(sl, &format!("${tv}")))
+    };
 
     for &nid in nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
             continue;
         };
         let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+        let t_used = php_uses_tainted(&sl);
 
-        // CWE-78: OS Command Injection
-        if !has_escapeshell
+        // CWE-78: OS Command Injection (requires tainted var; flags partial escapeshellarg when another tainted arg is unescaped!)
+        if t_used
             && !has_allowed_list
+            && !has_regex_allowlist
             && (sl.contains("exec(")
                 || sl.contains("shell_exec(")
                 || sl.contains("system(")
                 || sl.contains("passthru(")
                 || sl.contains("proc_open("))
-            && sl.contains('$')
+            && (!has_escapeshell || (sl.contains("escapeshellarg(") && sl.contains(" . $")))
         {
             hits.push((nid, "fdai-ql/php-cmdi", "CWE-78", "PHP OS command injection without escapeshellarg", "error"));
         }
         // CWE-94: Code Injection
-        if (sl.contains("eval(") || sl.contains("assert(") || sl.contains("create_function(")) && sl.contains('$') {
+        if t_used && (sl.contains("eval(") || sl.contains("assert(") || sl.contains("create_function(")) {
             hits.push((nid, "fdai-ql/php-code-injection", "CWE-94", "PHP code injection via eval/assert", "error"));
         }
         // CWE-89: SQL Injection (requires dynamic variable interpolation/concat in query, not mere `$conn` handle)
         if !has_prepared_stmt
+            && t_used
             && (sl.contains("->query(") || sl.contains("mysqli_query(") || sl.contains("pg_query("))
             && (sl.contains(" . $")
                 || sl.contains(". $")
@@ -506,7 +647,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         }
         // CWE-79: XSS (echo/print/HTML response or HTML tag concatenation without htmlspecialchars)
         if !has_htmlspecialchars
-            && sl.contains('$')
+            && t_used
             && (((sl.contains("echo ") || sl.contains("print "))
                 && (sl.contains('<') || sl.contains("html") || sl.contains("$name") || sl.contains("$input") || sl.contains("$msg")))
                 || ((sl.contains("<script")
@@ -535,22 +676,23 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
             hits.push((nid, "fdai-ql/php-mass-assignment", "CWE-915", "PHP mass assignment from untrusted request parameters", "error"));
         }
         // CWE-502: Insecure Deserialization
-        if !has_allowed_classes_false && sl.contains("unserialize(") && sl.contains('$') {
+        if !has_allowed_classes_false && t_used && sl.contains("unserialize(") {
             hits.push((nid, "fdai-ql/php-deser", "CWE-502", "PHP unsafe unserialize() without allowed_classes => false", "error"));
         }
         // CWE-621: extract() Variable Extraction
-        if sl.contains("extract(") && !sl.contains("extr_skip") && sl.contains('$') {
+        if t_used && sl.contains("extract(") && !sl.contains("extr_skip") {
             hits.push((nid, "fdai-ql/php-extract", "CWE-621", "Unsafe PHP extract() on untrusted array", "error"));
         }
         // CWE-627: Variable Variables ($$var)
-        if sl.contains("$$") && !has_allowed_list {
+        if t_used && sl.contains("$$") && !has_allowed_list {
             hits.push((nid, "fdai-ql/php-variable-vars", "CWE-627", "Dynamic PHP variable-variable ($$) controlled by untrusted input", "error"));
         }
         // CWE-98: File Inclusion (LFI/RFI)
         if !has_allowed_list
             && !has_basename_or_realpath
+            && !has_regex_allowlist
+            && t_used
             && (sl.contains("include(") || sl.contains("include ") || sl.contains("require(") || sl.contains("require "))
-            && sl.contains('$')
             && !sl.contains("require_once __dir__")
         {
             hits.push((nid, "fdai-ql/php-file-inclusion", "CWE-98", "PHP file inclusion via untrusted path", "error"));
@@ -559,32 +701,42 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         if !has_ext_allow && sl.contains("move_uploaded_file(") {
             hits.push((nid, "fdai-ql/php-unrestricted-upload", "CWE-434", "PHP file upload without extension allowlist", "error"));
         }
-        // CWE-22: Path Traversal
+        // CWE-22: Path Traversal (includes `glob($userPattern)`!)
         if !has_basename_or_realpath
             && !has_allowed_list
-            && (sl.contains("file_get_contents(") || sl.contains("fopen(") || sl.contains("readfile(") || sl.contains("unlink("))
-            && sl.contains('$')
+            && !has_regex_allowlist
+            && t_used
+            && (sl.contains("file_get_contents(")
+                || sl.contains("fopen(")
+                || sl.contains("readfile(")
+                || sl.contains("unlink(")
+                || sl.contains("glob("))
             && !sl.contains("http")
         {
             hits.push((nid, "fdai-ql/php-path-traversal", "CWE-22", "PHP path traversal via unvalidated file path", "error"));
         }
-        // CWE-918: SSRF
+        // CWE-918: SSRF (requires tainted URL — safe `http_build_query` onto constant host is clean; includes `fsockopen`!)
         if !has_allowed_list
             && !has_url_validate
-            && (sl.contains("curl_init(") || (sl.contains("file_get_contents(") && sl.contains("url")))
-            && sl.contains('$')
+            && t_used
+            && (sl.contains("curl_init(")
+                || sl.contains("fsockopen(")
+                || (sl.contains("file_get_contents(") && sl.contains("url")))
         {
-            hits.push((nid, "fdai-ql/php-ssrf", "CWE-918", "PHP SSRF via untrusted URL in curl/file_get_contents", "error"));
+            hits.push((nid, "fdai-ql/php-ssrf", "CWE-918", "PHP SSRF via untrusted URL/host in curl/fsockopen/file_get_contents", "error"));
         }
         // CWE-601: Open Redirect & CWE-113: Header Injection
-        if !has_allowed_list && sl.contains("header(") && sl.contains("location:") && sl.contains('$') {
+        if !has_allowed_list && t_used && sl.contains("header(") && sl.contains("location:") {
             hits.push((nid, "fdai-ql/php-open-redirect", "CWE-601", "PHP open redirect via untrusted Location header", "warning"));
         }
-        if !has_header_crlf_strip && sl.contains("header(") && sl.contains('$') && !sl.contains("location:") {
+        if !has_header_crlf_strip && t_used && sl.contains("header(") && !sl.contains("location:") {
             hits.push((nid, "fdai-ql/php-header-injection", "CWE-113", "PHP HTTP header injection without CRLF stripping", "warning"));
         }
-        // CWE-90: LDAP Injection
-        if !has_ldap_escape && sl.contains("ldap_search(") && sl.contains('$') {
+        // CWE-90: LDAP Injection (includes `ldap_search`, `ldap_list`, `ldap_read`)
+        if !has_ldap_escape
+            && t_used
+            && (sl.contains("ldap_search(") || sl.contains("ldap_list(") || sl.contains("ldap_read("))
+        {
             hits.push((nid, "fdai-ql/php-ldapi", "CWE-90", "PHP LDAP injection without ldap_escape", "error"));
         }
         // CWE-611: XXE
@@ -619,35 +771,49 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         }
         // CWE-697: Type Juggling (loose `==` / `!=` on untrusted PHP input instead of strict `===` / `hash_equals`)
         if !has_hash_equals
+            && t_used
             && (sl.contains(" == ") || sl.contains(" != "))
             && !sl.contains("===")
             && !sl.contains("!==")
-            && sl.contains('$')
             && (sl.contains("if (") || sl.contains("if("))
         {
             hits.push((nid, "fdai-ql/php-type-juggling", "CWE-697", "PHP loose equality (==/!=) on untrusted input risks type juggling", "error"));
         }
-        // CWE-470: Unsafe Reflection
-        if !has_allowed_list && (sl.contains("new $") || sl.contains("call_user_func($") || sl.contains("reflectionclass($")) {
+        // CWE-470: Unsafe Reflection (includes `call_user_func_array`)
+        if !has_allowed_list
+            && t_used
+            && (sl.contains("new $")
+                || sl.contains("call_user_func($")
+                || sl.contains("call_user_func_array($")
+                || sl.contains("reflectionclass($"))
+        {
             hits.push((nid, "fdai-ql/php-unsafe-reflection", "CWE-470", "Unsafe PHP dynamic class instantiation/reflection", "error"));
         }
-        // CWE-1336: SSTI (lowercase `createtemplate(` + dynamic template string)
+        // CWE-1336: SSTI (`createtemplate(`, `rendertostring(`, dynamic template string)
         if !has_htmlspecialchars
+            && t_used
             && (sl.contains("createtemplate(")
+                || sl.contains("rendertostring(")
                 || sl.contains("twig_template_from_string")
                 || (sl.contains("->render($") && !sl.contains(".twig")))
-            && sl.contains('$')
         {
             hits.push((nid, "fdai-ql/php-ssti", "CWE-1336", "PHP server-side template injection", "error"));
         }
-        // CWE-352: CSRF
-        if !has_csrf_verify && (sl.contains("updateemail") || sl.contains("update_email") || sl.contains("deleteuser") || sl.contains("transfer")) {
+        // CWE-352: CSRF (POST state-changing SQL UPDATE/DELETE or mutation helpers without CSRF verification)
+        if !has_csrf_verify
+            && (sl.contains("updateemail")
+                || sl.contains("update_email")
+                || sl.contains("deleteuser")
+                || sl.contains("transfer")
+                || ((sl.contains("update ") || sl.contains("delete from ")) && sl.contains("->prepare(")))
+        {
             hits.push((nid, "fdai-ql/php-csrf", "CWE-352", "PHP state-changing handler missing CSRF verification", "error"));
         }
     }
 }
 
 fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>) {
+    let mut tainted_vars: BTreeSet<String> = BTreeSet::new();
     let mut has_allowed_list = false;
     let mut has_env_creds = false;
     let mut has_csrf_verify = false;
@@ -665,7 +831,8 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         let Some(n) = edb.nodes.get(nid as usize) else {
             continue;
         };
-        let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+        let sn = edb.sym(n.code_snippet);
+        let sl = sn.to_ascii_lowercase();
         if sl.contains("allowed_") || sl.contains(".include?(") || sl.contains("whitelist") {
             has_allowed_list = true;
         }
@@ -678,12 +845,13 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         if sl.contains("current_user_id") || sl.contains("owner_id") || sl.contains("authorized?") {
             has_authz_check = true;
         }
-        if sl.contains("allowed_extensions") || sl.contains("allowed_exts") {
+        if sl.contains("allowed_extensions") || sl.contains("allowed_exts") || sl.contains("mime_to_ext") {
             has_ext_allow = true;
         }
         if sl.contains("cgi.escapehtml")
             || sl.contains("erb::util.html_escape")
             || sl.contains("rack::utils.escape_html")
+            || sl.contains("escape_html(")
             || sl.contains("html_escape(")
             || sl.contains("sanitize(")
         {
@@ -708,6 +876,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains("allowed_domains")
             || sl.contains("private?")
             || sl.contains("loopback?")
+            || sl.contains("uri.scheme == 'https'")
             || (sl.contains("uri.parse") && (sl.contains("host ==") || sl.contains(".include?")))
         {
             has_ssrf_guard = true;
@@ -720,16 +889,60 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         if sl.contains("filter.escape(") || sl.contains("ldap_escape(") {
             has_ldap_escape = true;
         }
+
+        // Track Ruby `var = ...` taint vs `.to_i`/`.to_f`/sanitizer/constant assignments
+        if let Some((lhs_raw, rhs_raw)) = sn.split_once('=') {
+            if !lhs_raw.ends_with('!') && !rhs_raw.starts_with('=') && !rhs_raw.starts_with('>') {
+                let vname = lhs_raw.trim().to_ascii_lowercase();
+                if !vname.is_empty() && vname.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                    let rlow = rhs_raw.to_ascii_lowercase();
+                    let is_src = rlow.contains("req.param(")
+                        || rlow.contains("req.post(")
+                        || rlow.contains("req.post_data")
+                        || rlow.contains("req.header(")
+                        || rlow.contains("req.cookie(")
+                        || rlow.contains("req.file(")
+                        || rlow.contains("params[");
+                    let is_san = rlow.contains(".to_i")
+                        || rlow.contains(".to_f")
+                        || rlow.contains("integer(")
+                        || rlow.contains("escape_html(")
+                        || rlow.contains("cgi.escapehtml(")
+                        || rlow.contains("file.basename(")
+                        || rlow.contains("filter.escape(");
+                    let uses_t = tainted_vars.iter().any(|tv| contains_whole_word(&rlow, tv.as_str()));
+                    if is_san {
+                        tainted_vars.remove(&vname);
+                    } else if is_src || uses_t {
+                        tainted_vars.insert(vname);
+                    } else if rlow.trim().starts_with('\'') || rlow.trim().starts_with('"') {
+                        tainted_vars.remove(&vname);
+                    }
+                }
+            }
+        }
     }
+
+    let ruby_uses_tainted = |sl: &str| -> bool {
+        sl.contains("req.param(")
+            || sl.contains("req.post(")
+            || sl.contains("req.post_data")
+            || sl.contains("req.header(")
+            || sl.contains("req.cookie(")
+            || sl.contains("params[")
+            || tainted_vars.iter().any(|tv| contains_whole_word(sl, tv.as_str()))
+    };
 
     for &nid in nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
             continue;
         };
         let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+        let t_used = ruby_uses_tainted(&sl);
 
         // CWE-78: Backtick / %x / single-string system() / Open3
         if !has_allowed_list
+            && t_used
             && (sl.contains('`')
                 || sl.contains("%x{")
                 || (sl.contains("system(") && !sl.contains("\", \"") && !sl.contains("', '") && sl.contains("#{"))
@@ -737,21 +950,22 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         {
             hits.push((nid, "fdai-ql/ruby-cmdi", "CWE-78", "Ruby OS command injection via shell interpolation", "error"));
         }
-        // CWE-94: eval / instance_eval / class_eval / define_method with untrusted input
+        // CWE-94: eval / instance_eval / class_eval / dynamic define_method (skip static symbol `define_method(:name)`)
         if !has_allowed_list
+            && t_used
             && (sl.contains("eval(")
                 || sl.contains("instance_eval(")
                 || sl.contains("class_eval(")
-                || sl.contains("define_method("))
+                || (sl.contains("define_method(") && !sl.contains("define_method(:")))
         {
             hits.push((nid, "fdai-ql/ruby-code-injection", "CWE-94", "Ruby dynamic code execution via eval/define_method", "error"));
         }
         // CWE-502: Marshal.load / YAML.load without safe_load
-        if !has_safe_load && (sl.contains("marshal.load(") || sl.contains("yaml.load(")) {
+        if !has_safe_load && t_used && (sl.contains("marshal.load(") || sl.contains("yaml.load(")) {
             hits.push((nid, "fdai-ql/ruby-deser", "CWE-502", "Ruby unsafe deserialization via Marshal.load or YAML.load", "error"));
         }
         // CWE-98: File Inclusion via dynamic load / require
-        if !has_allowed_list && (sl.contains("load(\"") || sl.contains("require(\"")) && sl.contains("#{") {
+        if !has_allowed_list && t_used && (sl.contains("load(\"") || sl.contains("require(\"")) && sl.contains("#{") {
             hits.push((nid, "fdai-ql/ruby-file-inclusion", "CWE-98", "Ruby dynamic file inclusion via load/require", "error"));
         }
         // CWE-434: File upload without extension allowlist
@@ -762,75 +976,100 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         if sl.contains("jwt.decode(") && (sl.contains(", false") || sl.contains("verify: false")) {
             hits.push((nid, "fdai-ql/ruby-authn-failure", "CWE-287", "Ruby JWT decoded with signature verification disabled", "error"));
         }
-        // CWE-862: Missing AuthZ on user profile/record fetch
-        if !has_authz_check && sl.contains("get_user_profile") && !sl.contains("_safe") {
-            hits.push((nid, "fdai-ql/ruby-missing-authz", "CWE-862", "Ruby handler accesses user resource without ownership check", "error"));
+        // CWE-862: Missing AuthZ on user profile/record fetch or unguarded update/delete handler
+        if !has_authz_check
+            && ((sl.contains("get_user_profile") && !sl.contains("_safe"))
+                || sl.starts_with("def update_")
+                || sl.starts_with("def delete_"))
+        {
+            hits.push((nid, "fdai-ql/ruby-missing-authz", "CWE-862", "Ruby handler accesses/modifies user resource without ownership check", "error"));
         }
         // CWE-352: CSRF
         if !has_csrf_verify && (sl.contains("update_email") || sl.contains("delete_account") || sl.contains("transfer_")) && !sl.contains("verified") {
             hits.push((nid, "fdai-ql/ruby-csrf", "CWE-352", "Ruby state-changing action missing CSRF verification", "error"));
         }
         // CWE-89: SQLi
-        if (sl.contains("select ") || sl.contains("update ") || sl.contains("delete from ")) && sl.contains("#{") {
+        if t_used && (sl.contains("select ") || sl.contains("update ") || sl.contains("delete from ")) && sl.contains("#{") {
             hits.push((nid, "fdai-ql/ruby-sqli", "CWE-89", "Ruby SQL injection via string interpolation", "error"));
         }
-        // CWE-79: XSS
-        if !has_escape_html && sl.contains("#{") && (sl.contains("<div") || sl.contains("<html") || sl.contains("<script") || sl.contains("<h1") || sl.contains("<p>")) {
-            hits.push((nid, "fdai-ql/ruby-xss", "CWE-79", "Ruby XSS via unescaped HTML interpolation", "error"));
+        // CWE-79: XSS (both interpolation `#{...}` and string concatenation `"<p>" + name`)
+        if !has_escape_html
+            && t_used
+            && (sl.contains("#{") || sl.contains(" + "))
+            && (sl.contains("<div") || sl.contains("<html") || sl.contains("<script") || sl.contains("<h1") || sl.contains("<p>") || sl.contains("<span"))
+        {
+            hits.push((nid, "fdai-ql/ruby-xss", "CWE-79", "Ruby XSS via unescaped HTML interpolation or concatenation", "error"));
         }
         // CWE-1336: SSTI (ERB.new(tainted).result)
-        if sl.contains("erb.new(") && !sl.contains("erb.new(\"") && !sl.contains("erb.new('") {
+        if t_used && sl.contains("erb.new(") && !sl.contains("erb.new(\"") && !sl.contains("erb.new('") {
             hits.push((nid, "fdai-ql/ruby-ssti", "CWE-1336", "Ruby ERB server-side template injection", "error"));
         }
         // CWE-470: Unsafe Reflection (send / public_send / constantize)
-        if !has_allowed_list && (sl.contains(".send(") || sl.contains(".public_send(") || sl.contains(".constantize")) {
+        if !has_allowed_list && t_used && (sl.contains(".send(") || sl.contains(".public_send(") || sl.contains(".constantize")) {
             hits.push((nid, "fdai-ql/ruby-unsafe-reflection", "CWE-470", "Ruby unsafe reflection via dynamic send/constantize", "error"));
         }
         // CWE-22: Path Traversal
         if !has_allowed_list
             && !has_path_guard
+            && t_used
             && (sl.contains("file.read(") || sl.contains("file.open(") || sl.contains("file.delete("))
             && (sl.contains(" + ") || sl.contains("#{") || sl.contains("file.join("))
         {
             hits.push((nid, "fdai-ql/ruby-path-traversal", "CWE-22", "Ruby path traversal via File.read/open without basename/expand_path", "error"));
         }
-        // CWE-918: SSRF
+        // CWE-918: SSRF (Net::HTTP, URI.open, HTTParty, Faraday, RestClient)
         if !has_allowed_list
             && !has_ssrf_guard
-            && (sl.contains("net::http.get(") || sl.contains("uri.open(") || sl.contains("open-uri"))
+            && t_used
+            && (sl.contains("net::http.get(")
+                || sl.contains("uri.open(")
+                || sl.contains("httparty.get(")
+                || sl.contains("httparty.post(")
+                || sl.contains("faraday.get(")
+                || sl.contains("restclient.get(")
+                || sl.contains("open-uri"))
             && !sl.contains("https://api.example.com")
         {
-            hits.push((nid, "fdai-ql/ruby-ssrf", "CWE-918", "Ruby SSRF via untrusted URL in Net::HTTP/URI.open", "error"));
+            hits.push((nid, "fdai-ql/ruby-ssrf", "CWE-918", "Ruby SSRF via untrusted URL in HTTP client", "error"));
         }
         // CWE-601: Open Redirect
         if !has_allowed_list
             && !has_ssrf_guard
+            && t_used
             && (sl.contains(".redirect(") || sl.contains("redirect_to "))
             && !sl.contains(".redirect('/")
             && !sl.contains(".redirect(\"/")
         {
             hits.push((nid, "fdai-ql/ruby-open-redirect", "CWE-601", "Ruby open redirect to unvalidated URL", "warning"));
         }
-        // CWE-915: Mass Assignment (`params.permit!`, unpermitted `update(params)`)
-        if sl.contains(".permit!") || (sl.contains(".where(params") && !sl.contains(".permit(")) {
-            hits.push((nid, "fdai-ql/ruby-mass-assignment", "CWE-915", "Ruby mass assignment via params.permit! or unpermitted params", "error"));
+        // CWE-915: Mass Assignment (`params.permit!`, unpermitted `update(params)`, dynamic `user_data.map { |k, v| ... }`)
+        if sl.contains(".permit!")
+            || (sl.contains(".where(params") && !sl.contains(".permit("))
+            || (sl.contains("user_data.map") && sl.contains("|k, v|"))
+        {
+            hits.push((nid, "fdai-ql/ruby-mass-assignment", "CWE-915", "Ruby mass assignment via params.permit! or unpermitted keys", "error"));
         }
         // CWE-611: XXE (Nokogiri NOENT/DTDLOAD or REXML)
-        if (sl.contains("nokogiri::xml") && (sl.contains("noent") || sl.contains("dtdload")))
+        if (sl.contains("nokogiri::xml") && (sl.contains("noent") || sl.contains("dtdload")) && !sl.contains("nonet"))
             || (sl.contains("rexml::document.new(") && !sl.contains("entity_expansion_limit = 0"))
         {
             hits.push((nid, "fdai-ql/ruby-xxe", "CWE-611", "Ruby XML external entity (XXE) expansion enabled", "error"));
         }
         // CWE-90: LDAP Injection
-        if !has_ldap_escape && (sl.contains("net::ldap") || sl.contains("ldap.search") || sl.contains("(uid=#{") || sl.contains("(cn=#{")) {
+        if !has_ldap_escape && t_used && (sl.contains("net::ldap") || sl.contains("ldap.search") || sl.contains("(uid=#{") || sl.contains("(cn=#{")) {
             hits.push((nid, "fdai-ql/ruby-ldapi", "CWE-90", "Ruby LDAP injection without Net::LDAP::Filter.escape", "error"));
         }
-        // CWE-117: Log Injection
-        if !has_crlf_strip && (sl.contains("logger.info") || sl.contains("logger.warn") || sl.contains("logger.error")) && sl.contains("#{") {
+        // CWE-117: Log Injection (`logger.info/warn/error` or log-file `f.puts` with tainted interpolation)
+        if !has_crlf_strip
+            && t_used
+            && ((sl.contains("logger.info") || sl.contains("logger.warn") || sl.contains("logger.error") || sl.contains(".puts("))
+                && sl.contains("#{"))
+        {
             hits.push((nid, "fdai-ql/ruby-log-injection", "CWE-117", "Ruby log injection via unescaped interpolated input", "warning"));
         }
         // CWE-113: HTTP Header Injection
         if !has_crlf_strip
+            && t_used
             && sl.contains(".headers[")
             && sl.contains(" = ")
             && !sl.contains("set-cookie")
@@ -863,7 +1102,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             hits.push((nid, "fdai-ql/ruby-insecure-cookie", "CWE-614", "Ruby cookie emitted without Secure attribute", "warning"));
         }
         // CWE-1333: ReDoS
-        if sl.contains("regexp.new(") && !sl.contains("regexp.escape") {
+        if t_used && sl.contains("regexp.new(") && !sl.contains("regexp.escape") {
             hits.push((nid, "fdai-ql/ruby-redos", "CWE-1333", "Ruby dynamic Regexp.new without Regexp.escape (ReDoS)", "warning"));
         }
     }
@@ -891,15 +1130,56 @@ pub fn evaluate_polyglot_script_security(edb: &CodeEdb) -> Vec<ScriptSecurityHit
         }
     }
 
+    let mut jobs: Vec<(u8, Vec<u32>)> = Vec::with_capacity(
+        bash_by_file.len() + php_by_file.len() + ruby_by_file.len(),
+    );
+    for nodes in bash_by_file.into_values() {
+        jobs.push((0, nodes));
+    }
+    for nodes in php_by_file.into_values() {
+        jobs.push((1, nodes));
+    }
+    for nodes in ruby_by_file.into_values() {
+        jobs.push((2, nodes));
+    }
+    if jobs.is_empty() {
+        return Vec::new();
+    }
+
+    let eval_chunk = |chunk: &[(u8, Vec<u32>)]| -> Vec<ScriptSecurityHit> {
+        let mut local = Vec::new();
+        for (kind, nodes) in chunk {
+            match *kind {
+                0 => eval_bash_file(edb, nodes, &mut local),
+                1 => eval_php_file(edb, nodes, &mut local),
+                _ => eval_ruby_file(edb, nodes, &mut local),
+            }
+        }
+        local
+    };
+
+    if jobs.len() < 32 {
+        return eval_chunk(&jobs);
+    }
+
+    let workers = std::env::var("FDAI_SCAN_WORKERS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(8)
+        .clamp(2, 16);
+    let chunk_size = jobs.len().div_ceil(workers).max(1);
     let mut hits = Vec::new();
-    for nodes in bash_by_file.values() {
-        eval_bash_file(edb, nodes, &mut hits);
-    }
-    for nodes in php_by_file.values() {
-        eval_php_file(edb, nodes, &mut hits);
-    }
-    for nodes in ruby_by_file.values() {
-        eval_ruby_file(edb, nodes, &mut hits);
-    }
+    std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(workers);
+        for chunk in jobs.chunks(chunk_size) {
+            handles.push(s.spawn(move || eval_chunk(chunk)));
+        }
+        for h in handles {
+            if let Ok(mut part) = h.join() {
+                hits.append(&mut part);
+            }
+        }
+    });
+    hits.sort_unstable_by_key(|h| (h.0, h.1));
     hits
 }

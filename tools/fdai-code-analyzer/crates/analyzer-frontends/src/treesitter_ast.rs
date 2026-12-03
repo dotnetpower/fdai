@@ -955,6 +955,17 @@ impl<'a> TsWalker<'a> {
                 }
                 Some(cid)
             }
+            "slice_expression" if self.lang == Language::Go => {
+                node.child_by_field_name("operand")
+                    .or_else(|| node.named_child(0))
+                    .and_then(|c| self.eval_expr(c))
+            }
+            "unary_expression" if self.lang == Language::Go => {
+                // Go channel receive `<-ch` or address-of `&x` propagates operand taint!
+                node.child_by_field_name("operand")
+                    .or_else(|| node.named_child(0))
+                    .and_then(|c| self.eval_expr(c))
+            }
             "type_assertion_expression" if self.lang == Language::Go => {
                 node.child_by_field_name("operand")
                     .or_else(|| node.named_child(0))
@@ -1392,7 +1403,7 @@ impl<'a> TsWalker<'a> {
                     }
                     // Go safe non-shell `exec.Command("ping", ...)` (no shell invocation, constant executable)
                     if (bare_c == "Command" || bare_c == "CommandContext")
-                        && callee.contains("exec.")
+                        && (callee.contains("exec.") || text.contains("exec.Command"))
                     {
                         let low = text.to_ascii_lowercase();
                         let invokes_shell = low.contains("\"sh\"")
@@ -1414,8 +1425,26 @@ impl<'a> TsWalker<'a> {
                             }
                         }
                     }
-                    // Go guarded `http.Redirect` / `http.Get`/`Do`/`NewRequest` (allowlist, `u.Path`, or private-IP block)
-                    // Note: `fdai-ql/open-redirect` uses `sanitizer_context = "ssrf"`, so push both `"ssrf"` and `"redirect"`.
+                    // Go guarded filesystem sinks (`os.Open`, `os.ReadFile`, `http.ServeFile`) after `..` or prefix check
+                    if matches!(bare_c, "Open" | "ReadFile" | "Create" | "WriteFile" | "Remove" | "ServeFile")
+                        && (callee.contains("os.") || callee.contains("http.") || text.contains("os."))
+                    {
+                        let guard_path = self.guard_stack.iter().any(|&g| {
+                            let gl = self.edb.sym(g).to_ascii_lowercase();
+                            gl.contains("hasprefix(")
+                                || gl.contains("contains(") && gl.contains("..")
+                                || gl.contains("allowed")
+                        });
+                        if guard_path {
+                            let p_sym = self.edb.intern("path");
+                            if let Some(cn) = self.edb.nodes.get_mut(call_edb_id as usize) {
+                                if !cn.sanitizer_domains.contains(&p_sym) {
+                                    cn.sanitizer_domains.push(p_sym);
+                                }
+                            }
+                        }
+                    }
+                    // Go guarded `http.Redirect` / `http.Get`/`Post`/`Do`/`NewRequest`
                     if bare_c == "Redirect" && (callee.contains("http.") || text.contains("http.Redirect")) {
                         let low = text.to_ascii_lowercase();
                         let guard_allows = low.contains(".path")
@@ -1425,6 +1454,8 @@ impl<'a> TsWalker<'a> {
                                     || gl.contains("known")
                                     || gl.contains("trusted")
                                     || gl.contains("valid")
+                                    || gl.contains("hmac")
+                                    || gl.contains("!ok")
                                     || gl.contains("hasprefix(")
                                     || gl.contains(".host")
                             });
@@ -1445,16 +1476,22 @@ impl<'a> TsWalker<'a> {
                             || text.contains("http.")
                             || text.contains("client."))
                     {
-                        let guard_ssrf = self.guard_stack.iter().any(|&g| {
-                            let gl = self.edb.sym(g).to_ascii_lowercase();
-                            gl.contains("allowed")
-                                || gl.contains("trusted")
-                                || gl.contains("isloopback")
-                                || gl.contains("isprivate")
-                                || gl.contains("islinklocal")
-                                || gl.contains("isunspecified")
-                                || gl.contains("block")
-                        });
+                        let low = text.to_ascii_lowercase();
+                        let const_url_arg = low.contains("http.get(\"http")
+                            || low.contains("http.post(\"http")
+                            || low.contains("http.head(\"http");
+                        let guard_ssrf = const_url_arg
+                            || self.guard_stack.iter().any(|&g| {
+                                let gl = self.edb.sym(g).to_ascii_lowercase();
+                                gl.contains("allowed")
+                                    || gl.contains("trusted")
+                                    || gl.contains("!ok")
+                                    || gl.contains("isloopback")
+                                    || gl.contains("isprivate")
+                                    || gl.contains("islinklocal")
+                                    || gl.contains("isunspecified")
+                                    || gl.contains("block")
+                            });
                         if guard_ssrf {
                             let s_sym = self.edb.intern("ssrf");
                             if let Some(cn) = self.edb.nodes.get_mut(call_edb_id as usize) {
@@ -2411,7 +2448,35 @@ impl<'a> TsWalker<'a> {
                 }
                 self.walk_children(node);
             }
+            "send_statement" if self.lang == Language::Go => {
+                // Go channel send `ch <- val`: propagate taint from `value` to `channel` variable!
+                let ch_n = node.child_by_field_name("channel").or_else(|| node.named_child(0));
+                let val_n = node.child_by_field_name("value").or_else(|| node.named_child(1));
+                if let (Some(cn), Some(vn)) = (ch_n, val_n) {
+                    if let (Some(cid), Some(vid)) = (self.eval_expr(cn), self.eval_expr(vn)) {
+                        self.edb.add_edge(vid, cid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                }
+            }
             "assignment" | "assignment_expression" | "assignment_statement" | "short_var_declaration" => {
+                // Emit explicit Go session store node for `sess.Values["k"] = val` so Trust Boundary (CWE-501) tracks it directly
+                if self.lang == Language::Go && text.contains(".Values[") && text.contains('=') {
+                    let snode = self.edb.add_node(
+                        NodeKind::Expr,
+                        self.lang,
+                        "go_session_store",
+                        "go_session_store",
+                        "GoSessionStore",
+                        self.current_fn_node,
+                        span,
+                        bounded_node_snippet(text),
+                    );
+                    if let Some(rhs) = node.child_by_field_name("right").or_else(|| node.named_child(1)) {
+                        if let Some(rid) = self.eval_expr(rhs) {
+                            self.edb.add_edge(rid, snode, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                        }
+                    }
+                }
                 let lhs = node.child_by_field_name("left").or_else(|| node.named_child(0));
                 let rhs = node.child_by_field_name("right").or_else(|| node.named_child(1));
                 if let Some(l) = lhs {

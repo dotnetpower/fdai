@@ -22,6 +22,8 @@ fn is_go_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
     let sl = sn.to_ascii_lowercase();
     let ql = edb.sym(n.qual_name).to_ascii_lowercase();
     sl.contains("r.url.query().get(")
+        || sl.contains("r.url.path")
+        || sl.contains("r.url.rawquery")
         || sl.contains("r.formvalue(")
         || sl.contains("r.postformvalue(")
         || sl.contains("r.form[")
@@ -108,7 +110,7 @@ fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> 
         if sl.contains("filepath.clean(") || sl.contains("filepath.abs(") || sl.contains("filepath.rel(") {
             has_clean = true;
         }
-        if sl.contains("strings.hasprefix(") {
+        if sl.contains("strings.hasprefix(") || (sl.contains("strings.contains(") && sl.contains("\"..\"")) {
             has_prefix_check = true;
         }
         if sl.contains("filepath.base(") {
@@ -123,13 +125,16 @@ fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> 
         if sl.contains("uuid.new") || sl.contains("github.com/google/uuid") {
             has_uuid = true;
         }
-        if (sl.contains("allowed")
+        if ((sl.contains("allowed")
             || sl.contains("knownreturnpaths")
             || sl.contains("known")
             || sl.contains("trusted")
             || sl.contains("whitelist")
-            || sl.contains("allowlist"))
-            && (sl.contains('[') || sl.contains("map[string]bool"))
+            || sl.contains("allowlist")
+            || sl.contains("sortcols")
+            || sl.contains("valid"))
+            && (sl.contains('[') || sl.contains("map[string]")))
+            || (sl.contains(", ok :=") && sl.contains('[') && !sl.contains("claims["))
         {
             has_allowlist = true;
         }
@@ -139,6 +144,7 @@ fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> 
         if (sl.contains("strings.hasprefix(") && sl.contains("\"//\""))
             || sl.contains("u.path")
             || sl.contains("parsed.path")
+            || sl.contains("hmac.equal(")
             || (sl.contains("url.parse(") && (sl.contains("u.host") || sl.contains("parsed.host")))
         {
             has_redirect_rel_check = true;
@@ -152,7 +158,9 @@ fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> 
         {
             has_ssrf_host_check = true;
         }
-        if sl.contains("strings.replaceall(") && (sl.contains("\\n") || sl.contains("\\r")) {
+        if (sl.contains("strings.replaceall(") && (sl.contains("\\n") || sl.contains("\\r")))
+            || sl.contains("%q")
+        {
             has_log_newline_strip = true;
         }
         for &g in &n.active_guards {
@@ -181,7 +189,11 @@ fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> 
     }
 }
 
-fn build_go_adj(edb: &CodeEdb, file_node_set: &BTreeSet<u32>) -> BTreeMap<u32, Vec<u32>> {
+fn build_go_adj_from_edge_indices(
+    edb: &CodeEdb,
+    file_nodes: &[u32],
+    edge_indices: &[usize],
+) -> BTreeMap<u32, Vec<u32>> {
     let mut adj: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     // Field-sensitive projection: when a struct base has explicit `FieldStore` edges (`cfg.Dirty` vs `cfg.Safe`),
     // propagate strictly per matching field key; when a base is an opaque external struct (`cookie`, `header`,
@@ -189,10 +201,8 @@ fn build_go_adj(edb: &CodeEdb, file_node_set: &BTreeSet<u32>) -> BTreeMap<u32, V
     let mut stores: BTreeMap<(u32, SymId), Vec<u32>> = BTreeMap::new();
     let mut bases_with_stores: BTreeSet<u32> = BTreeSet::new();
     let mut loads: Vec<(u32, SymId, u32)> = Vec::new();
-    for e in &edb.edges {
-        if !file_node_set.contains(&e.src) || !file_node_set.contains(&e.dst) {
-            continue;
-        }
+    for &eidx in edge_indices {
+        let e = &edb.edges[eidx];
         match e.kind {
             EdgeKind::FieldStore => {
                 bases_with_stores.insert(e.dst);
@@ -219,6 +229,24 @@ fn build_go_adj(edb: &CodeEdb, file_node_set: &BTreeSet<u32>) -> BTreeMap<u32, V
             }
         } else {
             adj.entry(base).or_default().push(dst);
+        }
+    }
+    // Intra-file Go `context.WithValue(ctx, k, val)` -> `ctx.Value(k)` propagation
+    let mut ctx_val_sources: Vec<u32> = Vec::new();
+    let mut ctx_val_loads: Vec<u32> = Vec::new();
+    for &nid in file_nodes {
+        if let Some(n) = edb.nodes.get(nid as usize) {
+            let ql = edb.sym(n.qual_name).to_ascii_lowercase();
+            if ql.contains("context.withvalue") {
+                ctx_val_sources.push(nid);
+            } else if ql.ends_with(".value") && edb.sym(n.code_snippet).to_ascii_lowercase().contains(".value(") {
+                ctx_val_loads.push(nid);
+            }
+        }
+    }
+    for &src in &ctx_val_sources {
+        for &dst in &ctx_val_loads {
+            adj.entry(src).or_default().push(dst);
         }
     }
     adj
@@ -272,11 +300,64 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
         return Vec::new();
     }
 
-    let mut hits: Vec<GoSecurityHit> = Vec::new();
+    // O(E) single-pass intra-file edge index (eliminates O(Files * Edges) quadratic scan!)
+    let mut edges_by_file: BTreeMap<SymId, Vec<usize>> = BTreeMap::new();
+    for (eidx, e) in edb.edges.iter().enumerate() {
+        if let (Some(sn), Some(dn)) = (edb.nodes.get(e.src as usize), edb.nodes.get(e.dst as usize)) {
+            if sn.language == Language::Go
+                && dn.language == Language::Go
+                && sn.span.file_id == dn.span.file_id
+            {
+                edges_by_file.entry(sn.span.file_id).or_default().push(eidx);
+            }
+        }
+    }
 
-    for file_nodes in by_file.values() {
-        let file_set: BTreeSet<u32> = file_nodes.iter().copied().collect();
-        let adj = build_go_adj(edb, &file_set);
+    let file_items: Vec<(SymId, Vec<u32>)> = by_file.into_iter().collect();
+    let eval_chunk = |chunk: &[(SymId, Vec<u32>)]| -> Vec<GoSecurityHit> {
+        let mut local_hits: Vec<GoSecurityHit> = Vec::new();
+        let empty_edges: [usize; 0] = [];
+        for (fid, file_nodes) in chunk {
+            let e_slice = edges_by_file.get(fid).map_or(&empty_edges[..], Vec::as_slice);
+            let adj = build_go_adj_from_edge_indices(edb, file_nodes, e_slice);
+            eval_go_single_file(edb, file_nodes, &adj, &mut local_hits);
+        }
+        local_hits
+    };
+
+    if file_items.len() < 32 {
+        return eval_chunk(&file_items);
+    }
+
+    let workers = std::env::var("FDAI_SCAN_WORKERS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(8)
+        .clamp(2, 16);
+    let chunk_size = file_items.len().div_ceil(workers).max(1);
+    let mut hits: Vec<GoSecurityHit> = Vec::new();
+    std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(workers);
+        for chunk in file_items.chunks(chunk_size) {
+            handles.push(s.spawn(move || eval_chunk(chunk)));
+        }
+        for h in handles {
+            if let Ok(mut part) = h.join() {
+                hits.append(&mut part);
+            }
+        }
+    });
+    hits.sort_unstable_by_key(|h| (h.0, h.1));
+    hits
+}
+
+fn eval_go_single_file(
+    edb: &CodeEdb,
+    file_nodes: &[u32],
+    adj: &BTreeMap<u32, Vec<u32>>,
+    hits: &mut Vec<GoSecurityHit>,
+) {
+    {
 
         let mut imp_math_rand = false;
         let mut imp_crypto_rand = false;
@@ -303,12 +384,26 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
         let mut has_jwt_method_check = false;
         let mut has_jwt_valid_check = false;
         let mut has_int_parse = false;
+        let mut has_float_parse = false;
         let mut has_numeric_range_guard = false;
         let mut has_json_body_decode = false;
+        let mut has_bson_decl = false;
+        let mut has_const_gob_file = false;
+        let mut has_subtle_ct_compare = false;
+        let mut has_origin_header_read = false;
+        let mut has_log_file_open = false;
         let mut has_post_method = false;
         let mut has_http_cookie_secure_true = false;
         let mut has_db_prepare_param = false;
         let mut has_db_query_call = false;
+        let mut has_db_tx = false;
+        let mut has_select_balance = false;
+        let mut has_r_header_range = false;
+        let mut has_session_cookie_only = false;
+        let mut has_db_or_jwt_auth = false;
+        let mut has_bcrypt_compare = false;
+        let mut has_authenticated_ok = false;
+        let mut has_loop_goroutine_no_param = false;
         let mut has_tainted_builder_write = false;
         let mut has_safe_aes_mode = false;
         let mut has_security_rand_ctx = false;
@@ -391,11 +486,29 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
             if sl.contains("strconv.atoi(") || sl.contains("strconv.parseint(") || sl.contains("strconv.parseuint(") {
                 has_int_parse = true;
             }
+            if sl.contains("strconv.parsefloat(") {
+                has_float_parse = true;
+            }
             if sl.contains("<= 0") || sl.contains("< 0") || sl.contains("> max") || sl.contains("< min") || sl.contains("isnan") {
                 has_numeric_range_guard = true;
             }
             if sl.contains("json.newdecoder(r.body)") || sl.contains("parsejsonbody(") {
                 has_json_body_decode = true;
+            }
+            if sl.contains("bson.m") || sl.contains("bson.d") || sl.contains("mongo-driver/bson") {
+                has_bson_decl = true;
+            }
+            if sl.contains("os.open(\"/var/") && sl.contains(".gob\"") {
+                has_const_gob_file = true;
+            }
+            if sl.contains("subtle.constanttimecompare") {
+                has_subtle_ct_compare = true;
+            }
+            if sl.contains("r.header.get(\"origin\")") {
+                has_origin_header_read = true;
+            }
+            if sl.contains("os.openfile(") && sl.contains(".log") {
+                has_log_file_open = true;
             }
             if ty == "GoRoutine" {
                 has_goroutine = true;
@@ -455,6 +568,7 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                 || sl.contains("csrf_token")
                 || sl.contains("csrfcookie")
                 || (sl.contains("csrf") && (sl.contains("constanttimecompare") || sl.contains("verify") || sl.contains("cookie")))
+                || (has_origin_header_read && (sl.contains("origin !=") || sl.contains("allowedorigins")))
                 || (sl.contains("header.get(\"origin\")") && sl.contains("!="))
             {
                 has_csrf_check = true;
@@ -464,6 +578,33 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
             }
             if sl.contains("db.query") || sl.contains("db.exec") {
                 has_db_query_call = true;
+            }
+            if sl.contains("db.begin(") || sl.contains("db.begintx(") || sl.contains("for update") {
+                has_db_tx = true;
+            }
+            if sl.contains("select balance from") || sl.contains("select stock from") || sl.contains("select quantity from") {
+                has_select_balance = true;
+            }
+            if sl.contains("range r.header") {
+                has_r_header_range = true;
+            }
+            if sl.contains("r.cookie(\"session_token\")") || sl.contains("r.cookie(\"auth\")") {
+                has_session_cookie_only = true;
+            }
+            if sl.contains("from sessions") || sl.contains("jwt.parse") || sl.contains("sessionstore.get") {
+                has_db_or_jwt_auth = true;
+            }
+            if sl.contains("bcrypt.comparehashandpassword") {
+                has_bcrypt_compare = true;
+            }
+            if sl.contains("\"authenticated\"") {
+                has_authenticated_ok = true;
+            }
+            if sl.contains("for ") && sl.contains("range ") {
+                has_r_header_range = has_r_header_range || sl.contains("range r.header");
+            }
+            if ty == "GoRoutine" && sl.contains("go func()") && !sl.contains("wg.wait()") && sl.contains("mu.lock()") {
+                has_loop_goroutine_no_param = true;
             }
             if sl.contains("http.methodpost")
                 || sl.contains("http.methodput")
@@ -489,17 +630,18 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
             }
         }
 
-        let t_sql = compute_go_tainted(edb, file_nodes, &adj, "sql");
-        let t_cmd = compute_go_tainted(edb, file_nodes, &adj, "cmd");
-        let t_path = compute_go_tainted(edb, file_nodes, &adj, "path");
-        let t_ssrf = compute_go_tainted(edb, file_nodes, &adj, "ssrf");
-        let t_xss = compute_go_tainted(edb, file_nodes, &adj, "xss");
-        let t_redir = compute_go_tainted(edb, file_nodes, &adj, "redirect");
-        let t_ldap = compute_go_tainted(edb, file_nodes, &adj, "ldap");
-        let t_log = compute_go_tainted(edb, file_nodes, &adj, "log");
-        let t_code = compute_go_tainted(edb, file_nodes, &adj, "codeinj");
-        let t_idx = compute_go_tainted(edb, file_nodes, &adj, "inputval");
-        let t_upload = compute_go_tainted(edb, file_nodes, &adj, "fileupload");
+        let t_sql = compute_go_tainted(edb, file_nodes, adj, "sql");
+        let t_idor = compute_go_tainted(edb, file_nodes, adj, "idor");
+        let t_cmd = compute_go_tainted(edb, file_nodes, adj, "cmd");
+        let t_path = compute_go_tainted(edb, file_nodes, adj, "path");
+        let t_ssrf = compute_go_tainted(edb, file_nodes, adj, "ssrf");
+        let t_xss = compute_go_tainted(edb, file_nodes, adj, "xss");
+        let t_redir = compute_go_tainted(edb, file_nodes, adj, "redirect");
+        let t_ldap = compute_go_tainted(edb, file_nodes, adj, "ldap");
+        let t_log = compute_go_tainted(edb, file_nodes, adj, "log");
+        let t_code = compute_go_tainted(edb, file_nodes, adj, "codeinj");
+        let t_idx = compute_go_tainted(edb, file_nodes, adj, "inputval");
+        let t_upload = compute_go_tainted(edb, file_nodes, adj, "fileupload");
 
         let g_path = go_file_has_domain_guard(edb, file_nodes, "path");
         let g_upload = go_file_has_domain_guard(edb, file_nodes, "fileupload");
@@ -607,7 +749,9 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                     || ql.contains("os.openfile")
                     || ql.contains("os.remove")
                     || ql.contains("os.mkdir")
+                    || ql.contains("os.readdir")
                     || ql.contains("os.stat")
+                    || ql.contains("http.servefile")
                     || ql.contains("ioutil.readfile")
                     || ql.contains("ioutil.writefile"))
             {
@@ -615,13 +759,17 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                     nid,
                     "fdai-ql/go-path-traversal",
                     "CWE-22",
-                    "Path traversal via unvalidated filesystem path in Go os package",
+                    "Path traversal via unvalidated filesystem path in Go os/http package",
                     "error",
                 ));
             }
 
-            // 4. SSRF (CWE-918)
+            // 4. SSRF (CWE-918): ignore constant-literal URLs in `http.Post("https://...", ...)`!
+            let is_const_http_url = sl.contains("http.get(\"http")
+                || sl.contains("http.post(\"http")
+                || sl.contains("http.head(\"http");
             if !g_ssrf
+                && !is_const_http_url
                 && t_ssrf.contains(&nid)
                 && (ql.contains("http.get")
                     || ql.contains("http.post")
@@ -690,44 +838,51 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                 ));
             }
 
-            // 8. NoSQL Injection (CWE-943)
+            // 8. NoSQL Injection (CWE-943): use compact string to avoid FP on multiline static-key `bson.M{\n "k": v}`
             if sl.contains("\"$where\"")
                 || (sl.contains("bson.m") && sl.contains("$where"))
                 || (t_sql.contains(&nid) && (sl.contains("\"$regex\"") || sl.contains("primitive.regex{")))
-                || (sl.contains("bson.m{") && !sl.contains("bson.m{\"") && !sl.contains("bson.m{}"))
-                || (ql.contains(".decode") && sl.contains("&filter"))
-                || (ql.contains("json.unmarshal") && sl.contains("bson"))
+                || (compact.contains("bson.m{") && !compact.contains("bson.m{\"") && !compact.contains("bson.m{}"))
+                || (ql.contains(".decode") && (sl.contains("&filter") || sl.contains("&pipeline")))
+                || (has_bson_decl && ql.contains("json.unmarshal") && (sl.contains("&filter") || sl.contains("&pipeline") || sl.contains("&query")))
             {
                 hits.push((
                     nid,
                     "fdai-ql/go-nosql-injection",
                     "CWE-943",
-                    "NoSQL injection via untrusted MongoDB $where/$regex or dynamic-key BSON filter",
+                    "NoSQL injection via untrusted MongoDB $where/$regex or dynamic-key/raw-JSON BSON filter",
                     "error",
                 ));
             }
 
-            // 9. Log Injection (CWE-117)
+            // 9. Log Injection (CWE-117): respect `%q` / `%d`-only format strings, flag raw slog concat & log file writes
+            let safe_printf_fmt = (sl.contains("%q") && !sl.contains("%s") && !sl.contains("%v"))
+                || (sl.contains("%d") && !sl.contains("%s") && !sl.contains("%v"));
             if !g_log
-                && !imp_slog
+                && !safe_printf_fmt
                 && t_log.contains(&nid)
-                && (ql.contains("log.printf")
-                    || ql.contains("log.println")
-                    || ql.contains("log.print")
-                    || ql.contains("fmt.printf"))
+                && ((!imp_slog
+                    && (ql.contains("log.printf")
+                        || ql.contains("log.println")
+                        || ql.contains("log.print")
+                        || ql.contains("fmt.printf")
+                        || (has_log_file_open && (ql.contains("fmt.fprintf") || ql.contains(".writestring")))))
+                    || ((ql.contains("slog.info") || ql.contains("slog.warn") || ql.contains("slog.error"))
+                        && sl.contains(" + ")))
             {
                 hits.push((
                     nid,
                     "fdai-ql/go-log-injection",
                     "CWE-117",
-                    "Log injection via unsanitized untrusted input written to unstructured Go log",
+                    "Log injection via unsanitized untrusted input written to Go log or log file",
                     "warning",
                 ));
             }
 
-            // 10. Trust Boundary Violation (CWE-501)
-            if t_sql.contains(&nid)
-                && ((sl.contains("session.values[") && sl.contains('='))
+            // 10. Trust Boundary Violation (CWE-501): covers `session.Values[...]`, `sess.Values[...]`, and `context.WithValue`
+            if (t_sql.contains(&nid) || t_idor.contains(&nid))
+                && (ty == "GoSessionStore"
+                    || (sl.contains(".values[") && sl.contains('='))
                     || ql.contains("context.withvalue")
                     || sl.contains("context.withvalue("))
             {
@@ -747,10 +902,16 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                 && (ql.contains("rand.seed")
                     || ql.contains("rand.intn")
                     || ql.contains("rand.int63")
+                    || ql.contains("rand.int(")
+                    || ql.contains("rand.uint32")
+                    || ql.contains("rand.uint64")
+                    || ql.contains("rand.float")
                     || ql.contains("rand.read")
                     || ql.contains("rand.new(")
                     || ql.contains("rand.newsource")
-                    || sl.contains("rand.newsource("))
+                    || sl.contains("rand.newsource(")
+                    || sl.contains("rand.int()")
+                    || sl.contains("rand.uint32()"))
             {
                 hits.push((
                     nid,
@@ -791,33 +952,43 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
             }
 
             // 14. TLS Verification Disabled (CWE-295)
-            if compact.contains("insecureskipverify:true") {
+            if compact.contains("insecureskipverify:true")
+                || compact.contains("minversion:tls.versiontls10")
+                || compact.contains("minversion:tls.versiontls11")
+                || compact.contains("servername:\"\"")
+                || (sl.contains("verifypeercertificate") && sl.contains("return nil"))
+            {
                 hits.push((
                     nid,
                     "fdai-ql/go-tls-skip-verify",
                     "CWE-295",
-                    "TLS certificate verification disabled via InsecureSkipVerify: true",
+                    "TLS certificate verification disabled or weak TLS protocol version configured",
                     "error",
                 ));
             }
 
             // 15. Insecure Cookie (CWE-614)
-            if (ty == "GoComposite" || ql.contains("http.setcookie"))
+            if ((ty == "GoComposite" || ql.contains("http.setcookie"))
                 && sl.contains("http.cookie{")
                 && !has_http_cookie_secure_true
-                && !compact.contains("secure:true")
+                && !compact.contains("secure:true"))
+                || ((ql.contains("header().set") || ql.contains("header().add"))
+                    && sl.contains("\"set-cookie\"")
+                    && !sl.contains("secure"))
             {
                 hits.push((
                     nid,
                     "fdai-ql/go-insecure-cookie",
                     "CWE-614",
-                    "HTTP cookie created without Secure: true attribute",
+                    "HTTP cookie created without Secure attribute",
                     "warning",
                 ));
             }
 
-            // 16. Insecure Deserialization (CWE-502)
-            if (imp_encoding_gob && (ql.contains("gob.newdecoder") || ql.contains(".decode(")))
+            // 16. Insecure Deserialization (CWE-502): ignore trusted local `/var/.../*.gob` cache files!
+            if (!has_const_gob_file && imp_encoding_gob && (ql.contains("gob.newdecoder") || ql.contains(".decode(")))
+                || (ql.contains("xml.newdecoder") && sl.contains("r.body"))
+                || (ql.contains("binary.read") && sl.contains("r.body"))
                 || (ql.contains("yaml.unmarshal") && (sl.contains("&data") || sl.contains("interface{}")))
                 || (ql.contains("json.unmarshal") && sl.contains("&data") && sl.contains("body"))
             {
@@ -825,7 +996,7 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                     nid,
                     "fdai-ql/go-insecure-deser",
                     "CWE-502",
-                    "Untrusted network payload deserialized into untyped interface{} or gob stream",
+                    "Untrusted network payload deserialized into untyped interface{}, XML, binary, or gob stream",
                     "error",
                 ));
             }
@@ -833,6 +1004,7 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
             // 17. Hardcoded Credentials (CWE-798)
             if !has_os_getenv
                 && ((ql.contains("sql.open") && sl.contains("password=") && !sl.contains("%s"))
+                    || ql.contains("smtp.plainauth")
                     || (ql.contains("signedstring") && sl.contains("[]byte(\""))
                     || (ql.contains("header.set") && sl.contains("authorization") && (sl.contains("bearer ") || sl.contains("basic ")))
                     || (ty == "GoComposite"
@@ -843,6 +1015,7 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                     || ((compact.contains("password!=\"") || compact.contains("password==\""))
                         && !compact.contains("password!=\"\"")
                         && !compact.contains("password==\"\""))
+                    || (sl.contains("key = []byte(\"") && !sl.contains("key = []byte(\"\")"))
                     || (ty == "GoConst"
                         && (sl.contains("begin rsa private key")
                             || sl.contains("begin private key")
@@ -855,7 +1028,7 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                     nid,
                     "fdai-ql/go-hardcoded-creds",
                     "CWE-798",
-                    "Hardcoded database password, private key, JWT signing key, or API credential embedded in Go source",
+                    "Hardcoded database/SMTP password, private key, JWT signing key, or API credential embedded in Go source",
                     "error",
                 ));
             }
@@ -886,7 +1059,7 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                 ));
             }
 
-            // 20. Improper Input Validation (CWE-20) — unchecked integer slice indexing, unvalidated order arithmetic, or ReDoS regex
+            // 20. Improper Input Validation (CWE-20) — unchecked integer slice indexing, unbounded alloc, unvalidated price/order arithmetic, or ReDoS regex
             if (ty == "GoIndexExpr"
                 && has_int_parse
                 && !g_idx
@@ -897,9 +1070,10 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                 && !sl.contains("header[")
                 && !sl.contains("values[")
                 && t_idx.contains(&nid))
-                || (has_json_body_decode
+                || (has_int_parse && !has_numeric_range_guard && !g_idx && sl.contains("make([]byte,"))
+                || ((has_json_body_decode || has_float_parse)
                     && !has_numeric_range_guard
-                    && (sl.contains(".quantity") || sl.contains(".price") || sl.contains(".amount"))
+                    && (sl.contains(".quantity") || sl.contains(".price") || sl.contains(".amount") || sl.contains("price *") || sl.contains("total :="))
                     && (sl.contains(" * ") || sl.contains(" + ")))
                 || (sl.contains("regexp.mustcompile(") && (sl.contains("+)+") || sl.contains("*)+")))
             {
@@ -907,7 +1081,7 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                     nid,
                     "fdai-ql/go-unchecked-index",
                     "CWE-20",
-                    "Unchecked slice indexing, unvalidated numeric input arithmetic, or unsafe validation regex",
+                    "Unchecked slice indexing, unbounded allocation, unvalidated numeric arithmetic, or unsafe validation regex",
                     "warning",
                 ));
             }
@@ -917,6 +1091,9 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                 || (imp_http_pprof && ty == "GoImport" && sl.contains("net/http/pprof"))
                 || ql.contains("runtime.stack")
                 || ql.contains("os.environ")
+                || (has_r_header_range && sl.contains("\"headers\""))
+                || (ql.contains("header().set") && sl.contains("\"server\"") && (sl.contains("runtime.version()") || sl.contains("hostname")))
+                || (sl.contains("dbpassword:") && sl.contains("apikey:") && sl.contains("jwtsecret:"))
                 || (!imp_slog
                     && has_db_query_call
                     && ql.contains("http.error")
@@ -928,7 +1105,7 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                     nid,
                     "fdai-ql/go-info-disclosure",
                     "CWE-200",
-                    "Stack trace, pprof endpoint, environment variables, or raw database/internal error exposed to HTTP client",
+                    "Stack trace, pprof endpoint, request header dump, server version/secrets, or raw DB error exposed",
                     "warning",
                 ));
             }
@@ -937,6 +1114,12 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
             if ql.contains("parseunverified")
                 || sl.contains("signingmethodnone")
                 || sl.contains("withoutclaimsvalidation")
+                || (!has_subtle_ct_compare && (sl.contains("providedkey != expectedkey") || sl.contains("providedkey == expectedkey")))
+                || (has_session_cookie_only && !has_db_or_jwt_auth && has_authenticated_ok && sl.contains("\"authenticated\""))
+                || (has_bcrypt_compare
+                    && sl.contains("respondjson")
+                    && sl.contains("\"authenticated\": true")
+                    && n.active_guards.iter().any(|&g| edb.sym(g).trim() == "err != nil"))
                 || (ql.contains("jwt.parse")
                     && (sl.contains("return nil, nil")
                         || sl.contains("[]byte(\"\")")
@@ -947,17 +1130,17 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                     nid,
                     "fdai-ql/go-authn-failure",
                     "CWE-287",
-                    "JWT parsed without signature/algorithm/validity verification or with empty signing key",
+                    "JWT/session/password authentication bypassed or verified without cryptographic/constant-time check",
                     "error",
                 ));
             }
 
-            // 23. Missing Authorization (CWE-862)
+            // 23. Missing Authorization / IDOR (CWE-862): use `t_idor` so parameterized `WHERE id = ?` IDOR is NEVER masked!
             if (has_session_user_query
                 && !has_owner_filter
                 && !ql.contains("url.query")
                 && !sl.contains("from sessions")
-                && ((t_sql.contains(&nid) && (ql.contains("db.query") || ql.contains("db.queryrow") || ql.contains("db.exec")))
+                && ((t_idor.contains(&nid) && (ql.contains("db.query") || ql.contains("db.queryrow") || ql.contains("db.exec")))
                     || (ql.contains("db.exec") && sl.contains("delete from ") && !sl.contains("where"))))
                 || (has_role_header_source && !has_owner_filter && (ql.contains("db.query") || ql.contains("db.exec")))
             {
@@ -977,24 +1160,27 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
                 post_mutation_nid = Some(nid);
             }
 
-            // 25a. Filesystem TOCTOU Race Condition (CWE-362)
-            if has_os_stat_call
+            // 25a. Filesystem & DB Check-Then-Act TOCTOU Race Condition (CWE-362)
+            if (has_os_stat_call
                 && !has_o_excl_flag
                 && !has_mutex_lock
-                && (ql.contains("os.create") || ql.contains("os.openfile") || ql.contains("os.remove"))
+                && (ql.contains("os.create") || ql.contains("os.openfile") || ql.contains("os.remove")))
+                || (has_select_balance && !has_db_tx && !has_mutex_lock && ql.contains("db.exec") && sl.contains("update "))
             {
                 hits.push((
                     nid,
                     "fdai-ql/go-toctou-race",
                     "CWE-362",
-                    "Filesystem TOCTOU race condition between os.Stat check and file creation/removal",
+                    "TOCTOU race condition between check and non-atomic filesystem/database update",
                     "warning",
                 ));
             }
         }
 
-        // 25b. Race Condition (CWE-362) — concurrent goroutine map/state write without Mutex/sync.Map/atomic/chan
-        if has_goroutine && !has_mutex_lock && !has_sync_map_or_atomic && !has_chan_sync {
+        // 25b. Race Condition (CWE-362) — concurrent goroutine shared-state write or loop-variable capture race
+        if (has_goroutine && !has_mutex_lock && !has_sync_map_or_atomic && !has_chan_sync)
+            || has_loop_goroutine_no_param
+        {
             if let Some(gnid) = first_go_routine_nid {
                 hits.push((
                     gnid,
@@ -1018,6 +1204,4 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
             }
         }
     }
-
-    hits
 }

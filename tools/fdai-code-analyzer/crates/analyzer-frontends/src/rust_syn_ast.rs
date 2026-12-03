@@ -42,6 +42,7 @@ pub struct RustAstContext<'a> {
     pub int_consts: BTreeMap<String, i64>,
     pub str_consts: BTreeMap<String, String>,
     pub map_key_nodes: BTreeMap<(String, String), u32>,
+    pub vec_elem_nodes: BTreeMap<String, Vec<u32>>,
     pub guard_stack: Vec<SymId>,
     pub pending_calls: &'a mut Vec<RustPendingCall>,
     pub fn_by_bare: &'a mut BTreeMap<String, Vec<usize>>,
@@ -161,6 +162,7 @@ fn expr_to_compact_str(expr: &Expr) -> String {
         Expr::Lit(ExprLit { lit, .. }) => match lit {
             Lit::Str(s) => format!("\"{}\"", s.value()),
             Lit::ByteStr(bs) => format!("b\"{}\"", String::from_utf8_lossy(&bs.value())),
+            Lit::Char(c) => format!("{:?}", c.value()),
             Lit::Int(i) => i.base10_digits().to_owned(),
             Lit::Bool(b) => b.value.to_string(),
             _ => String::from("<lit>"),
@@ -244,9 +246,25 @@ fn expr_to_compact_str(expr: &Expr) -> String {
                     .map(|s| s.ident.to_string())
                     .collect::<Vec<_>>()
                     .join("::"),
+                syn::Type::Ptr(p) => {
+                    if p.mutability.is_some() {
+                        String::from("*mut _")
+                    } else {
+                        String::from("*const _")
+                    }
+                }
                 _ => String::from("_"),
             };
             format!("{} as {ty_s}", expr_to_compact_str(&c.expr))
+        }
+        Expr::Range(rg) => {
+            let start = rg.start.as_deref().map(expr_to_compact_str).unwrap_or_default();
+            let end = rg.end.as_deref().map(expr_to_compact_str).unwrap_or_default();
+            let sep = match rg.limits {
+                syn::RangeLimits::HalfOpen(_) => "..",
+                syn::RangeLimits::Closed(_) => "..=",
+            };
+            format!("{start}{sep}{end}")
         }
         Expr::Index(ix) => format!(
             "{}[{}]",
@@ -863,6 +881,59 @@ impl<'a> RustAstContext<'a> {
                             return Some(call_node);
                         }
                     }
+                    if let Some(idx_i) = self.eval_const_int(&args[0]) {
+                        if let Ok(ui) = usize::try_from(idx_i) {
+                            if let Some(&val_nid) =
+                                self.vec_elem_nodes.get(&recv_str).and_then(|v| v.get(ui))
+                            {
+                                self.edb.add_edge(
+                                    val_nid,
+                                    call_node,
+                                    EdgeKind::DefUse,
+                                    "",
+                                    0,
+                                    "",
+                                    SemanticTier::TierAPureRust,
+                                );
+                                if let Some(val_n) = self.edb.nodes.get(val_nid as usize).cloned() {
+                                    if val_n.is_constant_literal {
+                                        if let Some(cn) = self.edb.nodes.get_mut(call_node as usize) {
+                                            cn.is_constant_literal = true;
+                                        }
+                                    }
+                                }
+                                return Some(call_node);
+                            }
+                        }
+                    }
+                }
+                // Index-sensitive Vec container modeling (`push`, `pop`, `remove(const_idx)`)
+                if mname == "push" && args.len() == 1 {
+                    if let Some(aid) = self.eval_expr(&args[0], line) {
+                        self.vec_elem_nodes.entry(recv_str.clone()).or_default().push(aid);
+                        if let Some(rid) = recv_id {
+                            self.edb.add_edge(aid, rid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                        }
+                        return Some(call_node);
+                    }
+                }
+                if mname == "pop" && args.is_empty() {
+                    if let Some(v) = self.vec_elem_nodes.get_mut(&recv_str) {
+                        v.pop();
+                    }
+                    return Some(call_node);
+                }
+                if mname == "remove" && args.len() == 1 {
+                    if let Some(idx_i) = self.eval_const_int(&args[0]) {
+                        if let Ok(ui) = usize::try_from(idx_i) {
+                            if let Some(v) = self.vec_elem_nodes.get_mut(&recv_str) {
+                                if ui < v.len() {
+                                    v.remove(ui);
+                                }
+                            }
+                        }
+                    }
+                    return Some(call_node);
                 }
                 if let Some(rid) = recv_id {
                     self.edb.add_edge(
@@ -887,6 +958,20 @@ impl<'a> RustAstContext<'a> {
                             "",
                             SemanticTier::TierAPureRust,
                         );
+                        // Container push (`vec.push(tainted)`): propagate element taint onto receiver container
+                        if mname == "push" {
+                            if let Some(rid) = recv_id {
+                                self.edb.add_edge(
+                                    aid,
+                                    rid,
+                                    EdgeKind::DefUse,
+                                    "",
+                                    0,
+                                    "",
+                                    SemanticTier::TierAPureRust,
+                                );
+                            }
+                        }
                         arg_nodes.push(aid);
                     }
                 }
@@ -941,7 +1026,56 @@ impl<'a> RustAstContext<'a> {
                 Some(b_node)
             }
             Expr::Reference(r) => self.eval_expr(&r.expr, line),
-            Expr::Unary(u) => self.eval_expr(&u.expr, line),
+            Expr::Unary(u) => {
+                let inner = self.eval_expr(&u.expr, line);
+                match u.op {
+                    syn::UnOp::Neg(_) => {
+                        let snip = expr_to_compact_str(expr);
+                        let un = self.edb.add_node(
+                            NodeKind::Expr,
+                            Language::Rust,
+                            "neg",
+                            &snip,
+                            "UnaryNeg",
+                            self.current_fn_node,
+                            self.span_here(line),
+                            &snip,
+                        );
+                        if let Some(n) = self.edb.nodes.get_mut(un as usize) {
+                            n.active_guards = self.guard_stack.clone();
+                        }
+                        if let Some(iid) = inner {
+                            self.edb.add_edge(iid, un, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                        }
+                        Some(un)
+                    }
+                    syn::UnOp::Deref(_) => {
+                        let snip = expr_to_compact_str(expr);
+                        if snip.contains("*const") || snip.contains("*mut") {
+                            let dn = self.edb.add_node(
+                                NodeKind::Expr,
+                                Language::Rust,
+                                "raw_deref",
+                                &snip,
+                                "RawPtrDeref",
+                                self.current_fn_node,
+                                self.span_here(line),
+                                &snip,
+                            );
+                            if let Some(n) = self.edb.nodes.get_mut(dn as usize) {
+                                n.active_guards = self.guard_stack.clone();
+                            }
+                            if let Some(iid) = inner {
+                                self.edb.add_edge(iid, dn, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                            }
+                            Some(dn)
+                        } else {
+                            inner
+                        }
+                    }
+                    _ => inner,
+                }
+            }
             Expr::Paren(p) => self.eval_expr(&p.expr, line),
             Expr::Try(t) => self.eval_expr(&t.expr, line),
             Expr::Await(a) => self.eval_expr(&a.base, line),
@@ -1132,7 +1266,10 @@ impl<'a> RustAstContext<'a> {
                     if let Some((_, g)) = &arm.guard {
                         let _ = self.eval_expr(g, arm_line);
                     }
-                    last = self.eval_expr(&arm.body, arm_line);
+                    let arm_val = self.eval_expr(&arm.body, arm_line);
+                    if !matches!(arm.body.as_ref(), Expr::Return(_)) {
+                        last = arm_val.or(last);
+                    }
                     self.var_env = saved_env;
                 }
                 if is_literal_allowlist_match {
@@ -1206,6 +1343,17 @@ impl<'a> RustAstContext<'a> {
                 Some(s_node)
             }
             Expr::Index(ExprIndex { expr: base, index, .. }) => {
+                // Index-sensitive Vec lookup (`&vec[0]`) when elements were statically tracked!
+                let base_str = expr_to_compact_str(base);
+                if let Some(idx_i) = self.eval_const_int(index) {
+                    if let Ok(ui) = usize::try_from(idx_i) {
+                        if let Some(&elem_id) =
+                            self.vec_elem_nodes.get(&base_str).and_then(|v| v.get(ui))
+                        {
+                            return Some(elem_id);
+                        }
+                    }
+                }
                 let b_id = self.eval_expr(base, line);
                 let i_id = self.eval_expr(index, line);
                 let snip = expr_to_compact_str(expr);
@@ -1291,11 +1439,31 @@ impl<'a> RustAstContext<'a> {
                 last
             }
             Expr::ForLoop(fl) => {
-                let _ = self.eval_expr(&fl.expr, line);
+                let iter_id = self.eval_expr(&fl.expr, line);
+                let saved_env = self.var_env.clone();
+                let mut pnames = Vec::new();
+                pat_ident_names(&fl.pat, &mut pnames);
+                for nm in pnames {
+                    let pn = self.edb.add_node(
+                        NodeKind::Var,
+                        Language::Rust,
+                        &nm,
+                        &format!("{}::{nm}", self.file_path),
+                        "ForBind",
+                        self.current_fn_node,
+                        self.span_here(line),
+                        &nm,
+                    );
+                    if let Some(iid) = iter_id {
+                        self.edb.add_edge(iid, pn, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                    self.var_env.insert(nm, pn);
+                }
                 let mut last = None;
                 for (i, st) in fl.body.stmts.iter().enumerate() {
                     last = self.eval_stmt(st, line + u32::try_from(i).unwrap_or(0));
                 }
+                self.var_env = saved_env;
                 last
             }
             Expr::While(w) => {
@@ -1748,6 +1916,7 @@ impl<'a> RustAstContext<'a> {
         let prev_int_consts = std::mem::take(&mut self.int_consts);
         let prev_str_consts = std::mem::take(&mut self.str_consts);
         let prev_map_keys = std::mem::take(&mut self.map_key_nodes);
+        let prev_vec_elems = std::mem::take(&mut self.vec_elem_nodes);
         let prev_guards = std::mem::take(&mut self.guard_stack);
 
         self.current_fn_node = fn_node;
@@ -1868,6 +2037,7 @@ impl<'a> RustAstContext<'a> {
         self.int_consts = prev_int_consts;
         self.str_consts = prev_str_consts;
         self.map_key_nodes = prev_map_keys;
+        self.vec_elem_nodes = prev_vec_elems;
         self.guard_stack = prev_guards;
     }
 }
@@ -2012,6 +2182,7 @@ pub fn extract_rust_syn_file(
         int_consts: BTreeMap::new(),
         str_consts: BTreeMap::new(),
         map_key_nodes: BTreeMap::new(),
+        vec_elem_nodes: BTreeMap::new(),
         guard_stack: Vec::new(),
         pending_calls,
         fn_by_bare,
