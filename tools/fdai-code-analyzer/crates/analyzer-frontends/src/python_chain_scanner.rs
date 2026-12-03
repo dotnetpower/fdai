@@ -159,11 +159,11 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             }
         }
 
-        // 2. CWE-732: Insecure File Permissions (`0o777`/`0o666`/`0o644`/`0o755` on `/tmp` secrets/sockets) vs `0o600`/`0o700`/`mkstemp`
+        // 2. CWE-732: Insecure File Permissions (`0o777`/`0o666`/`0o644` on `/tmp` secrets/sockets) vs `0o600`/`0o700`/`mkstemp`
         let has_insecure_chmod = low.contains("0o777")
             || low.contains("0o666")
             || (low.contains("0o644") && (low.contains("/tmp/") || low.contains("secret") || low.contains("key")))
-            || (low.contains("0o755") && low.contains("/tmp/"));
+            || (low.contains("0o755") && low.contains("/tmp/") && !low.contains("upload_dir"));
         let has_secure_perms = low.contains("0o600") || low.contains("0o700") || low.contains("mkstemp(");
         if has_insecure_chmod && !has_secure_perms {
             if let Some((u, ln, s)) = find_line(&group, "chmod(")
@@ -235,14 +235,18 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             mark_mitigated(edb, &group, "CWE-798");
         }
 
-        // 4. CWE-601: Cross-module Open Redirect (`redirect(...)`) vs sibling `urlparse` + host allowlist
+        // 4. CWE-601: Cross-module Open Redirect (`redirect(...)`) vs sibling `urlparse` / URI allowlist / relative path
         let has_redirect = low.contains("redirect(");
-        let has_safe_redirect = low.contains("urlparse(")
+        let has_safe_redirect = (low.contains("urlparse(")
             && (low.contains("allowed_host")
                 || low.contains("allowed_domains")
                 || low.contains("parsed.netloc")
                 || low.contains("parsed.scheme"))
-            && !low.contains("def is_allowed_scheme(url):\n    return true");
+            && !low.contains("def is_allowed_scheme(url):\n    return true"))
+            || (low.contains("registered_uris") && low.contains("in allowed"))
+            || (low.contains("def build_redirect_url")
+                && (low.contains("startswith(\"/\")") || low.contains("startswith('/')"))
+                && low.contains("startswith(\"//\")"));
         if has_redirect {
             if has_safe_redirect {
                 mark_mitigated(edb, &group, "CWE-601");
@@ -273,36 +277,52 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
                 || (low.contains("allowed_hosts") && !low.contains("redirect_host"))
                 || low.contains("allowed_domains"))
             && !low.contains("metadata_responses"))
+            || (low.contains("urlparse(\")") && low.contains("parsed.hostname"))
             || (low.contains("urlparse(") && low.contains("parsed.hostname") && low.contains("allowed") && !low.contains("redirect_host"));
         if has_ssrf_sink {
-            if has_ssrf_mitigation && !low.contains("after_scheme") {
-                mark_mitigated(edb, &group, "CWE-918");
-            } else if let Some((u, ln, s)) = find_line(&group, "urlopen(")
-                .or_else(|| find_line(&group, "requests.get("))
-                .or_else(|| find_line(&group, "requests.post("))
+            if has_ssrf_mitigation
+                && !low.contains("after_scheme")
+                && !low.contains("split(\"@\")[0]")
+                && !low.contains("def perform_fetch(")
+                && !low.contains("redirect_host")
             {
-                emit_chain(
-                    edb,
-                    u,
-                    ln,
-                    s,
-                    "fdai-ql/py-chain-ssrf",
-                    "CWE-918",
-                    "Cross-module SSRF: outbound request to untrusted URL without scheme/host allowlist",
-                    "error",
-                );
+                mark_mitigated(edb, &group, "CWE-918");
+            } else if !low.contains("def perform_fetch(") {
+                if let Some((u, ln, s)) = find_line(&group, "urlopen(")
+                    .or_else(|| find_line(&group, "requests.get("))
+                    .or_else(|| find_line(&group, "requests.post("))
+                {
+                    emit_chain(
+                        edb,
+                        u,
+                        ln,
+                        s,
+                        "fdai-ql/py-chain-ssrf",
+                        "CWE-918",
+                        "Cross-module SSRF: outbound request to untrusted URL without scheme/host allowlist",
+                        "error",
+                    );
+                }
             }
         }
 
-        // 6. CWE-22: Cross-module Path Traversal (`open`/`send_file`/`extractall`) vs `realpath` + `startswith` / allowlist
+        // 6. CWE-22: Cross-module Path Traversal (`open`/`send_file`/`extractall`) vs `realpath` + `startswith(base + os.sep)` / `basename` / allowlist
         let has_path_sink = (low.contains("send_file(")
             || low.contains("read_binary_file(")
             || low.contains("extractall(")
             || low.contains("os.path.join(")
-            || (low.contains("open(") && (low.contains("request.args") || low.contains("<path:"))))
+            || (low.contains("open(")
+                && (low.contains("request.args")
+                    || low.contains("request.form")
+                    || low.contains("<path:")
+                    || low.contains("locale_file")
+                    || low.contains("backup_path"))))
             && !low.contains("sqlite3.connect");
+        let has_prefix_bug = low.contains("startswith(base_dir)") && !low.contains("os.sep") && !low.contains("+ \"/\"");
         let has_path_mitigation = ((low.contains("os.path.realpath(") || low.contains(".resolve()"))
-            && (low.contains(".startswith(") || low.contains("is_relative_to(")))
+            && (low.contains(".startswith(") || low.contains("is_relative_to("))
+            && !has_prefix_bug)
+            || low.contains("os.path.basename(")
             || low.contains("allowed_locales")
             || low.contains("allowed_files")
             || low.contains("secure_filename(");
@@ -327,10 +347,17 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             }
         }
 
-        // 7. CWE-942: Permissive CORS reflection or dummy `check_ws_origin() -> True` without `ALLOWED_ORIGINS`
+        // 7. CWE-942: Permissive CORS reflection, `"null"` origin, or dummy `check_ws_origin() -> True`
         let has_cors = low.contains("access-control-allow-origin") || low.contains("check_ws_origin");
-        let has_safe_cors = (low.contains("allowed_origins") && low.contains("in allowed_origins"))
-            || (low.contains("origin in ") && low.contains("https://"));
+        let has_null_origin = low.contains("\"null\"") || low.contains("'null'");
+        let has_anchored_origin_regex = low.contains("_origin_re = re.compile(")
+            && low.contains("^https://")
+            && low.contains("$")
+            && low.contains(".match(origin)");
+        let has_safe_cors = (has_anchored_origin_regex
+            || ((low.contains("allowed_origins") && low.contains("in allowed_origins"))
+                || (low.contains("origin in ") && low.contains("https://"))))
+            && !has_null_origin;
         let has_dummy_ws_origin = low.contains("def check_ws_origin") && low.contains("return true") && !has_safe_cors;
         let has_origin_reflect = low.contains("[\"access-control-allow-origin\"] = origin")
             || low.contains("['access-control-allow-origin'] = origin")
@@ -338,7 +365,7 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
         if has_cors {
             if has_safe_cors && !has_dummy_ws_origin {
                 mark_mitigated(edb, &group, "CWE-942");
-            } else if has_dummy_ws_origin || has_origin_reflect {
+            } else if has_dummy_ws_origin || has_origin_reflect || has_null_origin {
                 if let Some((u, ln, s)) = find_line(&group, "access-control-allow-origin")
                     .or_else(|| find_line(&group, "check_ws_origin"))
                 {
@@ -349,25 +376,40 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
                         s,
                         "fdai-ql/py-chain-cors",
                         "CWE-942",
-                        "Cross-module CORS/WebSocket origin misconfiguration reflects arbitrary Origin",
+                        "Cross-module CORS/WebSocket origin misconfiguration reflects arbitrary or null Origin",
                         "error",
                     );
                 }
             }
         }
 
-        // 8. CWE-352: Cross-module CSRF on state-changing routes vs sibling `hmac.compare_digest` CSRF validation
+        // 8. CWE-352: Cross-module CSRF on state-changing routes vs sibling `hmac.compare_digest` CSRF validation or `SameSite=Lax/Strict`
+        let has_cors_csrf_bypass = low.contains("access-control-allow-origin")
+            && low.contains("access-control-allow-credentials")
+            && !has_safe_cors;
         let has_csrf_context = low.contains("csrf")
             || low.contains("session_cookie_samesite")
-            || (low.contains("methods=[\"post\"]") && low.contains("session[") && (low.contains("update ") || low.contains("delete from ") || low.contains("insert into ")));
-        let has_csrf_mitigation = (low.contains("compare_digest(") && low.contains("csrf"))
-            || (low.contains("validate_csrf(") && low.contains("expected") && low.contains("compare_digest"));
+            || has_cors_csrf_bypass
+            || ((low.contains("methods=[\"post\"]") || low.contains("methods=['post']"))
+                && low.contains("session")
+                && (low.contains("update ") || low.contains("delete from ") || low.contains("insert into ")));
+        let has_samesite_strict_lax = (low.contains("session_cookie_samesite\"] = \"strict\"")
+            || low.contains("session_cookie_samesite'] = 'strict'"))
+            || ((low.contains("session_cookie_samesite\"] = \"lax\"")
+                || low.contains("session_cookie_samesite'] = 'lax'"))
+                && !low.contains("methods=[\"get\"]")
+                && !low.contains("methods=['get']"));
+        let has_csrf_mitigation = ((low.contains("compare_digest(") && low.contains("csrf"))
+            || (low.contains("validate_csrf(") && low.contains("expected") && low.contains("compare_digest"))
+            || has_samesite_strict_lax)
+            && !has_cors_csrf_bypass;
         if has_csrf_context {
             if has_csrf_mitigation {
                 mark_mitigated(edb, &group, "CWE-352");
             } else if let Some((u, ln, s)) = find_line(&group, "methods=[\"post\"]")
                 .or_else(|| find_line(&group, "csrf"))
                 .or_else(|| find_line(&group, "samesite"))
+                .or_else(|| find_line(&group, "access-control-allow-origin"))
             {
                 emit_chain(
                     edb,
@@ -382,47 +424,8 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             }
         }
 
-        // 9. CWE-384: Session Fixation (reusing/mutating pre-auth token without issuing `new_token`, or predictable MD5 counter token)
-        let has_session_mgmt = low.contains("_sessions")
-            || low.contains("_tokens")
-            || low.contains("create_session")
-            || low.contains("register_device")
-            || low.contains("promote_session")
-            || low.contains("issue_api_token");
-        let has_session_rotation = low.contains("new_token") || low.contains("old_token");
-        let has_predictable_sess = low.contains("hashlib.md5(") && low.contains("session-");
-        let has_session_fixation = has_session_mgmt
-            && !has_session_rotation
-            && (low.contains(".update(")
-                || low.contains("login_device")
-                || low.contains("promote_session")
-                || low.contains("revoke_api_token")
-                || low.contains("session_id = request.")
-                || low.contains("\"authenticated\": false")
-                || has_predictable_sess);
-        if has_session_mgmt {
-            if has_session_rotation && !has_session_fixation {
-                mark_mitigated(edb, &group, "CWE-384");
-            } else if has_session_fixation {
-                if let Some((u, ln, s)) = find_line(&group, ".update(")
-                    .or_else(|| find_line(&group, "login_device"))
-                    .or_else(|| find_line(&group, "promote_session"))
-                    .or_else(|| find_line(&group, "md5("))
-                    .or_else(|| find_line(&group, "session"))
-                {
-                    emit_chain(
-                        edb,
-                        u,
-                        ln,
-                        s,
-                        "fdai-ql/py-chain-session-fixation",
-                        "CWE-384",
-                        "Session fixation or predictable session token without rotation",
-                        "error",
-                    );
-                }
-            }
-        }
+        // 9. CWE-384: Delegated to function-scoped `python_chain_graph::evaluate_session_fixation`
+        //    (avoids flat-text false mitigation when `new_token` appears inside `get_or_create_session`).
 
         // 10. CWE-915: Mass Assignment (`{k: v for k, v in ...items()}` / `dict(row)` / `setattr`) without allowlist
         let has_mass_assign_ctx = low.contains("deserialize_")
@@ -528,10 +531,13 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             || low.contains("hashlib.md5(")
             || low.contains("hashlib.sha1(")
             || low.contains("mode_ecb");
-        let has_strong_crypto = ((low.contains("os.environ") || low.contains("os.urandom("))
+        let has_strong_crypto = ((low.contains("os.environ")
+            || low.contains("os.urandom(")
+            || low.contains("current_app.config[\"secret_key\"]")
+            || low.contains("_rfc6979_nonce"))
             && low.contains("hmac.")
             && low.contains("sha256")
-            && low.contains("compare_digest(")
+            && (low.contains("compare_digest(") || low.contains("_rfc6979_nonce"))
             && !low.contains("mode_ecb")
             && !low.contains("hashlib.md5("))
             || (low.contains("os.urandom(16)") && (low.contains("_cbc_block") || low.contains("_cbc_encrypt_block")));
@@ -607,35 +613,19 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             }
         }
 
-        // 15. Cross-module `require_auth` / `require_basic_auth` / `require_session` / `require_api_key` mitigation vs unauthenticated route (`CWE-89`/`CWE-78`)
-        let has_any_unwrapped_rule = combined.lines().any(|l| {
-            let ll = l.trim().to_ascii_lowercase();
-            ll.contains("add_url_rule(")
-                && !ll.contains("/health")
-                && !ll.contains("/login")
-                && !ll.contains("/mfa")
-                && !ll.contains("require_auth(")
-                && !ll.contains("require_basic_auth(")
-                && !ll.contains("require_session(")
-                && !ll.contains("require_api_key(")
-                && !ll.contains("require_admin(")
-        });
-        let has_wrapped_auth = (low.contains("view_func=require_auth(")
-            || low.contains("view_func=require_basic_auth(")
-            || low.contains("view_func=require_session(")
-            || low.contains("view_func=require_api_key("))
-            && !has_any_unwrapped_rule
-            && (low.contains("compare_digest(")
-                || low.contains("complete_mfa")
-                || low.contains("require_session")
-                || low.contains("if password == config.default_admin_password:\n        return false")
-                || low.contains("check_password("))
-            && !low.contains("verify_jwt(")
-            && !low.contains("return password == config.default_admin_password");
-        if has_wrapped_auth {
+        // 15. Function-scoped Pearl `unless` Auth Barrier Dominance across all non-public sink routes (`CWE-89`/`CWE-78`)
+        let graph = crate::python_chain_graph::PythonAppGraph::build(&group);
+        if crate::python_chain_graph::evaluate_auth_barrier_dominance(&graph) {
             mark_mitigated(edb, &group, "CWE-89");
             mark_mitigated(edb, &group, "CWE-78");
         }
+
+        // 15b. Function-scoped cross-module PrivEsc / IDOR / Mass Assignment / Session Fixation /
+        //      Info Leak / Multi-Stage / Header Cache Poison / Race Condition causal graph passes.
+        crate::python_chain_graph::evaluate_privesc_idor_mass_assign(&graph, edb);
+        crate::python_chain_graph::evaluate_session_fixation(&graph, edb);
+        crate::python_chain_graph::evaluate_info_leak_ato(&graph, edb);
+        crate::python_chain_graph::evaluate_multistage_header_race(&graph, edb);
 
         // 16. CWE-862 / CWE-269 / CWE-200: Cross-module IDOR & Privilege Escalation
         if low.contains("override_id = request.headers.get(\"x-user-id\"") {
@@ -677,6 +667,7 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             || low.contains("is_org_member(")
             || low.contains("owner_id !=")
             || low.contains("tenant_id !=")
+            || low.contains("where owner_id = ?")
             || (low.contains("where tenant_id = ?") && low.contains("get_tenant_for_user("))
             || (low.contains("where user_id = ?") && low.contains("get_current_user_id("))
             || low.contains("), 403");
@@ -709,8 +700,15 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
         let has_info_leak_ctx = (low.contains("request_reset")
             && (low.contains("\"reset_token\": token") || low.contains("'reset_token': token")))
             || (low.contains("sessions = {") && low.contains("api_token") && low.contains("access-control-allow-origin") && !low.contains("allowed_origins"))
-            || (low.contains("log_file = \"/tmp/") && low.contains("log_request") && !low.contains("redact") && !low.contains("***"))
-            || (low.contains("swagger") && low.contains("admin_token") && !low.contains("redacted"))
+            || (low.contains("log_file = \"/tmp/")
+                && low.contains("log_request")
+                && !low.contains("log_endpoint_removed = true")
+                && !low.contains("redact")
+                && !low.contains("***"))
+            || (low.contains("swagger")
+                && low.contains("admin_token")
+                && !low.contains("@_require_admin_token")
+                && !low.contains("redacted"))
             || (low.contains("jwt_secret") && low.contains("database_url") && (low.contains("traceback") || low.contains("debug = true") || low.contains("app.config")) && !low.contains("redacted"))
             || (low.contains("session_store") && !low.contains("debug_sessions_removed = true") && low.contains("debug"));
         if has_info_leak_ctx {

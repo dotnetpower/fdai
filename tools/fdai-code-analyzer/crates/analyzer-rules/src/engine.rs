@@ -136,6 +136,7 @@ fn enrich_finding_compliance_with_edb(
     edb: &CodeEdb,
     fn_sanitizer_domains: &std::collections::BTreeMap<u32, BTreeSet<String>>,
     fn_node_counts: &std::collections::BTreeMap<u32, usize>,
+    nodes_by_fn: &std::collections::BTreeMap<u32, Vec<u32>>,
     same_loc_lineage_hits: usize,
 ) {
     if let Some(meta) = lookup_cwe_meta(&f.cwe_id) {
@@ -154,6 +155,18 @@ fn enrich_finding_compliance_with_edb(
         !f.owasp_top10.is_empty(),
         1,
     );
+
+    // Stage H1.5: Single-Step Structural Finding HOT × Pearl Causality Promotion & Fail-Closed Veto.
+    // Promotes verified 1-step dataflow findings to multi-step witnesses (`steps.len() >= 2`) BEFORE
+    // Stage C2 (`evaluate_finding_causal_scm`), enabling `do(Source:=const)`, `do(Ablate)` cut-vertices,
+    // and global chokepoint compression on real-world repositories.
+    let promo = crate::hot_causal_promoter::promote_single_step_finding_with_hot_causality(
+        edb,
+        f,
+        &initial,
+        nodes_by_fn,
+    );
+
     let sink_enclosing_fn = f
         .steps
         .last()
@@ -172,7 +185,15 @@ fn enrich_finding_compliance_with_edb(
             .is_some_and(|doms| inherited_doms.iter().any(|d| doms.contains(*d)));
 
     // Stage C2: Code-SCM Counterfactual Intervention (`do(Source:=const)` + `do(Ablate)` + `unless` gap)
-    let scm = evaluate_finding_causal_scm(
+    let orig_one_step = if promo.decision
+        == crate::hot_causal_promoter::SingleStepCausalDecision::PromotedWitness
+        && crate::hot_causal_promoter::is_self_guarded_specialized_rule(&f.rule_id)
+    {
+        f.steps.last().cloned()
+    } else {
+        None
+    };
+    let mut scm = evaluate_finding_causal_scm(
         edb,
         &f.finding_id,
         &f.rule_id,
@@ -181,12 +202,49 @@ fn enrich_finding_compliance_with_edb(
         !f.owasp_top10.is_empty(),
         competing_sanitizer,
     );
+    // Preserve language-specialized AST-proven findings if witness promotion picked a guarded side-edge
+    if scm.verdict == CausalVerdict::SpuriousConfounded {
+        if let Some(orig) = orig_one_step {
+            f.steps = vec![orig];
+            scm = evaluate_finding_causal_scm(
+                edb,
+                &f.finding_id,
+                &f.rule_id,
+                &f.cwe_id,
+                &f.steps,
+                !f.owasp_top10.is_empty(),
+                competing_sanitizer,
+            );
+        }
+    }
+    if promo.decision == crate::hot_causal_promoter::SingleStepCausalDecision::CounterfactualVeto {
+        scm.verdict = CausalVerdict::SpuriousConfounded;
+        scm.probability_of_necessity = 0.0;
+        scm.probability_of_sufficiency = 0.0;
+        scm.confounder_detected = true;
+        if promo.veto_reason.contains("barrier") {
+            scm.unless_verdict = crate::security_ontology::OntologyUnlessVerdict::Inhibit
+                .as_str()
+                .to_owned();
+        }
+    }
 
     // Stage H2: Real EDB `dfg_rev_csr` Bounded 2nd/3rd-Sweep ToT Cross-Verification + Bipolar Epistemic Lineage Damping
     let swept = if initial.tot_active {
-        let sink_nid = f.steps.last().map(|st| st.node_id).unwrap_or(0);
-        let (real_extra, real_barrier, sweeps_run) =
-            crate::hot_causal_generalizer::corroborate_finding_tot_resweep(edb, sink_nid, &f.cwe_id);
+        let (real_extra, real_barrier, sweeps_run) = if let Some(ref sw) = promo.sweep {
+            let extra = usize::from(sw.visited_nodes >= 2)
+                + usize::from(sw.interproc_edges_seen >= 1)
+                + usize::from(
+                    sw.verdict == "verified_causal"
+                        || promo.decision
+                            == crate::hot_causal_promoter::SingleStepCausalDecision::PromotedWitness,
+                );
+            let bar = sw.all_paths_blocked_by_barrier && !sw.spoofed_barrier_detected;
+            (extra, bar, sw.sweeps_executed.max(2))
+        } else {
+            let sink_nid = f.steps.last().map(|st| st.node_id).unwrap_or(0);
+            crate::hot_causal_generalizer::corroborate_finding_tot_resweep(edb, sink_nid, &f.cwe_id)
+        };
         let fn_density = fn_node_counts.get(&sink_enclosing_fn).copied().unwrap_or(0);
         let extra_edges = real_extra.max(usize::from(fn_density >= 3 && !f.owasp_top10.is_empty()));
         apply_tot_resweep_outcome(
@@ -1810,6 +1868,7 @@ pub fn analyze_edb_with_rules_and_fdql(
     for f in &findings {
         *loc_hit_counts.entry((f.file.clone(), f.line)).or_insert(0) += 1;
     }
+    let nodes_by_fn = crate::hot_causal_promoter::build_nodes_by_enclosing_fn(edb);
     for f in &mut findings {
         let same_loc_hits = loc_hit_counts
             .get(&(f.file.clone(), f.line))
@@ -1820,6 +1879,7 @@ pub fn analyze_edb_with_rules_and_fdql(
             edb,
             &fn_sanitizer_domains,
             &fn_node_counts,
+            &nodes_by_fn,
             same_loc_hits,
         );
     }

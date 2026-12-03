@@ -978,6 +978,9 @@ fn eval_go_single_file(
                 || sl.contains("from permissions")
                 || sl.contains("ownerid != authuserid")
                 || sl.contains("ownerid != sessionuserid")
+                || sl.contains("authuserid != userid")
+                || sl.contains("userid != authuserid")
+                || sl.contains("sessionuserid != userid")
                 || sl.contains("role != \"admin\"")
             {
                 has_owner_filter = true;
