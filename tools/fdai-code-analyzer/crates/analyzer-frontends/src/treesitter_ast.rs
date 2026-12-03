@@ -526,6 +526,15 @@ fn eval_const_arith(expr: &str, const_ints: &BTreeMap<String, i64>) -> Option<i6
     if let Some(&v) = const_ints.get(t) {
         return Some(v);
     }
+    // Fold `len("literal")` / `len('literal')` into exact byte length for Go/Python constant branch pruning
+    if let Some(inner) = t.strip_prefix("len(").and_then(|s| s.strip_suffix(')')) {
+        let it = inner.trim();
+        if (it.starts_with('"') && it.ends_with('"') && it.len() >= 2)
+            || (it.starts_with('\'') && it.ends_with('\'') && it.len() >= 2)
+        {
+            return i64::try_from(it.len() - 2).ok();
+        }
+    }
     // Parse top-level `+` or `-` outside parens
     let bytes = t.as_bytes();
     let mut depth = 0_i32;
@@ -976,6 +985,32 @@ impl<'a> TsWalker<'a> {
                     .or_else(|| node.named_child(0))
                     .and_then(|c| self.eval_expr(c))
             }
+            "func_literal" if self.lang == Language::Go => {
+                // Go closure `buildQuery := func() string { return "SELECT ..." + param }`:
+                // capture any tainted variables referenced in the closure body into the closure node!
+                let cid = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "go_closure",
+                    "go_closure",
+                    "GoClosure",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                if let Some(n) = self.edb.nodes.get_mut(cid as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                for (vname, &vid) in &self.var_env {
+                    if text.contains(vname.as_str()) {
+                        self.edb.add_edge(vid, cid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                }
+                if let Some(body) = node.child_by_field_name("body") {
+                    self.walk_stmt(body);
+                }
+                Some(cid)
+            }
             "subscript" | "subscript_expression" | "array_access" | "index_expression"
             | "element_access_expression" => {
                 let base_name = node.named_child(0).map(|n| node_text(n, self.src).trim()).unwrap_or("");
@@ -1198,6 +1233,25 @@ impl<'a> TsWalker<'a> {
                                 }
                                 return Some(lit_id);
                             }
+                        } else if self.lang == Language::Go && mname == "Set" && arg_ast.len() == 2 {
+                            // Go `w.Header().Set(k, v)` -> record in `map_entries` for subsequent `.Get(k)` round-trip taint
+                            let key = node_text(arg_ast[0], self.src)
+                                .trim()
+                                .trim_matches(['"', '\''])
+                                .to_owned();
+                            if let Some(val_id) = self.eval_expr(arg_ast[1]) {
+                                self.map_entries
+                                    .entry(recv.to_owned())
+                                    .or_default()
+                                    .insert(key, val_id);
+                            }
+                        } else if self.lang == Language::Go && mname == "Get" && arg_ast.len() == 1 {
+                            let key = node_text(arg_ast[0], self.src)
+                                .trim()
+                                .trim_matches(['"', '\'']);
+                            if let Some(&val_id) = self.map_entries.get(recv).and_then(|m| m.get(key)) {
+                                return Some(val_id);
+                            }
                         } else if mname == "remove" && arg_ast.len() == 1 {
                             let arg0_txt = node_text(arg_ast[0], self.src).trim();
                             if let Some(idx_v) = eval_const_arith(arg0_txt, &self.const_ints) {
@@ -1279,6 +1333,12 @@ impl<'a> TsWalker<'a> {
                     span,
                     bounded_text,
                 );
+                // Go local closure invocation (`buildQuery()`): propagate captured closure taint into call result
+                if self.lang == Language::Go {
+                    if let Some(&fn_vid) = self.var_env.get(&callee) {
+                        self.edb.add_edge(fn_vid, call_edb_id, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                }
                 let mut sans: Vec<SymId> = detect_sanitizers_by_callee(&callee, text)
                     .into_iter()
                     .map(|s| self.edb.intern(s))
@@ -2366,18 +2426,34 @@ impl<'a> TsWalker<'a> {
                     }
                 }
             }
-            "const_spec" | "var_spec" if self.lang == Language::Go => {
+            "const_spec" if self.lang == Language::Go => {
                 let vid = self.edb.add_node(
                     NodeKind::Var,
                     self.lang,
                     "go_decl",
                     "go_decl",
-                    if kind == "const_spec" { "GoConst" } else { "GoVar" },
+                    "GoConst",
                     self.current_fn_node,
                     span,
                     bounded_node_snippet(text),
                 );
                 if let Some(n) = self.edb.nodes.get_mut(vid as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                self.walk_children(node);
+            }
+            "type_spec" if self.lang == Language::Go => {
+                let tid = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "go_type",
+                    "go_type",
+                    "GoTypeSpec",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                if let Some(n) = self.edb.nodes.get_mut(tid as usize) {
                     n.active_guards = self.guard_stack.clone();
                 }
                 self.walk_children(node);
@@ -2461,6 +2537,19 @@ impl<'a> TsWalker<'a> {
                 self.walk_children(node);
             }
             "var_spec" if self.lang == Language::Go => {
+                let decl_id = self.edb.add_node(
+                    NodeKind::Var,
+                    self.lang,
+                    "go_decl",
+                    "go_decl",
+                    "GoVar",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                if let Some(n) = self.edb.nodes.get_mut(decl_id as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
                 if let Some(name_n) = node.child_by_field_name("name") {
                     let vname = node_text(name_n, self.src).trim();
                     let val_n = node.child_by_field_name("value");

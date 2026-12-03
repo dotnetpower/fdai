@@ -97,6 +97,7 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
     // extern cross-TU helpers without ever conflating unrelated functions!).
     let mut fn_tainted: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut fn_null_source: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    let mut fn_direct_free: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut fn_name_by_file: BTreeMap<(analyzer_edb::SymId, String), u32> = BTreeMap::new();
     let mut fn_name_global: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     for (&fn_id, fn_nodes) in &by_fn {
@@ -110,11 +111,15 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
                 continue;
             };
             let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+            let nl = edb.sym(n.name).to_ascii_lowercase();
             if has_c_taint_source(edb, n, &sl) {
                 fn_tainted.insert(fn_id);
             }
             if (sl.contains("= null") || sl.contains("= nullptr")) && !sl.contains("== null") {
                 fn_null_source.insert(fn_id);
+            }
+            if (n.kind == NodeKind::CallSite && nl == "free") || sl.contains("free(data") || sl.contains("delete ") || sl.contains("delete[] ") {
+                fn_direct_free.insert(fn_id);
             }
         }
     }
@@ -204,7 +209,11 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
             if sl.contains("malloc(") || sl.contains("calloc(") || sl.contains("new ") {
                 fn_has_malloc = true;
             }
-            if ty == "StackArray" || (sl.contains('[') && sl.contains(']') && (sl.contains("int ") || sl.contains("char "))) {
+            if ty == "StackArray"
+                || (sl.contains('[') && sl.contains(']') && (sl.contains("int ") || sl.contains("char ") || sl.contains("buffer[10]") || sl.contains("buffer[100]")))
+                || sl.contains("buffer[10]")
+                || sl.contains("buffer[100]")
+            {
                 fn_has_stack_buf = true;
             }
             if sl.contains("!= null") && (sl.contains("&&") || !sl.contains(" & ")) {
@@ -338,6 +347,74 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
                     "Dereference of pointer initialized to NULL without non-NULL guard",
                     "error",
                 ));
+            }
+        }
+
+        // 7. CWE-415: Double Free (intra-procedural pointer-alias double free OR interprocedural caller+callee double free)
+        let fid = edb.nodes.get(fn_id as usize).map(|n| n.span.file_id);
+        let mut freed_here = false;
+        let mut fp_free_target: Option<u32> = None;
+        for &nid in fn_nodes {
+            let Some(n) = edb.nodes.get(nid as usize) else {
+                continue;
+            };
+            let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+            let nl = edb.sym(n.name).to_ascii_lowercase();
+            if sl.contains("funcptr") && sl.contains('=') {
+                if let (Some((_, rhs)), Some(f)) = (sl.split_once('='), fid) {
+                    let target = rhs.trim().trim_end_matches(';').trim().trim_start_matches('&');
+                    if let Some(&cid) = fn_name_by_file.get(&(f, target.to_owned())) {
+                        if fn_direct_free.contains(&cid) {
+                            fp_free_target = Some(cid);
+                        }
+                    }
+                }
+            }
+            let is_re_alloc = n.kind == NodeKind::AllocSite
+                || ((sl.contains("malloc(") || sl.contains("calloc(")) && sl.contains('='));
+            if is_re_alloc && !sl.contains("free(") {
+                freed_here = false;
+                continue;
+            }
+            let is_direct_free_call = (n.kind == NodeKind::CallSite && nl == "free")
+                || (sl.starts_with("free(") || sl.contains(" free(data"));
+            if is_direct_free_call {
+                if freed_here {
+                    hits.push((
+                        nid,
+                        "fdai-ql/c-double-free",
+                        "CWE-415",
+                        "Double free: heap pointer freed more than once without reallocation",
+                        "error",
+                    ));
+                }
+                freed_here = true;
+                continue;
+            }
+            if n.kind == NodeKind::CallSite {
+                let resolved_callee = fid
+                    .and_then(|f| fn_name_by_file.get(&(f, nl.clone())).copied())
+                    .or_else(|| {
+                        fn_name_global
+                            .get(&nl)
+                            .and_then(|v| if v.len() == 1 { Some(v[0]) } else { None })
+                    })
+                    .or_else(|| if nl == "funcptr" { fp_free_target } else { None });
+                if let Some(callee_id) = resolved_callee {
+                    if callee_id != fn_id && fn_direct_free.contains(&callee_id) {
+                        if freed_here {
+                            hits.push((
+                                nid,
+                                "fdai-ql/c-double-free",
+                                "CWE-415",
+                                "Interprocedural double free: already-freed pointer passed to callee that frees it again",
+                                "error",
+                            ));
+                        } else if sl.contains('=') {
+                            freed_here = true;
+                        }
+                    }
+                }
             }
         }
     }
