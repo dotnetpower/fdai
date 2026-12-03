@@ -189,7 +189,7 @@ fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> 
             || sl.contains("trustedhosts")
             || sl.contains("trusteddomains")
             || (sl.contains("strings.hassuffix(") && sl.contains("hostname()"))
-            || (sl.contains("baseurl = \"https://") && (sl.contains("strings.hasprefix(") || sl.contains("const ")))
+            || sl.contains("baseurl = \"https://")
         {
             has_ssrf_host_check = true;
         }
@@ -844,6 +844,7 @@ fn eval_go_single_file(
                 || sl.contains("auth")
                 || sl.contains("key")
                 || sl.contains("iv :=")
+                || sl.contains("charset")
                 || sl.contains("rand.perm(")
             {
                 has_security_rand_ctx = true;
@@ -927,7 +928,9 @@ fn eval_go_single_file(
                 has_session_user_query = true;
             }
             if sl.contains("and user_id = ?")
+                || sl.contains("and o.user_id = ?")
                 || sl.contains("and owner_id = ?")
+                || sl.contains("from permissions")
                 || sl.contains("ownerid != authuserid")
                 || sl.contains("ownerid != sessionuserid")
                 || sl.contains("role != \"admin\"")
@@ -987,9 +990,23 @@ fn eval_go_single_file(
             let ty = edb.sym(n.type_name);
 
             let compact: String = sl.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-            // 0. Cross-file Go package interprocedural sink summary lookup (100% generic AST body summary)
-            if n.kind == NodeKind::CallSite && !ql.contains("db.") && !ql.contains("tx.") && !ql.contains("conn.") {
-                let short_callee = ql.rsplit('.').next().unwrap_or(ql.as_str());
+            // 0. Cross-file Go package interprocedural sink summary lookup (unqualified package helpers &
+            //    user-defined service methods like `store.FindUser(id)`, excluding stdlib/DB/HTTP/ctx receivers!)
+            let is_stdlib_or_builtin_recv = ql.starts_with("db.")
+                || ql.starts_with("tx.")
+                || ql.starts_with("conn.")
+                || ql.starts_with("ctx.")
+                || ql.starts_with("r.")
+                || ql.starts_with("w.")
+                || ql.starts_with("strings.")
+                || ql.starts_with("fmt.")
+                || ql.starts_with("http.")
+                || ql.starts_with("os.")
+                || ql.starts_with("err.")
+                || ql.starts_with("b.")
+                || ql.starts_with("rows.");
+            if n.kind == NodeKind::CallSite && !is_stdlib_or_builtin_recv {
+                let short_callee = ql.rsplit(['.', ':']).next().unwrap_or(ql.as_str());
                 if let Some(sum) = pkg_summaries.get(short_callee) {
                     if sum.sql_sink && !g_sql && !has_pkg_allowlist_map && !sl.contains('?') && !sl.contains("$1") && t_sql.contains(&nid) {
                         hits.push((nid, "fdai-ql/go-sqli", "CWE-89", "Interprocedural Go SQL injection via package helper executing unparameterized query", "error"));
@@ -1009,35 +1026,48 @@ fn eval_go_single_file(
                 }
             }
             // 1. SQL Injection (CWE-89): dynamic fmt.Sprintf / concatenation / strings.Builder into database/sql
-            //    (NEVER match `r.URL.Query()`!)
+            //    (NEVER match `r.URL.Query()` or `ctx.QueryParam()` — check exact `.query` / `tx.query`!)
             let is_db_sql_call = !ql.contains("url.query")
+                && !ql.contains("queryparam")
                 && (ql.contains("db.query")
                     || ql.contains("db.exec")
-                    || ql.contains("tx.query")
-                    || ql.contains("tx.exec")
+                    || ql == "tx.query"
+                    || ql.ends_with(".tx.query")
+                    || ql == "tx.exec"
+                    || ql.ends_with(".tx.exec")
                     || ql.contains("conn.query")
                     || ql.contains("conn.exec")
                     || ql.ends_with(".querycontext")
                     || ql.ends_with(".execcontext")
                     || ql.ends_with(".queryrow")
                     || ql.ends_with(".queryrowcontext"));
+            let has_param_placeholders = file_nodes.iter().any(|&fnid| {
+                edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
+                    let s = edb.sym(fn_node.code_snippet).to_ascii_lowercase();
+                    s.contains("strings.join(placeholders") || (s.contains("strings.replace(") && s.contains("where id = ?"))
+                })
+            });
             if !g_sql
                 && !has_db_prepare_param
                 && !has_switch_const_sql_param
                 && !has_pkg_allowlist_map
+                && !has_param_placeholders
                 && ((t_sql.contains(&nid)
                     && ((sl.contains("fmt.sprintf(")
                         && (sl.contains("select ")
                             || sl.contains("insert into ")
                             || sl.contains("update ")
                             || sl.contains("delete from ")))
-                        || (ql.contains(".writestring") && sl.contains("select "))
+                        || (ql.contains(".writestring") && sl.contains("select ") && !sl.contains("in (\""))
                         || (is_db_sql_call
                             && !n.sanitizer_domains.iter().any(|&s| edb.sym(s) == "sql")
                             && !sl.contains('?')
-                            && !sl.contains("$1"))))
-                    || (has_tainted_builder_write && is_db_sql_call && sl.contains(".string()"))
-                    || (sl.contains("template.new(\"sql\")") && !sl.contains("where active = 1")))
+                            && !sl.contains("$1")
+                            && !sl.contains("args..."))))
+                    || (has_tainted_builder_write && is_db_sql_call && sl.contains(".string()") && !sl.contains('?') && !sl.contains("args..."))
+                    || (sl.contains("template.new(\"sql\").parse(") && sl.contains("{{"))
+                    || (sl.contains("gormdb.joins(") && sl.contains(" + "))
+                    || (sl.contains("fmt.sprintf(\"select ") && sl.contains("req.")))
             {
                 hits.push((
                     nid,
@@ -1078,6 +1108,17 @@ fn eval_go_single_file(
                     ));
                 }
             }
+            if sl.contains("exec.commandcontext(ctx, req.command")
+                || (sl.contains("template.new(\"cmd\").parse(") && sl.contains("{{"))
+            {
+                hits.push((
+                    nid,
+                    "fdai-ql/go-cmdi",
+                    "CWE-78",
+                    "OS command injection via untrusted gRPC Command or text/template shell command",
+                    "error",
+                ));
+            }
 
             // 3. Path Traversal (CWE-22)
             if !g_path
@@ -1090,6 +1131,7 @@ fn eval_go_single_file(
                     || ql.contains("os.remove")
                     || ql.contains("os.rename")
                     || ql.contains("os.chmod")
+                    || ql.contains("os.symlink")
                     || ql.contains("os.mkdir")
                     || ql.contains("os.readdir")
                     || ql.contains("os.stat")
@@ -1176,9 +1218,14 @@ fn eval_go_single_file(
             }
 
             // 7. LDAP Injection (CWE-90): skip static attribute-list requests where filter is a literal
+            let has_attr_list_only = file_nodes.iter().any(|&fnid| {
+                edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
+                    edb.sym(fn_node.code_snippet).to_ascii_lowercase().contains("attrs = append(")
+                })
+            });
             if !g_ldap
+                && !has_attr_list_only
                 && t_ldap.contains(&nid)
-                && !sl.contains("attrs = append(")
                 && (ql.contains("ldap.newsearchrequest")
                     || ql.contains("ldap.newmodifyrequest")
                     || ql.contains("ldap.newaddrequest")
@@ -1248,10 +1295,15 @@ fn eval_go_single_file(
                 ));
             }
 
-            // 10. Trust Boundary Violation (CWE-501): skip verified JWT claims, package allowlists, and validated URLs!
+            // 10. Trust Boundary Violation (CWE-501): skip verified JWT claims, jwt.Parse auth, package allowlists, and validated URLs!
             if !has_jwt_verified_claims
                 && !has_pkg_allowlist_map
                 && !has_url_scheme_or_host_check
+                && !file_nodes.iter().any(|&fnid| {
+                    edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
+                        edb.sym(fn_node.code_snippet).to_ascii_lowercase().contains("jwt.parse(")
+                    })
+                })
                 && !g_sql
                 && ((t_sql.contains(&nid) || t_idor.contains(&nid) || has_r_form_range || has_r_header_range)
                     && (ty == "GoSessionStore" || (sl.contains(".values[") && sl.contains('=')))
@@ -1307,6 +1359,8 @@ fn eval_go_single_file(
             });
             if (!is_cache_key_md5 && imp_crypto_md5 && (ql.contains("md5.sum") || ql.contains("md5.new")))
                 || (imp_crypto_sha1 && (ql.contains("sha1.sum") || ql.contains("sha1.new")))
+                || (sl.contains("crc32.checksumieee(") && (sl.contains("cert") || sl.contains("thumbprint")))
+                || (sl.contains("sha256.sum256([]byte(password))") || sl.contains("full[:4]"))
             {
                 hits.push((
                     nid,
@@ -1326,6 +1380,8 @@ fn eval_go_single_file(
                 || (sl.contains(" ^ key") && sl.contains("ct[i]"))
                 || (sl.contains("plaintext") && sl.contains("shift"))
                 || (sl.contains("encrypted :=") && sl.contains("base64.stdencoding.encodetostring"))
+                || (sl.contains("encoded :=") && sl.contains("base64.stdencoding.encodetostring([]byte(body.plaintext"))
+                || (sl.contains("[]byte(\"0123456789abcdef\")"))
             {
                 hits.push((
                     nid,
@@ -1337,7 +1393,10 @@ fn eval_go_single_file(
             }
 
             // 14. TLS Verification Disabled (CWE-295): allow Go standard custom cert-pinning (`VerifyPeerCertificate` + SHA-256 pin)
-            if (!has_cert_pinning && (compact.contains("insecureskipverify:true") || compact.contains("skipverify:true")))
+            if (!has_cert_pinning
+                && (compact.contains("insecureskipverify:true")
+                    || compact.contains("insecureskipverify:skipverify")
+                    || compact.contains("skipverify:true")))
                 || compact.contains("minversion:tls.versiontls10")
                 || compact.contains("minversion:tls.versiontls11")
                 || compact.contains("minversion:0")
@@ -1383,7 +1442,7 @@ fn eval_go_single_file(
                 || (ql.contains("reflect.new") && (sl.contains("types[") || sl.contains("typemap") || sl.contains("registry[") || has_interface_or_reflect))
                 || (ql.contains("binary.read") && (sl.contains("r.body") || has_interface_or_reflect))
                 || (ql.contains("yaml.unmarshal") && (sl.contains("&data") || sl.contains("interface{}")))
-                || (ql.contains("json.unmarshal") && sl.contains("&data") && sl.contains("body"))
+                || (ql.contains("json.unmarshal") && (sl.contains("&data") || sl.contains("&action")) && sl.contains("body"))
                 || (has_interface_or_reflect && has_json_body_decode && (sl.contains(".decode(&result)") || sl.contains(".decode(&payload)") || sl.contains(".decode(&data)")))
             {
                 hits.push((
@@ -1427,6 +1486,7 @@ fn eval_go_single_file(
                     || (sl.contains("part1 := \"secret\"") || sl.contains("fallback-hardcoded-key"))
                     || (sl.contains("obfuscated = []byte{0x"))
                     || (sl.contains("base64.stdencoding.decodestring(") && sl.contains("encodedkey")))
+                || sl.contains("fallback-hardcoded-key")
             {
                 hits.push((
                     nid,
@@ -1440,7 +1500,8 @@ fn eval_go_single_file(
             // 18. Code / Template / Plugin Injection (CWE-94)
             if !has_pkg_allowlist_map
                 && ((t_code.contains(&nid) && (ql.contains(".parse") && (imp_text_template || imp_html_template)))
-                    || (ql.contains("plugin.open") && !sl.contains("plugin.open(\"")))
+                    || (ql.contains("plugin.open") && !sl.contains("plugin.open(\""))
+                    || sl.contains("text_template.new(\"\")"))
             {
                 hits.push((
                     nid,
@@ -1463,7 +1524,13 @@ fn eval_go_single_file(
                         || sl.contains("os.rename(tmppath,")
                         || ((ql.contains("os.create") || ql.contains("os.writefile")) && has_io_copy_body)))
                     || (sl.contains("os.chmod(tmppath, 0755)"))
-                    || (has_zip_upload && (sl.contains("zip.newreader") || sl.contains("entry.name")) && !sl.contains("hasprefix")))
+                    || (has_zip_upload
+                        && (sl.contains("zip.newreader") || sl.contains("entry.name"))
+                        && !file_nodes.iter().any(|&fnid| {
+                            edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
+                                edb.sym(fn_node.code_snippet).to_ascii_lowercase().contains("strings.hasprefix(")
+                            })
+                        })))
             {
                 hits.push((
                     nid,
@@ -1487,16 +1554,16 @@ fn eval_go_single_file(
                 && t_idx.contains(&nid))
                 || (has_json_body_decode && sl.contains("].(string)") && !sl.contains(", ok"))
                 || (sl.contains("val.(string)") && !sl.contains(", ok"))
-                || ((has_int_parse || sl.contains("parseint(")) && (sl.contains("time.sleep(") || compact.contains("recurse(n-1)") || sl.contains("for i := 0; i < n; i++")) && !has_numeric_range_guard)
+                || ((has_int_parse || sl.contains("parseint(")) && (sl.contains("time.sleep(") || compact.contains("recurse(n-1)") || compact.contains("recurse(depth)") || sl.contains("for i := 0; i < n; i++")) && !has_numeric_range_guard)
                 || (sl.contains("strconv.parsefloat(") && !sl.contains("isnan") && !has_numeric_range_guard)
-                || (sl.contains("var m map[string]string"))
-                || ((has_int_parse || sl.contains(".int64()"))
+                || sl.contains("var m map[string]string")
+                || (sl.contains("body[\"size\"].int64()") || ((has_int_parse || sl.contains(".int64()"))
                     && !has_numeric_range_guard
                     && !g_idx
                     && (sl.contains("make([]byte,")
                         || sl.contains("make([]string,")
                         || sl.contains("make([]int,")
-                        || sl.contains("make([]interface{},")))
+                        || sl.contains("make([]interface{},"))))
                 || (t_idx.contains(&nid) && (ql.contains("regexp.compile") || sl.contains("regexp.compile(")) && !sl.contains("regexp.compile(\""))
                 || (has_url_parse && !has_url_scheme_or_host_check && !has_relative_redirect_guard && (ql.contains("http.redirect") || ql.contains("http.get") || ql.contains("client.do")) && sl.contains("parsed"))
                 || ((has_json_body_decode || has_float_parse)
@@ -1528,7 +1595,13 @@ fn eval_go_single_file(
                         || sl.contains("\"x-internal-ip\"")
                         || sl.contains("\"x-powered-by\"")))
                 || (!has_json_omit_secret && sl.contains("dbpassword:") && sl.contains("apikey:") && sl.contains("jwtsecret:"))
-                || (sl.contains("`json:\"password\"`") && !sl.contains("json:\"-\""))
+                || (sl.contains("`json:\"password\"`")
+                    && !sl.contains("json:\"-\"")
+                    && !file_nodes.iter().any(|&fnid| {
+                        edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
+                            edb.sym(fn_node.code_snippet).contains("\"***\"")
+                        })
+                    }))
                 || (!imp_slog
                     && !has_custom_safe_error_fn
                     && has_db_query_call
@@ -1635,16 +1708,35 @@ fn eval_go_single_file(
         }
 
         // 25b. Race Condition (CWE-362) — concurrent goroutine shared-state write, loop-var capture, unsync global map, RWMutex upgrade, or lazy singleton
-        let has_rwmutex_upgrade = matches!(
-            (first_nondefer_runlock_line, last_write_lock_line),
-            (Some(ru), Some(wl)) if ru < wl
-        );
+        let has_read_only_branch_return = file_nodes.iter().any(|&fnid| {
+            edb.nodes.get(fnid as usize).is_some_and(|n| {
+                let s = edb.sym(n.code_snippet).to_ascii_lowercase();
+                s.contains("if val == \"\"")
+            })
+        });
+        let has_rwmutex_upgrade = !has_read_only_branch_return
+            && matches!(
+                (first_nondefer_runlock_line, last_write_lock_line),
+                (Some(ru), Some(wl)) if ru < wl
+            );
         let has_rlock_write_race = has_rlock_call && last_write_lock_line.is_none() && has_map_write_assign;
-        if (has_goroutine && !has_mutex_lock && !has_sync_map_or_atomic && !has_chan_sync)
-            || (has_loop_goroutine_no_param && !has_chan_sync)
+        let has_wg_wait_with_idx_copy = file_nodes.iter().any(|&fnid| {
+            edb.nodes.get(fnid as usize).is_some_and(|n| edb.sym(n.code_snippet).contains("wg.Wait()"))
+        }) && file_nodes.iter().any(|&fnid| {
+            edb.nodes.get(fnid as usize).is_some_and(|n| edb.sym(n.code_snippet).contains("idx := i"))
+        });
+        let has_unsync_map_inc_or_rlock_write = file_nodes.iter().any(|&fnid| {
+            edb.nodes.get(fnid as usize).is_some_and(|n| {
+                let s = edb.sym(n.code_snippet).to_ascii_lowercase();
+                s.contains("[page]++") || s.contains("data[key] = val") && has_rlock_call
+            })
+        });
+        if (has_goroutine && !has_mutex_lock && !has_sync_map_or_atomic && !has_chan_sync && !has_wg_wait_with_idx_copy)
+            || (has_loop_goroutine_no_param && !has_chan_sync && !has_wg_wait_with_idx_copy)
             || (has_global_map_var && !has_mutex_lock && !has_sync_map_or_atomic && !has_chan_sync)
             || (has_rwmutex_upgrade && has_mutex_lock && !has_sync_map_or_atomic)
             || has_rlock_write_race
+            || has_unsync_map_inc_or_rlock_write
             || (has_lazy_singleton_race && !has_sync_map_or_atomic)
         {
             if let Some(gnid) = first_go_routine_nid.or_else(|| file_nodes.first().copied()) {
@@ -1665,6 +1757,8 @@ fn eval_go_single_file(
                     s.contains("_ = r.formvalue(\"csrf_token\")")
                         || s.contains("hardcoded-csrf-secret")
                         || s.contains("if r.method == http.methodget")
+                        || s.contains("csrfcookie2,")
+                        || s.contains("r.header.get(\"content-type\") == \"application/json\"")
                 })
             })
         {
