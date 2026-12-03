@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::ac_prefilter::MultiPatternAutomaton;
+
 pub const MAX_MAD_ENTRIES: usize = 50_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +36,10 @@ pub struct MadCatalog {
     #[serde(skip)]
     source_indices: Vec<usize>,
     #[serde(skip)]
+    source_exact: BTreeSet<String>,
+    #[serde(skip)]
+    source_ac: Option<MultiPatternAutomaton>,
+    #[serde(skip)]
     neutral_indices: Vec<usize>,
     #[serde(skip)]
     neutral_tails: BTreeSet<String>,
@@ -41,6 +47,8 @@ pub struct MadCatalog {
     sink_by_tail: BTreeMap<String, Vec<usize>>,
     #[serde(skip)]
     dotted_sink_indices: Vec<usize>,
+    #[serde(skip)]
+    dotted_sink_ac: Option<MultiPatternAutomaton>,
 }
 
 #[inline]
@@ -375,16 +383,26 @@ impl MadCatalog {
         cat
     }
 
-    /// Rebuilds the internal O(log N) tail-indexed lookup tables for fast source/neutral/sink matching.
+    /// Rebuilds the internal O(log N) tail-indexed lookup tables & compiled single-pass
+    /// Aho-Corasick automata for ultra-fast zero-allocation source/neutral/sink matching.
     pub fn rebuild_index(&mut self) {
         self.source_indices.clear();
+        self.source_exact.clear();
         self.neutral_indices.clear();
         self.neutral_tails.clear();
         self.sink_by_tail.clear();
         self.dotted_sink_indices.clear();
+        let mut src_pats: Vec<(&str, u32)> = Vec::new();
+        let mut dot_pats: Vec<(&str, u32)> = Vec::new();
         for (idx, e) in self.entries.iter().enumerate() {
             match e.entry_kind {
-                MadEntryKind::Source => self.source_indices.push(idx),
+                MadEntryKind::Source => {
+                    self.source_indices.push(idx);
+                    self.source_exact.insert(e.member_name.clone());
+                    if let Ok(id) = u32::try_from(idx) {
+                        src_pats.push((e.member_name.as_str(), id));
+                    }
+                }
                 MadEntryKind::Neutral => {
                     self.neutral_indices.push(idx);
                     self.neutral_tails.insert(member_tail(&e.member_name).to_owned());
@@ -396,11 +414,24 @@ impl MadCatalog {
                         .push(idx);
                     if e.member_name.contains('.') {
                         self.dotted_sink_indices.push(idx);
+                        if let Ok(id) = u32::try_from(idx) {
+                            dot_pats.push((e.member_name.as_str(), id));
+                        }
                     }
                 }
                 MadEntryKind::Summary => {}
             }
         }
+        self.source_ac = if src_pats.is_empty() {
+            None
+        } else {
+            Some(MultiPatternAutomaton::build(&src_pats, false))
+        };
+        self.dotted_sink_ac = if dot_pats.is_empty() {
+            None
+        } else {
+            Some(MultiPatternAutomaton::build(&dot_pats, false))
+        };
     }
 
     /// Parses CodeQL Models-as-Data YAML (`extensions: ... extensible: sourceModel/sinkModel/summaryModel/neutralModel`).
@@ -464,17 +495,37 @@ impl MadCatalog {
 
     #[must_use]
     pub fn is_source_match(&self, snippet: &str, name: &str, qual: &str) -> bool {
-        if !self.source_indices.is_empty() {
-            return self.source_indices.iter().any(|&idx| {
-                let Some(e) = self.entries.get(idx) else {
-                    return false;
-                };
-                name == e.member_name
-                    || qual == e.member_name
-                    || ends_with_sep(qual, "::", &e.member_name)
-                    || ends_with_sep(qual, ".", &e.member_name)
-                    || contains_bounded_pattern(snippet, &e.member_name)
+        if let Some(ref ac) = self.source_ac {
+            if self.source_exact.contains(name) || self.source_exact.contains(qual) {
+                return true;
+            }
+            let mut matched = false;
+            if !qual.is_empty() {
+                ac.for_each_match(qual, false, |id| {
+                    if !matched {
+                        if let Some(e) = self.entries.get(id as usize) {
+                            if ends_with_sep(qual, "::", &e.member_name)
+                                || ends_with_sep(qual, ".", &e.member_name)
+                            {
+                                matched = true;
+                            }
+                        }
+                    }
+                });
+                if matched {
+                    return true;
+                }
+            }
+            ac.for_each_match(snippet, false, |id| {
+                if !matched {
+                    if let Some(e) = self.entries.get(id as usize) {
+                        if contains_bounded_pattern(snippet, &e.member_name) {
+                            matched = true;
+                        }
+                    }
+                }
             });
+            return matched;
         }
         self.entries.iter().any(|e| {
             e.entry_kind == MadEntryKind::Source
@@ -571,10 +622,20 @@ impl MadCatalog {
                 }
             }
             if snippet.contains('.') {
-                for &idx in &self.dotted_sink_indices {
-                    if let Some(e) = self.entries.get(idx) {
-                        if contains_bounded_pattern(snippet, &e.member_name) {
-                            on_match(e.security_kind.as_str());
+                if let Some(ref dot_ac) = self.dotted_sink_ac {
+                    dot_ac.for_each_match(snippet, false, |id| {
+                        if let Some(e) = self.entries.get(id as usize) {
+                            if contains_bounded_pattern(snippet, &e.member_name) {
+                                on_match(e.security_kind.as_str());
+                            }
+                        }
+                    });
+                } else {
+                    for &idx in &self.dotted_sink_indices {
+                        if let Some(e) = self.entries.get(idx) {
+                            if contains_bounded_pattern(snippet, &e.member_name) {
+                                on_match(e.security_kind.as_str());
+                            }
                         }
                     }
                 }

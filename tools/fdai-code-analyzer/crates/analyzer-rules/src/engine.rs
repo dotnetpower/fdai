@@ -371,10 +371,13 @@ pub fn default_flow_rules() -> Vec<FlowRuleSpec> {
     ]
 }
 
-fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
+fn collect_sources_slice(
+    edb: &CodeEdb,
+    mad: &MadCatalog,
+    nodes: &[analyzer_edb::EdbNode],
+) -> Vec<u32> {
     let mut out = Vec::new();
-    for node in &edb.nodes {
-        // String/int/bool literals and pure binary expressions are NEVER taint sources!
+    for node in nodes {
         if node.is_constant_literal || matches!(node.kind, NodeKind::Literal | NodeKind::Expr) {
             continue;
         }
@@ -396,6 +399,33 @@ fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
             out.push(node.id);
         }
     }
+    out
+}
+
+fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
+    let mut out = if edb.nodes.len() < 8_192 {
+        collect_sources_slice(edb, mad, &edb.nodes)
+    } else {
+        let workers = std::env::var("FDAI_SCAN_WORKERS")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(12)
+            .clamp(2, 16);
+        let chunk_size = edb.nodes.len().div_ceil(workers).max(1);
+        let mut combined = Vec::new();
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for chunk in edb.nodes.chunks(chunk_size) {
+                handles.push(scope.spawn(move || collect_sources_slice(edb, mad, chunk)));
+            }
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    combined.extend(part);
+                }
+            }
+        });
+        combined
+    };
     out.sort_unstable();
     out.dedup();
     out
@@ -1000,23 +1030,56 @@ pub fn analyze_edb_with_rules_and_fdql(
         }
     }
 
-    // 8. Live WCOJ Leapfrog Triejoin Relational Cross-Check on Kotlin/PHP/Ruby/Swift direct taint paths
-    let has_new_lang = edb.nodes.iter().any(|n| {
-        matches!(
-            n.language,
-            Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
-        )
-    });
-    if has_new_lang && !sources.is_empty() {
+    // 8. Live WCOJ Leapfrog Triejoin Relational Cross-Check scoped strictly to Kotlin/PHP/Ruby/Swift nodes
+    let new_lang_sources: Vec<u32> = sources
+        .iter()
+        .copied()
+        .filter(|&nid| {
+            edb.nodes.get(nid as usize).is_some_and(|n| {
+                matches!(
+                    n.language,
+                    Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+                )
+            })
+        })
+        .collect();
+    if !new_lang_sources.is_empty() {
         let san_nodes: Vec<u32> = edb
             .nodes
             .iter()
-            .filter(|n| !n.sanitizer_domains.is_empty())
+            .filter(|n| {
+                !n.sanitizer_domains.is_empty()
+                    && matches!(
+                        n.language,
+                        Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+                    )
+            })
             .map(|n| n.id)
             .collect();
         for rule in rules {
             if let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) {
-                for hit in eval_wcoj_relational_taint(edb, &sources, sinks, &san_nodes, budget) {
+                let new_lang_sinks: Vec<u32> = sinks
+                    .iter()
+                    .copied()
+                    .filter(|&nid| {
+                        edb.nodes.get(nid as usize).is_some_and(|n| {
+                            matches!(
+                                n.language,
+                                Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+                            )
+                        })
+                    })
+                    .collect();
+                if new_lang_sinks.is_empty() {
+                    continue;
+                }
+                for hit in eval_wcoj_relational_taint(
+                    edb,
+                    &new_lang_sources,
+                    &new_lang_sinks,
+                    &san_nodes,
+                    budget,
+                ) {
                     if let Some(sink_node) = edb.nodes.get(hit.sink_node_id as usize) {
                         push_structural_finding(
                             edb,
@@ -1114,8 +1177,8 @@ struct StructuralEvalCtx<'a> {
 }
 
 fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFinding>, usize) {
-    const SCOPED_NODE_THRESHOLD: usize = 8_192;
-    const DEFAULT_SCOPED_WORKERS: usize = 4;
+    const SCOPED_NODE_THRESHOLD: usize = 4_096;
+    const DEFAULT_SCOPED_WORKERS: usize = 12;
     if ctx.edb.nodes.len() < SCOPED_NODE_THRESHOLD {
         return evaluate_structural_node_slice(ctx, &ctx.edb.nodes);
     }
@@ -1123,7 +1186,7 @@ fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFindi
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(DEFAULT_SCOPED_WORKERS)
-        .clamp(2, 8);
+        .clamp(2, 16);
     let chunk_size = ctx.edb.nodes.len().div_ceil(workers).max(1);
     let mut batches: Vec<(Vec<AnalyzerFinding>, usize)> = Vec::with_capacity(workers);
     std::thread::scope(|scope| {
@@ -1221,6 +1284,19 @@ fn evaluate_structural_node_slice(
 
     for node in nodes {
         let snip = edb.sym(node.code_snippet);
+        // Zero-allocation fast skip: trivial identifiers/numbers (< 4B or no syntax punctuation)
+        // cannot match any structural security pattern across all 48 SRP engines.
+        if snip.len() < 4
+            || !snip.bytes().any(|b| {
+                matches!(
+                    b,
+                    b'(' | b'=' | b':' | b'/' | b'.' | b'<' | b'[' | b'@' | b'-' | b'\'' | b'"'
+                        | b'$' | b'#' | b'!' | b'*' | b'|' | b'&' | b'{' | b' '
+                )
+            })
+        {
+            continue;
+        }
         if is_analyzer_self_meta_call(edb, node, snip) {
             continue;
         }

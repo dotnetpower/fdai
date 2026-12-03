@@ -159,6 +159,49 @@ pub fn propose_single_line_fix(rule_id: &str, line: &str) -> Option<String> {
     if line.contains("sha1.New()") {
         return Some(line.replace("sha1.New()", "sha256.New()"));
     }
+    // Auto-Fix 3.0: Cloud/IaC, TLS, Cookie, Browser, Memory-Safety & Config remediations
+    if line.contains("rejectUnauthorized: false") {
+        return Some(line.replace("rejectUnauthorized: false", "rejectUnauthorized: true"));
+    }
+    if line.contains("InsecureSkipVerify: true") {
+        return Some(line.replace("InsecureSkipVerify: true", "InsecureSkipVerify: false"));
+    }
+    if line.contains("verify=False") {
+        return Some(line.replace("verify=False", "verify=True"));
+    }
+    if line.contains("privileged: true") {
+        return Some(line.replace("privileged: true", "privileged: false"));
+    }
+    if line.contains("allowPrivilegeEscalation: true") {
+        return Some(line.replace("allowPrivilegeEscalation: true", "allowPrivilegeEscalation: false"));
+    }
+    if line.contains("hostNetwork: true") {
+        return Some(line.replace("hostNetwork: true", "hostNetwork: false"));
+    }
+    if line.contains("runAsUser: 0") {
+        return Some(line.replace("runAsUser: 0", "runAsUser: 10001"));
+    }
+    if line.contains("http_tokens = \"optional\"") {
+        return Some(line.replace("http_tokens = \"optional\"", "http_tokens = \"required\""));
+    }
+    if line.contains("encrypt = false") {
+        return Some(line.replace("encrypt = false", "encrypt = true"));
+    }
+    if line.contains("debug=True") {
+        return Some(line.replace("debug=True", "debug=False"));
+    }
+    if line.contains("httpOnly: false") {
+        return Some(line.replace("httpOnly: false", "httpOnly: true"));
+    }
+    if line.contains("secure: false") {
+        return Some(line.replace("secure: false", "secure: true"));
+    }
+    if line.contains(".innerHTML =") {
+        return Some(line.replace(".innerHTML =", ".textContent ="));
+    }
+    if line.contains("Math.random()") && (rule_id.contains("rand") || rule_id.contains("crypto") || rule_id.contains("token")) {
+        return Some(line.replace("Math.random()", "crypto.getRandomValues(new Uint32Array(1))[0] / 0xffffffff"));
+    }
     if line.contains("postMessage(") && line.contains("\"*\"") {
         return Some(line.replace("\"*\"", "\"https://app.example.com\""));
     }

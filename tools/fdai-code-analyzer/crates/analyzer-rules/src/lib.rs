@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod ac_prefilter;
 pub mod fdql_taint_compiler;
 pub mod fdql_engine;
 pub mod enterprise_zero_day_exploit_chain_resilience_security;

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod binary_codec;
 pub mod budget;
 pub mod csr;
 pub mod interner;
@@ -10,6 +11,7 @@ pub mod roaring;
 pub mod schema;
 pub mod spill;
 
+pub use binary_codec::{crc32_ieee, decode_edb_binary, encode_edb_binary};
 pub use budget::{
     current_process_rss_bytes, AnalysisBudget, BudgetGuard, BudgetViolation, CoverageLimit,
 };

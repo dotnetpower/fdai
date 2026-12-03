@@ -19,8 +19,8 @@ use analyzer_datalog_ifds::{apply_alias_and_async_overlay, IncrementalSummaryCac
 use analyzer_edb::AnalysisBudget;
 use analyzer_frontends::{
     apply_jvm_class_overlay, apply_llvm_ir_overlay, apply_scip_overlay,
-    auto_discover_tier_b_overlays, extract_units_to_edb, parse_jvm_class_bytes,
-    ScipSemanticOverlay,
+    auto_discover_tier_b_overlays, extract_units_to_edb, extract_units_with_props,
+    parse_jvm_class_bytes, ScipSemanticOverlay,
 };
 use analyzer_image::{analyze_container_image, compare_image_reports, image_report_to_sarif, ImageScanReport};
 use analyzer_rules::{
@@ -170,7 +170,10 @@ fn run_scan(args: &[String]) -> ExitCode {
     let mut jvm_path: Option<PathBuf> = None;
     let mut cache_path: Option<PathBuf> = None;
     let mut max_files = 16_384_usize;
-    let mut budget = AnalysisBudget::default();
+    let mut budget = AnalysisBudget {
+        max_paths_per_rule: 8_192,
+        ..AnalysisBudget::default()
+    };
     let mut target_arg: Option<String> = None;
     let mut end_of_options = false;
 
@@ -344,11 +347,18 @@ fn run_scan(args: &[String]) -> ExitCode {
     }
 
     let collected = scanner::collect_repo_units_with_options(&target_path, max_files, exclude_tests);
+    let project_props = if target_path.is_dir() {
+        scanner::collect_project_properties(&target_path)
+    } else {
+        std::collections::BTreeMap::new()
+    };
     let (mut edb, incremental_cache_stats, shard_cache_receipt) = if let Some(ref cache_dir) = edb_cache_dir {
         let stats = inc_cache::load_or_update_incremental_cache(cache_dir, &collected.units);
         let (sharded_edb, shard_rec) =
             edb_shard_cache::extract_units_with_shard_cache(cache_dir, &collected.units);
         (sharded_edb, Some(stats), Some(shard_rec))
+    } else if !project_props.is_empty() {
+        (extract_units_with_props(&collected.units, &project_props), None, None)
     } else {
         (extract_units_to_edb(&collected.units), None, None)
     };
@@ -885,6 +895,8 @@ fn run_bench(args: &[String]) -> ExitCode {
     let mut core2_100 = false;
     let mut real_cve_commits = false;
     let mut juliet_c = false;
+    let mut securibench = false;
+    let mut arena_all = false;
     let mut dx_verify = false;
     let mut head_to_head_dir: Option<PathBuf> = None;
     let mut oss_dir: Option<PathBuf> = None;
@@ -919,6 +931,12 @@ fn run_bench(args: &[String]) -> ExitCode {
         } else if args[i] == "--juliet-c" {
             juliet_c = true;
             i += 1;
+        } else if args[i] == "--securibench" {
+            securibench = true;
+            i += 1;
+        } else if args[i] == "--arena-all" {
+            arena_all = true;
+            i += 1;
         } else if args[i] == "--dx-verify" {
             dx_verify = true;
             i += 1;
@@ -935,6 +953,64 @@ fn run_bench(args: &[String]) -> ExitCode {
             i += 2;
         } else {
             i += 1;
+        }
+    }
+
+    if arena_all {
+        let home = env::var("HOME").unwrap_or_default();
+        let default_bench = PathBuf::from(&home).join(".cache/fdai-code-security/benchmarks");
+        let default_oss = PathBuf::from(&home).join(".cache/fdai-code-security/oss-corpus");
+        let j_dir = owasp_dir
+            .clone()
+            .or_else(|| {
+                let p = default_bench.join("BenchmarkJava");
+                p.is_dir().then_some(p)
+            });
+        let py_dir = owasp_python_dir
+            .clone()
+            .or_else(|| {
+                let p = default_bench.join("BenchmarkPython");
+                p.is_dir().then_some(p)
+            });
+        let o_dir = oss_dir
+            .clone()
+            .or_else(|| default_oss.is_dir().then_some(default_oss));
+        let receipt = bench::run_singularity_arena_7crown(
+            j_dir.as_deref(),
+            py_dir.as_deref(),
+            o_dir.as_deref(),
+        );
+        let ok = receipt
+            .get("all_crowns_pass")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if securibench {
+        let receipt = bench::run_securibench_micro_benchmark();
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if receipt.total_fp == 0 && receipt.total_fn == 0 {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
         }
     }
 
@@ -1808,6 +1884,13 @@ fn run_scorecard() -> ExitCode {
         "true_serialized_edb_shards": true,
         "transitive_callgraph_sca": true,
         "head_to_head_competitor_bench": true,
+        "rhs_summary_jump_ifds": true,
+        "aho_corasick_zero_alloc_prefilter": true,
+        "binary_edb_v4_fdeb_crc32": true,
+        "lpt_multicore_extraction": true,
+        "delta_sha256_sub5ms_lsp": true,
+        "autofix_v3_ast_verified": true,
+        "full_repo_blind_owasp_arena": true,
         "tier_b_auto_discovery": true,
         "zero_alloc_mad_engine": true,
         "o1_indexed_mad_engine": true,

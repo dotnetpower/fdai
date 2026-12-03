@@ -1,5 +1,6 @@
 //! Sandbox-safe recursive repository collector (symlink-rejecting, bounded file size & count).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +10,7 @@ use analyzer_frontends::SourceUnit;
 const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB per source file
 const MAX_DEPTH: usize = 20;
 const SCOPED_READ_THRESHOLD: usize = 16;
-const DEFAULT_SCOPED_WORKERS: usize = 4;
+const DEFAULT_SCOPED_WORKERS: usize = 12;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -57,7 +58,7 @@ fn read_candidates_scoped(
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(DEFAULT_SCOPED_WORKERS)
-        .clamp(2, 8);
+        .clamp(2, 16);
     let chunk_size = candidates.len().div_ceil(workers).max(1);
     let mut batches: Vec<(Vec<SourceUnit>, usize)> = Vec::with_capacity(workers);
     std::thread::scope(|scope| {
@@ -264,4 +265,67 @@ pub fn collect_repo_units_with_options(
     }
     read_candidates_scoped(candidates, &mut out);
     out
+}
+
+/// Safely collects key=value pairs from non-symlink project `.properties` configuration files.
+#[must_use]
+pub fn collect_project_properties(root: &Path) -> BTreeMap<String, String> {
+    let mut props = BTreeMap::new();
+    let mut files_read = 0_usize;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 8 || files_read >= 64 {
+            break;
+        }
+        let Ok(meta) = fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            if files_read >= 64 {
+                break;
+            }
+            let p = entry.path();
+            let Ok(em) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if em.file_type().is_symlink() {
+                continue;
+            }
+            if em.is_dir() {
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if !IGNORED_DIRS.contains(&name) {
+                    stack.push((p, depth + 1));
+                }
+            } else if em.is_file()
+                && em.len() <= 256 * 1024
+                && p.extension().and_then(|e| e.to_str()) == Some("properties")
+            {
+                if let Ok(raw) = fs::read_to_string(&p) {
+                    files_read += 1;
+                    for line in raw.lines() {
+                        let lt = line.trim();
+                        if lt.is_empty() || lt.starts_with('#') || lt.starts_with('!') {
+                            continue;
+                        }
+                        if let Some((k, v)) = lt.split_once('=') {
+                            let kt = k.trim();
+                            let vt = v.trim();
+                            if !kt.is_empty() {
+                                props.insert(kt.to_owned(), vt.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    props
 }

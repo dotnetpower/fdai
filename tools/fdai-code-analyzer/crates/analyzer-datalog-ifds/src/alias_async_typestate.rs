@@ -133,7 +133,8 @@ pub fn apply_alias_and_async_overlay(edb: &mut CodeEdb) -> AliasAsyncOverlay {
                 var_defs.entry(name.to_owned()).or_default().push(nid);
             }
 
-            // Detect pointer/reference alias assignments (`&x`, `*p`, `let alias = orig`)
+            // Detect pure pointer/reference/await alias assignments (`&x`, `*p`, `let alias = orig`, `b = await a`).
+            // Preserve AST container/field precision: never clobber subscript (`lst[1]`), field (`obj.safe`), or call (`map.get(...)`).
             if n.kind == NodeKind::Var && !name.is_empty() {
                 if let Some((_, rhs)) = snip.split_once('=') {
                     let rhs_clean = rhs
@@ -147,7 +148,8 @@ pub fn apply_alias_and_async_overlay(edb: &mut CodeEdb) -> AliasAsyncOverlay {
                         .chars()
                         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
                         .collect();
-                    if !rhs_ident.is_empty() && rhs_ident != name {
+                    let rhs_rest = rhs_clean[rhs_ident.len()..].trim();
+                    if rhs_rest.is_empty() && !rhs_ident.is_empty() && rhs_ident != name {
                         if let Some(prev_ids) = var_defs.get(&rhs_ident) {
                             if let Some(&src_id) = prev_ids.last() {
                                 uf.union(src_id, nid);

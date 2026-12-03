@@ -860,6 +860,62 @@ impl<'a> TsWalker<'a> {
                 }
                 Some(fa)
             }
+            "object" | "dictionary" => {
+                let obj_id = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "object_literal",
+                    bounded_text,
+                    "Object",
+                    self.current_fn_node,
+                    span,
+                    bounded_text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(obj_id as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                let mut cur = node.walk();
+                for child in node.named_children(&mut cur) {
+                    if child.kind() == "pair" {
+                        let k_node = child
+                            .child_by_field_name("key")
+                            .or_else(|| child.named_child(0));
+                        let v_node = child
+                            .child_by_field_name("value")
+                            .or_else(|| child.named_child(1));
+                        if let (Some(kn), Some(vn)) = (k_node, v_node) {
+                            let key = node_text(kn, self.src).trim().trim_matches(['"', '\'']);
+                            if !key.is_empty() {
+                                if let Some(val_id) = self.eval_expr(vn) {
+                                    self.edb.add_edge(
+                                        val_id,
+                                        obj_id,
+                                        EdgeKind::FieldStore,
+                                        key,
+                                        0,
+                                        "",
+                                        SemanticTier::TierAPureRust,
+                                    );
+                                }
+                            }
+                        }
+                    } else if child.kind() == "shorthand_property_identifier" {
+                        let key = node_text(child, self.src).trim();
+                        if let Some(&val_id) = self.var_env.get(key) {
+                            self.edb.add_edge(
+                                val_id,
+                                obj_id,
+                                EdgeKind::FieldStore,
+                                key,
+                                0,
+                                "",
+                                SemanticTier::TierAPureRust,
+                            );
+                        }
+                    }
+                }
+                Some(obj_id)
+            }
             "subscript" | "subscript_expression" | "array_access" | "index_expression"
             | "element_access_expression" => {
                 let base_name = node.named_child(0).map(|n| node_text(n, self.src).trim()).unwrap_or("");
