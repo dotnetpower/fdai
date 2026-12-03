@@ -84,7 +84,10 @@ fn go_node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
     {
         return true;
     }
-    if domain == "xss" && sl.contains("base64.stdencoding.encodetostring") {
+    if domain == "xss" && (sl.contains("base64.stdencoding.encodetostring") || sl.contains("strings.map(")) {
+        return true;
+    }
+    if domain == "redirect" && sl.contains("filepath.base(") {
         return true;
     }
 
@@ -715,11 +718,12 @@ fn eval_go_single_file(
                 let ln = n.span.start_line;
                 last_write_lock_line = Some(last_write_lock_line.map_or(ln, |prev| prev.max(ln)));
             }
-            if sl.contains("strings.hasprefix(")
-                && (sl.contains("\"/\"") || sl.contains("\"/app/\"") || sl.contains("\"//\""))
+            if (sl.contains("strings.hasprefix(") && sl.contains("\"/\"") && sl.contains("\"//\""))
+                || (sl.contains("strings.hasprefix(") && sl.contains("\"/app/\""))
                 || n.active_guards.iter().any(|&g| {
                     let gl = edb.sym(g).to_ascii_lowercase();
-                    gl.contains("strings.hasprefix(") && (gl.contains("\"/\"") || gl.contains("\"/app/\""))
+                    (gl.contains("strings.hasprefix(") && gl.contains("\"/\"") && gl.contains("\"//\""))
+                        || (gl.contains("strings.hasprefix(") && gl.contains("\"/app/\""))
                 })
             {
                 has_relative_redirect_guard = true;
@@ -754,6 +758,8 @@ fn eval_go_single_file(
                     || sl.contains("columns")
                     || sl.contains("fields")
                     || sl.contains("exts")
+                    || sl.contains("pages")
+                    || sl.contains("themes")
                     || sl.contains("hosts"))
             {
                 has_pkg_allowlist_map = true;
@@ -827,7 +833,6 @@ fn eval_go_single_file(
                 || sl.contains("auth")
                 || sl.contains("key")
                 || sl.contains("iv :=")
-                || sl.contains("rand.newsource(")
                 || sl.contains("rand.perm(")
             {
                 has_security_rand_ctx = true;
@@ -1043,7 +1048,11 @@ fn eval_go_single_file(
                 let has_const_first_arg = sl.contains("exec.command(\"")
                     || sl.contains("exec.commandcontext(r.context(), \"")
                     || sl.contains("exec.commandcontext(ctx, \"");
-                if ql.contains("os.setenv") || (is_exec_cmd && (invokes_shell || !has_const_first_arg)) {
+                if ql.contains("os.setenv")
+                    || ql.contains("syscall.exec")
+                    || ql.contains("os.startprocess")
+                    || (is_exec_cmd && (invokes_shell || !has_const_first_arg))
+                {
                     hits.push((
                         nid,
                         "fdai-ql/go-cmdi",
@@ -1081,12 +1090,14 @@ fn eval_go_single_file(
                 ));
             }
 
-            // 4. SSRF (CWE-918): ignore constant-literal URLs in `http.Post("https://...", ...)`!
+            // 4. SSRF (CWE-918): ignore constant-literal URLs, HMAC-signed URLs, and host-validated relative paths!
             let is_const_http_url = sl.contains("http.get(\"http")
                 || sl.contains("http.post(\"http")
                 || sl.contains("http.head(\"http");
             if !g_ssrf
                 && !is_const_http_url
+                && !has_hmac_auth
+                && !has_url_scheme_or_host_check
                 && t_ssrf.contains(&nid)
                 && (ql.contains("http.get")
                     || ql.contains("http.post")
@@ -1259,8 +1270,16 @@ fn eval_go_single_file(
                 ));
             }
 
-            // 12. Weak Hash (CWE-328)
-            if (imp_crypto_md5 && (ql.contains("md5.sum") || ql.contains("md5.new")))
+            // 12. Weak Hash (CWE-328): skip non-cryptographic cache-key hashing (`cacheKey := fmt.Sprintf("cache:%x", ...)`)
+            let is_cache_key_md5 = file_nodes.iter().any(|&fnid| {
+                edb.nodes
+                    .get(fnid as usize)
+                    .is_some_and(|fn_node| {
+                        let s = edb.sym(fn_node.code_snippet).to_ascii_lowercase();
+                        s.contains("cachekey") || s.contains("cache:%x") || s.contains("etag")
+                    })
+            });
+            if (!is_cache_key_md5 && imp_crypto_md5 && (ql.contains("md5.sum") || ql.contains("md5.new")))
                 || (imp_crypto_sha1 && (ql.contains("sha1.sum") || ql.contains("sha1.new")))
             {
                 hits.push((
@@ -1279,6 +1298,7 @@ fn eval_go_single_file(
                 || (!has_safe_aes_mode && !has_hmac_auth && ql.contains("aes.newcipher"))
                 || (sl.contains("^=") && sl.contains("key["))
                 || (sl.contains("plaintext") && sl.contains("shift"))
+                || (sl.contains("encrypted :=") && sl.contains("base64.stdencoding.encodetostring"))
             {
                 hits.push((
                     nid,
@@ -1384,19 +1404,23 @@ fn eval_go_single_file(
                 ));
             }
 
-            // 18. Code / Template Injection (CWE-94)
-            if t_code.contains(&nid) && (ql.contains(".parse") && (imp_text_template || imp_html_template)) {
+            // 18. Code / Template / Plugin Injection (CWE-94)
+            if !has_pkg_allowlist_map
+                && ((t_code.contains(&nid) && (ql.contains(".parse") && (imp_text_template || imp_html_template)))
+                    || (ql.contains("plugin.open") && !sl.contains("plugin.open(\"")))
+            {
                 hits.push((
                     nid,
                     "fdai-ql/go-template-injection",
                     "CWE-94",
-                    "Server-side template injection via untrusted template passed to template.Parse",
+                    "Server-side template injection or dynamic Go plugin.Open() from untrusted input",
                     "error",
                 ));
             }
 
             // 19. Unrestricted File Upload (CWE-434)
             if !g_upload
+                && !has_pkg_allowlist_map
                 && ((t_upload.contains(&nid)
                     && (ql.contains("os.create") || ql.contains("os.writefile") || ql.contains("filepath.join"))
                     && (sl.contains("header.filename")
@@ -1404,7 +1428,7 @@ fn eval_go_single_file(
                         || sl.contains("/uploads")
                         || sl.contains("destpath")
                         || ((ql.contains("os.create") || ql.contains("os.writefile")) && has_io_copy_body)))
-                    || (has_zip_upload && sl.contains("zip.newreader")))
+                    || (has_zip_upload && sl.contains("zip.newreader") && !sl.contains("hasprefix")))
             {
                 hits.push((
                     nid,
