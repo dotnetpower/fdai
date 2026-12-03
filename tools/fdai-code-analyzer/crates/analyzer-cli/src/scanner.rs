@@ -10,7 +10,7 @@ use analyzer_frontends::SourceUnit;
 const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB per source file
 const MAX_DEPTH: usize = 20;
 const SCOPED_READ_THRESHOLD: usize = 16;
-const DEFAULT_SCOPED_WORKERS: usize = 12;
+const DEFAULT_SCOPED_WORKERS: usize = 8;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -58,7 +58,7 @@ fn read_candidates_scoped(
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(DEFAULT_SCOPED_WORKERS)
-        .clamp(2, 16);
+        .clamp(2, 8);
     let chunk_size = candidates.len().div_ceil(workers).max(1);
     let mut batches: Vec<(Vec<SourceUnit>, usize)> = Vec::with_capacity(workers);
     std::thread::scope(|scope| {
