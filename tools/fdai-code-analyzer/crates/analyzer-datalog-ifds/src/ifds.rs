@@ -70,6 +70,24 @@ enum SanitizerBindingStatus {
 /// Checks whether `callee` is aliased/rebound or imported from a local/unverified module (`R2A-03` + `R3-03`):
 /// - `AliasedOrRebound`: same-file `import ... as <callee>` or same-file/module-top-level rebinding (`sql_escape = noop`) -> always spoofed.
 /// - `LocallyImported`: same-file `from <local_mod> import <callee>` -> must have a verified in-repo definition in `matching_fns` (otherwise fail-closed spoofed).
+// Returns the contiguous slice of `edb.nodes` belonging to `target_file` around `anchor_id`.
+// Since frontend extraction appends nodes per file contiguously, this turns O(V) function scans into O(file_nodes).
+fn file_node_slice(edb: &CodeEdb, anchor_id: u32, target_file: SymId) -> &[analyzer_edb::EdbNode] {
+    let idx = anchor_id as usize;
+    if edb.nodes.get(idx).is_none_or(|n| n.span.file_id != target_file) {
+        return &edb.nodes;
+    }
+    let mut start = idx;
+    while start > 0 && edb.nodes[start - 1].span.file_id == target_file {
+        start -= 1;
+    }
+    let mut end = idx + 1;
+    while end < edb.nodes.len() && edb.nodes[end].span.file_id == target_file {
+        end += 1;
+    }
+    &edb.nodes[start..end]
+}
+
 fn classify_sanitizer_callee_binding(
     edb: &CodeEdb,
     callee: &str,
@@ -83,15 +101,24 @@ fn classify_sanitizer_callee_binding(
     let pat_import = format!("import {callee}");
     let mut locally_imported = false;
     for n in &edb.nodes {
+        let same_file = n.span.file_id == san_file_id;
+        // Fast-path skip for other-file nodes that are neither module-top-level nor assignments
+        if !same_file {
+            let is_top = edb
+                .nodes
+                .get(n.enclosing_fn as usize)
+                .is_some_and(|en| en.kind == analyzer_edb::NodeKind::File);
+            if !is_top {
+                continue;
+            }
+        }
         let sn = edb.sym(n.code_snippet);
+        if !same_file && !sn.contains('=') {
+            continue;
+        }
         if !sn.contains(callee) {
             continue;
         }
-        let same_file = n.span.file_id == san_file_id;
-        let is_module_top_level = edb
-            .nodes
-            .get(n.enclosing_fn as usize)
-            .is_some_and(|en| en.kind == analyzer_edb::NodeKind::File);
         if same_file {
             let is_trusted_framework_import = sn.contains("from html ")
                 || sn.contains("from shlex ")
@@ -112,7 +139,7 @@ fn classify_sanitizer_callee_binding(
                 locally_imported = true;
             }
         }
-        if (same_file || is_module_top_level) && sn.contains('=') {
+        if sn.contains('=') {
             let compact: String = sn.chars().filter(|c| !c.is_ascii_whitespace()).collect();
             if let Some(idx) = compact.find(&pat_eq) {
                 let prev_ok = idx == 0
@@ -267,7 +294,7 @@ fn is_verified_char_allowlist_html_encoder(
     let mut has_alnum_check = false;
     let mut has_html_entity_encode = false;
     let mut acc_appends: Vec<String> = Vec::new();
-    for n in &edb.nodes {
+    for n in file_node_slice(edb, fm.fn_node_id, fm.file_id) {
         if n.enclosing_fn != fm.fn_node_id || n.id == fm.fn_node_id {
             continue;
         }
@@ -405,7 +432,7 @@ pub fn is_spoofed_noop_sanitizer_node(
                 }
             }
             if fm.return_node_ids.is_empty() {
-                for n in &edb.nodes {
+                for n in file_node_slice(edb, fm.fn_node_id, fm.file_id) {
                     if n.enclosing_fn == fm.fn_node_id && n.id != fm.fn_node_id {
                         let rlow = edb.sym(n.code_snippet).to_ascii_lowercase();
                         if is_return_verified_stdlib_sanitizer_expr(&rlow, domain) {
@@ -502,6 +529,12 @@ impl IncrementalSummaryCache {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn merge_from(&mut self, other: Self) {
+        self.entries.extend(other.entries);
+        self.hits = self.hits.saturating_add(other.hits);
+        self.misses = self.misses.saturating_add(other.misses);
     }
 
     #[must_use]
@@ -815,6 +848,7 @@ pub fn run_ifds_taint_analysis(
     let mut sink_hit_counts: BTreeMap<u32, usize> = BTreeMap::new();
     let mut per_file_path_counts: BTreeMap<SymId, usize> = BTreeMap::new();
     let mut per_file_quota_notified: BTreeSet<SymId> = BTreeSet::new();
+    let mut san_spoof_memo: BTreeMap<u32, bool> = BTreeMap::new();
     let mut per_sink_truncated_notified = false;
     let mut max_steps_notified = false;
     let mut max_call_depth_notified = false;
@@ -876,10 +910,13 @@ pub fn run_ifds_taint_analysis(
             continue;
         }
         if let Some(node) = edb.nodes.get(u as usize) {
-            if san_sym.is_some_and(|s| node.sanitizer_domains.contains(&s))
-                && !is_spoofed_noop_sanitizer_node(edb, node, &config.sanitizer_context)
-            {
-                continue;
+            if san_sym.is_some_and(|s| node.sanitizer_domains.contains(&s)) {
+                let is_spoofed = *san_spoof_memo
+                    .entry(u)
+                    .or_insert_with(|| is_spoofed_noop_sanitizer_node(edb, node, &config.sanitizer_context));
+                if !is_spoofed {
+                    continue;
+                }
             }
         }
 
