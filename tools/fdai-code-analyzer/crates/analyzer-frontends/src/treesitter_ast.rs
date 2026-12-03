@@ -931,6 +931,35 @@ impl<'a> TsWalker<'a> {
                 }
                 Some(obj_id)
             }
+            "composite_literal" if self.lang == Language::Go => {
+                let cid = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "go_composite",
+                    "go_composite",
+                    "GoComposite",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                if let Some(n) = self.edb.nodes.get_mut(cid as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                if let Some(body) = node.child_by_field_name("body") {
+                    let mut cur = body.walk();
+                    for ch in body.named_children(&mut cur) {
+                        if let Some(eid) = self.eval_expr(ch) {
+                            self.edb.add_edge(eid, cid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                        }
+                    }
+                }
+                Some(cid)
+            }
+            "type_assertion_expression" if self.lang == Language::Go => {
+                node.child_by_field_name("operand")
+                    .or_else(|| node.named_child(0))
+                    .and_then(|c| self.eval_expr(c))
+            }
             "subscript" | "subscript_expression" | "array_access" | "index_expression"
             | "element_access_expression" => {
                 let base_name = node.named_child(0).map(|n| node_text(n, self.src).trim()).unwrap_or("");
@@ -947,6 +976,28 @@ impl<'a> TsWalker<'a> {
                 let clean_key = idx_txt.trim_matches(['"', '\'']);
                 if let Some(val_id) = self.map_entries.get(base_name).and_then(|m| m.get(clean_key)).copied() {
                     return Some(val_id);
+                }
+                if self.lang == Language::Go {
+                    let iid = self.edb.add_node(
+                        NodeKind::Expr,
+                        self.lang,
+                        "go_index",
+                        "go_index",
+                        "GoIndexExpr",
+                        self.current_fn_node,
+                        span,
+                        bounded_node_snippet(text),
+                    );
+                    if let Some(n) = self.edb.nodes.get_mut(iid as usize) {
+                        n.active_guards = self.guard_stack.clone();
+                    }
+                    if let Some(op_id) = node.named_child(0).and_then(|c| self.eval_expr(c)) {
+                        self.edb.add_edge(op_id, iid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                    if let Some(idx_id) = node.named_child(1).and_then(|c| self.eval_expr(c)) {
+                        self.edb.add_edge(idx_id, iid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                    return Some(iid);
                 }
                 node.named_child(0).and_then(|c| self.eval_expr(c))
             }
@@ -1312,6 +1363,175 @@ impl<'a> TsWalker<'a> {
                 }
 
                 let arg_nodes = self.collect_arg_nodes(node);
+                if self.lang == Language::Go {
+                    let bare_c = callee.rsplit('.').next().unwrap_or(&callee);
+                    if matches!(bare_c, "WriteString" | "Write") {
+                        if let Some(oid) = receiver_id {
+                            for &aid in &arg_nodes {
+                                self.edb.add_edge(
+                                    aid,
+                                    oid,
+                                    EdgeKind::DefUse,
+                                    "",
+                                    0,
+                                    "",
+                                    SemanticTier::TierAPureRust,
+                                );
+                            }
+                        }
+                    }
+                    if bare_c == "QueryEscape" || bare_c == "PathEscape" {
+                        for dom in ["ssrf", "redirect", "xss"] {
+                            let ds = self.edb.intern(dom);
+                            if let Some(cn) = self.edb.nodes.get_mut(call_edb_id as usize) {
+                                if !cn.sanitizer_domains.contains(&ds) {
+                                    cn.sanitizer_domains.push(ds);
+                                }
+                            }
+                        }
+                    }
+                    // Go safe non-shell `exec.Command("ping", ...)` (no shell invocation, constant executable)
+                    if (bare_c == "Command" || bare_c == "CommandContext")
+                        && callee.contains("exec.")
+                    {
+                        let low = text.to_ascii_lowercase();
+                        let invokes_shell = low.contains("\"sh\"")
+                            || low.contains("\"/bin/sh\"")
+                            || low.contains("\"bash\"")
+                            || low.contains("\"/bin/bash\"")
+                            || low.contains("\"zsh\"")
+                            || low.contains("\"cmd\"")
+                            || low.contains("\"powershell\"");
+                        let first_is_const = low.contains("exec.command(\"")
+                            || low.contains("exec.commandcontext(r.context(), \"")
+                            || low.contains("exec.commandcontext(ctx, \"");
+                        if first_is_const && !invokes_shell {
+                            let cmd_sym = self.edb.intern("cmd");
+                            if let Some(cn) = self.edb.nodes.get_mut(call_edb_id as usize) {
+                                if !cn.sanitizer_domains.contains(&cmd_sym) {
+                                    cn.sanitizer_domains.push(cmd_sym);
+                                }
+                            }
+                        }
+                    }
+                    // Go guarded `http.Redirect` / `http.Get`/`Do`/`NewRequest` (allowlist, `u.Path`, or private-IP block)
+                    // Note: `fdai-ql/open-redirect` uses `sanitizer_context = "ssrf"`, so push both `"ssrf"` and `"redirect"`.
+                    if bare_c == "Redirect" && (callee.contains("http.") || text.contains("http.Redirect")) {
+                        let low = text.to_ascii_lowercase();
+                        let guard_allows = low.contains(".path")
+                            || self.guard_stack.iter().any(|&g| {
+                                let gl = self.edb.sym(g).to_ascii_lowercase();
+                                gl.contains("allowed")
+                                    || gl.contains("known")
+                                    || gl.contains("trusted")
+                                    || gl.contains("valid")
+                                    || gl.contains("hasprefix(")
+                                    || gl.contains(".host")
+                            });
+                        if guard_allows {
+                            for dom in ["ssrf", "redirect"] {
+                                let r_sym = self.edb.intern(dom);
+                                if let Some(cn) = self.edb.nodes.get_mut(call_edb_id as usize) {
+                                    if !cn.sanitizer_domains.contains(&r_sym) {
+                                        cn.sanitizer_domains.push(r_sym);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if matches!(bare_c, "Get" | "Post" | "Head" | "Do" | "NewRequest" | "NewRequestWithContext")
+                        && (callee.contains("http.")
+                            || callee.contains("client.")
+                            || text.contains("http.")
+                            || text.contains("client."))
+                    {
+                        let guard_ssrf = self.guard_stack.iter().any(|&g| {
+                            let gl = self.edb.sym(g).to_ascii_lowercase();
+                            gl.contains("allowed")
+                                || gl.contains("trusted")
+                                || gl.contains("isloopback")
+                                || gl.contains("isprivate")
+                                || gl.contains("islinklocal")
+                                || gl.contains("isunspecified")
+                                || gl.contains("block")
+                        });
+                        if guard_ssrf {
+                            let s_sym = self.edb.intern("ssrf");
+                            if let Some(cn) = self.edb.nodes.get_mut(call_edb_id as usize) {
+                                if !cn.sanitizer_domains.contains(&s_sym) {
+                                    cn.sanitizer_domains.push(s_sym);
+                                }
+                            }
+                        }
+                    }
+                    // Go parameterized SQL queries (`DB.Query("SELECT ... ?", id)`, `DB.QueryContext(ctx, "SELECT ... $1", id)`):
+                    // when the SQL format argument is a constant literal (including switch-assigned literal),
+                    // bind args are safe parameterized values, NEVER SQL injection!
+                    if matches!(
+                        bare_c,
+                        "Query" | "Exec" | "QueryRow" | "QueryContext" | "ExecContext" | "QueryRowContext"
+                    ) {
+                        let sql_arg_idx = if bare_c.ends_with("Context") { 1 } else { 0 };
+                        let is_param_sql = arg_nodes
+                            .get(sql_arg_idx)
+                            .and_then(|&aid| self.edb.nodes.get(aid as usize))
+                            .is_some_and(|an| {
+                                let s = self.edb.sym(an.code_snippet);
+                                an.is_constant_literal && (s.contains('?') || s.contains("$1"))
+                            });
+                        if is_param_sql {
+                            let sql_sym = self.edb.intern("sql");
+                            if let Some(cn) = self.edb.nodes.get_mut(call_edb_id as usize) {
+                                if !cn.sanitizer_domains.contains(&sql_sym) {
+                                    cn.sanitizer_domains.push(sql_sym);
+                                }
+                            }
+                        }
+                    }
+                    // Go out-param JSON/body decoders (`ParseJSONBody(r, &req)`, `Decode(&payload)`, `Unmarshal(body, &v)`):
+                    // bind `&target` identifier to the call node so `req.Field` propagates remote taint!
+                    if matches!(bare_c, "ParseJSONBody" | "Decode" | "Unmarshal") {
+                        if let Some(args_n) = node.child_by_field_name("arguments") {
+                            for i in 0..args_n.named_child_count() {
+                                if let Some(ac) = args_n.named_child(i) {
+                                    let at = node_text(ac, self.src).trim();
+                                    if let Some(vname) = at.strip_prefix('&') {
+                                        let vname = vname.trim();
+                                        if !vname.is_empty()
+                                            && vname.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                                        {
+                                            let vid = if let Some(&existing) = self.var_env.get(vname) {
+                                                existing
+                                            } else {
+                                                let nv = self.edb.add_node(
+                                                    NodeKind::Var,
+                                                    self.lang,
+                                                    vname,
+                                                    &format!("{}::{vname}", self.path),
+                                                    "Var",
+                                                    self.current_fn_node,
+                                                    span,
+                                                    vname,
+                                                );
+                                                self.var_env.insert(vname.to_owned(), nv);
+                                                nv
+                                            };
+                                            self.edb.add_edge(
+                                                call_edb_id,
+                                                vid,
+                                                EdgeKind::DefUse,
+                                                "",
+                                                0,
+                                                "",
+                                                SemanticTier::TierAPureRust,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 self.pending_calls.push(TsPendingCall {
                     call_node_id: call_edb_id,
                     call_site_id: cs_id,
@@ -1439,6 +1659,27 @@ impl<'a> TsWalker<'a> {
     fn bind_var(&mut self, lhs_node: Node<'_>, rhs_node: Option<Node<'_>>, full_text: &str, span: SourceSpan) {
         let lhs_text = node_text(lhs_node, self.src).trim();
 
+        // Go multi-LHS/RHS (`a, b, err := expr` or `session.Values["k"] = v` wrapped in `expression_list`)
+        if lhs_node.kind() == "expression_list" {
+            let rhs_is_list = rhs_node.is_some_and(|r| r.kind() == "expression_list");
+            let lhs_count = lhs_node.named_child_count();
+            for i in 0..lhs_count {
+                let Some(lc) = lhs_node.named_child(i) else {
+                    continue;
+                };
+                if node_text(lc, self.src).trim() == "_" {
+                    continue;
+                }
+                let rc = if rhs_is_list {
+                    rhs_node.and_then(|r| r.named_child(i).or_else(|| r.named_child(0)))
+                } else {
+                    rhs_node
+                };
+                self.bind_var(lc, rc, full_text, span);
+            }
+            return;
+        }
+
         // SubscriptStore: `dict[k] = v` or `flask.session[k] = v`
         if matches!(
             lhs_node.kind(),
@@ -1495,9 +1736,14 @@ impl<'a> TsWalker<'a> {
                     }
                 }
             }
-            // Trust Boundary Violation sink: writing untrusted key or value into HTTP `session[k] = v`.
+            // Trust Boundary Violation sink: writing untrusted key or value into HTTP `session[k] = v`
+            // or Go `session.Values[k] = v`.
             let base_low = base_name.to_ascii_lowercase();
-            if base_low == "session" || base_low.ends_with(".session") {
+            if base_low == "session"
+                || base_low.ends_with(".session")
+                || base_low == "session.values"
+                || base_low.ends_with(".values") && base_low.contains("session")
+            {
                 let sink_call = self.edb.add_node(
                     NodeKind::CallSite,
                     self.lang,
@@ -1697,6 +1943,11 @@ impl<'a> TsWalker<'a> {
 
         match kind {
             "if_statement" => {
+                // Evaluate Go / C++ `if init; cond { ... }` initializer statement BEFORE condition/branches
+                // so `if err := ParseJSONBody(r, &req); err != nil` and `if err := Decode(&in); ...` are NEVER dropped!
+                if let Some(init_node) = node.child_by_field_name("initializer") {
+                    self.walk_stmt(init_node);
+                }
                 let cond_node = node.child_by_field_name("condition");
                 let cons_node = node.child_by_field_name("consequence");
                 let alt_node = node.child_by_field_name("alternative");
@@ -1733,6 +1984,15 @@ impl<'a> TsWalker<'a> {
                     self.walk_stmt(c);
                 }
                 self.guard_stack.pop();
+                // Go early-return guard: `if !allowed[x] { return }` / `if i < 0 || i >= len(...) { return }`
+                if self.lang == Language::Go && alt_node.is_none() && !cond_str.is_empty() {
+                    if let Some(c) = cons_node {
+                        if node_text(c, self.src).contains("return") {
+                            let neg_g = self.edb.intern(&format!("!({cond_str})"));
+                            self.guard_stack.push(neg_g);
+                        }
+                    }
+                }
                 let env_then = self.var_env.clone();
                 let const_ints_then = self.const_ints.clone();
                 let const_strs_then = self.const_strs.clone();
@@ -2039,7 +2299,119 @@ impl<'a> TsWalker<'a> {
                     }
                 }
             }
-            "assignment" | "assignment_expression" | "short_var_declaration" => {
+            "const_spec" | "var_spec" if self.lang == Language::Go => {
+                let vid = self.edb.add_node(
+                    NodeKind::Var,
+                    self.lang,
+                    "go_decl",
+                    "go_decl",
+                    if kind == "const_spec" { "GoConst" } else { "GoVar" },
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                if let Some(n) = self.edb.nodes.get_mut(vid as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                self.walk_children(node);
+            }
+            "range_clause" if self.lang == Language::Go => {
+                let lhs = node.child_by_field_name("left");
+                let rhs = node.child_by_field_name("right");
+                if let Some(l) = lhs {
+                    self.bind_var(l, rhs, text, span);
+                }
+            }
+            "import_spec" if self.lang == Language::Go => {
+                let _ = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "go_import",
+                    "go_import",
+                    "GoImport",
+                    self.file_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+            }
+            "go_statement" if self.lang == Language::Go => {
+                let _ = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "go_routine",
+                    "go_routine",
+                    "GoRoutine",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                self.walk_children(node);
+            }
+            "composite_literal" if self.lang == Language::Go => {
+                let cid = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "go_composite",
+                    "go_composite",
+                    "GoComposite",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                if let Some(n) = self.edb.nodes.get_mut(cid as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                self.walk_children(node);
+            }
+            "index_expression" if self.lang == Language::Go => {
+                let iid = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "go_index",
+                    "go_index",
+                    "GoIndexExpr",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                if let Some(n) = self.edb.nodes.get_mut(iid as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                if let Some(op_child) = node.child_by_field_name("operand") {
+                    if let Some(op_id) = self.eval_expr(op_child) {
+                        self.edb.add_edge(op_id, iid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                }
+                if let Some(idx_child) = node.child_by_field_name("index") {
+                    if let Some(idx_id) = self.eval_expr(idx_child) {
+                        self.edb.add_edge(idx_id, iid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                }
+                self.walk_children(node);
+            }
+            "var_spec" if self.lang == Language::Go => {
+                if let Some(name_n) = node.child_by_field_name("name") {
+                    let vname = node_text(name_n, self.src).trim();
+                    let val_n = node.child_by_field_name("value");
+                    if let Some(vn) = val_n {
+                        self.bind_var(name_n, Some(vn), text, span);
+                    } else if !vname.is_empty() && !self.var_env.contains_key(vname) {
+                        let vid = self.edb.add_node(
+                            NodeKind::Var,
+                            self.lang,
+                            vname,
+                            &format!("{}::{vname}", self.path),
+                            "Var",
+                            self.current_fn_node,
+                            span,
+                            bounded_node_snippet(text),
+                        );
+                        self.var_env.insert(vname.to_owned(), vid);
+                    }
+                }
+                self.walk_children(node);
+            }
+            "assignment" | "assignment_expression" | "assignment_statement" | "short_var_declaration" => {
                 let lhs = node.child_by_field_name("left").or_else(|| node.named_child(0));
                 let rhs = node.child_by_field_name("right").or_else(|| node.named_child(1));
                 if let Some(l) = lhs {
@@ -2138,6 +2510,20 @@ impl<'a> TsWalker<'a> {
                     } else {
                         self.walk_children(node);
                     }
+                } else if self.lang == Language::Go {
+                    // Go `for _, item := range items { ... }` has a `range_clause` child with `left` & `right`.
+                    for i in 0..node.named_child_count() {
+                        if let Some(ch) = node.named_child(i) {
+                            if ch.kind() == "range_clause" {
+                                let iv = ch.child_by_field_name("left");
+                                let isrc = ch.child_by_field_name("right");
+                                if let (Some(l), Some(r)) = (iv, isrc) {
+                                    self.bind_var(l, Some(r), text, span);
+                                }
+                            }
+                        }
+                    }
+                    self.walk_children(node);
                 } else {
                     self.walk_children(node);
                 }

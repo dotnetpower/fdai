@@ -107,12 +107,37 @@ fn extract_structured_iac(
     let is_hcl = low_path.ends_with(".tf") || low_path.ends_with(".hcl");
     let is_docker = low_path.ends_with("dockerfile") || low_path.contains("dockerfile.");
     let is_sql = low_path.ends_with(".sql");
+    let is_shell = low_path.ends_with(".sh") || low_path.ends_with(".bash");
     let mut emitted = 0_usize;
     let mut block_stack: Vec<String> = Vec::new();
 
     for (idx, raw) in content.lines().enumerate() {
         let line_no = u32::try_from(idx + 1).unwrap_or(1);
         let trimmed = raw.trim();
+        if is_shell {
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let span = SourceSpan {
+                file_id,
+                start_line: line_no,
+                start_col: 1,
+                end_line: line_no,
+                end_col: u32::try_from(trimmed.len().min(256)).unwrap_or(1),
+            };
+            let _ = edb.add_node(
+                NodeKind::Expr,
+                Language::IaCWorkflow,
+                "shell_stmt",
+                "shell_stmt",
+                "ShellStmt",
+                file_node,
+                span,
+                trimmed,
+            );
+            emitted += 1;
+            continue;
+        }
         if trimmed.is_empty()
             || trimmed.starts_with('#')
             || trimmed.starts_with("//")
@@ -390,6 +415,7 @@ fn extract_four_new_languages(
             }
         }
 
+        let mut line_emitted = false;
         // 2. Variable / untrusted source assignment
         let low = trimmed.to_ascii_lowercase();
         let is_untrusted_src = low.contains("$_get")
@@ -443,6 +469,7 @@ fn extract_four_new_languages(
                     }
                     var_env.insert(lhs_var.to_owned(), vnode);
                     emitted += 1;
+                    line_emitted = true;
                 }
             }
         }
@@ -512,7 +539,29 @@ fn extract_four_new_languages(
                     edb.add_edge(inline_src, cnode, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
                 }
                 emitted += 1;
+                line_emitted = true;
             }
+        }
+
+        // 4. Preserve remaining executable statement/guard lines for PHP & Ruby (`if (...)`,
+        //    `foreach`, `$model->$k = $v`, `headers['Set-Cookie'] = ...`, `params.permit!`, `echo ...`)
+        //    so semantic guards and non-call statements are NEVER silently dropped!
+        if !line_emitted
+            && matches!(lang, Language::Php | Language::Ruby)
+            && trimmed.len() >= 3
+            && !matches!(trimmed, "{" | "}" | "end" | "else" | "<?php" | "?>")
+        {
+            let _ = edb.add_node(
+                NodeKind::Expr,
+                lang,
+                "stmt_expr",
+                "stmt_expr",
+                "StmtExpr",
+                current_fn,
+                span,
+                trimmed,
+            );
+            emitted += 1;
         }
     }
     emitted

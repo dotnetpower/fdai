@@ -86,6 +86,8 @@ impl Language {
             || lower.ends_with(".tf")
             || lower.ends_with(".hcl")
             || lower.ends_with(".sql")
+            || lower.ends_with(".sh")
+            || lower.ends_with(".bash")
             || lower.ends_with("dockerfile")
             || lower.contains("dockerfile.")
         {

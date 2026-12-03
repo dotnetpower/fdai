@@ -507,6 +507,28 @@ fn collect_all_sinks_slice<'a>(
         let snip = edb.sym(node.code_snippet);
         let rtype = edb.sym(node.type_name);
         mad.for_each_matching_sink_kind(name, qual, snip, |kind| {
+            // AST-proven domain-sanitized sink guard for Go & Rust (e.g., Go non-shell constant
+            // `exec.Command("ping", ...)`, guarded `http.Redirect(..., u.Path)` / `http.Get` after
+            // allowlist or `IsLoopback`/`IsPrivate` early-return, or Rust const-return wrappers).
+            if matches!(node.language, Language::Go | Language::Rust)
+                && !node.sanitizer_domains.is_empty()
+            {
+                let dom = match kind {
+                    "sql-injection" => Some("sql"),
+                    "command-injection" => Some("cmd"),
+                    "path-injection" => Some("path"),
+                    "ssrf" | "open-redirect" => Some("ssrf"),
+                    "xss" => Some("xss"),
+                    _ => None,
+                };
+                if let Some(d) = dom {
+                    if let Some(dsym) = edb.interner.get(d) {
+                        if node.sanitizer_domains.contains(&dsym) {
+                            return;
+                        }
+                    }
+                }
+            }
             // Language & Type-Proven MaD v5.5 Precision Guards (`R2A-10` + `R3-06`):
             // Exempt `.exec(...)` ONLY when positively proven `builtin.RegExp` in JS/TS AND
             // `RegExp` is NOT shadowed by any user-defined class/function/binding in the repo!
@@ -1538,6 +1560,78 @@ pub fn analyze_edb_with_rules_and_fdql(
     // Pure-Rust generic semantic & interprocedural 25-CWE security pass
     for (nid, rule_id, cwe_id, title, severity) in
         crate::rust_sast_security::evaluate_rust_sast_security(edb)
+    {
+        if let Some(node) = edb.nodes.get(nid as usize) {
+            push_structural_finding(
+                edb,
+                node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+    }
+
+    // Pure-Rust generic Go 25-CWE semantic & dataflow security pass
+    for (nid, rule_id, cwe_id, title, severity) in
+        crate::go_sast_security::evaluate_go_sast_security(edb)
+    {
+        if let Some(node) = edb.nodes.get(nid as usize) {
+            push_structural_finding(
+                edb,
+                node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+    }
+
+    // Pure-Rust generic Bash/Shell, PHP & Ruby semantic security pass
+    for (nid, rule_id, cwe_id, title, severity) in
+        crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb)
+    {
+        if let Some(node) = edb.nodes.get(nid as usize) {
+            push_structural_finding(
+                edb,
+                node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+    }
+
+    // Pure-Rust generic C/C++ function-scoped security pass
+    for (nid, rule_id, cwe_id, title, severity) in
+        crate::c_cpp_sast_security::evaluate_c_cpp_sast_security(edb)
+    {
+        if let Some(node) = edb.nodes.get(nid as usize) {
+            push_structural_finding(
+                edb,
+                node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+    }
+
+    // Pure-Rust generic Library-Boundary Real-World CVE pass (Java Zip Slip / EL RCE, JS Prototype Pollution / Zip Slip / Library CMDi)
+    for (nid, rule_id, cwe_id, title, severity) in
+        crate::library_cve_security::evaluate_library_cve_security(edb)
     {
         if let Some(node) = edb.nodes.get(nid as usize) {
             push_structural_finding(

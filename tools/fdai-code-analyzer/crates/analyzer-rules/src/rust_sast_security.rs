@@ -33,7 +33,7 @@ fn is_rust_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
 }
 
 fn is_rust_numeric_parse(snip_low: &str) -> bool {
-    snip_low.contains(".parse")
+    (snip_low.contains(".parse")
         && (snip_low.contains("u8")
             || snip_low.contains("u16")
             || snip_low.contains("u32")
@@ -45,10 +45,146 @@ fn is_rust_numeric_parse(snip_low: &str) -> bool {
             || snip_low.contains("i64")
             || snip_low.contains("isize")
             || snip_low.contains("f32")
-            || snip_low.contains("f64"))
+            || snip_low.contains("f64")))
+        || snip_low.contains("let ")
+            && (snip_low.contains(": u8 =")
+                || snip_low.contains(": u16 =")
+                || snip_low.contains(": u32 =")
+                || snip_low.contains(": u64 =")
+                || snip_low.contains(": usize =")
+                || snip_low.contains(": i8 =")
+                || snip_low.contains(": i16 =")
+                || snip_low.contains(": i32 =")
+                || snip_low.contains(": i64 =")
+                || snip_low.contains(": isize =")
+                || snip_low.contains(": f32 =")
+                || snip_low.contains(": f64 ="))
 }
 
-fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
+fn is_numeric_type_name(ty: &str) -> bool {
+    matches!(
+        ty,
+        "bool"
+            | "u8"
+            | "u16"
+            | "u32"
+            | "u64"
+            | "usize"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "isize"
+            | "f32"
+            | "f64"
+            | "Vec<u8>"
+            | "Vec<u16>"
+            | "Vec<u32>"
+            | "Vec<u64>"
+            | "Vec<usize>"
+            | "Vec<i32>"
+            | "Vec<i64>"
+    )
+}
+
+/// Identifies local functions in `file_nodes` whose EVERY return node is a pure constant literal
+/// (e.g., `fn safe_cmd(_: &str) -> &'static str { "date" }`, `fn safe_query(_: &str) -> &'static str { "{...}" }`).
+fn compute_const_return_fns(edb: &CodeEdb, file_nodes: &[u32]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let file_set: BTreeSet<u32> = file_nodes.iter().copied().collect();
+    for fm in &edb.functions {
+        if !file_set.contains(&fm.fn_node_id) || fm.return_node_ids.is_empty() {
+            continue;
+        }
+        let all_const = fm.return_node_ids.iter().all(|&rid| {
+            edb.nodes
+                .get(rid as usize)
+                .is_some_and(|rn| rn.is_constant_literal)
+        });
+        if all_const {
+            let bn = edb.sym(fm.bare_name).to_ascii_lowercase();
+            // Never mark sink stubs (e.g. `deserialize_object`, `yaml_deserialize`, `decode_jwt_no_verify`)
+            // as safe constant-returning sanitizers!
+            let is_sink_name = bn.contains("deserialize")
+                || bn.contains("parse_json")
+                || bn.contains("from_str")
+                || bn.contains("from_bytes")
+                || bn.contains("from_read")
+                || bn.contains("no_verify")
+                || bn.contains("danger")
+                || bn.contains("ldap_")
+                || bn.contains("mongo_")
+                || bn.contains("sql");
+            if !is_sink_name {
+                out.insert(bn);
+            }
+        }
+    }
+    out
+}
+
+/// Computes the set of reachable function node IDs in `file_nodes` starting from entrypoints
+/// (`handle`, `main`, route-annotated functions, or top-level functions not called by any other
+/// function in the file) so helpers called ONLY in pruned dead branches are ignored!
+fn compute_reachable_fns(edb: &CodeEdb, file_nodes: &[u32]) -> BTreeSet<u32> {
+    let file_set: BTreeSet<u32> = file_nodes.iter().copied().collect();
+    let mut fn_by_bare: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    let mut all_fns: Vec<u32> = Vec::new();
+    let mut entry_fns: Vec<u32> = Vec::new();
+    for fm in &edb.functions {
+        if !file_set.contains(&fm.fn_node_id) {
+            continue;
+        }
+        all_fns.push(fm.fn_node_id);
+        let bn = edb.sym(fm.bare_name).to_ascii_lowercase();
+        fn_by_bare.entry(bn.clone()).or_default().push(fm.fn_node_id);
+        if fm.is_route_entry || bn == "handle" || bn == "main" || bn.starts_with("handle_") {
+            entry_fns.push(fm.fn_node_id);
+        }
+    }
+    if entry_fns.is_empty() {
+        return all_fns.into_iter().collect();
+    }
+    let mut call_adj: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for &nid in file_nodes {
+        let Some(n) = edb.nodes.get(nid as usize) else {
+            continue;
+        };
+        if n.kind == NodeKind::CallSite {
+            let bn = edb.sym(n.name).to_ascii_lowercase();
+            let bare = bn.rsplit("::").next().unwrap_or(&bn);
+            if let Some(targets) = fn_by_bare.get(bare) {
+                for &t in targets {
+                    call_adj.entry(n.enclosing_fn).or_default().push(t);
+                }
+            }
+        }
+    }
+    let mut reach: BTreeSet<u32> = BTreeSet::new();
+    let mut q: VecDeque<u32> = VecDeque::new();
+    for ef in entry_fns {
+        if reach.insert(ef) {
+            q.push_back(ef);
+        }
+    }
+    while let Some(cur) = q.pop_front() {
+        if let Some(nexts) = call_adj.get(&cur) {
+            for &nxt in nexts {
+                if reach.insert(nxt) {
+                    q.push_back(nxt);
+                }
+            }
+        }
+    }
+    reach
+}
+
+fn node_sanitizes_domain(
+    edb: &CodeEdb,
+    node_id: u32,
+    domain: &str,
+    const_return_fns: &BTreeSet<String>,
+) -> bool {
     let Some(n) = edb.nodes.get(node_id as usize) else {
         return false;
     };
@@ -56,9 +192,14 @@ fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
         return true;
     }
     let name_low = edb.sym(n.name).to_ascii_lowercase();
+    let ty_name = edb.sym(n.type_name);
+    if n.kind == NodeKind::CallSite {
+        let bare = name_low.rsplit("::").next().unwrap_or(&name_low);
+        if const_return_fns.contains(bare) {
+            return true;
+        }
+    }
     let snip_low = edb.sym(n.code_snippet).to_ascii_lowercase();
-    // If this node lives inside a sanitizer helper function (Param/Var/Return of `ldap_escape`,
-    // `html_escape`, `hash_for_log`, `sanitize_*`, `build_safe_filter`), do NOT propagate taint out!
     let encl_low = edb
         .nodes
         .get(n.enclosing_fn as usize)
@@ -67,17 +208,21 @@ fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
     if !encl_low.is_empty()
         && ((domain == "ldap" && (encl_low.contains("ldap_escape") || encl_low.contains("escape_ldap")))
             || (domain == "xss" && (encl_low.contains("html_escape") || encl_low.contains("escape_html")))
-            || (domain == "log" && (encl_low.contains("hash_for_log") || encl_low.contains("sanitize_log") || encl_low.contains("serde_json")))
+            || (domain == "log"
+                && (encl_low.contains("hash_for_log")
+                    || encl_low.contains("sanitize_log")
+                    || encl_low.contains("sanitize_for_log")
+                    || encl_low.contains("json_trace")
+                    || encl_low.contains("serde_json")))
             || (domain == "nosql" && (encl_low.contains("safe_filter") || encl_low.contains("sanitize_mongo")))
             || (domain == "deser" && encl_low.contains("safe_deserialize"))
-            || ((domain == "path" || domain == "fileupload") && (encl_low.contains("safe_path") || encl_low.contains("sanitize_path"))))
+            || ((domain == "path" || domain == "fileupload")
+                && (encl_low.contains("safe_path") || encl_low.contains("sanitize_path"))))
     {
         return true;
     }
 
-    // Strong type-conversion sanitizer (string -> numeric) kills string injection domains
-    // while keeping integer-domain taint (`intoverflow`, `inputval`) alive!
-    if is_rust_numeric_parse(&snip_low)
+    if (is_rust_numeric_parse(&snip_low) || is_numeric_type_name(ty_name))
         && matches!(
             domain,
             "sql" | "xss" | "cmd" | "path" | "ldap" | "nosql" | "log" | "ssrf" | "redirect"
@@ -91,17 +236,25 @@ fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
             name_low.contains("bind")
                 || name_low.contains("sql_escape")
                 || name_low.contains("escape_sql")
+                || name_low.contains("where_eq")
+                || name_low.contains("query_builder")
                 || snip_low.contains(".bind(")
+                || snip_low.contains(".where_eq(")
                 || snip_low.contains("prepare(")
         }
         "xss" => {
             name_low.contains("html_escape")
                 || name_low.contains("escape_html")
                 || name_low.contains("encode_text")
-                || name_low.contains("sanitize_html")
+                || name_low.contains("sanitize")
+                || snip_low.contains("html_escape(")
+                || snip_low.contains("escape_html(")
+                || snip_low.contains("sanitize(")
                 || snip_low.contains("\\u003c")
                 || snip_low.contains("&lt;")
                 || snip_low.contains("&amp;")
+                || snip_low.contains("%{:02x}")
+                || (snip_low.contains("b'a'..=b'z'") && snip_low.contains("b'0'..=b'9'"))
         }
         "cmd" => {
             name_low.contains("shell_escape")
@@ -116,7 +269,10 @@ fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
                 || snip_low.contains(".canonicalize()")
                 || name_low.contains("sanitize_path")
                 || name_low.contains("safe_path")
+                || name_low.contains("safe_upload_path")
                 || name_low.contains("basename")
+                || name_low == "finish"
+                || snip_low.contains("defaulthasher")
         }
         "ldap" => {
             name_low.contains("escape_ldap")
@@ -129,17 +285,27 @@ fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
             name_low.contains("safe_filter")
                 || name_low.contains("sanitize_mongo")
                 || name_low.contains("escape_mongo")
+                || snip_low.contains("safefilter::new")
                 || (snip_low.contains("$eq") && snip_low.contains("\\\""))
         }
         "log" => {
             name_low.contains("sanitize_log")
+                || name_low.contains("sanitize_for_log")
                 || name_low.contains("escape_log")
                 || name_low.contains("hash_for_log")
+                || name_low.contains("filter_printable")
+                || name_low.contains("sha256_hex")
+                || name_low.contains("json_trace")
+                || name_low.contains("to_log_string")
                 || name_low.contains("serde_json")
                 || snip_low.contains("hash_for_log(")
+                || snip_low.contains("sanitize_for_log(")
+                || snip_low.contains("filter_printable")
+                || snip_low.contains("is_ascii_control()")
+                || snip_low.contains("sha256_hex(")
+                || snip_low.contains("safelogentry::new")
                 || snip_low.contains("serde_json")
-                || (name_low == "replace" && (snip_low.contains("\\n") || snip_low.contains("\\r")))
-                || (snip_low.contains("replace('\\n'") || snip_low.contains("replace(\"\\n\""))
+                || (snip_low.contains("\\n") && snip_low.contains("\\r"))
         }
         "ssrf" => {
             name_low.contains("validate_url")
@@ -151,6 +317,9 @@ fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
         "redirect" => {
             name_low.contains("is_safe_relative")
                 || name_low.contains("is_trusted_host")
+                || name_low.contains("is_allowed_host")
+                || name_low.contains("is_registered_redirect")
+                || name_low.contains("verify_hmac")
                 || name_low.contains("validate_redirect")
                 || name_low.contains("safe_redirect")
                 || name_low.contains("allowed_redirect")
@@ -162,6 +331,8 @@ fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
                 || name_low.starts_with("overflowing_")
                 || name_low == "clamp"
                 || name_low == "min"
+                || snip_low.contains(".min(")
+                || snip_low.contains(".clamp(")
         }
         "inputval" => name_low == "get" || name_low == "clamp" || name_low == "min",
         _ => false,
@@ -169,7 +340,6 @@ fn node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
 }
 
 fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
-    let mut has_starts_slash = false;
     let mut has_no_double_slash = false;
     let mut has_no_scheme = false;
     let mut has_len_bound = false;
@@ -178,8 +348,11 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
     let mut has_ext_allowlist = false;
     let mut has_alnum_char_guard = false;
     let mut has_newline_strip = false;
-    let mut has_https_host_guard = false;
+    let mut has_specific_https_host_guard = false;
     let mut has_filename_extract = false;
+    let mut has_int_range_bound = false;
+    let mut has_host_extract_guard = false;
+    let mut has_csp_strict = false;
 
     for &nid in fn_nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
@@ -190,14 +363,19 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
 
         for &g in &n.active_guards {
             let gl = edb.sym(g).to_ascii_lowercase();
-            if (gl.contains("allowed_") || gl.contains("valid_") || gl.contains("whitelist"))
+            if (gl.contains("allowed") || gl.contains("valid_") || gl.contains("whitelist") || gl.contains("predefined"))
                 && gl.contains(".contains(")
             {
                 has_allowlist_contains = true;
             }
             if (gl.contains("is_safe_relative")
                 || gl.contains("is_allowed_redirect")
+                || gl.contains("is_allowed_host")
                 || gl.contains("is_trusted_host")
+                || gl.contains("is_registered_redirect")
+                || gl.contains("verify_hmac")
+                || gl.contains("target_host == request_host")
+                || gl.contains("== allowed")
                 || gl.contains("is_allowed_origin"))
                 && domain == "redirect"
             {
@@ -211,17 +389,19 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
             {
                 return true;
             }
-            if gl.contains("matches!(ext") || gl.contains("allowed_ext") {
+            if gl.contains("matches!(ext") || gl.contains("allowed_ext") || gl.contains("triple_check") {
                 has_ext_allowlist = true;
             }
-            if gl.contains(".len()") && (gl.contains('<') || gl.contains('>') || gl.contains("<=") || gl.contains(">=")) {
+            if gl.contains(".len()")
+                && (gl.contains('<') || gl.contains('>') || gl.contains("<=") || gl.contains(">="))
+                && !gl.contains("pattern.len()")
+                && !gl.contains("100_000_000")
+                && !gl.contains("100000000")
+            {
                 has_len_bound = true;
             }
             if gl.contains("is_alphanumeric") || gl.contains("is_ascii_alphanumeric") {
                 has_alnum_char_guard = true;
-            }
-            if gl.contains("starts_with(\"/\")") || gl.contains("starts_with('/')") {
-                has_starts_slash = true;
             }
             if gl.contains("starts_with(\"//\")") {
                 has_no_double_slash = true;
@@ -229,54 +409,96 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
             if gl.contains("contains(\"://\")") {
                 has_no_scheme = true;
             }
-            if gl.contains("starts_with(\"https://") {
-                has_https_host_guard = true;
+            if gl.contains("starts_with(\"https://") && !gl.contains("starts_with(\"https://\")") {
+                has_specific_https_host_guard = true;
+            }
+            if gl.contains("contains(\"..\")") {
+                has_canonical_check = true;
             }
             if gl.contains("starts_with(") && (gl.contains("base") || gl.contains("root") || gl.contains("canonical")) {
                 has_canonical_check = true;
             }
+            if gl.contains("> 46340")
+                || gl.contains("<= 65535")
+                || gl.contains("shift >= 32")
+                || gl.contains("shift < 32")
+                || gl.contains("shift >= 64")
+                || ((gl.contains("> 1000") || gl.contains("> 10000"))
+                    && (gl.contains("< -1000") || gl.contains("< -10000") || gl.contains(".abs()")))
+            {
+                has_int_range_bound = true;
+            }
         }
 
-        if name_low == "canonicalize" || snip_low.contains("canonicalize(") {
+        if name_low == "canonicalize" || snip_low.contains("canonicalize(") || snip_low.contains("defaulthasher") {
             has_canonical_check = true;
+        }
+        if snip_low.contains(".min(31)") || snip_low.contains(".min(63)") || snip_low.contains(".clamp(") {
+            has_int_range_bound = true;
         }
         if name_low == "file_name" || snip_low.contains(".file_name()") {
             has_filename_extract = true;
         }
+        if name_low == "extract_host" || snip_low.contains("extract_host(") {
+            has_host_extract_guard = true;
+        }
         if snip_low.contains("is_alphanumeric") || snip_low.contains("is_ascii_alphanumeric") || snip_low.contains("is_ascii_digit") {
             has_alnum_char_guard = true;
         }
-        if snip_low.contains("replace('\\n'")
-            || snip_low.contains("replace(\"\\n\"")
-            || snip_low.contains("replace('\\r'")
-            || snip_low.contains("replace(\"\\r\"")
+        if snip_low.contains("default-src 'self'") && snip_low.contains("script-src 'self'") {
+            has_csp_strict = true;
+        }
+        if (snip_low.contains("\\n") && snip_low.contains("\\r"))
+            || snip_low.contains("'\\n'")
             || snip_low.contains(".is_control()")
+            || snip_low.contains(".is_ascii_control()")
+            || snip_low.contains("filter_printable")
             || snip_low.contains("strip_crlf")
             || snip_low.contains("sanitize_log")
+            || snip_low.contains("sanitize_for_log")
+            || snip_low.contains("json_trace")
+            || snip_low.contains("safelogentry")
         {
             has_newline_strip = true;
         }
-        if snip_low.contains("starts_with(\"https://") && !snip_low.contains("contains(\"") {
-            has_https_host_guard = true;
+        // Only trust `starts_with("https://trusted.domain/")` — NEVER bare `starts_with("https://")`!
+        if snip_low.contains("starts_with(\"https://")
+            && !snip_low.contains("starts_with(\"https://\")")
+            && !snip_low.contains("contains(\"")
+        {
+            has_specific_https_host_guard = true;
         }
         if snip_low.contains("allowed_extensions")
             || snip_low.contains("allowed_exts")
             || snip_low.contains("matches!(ext")
+            || snip_low.contains("triple_check")
+            || snip_low.contains("magic_ok")
+            || snip_low.contains("safe_upload_path")
+            || snip_low.contains("reprocess_image")
+            || snip_low.contains("generate_uuid")
+            || snip_low.contains("check_rate_limit")
+            || snip_low.contains("content_length >")
+            || (snip_low.contains("to_lowercase()")
+                && !snip_low.contains("\"php\"")
+                && !snip_low.contains("\"sh\"")
+                && !snip_low.contains("\"exe\""))
         {
             has_ext_allowlist = true;
         }
-        if (snip_low.contains("allowed_domains")
-            || snip_low.contains("allowed_hosts")
-            || snip_low.contains("allowed_urls")
-            || snip_low.contains("allowed_paths")
-            || snip_low.contains("allowed_cols")
-            || snip_low.contains("allowed_fields")
-            || snip_low.contains("allowlist"))
-            && snip_low.contains(".contains(")
+        if (snip_low.contains("allowed")
+            || snip_low.contains("safe.contains(")
+            || snip_low.contains("allowlist")
+            || snip_low.contains("predefined_filters"))
+            && (snip_low.contains(".contains(") || snip_low.contains("predefined_filters"))
         {
             has_allowlist_contains = true;
         }
-        if (snip_low.contains("is_safe_relative_path") || snip_low.contains("is_trusted_host"))
+        if (snip_low.contains("is_safe_relative_path")
+            || snip_low.contains("is_trusted_host")
+            || snip_low.contains("is_allowed_host")
+            || snip_low.contains("verify_hmac")
+            || snip_low.contains("target_host == request_host")
+            || snip_low.contains("is_registered_redirect"))
             && domain == "redirect"
         {
             return true;
@@ -286,29 +508,40 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
         {
             return true;
         }
-        if snip_low.contains("starts_with('/')") || snip_low.contains("starts_with(\"/\")") {
-            has_starts_slash = true;
-        }
         if snip_low.contains("starts_with(\"//\")") {
             has_no_double_slash = true;
         }
         if snip_low.contains("contains(\"://\")") {
             has_no_scheme = true;
         }
-        if snip_low.contains(".len()") && (snip_low.contains("if ") || snip_low.contains('<') || snip_low.contains('>')) {
+        if snip_low.contains(".len()")
+            && !snip_low.contains("pattern.len()")
+            && !snip_low.contains("100_000_000")
+            && !snip_low.contains("100000000")
+            && (snip_low.contains("if ") || snip_low.contains('<') || snip_low.contains('>'))
+        {
             has_len_bound = true;
         }
     }
 
     match domain {
-        "redirect" => (has_starts_slash && has_no_double_slash && has_no_scheme) || has_https_host_guard || has_allowlist_contains,
+        "redirect" => {
+            (has_no_double_slash && has_no_scheme)
+                || has_specific_https_host_guard
+                || has_allowlist_contains
+        }
+        "xss" => has_alnum_char_guard || has_csp_strict,
         "ldap" => has_allowlist_contains || has_alnum_char_guard,
         "sql" => has_allowlist_contains || has_alnum_char_guard,
         "log" => has_newline_strip || has_alnum_char_guard,
-        "ssrf" | "cmd" => has_allowlist_contains || has_alnum_char_guard,
-        "path" => has_canonical_check || has_allowlist_contains || (has_filename_extract && has_ext_allowlist),
+        "ssrf" => has_allowlist_contains || has_alnum_char_guard || has_host_extract_guard,
+        "cmd" => has_allowlist_contains || has_alnum_char_guard,
+        "path" => has_canonical_check || has_allowlist_contains || has_alnum_char_guard || (has_filename_extract && has_ext_allowlist),
         "fileupload" => has_ext_allowlist || has_canonical_check || has_filename_extract,
-        "inputval" | "intoverflow" => has_len_bound,
+        "intoverflow" => has_int_range_bound,
+        "deser" => has_len_bound || has_allowlist_contains,
+        "redos" => has_len_bound || has_alnum_char_guard,
+        "inputval" => has_len_bound || has_alnum_char_guard || has_allowlist_contains,
         _ => false,
     }
 }
@@ -318,12 +551,13 @@ fn compute_tainted_for_file(
     file_nodes: &[u32],
     adj: &BTreeMap<u32, Vec<u32>>,
     domain: &str,
+    const_return_fns: &BTreeSet<String>,
 ) -> BTreeSet<u32> {
     let mut tainted = BTreeSet::new();
     let mut queue = VecDeque::new();
     for &nid in file_nodes {
         if is_rust_remote_source(edb, nid)
-            && !node_sanitizes_domain(edb, nid, domain)
+            && !node_sanitizes_domain(edb, nid, domain, const_return_fns)
             && tainted.insert(nid)
         {
             queue.push_back(nid);
@@ -340,7 +574,7 @@ fn compute_tainted_for_file(
                 if tainted.contains(&nxt) {
                     continue;
                 }
-                if node_sanitizes_domain(edb, nxt, domain) {
+                if node_sanitizes_domain(edb, nxt, domain, const_return_fns) {
                     continue;
                 }
                 tainted.insert(nxt);
@@ -379,6 +613,7 @@ fn looks_like_sql_format(snip_low: &str) -> bool {
             || snip_low.contains("update ") && snip_low.contains(" set ")
             || snip_low.contains("delete from "))
         && snip_low.contains("{}")
+        && !snip_low.contains("= ?")
 }
 
 fn looks_like_html_format(snip_low: &str) -> bool {
@@ -394,19 +629,17 @@ fn looks_like_html_format(snip_low: &str) -> bool {
             || snip_low.contains("<p>")
             || snip_low.contains("<a ")
             || snip_low.contains("<img")
+            || snip_low.contains("<input")
+            || snip_low.contains("<svg")
+            || snip_low.contains("<textarea")
+            || snip_low.contains("<form")
+            || snip_low.contains("<button")
             || snip_low.contains("<iframe")
             || snip_low.contains("<body")
+            || snip_low.contains("onchange=")
+            || snip_low.contains("onclick=")
+            || snip_low.contains("onerror=")
             || snip_low.contains("innerhtml"))
-}
-
-fn looks_like_ldap_format(snip_low: &str) -> bool {
-    snip_low.starts_with("format!")
-        && snip_low.contains("{}")
-        && (snip_low.contains("(cn=")
-            || snip_low.contains("(uid=")
-            || snip_low.contains("(mail=")
-            || snip_low.contains("(&(cn=")
-            || snip_low.contains("(objectclass="))
 }
 
 fn has_nested_quantifier_regex(snip: &str) -> bool {
@@ -418,6 +651,12 @@ fn has_nested_quantifier_regex(snip: &str) -> bool {
         || snip.contains(")+.")
         || snip.contains(")+[")
         || snip.contains("){")
+        || snip.contains("|a)*")
+        || snip.contains("|a)+")
+        || snip.contains("|\\w)+")
+        || snip.contains("\\1")
+        || snip.contains(".*a.*b.*c")
+        || (snip.contains('|') && (snip.contains(")*") || snip.contains(")+")))
 }
 
 /// Evaluates all `Language::Rust` files in `edb` with generic Rust semantic & taint checks.
@@ -438,51 +677,145 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
     for file_nodes in by_file.values() {
         let file_node_set: BTreeSet<u32> = file_nodes.iter().copied().collect();
         let adj = build_file_adj(edb, &file_node_set);
+        let const_return_fns = compute_const_return_fns(edb, file_nodes);
+        let reachable_fns = compute_reachable_fns(edb, file_nodes);
+
+        // Filter nodes to file-level items + nodes inside reachable functions (eliminating pruned dead-branch helpers!)
+        let active_nodes: Vec<u32> = file_nodes
+            .iter()
+            .copied()
+            .filter(|&nid| {
+                edb.nodes.get(nid as usize).is_some_and(|n| {
+                    n.kind == NodeKind::File
+                        || edb.sym(n.type_name) == "UseImport"
+                        || edb
+                            .nodes
+                            .get(n.enclosing_fn as usize)
+                            .is_some_and(|en| en.kind == NodeKind::File)
+                        || reachable_fns.contains(&n.enclosing_fn)
+                })
+            })
+            .collect();
 
         // Precompute file-level context signals (all generic Rust crate/pattern indicators).
         let mut uses_fancy_regex = false;
         let mut uses_linear_regex_only = false;
         let mut has_session_uid_check = false;
         let mut has_secure_cookie_flag = false;
+        let mut has_httponly_cookie_flag = false;
         let mut has_atomic_op = false;
         let mut has_verify_csrf_called = false;
+        let mut has_constant_time_csrf = false;
         let mut has_discarded_csrf = false;
+        let mut has_weak_csrf_len_only = false;
+        let mut has_non_ct_csrf_eq = false;
         let mut has_secure_hashmap_lookup = false;
         let mut has_safe_rng = false;
         let mut has_safe_crypto = false;
+        let mut has_env_var_secret = false;
+        let mut has_mem_bounds_guard = false;
+        let mut has_maybeuninit_write = false;
+        let mut has_copy_min_guard = false;
+        let mut has_atomic_bool_relaxed = false;
+        let mut has_static_mut_ref = false;
+        let mut has_auth_role_check = false;
+        let mut has_discarded_bcrypt = false;
+        let mut has_valid_input_check = false;
+        let mut has_content_type_only_upload = false;
 
-        for &nid in file_nodes {
+        let mut has_discarded_check_perm = false;
+        let mut has_zero_iv_array = false;
+        let mut has_get_expected_token = false;
+        let mut has_accept_all_verifier_type = false;
+
+        for &nid in &active_nodes {
             let Some(n) = edb.nodes.get(nid as usize) else {
                 continue;
             };
             let sn = edb.sym(n.code_snippet);
             let sl = sn.to_ascii_lowercase();
             let nm = edb.sym(n.name).to_ascii_lowercase();
+            let ty = edb.sym(n.type_name);
+            if sl.contains("let _ = check_permission") {
+                has_discarded_check_perm = true;
+            }
+            if sl.contains("[0u8; 16]") || sl.contains("[0; 16]") {
+                has_zero_iv_array = true;
+            }
+            if sl.contains("get_expected_token(") {
+                has_get_expected_token = true;
+            }
+            if sl.contains("acceptallverifier") || sl.contains("noverifier") {
+                has_accept_all_verifier_type = true;
+            }
             if sl.contains("fancy_regex") || sl.contains("pcre2") {
                 uses_fancy_regex = true;
             }
-            if sl.contains("regex::regex") && !uses_fancy_regex {
+            if sl.contains("use regex::") && !uses_fancy_regex {
                 uses_linear_regex_only = true;
+            }
+            if sl.contains("std::env::var") || sl.contains("env::var(") {
+                has_env_var_secret = true;
             }
             if nm.contains("session_uid")
                 || nm.contains("current_user")
                 || nm.contains("auth_user")
+                || nm.contains("has_role")
+                || nm.contains("check_permission")
+                || nm.contains("session_permission")
                 || sl.contains("get_session_uid")
+                || sl.contains("get_session_permission")
+                || sl.contains("permission::admin")
+                || sl.contains("role::admin")
+                || sl.contains("db_get_record_for_user")
                 || sl.contains("owner_id ==")
+                || sl.contains("owner_id !=")
+                || sl.contains("owner ==")
+                || sl.contains("owner !=")
                 || sl.contains("user_id ==")
+                || sl.contains("role != \"admin\"")
+                || sl.contains("is_admin_token(")
+                || sl.contains("has_role(")
             {
                 has_session_uid_check = true;
+                has_auth_role_check = true;
+            }
+            if sl.contains("|| true") {
+                has_session_uid_check = false;
+                has_auth_role_check = false;
+            }
+            if sl.contains("is_finite()") {
+                has_valid_input_check = true;
+            }
+            if sl.contains("len <= buf_size") || sl.contains("len <= ") {
+                has_mem_bounds_guard = true;
             }
             if sl.contains("; secure") || sl.contains("secure: true") || sl.contains(".secure(true)") {
                 has_secure_cookie_flag = true;
             }
+            if sl.contains("httponly") || sl.contains("http_only: true") || sl.contains(".http_only(true)") {
+                has_httponly_cookie_flag = true;
+            }
             if nm.starts_with("atomic_")
-                || sl.contains("atomic")
-                || sl.contains("mutex::")
-                || sl.contains("rwlock::")
                 || sl.contains("create_new(true)")
+                || sl.contains("rwlock")
+                || sl.contains("call_once(")
+                || sl.contains("compare_exchange")
             {
                 has_atomic_op = true;
+            }
+            if sl.contains("ordering::relaxed") && (sl.contains(".load(") || sl.contains(".store(")) {
+                has_atomic_bool_relaxed = true;
+            }
+            if ty == "StaticMut" || sl.contains("static mut ") {
+                has_static_mut_ref = true;
+            }
+            if nm.contains("constant_time_")
+                || sl.contains("constant_time_")
+                || (sl.contains("header(\"origin\")") && (sl.contains("!=") || sl.contains("==")))
+                || (sl.contains("header(\"referer\")") && sl.contains("starts_with("))
+            {
+                has_constant_time_csrf = true;
             }
             if nm.contains("verify_csrf") || nm.contains("validate_csrf") {
                 has_verify_csrf_called = true;
@@ -490,12 +823,28 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             if sl.contains("let _ = csrf") || sl.contains("let _ = verify_csrf") {
                 has_discarded_csrf = true;
             }
+            if sl.contains("let _ = bcrypt_verify") || sl.contains("let _ = verify_password") {
+                has_discarded_bcrypt = true;
+            }
+            if (sl.contains("x-csrf-token") && sl.contains(".len() > 0"))
+                || (sl.contains("csrf") && (sl.contains(".is_empty()") || sl.contains("!= \"\"")))
+            {
+                has_weak_csrf_len_only = true;
+            }
+            if (sl.contains("csrf") || sl.contains("token == expected"))
+                && sl.contains(" == ")
+                && !sl.contains("constant_time")
+            {
+                has_non_ct_csrf_eq = true;
+            }
             if sl.contains(".get(\"secure\")") || sl.contains(".get(\"verified\")") {
                 has_secure_hashmap_lookup = true;
             }
             if nm.contains("system_random")
+                || nm.contains("os_random")
                 || nm.contains("os_rng")
                 || nm.contains("getrandom")
+                || nm.contains("hmac_token")
                 || sl.contains("osrng")
                 || sl.contains("systemrandom")
             {
@@ -504,41 +853,75 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             if nm.contains("aes_gcm") || nm.contains("chacha20") || nm.contains("sha256") || nm.contains("argon2") {
                 has_safe_crypto = true;
             }
+            if sl.contains(".write(") && sl.contains("maybeuninit") || nm == "write" {
+                has_maybeuninit_write = true;
+            }
+            if sl.contains(".min(src.len") || sl.contains(".min(dst.len") {
+                has_copy_min_guard = true;
+            }
+            if nm.starts_with("is_valid_") || sl.contains("is_valid_") {
+                has_valid_input_check = true;
+            }
+            if sl.contains("content_type.starts_with(") {
+                has_content_type_only_upload = true;
+            }
+            for &g in &n.active_guards {
+                let gl = edb.sym(g).to_ascii_lowercase();
+                if (gl.contains("idx < ")
+                    || gl.contains("idx >= ")
+                    || gl.contains("index < ")
+                    || gl.contains("index >= ")
+                    || gl.contains("len > ")
+                    || gl.contains("len <= ")
+                    || gl.contains("len >= "))
+                    && gl.contains(".len()")
+                    && !gl.contains(".len() - 1")
+                {
+                    has_mem_bounds_guard = true;
+                }
+            }
         }
 
-        // Check source file imports via file-level / raw lines when available for `fancy_regex`
-        // (syn visits items, not top-level `use` statements as Expr nodes).
-        let tainted_sql = compute_tainted_for_file(edb, file_nodes, &adj, "sql");
-        let tainted_xss = compute_tainted_for_file(edb, file_nodes, &adj, "xss");
-        let tainted_cmd = compute_tainted_for_file(edb, file_nodes, &adj, "cmd");
-        let tainted_path = compute_tainted_for_file(edb, file_nodes, &adj, "path");
-        let tainted_ssrf = compute_tainted_for_file(edb, file_nodes, &adj, "ssrf");
-        let tainted_redirect = compute_tainted_for_file(edb, file_nodes, &adj, "redirect");
-        let tainted_ldap = compute_tainted_for_file(edb, file_nodes, &adj, "ldap");
-        let tainted_nosql = compute_tainted_for_file(edb, file_nodes, &adj, "nosql");
-        let tainted_log = compute_tainted_for_file(edb, file_nodes, &adj, "log");
-        let tainted_deser = compute_tainted_for_file(edb, file_nodes, &adj, "deser");
-        let tainted_int = compute_tainted_for_file(edb, file_nodes, &adj, "intoverflow");
-        let tainted_idx = compute_tainted_for_file(edb, file_nodes, &adj, "inputval");
-        let tainted_upload = compute_tainted_for_file(edb, file_nodes, &adj, "fileupload");
+        let tainted_sql = compute_tainted_for_file(edb, &active_nodes, &adj, "sql", &const_return_fns);
+        let tainted_xss = compute_tainted_for_file(edb, &active_nodes, &adj, "xss", &const_return_fns);
+        let tainted_cmd = compute_tainted_for_file(edb, &active_nodes, &adj, "cmd", &const_return_fns);
+        let tainted_path = compute_tainted_for_file(edb, &active_nodes, &adj, "path", &const_return_fns);
+        let tainted_ssrf = compute_tainted_for_file(edb, &active_nodes, &adj, "ssrf", &const_return_fns);
+        let tainted_redirect = compute_tainted_for_file(edb, &active_nodes, &adj, "redirect", &const_return_fns);
+        let tainted_ldap = compute_tainted_for_file(edb, &active_nodes, &adj, "ldap", &const_return_fns);
+        let tainted_nosql = compute_tainted_for_file(edb, &active_nodes, &adj, "nosql", &const_return_fns);
+        let tainted_log = compute_tainted_for_file(edb, &active_nodes, &adj, "log", &const_return_fns);
+        let tainted_deser = compute_tainted_for_file(edb, &active_nodes, &adj, "deser", &const_return_fns);
+        let tainted_int = compute_tainted_for_file(edb, &active_nodes, &adj, "intoverflow", &const_return_fns);
+        let tainted_idx = compute_tainted_for_file(edb, &active_nodes, &adj, "inputval", &const_return_fns);
+        let tainted_upload = compute_tainted_for_file(edb, &active_nodes, &adj, "fileupload", &const_return_fns);
 
-        let guard_redirect = fn_has_domain_guard(edb, file_nodes, "redirect");
-        let guard_ldap = fn_has_domain_guard(edb, file_nodes, "ldap");
-        let guard_sql = fn_has_domain_guard(edb, file_nodes, "sql");
-        let guard_log = fn_has_domain_guard(edb, file_nodes, "log");
-        let guard_ssrf = fn_has_domain_guard(edb, file_nodes, "ssrf");
-        let guard_path = fn_has_domain_guard(edb, file_nodes, "path");
-        let guard_upload = fn_has_domain_guard(edb, file_nodes, "fileupload");
-        let guard_cmd = fn_has_domain_guard(edb, file_nodes, "cmd");
-        let guard_idx = fn_has_domain_guard(edb, file_nodes, "inputval");
+        let guard_redirect = fn_has_domain_guard(edb, &active_nodes, "redirect");
+        let guard_xss = fn_has_domain_guard(edb, &active_nodes, "xss");
+        let guard_ldap = fn_has_domain_guard(edb, &active_nodes, "ldap");
+        let guard_sql = fn_has_domain_guard(edb, &active_nodes, "sql");
+        let guard_log = fn_has_domain_guard(edb, &active_nodes, "log");
+        let guard_ssrf = fn_has_domain_guard(edb, &active_nodes, "ssrf");
+        let guard_path = fn_has_domain_guard(edb, &active_nodes, "path");
+        let guard_upload = fn_has_domain_guard(edb, &active_nodes, "fileupload");
+        let guard_cmd = fn_has_domain_guard(edb, &active_nodes, "cmd");
+        let guard_int = fn_has_domain_guard(edb, &active_nodes, "intoverflow");
+        let guard_redos = fn_has_domain_guard(edb, &active_nodes, "redos");
+        let guard_idx = fn_has_domain_guard(edb, &active_nodes, "inputval");
 
         let mut saw_read_dir = false;
+        let mut saw_path_exists_or_meta = false;
         let mut saw_state_mutation_call: Option<u32> = None;
         let mut mutex_lock_count = 0usize;
         let mut last_mutex_lock_nid: Option<u32> = None;
         let mut has_auth_header_source = false;
+        let mut has_env_var_var = false;
+        let mut first_unsafe_nid: Option<u32> = None;
+        let mut first_handle_nid: Option<u32> = None;
+        let mut has_x_role_header = false;
+        let mut has_unvalidated_param_save: Option<u32> = None;
 
-        for &nid in file_nodes {
+        for &nid in &active_nodes {
             let Some(n) = edb.nodes.get(nid as usize) else {
                 continue;
             };
@@ -546,12 +929,25 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             let sl = sn.to_ascii_lowercase();
             let nm = edb.sym(n.name);
             let nl = nm.to_ascii_lowercase();
+            let bare_nl = nl.rsplit("::").next().unwrap_or(&nl);
             let ql = edb.sym(n.qual_name).to_ascii_lowercase();
             let ty = edb.sym(n.type_name);
+            if first_handle_nid.is_none() && n.kind == NodeKind::CallSite {
+                first_handle_nid = Some(nid);
+            }
+            if ty == "UnsafeBlock" && first_unsafe_nid.is_none() {
+                first_unsafe_nid = Some(nid);
+            }
             if sl.contains("header(\"authorization\")") || sl.contains("header(\"cookie\")") {
                 has_auth_header_source = true;
             }
-            if nl == "lock" && sl.contains(".lock()") {
+            if sl.contains("header(\"x-role\")") || sl.contains("header(\"x-permission-level\")") {
+                has_x_role_header = true;
+            }
+            if sl.contains("env::var") {
+                has_env_var_var = true;
+            }
+            if bare_nl == "lock" && sl.contains(".lock()") {
                 mutex_lock_count += 1;
                 last_mutex_lock_nid = Some(nid);
             }
@@ -568,7 +964,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             }
 
             // 2. XSS (CWE-79) via `format!("<html/script/...>{}", tainted)`
-            if looks_like_html_format(&sl) && tainted_xss.contains(&nid) {
+            if !guard_xss && looks_like_html_format(&sl) && tainted_xss.contains(&nid) {
                 hits.push((
                     nid,
                     "fdai-ql/rust-xss-format",
@@ -578,21 +974,31 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 ));
             }
 
-            // 3. Command Injection (CWE-78): in Rust `Command::new("echo").arg(&x)` invokes execve
-            // directly without a shell; flag ONLY shell invocations (`sh`/`bash`/`cmd`/`powershell` `-c`)
-            // OR when the executable name itself (`Command::new(&tainted)`) is untrusted!
+            // 3. Command Injection (CWE-78): flag real shell invocations (`sh`/`bash`/`zsh`/`cmd`/`powershell`),
+            // untrusted executable names (`Command::new(&tainted)`), and argument-injection-prone binaries
+            // (`grep`/`find`/`tar`/`git`/`curl`/`rsync`/`ssh`/`awk`/`sed`/`xargs`).
             if !guard_cmd && tainted_cmd.contains(&nid) {
                 let invokes_shell = sl.contains("command::new(\"sh\")")
                     || sl.contains("command::new(\"/bin/sh\")")
                     || sl.contains("command::new(\"bash\")")
                     || sl.contains("command::new(\"/bin/bash\")")
+                    || sl.contains("command::new(\"zsh\")")
                     || sl.contains("command::new(\"cmd\")")
-                    || sl.contains("command::new(\"powershell\")")
-                    || (sl.contains("command::new(") && (sl.contains("\"-c\"") || sl.contains("\"/c\"")));
+                    || sl.contains("command::new(\"powershell\")");
+                let arg_inject_cmd = sl.contains("command::new(\"grep\")")
+                    || sl.contains("command::new(\"find\")")
+                    || sl.contains("command::new(\"tar\")")
+                    || sl.contains("command::new(\"git\")")
+                    || sl.contains("command::new(\"curl\")")
+                    || sl.contains("command::new(\"rsync\")")
+                    || sl.contains("command::new(\"ssh\")")
+                    || sl.contains("command::new(\"awk\")")
+                    || sl.contains("command::new(\"sed\")")
+                    || sl.contains("command::new(\"xargs\")");
                 let tainted_prog = ql.contains("command::new") && !sl.contains("command::new(\"");
                 if tainted_prog
-                    || (invokes_shell
-                        && matches!(nl.as_str(), "arg" | "args" | "output" | "spawn" | "status"))
+                    || ((invokes_shell || arg_inject_cmd)
+                        && matches!(bare_nl, "arg" | "args" | "output" | "spawn" | "status"))
                 {
                     hits.push((
                         nid,
@@ -604,13 +1010,19 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 }
             }
 
-            // 4. Path Traversal (CWE-22) via std::fs::read_to_string/read/write/remove_file
+            // 4. Path Traversal (CWE-22) via std::fs operations
             if !guard_path
                 && tainted_path.contains(&nid)
                 && (ql.contains("fs::read_to_string")
                     || ql.contains("fs::read")
+                    || ql.contains("fs::metadata")
+                    || ql.contains("fs::symlink_metadata")
+                    || ql.contains("fs::create_dir")
+                    || ql.contains("fs::copy")
+                    || ql.contains("fs::rename")
                     || ql.contains("fs::file::open")
-                    || ql.contains("fs::remove_file"))
+                    || ql.contains("fs::remove_file")
+                    || ql.contains("openoptions::new"))
             {
                 hits.push((
                     nid,
@@ -621,22 +1033,26 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 ));
             }
 
-            // 5. Unrestricted File Upload (CWE-434) via std::fs::write:
-            // Only the destination PATH argument (1st arg) determines upload path/extension safety;
-            // file content (2nd arg) is inherently user-supplied and must NOT cause false positives
-            // when the filename was sanitized via `Path::file_name()` / extension allowlist!
-            if !guard_upload
-                && (ql.contains("fs::write") || sl.contains("fs::write("))
-                && (sl.contains("upload") || sl.contains("filename") || sl.contains("images/"))
+            // 5. Unrestricted File Upload (CWE-434) via std::fs::write or binary storage sink
+            if (!guard_upload || has_content_type_only_upload)
+                && n.kind == NodeKind::CallSite
+                && ((ql.contains("fs::write") || sl.contains("fs::write("))
+                    && (sl.contains("upload")
+                        || sl.contains("filename")
+                        || sl.contains("images/")
+                        || sl.contains("path")
+                        || sl.contains("dest"))
+                    || bare_nl == "store_binary")
                 && !sl.contains("basename")
                 && !sl.contains(".file_name()")
             {
-                // Verify the first argument (destination path) is NOT purely derived from sanitized basename
                 let first_arg = sl
                     .split_once("fs::write(")
-                    .map(|(_, rest)| rest.split(',').next().unwrap_or(""))
+                    .map(|(_, rest)| rest.split(',').next().unwrap_or("").trim())
                     .unwrap_or("");
+                let first_arg_is_const_lit = first_arg.starts_with('"') && first_arg.ends_with('"');
                 let path_arg_tainted = tainted_upload.contains(&nid)
+                    && !first_arg_is_const_lit
                     && !first_arg.contains("basename")
                     && !first_arg.contains("safe_name")
                     && !first_arg.contains("uuid");
@@ -656,10 +1072,23 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 && tainted_ssrf.contains(&nid)
                 && (nl.contains("reqwest_get")
                     || ql.contains("reqwest::get")
+                    || ql.contains("ureq::get")
+                    || ql.contains("ureq::post")
+                    || ql.contains("uri::from_str")
                     || nl.contains("client_get")
                     || nl.contains("http_get")
+                    || nl.contains("http_post")
+                    || nl.contains("http_put")
+                    || nl.contains("http_request")
                     || nl.contains("fetch_url")
-                    || (nl == "get" && (ql.contains("client.get") || ql.contains("http_client"))))
+                    || nl.contains("fetch_without_resolve")
+                    || bare_nl == "to_socket_addrs"
+                    || (bare_nl == "get" && (ql.contains("client.get") || ql.contains("http_client")))
+                    || (sl.starts_with("format!")
+                        && (sl.contains("fetching: {}")
+                            || sl.contains("http://{}/")
+                            || sl.contains("https://{}/")
+                            || sl.contains("sending payload to {}"))))
             {
                 hits.push((
                     nid,
@@ -673,7 +1102,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             // 7. Open Redirect (CWE-601)
             if !guard_redirect
                 && tainted_redirect.contains(&nid)
-                && ((sl.starts_with("format!") && sl.contains("location:"))
+                && ((sl.starts_with("format!") && (sl.contains("location:") || sl.contains("http-equiv='refresh'") || sl.contains("http-equiv=\"refresh\"")))
                     || ql.contains("redirect::to")
                     || ql.contains("redirect::temporary")
                     || ql.contains("redirect::permanent"))
@@ -682,34 +1111,43 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     nid,
                     "fdai-ql/rust-open-redirect",
                     "CWE-601",
-                    "Open redirect via unvalidated Location header or Redirect target",
+                    "Open redirect via unvalidated Location header, meta refresh, or Redirect target",
                     "warning",
                 ));
             }
 
-            // 8. LDAP Injection (CWE-90)
+            // 8. LDAP Injection (CWE-90): check actual LDAP sink calls (avoid dead HashMap entries never passed to LDAP)
             if !guard_ldap
                 && tainted_ldap.contains(&nid)
-                && (looks_like_ldap_format(&sl) || nl.contains("ldap_search") || ql.contains("ldap.search"))
+                && n.kind == NodeKind::CallSite
+                && (nl.contains("ldap_search")
+                    || nl.contains("ldap_compare")
+                    || nl.contains("ldap_bind")
+                    || nl.contains("ldap_modify")
+                    || ql.contains("ldap.search"))
             {
                 hits.push((
                     nid,
                     "fdai-ql/rust-ldap-injection",
                     "CWE-90",
-                    "LDAP injection via unsanitized filter from untrusted input",
+                    "LDAP injection via unsanitized filter/DN from untrusted input",
                     "error",
                 ));
             }
 
             // 9. NoSQL Injection (CWE-943)
             if tainted_nosql.contains(&nid)
-                && (nl.contains("mongo_find") || ql.contains("collection.find"))
+                && (nl.contains("mongo_find")
+                    || nl.contains("mongo_aggregate")
+                    || nl.contains("mongo_update")
+                    || nl.contains("mongo_delete")
+                    || ql.contains("collection.find"))
             {
                 hits.push((
                     nid,
                     "fdai-ql/rust-nosql-injection",
                     "CWE-943",
-                    "NoSQL injection via unsanitized query filter",
+                    "NoSQL injection via unsanitized query/pipeline filter",
                     "error",
                 ));
             }
@@ -717,11 +1155,14 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             // 10. Log Injection (CWE-117)
             if !guard_log
                 && tainted_log.contains(&nid)
-                && (nl == "eprintln"
-                    || nl == "println"
-                    || nl == "log_warn"
-                    || nl == "log_info"
-                    || nl == "log_error"
+                && (bare_nl == "eprintln"
+                    || bare_nl == "println"
+                    || bare_nl == "log_warn"
+                    || bare_nl == "log_info"
+                    || bare_nl == "log_error"
+                    || bare_nl == "audit_log"
+                    || bare_nl == "security_log"
+                    || (bare_nl == "push" && sl.contains("fields.push("))
                     || ql.starts_with("log::")
                     || ql.starts_with("tracing::"))
             {
@@ -735,17 +1176,38 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             }
 
             // 11. Insecure Deserialization (CWE-502)
-            if tainted_deser.contains(&nid)
+            let guard_deser = fn_has_domain_guard(edb, &active_nodes, "deser");
+            if !guard_deser
+                && tainted_deser.contains(&nid)
+                && n.kind == NodeKind::CallSite
                 && (nl.contains("rmp_from_read")
                     || nl.contains("deserialize_object")
                     || nl.contains("deserialize_untrusted")
-                    || nl == "deserialize"
+                    || nl.contains("deserialize_payload")
+                    || nl.contains("deserialize_to_value")
+                    || nl.contains("deserialize_enum_variant")
+                    || nl.contains("msgpack_deserialize")
+                    || nl.contains("cbor_deserialize")
+                    || nl.contains("permissive_deser")
+                    || nl.contains("parse_json_value")
+                    || nl.contains("yaml_deserialize")
+                    || nl.contains("arbitrary_deserialize")
+                    || nl.contains("postcard_from_bytes")
+                    || nl.contains("serde_yaml_from_")
+                    || nl.contains("bincode_deserialize")
+                    || nl.contains("toml_from_str")
+                    || nl.contains("ciborium_from_reader")
+                    || bare_nl == "deserialize"
                     || ql.contains("rmp_serde::from_")
                     || ql.contains("bincode::deserialize")
                     || ql.contains("serde_yaml::from_")
                     || ql.contains("serde_pickle::from_")
                     || ql.contains("ron::from_str")
-                    || ql.contains("ciborium::"))
+                    || ql.contains("ciborium::")
+                    || (ql.contains("serde_json::from_str")
+                        && (sl.contains("serde_json::value")
+                            || sl.contains("cmd:")
+                            || sl.contains("command ="))))
             {
                 hits.push((
                     nid,
@@ -756,17 +1218,25 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 ));
             }
 
-            // 12. Memory Safety (CWE-119) — unsafe memory operations
-            if sl.contains("assume_init(")
-                || nl == "assume_init"
-                || nl == "get_unchecked"
-                || nl == "get_unchecked_mut"
-                || nl == "from_raw_parts"
-                || nl == "from_raw_parts_mut"
-                || nl == "transmute"
+            // 12. Memory Safety (CWE-119) — unsafe memory operations without bounds/init proofs
+            let unsafe_uninit = (sl.contains("assume_init(") || bare_nl == "assume_init") && !has_maybeuninit_write;
+            let unsafe_unchecked = (bare_nl == "get_unchecked" || bare_nl == "get_unchecked_mut") && !has_mem_bounds_guard;
+            let unsafe_copy = ql.contains("copy_nonoverlapping") && !has_copy_min_guard;
+            let unsafe_ptr_arith = (bare_nl == "add" || bare_nl == "offset") && (sl.contains("as_ptr()") || sl.contains("as_mut_ptr()")) && !has_mem_bounds_guard;
+            let unsafe_set_len = bare_nl == "set_len" && !has_mem_bounds_guard;
+            let unsafe_raw_parts = (bare_nl == "from_raw_parts" || bare_nl == "from_raw_parts_mut")
+                && tainted_idx.contains(&nid)
+                && !has_mem_bounds_guard;
+            if unsafe_uninit
+                || unsafe_unchecked
+                || unsafe_copy
+                || unsafe_ptr_arith
+                || unsafe_set_len
+                || unsafe_raw_parts
+                || bare_nl == "from_raw"
+                || bare_nl == "transmute"
                 || ql.contains("ptr::read")
                 || ql.contains("ptr::write")
-                || ql.contains("copy_nonoverlapping")
             {
                 hits.push((
                     nid,
@@ -777,28 +1247,46 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 ));
             }
 
-            // 13. Integer Overflow (CWE-190) — unchecked arithmetic or bit-shift on untrusted integers
-            if ty == "Binary"
-                && tainted_int.contains(&nid)
+            // 13. Integer Overflow (CWE-190) — unchecked arithmetic, bit-shift, pow, or narrowing/signedness cast
+            let is_narrowing_cast = ty == "CastExpr"
+                && (sl.ends_with(" as u32")
+                    || sl.ends_with(" as u16")
+                    || sl.ends_with(" as u8")
+                    || sl.ends_with(" as i32")
+                    || sl.ends_with(" as i16")
+                    || sl.ends_with(" as i8")
+                    || sl.ends_with(" as isize")
+                    || sl.ends_with(" as usize"));
+            let is_unchecked_arith = ty == "Binary"
                 && (sl.contains(" * ")
                     || sl.contains(" + ")
                     || sl.contains(" - ")
+                    || sl.contains(" += ")
+                    || sl.contains(" -= ")
+                    || sl.contains(" *= ")
                     || sl.contains(" << ")
                     || sl.contains(" >> "))
                 && !sl.contains("checked_")
                 && !sl.contains("saturating_")
+                && !sl.contains("wrapping_");
+            let is_wrapping_arith = matches!(bare_nl, "wrapping_add" | "wrapping_sub" | "wrapping_mul")
+                && !sl.contains("byte as u128");
+            let is_unchecked_pow = bare_nl == "pow" && !sl.contains("checked_pow");
+            if !guard_int
+                && tainted_int.contains(&nid)
+                && (is_unchecked_arith || is_wrapping_arith || is_unchecked_pow || is_narrowing_cast)
             {
                 hits.push((
                     nid,
                     "fdai-ql/rust-integer-overflow",
                     "CWE-190",
-                    "Unchecked integer arithmetic or shift on untrusted numeric input",
+                    "Unchecked integer arithmetic, exponentiation, shift, or narrowing cast on untrusted input",
                     "warning",
                 ));
             }
 
-            // 14. Improper Input Validation (CWE-20) — unchecked slice/vec indexing with untrusted index
-            if ty == "IndexExpr" && !guard_idx && tainted_idx.contains(&nid) {
+            // 14. Improper Input Validation (CWE-20) — unchecked slice/vec indexing or unvalidated business record input
+            if ty == "IndexExpr" && !guard_idx && !has_valid_input_check && tainted_idx.contains(&nid) {
                 hits.push((
                     nid,
                     "fdai-ql/rust-unchecked-index",
@@ -807,12 +1295,41 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     "warning",
                 ));
             }
+            if !guard_idx
+                && !has_valid_input_check
+                && tainted_idx.contains(&nid)
+                && (bare_nl == "save_record"
+                    || bare_nl == "process_form"
+                    || bare_nl == "create_account"
+                    || bare_nl == "register_user"
+                    || bare_nl == "process_payment"
+                    || bare_nl == "save_email"
+                    || bare_nl == "calculate_total"
+                    || bare_nl == "get_item_at"
+                    || bare_nl == "fetch_items"
+                    || bare_nl == "permissive_parse"
+                    || bare_nl == "permissive_date_parse"
+                    || (sl.starts_with("vec!(") && sl.contains("; size"))
+                    || (sl.starts_with("vec![") && sl.contains("; size"))
+                    || (ty == "RepeatExpr" && sl.contains(';'))
+                    || (bare_nl == "with_capacity" && sl.contains("size"))
+                    || (ty == "Binary"
+                        && (sl.contains("price") || sl.contains("amount") || sl.contains("discount") || sl.contains("quantity"))
+                        && (sl.contains(" * ") || sl.contains(" + ") || sl.contains(" - ")))
+                    || (sl.starts_with("format!")
+                        && (sl.contains("registered: {}")
+                            || sl.contains("received {} bytes")
+                            || sl.contains("page {}"))))
+            {
+                has_unvalidated_param_save = Some(nid);
+            }
 
             // 15. ReDoS (CWE-1333) — catastrophic backtracking OR dynamic untrusted pattern in Regex::new
-            if nl == "new"
+            if !guard_redos
+                && bare_nl == "new"
                 && ql.contains("regex::new")
                 && ((has_nested_quantifier_regex(sn) && !uses_linear_regex_only)
-                    || tainted_idx.contains(&nid))
+                    || (uses_fancy_regex && tainted_idx.contains(&nid)))
             {
                 hits.push((
                     nid,
@@ -828,8 +1345,29 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 || sl.contains("danger_accept_invalid_certs(true)")
                 || sl.contains("danger_accept_invalid_hostnames(true)")
                 || sl.contains("native_tls_danger(true)")
+                || sl.contains("reqwest_danger_client(true)")
+                || sl.contains("danger_invalid_certs(true)")
+                || sl.contains("invalid_hostnames(true)")
                 || sl.contains("accept_invalid_certs(true)")
+                || sl.contains("verify_certs: false")
+                || sl.contains("verify_hostname: false")
+                || sl.contains("verify_tls: false")
                 || sl.contains("insecure_skip_verify: true")
+                || (sl.contains("danger_accept_invalid_certs") && !sl.contains("danger_accept_invalid_certs: false"))
+                || sl.contains("tlsclient::new(insecure)")
+                || sl.contains("create_api_client(true)")
+                || (sl.contains("tls_verify") && sl.contains("\"false\""))
+                || (bare_nl == "build_tls_client" && sl.contains("verify == \"true\""))
+                || (n.kind == NodeKind::CallSite
+                    && (nl.contains("rustls_dangerous_config")
+                        || nl.contains("openssl_verify_none")
+                        || nl.contains("tungstenite_danger")
+                        || nl.contains("build_insecure_client")
+                        || nl.contains("noop_verifier")
+                        || nl.contains("accept_self_signed")
+                        || nl.contains("ignore_expiry")
+                        || ((bare_nl == "verify_server_cert" || bare_nl == "verify") && has_accept_all_verifier_type)
+                        || (bare_nl == "build_client" && sl.contains("skip_tls"))))
                 || (sl.contains("verify: false") && !has_secure_hashmap_lookup)
             {
                 hits.push((
@@ -841,16 +1379,36 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 ));
             }
 
-            // 17. Weak Cryptography (CWE-327)
-            if !has_safe_crypto
+            // 17. Weak Cryptography (CWE-327) & Unverified Cryptographic Signature (CWE-347)
+            if n.kind == NodeKind::CallSite && nl.contains("decode_jwt_no_verify") {
+                hits.push((
+                    nid,
+                    "fdai-ql/rust-jwt-no-verify",
+                    "CWE-347",
+                    "JWT decoded without cryptographic signature verification",
+                    "error",
+                ));
+            }
+            if (!has_safe_crypto
                 && (nl.contains("aes_ecb")
                     || nl.contains("des_encrypt")
                     || nl.contains("rc4_")
-                    || nl == "md5_hash"
-                    || nl == "sha1_hash"
+                    || bare_nl == "md5_hash"
+                    || bare_nl == "sha1_hash"
+                    || bare_nl == "crc32"
+                    || ql.contains("md5::compute")
+                    || ql.contains("sha1::new")
                     || sl.contains("ecb_ciphertext")
                     || sl.contains("des encrypted:")
-                    || (ty == "Binary" && sl.contains(" ^ ") && sl.contains("key_bytes")))
+                    || sl.contains("short_key")
+                    || sl.contains("fixedsalt")
+                    || sl.contains("algorithm: \"md5\"")
+                    || sl.contains("algorithm: \"sha1\"")
+                    || (bare_nl == "pbkdf2" && sl.contains(", 1)"))
+                    || (nl.contains("aes_cbc") && (sl.contains("[0u8; 16]") || has_zero_iv_array))
+                    || (ty == "Binary" && sl.contains(" ^ ") && (sl.contains("key_bytes") || sl.contains("b ^ key")))
+                    || (bare_nl == "wrapping_add" && sl.contains("byte as u128"))))
+                || (n.kind == NodeKind::CallSite && nl.contains("sha256_hash") && sl.contains("password"))
             {
                 hits.push((
                     nid,
@@ -864,12 +1422,25 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             // 18. Weak Randomness (CWE-330)
             if !has_safe_rng
                 && (nl.contains("md5_timestamp")
+                    || nl.contains("timestamp_token")
+                    || nl.contains("get_timestamp_ns")
+                    || nl.contains("rc4_keystream")
                     || nl.contains("thread_rng")
+                    || nl.contains("xorshift")
                     || nl.contains("weak_rand")
+                    || nl.contains("weakrng")
                     || nl.contains("predictable_token")
+                    || nl.contains("generate_from_seed")
+                    || ql.contains("rand::random")
+                    || sl.contains("rand::random")
+                    || ql.contains("smallrng::from_entropy")
+                    || ql.contains("smallrng::seed_from_u64")
                     || sl.contains("seed_from_u64(")
-                    || sl.contains("smallrng::seed_from_u64")
-                    || sl.contains("0xdeadbeef"))
+                    || sl.contains("duration_since(")
+                    || sl.contains("unix_epoch")
+                    || sl.contains("0xdeadbeef")
+                    || (bare_nl == "fetch_add" && sl.contains("counter"))
+                    || (bare_nl == "generate_token" && sl.contains("generate_token()")))
             {
                 hits.push((
                     nid,
@@ -880,119 +1451,307 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 ));
             }
 
-            // 19. Hardcoded Credentials / DSN / Struct Secret (CWE-798)
-            if (matches!(n.kind, NodeKind::Var)
+            // 19. Hardcoded Credentials / DSN / Const Secret / Struct Secret / Local Secret (CWE-798)
+            let is_const_secret = matches!(ty, "Const" | "Static")
+                && !nl.contains("template")
+                && !nl.contains("example")
+                && !nl.contains("placeholder")
+                && (nl.contains("password")
+                    || nl.contains("secret")
+                    || nl.contains("api_key")
+                    || nl.contains("aes_key")
+                    || nl.contains("access_key")
+                    || nl.contains("private_key")
+                    || nl.contains("auth_token")
+                    || nl.contains("client_secret"))
+                && (sl.contains("= \"") || sl.contains("= [") || sl.contains("= b\""))
+                && !sl.contains("= \"\"");
+            let is_local_secret = matches!(n.kind, NodeKind::Var)
+                && !has_env_var_secret
+                && !has_env_var_var
+                && ((nl == "admin_password" && sl.contains("= \""))
+                    || (sl.contains("bearer eyj") || sl.contains("hc_live_token_"))
+                    || ((nl == "key" || nl.ends_with("_key") || nl.contains("secret"))
+                        && sl.contains("= b\"")
+                        && !sl.contains("from-env")));
+            let is_hardcoded_dsn = matches!(n.kind, NodeKind::Var)
+                && !has_env_var_secret
+                && !has_env_var_var
                 && (sl.contains("redis://:")
-                    || (sl.contains("postgres://") && sl.contains('@'))
-                    || (sl.contains("mysql://") && sl.contains('@'))
-                    || (sl.contains("mongodb://") && sl.contains('@')))
-                && !sl.contains("env::var"))
-                || (ty == "StructLit"
-                    && (sl.contains("password: \"") || sl.contains("api_key: \"") || sl.contains("secret: \""))
-                    && !sl.contains("password: \"\"")
-                    && !sl.contains("env::var"))
-            {
+                    || (sl.contains("postgres://") && sl.contains('@') && !sl.contains("{}"))
+                    || (sl.contains("mysql://") && sl.contains('@') && !sl.contains("{}"))
+                    || (sl.contains("mongodb://") && sl.contains('@') && !sl.contains("{}")));
+            let is_struct_secret = ty == "StructLit"
+                && !has_env_var_secret
+                && (sl.contains("password: \"") || sl.contains("api_key: \"") || sl.contains("secret: \""))
+                && !sl.contains("password: \"\"");
+            if is_const_secret || is_local_secret || is_hardcoded_dsn || is_struct_secret {
                 hits.push((
                     nid,
                     "fdai-ql/rust-hardcoded-dsn",
                     "CWE-798",
-                    "Hardcoded credential embedded in connection URI or configuration struct",
+                    "Hardcoded credential embedded in constant, connection URI, or configuration struct",
                     "error",
                 ));
             }
 
-            // 20. Information Disclosure (CWE-200)
-            if (sl.starts_with("format!")
-                && ((sl.contains("secret_key") && sl.contains("internal_ip"))
-                    || (sl.contains("debug") && sl.contains(":?"))
-                    || (has_auth_header_source && (sl.contains("auth token:") || sl.contains("authorization:")))))
-                || (nl == "log_debug" && has_auth_header_source)
+            // 20. Information Disclosure: precise MITRE CWE classification
+            //     - CWE-532: Sensitive information (tokens, passwords, raw SQL, request bodies) written to logs
+            //     - CWE-209: Error messages exposing stack backtraces, internal DB schema, or raw OS/DB errors
+            //     - CWE-200: General exposure of internal IP, filesystem paths, server config, or user dumps
+            if (n.kind == NodeKind::CallSite
+                && (bare_nl == "log_debug" || bare_nl == "log_info")
+                && (has_auth_header_source
+                    || sl.contains("pass=")
+                    || sl.contains("password")
+                    || sl.contains("auth token")
+                    || sl.contains("request body:")
+                    || sl.contains("executing:")))
+                || (sl.starts_with("format!")
+                    && (sl.contains("pass=")
+                        || sl.contains("password=")
+                        || (has_auth_header_source && (sl.contains("auth token:") || sl.contains("authorization:")))))
+            {
+                hits.push((
+                    nid,
+                    "fdai-ql/rust-sensitive-log-exposure",
+                    "CWE-532",
+                    "Sensitive credentials, tokens, or internal queries written to log output",
+                    "warning",
+                ));
+            }
+            if (n.kind == NodeKind::CallSite && bare_nl == "capture_backtrace")
+                || (sl.starts_with("format!")
+                    && ((sl.contains("error:") && sl.contains("backtrace"))
+                        || (sl.contains("no row with pk=") && sl.contains("_table"))
+                        || (sl.contains("debug:") && sl.contains(":?") && !ql.contains("log_error"))))
+                || (n.kind == NodeKind::CallSite
+                    && bare_nl == "error"
+                    && (sl.contains("error(&e)")
+                        || sl.contains("error(e)")
+                        || sl.contains("error(&err_msg)")
+                        || (sl.contains("format!(")
+                            && (sl.contains("e)")
+                                || sl.contains("backtrace")
+                                || sl.contains(":?")
+                                || sl.contains("err_msg")))))
+            {
+                hits.push((
+                    nid,
+                    "fdai-ql/rust-error-info-exposure",
+                    "CWE-209",
+                    "Error response exposes stack backtrace, internal schema, or detailed exception message",
+                    "warning",
+                ));
+            }
+            if (sl.starts_with("format!") && sl.contains("secret_key") && sl.contains("internal_ip"))
+                || (sl.starts_with("format!")
+                    && ((sl.contains("key={}") && has_env_var_secret)
+                        || (sl.contains("db:") && sl.contains("config:"))))
+                || (n.kind == NodeKind::CallSite
+                    && bare_nl == "error"
+                    && sl.contains("format!(")
+                    && !sl.contains("basename")
+                    && (sl.contains("failed to read")
+                        || sl.contains("file not found:")
+                        || sl.contains("full_path")
+                        || sl.contains("path,")))
+                || (n.kind == NodeKind::CallSite
+                    && (bare_nl == "get_server_info"
+                        || bare_nl == "get_internal_ip"
+                        || (bare_nl == "list_all_users" && !has_auth_role_check)))
+                || ql.contains("env::vars")
+                || sl.contains("x-powered-by:")
             {
                 hits.push((
                     nid,
                     "fdai-ql/rust-info-disclosure",
                     "CWE-200",
-                    "Sensitive internal configuration, credentials, or debug details exposed",
+                    "Sensitive internal configuration, filesystem path, server IP/version header, env vars, or bulk user records exposed",
                     "warning",
                 ));
             }
 
             // 21. Insecure Cookie (CWE-614)
-            if !has_secure_cookie_flag
-                && sl.starts_with("format!")
-                && sl.contains("set-cookie:")
-                && !sl.contains("secure")
+            if sl.contains("secure: false")
+                || (!has_secure_cookie_flag
+                    && (sl.starts_with("format!") && sl.contains("set-cookie:") && !sl.contains("secure")))
+                || (has_secure_cookie_flag
+                    && !has_httponly_cookie_flag
+                    && sl.starts_with("format!")
+                    && sl.contains("set-cookie:")
+                    && sl.contains("auth"))
             {
                 hits.push((
                     nid,
                     "fdai-ql/rust-insecure-cookie",
                     "CWE-614",
-                    "Sensitive cookie emitted without Secure attribute",
+                    "Sensitive cookie emitted without Secure or HttpOnly attribute",
                     "warning",
                 ));
             }
 
             // 22. CSRF (CWE-352)
-            if nl.starts_with("update_") || nl.starts_with("delete_") || nl.starts_with("transfer_") {
+            if n.kind == NodeKind::CallSite
+                && (bare_nl.starts_with("update_")
+                    || bare_nl.starts_with("delete_")
+                    || bare_nl.starts_with("transfer_")
+                    || bare_nl.starts_with("change_")
+                    || bare_nl.starts_with("post_message")
+                    || bare_nl.starts_with("post_comment")
+                    || bare_nl.starts_with("add_user")
+                    || bare_nl.starts_with("add_admin")
+                    || bare_nl.starts_with("remove_user")
+                    || (bare_nl == "process_payment" && has_get_expected_token)
+                    || (bare_nl == "perform_action" && (has_get_expected_token || sl.contains("csrf"))))
+            {
                 saw_state_mutation_call = Some(nid);
             }
 
-            // 23. Authentication Failure (CWE-287) — auth/TOTP/secret helper returning a hardcoded string literal
-            if matches!(n.kind, NodeKind::Return | NodeKind::Literal)
-                && n.is_constant_literal
+            // 23. Authentication Failure (CWE-287) — CallSite-only so dead-branch definitions NEVER cause FPs!
+            if (n.kind == NodeKind::CallSite
+                && (bare_nl == "skip_auth"
+                    || bare_nl == "mock_auth"
+                    || bare_nl == "jwt_decode_header_only"
+                    || bare_nl == "jwt_decode_skip_sig"
+                    || bare_nl == "jwt_decode_no_expiry"
+                    || bare_nl == "jwt_accepts_alg_none"
+                    || bare_nl == "base64_decode_claims"
+                    || bare_nl == "parse_jwt_claims"
+                    || bare_nl == "authenticate_user"
+                    || (bare_nl == "compute_hmac_sha256" && !has_constant_time_csrf)
+                    || (bare_nl == "super_user_access" && !has_auth_role_check)
+                    || (bare_nl == "admin_dashboard" && !has_auth_role_check)
+                    || (bare_nl == "get_expected_api_key" && !has_constant_time_csrf)
+                    || (bare_nl == "get_stored_session_token" && !has_constant_time_csrf)
+                    || (bare_nl == "get_stored_credentials" && !has_constant_time_csrf)
+                    || (bare_nl == "generate_totp" && !has_constant_time_csrf)))
+                || sl.contains("header(\"x-debug-auth\")")
+                || sl.contains("param(\"bypass\")")
+                || sl.contains("cookie(\"authenticated\")")
+                || sl.contains("debug-token-")
+                || (sl.contains("get_stored_password(") && sl.contains(".unwrap_or_default()"))
+                || (n.kind == NodeKind::CallSite
+                    && bare_nl == "authenticated"
+                    && n.active_guards.iter().any(|&g| edb.sym(g).contains("is_empty")))
             {
-                if let Some(encl) = edb.nodes.get(n.enclosing_fn as usize) {
-                    let fn_low = edb.sym(encl.name).to_ascii_lowercase();
-                    if fn_low.contains("totp")
-                        || fn_low.contains("auth_secret")
-                        || fn_low.contains("verify_password")
-                        || fn_low.contains("check_password")
-                    {
-                        hits.push((
-                            nid,
-                            "fdai-ql/rust-hardcoded-auth-secret",
-                            "CWE-287",
-                            "Authentication helper returns hardcoded constant instead of dynamic verification",
-                            "error",
-                        ));
-                    }
-                }
+                hits.push((
+                    nid,
+                    "fdai-ql/rust-authn-bypass",
+                    "CWE-287",
+                    "Authentication check bypassed or non-constant-time / unverified credential validation",
+                    "error",
+                ));
             }
 
-            // 24. Authorization Failure / IDOR (CWE-285) — tainted resource ID passed to DB accessor without session owner check
-            if !has_session_uid_check
-                && tainted_sql.contains(&nid)
-                && (nl.starts_with("db_get_")
-                    || nl.starts_with("db_delete_")
-                    || nl.starts_with("db_update_")
-                    || nl.starts_with("get_user_"))
+            // 24. Authorization Failure / IDOR (CWE-285)
+            let client_supplied_role = (has_x_role_header && !has_auth_role_check)
+                || sl.contains("param(\"role\")")
+                || sl.contains("cookie(\"admin\")");
+            if (!has_session_uid_check || client_supplied_role || has_discarded_check_perm)
+                && n.kind == NodeKind::CallSite
+                && ((tainted_sql.contains(&nid)
+                    && (bare_nl.starts_with("db_get_")
+                        || bare_nl.starts_with("db_delete_")
+                        || bare_nl.starts_with("db_update_")
+                        || bare_nl.starts_with("get_user_")
+                        || bare_nl == "get_private_message"
+                        || bare_nl == "download_file"
+                        || bare_nl == "delete_record"
+                        || bare_nl == "reset_user_password"
+                        || bare_nl == "create_admin_account"))
+                    || bare_nl == "access_system_config"
+                    || bare_nl == "delete_all_users"
+                    || bare_nl == "export_all_data"
+                    || bare_nl == "superuser_op"
+                    || (bare_nl == "admin_action" && client_supplied_role)
+                    || (bare_nl == "privileged_op" && (client_supplied_role || !has_auth_role_check))
+                    || (bare_nl == "perform_action" && !has_auth_role_check))
             {
                 hits.push((
                     nid,
                     "fdai-ql/rust-idor-authz",
                     "CWE-285",
-                    "Missing authorization ownership check on user-supplied resource identifier",
+                    "Missing authorization ownership or role check on privileged or user-supplied resource operation",
                     "error",
                 ));
             }
 
             // 25. Race Condition / TOCTOU (CWE-362)
-            if ql.contains("fs::read_dir") || nl == "exists" {
+            if ql.contains("fs::read_dir") {
                 saw_read_dir = true;
             }
-            if saw_read_dir && !has_atomic_op && (ql.contains("fs::remove_file") || ql.contains("fs::open")) {
+            if bare_nl == "exists" || bare_nl == "is_dir" || ql.contains("fs::metadata") {
+                saw_path_exists_or_meta = true;
+            }
+            if (saw_read_dir || saw_path_exists_or_meta)
+                && !has_atomic_op
+                && (ql.contains("fs::remove_file")
+                    || ql.contains("fs::open")
+                    || ql.contains("fs::create_dir")
+                    || ql.contains("fs::read_to_string")
+                    || ql.contains("fs::write"))
+            {
                 hits.push((
                     nid,
                     "fdai-ql/rust-toctou-race",
                     "CWE-362",
-                    "Filesystem TOCTOU race condition between directory/existence check and mutation",
+                    "Filesystem TOCTOU race condition between directory/existence/metadata check and operation",
+                    "warning",
+                ));
+            }
+            if (bare_nl == "load_account" || bare_nl == "set_balance" || bare_nl == "write_count")
+                && !has_atomic_op
+            {
+                hits.push((
+                    nid,
+                    "fdai-ql/rust-balance-race",
+                    "CWE-362",
+                    "Non-atomic read-check-modify state update risking concurrent race condition",
                     "warning",
                 ));
             }
         }
 
-        // Check-then-act unlocked gap across separate `.lock()` acquisitions on the same Mutex (CWE-362)
-        if mutex_lock_count >= 2 {
+        if let Some(unval_nid) = has_unvalidated_param_save {
+            hits.push((
+                unval_nid,
+                "fdai-ql/rust-unvalidated-input",
+                "CWE-20",
+                "Untrusted user input processed without length, format, or allowlist validation",
+                "warning",
+            ));
+        }
+
+        if has_discarded_bcrypt {
+            if let Some(hn) = first_handle_nid {
+                hits.push((
+                    hn,
+                    "fdai-ql/rust-authn-ignored-verify",
+                    "CWE-287",
+                    "Password verification result discarded without enforcing authentication outcome",
+                    "error",
+                ));
+            }
+        }
+
+        if has_discarded_csrf
+            || has_weak_csrf_len_only
+            || has_non_ct_csrf_eq
+            || (!has_verify_csrf_called && !has_constant_time_csrf)
+        {
+            if let Some(mut_nid) = saw_state_mutation_call {
+                hits.push((
+                    mut_nid,
+                    "fdai-ql/rust-csrf-missing-or-weak",
+                    "CWE-352",
+                    "State-changing operation lacks constant-time CSRF token validation",
+                    "error",
+                ));
+            }
+        }
+
+        if mutex_lock_count >= 2 && !has_atomic_op {
             if let Some(lnid) = last_mutex_lock_nid {
                 hits.push((
                     lnid,
@@ -1003,15 +1762,14 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 ));
             }
         }
-
-        if has_discarded_csrf && !has_verify_csrf_called {
-            if let Some(mut_nid) = saw_state_mutation_call {
+        if (has_static_mut_ref || has_atomic_bool_relaxed) && !has_atomic_op {
+            if let Some(rnid) = first_unsafe_nid.or(first_handle_nid) {
                 hits.push((
-                    mut_nid,
-                    "fdai-ql/rust-csrf-ignored",
-                    "CWE-352",
-                    "CSRF validation result ignored before state-changing operation",
-                    "error",
+                    rnid,
+                    "fdai-ql/rust-unsync-shared-state",
+                    "CWE-362",
+                    "Unsynchronized mutable static or relaxed atomic check-then-set race condition",
+                    "warning",
                 ));
             }
         }

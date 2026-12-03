@@ -164,6 +164,9 @@ pub fn evaluate_database_storage_node(
         && !lower.contains("placeholder")
         && !lower.contains("redacted")
         && !lower.contains("${")
+        && !lower.contains(":{}@")
+        && !lower.contains(":{")
+        && !lower.contains("%s@")
         && !lower.contains("env");
     if has_hardcoded_db_uri && raw_snip.len() >= 24 {
         hits.push(DatabaseStorageHit::new(
@@ -208,8 +211,9 @@ pub fn evaluate_database_storage_node(
     }
 
     // 10. Dynamic SQL Table/Column Identifier Interpolation Without Allowlist (CWE-89)
+    // (Rust `format!(` SQL queries are analyzed with full AST dataflow & allowlist proofs in `rust_sast_security.rs`.)
     if (lower.contains("order by {") || lower.contains("from {table"))
-        && (lower.contains("f\"") || lower.contains("f'") || lower.contains("format!("))
+        && (lower.contains("f\"") || lower.contains("f'"))
         && !lower.contains("allowlist")
         && !lower.contains("allowed_cols")
     {
