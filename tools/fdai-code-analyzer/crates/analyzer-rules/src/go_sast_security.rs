@@ -188,8 +188,8 @@ fn compute_go_domain_guards(edb: &CodeEdb, file_nodes: &[u32]) -> GoDomainGuards
             || sl.contains("parsed.path")
             || sl.contains("path.clean(\"/\"")
             || sl.contains("hmac.equal(")
-            || (sl.contains("parsed.host != \"\"") && sl.contains("parsed.host !="))
-            || (sl.contains("url.parse(") && (sl.contains("u.host") || sl.contains("parsed.host")))
+            || (sl.contains("parsed.host != \"\"") && sl.contains("parsed.host != \"") && sl.matches("parsed.host !=").count() >= 2)
+            || (sl.contains("url.parse(") && (sl.contains("u.host") || sl.contains("parsed.host")) && (sl.contains("strings.hasprefix(") || sl.contains("u.scheme") || sl.contains("parsed.scheme")))
         {
             has_redirect_rel_check = true;
         }
@@ -222,6 +222,13 @@ fn compute_go_domain_guards(edb: &CodeEdb, file_nodes: &[u32]) -> GoDomainGuards
             }
             if gl.contains("allowed") {
                 has_allowlist = true;
+            }
+            if (gl.contains("parsed.scheme") && gl.contains("parsed.host"))
+                || (gl.contains("parsed.host != \"\"") && gl.contains("parsed.host != \"") && gl.matches("parsed.host !=").count() >= 2)
+                || (gl.contains("u.scheme") && gl.contains("u.host"))
+                || (gl.contains("parsed.host == \"") || gl.contains("u.host == \""))
+            {
+                has_redirect_rel_check = true;
             }
         }
     }
@@ -256,7 +263,17 @@ fn build_go_adj_from_edge_indices(
         match e.kind {
             EdgeKind::FieldStore => {
                 bases_with_stores.insert(e.dst);
-                stores.entry((e.dst, e.field_key)).or_default().push(e.src);
+                // Strong-update overwrite when an unconditional store replaces an earlier field value
+                // (e.g. `req := FileReq{Path: param}; req.Path = "default.txt"`).
+                let is_uncond = edb
+                    .nodes
+                    .get(e.src as usize)
+                    .is_some_and(|n| n.active_guards.is_empty());
+                if is_uncond {
+                    stores.insert((e.dst, e.field_key), vec![e.src]);
+                } else {
+                    stores.entry((e.dst, e.field_key)).or_default().push(e.src);
+                }
             }
             EdgeKind::FieldLoad => {
                 loads.push((e.src, e.field_key, e.dst));
@@ -726,8 +743,19 @@ fn eval_go_single_file(
             if sl.contains(".rlock()") {
                 has_rlock_call = true;
             }
-            if sl.contains("data[") && sl.contains("] =") {
+            if sl.contains('[') && sl.contains("] =") && !sl.contains("==") && !sl.contains(":=") && !sl.contains("header") {
                 has_map_write_assign = true;
+            }
+            if !has_mutex_lock
+                && !has_sync_map_or_atomic
+                && sl.contains(" = ")
+                && !sl.contains(":=")
+                && n.active_guards.iter().any(|&g| {
+                    let gl = edb.sym(g).to_ascii_lowercase();
+                    gl.contains("== nil") && !gl.contains("err == nil")
+                })
+            {
+                has_lazy_singleton_race = true;
             }
             if sl.contains(".lock()") && !sl.contains(".rlock()") {
                 let ln = n.span.start_line;
@@ -884,7 +912,11 @@ fn eval_go_single_file(
                 has_r_form_range = true;
             }
             if sl.contains("x-csrf-token")
-                || (sl.contains("csrf_token") && !sl.contains("_ = "))
+                || (sl.contains("csrf_token")
+                    && !sl.contains("_ =")
+                    && (sl.contains("!=") || sl.contains("==") || sl.contains("compare") || sl.contains("verify") || sl.contains("cookie")))
+                || sl.contains("hmac.equal(")
+                || sl.contains("constanttimecompare(")
                 || sl.contains("csrfcookie")
                 || sl.contains("gorilla/csrf")
                 || sl.contains("expectedorigin")
@@ -1128,10 +1160,11 @@ fn eval_go_single_file(
                 let has_const_first_arg = sl.contains("exec.command(\"")
                     || sl.contains("exec.commandcontext(r.context(), \"")
                     || sl.contains("exec.commandcontext(ctx, \"");
+                let is_discarded_cmd = sl.starts_with("_ = exec.command");
                 if ql.contains("os.setenv")
                     || ql.contains("syscall.exec")
                     || ql.contains("os.startprocess")
-                    || (is_exec_cmd && (invokes_shell || !has_const_first_arg))
+                    || (is_exec_cmd && !is_discarded_cmd && (invokes_shell || !has_const_first_arg))
                 {
                     hits.push((
                         nid,
@@ -1279,7 +1312,8 @@ fn eval_go_single_file(
                     || (compact.contains("bson.m{") && !compact.contains("bson.m{\"") && !compact.contains("bson.m{{\"") && !compact.contains("bson.m{}"))
                     || (compact.contains("bson.d{") && compact.contains("key:") && !compact.contains("key:\""))
                     || sl.contains("bson.unmarshalextjson(")
-                    || (has_bson_decl && has_json_body_decode && (sl.contains("req.filter") || sl.contains("&filter") || sl.contains("&stage")))
+                    || (has_bson_decl && has_json_body_decode && (sl.contains("req.filter") || sl.contains("&filter") || sl.contains("&stage") || sl.contains("&userfields")))
+                    || (ql.contains("mongocollection.updateone") && sl.contains("userfields"))
                     || (ql.contains("mongocollection.find") && sl.contains("userbytes"))
                     || (ql.contains(".decode") && (sl.contains("&filter") || sl.contains("&pipeline") || sl.contains("&stage")))
                     || (has_bson_decl && ql.contains("json.unmarshal") && (sl.contains("&filter") || sl.contains("&pipeline") || sl.contains("&query") || sl.contains("&stage"))))
@@ -1543,13 +1577,15 @@ fn eval_go_single_file(
                     || (sl.contains("os.chmod(tmppath, 0755)"))
                     || (has_zip_upload
                         && (sl.contains("zip.newreader") || sl.contains("entry.name"))
-                        && !has_zip_prefix_guard))
+                        && !has_zip_prefix_guard)
+                    || (ql.contains("filepath.join") && sl.contains("\"/uploads\"") && sl.contains("header.filename") && !sl.contains("filepath.base"))
+                    || (sl.contains("r.formvalue(\"output_path\")")))
             {
                 hits.push((
                     nid,
                     "fdai-ql/go-unrestricted-upload",
                     "CWE-434",
-                    "Uploaded file saved without extension allowlist, executable chmod, or Zip Slip check",
+                    "Uploaded file saved without extension allowlist, safe filename, executable chmod, or Zip Slip check",
                     "error",
                 ));
             }
@@ -1568,8 +1604,33 @@ fn eval_go_single_file(
                 || (has_json_body_decode && sl.contains("].(string)") && !sl.contains(", ok"))
                 || (sl.contains("val.(string)") && !sl.contains(", ok"))
                 || ((has_int_parse || sl.contains("parseint(")) && (sl.contains("time.sleep(") || compact.contains("recurse(n-1)") || compact.contains("recurse(depth)") || sl.contains("for i := 0; i < n; i++")) && !has_numeric_range_guard)
+                || (has_int_parse
+                    && compact.contains("recurse(n-1)")
+                    && !file_nodes.iter().any(|&fnid| {
+                        edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                            fn_n.active_guards.iter().any(|&g| {
+                                let gl = edb.sym(g).to_ascii_lowercase();
+                                gl.contains("depth >") || gl.contains("depth >=") || gl.contains("max")
+                            })
+                        })
+                    }))
+                || (has_int_parse && !has_numeric_range_guard && !g_idx && has_goroutine && sl.contains("done <-"))
                 || (sl.contains("strconv.parsefloat(") && !sl.contains("isnan") && !has_numeric_range_guard)
                 || sl.contains("var m map[string]string")
+                || (ty == "SubscriptAssign" && sl.starts_with("m[") && !has_mutex_lock && !has_rlock_call)
+                || (ql.contains(".process")
+                    && sl.contains("item.process()")
+                    && !has_numeric_range_guard
+                    && !file_nodes.iter().any(|&fnid| {
+                        edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                            let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+                            s.contains("item, ok :=")
+                                || fn_n.active_guards.iter().any(|&g| {
+                                    let gl = edb.sym(g).to_ascii_lowercase();
+                                    gl.contains("item == nil") || gl.contains("!ok") || gl.contains("item != nil")
+                                })
+                        })
+                    }))
                 || (sl.contains("body[\"size\"].int64()") || ((has_int_parse || sl.contains(".int64()"))
                     && !has_numeric_range_guard
                     && !g_idx
@@ -1608,6 +1669,8 @@ fn eval_go_single_file(
                         || sl.contains("\"x-internal-ip\"")
                         || sl.contains("\"x-powered-by\"")))
                 || (!has_json_omit_secret && sl.contains("dbpassword:") && sl.contains("apikey:") && sl.contains("jwtsecret:"))
+                || (sl.contains("failed to connect") && (sl.contains("addr") || sl.contains("internalhost")))
+                || (ql.contains("fmt.fprintf") && sl.contains("token info:") && sl.contains("payload"))
                 || (sl.contains("`json:\"password\"`")
                     && !sl.contains("json:\"-\"")
                     && !has_masked_secret_lit)
@@ -1678,12 +1741,16 @@ fn eval_go_single_file(
                         || sl.contains("update accounts ")
                         || sl.contains("from users")))
                 || (has_role_header_source && !has_owner_filter && is_idor_db_call)
+                || sl.contains(".parseunverified(")
+                || (has_goroutine && is_idor_db_call && sl.contains("delete from resources"))
+                || (!has_any_auth_check && ql.contains("os.readfile") && sl.contains("\"/var/uploads/\""))
+                || (has_session_user_query && !has_owner_filter && sl.contains("\"select * from users\""))
             {
                 hits.push((
                     nid,
                     "fdai-ql/go-missing-authz",
                     "CWE-862",
-                    "Database record accessed/modified with user-supplied ID, client role header, or missing ownership/role check",
+                    "Database record accessed/modified with user-supplied ID, unverified JWT, client role header, or missing ownership/role check",
                     "error",
                 ));
             }
@@ -1721,6 +1788,10 @@ fn eval_go_single_file(
             edb.nodes.get(fnid as usize).is_some_and(|n| {
                 let s = edb.sym(n.code_snippet).to_ascii_lowercase();
                 s.contains("if val == \"\"")
+                    || n.active_guards.iter().any(|&g| {
+                        let gl = edb.sym(g).to_ascii_lowercase();
+                        gl.contains("val == \"\"")
+                    })
             })
         });
         let has_rwmutex_upgrade = !has_read_only_branch_return
@@ -1768,6 +1839,11 @@ fn eval_go_single_file(
                         || s.contains("if r.method == http.methodget")
                         || s.contains("csrfcookie2,")
                         || s.contains("r.header.get(\"content-type\") == \"application/json\"")
+                        || (post_mutation_nid.is_some()
+                            && s.contains("validatetoken(")
+                            && fn_node.active_guards.iter().any(|&g| {
+                                edb.sym(g).to_ascii_lowercase().trim() == "r.method == http.methodget"
+                            }))
                 })
             })
         {

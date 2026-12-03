@@ -1888,11 +1888,12 @@ impl<'a> TsWalker<'a> {
             let val_id = rhs_node.and_then(|r| self.eval_expr(r));
             let key_id = key_node.and_then(|k| self.eval_expr(k));
 
-            // Emit an explicit Expr node for prototype-pollution keys (`__proto__`, `constructor`, `prototype`)
-            // AND for C/C++ array subscript writes (`buffer[data] = 1`, `data[i] = source[i]`) so bounds/taint
-            // rules observe stack/heap subscript mutations with their active guards intact!
+            // Emit an explicit Expr node for prototype-pollution keys (`__proto__`, `constructor`, `prototype`),
+            // C/C++ array subscript writes, AND Go map/slice subscript writes (`cache[key] = val`, `m[k] = v`)
+            // so bounds, nil-map, and RLock-write race rules observe subscript mutations with active guards!
             if matches!(clean_key.as_str(), "__proto__" | "prototype" | "constructor")
                 || self.lang == Language::CCpp
+                || self.lang == Language::Go
             {
                 let expr_id = self.edb.add_node(
                     NodeKind::Expr,
@@ -2157,7 +2158,7 @@ impl<'a> TsWalker<'a> {
         }
 
         match kind {
-            "if_statement" => {
+            "if_statement" | "if_expression" => {
                 // Evaluate Go / C++ `if init; cond { ... }` initializer statement BEFORE condition/branches
                 // so `if err := ParseJSONBody(r, &req); err != nil` and `if err := Decode(&in); ...` are NEVER dropped!
                 if let Some(init_node) = node.child_by_field_name("initializer") {
@@ -2661,6 +2662,23 @@ impl<'a> TsWalker<'a> {
                         );
                         self.var_env.insert(vname.to_owned(), vid);
                     }
+                }
+                self.walk_children(node);
+            }
+            "inc_statement" | "dec_statement" if self.lang == Language::Go => {
+                // Go `visits[page]++` / `counter++`: emit explicit Expr node for unsynchronized map/var mutation checks
+                let inc_id = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "go_inc_dec",
+                    &format!("{}::inc_dec", self.path),
+                    "SubscriptInc",
+                    self.current_fn_node,
+                    span,
+                    bounded_node_snippet(text),
+                );
+                if let Some(n) = self.edb.nodes.get_mut(inc_id as usize) {
+                    n.active_guards = self.guard_stack.clone();
                 }
                 self.walk_children(node);
             }
