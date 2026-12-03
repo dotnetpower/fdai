@@ -1650,6 +1650,23 @@ impl<'a> TsWalker<'a> {
                         }
                     }
                 }
+                // For Go, always preserve intra-file `arg -> call_edb_id` DefUse edges even when the callee is
+                // resolved interprocedurally to another file/helper, so `go_sast_security.rs` package summaries
+                // and helper return-value propagators (`Transform(id)`, `BuildQuery(...)`, `BuildPath(...)`) see
+                // tainted arguments on the call site itself.
+                if self.lang == Language::Go {
+                    for &aid in &arg_nodes {
+                        self.edb.add_edge(
+                            aid,
+                            call_edb_id,
+                            EdgeKind::DefUse,
+                            "",
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
                 self.pending_calls.push(TsPendingCall {
                     call_node_id: call_edb_id,
                     call_site_id: cs_id,
@@ -1786,10 +1803,11 @@ impl<'a> TsWalker<'a> {
             }
         });
 
-        // Go multi-LHS/RHS (`a, b, err := expr` or `session.Values["k"] = v` wrapped in `expression_list`)
+        // Go multi-LHS/RHS (`a, b, err := expr`, `_ = f(x)`, or `session.Values["k"] = v` wrapped in `expression_list`)
         if lhs_node.kind() == "expression_list" {
             let rhs_is_list = rhs_node.is_some_and(|r| r.kind() == "expression_list");
             let lhs_count = lhs_node.named_child_count();
+            let mut bound_any = false;
             for i in 0..lhs_count {
                 let Some(lc) = lhs_node.named_child(i) else {
                     continue;
@@ -1797,12 +1815,26 @@ impl<'a> TsWalker<'a> {
                 if node_text(lc, self.src).trim() == "_" {
                     continue;
                 }
+                bound_any = true;
                 let rc = if rhs_is_list {
                     rhs_node.and_then(|r| r.named_child(i).or_else(|| r.named_child(0)))
                 } else {
                     rhs_node
                 };
                 self.bind_var(lc, rc, full_text, span);
+            }
+            // Never drop RHS side-effects/sinks when every LHS target is `_` (e.g., `_ = DB.Exec(q)`, `_, _ = fmt.Fprintf(w, ...)`)!
+            if !bound_any {
+                if let Some(rn) = rhs_node {
+                    if rhs_is_list {
+                        let mut cur = rn.walk();
+                        for rc in rn.named_children(&mut cur) {
+                            let _ = self.eval_expr(rc);
+                        }
+                    } else {
+                        let _ = self.eval_expr(rn);
+                    }
+                }
             }
             return;
         }
