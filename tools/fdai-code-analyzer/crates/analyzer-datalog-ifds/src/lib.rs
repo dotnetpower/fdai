@@ -19,10 +19,14 @@ pub use datalog::{
     DatalogRule, StratifyError, Term,
 };
 pub use ifds::{
-    run_ifds_taint_analysis, AccessPath, FunctionFlowSummary, IfdsAnalysisResult, IfdsQueryConfig,
-    IncrementalSummaryCache, MaterializedFlowPath, ProofDag, ProofNode,
+    run_ifds_taint_analysis, run_ifds_taint_analysis_with_fwd, AccessPath, FunctionFlowSummary,
+    IfdsAnalysisResult, IfdsQueryConfig, IncrementalSummaryCache, MaterializedFlowPath, ProofDag,
+    ProofNode,
 };
-pub use stage1_prune::{prune_forward_backward, Stage1PruneResult, Stage1PruneStats};
+pub use stage1_prune::{
+    compute_forward_reach, prune_forward_backward, prune_with_precomputed_forward,
+    Stage1PruneResult, Stage1PruneStats,
+};
 pub use wcoj::{leapfrog_intersect, projected_column_domain, SortedCursor};
 
 #[cfg(test)]

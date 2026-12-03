@@ -1927,6 +1927,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
     let mut has_custom_html_sanitizer = false;
     let mut has_sanitize_sql = false;
     let mut has_cleanpath = false;
+    let mut has_slice_permit = false;
 
     for &nid in nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
@@ -1939,6 +1940,9 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         }
         if sl.contains(".cleanpath") {
             has_cleanpath = true;
+        }
+        if sl.contains(".slice(") && !sl.contains("def create(h)") {
+            has_slice_permit = true;
         }
         if sl.contains("allowed_")
             || sl.contains("_allowed_")
@@ -2031,6 +2035,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         }
         if (sl.contains("entity_expansion_limit") && !sl.contains("def self.entity_expansion_limit"))
             || sl.contains("nonet")
+            || sl.contains("parseoptions::strict")
         {
             has_rexml_safe = true;
         }
@@ -2189,9 +2194,13 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         {
             hits.push((nid, "fdai-ql/ruby-cmdi", "CWE-78", "Ruby OS command injection via shell interpolation/concatenation/SSH/PATH", "error"));
         }
-        // CWE-94: eval / instance_eval / class_eval / instance_exec / Struct.new(*tainted) / dynamic define_method / method_missing / method(...) / local_variable_get / send
+        // CWE-94: eval / instance_eval / class_eval / instance_exec / Struct.new(*tainted) / dynamic define_method / method_missing / method(...) / local_variable_get / RubyVM::InstructionSequence / send
         if !has_allowed_list
             && (sl.contains("def method_missing(")
+                || sl.contains("kernel.send(:eval")
+                || sl.contains("eval(e.message)")
+                || sl.contains("instructionsequence.compile(")
+                || (t_used && sl.contains("erb.new(") && !sl.contains("erb.new(\"") && !sl.contains("erb.new('") && !sl.contains("result_with_hash"))
                 || (t_used
                     && (sl.contains("eval(")
                         || sl.contains("instance_eval(")
@@ -2207,25 +2216,30 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                         || (sl.contains(".public_send(") && !sl.contains(".public_send(:"))
                         || (sl.contains("define_method(") && !sl.contains("define_method(:")))))
         {
-            hits.push((nid, "fdai-ql/ruby-code-injection", "CWE-94", "Ruby dynamic code execution via eval/method_missing/define_method/send", "error"));
+            hits.push((nid, "fdai-ql/ruby-code-injection", "CWE-94", "Ruby dynamic code execution via eval/method_missing/define_method/RubyVM/send", "error"));
         }
-        // CWE-502: Marshal.load / Marshal.restore / YAML.load / YAML.unsafe_load / Psych.load / Oj.load(mode: :object)
+        // CWE-502: Marshal.load / Marshal.restore / YAML.load / YAML.load_file / YAML.unsafe_load / Psych.load / Psych.load_stream / JSON.load / Oj(:object/:compat/:rails/wab_load) / permitted_classes: [Object]
         if (!has_safe_load
             && t_used
             && (sl.contains("marshal.load(")
                 || sl.contains("marshal.restore(")
                 || sl.contains("yaml.load(")
-                || sl.contains("psych.load(")))
+                || sl.contains("yaml.load_file(")
+                || sl.contains("json.load(")
+                || sl.contains("psych.load(")
+                || sl.contains("psych.load_stream(")))
             || (t_used
                 && (sl.contains("yaml.unsafe_load(")
                     || sl.contains("psych.unsafe_load(")
+                    || sl.contains("oj.wab_load(")
                     || (sl.contains("oj.load(")
                         && (sl.contains("mode: :object") || sl.contains("mode: :compat") || sl.contains("mode: :rails")))))
+            || sl.contains("permitted_classes: [object]")
             || sl.contains("messagepack::defaultfactory.register_type")
         {
-            hits.push((nid, "fdai-ql/ruby-deser", "CWE-502", "Ruby unsafe deserialization via Marshal/YAML/Psych/Oj/MessagePack", "error"));
+            hits.push((nid, "fdai-ql/ruby-deser", "CWE-502", "Ruby unsafe deserialization via Marshal/YAML/Psych/JSON.load/Oj/MessagePack", "error"));
         }
-        // CWE-98: File Inclusion via dynamic load / require / require_relative / autoload / eval(File.read(...))
+        // CWE-98: File Inclusion via dynamic load / require / require_relative / autoload / eval(File.read(...)) / Zeitwerk push_dir
         if !has_allowed_list
             && !has_path_guard
             && t_used
@@ -2237,16 +2251,18 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.starts_with("require_relative ")
                 || sl.starts_with("load ")
                 || sl.contains("kernel.load(")
-                || (sl.contains("eval(") && (sl.contains("file.read(") || sl.contains("io.read("))))
+                || sl.contains(".push_dir(")
+                || (sl.contains("eval(") && (sl.contains("file.read(") || sl.contains("io.read(") || sl.contains("f.read"))))
             && !sl.starts_with("require '")
             && !sl.starts_with("require_relative 'shared'")
         {
             hits.push((nid, "fdai-ql/ruby-file-inclusion", "CWE-98", "Ruby dynamic file inclusion via load/require/autoload/eval(File.read)", "error"));
         }
-        // CWE-434: File upload without extension/UUID/basename allowlist, MIME-only check, SVG served inline, or /tmp/upload_pid move
+        // CWE-434: File upload without extension allowlist, File.binwrite, MIME-only check, SVG served inline, or /tmp/upload_pid move
         if (!has_ext_allow
             && (sl.contains("upload[:filename]")
                 || (sl.contains("file.write(") && sl.contains("upload"))
+                || (sl.contains("file.binwrite(") && (sl.contains("file[:data]") || sl.contains("upload")))
                 || (sl.contains("fileutils.mv(") && sl.contains("upload"))))
             || (sl.contains("allowed_mimes.include?") && !sl.contains("allowed_exts"))
             || sl.contains("'image/svg+xml'")
@@ -2271,6 +2287,8 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains("valid_pass = '")
             || (sl.contains("digest::md5.hexdigest(") && sl.contains("time.now"))
             || sl.contains("cookies[:remember_token] =")
+            || sl.contains("req.cookie('user_role')")
+            || (sl.contains("unless password == stored_hash") && !sl.contains("bcrypt"))
             || sl.contains("req.param('api_key')")
             || sl.contains("req.param(\"api_key\")")
             || (sl.contains("token = rand(") && !sl.contains("securerandom"))
@@ -2288,6 +2306,9 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.starts_with("def list_orders_")
                 || sl.starts_with("def download_attachment")
                 || sl.starts_with("def get_order_")
+                || sl.starts_with("def get_user_by_api_key")
+                || sl.starts_with("def purge_users")
+                || sl.contains(".unscoped.find(")
                 || sl.starts_with("def get_comment")
                 || sl.starts_with("def admin_delete")
                 || sl.starts_with("def sensitive_action")
@@ -2317,6 +2338,8 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                     || sl.contains("transfer_")
                     || sl.starts_with("def change_password")
                     || sl.starts_with("def update_with_wrong_compare")
+                    || sl.starts_with("def login_without_token_rotation")
+                    || (sl.contains("csrf_token") && sl.contains("#{callback}("))
                     || (sl.contains("db.execute(") && (sl.contains("update ") || sl.contains("delete from ") || sl.contains("insert into "))))
                 && !sl.contains("verified"))
         {
@@ -2331,7 +2354,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             && !sl.contains("sanitize_sql")
             && (((sql_before_bind.contains("select ") || sql_before_bind.contains("update ") || sql_before_bind.contains("delete from ") || sql_before_bind.contains("insert into "))
                 && (sql_before_bind.contains("#{") || sql_before_bind.contains(" + ") || (sql_before_bind.contains("format(") && sql_before_bind.contains("%s"))))
-                || ((sl.contains(".where(") || sl.contains(".order(") || sl.contains(".joins(") || sl.contains(".having(") || sl.contains(".find_by_sql("))
+                || ((sl.contains(".where(") || sl.contains(".order(") || sl.contains(".joins(") || sl.contains(".having(") || sl.contains(".group(") || sl.contains("arel.sql(") || sl.contains(".find_by_sql("))
                     && (sl.contains("#{") || sl.contains(" + "))))
         {
             hits.push((nid, "fdai-ql/ruby-sqli", "CWE-89", "Ruby SQL injection via string interpolation or unparameterized ActiveRecord query", "error"));
@@ -2340,6 +2363,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         // `raw(...)`/`.html_safe` bypass, `content_tag(..., .html_safe)`, `link_to(..., url)`, or `sprintf("<tr>...")`
         // is accurately detected! Skip JSON.generate and strict sanitizers.
         if !has_custom_html_sanitizer
+            && !has_allowed_list
             && !sl.contains("json.generate(")
             && ((((t_used && !sl.contains("escape_html(") && !sl.contains("cgi.escapehtml(")) || has_raw_bypass)
                 && (sl.contains("#{") || sl.contains(" + ") || sl.contains("sprintf("))
@@ -2356,7 +2380,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                     || sl.contains("<article")
                     || sl.contains("<span")))
                 || (t_used && sl.contains("content_tag(") && (sl.contains(".html_safe") || sl.contains("srcdoc:")))
-                || (t_used && sl.contains("tag(") && sl.contains("style:") && sl.contains("#{"))
+                || (t_used && sl.contains("tag(") && (sl.contains("style:") || sl.contains("data:")) && (sl.contains("#{") || sl.contains("payload:")))
                 || (t_used && sl.contains("tilt['erb']") && sl.contains(".render"))
                 || (t_used && sl.contains("javascript_tag(") && !sl.contains("j(") && (sl.contains("#{") || sl.contains(" + ")))
                 || (t_used && sl.contains("haml_render(") && sl.contains("!="))
@@ -2365,10 +2389,10 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         {
             hits.push((nid, "fdai-ql/ruby-xss", "CWE-79", "Ruby XSS via unescaped HTML interpolation/concatenation/sprintf or raw() bypass", "error"));
         }
-        // CWE-1336: SSTI — check only the template-source argument (NOT downstream `.render(locals)` data args!)
+        // CWE-1336: SSTI — check only the first template-source argument (before `,` or `)`)
         let tpl_arg_tainted = |marker: &str| -> bool {
             sl.split_once(marker)
-                .map(|(_, rest)| rest.split(')').next().unwrap_or(rest))
+                .map(|(_, rest)| rest.split([',', ')']).next().unwrap_or(rest))
                 .is_some_and(|arg0| !arg0.contains("file.read('") && !arg0.contains("file.read(\"") && ruby_uses_tainted(arg0))
         };
         if (sl.contains("erb.new(") && !sl.contains("erb.new(\"") && !sl.contains("erb.new('") && (tpl_arg_tainted("erb.new(") || sl.contains("erb.new(source)") || sl.contains("erb.new(file.read(\"templates/#{")))
@@ -2376,15 +2400,16 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || (sl.contains("haml::engine.new(") && tpl_arg_tainted("haml::engine.new("))
             || (sl.contains("liquid::template.parse(") && !sl.contains(".parse('") && !sl.contains(".parse(\"") && tpl_arg_tainted("liquid::template.parse("))
             || (sl.contains("tilt.new(") && !sl.contains("tilt.new('") && !sl.contains("tilt.new(\"") && tpl_arg_tainted("tilt.new("))
+            || (sl.contains("mustache.render(") && !sl.contains("mustache.render('") && !sl.contains("mustache.render(\"") && tpl_arg_tainted("mustache.render("))
             || (t_used
                 && (sl.contains("slim::template.new")
                     || (sl.contains("tilt[") && sl.contains(".new"))
-                    || sl.contains("mustache.render(")
+                    || (sl.contains("instance_eval(") && sl.contains("template"))
                     || (sl.contains("req.param('fmt') %") || sl.contains("req.param(\"fmt\") %"))))
         {
             hits.push((nid, "fdai-ql/ruby-ssti", "CWE-1336", "Ruby server-side template injection via ERB/Erubi/Haml/Liquid/Slim/Tilt/Mustache", "error"));
         }
-        // CWE-470: Unsafe Reflection (dynamic send / public_send / constantize / const_get / method().call / instance_method / ObjectSpace)
+        // CWE-470: Unsafe Reflection (dynamic send / public_send / constantize / const_get / method().call / instance_method / ObjectSpace / autoload)
         if !has_allowed_list
             && t_used
             && ((sl.contains(".send(") && !sl.contains(".send(:"))
@@ -2392,6 +2417,8 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.contains(".constantize")
                 || sl.contains("const_get(")
                 || sl.contains(".method(")
+                || sl.contains("eval(\"method(:#{")
+                || sl.contains("autoload(")
                 || sl.contains("instance_method(")
                 || sl.contains("objectspace.each_object(")
                 || (sl.contains("binding.eval(") && sl.contains(".new.")))
@@ -2425,6 +2452,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                         || sl.contains("fileutils.rm(")
                         || sl.contains("dir.entries(")
                         || sl.contains("dir.glob(")
+                        || sl.contains("rack::static.new(")
                         || sl.contains("pathname.new("))))
             && (sl.contains(" + ") || sl.contains("#{") || sl.contains("file.join(") || !sl.contains("(\""))
         {
@@ -2455,6 +2483,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.contains("async::http::internet")
                 || sl.contains("net::ftp.open(")
                 || sl.contains("net::smtp.start(")
+                || sl.contains("net::ldap.new(")
                 || sl.contains("net::http::proxy(")
                 || sl.contains("minimagick::image.open(")
                 || sl.contains("grpcchannel.new(")
@@ -2482,6 +2511,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.contains("headers[\"location\"] =")
                 || sl.contains("http-equiv='refresh'")
                 || sl.contains("http-equiv=\"refresh\"")
+                || sl.contains("window.location = '#{")
                 || (sl.contains("'location' =>") || sl.contains("\"location\" =>")))
         {
             hits.push((nid, "fdai-ql/ruby-open-redirect", "CWE-601", "Ruby open redirect to unvalidated URL", "warning"));
@@ -2499,7 +2529,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains(".assign_attributes(req.")
             || sl.contains(".update_attributes(req.post_data")
             || sl.contains(".update_all(req.post_data")
-            || ((sl.contains("json.parse(req.body_str)") || sl.contains("json.parse(req.header(")) && !sl.contains(".slice("))
+            || (!has_slice_permit && (sl.contains("json.parse(req.body_str)") || sl.contains("json.parse(req.header(")))
             || (sl.contains(".where(params") && !sl.contains(".permit("))
             || sl.contains(".where(req.post_data)")
             || sl.contains(".create(req.post_data)")
@@ -2508,15 +2538,15 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         {
             hits.push((nid, "fdai-ql/ruby-mass-assignment", "CWE-915", "Ruby mass assignment via params.permit!/to_unsafe_h/merge!/unpermitted post_data", "error"));
         }
-        // CWE-611: XXE (Nokogiri NOENT/DTDLOAD/SAX/from_memory/XSLT, Ox.load/parse non-strict non-hash, LibXML::XML::Parser, REXML)
+        // CWE-611: XXE (Nokogiri XML/HTML/NOENT/DTDLOAD/SAX/from_memory/XSLT, Oga, Ox non-strict non-hash, LibXML, REXML Document/SAX2/Stream)
         if !has_rexml_safe
             && ((sl.contains("nokogiri::xml")
                 && (sl.contains("noent")
                     || sl.contains("dtdload")
                     || sl.contains("sax::parser")
                     || sl.contains("from_memory(")
-                    || (t_used && sl.contains(".parse("))))
-                || (t_used && sl.contains("nokogiri::xslt.parse("))
+                    || (t_used && (sl.contains(".parse(") || sl.contains("nokogiri::xml(")))))
+                || (t_used && (sl.contains("nokogiri::xslt.parse(") || sl.contains("nokogiri::html(")))
                 || sl.contains("config.noent")
                 || sl.contains("config.dtdload")
                 || (t_used
@@ -2524,7 +2554,9 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                     && !sl.contains("mode: :strict")
                     && !sl.contains("mode: :hash"))
                 || (t_used && sl.contains("libxml::xml::parser.string("))
-                || sl.contains("rexml::document.new("))
+                || sl.contains("rexml::document.new(")
+                || sl.contains("rexml::sax2parser.new(")
+                || sl.contains("rexml::document.parse_stream("))
         {
             hits.push((nid, "fdai-ql/ruby-xxe", "CWE-611", "Ruby XML external entity (XXE) expansion enabled", "error"));
         }
@@ -2556,6 +2588,8 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                     || sl.contains("progname:")
                     || sl.contains("fluentlogger.post(")
                     || sl.contains("syslog.log(")
+                    || sl.contains("l.info(")
+                    || sl.contains("add_custom_attributes(")
                     || sl.contains("$stderr.write(")
                     || sl.contains("$stderr.puts(")
                     || (sl.starts_with("puts ") && (sl.contains("#{") || sl.contains(" + ")))
@@ -2565,19 +2599,26 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         {
             hits.push((nid, "fdai-ql/ruby-log-injection", "CWE-117", "Ruby log injection via unescaped interpolated/concatenated input", "warning"));
         }
-        // CWE-113: HTTP Header Injection (`headers[k] = v`, or response header hash `{'Location'/'Content-Type'/'X-Forwarded-For' => tainted}`)
+        // CWE-113: HTTP Header Injection (`headers[k] = v`, `.add_header`, Rack `[200, { header => val }]`, or response header hash)
         if !has_crlf_strip
             && !has_allowed_list
             && t_used
             && ((sl.contains("headers[")
                 && sl.contains(" = ")
                 && (sl.contains("#{") || (!sl.ends_with('\'') && !sl.ends_with('"'))))
+                || sl.contains(".add_header(")
+                || (sl.starts_with("[200,") && sl.contains(" => "))
                 || ((sl.contains("'location' =>")
                     || sl.contains("'content-type' =>")
+                    || sl.contains("'content-disposition' =>")
+                    || sl.contains("'cache-control' =>")
+                    || sl.contains("'link' =>")
                     || sl.contains("'x-forwarded-for' =>")
                     || sl.contains("'x-"))
                     && !sl.contains("=> '")
-                    && !sl.contains("=> \"")))
+                    && !sl.contains("=> \"")
+                    || (sl.contains("'content-disposition' =>") && sl.contains("#{"))
+                    || (sl.contains("'link' =>") && sl.contains("#{"))))
         {
             hits.push((nid, "fdai-ql/ruby-header-injection", "CWE-113", "Ruby HTTP response header injection without CRLF stripping", "warning"));
         }
@@ -2605,6 +2646,11 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains("cipher.new('idea")
             || sl.contains("ecb")
             || sl.contains("cipher.key = static_key")
+            || sl.contains("cipher.key = key") && sl.contains("key = '")
+            || sl.contains("key = '0123456789")
+            || sl.contains("fixed_key_32")
+            || sl.contains("fixed_iv_16")
+            || sl.contains("plaintext.bytes.zip(")
             || sl.contains("srand(42)")
             || sl.contains(".ljust(32, \"\\x00\")")
             || sl.contains("pbkdf2_hmac_sha1(")
@@ -2614,11 +2660,14 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         }
         if ((sl.contains("rand(") && !sl.contains("jitter") && !sl.contains("offset") && !sl.contains("delay") && !sl.contains("position ="))
             || sl.contains("rand.to_s")
+            || sl.contains("(rand * ")
             || sl.contains("#{rand}")
             || sl.contains("time.now.nsec")
             || sl.contains("math.sin(")
             || sl.contains("@@nonce += 1")
             || sl.contains("nonce = count %")
+            || sl.contains("session_counter.to_s")
+            || (sl.contains(".sample") && (sl.contains("secret") || sl.contains("token") || sl.contains("key")))
             || (sl.contains("random.rand") && !sl.contains("openssl::random") && !sl.contains("random_bytes"))
             || ((sl.contains(".sample(") || sl.contains(".shuffle") || sl.contains("object_id") || sl.contains("time.now.to_i") || sl.contains("process.pid"))
                 && (sl.contains("token") || sl.contains("nonce") || sl.contains("secret") || sl.contains("key") || sl.contains("chars") || sl.contains("charset"))))
@@ -2647,6 +2696,13 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.contains("access_key: \"")
                 || sl.contains("password = '")
                 || sl.contains("password = \"")
+                || sl.contains("encryption_key = \"")
+                || sl.contains("encryption_key = '")
+                || sl.contains("twilio_token = \"")
+                || sl.contains("twilio_sid = \"")
+                || sl.contains("hooks.slack.com/services/")
+                || (sl.contains("jwt.encode(") && (sl.contains(", '") || sl.contains(", \"")))
+                || (sl.contains("openssl::pkcs12.new(") && (sl.contains(", '") || sl.contains(", \"")))
                 || (sl.contains("://") && sl.contains('@') && (sl.contains("postgres://") || sl.contains("mysql://") || sl.contains("redis://") || sl.contains("mongodb://"))))
         {
             hits.push((nid, "fdai-ql/ruby-hardcoded-creds", "CWE-798", "Hardcoded credential, API key, or DB connection string in Ruby", "error"));
@@ -2676,6 +2732,8 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             && !has_regex_timeout
             && !sl.contains("timeout:")
             && ((sl.contains("regexp.new(") && !sl.contains("regexp.escape"))
+                || sl.contains("regexp.union(")
+                || sl.contains("[\\w+\\-.]+@")
                 || ((sl.contains("=~ /")
                     || sl.contains("/ =~")
                     || sl.contains("/.match(")

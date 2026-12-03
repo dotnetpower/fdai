@@ -59,6 +59,47 @@ fn bfs_reach(
     (visited, None)
 }
 
+/// Precomputes `ForwardReach(sources)` ONCE across all rules sharing the same source set.
+pub fn compute_forward_reach(
+    edb: &CodeEdb,
+    sources: &[u32],
+    guard: &mut BudgetGuard,
+) -> (SparseBitset, Option<BudgetViolation>) {
+    bfs_reach(&edb.dfg_fwd_csr, sources, guard)
+}
+
+/// Runs backward CSR reachability from `sinks` and intersects with a precomputed `fwd` bitset.
+pub fn prune_with_precomputed_forward(
+    edb: &CodeEdb,
+    fwd: &SparseBitset,
+    sinks: &[u32],
+    guard: &mut BudgetGuard,
+) -> Stage1PruneResult {
+    let t0 = Instant::now();
+    let (bwd, v2) = bfs_reach(&edb.dfg_rev_csr, sinks, guard);
+    let surviving = fwd.intersect(&bwd);
+    let total_nodes = edb.nodes.len();
+    let surviving_nodes = surviving.len();
+    let pruned_pct = if total_nodes == 0 {
+        0.0
+    } else {
+        ((total_nodes.saturating_sub(surviving_nodes)) as f64 / total_nodes as f64) * 100.0
+    };
+
+    Stage1PruneResult {
+        surviving,
+        stats: Stage1PruneStats {
+            total_nodes,
+            forward_reached: fwd.len(),
+            backward_reached: bwd.len(),
+            surviving_nodes,
+            pruned_pct,
+            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        },
+        violation: v2,
+    }
+}
+
 /// Runs bidirectional CSR reachability pruning using `SparseBitset`.
 pub fn prune_forward_backward(
     edb: &CodeEdb,

@@ -91,53 +91,42 @@ fn file_node_slice(edb: &CodeEdb, anchor_id: u32, target_file: SymId) -> &[analy
 fn classify_sanitizer_callee_binding(
     edb: &CodeEdb,
     callee: &str,
+    san_node_id: u32,
     san_file_id: SymId,
 ) -> SanitizerBindingStatus {
     if callee.len() < 4 {
         return SanitizerBindingStatus::Clean;
     }
+    if edb.top_level_rebound_aliases.contains(callee) {
+        return SanitizerBindingStatus::AliasedOrRebound;
+    }
     let pat_eq = format!("{callee}=");
     let pat_as = format!(" as {callee}");
     let pat_import = format!("import {callee}");
     let mut locally_imported = false;
-    for n in &edb.nodes {
-        let same_file = n.span.file_id == san_file_id;
-        // Fast-path skip for other-file nodes that are neither module-top-level nor assignments
-        if !same_file {
-            let is_top = edb
-                .nodes
-                .get(n.enclosing_fn as usize)
-                .is_some_and(|en| en.kind == analyzer_edb::NodeKind::File);
-            if !is_top {
-                continue;
-            }
-        }
+    // O(file_nodes) contiguous slice scan instead of O(V) full-EDB scan (eliminates O(V^2) blowup on large repos!).
+    for n in file_node_slice(edb, san_node_id, san_file_id) {
         let sn = edb.sym(n.code_snippet);
-        if !same_file && !sn.contains('=') {
-            continue;
-        }
         if !sn.contains(callee) {
             continue;
         }
-        if same_file {
-            let is_trusted_framework_import = sn.contains("from html ")
-                || sn.contains("from shlex ")
-                || sn.contains("from markupsafe ")
-                || sn.contains("from bleach ")
-                || sn.contains("from flask ")
-                || sn.contains("from django.")
-                || sn.contains("from werkzeug.")
-                || sn.contains("from urllib.")
-                || sn.contains("from xml.")
-                || sn.contains("from defusedxml")
-                || sn.contains("from sqlalchemy")
-                || sn.contains("from os.path ");
-            if sn.contains(&pat_as) {
-                return SanitizerBindingStatus::AliasedOrRebound;
-            }
-            if sn.contains("from ") && sn.contains(&pat_import) && !is_trusted_framework_import {
-                locally_imported = true;
-            }
+        let is_trusted_framework_import = sn.contains("from html ")
+            || sn.contains("from shlex ")
+            || sn.contains("from markupsafe ")
+            || sn.contains("from bleach ")
+            || sn.contains("from flask ")
+            || sn.contains("from django.")
+            || sn.contains("from werkzeug.")
+            || sn.contains("from urllib.")
+            || sn.contains("from xml.")
+            || sn.contains("from defusedxml")
+            || sn.contains("from sqlalchemy")
+            || sn.contains("from os.path ");
+        if sn.contains(&pat_as) {
+            return SanitizerBindingStatus::AliasedOrRebound;
+        }
+        if sn.contains("from ") && sn.contains(&pat_import) && !is_trusted_framework_import {
+            locally_imported = true;
         }
         if sn.contains('=') {
             let compact: String = sn.chars().filter(|c| !c.is_ascii_whitespace()).collect();
@@ -390,15 +379,28 @@ pub fn is_spoofed_noop_sanitizer_node(
         return false;
     }
     for callee in candidates {
-        let binding = classify_sanitizer_callee_binding(edb, callee, san_node.span.file_id);
+        let binding =
+            classify_sanitizer_callee_binding(edb, callee, san_node.id, san_node.span.file_id);
         if binding == SanitizerBindingStatus::AliasedOrRebound {
             return true;
         }
-        let mut matching_fns: Vec<&analyzer_edb::FunctionMeta> = edb
-            .functions
-            .iter()
-            .filter(|fm| edb.sym(fm.bare_name) == callee && fm.fn_node_id != san_node.enclosing_fn)
-            .collect();
+        let mut matching_fns: Vec<&analyzer_edb::FunctionMeta> = if !edb.fn_indices_by_bare_name.is_empty() {
+            edb.interner
+                .get(callee)
+                .and_then(|sym| edb.fn_indices_by_bare_name.get(&sym))
+                .map(|idxs| {
+                    idxs.iter()
+                        .filter_map(|&idx| edb.functions.get(idx))
+                        .filter(|fm| fm.fn_node_id != san_node.enclosing_fn)
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            edb.functions
+                .iter()
+                .filter(|fm| edb.sym(fm.bare_name) == callee && fm.fn_node_id != san_node.enclosing_fn)
+                .collect()
+        };
         if matching_fns.is_empty() {
             if binding == SanitizerBindingStatus::LocallyImported
                 || callee.eq_ignore_ascii_case("sql_escape")
@@ -717,9 +719,25 @@ pub fn run_ifds_taint_analysis(
     summary_cache: &mut IncrementalSummaryCache,
     guard: &mut BudgetGuard,
 ) -> IfdsAnalysisResult {
+    run_ifds_taint_analysis_with_fwd(edb, config, None, summary_cache, guard)
+}
+
+/// Same as [`run_ifds_taint_analysis`], reusing an optional precomputed `ForwardReach(sources)`
+/// bitset across rules to eliminate redundant O(V+E) forward traversals.
+pub fn run_ifds_taint_analysis_with_fwd(
+    edb: &CodeEdb,
+    config: &IfdsQueryConfig,
+    precomputed_fwd: Option<&SparseBitset>,
+    summary_cache: &mut IncrementalSummaryCache,
+    guard: &mut BudgetGuard,
+) -> IfdsAnalysisResult {
     let mut coverage_limits = Vec::new();
     let stage1 = if config.use_stage1_pruning {
-        prune_forward_backward(edb, &config.sources, &config.sinks, guard)
+        if let Some(fwd) = precomputed_fwd {
+            crate::stage1_prune::prune_with_precomputed_forward(edb, fwd, &config.sinks, guard)
+        } else {
+            prune_forward_backward(edb, &config.sources, &config.sinks, guard)
+        }
     } else {
         let mut all = SparseBitset::new();
         for i in 0..edb.nodes.len() {
