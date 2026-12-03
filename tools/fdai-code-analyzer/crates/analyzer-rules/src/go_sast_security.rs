@@ -115,7 +115,19 @@ fn go_node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
     }
 }
 
-fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> bool {
+struct GoDomainGuards {
+    path: bool,
+    fileupload: bool,
+    inputval: bool,
+    redirect: bool,
+    ssrf: bool,
+    cmd: bool,
+    sql: bool,
+    ldap: bool,
+    log: bool,
+}
+
+fn compute_go_domain_guards(edb: &CodeEdb, file_nodes: &[u32]) -> GoDomainGuards {
     let mut has_clean = false;
     let mut has_prefix_check = false;
     let mut has_ext_allow = false;
@@ -214,15 +226,16 @@ fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> 
         }
     }
 
-    match domain {
-        "path" => (has_clean && has_prefix_check) || has_allowlist,
-        "fileupload" => has_uuid || (has_ext_allow && has_clean && has_prefix_check),
-        "inputval" => has_index_bounds,
-        "redirect" => has_redirect_rel_check || has_allowlist,
-        "ssrf" => has_ssrf_host_check || has_allowlist,
-        "cmd" | "sql" | "ldap" => has_allowlist,
-        "log" => has_log_newline_strip,
-        _ => false,
+    GoDomainGuards {
+        path: (has_clean && has_prefix_check) || has_allowlist,
+        fileupload: has_uuid || (has_ext_allow && has_clean && has_prefix_check),
+        inputval: has_index_bounds,
+        redirect: has_redirect_rel_check || has_allowlist,
+        ssrf: has_ssrf_host_check || has_allowlist,
+        cmd: has_allowlist,
+        sql: has_allowlist,
+        ldap: has_allowlist,
+        log: has_log_newline_strip,
     }
 }
 
@@ -955,28 +968,55 @@ fn eval_go_single_file(
         let t_idx = compute_go_tainted(edb, file_nodes, adj, "inputval");
         let t_upload = compute_go_tainted(edb, file_nodes, adj, "fileupload");
 
-        let g_path = go_file_has_domain_guard(edb, file_nodes, "path");
-        let g_upload = go_file_has_domain_guard(edb, file_nodes, "fileupload");
-        let g_idx = go_file_has_domain_guard(edb, file_nodes, "inputval");
-        let g_redir = go_file_has_domain_guard(edb, file_nodes, "redirect");
-        let g_ssrf = go_file_has_domain_guard(edb, file_nodes, "ssrf");
-        let g_cmd = go_file_has_domain_guard(edb, file_nodes, "cmd");
-        let g_sql = go_file_has_domain_guard(edb, file_nodes, "sql");
-        let g_ldap = go_file_has_domain_guard(edb, file_nodes, "ldap");
-        let g_log = go_file_has_domain_guard(edb, file_nodes, "log");
+        let guards = compute_go_domain_guards(edb, file_nodes);
+        let g_path = guards.path;
+        let g_upload = guards.fileupload;
+        let g_idx = guards.inputval;
+        let g_redir = guards.redirect;
+        let g_ssrf = guards.ssrf;
+        let g_cmd = guards.cmd;
+        let g_sql = guards.sql;
+        let g_ldap = guards.ldap;
+        let g_log = guards.log;
 
+        // Single-pass O(N) file-level flags (hoisted out of per-node inner loop to eliminate O(N^2) scans!)
+        let mut has_param_placeholders = false;
+        let mut has_attr_list_only = false;
+        let mut has_jwt_parse_call = false;
+        let mut is_cache_key_md5 = false;
+        let mut has_zip_prefix_guard = false;
+        let mut has_masked_secret_lit = false;
         for &nid in file_nodes {
             let Some(n) = edb.nodes.get(nid as usize) else {
                 continue;
             };
             let ql = edb.sym(n.qual_name).to_ascii_lowercase();
-            let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+            let sn = edb.sym(n.code_snippet);
+            let sl = sn.to_ascii_lowercase();
             if ql.contains(".writestring")
                 && t_sql.contains(&nid)
                 && !sl.contains("select * from")
                 && !sl.contains("placeholders")
             {
                 has_tainted_builder_write = true;
+            }
+            if sl.contains("strings.join(placeholders") || (sl.contains("strings.replace(") && sl.contains("where id = ?")) {
+                has_param_placeholders = true;
+            }
+            if sl.contains("attrs = append(") {
+                has_attr_list_only = true;
+            }
+            if sl.contains("jwt.parse(") {
+                has_jwt_parse_call = true;
+            }
+            if sl.contains("cachekey") || sl.contains("cache:%x") || sl.contains("etag") {
+                is_cache_key_md5 = true;
+            }
+            if sl.contains("strings.hasprefix(") {
+                has_zip_prefix_guard = true;
+            }
+            if sn.contains("\"***\"") {
+                has_masked_secret_lit = true;
             }
         }
 
@@ -1041,12 +1081,6 @@ fn eval_go_single_file(
                     || ql.ends_with(".execcontext")
                     || ql.ends_with(".queryrow")
                     || ql.ends_with(".queryrowcontext"));
-            let has_param_placeholders = file_nodes.iter().any(|&fnid| {
-                edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
-                    let s = edb.sym(fn_node.code_snippet).to_ascii_lowercase();
-                    s.contains("strings.join(placeholders") || (s.contains("strings.replace(") && s.contains("where id = ?"))
-                })
-            });
             if !g_sql
                 && !has_db_prepare_param
                 && !has_switch_const_sql_param
@@ -1218,11 +1252,6 @@ fn eval_go_single_file(
             }
 
             // 7. LDAP Injection (CWE-90): skip static attribute-list requests where filter is a literal
-            let has_attr_list_only = file_nodes.iter().any(|&fnid| {
-                edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
-                    edb.sym(fn_node.code_snippet).to_ascii_lowercase().contains("attrs = append(")
-                })
-            });
             if !g_ldap
                 && !has_attr_list_only
                 && t_ldap.contains(&nid)
@@ -1299,11 +1328,7 @@ fn eval_go_single_file(
             if !has_jwt_verified_claims
                 && !has_pkg_allowlist_map
                 && !has_url_scheme_or_host_check
-                && !file_nodes.iter().any(|&fnid| {
-                    edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
-                        edb.sym(fn_node.code_snippet).to_ascii_lowercase().contains("jwt.parse(")
-                    })
-                })
+                && !has_jwt_parse_call
                 && !g_sql
                 && ((t_sql.contains(&nid) || t_idor.contains(&nid) || has_r_form_range || has_r_header_range)
                     && (ty == "GoSessionStore" || (sl.contains(".values[") && sl.contains('=')))
@@ -1349,14 +1374,6 @@ fn eval_go_single_file(
             }
 
             // 12. Weak Hash (CWE-328): skip non-cryptographic cache-key hashing (`cacheKey := fmt.Sprintf("cache:%x", ...)`)
-            let is_cache_key_md5 = file_nodes.iter().any(|&fnid| {
-                edb.nodes
-                    .get(fnid as usize)
-                    .is_some_and(|fn_node| {
-                        let s = edb.sym(fn_node.code_snippet).to_ascii_lowercase();
-                        s.contains("cachekey") || s.contains("cache:%x") || s.contains("etag")
-                    })
-            });
             if (!is_cache_key_md5 && imp_crypto_md5 && (ql.contains("md5.sum") || ql.contains("md5.new")))
                 || (imp_crypto_sha1 && (ql.contains("sha1.sum") || ql.contains("sha1.new")))
                 || (sl.contains("crc32.checksumieee(") && (sl.contains("cert") || sl.contains("thumbprint")))
@@ -1526,11 +1543,7 @@ fn eval_go_single_file(
                     || (sl.contains("os.chmod(tmppath, 0755)"))
                     || (has_zip_upload
                         && (sl.contains("zip.newreader") || sl.contains("entry.name"))
-                        && !file_nodes.iter().any(|&fnid| {
-                            edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
-                                edb.sym(fn_node.code_snippet).to_ascii_lowercase().contains("strings.hasprefix(")
-                            })
-                        })))
+                        && !has_zip_prefix_guard))
             {
                 hits.push((
                     nid,
@@ -1597,11 +1610,7 @@ fn eval_go_single_file(
                 || (!has_json_omit_secret && sl.contains("dbpassword:") && sl.contains("apikey:") && sl.contains("jwtsecret:"))
                 || (sl.contains("`json:\"password\"`")
                     && !sl.contains("json:\"-\"")
-                    && !file_nodes.iter().any(|&fnid| {
-                        edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
-                            edb.sym(fn_node.code_snippet).contains("\"***\"")
-                        })
-                    }))
+                    && !has_masked_secret_lit)
                 || (!imp_slog
                     && !has_custom_safe_error_fn
                     && has_db_query_call

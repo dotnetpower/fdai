@@ -714,29 +714,35 @@ impl<'a> TsWalker<'a> {
         match kind {
             "identifier" => {
                 if self.lang == Language::CCpp && self.freed_vars.contains(text) {
-                    if let Some(&alloc_id) = self.allocated_vars.get(text) {
-                        let uaf = self.edb.add_node(
-                            NodeKind::Expr,
-                            self.lang,
-                            text,
-                            &format!("{}::uaf::{text}", self.path),
-                            "PointerUse",
-                            self.current_fn_node,
-                            span,
-                            text,
-                        );
-                        if let Some(n) = self.edb.nodes.get_mut(uaf as usize) {
-                            n.active_guards = self.guard_stack.clone();
+                    // Taking the address of a pointer variable (`&data`) does NOT dereference the freed heap block.
+                    let is_addr_of = node.parent().is_some_and(|p| {
+                        p.kind() == "pointer_expression" && node_text(p, self.src).trim_start().starts_with('&')
+                    });
+                    if !is_addr_of {
+                        if let Some(&alloc_id) = self.allocated_vars.get(text) {
+                            let uaf = self.edb.add_node(
+                                NodeKind::Expr,
+                                self.lang,
+                                text,
+                                &format!("{}::uaf::{text}", self.path),
+                                "PointerUse",
+                                self.current_fn_node,
+                                span,
+                                text,
+                            );
+                            if let Some(n) = self.edb.nodes.get_mut(uaf as usize) {
+                                n.active_guards = self.guard_stack.clone();
+                            }
+                            self.edb.add_edge(
+                                alloc_id,
+                                uaf,
+                                EdgeKind::UseAfter,
+                                "use_after_free",
+                                0,
+                                "",
+                                SemanticTier::TierAPureRust,
+                            );
                         }
-                        self.edb.add_edge(
-                            alloc_id,
-                            uaf,
-                            EdgeKind::UseAfter,
-                            "use_after_free",
-                            0,
-                            "",
-                            SemanticTier::TierAPureRust,
-                        );
                     }
                 }
                 self.var_env.get(text).copied()
@@ -1441,6 +1447,23 @@ impl<'a> TsWalker<'a> {
                 // Traverse IIFE callees such as `(function () { ... })()`, `(() => { ... })()`, or Go `go func(data string) { ... }(input)`
                 // so the entire body inside the invoked function expression is analyzed and args flow into params!
                 let arg_nodes = self.collect_arg_nodes(node);
+                // Address-of out-parameter invalidation (`fscanf(..., &data)`, `recv(..., &x, ...)`, `json.Unmarshal(..., &v)`):
+                // passing `&var` to a callee can mutate `var`, so invalidate stale compile-time constants!
+                if matches!(self.lang, Language::CCpp | Language::Go) {
+                    if let Some(ac) = node.child_by_field_name("arguments") {
+                        let mut cur = ac.walk();
+                        for arg in ac.named_children(&mut cur) {
+                            let at = node_text(arg, self.src).trim();
+                            if let Some(target) = at.strip_prefix('&') {
+                                let v = target.trim();
+                                if !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                                    self.const_ints.remove(v);
+                                    self.const_strs.remove(v);
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Some(fn_child) = node.child_by_field_name("function") {
                     if matches!(
                         fn_child.kind(),
@@ -1866,8 +1889,11 @@ impl<'a> TsWalker<'a> {
             let key_id = key_node.and_then(|k| self.eval_expr(k));
 
             // Emit an explicit Expr node for prototype-pollution keys (`__proto__`, `constructor`, `prototype`)
-            // so structural & taint rules always observe direct JS/TS prototype mutation assignments.
-            if matches!(clean_key.as_str(), "__proto__" | "prototype" | "constructor") {
+            // AND for C/C++ array subscript writes (`buffer[data] = 1`, `data[i] = source[i]`) so bounds/taint
+            // rules observe stack/heap subscript mutations with their active guards intact!
+            if matches!(clean_key.as_str(), "__proto__" | "prototype" | "constructor")
+                || self.lang == Language::CCpp
+            {
                 let expr_id = self.edb.add_node(
                     NodeKind::Expr,
                     self.lang,
@@ -1878,8 +1904,14 @@ impl<'a> TsWalker<'a> {
                     span,
                     bounded_node_snippet(full_text),
                 );
+                if let Some(n) = self.edb.nodes.get_mut(expr_id as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
                 if let Some(vid) = val_id {
                     self.edb.add_edge(vid, expr_id, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                }
+                if let Some(kid) = key_id {
+                    self.edb.add_edge(kid, expr_id, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
                 }
             }
 
@@ -2008,9 +2040,15 @@ impl<'a> TsWalker<'a> {
         }
 
         let rhs_id = rhs_node.and_then(|r| self.eval_expr(r));
-        let is_alloc = rhs_id
-            .and_then(|id| self.edb.nodes.get(id as usize))
-            .is_some_and(|n| n.kind == NodeKind::AllocSite);
+        // A bare variable copy (`y = data`) creates an alias, NEVER a fresh heap allocation!
+        // If the copied variable was already freed, the alias is also freed (preventing missed double-free).
+        let rhs_ident = rhs_node
+            .filter(|r| r.kind() == "identifier")
+            .map(|r| node_text(r, self.src).trim());
+        let is_alloc = rhs_ident.is_none()
+            && rhs_id
+                .and_then(|id| self.edb.nodes.get(id as usize))
+                .is_some_and(|n| n.kind == NodeKind::AllocSite);
 
         let v_node = self.edb.add_node(
             if is_alloc {
@@ -2050,6 +2088,15 @@ impl<'a> TsWalker<'a> {
                 "",
                 SemanticTier::TierAPureRust,
             );
+        } else if let Some(src_var) = rhs_ident {
+            if let Some(&orig_alloc) = self.allocated_vars.get(src_var) {
+                self.allocated_vars.insert(var_name.to_owned(), orig_alloc);
+            }
+            if self.freed_vars.contains(src_var) {
+                self.freed_vars.insert(var_name.to_owned());
+            } else {
+                self.freed_vars.remove(var_name);
+            }
         }
         if let Some(rid) = rhs_id {
             if let Some(rhs_san) = self
@@ -2146,6 +2193,7 @@ impl<'a> TsWalker<'a> {
                 let env_before = self.var_env.clone();
                 let const_ints_before = self.const_ints.clone();
                 let const_strs_before = self.const_strs.clone();
+                let freed_before = self.freed_vars.clone();
                 let g_true = self.edb.intern(cond_str);
                 self.guard_stack.push(g_true);
                 if let Some(c) = cons_node {
@@ -2164,15 +2212,19 @@ impl<'a> TsWalker<'a> {
                 let env_then = self.var_env.clone();
                 let const_ints_then = self.const_ints.clone();
                 let const_strs_then = self.const_strs.clone();
+                let freed_then = self.freed_vars.clone();
 
                 if let Some(a) = alt_node {
                     self.var_env = env_before;
                     self.const_ints = const_ints_before;
                     self.const_strs = const_strs_before;
+                    self.freed_vars = freed_before;
                     let g_false = self.edb.intern(&negate_cond(cond_str));
                     self.guard_stack.push(g_false);
                     self.walk_stmt(a);
                     self.guard_stack.pop();
+                    // Sound may-analysis join on freed pointers: a pointer freed on EITHER branch may be freed after join.
+                    self.freed_vars.extend(freed_then);
                     // Sound constant lattice join: keep only constants identical across BOTH branches.
                     self.const_ints.retain(|k, v| const_ints_then.get(k) == Some(v));
                     self.const_strs.retain(|k, v| const_strs_then.get(k) == Some(v));
@@ -2802,8 +2854,12 @@ impl<'a> TsWalker<'a> {
         let fn_name = node
             .child_by_field_name("name")
             .or_else(|| {
-                node.child_by_field_name("declarator")
-                    .and_then(|d| d.child_by_field_name("declarator").or(Some(d)))
+                let mut decl = node.child_by_field_name("declarator")?;
+                // Unwrap nested C/C++ pointer_declarator / function_declarator layers (e.g. `static void * foo(...)`)
+                while let Some(inner) = decl.child_by_field_name("declarator") {
+                    decl = inner;
+                }
+                Some(decl)
             })
             .map(|n| node_text(n, self.src).trim())
             .unwrap_or("anonymous");
