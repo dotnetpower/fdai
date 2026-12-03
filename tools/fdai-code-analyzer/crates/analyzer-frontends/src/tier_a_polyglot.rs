@@ -2667,6 +2667,8 @@ fn dir_of_path(path: &str) -> &str {
             if low_p.ends_with(".tf")
                 || low_p.ends_with(".hcl")
                 || low_p.ends_with(".sql")
+                || low_p.ends_with(".sh")
+                || low_p.ends_with(".bash")
                 || low_p.ends_with("dockerfile")
                 || low_p.contains("dockerfile.")
             {

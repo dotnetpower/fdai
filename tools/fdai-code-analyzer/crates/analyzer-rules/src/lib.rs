@@ -5,9 +5,11 @@
 
 pub mod abstract_interp;
 pub mod ac_prefilter;
+pub mod c_cpp_sast_security;
 pub mod causal_chokepoint;
 pub mod causal_scm;
 pub mod deobfuscate_normalize;
+pub mod library_cve_security;
 pub mod ontology_attack_chain;
 pub mod security_ontology;
 pub mod srp_dispatch;
@@ -28,6 +30,7 @@ pub mod enterprise_orm_di_reflection_security;
 pub mod zerotrust_service_mesh_workload_id_security;
 pub mod quantum_safe_pki_hsm_kms_security;
 pub mod autonomous_tool_isolation_security;
+pub mod go_sast_security;
 pub mod graphql_grpc_realtime_api_security;
 pub mod genai_rag_vector_finetune_security;
 pub mod memory_concurrency_unsafe_security;
@@ -49,6 +52,7 @@ pub mod data_mlops_pipeline_security;
 pub mod distributed_messaging_security;
 pub mod data_privacy_compliance_security;
 pub mod agentic_mcp_security;
+pub mod polyglot_script_sast_security;
 pub mod post_quantum_crypto_security;
 pub mod mobile_serverless_security;
 pub mod backend_framework_security;
@@ -1902,5 +1906,123 @@ extensions:
         );
         // 3. Real-world production FDQL ruleset >= 40 rules
         assert!(builtin_realworld_production_fdql_ruleset().len() >= 40);
+    }
+
+    #[test]
+    fn wild_cve_library_boundary_safe_twin_zero_fp_and_high_recall() {
+        let units = vec![
+            // 1a. Java Zip Slip VULN (CWE-22)
+            SourceUnit {
+                path: String::from("src/ZipVuln.java"),
+                language: Language::Java,
+                content: String::from(
+                    "import java.io.*; import java.util.zip.*;\n\
+                     class ZipVuln { void unzip(ZipInputStream zis, File destDir) throws Exception {\n\
+                       ZipEntry entry = zis.getNextEntry();\n\
+                       File out = new File(destDir, entry.getName());\n\
+                       new FileOutputStream(out).close();\n\
+                     } }\n",
+                ),
+            },
+            // 1b. Java Zip Slip SAFE (canonical prefix containment check)
+            SourceUnit {
+                path: String::from("src/ZipSafe.java"),
+                language: Language::Java,
+                content: String::from(
+                    "import java.io.*; import java.util.zip.*;\n\
+                     class ZipSafe { void unzip(ZipInputStream zis, File destDir) throws Exception {\n\
+                       ZipEntry entry = zis.getNextEntry();\n\
+                       File out = new File(destDir, entry.getName());\n\
+                       if (!out.getCanonicalPath().startsWith(destDir.getCanonicalPath() + File.separator)) { throw new SecurityException(); }\n\
+                       new FileOutputStream(out).close();\n\
+                     } }\n",
+                ),
+            },
+            // 2a. JS Prototype Pollution VULN (CWE-1321)
+            SourceUnit {
+                path: String::from("src/merge_vuln.js"),
+                language: Language::TypeScript,
+                content: String::from(
+                    "function deepMerge(target, src) {\n\
+                       for (const key in src) {\n\
+                         target[key] = src[key];\n\
+                       }\n\
+                       return target;\n\
+                     }\n",
+                ),
+            },
+            // 2b. JS Prototype Pollution SAFE (`__proto__` guard)
+            SourceUnit {
+                path: String::from("src/merge_safe.js"),
+                language: Language::TypeScript,
+                content: String::from(
+                    "function deepMerge(target, src) {\n\
+                       for (const key in src) {\n\
+                         if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;\n\
+                         target[key] = src[key];\n\
+                       }\n\
+                       return target;\n\
+                     }\n",
+                ),
+            },
+            // 3a. JS Library child_process.exec VULN (CWE-78)
+            SourceUnit {
+                path: String::from("src/git_vuln.js"),
+                language: Language::TypeScript,
+                content: String::from(
+                    "const cp = require('child_process');\n\
+                     export function gitLog(branch) {\n\
+                       return cp.execSync(`git log ${branch}`);\n\
+                     }\n",
+                ),
+            },
+            // 3b. JS RegExp.exec SAFE (not child_process)
+            SourceUnit {
+                path: String::from("src/regex_safe.js"),
+                language: Language::TypeScript,
+                content: String::from(
+                    "export function parseId(input) {\n\
+                       const re = new RegExp('^id_(\\\\d+)$');\n\
+                       return re.exec(input + '');\n\
+                     }\n",
+                ),
+            },
+        ];
+        let edb = extract_units_to_edb(&units);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+
+        assert!(
+            rep.findings.iter().any(|f| f.file == "src/ZipVuln.java" && f.cwe_id == "CWE-22"),
+            "expected Java Zip Slip TP; got {:?}",
+            rep.findings
+        );
+        assert!(
+            !rep.findings.iter().any(|f| f.file == "src/ZipSafe.java" && f.cwe_id == "CWE-22"),
+            "unexpected Java Zip Slip FP on canonicalized path: {:?}",
+            rep.findings
+        );
+        assert!(
+            rep.findings.iter().any(|f| f.file == "src/merge_vuln.js" && f.cwe_id == "CWE-1321"),
+            "expected JS Prototype Pollution TP; got {:?}",
+            rep.findings
+        );
+        assert!(
+            !rep.findings.iter().any(|f| f.file == "src/merge_safe.js" && f.cwe_id == "CWE-1321"),
+            "unexpected JS Prototype Pollution FP on __proto__-guarded merge: {:?}",
+            rep.findings
+        );
+        assert!(
+            rep.findings.iter().any(|f| f.file == "src/git_vuln.js" && f.cwe_id == "CWE-78"),
+            "expected JS library child_process.execSync CMDi TP; got {:?}",
+            rep.findings
+        );
+        assert!(
+            !rep.findings.iter().any(|f| f.file == "src/regex_safe.js" && f.cwe_id == "CWE-78"),
+            "unexpected JS RegExp.exec CMDi FP: {:?}",
+            rep.findings
+        );
     }
 }
