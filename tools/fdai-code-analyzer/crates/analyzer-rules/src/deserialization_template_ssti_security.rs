@@ -122,9 +122,13 @@ pub fn evaluate_deser_ssti_xxe_node(
     }
 
     // 6. PHP Unsafe unserialize() / Phar Deserialization (CWE-502)
+    //    Skip constant-only arguments (no `$` variable) and explicit `allowed_classes => false` / `[AllowlistedClass::class]`.
     if lower.contains("unserialize(")
+        && lower.contains('$')
         && !compact_low.contains("allowed_classes'=>false")
         && !compact_low.contains("allowed_classes\"=>false")
+        && !compact_low.contains("allowed_classes'=>[")
+        && !compact_low.contains("allowed_classes\"=>[")
     {
         hits.push(DeserSstiXxeHit::new(
             "fdai-ql/deser-php-unserialize-phar",
