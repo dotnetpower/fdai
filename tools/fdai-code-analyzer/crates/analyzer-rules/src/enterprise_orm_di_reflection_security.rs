@@ -94,8 +94,11 @@ pub fn evaluate_enterprise_orm_di_reflection_node(
         ));
     }
 
-    // 4. MyBatis Unparameterized `${...}` SQL Interpolation (Java/XML mappers only, never JS HTML `<select>`, CWE-89)
+    // 4. MyBatis Unparameterized `${...}` SQL Interpolation (Java/XML mappers only, never JS HTML `<select>` or shell DB CLI, CWE-89)
     if matches!(node.language, analyzer_edb::Language::Java | analyzer_edb::Language::IaCWorkflow)
+        && !lower.contains("sqlite3 ")
+        && !lower.contains("mysql ")
+        && !lower.contains("psql ")
         && (lower.contains("@select(")
             || lower.contains("@update(")
             || lower.contains("@delete(")

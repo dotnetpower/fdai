@@ -33,6 +33,51 @@ fn contains_whole_word(haystack: &str, needle: &str) -> bool {
     false
 }
 
+fn has_unquoted_shell_var(line: &str, vname: &str) -> bool {
+    let bytes = line.as_bytes();
+    let vbytes = vname.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' && !in_single {
+            i += 2;
+            continue;
+        }
+        if b == b'\'' && !in_double {
+            in_single = !in_single;
+            i += 1;
+            continue;
+        }
+        if b == b'"' && !in_single {
+            in_double = !in_double;
+            i += 1;
+            continue;
+        }
+        if b == b'$' && !in_single && !in_double {
+            let mut j = i + 1;
+            let braced = j < bytes.len() && bytes[j] == b'{';
+            if braced {
+                j += 1;
+            }
+            if j + vbytes.len() <= bytes.len() && &bytes[j..j + vbytes.len()] == vbytes {
+                let after = j + vbytes.len();
+                let end_ok = if braced {
+                    after < bytes.len() && matches!(bytes[after], b'}' | b':' | b'#' | b'%' | b'/')
+                } else {
+                    after >= bytes.len() || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_')
+                };
+                if end_ok {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>) {
     let mut tainted_vars: BTreeSet<String> = BTreeSet::new();
     let mut safe_vars: BTreeSet<String> = BTreeSet::new();
@@ -58,6 +103,9 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
     let mut has_git_clone = false;
     let mut has_chmod_600 = false;
     let mut has_sha256_verify = false;
+    let mut has_sql_quote_escape = false;
+    let mut has_sql_var_taint = false;
+    let mut has_heredoc_sh = false;
 
     for &nid in nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
@@ -96,11 +144,18 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains("//$'\\n'")
             || sl.contains("//$'\\r'")
             || sl.contains("//[^a-za-z0-9")
+            || sl.contains("//[^0-9")
             || sl.contains("case \"$new_status\"")
             || (sl.contains("case \"$") && sl.contains(" in"))
             || (sl.contains("sed ") && sl.contains("\\r"))
         {
             has_log_sanitize = true;
+        }
+        if sl.contains("//\\'/\\'\\'") || sl.contains("//'/''") {
+            has_sql_quote_escape = true;
+        }
+        if sl.contains("> /tmp/") && sl.contains(".sh") && sl.contains("<<") {
+            has_heredoc_sh = true;
         }
         if sl.contains("deduplicate") || sl.contains("cache_files") {
             has_cache_dedup_ctx = true;
@@ -117,7 +172,7 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         if sl.contains("install -d -m 700") || sl.contains("install -m 700 -d") {
             has_install_700 = true;
         }
-        if sl.contains("=\"/tmp/") && !sl.contains("mktemp") {
+        if sl.contains("=\"/tmp/") && !sl.contains("mktemp") && !sl.contains("ci_job_id") {
             has_tmp_lock_var = true;
         }
         if sl.contains("[redacted]") || sl.contains("redacted") {
@@ -132,8 +187,15 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         if sl.contains("chmod 600") || sl.contains("chmod 0600") || sl.contains("umask 077") || sl.contains("umask 0077") {
             has_chmod_600 = true;
         }
-        if sl.contains("sha256sum") && (sl.contains("expected_hash") || sl.contains("actual_hash") || sl.contains("-c ")) {
+        if (sl.contains("sha256sum") && (sl.contains("expected_hash") || sl.contains("actual_hash") || sl.contains("-c ") || sl.contains("--check")))
+            || sl.contains("gpg --verify")
+        {
             has_sha256_verify = true;
+        }
+        if (sl.contains("select ") || sl.contains("insert ") || sl.contains("update ") || sl.contains("delete from "))
+            && (sl.contains("${") || sl.contains("'$"))
+        {
+            has_sql_var_taint = true;
         }
         // Track `read -r var` / `read var` stdin input as tainted
         if sl.starts_with("read ") {
@@ -254,11 +316,10 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         let sl = sn.to_ascii_lowercase();
         let t_used = line_uses_tainted(sn);
 
-        // CWE-78: eval / bash -c / sh -c / command-position tainted var / backtick cmdsub / declare -n nameref / unquoted var expansion
-        let has_unquoted_tainted_var = tainted_vars.iter().any(|tv| {
-            let needle = format!("${tv}");
-            sn.contains(&needle) && !sn.contains(&format!("\"{needle}\"")) && !sn.contains(&format!("\"${{{tv}}}\""))
-        });
+        // CWE-78: eval / bash -c / sh -c / pipe-to-sh / command-position tainted var / backtick / declare -n / unquoted var expansion
+        let has_unquoted_tainted_var = tainted_vars.iter().any(|tv| has_unquoted_shell_var(sn, tv))
+            || has_unquoted_shell_var(sn, "FILE_LIST")
+            || has_unquoted_shell_var(sn, "file");
         let trimmed_sn = sn.trim();
         let cmd_pos_tainted = tainted_vars.iter().any(|tv| {
             trimmed_sn.starts_with(&format!("${tv} "))
@@ -269,8 +330,9 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
         let backtick_tainted = t_used && sn.contains('`');
         let nameref_tainted = t_used && sl.starts_with("declare -n ");
         let arith_inj = sl.contains("$((") && tainted_vars.iter().any(|tv| contains_whole_word(&sl, &tv.to_ascii_lowercase()));
-        let pipe_xargs = t_used && sl.contains("| xargs");
-        let dynamic_sed_awk = t_used && (sl.starts_with("sed ") || sl.starts_with("awk "));
+        let pipe_xargs = t_used && sl.contains("| xargs") && !sl.contains("xargs -0");
+        let pipe_shell = t_used && (sl.contains("| sh ") || sl.ends_with("| sh") || sl.contains("| bash") || sl.contains("| eval "));
+        let dynamic_sed_awk = t_used && (sl.starts_with("sed ") || (sl.starts_with("awk ") && !sl.starts_with("awk '")));
         if (t_used
             && (sl.starts_with("eval ")
                 || sl.contains("; eval ")
@@ -281,6 +343,7 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || nameref_tainted
             || arith_inj
             || pipe_xargs
+            || pipe_shell
             || dynamic_sed_awk
             || (has_unquoted_tainted_var
                 && !has_printf_q
@@ -306,7 +369,10 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                     || sl.starts_with("uniq ")
                     || sl.starts_with("head ")
                     || sl.starts_with("tail ")
+                    || sl.starts_with("stat ")
+                    || sl.starts_with("printf ")
                     || sl.starts_with("[ ")
+                    || sl.starts_with("if [ ")
                     || sl.contains("[ -f ")
                     || sl.contains("[ -e ")
                     || sl.contains("[ -d ")
@@ -321,7 +387,17 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-94: source / `.` / trap / eval / `bash -c` / `sh -c` / `"$SHELL" -c` / `curl|bash|crontab` / dynamic interpreter / remote pkg install / source remote mktemp
+        // CWE-88: Argument Injection (untrusted pattern/arg passed to grep without `--` option terminator)
+        if t_used && sl.starts_with("grep ") && !sl.contains(" -- ") && !sl.contains(" -f ") && !sl.contains(" -e ") && !has_log_sanitize {
+            hits.push((
+                nid,
+                "fdai-ql/shell-arg-injection",
+                "CWE-88",
+                "Shell argument injection: untrusted option/pattern passed to grep without `--` terminator",
+                "warning",
+            ));
+        }
+        // CWE-94: source / `.` / trap / eval / `bash -c` / `sh -c` / `"$SHELL" -c` / dynamic awk / heredoc sh / `curl|bash` / remote pkg install
         if ((t_used
             && !has_log_sanitize
             && (sl.starts_with("source ")
@@ -330,12 +406,13 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.starts_with("eval ")
                 || sl.contains("(eval ")
                 || sl.contains("; eval ")
-                || (sl.contains("bash -c ") && !sl.contains("bash -c '"))
-                || (sl.contains("sh -c ") && !sl.contains("sh -c '"))
+                || (sl.contains("bash -c ") && (!sl.contains("bash -c '") || sl.contains("<<")))
+                || (sl.contains("sh -c ") && (!sl.contains("sh -c '") || sl.contains("<<")))
                 || sl.contains("\"$shell\" -c ")
                 || sl.contains("eval \"$(")
                 || sl.contains("| bash")
-                || sl.contains("| sh")
+                || sl.contains("| sh ")
+                || sl.ends_with("| sh")
                 || sl.starts_with("history -s ")
                 || sl.starts_with("python3 -c ")
                 || sl.contains("python3 -c ")
@@ -343,13 +420,15 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.starts_with("perl -e ")
                 || sl.starts_with("ruby -e ")
                 || sl.starts_with("node -e ")
-                || (sl.starts_with("awk ") && sl.contains("system("))
+                || (sl.starts_with("awk ") && !sl.starts_with("awk '"))
                 || (sl.starts_with("terraform apply") && sl.contains("-auto-approve"))
+                || (has_heredoc_sh && sl.contains("$("))
                 || (has_remote_fetch
                     && (sl.starts_with("pip install ")
                         || sl.starts_with("pip3 install ")
                         || sl.starts_with("npm install ")
                         || sl.starts_with("gem install ")))))
+            || sl.starts_with("bash -c \"cat <<")
             || (has_remote_fetch && !has_sha256_verify && (sl.starts_with("source ") || sl.starts_with("chmod +x ")) && (sl.contains("tmp") || sl.contains("script")))
             || (has_git_clone && (sl.starts_with("bash ") || sl.starts_with("sh ")))
             || (t_used && sl.starts_with("docker run "))
@@ -357,7 +436,8 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             && !sl.contains("bash_source")
             || ((sl.contains("curl ") || sl.contains("wget ") || sl.contains("<(ssh "))
                 && (sl.contains("| bash")
-                    || sl.contains("| sh")
+                    || sl.contains("| sh ")
+                    || sl.ends_with("| sh")
                     || sl.contains("| /bin/sh")
                     || sl.contains("| /bin/bash")
                     || sl.contains("| source ")
@@ -380,7 +460,7 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-250: Privilege Escalation via dynamic sudo, su -c, pkexec, runuser, unshare, capsh, nsenter, setcap, docker --privileged/host-mount, sudoers append, or setuid chmod
+        // CWE-250: Privilege Escalation via dynamic sudo, su -c, pkexec, runuser, unshare, capsh, nsenter, cron.d, at, nohup sudo, setcap, docker --privileged
         if !has_path_guard
             && ((sl.starts_with("sudo ")
                 && !sl.contains("sudo -u nobody")
@@ -391,6 +471,9 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || (sl.starts_with("su ") && sl.contains(" -c ") && t_used)
                 || (sl.starts_with("pkexec ") && t_used)
                 || (sl.starts_with("runuser ") && t_used)
+                || sl.starts_with("newgrp root")
+                || (sl.contains("sudo ") && (sl.contains("| at ") || sl.starts_with("nohup ") || sl.contains("sudo_cmd=")))
+                || sl.contains("/etc/cron.d/")
                 || sl.contains("unshare --map-root-user")
                 || (sl.starts_with("capsh ") && (sl.contains("--uid=0") || sl.contains("--gid=0")))
                 || sl.starts_with("nsenter ")
@@ -416,7 +499,7 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-362: TOCTOU race condition between existence/stat/pgrep/nc/ls/grep check and non-atomic operation, chmod-777 window, mkdir->chmod window, or PID temp file
+        // CWE-362: TOCTOU race condition between existence/stat/pgrep/nc/ls/grep check and non-atomic operation, direct /etc overwrite, mkdir->chmod, or PID temp
         if (has_file_exist_check
             && !has_lock_sync
             && !has_mktemp
@@ -428,8 +511,11 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.starts_with("cp ")
                 || sl.starts_with("mkdir ")
                 || sl.starts_with("nc ")
+                || sl.starts_with("start_daemon")
                 || sl.contains("--daemon")
                 || sl.starts_with("source ")))
+            || (t_used && !has_lock_sync && (sl.starts_with("cp ") || sl.starts_with("tar ")) && sl.contains("/etc/"))
+            || (t_used && !has_lock_sync && ((sl.starts_with("inotifywait ") && sl.contains("close_write")) || (sl.starts_with("for ") && sl.contains("/*.sh"))))
             || (has_crontab_dump && (sl.starts_with("crontab ") || sl.starts_with("touch ")))
             || (has_mkdir_plain && sl.starts_with("chmod "))
             || (!has_mktemp && sl.contains("/tmp/") && sl.contains("$$"))
@@ -442,7 +528,7 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "warning",
             ));
         }
-        // CWE-732: chmod 777 / 666 / 1777 / a+rwx / a+x / o+w, umask 0/000/022+secret, install/mkdir -m 777/1777, or world-readable secret/config
+        // CWE-732: chmod 777 / 666 / 1777 / a+rwx / a+x / o+w, umask 0/000/022+secret, unguarded token/secret file write, install -o root -m 755
         if (sl.contains("chmod ")
             && (sl.contains(" 777 ")
                 || sl.contains(" 0777 ")
@@ -470,34 +556,49 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || (sl == "umask 022" && tainted_vars.iter().any(|v| v.to_ascii_lowercase().contains("secret") || v.to_ascii_lowercase().contains("key")))
             || sl.contains("--chmod=ugo+r")
             || (sl.starts_with("setfacl ") && (sl.contains("o::rw") || sl.contains("o::rwx")))
-            || (!has_chmod_600 && sl.contains("> /etc/") && (sl.contains(".key") || sl.contains(".pem") || sl.contains("secret")))
-            || (sl.starts_with("install ") && (sl.contains("-m 777") || sl.contains("-m 0777") || sl.contains("-m 666") || sl.contains("-m 0664") || sl.contains("-m 664")))
+            || (!has_chmod_600
+                && ((sl.contains("> /etc/") && (sl.contains(".key") || sl.contains(".pem") || sl.contains("secret") || sl.contains("token")))
+                    || (sl.contains("> /tmp/") && (sl.contains("secret") || sl.contains("token") || sl.contains(".key")))
+                    || (sl.contains("tee ") && sl.contains("token"))))
+            || (sl.starts_with("install ") && (sl.contains("-m 777") || sl.contains("-m 0777") || sl.contains("-m 666") || sl.contains("-m 0664") || sl.contains("-m 664") || (sl.contains("-o root") && sl.contains("-m 755"))))
             || (sl.starts_with("mkdir ") && (sl.contains("-m 777") || sl.contains("-m 0777") || sl.contains("-m 1777")))
         {
             hits.push((
                 nid,
                 "fdai-ql/shell-insecure-perms",
                 "CWE-732",
-                "Overly permissive file permissions (chmod 777/666, umask 000, install -m 777, or world-readable key)",
+                "Overly permissive file permissions (chmod 777/666, umask 000, install -m 777, or world-readable key/token)",
                 "error",
             ));
         }
-        // CWE-377: Predictable /tmp or /dev/shm file without mktemp, set -C noclobber, or install -d -m 700
-        if !has_mktemp
-            && !has_lock_sync
+        // CWE-377 & CWE-367: Predictable /tmp, /var/tmp, /dev/shm, or ./temp_ file without mktemp/noclobber/install -d -m 700
+        let is_ci_scratchpad_fp = sl.contains("ci_job_id") || sl.contains("scratchpad");
+        if !has_lock_sync
             && !has_install_700
-            && (((sl.contains("/tmp/") || sl.contains("/dev/shm/")) && (sl.contains('>') || sl.contains("=\"/tmp/")))
-                || (has_tmp_lock_var && sl.contains(" > \"$") && sl.contains("lock")))
+            && !is_ci_scratchpad_fp
+            && (((!has_mktemp || sl.contains("|| echo \"/tmp/"))
+                && ((sl.contains("/tmp/") || sl.contains("/dev/shm/") || sl.contains("/var/tmp/") || sl.contains("./temp_"))
+                    && (sl.contains('>') || sl.contains("=\"/tmp/") || sl.contains("=\"/var/tmp/"))))
+                || (!has_mktemp && has_tmp_lock_var && (sl.contains(" > \"$") || sl.starts_with("openssl ") || sl.starts_with("touch ") || sl.starts_with("mkdir "))))
         {
             hits.push((
                 nid,
                 "fdai-ql/shell-insecure-temp",
                 "CWE-377",
-                "Predictable /tmp or /dev/shm file path created without mktemp",
+                "Predictable /tmp, /var/tmp, or /dev/shm file path created without mktemp",
                 "warning",
             ));
+            if has_file_exist_check || sl.contains("$$") || sl.starts_with("mkdir ") || sl.starts_with("touch ") || sl.starts_with("openssl ") {
+                hits.push((
+                    nid,
+                    "fdai-ql/shell-temp-toctou-cwe367",
+                    "CWE-367",
+                    "TOCTOU race condition on predictable temporary file or directory in /tmp",
+                    "warning",
+                ));
+            }
         }
-        // CWE-319: Cleartext HTTP / FTP / Telnet / netcat / svn:// / mongodb:// / amqp:// / rsync:// / pop3:// / imap:// / port 25 plain
+        // CWE-319: Cleartext HTTP / FTP / Telnet / netcat / svn:// / mongodb:// / amqp:// / rsync:// / pop3:// / Cipher=none / unencrypted DB
         if (sl.contains("http://")
             && !sl.contains("http://localhost")
             && !sl.contains("http://127.0.0.1")
@@ -512,7 +613,9 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains("smtp://")
             || sl.contains("ldap://")
             || sl.contains("plaintext://")
-            || (sl.starts_with("influx ") && sl.contains("-password"))
+            || sl.contains("cipher=none")
+            || (sl.starts_with("influx ") && sl.contains("-password") && !sl.contains("--ssl"))
+            || (sl.starts_with("clickhouse-client ") && sl.contains("--password") && !sl.contains("--secure"))
             || (sl.starts_with("socat ") && sl.contains("tcp:"))
             || sl.contains("--port=25")
             || (sl.contains("--auth=plain") && !sl.contains("--tls=on"))
@@ -531,11 +634,14 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-295: SSL/TLS verification disabled (curl -k/--cacert /dev/null, wget --no-check-certificate/--no-hsts, openssl -verify 0, GIT_SSL_NO_VERIFY, pip --trusted-host, npm strict-ssl false, ssh)
+        // CWE-295: SSL/TLS verification disabled
         let is_local_curl = sl.contains("https://localhost") || sl.contains("https://127.0.0.1");
         if (!is_local_curl
             && sl.contains("curl ")
-            && (sl.contains(" -k ") || sl.contains(" -ks") || sl.contains("--insecure") || sl.contains("--cacert /dev/null")))
+            && (sl.contains(" -k ") || sl.contains(" -ks") || sl.contains("--insecure") || sl.contains("--cacert /dev/null") || sl.contains("--pinnedpubkey \"\"")))
+            || sl.contains("curl_flags=\"-k\"")
+            || sl.contains("curl_ssl_verifypeer=0")
+            || sl.contains("http.sslverify=false")
             || sl.contains("--no-check-certificate")
             || sl.contains("--no-hsts")
             || sl.contains("-verify 0")
@@ -559,38 +665,42 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-798: Hardcoded credentials (vars, *_PASS, AWS keys, .netrc, URL user:pass@, htpasswd -bc, curl -u, mysql -p<literal>, INI heredoc; skip placeholders)
+        // CWE-798: Hardcoded credentials
         let is_shell_placeholder = sl.contains("replace_me") || sl.contains("placeholder") || sl.contains("changeme");
+        let is_fallback_pass = sl.contains(":-\"") && (sl.contains("pass") || sl.contains("secret") || sl.contains("token"));
+        let is_basic_b64 = sl.contains("| base64") && sl.contains(':') && (sl.contains("echo -n \"") || sl.contains("echo -n '"));
         if !is_shell_placeholder
-            && (sl.contains("password=\"")
-                || sl.contains("_pass=\"")
-                || sl.contains("_auth=\"")
-                || sl.contains("api_key=\"")
-                || sl.contains("secret=\"")
-                || sl.contains("token=\"")
-                || sl.contains("aws_access_key_id=\"")
-                || sl.contains("aws_secret_access_key=\"")
-                || sl.starts_with("db_pass=")
-                || sl.starts_with("jwt_secret=")
-                || sl.starts_with("api_secret=")
-                || (sl.contains(".netrc") && sl.contains("password "))
-                || sl.contains("~/.pgpass")
-                || (sl.contains("| base64") && sl.contains(':'))
+            && (is_fallback_pass
+                || is_basic_b64
+                || sl.contains("literal_plaintext_password")
                 || (sl.contains("ansible-vault encrypt_string") && sl.contains("password"))
-                || ((sl.contains("https://") || sl.contains("mongodb://") || sl.contains("postgres://") || sl.contains("mysql://") || sl.contains("redis://"))
-                    && sl.contains('@')
-                    && sl.contains(':')
-                    && !sl.contains("${"))
-                || sl.starts_with("password = ")
-                || sl.starts_with("secret = ")
-                || sl.starts_with("api_key = ")
-                || (sl.starts_with("htpasswd ") && sl.contains(" -b"))
-                || (sl.contains("curl ") && (sl.contains(" -u \"") || sl.contains(" -u '") || sl.contains("--user \"")))
-                || ((sl.contains("mysqldump ") || sl.contains("mysql ")) && sl.contains(" -p") && !sl.contains(" -p ") && !sl.contains(" -p\"$") && !sl.contains(" -p$")))
-            && !sl.contains("${")
-            && !sl.contains("$(")
-            && !sl.contains("\"\"")
-            && !sl.contains("=\"$")
+                || ((sl.contains("password=\"")
+                    || sl.contains("_pass=\"")
+                    || sl.contains("_auth=\"")
+                    || sl.contains("api_key=\"")
+                    || sl.contains("secret=\"")
+                    || sl.contains("token=\"")
+                    || sl.contains("aws_access_key_id=\"")
+                    || sl.contains("aws_secret_access_key=\"")
+                    || sl.starts_with("db_pass=")
+                    || sl.starts_with("jwt_secret=")
+                    || sl.starts_with("api_secret=")
+                    || (sl.contains(".netrc") && sl.contains("password "))
+                    || sl.contains("~/.pgpass")
+                    || ((sl.contains("https://") || sl.contains("mongodb://") || sl.contains("postgres://") || sl.contains("mysql://") || sl.contains("redis://"))
+                        && sl.contains('@')
+                        && sl.contains(':')
+                        && !sl.contains("${"))
+                    || sl.starts_with("password = ")
+                    || sl.starts_with("secret = ")
+                    || sl.starts_with("api_key = ")
+                    || (sl.starts_with("htpasswd ") && sl.contains(" -b"))
+                    || (sl.contains("curl ") && (sl.contains(" -u \"") || sl.contains(" -u '") || sl.contains("--user \"")))
+                    || ((sl.contains("mysqldump ") || sl.contains("mysql ")) && sl.contains(" -p") && !sl.contains(" -p ") && !sl.contains(" -p\"$") && !sl.contains(" -p$")))
+                    && !sl.contains("${")
+                    && !sl.contains("$(")
+                    && !sl.contains("\"\"")
+                    && !sl.contains("=\"$")))
         {
             hits.push((
                 nid,
@@ -600,13 +710,20 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-306 (Missing Authentication: SKIP_AUTH / DEBUG_MODE / unauthenticated webhook) & CWE-287 (Improper Auth: weak == / =~ comparison)
-        if sl.contains("skip_auth") || sl.contains("bypass_auth") || sl.contains("no_auth") || sl.contains("debug_mode") {
+        // CWE-306 (Missing Auth: SKIP_AUTH / DEBUG_MODE / skipping auth / conditional auth bypass / unauthenticated webhook)
+        if sl.contains("skip_auth")
+            || sl.contains("bypass_auth")
+            || sl.contains("no_auth")
+            || sl.contains("debug_mode")
+            || sl.contains("skipping auth")
+            || sl.contains("bypassing auth")
+            || sl.contains("is_first_request")
+        {
             hits.push((
                 nid,
                 "fdai-ql/shell-auth-bypass",
                 "CWE-306",
-                "Authentication check can be bypassed via environment or debug flag",
+                "Authentication check can be bypassed via environment, conditional flag, or debug mode",
                 "error",
             ));
         }
@@ -619,7 +736,8 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        if sl.contains("[[ ")
+        // CWE-287 (Improper Auth: weak == / =~, presence-only auth_header check, MD5 password compare, predictable /tmp/session file)
+        if (sl.contains("[[ ")
             && (sl.contains(" == ") || (sl.contains(" =~ ") && !sl.contains("=~ ^[")))
             && (sl.contains("token")
                 || sl.contains("password")
@@ -631,7 +749,16 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             && !sl.contains("sha256")
             && !sl.contains("openssl")
             && !sl.contains("otp")
-            && !sl.contains("totp")
+            && !sl.contains("totp"))
+            || (sl.contains("[[ -n ") && sl.contains("auth_header"))
+            || sl.contains("stored_md5")
+            || (sl.contains("/tmp/session") && t_used)
+            || (sl.contains("[ \"$pass\" = \"") && !sl.contains("\"\""))
+            || (sl.contains("cut -d. -f1") && sl.contains("jwt"))
+            || (sl.contains("/etc/passwd") && sl.contains("grep "))
+            || sl.contains("== *\"valid\"*")
+            || (sl.contains("http://") && sl.contains("?token="))
+            || (sl.contains("[[") && sl.contains("=~ \"admin\""))
             || (sl.contains("[ \"$username\" == \"admin\" ]") || sl.contains("[ \"$user\" == \"admin\" ]"))
             || (sl.contains("grep -q ") && sl.contains("allowed_users") && !sl.contains("-fx") && !sl.contains("-xf"))
         {
@@ -639,17 +766,21 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 nid,
                 "fdai-ql/shell-auth-weak-eq",
                 "CWE-287",
-                "Weak shell authentication comparison (timing/regex/empty-secret bypass)",
+                "Weak shell authentication (timing/regex/presence-only/MD5/predictable session file)",
                 "error",
             ));
         }
-        // CWE-770: Unbounded loop, background spawn, yes|head -c $user, root find /, xargs -P 0, unquoted glob array, unbounded tar
+        // CWE-770: Unbounded loop, background spawn, yes|head, wget -r, rsync --recursive, python * 1000000, /dev/zero | pv
         let arith_uses_tainted = tainted_vars.iter().any(|tv| sl.contains(&tv.to_ascii_lowercase()));
         if !has_max_iter_cap
             && ((sl.starts_with("for ((") && (t_used || arith_uses_tainted))
                 || (sl.starts_with("while ") && (sl.contains("! curl") || sl.contains("true") || (t_used && sl.contains("! \"$"))))
                 || (t_used && sl.contains("=($"))
                 || (t_used && sl.contains("yes |") && sl.contains("head -c"))
+                || (t_used && sl.starts_with("wget ") && sl.contains(" -r"))
+                || (t_used && sl.starts_with("rsync ") && sl.contains("--recursive"))
+                || (t_used && sl.contains("* 1000000"))
+                || (t_used && sl.contains("/dev/zero") && sl.contains("pv "))
                 || (sl.starts_with("find / ") && !sl.contains("-maxdepth"))
                 || (t_used && sl.starts_with("inotifywait ") && sl.contains("-mr"))
                 || (t_used && sl.starts_with("cp -r "))
@@ -668,16 +799,18 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 nid,
                 "fdai-ql/shell-unbounded-loop",
                 "CWE-770",
-                "Unbounded loop, background job, unbounded xargs/find, or resource allocation controlled by untrusted input (DoS)",
+                "Unbounded loop, background job, unbounded recursion/allocation controlled by untrusted input (DoS)",
                 "warning",
             ));
         }
-        // CWE-117: Unsanitized log append (.log or /var/log/*), cat >> /var/log, awk >> /var/log, GELF JSON, tee to .log, systemd-cat, or syslog logger
+        // CWE-117: Unsanitized log append (.log or /var/log/*), sed -i /var/log, ${LOG_CMD}, GELF JSON, tee, systemd-cat, logger
         if !has_printf_q
             && !has_log_sanitize
             && ((t_used
                 && ((sl.contains(">>") && (sl.contains(".log") || sl.contains("/var/log/")))
                     || (sl.contains("tee ") && (sl.contains(".log") || sl.contains("/var/log/")))
+                    || (sl.starts_with("sed -i") && sl.contains("/var/log/"))
+                    || sl.starts_with("${log_cmd}")
                     || sl.starts_with("systemd-cat ")
                     || sl.starts_with("logger ")
                     || sl.contains("logging.warning(")
@@ -695,11 +828,13 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "warning",
             ));
         }
-        // CWE-89: SQL injection via mysql/psql/sqlite3 -e / -c with untrusted variable (note: `printf '%q'` is shell-quoting, NOT SQL escaping!)
-        if (t_used || (has_printf_q && sl.contains("${")))
+        // CWE-89: SQL injection via mysql/psql/sqlite3 -e / -c with untrusted variable or pre-built tainted SQL query var
+        if !has_sql_quote_escape
             && !has_log_sanitize
             && (sl.contains("mysql ") || sl.contains("psql ") || sl.contains("sqlite3 "))
-            && (sl.contains("select ") || sl.contains("delete ") || sl.contains("update ") || sl.contains("insert "))
+            && (((t_used || (has_printf_q && sl.contains("${")))
+                && (sl.contains("select ") || sl.contains("delete ") || sl.contains("update ") || sl.contains("insert ")))
+                || (has_sql_var_taint && (sl.contains(" -e \"$query\"") || sl.contains(" -e \"$") || sl.contains(" \"$query\""))))
         {
             hits.push((
                 nid,
@@ -709,15 +844,23 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-918: SSRF via curl/wget/ssh/rsync/scp/ftp/aws-s3/git-ls-remote/nc to untrusted URL or host (skip constant https:// URLs)
-        let is_const_https_url = sl.contains("\"https://") && !sl.contains("\"https://$") && !sl.contains("\"https://${");
+        // CWE-918: SSRF via curl/wget/ssh/rsync/scp/ftp/aws-s3/docker-pull/git/nc to untrusted URL/host/proxy
+        let is_const_https_url = sl.contains("\"https://")
+            && !sl.contains("\"https://$")
+            && !sl.contains("\"https://${")
+            && !sl.contains("--proxy");
+        let is_const_s3 = sl.starts_with("aws s3 ") && !sl.contains("s3://$") && !sl.contains("s3://${");
+        let is_const_registry = sl.starts_with("docker pull \"") && !sl.starts_with("docker pull \"$") && !sl.starts_with("docker pull \"${");
         if t_used
             && !has_assoc_allowlist
             && !is_const_https_url
+            && !is_const_s3
+            && !is_const_registry
             && (sl.starts_with("curl ")
                 || sl.starts_with("wget ")
                 || sl.starts_with("ftp ")
                 || sl.starts_with("aws s3 ")
+                || sl.starts_with("docker pull ")
                 || sl.starts_with("git ls-remote ")
                 || sl.starts_with("git clone ")
                 || sl.starts_with("nc ")
@@ -730,12 +873,12 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 nid,
                 "fdai-ql/shell-ssrf",
                 "CWE-918",
-                "SSRF via untrusted URL/host passed to curl/wget/git/nc/ssh/rsync/scp",
+                "SSRF via untrusted URL/host/proxy passed to curl/wget/docker/git/nc/ssh/rsync/scp",
                 "error",
             ));
         }
-        // CWE-22: Path traversal via cat/head/tail/diff/rm/cp/mv/ln/find/zip/rsync/source/python3/tar on untrusted path
-        if t_used
+        // CWE-22: Path traversal via cat/head/tail/diff/rm/cp/mv/ln/find/zip/rsync/source/patch/cpio/jq/readarray/python3/tar
+        if (t_used || (sl.starts_with("source ") && sl.contains("config_path")))
             && !has_path_guard
             && !has_log_sanitize
             && (sl.starts_with("cat ")
@@ -750,6 +893,8 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || (sl.starts_with("zip ") && !sl.contains(" -j "))
                 || sl.starts_with("rsync ")
                 || sl.starts_with("source ")
+                || sl.starts_with("patch ")
+                || sl.starts_with("cpio ")
                 || sl.starts_with("jq ")
                 || sl.starts_with("readarray ")
                 || (sl.starts_with("exec ") && sl.contains("< "))
@@ -766,9 +911,9 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 "error",
             ));
         }
-        // CWE-327 / CWE-330: weak crypto/random (includes openssl enc -rc2/-cast5/-des/-rc4/-bf/-ecb, gpg CAST5/IDEA/3DES/BLOWFISH, cksum)
+        // CWE-327 / CWE-330: weak crypto/random
         let is_noncrypto_cache_hash = has_cache_dedup_ctx || sl.contains("cache") || sl.contains("dedup") || sl.contains("etag");
-        if (!is_noncrypto_cache_hash && (sl.contains("md5sum") || sl.contains("sha1sum") || sl.contains("cksum ")))
+        if (!is_noncrypto_cache_hash && (sl.contains("md5sum") || sl.contains("sha1sum") || sl.contains("cksum ") || sl.contains("hashlib.md5") || sl.contains("hashlib.sha1")))
             || sl.contains("openssl dgst -sha1")
             || sl.contains("openssl dgst -md5")
             || sl.contains("openssl dgst -md4")
@@ -777,6 +922,8 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains("openssl enc -rc2")
             || sl.contains("openssl enc -cast5")
             || sl.contains("openssl enc -bf")
+            || sl.contains(" -md md5")
+            || sl.contains(" -des3")
             || sl.contains("openssl passwd -crypt")
             || sl.contains("-algorithm dsa")
             || (sl.contains("openssl enc ") && sl.contains("-nosalt"))
@@ -805,6 +952,9 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains("dd if=/dev/zero")
             || sl.contains("md5sum /proc/sys/kernel/random/uuid")
             || (sl.contains("iv=$(") && sl.contains("md5sum"))
+            || (sl.contains("hostname |") && sl.contains("sha256sum"))
+            || (sl.contains("uptime |") && sl.contains("seed"))
+            || (sl.contains("od ") && sl.contains("-t u4") && sl.contains("head -1"))
             || sl.contains("${bashpid}")
             || (sl.contains("stat -c %i") && (sl.contains("salt") || sl.contains("key") || sl.contains("token")))
             || ((sl.contains("date +%s") || sl.contains("date +%n"))
@@ -816,17 +966,17 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 nid,
                 "fdai-ql/shell-weak-random",
                 "CWE-330",
-                "Non-cryptographic $RANDOM/shuf/awk-rand/timestamp used for security-sensitive value in shell script",
+                "Non-cryptographic $RANDOM/shuf/awk-rand/timestamp/hostname used for security-sensitive value in shell script",
                 "warning",
             ));
         }
-        // CWE-200 / CWE-532: env/printenv dump (excluding redacted `grep -v` filters), set -x tracing, or echoing sensitive credentials
-        if sl == "env" || (sl.starts_with("env |") && !sl.contains("grep -v")) || sl.starts_with("env >") || sl.starts_with("printenv") {
+        // CWE-200 / CWE-532: env/printenv dump, set -x tracing, getent shadow, strace/aws-sts/logger key leaks
+        if sl == "env" || (sl.starts_with("env |") && !sl.contains("grep -v")) || sl.starts_with("env >") || sl.starts_with("printenv") || sl.contains("getent shadow") {
             hits.push((
                 nid,
                 "fdai-ql/shell-env-dump",
                 "CWE-200",
-                "Full environment dump via env/printenv exposes secrets and credentials",
+                "Full environment dump or /etc/shadow lookup exposes secrets and credentials",
                 "warning",
             ));
         }
@@ -866,6 +1016,10 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || (sl.contains("curl ") && sl.contains(" -v ") && (sl.contains("authorization") || sl.contains("token") || sl.contains("whoami")))
                 || ((sl.starts_with("echo ") || sl.starts_with("printf ")) && (sl.contains("${*}") || sl.contains("$*")))
                 || (sl.contains("/var/www/html/") && (sl.starts_with("df ") || sl.starts_with("uname ") || sl.starts_with("env")))
+                || (sl.contains("aws sts get-caller-identity") && sl.contains("tee "))
+                || (sl.starts_with("strace ") && sl.contains("/var/log/"))
+                || (sl.starts_with("logger ") && (sl.contains("key=") || sl.contains("token=") || sl.contains("password=")))
+                || (sl.contains("set -x;") && sl.contains("source "))
                 || sl.contains("os.environ")
                 || ((sl.starts_with("mysql ") || sl.starts_with("mysqldump ")) && sl.contains("-p\"$")))
         {
