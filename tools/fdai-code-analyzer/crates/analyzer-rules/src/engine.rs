@@ -182,11 +182,19 @@ fn enrich_finding_compliance_with_edb(
         competing_sanitizer,
     );
 
-    // Stage H2: Adaptive ToT 2nd-Sweep EDB Cross-Verification + Bipolar Epistemic Lineage Damping (`1/sqrt(k)`)
+    // Stage H2: Real EDB `dfg_rev_csr` Bounded 2nd/3rd-Sweep ToT Cross-Verification + Bipolar Epistemic Lineage Damping
     let swept = if initial.tot_active {
+        let sink_nid = f.steps.last().map(|st| st.node_id).unwrap_or(0);
+        let (real_extra, real_barrier, sweeps_run) =
+            crate::hot_causal_generalizer::corroborate_finding_tot_resweep(edb, sink_nid, &f.cwe_id);
         let fn_density = fn_node_counts.get(&sink_enclosing_fn).copied().unwrap_or(0);
-        let extra_edges = usize::from(fn_density >= 3) + usize::from(!f.owasp_top10.is_empty());
-        apply_tot_resweep_outcome(initial, extra_edges, competing_sanitizer, 2)
+        let extra_edges = real_extra.max(usize::from(fn_density >= 3 && !f.owasp_top10.is_empty()));
+        apply_tot_resweep_outcome(
+            initial,
+            extra_edges,
+            competing_sanitizer || real_barrier,
+            sweeps_run,
+        )
     } else {
         initial
     };
@@ -1791,6 +1799,10 @@ pub fn analyze_edb_with_rules_and_fdql(
             }
         }
     }
+
+    // 8b. Active HOT × Pearl Causality Zero-Shot Discovery Pass (covers unseen frameworks & custom wrappers
+    //     where first-order rule catalogs have no entry, strictly gated by PN == 1.0 & zero dominating barrier!)
+    crate::hot_causal_generalizer::append_hot_causal_unseen_findings(edb, &mut seen_ids, &mut findings);
 
     // 9. Project Logos Core 6.0: HOT × Structural Causality (`Code-SCM` + Bipolar `1/sqrt(k)` + Counterfactual Veto + Global Chokepoints)
     let mut loc_hit_counts: std::collections::BTreeMap<(String, u32), usize> =

@@ -393,8 +393,8 @@ fn eval_const_char_or_int(
     if let Ok(v) = t.parse::<i64>() {
         return Some(v.to_string());
     }
-    if (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 3)
-        || (t.starts_with('"') && t.ends_with('"') && t.len() >= 2)
+    if (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 3 && !t[1..t.len() - 1].contains('\''))
+        || (t.starts_with('"') && t.ends_with('"') && t.len() >= 2 && !t[1..t.len() - 1].contains('"'))
     {
         return Some(t[1..t.len() - 1].to_owned());
     }
@@ -2020,14 +2020,17 @@ impl<'a> TsWalker<'a> {
             return;
         }
 
-        // Update constant folding maps
+        // Update constant folding maps (MUST check AST node kind so `'<div>' + bio + '</div>'` is NEVER
+        // misclassified as a constant string literal merely because it starts and ends with quotes!)
         if let Some(rn) = rhs_node {
             let rtxt = node_text(rn, self.src).trim();
+            let is_binary_expr = matches!(rn.kind(), "binary_operator" | "binary_expression" | "concatenation");
             if let Some(v) = eval_const_arith(rtxt, &self.const_ints) {
                 self.const_ints.insert(var_name.to_owned(), v);
                 self.const_strs.remove(var_name);
-            } else if (rtxt.starts_with('"') && rtxt.ends_with('"') && rtxt.len() >= 2)
-                || (rtxt.starts_with('\'') && rtxt.ends_with('\'') && rtxt.len() >= 2)
+            } else if !is_binary_expr
+                && ((rtxt.starts_with('"') && rtxt.ends_with('"') && rtxt.len() >= 2 && !rtxt[1..rtxt.len() - 1].contains('"'))
+                    || (rtxt.starts_with('\'') && rtxt.ends_with('\'') && rtxt.len() >= 2 && !rtxt[1..rtxt.len() - 1].contains('\'')))
             {
                 self.const_strs
                     .insert(var_name.to_owned(), rtxt[1..rtxt.len() - 1].to_owned());
