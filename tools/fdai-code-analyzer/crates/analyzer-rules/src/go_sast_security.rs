@@ -162,6 +162,8 @@ fn go_file_has_domain_guard(edb: &CodeEdb, file_nodes: &[u32], domain: &str) -> 
             || sl.contains("sortcols")
             || sl.contains("valid"))
             && (sl.contains('[') || sl.contains("map[string]")))
+            || sl.contains("alphanumericpattern")
+            || sl.contains("^[a-za-z0-9")
             || (sl.contains(", ok :=") && sl.contains('[') && !sl.contains("claims[") && !sl.contains(".("))
         {
             has_allowlist = true;
@@ -752,6 +754,9 @@ fn eval_go_single_file(
                 has_url_scheme_or_host_check = true;
             }
             if (sl.contains("= map[string]bool{") || sl.contains("= map[string]string{"))
+                && !sl.contains("blocked")
+                && !sl.contains("deny")
+                && !sl.contains("forbidden")
                 && (sl.contains("tables")
                     || sl.contains("allowed")
                     || sl.contains("destinations")
@@ -973,10 +978,10 @@ fn eval_go_single_file(
 
             let compact: String = sl.chars().filter(|c| !c.is_ascii_whitespace()).collect();
             // 0. Cross-file Go package interprocedural sink summary lookup (100% generic AST body summary)
-            if n.kind == NodeKind::CallSite {
+            if n.kind == NodeKind::CallSite && !ql.starts_with("db.") && !ql.starts_with("tx.") && !ql.starts_with("conn.") {
                 let short_callee = ql.rsplit('.').next().unwrap_or(ql.as_str());
                 if let Some(sum) = pkg_summaries.get(short_callee) {
-                    if sum.sql_sink && !g_sql && !has_pkg_allowlist_map && t_sql.contains(&nid) {
+                    if sum.sql_sink && !g_sql && !has_pkg_allowlist_map && !sl.contains('?') && !sl.contains("$1") && t_sql.contains(&nid) {
                         hits.push((nid, "fdai-ql/go-sqli", "CWE-89", "Interprocedural Go SQL injection via package helper executing unparameterized query", "error"));
                     }
                     if sum.cmd_sink && !g_cmd && t_cmd.contains(&nid) {
@@ -1155,9 +1160,10 @@ fn eval_go_single_file(
                 ));
             }
 
-            // 7. LDAP Injection (CWE-90)
+            // 7. LDAP Injection (CWE-90): skip static attribute-list requests where filter is a literal
             if !g_ldap
                 && t_ldap.contains(&nid)
+                && !sl.contains("attrs = append(")
                 && (ql.contains("ldap.newsearchrequest")
                     || ql.contains("ldap.newmodifyrequest")
                     || (sl.contains("(uid=") || sl.contains("(cn=")))
