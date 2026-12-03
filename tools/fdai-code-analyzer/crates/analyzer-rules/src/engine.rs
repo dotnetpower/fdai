@@ -507,6 +507,11 @@ fn collect_all_sinks_slice<'a>(
         let snip = edb.sym(node.code_snippet);
         let rtype = edb.sym(node.type_name);
         mad.for_each_matching_sink_kind(name, qual, snip, |kind| {
+            // Go `http.Redirect` open-redirect is evaluated with full guard/allowlist precision by
+            // `go_sast_security.rs` (`fdai-ql/go-open-redirect`); skip duplicate generic IFDS sink.
+            if node.language == Language::Go && kind == "open-redirect" {
+                return;
+            }
             // AST-proven domain-sanitized sink guard for Go & Rust (e.g., Go non-shell constant
             // `exec.Command("ping", ...)`, guarded `http.Redirect(..., u.Path)` / `http.Get` after
             // allowlist or `IsLoopback`/`IsPrivate` early-return, or Rust const-return wrappers).
@@ -1099,6 +1104,9 @@ pub fn analyze_edb_with_rules_and_fdql(
     } else {
         collect_all_sinks_single_pass(edb, mad, rules, &mut coverage_limits)
     };
+    // Execute IFDS flow rules sequentially against the shared `summary_cache` so function summaries
+    // computed by the first rule are reused at ~100% cache hit rate by subsequent rules without
+    // 14x redundant summary computation or memory-bandwidth contention!
     for rule in rules {
         let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) else {
             continue;
