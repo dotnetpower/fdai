@@ -62,6 +62,7 @@ pub mod cloud_iac_security;
 pub mod crypto_protocol_security;
 pub mod web_api_security;
 pub mod ai_llm_security;
+pub mod hot_causal_generalizer;
 pub mod hot_monitor;
 pub mod compliance;
 pub mod engine;

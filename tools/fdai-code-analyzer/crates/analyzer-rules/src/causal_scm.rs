@@ -185,12 +185,13 @@ pub fn is_benign_receiver_shadowed(edb: &CodeEdb, rt: &str) -> bool {
     if short.is_empty() {
         return false;
     }
-    if edb
-        .functions
-        .iter()
-        .any(|fm| edb.sym(fm.bare_name) == short)
-    {
+    if edb.top_level_rebound_aliases.contains(short) {
         return true;
+    }
+    if let Some(bare_sym) = edb.interner.get(short) {
+        if edb.fn_indices_by_bare_name.contains_key(&bare_sym) {
+            return true;
+        }
     }
     let decl_tokens = ["class", "struct", "function", "def", "const", "let", "var", "type"];
     edb.nodes.iter().any(|n| {
