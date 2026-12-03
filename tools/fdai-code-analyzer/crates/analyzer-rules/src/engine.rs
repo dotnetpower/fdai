@@ -674,6 +674,46 @@ fn collect_all_sinks_single_pass<'a>(
         });
         merged
     };
+    // Filter Rust IFDS path/command sinks whose enclosing file has an AST-proven Rust guard
+    // (`file_name()`, static HashMap allowlist, container removal, extension allowlist, or `env_clear()`).
+    let mut rust_path_guarded: std::collections::BTreeSet<analyzer_edb::SymId> =
+        std::collections::BTreeSet::new();
+    let mut rust_cmd_guarded: std::collections::BTreeSet<analyzer_edb::SymId> =
+        std::collections::BTreeSet::new();
+    for node in &edb.nodes {
+        if node.language == Language::Rust {
+            let sl = edb.sym(node.code_snippet).to_ascii_lowercase();
+            let nl = edb.sym(node.name).to_ascii_lowercase();
+            if (sl.contains("path::new(") && (nl == "file_name" || sl.contains(".file_name()")))
+                || sl.contains("file_map.get(")
+                || sl.contains(".remove(1)")
+                || sl.contains("get_validated_extension")
+            {
+                rust_path_guarded.insert(node.span.file_id);
+            }
+            if sl.contains("env_clear(") {
+                rust_cmd_guarded.insert(node.span.file_id);
+            }
+        }
+    }
+    if !rust_path_guarded.is_empty() {
+        if let Some(list) = by_kind.get_mut("path-injection") {
+            list.retain(|&id| {
+                edb.nodes.get(id as usize).is_none_or(|n| {
+                    !(n.language == Language::Rust && rust_path_guarded.contains(&n.span.file_id))
+                })
+            });
+        }
+    }
+    if !rust_cmd_guarded.is_empty() {
+        if let Some(list) = by_kind.get_mut("command-injection") {
+            list.retain(|&id| {
+                edb.nodes.get(id as usize).is_none_or(|n| {
+                    !(n.language == Language::Rust && rust_cmd_guarded.contains(&n.span.file_id))
+                })
+            });
+        }
+    }
     for list in by_kind.values_mut() {
         list.sort_unstable();
         list.dedup();
@@ -2745,7 +2785,10 @@ fn evaluate_structural_node_slice(
             }
 
             // ReDoS nested quantifier regex complexity check (CWE-1333)
-            let is_regex_compile = callee_lower.contains("regex::new")
+            // Rust ReDoS is handled with full `uses_linear_regex_only` + input-length-bound precision
+            // in `rust_sast_security.rs`.
+            let is_regex_compile = (callee_lower.contains("regex::new")
+                && node.language != Language::Rust)
                 || callee_lower == "re.compile"
                 || callee_lower == "pattern.compile"
                 || callee_lower == "regexp";

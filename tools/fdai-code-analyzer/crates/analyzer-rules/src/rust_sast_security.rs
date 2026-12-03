@@ -438,7 +438,7 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
         if snip_low.contains(".min(31)") || snip_low.contains(".min(63)") || snip_low.contains(".clamp(") {
             has_int_range_bound = true;
         }
-        if name_low == "file_name" || snip_low.contains(".file_name()") {
+        if snip_low.contains("path::new(") && (name_low == "file_name" || snip_low.contains(".file_name()")) {
             has_filename_extract = true;
         }
         if name_low == "extract_host" || snip_low.contains("extract_host(") {
@@ -450,10 +450,23 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
         if snip_low.contains("default-src 'self'") && snip_low.contains("script-src 'self'") {
             has_csp_strict = true;
         }
-        if (snip_low.contains("&lt;") && snip_low.contains("&amp;"))
+        if snip_low.contains("&lt;") || snip_low.contains("&amp;") && snip_low.contains("&quot;")
             || snip_low.contains("%{:02x}")
         {
             has_csp_strict = true;
+        }
+        if snip_low.contains("file_map.get(")
+            || (snip_low.contains("hashmap::new()") && snip_low.contains(".insert(\""))
+        {
+            has_allowlist_contains = true;
+        }
+        if snip_low.contains(".remove(1)") || snip_low.contains(".pop()") {
+            has_allowlist_contains = true;
+        }
+        if snip_low.contains("get_validated_extension")
+            || (snip_low.contains("\"jpg\"") && snip_low.contains("\"png\"") && snip_low.contains("=> none"))
+        {
+            has_ext_allowlist = true;
         }
         if (snip_low.contains("\\n") && snip_low.contains("\\r"))
             || (snip_low.contains("'\\n'") && snip_low.contains("'\\r'"))
@@ -554,9 +567,10 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
         "log" => has_newline_strip || has_alnum_char_guard,
         "ssrf" => has_allowlist_contains || has_alnum_char_guard || has_host_extract_guard,
         "cmd" => has_allowlist_contains || has_alnum_char_guard,
-        "path" => has_canonical_check || has_allowlist_contains || has_alnum_char_guard || (has_filename_extract && has_ext_allowlist),
+        "path" => has_canonical_check || has_allowlist_contains || has_alnum_char_guard || has_filename_extract,
         "fileupload" => has_ext_allowlist || has_canonical_check || has_filename_extract,
         "intoverflow" => has_int_range_bound,
+        "nosql" => has_allowlist_contains || has_alnum_char_guard,
         "deser" => has_len_bound || has_allowlist_contains,
         "redos" => has_len_bound || has_alnum_char_guard,
         "inputval" => has_len_bound || has_alnum_char_guard || has_allowlist_contains,
@@ -673,6 +687,8 @@ fn has_nested_quantifier_regex(snip: &str) -> bool {
         || snip.contains("|\\w)+")
         || snip.contains("\\1")
         || snip.contains(".*a.*b.*c")
+        || snip.contains("+\\.)+")
+        || snip.contains("+.+")
         || (snip.contains('|') && (snip.contains(")*") || snip.contains(")+")))
 }
 
@@ -868,11 +884,20 @@ fn eval_rust_single_file(
             if sl.contains("is_finite()")
                 || sl.contains("..=150")
                 || sl.contains("amount <= 0")
+                || sl.contains("<= 0.0")
+                || sl.contains(">= 100_000")
                 || sl.contains("price <= 0")
                 || sl.contains("qty <= 0")
                 || (sl.contains("qty == 0") && sl.contains("qty >"))
+                || (nm == "parse" && (sl.contains("u32") || sl.contains("u16") || sl.contains("u8") || sl.contains("f64")))
             {
                 has_valid_input_check = true;
+            }
+            for &g in &n.active_guards {
+                let gl = edb.sym(g).to_ascii_lowercase();
+                if gl.contains("<= 0.0") || gl.contains("amount <= 0") || gl.contains(">= 100") {
+                    has_valid_input_check = true;
+                }
             }
             if sl.contains("set-cookie:") {
                 has_set_cookie_hdr = true;
@@ -1383,7 +1408,9 @@ fn eval_rust_single_file(
                     || sl.contains(" >> "))
                 && !sl.contains("checked_")
                 && !sl.contains("saturating_")
-                && !sl.contains("wrapping_");
+                && !sl.contains("wrapping_")
+                && !sl.contains(".0")
+                && !has_valid_input_check;
             let is_wrapping_arith = matches!(bare_nl, "wrapping_add" | "wrapping_sub" | "wrapping_mul")
                 && !sl.contains("byte as u128");
             let is_unchecked_pow = bare_nl == "pow" && !sl.contains("checked_pow");

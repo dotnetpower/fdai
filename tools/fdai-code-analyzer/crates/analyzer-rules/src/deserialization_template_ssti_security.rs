@@ -122,21 +122,23 @@ pub fn evaluate_deser_ssti_xxe_node(
     }
 
     // 6. PHP Unsafe unserialize() / Phar Deserialization (CWE-502)
-    //    Skip constant-only arguments (no `$` variable) and explicit `allowed_classes => false` / `[AllowlistedClass::class]`.
-    if lower.contains("unserialize(")
-        && lower.contains('$')
-        && !compact_low.contains("allowed_classes'=>false")
-        && !compact_low.contains("allowed_classes\"=>false")
-        && !compact_low.contains("allowed_classes'=>[")
-        && !compact_low.contains("allowed_classes\"=>[")
-    {
-        hits.push(DeserSstiXxeHit::new(
-            "fdai-ql/deser-php-unserialize-phar",
-            "CWE-502",
-            "DESER-PHP",
-            "PHP unserialize() without allowed_classes => false enables object injection / Phar RCE",
-            "error",
-        ));
+    //    Inspect only the argument slice after `unserialize(` so `$cfg = unserialize(CONST)` is 0-FP,
+    //    and skip explicit `allowed_classes => false` / `[AllowlistedClass::class]`.
+    if let Some((_, after_unser)) = lower.split_once("unserialize(") {
+        if after_unser.contains('$')
+            && !compact_low.contains("allowed_classes'=>false")
+            && !compact_low.contains("allowed_classes\"=>false")
+            && !compact_low.contains("allowed_classes'=>[")
+            && !compact_low.contains("allowed_classes\"=>[")
+        {
+            hits.push(DeserSstiXxeHit::new(
+                "fdai-ql/deser-php-unserialize-phar",
+                "CWE-502",
+                "DESER-PHP",
+                "PHP unserialize() without allowed_classes => false enables object injection / Phar RCE",
+                "error",
+            ));
+        }
     }
 
     // 7. Ruby Marshal.load / Non-Python YAML.load RCE (Python `yaml.load` is tracked via IFDS taint to preserve 0-FP on constant YAML, CWE-502)
@@ -169,8 +171,8 @@ pub fn evaluate_deser_ssti_xxe_node(
         ));
     }
 
-    // 9. Explicit XXE Entity Expansion Enabled (CWE-611)
-    if lower.contains("libxml_noent")
+    // 9. Explicit XXE Entity Expansion Enabled (CWE-611; skip when LIBXML_NONET disables network access)
+    if (lower.contains("libxml_noent") && !lower.contains("libxml_nonet"))
         || compact_low.contains("resolve_entities=true")
         || (lower.contains("disallow-doctype-decl") && lower.contains("false"))
         || compact_low.contains("xmlresolver=newxmlurlresolver(")
