@@ -1804,11 +1804,23 @@ impl<'a> TsWalker<'a> {
                         }
                     }
 
-                    // CFG Early-Return Sanitizer Barrier: when `if <validation_fail>: ... return/raise`
-                    // guards the post-dominating continuation, attach the validated sanitizer domain
-                    // to the guarded variable for subsequent statements.
+                    // CFG Early-Return Negated-Guard Dominance (`Apex Core 5.0`):
+                    // When `if <cond> { ... return/throw/raise }` has no `else`, all subsequent
+                    // post-dominated statements in this function execute ONLY when `!<cond>` holds!
                     let cons_txt = cons_node.map(|c| node_text(c, self.src)).unwrap_or("");
-                    if cons_txt.contains("return") || cons_txt.contains("raise") {
+                    if cons_txt.contains("return")
+                        || cons_txt.contains("raise")
+                        || cons_txt.contains("throw")
+                    {
+                        if !cond_str.is_empty() && self.guard_stack.len() < 8 {
+                            let neg = negate_cond(cond_str);
+                            if !neg.is_empty() {
+                                let g_post = self.edb.intern(&neg);
+                                if !self.guard_stack.contains(&g_post) {
+                                    self.guard_stack.push(g_post);
+                                }
+                            }
+                        }
                         let cl = cond_str.to_ascii_lowercase();
                         let mut guarded_domains: Vec<&'static str> = Vec::new();
                         if cl.contains("'../'")
@@ -2033,6 +2045,24 @@ impl<'a> TsWalker<'a> {
                 if let Some(l) = lhs {
                     self.bind_var(l, rhs, text, span);
                 }
+            }
+            "declaration" if self.lang == Language::CCpp => {
+                if text.contains('[') && text.contains(']') && !text.contains('=') {
+                    let alloc_id = self.edb.add_node(
+                        NodeKind::AllocSite,
+                        self.lang,
+                        "stack_array",
+                        &format!("{}::stack_arr", self.path),
+                        "StackArray",
+                        self.current_fn_node,
+                        span,
+                        bounded_node_snippet(text),
+                    );
+                    if let Some(n) = self.edb.nodes.get_mut(alloc_id as usize) {
+                        n.active_guards = self.guard_stack.clone();
+                    }
+                }
+                self.walk_children(node);
             }
             "variable_declarator" | "init_declarator" | "resource" => {
                 let lhs = node

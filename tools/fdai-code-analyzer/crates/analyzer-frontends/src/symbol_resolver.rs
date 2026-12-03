@@ -119,6 +119,13 @@ fn parse_unit_aliases_and_types(
                                 || lhs_low.contains(": mapping")
                             {
                                 recv_types.insert(var.to_owned(), String::from("python.dict"));
+                            } else if r_low.contains("re.compile(") {
+                                recv_types.insert(var.to_owned(), String::from("builtin.RegExp"));
+                            } else if r_low.contains("fastapi(")
+                                || r_low.contains("flask(")
+                                || r_low.contains("apirouter(")
+                            {
+                                recv_types.insert(var.to_owned(), String::from("framework.AppRouter"));
                             } else if r_low.contains("sqlite3.connect(") || r_low.contains("psycopg2.connect(") {
                                 recv_types.insert(var.to_owned(), String::from("python.db.Connection"));
                             } else if r_low.contains(".cursor(") {
@@ -129,11 +136,12 @@ fn parse_unit_aliases_and_types(
                 }
             }
             Language::TypeScript => {
-                // Local TS receiver type inference (`new Map()`, `new Set()`, `RT-HN-13`)
+                // Local TS/JS receiver & parameter type inference (`new Map`, `RegExp`, `Hono`, `Express`, `Prisma`)
                 if let Some((lhs, rhs)) = line.split_once('=') {
                     if !rhs.starts_with('=') {
                         let v = lhs
                             .trim()
+                            .trim_start_matches("export ")
                             .trim_start_matches("const ")
                             .trim_start_matches("let ")
                             .trim_start_matches("var ")
@@ -142,11 +150,41 @@ fn parse_unit_aliases_and_types(
                             .unwrap_or("")
                             .trim();
                         let rl = rhs.trim();
+                        let rl_low = rl.to_ascii_lowercase();
                         if !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
                             if rl.starts_with("new Map") {
                                 recv_types.insert(v.to_owned(), String::from("ts.Map"));
                             } else if rl.starts_with("new Set") {
                                 recv_types.insert(v.to_owned(), String::from("ts.Set"));
+                            } else if rl.starts_with("new RegExp")
+                                || (rl.starts_with('/') && !rl.starts_with("//") && !rl.starts_with("/*"))
+                            {
+                                recv_types.insert(v.to_owned(), String::from("builtin.RegExp"));
+                            } else if rl.starts_with("new Hono")
+                                || rl.starts_with("express(")
+                                || rl.starts_with("new Router")
+                                || rl_low.contains("createapp(")
+                            {
+                                recv_types.insert(v.to_owned(), String::from("framework.AppRouter"));
+                            } else if rl.starts_with("new PrismaClient") {
+                                recv_types.insert(v.to_owned(), String::from("orm.PrismaClient"));
+                            } else if rl.starts_with("new Sequelize") {
+                                recv_types.insert(v.to_owned(), String::from("orm.Sequelize"));
+                            }
+                        }
+                    }
+                }
+                // TypeScript parameter type annotations: `(app: Hono, ...)` / `(re: RegExp)`
+                if line.contains(": Hono") || line.contains(": Router") {
+                    for seg in line.split(['(', ',', ')']) {
+                        if let Some((p, ty)) = seg.split_once(':') {
+                            let p_clean = p.trim();
+                            let ty_clean = ty.trim();
+                            if !p_clean.is_empty()
+                                && p_clean.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                                && (ty_clean.starts_with("Hono") || ty_clean.starts_with("Router"))
+                            {
+                                recv_types.insert(p_clean.to_owned(), String::from("framework.AppRouter"));
                             }
                         }
                     }
@@ -258,6 +296,24 @@ fn parse_unit_aliases_and_types(
                         let var = lhs.split(',').next().unwrap_or("").trim();
                         if !var.is_empty() && var.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
                             recv_types.insert(var.to_owned(), String::from("go.sql.DB"));
+                        }
+                    }
+                } else if line.contains("regexp.MustCompile(") || line.contains("regexp.Compile(") {
+                    if let Some((lhs, _)) = line.split_once(":=").or_else(|| line.split_once('=')) {
+                        let var = lhs.split(',').next().unwrap_or("").trim();
+                        if !var.is_empty() && var.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                            recv_types.insert(var.to_owned(), String::from("builtin.RegExp"));
+                        }
+                    }
+                } else if line.contains("gin.New(")
+                    || line.contains("gin.Default(")
+                    || line.contains("echo.New(")
+                    || line.contains("http.NewServeMux(")
+                {
+                    if let Some((lhs, _)) = line.split_once(":=").or_else(|| line.split_once('=')) {
+                        let var = lhs.split(',').next().unwrap_or("").trim();
+                        if !var.is_empty() && var.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                            recv_types.insert(var.to_owned(), String::from("framework.AppRouter"));
                         }
                     }
                 }

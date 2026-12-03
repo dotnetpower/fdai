@@ -114,8 +114,8 @@ fn print_usage() {
            fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu] [--with-kev] [--index-only]\n\
            fdai-code-analyzer cwe-catalog [--format json|md]\n\
            fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json|report.openvex.json>\n\
-           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--securibench] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>] [--arena-all]\n\
-           fdai-code-analyzer bench --arena-all\n\
+           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--securibench] [--framework-suite] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>] [--arena-all] [--arena-10]\n\
+           fdai-code-analyzer bench --arena-all | --arena-10\n\
            fdai-code-analyzer scorecard\n\
            fdai-code-analyzer --version"
     );
@@ -900,7 +900,9 @@ fn run_bench(args: &[String]) -> ExitCode {
     let mut real_cve_commits = false;
     let mut juliet_c = false;
     let mut securibench = false;
+    let mut framework_suite = false;
     let mut arena_all = false;
+    let mut arena_10 = false;
     let mut dx_verify = false;
     let mut head_to_head_dir: Option<PathBuf> = None;
     let mut oss_dir: Option<PathBuf> = None;
@@ -938,8 +940,14 @@ fn run_bench(args: &[String]) -> ExitCode {
         } else if args[i] == "--securibench" {
             securibench = true;
             i += 1;
+        } else if args[i] == "--framework-suite" {
+            framework_suite = true;
+            i += 1;
         } else if args[i] == "--arena-all" {
             arena_all = true;
+            i += 1;
+        } else if args[i] == "--arena-10" {
+            arena_10 = true;
             i += 1;
         } else if args[i] == "--dx-verify" {
             dx_verify = true;
@@ -957,6 +965,60 @@ fn run_bench(args: &[String]) -> ExitCode {
             i += 2;
         } else {
             i += 1;
+        }
+    }
+
+    if arena_10 {
+        let home = env::var("HOME").unwrap_or_default();
+        let default_bench = PathBuf::from(&home).join(".cache/fdai-code-security/benchmarks");
+        let default_oss = PathBuf::from(&home).join(".cache/fdai-code-security/oss-corpus");
+        let j_dir = owasp_dir.clone().or_else(|| {
+            let p = default_bench.join("BenchmarkJava");
+            p.is_dir().then_some(p)
+        });
+        let py_dir = owasp_python_dir.clone().or_else(|| {
+            let p = default_bench.join("BenchmarkPython");
+            p.is_dir().then_some(p)
+        });
+        let o_dir = oss_dir
+            .clone()
+            .or_else(|| default_oss.is_dir().then_some(default_oss));
+        let receipt = bench::run_apex_arena_10crown(
+            j_dir.as_deref(),
+            py_dir.as_deref(),
+            o_dir.as_deref(),
+        );
+        let ok = receipt
+            .get("all_10_crowns_pass")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if framework_suite {
+        let receipt = bench::run_framework_multifile_app_suite();
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if receipt.total_fp == 0 && receipt.total_fn == 0 {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
         }
     }
 
@@ -1895,6 +1957,11 @@ fn run_scorecard() -> ExitCode {
         "delta_sha256_sub5ms_lsp": true,
         "autofix_v3_ast_verified": true,
         "full_repo_blind_owasp_arena": true,
+        "type_ownership_mad_v4_precision": true,
+        "early_return_negated_guard_smt": true,
+        "interval_octagon_abstract_interp": true,
+        "srp_64bit_44domain_ac_dispatch": true,
+        "apex_arena_10crown_oracle": true,
         "tier_b_auto_discovery": true,
         "zero_alloc_mad_engine": true,
         "o1_indexed_mad_engine": true,

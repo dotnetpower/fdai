@@ -340,6 +340,7 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
             || fn_snip.contains("unique_lock");
 
         let mut return_lines: Vec<u32> = Vec::new();
+        let mut error_guard_return_lines: BTreeSet<u32> = BTreeSet::new();
         let mut has_privileged_op: Option<u32> = None;
         let mut has_authz_guard = false;
 
@@ -358,6 +359,21 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
             let callee = edb.sym(n.name).to_ascii_lowercase();
             if n.kind == NodeKind::Return || low.starts_with("return") {
                 return_lines.push(line_no);
+                // Error-Guard Dominance (`Apex Core 5.0`): `if err != nil { return }` / `if !fp { return }`
+                // means the open/acquire itself failed, so there is NO acquired handle to leak on this path!
+                let is_open_fail_guard = n.active_guards.iter().any(|&g| {
+                    let gs = edb.sym(g).to_ascii_lowercase();
+                    gs.contains("err != nil")
+                        || gs.contains("err!=nil")
+                        || gs.contains("== null")
+                        || gs.contains("== nil")
+                        || gs.contains("== nullptr")
+                        || gs.starts_with('!')
+                        || gs.contains("is none")
+                }) || low.contains("err") && low.contains("return");
+                if is_open_fail_guard {
+                    error_guard_return_lines.insert(line_no);
+                }
             }
 
             // Typestate 1: Manual resource open vs close (C/C++/Python/Java/Go explicit leak pattern)
@@ -426,7 +442,9 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
 
         if let Some((alloc_id, open_ln)) = open_site {
             let early_return_before_cleanup = close_line.is_some_and(|cl| {
-                return_lines.iter().any(|&rl| rl > open_ln && rl < cl)
+                return_lines
+                    .iter()
+                    .any(|&rl| rl > open_ln && rl < cl && !error_guard_return_lines.contains(&rl))
             });
             if (!has_close_or_raii || early_return_before_cleanup) && fn_node.language != Language::Rust {
                 out.push(TypestateViolation {
