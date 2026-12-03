@@ -21,8 +21,12 @@ use crate::autofix::propose_single_line_fix;
 
 const MAX_LSP_FRAME_BYTES: usize = 4 * 1024 * 1024; // 4 MiB anti-DoS frame cap
 const MAX_LSP_HEADER_LINE_BYTES: usize = 8 * 1024; // 8 KiB anti-OOM header-line cap (RT-ML-02)
+const MAX_LSP_HEADERS: usize = 16; // Anti-Slowloris header count cap (`R2B-06`)
+const MAX_LSP_TOTAL_HEADER_BYTES: usize = 16 * 1024; // Anti-Slowloris total header bytes cap (`R2B-06`)
 const MAX_LSP_DOC_BYTES: usize = 1024 * 1024; // 1 MiB per-document analysis cap
+const MAX_LSP_URI_BYTES: usize = 4_096; // Anti-OOM URI key cap (`R2B-05`)
 const MAX_OPEN_LSP_DOCS: usize = 256;
+const MAX_TOTAL_LSP_DOC_BYTES: usize = 32 * 1024 * 1024; // 32 MiB global document buffer cap (`R2B-05`)
 const MAX_LSP_SUMMARY_ENTRIES: usize = 4_096; // Bounded summary cache anti-OOM cap (`RT-SG-10`)
 
 fn shared_lsp_catalog() -> &'static (MadCatalog, Vec<FlowRuleSpec>) {
@@ -48,12 +52,68 @@ pub struct LspDiagnosticItem {
     pub severity: u8,
 }
 
+/// Bounded document insertion helper enforced across `didOpen`, `didChange`, and `didSave` (`R2B-05`):
+/// caps URI length (`<= 4096`), document count (`<= 256`), and total buffered bytes (`<= 32 MiB`)!
+fn insert_bounded_lsp_doc(state: &mut LspServerState, uri: &str, text: &str) {
+    if uri.is_empty() || uri.len() > MAX_LSP_URI_BYTES || text.len() > MAX_LSP_DOC_BYTES {
+        return;
+    }
+    if !state.documents.contains_key(uri) {
+        while state.documents.len() >= MAX_OPEN_LSP_DOCS {
+            if let Some((evicted_uri, _)) = state.documents.pop_first() {
+                state.diag_cache.remove(&evicted_uri);
+            } else {
+                break;
+            }
+        }
+    }
+    state.documents.insert(uri.to_owned(), text.to_owned());
+    let mut total_bytes: usize = state.documents.iter().map(|(k, v)| k.len() + v.len()).sum();
+    while total_bytes > MAX_TOTAL_LSP_DOC_BYTES && state.documents.len() > 1 {
+        let evict_key = state
+            .documents
+            .keys()
+            .find(|k| k.as_str() != uri)
+            .cloned();
+        let Some(ek) = evict_key else {
+            break;
+        };
+        if let Some(ev) = state.documents.remove(&ek) {
+            total_bytes = total_bytes.saturating_sub(ek.len() + ev.len());
+            state.diag_cache.remove(&ek);
+        }
+    }
+}
+
+/// Converts a 1-based UTF-8 byte column into a 0-based LSP UTF-16 code-unit offset (`R2B-06`).
+fn byte_col_to_utf16(line_txt: &str, col_1based: u32) -> usize {
+    let target_byte = (col_1based.saturating_sub(1) as usize).min(line_txt.len());
+    let mut safe_end = target_byte;
+    while safe_end > 0 && !line_txt.is_char_boundary(safe_end) {
+        safe_end -= 1;
+    }
+    line_txt[..safe_end].encode_utf16().count()
+}
+
 fn analyze_document_to_lsp_diagnostics(
     uri: &str,
     text: &str,
     state: &mut LspServerState,
 ) -> Vec<Value> {
     if text.len() > MAX_LSP_DOC_BYTES {
+        // Explicit fail-closed warning diagnostic instead of silent empty array (`R2B-05`)!
+        return vec![json!({
+            "range": {
+                "start": { "line": 0, "character": 0 },
+                "end": { "line": 0, "character": 0 }
+            },
+            "severity": 2,
+            "code": "fdai-ql/lsp-document-too-large",
+            "source": "fdai-code-analyzer",
+            "message": format!("Document size ({} bytes) exceeded MAX_LSP_DOC_BYTES ({MAX_LSP_DOC_BYTES}); security analysis truncated", text.len())
+        })];
+    }
+    if uri.len() > MAX_LSP_URI_BYTES {
         return Vec::new();
     }
     let digest = sha256_hex(text.as_bytes());
@@ -90,7 +150,7 @@ fn analyze_document_to_lsp_diagnostics(
             let line0 = f.line.saturating_sub(1);
             let line_txt = lines.get(line0 as usize).copied().unwrap_or("");
             let line_utf16_len = line_txt.encode_utf16().count();
-            let start_char = (f.col.saturating_sub(1) as usize).min(line_utf16_len);
+            let start_char = byte_col_to_utf16(line_txt, f.col).min(line_utf16_len);
             let sev = if f.severity == "error" { 1 } else { 2 };
             json!({
                 "range": {
@@ -172,9 +232,7 @@ pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) 
             let td = msg.pointer("/params/textDocument")?;
             let uri = td.get("uri").and_then(Value::as_str)?;
             let text = td.get("text").and_then(Value::as_str).unwrap_or("");
-            if text.len() <= MAX_LSP_DOC_BYTES && state.documents.len() < MAX_OPEN_LSP_DOCS {
-                state.documents.insert(uri.to_owned(), text.to_owned());
-            }
+            insert_bounded_lsp_doc(state, uri, text);
             let diags = analyze_document_to_lsp_diagnostics(uri, text, state);
             let notif = json!({
                 "jsonrpc": "2.0",
@@ -192,9 +250,7 @@ pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) 
                 .pointer("/params/contentChanges/0/text")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if text.len() <= MAX_LSP_DOC_BYTES {
-                state.documents.insert(uri.to_owned(), text.to_owned());
-            }
+            insert_bounded_lsp_doc(state, uri, text);
             let diags = analyze_document_to_lsp_diagnostics(uri, text, state);
             let notif = json!({
                 "jsonrpc": "2.0",
@@ -214,9 +270,7 @@ pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) 
                 .map(ToOwned::to_owned)
                 .or_else(|| state.documents.get(uri).cloned())
                 .unwrap_or_default();
-            if text.len() <= MAX_LSP_DOC_BYTES {
-                state.documents.insert(uri.to_owned(), text.clone());
-            }
+            insert_bounded_lsp_doc(state, uri, &text);
             let diags = analyze_document_to_lsp_diagnostics(uri, &text, state);
             let notif = json!({
                 "jsonrpc": "2.0",
@@ -254,35 +308,34 @@ pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) 
                 .pointer("/params/context/diagnostics/0/code")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            // Resolve source line from stateful open-document store first (standard LSP), fallback to optional context.sourceLine.
+            // Restrict WorkspaceEdit generation strictly to currently open documents in `state.documents` (`R2B-06`)!
+            // Unopened arbitrary URIs (e.g., `file:///etc/ssh/sshd_config` with injected `sourceLine`) return empty actions.
             let stored_line = state
                 .documents
                 .get(uri)
                 .and_then(|doc| doc.lines().nth(line as usize))
                 .map(ToOwned::to_owned);
-            let source_line = stored_line.unwrap_or_else(|| {
-                msg.pointer("/params/context/sourceLine")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned()
-            });
-            let end_utf16 = source_line.encode_utf16().count();
-            let actions = if let Some(fixed) = propose_single_line_fix(rule_id, &source_line) {
-                vec![json!({
-                    "title": format!("FDAI Quick-Fix ({rule_id})"),
-                    "kind": "quickfix",
-                    "edit": {
-                        "changes": {
-                            uri: [{
-                                "range": {
-                                    "start": { "line": line, "character": 0 },
-                                    "end": { "line": line, "character": end_utf16 }
-                                },
-                                "newText": fixed
-                            }]
+            let actions = if let Some(source_line) = stored_line {
+                let end_utf16 = source_line.encode_utf16().count();
+                if let Some(fixed) = propose_single_line_fix(rule_id, &source_line) {
+                    vec![json!({
+                        "title": format!("FDAI Quick-Fix ({rule_id})"),
+                        "kind": "quickfix",
+                        "edit": {
+                            "changes": {
+                                uri: [{
+                                    "range": {
+                                        "start": { "line": line, "character": 0 },
+                                        "end": { "line": line, "character": end_utf16 }
+                                    },
+                                    "newText": fixed
+                                }]
+                            }
                         }
-                    }
-                })]
+                    })]
+                } else {
+                    Vec::new()
+                }
             } else {
                 Vec::new()
             };
@@ -326,6 +379,96 @@ fn read_bounded_header_line<R: BufRead>(reader: &mut R) -> io::Result<Option<Str
     Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
 }
 
+/// Project Aegis Core 8.0 (`WB-07`): Strictly checks parsed JSON-RPC top-level `method == "exit"`
+/// instead of substring matching so opening a malicious source file containing `"method":"exit"`
+/// inside `params.textDocument.text` can NEVER remotely terminate the LSP server!
+#[must_use]
+pub fn is_lsp_exit_notification(payload: &str) -> bool {
+    serde_json::from_str::<Value>(payload)
+        .ok()
+        .and_then(|v| v.get("method").and_then(Value::as_str).map(|m| m == "exit"))
+        .unwrap_or(false)
+}
+
+/// Parses RFC-strict LSP `Content-Length` headers (`Project Aegis Core 9.0` / `R2B-06`):
+/// - Caps header count (`<= 16`) and total header bytes (`<= 16 KiB`) against Slowloris floods
+/// - Requires strict empty CRLF/LF terminator (`"\r\n"` or `"\n"`, rejecting `"   \r\n"`)
+/// - Rejects non-empty lines lacking `:` and duplicate `Content-Length` headers
+/// - Requires pure ASCII digits for `Content-Length` (rejecting `+42`)
+pub fn parse_lsp_frame_length<R: BufRead>(reader: &mut R) -> io::Result<Option<usize>> {
+    let mut content_len: Option<usize> = None;
+    let mut header_count = 0_usize;
+    let mut total_header_bytes = 0_usize;
+    loop {
+        let Some(header_line) = read_bounded_header_line(reader)? else {
+            return if header_count > 0 {
+                Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated LSP header block",
+                ))
+            } else {
+                Ok(None)
+            };
+        };
+        total_header_bytes = total_header_bytes.saturating_add(header_line.len());
+        if total_header_bytes > MAX_LSP_TOTAL_HEADER_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "LSP header block exceeded MAX_LSP_TOTAL_HEADER_BYTES",
+            ));
+        }
+        if header_line == "\r\n" || header_line == "\n" {
+            break;
+        }
+        header_count += 1;
+        if header_count > MAX_LSP_HEADERS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "LSP header count exceeded MAX_LSP_HEADERS (anti-Slowloris)",
+            ));
+        }
+        let t = header_line.trim_end_matches(['\r', '\n']);
+        let Some((k, v)) = t.split_once(':') else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "malformed LSP header line missing ':' (anti-desync)",
+            ));
+        };
+        if k.trim().eq_ignore_ascii_case("content-length") {
+            let v_trim = v.trim();
+            if v_trim.is_empty() || !v_trim.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid non-digit Content-Length value (rejecting signed/malformed)",
+                ));
+            }
+            let len = v_trim.parse::<usize>().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "Content-Length overflow")
+            })?;
+            if content_len.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "duplicate Content-Length header rejected (anti-smuggling)",
+                ));
+            }
+            content_len = Some(len);
+        }
+    }
+    let Some(len) = content_len else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing Content-Length header",
+        ));
+    };
+    if len == 0 || len > MAX_LSP_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "LSP Content-Length out of bounds (anti-desync/DoS)",
+        ));
+    }
+    Ok(Some(len))
+}
+
 /// Runs the blocking `Content-Length` JSON-RPC 2.0 LSP event loop over stdin/stdout.
 pub fn run_lsp_stdio_server() -> io::Result<()> {
     let stdin = io::stdin();
@@ -335,31 +478,13 @@ pub fn run_lsp_stdio_server() -> io::Result<()> {
     let mut state = LspServerState::default();
 
     loop {
-        let mut content_len: Option<usize> = None;
-        loop {
-            let Some(header_line) = read_bounded_header_line(&mut reader)? else {
-                return Ok(());
-            };
-            let t = header_line.trim();
-            if t.is_empty() {
-                break;
-            }
-            if let Some(v) = t.strip_prefix("Content-Length:") {
-                if let Ok(len) = v.trim().parse::<usize>() {
-                    content_len = Some(len);
-                }
-            }
-        }
-        let Some(len) = content_len else {
-            continue;
+        let Some(len) = parse_lsp_frame_length(&mut reader)? else {
+            return Ok(());
         };
-        if len == 0 || len > MAX_LSP_FRAME_BYTES {
-            continue;
-        }
         let mut buf = vec![0_u8; len];
         reader.read_exact(&mut buf)?;
         let payload = String::from_utf8_lossy(&buf);
-        if payload.contains("\"method\":\"exit\"") || payload.contains("\"method\": \"exit\"") {
+        if is_lsp_exit_notification(&payload) {
             return Ok(());
         }
         if let Some(resp) = handle_lsp_jsonrpc_with_state(&payload, &mut state) {

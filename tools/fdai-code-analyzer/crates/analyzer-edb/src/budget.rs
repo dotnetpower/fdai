@@ -52,6 +52,8 @@ impl CoverageLimit {
 pub enum BudgetViolation {
     MaxFacts { current: usize, limit: usize },
     MaxIterations { current: usize, limit: usize },
+    MaxPathsPerRule { rule_id: String, limit: usize },
+    MaxPathSteps { rule_id: String, limit: usize },
     MaxRssBytes { current_rss: u64, limit: u64 },
     TimeoutMs { elapsed_ms: u64, limit: u64 },
 }
@@ -68,6 +70,14 @@ impl BudgetViolation {
                 "budget.max_iterations_exceeded",
                 format!("fixpoint iterations {current} reached budget limit {limit}"),
             ),
+            Self::MaxPathsPerRule { rule_id, limit } => CoverageLimit::new(
+                "budget.max_paths_per_rule",
+                format!("rule {rule_id} reached max_paths_per_rule={limit}"),
+            ),
+            Self::MaxPathSteps { rule_id, limit } => CoverageLimit::new(
+                "budget.max_path_steps_exceeded",
+                format!("rule {rule_id} truncated path exploration at max_path_steps={limit}"),
+            ),
             Self::MaxRssBytes { current_rss, limit } => CoverageLimit::new(
                 "budget.max_rss_exceeded",
                 format!("process RSS {current_rss} bytes exceeded watermark {limit} bytes"),
@@ -80,10 +90,22 @@ impl BudgetViolation {
     }
 }
 
-/// Reads current resident set size (RSS) in bytes from `/proc/self/statm` on Linux.
+/// Reads current resident set size (RSS) in bytes using page-size-independent `/proc/self/status`
+/// `VmRSS:` (kB) on Linux (accurate on both 4K x86_64 and 16K/64K ARM64), with `/proc/self/statm` fallback.
 /// Returns `0` on non-Linux or unreadable procfs without panicking.
 #[must_use]
 pub fn current_process_rss_bytes() -> u64 {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                if let Some(kb_str) = rest.split_whitespace().next() {
+                    if let Ok(kb) = kb_str.parse::<u64>() {
+                        return kb.saturating_mul(1024);
+                    }
+                }
+            }
+        }
+    }
     let Ok(raw) = std::fs::read_to_string("/proc/self/statm") else {
         return 0;
     };
@@ -93,7 +115,6 @@ pub fn current_process_rss_bytes() -> u64 {
         .next()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0);
-    // Standard Linux page size is 4096 bytes.
     resident_pages.saturating_mul(4096)
 }
 

@@ -124,6 +124,18 @@ impl DomainAutomaton {
         acc
     }
 
+    /// Scans both raw and de-obfuscated snippets in zero-allocation O(N) passes, returning the
+    /// bitwise OR of all matched pattern bitmasks (`Project Aegis Core 8.0`).
+    #[inline]
+    #[must_use]
+    pub fn scan_mask_dual_with_normalized(&self, raw: &str, normalized: &str) -> u64 {
+        let mut mask = self.scan_mask_dual(raw);
+        if !normalized.is_empty() {
+            mask |= self.scan_mask_dual(normalized);
+        }
+        mask
+    }
+
     /// Scans `haystack` and returns true as soon as any pattern matches (early exit!).
     #[inline]
     #[must_use]

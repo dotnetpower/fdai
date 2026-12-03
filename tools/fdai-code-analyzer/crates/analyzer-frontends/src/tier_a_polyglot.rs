@@ -1461,6 +1461,88 @@ pub fn extract_units_with_props(
         );
         script_entry_nodes.insert(unit.path.clone(), file_node);
 
+        // Project Aegis Core 10.0 (`R4-04` + `R5-02`): tokenized declaration-pair check catches
+        // `class RegExp`, `export default class RegExp`, `abstract class RegExp`, `declare class RegExp`,
+        // `function RegExp`, etc. across files!
+        const SHADOW_WATCH_NAMES: &[&str] = &["RegExp", "AppRouter", "Hono", "Router", "dict", "Map", "Set"];
+        for (l_idx, line) in unit.content.lines().enumerate() {
+            let code = line.split("//").next().and_then(|s| s.split('#').next()).unwrap_or(line);
+            if !SHADOW_WATCH_NAMES.iter().any(|n| code.contains(n)) {
+                continue;
+            }
+            let words: Vec<&str> = code
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .filter(|w| !w.is_empty())
+                .collect();
+            let shadows_builtin = words.windows(2).any(|w| {
+                matches!(
+                    w[0],
+                    "class" | "function" | "const" | "let" | "var" | "type" | "interface" | "def" | "struct"
+                ) && SHADOW_WATCH_NAMES.contains(&w[1])
+            });
+            if shadows_builtin {
+                let t = line.trim();
+                let ln = u32::try_from(l_idx + 1).unwrap_or(1);
+                let cspan = SourceSpan {
+                    file_id,
+                    start_line: ln,
+                    start_col: 1,
+                    end_line: ln,
+                    end_col: u32::try_from(t.len().min(256)).unwrap_or(1),
+                };
+                let _ = edb.add_node(
+                    NodeKind::Expr,
+                    unit.language,
+                    "class_shadow_decl",
+                    "class_shadow_decl",
+                    "ClassDecl",
+                    file_node,
+                    cspan,
+                    t,
+                );
+            }
+        }
+        // Project Aegis Core 8.0 (`WB-03` Parser-Differential Immunity): scan raw source lines for
+        // CVE-2021-42574 BiDi overrides & stealth zero-width characters BEFORE any AST parser runs,
+        // so syntax-error-inducing Trojan Source lines are ALWAYS preserved in EDB!
+        if !unit.content.is_ascii() {
+            for (l_idx, line) in unit.content.lines().enumerate() {
+                let has_trojan = line.char_indices().any(|(ci, ch)| {
+                    let cp = ch as u32;
+                    matches!(
+                        cp,
+                        0x202A..=0x202E
+                            | 0x2066..=0x2069
+                            | 0x061C
+                            | 0x200E
+                            | 0x200F
+                            | 0x200B..=0x200D
+                            | 0x2060
+                    ) || (cp == 0xFEFF && (l_idx > 0 || ci > 0))
+                });
+                if has_trojan {
+                    let ln = u32::try_from(l_idx + 1).unwrap_or(1);
+                    let tspan = SourceSpan {
+                        file_id,
+                        start_line: ln,
+                        start_col: 1,
+                        end_line: ln,
+                        end_col: u32::try_from(line.len().min(512)).unwrap_or(1),
+                    };
+                    let _ = edb.add_node(
+                        NodeKind::Expr,
+                        unit.language,
+                        "trojan_source_raw_line",
+                        "trojan_source_raw_line",
+                        "str",
+                        file_node,
+                        tspan,
+                        line,
+                    );
+                }
+            }
+        }
+
         // Primary path: Real compiler/grammar AST parsers (`syn` for Rust, `tree-sitter` for 6 languages,
         // and native structured AST extractors for Kotlin/PHP/Ruby/Swift).
         if matches!(

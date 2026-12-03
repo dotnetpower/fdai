@@ -13,21 +13,168 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::OnceLock;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use analyzer_edb::{
-    decode_edb_binary, encode_edb_binary, sha256_hex, CodeEdb, EdgeKind, FunctionMeta, NodeKind,
-    SemanticTier, SourceSpan,
+    decode_edb_binary_hmac, encode_edb_binary_hmac, sha256_hex, CodeEdb, CoverageLimit, EdgeKind,
+    FunctionMeta, NodeKind, SemanticTier, SourceSpan,
 };
 use analyzer_frontends::{extract_units_to_edb, extract_units_with_props, SourceUnit};
 use serde::{Deserialize, Serialize};
 
-const SHARD_CACHE_SALT: &str = "fdai-edb-shard-v4-singularity-fdeb";
+const SHARD_CACHE_SALT: &str = "fdai-edb-shard-v5-aegis-fdeb5-hmac-sha256";
 const MAX_SHARD_BYTES: u64 = 8 * 1024 * 1024; // 8 MiB per-file shard cap
 const MAX_SHARDS_PER_DIR: usize = 50_000; // Inode exhaustion guard (`RT-HN-14`)
 static SHARD_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Architecture-accurate `O_NOFOLLOW` flag (`R2B-02` / `R2B-03`: x86_64=0o400_000, aarch64/arm/ppc=0o100_000, macOS/BSD=0x0100).
+#[cfg(unix)]
+const fn platform_o_nofollow() -> i32 {
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
+    ))]
+    {
+        0o100_000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
+    ))]
+    {
+        0o400_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x0100
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
+
+/// Architecture-accurate `O_NONBLOCK` flag preventing FIFO blocking DoS on untrusted cache opens (`R2B-03`).
+#[cfg(unix)]
+const fn platform_o_nonblock() -> i32 {
+    #[cfg(target_os = "linux")]
+    {
+        0o4_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x0004
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
+
+fn generate_entropy_hex(domain: &str) -> String {
+    let mut seed = Vec::with_capacity(96);
+    seed.extend_from_slice(domain.as_bytes());
+    seed.extend_from_slice(&std::process::id().to_le_bytes());
+    let seq = SHARD_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    seed.extend_from_slice(&seq.to_le_bytes());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_u128, |d| d.as_nanos());
+    seed.extend_from_slice(&nanos.to_le_bytes());
+    #[cfg(unix)]
+    if let Ok(mut f) = fs::File::open("/dev/urandom") {
+        let mut rbuf = [0_u8; 32];
+        if f.read_exact(&mut rbuf).is_ok() {
+            seed.extend_from_slice(&rbuf);
+        }
+    }
+    sha256_hex(&seed)
+}
+
+/// Opens a host-private HMAC key file strictly with `O_NOFOLLOW | O_NONBLOCK`, `fstat` verifying
+/// regular file, `nlink == 1`, owner-only permissions `(mode & 0o077) == 0`, and `32..=256` bytes (`R3-01`).
+/// NEVER falls back to unguarded `fs::read(&key_path)`!
+fn read_verified_private_key_file(key_path: &Path) -> Option<Vec<u8>> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(platform_o_nofollow() | platform_o_nonblock());
+    }
+    let file = opts.open(key_path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() < 32 || meta.len() > 256 {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if meta.nlink() > 1 || (meta.permissions().mode() & 0o077) != 0 {
+            return None;
+        }
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(64));
+    let n = file.take(257).read_to_end(&mut buf).ok()?;
+    if !(32..=256).contains(&n) {
+        return None;
+    }
+    Some(buf)
+}
+
+/// Resolves the host-private mode-`0600` HMAC-SHA256 secret key used to authenticate `.fdeb5`
+/// shards (`Project Aegis Core 9.0` / `R2B-01` + `R3-01`). On ANY symlink, permission, or race
+/// violation, refuses the file and falls back to an ephemeral in-memory random key!
+fn host_private_shard_hmac_key() -> &'static [u8] {
+    static KEY: OnceLock<Vec<u8>> = OnceLock::new();
+    KEY.get_or_init(|| {
+        if let Ok(env_k) = std::env::var("FDAI_SHARD_HMAC_KEY") {
+            if env_k.len() >= 16 {
+                return env_k.into_bytes();
+            }
+        }
+        let home = std::env::var("HOME").unwrap_or_default();
+        if !home.is_empty() {
+            let key_dir = PathBuf::from(&home).join(".cache/fdai-code-security");
+            let key_path = key_dir.join(".fdai-shard-hmac-v5.key");
+            let mut db = fs::DirBuilder::new();
+            db.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt as _;
+                db.mode(0o700);
+            }
+            if db.create(&key_dir).is_ok()
+                && fs::symlink_metadata(&key_dir)
+                    .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+            {
+                if let Some(existing) = read_verified_private_key_file(&key_path) {
+                    return existing;
+                }
+                let fresh = generate_entropy_hex("fdai-shard-hmac-master").into_bytes();
+                let mut opts = fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt as _;
+                    opts.mode(0o600).custom_flags(platform_o_nofollow());
+                }
+                if let Ok(mut f) = opts.open(&key_path) {
+                    if f.write_all(&fresh).is_ok() {
+                        return fresh;
+                    }
+                } else if let Some(raced_valid) = read_verified_private_key_file(&key_path) {
+                    return raced_valid;
+                }
+            }
+        }
+        generate_entropy_hex("fdai-shard-ephemeral").into_bytes()
+    })
+}
 
 /// Validates that a deserialized shard contains zero out-of-bounds node references (`RT-HN-03`).
 fn validate_shard_integrity(shard: &CodeEdb) -> bool {
@@ -79,15 +226,39 @@ fn shard_digest_key_with_props(unit: &SourceUnit, props_digest: &str) -> String 
     sha256_hex(&buf)
 }
 
-fn try_load_shard(cache_dir: &Path, key: &str) -> Option<CodeEdb> {
-    let p = cache_dir.join(format!("{key}.fdeb4"));
-    let meta = fs::symlink_metadata(&p).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_SHARD_BYTES {
+fn try_load_shard(cache_dir: &Path, key: &str, source_non_empty: bool) -> Option<CodeEdb> {
+    let p = cache_dir.join(format!("{key}.fdeb5"));
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(platform_o_nofollow() | platform_o_nonblock());
+    }
+    let file = opts.open(&p).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_SHARD_BYTES {
         return None;
     }
-    let bytes = fs::read(&p).ok()?;
-    let shard = decode_edb_binary(&bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if meta.nlink() > 1 {
+            return None;
+        }
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(1024 * 1024));
+    let n = file.take(MAX_SHARD_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if (n as u64) > MAX_SHARD_BYTES {
+        return None;
+    }
+    // Keyed HMAC-SHA256 authentication with host-private key (`R2B-01`): forged CI cache shards fail 100%!
+    let shard = decode_edb_binary_hmac(&bytes, key, host_private_shard_hmac_key())?;
     if !validate_shard_integrity(&shard) {
+        return None;
+    }
+    // Reject completely empty 0-node shards for non-empty source files (`WB-06` + `R2B-01`).
+    if source_non_empty && shard.nodes.is_empty() {
         return None;
     }
     Some(shard)
@@ -107,18 +278,38 @@ fn try_store_shard(cache_dir: &Path, key: &str, shard: &CodeEdb) {
     {
         return;
     }
-    let final_p = cache_dir.join(format!("{key}.fdeb4"));
+    let final_p = cache_dir.join(format!("{key}.fdeb5"));
     if fs::symlink_metadata(&final_p).is_ok_and(|m| m.file_type().is_symlink()) {
         return;
     }
-    let seq = SHARD_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_p = cache_dir.join(format!(".{key}.{}.{seq}.tmp", std::process::id()));
-    if fs::symlink_metadata(&tmp_p).is_ok_and(|m| m.file_type().is_symlink()) {
+    let rand_tag = generate_entropy_hex(key);
+    let tmp_p = cache_dir.join(format!(".{key}.{}.tmp", &rand_tag[..16]));
+    let bytes = encode_edb_binary_hmac(shard, key, host_private_shard_hmac_key());
+    if (bytes.len() as u64) > MAX_SHARD_BYTES {
         return;
     }
-    let bytes = encode_edb_binary(shard);
-    if (bytes.len() as u64) <= MAX_SHARD_BYTES && fs::write(&tmp_p, &bytes).is_ok() {
-        let _ = fs::rename(&tmp_p, &final_p);
+    // Exclusive kernel-atomic creation (`O_CREAT | O_EXCL | O_NOFOLLOW`, mode `0600`, `R2B-03`).
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600).custom_flags(platform_o_nofollow());
+    }
+    let Ok(mut f) = opts.open(&tmp_p) else {
+        return;
+    };
+    if f.write_all(&bytes).is_err() {
+        let _ = fs::remove_file(&tmp_p);
+        return;
+    }
+    drop(f);
+    if fs::symlink_metadata(&final_p).is_ok_and(|m| m.file_type().is_symlink()) {
+        let _ = fs::remove_file(&tmp_p);
+        return;
+    }
+    if fs::rename(&tmp_p, &final_p).is_err() {
+        let _ = fs::remove_file(&tmp_p);
     }
 }
 
@@ -135,8 +326,10 @@ pub fn merge_edb_shards(shards: &[CodeEdb]) -> CodeEdb {
     merged.edges.reserve(total_edges);
     let mut fn_by_bare: BTreeMap<String, Vec<usize>> = BTreeMap::new();
 
+    let mut next_intra_cs_offset: u32 = 0;
     for shard in shards {
         let base_offset = u32::try_from(merged.nodes.len()).unwrap_or(u32::MAX);
+        let mut shard_max_cs: u32 = 0;
         // O(|sym|) symbol table pre-remap per shard (5x faster than per-node string interning!).
         let mut sym_map: Vec<analyzer_edb::SymId> = Vec::with_capacity(shard.interner.len());
         for i in 0..shard.interner.len() {
@@ -180,16 +373,25 @@ pub fn merge_edb_shards(shards: &[CodeEdb]) -> CodeEdb {
             });
         }
         for e in &shard.edges {
+            // Remap non-zero intra-shard `call_site_id` with monotonic shard offset (`R2B-10`)
+            // so different shards NEVER collide in global IFDS call-stack matching!
+            let remapped_cs = if e.call_site_id == 0 {
+                0
+            } else {
+                shard_max_cs = shard_max_cs.max(e.call_site_id);
+                next_intra_cs_offset.saturating_add(e.call_site_id)
+            };
             merged.edges.push(analyzer_edb::EdbEdge {
                 src: base_offset.saturating_add(e.src),
                 dst: base_offset.saturating_add(e.dst),
                 kind: e.kind,
                 field_key: rsym(e.field_key),
-                call_site_id: e.call_site_id,
+                call_site_id: remapped_cs,
                 sanitizer_domain: rsym(e.sanitizer_domain),
                 tier: e.tier,
             });
         }
+        next_intra_cs_offset = next_intra_cs_offset.saturating_add(shard_max_cs);
         for fm in &shard.functions {
             let bare_s = shard.sym(fm.bare_name).to_owned();
             let qual_sym = rsym(fm.qual_name);
@@ -339,6 +541,7 @@ pub fn extract_units_with_shard_cache_and_props(
     let chunk_size = units.len().div_ceil(workers).max(1);
 
     let mut chunk_results: Vec<Vec<(CodeEdb, bool)>> = Vec::with_capacity(workers);
+    let mut worker_panic_limits: Vec<CoverageLimit> = Vec::new();
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
         for chunk in units.chunks(chunk_size) {
@@ -346,7 +549,8 @@ pub fn extract_units_with_shard_cache_and_props(
                 let mut local = Vec::with_capacity(chunk.len());
                 for unit in chunk {
                     let key = shard_digest_key_with_props(unit, props_digest_ref);
-                    if let Some(cached) = try_load_shard(cache_dir, &key) {
+                    let source_non_empty = unit.content.trim().len() >= 4;
+                    if let Some(cached) = try_load_shard(cache_dir, &key, source_non_empty) {
                         local.push((cached, true));
                     } else {
                         let single = if resource_props.is_empty() {
@@ -361,9 +565,13 @@ pub fn extract_units_with_shard_cache_and_props(
                 local
             }));
         }
-        for h in handles {
-            if let Ok(res) = h.join() {
-                chunk_results.push(res);
+        for (w_idx, h) in handles.into_iter().enumerate() {
+            match h.join() {
+                Ok(res) => chunk_results.push(res),
+                Err(_) => worker_panic_limits.push(CoverageLimit::new(
+                    "cache.worker_panic",
+                    format!("shard-cache worker #{w_idx} panicked; chunk lost"),
+                )),
             }
         }
     });
@@ -382,7 +590,10 @@ pub fn extract_units_with_shard_cache_and_props(
         }
     }
 
-    let merged = merge_edb_shards(&shards);
+    let mut merged = merge_edb_shards(&shards);
+    for pl in worker_panic_limits {
+        merged.add_coverage_limit(pl.code, pl.detail);
+    }
     let total_files = units.len();
     let hit_rate_pct =
         ((shards_reused as f64) * 100.0 / (total_files as f64) * 100.0).round() / 100.0;

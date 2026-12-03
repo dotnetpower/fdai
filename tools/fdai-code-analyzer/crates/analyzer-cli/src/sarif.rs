@@ -18,7 +18,7 @@ fn build_code_flows(finding: &AnalyzerFinding) -> Value {
                 "executionOrder": idx + 1,
                 "location": {
                     "physicalLocation": {
-                        "artifactLocation": { "uri": step.file },
+                        "artifactLocation": { "uri": encode_sarif_uri(&step.file) },
                         "region": {
                             "startLine": step.line,
                             "startColumn": step.col,
@@ -64,7 +64,7 @@ fn build_sca_code_flows(f: &ScaFinding) -> Value {
         "executionOrder": 1,
         "location": {
             "physicalLocation": {
-                "artifactLocation": { "uri": f.lockfile_path },
+                "artifactLocation": { "uri": encode_sarif_uri(&f.lockfile_path) },
                 "region": { "startLine": f.lockfile_line.max(1) }
             },
             "message": {
@@ -77,7 +77,7 @@ fn build_sca_code_flows(f: &ScaFinding) -> Value {
             "executionOrder": idx + 2,
             "location": {
                 "physicalLocation": {
-                    "artifactLocation": { "uri": site.file },
+                    "artifactLocation": { "uri": encode_sarif_uri(&site.file) },
                     "region": {
                         "startLine": site.line.max(1),
                         "snippet": { "text": site.snippet }
@@ -180,7 +180,7 @@ fn build_sca_run(sca: &ScaReport) -> Value {
                 "message": { "text": msg },
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": { "uri": f.lockfile_path },
+                        "artifactLocation": { "uri": encode_sarif_uri(&f.lockfile_path) },
                         "region": { "startLine": f.lockfile_line.max(1) }
                     }
                 }],
@@ -292,6 +292,20 @@ fn build_sca_run(sca: &ScaReport) -> Value {
 }
 
 /// Converts an `AnalysisReport` plus optional `ScaReport` into a multi-run SARIF 2.1.0 document.
+/// RFC 3986 percent-encoding for SARIF `artifactLocation.uri` paths (`R2B-11`).
+fn encode_sarif_uri(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for &b in raw.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
 #[must_use]
 pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>) -> Value {
     let mut rule_map: BTreeMap<&str, (&str, &str, &str)> = BTreeMap::new();
@@ -305,7 +319,11 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
         .into_iter()
         .map(|(rule_id, (cwe_id, title, severity))| {
             let cwe_num = cwe_id.trim_start_matches("CWE-");
-            let help_uri = format!("https://cwe.mitre.org/data/definitions/{cwe_num}.html");
+            let help_uri = if !cwe_num.is_empty() && cwe_num.bytes().all(|b| b.is_ascii_digit()) {
+                format!("https://cwe.mitre.org/data/definitions/{cwe_num}.html")
+            } else {
+                String::from("https://cwe.mitre.org/")
+            };
             let attck = map_cwe_to_mitre_attack(cwe_id);
             let cvss4 = compute_cvss4_estimate(severity, cwe_id);
             json!({
@@ -362,7 +380,7 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
                 "message": { "text": f.message },
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": { "uri": f.file },
+                        "artifactLocation": { "uri": encode_sarif_uri(&f.file) },
                         "region": {
                             "startLine": f.line,
                             "startColumn": f.col
@@ -406,33 +424,39 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
                         "awarenessIgnited": f.hot_meta.awareness_ignited,
                         "misrepresentationBlocked": f.hot_meta.misrepresentation_blocked,
                         "calibratedConfidence": f.hot_meta.calibrated_confidence,
+                        "bipolarSupportDamped": f.hot_meta.bipolar_support_damped,
+                        "bipolarRefuteDamped": f.hot_meta.bipolar_refute_damped,
+                        "netBipolarMargin": f.hot_meta.net_bipolar_margin,
+                        "distinctSupportLineages": f.hot_meta.distinct_support_lineages,
+                        "distinctRefuteLineages": f.hot_meta.distinct_refute_lineages,
+                        "lexicalCertainBlocked": f.hot_meta.lexical_certain_blocked,
                         "receiptDigest": f.hot_meta.receipt_digest,
                         "executionAuthority": false,
                         "selfReward": 0.0,
                         "phenomenalConsciousnessProven": false
                     },
+                    "causalScm": {
+                        "verdict": f.causal_scm.verdict.as_str(),
+                        "probabilityOfNecessity": f.causal_scm.probability_of_necessity,
+                        "probabilityOfSufficiency": f.causal_scm.probability_of_sufficiency,
+                        "actualCauseCount": f.causal_scm.actual_cause_nodes.len(),
+                        "chokepointNodeId": f.causal_scm.chokepoint_node_id,
+                        "chokepointId": f.chokepoint_id,
+                        "unlessPreventionGap": f.causal_scm.unless_prevention_gap,
+                        "unlessVerdict": f.causal_scm.unless_verdict,
+                        "cwePillar": f.causal_scm.cwe_pillar,
+                        "targetAssetClass": f.causal_scm.target_asset_class,
+                        "impactOutcome": f.causal_scm.impact_outcome,
+                        "ontologyIsaDepth": f.causal_scm.ontology_isa_depth,
+                        "compoundChainMember": f.hot_meta.compound_chain_member,
+                        "spoofedSanitizerDetected": f.causal_scm.spoofed_sanitizer_detected,
+                        "confounderDetected": f.causal_scm.confounder_detected,
+                        "causalSeal": f.causal_scm.causal_seal
+                    },
                     "language": f.language,
                     "pathId": f.path_id,
                     "stepCount": f.steps.len()
-                },
-                "fixes": [{
-                    "description": {
-                        "text": if f.fix_summary.is_empty() {
-                            format!("Apply defense-in-depth remediation for {} ({})", f.rule_id, f.cwe_id)
-                        } else {
-                            format!("{} — Example: {}", f.fix_summary, f.fix_example)
-                        }
-                    },
-                    "artifactChanges": [{
-                        "artifactLocation": { "uri": f.file },
-                        "replacements": [{
-                            "deletedRegion": {
-                                "startLine": f.line,
-                                "startColumn": f.col
-                            }
-                        }]
-                    }]
-                }]
+                }
             })
         })
         .chain(report.suppressed_findings.iter().map(|s| {
@@ -445,7 +469,7 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
                 "message": { "text": format!("[SUPPRESSED] {} ({}) — {}", s.rule_id, s.cwe_id, s.reason) },
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": { "uri": s.file },
+                        "artifactLocation": { "uri": encode_sarif_uri(&s.file) },
                         "region": { "startLine": s.line }
                     }
                 }],
@@ -478,11 +502,11 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
         })
         .collect();
 
-    let budget_exceeded = report
-        .coverage_limits
-        .iter()
-        .any(|cl| cl.code.starts_with("budget."));
-    let execution_ok = !budget_exceeded;
+    // Project Aegis Core 9.0 (`R2B-11`): Fail-Closed SARIF invocation status — ANY hard coverage
+    // limit (budget, scanner, worker panic, cache, WCOJ, FDQL, ontology, or repo-policy) marks
+    // `partialAnalysis: true` and `executionSuccessful: false`!
+    let has_hard_limit = !report.coverage_limits.is_empty();
+    let execution_ok = !has_hard_limit;
 
     let mut runs = vec![json!({
         "tool": {
@@ -497,19 +521,23 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
             "executionSuccessful": execution_ok,
             "toolExecutionNotifications": notifications,
             "properties": {
-                "partialAnalysis": budget_exceeded,
+                "partialAnalysis": has_hard_limit,
                 "edbDigest": report.edb_digest,
                 "totalNodes": report.total_nodes,
                 "totalEdges": report.total_edges,
                 "totalFunctions": report.total_functions,
                 "vetoedBySmtCount": report.vetoed_by_smt_count,
+                "vetoedByCausalConfounderCount": report.vetoed_by_causal_confounder_count,
+                "vetoedFindings": report.vetoed_findings,
                 "stage1PrunedAvgPct": report.stage1_pruned_avg_pct,
                 "summaryCacheHits": report.summary_cache_hits,
                 "summaryCacheMisses": report.summary_cache_misses,
                 "peakRssBytes": report.peak_rss_bytes,
                 "elapsedMs": report.elapsed_ms,
                 "coverageLimitCount": report.coverage_limits.len(),
-                "hotSummary": report.hot_summary
+                "hotSummary": report.hot_summary,
+                "causalChokepoints": report.causal_chokepoints,
+                "securityOntology": report.ontology_projection
             }
         }],
         "results": results_json
@@ -525,20 +553,64 @@ pub fn report_to_sarif_with_sca(report: &AnalysisReport, sca: Option<&ScaReport>
     })
 }
 
+/// Strictly XML 1.0 compliant escaping that strips illegal XML 1.0 control/non-character
+/// codepoints (`0x00..=0x08`, `0x0B`, `0x0C`, `0x0E..=0x1F`, `0xFFFE`, `0xFFFF`, `R2B-08`).
 fn xml_escape(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        let cp = ch as u32;
+        let xml10_valid = matches!(
+            cp,
+            0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+        );
+        if !xml10_valid {
+            continue;
+        }
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
-/// Serializes SAST + optional SCA findings into JUnit XML for CI/CD systems
-/// (Azure DevOps, Jenkins, GitLab CI).
+/// Strictly sanitizes untrusted text rendered into Markdown tables/lists (`R2B-07`), neutralizing
+/// HTML tags (`<script>`, `<img ...>`), Markdown links/images (`[...](...)`), backtick breakouts,
+/// table pipe splits, and newlines.
+fn md_sanitize_cell(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_control() {
+            out.push(' ');
+            continue;
+        }
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '`' => out.push_str("&#96;"),
+            '|' => out.push_str("&#124;"),
+            '[' => out.push_str("&#91;"),
+            ']' => out.push_str("&#93;"),
+            '(' => out.push_str("&#40;"),
+            ')' => out.push_str("&#41;"),
+            '\\' => out.push_str("&#92;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Serializes SAST + optional SCA findings + Fail-Closed coverage limits into JUnit XML (`R2B-08`).
 #[must_use]
 pub fn report_to_junit_xml(report: &AnalysisReport, sca: Option<&ScaReport>) -> String {
     let sca_count = sca.map_or(0, |s| s.findings.len());
-    let total = report.findings.len() + sca_count;
+    let limit_count = report.coverage_limits.len();
+    let total = report.findings.len() + sca_count + limit_count;
     let mut xml = String::with_capacity(2048);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.push_str(&format!(
@@ -579,6 +651,14 @@ pub fn report_to_junit_xml(report: &AnalysisReport, sca: Option<&ScaReport>) -> 
                     xml_escape(&f.summary)
                 ));
             }
+        }
+        for cl in &report.coverage_limits {
+            xml.push_str(&format!(
+                "    <testcase classname=\"fdai.coverage_limit\" name=\"{}\">\n      <failure message=\"Fail-Closed coverage limit triggered: {}\" type=\"coverage_limit\">{}</failure>\n    </testcase>\n",
+                xml_escape(&cl.code),
+                xml_escape(&cl.code),
+                xml_escape(&cl.detail)
+            ));
         }
     }
     xml.push_str("  </testsuite>\n</testsuites>\n");
@@ -643,15 +723,15 @@ pub fn report_to_markdown_summary(report: &AnalysisReport, sca: Option<&ScaRepor
             let _ = writeln!(
                 md,
                 "| `{}` | `{}` | `{}/{}` | `{:.1} ({})` | `{}:{}` | {} |",
-                f.rule_id,
-                f.cwe_id,
+                md_sanitize_cell(&f.rule_id),
+                md_sanitize_cell(&f.cwe_id),
                 attck.tactic_id,
                 attck.technique_id,
                 cvss4.score,
                 cvss4.rating,
-                f.file,
+                md_sanitize_cell(&f.file),
                 f.line,
-                fix.replace('|', "\\|")
+                md_sanitize_cell(fix)
             );
         }
     }
@@ -673,13 +753,13 @@ pub fn report_to_markdown_summary(report: &AnalysisReport, sca: Option<&ScaRepor
                 let _ = writeln!(
                     md,
                     "| `{}` | `{}@{}` | `{}` | `{}` | `{}` | `{}` |",
-                    f.rule_id,
-                    f.package_name,
-                    f.installed_version,
-                    f.severity,
+                    md_sanitize_cell(&f.rule_id),
+                    md_sanitize_cell(&f.package_name),
+                    md_sanitize_cell(&f.installed_version),
+                    md_sanitize_cell(&f.severity),
                     prio,
                     reach,
-                    fix
+                    md_sanitize_cell(fix)
                 );
             }
         }
@@ -687,7 +767,12 @@ pub fn report_to_markdown_summary(report: &AnalysisReport, sca: Option<&ScaRepor
     if !report.coverage_limits.is_empty() {
         let _ = writeln!(md, "\n## Fail-Closed Coverage Limits (`{}`)\n", report.coverage_limits.len());
         for cl in &report.coverage_limits {
-            let _ = writeln!(md, "- `{}`: {}", cl.code, cl.detail);
+            let _ = writeln!(
+                md,
+                "- `{}`: {}",
+                md_sanitize_cell(&cl.code),
+                md_sanitize_cell(&cl.detail)
+            );
         }
     }
     md
