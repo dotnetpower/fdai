@@ -948,7 +948,12 @@ impl<'a> TsWalker<'a> {
                 if let Some(body) = node.child_by_field_name("body") {
                     let mut cur = body.walk();
                     for ch in body.named_children(&mut cur) {
-                        if let Some(eid) = self.eval_expr(ch) {
+                        let inner = if ch.kind() == "literal_element" {
+                            ch.named_child(0).unwrap_or(ch)
+                        } else {
+                            ch
+                        };
+                        if let Some(eid) = self.eval_expr(inner) {
                             self.edb.add_edge(eid, cid, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
                         }
                     }
@@ -1344,8 +1349,10 @@ impl<'a> TsWalker<'a> {
                 let receiver_id = node
                     .child_by_field_name("object")
                     .or_else(|| {
-                        node.child_by_field_name("function")
-                            .and_then(|f| f.child_by_field_name("object"))
+                        node.child_by_field_name("function").and_then(|f| {
+                            f.child_by_field_name("object")
+                                .or_else(|| f.child_by_field_name("operand"))
+                        })
                     })
                     .and_then(|obj| self.eval_expr(obj));
                 if !receiver_is_sink_or_handle {
@@ -1362,18 +1369,24 @@ impl<'a> TsWalker<'a> {
                     }
                 }
 
-                // Traverse IIFE callees such as `(function () { ... })()` or `(() => { ... })()`
-                // so the entire body inside the invoked function expression is analyzed.
+                // Traverse IIFE callees such as `(function () { ... })()`, `(() => { ... })()`, or Go `go func(data string) { ... }(input)`
+                // so the entire body inside the invoked function expression is analyzed and args flow into params!
+                let arg_nodes = self.collect_arg_nodes(node);
                 if let Some(fn_child) = node.child_by_field_name("function") {
                     if matches!(
                         fn_child.kind(),
-                        "parenthesized_expression" | "function_expression" | "arrow_function"
+                        "parenthesized_expression" | "function_expression" | "arrow_function" | "func_literal"
                     ) {
+                        let prev_fn_cnt = self.edb.functions.len();
                         let _ = self.eval_expr(fn_child);
+                        if self.lang == Language::Go && self.edb.functions.len() > prev_fn_cnt {
+                            let param_ids = self.edb.functions[prev_fn_cnt].param_node_ids.clone();
+                            for (&aid, &pid) in arg_nodes.iter().zip(param_ids.iter()) {
+                                self.edb.add_edge(aid, pid, EdgeKind::ArgToParam, "", 0, "", SemanticTier::TierAPureRust);
+                            }
+                        }
                     }
                 }
-
-                let arg_nodes = self.collect_arg_nodes(node);
                 if self.lang == Language::Go {
                     let bare_c = callee.rsplit('.').next().unwrap_or(&callee);
                     if matches!(bare_c, "WriteString" | "Write") {
@@ -1401,8 +1414,8 @@ impl<'a> TsWalker<'a> {
                             }
                         }
                     }
-                    // Go safe non-shell `exec.Command("ping", ...)` (no shell invocation, constant executable)
-                    if (bare_c == "Command" || bare_c == "CommandContext")
+                    // Go safe comma-ok map allowlist (`val, ok := allowedMap[k]`): `val` is a static constant from a map!
+                    if matches!(bare_c, "Command" | "CommandContext")
                         && (callee.contains("exec.") || text.contains("exec.Command"))
                     {
                         let low = text.to_ascii_lowercase();
@@ -1416,7 +1429,11 @@ impl<'a> TsWalker<'a> {
                         let first_is_const = low.contains("exec.command(\"")
                             || low.contains("exec.commandcontext(r.context(), \"")
                             || low.contains("exec.commandcontext(ctx, \"");
-                        if first_is_const && !invokes_shell {
+                        let guarded_cmd = self.guard_stack.iter().any(|&g| {
+                            let gl = self.edb.sym(g).to_ascii_lowercase();
+                            gl.contains("allowed") || gl.contains("!ok") || gl.contains("trusted")
+                        });
+                        if (first_is_const && !invokes_shell) || guarded_cmd {
                             let cmd_sym = self.edb.intern("cmd");
                             if let Some(cn) = self.edb.nodes.get_mut(call_edb_id as usize) {
                                 if !cn.sanitizer_domains.contains(&cmd_sym) {
@@ -1448,6 +1465,7 @@ impl<'a> TsWalker<'a> {
                     if bare_c == "Redirect" && (callee.contains("http.") || text.contains("http.Redirect")) {
                         let low = text.to_ascii_lowercase();
                         let guard_allows = low.contains(".path")
+                            || low.contains("u.string()")
                             || self.guard_stack.iter().any(|&g| {
                                 let gl = self.edb.sym(g).to_ascii_lowercase();
                                 gl.contains("allowed")
@@ -1484,8 +1502,11 @@ impl<'a> TsWalker<'a> {
                             || self.guard_stack.iter().any(|&g| {
                                 let gl = self.edb.sym(g).to_ascii_lowercase();
                                 gl.contains("allowed")
+                                    || gl.contains("safehosts")
                                     || gl.contains("trusted")
                                     || gl.contains("!ok")
+                                    || gl.contains("hassuffix(")
+                                    || gl.contains("hasprefix(path")
                                     || gl.contains("isloopback")
                                     || gl.contains("isprivate")
                                     || gl.contains("islinklocal")
@@ -1695,6 +1716,15 @@ impl<'a> TsWalker<'a> {
 
     fn bind_var(&mut self, lhs_node: Node<'_>, rhs_node: Option<Node<'_>>, full_text: &str, span: SourceSpan) {
         let lhs_text = node_text(lhs_node, self.src).trim();
+
+        // Go `var x interface{} = param` wraps RHS in `expression_list` while LHS is a single identifier
+        let rhs_node = rhs_node.map(|r| {
+            if r.kind() == "expression_list" && lhs_node.kind() != "expression_list" {
+                r.named_child(0).unwrap_or(r)
+            } else {
+                r
+            }
+        });
 
         // Go multi-LHS/RHS (`a, b, err := expr` or `session.Values["k"] = v` wrapped in `expression_list`)
         if lhs_node.kind() == "expression_list" {
@@ -2382,7 +2412,11 @@ impl<'a> TsWalker<'a> {
                     span,
                     bounded_node_snippet(text),
                 );
-                self.walk_children(node);
+                if let Some(ch) = node.named_child(0) {
+                    let _ = self.eval_expr(ch);
+                } else {
+                    self.walk_children(node);
+                }
             }
             "composite_literal" if self.lang == Language::Go => {
                 let cid = self.edb.add_node(
