@@ -422,3 +422,432 @@ pub fn check_staged_zero_python(workspace_root: &Path) -> Result<usize, String> 
     }
     Ok(checked)
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceCrateInfo {
+    pub name: String,
+    pub rel_dir: String,
+    pub internal_deps: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AffectedScope {
+    All,
+    None,
+    Crates(Vec<String>),
+}
+
+fn is_global_ci_path(path: &str) -> bool {
+    matches!(
+        path,
+        "Cargo.toml"
+            | "Cargo.lock"
+            | "deny.toml"
+            | "rust_cutover_manifest.json"
+            | "rust-toolchain"
+            | "rust-toolchain.toml"
+            | ".github/workflows/ci.yml"
+    ) || path.starts_with(".cargo/")
+        || path.starts_with("config/")
+        || path.starts_with("migrations/")
+        || path.starts_with("policies/")
+        || path.starts_with("rule-catalog/")
+        || path.starts_with("provider-schema-catalog/")
+        || path.starts_with("security/")
+}
+
+pub fn resolve_affected_crates(
+    crates: &[WorkspaceCrateInfo],
+    changed_paths: &[String],
+) -> AffectedScope {
+    if changed_paths.is_empty() {
+        return AffectedScope::None;
+    }
+
+    let mut sorted_crates: Vec<&WorkspaceCrateInfo> = crates.iter().collect();
+    sorted_crates.sort_by(|a, b| {
+        b.rel_dir
+            .len()
+            .cmp(&a.rel_dir.len())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    let mut direct: BTreeSet<String> = BTreeSet::new();
+    for raw in changed_paths {
+        let p = raw.trim().replace('\\', "/");
+        if p.is_empty() {
+            continue;
+        }
+        if is_global_ci_path(&p) {
+            return AffectedScope::All;
+        }
+        for c in &sorted_crates {
+            if c.rel_dir.is_empty() {
+                continue;
+            }
+            if p == c.rel_dir
+                || (p.starts_with(c.rel_dir.as_str())
+                    && p.as_bytes().get(c.rel_dir.len()) == Some(&b'/'))
+            {
+                direct.insert(c.name.clone());
+                break;
+            }
+        }
+    }
+
+    if direct.is_empty() {
+        return AffectedScope::None;
+    }
+
+    let mut rev_deps: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for c in crates {
+        for dep in &c.internal_deps {
+            rev_deps.entry(dep.clone()).or_default().push(c.name.clone());
+        }
+    }
+
+    let mut visited: BTreeSet<String> = direct.clone();
+    let mut queue: std::collections::VecDeque<String> = direct.into_iter().collect();
+    while let Some(cur) = queue.pop_front() {
+        if let Some(dependents) = rev_deps.get(&cur) {
+            for dependent in dependents {
+                if visited.insert(dependent.clone()) {
+                    queue.push_back(dependent.clone());
+                }
+            }
+        }
+    }
+
+    AffectedScope::Crates(visited.into_iter().collect())
+}
+
+fn load_workspace_crate_graph(workspace_root: &Path) -> Result<Vec<WorkspaceCrateInfo>, String> {
+    let out = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(workspace_root)
+        .output()
+        .map_err(|e| format!("cargo metadata failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo metadata exited non-zero: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let parsed: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("invalid cargo metadata json: {e}"))?;
+    let ws_root_str = parsed
+        .get("workspace_root")
+        .and_then(Value::as_str)
+        .ok_or_else(|| String::from("cargo metadata missing workspace_root"))?;
+    let ws_root_norm = ws_root_str.replace('\\', "/");
+    let ws_root_prefix = format!("{}/", ws_root_norm.trim_end_matches('/'));
+    let packages = parsed
+        .get("packages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("cargo metadata missing packages"))?;
+
+    let member_names: BTreeSet<String> = packages
+        .iter()
+        .filter_map(|p| p.get("name").and_then(Value::as_str).map(String::from))
+        .collect();
+
+    let mut result = Vec::with_capacity(packages.len());
+    for pkg in packages {
+        let Some(name) = pkg.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(manifest_path) = pkg.get("manifest_path").and_then(Value::as_str) else {
+            continue;
+        };
+        let manifest_norm = manifest_path.replace('\\', "/");
+        let dir_norm = manifest_norm
+            .rsplit_once('/')
+            .map_or("", |(dir, _)| dir);
+        let rel_dir = dir_norm
+            .strip_prefix(ws_root_prefix.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        let mut internal_deps = Vec::new();
+        if let Some(deps) = pkg.get("dependencies").and_then(Value::as_array) {
+            for dep in deps {
+                let has_path = dep.get("path").and_then(Value::as_str).is_some();
+                if let Some(dep_name) = dep.get("name").and_then(Value::as_str) {
+                    if has_path && member_names.contains(dep_name) {
+                        internal_deps.push(dep_name.to_string());
+                    }
+                }
+            }
+        }
+        result.push(WorkspaceCrateInfo {
+            name: name.to_string(),
+            rel_dir,
+            internal_deps,
+        });
+    }
+    Ok(result)
+}
+
+pub fn run_affected_crates(workspace_root: &Path, base_ref: &str) -> Result<AffectedScope, String> {
+    let verify = Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet", base_ref])
+        .current_dir(workspace_root)
+        .output();
+    let Ok(verify_out) = verify else {
+        return Ok(AffectedScope::All);
+    };
+    if !verify_out.status.success() {
+        return Ok(AffectedScope::All);
+    }
+
+    let diff = Command::new("git")
+        .args(["diff", "--name-only", base_ref, "HEAD"])
+        .current_dir(workspace_root)
+        .output()
+        .map_err(|e| format!("git diff failed: {e}"))?;
+    if !diff.status.success() {
+        return Ok(AffectedScope::All);
+    }
+    let changed_paths: Vec<String> = String::from_utf8_lossy(&diff.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    let crates = load_workspace_crate_graph(workspace_root)?;
+    Ok(resolve_affected_crates(&crates, &changed_paths))
+}
+
+fn is_cargo_tracked_source(rel: &str) -> bool {
+    rel == "Cargo.toml"
+        || rel == "Cargo.lock"
+        || rel.ends_with(".rs")
+        || rel.ends_with(".toml")
+        || rel.ends_with(".html")
+        || rel.ends_with(".js")
+        || rel.ends_with(".css")
+        || rel.ends_with(".svg")
+        || rel.ends_with(".json")
+        || rel.ends_with(".sql")
+        || rel.ends_with(".yaml")
+        || rel.ends_with(".yml")
+}
+
+pub fn save_source_mtimes(workspace_root: &Path, manifest_path: &Path) -> Result<usize, String> {
+    let tracked = list_git_tracked_files(workspace_root)?;
+    let mut lines = Vec::with_capacity(tracked.len());
+    for rel in tracked {
+        if !is_cargo_tracked_source(&rel) {
+            continue;
+        }
+        let abs = workspace_root.join(&rel);
+        let Ok(meta) = fs::symlink_metadata(&abs) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let Ok(mtime) = meta.modified() else {
+            continue;
+        };
+        let Ok(dur) = mtime.duration_since(UNIX_EPOCH) else {
+            continue;
+        };
+        let Ok(bytes) = fs::read(&abs) else {
+            continue;
+        };
+        let digest = sha256_bytes(&bytes);
+        lines.push(format!(
+            "{}\t{}\t{}\t{}",
+            dur.as_secs(),
+            dur.subsec_nanos(),
+            digest,
+            rel
+        ));
+    }
+    if let Some(parent) = manifest_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+    }
+    let body = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    };
+    fs::write(manifest_path, body)
+        .map_err(|e| format!("write {}: {e}", manifest_path.display()))?;
+    Ok(lines.len())
+}
+
+pub fn restore_source_mtimes(
+    workspace_root: &Path,
+    manifest_path: &Path,
+) -> Result<(usize, usize), String> {
+    if !manifest_path.is_file() {
+        return Ok((0, 0));
+    }
+    let raw = fs::read_to_string(manifest_path)
+        .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
+    let mut restored = 0_usize;
+    let mut changed = 0_usize;
+    for line in raw.lines() {
+        let mut parts = line.splitn(4, '\t');
+        let (Some(secs_s), Some(nanos_s), Some(expected_sha), Some(rel)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let (Ok(secs), Ok(nanos)) = (secs_s.parse::<u64>(), nanos_s.parse::<u32>()) else {
+            continue;
+        };
+        let abs = workspace_root.join(rel);
+        let Ok(meta) = fs::symlink_metadata(&abs) else {
+            changed += 1;
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            changed += 1;
+            continue;
+        }
+        let Ok(bytes) = fs::read(&abs) else {
+            changed += 1;
+            continue;
+        };
+        if sha256_bytes(&bytes) != expected_sha {
+            changed += 1;
+            continue;
+        }
+        let target_time = UNIX_EPOCH + std::time::Duration::new(secs, nanos);
+        if let Ok(file) = fs::File::options().write(true).open(&abs) {
+            if file.set_modified(target_time).is_ok() {
+                restored += 1;
+            }
+        }
+    }
+    Ok((restored, changed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_graph() -> Vec<WorkspaceCrateInfo> {
+        vec![
+            WorkspaceCrateInfo {
+                name: String::from("fdai-contracts"),
+                rel_dir: String::from("crates/contracts/fdai-contracts"),
+                internal_deps: vec![],
+            },
+            WorkspaceCrateInfo {
+                name: String::from("fdai-domain-core"),
+                rel_dir: String::from("crates/core/fdai-domain-core"),
+                internal_deps: vec![String::from("fdai-contracts")],
+            },
+            WorkspaceCrateInfo {
+                name: String::from("fdai-hub"),
+                rel_dir: String::from("lifecycle_rs/hub"),
+                internal_deps: vec![String::from("fdai-domain-core")],
+            },
+            WorkspaceCrateInfo {
+                name: String::from("fdai-console-v4"),
+                rel_dir: String::from("console_rs"),
+                internal_deps: vec![String::from("fdai-domain-core")],
+            },
+        ]
+    }
+
+    #[test]
+    fn affected_crates_resolves_leaf_transitive_global_and_docs_only() {
+        let graph = sample_graph();
+
+        // Leaf crate change isolates only that crate (does not pull in console_rs).
+        assert_eq!(
+            resolve_affected_crates(&graph, &[String::from("lifecycle_rs/hub/src/main.rs")]),
+            AffectedScope::Crates(vec![String::from("fdai-hub")])
+        );
+
+        // Shared core crate change propagates transitively to all reverse dependents.
+        assert_eq!(
+            resolve_affected_crates(
+                &graph,
+                &[String::from("crates/contracts/fdai-contracts/src/lib.rs")]
+            ),
+            AffectedScope::Crates(vec![
+                String::from("fdai-console-v4"),
+                String::from("fdai-contracts"),
+                String::from("fdai-domain-core"),
+                String::from("fdai-hub"),
+            ])
+        );
+
+        // Global build/contract files escalate safely to full workspace.
+        assert_eq!(
+            resolve_affected_crates(&graph, &[String::from("Cargo.lock")]),
+            AffectedScope::All
+        );
+        assert_eq!(
+            resolve_affected_crates(&graph, &[String::from(".github/workflows/ci.yml")]),
+            AffectedScope::All
+        );
+        assert_eq!(
+            resolve_affected_crates(&graph, &[String::from("migrations/0260_new.sql")]),
+            AffectedScope::All
+        );
+
+        // Docs or excluded external paths require no workspace unit-test reruns.
+        assert_eq!(
+            resolve_affected_crates(
+                &graph,
+                &[
+                    String::from("docs/user-guide/quickstart.md"),
+                    String::from("tools/fdai-code-analyzer/crates/analyzer-rules/src/lib.rs"),
+                ]
+            ),
+            AffectedScope::None
+        );
+    }
+
+    #[test]
+    fn restore_source_mtimes_restores_unchanged_and_preserves_modified_files() {
+        let base = std::env::temp_dir().join(format!(
+            "fdai-xtask-mtime-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        assert!(fs::create_dir_all(&base).is_ok());
+        let unchanged = base.join("unchanged.rs");
+        let modified = base.join("modified.rs");
+        let manifest = base.join("mtimes.tsv");
+        assert!(fs::write(&unchanged, "fn a() {}\n").is_ok());
+        assert!(fs::write(&modified, "fn b() {}\n").is_ok());
+
+        let old_secs = 1_700_000_000_u64;
+        let unchanged_sha = sha256_bytes(b"fn a() {}\n");
+        let modified_sha = sha256_bytes(b"fn b() {}\n");
+        let manifest_body = format!(
+            "{old_secs}\t0\t{unchanged_sha}\tunchanged.rs\n{old_secs}\t0\t{modified_sha}\tmodified.rs\n"
+        );
+        assert!(fs::write(&manifest, manifest_body).is_ok());
+
+        // Mutate modified.rs so its digest diverges and must keep its newer mtime.
+        assert!(fs::write(&modified, "fn b() { let _ = 1; }\n").is_ok());
+
+        let res = restore_source_mtimes(&base, &manifest);
+        assert_eq!(res, Ok((1, 1)));
+
+        let unchanged_secs = fs::metadata(&unchanged)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        let modified_secs = fs::metadata(&modified)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        assert_eq!(unchanged_secs, Some(old_secs));
+        assert!(modified_secs.is_some_and(|s| s > old_secs));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}

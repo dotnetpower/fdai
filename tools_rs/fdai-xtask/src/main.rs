@@ -53,8 +53,51 @@ fn main() {
                 ))
             })
         }
+        "affected-crates" => {
+            let base = args
+                .windows(2)
+                .find(|w| w[0] == "--base")
+                .map_or("HEAD^1", |w| w[1].as_str());
+            fdai_xtask::ops::run_affected_crates(&root, base).map(|scope| match scope {
+                fdai_xtask::ops::AffectedScope::All => String::from("ALL"),
+                fdai_xtask::ops::AffectedScope::None => String::from("NONE"),
+                fdai_xtask::ops::AffectedScope::Crates(list) => list.join("\n"),
+            })
+        }
+        "save-mtimes" => {
+            let manifest = args
+                .windows(2)
+                .find(|w| w[0] == "--manifest")
+                .map_or("target/.fdai-source-mtimes.tsv", |w| w[1].as_str());
+            let manifest_path = if std::path::Path::new(manifest).is_absolute() {
+                std::path::PathBuf::from(manifest)
+            } else {
+                root.join(manifest)
+            };
+            fdai_xtask::ops::save_source_mtimes(&root, &manifest_path)
+                .map(|n| format!("Saved source mtimes ({n} files -> {})", manifest_path.display()))
+        }
+        "restore-mtimes" => {
+            let manifest = args
+                .windows(2)
+                .find(|w| w[0] == "--manifest")
+                .map_or("target/.fdai-source-mtimes.tsv", |w| w[1].as_str());
+            let manifest_path = if std::path::Path::new(manifest).is_absolute() {
+                std::path::PathBuf::from(manifest)
+            } else {
+                root.join(manifest)
+            };
+            fdai_xtask::ops::restore_source_mtimes(&root, &manifest_path).map(
+                |(restored, changed)| {
+                    format!(
+                        "Restored source mtimes (restored={restored}, changed={changed}, manifest={})",
+                        manifest_path.display()
+                    )
+                },
+            )
+        }
         other => Err(format!(
-            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, integrity-manifest, pre-commit, pre-push)"
+            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes)"
         )),
     };
 

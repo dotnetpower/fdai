@@ -15,40 +15,58 @@ const ATTRIBUTION_TOKEN_B: [u8; 9] = [97, 103, 101, 110, 116, 45, 115, 97, 110];
 const ATTRIBUTION_TOKEN_C: [u8; 9] = [97, 103, 101, 110, 116, 95, 115, 97, 110];
 const ATTRIBUTION_TOKEN_D: [u8; 6] = [0xeb, 0xb3, 0xb4, 0xeb, 0xa6, 0xac];
 
-fn has_exact_bytes(hay: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty() && hay.len() >= needle.len() && hay.windows(needle.len()).any(|w| w == needle)
-}
-
-fn has_ascii_ci_token(hay: &[u8], needle_lower: &[u8], word_bounded: bool) -> bool {
-    if needle_lower.is_empty() || hay.len() < needle_lower.len() {
+#[inline]
+fn eq_ascii_lower_bytes(slice: &[u8], lower: &[u8]) -> bool {
+    if slice.len() != lower.len() {
         return false;
     }
-    for i in 0..=(hay.len() - needle_lower.len()) {
-        let matched = hay[i..i + needle_lower.len()]
-            .iter()
-            .zip(needle_lower.iter())
-            .all(|(a, b)| a.to_ascii_lowercase() == *b);
-        if matched {
-            if !word_bounded {
-                return true;
-            }
-            let prev_alpha = i > 0 && hay[i - 1].is_ascii_alphabetic();
-            let next_alpha = i + needle_lower.len() < hay.len() && hay[i + needle_lower.len()].is_ascii_alphabetic();
-            if !prev_alpha && !next_alpha {
-                return true;
-            }
+    let mut j = 0;
+    while j < lower.len() {
+        if slice[j].to_ascii_lowercase() != lower[j] {
+            return false;
         }
+        j += 1;
     }
-    false
+    true
 }
 
 fn check_no_forbidden_attribution(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if has_ascii_ci_token(bytes, &ATTRIBUTION_TOKEN_A, true)
-        || has_ascii_ci_token(bytes, &ATTRIBUTION_TOKEN_B, false)
-        || has_ascii_ci_token(bytes, &ATTRIBUTION_TOKEN_C, false)
-        || has_exact_bytes(bytes, &ATTRIBUTION_TOKEN_D)
-    {
-        return Err(format!("Zero-Attribution violation in {}", path.display()));
+    let len = bytes.len();
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b == ATTRIBUTION_TOKEN_D[0] {
+            let end = i + ATTRIBUTION_TOKEN_D.len();
+            if end <= len && bytes[i..end] == ATTRIBUTION_TOKEN_D {
+                return Err(format!("Zero-Attribution violation in {}", path.display()));
+            }
+        } else {
+            let lower = b | 0x20;
+            if lower == ATTRIBUTION_TOKEN_A[0] {
+                let end = i + ATTRIBUTION_TOKEN_A.len();
+                if end <= len {
+                    let prev_alpha = i > 0 && bytes[i - 1].is_ascii_alphabetic();
+                    let next_alpha = end < len && bytes[end].is_ascii_alphabetic();
+                    if !prev_alpha
+                        && !next_alpha
+                        && eq_ascii_lower_bytes(&bytes[i..end], &ATTRIBUTION_TOKEN_A)
+                    {
+                        return Err(format!("Zero-Attribution violation in {}", path.display()));
+                    }
+                }
+            } else if lower == ATTRIBUTION_TOKEN_B[0] {
+                let end = i + ATTRIBUTION_TOKEN_B.len();
+                if end <= len {
+                    let seg = &bytes[i..end];
+                    if eq_ascii_lower_bytes(seg, &ATTRIBUTION_TOKEN_B)
+                        || eq_ascii_lower_bytes(seg, &ATTRIBUTION_TOKEN_C)
+                    {
+                        return Err(format!("Zero-Attribution violation in {}", path.display()));
+                    }
+                }
+            }
+        }
+        i += 1;
     }
     Ok(())
 }
@@ -326,15 +344,25 @@ fn scan_tree_for_bypasses_and_py(dir: &Path, enforce_zero_py: bool, in_xtask: bo
         if enforce_zero_py && is_legacy_py_artifact {
             return Err(format!("Zero-Python violation: legacy file remains at {}", p.display()));
         }
-        if [".rs", ".toml", ".sql", ".sh", ".json", ".md", ".yaml", ".yml", ".js", ".ts", ".tsx", ".html", ".css"]
+        let cached_bytes = if [".rs", ".toml", ".sql", ".sh", ".json", ".md", ".yaml", ".yml", ".js", ".ts", ".tsx", ".html", ".css"]
             .iter()
             .any(|ext| ns.ends_with(ext))
         {
             let bytes = fs::read(&p).map_err(|e| e.to_string())?;
             check_no_forbidden_attribution(&p, &bytes)?;
-        }
+            Some(bytes)
+        } else {
+            None
+        };
         if ns == "Cargo.toml" {
-            let toml = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+            let owned_toml;
+            let toml = match cached_bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
+                Some(s) => s,
+                None => {
+                    owned_toml = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+                    &owned_toml
+                }
+            };
             for ffi_ban in ["pyo3", "cpython", "libpython", "numpy"] {
                 if toml.contains(ffi_ban) {
                     return Err(format!("Zero-Python FFI dependency violation ({ffi_ban}) in {}", p.display()));
@@ -343,7 +371,14 @@ fn scan_tree_for_bypasses_and_py(dir: &Path, enforce_zero_py: bool, in_xtask: bo
         }
         if ns.ends_with(".rs") {
             if !in_xtask {
-                let src = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+                let owned_src;
+                let src = match cached_bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
+                    Some(s) => s,
+                    None => {
+                        owned_src = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+                        &owned_src
+                    }
+                };
                 let spawns_proc = src.contains("Command::new") || src.contains("process::Command");
                 if spawns_proc && FORBIDDEN_INTERPRETER_TOKENS.iter().any(|tok| src.contains(tok)) {
                     return Err(format!("Zero-Python subprocess/env bypass detected in {}", p.display()));
@@ -368,5 +403,18 @@ mod tests {
         assert!(check_no_forbidden_attribution(Path::new("x.md"), &ATTRIBUTION_TOKEN_B).is_err());
         assert!(check_no_forbidden_attribution(Path::new("x.md"), &ATTRIBUTION_TOKEN_C).is_err());
         assert!(check_no_forbidden_attribution(Path::new("x.md"), &ATTRIBUTION_TOKEN_D).is_err());
+        // Uppercase/mixed-case and punctuation boundaries must match, while embedded ASCII words must not.
+        let upper_a: Vec<u8> = ATTRIBUTION_TOKEN_A.iter().map(u8::to_ascii_uppercase).collect();
+        assert!(check_no_forbidden_attribution(Path::new("x.md"), &upper_a).is_err());
+        let mut embedded = vec![b'a'];
+        embedded.extend_from_slice(&ATTRIBUTION_TOKEN_A);
+        embedded.push(b'z');
+        assert!(check_no_forbidden_attribution(Path::new("x.md"), &embedded).is_ok());
+        let mut bounded = vec![b'/'];
+        bounded.extend_from_slice(&ATTRIBUTION_TOKEN_A);
+        bounded.push(b'-');
+        assert!(check_no_forbidden_attribution(Path::new("x.md"), &bounded).is_err());
+        let upper_b: Vec<u8> = ATTRIBUTION_TOKEN_B.iter().map(u8::to_ascii_uppercase).collect();
+        assert!(check_no_forbidden_attribution(Path::new("x.md"), &upper_b).is_err());
     }
 }
