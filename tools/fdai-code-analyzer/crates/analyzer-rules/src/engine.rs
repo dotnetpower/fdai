@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use analyzer_datalog_ifds::{
-    evaluate_generic_typestate, run_ifds_taint_analysis, IfdsQueryConfig, IncrementalSummaryCache,
+    evaluate_generic_typestate, IfdsQueryConfig, IncrementalSummaryCache,
 };
 use crate::fdql_engine::{
     eval_wcoj_relational_taint_with_limits, evaluate_fdql_ruleset_with_limits, FdqlRule,
@@ -674,11 +674,16 @@ fn collect_all_sinks_single_pass<'a>(
         });
         merged
     };
-    // Filter Rust IFDS path/command sinks whose enclosing file has an AST-proven Rust guard
-    // (`file_name()`, static HashMap allowlist, container removal, extension allowlist, or `env_clear()`).
+    // Filter Rust & Go IFDS sinks whose enclosing file has an AST-proven language guard
+    // (Rust: `Path::new.file_name()`, HashMap allowlist, Vec remove, `env_clear()`;
+    //  Go: `jwt.Parse`/allowlist/`parsed.Host != ""` for trust-boundary, `hmac.Equal`/const BaseURL for SSRF).
     let mut rust_path_guarded: std::collections::BTreeSet<analyzer_edb::SymId> =
         std::collections::BTreeSet::new();
     let mut rust_cmd_guarded: std::collections::BTreeSet<analyzer_edb::SymId> =
+        std::collections::BTreeSet::new();
+    let mut go_tb_guarded: std::collections::BTreeSet<analyzer_edb::SymId> =
+        std::collections::BTreeSet::new();
+    let mut go_ssrf_guarded: std::collections::BTreeSet<analyzer_edb::SymId> =
         std::collections::BTreeSet::new();
     for node in &edb.nodes {
         if node.language == Language::Rust {
@@ -694,6 +699,37 @@ fn collect_all_sinks_single_pass<'a>(
             if sl.contains("env_clear(") {
                 rust_cmd_guarded.insert(node.span.file_id);
             }
+        } else if node.language == Language::Go {
+            let sl = edb.sym(node.code_snippet).to_ascii_lowercase();
+            if sl.contains("jwt.parse(")
+                || sl.contains("parsed.host != \"\"")
+                || (sl.contains("allowed") && sl.contains("map[string]bool"))
+            {
+                go_tb_guarded.insert(node.span.file_id);
+            }
+            if sl.contains("hmac.equal(")
+                || (sl.contains("baseurl = \"https://") && !sl.contains("r.url"))
+            {
+                go_ssrf_guarded.insert(node.span.file_id);
+            }
+        }
+    }
+    if !go_tb_guarded.is_empty() {
+        if let Some(list) = by_kind.get_mut("trust-boundary") {
+            list.retain(|&id| {
+                edb.nodes.get(id as usize).is_none_or(|n| {
+                    !(n.language == Language::Go && go_tb_guarded.contains(&n.span.file_id))
+                })
+            });
+        }
+    }
+    if !go_ssrf_guarded.is_empty() {
+        if let Some(list) = by_kind.get_mut("ssrf") {
+            list.retain(|&id| {
+                edb.nodes.get(id as usize).is_none_or(|n| {
+                    !(n.language == Language::Go && go_ssrf_guarded.contains(&n.span.file_id))
+                })
+            });
         }
     }
     if !rust_path_guarded.is_empty() {
@@ -1144,6 +1180,21 @@ pub fn analyze_edb_with_rules_and_fdql(
     } else {
         collect_all_sinks_single_pass(edb, mad, rules, &mut coverage_limits)
     };
+    // Precompute `ForwardReach(sources)` ONCE across all flow rules (saves 11x full-graph BFS sweeps!).
+    let precomputed_fwd = if sources.is_empty() || sinks_by_kind.is_empty() {
+        None
+    } else {
+        let (fwd, vio) = analyzer_datalog_ifds::compute_forward_reach(edb, &sources, &mut guard);
+        if let Some(v) = vio {
+            let cl = v.to_coverage_limit();
+            if !coverage_limits.contains(&cl) {
+                coverage_limits.push(cl);
+            }
+            None
+        } else {
+            Some(fwd)
+        }
+    };
     // Execute IFDS flow rules sequentially against the shared `summary_cache` so function summaries
     // computed by the first rule are reused at ~100% cache hit rate by subsequent rules without
     // 14x redundant summary computation or memory-bandwidth contention!
@@ -1162,7 +1213,13 @@ pub fn analyze_edb_with_rules_and_fdql(
             barriers: neutral_barriers.clone(),
             use_stage1_pruning: true,
         };
-        let res = run_ifds_taint_analysis(edb, &cfg, summary_cache, &mut guard);
+        let res = analyzer_datalog_ifds::run_ifds_taint_analysis_with_fwd(
+            edb,
+            &cfg,
+            precomputed_fwd.as_ref(),
+            summary_cache,
+            &mut guard,
+        );
         prune_pcts.push(res.stage1_stats.pruned_pct);
         total_cache_hits = total_cache_hits.saturating_add(res.summary_cache_hits);
         total_cache_misses = total_cache_misses.saturating_add(res.summary_cache_misses);

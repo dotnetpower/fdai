@@ -325,6 +325,12 @@ pub struct CodeEdb {
     pub dfg_fwd_csr: CsrGraph,
     pub dfg_rev_csr: CsrGraph,
     pub relations: BTreeMap<String, ColumnarRelation>,
+    /// O(1) function lookup by bare name symbol (`SymId -> indices into self.functions`), built in `finalize()`.
+    #[serde(default)]
+    pub fn_indices_by_bare_name: BTreeMap<SymId, Vec<usize>>,
+    /// Module-top-level function-alias rebinding identifiers (`sql_escape = noop`), built in `finalize()`.
+    #[serde(default)]
+    pub top_level_rebound_aliases: std::collections::BTreeSet<String>,
     pub edb_digest: String,
 }
 
@@ -480,6 +486,57 @@ impl CodeEdb {
                     rel_free.push_unchecked(vec![e.src, e.dst]);
                 }
                 _ => {}
+            }
+        }
+
+        self.fn_indices_by_bare_name.clear();
+        for (idx, fm) in self.functions.iter().enumerate() {
+            self.fn_indices_by_bare_name
+                .entry(fm.bare_name)
+                .or_default()
+                .push(idx);
+        }
+        self.top_level_rebound_aliases.clear();
+        for node in &self.nodes {
+            let is_top = self
+                .nodes
+                .get(node.enclosing_fn as usize)
+                .is_some_and(|en| en.kind == NodeKind::File);
+            if !is_top {
+                continue;
+            }
+            let sn = self.interner.resolve(node.code_snippet);
+            if !sn.contains('=') {
+                continue;
+            }
+            let compact: String = sn.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+            if let Some((lhs_raw, rhs_raw)) = compact.split_once('=') {
+                if !rhs_raw.starts_with('=') && !lhs_raw.ends_with(['!', '<', '>', '+', '-', '*', '/']) {
+                    let rhs_is_fn_alias = rhs_raw.starts_with("lambda")
+                        || rhs_raw.contains("=>")
+                        || rhs_raw.starts_with("function(")
+                        || (!rhs_raw.is_empty()
+                            && !rhs_raw.contains('(')
+                            && !rhs_raw.starts_with('"')
+                            && !rhs_raw.starts_with('\'')
+                            && rhs_raw
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.'));
+                    if rhs_is_fn_alias {
+                        let lhs_clean = lhs_raw
+                            .strip_prefix("const")
+                            .or_else(|| lhs_raw.strip_prefix("let"))
+                            .or_else(|| lhs_raw.strip_prefix("var"))
+                            .unwrap_or(lhs_raw);
+                        if lhs_clean.len() >= 4
+                            && lhs_clean
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        {
+                            self.top_level_rebound_aliases.insert(lhs_clean.to_owned());
+                        }
+                    }
+                }
             }
         }
 
