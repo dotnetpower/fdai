@@ -240,10 +240,14 @@ pub fn evaluate_backend_framework_node(
         ));
     }
 
-    if lower.contains("(a+)+")
-        || lower.contains("([a-za-z]+)*")
-        || lower.contains("(.+)+")
-        || lower.contains("(\\w+)+")
+    // Ruby and Rust ReDoS are handled with full timeout / linear-engine / length-bound precision
+    // in `polyglot_script_sast_security.rs` and `rust_sast_security.rs`.
+    if !matches!(node.language, Language::Ruby | Language::Rust)
+        && !lower.contains("timeout:")
+        && (lower.contains("(a+)+")
+            || lower.contains("([a-za-z]+)*")
+            || lower.contains("(.+)+")
+            || lower.contains("(\\w+)+"))
     {
         hits.push(BackendFrameworkHit::new(
             "fdai-ql/fw-redos-nested-quantifier",
