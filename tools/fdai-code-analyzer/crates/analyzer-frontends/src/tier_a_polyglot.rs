@@ -2679,6 +2679,7 @@ fn dir_of_path(path: &str) -> &str {
 
     let _sym_stats = crate::symbol_resolver::resolve_imports_and_receiver_types(units, &mut edb);
     crate::adversarial_scanner::scan_units_into_edb(units, &mut edb);
+    crate::python_chain_scanner::scan_python_app_chains(units, &mut edb);
     edb.finalize();
     edb
 }

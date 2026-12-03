@@ -1853,6 +1853,17 @@ pub fn analyze_edb_with_rules_and_fdql(
                     .then_with(|| a.rule_id.cmp(&b.rule_id))
             })
     });
+    // Veto single-file findings whose CWE is proven mitigated by a verified sibling helper/middleware
+    // in the same multi-module application directory (zero effect on single-file benchmarks).
+    if !edb.chain_mitigated_cwes.is_empty() {
+        let mitigated_paths: std::collections::BTreeSet<(String, String)> = edb
+            .chain_mitigated_cwes
+            .iter()
+            .map(|(fid, cwe)| (edb.sym(*fid).to_owned(), cwe.clone()))
+            .collect();
+        findings.retain(|f| !mitigated_paths.contains(&(f.file.clone(), f.cwe_id.clone())));
+    }
+
     // Canonical `(file, line, rule_id)` deduplication with AST-containment awareness (`R2A-15`):
     // - Collapses nested AST parent/child hits on the SAME expression (`var s = new ... { TypeNameHandling = ... }`)
     // - Preserves distinct vulnerabilities on the SAME line or minified JS (`k1 = "AKIA..."; k2 = "ghp_..."`)!
