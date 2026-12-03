@@ -7,6 +7,7 @@
 #![deny(clippy::all)]
 
 pub mod adversarial_scanner;
+pub mod python_chain_graph;
 pub mod python_chain_scanner;
 pub mod symbol_resolver;
 pub mod structured_polyglot_ast;

@@ -2586,7 +2586,6 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                     && !sl.contains("mode: :strict")
                     && !sl.contains("mode: :hash"))
                 || (t_used && sl.contains("libxml::xml::parser.string("))
-                || (t_used && sl.contains("oga.parse_xml("))
                 || sl.contains("rexml::document.new(")
                 || sl.contains("rexml::sax2parser.new(")
                 || sl.contains("rexml::document.parse_stream("))

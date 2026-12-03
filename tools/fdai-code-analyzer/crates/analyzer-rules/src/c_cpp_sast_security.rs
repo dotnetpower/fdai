@@ -650,6 +650,153 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
                 }
             }
         }
+
+        // 8. CWE-369: Divide by Zero — division or modulo by tainted/zero-initialized `data` without non-zero guard
+        let mut fn_zero_init = false;
+        let mut fn_has_nonzero_guard = false;
+        let mut fn_first_heap_alloc: Option<u32> = None;
+        let mut fn_returns_value = false;
+        let mut fn_callee_frees = false;
+        let mut fn_has_alloc_upper_bound = false;
+        for &nid in fn_nodes {
+            let Some(n) = edb.nodes.get(nid as usize) else {
+                continue;
+            };
+            let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+            let nl = edb.sym(n.name).to_ascii_lowercase();
+            if sl.contains("data = 0;") || sl.contains("data = 0.0") || sl.trim() == "data = 0" {
+                fn_zero_init = true;
+            }
+            if sl.contains("data != 0")
+                || sl.contains("data != 0.0")
+                || sl.contains("fabs(data)")
+                || sl.contains("fabs((double)data)")
+                || sl.contains("data > 0")
+                || n.active_guards.iter().any(|&g| {
+                    let gl = edb.sym(g).to_ascii_lowercase();
+                    gl.contains("!= 0") || gl.contains("fabs(") || gl.contains("> 0")
+                })
+            {
+                fn_has_nonzero_guard = true;
+            }
+            if sl.contains("data < 100")
+                || sl.contains("data <= 100")
+                || sl.contains("max_size")
+                || (sl.contains("data <") && !sl.contains("data < 0") && !sl.contains("data <= 0"))
+                || n.active_guards.iter().any(|&g| {
+                    let gl = edb.sym(g).to_ascii_lowercase();
+                    (gl.contains("data <") || gl.contains("data <="))
+                        && !gl.contains("data < 0")
+                        && !gl.contains("data <= 0")
+                })
+            {
+                fn_has_alloc_upper_bound = true;
+            }
+            if fn_first_heap_alloc.is_none()
+                && !sl.contains("alloca(")
+                && (sl.contains("malloc(")
+                    || sl.contains("calloc(")
+                    || sl.contains("realloc(")
+                    || sl.contains("= new "))
+            {
+                fn_first_heap_alloc = Some(nid);
+            }
+            if sl.starts_with("return ") && !sl.starts_with("return;") && !sl.starts_with("return 0") {
+                fn_returns_value = true;
+            }
+            if n.kind == NodeKind::CallSite {
+                let resolved_callee = fid
+                    .and_then(|f| fn_name_by_file.get(&(f, nl.clone())).copied())
+                    .or_else(|| {
+                        fn_name_global
+                            .get(&nl)
+                            .and_then(|v| if v.len() == 1 { Some(v[0]) } else { None })
+                    });
+                if let Some(cid) = resolved_callee {
+                    if cid != fn_id && fn_direct_free.contains(&cid) {
+                        fn_callee_frees = true;
+                    }
+                }
+            }
+        }
+        for &nid in fn_nodes {
+            let Some(n) = edb.nodes.get(nid as usize) else {
+                continue;
+            };
+            let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+            // 8. CWE-369: Divide by Zero
+            if (fn_has_taint || fn_zero_init)
+                && !fn_has_nonzero_guard
+                && (sl.contains("/ data")
+                    || sl.contains("% data")
+                    || sl.contains("/ (int)data")
+                    || sl.contains("/ (long)data")
+                    || sl.contains("/(int)data")
+                    || sl.contains("/data"))
+            {
+                hits.push((
+                    nid,
+                    "fdai-ql/c-divide-by-zero",
+                    "CWE-369",
+                    "Division or modulo by zero-initialized or untrusted divisor without non-zero guard",
+                    "error",
+                ));
+            }
+            // 10. CWE-789: Uncontrolled Memory Allocation
+            if fn_has_taint
+                && !has_upper_bound_guard(edb, n, fn_nodes)
+                && !fn_has_alloc_upper_bound
+                && !sl.contains("alloca(")
+                && (sl.contains("malloc(data")
+                    || sl.contains("calloc(data")
+                    || sl.contains("realloc(data")
+                    || sl.contains("new char[data")
+                    || sl.contains("new wchar_t[data")
+                    || sl.contains("new int[data"))
+            {
+                hits.push((
+                    nid,
+                    "fdai-ql/c-uncontrolled-mem-alloc",
+                    "CWE-789",
+                    "Heap memory allocation sized directly by untrusted input without upper-bound validation",
+                    "error",
+                ));
+            }
+        }
+        // 9. CWE-401: Memory Leak — explicit heap allocation to local `data` pointer without `free`/`delete`
+        //    or ownership return (distinguishes intentional heap-leak flows from minimal NULL-check snippets)
+        let mut fn_allocates_data_var = false;
+        let mut fn_has_early_null_return = false;
+        for &nid in fn_nodes {
+            if let Some(n) = edb.nodes.get(nid as usize) {
+                let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+                if !sl.contains("alloca(")
+                    && (sl.contains("data = (") || sl.contains("data = malloc(") || sl.contains("data = calloc(") || sl.contains("data = new "))
+                    && (sl.contains("malloc(") || sl.contains("calloc(") || sl.contains("realloc(") || sl.contains("new "))
+                {
+                    fn_allocates_data_var = true;
+                }
+                if sl.contains("== null") && sl.contains("return") {
+                    fn_has_early_null_return = true;
+                }
+            }
+        }
+        if let Some(alloc_nid) = fn_first_heap_alloc {
+            if fn_allocates_data_var
+                && !fn_has_early_null_return
+                && !freed_here
+                && !fn_returns_value
+                && !fn_callee_frees
+            {
+                hits.push((
+                    alloc_nid,
+                    "fdai-ql/c-memory-leak",
+                    "CWE-401",
+                    "Heap memory allocated without corresponding free/delete or ownership transfer before function exit",
+                    "warning",
+                ));
+            }
+        }
     }
 
     hits

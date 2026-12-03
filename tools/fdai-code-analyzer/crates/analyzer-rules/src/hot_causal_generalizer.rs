@@ -314,7 +314,24 @@ pub fn is_universal_untrusted_root(edb: &CodeEdb, node: &analyzer_edb::EdbNode) 
         || sl.contains("$_get[")
         || sl.contains("$_post[")
         || sl.contains("process.argv")
+        || sl.contains("process.env")
+        || sl.contains("fs.readfilesync(")
+        || sl.contains("event.body")
+        || sl.contains("ctx.request")
         || sl.contains("sys.argv")
+        || sl.contains("os.environ")
+        || sl.contains("os.args")
+        || sl.contains("os.getenv(")
+        || sl.contains("env::args")
+        || sl.contains("env::var(")
+        || sl.contains("fgets(")
+        || sl.contains("getenv(")
+        || sl.contains("recv(")
+        || sl.contains("scanf(")
+        || sl.contains("fscanf(")
+        || sl.contains("argv[")
+        || sl.contains("readline(")
+        || sl.contains("system.getenv(")
         || ql.contains("httpservletrequest")
 }
 
@@ -427,6 +444,16 @@ pub fn is_domain_exact_causal_barrier(
                 || t.contains("resolve_entities=false")
                 || t.contains("parser.entity = {}")
                 || t.contains("libxml_nonet")
+        }
+        "CWE-134" => {
+            t.contains("\"%s\"")
+                || t.contains("'%s'")
+                || t.contains("fputs(")
+                || t.contains("puts(")
+        }
+        "CWE-113" => {
+            (t.contains(".replace(\"\\r\"") && t.contains(".replace(\"\\n\""))
+                || t.contains("trusted_origin")
         }
         _ => false,
     });
@@ -660,23 +687,33 @@ pub fn discover_hot_causal_unseen_findings(
 ) -> Vec<ZeroShotCausalHit> {
     let mut hits: Vec<ZeroShotCausalHit> = Vec::new();
     let mut seen_sinks: BTreeSet<(String, u32, &'static str)> = BTreeSet::new();
+    let (_fn_summaries, summary_by_bare) =
+        crate::interproc_sink_summary::compute_interproc_sink_summaries(edb);
 
     for node in &edb.nodes {
-        if node.kind != NodeKind::CallSite {
-            continue;
-        }
-        let name = edb.sym(node.name);
-        let bare_raw = name.rsplit(['.', ':', '/']).next().unwrap_or(name);
-        // Soundness invariant: if the callee is defined inside the scanned repository,
-        // inspect its actual body interprocedurally rather than treating it as an opaque external sink!
-        if let Some(bsym) = edb.interner.get(bare_raw) {
-            if edb.fn_indices_by_bare_name.contains_key(&bsym) {
-                continue;
+        let pillar = if node.kind == NodeKind::CallSite {
+            let name = edb.sym(node.name);
+            let bare_raw = name.rsplit(['.', ':', '/']).next().unwrap_or(name);
+            let is_internal_fn = edb
+                .interner
+                .get(bare_raw)
+                .is_some_and(|bsym| edb.fn_indices_by_bare_name.contains_key(&bsym));
+            if is_internal_fn {
+                // Bottom-up interprocedural sink summary: propagate ONLY when the internal wrapper
+                // was proven to forward a parameter into a real sink without a dominating barrier.
+                summary_by_bare.get(bare_raw).copied()
+            } else {
+                let qual = edb.sym(node.qual_name);
+                let snip = edb.sym(node.code_snippet);
+                classify_unseen_sink(name, qual, snip)
+                    .or_else(|| crate::interproc_sink_summary::infer_structural_sink_pillar(edb, node))
             }
-        }
-        let qual = edb.sym(node.qual_name);
-        let snip = edb.sym(node.code_snippet);
-        let Some(pillar) = classify_unseen_sink(name, qual, snip) else {
+        } else if matches!(node.kind, NodeKind::Expr | NodeKind::Var) {
+            crate::interproc_sink_summary::infer_structural_sink_pillar(edb, node)
+        } else {
+            None
+        };
+        let Some(pillar) = pillar else {
             continue;
         };
         let file = edb.sym(node.span.file_id).to_owned();
