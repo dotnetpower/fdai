@@ -344,6 +344,9 @@ pub struct CodeEdb {
     /// Raw-source adversarial, Trojan Source, AI prompt injection, and slopsquatting signals.
     #[serde(default)]
     pub adversarial_signals: Vec<AdversarialSignal>,
+    /// Multi-module application `(file_id, cwe_id)` pairs mitigated by a verified sibling helper/middleware.
+    #[serde(default)]
+    pub chain_mitigated_cwes: std::collections::BTreeSet<(SymId, String)>,
     pub edb_digest: String,
 }
 
