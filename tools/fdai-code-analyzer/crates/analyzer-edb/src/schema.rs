@@ -310,6 +310,16 @@ pub struct TypeFact {
     pub tier: SemanticTier,
 }
 
+/// High-signal raw-source adversarial, Trojan Source, AI prompt injection, or supply-chain finding.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdversarialSignal {
+    pub node_id: u32,
+    pub rule_id: String,
+    pub cwe_id: String,
+    pub message: String,
+    pub severity: String,
+}
+
 /// Complete unified multi-language EDB backing all IFDS, Datalog, SMT, and Typestate analyses.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CodeEdb {
@@ -331,6 +341,9 @@ pub struct CodeEdb {
     /// Module-top-level function-alias rebinding identifiers (`sql_escape = noop`), built in `finalize()`.
     #[serde(default)]
     pub top_level_rebound_aliases: std::collections::BTreeSet<String>,
+    /// Raw-source adversarial, Trojan Source, AI prompt injection, and slopsquatting signals.
+    #[serde(default)]
+    pub adversarial_signals: Vec<AdversarialSignal>,
     pub edb_digest: String,
 }
 

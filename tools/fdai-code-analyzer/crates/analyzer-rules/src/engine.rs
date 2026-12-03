@@ -1736,6 +1736,22 @@ pub fn analyze_edb_with_rules_and_fdql(
         }
     }
 
+    // Pure-Rust raw-source Adversarial, Trojan Source, AI Prompt Injection, Charset Best-Fit & Slopsquatting pass
+    for sig in &edb.adversarial_signals {
+        if let Some(node) = edb.nodes.get(sig.node_id as usize) {
+            push_structural_finding(
+                edb,
+                node,
+                &sig.rule_id,
+                &sig.cwe_id,
+                &sig.message,
+                &sig.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+    }
+
     // Pure-Rust generic C/C++ function-scoped security pass
     if has_ccpp {
         for (nid, rule_id, cwe_id, title, severity) in

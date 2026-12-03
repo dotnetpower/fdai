@@ -22,8 +22,8 @@ pub use csr::{ColumnarRelation, CsrGraph};
 pub use interner::{fnv1a64, sha256_hex, StringInterner, SymId};
 pub use roaring::SparseBitset;
 pub use schema::{
-    CodeEdb, EdbEdge, EdbNode, EdgeKind, FunctionMeta, Language, NodeKind, SemanticTier,
-    SourceSpan, TypeFact,
+    AdversarialSignal, CodeEdb, EdbEdge, EdbNode, EdgeKind, FunctionMeta, Language, NodeKind,
+    SemanticTier, SourceSpan, TypeFact,
 };
 pub use spill::DiskSpillArena;
 
