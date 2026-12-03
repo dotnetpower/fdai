@@ -1025,8 +1025,17 @@ impl<'a> TsWalker<'a> {
                 }
                 // Key-sensitive map lookup
                 let clean_key = idx_txt.trim_matches(['"', '\'']);
-                if let Some(val_id) = self.map_entries.get(base_name).and_then(|m| m.get(clean_key)).copied() {
-                    return Some(val_id);
+                let is_lit_key = (idx_txt.starts_with('"') && idx_txt.ends_with('"'))
+                    || (idx_txt.starts_with('\'') && idx_txt.ends_with('\''));
+                if let Some(m) = self.map_entries.get(base_name) {
+                    if let Some(&val_id) = m.get(clean_key) {
+                        return Some(val_id);
+                    }
+                    if is_lit_key {
+                        // Disjoint literal key lookup on a locally populated map (`m["tainted"]=x; m["clean"]`):
+                        // does not alias entries stored under other keys.
+                        return None;
+                    }
                 }
                 if self.lang == Language::Go {
                     let iid = self.edb.add_node(

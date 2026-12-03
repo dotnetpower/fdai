@@ -122,22 +122,24 @@ pub fn evaluate_deser_ssti_xxe_node(
     }
 
     // 6. PHP Unsafe unserialize() / Phar Deserialization (CWE-502)
-    //    Inspect only the argument slice after `unserialize(` so `$cfg = unserialize(CONST)` is 0-FP,
-    //    and skip explicit `allowed_classes => false` / `[AllowlistedClass::class]`.
-    if let Some((_, after_unser)) = lower.split_once("unserialize(") {
-        if after_unser.contains('$')
-            && !compact_low.contains("allowed_classes'=>false")
-            && !compact_low.contains("allowed_classes\"=>false")
-            && !compact_low.contains("allowed_classes'=>[")
-            && !compact_low.contains("allowed_classes\"=>[")
-        {
-            hits.push(DeserSstiXxeHit::new(
-                "fdai-ql/deser-php-unserialize-phar",
-                "CWE-502",
-                "DESER-PHP",
-                "PHP unserialize() without allowed_classes => false enables object injection / Phar RCE",
-                "error",
-            ));
+    //    For `Language::Php`, taint- and HMAC-aware deserialization analysis runs in `polyglot_script_sast_security.rs`;
+    //    keep this structural fallback for non-PHP / polyglot snippets while inspecting only the post-paren argument slice.
+    if node.language != analyzer_edb::Language::Php {
+        if let Some((_, after_unser)) = lower.split_once("unserialize(") {
+            if after_unser.contains('$')
+                && !compact_low.contains("allowed_classes'=>false")
+                && !compact_low.contains("allowed_classes\"=>false")
+                && !compact_low.contains("allowed_classes'=>[")
+                && !compact_low.contains("allowed_classes\"=>[")
+            {
+                hits.push(DeserSstiXxeHit::new(
+                    "fdai-ql/deser-php-unserialize-phar",
+                    "CWE-502",
+                    "DESER-PHP",
+                    "PHP unserialize() without allowed_classes => false enables object injection / Phar RCE",
+                    "error",
+                ));
+            }
         }
     }
 
