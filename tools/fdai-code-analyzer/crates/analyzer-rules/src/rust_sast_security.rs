@@ -341,7 +341,24 @@ fn node_sanitizes_domain(
     }
 }
 
-fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
+struct RustDomainGuards {
+    redirect: bool,
+    xss: bool,
+    ldap: bool,
+    sql: bool,
+    log: bool,
+    ssrf: bool,
+    path: bool,
+    fileupload: bool,
+    cmd: bool,
+    intoverflow: bool,
+    nosql: bool,
+    deser: bool,
+    redos: bool,
+    inputval: bool,
+}
+
+fn compute_rust_domain_guards(edb: &CodeEdb, fn_nodes: &[u32]) -> RustDomainGuards {
     let mut has_no_double_slash = false;
     let mut has_no_scheme = false;
     let mut has_len_bound = false;
@@ -355,6 +372,10 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
     let mut has_int_range_bound = false;
     let mut has_host_extract_guard = false;
     let mut has_csp_strict = false;
+    let mut has_redirect_helper = false;
+    let mut has_ssrf_helper = false;
+    let mut has_deser_schema = false;
+    let mut has_cmd_env_clear = false;
 
     for &nid in fn_nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
@@ -370,7 +391,7 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
             {
                 has_allowlist_contains = true;
             }
-            if (gl.contains("is_safe_relative")
+            if gl.contains("is_safe_relative")
                 || gl.contains("is_allowed_redirect")
                 || gl.contains("is_allowed_host")
                 || gl.contains("is_trusted_host")
@@ -378,18 +399,16 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
                 || gl.contains("verify_hmac")
                 || gl.contains("target_host == request_host")
                 || gl.contains("== allowed")
-                || gl.contains("is_allowed_origin"))
-                && domain == "redirect"
+                || gl.contains("is_allowed_origin")
             {
-                return true;
+                has_redirect_helper = true;
             }
-            if (gl.contains("is_allowed_host")
+            if gl.contains("is_allowed_host")
                 || gl.contains("is_trusted_host")
                 || gl.contains("is_safe_url")
-                || gl.contains("is_private_ip"))
-                && domain == "ssrf"
+                || gl.contains("is_private_ip")
             {
-                return true;
+                has_ssrf_helper = true;
             }
             if gl.contains("matches!(ext") || gl.contains("allowed_ext") || gl.contains("triple_check") {
                 has_ext_allowlist = true;
@@ -516,28 +535,25 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
         {
             has_allowlist_contains = true;
         }
-        if (snip_low.contains("is_safe_relative_path")
+        if snip_low.contains("is_safe_relative_path")
             || snip_low.contains("is_trusted_host")
             || snip_low.contains("is_allowed_host")
             || snip_low.contains("verify_hmac")
             || snip_low.contains("target_host == request_host")
             || snip_low.contains("extract_path(")
             || snip_low.contains("lookup_redirect(")
-            || snip_low.contains("is_registered_redirect"))
-            && domain == "redirect"
+            || snip_low.contains("is_registered_redirect")
         {
-            return true;
+            has_redirect_helper = true;
         }
-        if snip_low.contains("validate_schema(") && domain == "deser" {
-            return true;
+        if snip_low.contains("validate_schema(") {
+            has_deser_schema = true;
         }
-        if snip_low.contains("env_clear(") && domain == "cmd" {
-            return true;
+        if snip_low.contains("env_clear(") {
+            has_cmd_env_clear = true;
         }
-        if (snip_low.contains("is_trusted_host") || snip_low.contains("is_allowed_host"))
-            && domain == "ssrf"
-        {
-            return true;
+        if snip_low.contains("is_trusted_host") || snip_low.contains("is_allowed_host") {
+            has_ssrf_helper = true;
         }
         if snip_low.contains("starts_with(\"//\")") {
             has_no_double_slash = true;
@@ -555,26 +571,24 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
         }
     }
 
-    match domain {
-        "redirect" => {
-            (has_no_double_slash && has_no_scheme)
-                || has_specific_https_host_guard
-                || has_allowlist_contains
-        }
-        "xss" => has_alnum_char_guard || has_csp_strict,
-        "ldap" => has_allowlist_contains || has_alnum_char_guard,
-        "sql" => has_allowlist_contains || has_alnum_char_guard,
-        "log" => has_newline_strip || has_alnum_char_guard,
-        "ssrf" => has_allowlist_contains || has_alnum_char_guard || has_host_extract_guard,
-        "cmd" => has_allowlist_contains || has_alnum_char_guard,
-        "path" => has_canonical_check || has_allowlist_contains || has_alnum_char_guard || has_filename_extract,
-        "fileupload" => has_ext_allowlist || has_canonical_check || has_filename_extract,
-        "intoverflow" => has_int_range_bound,
-        "nosql" => has_allowlist_contains || has_alnum_char_guard,
-        "deser" => has_len_bound || has_allowlist_contains,
-        "redos" => has_len_bound || has_alnum_char_guard,
-        "inputval" => has_len_bound || has_alnum_char_guard || has_allowlist_contains,
-        _ => false,
+    RustDomainGuards {
+        redirect: has_redirect_helper
+            || (has_no_double_slash && has_no_scheme)
+            || has_specific_https_host_guard
+            || has_allowlist_contains,
+        xss: has_alnum_char_guard || has_csp_strict,
+        ldap: has_allowlist_contains || has_alnum_char_guard,
+        sql: has_allowlist_contains || has_alnum_char_guard,
+        log: has_newline_strip || has_alnum_char_guard,
+        ssrf: has_ssrf_helper || has_allowlist_contains || has_alnum_char_guard || has_host_extract_guard,
+        cmd: has_cmd_env_clear || has_allowlist_contains || has_alnum_char_guard,
+        path: has_canonical_check || has_allowlist_contains || has_alnum_char_guard || has_filename_extract,
+        fileupload: has_ext_allowlist || has_canonical_check || has_filename_extract,
+        intoverflow: has_int_range_bound,
+        nosql: has_allowlist_contains || has_alnum_char_guard,
+        deser: has_deser_schema || has_len_bound || has_allowlist_contains,
+        redos: has_len_bound || has_alnum_char_guard,
+        inputval: has_len_bound || has_alnum_char_guard || has_allowlist_contains,
     }
 }
 
@@ -889,6 +903,9 @@ fn eval_rust_single_file(
                 || sl.contains("price <= 0")
                 || sl.contains("qty <= 0")
                 || (sl.contains("qty == 0") && sl.contains("qty >"))
+                || sl.contains(".parse::<u32>()")
+                || sl.contains(".parse::<u16>()")
+                || sl.contains(".parse::<u8>()")
                 || (nm == "parse" && (sl.contains("u32") || sl.contains("u16") || sl.contains("u8") || sl.contains("f64")))
             {
                 has_valid_input_check = true;
@@ -1026,19 +1043,21 @@ fn eval_rust_single_file(
         let tainted_idx = compute_tainted_for_file(edb, &active_nodes, adj, "inputval", &const_return_fns);
         let tainted_upload = compute_tainted_for_file(edb, &active_nodes, adj, "fileupload", &const_return_fns);
 
-        let guard_redirect = fn_has_domain_guard(edb, &active_nodes, "redirect");
-        let guard_xss = fn_has_domain_guard(edb, &active_nodes, "xss");
-        let guard_ldap = fn_has_domain_guard(edb, &active_nodes, "ldap");
-        let guard_sql = fn_has_domain_guard(edb, &active_nodes, "sql");
-        let guard_log = fn_has_domain_guard(edb, &active_nodes, "log");
-        let guard_ssrf = fn_has_domain_guard(edb, &active_nodes, "ssrf");
-        let guard_path = fn_has_domain_guard(edb, &active_nodes, "path");
-        let guard_upload = fn_has_domain_guard(edb, &active_nodes, "fileupload");
-        let guard_cmd = fn_has_domain_guard(edb, &active_nodes, "cmd");
-        let guard_int = fn_has_domain_guard(edb, &active_nodes, "intoverflow");
-        let guard_redos = fn_has_domain_guard(edb, &active_nodes, "redos");
-        let guard_idx = fn_has_domain_guard(edb, &active_nodes, "inputval");
-        let guard_deser = fn_has_domain_guard(edb, &active_nodes, "deser");
+        let rguards = compute_rust_domain_guards(edb, &active_nodes);
+        let guard_redirect = rguards.redirect;
+        let guard_xss = rguards.xss;
+        let guard_ldap = rguards.ldap;
+        let guard_sql = rguards.sql;
+        let guard_log = rguards.log;
+        let guard_ssrf = rguards.ssrf;
+        let guard_path = rguards.path;
+        let guard_upload = rguards.fileupload;
+        let guard_cmd = rguards.cmd;
+        let guard_int = rguards.intoverflow;
+        let guard_redos = rguards.redos;
+        let guard_idx = rguards.inputval;
+        let guard_deser = rguards.deser;
+        let guard_nosql = rguards.nosql;
 
         let mut saw_read_dir = false;
         let mut saw_path_exists_or_meta = false;
@@ -1273,7 +1292,8 @@ fn eval_rust_single_file(
             }
 
             // 9. NoSQL Injection (CWE-943)
-            if (tainted_nosql.contains(&nid) || (has_req_param_in_file && sl.contains("self.raw_filter")))
+            if !guard_nosql
+                && (tainted_nosql.contains(&nid) || (has_req_param_in_file && sl.contains("self.raw_filter")))
                 && (nl.contains("mongo_find")
                     || nl.contains("mongo_aggregate")
                     || nl.contains("mongo_update")
