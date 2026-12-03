@@ -912,6 +912,21 @@ impl<'a> TsWalker<'a> {
                                 SemanticTier::TierAPureRust,
                             );
                         }
+                    } else if matches!(child.kind(), "spread_element" | "dictionary_splat") {
+                        // Propagate `{ ...req.query }` / `{**request.args}` object spread taint (`RT-SG-07`).
+                        if let Some(inner) = child.named_child(0) {
+                            if let Some(val_id) = self.eval_expr(inner) {
+                                self.edb.add_edge(
+                                    val_id,
+                                    obj_id,
+                                    EdgeKind::DefUse,
+                                    "",
+                                    0,
+                                    "",
+                                    SemanticTier::TierAPureRust,
+                                );
+                            }
+                        }
                     }
                 }
                 Some(obj_id)

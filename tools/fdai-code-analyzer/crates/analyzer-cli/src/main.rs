@@ -114,7 +114,8 @@ fn print_usage() {
            fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu] [--with-kev] [--index-only]\n\
            fdai-code-analyzer cwe-catalog [--format json|md]\n\
            fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json|report.openvex.json>\n\
-           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>]\n\
+           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--securibench] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>] [--arena-all]\n\
+           fdai-code-analyzer bench --arena-all\n\
            fdai-code-analyzer scorecard\n\
            fdai-code-analyzer --version"
     );
@@ -354,8 +355,11 @@ fn run_scan(args: &[String]) -> ExitCode {
     };
     let (mut edb, incremental_cache_stats, shard_cache_receipt) = if let Some(ref cache_dir) = edb_cache_dir {
         let stats = inc_cache::load_or_update_incremental_cache(cache_dir, &collected.units);
-        let (sharded_edb, shard_rec) =
-            edb_shard_cache::extract_units_with_shard_cache(cache_dir, &collected.units);
+        let (sharded_edb, shard_rec) = edb_shard_cache::extract_units_with_shard_cache_and_props(
+            cache_dir,
+            &collected.units,
+            &project_props,
+        );
         (sharded_edb, Some(stats), Some(shard_rec))
     } else if !project_props.is_empty() {
         (extract_units_with_props(&collected.units, &project_props), None, None)

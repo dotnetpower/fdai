@@ -267,10 +267,28 @@ pub fn collect_repo_units_with_options(
     out
 }
 
+/// Parses a single Java `.properties` key/value line supporting both `=` and `:` separators (`RT-SG-11`).
+fn parse_properties_kv(line: &str) -> Option<(String, String)> {
+    let lt = line.trim();
+    if lt.is_empty() || lt.starts_with('#') || lt.starts_with('!') {
+        return None;
+    }
+    let sep_pos = lt.find(['=', ':'])?;
+    let kt = lt[..sep_pos].trim();
+    let vt = lt[sep_pos + 1..].trim();
+    if kt.is_empty() {
+        return None;
+    }
+    Some((kt.to_owned(), vt.to_owned()))
+}
+
 /// Safely collects key=value pairs from non-symlink project `.properties` configuration files.
 #[must_use]
 pub fn collect_project_properties(root: &Path) -> BTreeMap<String, String> {
     let mut props = BTreeMap::new();
+    if !root.is_dir() {
+        return props;
+    }
     let mut files_read = 0_usize;
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {
@@ -311,16 +329,8 @@ pub fn collect_project_properties(root: &Path) -> BTreeMap<String, String> {
                 if let Ok(raw) = fs::read_to_string(&p) {
                     files_read += 1;
                     for line in raw.lines() {
-                        let lt = line.trim();
-                        if lt.is_empty() || lt.starts_with('#') || lt.starts_with('!') {
-                            continue;
-                        }
-                        if let Some((k, v)) = lt.split_once('=') {
-                            let kt = k.trim();
-                            let vt = v.trim();
-                            if !kt.is_empty() {
-                                props.insert(kt.to_owned(), vt.to_owned());
-                            }
+                        if let Some((kt, vt)) = parse_properties_kv(line) {
+                            props.insert(kt, vt);
                         }
                     }
                 }
@@ -328,4 +338,25 @@ pub fn collect_project_properties(root: &Path) -> BTreeMap<String, String> {
         }
     }
     props
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_project_properties_handles_colon_and_equals() {
+        let dir = std::env::temp_dir().join(format!("fdai_props_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).ok();
+        fs::write(
+            dir.join("app.properties"),
+            "# comment\ncryptoAlg1 = AES/GCM/NoPadding\ncryptoAlg2: DES/ECB/PKCS5Padding\n! bang\n",
+        )
+        .ok();
+        let props = collect_project_properties(&dir);
+        assert_eq!(props.get("cryptoAlg1").map(String::as_str), Some("AES/GCM/NoPadding"));
+        assert_eq!(props.get("cryptoAlg2").map(String::as_str), Some("DES/ECB/PKCS5Padding"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

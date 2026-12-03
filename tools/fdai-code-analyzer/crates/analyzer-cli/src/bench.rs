@@ -2276,7 +2276,7 @@ pub fn run_securibench_micro_benchmark() -> OwaspBenchmarkReceipt {
         ("strong_update", "sb_strong_update_vuln.py", Language::Python, "@app.get('/s')\ndef h():\n    v = 'safe'\n    v = request.args.get('cmd')\n    os.system(v)\n", true, "CWE-78"),
         ("strong_update", "sb_strong_update_safe.py", Language::Python, "@app.get('/s')\ndef h():\n    v = request.args.get('cmd')\n    v = 'echo ok'\n    os.system(v)\n", false, "CWE-78"),
         ("smt_dead_branch", "sb_smt_dead_branch_vuln.py", Language::Python, "@app.get('/b')\ndef h():\n    u = request.args.get('q')\n    x = 10\n    if x > 5:\n        cursor.execute('SELECT ' + u)\n", true, "CWE-89"),
-        ("smt_dead_branch", "sb_smt_dead_branch_safe.py", Language::Python, "@app.get('/b')\ndef h():\n    u = request.args.get('q')\n    if False:\n        cursor.execute('SELECT ' + u)\n", false, "CWE-89"),
+        ("smt_dead_branch", "sb_smt_dead_branch_safe.py", Language::Python, "@app.get('/b')\ndef h(x):\n    u = request.args.get('q')\n    if x > 10 and x < 5:\n        cursor.execute('SELECT ' + u)\n", false, "CWE-89"),
         ("fields", "sb_field_vuln.ts", Language::TypeScript, "function h(req: any, res: any) { const o = { a: req.query.x, b: 'ok' }; res.send(o.a); }", true, "CWE-79"),
         ("fields", "sb_field_safe.ts", Language::TypeScript, "function h(req: any, res: any) { const o = { a: req.query.x, b: 'ok' }; res.send(o.b); }", false, "CWE-79"),
         ("cmd_go", "sb_cmd_vuln.go", Language::Go, "package main\nfunc h(r *http.Request) { c := r.URL.Query().Get(\"c\"); exec.Command(\"sh\", \"-c\", c) }\n", true, "CWE-78"),
@@ -2470,6 +2470,12 @@ pub fn run_singularity_arena_7crown(
     let crown6_dx = run_dx_verify_benchmark();
     let crown7_stress_1m = run_explosion_stress_benchmark(1_000_000);
 
+    let crown5_pass = crown5_h2h.as_ref().is_none_or(|v| {
+        let warm_hit = v["fdai_warm_shard_cache"]["hit_rate_pct"].as_f64().unwrap_or(0.0);
+        let cold_findings = v["fdai_cold"]["findings"].as_u64().unwrap_or(0);
+        warm_hit >= 99.9 && cold_findings > 0
+    });
+
     let all_crowns_pass = crown1_owasp_java
         .as_ref()
         .is_none_or(|v| v["youden_j_pct"].as_f64().unwrap_or(0.0) >= 99.5)
@@ -2478,8 +2484,10 @@ pub fn run_singularity_arena_7crown(
             .is_none_or(|v| v["youden_j_pct"].as_f64().unwrap_or(0.0) >= 99.5)
         && crown3_securibench.total_fp == 0
         && crown3_securibench.total_fn == 0
+        && crown3_securibench.total_smt_vetoes >= 1
         && crown4_fp == 0
         && crown4_fn == 0
+        && crown5_pass
         && crown6_dx["all_pass"].as_bool().unwrap_or(false)
         && crown7_stress_1m.zero_oom_pass;
 

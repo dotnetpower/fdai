@@ -45,6 +45,10 @@ pub struct AutoFixReport {
 /// Proposes a deterministic, syntax-preserving remediation for a single vulnerable line.
 #[must_use]
 pub fn propose_single_line_fix(rule_id: &str, line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with("/*") {
+        return None;
+    }
     if line.contains("yaml.load(") && !line.contains("SafeLoader") {
         return Some(line.replace("yaml.load(", "yaml.safe_load("));
     }
@@ -497,5 +501,29 @@ mod tests {
         assert_eq!(after_rep.patches_generated, 0);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autofix_v3_handles_tls_k8s_dom_and_skips_comments() {
+        assert_eq!(
+            propose_single_line_fix("fdai-ql/tls", "  // rejectUnauthorized: false"),
+            None
+        );
+        assert_eq!(
+            propose_single_line_fix("fdai-ql/k8s", "  # privileged: true"),
+            None
+        );
+        assert!(
+            propose_single_line_fix("fdai-ql/tls", "const o = { rejectUnauthorized: false };")
+                .is_some_and(|s| s.contains("rejectUnauthorized: true"))
+        );
+        assert!(
+            propose_single_line_fix("fdai-ql/k8s", "    privileged: true")
+                .is_some_and(|s| s.contains("privileged: false"))
+        );
+        assert!(
+            propose_single_line_fix("fdai-ql/xss", "  el.innerHTML = userInput;")
+                .is_some_and(|s| s.contains(".textContent ="))
+        );
     }
 }

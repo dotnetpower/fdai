@@ -10,6 +10,8 @@
 
 use std::collections::VecDeque;
 
+const MAX_AC_STATES: usize = 65_536; // Anti-DoS DFA state-table memory cap (`RT-SG-03`)
+
 /// Flat ASCII (0..128) Aho-Corasick automaton mapping matched literals to a 64-bit bitmask.
 #[derive(Clone, Debug)]
 pub struct DomainAutomaton {
@@ -25,16 +27,14 @@ impl DomainAutomaton {
         let mut out_mask: Vec<u64> = vec![0];
 
         for &(pat, mask) in patterns {
-            if pat.is_empty() || mask == 0 {
+            if pat.is_empty() || mask == 0 || !pat.is_ascii() {
                 continue;
             }
+            if next.len().saturating_add(pat.len()) > MAX_AC_STATES {
+                break;
+            }
             let mut cur = 0_usize;
-            let mut ascii_ok = true;
             for &b in pat.as_bytes() {
-                if b >= 128 {
-                    ascii_ok = false;
-                    break;
-                }
                 let lb = b.to_ascii_lowercase() as usize;
                 let nxt = next[cur][lb] as usize;
                 if nxt == 0 {
@@ -47,9 +47,7 @@ impl DomainAutomaton {
                     cur = nxt;
                 }
             }
-            if ascii_ok {
-                out_mask[cur] |= mask;
-            }
+            out_mask[cur] |= mask;
         }
 
         // Complete DFA transition table via BFS failure links (O(states * 128)) so runtime scan is
@@ -144,6 +142,9 @@ impl MultiPatternAutomaton {
             if pat.is_empty() || !pat.is_ascii() {
                 continue;
             }
+            if next.len().saturating_add(pat.len()) > MAX_AC_STATES {
+                break;
+            }
             let mut cur = 0_usize;
             for &b in pat.as_bytes() {
                 let ch = if case_insensitive {
@@ -221,6 +222,36 @@ impl MultiPatternAutomaton {
                 state = 0;
             }
         }
+    }
+    /// Early-exit matcher: stops scanning immediately when `pred(id)` returns `true` (`RT-SG-20`).
+    #[inline]
+    pub fn any_match<F: FnMut(u32) -> bool>(
+        &self,
+        haystack: &str,
+        case_insensitive: bool,
+        mut pred: F,
+    ) -> bool {
+        let mut state = 0_usize;
+        for &b in haystack.as_bytes() {
+            if b < 128 {
+                let ch = if case_insensitive {
+                    b.to_ascii_lowercase() as usize
+                } else {
+                    b as usize
+                };
+                state = self.next[state][ch] as usize;
+                if !self.outputs[state].is_empty() {
+                    for &id in &self.outputs[state] {
+                        if pred(id) {
+                            return true;
+                        }
+                    }
+                }
+            } else {
+                state = 0;
+            }
+        }
+        false
     }
 }
 

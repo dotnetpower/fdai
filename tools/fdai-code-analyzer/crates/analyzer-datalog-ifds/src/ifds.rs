@@ -129,7 +129,9 @@ impl IncrementalSummaryCache {
 
             while let Some(u) = q.pop_front() {
                 if let Some(&r_idx) = return_idx_by_node.get(&u) {
-                    param_to_returns.push((p_idx, r_idx));
+                    if !param_to_returns.contains(&(p_idx, r_idx)) {
+                        param_to_returns.push((p_idx, r_idx));
+                    }
                 }
                 if let Some(node) = edb.nodes.get(u as usize) {
                     if san_sym.is_some_and(|s| node.sanitizer_domains.contains(&s)) {
@@ -253,6 +255,8 @@ pub struct IfdsAnalysisResult {
     pub proof_nodes_explored: usize,
     pub summary_cache_hits: usize,
     pub summary_cache_misses: usize,
+    #[serde(default)]
+    pub summary_jumps_applied: usize,
     pub violation: Option<BudgetViolation>,
     pub coverage_limits: Vec<CoverageLimit>,
 }
@@ -383,6 +387,7 @@ pub fn run_ifds_taint_analysis(
     let mut sink_hit_counts: BTreeMap<u32, usize> = BTreeMap::new();
     let mut violation: Option<BudgetViolation> = None;
     let mut steps_explored = 0_usize;
+    let mut summary_jumps_applied = 0_usize;
 
     while let Some((u, call_stack, ap, proof_idx)) = queue.pop_front() {
         steps_explored = steps_explored.saturating_add(1);
@@ -511,15 +516,27 @@ pub fn run_ifds_taint_analysis(
                                             && re.call_site_id == edge.call_site_id
                                             && visited_states.insert((ret_dst, stack_hash, ap_hash))
                                         {
-                                            let next_depth =
+                                            // Preserve 2-step `ArgToParam -> ReturnToCall` proof chain for SARIF codeFlows (`RT-SG-06`).
+                                            let arg_depth =
                                                 u16::try_from(current_depth + 1).unwrap_or(u16::MAX);
+                                            let arg_pidx = proof_dag.push(ProofNode {
+                                                node_id: v,
+                                                edge_kind: Some(EdgeKind::ArgToParam),
+                                                call_site_id: edge.call_site_id,
+                                                parent: Some(proof_idx),
+                                                depth: arg_depth,
+                                            });
+                                            let next_depth =
+                                                u16::try_from(current_depth + 2).unwrap_or(u16::MAX);
                                             let next_pidx = proof_dag.push(ProofNode {
                                                 node_id: ret_dst,
                                                 edge_kind: Some(EdgeKind::ReturnToCall),
                                                 call_site_id: edge.call_site_id,
-                                                parent: Some(proof_idx),
+                                                parent: Some(arg_pidx),
                                                 depth: next_depth,
                                             });
+                                            summary_jumps_applied =
+                                                summary_jumps_applied.saturating_add(1);
                                             queue.push_back((
                                                 ret_dst,
                                                 call_stack.clone(),
@@ -614,6 +631,7 @@ pub fn run_ifds_taint_analysis(
         proof_nodes_explored: proof_dag.entries.len(),
         summary_cache_hits: summary_cache.hits.saturating_sub(hits_before),
         summary_cache_misses: summary_cache.misses.saturating_sub(misses_before),
+        summary_jumps_applied,
         violation,
         coverage_limits,
     }

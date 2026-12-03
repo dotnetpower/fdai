@@ -431,20 +431,14 @@ fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
     out
 }
 
-/// Single-pass CallSite sink indexer: scans `edb.nodes` ONCE for all flow rules instead of
-/// scanning the full EDB 14 separate times (one per FlowRuleSpec).
-fn collect_all_sinks_single_pass<'a>(
+fn collect_all_sinks_slice<'a>(
     edb: &CodeEdb,
     mad: &MadCatalog,
-    rules: &'a [FlowRuleSpec],
+    allowed_kinds: &std::collections::BTreeMap<&str, &'a str>,
+    nodes: &[analyzer_edb::EdbNode],
 ) -> std::collections::BTreeMap<&'a str, Vec<u32>> {
-    let mut allowed_kinds: std::collections::BTreeMap<&str, &'a str> =
-        std::collections::BTreeMap::new();
-    for r in rules {
-        allowed_kinds.entry(r.mad_sink_kind.as_str()).or_insert(r.mad_sink_kind.as_str());
-    }
     let mut by_kind: std::collections::BTreeMap<&'a str, Vec<u32>> = std::collections::BTreeMap::new();
-    for node in &edb.nodes {
+    for node in nodes {
         if node.kind != NodeKind::CallSite {
             continue;
         }
@@ -453,10 +447,6 @@ fn collect_all_sinks_single_pass<'a>(
         let snip = edb.sym(node.code_snippet);
         let rtype = edb.sym(node.type_name);
         mad.for_each_matching_sink_kind(name, qual, snip, |kind| {
-            // Language & Receiver-Scoped MaD v2 Precision Guards:
-            // - Python/TS `dict.update()` is NOT Java `JdbcTemplate.update()` SQLi
-            // - TS/Hono `req.query()` / `c.req.query()` is NOT SQLi
-            // - TS/Hono JSX helper bare `raw(docType)` is NOT Django `objects.raw()` SQLi
             if kind == "sql-injection" {
                 let name_low = name.to_ascii_lowercase();
                 let qual_low = qual.to_ascii_lowercase();
@@ -496,6 +486,49 @@ fn collect_all_sinks_single_pass<'a>(
             }
         });
     }
+    by_kind
+}
+
+/// Single-pass 12-core CallSite sink indexer: scans `edb.nodes` ONCE across worker chunks (`RT-SG-08`).
+fn collect_all_sinks_single_pass<'a>(
+    edb: &CodeEdb,
+    mad: &MadCatalog,
+    rules: &'a [FlowRuleSpec],
+) -> std::collections::BTreeMap<&'a str, Vec<u32>> {
+    let mut allowed_kinds: std::collections::BTreeMap<&str, &'a str> =
+        std::collections::BTreeMap::new();
+    for r in rules {
+        allowed_kinds.entry(r.mad_sink_kind.as_str()).or_insert(r.mad_sink_kind.as_str());
+    }
+    let mut by_kind: std::collections::BTreeMap<&'a str, Vec<u32>> = if edb.nodes.len() < 8_192 {
+        collect_all_sinks_slice(edb, mad, &allowed_kinds, &edb.nodes)
+    } else {
+        let workers = std::env::var("FDAI_SCAN_WORKERS")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(12)
+            .clamp(2, 16);
+        let chunk_size = edb.nodes.len().div_ceil(workers).max(1);
+        let allowed_ref = &allowed_kinds;
+        let mut merged: std::collections::BTreeMap<&'a str, Vec<u32>> =
+            std::collections::BTreeMap::new();
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for chunk in edb.nodes.chunks(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    collect_all_sinks_slice(edb, mad, allowed_ref, chunk)
+                }));
+            }
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    for (k, v) in part {
+                        merged.entry(k).or_default().extend(v);
+                    }
+                }
+            }
+        });
+        merged
+    };
     for list in by_kind.values_mut() {
         list.sort_unstable();
         list.dedup();
@@ -1265,11 +1298,39 @@ fn is_analyzer_self_meta_call(edb: &CodeEdb, node: &analyzer_edb::EdbNode, snip:
     fn_name == "propose_single_line_fix" || fn_name == "run_dx_verify_benchmark"
 }
 
+fn structural_trigger_automaton() -> &'static crate::ac_prefilter::DomainAutomaton {
+    static AC: std::sync::OnceLock<crate::ac_prefilter::DomainAutomaton> = std::sync::OnceLock::new();
+    AC.get_or_init(|| {
+        crate::ac_prefilter::DomainAutomaton::build(&[
+            ("(", 1 << 0),
+            ("=", 1 << 1),
+            (":", 1 << 2),
+            ("/", 1 << 3),
+            (".", 1 << 4),
+            ("<", 1 << 5),
+            ("[", 1 << 6),
+            ("@", 1 << 7),
+            ("-", 1 << 8),
+            ("'", 1 << 9),
+            ("\"", 1 << 10),
+            ("$", 1 << 11),
+            ("#", 1 << 12),
+            ("!", 1 << 13),
+            ("*", 1 << 14),
+            ("|", 1 << 15),
+            ("&", 1 << 16),
+            ("{", 1 << 17),
+            (" ", 1 << 18),
+        ])
+    })
+}
+
 fn evaluate_structural_node_slice(
     ctx: &StructuralEvalCtx<'_>,
     nodes: &[analyzer_edb::EdbNode],
 ) -> (Vec<AnalyzerFinding>, usize) {
     let edb = ctx.edb;
+    let trigger_ac = structural_trigger_automaton();
     let zero_vars = ctx.zero_vars;
     let fn_has_secure_cookie = ctx.fn_has_secure_cookie;
     let fn_has_null_check = ctx.fn_has_null_check;
@@ -1284,17 +1345,8 @@ fn evaluate_structural_node_slice(
 
     for node in nodes {
         let snip = edb.sym(node.code_snippet);
-        // Zero-allocation fast skip: trivial identifiers/numbers (< 4B or no syntax punctuation)
-        // cannot match any structural security pattern across all 48 SRP engines.
-        if snip.len() < 4
-            || !snip.bytes().any(|b| {
-                matches!(
-                    b,
-                    b'(' | b'=' | b':' | b'/' | b'.' | b'<' | b'[' | b'@' | b'-' | b'\'' | b'"'
-                        | b'$' | b'#' | b'!' | b'*' | b'|' | b'&' | b'{' | b' '
-                )
-            })
-        {
+        // Zero-allocation Aho-Corasick single-pass prefilter (`RT-SG-08` & `RT-SG-15`).
+        if snip.len() < 3 || trigger_ac.scan_mask(snip) == 0 {
             continue;
         }
         if is_analyzer_self_meta_call(edb, node, snip) {

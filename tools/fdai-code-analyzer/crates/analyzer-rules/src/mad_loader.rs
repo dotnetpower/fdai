@@ -499,33 +499,21 @@ impl MadCatalog {
             if self.source_exact.contains(name) || self.source_exact.contains(qual) {
                 return true;
             }
-            let mut matched = false;
-            if !qual.is_empty() {
-                ac.for_each_match(qual, false, |id| {
-                    if !matched {
-                        if let Some(e) = self.entries.get(id as usize) {
-                            if ends_with_sep(qual, "::", &e.member_name)
-                                || ends_with_sep(qual, ".", &e.member_name)
-                            {
-                                matched = true;
-                            }
-                        }
-                    }
-                });
-                if matched {
-                    return true;
-                }
+            if !qual.is_empty()
+                && ac.any_match(qual, false, |id| {
+                    self.entries.get(id as usize).is_some_and(|e| {
+                        ends_with_sep(qual, "::", &e.member_name)
+                            || ends_with_sep(qual, ".", &e.member_name)
+                    })
+                })
+            {
+                return true;
             }
-            ac.for_each_match(snippet, false, |id| {
-                if !matched {
-                    if let Some(e) = self.entries.get(id as usize) {
-                        if contains_bounded_pattern(snippet, &e.member_name) {
-                            matched = true;
-                        }
-                    }
-                }
+            return ac.any_match(snippet, false, |id| {
+                self.entries
+                    .get(id as usize)
+                    .is_some_and(|e| contains_bounded_pattern(snippet, &e.member_name))
             });
-            return matched;
         }
         self.entries.iter().any(|e| {
             e.entry_kind == MadEntryKind::Source

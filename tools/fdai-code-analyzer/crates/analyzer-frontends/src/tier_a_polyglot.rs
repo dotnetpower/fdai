@@ -2265,13 +2265,19 @@ fn dir_of_path(path: &str) -> &str {
         {
             let mut ifaces = Vec::new();
             for seg in u.content.split("implements ").skip(1) {
-                let iface: String = seg
-                    .trim_start()
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                    .collect();
-                if !iface.is_empty() {
-                    ifaces.push(iface);
+                let clause = seg.split(['{', ';']).next().unwrap_or(seg);
+                for part in clause.split(',') {
+                    let iface: String = part
+                        .trim_start()
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect();
+                    if !iface.is_empty() && !ifaces.contains(&iface) {
+                        ifaces.push(iface);
+                    }
                 }
             }
             if !ifaces.is_empty() {
@@ -2659,4 +2665,29 @@ fn link_call_args(
         }
     }
     arg_nodes
+}
+
+#[cfg(test)]
+mod lpt_determinism_tests {
+    use super::*;
+
+    #[test]
+    fn lpt_multicore_extraction_is_deterministic_with_empty_sym0() {
+        let mut units = Vec::new();
+        for i in 0..20_usize {
+            units.push(SourceUnit {
+                path: format!("mod_{i:02}.py"),
+                language: Language::Python,
+                content: format!(
+                    "def fn_{i}(x):\n    y = x\n    return y\n"
+                ),
+            });
+        }
+        let edb_a = extract_units_to_edb(&units);
+        let edb_b = extract_units_to_edb(&units);
+        assert_eq!(edb_a.interner.resolve(SymId(0)), "");
+        assert_eq!(edb_a.nodes.len(), edb_b.nodes.len());
+        assert_eq!(edb_a.edges.len(), edb_b.edges.len());
+        assert_eq!(edb_a.edb_digest, edb_b.edb_digest);
+    }
 }

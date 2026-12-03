@@ -21,7 +21,7 @@ use analyzer_edb::{
     decode_edb_binary, encode_edb_binary, sha256_hex, CodeEdb, EdgeKind, FunctionMeta, NodeKind,
     SemanticTier, SourceSpan,
 };
-use analyzer_frontends::{extract_units_to_edb, SourceUnit};
+use analyzer_frontends::{extract_units_to_edb, extract_units_with_props, SourceUnit};
 use serde::{Deserialize, Serialize};
 
 const SHARD_CACHE_SALT: &str = "fdai-edb-shard-v4-singularity-fdeb";
@@ -65,9 +65,13 @@ pub struct ShardCacheReceipt {
     pub elapsed_ms: f64,
 }
 
-fn shard_digest_key(unit: &SourceUnit) -> String {
-    let mut buf = Vec::with_capacity(SHARD_CACHE_SALT.len() + unit.path.len() + unit.content.len() + 2);
+fn shard_digest_key_with_props(unit: &SourceUnit, props_digest: &str) -> String {
+    let mut buf = Vec::with_capacity(
+        SHARD_CACHE_SALT.len() + props_digest.len() + unit.path.len() + unit.content.len() + 3,
+    );
     buf.extend_from_slice(SHARD_CACHE_SALT.as_bytes());
+    buf.push(b'|');
+    buf.extend_from_slice(props_digest.as_bytes());
     buf.push(b'|');
     buf.extend_from_slice(unit.path.as_bytes());
     buf.push(b'|');
@@ -144,7 +148,7 @@ pub fn merge_edb_shards(shards: &[CodeEdb]) -> CodeEdb {
         };
 
         for n in &shard.nodes {
-            let enclosing = if n.enclosing_fn == 0 {
+            let enclosing = if n.kind == NodeKind::File {
                 0
             } else {
                 base_offset.saturating_add(n.enclosing_fn)
@@ -283,11 +287,21 @@ pub fn merge_edb_shards(shards: &[CodeEdb]) -> CodeEdb {
 }
 
 /// Extracts `units` using multi-threaded scoped workers (`std::thread::scope`) and true per-file
-/// SHA-256 serialized disk EDB shards. Unchanged files incur **0 AST parses** on warm runs!
+/// SHA-256 serialized binary `.fdeb4` disk EDB shards. Unchanged files incur **0 AST parses** on warm runs!
 #[must_use]
 pub fn extract_units_with_shard_cache(
     cache_dir: &Path,
     units: &[SourceUnit],
+) -> (CodeEdb, ShardCacheReceipt) {
+    extract_units_with_shard_cache_and_props(cache_dir, units, &BTreeMap::new())
+}
+
+/// Same as `extract_units_with_shard_cache` with full project `.properties` parity (`RT-SG-17`).
+#[must_use]
+pub fn extract_units_with_shard_cache_and_props(
+    cache_dir: &Path,
+    units: &[SourceUnit],
+    resource_props: &BTreeMap<String, String>,
 ) -> (CodeEdb, ShardCacheReceipt) {
     let t0 = Instant::now();
     if units.is_empty() {
@@ -303,6 +317,20 @@ pub fn extract_units_with_shard_cache(
         );
     }
 
+    let props_digest = if resource_props.is_empty() {
+        String::new()
+    } else {
+        let mut pbuf = String::new();
+        for (k, v) in resource_props {
+            pbuf.push_str(k);
+            pbuf.push('=');
+            pbuf.push_str(v);
+            pbuf.push('\n');
+        }
+        sha256_hex(pbuf.as_bytes())
+    };
+    let props_digest_ref = props_digest.as_str();
+
     let workers = std::env::var("FDAI_SCAN_WORKERS")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
@@ -317,11 +345,15 @@ pub fn extract_units_with_shard_cache(
             handles.push(scope.spawn(move || {
                 let mut local = Vec::with_capacity(chunk.len());
                 for unit in chunk {
-                    let key = shard_digest_key(unit);
+                    let key = shard_digest_key_with_props(unit, props_digest_ref);
                     if let Some(cached) = try_load_shard(cache_dir, &key) {
                         local.push((cached, true));
                     } else {
-                        let single = extract_units_to_edb(std::slice::from_ref(unit));
+                        let single = if resource_props.is_empty() {
+                            extract_units_to_edb(std::slice::from_ref(unit))
+                        } else {
+                            extract_units_with_props(std::slice::from_ref(unit), resource_props)
+                        };
                         try_store_shard(cache_dir, &key, &single);
                         local.push((single, false));
                     }

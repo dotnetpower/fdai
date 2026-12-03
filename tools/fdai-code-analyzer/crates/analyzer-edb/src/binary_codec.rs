@@ -12,17 +12,36 @@ use crate::{CodeEdb, CoverageLimit, EdbEdge, EdbNode, EdgeKind, FunctionMeta, La
 
 const MAGIC: &[u8; 8] = b"FDEB4\0\0\0";
 const MAX_DECODE_ITEMS: usize = 4_000_000;
+const MAX_DECODE_PAYLOAD_BYTES: usize = 16 * 1024 * 1024; // 16 MiB anti-DoS cap (`RT-SG-01`/`04`)
+const MIN_NODE_WIRE_BYTES: usize = 48;
+const MIN_EDGE_WIRE_BYTES: usize = 22;
+const MIN_FN_WIRE_BYTES: usize = 31;
 
-/// IEEE 802.3 CRC32 (pure Rust, zero external crates).
+/// Compile-time 256-entry IEEE 802.3 CRC32 lookup table (8x faster than bit-by-bit loop, `RT-SG-14`).
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0_u32; 256];
+    let mut i = 0_usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut j = 0;
+        while j < 8 {
+            let mask = (c & 1).wrapping_neg();
+            c = (c >> 1) ^ (0xEDB8_8320 & mask);
+            j += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+};
+
+/// IEEE 802.3 CRC32 (pure Rust LUT-accelerated, zero external crates).
 #[must_use]
 pub fn crc32_ieee(bytes: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
+        let idx = ((crc ^ u32::from(b)) & 0xFF) as usize;
+        crc = (crc >> 8) ^ CRC32_TABLE[idx];
     }
     !crc
 }
@@ -257,6 +276,11 @@ impl<'a> Cursor<'a> {
         Self { data, pos: 0 }
     }
 
+    #[inline]
+    fn remaining(&self) -> usize {
+        self.data.len().saturating_sub(self.pos)
+    }
+
     fn read_u8(&mut self) -> Option<u8> {
         let b = *self.data.get(self.pos)?;
         self.pos += 1;
@@ -289,7 +313,7 @@ impl<'a> Cursor<'a> {
 
     fn read_sym_vec(&mut self, max_sym: u32) -> Option<Vec<SymId>> {
         let n = self.read_u32()? as usize;
-        if n > 4096 {
+        if n > 4096 || n > self.remaining() / 4 {
             return None;
         }
         let mut out = Vec::with_capacity(n);
@@ -305,7 +329,7 @@ impl<'a> Cursor<'a> {
 
     fn read_u32_vec(&mut self) -> Option<Vec<u32>> {
         let n = self.read_u32()? as usize;
-        if n > 65_536 {
+        if n > 65_536 || n > self.remaining() / 4 {
             return None;
         }
         let mut out = Vec::with_capacity(n);
@@ -316,13 +340,17 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Decodes a compact binary `.fdeb` buffer with strict magic, length, CRC32, and symbol/node bounds validation.
+/// Decodes a compact binary `.fdeb` buffer with strict magic, exact frame length, CRC32,
+/// remaining-byte anti-OOM pre-allocation guards, monotonic node IDs, and full SymId/node bounds validation.
 #[must_use]
 pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
     if bytes.len() < 16 || &bytes[0..8] != MAGIC {
         return None;
     }
     let payload_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    if payload_len > MAX_DECODE_PAYLOAD_BYTES || bytes.len() != 16_usize.saturating_add(payload_len) {
+        return None;
+    }
     let expected_crc = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
     let payload = bytes.get(16..16_usize.checked_add(payload_len)?)?;
     if payload.len() != payload_len || crc32_ieee(payload) != expected_crc {
@@ -333,7 +361,7 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
     let mut edb = CodeEdb::new();
 
     let sym_count = cur.read_u32()? as usize;
-    if sym_count > MAX_DECODE_ITEMS {
+    if sym_count > MAX_DECODE_ITEMS || sym_count > cur.remaining() / 4 {
         return None;
     }
     for _ in 0..sym_count {
@@ -343,18 +371,26 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
     let max_sym = u32::try_from(edb.interner.len()).unwrap_or(u32::MAX);
 
     let node_count = cur.read_u32()? as usize;
-    if node_count > MAX_DECODE_ITEMS {
+    if node_count > MAX_DECODE_ITEMS || node_count > cur.remaining() / MIN_NODE_WIRE_BYTES {
         return None;
     }
+    let node_limit = u32::try_from(node_count).unwrap_or(u32::MAX);
     edb.nodes.reserve(node_count);
-    for _ in 0..node_count {
+    for idx in 0..node_count {
+        let expected_id = u32::try_from(idx).ok()?;
         let id = cur.read_u32()?;
+        if id != expected_id {
+            return None;
+        }
         let kind = u8_to_node_kind(cur.read_u8()?)?;
         let language = u8_to_lang(cur.read_u8()?)?;
         let name = SymId(cur.read_u32()?);
         let qual_name = SymId(cur.read_u32()?);
         let type_name = SymId(cur.read_u32()?);
         let enclosing_fn = cur.read_u32()?;
+        if node_limit > 0 && enclosing_fn >= node_limit {
+            return None;
+        }
         let file_id = SymId(cur.read_u32()?);
         let start_line = cur.read_u32()?;
         let start_col = cur.read_u32()?;
@@ -417,18 +453,24 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
     }
 
     let edge_count = cur.read_u32()? as usize;
-    if edge_count > MAX_DECODE_ITEMS {
+    if edge_count > MAX_DECODE_ITEMS || edge_count > cur.remaining() / MIN_EDGE_WIRE_BYTES {
         return None;
     }
     edb.edges.reserve(edge_count);
     for _ in 0..edge_count {
         let src = cur.read_u32()?;
         let dst = cur.read_u32()?;
+        if src >= node_limit || dst >= node_limit {
+            return None;
+        }
         let kind = EdgeKind::from_u16(u16::from(cur.read_u8()?))?;
         let tier = u8_to_tier(cur.read_u8()?)?;
         let field_key = SymId(cur.read_u32()?);
         let call_site_id = cur.read_u32()?;
         let sanitizer_domain = SymId(cur.read_u32()?);
+        if max_sym > 0 && (field_key.0 >= max_sym || sanitizer_domain.0 >= max_sym) {
+            return None;
+        }
         edb.edges.push(EdbEdge {
             src,
             dst,
@@ -441,19 +483,32 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
     }
 
     let fn_count = cur.read_u32()? as usize;
-    if fn_count > MAX_DECODE_ITEMS {
+    if fn_count > MAX_DECODE_ITEMS || fn_count > cur.remaining() / MIN_FN_WIRE_BYTES {
         return None;
     }
     edb.functions.reserve(fn_count);
     for _ in 0..fn_count {
         let fn_node_id = cur.read_u32()?;
+        if fn_node_id >= node_limit {
+            return None;
+        }
         let language = u8_to_lang(cur.read_u8()?)?;
         let qual_name = SymId(cur.read_u32()?);
         let bare_name = SymId(cur.read_u32()?);
         let file_id = SymId(cur.read_u32()?);
+        if max_sym > 0
+            && (qual_name.0 >= max_sym || bare_name.0 >= max_sym || file_id.0 >= max_sym)
+        {
+            return None;
+        }
         let body_digest = cur.read_str()?.to_owned();
         let param_node_ids = cur.read_u32_vec()?;
         let return_node_ids = cur.read_u32_vec()?;
+        if param_node_ids.iter().any(|&p| p >= node_limit)
+            || return_node_ids.iter().any(|&r| r >= node_limit)
+        {
+            return None;
+        }
         let is_route_entry = cur.read_u8()? != 0;
         let has_auth_guard = cur.read_u8()? != 0;
         edb.functions.push(FunctionMeta {
@@ -471,13 +526,17 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
     }
 
     let cl_count = cur.read_u32()? as usize;
-    if cl_count > 65_536 {
+    if cl_count > 65_536 || cl_count > cur.remaining() / 8 {
         return None;
     }
     for _ in 0..cl_count {
         let code = cur.read_str()?.to_owned();
         let detail = cur.read_str()?.to_owned();
         edb.coverage_limits.push(CoverageLimit::new(code, detail));
+    }
+
+    if cur.pos != payload.len() {
+        return None;
     }
 
     Some(edb)
@@ -522,9 +581,33 @@ mod tests {
         }
 
         // Bit-flip corruption MUST fail CRC32 cleanly.
-        let mut tampered = bytes;
+        let mut tampered = bytes.clone();
         let last = tampered.len() - 1;
         tampered[last] ^= 0xFF;
         assert!(decode_edb_binary(&tampered).is_none());
+    }
+
+    #[test]
+    fn fdeb4_rejects_oom_header_and_trailing_smuggling() {
+        // NIST standard IEEE CRC32 test vector
+        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+
+        // 1. OOM pre-allocation bomb: valid CRC32 but node_count = 3_999_999 in a 16-byte payload!
+        let mut evil_payload = Vec::new();
+        push_u32(&mut evil_payload, 0); // sym_count = 0
+        push_u32(&mut evil_payload, 3_999_999); // absurd node_count
+        let crc = crc32_ieee(&evil_payload);
+        let mut frame = Vec::new();
+        frame.extend_from_slice(MAGIC);
+        push_u32(&mut frame, u32::try_from(evil_payload.len()).unwrap_or(0));
+        push_u32(&mut frame, crc);
+        frame.extend_from_slice(&evil_payload);
+        assert!(decode_edb_binary(&frame).is_none());
+
+        // 2. Trailing byte smuggling appended after valid frame MUST be rejected.
+        let edb = CodeEdb::new();
+        let mut smuggled = encode_edb_binary(&edb);
+        smuggled.extend_from_slice(b"SMUGGLED");
+        assert!(decode_edb_binary(&smuggled).is_none());
     }
 }
