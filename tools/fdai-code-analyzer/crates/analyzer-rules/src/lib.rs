@@ -5,6 +5,11 @@
 
 pub mod abstract_interp;
 pub mod ac_prefilter;
+pub mod causal_chokepoint;
+pub mod causal_scm;
+pub mod deobfuscate_normalize;
+pub mod ontology_attack_chain;
+pub mod security_ontology;
 pub mod srp_dispatch;
 pub mod fdql_taint_compiler;
 pub mod fdql_engine;
@@ -34,6 +39,7 @@ pub mod artifact_provenance_signing_security;
 pub mod mitre_attack_threat_intel;
 pub mod policy_vault_database_security;
 pub mod runtime_kernel_ebpf_security;
+pub mod rust_sast_security;
 pub mod observability_audit_security;
 pub mod identity_iam_federation_security;
 pub mod browser_wasm_client_security;

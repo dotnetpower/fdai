@@ -90,13 +90,94 @@ pub struct ToolBenchRow {
     pub findings_count: usize,
 }
 
+/// Resolves an external competitor tool strictly from vetted non-world-writable absolute
+/// directories (rejecting relative or attacker-writable `PATH` entries — `R3-12`).
+fn resolve_vetted_tool_binary(name: &str) -> Option<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = vec![
+        std::path::PathBuf::from("/usr/local/bin"),
+        std::path::PathBuf::from("/usr/bin"),
+        std::path::PathBuf::from("/bin"),
+        std::path::PathBuf::from("/opt/homebrew/bin"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            dirs.push(std::path::PathBuf::from(&home).join(".local/bin"));
+            dirs.push(std::path::PathBuf::from(&home).join(".cargo/bin"));
+        }
+    }
+    for dir in dirs {
+        if !dir.is_absolute() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let Ok(dm) = std::fs::metadata(&dir) else {
+                continue;
+            };
+            if (dm.permissions().mode() & 0o002) != 0 {
+                continue;
+            }
+        }
+        let cand = dir.join(name);
+        if let Ok(fm) = std::fs::metadata(&cand) {
+            if fm.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+fn create_private_h2h_temp_dir(prefix: &str) -> Option<std::path::PathBuf> {
+    use std::io::Read as _;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nonce = H2H_NONCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_u128, |d| d.as_nanos());
+    let mut seed = Vec::with_capacity(96);
+    seed.extend_from_slice(prefix.as_bytes());
+    seed.extend_from_slice(&std::process::id().to_le_bytes());
+    seed.extend_from_slice(&nonce.to_le_bytes());
+    seed.extend_from_slice(&nanos.to_le_bytes());
+    #[cfg(unix)]
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let mut r = [0_u8; 24];
+        if f.read_exact(&mut r).is_ok() {
+            seed.extend_from_slice(&r);
+        }
+    }
+    let tag = analyzer_edb::sha256_hex(&seed);
+    let dir = std::env::temp_dir().join(format!("{prefix}_{}", &tag[..20]));
+    // Atomic mode-0700 creation (`R3-12`: zero race window between `create_dir` and `chmod`).
+    let mut db = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        db.mode(0o700);
+    }
+    db.create(&dir).ok()?;
+    Some(dir)
+}
+
 fn measure_local_trivy(target_dir: &Path) -> ToolBenchRow {
+    let Some(trivy_bin) = resolve_vetted_tool_binary("trivy") else {
+        return ToolBenchRow {
+            tool: String::from("trivy"),
+            available: false,
+            elapsed_ms: 0.0,
+            findings_count: 0,
+        };
+    };
     let t0 = Instant::now();
-    let mut cmd = Command::new("trivy");
+    let mut cmd = Command::new(trivy_bin);
     cmd.args(["fs", "--quiet", "--format", "json", "--scanners", "vuln,misconfig,secret", "--"])
         .arg(target_dir);
+    // Require `ok` (`status.success()`) so crashed Trivy runs NEVER report `available: true, findings_count: 0` (`R2B-09`).
     match run_cmd_bounded_timeout(cmd, H2H_SUBPROCESS_TIMEOUT_SECS) {
-        Some((_, stdout)) => {
+        Some((true, stdout)) => {
             let elapsed_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
             let count = serde_json::from_slice::<Value>(&stdout)
                 .ok()
@@ -117,7 +198,7 @@ fn measure_local_trivy(target_dir: &Path) -> ToolBenchRow {
                 findings_count: count,
             }
         }
-        None => ToolBenchRow {
+        _ => ToolBenchRow {
             tool: String::from("trivy"),
             available: false,
             elapsed_ms: 0.0,
@@ -127,19 +208,17 @@ fn measure_local_trivy(target_dir: &Path) -> ToolBenchRow {
 }
 
 fn measure_local_semgrep(target_dir: &Path) -> ToolBenchRow {
-    let nonce = H2H_NONCE.fetch_add(1, Ordering::Relaxed);
-    let tmp_cfg = std::env::temp_dir().join(format!(
-        "fdai_h2h_sg_{}_{nonce}.yml",
-        std::process::id()
-    ));
-    if std::fs::symlink_metadata(&tmp_cfg).is_ok_and(|m| m.file_type().is_symlink()) {
+    use std::io::Write as _;
+
+    let Some(priv_dir) = create_private_h2h_temp_dir("fdai_h2h_sg") else {
         return ToolBenchRow {
             tool: String::from("semgrep"),
             available: false,
             elapsed_ms: 0.0,
             findings_count: 0,
         };
-    }
+    };
+    let tmp_cfg = priv_dir.join("rules.yml");
     let cfg_body = r#"rules:
   - id: sg-py-shell-true
     pattern: subprocess.$FN(..., shell=True, ...)
@@ -242,15 +321,43 @@ fn measure_local_semgrep(target_dir: &Path) -> ToolBenchRow {
     languages: [c]
     severity: ERROR
 "#;
-    let _ = std::fs::write(&tmp_cfg, cfg_body);
+    let mut f_opts = std::fs::OpenOptions::new();
+    f_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        f_opts.mode(0o600);
+    }
+    let write_ok = f_opts
+        .open(&tmp_cfg)
+        .and_then(|mut f| f.write_all(cfg_body.as_bytes()))
+        .is_ok();
+    if !write_ok {
+        let _ = std::fs::remove_dir_all(&priv_dir);
+        return ToolBenchRow {
+            tool: String::from("semgrep"),
+            available: false,
+            elapsed_ms: 0.0,
+            findings_count: 0,
+        };
+    }
+    let Some(semgrep_bin) = resolve_vetted_tool_binary("semgrep") else {
+        let _ = std::fs::remove_dir_all(&priv_dir);
+        return ToolBenchRow {
+            tool: String::from("semgrep"),
+            available: false,
+            elapsed_ms: 0.0,
+            findings_count: 0,
+        };
+    };
     let t0 = Instant::now();
-    let mut cmd = Command::new("semgrep");
+    let mut cmd = Command::new(semgrep_bin);
     cmd.args(["--config"])
         .arg(&tmp_cfg)
         .args(["--json", "--quiet", "--metrics=off", "--"])
         .arg(target_dir);
     let out = run_cmd_bounded_timeout(cmd, H2H_SUBPROCESS_TIMEOUT_SECS);
-    let _ = std::fs::remove_file(&tmp_cfg);
+    let _ = std::fs::remove_dir_all(&priv_dir);
     match out {
         Some((ok, stdout)) if ok || !stdout.is_empty() => {
             let elapsed_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
@@ -278,15 +385,9 @@ fn measure_local_semgrep(target_dir: &Path) -> ToolBenchRow {
 /// warm serialized EDB shard cache) vs locally installed `semgrep` and `trivy` on `oss_dir`.
 #[must_use]
 pub fn run_head_to_head_benchmark(oss_dir: &Path) -> Value {
-    let nonce = H2H_NONCE.fetch_add(1, Ordering::Relaxed);
-    let cache_dir = std::env::temp_dir().join(format!(
-        "fdai_h2h_shards_{}_{nonce}",
-        std::process::id()
-    ));
-    if std::fs::symlink_metadata(&cache_dir).is_ok_and(|m| m.file_type().is_symlink()) {
-        return json!({"error": "refused symlinked temp shard directory"});
-    }
-    let _ = std::fs::remove_dir_all(&cache_dir);
+    let Some(cache_dir) = create_private_h2h_temp_dir("fdai_h2h_shards") else {
+        return json!({"error": "failed to create private 0700 temp shard directory"});
+    };
 
     let collected = collect_repo_units_with_options(oss_dir, 10_000, true);
     let mad = MadCatalog::builtin_default();

@@ -64,6 +64,17 @@ pub struct WcojRelationalHit {
     pub iterations: usize,
 }
 
+#[inline]
+fn fdql_is_unescaped_quote(bytes: &[u8], idx: usize) -> bool {
+    let mut bs = 0_usize;
+    let mut p = idx;
+    while p > 0 && bytes[p - 1] == b'\\' {
+        bs += 1;
+        p -= 1;
+    }
+    (bs & 1) == 0
+}
+
 /// Strips inline comments (`/* ... */`, `// ...`, `# ...`) outside string literals so attackers
 /// cannot spoof `pattern_not` guards with comments like `/* parameterized */` or `# allowlist`.
 #[must_use]
@@ -73,21 +84,28 @@ pub fn strip_inline_comments(src: &str) -> String {
     let mut i = 0_usize;
     let mut in_sq = false;
     let mut in_dq = false;
+    let mut in_bt = false;
     while i < bytes.len() {
         let b = bytes[i];
-        if b == b'\'' && !in_dq && (i == 0 || bytes[i - 1] != b'\\') {
+        if b == b'\'' && !in_dq && !in_bt && fdql_is_unescaped_quote(bytes, i) {
             in_sq = !in_sq;
             out.push('\'');
             i += 1;
             continue;
         }
-        if b == b'"' && !in_sq && (i == 0 || bytes[i - 1] != b'\\') {
+        if b == b'"' && !in_sq && !in_bt && fdql_is_unescaped_quote(bytes, i) {
             in_dq = !in_dq;
             out.push('"');
             i += 1;
             continue;
         }
-        if !in_sq && !in_dq {
+        if b == b'`' && !in_sq && !in_dq && fdql_is_unescaped_quote(bytes, i) {
+            in_bt = !in_bt;
+            out.push('`');
+            i += 1;
+            continue;
+        }
+        if !in_sq && !in_dq && !in_bt {
             if bytes[i..].starts_with(b"/*") {
                 if let Some(end) = src[i + 2..].find("*/") {
                     i += 2 + end + 2;
@@ -281,11 +299,15 @@ fn render_fix(template: Option<&str>, bindings: &BTreeMap<String, String>) -> Op
 }
 
 /// Evaluates declarative FDQL / Semgrep-compatible rules over `CodeEdb` using a compiled
-/// anchor index so 1,000+ rules execute in near-O(N) without quadratic per-node scanning.
+/// anchor index, returning both matches and explicit Fail-Closed `CoverageLimit`s when
+/// oversized nodes (> 2048 bytes) are skipped (`Project Aegis Core 9.0` / `R2A-13`).
 #[must_use]
-pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch> {
+pub fn evaluate_fdql_ruleset_with_limits(
+    edb: &CodeEdb,
+    rules: &[FdqlRule],
+) -> (Vec<FdqlMatch>, Vec<analyzer_edb::CoverageLimit>) {
     if rules.is_empty() || edb.nodes.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut anchor_map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut unanchored: Vec<usize> = Vec::new();
@@ -322,7 +344,9 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
     }
 
     let mut matches = Vec::new();
+    let mut limits = Vec::new();
     let mut seen: BTreeSet<(String, u32)> = BTreeSet::new();
+    let mut oversized_count = 0_usize;
 
     for node in &edb.nodes {
         if !matches!(
@@ -336,10 +360,22 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
             continue;
         }
         let snip = edb.sym(node.code_snippet);
-        if snip.len() < 4 || snip.len() > 2048 {
+        if snip.len() < 4 {
             continue;
         }
-        let low = snip.to_ascii_lowercase();
+        if snip.len() > 2048 {
+            oversized_count = oversized_count.saturating_add(1);
+            continue;
+        }
+        // Strip inline comments (backslash-parity & backtick safe) + de-obfuscate BEFORE anchor lookup (`R2A-13`)!
+        let stripped = strip_inline_comments(snip);
+        let deobf = crate::deobfuscate_normalize::deobfuscate_code_snippet(&stripped);
+        let code_no_comments = if deobf.was_obfuscated {
+            deobf.normalized
+        } else {
+            stripped
+        };
+        let low = code_no_comments.to_ascii_lowercase();
         let lang_str = node.language.as_str();
 
         // Collect candidate rule indices via tokenized anchor lookup.
@@ -364,9 +400,6 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
         }
         cand_indices.sort_unstable();
         cand_indices.dedup();
-
-        // Strip inline comments once per matched candidate node so attackers cannot spoof `pattern_not`.
-        let code_no_comments = strip_inline_comments(snip);
 
         for ridx in cand_indices {
             let rule = &rules[ridx];
@@ -427,24 +460,34 @@ pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch
             }
         }
     }
+    if oversized_count > 0 {
+        limits.push(analyzer_edb::CoverageLimit::new(
+            "fdql.snippet_too_large",
+            format!("skipped {oversized_count} AST node(s) exceeding 2048-byte FDQL snippet cap"),
+        ));
+    }
+    (matches, limits)
+}
 
-    matches
+#[must_use]
+pub fn evaluate_fdql_ruleset(edb: &CodeEdb, rules: &[FdqlRule]) -> Vec<FdqlMatch> {
+    evaluate_fdql_ruleset_with_limits(edb, rules).0
 }
 
 /// Live WCOJ Leapfrog Triejoin Datalog Relational Bridge:
-/// Materializes `flow`, `src`, `sink`, and `sanitized` columnar relations from `CodeEdb` and
-/// runs Stratified Semi-Naive Datalog (`eval_stratified_datalog` + WCOJ) to prove multi-hop
-/// unsanitized source-to-sink taint paths with zero intermediate Cartesian blowup.
+/// Same as `eval_wcoj_relational_taint` but also surfaces any Datalog/WCOJ `BudgetViolation`
+/// or stratification failure as explicit Fail-Closed `CoverageLimit`s (`Project Aegis Core 8.5`).
 #[must_use]
-pub fn eval_wcoj_relational_taint(
+pub fn eval_wcoj_relational_taint_with_limits(
     edb: &CodeEdb,
     sources: &[u32],
     sinks: &[u32],
     sanitized: &[u32],
     budget: AnalysisBudget,
-) -> Vec<WcojRelationalHit> {
+) -> (Vec<WcojRelationalHit>, Vec<analyzer_edb::CoverageLimit>) {
+    let mut limits = Vec::new();
     if sources.is_empty() || sinks.is_empty() {
-        return Vec::new();
+        return (Vec::new(), limits);
     }
     let mut flow_rel = ColumnarRelation::new("flow", 2);
     for e in &edb.edges {
@@ -455,6 +498,8 @@ pub fn eval_wcoj_relational_taint(
                 | EdgeKind::ReturnToCall
                 | EdgeKind::FieldStore
                 | EdgeKind::FieldLoad
+                | EdgeKind::ContainerPut
+                | EdgeKind::ContainerGet
                 | EdgeKind::ClosureCapture
         ) {
             flow_rel.push_unchecked(vec![e.src, e.dst]);
@@ -488,7 +533,6 @@ pub fn eval_wcoj_relational_taint(
 
     let program = DatalogProgram {
         rules: vec![
-            // Base: reach(X, Y) :- src(X), flow(X, Y), !sanitized(Y)
             DatalogRule {
                 head_relation: String::from("reach"),
                 head_terms: vec![Term::Var(String::from("X")), Term::Var(String::from("Y"))],
@@ -501,7 +545,6 @@ pub fn eval_wcoj_relational_taint(
                     Atom::neg("sanitized", vec![Term::Var(String::from("Y"))]),
                 ],
             },
-            // Transitive: reach(X, Z) :- reach(X, Y), flow(Y, Z), !sanitized(Z)
             DatalogRule {
                 head_relation: String::from("reach"),
                 head_terms: vec![Term::Var(String::from("X")), Term::Var(String::from("Z"))],
@@ -517,7 +560,6 @@ pub fn eval_wcoj_relational_taint(
                     Atom::neg("sanitized", vec![Term::Var(String::from("Z"))]),
                 ],
             },
-            // Target: vuln(X, K) :- reach(X, K), sink(K)
             DatalogRule {
                 head_relation: String::from("vuln"),
                 head_terms: vec![Term::Var(String::from("X")), Term::Var(String::from("K"))],
@@ -533,9 +575,19 @@ pub fn eval_wcoj_relational_taint(
     };
 
     let mut guard = BudgetGuard::new(budget);
-    let Ok(outcome) = eval_stratified_program(&program, base, &mut guard, None) else {
-        return Vec::new();
+    let outcome = match eval_stratified_program(&program, base, &mut guard, None) {
+        Ok(o) => o,
+        Err(err) => {
+            limits.push(analyzer_edb::CoverageLimit::new(
+                "wcoj.stratification_error",
+                format!("WCOJ datalog evaluation failed: {err:?}"),
+            ));
+            return (Vec::new(), limits);
+        }
     };
+    if let Some(v) = outcome.violation {
+        limits.push(v.to_coverage_limit());
+    }
     let mut hits = Vec::new();
     if let Some(vuln_rel) = outcome.relations.get("vuln") {
         for row in &vuln_rel.rows {
@@ -549,7 +601,21 @@ pub fn eval_wcoj_relational_taint(
             }
         }
     }
-    hits
+    (hits, limits)
+}
+
+/// Materializes `flow`, `src`, `sink`, and `sanitized` columnar relations from `CodeEdb` and
+/// runs Stratified Semi-Naive Datalog (`eval_stratified_datalog` + WCOJ) to prove multi-hop
+/// unsanitized source-to-sink taint paths with zero intermediate Cartesian blowup.
+#[must_use]
+pub fn eval_wcoj_relational_taint(
+    edb: &CodeEdb,
+    sources: &[u32],
+    sinks: &[u32],
+    sanitized: &[u32],
+    budget: AnalysisBudget,
+) -> Vec<WcojRelationalHit> {
+    eval_wcoj_relational_taint_with_limits(edb, sources, sinks, sanitized, budget).0
 }
 
 /// Parses external Semgrep-compatible YAML or FDQL JSON rulepacks without adding YAML crate CVEs.

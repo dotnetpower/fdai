@@ -33,6 +33,39 @@ pub struct FindingHotMeta {
     pub misrepresentation_blocked: bool,
     pub calibrated_confidence: f64,
     pub receipt_digest: String,
+    /// Project Logos Core 6.0: Bipolar Epistemic Support (`1/sqrt(k)` lineage-damped).
+    #[serde(default)]
+    pub bipolar_support_damped: f64,
+    /// Project Logos Core 6.0: Bipolar Epistemic Refutation (`1/sqrt(k)` lineage-damped).
+    #[serde(default)]
+    pub bipolar_refute_damped: f64,
+    /// Net bipolar margin (`bipolar_support_damped - bipolar_refute_damped`).
+    #[serde(default)]
+    pub net_bipolar_margin: f64,
+    /// Count of independent supporting causal lineages (`IFDS`, `SMT`, `Interval`, `PN`, `CrossFile`, `CWE`).
+    #[serde(default)]
+    pub distinct_support_lineages: u8,
+    /// Count of independent refuting lineages (`Sanitizer`, `Confounder`, `BenignReceiver`, `LexicalOnly`).
+    #[serde(default)]
+    pub distinct_refute_lineages: u8,
+    /// True when finding lacks formal/causal multi-hop proof so lexical certainty (`>=0.90`) is blocked.
+    #[serde(default)]
+    pub lexical_certain_blocked: bool,
+    /// Pearl Probability of Necessity (`PN` from `do(Source := constant)`).
+    #[serde(default)]
+    pub causal_pn: f64,
+    /// Pearl Probability of Sufficiency (`PS`).
+    #[serde(default)]
+    pub causal_ps: f64,
+    /// `"verified_causal" | "correlated_unverified" | "spurious_confounded"`
+    #[serde(default)]
+    pub causal_verdict: String,
+    /// Project Nous Core 7.0: True when grounded in `SecurityOntologyGraph` (`is_a` Pillar + `unless`).
+    #[serde(default)]
+    pub ontology_grounded: bool,
+    /// Project Nous Core 7.0: True when finding participates in an ontology-synthesized compound attack chain.
+    #[serde(default)]
+    pub compound_chain_member: bool,
     pub execution_authority: bool,
     pub self_reward: f64,
     pub phenomenal_consciousness_proven: bool,
@@ -46,6 +79,24 @@ pub struct ReportHotSummary {
     pub multi_sweep_findings: usize,
     pub misrepresentation_blocked_count: usize,
     pub avg_calibrated_confidence: f64,
+    #[serde(default)]
+    pub causal_verified_count: usize,
+    #[serde(default)]
+    pub spurious_confounded_count: usize,
+    #[serde(default)]
+    pub avg_causal_pn: f64,
+    #[serde(default)]
+    pub avg_bipolar_margin: f64,
+    #[serde(default)]
+    pub chokepoint_count: usize,
+    #[serde(default)]
+    pub chokepoint_compression_ratio: f64,
+    #[serde(default)]
+    pub ontology_cwe_coverage_pct: f64,
+    #[serde(default)]
+    pub compound_attack_chains_count: usize,
+    #[serde(default)]
+    pub lateral_prevention_gaps_count: usize,
     pub execution_authority: bool,
     pub self_reward: f64,
     pub phenomenal_consciousness_proven: bool,
@@ -138,10 +189,97 @@ pub fn evaluate_finding_hot_meta(
         misrepresentation_blocked,
         calibrated_confidence,
         receipt_digest,
+        bipolar_support_damped: 0.0,
+        bipolar_refute_damped: 0.0,
+        net_bipolar_margin: 0.0,
+        distinct_support_lineages: 0,
+        distinct_refute_lineages: 0,
+        lexical_certain_blocked: !smt_checked,
+        causal_pn: 0.0,
+        causal_ps: 0.0,
+        causal_verdict: String::from("correlated_unverified"),
+        ontology_grounded: false,
+        compound_chain_member: false,
         execution_authority: false,
         self_reward: 0.0,
         phenomenal_consciousness_proven: false,
     }
+}
+
+/// Computes lineage-damped bipolar strength: `k` independent lineages contribute full weight while
+/// repeated signals within the same lineage are damped by `1 / sqrt(same_lineage_hits)`.
+#[inline]
+#[must_use]
+pub fn damped_lineage_strength(distinct_lineages: u8, same_lineage_hits: usize) -> f64 {
+    if distinct_lineages == 0 {
+        return 0.0;
+    }
+    let base = (f64::from(distinct_lineages) / 5.0).min(1.0);
+    let dup = same_lineage_hits.max(1) as f64;
+    let damp = if dup > 1.0 { 1.0 / dup.sqrt() } else { 1.0 };
+    round4(clamp01(base * (0.75 + 0.25 * damp)))
+}
+
+/// Binds Code-SCM counterfactual verification (`CausalScmReceipt`) into the HOT metacognitive
+/// layer using Bipolar Epistemic support/refutation, `1/sqrt(k)` lineage damping,
+/// `lexical_certain_blocked`, and Subtractive-Only misrepresentation blocking (`Project Logos Core 6.0`).
+#[must_use]
+pub fn apply_causal_bipolar_hot_binding(
+    mut meta: FindingHotMeta,
+    scm: &crate::causal_scm::CausalScmReceipt,
+    same_lineage_hits: usize,
+) -> FindingHotMeta {
+    let support = damped_lineage_strength(scm.independent_support_lineages, same_lineage_hits);
+    let refute = damped_lineage_strength(scm.independent_refute_lineages, 1);
+    let margin = round4(support - refute);
+    let lexical_only = scm.verdict == crate::causal_scm::CausalVerdict::CorrelatedUnverified;
+
+    meta.bipolar_support_damped = support;
+    meta.bipolar_refute_damped = refute;
+    meta.net_bipolar_margin = margin;
+    meta.distinct_support_lineages = scm.independent_support_lineages;
+    meta.distinct_refute_lineages = scm.independent_refute_lineages;
+    meta.lexical_certain_blocked = lexical_only;
+    meta.causal_pn = scm.probability_of_necessity;
+    meta.causal_ps = scm.probability_of_sufficiency;
+    meta.causal_verdict = scm.verdict.as_str().to_owned();
+    meta.ontology_grounded = !scm.cwe_pillar.is_empty();
+
+    // Subtractive-Only Causal Enforcement:
+    // 1) SpuriousConfounded (PN == 0) MUST trigger misrepresentation_blocked & confidence collapse.
+    // 2) Lexical-only matches are capped below 0.78 (never falsely promoted to formal certainty).
+    if scm.verdict == crate::causal_scm::CausalVerdict::SpuriousConfounded || scm.confounder_detected {
+        meta.misrepresentation_blocked = true;
+        meta.awareness_ignited = false;
+        meta.recurrent_convergence = round4(meta.recurrent_convergence.min(0.20));
+        meta.calibrated_confidence = round4(meta.calibrated_confidence.min(0.15));
+        meta.sweeps_executed = meta.sweeps_executed.max(3);
+    } else if lexical_only {
+        meta.calibrated_confidence = round4(meta.calibrated_confidence.min(0.78));
+    } else if scm.verdict == crate::causal_scm::CausalVerdict::VerifiedCausal && margin > 0.0 {
+        // Verified causal multi-lineage convergence (still bounded <= 0.96, never arbitrary self-boost).
+        meta.edge_completeness = round4(meta.edge_completeness.max(0.85));
+        meta.awareness_ignited = true;
+        meta.calibrated_confidence = round4(
+            meta.calibrated_confidence
+                .min(0.96)
+                .max((0.60 + 0.32 * margin).min(0.92)),
+        );
+        meta.sweeps_executed = meta.sweeps_executed.max(2);
+    }
+
+    let seal_in = format!(
+        "hot_causal|{}|{}|{support:.4}|{refute:.4}|{:.4}|{}",
+        meta.receipt_digest,
+        meta.causal_verdict,
+        meta.calibrated_confidence,
+        scm.causal_seal
+    );
+    meta.receipt_digest = sha256_hex(seal_in.as_bytes())[..16].to_owned();
+    meta.execution_authority = false;
+    meta.self_reward = 0.0;
+    meta.phenomenal_consciousness_proven = false;
+    meta
 }
 
 /// Applies real EDB 2nd-sweep verification outcome to a HOT receipt:
@@ -186,6 +324,24 @@ pub fn summarize_report_hot(metas: &[&FindingHotMeta]) -> ReportHotSummary {
     } else {
         round4(metas.iter().map(|m| m.calibrated_confidence).sum::<f64>() / (n as f64))
     };
+    let causal_verified_count = metas
+        .iter()
+        .filter(|m| m.causal_verdict == "verified_causal")
+        .count();
+    let spurious_confounded_count = metas
+        .iter()
+        .filter(|m| m.causal_verdict == "spurious_confounded")
+        .count();
+    let avg_causal_pn = if n == 0 {
+        0.0
+    } else {
+        round4(metas.iter().map(|m| m.causal_pn).sum::<f64>() / (n as f64))
+    };
+    let avg_bipolar_margin = if n == 0 {
+        0.0
+    } else {
+        round4(metas.iter().map(|m| m.net_bipolar_margin).sum::<f64>() / (n as f64))
+    };
     ReportHotSummary {
         findings_evaluated: n,
         ignited_count,
@@ -193,6 +349,15 @@ pub fn summarize_report_hot(metas: &[&FindingHotMeta]) -> ReportHotSummary {
         multi_sweep_findings,
         misrepresentation_blocked_count,
         avg_calibrated_confidence,
+        causal_verified_count,
+        spurious_confounded_count,
+        avg_causal_pn,
+        avg_bipolar_margin,
+        chokepoint_count: 0,
+        chokepoint_compression_ratio: 1.0,
+        ontology_cwe_coverage_pct: crate::security_ontology::security_ontology().stats.unless_coverage_pct,
+        compound_attack_chains_count: 0,
+        lateral_prevention_gaps_count: 0,
         execution_authority: false,
         self_reward: 0.0,
         phenomenal_consciousness_proven: false,
@@ -216,5 +381,47 @@ mod tests {
         assert!(!grounded.misrepresentation_blocked);
         assert!(grounded.calibrated_confidence <= 0.85);
         assert_eq!(grounded.receipt_digest.len(), 16);
+
+        // Project Logos Core 6.0: Bipolar Epistemic lineage damping & Subtractive-Only Confounder block
+        let causal_ok = crate::causal_scm::CausalScmReceipt {
+            verdict: crate::causal_scm::CausalVerdict::VerifiedCausal,
+            probability_of_necessity: 1.0,
+            probability_of_sufficiency: 0.96,
+            actual_cause_nodes: vec![1, 2],
+            chokepoint_node_id: Some(1),
+            unless_prevention_gap: String::from("unless parameterized_query_binding_dominates_sink"),
+            independent_support_lineages: 4,
+            independent_refute_lineages: 0,
+            confounder_detected: false,
+            cwe_pillar: String::from("CWE-707:ImproperNeutralization"),
+            target_asset_class: String::from("Database"),
+            impact_outcome: String::from("DataExfiltration"),
+            unless_verdict: String::from("allow"),
+            ontology_isa_depth: 2,
+            spoofed_sanitizer_detected: false,
+            causal_seal: String::from("abcdef0123456789"),
+        };
+        let bound_single = apply_causal_bipolar_hot_binding(grounded.clone(), &causal_ok, 1);
+        let bound_echo = apply_causal_bipolar_hot_binding(grounded.clone(), &causal_ok, 4);
+        assert!(bound_single.bipolar_support_damped > bound_echo.bipolar_support_damped);
+        assert!(!bound_single.lexical_certain_blocked);
+        assert!(!bound_single.misrepresentation_blocked);
+        assert_eq!(bound_single.causal_pn, 1.0);
+
+        let confounded = crate::causal_scm::CausalScmReceipt {
+            verdict: crate::causal_scm::CausalVerdict::SpuriousConfounded,
+            probability_of_necessity: 0.0,
+            probability_of_sufficiency: 0.0,
+            confounder_detected: true,
+            independent_support_lineages: 1,
+            independent_refute_lineages: 2,
+            ..causal_ok
+        };
+        let blocked = apply_causal_bipolar_hot_binding(grounded, &confounded, 1);
+        assert!(blocked.misrepresentation_blocked);
+        assert!(!blocked.awareness_ignited);
+        assert!(blocked.calibrated_confidence <= 0.15);
+        assert!(!blocked.execution_authority);
+        assert_eq!(blocked.self_reward, 0.0);
     }
 }

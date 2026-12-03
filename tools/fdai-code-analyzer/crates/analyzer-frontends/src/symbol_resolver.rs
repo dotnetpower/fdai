@@ -136,6 +136,32 @@ fn parse_unit_aliases_and_types(
                 }
             }
             Language::TypeScript => {
+                // Tokenized declaration-pair shadowing detector (`R4-04` + `R5-02`): catches ANY
+                // modifier prefix (`export default class RegExp`, `export abstract class RegExp`,
+                // `declare class RegExp`, `function RegExp`, `const RegExp = ...`).
+                let src_shadows = |name: &str| -> bool {
+                    unit.content.lines().any(|ln| {
+                        let code = ln.split("//").next().unwrap_or(ln);
+                        if !code.contains(name) {
+                            return false;
+                        }
+                        let words: Vec<&str> = code
+                            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                            .filter(|w| !w.is_empty())
+                            .collect();
+                        words.windows(2).any(|w| {
+                            matches!(
+                                w[0],
+                                "class" | "function" | "const" | "let" | "var" | "type" | "interface"
+                            ) && w[1] == name
+                        })
+                    })
+                };
+                let regexp_shadowed = src_shadows("RegExp");
+                let map_shadowed = src_shadows("Map");
+                let set_shadowed = src_shadows("Set");
+                let router_shadowed = src_shadows("Hono") || src_shadows("Router");
+
                 // Local TS/JS receiver & parameter type inference (`new Map`, `RegExp`, `Hono`, `Express`, `Prisma`)
                 if let Some((lhs, rhs)) = line.split_once('=') {
                     if !rhs.starts_with('=') {
@@ -152,18 +178,19 @@ fn parse_unit_aliases_and_types(
                         let rl = rhs.trim();
                         let rl_low = rl.to_ascii_lowercase();
                         if !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-                            if rl.starts_with("new Map") {
+                            if rl.starts_with("new Map") && !map_shadowed {
                                 recv_types.insert(v.to_owned(), String::from("ts.Map"));
-                            } else if rl.starts_with("new Set") {
+                            } else if rl.starts_with("new Set") && !set_shadowed {
                                 recv_types.insert(v.to_owned(), String::from("ts.Set"));
-                            } else if rl.starts_with("new RegExp")
+                            } else if (rl.starts_with("new RegExp") && !regexp_shadowed)
                                 || (rl.starts_with('/') && !rl.starts_with("//") && !rl.starts_with("/*"))
                             {
                                 recv_types.insert(v.to_owned(), String::from("builtin.RegExp"));
-                            } else if rl.starts_with("new Hono")
-                                || rl.starts_with("express(")
-                                || rl.starts_with("new Router")
-                                || rl_low.contains("createapp(")
+                            } else if !router_shadowed
+                                && (rl.starts_with("new Hono")
+                                    || rl.starts_with("express(")
+                                    || rl.starts_with("new Router")
+                                    || rl_low.contains("createapp("))
                             {
                                 recv_types.insert(v.to_owned(), String::from("framework.AppRouter"));
                             } else if rl.starts_with("new PrismaClient") {

@@ -11,6 +11,418 @@ use serde::{Deserialize, Serialize};
 
 use crate::stage1_prune::{prune_forward_backward, Stage1PruneStats};
 
+/// Extracts ALL callee identifiers invoked on `san_node` (including RHS calls when `san_node` is an
+/// assignment LHS variable like `q = str("SELECT ") + sql_escape(u)` — `Project Aegis Core 9.0` / `R2A-03`).
+fn extract_sanitizer_callee_candidates<'a>(
+    edb: &'a CodeEdb,
+    san_node: &analyzer_edb::EdbNode,
+) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let raw_name = edb.sym(san_node.name);
+    let raw_qual = edb.sym(san_node.qual_name);
+    let direct = raw_qual
+        .rsplit(['.', ':', '/'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw_name);
+    if !direct.is_empty() && !matches!(san_node.kind, analyzer_edb::NodeKind::Var) {
+        out.push(direct);
+    }
+    let sn = edb.sym(san_node.code_snippet);
+    let rhs = sn.split_once('=').map_or(sn, |(_, r)| r);
+    // Scan every `ident(` call occurrence on the RHS instead of stopping at the first `(` (`R2A-03`).
+    let bytes = rhs.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if bytes[i] == b'(' {
+            let mut end = i;
+            while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+                end -= 1;
+            }
+            let mut start = end;
+            while start > 0
+                && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_')
+            {
+                start -= 1;
+            }
+            if start < end {
+                let cand = &rhs[start..end];
+                if !out.contains(&cand) {
+                    out.push(cand);
+                }
+            }
+        }
+        i += 1;
+    }
+    if out.is_empty() && !direct.is_empty() {
+        out.push(direct);
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SanitizerBindingStatus {
+    Clean,
+    LocallyImported,
+    AliasedOrRebound,
+}
+
+/// Checks whether `callee` is aliased/rebound or imported from a local/unverified module (`R2A-03` + `R3-03`):
+/// - `AliasedOrRebound`: same-file `import ... as <callee>` or same-file/module-top-level rebinding (`sql_escape = noop`) -> always spoofed.
+/// - `LocallyImported`: same-file `from <local_mod> import <callee>` -> must have a verified in-repo definition in `matching_fns` (otherwise fail-closed spoofed).
+fn classify_sanitizer_callee_binding(
+    edb: &CodeEdb,
+    callee: &str,
+    san_file_id: SymId,
+) -> SanitizerBindingStatus {
+    if callee.len() < 4 {
+        return SanitizerBindingStatus::Clean;
+    }
+    let pat_eq = format!("{callee}=");
+    let pat_as = format!(" as {callee}");
+    let pat_import = format!("import {callee}");
+    let mut locally_imported = false;
+    for n in &edb.nodes {
+        let sn = edb.sym(n.code_snippet);
+        if !sn.contains(callee) {
+            continue;
+        }
+        let same_file = n.span.file_id == san_file_id;
+        let is_module_top_level = edb
+            .nodes
+            .get(n.enclosing_fn as usize)
+            .is_some_and(|en| en.kind == analyzer_edb::NodeKind::File);
+        if same_file {
+            let is_trusted_framework_import = sn.contains("from html ")
+                || sn.contains("from shlex ")
+                || sn.contains("from markupsafe ")
+                || sn.contains("from bleach ")
+                || sn.contains("from flask ")
+                || sn.contains("from django.")
+                || sn.contains("from werkzeug.")
+                || sn.contains("from urllib.")
+                || sn.contains("from xml.")
+                || sn.contains("from defusedxml")
+                || sn.contains("from sqlalchemy")
+                || sn.contains("from os.path ");
+            if sn.contains(&pat_as) {
+                return SanitizerBindingStatus::AliasedOrRebound;
+            }
+            if sn.contains("from ") && sn.contains(&pat_import) && !is_trusted_framework_import {
+                locally_imported = true;
+            }
+        }
+        if (same_file || is_module_top_level) && sn.contains('=') {
+            let compact: String = sn.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+            if let Some(idx) = compact.find(&pat_eq) {
+                let prev_ok = idx == 0
+                    || (!compact.as_bytes()[idx - 1].is_ascii_alphanumeric()
+                        && compact.as_bytes()[idx - 1] != b'_');
+                let after = &compact[idx + pat_eq.len()..];
+                if prev_ok
+                    && !after.starts_with('=')
+                    && !compact[..idx].ends_with('(')
+                    && !compact[..idx].ends_with(',')
+                {
+                    let rhs_is_fn_alias = after.starts_with("lambda")
+                        || after.contains("=>")
+                        || after.starts_with("function(")
+                        || (!after.is_empty()
+                            && !after.contains('(')
+                            && !after.starts_with('"')
+                            && !after.starts_with('\'')
+                            && after
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.'));
+                    if rhs_is_fn_alias {
+                        return SanitizerBindingStatus::AliasedOrRebound;
+                    }
+                }
+            }
+        }
+    }
+    if locally_imported {
+        SanitizerBindingStatus::LocallyImported
+    } else {
+        SanitizerBindingStatus::Clean
+    }
+}
+
+/// Extracts ONLY the outermost qualified callee identifier strictly before the first `(` on `expr`
+/// (stripping any leading `return ` / LHS `var = `). Rejects any callee containing quotes, commas,
+/// whitespace, or operators so string-literal arguments (`sql_escape(u, "setstring(")`) and nested
+/// arguments (`id_fn(x, dummy.setstring())`) can NEVER spoof a stdlib sanitizer (`R5-01`)!
+fn extract_outermost_callee(expr: &str) -> Option<&str> {
+    let code_only = expr
+        .split("//")
+        .next()
+        .and_then(|s| s.split('#').next())
+        .unwrap_or(expr)
+        .trim();
+    let no_ret = code_only
+        .strip_prefix("return ")
+        .unwrap_or(code_only)
+        .trim()
+        .trim_end_matches(';')
+        .trim();
+    // Strip optional LHS assignment `s = ...` ONLY if `=` occurs before the first `(`.
+    let rhs = match (no_ret.find('='), no_ret.find('(')) {
+        (Some(eq_i), Some(lp_i)) if eq_i < lp_i => no_ret[eq_i + 1..].trim(),
+        _ => no_ret,
+    };
+    let (callee_raw, _) = rhs.split_once('(')?;
+    let callee = callee_raw.trim();
+    if callee.is_empty()
+        || !callee
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':'))
+    {
+        return None;
+    }
+    Some(callee)
+}
+
+/// Checks whether the exact outermost qualified `callee` matches a verified stdlib/framework
+/// sanitizer API for `domain` (`R4-01` + `R5-01`).
+fn is_verified_stdlib_callee_for_domain(callee_low: &str, domain: &str) -> bool {
+    let allowed: &[&str] = match domain {
+        "sql" => &["setstring", "addwithvalue", "sqlx::query"],
+        "xss" => &[
+            "html.escape",
+            "markupsafe.escape",
+            "dompurify.sanitize",
+            "bleach.clean",
+            "encodeuricomponent",
+            "encodeforhtml",
+            "escapehtml4",
+        ],
+        "cmd" => &["shlex.quote"],
+        "path" => &[
+            "filepath.base",
+            "os.path.basename",
+            "canonicalize",
+            "realpath",
+        ],
+        "ssrf" | "redirect" => &["url_for", "encodeuricomponent"],
+        _ => &[],
+    };
+    allowed
+        .iter()
+        .any(|p| callee_low == *p || callee_low.ends_with(&format!(".{p}")))
+}
+
+/// Returns true ONLY when the ENTIRE return expression is a direct call whose outermost callee
+/// matches a domain-verified stdlib/framework sanitizer API with zero pass-through operators (`R4-01` + `R5-01`).
+fn is_return_verified_stdlib_sanitizer_expr(ret_low: &str, domain: &str) -> bool {
+    let code_only = ret_low
+        .split("//")
+        .next()
+        .and_then(|s| s.split('#').next())
+        .unwrap_or(ret_low)
+        .trim();
+    let expr = code_only
+        .strip_prefix("return ")
+        .unwrap_or(code_only)
+        .trim()
+        .trim_end_matches(';')
+        .trim();
+    if expr.contains(" or ")
+        || expr.contains(" and ")
+        || expr.contains(" if ")
+        || expr.contains(" else ")
+        || expr.contains("||")
+        || expr.contains("&&")
+        || expr.contains(" + ")
+        || expr.contains('?')
+    {
+        return false;
+    }
+    extract_outermost_callee(expr)
+        .is_some_and(|callee| is_verified_stdlib_callee_for_domain(callee, domain))
+}
+
+/// Checks whether a directly called node's outermost callee (NEVER arguments or string literals!)
+/// invokes a verified stdlib/framework sanitizer matching `domain` (`R4-01` + `R5-01`).
+fn is_direct_verified_stdlib_call_for_domain(node_snip_low: &str, domain: &str) -> bool {
+    extract_outermost_callee(node_snip_low)
+        .is_some_and(|callee| is_verified_stdlib_callee_for_domain(callee, domain))
+}
+
+/// Verifies a genuine character-by-character allowlist HTML entity encoder (ESAPI pattern) strictly
+/// for `domain == "xss"`:
+/// - Initializes a fresh empty accumulator variable (`<acc> = ''` / `""`),
+/// - Appends encoded pieces into `<acc>` (`<acc> += ...` / `<acc>.push...` / `<acc>.append...`),
+/// - Checks an alphanumeric allowlist (`isalnum()` / `is_ascii_alphanumeric()`) AND encodes non-allowlisted
+///   characters into numeric/named HTML entities (`&#x` / `&amp;` / `&lt;`),
+/// - EVERY return statement in `fm` returns ONLY that exact accumulator identifier (never a parameter or boolean expression).
+fn is_verified_char_allowlist_html_encoder(
+    edb: &CodeEdb,
+    fm: &analyzer_edb::FunctionMeta,
+    domain: &str,
+) -> bool {
+    if domain != "xss" || fm.return_node_ids.is_empty() {
+        return false;
+    }
+    let mut empty_inits: Vec<String> = Vec::new();
+    let mut has_alnum_check = false;
+    let mut has_html_entity_encode = false;
+    let mut acc_appends: Vec<String> = Vec::new();
+    for n in &edb.nodes {
+        if n.enclosing_fn != fm.fn_node_id || n.id == fm.fn_node_id {
+            continue;
+        }
+        let sn = edb.sym(n.code_snippet);
+        let low = sn.to_ascii_lowercase();
+        let code = low
+            .split("//")
+            .next()
+            .and_then(|s| s.split('#').next())
+            .unwrap_or(&low)
+            .trim();
+        if let Some((lhs, rhs)) = code.split_once('=') {
+            if !lhs.ends_with('+') && !rhs.starts_with('=') {
+                let lhs_id = lhs
+                    .trim()
+                    .trim_start_matches("let ")
+                    .trim_start_matches("mut ")
+                    .trim_start_matches("var ")
+                    .trim();
+                let rhs_t = rhs.trim().trim_end_matches(';').trim();
+                if !lhs_id.is_empty()
+                    && lhs_id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && matches!(rhs_t, "''" | "\"\"" | "string::new()")
+                {
+                    empty_inits.push(lhs_id.to_owned());
+                }
+            }
+        }
+        if let Some((lhs, _)) = code.split_once("+=") {
+            let lhs_id = lhs.trim();
+            if !lhs_id.is_empty() {
+                acc_appends.push(lhs_id.to_owned());
+            }
+        }
+        if code.contains(".isalnum()") || code.contains(".is_ascii_alphanumeric()") {
+            has_alnum_check = true;
+        }
+        // Check HTML entity literals on `low` BEFORE `#`-comment splitting because numeric
+        // HTML entities like `'&#xfffd;'` and `f'&#x{...};'` contain `#` inside string literals!
+        if low.contains("'&#x")
+            || low.contains("\"&#x")
+            || low.contains("&#x")
+            || low.contains("&amp;")
+            || low.contains("&lt;")
+        {
+            has_html_entity_encode = true;
+        }
+    }
+    if !(has_alnum_check && has_html_entity_encode) || empty_inits.is_empty() {
+        return false;
+    }
+    fm.return_node_ids.iter().all(|&ret_id| {
+        edb.nodes.get(ret_id as usize).is_some_and(|rn| {
+            let rlow = edb.sym(rn.code_snippet).to_ascii_lowercase();
+            let expr = rlow
+                .split("//")
+                .next()
+                .and_then(|s| s.split('#').next())
+                .unwrap_or(&rlow)
+                .trim()
+                .strip_prefix("return ")
+                .unwrap_or("")
+                .trim()
+                .trim_end_matches(';')
+                .trim();
+            !expr.is_empty()
+                && empty_inits.iter().any(|acc| acc == expr)
+                && acc_appends.iter().any(|acc| acc == expr)
+        })
+    })
+}
+
+/// Project Aegis Core 9.5 (`WB-02` + `R2A-03` + `R3-03` + `R4-01` Domain-Exact Fail-Closed Allowlist):
+/// Verifies sanitizer nodes against the exact active `domain` (`sql`/`xss`/`cmd`/`path`/`ssrf`),
+/// requiring EVERY return path of a user-defined wrapper to directly return a domain-matched stdlib
+/// sanitizer call or verified character-allowlist HTML entity encoder (blocking `return html.escape(x)`
+/// for SQLi, `return x or html.escape("")`, `replace("__NEVER__","Z")`, `allowlist = x`, dead calls,
+/// and unresolved bare wrappers).
+#[must_use]
+pub fn is_spoofed_noop_sanitizer_node(
+    edb: &CodeEdb,
+    san_node: &analyzer_edb::EdbNode,
+    domain: &str,
+) -> bool {
+    let node_snip_low = edb.sym(san_node.code_snippet).to_ascii_lowercase();
+    if !domain.is_empty() && is_direct_verified_stdlib_call_for_domain(&node_snip_low, domain) {
+        return false;
+    }
+    let candidates = extract_sanitizer_callee_candidates(edb, san_node);
+    if candidates.is_empty() {
+        return false;
+    }
+    for callee in candidates {
+        let binding = classify_sanitizer_callee_binding(edb, callee, san_node.span.file_id);
+        if binding == SanitizerBindingStatus::AliasedOrRebound {
+            return true;
+        }
+        let mut matching_fns: Vec<&analyzer_edb::FunctionMeta> = edb
+            .functions
+            .iter()
+            .filter(|fm| edb.sym(fm.bare_name) == callee && fm.fn_node_id != san_node.enclosing_fn)
+            .collect();
+        if matching_fns.is_empty() {
+            if binding == SanitizerBindingStatus::LocallyImported
+                || callee.eq_ignore_ascii_case("sql_escape")
+            {
+                return true;
+            }
+            continue;
+        }
+        let same_file: Vec<&analyzer_edb::FunctionMeta> = matching_fns
+            .iter()
+            .copied()
+            .filter(|fm| fm.file_id == san_node.span.file_id)
+            .collect();
+        if !same_file.is_empty() {
+            matching_fns = same_file;
+        }
+        for fm in matching_fns {
+            if is_verified_char_allowlist_html_encoder(edb, fm, domain) {
+                continue;
+            }
+            // Require EVERY return path in `fm` to directly invoke a domain-matched stdlib sanitizer (`R4-01`)!
+            let mut all_returns_verified = !fm.return_node_ids.is_empty();
+            for &ret_id in &fm.return_node_ids {
+                let ok = edb.nodes.get(ret_id as usize).is_some_and(|rn| {
+                    let rlow = edb.sym(rn.code_snippet).to_ascii_lowercase();
+                    is_return_verified_stdlib_sanitizer_expr(&rlow, domain)
+                });
+                if !ok {
+                    all_returns_verified = false;
+                    break;
+                }
+            }
+            if fm.return_node_ids.is_empty() {
+                for n in &edb.nodes {
+                    if n.enclosing_fn == fm.fn_node_id && n.id != fm.fn_node_id {
+                        let rlow = edb.sym(n.code_snippet).to_ascii_lowercase();
+                        if is_return_verified_stdlib_sanitizer_expr(&rlow, domain) {
+                            all_returns_verified = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if !all_returns_verified {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Bounded field access path (`k <= 4` prevents infinite recursive field chains).
 pub const MAX_ACCESS_PATH_DEPTH: usize = 4;
 
@@ -134,7 +546,9 @@ impl IncrementalSummaryCache {
                     }
                 }
                 if let Some(node) = edb.nodes.get(u as usize) {
-                    if san_sym.is_some_and(|s| node.sanitizer_domains.contains(&s)) {
+                    if san_sym.is_some_and(|s| node.sanitizer_domains.contains(&s))
+                        && !is_spoofed_noop_sanitizer_node(edb, node, sanitizer_context)
+                    {
                         continue;
                     }
                 }
@@ -355,13 +769,18 @@ pub fn run_ifds_taint_analysis(
     // context cloning AND 2-hop call-stack collisions (`CA-RT-06`).
     let mut visited_states: BTreeSet<(u32, u64, u64)> = BTreeSet::new();
     let mut proof_dag = ProofDag::default();
-    let mut queue: VecDeque<(u32, Vec<u32>, AccessPath, u32)> = VecDeque::new();
+    // Project Aegis Core 9.0 (`WB-04` + `R2A-08`): Per-File Round-Robin BFS Queues + Dynamic Fair
+    // Quota (`max(1, max_paths / unique_source_files)`), ensuring 128+ decoy files with 1-hop dummy
+    // flows can NEVER starve a 2-hop/interprocedural vulnerability in `zzz_auth.py`!
+    type IfdsWorkItem = (u32, Vec<u32>, AccessPath, u32, bool);
+    let mut file_queues: BTreeMap<SymId, VecDeque<IfdsWorkItem>> = BTreeMap::new();
     let mut source_origin_fns: BTreeSet<u32> = BTreeSet::new();
 
     for &src in &config.sources {
         if !stage1.surviving.contains(src) || barrier_set.contains(&src) {
             continue;
         }
+        let fid = edb.nodes.get(src as usize).map_or(SymId(0), |n| n.span.file_id);
         if let Some(n) = edb.nodes.get(src as usize) {
             source_origin_fns.insert(n.enclosing_fn);
         }
@@ -376,20 +795,44 @@ pub fn run_ifds_taint_analysis(
                 parent: None,
                 depth: 0,
             });
-            queue.push_back((src, Vec::new(), ap, pidx));
+            file_queues
+                .entry(fid)
+                .or_default()
+                .push_back((src, Vec::new(), ap, pidx, false));
         }
     }
 
     let max_paths = guard.budget().max_paths_per_rule;
+    let unique_source_files = file_queues.len();
+    let per_file_path_cap = if unique_source_files >= 2 {
+        (max_paths / unique_source_files).clamp(1, 64)
+    } else {
+        max_paths
+    };
     let max_steps = guard.budget().max_path_steps;
     let mut found_paths = Vec::new();
     let mut seen_path_ids: BTreeSet<String> = BTreeSet::new();
     let mut sink_hit_counts: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut per_file_path_counts: BTreeMap<SymId, usize> = BTreeMap::new();
+    let mut per_file_quota_notified: BTreeSet<SymId> = BTreeSet::new();
+    let mut per_sink_truncated_notified = false;
+    let mut max_steps_notified = false;
+    let mut max_call_depth_notified = false;
     let mut violation: Option<BudgetViolation> = None;
     let mut steps_explored = 0_usize;
     let mut summary_jumps_applied = 0_usize;
 
-    while let Some((u, call_stack, ap, proof_idx)) = queue.pop_front() {
+    let mut active_files: VecDeque<SymId> = file_queues.keys().copied().collect();
+
+    while let Some(cur_fid) = active_files.pop_front() {
+        let Some((u, call_stack, ap, proof_idx, stack_truncated)) =
+            file_queues.get_mut(&cur_fid).and_then(VecDeque::pop_front)
+        else {
+            continue;
+        };
+        if file_queues.get(&cur_fid).is_some_and(|q| !q.is_empty()) {
+            active_files.push_back(cur_fid);
+        }
         steps_explored = steps_explored.saturating_add(1);
         if (steps_explored & 0x3FF) == 0 {
             if let Err(v) = guard.check(proof_dag.entries.len(), steps_explored >> 10) {
@@ -415,6 +858,16 @@ pub fn run_ifds_taint_analysis(
             .get(proof_idx as usize)
             .map_or(0, |p| usize::from(p.depth));
         if current_depth >= max_steps {
+            if !max_steps_notified {
+                coverage_limits.push(
+                    BudgetViolation::MaxPathSteps {
+                        rule_id: config.rule_id.clone(),
+                        limit: max_steps,
+                    }
+                    .to_coverage_limit(),
+                );
+                max_steps_notified = true;
+            }
             continue;
         }
 
@@ -423,7 +876,9 @@ pub fn run_ifds_taint_analysis(
             continue;
         }
         if let Some(node) = edb.nodes.get(u as usize) {
-            if san_sym.is_some_and(|s| node.sanitizer_domains.contains(&s)) {
+            if san_sym.is_some_and(|s| node.sanitizer_domains.contains(&s))
+                && !is_spoofed_noop_sanitizer_node(edb, node, &config.sanitizer_context)
+            {
                 continue;
             }
         }
@@ -434,8 +889,33 @@ pub fn run_ifds_taint_analysis(
             && current_depth > 0
             && (ap.fields.is_empty() || ap.wildcard_tail)
         {
+            let sink_file_id = edb.nodes.get(u as usize).map_or(SymId(0), |n| n.span.file_id);
+            let file_hits = per_file_path_counts.entry(sink_file_id).or_insert(0);
+            if *file_hits >= per_file_path_cap {
+                if per_file_quota_notified.insert(sink_file_id) {
+                    coverage_limits.push(CoverageLimit::new(
+                        "budget.per_file_quota_reached",
+                        format!(
+                            "rule {} capped decoy/dense file {} at per_file_quota={per_file_path_cap} to preserve fairness",
+                            config.rule_id,
+                            edb.sym(sink_file_id)
+                        ),
+                    ));
+                }
+                continue;
+            }
             let per_sink = sink_hit_counts.entry(u).or_insert(0);
             if *per_sink >= 2 {
+                if !per_sink_truncated_notified {
+                    coverage_limits.push(CoverageLimit::new(
+                        "budget.per_sink_paths_truncated",
+                        format!(
+                            "rule {} capped alternate paths to same sink at 2 (fail-closed audit)",
+                            config.rule_id
+                        ),
+                    ));
+                    per_sink_truncated_notified = true;
+                }
                 continue;
             }
             let steps = proof_dag.reconstruct_path(proof_idx, max_steps);
@@ -451,6 +931,7 @@ pub fn run_ifds_taint_analysis(
             );
             if seen_path_ids.insert(path_id.clone()) {
                 *per_sink += 1;
+                *file_hits += 1;
                 found_paths.push(MaterializedFlowPath {
                     path_id,
                     rule_id: config.rule_id.clone(),
@@ -537,12 +1018,18 @@ pub fn run_ifds_taint_analysis(
                                             });
                                             summary_jumps_applied =
                                                 summary_jumps_applied.saturating_add(1);
-                                            queue.push_back((
+                                            let q = file_queues.entry(cur_fid).or_default();
+                                            let was_empty = q.is_empty();
+                                            q.push_back((
                                                 ret_dst,
                                                 call_stack.clone(),
                                                 ap.clone(),
                                                 next_pidx,
+                                                stack_truncated,
                                             ));
+                                            if was_empty && !active_files.contains(&cur_fid) {
+                                                active_files.push_back(cur_fid);
+                                            }
                                         }
                                     }
                                 }
@@ -553,13 +1040,30 @@ pub fn run_ifds_taint_analysis(
                 }
             }
 
-            // Context-sensitive call/return matching (IFDS matched-parentheses rule + empty-stack guard).
+            // Context-sensitive call/return matching (IFDS matched-parentheses rule + sound k-CFA
+            // sliding window at depth >= 8 with `stack_truncated` unwinding — `R2A-07` + `R3-09`).
+            const MAX_CALL_STACK_DEPTH: usize = 8;
             let mut next_stack = call_stack.clone();
+            let mut next_truncated = stack_truncated;
             match edge.kind {
                 EdgeKind::ArgToParam => {
                     if edge.call_site_id != 0 {
-                        if next_stack.contains(&edge.call_site_id) || next_stack.len() >= 4 {
+                        if next_stack.contains(&edge.call_site_id) {
                             continue;
+                        }
+                        if next_stack.len() >= MAX_CALL_STACK_DEPTH {
+                            next_stack.remove(0);
+                            next_truncated = true;
+                            if !max_call_depth_notified {
+                                coverage_limits.push(CoverageLimit::new(
+                                    "budget.max_call_depth_reached",
+                                    format!(
+                                        "rule {} switched to k-CFA sliding call-string window at depth={MAX_CALL_STACK_DEPTH}",
+                                        config.rule_id
+                                    ),
+                                ));
+                                max_call_depth_notified = true;
+                            }
                         }
                         next_stack.push(edge.call_site_id);
                     }
@@ -570,7 +1074,10 @@ pub fn run_ifds_taint_analysis(
                             continue;
                         }
                         next_stack.pop();
-                    } else if edge.call_site_id != 0 && !source_origin_fns.contains(&u_fn) {
+                    } else if edge.call_site_id != 0
+                        && !next_truncated
+                        && !source_origin_fns.contains(&u_fn)
+                    {
                         continue;
                     }
                 }
@@ -620,7 +1127,12 @@ pub fn run_ifds_taint_analysis(
                     parent: Some(proof_idx),
                     depth: next_depth,
                 });
-                queue.push_back((v, next_stack, next_ap, next_pidx));
+                let q = file_queues.entry(cur_fid).or_default();
+                let was_empty = q.is_empty();
+                q.push_back((v, next_stack, next_ap, next_pidx, next_truncated));
+                if was_empty && !active_files.contains(&cur_fid) {
+                    active_files.push_back(cur_fid);
+                }
             }
         }
     }

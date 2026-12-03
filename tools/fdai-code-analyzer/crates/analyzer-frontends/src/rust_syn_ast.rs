@@ -13,8 +13,8 @@ use analyzer_edb::{
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, BinOp, Expr, ExprAssign, ExprBinary, ExprCall, ExprClosure, ExprField, ExprIf,
-    ExprLit, ExprMethodCall, ExprPath, ExprReturn, FnArg, ImplItemFn, ItemFn, ItemMod, Lit, Local,
-    Member, Pat, Stmt,
+    ExprIndex, ExprLit, ExprMatch, ExprMethodCall, ExprPath, ExprReturn, ExprStruct, FnArg,
+    ImplItemFn, ItemConst, ItemFn, ItemMod, ItemStatic, Lit, Local, Member, Pat, Stmt,
 };
 
 pub const MAX_AST_DEPTH: usize = 128;
@@ -38,6 +38,8 @@ pub struct RustAstContext<'a> {
     pub current_fn_node: u32,
     pub current_fn_idx: Option<usize>,
     pub var_env: BTreeMap<String, u32>,
+    pub bool_consts: BTreeMap<String, bool>,
+    pub int_consts: BTreeMap<String, i64>,
     pub guard_stack: Vec<SymId>,
     pub pending_calls: &'a mut Vec<RustPendingCall>,
     pub fn_by_bare: &'a mut BTreeMap<String, Vec<usize>>,
@@ -131,7 +133,12 @@ fn expr_to_compact_str(expr: &Expr) -> String {
                 BinOp::Or(_) => "||",
                 BinOp::Add(_) => "+",
                 BinOp::Sub(_) => "-",
+                BinOp::Mul(_) => "*",
                 BinOp::Div(_) => "/",
+                BinOp::Rem(_) => "%",
+                BinOp::Shl(_) => "<<",
+                BinOp::Shr(_) => ">>",
+                BinOp::BitXor(_) => "^",
                 _ => "?",
             };
             format!(
@@ -140,7 +147,15 @@ fn expr_to_compact_str(expr: &Expr) -> String {
                 expr_to_compact_str(right)
             )
         }
-        Expr::Unary(u) => format!("!{}", expr_to_compact_str(&u.expr)),
+        Expr::Unary(u) => {
+            let op_s = match u.op {
+                syn::UnOp::Deref(_) => "*",
+                syn::UnOp::Not(_) => "!",
+                syn::UnOp::Neg(_) => "-",
+                _ => "!",
+            };
+            format!("{op_s}{}", expr_to_compact_str(&u.expr))
+        }
         Expr::MethodCall(mc) => {
             let arg_s: Vec<String> = mc.args.iter().take(4).map(expr_to_compact_str).collect();
             format!(
@@ -178,6 +193,44 @@ fn expr_to_compact_str(expr: &Expr) -> String {
             };
             format!("{} as {ty_s}", expr_to_compact_str(&c.expr))
         }
+        Expr::Index(ix) => format!(
+            "{}[{}]",
+            expr_to_compact_str(&ix.expr),
+            expr_to_compact_str(&ix.index)
+        ),
+        Expr::Struct(es) => {
+            let ty = es
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            let flds: Vec<String> = es
+                .fields
+                .iter()
+                .take(8)
+                .map(|f| {
+                    let m = match &f.member {
+                        Member::Named(id) => id.to_string(),
+                        Member::Unnamed(idx) => idx.index.to_string(),
+                    };
+                    format!("{m}: {}", expr_to_compact_str(&f.expr))
+                })
+                .collect();
+            format!("{ty} {{ {} }}", flds.join(", "))
+        }
+        Expr::Macro(em) => {
+            let mp = em
+                .mac
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            format!("{mp}!({})", em.mac.tokens)
+        }
         _ => String::from("<expr>"),
     }
 }
@@ -201,18 +254,93 @@ fn rust_sanitizer_domains(callee: &str, full_snip: &str) -> Vec<&'static str> {
     if l.contains("canonicalize") || l.contains("starts_with") || l == "file_name" {
         out.push("path");
     }
-    if l.contains("escape_html") || l.contains("encode_text") {
+    if l.contains("escape_html")
+        || l.contains("html_escape")
+        || l.contains("encode_text")
+        || (l == "replace" && (s.contains("&lt;") || s.contains("&amp;")))
+    {
         out.push("xss");
     }
-    if l.contains("validate_url") || l.contains("allowlist") || l.contains("reject_private") {
+    if l.contains("validate_url")
+        || l.contains("allowlist")
+        || l.contains("reject_private")
+        || l.contains("is_safe_relative")
+        || l.contains("is_allowed_host")
+    {
         out.push("ssrf");
+        out.push("redirect");
     }
-    if l == "parse" && (s.contains("i64") || s.contains("u64") || s.contains("usize") || s.contains("i32")) {
+    if l.contains("escape_ldap") || l.contains("ldap_escape") {
+        out.push("ldap");
+    }
+    if l.contains("safe_filter") || l.contains("sanitize_mongo") {
+        out.push("nosql");
+    }
+    if l == "replace" && (s.contains("\\n") || s.contains("\\r")) {
+        out.push("log");
+    }
+    if l == "parse"
+        && (s.contains("i64")
+            || s.contains("u64")
+            || s.contains("usize")
+            || s.contains("i32")
+            || s.contains("u32")
+            || s.contains("u16")
+            || s.contains("i16")
+            || s.contains("f64"))
+    {
         out.push("sql");
         out.push("cmd");
         out.push("path");
+        out.push("xss");
+        out.push("ldap");
+        out.push("nosql");
     }
     out
+}
+
+fn block_always_returns(block: &syn::Block) -> bool {
+    block.stmts.iter().any(|st| match st {
+        Stmt::Expr(Expr::Return(_), _) => true,
+        Stmt::Expr(Expr::Macro(em), _) => {
+            em.mac
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "panic" || s.ident == "unreachable")
+        }
+        _ => false,
+    })
+}
+
+fn pat_is_const_literal_or_wild(pat: &Pat) -> bool {
+    match pat {
+        Pat::Lit(_) | Pat::Wild(_) => true,
+        Pat::Or(po) => po.cases.iter().all(pat_is_const_literal_or_wild),
+        Pat::Paren(pp) => pat_is_const_literal_or_wild(&pp.pat),
+        Pat::Reference(pr) => pat_is_const_literal_or_wild(&pr.pat),
+        _ => false,
+    }
+}
+
+fn is_pure_const_string_expr(expr: &Expr) -> bool {
+    match expr {
+        Expr::Lit(ExprLit { lit: Lit::Str(_), .. }) => true,
+        Expr::Paren(p) => is_pure_const_string_expr(&p.expr),
+        Expr::Reference(r) => is_pure_const_string_expr(&r.expr),
+        Expr::MethodCall(mc) => {
+            let m = mc.method.to_string();
+            matches!(m.as_str(), "to_string" | "to_owned" | "into" | "as_str")
+                && is_pure_const_string_expr(&mc.receiver)
+        }
+        Expr::Call(c) => {
+            let fn_s = expr_to_compact_str(&c.func);
+            (fn_s.ends_with("String::from") || fn_s.ends_with("PathBuf::from"))
+                && c.args.len() == 1
+                && c.args.first().is_some_and(is_pure_const_string_expr)
+        }
+        _ => false,
+    }
 }
 
 fn negate_guard(cond: &str) -> String {
@@ -270,6 +398,65 @@ impl<'a> RustAstContext<'a> {
             }
         }
         start_from_line.max(1)
+    }
+
+    fn eval_const_int(&self, expr: &Expr) -> Option<i64> {
+        match expr {
+            Expr::Lit(ExprLit { lit: Lit::Int(li), .. }) => li.base10_parse::<i64>().ok(),
+            Expr::Path(p) => self.int_consts.get(&path_to_string(p)).copied(),
+            Expr::Paren(p) => self.eval_const_int(&p.expr),
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => {
+                self.eval_const_int(&u.expr).and_then(i64::checked_neg)
+            }
+            Expr::Binary(ExprBinary { left, op, right, .. }) => {
+                let l = self.eval_const_int(left)?;
+                let r = self.eval_const_int(right)?;
+                match op {
+                    BinOp::Add(_) => l.checked_add(r),
+                    BinOp::Sub(_) => l.checked_sub(r),
+                    BinOp::Mul(_) => l.checked_mul(r),
+                    BinOp::Div(_) if r != 0 => l.checked_div(r),
+                    BinOp::Rem(_) if r != 0 => l.checked_rem(r),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn eval_const_bool(&self, expr: &Expr) -> Option<bool> {
+        match expr {
+            Expr::Lit(ExprLit { lit: Lit::Bool(b), .. }) => Some(b.value),
+            Expr::Path(p) => self.bool_consts.get(&path_to_string(p)).copied(),
+            Expr::Paren(p) => self.eval_const_bool(&p.expr),
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => {
+                self.eval_const_bool(&u.expr).map(|v| !v)
+            }
+            Expr::Binary(ExprBinary { left, op, right, .. }) => {
+                if let (Some(l), Some(r)) = (self.eval_const_int(left), self.eval_const_int(right)) {
+                    return match op {
+                        BinOp::Eq(_) => Some(l == r),
+                        BinOp::Ne(_) => Some(l != r),
+                        BinOp::Lt(_) => Some(l < r),
+                        BinOp::Le(_) => Some(l <= r),
+                        BinOp::Gt(_) => Some(l > r),
+                        BinOp::Ge(_) => Some(l >= r),
+                        _ => None,
+                    };
+                }
+                if let (Some(l), Some(r)) = (self.eval_const_bool(left), self.eval_const_bool(right)) {
+                    return match op {
+                        BinOp::And(_) => Some(l && r),
+                        BinOp::Or(_) => Some(l || r),
+                        BinOp::Eq(_) => Some(l == r),
+                        BinOp::Ne(_) => Some(l != r),
+                        _ => None,
+                    };
+                }
+                None
+            }
+            _ => None,
+        }
     }
 
     fn eval_expr(&mut self, expr: &Expr, line: u32) -> Option<u32> {
@@ -371,8 +558,22 @@ impl<'a> RustAstContext<'a> {
                     n.sanitizer_domains = sans;
                 }
                 let mut arg_nodes = Vec::with_capacity(args.len());
-                for a in args {
+                let is_fs_write_call = callee.ends_with("fs::write") || callee == "write";
+                for (a_idx, a) in args.iter().enumerate() {
                     if let Some(aid) = self.eval_expr(a, line) {
+                        // For `std::fs::write(path, contents)`, only arg 0 (`path`) controls the
+                        // filesystem path; arg 1 (`contents`) must NOT taint path-traversal/upload sinks.
+                        if !is_fs_write_call || a_idx == 0 {
+                            self.edb.add_edge(
+                                aid,
+                                call_node,
+                                EdgeKind::DefUse,
+                                "",
+                                0,
+                                "",
+                                SemanticTier::TierAPureRust,
+                            );
+                        }
                         arg_nodes.push(aid);
                     }
                 }
@@ -417,10 +618,28 @@ impl<'a> RustAstContext<'a> {
                 }
                 let mut arg_nodes = Vec::new();
                 if let Some(rid) = recv_id {
+                    self.edb.add_edge(
+                        rid,
+                        call_node,
+                        EdgeKind::DefUse,
+                        "",
+                        0,
+                        "",
+                        SemanticTier::TierAPureRust,
+                    );
                     arg_nodes.push(rid);
                 }
                 for a in args {
                     if let Some(aid) = self.eval_expr(a, line) {
+                        self.edb.add_edge(
+                            aid,
+                            call_node,
+                            EdgeKind::DefUse,
+                            "",
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
                         arg_nodes.push(aid);
                     }
                 }
@@ -475,6 +694,7 @@ impl<'a> RustAstContext<'a> {
                 Some(b_node)
             }
             Expr::Reference(r) => self.eval_expr(&r.expr, line),
+            Expr::Unary(u) => self.eval_expr(&u.expr, line),
             Expr::Paren(p) => self.eval_expr(&p.expr, line),
             Expr::Try(t) => self.eval_expr(&t.expr, line),
             Expr::Await(a) => self.eval_expr(&a.base, line),
@@ -529,22 +749,39 @@ impl<'a> RustAstContext<'a> {
                 else_branch,
                 ..
             }) => {
+                // Evaluate `cond` itself so calls, secrets, or `unsafe` blocks inside `if <cond>`
+                // are NEVER invisible to security rules (`Project Aegis Core 9.0` / `R2A-09`)!
+                let _ = self.eval_expr(cond, line);
+                let const_branch = self.eval_const_bool(cond);
                 let cond_str = expr_to_compact_str(cond);
-                let g_true = self.edb.intern(&cond_str);
-                self.guard_stack.push(g_true);
                 let mut then_val = None;
-                for (i, st) in then_branch.stmts.iter().enumerate() {
-                    then_val = self.eval_stmt(st, line + u32::try_from(i).unwrap_or(0));
-                }
-                self.guard_stack.pop();
-
-                if let Some((_, else_expr)) = else_branch {
-                    let g_false = self.edb.intern(&negate_guard(&cond_str));
-                    self.guard_stack.push(g_false);
-                    let _ = self.eval_expr(else_expr, line + 1);
+                let mut else_val = None;
+                if const_branch != Some(false) {
+                    let g_true = self.edb.intern(&cond_str);
+                    self.guard_stack.push(g_true);
+                    for (i, st) in then_branch.stmts.iter().enumerate() {
+                        then_val = self.eval_stmt(st, line + u32::try_from(i).unwrap_or(0));
+                    }
                     self.guard_stack.pop();
                 }
-                then_val
+
+                if let Some((_, else_expr)) = else_branch {
+                    if const_branch != Some(true) {
+                        let g_false = self.edb.intern(&negate_guard(&cond_str));
+                        self.guard_stack.push(g_false);
+                        else_val = self.eval_expr(else_expr, line + 1);
+                        self.guard_stack.pop();
+                    }
+                } else if const_branch.is_none() && block_always_returns(then_branch) {
+                    // Early-return guard: `if !valid { return bad_request(...); }` establishes `valid` for subsequent statements!
+                    let post_guard = self.edb.intern(&negate_guard(&cond_str));
+                    self.guard_stack.push(post_guard);
+                }
+                match const_branch {
+                    Some(true) => then_val,
+                    Some(false) => else_val,
+                    None => then_val.or(else_val),
+                }
             }
             Expr::Block(b) => {
                 let mut last = None;
@@ -554,11 +791,169 @@ impl<'a> RustAstContext<'a> {
                 last
             }
             Expr::Unsafe(u) => {
+                let u_node = self.edb.add_node(
+                    NodeKind::Expr,
+                    Language::Rust,
+                    "unsafe_block",
+                    &format!("{}::unsafe", self.file_path),
+                    "UnsafeBlock",
+                    self.current_fn_node,
+                    self.span_here(line),
+                    "unsafe { ... }",
+                );
+                if let Some(n) = self.edb.nodes.get_mut(u_node as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
                 let mut last = None;
                 for (i, st) in u.block.stmts.iter().enumerate() {
                     last = self.eval_stmt(st, line + u32::try_from(i).unwrap_or(0));
                 }
-                last
+                last.or(Some(u_node))
+            }
+            Expr::Match(ExprMatch { expr: scrut, arms, .. }) => {
+                let scrut_id = self.eval_expr(scrut, line);
+                // Detect literal-allowlist match (`match x { "a" | "b" => ..., _ => "default" }`):
+                // every non-wildcard arm matches only string/int/char literals and wildcard returns a constant.
+                let is_literal_allowlist_match = arms.len() >= 2
+                    && arms.iter().all(|arm| pat_is_const_literal_or_wild(&arm.pat))
+                    && arms.iter().any(|arm| !matches!(arm.pat, Pat::Wild(_)))
+                    && arms
+                        .iter()
+                        .filter(|arm| matches!(arm.pat, Pat::Wild(_)))
+                        .all(|arm| {
+                            is_pure_const_string_expr(&arm.body)
+                                || matches!(arm.body.as_ref(), Expr::Return(_) | Expr::Lit(_))
+                        });
+                let mut last = None;
+                for (ai, arm) in arms.iter().enumerate() {
+                    let arm_line = line.saturating_add(u32::try_from(ai + 1).unwrap_or(1));
+                    let saved_env = self.var_env.clone();
+                    let mut pnames = Vec::new();
+                    pat_ident_names(&arm.pat, &mut pnames);
+                    for nm in pnames {
+                        let pn = self.edb.add_node(
+                            NodeKind::Var,
+                            Language::Rust,
+                            &nm,
+                            &format!("{}::{nm}", self.file_path),
+                            "MatchBind",
+                            self.current_fn_node,
+                            self.span_here(arm_line),
+                            &nm,
+                        );
+                        if let Some(sid) = scrut_id {
+                            self.edb.add_edge(
+                                sid,
+                                pn,
+                                EdgeKind::DefUse,
+                                "",
+                                0,
+                                "",
+                                SemanticTier::TierAPureRust,
+                            );
+                        }
+                        self.var_env.insert(nm, pn);
+                    }
+                    if let Some((_, g)) = &arm.guard {
+                        let _ = self.eval_expr(g, arm_line);
+                    }
+                    last = self.eval_expr(&arm.body, arm_line);
+                    self.var_env = saved_env;
+                }
+                if is_literal_allowlist_match {
+                    let safe_node = self.edb.add_node(
+                        NodeKind::Literal,
+                        Language::Rust,
+                        "allowlist_match",
+                        &format!("{}::allowlist_match", self.file_path),
+                        "AllowlistMatch",
+                        self.current_fn_node,
+                        self.span_here(line),
+                        "allowlist_match",
+                    );
+                    if let Some(n) = self.edb.nodes.get_mut(safe_node as usize) {
+                        n.is_constant_literal = true;
+                    }
+                    return Some(safe_node);
+                }
+                last.or(scrut_id)
+            }
+            Expr::Struct(ExprStruct { path, fields, rest, .. }) => {
+                let ty = path
+                    .segments
+                    .iter()
+                    .map(|s| s.ident.to_string())
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let snip = expr_to_compact_str(expr);
+                let s_node = self.edb.add_node(
+                    NodeKind::Expr,
+                    Language::Rust,
+                    &ty,
+                    &ty,
+                    "StructLit",
+                    self.current_fn_node,
+                    self.span_here(line),
+                    &snip,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(s_node as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                for f in fields {
+                    let fname = match &f.member {
+                        Member::Named(id) => id.to_string(),
+                        Member::Unnamed(idx) => idx.index.to_string(),
+                    };
+                    if let Some(fid) = self.eval_expr(&f.expr, line) {
+                        self.edb.add_edge(
+                            fid,
+                            s_node,
+                            EdgeKind::FieldStore,
+                            &fname,
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                        self.edb.add_edge(
+                            fid,
+                            s_node,
+                            EdgeKind::DefUse,
+                            &fname,
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
+                if let Some(r) = rest {
+                    let _ = self.eval_expr(r, line);
+                }
+                Some(s_node)
+            }
+            Expr::Index(ExprIndex { expr: base, index, .. }) => {
+                let b_id = self.eval_expr(base, line);
+                let i_id = self.eval_expr(index, line);
+                let snip = expr_to_compact_str(expr);
+                let ix_node = self.edb.add_node(
+                    NodeKind::Expr,
+                    Language::Rust,
+                    "index",
+                    &snip,
+                    "IndexExpr",
+                    self.current_fn_node,
+                    self.span_here(line),
+                    &snip,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(ix_node as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                if let Some(bid) = b_id {
+                    self.edb.add_edge(bid, ix_node, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                }
+                if let Some(iid) = i_id {
+                    self.edb.add_edge(iid, ix_node, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                }
+                Some(ix_node)
             }
             Expr::Async(a) => {
                 let mut last = None;
@@ -639,6 +1034,36 @@ impl<'a> RustAstContext<'a> {
                     }
                 } else if let Expr::Path(p) = left.as_ref() {
                     let var_name = path_to_string(p);
+                    if let Some(bv) = self.eval_const_bool(right) {
+                        self.bool_consts.insert(var_name.clone(), bv);
+                    } else {
+                        self.bool_consts.remove(&var_name);
+                    }
+                    if let Some(iv) = self.eval_const_int(right) {
+                        self.int_consts.insert(var_name.clone(), iv);
+                    } else {
+                        self.int_consts.remove(&var_name);
+                    }
+                    if is_pure_const_string_expr(right) {
+                        // Kill-set constant override: reassigning `p = "default.txt".to_string()`
+                        // replaces the tainted variable with a fresh constant literal node.
+                        let c_text = expr_to_compact_str(right);
+                        let c_node = self.edb.add_node(
+                            NodeKind::Literal,
+                            Language::Rust,
+                            &var_name,
+                            &format!("{}::{var_name}", self.file_path),
+                            "Literal",
+                            self.current_fn_node,
+                            self.span_here(line),
+                            &c_text,
+                        );
+                        if let Some(n) = self.edb.nodes.get_mut(c_node as usize) {
+                            n.is_constant_literal = true;
+                        }
+                        self.var_env.insert(var_name, c_node);
+                        return Some(c_node);
+                    }
                     if let Some(rid) = rhs_id {
                         self.var_env.insert(var_name, rid);
                     }
@@ -656,7 +1081,39 @@ impl<'a> RustAstContext<'a> {
                 let mut names = Vec::new();
                 pat_ident_names(pat, &mut names);
                 let rhs_compact = init.as_ref().map(|i| expr_to_compact_str(&i.expr));
+                // Preserve discarded bindings (`let _ = csrf_token_matches(...)`) as an explicit
+                // EDB node so security rules can detect ignored validation results (CWE-352/CWE-252)!
+                if names.is_empty() && matches!(pat, Pat::Wild(_)) {
+                    if let Some(ref rc) = rhs_compact {
+                        let w_node = self.edb.add_node(
+                            NodeKind::Var,
+                            Language::Rust,
+                            "_",
+                            &format!("{}::_", self.file_path),
+                            "WildBind",
+                            self.current_fn_node,
+                            self.span_here(line),
+                            &format!("let _ = {rc}"),
+                        );
+                        if let Some(rid) = rhs_id {
+                            self.edb.add_edge(rid, w_node, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                        }
+                    }
+                }
+                let rhs_const_bool = init.as_ref().and_then(|i| self.eval_const_bool(&i.expr));
+                let rhs_const_int = init.as_ref().and_then(|i| self.eval_const_int(&i.expr));
+                let rhs_is_const_str = init.as_ref().is_some_and(|i| is_pure_const_string_expr(&i.expr));
                 for nm in names {
+                    if let Some(bv) = rhs_const_bool {
+                        self.bool_consts.insert(nm.clone(), bv);
+                    } else {
+                        self.bool_consts.remove(&nm);
+                    }
+                    if let Some(iv) = rhs_const_int {
+                        self.int_consts.insert(nm.clone(), iv);
+                    } else {
+                        self.int_consts.remove(&nm);
+                    }
                     let var_snip = rhs_compact
                         .as_deref()
                         .map_or_else(|| nm.clone(), |r| format!("let {nm} = {r}"));
@@ -670,6 +1127,11 @@ impl<'a> RustAstContext<'a> {
                         self.span_here(line),
                         &var_snip,
                     );
+                    if rhs_is_const_str {
+                        if let Some(n) = self.edb.nodes.get_mut(var_node as usize) {
+                            n.is_constant_literal = true;
+                        }
+                    }
                     if let Some(rid) = rhs_id {
                         if let Some(rhs_n) = self.edb.nodes.get(rid as usize).cloned() {
                             if let Some(n) = self.edb.nodes.get_mut(var_node as usize) {
@@ -678,15 +1140,17 @@ impl<'a> RustAstContext<'a> {
                                 n.int_range = rhs_n.int_range;
                             }
                         }
-                        self.edb.add_edge(
-                            rid,
-                            var_node,
-                            EdgeKind::DefUse,
-                            "",
-                            0,
-                            "",
-                            SemanticTier::TierAPureRust,
-                        );
+                        if !rhs_is_const_str {
+                            self.edb.add_edge(
+                                rid,
+                                var_node,
+                                EdgeKind::DefUse,
+                                "",
+                                0,
+                                "",
+                                SemanticTier::TierAPureRust,
+                            );
+                        }
                     }
                     self.var_env.insert(nm, var_node);
                 }
@@ -720,9 +1184,70 @@ impl<'a> RustAstContext<'a> {
         if let Some(n) = self.edb.nodes.get_mut(mac_node as usize) {
             n.active_guards = self.guard_stack.clone();
         }
-        // Link referenced identifiers inside `format!(...)`, `sql!(...)`, `println!(...)`, etc.
+        // Extract ONLY real identifier tokens outside string/char literals inside `format!(...)`,
+        // `eprintln!(...)`, `sql!(...)`, etc. (plus `{ident}` placeholders inside format strings),
+        // preventing false DefUse edges from substring collisions like `"filename"` matching `"name"`.
+        let mut referenced_idents: std::collections::BTreeSet<String> =
+            std::collections::BTreeSet::new();
+        let bytes = tokens_str.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'"' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    // Capture Rust inline format captures like `{var}` inside format string literals
+                    if bytes[i] == b'{' && i + 1 < bytes.len() && bytes[i + 1] != b'{' {
+                        let start = i + 1;
+                        let mut end = start;
+                        while end < bytes.len()
+                            && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                        {
+                            end += 1;
+                        }
+                        if end > start
+                            && end < bytes.len()
+                            && (bytes[end] == b'}' || bytes[end] == b':')
+                        {
+                            referenced_idents.insert(tokens_str[start..end].to_owned());
+                        }
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            if b == b'\'' {
+                i += 1;
+                if i < bytes.len() && bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                } else if i < bytes.len() {
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == b'\'' {
+                    i += 1;
+                }
+                continue;
+            }
+            if b.is_ascii_alphabetic() || b == b'_' {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                referenced_idents.insert(tokens_str[start..i].to_owned());
+                continue;
+            }
+            i += 1;
+        }
         for (vname, &vid) in &self.var_env {
-            if tokens_str.contains(vname.as_str()) {
+            if referenced_idents.contains(vname.as_str()) {
                 self.edb.add_edge(
                     vid,
                     mac_node,
@@ -760,6 +1285,8 @@ impl<'a> RustAstContext<'a> {
         let prev_fn = self.current_fn_node;
         let prev_fn_idx = self.current_fn_idx;
         let prev_env = std::mem::take(&mut self.var_env);
+        let prev_bool_consts = std::mem::take(&mut self.bool_consts);
+        let prev_int_consts = std::mem::take(&mut self.int_consts);
         let prev_guards = std::mem::take(&mut self.guard_stack);
 
         self.current_fn_node = fn_node;
@@ -852,6 +1379,8 @@ impl<'a> RustAstContext<'a> {
         self.current_fn_node = prev_fn;
         self.current_fn_idx = prev_fn_idx;
         self.var_env = prev_env;
+        self.bool_consts = prev_bool_consts;
+        self.int_consts = prev_int_consts;
         self.guard_stack = prev_guards;
     }
 }
@@ -864,6 +1393,48 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
         }
         visit::visit_item_mod(self, node);
         self.in_test_scope = prev;
+    }
+
+    fn visit_item_const(&mut self, node: &'ast ItemConst) {
+        if self.in_test_scope || has_cfg_test_attr(&node.attrs) {
+            return;
+        }
+        let name = node.ident.to_string();
+        let line = self.find_line_for_ident(&format!("const {name}"), 1);
+        let rhs = expr_to_compact_str(&node.expr);
+        let snip = format!("const {name} = {rhs}");
+        let c_node = self.edb.add_node(
+            NodeKind::Var,
+            Language::Rust,
+            &name,
+            &format!("{}::{name}", self.file_path),
+            "Const",
+            self.file_node,
+            self.span_here(line),
+            &snip,
+        );
+        self.var_env.insert(name, c_node);
+    }
+
+    fn visit_item_static(&mut self, node: &'ast ItemStatic) {
+        if self.in_test_scope || has_cfg_test_attr(&node.attrs) {
+            return;
+        }
+        let name = node.ident.to_string();
+        let line = self.find_line_for_ident(&format!("static {name}"), 1);
+        let rhs = expr_to_compact_str(&node.expr);
+        let snip = format!("static {name} = {rhs}");
+        let s_node = self.edb.add_node(
+            NodeKind::Var,
+            Language::Rust,
+            &name,
+            &format!("{}::{name}", self.file_path),
+            "Static",
+            self.file_node,
+            self.span_here(line),
+            &snip,
+        );
+        self.var_env.insert(name, s_node);
     }
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
@@ -921,6 +1492,8 @@ pub fn extract_rust_syn_file(
         current_fn_node: file_node,
         current_fn_idx: None,
         var_env: BTreeMap::new(),
+        bool_consts: BTreeMap::new(),
+        int_consts: BTreeMap::new(),
         guard_stack: Vec::new(),
         pending_calls,
         fn_by_bare,

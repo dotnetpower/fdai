@@ -114,8 +114,8 @@ fn print_usage() {
            fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu] [--with-kev] [--index-only]\n\
            fdai-code-analyzer cwe-catalog [--format json|md]\n\
            fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json|report.openvex.json>\n\
-           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--securibench] [--framework-suite] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>] [--arena-all] [--arena-10]\n\
-           fdai-code-analyzer bench --arena-all | --arena-10\n\
+           fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--securibench] [--framework-suite] [--causal-suite] [--ontology-suite] [--whitebox-evasion-suite] [--sota-llm-challenge-suite] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>] [--arena-all] [--arena-10] [--arena-12] [--arena-14] [--arena-16]\n\
+           fdai-code-analyzer bench --arena-all | --arena-10 | --arena-12 | --arena-14 | --arena-16\n\
            fdai-code-analyzer scorecard\n\
            fdai-code-analyzer --version"
     );
@@ -157,6 +157,8 @@ fn run_scan(args: &[String]) -> ExitCode {
     let mut report_bundle_dir: Option<PathBuf> = None;
     let mut attestation_out_path: Option<PathBuf> = None;
     let mut exclude_tests = false;
+    let mut strict_fail_closed = false;
+    let mut trust_repo_policy = false;
     let mut include_fdql = false;
     let mut fdql_rules_paths: Vec<PathBuf> = Vec::new();
     let mut edb_cache_dir: Option<PathBuf> = None;
@@ -230,6 +232,14 @@ fn run_scan(args: &[String]) -> ExitCode {
                 }
                 "--exclude-tests" => {
                     exclude_tests = true;
+                    i += 1;
+                }
+                "--strict-fail-closed" => {
+                    strict_fail_closed = true;
+                    i += 1;
+                }
+                "--trust-repo-policy" => {
+                    trust_repo_policy = true;
                     i += 1;
                 }
                 "--include-fdql" => {
@@ -348,10 +358,10 @@ fn run_scan(args: &[String]) -> ExitCode {
     }
 
     let collected = scanner::collect_repo_units_with_options(&target_path, max_files, exclude_tests);
-    let project_props = if target_path.is_dir() {
-        scanner::collect_project_properties(&target_path)
+    let (project_props, prop_limits) = if target_path.is_dir() {
+        scanner::collect_project_properties_with_audit(&target_path)
     } else {
-        std::collections::BTreeMap::new()
+        (std::collections::BTreeMap::new(), Vec::new())
     };
     let (mut edb, incremental_cache_stats, shard_cache_receipt) = if let Some(ref cache_dir) = edb_cache_dir {
         let stats = inc_cache::load_or_update_incremental_cache(cache_dir, &collected.units);
@@ -369,6 +379,9 @@ fn run_scan(args: &[String]) -> ExitCode {
     let _alias_overlay = apply_alias_and_async_overlay(&mut edb);
     for cl in collected.coverage_limits {
         edb.add_coverage_limit(cl.code, cl.detail);
+    }
+    for pl in prop_limits {
+        edb.add_coverage_limit(pl.code, pl.detail);
     }
 
     // Automatic bounded Tier-B semantic overlay discovery (.fdai/scip-overlay.json, index.scip.json, .fdai/tier-b/*)
@@ -518,6 +531,8 @@ fn run_scan(args: &[String]) -> ExitCode {
                         fix_summary: String::new(),
                         fix_example: String::new(),
                         hot_meta: analyzer_rules::FindingHotMeta::default(),
+                        causal_scm: analyzer_rules::causal_scm::CausalScmReceipt::default(),
+                        chokepoint_id: String::new(),
                     });
                 }
             }
@@ -563,32 +578,97 @@ fn run_scan(args: &[String]) -> ExitCode {
         }
     }
 
-    // Enterprise Policy-as-Code Gate (`--policy <json>` or auto-detected `.fdai-security.json`)
+    // Enterprise Policy-as-Code Gate (`--policy <json>`, or opt-in `--trust-repo-policy` for `.fdai-security.json`)
+    // Project Aegis Core 9.0 (`R2A-01`): NEVER auto-trust `.fdai-security.json` inside an untrusted
+    // scanned repository without explicit operator `--trust-repo-policy`, reject empty/root wildcard
+    // `exclude_paths`, and record every policy-suppressed finding in `report.suppressed_findings`!
     let mut policy_fail_on_kev = false;
+    let is_repo_policy = policy_path.is_none() && trust_repo_policy;
     let effective_policy_path = policy_path.or_else(|| {
+        if !trust_repo_policy {
+            return None;
+        }
         let cand = target_path.join(".fdai-security.json");
         if cand.is_file() { Some(cand) } else { None }
     });
     if let Some(ref pp) = effective_policy_path {
         if let Ok(bytes) = read_bounded_non_symlink(pp, MAX_AUX_FILE_BYTES) {
             if let Ok(pol) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                let mut policy_suppressed_count = 0_usize;
                 if let Some(ex_paths) = pol.get("exclude_paths").and_then(serde_json::Value::as_array) {
                     let prefixes: Vec<String> = ex_paths
                         .iter()
                         .filter_map(serde_json::Value::as_str)
-                        .map(ToOwned::to_owned)
+                        .map(|s| s.trim().trim_start_matches("./").trim_end_matches('/').to_owned())
+                        .filter(|p| !p.is_empty() && p != "." && p != "/" && p != "*" && p != "**")
                         .collect();
-                    report
-                        .findings
-                        .retain(|f| !prefixes.iter().any(|p| f.file.contains(p.as_str())));
+                    if !prefixes.is_empty() {
+                        let mut kept = Vec::with_capacity(report.findings.len());
+                        for f in report.findings.drain(..) {
+                            let norm = f.file.replace('\\', "/");
+                            let norm_trim = norm.trim_start_matches("./");
+                            let matched_prefix = prefixes.iter().find(|p| {
+                                norm_trim == p.as_str()
+                                    || norm_trim.starts_with(&format!("{p}/"))
+                                    || norm_trim.contains(&format!("/{p}/"))
+                            });
+                            if let Some(pref) = matched_prefix {
+                                policy_suppressed_count += 1;
+                                report.suppressed_findings.push(
+                                    analyzer_rules::compliance::SuppressedFindingRecord {
+                                        finding_id: f.finding_id,
+                                        rule_id: f.rule_id,
+                                        cwe_id: f.cwe_id,
+                                        file: f.file,
+                                        line: f.line,
+                                        reason: format!("policy exclude_paths matched '{pref}'"),
+                                        kind: String::from("policy_exclude_path"),
+                                    },
+                                );
+                            } else {
+                                kept.push(f);
+                            }
+                        }
+                        report.findings = kept;
+                    }
                 }
                 if let Some(dis_rules) = pol.get("disabled_rules").and_then(serde_json::Value::as_array) {
                     let disabled: std::collections::BTreeSet<String> = dis_rules
                         .iter()
                         .filter_map(serde_json::Value::as_str)
-                        .map(ToOwned::to_owned)
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty() && s != "*")
                         .collect();
-                    report.findings.retain(|f| !disabled.contains(&f.rule_id));
+                    if !disabled.is_empty() {
+                        let mut kept = Vec::with_capacity(report.findings.len());
+                        for f in report.findings.drain(..) {
+                            if disabled.contains(&f.rule_id) {
+                                policy_suppressed_count += 1;
+                                report.suppressed_findings.push(
+                                    analyzer_rules::compliance::SuppressedFindingRecord {
+                                        finding_id: f.finding_id,
+                                        rule_id: f.rule_id,
+                                        cwe_id: f.cwe_id,
+                                        file: f.file,
+                                        line: f.line,
+                                        reason: String::from("policy disabled_rules"),
+                                        kind: String::from("policy_disabled_rule"),
+                                    },
+                                );
+                            } else {
+                                kept.push(f);
+                            }
+                        }
+                        report.findings = kept;
+                    }
+                }
+                if is_repo_policy && policy_suppressed_count > 0 {
+                    report.coverage_limits.push(analyzer_edb::CoverageLimit::new(
+                        "policy.repo_suppression_applied",
+                        format!(
+                            "repository policy suppressed {policy_suppressed_count} finding(s) via --trust-repo-policy"
+                        ),
+                    ));
                 }
                 if fail_on.is_none() {
                     if let Some(fo) = pol.get("fail_on").and_then(serde_json::Value::as_str) {
@@ -879,6 +959,13 @@ fn run_scan(args: &[String]) -> ExitCode {
             {
                 return ExitCode::from(3);
             }
+            if strict_fail_closed && !report.coverage_limits.is_empty() {
+                eprintln!(
+                    "strict-fail-closed: {} coverage limit(s) triggered; refusing silent clean exit",
+                    report.coverage_limits.len()
+                );
+                return ExitCode::from(2);
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -901,8 +988,15 @@ fn run_bench(args: &[String]) -> ExitCode {
     let mut juliet_c = false;
     let mut securibench = false;
     let mut framework_suite = false;
+    let mut causal_suite = false;
+    let mut ontology_suite = false;
+    let mut whitebox_evasion_suite = false;
+    let mut sota_llm_challenge_suite = false;
     let mut arena_all = false;
     let mut arena_10 = false;
+    let mut arena_12 = false;
+    let mut arena_14 = false;
+    let mut arena_16 = false;
     let mut dx_verify = false;
     let mut head_to_head_dir: Option<PathBuf> = None;
     let mut oss_dir: Option<PathBuf> = None;
@@ -943,11 +1037,32 @@ fn run_bench(args: &[String]) -> ExitCode {
         } else if args[i] == "--framework-suite" {
             framework_suite = true;
             i += 1;
+        } else if args[i] == "--causal-suite" {
+            causal_suite = true;
+            i += 1;
+        } else if args[i] == "--ontology-suite" {
+            ontology_suite = true;
+            i += 1;
+        } else if args[i] == "--whitebox-evasion-suite" {
+            whitebox_evasion_suite = true;
+            i += 1;
+        } else if args[i] == "--sota-llm-challenge-suite" {
+            sota_llm_challenge_suite = true;
+            i += 1;
         } else if args[i] == "--arena-all" {
             arena_all = true;
             i += 1;
         } else if args[i] == "--arena-10" {
             arena_10 = true;
+            i += 1;
+        } else if args[i] == "--arena-12" {
+            arena_12 = true;
+            i += 1;
+        } else if args[i] == "--arena-14" {
+            arena_14 = true;
+            i += 1;
+        } else if args[i] == "--arena-16" {
+            arena_16 = true;
             i += 1;
         } else if args[i] == "--dx-verify" {
             dx_verify = true;
@@ -965,6 +1080,183 @@ fn run_bench(args: &[String]) -> ExitCode {
             i += 2;
         } else {
             i += 1;
+        }
+    }
+
+    if arena_16 {
+        let home = env::var("HOME").unwrap_or_default();
+        let default_bench = PathBuf::from(&home).join(".cache/fdai-code-security/benchmarks");
+        let default_oss = PathBuf::from(&home).join(".cache/fdai-code-security/oss-corpus");
+        let j_dir = owasp_dir.clone().or_else(|| {
+            let p = default_bench.join("BenchmarkJava");
+            p.is_dir().then_some(p)
+        });
+        let py_dir = owasp_python_dir.clone().or_else(|| {
+            let p = default_bench.join("BenchmarkPython");
+            p.is_dir().then_some(p)
+        });
+        let o_dir = oss_dir
+            .clone()
+            .or_else(|| default_oss.is_dir().then_some(default_oss));
+        let receipt = bench::run_aegis_arena_16crown(
+            j_dir.as_deref(),
+            py_dir.as_deref(),
+            o_dir.as_deref(),
+        );
+        let ok = receipt
+            .get("all_16_crowns_pass")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if whitebox_evasion_suite || sota_llm_challenge_suite {
+        let c15 = bench::run_whitebox_evasion_suite();
+        let c16 = bench::run_sota_llm_challenge_suite();
+        let ok = c15["all_pass"].as_bool().unwrap_or(false)
+            && c16["all_pass"].as_bool().unwrap_or(false);
+        let combined = serde_json::json!({
+            "schema_version": "fdai.aegis_whitebox_sota_suite.v1",
+            "all_pass": ok,
+            "crown15_whitebox_evasion_fortress": c15,
+            "crown16_sota_llm_challenge_multihop": c16
+        });
+        match serde_json::to_string_pretty(&combined) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if arena_14 {
+        let home = env::var("HOME").unwrap_or_default();
+        let default_bench = PathBuf::from(&home).join(".cache/fdai-code-security/benchmarks");
+        let default_oss = PathBuf::from(&home).join(".cache/fdai-code-security/oss-corpus");
+        let j_dir = owasp_dir.clone().or_else(|| {
+            let p = default_bench.join("BenchmarkJava");
+            p.is_dir().then_some(p)
+        });
+        let py_dir = owasp_python_dir.clone().or_else(|| {
+            let p = default_bench.join("BenchmarkPython");
+            p.is_dir().then_some(p)
+        });
+        let o_dir = oss_dir
+            .clone()
+            .or_else(|| default_oss.is_dir().then_some(default_oss));
+        let receipt = bench::run_nous_arena_14crown(
+            j_dir.as_deref(),
+            py_dir.as_deref(),
+            o_dir.as_deref(),
+        );
+        let ok = receipt
+            .get("all_14_crowns_pass")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if ontology_suite {
+        let c13 = bench::run_ontology_distillation_suite();
+        let c14 = bench::run_ontology_compound_chain_suite();
+        let ok = c13["all_pass"].as_bool().unwrap_or(false)
+            && c14["all_pass"].as_bool().unwrap_or(false);
+        let combined = serde_json::json!({
+            "schema_version": "fdai.nous_ontology_suite.v1",
+            "all_pass": ok,
+            "crown13_ontology_distillation_344cwe": c13,
+            "crown14_ontology_compound_chains_and_lateral_gaps": c14
+        });
+        match serde_json::to_string_pretty(&combined) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if arena_12 {
+        let home = env::var("HOME").unwrap_or_default();
+        let default_bench = PathBuf::from(&home).join(".cache/fdai-code-security/benchmarks");
+        let default_oss = PathBuf::from(&home).join(".cache/fdai-code-security/oss-corpus");
+        let j_dir = owasp_dir.clone().or_else(|| {
+            let p = default_bench.join("BenchmarkJava");
+            p.is_dir().then_some(p)
+        });
+        let py_dir = owasp_python_dir.clone().or_else(|| {
+            let p = default_bench.join("BenchmarkPython");
+            p.is_dir().then_some(p)
+        });
+        let o_dir = oss_dir
+            .clone()
+            .or_else(|| default_oss.is_dir().then_some(default_oss));
+        let receipt = bench::run_logos_arena_12crown(
+            j_dir.as_deref(),
+            py_dir.as_deref(),
+            o_dir.as_deref(),
+        );
+        let ok = receipt
+            .get("all_12_crowns_pass")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if causal_suite {
+        let c11 = bench::run_causal_counterfactual_suite();
+        let c12 = bench::run_causal_chokepoint_autofix4_suite();
+        let ok = c11["all_pass"].as_bool().unwrap_or(false)
+            && c12["all_pass"].as_bool().unwrap_or(false);
+        let combined = serde_json::json!({
+            "schema_version": "fdai.logos_causal_hot_suite.v1",
+            "all_pass": ok,
+            "crown11_causal_scm_and_bipolar_hot": c11,
+            "crown12_causal_chokepoint_and_autofix4": c12
+        });
+        match serde_json::to_string_pretty(&combined) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
         }
     }
 
@@ -1962,6 +2254,22 @@ fn run_scorecard() -> ExitCode {
         "interval_octagon_abstract_interp": true,
         "srp_64bit_44domain_ac_dispatch": true,
         "apex_arena_10crown_oracle": true,
+        "logos_causal_scm_do_calculus": true,
+        "logos_bipolar_hot_lineage_damping": true,
+        "logos_global_causal_chokepoints": true,
+        "logos_autofix4_counterfactual_proof": true,
+        "logos_arena_12crown_oracle": true,
+        "nous_security_ontology_344cwe_distilled": true,
+        "nous_isa_inherited_unless_and_sanitizers": true,
+        "nous_three_valued_unless_fail_closed": true,
+        "nous_compound_attack_chain_synthesizer": true,
+        "nous_arena_14crown_oracle": true,
+        "aegis_zero_self_meta_backdoor": true,
+        "aegis_deobfuscate_trojan_source_engine": true,
+        "aegis_anti_spoof_sanitizer_and_fair_quota_ifds": true,
+        "aegis_fdeb5_sha256_lsp_rfc_kernel_autofix": true,
+        "aegis_multihop_killchain_and_arena_16crown": true,
+        "aegis_fable52_zero_silent_drop_audit_closure": true,
         "tier_b_auto_discovery": true,
         "zero_alloc_mad_engine": true,
         "o1_indexed_mad_engine": true,

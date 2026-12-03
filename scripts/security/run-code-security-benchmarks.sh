@@ -62,10 +62,19 @@ echo "==> [4f/11] 60-Case NIST Juliet C/C++ Memory/Buffer/Format/Integer/Typesta
 echo "==> [4f2/14] Securibench Micro Precision Suite (Aliasing/Collections/Interproc/Strong-Update/SMT)"
 "${BIN}" bench --securibench
 
-echo "==> [4f3/14] Apex Core 5.0 Framework Precision & Interval/Octagon Suite"
+echo "==> [4f3/15] Apex Core 5.0 Framework Precision & Interval/Octagon Suite"
 "${BIN}" bench --framework-suite
 
-echo "==> [4f4/14] Enterprise DX Verification (Auto-Fix 3.0, Binary EDB v4 Cache, Sub-5ms Delta LSP)"
+echo "==> [4f4/16] Project Logos Core 6.0 HOT x Causality Suite (SCM do-Calculus, Bipolar HOT, Chokepoints, Auto-Fix 4.0)"
+"${BIN}" bench --causal-suite
+
+echo "==> [4f5/17] Project Nous Core 7.0 Security Ontology Suite (344-CWE Distillation, Compound Attack Chains, Lateral Gaps)"
+"${BIN}" bench --ontology-suite
+
+echo "==> [4f6/17] Project Aegis Core 8.0 Open-Source White-Box Fortress & SOTA LLM Challenge Suite (WB-01..WB-11)"
+"${BIN}" bench --whitebox-evasion-suite
+
+echo "==> [4f7/17] Enterprise DX Verification (Auto-Fix 5.0, Binary EDB v5 SHA-256 Cache, RFC-Strict Delta LSP)"
 "${BIN}" bench --dx-verify
 
 DEFAULT_OSS_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/fdai-code-security/oss-corpus"

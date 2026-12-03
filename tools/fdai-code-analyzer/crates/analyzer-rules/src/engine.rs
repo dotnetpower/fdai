@@ -14,19 +14,26 @@ use std::time::Instant;
 use analyzer_datalog_ifds::{
     evaluate_generic_typestate, run_ifds_taint_analysis, IfdsQueryConfig, IncrementalSummaryCache,
 };
-use crate::fdql_engine::{eval_wcoj_relational_taint, evaluate_fdql_ruleset, FdqlRule};
+use crate::fdql_engine::{
+    eval_wcoj_relational_taint_with_limits, evaluate_fdql_ruleset_with_limits, FdqlRule,
+};
 use analyzer_edb::{
     sha256_hex, AnalysisBudget, BudgetGuard, CodeEdb, CoverageLimit, EdgeKind, Language, NodeKind,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::causal_chokepoint::{compute_global_causal_chokepoints, CausalChokepointSummary};
+use crate::causal_scm::{evaluate_finding_causal_scm, CausalScmReceipt, CausalVerdict};
+use crate::ontology_attack_chain::{
+    synthesize_ontology_security_projection, OntologySecurityProjection,
+};
 use crate::compliance::{
     find_matching_suppression, lookup_cwe_meta, parse_audited_inline_suppression,
     InlineSuppressionDirective, SuppressedFindingRecord,
 };
 use crate::hot_monitor::{
-    apply_tot_resweep_outcome, evaluate_finding_hot_meta, summarize_report_hot, FindingHotMeta,
-    ReportHotSummary,
+    apply_causal_bipolar_hot_binding, apply_tot_resweep_outcome, evaluate_finding_hot_meta,
+    summarize_report_hot, FindingHotMeta, ReportHotSummary,
 };
 use crate::mad_loader::MadCatalog;
 use crate::smt_veto::{is_node_chain_feasible, SmtVerdict};
@@ -76,6 +83,23 @@ pub struct AnalyzerFinding {
     pub fix_example: String,
     #[serde(default)]
     pub hot_meta: FindingHotMeta,
+    #[serde(default)]
+    pub causal_scm: CausalScmReceipt,
+    #[serde(default)]
+    pub chokepoint_id: String,
+}
+
+/// Identity-preserving audit record for findings vetoed by SMT dead-branch proof or
+/// Code-SCM counterfactual `SpuriousConfounded` intervention (`Project Aegis Core 8.5` / Fable-5.2).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VetoedFindingRecord {
+    pub finding_id: String,
+    pub rule_id: String,
+    pub cwe_id: String,
+    pub file: String,
+    pub line: u32,
+    pub veto_stage: String,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -89,7 +113,15 @@ pub struct AnalysisReport {
     #[serde(default)]
     pub suppressed_findings: Vec<SuppressedFindingRecord>,
     #[serde(default)]
+    pub vetoed_findings: Vec<VetoedFindingRecord>,
+    #[serde(default)]
     pub hot_summary: ReportHotSummary,
+    #[serde(default)]
+    pub causal_chokepoints: CausalChokepointSummary,
+    #[serde(default)]
+    pub ontology_projection: OntologySecurityProjection,
+    #[serde(default)]
+    pub vetoed_by_causal_confounder_count: usize,
     pub vetoed_by_smt_count: usize,
     pub stage1_pruned_avg_pct: f64,
     pub summary_cache_hits: usize,
@@ -102,8 +134,9 @@ pub struct AnalysisReport {
 fn enrich_finding_compliance_with_edb(
     f: &mut AnalyzerFinding,
     edb: &CodeEdb,
-    fn_sanitizer_presence: &BTreeSet<u32>,
+    fn_sanitizer_domains: &std::collections::BTreeMap<u32, BTreeSet<String>>,
     fn_node_counts: &std::collections::BTreeMap<u32, usize>,
+    same_loc_lineage_hits: usize,
 ) {
     if let Some(meta) = lookup_cwe_meta(&f.cwe_id) {
         f.owasp_top10 = meta.owasp_top10.to_owned();
@@ -121,28 +154,44 @@ fn enrich_finding_compliance_with_edb(
         !f.owasp_top10.is_empty(),
         1,
     );
-    // Real Adaptive ToT 2nd-Sweep EDB Cross-Verification:
-    // Inspect the finding's enclosing function in EDB for corroborating dataflow density
-    // OR a competing sanitizer call (which triggers Subtractive-Only confidence downgrade).
-    f.hot_meta = if initial.tot_active {
-        let sink_enclosing_fn = f
-            .steps
-            .last()
-            .and_then(|st| edb.nodes.get(st.node_id as usize))
-            .map(|n| n.enclosing_fn)
-            .unwrap_or(0);
-        let competing_sanitizer = sink_enclosing_fn != 0 && fn_sanitizer_presence.contains(&sink_enclosing_fn);
+    let sink_enclosing_fn = f
+        .steps
+        .last()
+        .and_then(|st| edb.nodes.get(st.node_id as usize))
+        .map(|n| n.enclosing_fn)
+        .unwrap_or(0);
+    // Domain-exact competing sanitizer check via `SecurityOntologyGraph` (`Project Aegis Core 8.5` / Fable-5.2):
+    // an unrelated sanitizer (e.g., HTML escape next to SQLi) NEVER counts as a competing sanitizer,
+    // and competing_sanitizer NEVER causes a SpuriousConfounded veto.
+    let inherited_doms = crate::security_ontology::security_ontology()
+        .resolve_inherited_sanitizer_domains(&f.cwe_id);
+    let competing_sanitizer = sink_enclosing_fn != 0
+        && !inherited_doms.is_empty()
+        && fn_sanitizer_domains
+            .get(&sink_enclosing_fn)
+            .is_some_and(|doms| inherited_doms.iter().any(|d| doms.contains(*d)));
+
+    // Stage C2: Code-SCM Counterfactual Intervention (`do(Source:=const)` + `do(Ablate)` + `unless` gap)
+    let scm = evaluate_finding_causal_scm(
+        edb,
+        &f.finding_id,
+        &f.rule_id,
+        &f.cwe_id,
+        &f.steps,
+        !f.owasp_top10.is_empty(),
+        competing_sanitizer,
+    );
+
+    // Stage H2: Adaptive ToT 2nd-Sweep EDB Cross-Verification + Bipolar Epistemic Lineage Damping (`1/sqrt(k)`)
+    let swept = if initial.tot_active {
         let fn_density = fn_node_counts.get(&sink_enclosing_fn).copied().unwrap_or(0);
         let extra_edges = usize::from(fn_density >= 3) + usize::from(!f.owasp_top10.is_empty());
-        apply_tot_resweep_outcome(
-            initial,
-            extra_edges,
-            competing_sanitizer,
-            2,
-        )
+        apply_tot_resweep_outcome(initial, extra_edges, competing_sanitizer, 2)
     } else {
         initial
     };
+    f.hot_meta = apply_causal_bipolar_hot_binding(swept, &scm, same_loc_lineage_hits);
+    f.causal_scm = scm;
 }
 
 /// Applies Fail-Closed audited inline suppressions (`fdai-ignore: <rule-id|*> reason=<justification>`)
@@ -350,7 +399,7 @@ pub fn default_flow_rules() -> Vec<FlowRuleSpec> {
             title: String::from("Mass assignment of raw untrusted request payload into ORM model"),
             severity: String::from("warning"),
             mad_sink_kind: String::from("mass-assignment"),
-            sanitizer_context: String::from("sql"),
+            sanitizer_context: String::from("mass_assign"),
         },
         FlowRuleSpec {
             rule_id: String::from("fdai-ql/llm-prompt-injection"),
@@ -402,7 +451,11 @@ fn collect_sources_slice(
     out
 }
 
-fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
+fn collect_sources(
+    edb: &CodeEdb,
+    mad: &MadCatalog,
+    coverage_limits: &mut Vec<CoverageLimit>,
+) -> Vec<u32> {
     let mut out = if edb.nodes.len() < 8_192 {
         collect_sources_slice(edb, mad, &edb.nodes)
     } else {
@@ -418,9 +471,13 @@ fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
             for chunk in edb.nodes.chunks(chunk_size) {
                 handles.push(scope.spawn(move || collect_sources_slice(edb, mad, chunk)));
             }
-            for h in handles {
-                if let Ok(part) = h.join() {
-                    combined.extend(part);
+            for (w_idx, h) in handles.into_iter().enumerate() {
+                match h.join() {
+                    Ok(part) => combined.extend(part),
+                    Err(_) => coverage_limits.push(CoverageLimit::new(
+                        "engine.worker_panic",
+                        format!("source-collector worker #{w_idx} panicked"),
+                    )),
                 }
             }
         });
@@ -435,6 +492,9 @@ fn collect_all_sinks_slice<'a>(
     edb: &CodeEdb,
     mad: &MadCatalog,
     allowed_kinds: &std::collections::BTreeMap<&str, &'a str>,
+    regexp_shadowed: bool,
+    router_shadowed: bool,
+    dict_shadowed: bool,
     nodes: &[analyzer_edb::EdbNode],
 ) -> std::collections::BTreeMap<&'a str, Vec<u32>> {
     let mut by_kind: std::collections::BTreeMap<&'a str, Vec<u32>> = std::collections::BTreeMap::new();
@@ -447,20 +507,16 @@ fn collect_all_sinks_slice<'a>(
         let snip = edb.sym(node.code_snippet);
         let rtype = edb.sym(node.type_name);
         mad.for_each_matching_sink_kind(name, qual, snip, |kind| {
-            // Language & Receiver-Scoped MaD v4 Precision Guards (`Apex Core 5.0`):
-            // - `RegExp.exec(...)` is regex matching, NEVER OS command/code injection!
-            // - Framework internal dispatch (`app.fetch(req)` / `router.fetch(req)`) is NEVER SSRF!
-            // - Python/TS `dict.update()` is NOT Java `JdbcTemplate.update()` SQLi
+            // Language & Type-Proven MaD v5.5 Precision Guards (`R2A-10` + `R3-06`):
+            // Exempt `.exec(...)` ONLY when positively proven `builtin.RegExp` in JS/TS AND
+            // `RegExp` is NOT shadowed by any user-defined class/function/binding in the repo!
             if kind == "command-injection" || kind == "code-injection" {
                 let name_low = name.to_ascii_lowercase();
-                let qual_low = qual.to_ascii_lowercase();
                 let short_name = name_low.rsplit(['.', ':']).next().unwrap_or(&name_low);
                 if short_name == "exec"
-                    && (rtype == "builtin.RegExp"
-                        || qual_low.contains("regexp.")
-                        || qual_low.contains("regex.")
-                        || qual_low.contains("_re.")
-                        || qual_low.contains("pattern."))
+                    && node.language == Language::TypeScript
+                    && rtype == "builtin.RegExp"
+                    && !regexp_shadowed
                 {
                     return;
                 }
@@ -470,6 +526,7 @@ fn collect_all_sinks_slice<'a>(
                 let qual_low = qual.to_ascii_lowercase();
                 let short_name = name_low.rsplit(['.', ':']).next().unwrap_or(&name_low);
                 if short_name == "fetch"
+                    && !router_shadowed
                     && (rtype == "framework.AppRouter"
                         || qual_low == "app.fetch"
                         || qual_low == "router.fetch"
@@ -481,6 +538,7 @@ fn collect_all_sinks_slice<'a>(
                     return;
                 }
             }
+            let _ = dict_shadowed;
             if kind == "sql-injection" {
                 let name_low = name.to_ascii_lowercase();
                 let qual_low = qual.to_ascii_lowercase();
@@ -528,14 +586,26 @@ fn collect_all_sinks_single_pass<'a>(
     edb: &CodeEdb,
     mad: &MadCatalog,
     rules: &'a [FlowRuleSpec],
+    coverage_limits: &mut Vec<CoverageLimit>,
 ) -> std::collections::BTreeMap<&'a str, Vec<u32>> {
     let mut allowed_kinds: std::collections::BTreeMap<&str, &'a str> =
         std::collections::BTreeMap::new();
     for r in rules {
         allowed_kinds.entry(r.mad_sink_kind.as_str()).or_insert(r.mad_sink_kind.as_str());
     }
+    let regexp_shadowed = crate::causal_scm::is_benign_receiver_shadowed(edb, "builtin.RegExp");
+    let router_shadowed = crate::causal_scm::is_benign_receiver_shadowed(edb, "framework.AppRouter");
+    let dict_shadowed = crate::causal_scm::is_benign_receiver_shadowed(edb, "python.dict");
     let mut by_kind: std::collections::BTreeMap<&'a str, Vec<u32>> = if edb.nodes.len() < 8_192 {
-        collect_all_sinks_slice(edb, mad, &allowed_kinds, &edb.nodes)
+        collect_all_sinks_slice(
+            edb,
+            mad,
+            &allowed_kinds,
+            regexp_shadowed,
+            router_shadowed,
+            dict_shadowed,
+            &edb.nodes,
+        )
     } else {
         let workers = std::env::var("FDAI_SCAN_WORKERS")
             .ok()
@@ -550,14 +620,28 @@ fn collect_all_sinks_single_pass<'a>(
             let mut handles = Vec::with_capacity(workers);
             for chunk in edb.nodes.chunks(chunk_size) {
                 handles.push(scope.spawn(move || {
-                    collect_all_sinks_slice(edb, mad, allowed_ref, chunk)
+                    collect_all_sinks_slice(
+                        edb,
+                        mad,
+                        allowed_ref,
+                        regexp_shadowed,
+                        router_shadowed,
+                        dict_shadowed,
+                        chunk,
+                    )
                 }));
             }
-            for h in handles {
-                if let Ok(part) = h.join() {
-                    for (k, v) in part {
-                        merged.entry(k).or_default().extend(v);
+            for (w_idx, h) in handles.into_iter().enumerate() {
+                match h.join() {
+                    Ok(part) => {
+                        for (k, v) in part {
+                            merged.entry(k).or_default().extend(v);
+                        }
                     }
+                    Err(_) => coverage_limits.push(CoverageLimit::new(
+                        "engine.worker_panic",
+                        format!("sink-collector worker #{w_idx} panicked"),
+                    )),
                 }
             }
         });
@@ -664,16 +748,204 @@ fn is_secret_literal_rule(rule_id: &str) -> bool {
     )
 }
 
-fn is_secret_redactor_fn(edb: &CodeEdb, enclosing_fn: u32) -> bool {
-    let Some(enclosing) = edb.nodes.get(enclosing_fn as usize) else {
+/// Detects whether `snip` contains a concrete full-length credential token across ALL 23 secret
+/// rule families (`R2A-05` + `R3-05`: AWS/GitHub/AI/Slack/Google/HuggingFace/Databricks/NewRelic/
+/// Vault/Azure/AGE/Cosign/PGP/PEM/SIEM/Datadog/Qdrant/Pinecone/NPM/PyPI/GitLab/DB URIs/client_secret)
+/// so a `redact_*` function or `.test(`/`ghp_|` suffix can NEVER smuggle a real secret!
+fn has_full_length_secret_token(snip: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "AKIA",
+        "ASIA",
+        "ghp_",
+        "github_pat_",
+        "sk-proj-",
+        "sk-ant-",
+        "sk_live_",
+        "xoxb-",
+        "xoxp-",
+        "AIzaSy",
+        "hf_",
+        "dapi",
+        "NRAK-",
+        "hvs.",
+        "npm_",
+        "pypi-AgEI",
+        "glpat-",
+        "sq0atp-",
+        "sq0csp-",
+        "SG.",
+        "AGE-SECRET-KEY-1",
+        "AccountKey=",
+        "SharedAccessSignature",
+        "BEGIN PRIVATE KEY",
+        "BEGIN RSA PRIVATE KEY",
+        "BEGIN OPENSSH PRIVATE KEY",
+        "BEGIN EC PRIVATE KEY",
+        "BEGIN DSA PRIVATE KEY",
+        "BEGIN PGP PRIVATE KEY",
+        "BEGIN COSIGN PRIVATE KEY",
+    ];
+    for pat in PREFIXES {
+        if let Some(pos) = snip.find(pat) {
+            if pat.starts_with("BEGIN ") || *pat == "SharedAccessSignature" {
+                return true;
+            }
+            let after = &snip[pos + pat.len()..];
+            let token_chars = after
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'/' | b'=' | b'.'))
+                .count();
+            if token_chars >= 10 {
+                return true;
+            }
+        }
+    }
+    let low = snip.to_ascii_lowercase();
+    for scheme in ["postgres://", "postgresql://", "mysql://", "mongodb://", "mongodb+srv://", "redis://"] {
+        if let Some(pos) = low.find(scheme) {
+            let rest = &low[pos + scheme.len()..];
+            if let Some(at_pos) = rest.find('@') {
+                if rest[..at_pos].contains(':') {
+                    return true;
+                }
+            }
+        }
+    }
+    for assign_key in [
+        "sig=",
+        "splunk_hec_token",
+        "dd_api_key",
+        "datadog_api_key",
+        "qdrant_api_key",
+        "pinecone_api_key",
+        "client_secret",
+        "jwt_secret",
+        "vault_token",
+    ] {
+        if let Some(pos) = low.find(assign_key) {
+            let after = &low[pos + assign_key.len()..];
+            if let Some(q_pos) = after.find(['"', '\'']) {
+                let val_rest = &after[q_pos + 1..];
+                let val_len = val_rest.find(['"', '\'']).unwrap_or(0);
+                if val_len >= 12 {
+                    return true;
+                }
+            } else if assign_key == "sig=" {
+                let token_chars = after
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'%' | b'+' | b'/' | b'=' | b'-' | b'_'))
+                    .count();
+                if token_chars >= 16 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Checks whether the specific extracted secret token inside `eff_snip` (NOT surrounding variable
+/// names like `example_key = "AKIA9Z8Y7X6W5V4U3T2S"`) is a documentation placeholder (`R2A-05`).
+fn is_placeholder_secret_token_value(eff_snip: &str) -> bool {
+    const SECRET_MARKERS: &[&str] = &[
+        "sk-ant-api03-",
+        "sk-proj-",
+        "AKIA",
+        "ghp_",
+        "github_pat_",
+        "sk_live_",
+        "BEGIN RSA PRIVATE KEY",
+        "BEGIN PRIVATE KEY",
+    ];
+    let mut found_any = false;
+    for m in SECRET_MARKERS {
+        if let Some(pos) = eff_snip.find(m) {
+            found_any = true;
+            let rest = &eff_snip[pos..];
+            let end = rest
+                .find(['"', '\'', '\n', ';', ')', '}', ']'])
+                .unwrap_or(rest.len());
+            let tok_low = rest[..end].to_ascii_lowercase();
+            let is_placeholder = tok_low.contains("example")
+                || tok_low.contains("placeholder")
+                || tok_low.contains("redacted")
+                || tok_low.contains("changeme")
+                || tok_low.contains("your_key")
+                || tok_low.contains("dummy");
+            if !is_placeholder {
+                // At least one non-placeholder real secret token exists -> NEVER suppress!
+                return false;
+            }
+        }
+    }
+    found_any
+}
+
+/// Checks whether EVERY quoted string literal inside `eff` is a short prefix/pattern (`<= 16` chars),
+/// proving a genuine prefix table like `let prefixes = ["accountkey=", "client_secret=", "ghp_", "AKIA"];`
+/// rather than a full-length credential literal smuggled inside `redact_cfg()` (`R4-03`).
+fn all_quoted_literals_are_short_prefixes(eff: &str) -> bool {
+    let bytes = eff.as_bytes();
+    let mut i = 0_usize;
+    let mut saw_lit = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' {
+            let q = b;
+            let start = i + 1;
+            i += 1;
+            while i < bytes.len() && bytes[i] != q {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+            }
+            if i < bytes.len() {
+                saw_lit = true;
+                if i.saturating_sub(start) > 16 {
+                    return false;
+                }
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    saw_lit
+}
+
+/// Project Aegis Core 9.5 (`R2A-05` + `R3-05` + `R4-03`): NEVER drop ANY of the 23 secret rules
+/// via `re.sub(...)` containing long literals (e.g., `wallet_key`, `acme_dns_api_token`, `_authToken=`,
+/// `ClearTextPassword`, `helm_secret_password`)! Exempt ONLY genuine short prefix/pattern tables
+/// (`<= 16` chars per quoted literal AND zero full-length secret tokens).
+fn is_verified_secret_redactor_op(edb: &CodeEdb, node: &analyzer_edb::EdbNode) -> bool {
+    let Some(enclosing) = edb.nodes.get(node.enclosing_fn as usize) else {
         return false;
     };
     let fn_low = edb.sym(enclosing.name).to_ascii_lowercase();
-    fn_low.contains("redact")
+    let is_redactor_name = fn_low.contains("redact")
         || fn_low.contains("mask_secret")
         || fn_low.contains("mask_token")
         || fn_low.contains("scrub_secret")
-        || fn_low.contains("sanitize_secret")
+        || fn_low.contains("sanitize_secret");
+    if !is_redactor_name {
+        return false;
+    }
+    let raw = edb.sym(node.code_snippet);
+    let deobf = crate::deobfuscate_normalize::deobfuscate_code_snippet(raw);
+    let eff = if deobf.was_obfuscated {
+        deobf.normalized.as_str()
+    } else {
+        raw
+    };
+    if has_full_length_secret_token(eff) {
+        return false;
+    }
+    let sn_low = eff.to_ascii_lowercase();
+    (sn_low.contains("prefixes") || sn_low.contains("patterns"))
+        && sn_low.contains('[')
+        && all_quoted_literals_are_short_prefixes(eff)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -688,11 +960,14 @@ fn push_structural_finding(
     findings: &mut Vec<AnalyzerFinding>,
 ) {
     let is_secret = is_secret_literal_rule(rule_id);
-    if is_secret && is_secret_redactor_fn(edb, node.enclosing_fn) {
+    if is_secret && is_verified_secret_redactor_op(edb, node) {
         return;
     }
     let line_no = node.span.start_line.max(1);
-    let loc_key = format!("loc:{rule_id}|{}|{line_no}", node.span.file_id.0);
+    let col_no = node.span.start_col.max(1);
+    // Include column span (`R2A-15`) so distinct vulnerabilities on the same line or minified JS
+    // (`k1 = "AKIA..."; k2 = "ghp_..."`) are NEVER silently collapsed!
+    let loc_key = format!("loc:{rule_id}|{}|{line_no}|{col_no}", node.span.file_id.0);
     if !seen_ids.insert(loc_key) {
         return;
     }
@@ -724,6 +999,8 @@ fn push_structural_finding(
             fix_summary: String::new(),
             fix_example: String::new(),
             hot_meta: FindingHotMeta::default(),
+            causal_scm: CausalScmReceipt::default(),
+            chokepoint_id: String::new(),
         });
     }
 }
@@ -782,7 +1059,7 @@ pub fn analyze_edb_with_rules_and_fdql(
     let mut total_cache_hits = 0_usize;
     let mut total_cache_misses = 0_usize;
 
-    let sources = collect_sources(edb, mad);
+    let sources = collect_sources(edb, mad, &mut coverage_limits);
     let neutral_barriers: Vec<u32> = edb
         .nodes
         .iter()
@@ -792,12 +1069,13 @@ pub fn analyze_edb_with_rules_and_fdql(
         })
         .map(|n| n.id)
         .collect();
+    let mut vetoed_findings: Vec<VetoedFindingRecord> = Vec::new();
 
     // 1. Interprocedural DataFlow / TaintTracking rules (Single-Pass Sink Index -> Stage 1 -> IFDS -> SMT Veto)
     let sinks_by_kind = if sources.is_empty() {
         std::collections::BTreeMap::new()
     } else {
-        collect_all_sinks_single_pass(edb, mad, rules)
+        collect_all_sinks_single_pass(edb, mad, rules, &mut coverage_limits)
     };
     for rule in rules {
         let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) else {
@@ -826,8 +1104,21 @@ pub fn analyze_edb_with_rules_and_fdql(
 
         for path in res.paths {
             let chain_ids: Vec<u32> = path.steps.iter().map(|s| s.node_id).collect();
-            if let SmtVerdict::Unsat { .. } = is_node_chain_feasible(edb, &chain_ids) {
+            if let SmtVerdict::Unsat { reason } = is_node_chain_feasible(edb, &chain_ids) {
                 vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
+                if let Some(sn) = edb.nodes.get(path.sink_node as usize) {
+                    if vetoed_findings.len() < 256 {
+                        vetoed_findings.push(VetoedFindingRecord {
+                            finding_id: format!("fdai:{}", &sha256_hex(path.path_id.as_bytes())[..16]),
+                            rule_id: rule.rule_id.clone(),
+                            cwe_id: rule.cwe_id.clone(),
+                            file: edb.sym(sn.span.file_id).to_owned(),
+                            line: sn.span.start_line.max(1),
+                            veto_stage: String::from("smt_dead_branch"),
+                            reason,
+                        });
+                    }
+                }
                 continue;
             }
             let Some(sink_n) = edb.nodes.get(path.sink_node as usize) else {
@@ -882,6 +1173,8 @@ pub fn analyze_edb_with_rules_and_fdql(
                     fix_summary: String::new(),
                     fix_example: String::new(),
                     hot_meta: FindingHotMeta::default(),
+                    causal_scm: CausalScmReceipt::default(),
+                    chokepoint_id: String::new(),
                 });
             }
         }
@@ -940,6 +1233,8 @@ pub fn analyze_edb_with_rules_and_fdql(
                 fix_summary: String::new(),
                 fix_example: String::new(),
                 hot_meta: FindingHotMeta::default(),
+                causal_scm: CausalScmReceipt::default(),
+                chokepoint_id: String::new(),
             });
         }
     }
@@ -955,7 +1250,8 @@ pub fn analyze_edb_with_rules_and_fdql(
     let mut fn_has_exists_check: BTreeSet<u32> = BTreeSet::new();
     let mut fn_has_build_rs_ctx: BTreeSet<u32> = BTreeSet::new();
     let mut fn_has_safe_spel_ctx: BTreeSet<u32> = BTreeSet::new();
-    let mut fn_sanitizer_presence: BTreeSet<u32> = BTreeSet::new();
+    let mut fn_sanitizer_domains: std::collections::BTreeMap<u32, BTreeSet<String>> =
+        std::collections::BTreeMap::new();
     let mut fn_node_counts: std::collections::BTreeMap<u32, usize> =
         std::collections::BTreeMap::new();
     for n in &edb.nodes {
@@ -963,7 +1259,10 @@ pub fn analyze_edb_with_rules_and_fdql(
             *fn_node_counts.entry(n.enclosing_fn).or_insert(0) += 1;
         }
         if !n.sanitizer_domains.is_empty() && n.enclosing_fn != 0 {
-            fn_sanitizer_presence.insert(n.enclosing_fn);
+            let entry = fn_sanitizer_domains.entry(n.enclosing_fn).or_default();
+            for &dom in &n.sanitizer_domains {
+                entry.insert(edb.sym(dom).to_owned());
+            }
         }
         let snip = edb.sym(n.code_snippet);
         if snip.contains("setSecure(true)") || snip.contains("setsecure(true)") {
@@ -1023,33 +1322,66 @@ pub fn analyze_edb_with_rules_and_fdql(
         fn_has_build_rs_ctx: &fn_has_build_rs_ctx,
         fn_has_safe_spel_ctx: &fn_has_safe_spel_ctx,
     };
-    let (scoped_findings, scoped_vetoes) = run_structural_eval_scoped(&eval_ctx);
+    let (scoped_findings, scoped_vetoes, worker_limits) = run_structural_eval_scoped(&eval_ctx);
+    for wl in worker_limits {
+        if !coverage_limits.contains(&wl) {
+            coverage_limits.push(wl);
+        }
+    }
     vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(scoped_vetoes);
     for f in scoped_findings {
-        let loc_key = format!("loc:{}|{}|{}", f.rule_id, f.file, f.line);
+        let loc_key = format!("loc:{}|{}|{}|{}", f.rule_id, f.file, f.line, f.col);
         if seen_ids.insert(loc_key) && seen_ids.insert(f.finding_id.clone()) {
             findings.push(f);
         }
     }
 
-    // 5. CFG Auth-Dominance check (CWE-306): state-mutating admin/delete route missing authentication guard
+    // 5. CFG Auth-Dominance check (CWE-306): state-mutating route missing authentication guard
+    // Project Aegis Core 8.0 (`WB-09`): semantic mutating-HTTP / destructive-sink dominance,
+    // NEVER relying solely on a closed 4-name function list!
+    let mut fn_has_mutating_sink: BTreeSet<u32> = BTreeSet::new();
+    for node in &edb.nodes {
+        let sn = edb.sym(node.code_snippet);
+        let sn_low = sn.to_ascii_lowercase();
+        let is_mutating_route_or_sink = sn_low.contains("@app.delete(")
+            || sn_low.contains("@app.put(")
+            || sn_low.contains("@app.patch(")
+            || sn_low.contains("@router.delete(")
+            || sn_low.contains("@router.put(")
+            || sn_low.contains("@deletemapping")
+            || sn_low.contains("@putmapping")
+            || sn_low.contains("app.delete(")
+            || sn_low.contains("router.delete(")
+            || sn_low.contains("delete from ")
+            || sn_low.contains("drop table ")
+            || sn_low.contains("alter user ")
+            || sn_low.contains("grant all ")
+            || sn_low.contains("os.remove(")
+            || sn_low.contains("shutil.rmtree(")
+            || sn_low.contains("fs::remove_file(")
+            || sn_low.contains("fs::remove_dir_all(");
+        if is_mutating_route_or_sink {
+            fn_has_mutating_sink.insert(node.enclosing_fn);
+        }
+    }
     for fm in &edb.functions {
         if !fm.is_route_entry || fm.has_auth_guard {
             continue;
         }
         let fn_name_lower = edb.sym(fm.bare_name).to_ascii_lowercase();
-        let is_privileged_route = fn_name_lower.contains("delete_user")
+        let is_privileged_name = fn_name_lower.contains("delete_user")
             || fn_name_lower.contains("admin_")
             || fn_name_lower.contains("grant_role")
             || fn_name_lower.contains("drop_table");
-        if is_privileged_route {
+        let is_semantic_mutating_route = fn_has_mutating_sink.contains(&fm.fn_node_id);
+        if is_privileged_name || is_semantic_mutating_route {
             if let Some(fn_node) = edb.nodes.get(fm.fn_node_id as usize) {
                 push_structural_finding(
                     edb,
                     fn_node,
                     "fdai-ql/missing-auth-route",
                     "CWE-306",
-                    "Privileged route handler missing authentication/authorization guard",
+                    "Privileged or state-mutating route handler missing authentication/authorization guard",
                     "error",
                     &mut seen_ids,
                     &mut findings,
@@ -1092,7 +1424,13 @@ pub fn analyze_edb_with_rules_and_fdql(
 
     // 7. Compiled Declarative FDQL / Semgrep-Compatible YAML Rules (external `--rules` + built-in)
     if !extra_fdql_rules.is_empty() {
-        for fm in evaluate_fdql_ruleset(edb, extra_fdql_rules) {
+        let (fdql_hits, fdql_limits) = evaluate_fdql_ruleset_with_limits(edb, extra_fdql_rules);
+        for fl in fdql_limits {
+            if !coverage_limits.contains(&fl) {
+                coverage_limits.push(fl);
+            }
+        }
+        for fm in fdql_hits {
             if let Some(target_node) = edb.nodes.get(fm.node_id as usize) {
                 push_structural_finding(
                     edb,
@@ -1114,6 +1452,8 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // 8. Live WCOJ Leapfrog Triejoin Relational Cross-Check scoped strictly to Kotlin/PHP/Ruby/Swift nodes
+    // Project Aegis Core 9.0 (`R2A-14`): filter `san_nodes` strictly by each rule's `sanitizer_context`
+    // AND exclude spoofed no-op sanitizers via `is_spoofed_noop_sanitizer_node`!
     let new_lang_sources: Vec<u32> = sources
         .iter()
         .copied()
@@ -1127,18 +1467,6 @@ pub fn analyze_edb_with_rules_and_fdql(
         })
         .collect();
     if !new_lang_sources.is_empty() {
-        let san_nodes: Vec<u32> = edb
-            .nodes
-            .iter()
-            .filter(|n| {
-                !n.sanitizer_domains.is_empty()
-                    && matches!(
-                        n.language,
-                        Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
-                    )
-            })
-            .map(|n| n.id)
-            .collect();
         for rule in rules {
             if let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) {
                 let new_lang_sinks: Vec<u32> = sinks
@@ -1156,13 +1484,40 @@ pub fn analyze_edb_with_rules_and_fdql(
                 if new_lang_sinks.is_empty() {
                     continue;
                 }
-                for hit in eval_wcoj_relational_taint(
+                let rule_san_sym = edb.interner.get(&rule.sanitizer_context);
+                let san_nodes: Vec<u32> = if let Some(rsym) = rule_san_sym {
+                    edb.nodes
+                        .iter()
+                        .filter(|n| {
+                            n.sanitizer_domains.contains(&rsym)
+                                && matches!(
+                                    n.language,
+                                    Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+                                )
+                                && !analyzer_datalog_ifds::ifds::is_spoofed_noop_sanitizer_node(
+                                    edb,
+                                    n,
+                                    &rule.sanitizer_context,
+                                )
+                        })
+                        .map(|n| n.id)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let (wcoj_hits, wcoj_limits) = eval_wcoj_relational_taint_with_limits(
                     edb,
                     &new_lang_sources,
                     &new_lang_sinks,
                     &san_nodes,
                     budget,
-                ) {
+                );
+                for wl in wcoj_limits {
+                    if !coverage_limits.contains(&wl) {
+                        coverage_limits.push(wl);
+                    }
+                }
+                for hit in wcoj_hits {
                     if let Some(sink_node) = edb.nodes.get(hit.sink_node_id as usize) {
                         push_structural_finding(
                             edb,
@@ -1180,11 +1535,67 @@ pub fn analyze_edb_with_rules_and_fdql(
         }
     }
 
-    for f in &mut findings {
-        enrich_finding_compliance_with_edb(f, edb, &fn_sanitizer_presence, &fn_node_counts);
+    // Pure-Rust generic semantic & interprocedural 25-CWE security pass
+    for (nid, rule_id, cwe_id, title, severity) in
+        crate::rust_sast_security::evaluate_rust_sast_security(edb)
+    {
+        if let Some(node) = edb.nodes.get(nid as usize) {
+            push_structural_finding(
+                edb,
+                node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
     }
-    let hot_refs: Vec<&FindingHotMeta> = findings.iter().map(|f| &f.hot_meta).collect();
-    let hot_summary = summarize_report_hot(&hot_refs);
+
+    // 9. Project Logos Core 6.0: HOT × Structural Causality (`Code-SCM` + Bipolar `1/sqrt(k)` + Counterfactual Veto + Global Chokepoints)
+    let mut loc_hit_counts: std::collections::BTreeMap<(String, u32), usize> =
+        std::collections::BTreeMap::new();
+    for f in &findings {
+        *loc_hit_counts.entry((f.file.clone(), f.line)).or_insert(0) += 1;
+    }
+    for f in &mut findings {
+        let same_loc_hits = loc_hit_counts
+            .get(&(f.file.clone(), f.line))
+            .copied()
+            .unwrap_or(1);
+        enrich_finding_compliance_with_edb(
+            f,
+            edb,
+            &fn_sanitizer_domains,
+            &fn_node_counts,
+            same_loc_hits,
+        );
+    }
+
+    // Counterfactual SpuriousConfounded Veto: suppress findings mathematically proven confounded (`PN == 0.0`)
+    // AND preserve identity-level audit records in `vetoed_findings` (`Project Aegis Core 8.5` / Fable-5.2).
+    let before_causal_veto = findings.len();
+    for f in &findings {
+        if f.causal_scm.verdict == CausalVerdict::SpuriousConfounded && vetoed_findings.len() < 256 {
+            vetoed_findings.push(VetoedFindingRecord {
+                finding_id: f.finding_id.clone(),
+                rule_id: f.rule_id.clone(),
+                cwe_id: f.cwe_id.clone(),
+                file: f.file.clone(),
+                line: f.line,
+                veto_stage: String::from("causal_scm_spurious_confounded"),
+                reason: format!(
+                    "PN={:.2}, unless_verdict={}, confounder_detected={}",
+                    f.causal_scm.probability_of_necessity,
+                    f.causal_scm.unless_verdict,
+                    f.causal_scm.confounder_detected
+                ),
+            });
+        }
+    }
+    findings.retain(|f| f.causal_scm.verdict != CausalVerdict::SpuriousConfounded);
+    let vetoed_by_causal_confounder_count = before_causal_veto.saturating_sub(findings.len());
 
     findings.sort_by(|a, b| {
         a.file
@@ -1203,24 +1614,69 @@ pub fn analyze_edb_with_rules_and_fdql(
                     .then_with(|| a.rule_id.cmp(&b.rule_id))
             })
     });
-    // Canonical `(file, line, rule_id)` deduplication + CWE-same-line consolidation across overlapping SRP engines (`RT-HN-10`)
-    findings.dedup_by(|a, b| {
-        a.file == b.file
-            && a.line == b.line
-            && (a.rule_id == b.rule_id
-                || (a.cwe_id == b.cwe_id
-                    && matches!(
-                        a.cwe_id.as_str(),
-                        "CWE-190"
-                            | "CWE-295"
-                            | "CWE-319"
-                            | "CWE-327"
-                            | "CWE-328"
-                            | "CWE-614"
-                            | "CWE-798"
-                            | "CWE-1004"
-                    )))
+    // Canonical `(file, line, rule_id)` deduplication with AST-containment awareness (`R2A-15`):
+    // - Collapses nested AST parent/child hits on the SAME expression (`var s = new ... { TypeNameHandling = ... }`)
+    // - Preserves distinct vulnerabilities on the SAME line or minified JS (`k1 = "AKIA..."; k2 = "ghp_..."`)!
+    findings.dedup_by(|b, a| {
+        if a.file != b.file || a.line != b.line {
+            return false;
+        }
+        let same_family = a.rule_id == b.rule_id
+            || (a.cwe_id == b.cwe_id
+                && matches!(
+                    a.cwe_id.as_str(),
+                    "CWE-190"
+                        | "CWE-295"
+                        | "CWE-319"
+                        | "CWE-327"
+                        | "CWE-328"
+                        | "CWE-614"
+                        | "CWE-798"
+                        | "CWE-1004"
+                ));
+        if !same_family {
+            return false;
+        }
+        if a.col == b.col {
+            return true;
+        }
+        let sa = a.steps.last().map_or("", |s| s.snippet.as_str());
+        let sb = b.steps.last().map_or("", |s| s.snippet.as_str());
+        !sa.is_empty()
+            && !sb.is_empty()
+            && sa != "***REDACTED_SECRET_LITERAL***"
+            && sb != "***REDACTED_SECRET_LITERAL***"
+            && (sa.contains(sb) || sb.contains(sa))
     });
+
+    // Global Causal Chokepoint Minimal Cut-Set Root-Cause Compression (`Project Logos Core 6.0`)
+    let causal_chokepoints = compute_global_causal_chokepoints(edb, &mut findings);
+    // Security Ontology Compound Attack-Chain Synthesis & `is_a × unless` Lateral Prevention Gaps (`Project Nous Core 7.0`)
+    let ontology_projection = synthesize_ontology_security_projection(&mut findings);
+    if ontology_projection.chains_truncated {
+        coverage_limits.push(CoverageLimit::new(
+            "ontology.compound_chains_truncated",
+            format!(
+                "compound attack chain synthesis reached cap (emitted={}, omitted={})",
+                ontology_projection.compound_attack_chains.len(),
+                ontology_projection.omitted_chains_count
+            ),
+        ));
+    }
+    if ontology_projection.member_tagging_truncated {
+        coverage_limits.push(CoverageLimit::new(
+            "ontology.chain_member_tagging_truncated",
+            "multi-hop chain member tagging capped at 4 findings per CWE (fail-closed audit)",
+        ));
+    }
+    let hot_refs: Vec<&FindingHotMeta> = findings.iter().map(|f| &f.hot_meta).collect();
+    let mut hot_summary = summarize_report_hot(&hot_refs);
+    hot_summary.spurious_confounded_count = vetoed_by_causal_confounder_count;
+    hot_summary.chokepoint_count = causal_chokepoints.total_chokepoints;
+    hot_summary.chokepoint_compression_ratio = causal_chokepoints.compression_ratio;
+    hot_summary.ontology_cwe_coverage_pct = ontology_projection.distillation_stats.unless_coverage_pct;
+    hot_summary.compound_attack_chains_count = ontology_projection.compound_attack_chains.len();
+    hot_summary.lateral_prevention_gaps_count = ontology_projection.lateral_prevention_gaps.len();
 
     let stage1_pruned_avg_pct = if prune_pcts.is_empty() {
         0.0
@@ -1236,7 +1692,11 @@ pub fn analyze_edb_with_rules_and_fdql(
         total_functions: edb.functions.len(),
         findings,
         suppressed_findings: Vec::new(),
+        vetoed_findings,
         hot_summary,
+        causal_chokepoints,
+        ontology_projection,
+        vetoed_by_causal_confounder_count,
         vetoed_by_smt_count,
         stage1_pruned_avg_pct,
         summary_cache_hits: total_cache_hits,
@@ -1259,11 +1719,14 @@ struct StructuralEvalCtx<'a> {
     fn_has_safe_spel_ctx: &'a BTreeSet<u32>,
 }
 
-fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFinding>, usize) {
+fn run_structural_eval_scoped(
+    ctx: &StructuralEvalCtx<'_>,
+) -> (Vec<AnalyzerFinding>, usize, Vec<CoverageLimit>) {
     const SCOPED_NODE_THRESHOLD: usize = 4_096;
     const DEFAULT_SCOPED_WORKERS: usize = 12;
     if ctx.edb.nodes.len() < SCOPED_NODE_THRESHOLD {
-        return evaluate_structural_node_slice(ctx, &ctx.edb.nodes);
+        let (f, v) = evaluate_structural_node_slice(ctx, &ctx.edb.nodes);
+        return (f, v, Vec::new());
     }
     let workers = std::env::var("FDAI_SCAN_WORKERS")
         .ok()
@@ -1272,14 +1735,19 @@ fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFindi
         .clamp(2, 16);
     let chunk_size = ctx.edb.nodes.len().div_ceil(workers).max(1);
     let mut batches: Vec<(Vec<AnalyzerFinding>, usize)> = Vec::with_capacity(workers);
+    let mut worker_limits: Vec<CoverageLimit> = Vec::new();
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
         for chunk in ctx.edb.nodes.chunks(chunk_size) {
             handles.push(scope.spawn(move || evaluate_structural_node_slice(ctx, chunk)));
         }
-        for h in handles {
-            if let Ok(res) = h.join() {
-                batches.push(res);
+        for (w_idx, h) in handles.into_iter().enumerate() {
+            match h.join() {
+                Ok(res) => batches.push(res),
+                Err(_) => worker_limits.push(CoverageLimit::new(
+                    "engine.worker_panic",
+                    format!("structural-eval worker #{w_idx} panicked"),
+                )),
             }
         }
     });
@@ -1289,7 +1757,7 @@ fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFindi
         total_vetoes = total_vetoes.saturating_add(cv);
         out_findings.extend(cf);
     }
-    (out_findings, total_vetoes)
+    (out_findings, total_vetoes, worker_limits)
 }
 
 /// Precision self-inspection guard (`RT-ML-04`): skips ONLY exact analyzer rule-metadata
@@ -1330,24 +1798,11 @@ fn alloc_expr_has_true_mul(after_malloc_open_paren: &str) -> bool {
     false
 }
 
-fn is_analyzer_self_meta_call(edb: &CodeEdb, node: &analyzer_edb::EdbNode, snip: &str) -> bool {
-    if node.language != Language::Rust {
-        return false;
-    }
-    if snip.contains("::new(\"fdai-ql/")
-        || snip.contains("FdqlRule {")
-        || snip.contains("SourceUnit {")
-        || snip.starts_with("String::from(\"")
-    {
-        return true;
-    }
-    let fn_name = edb
-        .nodes
-        .get(node.enclosing_fn as usize)
-        .map_or("", |n| edb.sym(n.name));
-    fn_name == "propose_single_line_fix"
-        || fn_name == "run_dx_verify_benchmark"
-        || fn_name == "measure_local_semgrep"
+/// Project Aegis Core 9.0 (`R2A-11`): Zero path-based self-inspection backdoor!
+/// NEVER exempts arbitrary files by path substring (`crates/analyzer-rules/`) and NEVER skips any
+/// snippet containing secrets, TLS bypasses, unsafe/transmute, or dangerous sinks.
+fn is_analyzer_self_meta_call(_edb: &CodeEdb, _node: &analyzer_edb::EdbNode, _snip: &str) -> bool {
+    false
 }
 
 fn structural_trigger_automaton() -> &'static crate::ac_prefilter::DomainAutomaton {
@@ -1397,12 +1852,54 @@ fn evaluate_structural_node_slice(
     let mut vetoed_by_smt_count = 0_usize;
 
     for node in nodes {
-        let snip = edb.sym(node.code_snippet);
-        // Zero-allocation Aho-Corasick single-pass prefilter (`RT-SG-08` & `RT-SG-15`).
-        if snip.len() < 3 || trigger_ac.scan_mask(snip) == 0 {
+        let raw_snip = edb.sym(node.code_snippet);
+        // Project Aegis Core 8.0 (`WB-03`): CVE-2021-42574 BiDi / Zero-Width Trojan Source check
+        // runs BEFORE any ASCII pre-filter so non-ASCII stealth attacks can NEVER bypass!
+        if !raw_snip.is_ascii() {
+            if let Some(ts) = crate::deobfuscate_normalize::detect_trojan_source(raw_snip) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    ts.rule_id,
+                    ts.cwe_id,
+                    ts.title,
+                    "error",
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+        }
+        // Project Aegis Core 9.0 (`WB-05`, `WB-11`, `R2A-12`): Single canonical normalized snippet!
+        // Rebind `snip = eff_snip` so ALL 44 SRP engines, `combined_args`, `div-by-zero`, and
+        // structural checks automatically inspect the de-obfuscated canonical representation!
+        let deobf = crate::deobfuscate_normalize::deobfuscate_code_snippet(raw_snip);
+        let eff_snip = if deobf.was_obfuscated {
+            deobf.normalized.as_str()
+        } else {
+            raw_snip
+        };
+        let snip = eff_snip;
+        if let Some((rid, cwe, title)) = crate::deobfuscate_normalize::detect_dynamic_evasion_sink(
+            raw_snip,
+            &deobf.normalized,
+            &deobf,
+        ) {
+            push_structural_finding(
+                edb,
+                node,
+                rid,
+                cwe,
+                title,
+                "error",
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+        // Zero-allocation Aho-Corasick single-pass prefilter (`RT-SG-08`, `RT-SG-15`, `WB-05`).
+        if eff_snip.len() < 3 || trigger_ac.scan_mask(eff_snip) == 0 {
             continue;
         }
-        if is_analyzer_self_meta_call(edb, node, snip) {
+        if is_analyzer_self_meta_call(edb, node, eff_snip) {
             continue;
         }
         // Fast skip for trivial non-structural node kinds when no zero-div candidates exist.
@@ -1479,6 +1976,8 @@ fn evaluate_structural_node_slice(
                                 fix_summary: String::new(),
                                 fix_example: String::new(),
                                 hot_meta: FindingHotMeta::default(),
+                                causal_scm: CausalScmReceipt::default(),
+                                chokepoint_id: String::new(),
                             });
                         }
                     }
@@ -1487,8 +1986,12 @@ fn evaluate_structural_node_slice(
         }
 
         // Skip lowercase heap allocation on Var/Expr nodes that have none of the target tokens.
+        // Project Aegis Core 8.5 (Fable-5.2 closure): NEVER apply raw `snip` token-gate skip to
+        // de-obfuscated nodes (`!deobf.was_obfuscated`) so folded literals (`"AK"+"IA..."`, `"ev"+"al"`)
+        // ALWAYS flow through to every structural & SRP engine!
         if matches!(node.kind, NodeKind::Var | NodeKind::Expr)
-            && !snip.contains("==")
+            && !deobf.was_obfuscated
+            && !eff_snip.contains("==")
             && !snip.contains("__all__")
             && !snip.contains("TLS_REJECT")
             && !snip.contains("tls_reject")
@@ -1830,20 +2333,10 @@ fn evaluate_structural_node_slice(
         {
             continue;
         }
-        let lower = snip.to_ascii_lowercase();
-
-        // Skip analyzer/matcher self-inspection predicates (`lower.contains("...")`, `compact_low.contains("...")`, etc.)
-        if (lower.contains(".contains(\"")
-            || lower.contains(".starts_with(\"")
-            || lower.contains(".ends_with(\""))
-            && (lower.contains("lower.")
-                || lower.contains("compact_low.")
-                || lower.contains("compact_t.")
-                || lower.contains("trim_low.")
-                || lower.contains("snip."))
-        {
-            continue;
-        }
+        let lower = eff_snip.to_ascii_lowercase();
+        // Project Aegis Core 9.0 (`R2A-09`): Removed generic Rust `is_predicate_expr` early-skip
+        // completely so `if flag.starts_with("sk_live_...")`, `if flag.contains("a") && client.danger_accept_invalid_certs(true)`,
+        // and `if flag.contains("https://api") && unsafe { std::mem::transmute... }` NEVER bypass!
 
         // TLS certificate verification disabled (CWE-295)
         if node.kind == NodeKind::CallSite
@@ -1879,6 +2372,8 @@ fn evaluate_structural_node_slice(
                         fix_summary: String::new(),
                         fix_example: String::new(),
                         hot_meta: FindingHotMeta::default(),
+                        causal_scm: CausalScmReceipt::default(),
+                        chokepoint_id: String::new(),
                     });
                 }
             }
@@ -1976,6 +2471,8 @@ fn evaluate_structural_node_slice(
                     fix_summary: String::new(),
                     fix_example: String::new(),
                     hot_meta: FindingHotMeta::default(),
+                    causal_scm: CausalScmReceipt::default(),
+                    chokepoint_id: String::new(),
                 });
             }
         }
@@ -2717,22 +3214,23 @@ fn evaluate_structural_node_slice(
             );
         }
 
-        // Wave-11: Native Hardcoded AI / Cloud Provider Secret Literals in Source (CWE-798, strictly masked)
-        let has_hardcoded_secret_prefix = (snip.contains("sk-ant-api03-")
-            || snip.contains("sk-proj-")
-            || snip.contains("AKIA")
-            || snip.contains("ghp_")
-            || snip.contains("github_pat_")
-            || snip.contains("sk_live_")
-            || snip.contains("BEGIN RSA PRIVATE KEY")
-            || snip.contains("BEGIN PRIVATE KEY"))
-            && !lower.contains("example")
-            && !lower.contains("redacted")
-            && !lower.contains("placeholder")
-            && !lower.contains("contains(")
-            && !lower.contains(".test(")
-            && !lower.contains("ghp_|")
-            && snip.len() >= 24;
+        // Wave-11 + Project Aegis Core 9.0 (`R2A-05` + `R3-05`): Native Hardcoded Secret Literals
+        // When `has_full_length_secret_token(eff_snip)` is true, NEVER suppress via `.test(` or `ghp_|`!
+        let has_concrete_secret = has_full_length_secret_token(eff_snip);
+        let has_hardcoded_secret_prefix = (eff_snip.contains("sk-ant-api03-")
+            || eff_snip.contains("sk-proj-")
+            || eff_snip.contains("AKIA")
+            || eff_snip.contains("ghp_")
+            || eff_snip.contains("github_pat_")
+            || eff_snip.contains("sk_live_")
+            || eff_snip.contains("BEGIN RSA PRIVATE KEY")
+            || eff_snip.contains("BEGIN PRIVATE KEY"))
+            && !is_placeholder_secret_token_value(eff_snip)
+            && (has_concrete_secret
+                || (!lower.contains(".test(")
+                    && !lower.contains("ghp_|")
+                    && !lower.contains("contains(")
+                    && eff_snip.len() >= 20));
         if has_hardcoded_secret_prefix {
             push_structural_finding(
                 edb,
@@ -2812,8 +3310,8 @@ fn evaluate_structural_node_slice(
         }
 
         // Wave-12 Modular SRP Security Engines: AI/LLM (10/10), OWASP API (10/10), Crypto/TLS, CIS Cloud/K8s IaC
-        // Single-pass 0-alloc 64-bit 44-Domain Aho-Corasick dispatch (`Apex Core 5.0`)
-        let srp_mask = srp_ac.scan_mask_dual(snip);
+        // Single-pass 0-alloc 64-bit 44-Domain Aho-Corasick dispatch (`Apex Core 5.0` + `Aegis Core 9.0` dual normalized)
+        let srp_mask = srp_ac.scan_mask_dual_with_normalized(raw_snip, &deobf.normalized);
         if srp_mask != 0 {
         if (srp_mask & crate::srp_dispatch::BIT_AI_LLM_SECURITY) != 0 {
             for hit in crate::ai_llm_security::evaluate_ai_llm_node(node, &lower, &compact_node_low) {

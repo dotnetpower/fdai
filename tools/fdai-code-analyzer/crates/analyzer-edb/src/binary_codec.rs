@@ -8,14 +8,88 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use crate::{CodeEdb, CoverageLimit, EdbEdge, EdbNode, EdgeKind, FunctionMeta, Language, NodeKind, SemanticTier, SourceSpan, SymId};
+use crate::{
+    sha256_hex, CodeEdb, CoverageLimit, EdbEdge, EdbNode, EdgeKind, FunctionMeta, Language,
+    NodeKind, SemanticTier, SourceSpan, SymId,
+};
 
-const MAGIC: &[u8; 8] = b"FDEB4\0\0\0";
+const MAGIC_V5: &[u8; 8] = b"FDEB5\0\0\0";
+const HEADER_V5_BYTES: usize = 76; // Magic(8) + PayloadLen(4) + SHA256-Hex(64)
 const MAX_DECODE_ITEMS: usize = 4_000_000;
 const MAX_DECODE_PAYLOAD_BYTES: usize = 16 * 1024 * 1024; // 16 MiB anti-DoS cap (`RT-SG-01`/`04`)
 const MIN_NODE_WIRE_BYTES: usize = 48;
 const MIN_EDGE_WIRE_BYTES: usize = 22;
 const MIN_FN_WIRE_BYTES: usize = 31;
+
+/// Constant-time byte-slice equality preventing timing side-channels on cryptographic MAC/SHA-256 verification.
+#[inline]
+fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Pure-Rust RFC 2104 HMAC-SHA256 returning 64 lowercase hex characters (zero external crates,
+/// `#![forbid(unsafe_code)]`, `Project Aegis Core 9.0` / `R2B-01`).
+#[must_use]
+pub fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
+    fn hex_to_32(hex: &str) -> [u8; 32] {
+        let mut out = [0_u8; 32];
+        let b = hex.as_bytes();
+        for (i, slot) in out.iter_mut().enumerate() {
+            let hi = b.get(i * 2).copied().unwrap_or(b'0');
+            let lo = b.get(i * 2 + 1).copied().unwrap_or(b'0');
+            let nibble = |c: u8| match c {
+                b'0'..=b'9' => c - b'0',
+                b'a'..=b'f' => c - b'a' + 10,
+                b'A'..=b'F' => c - b'A' + 10,
+                _ => 0,
+            };
+            *slot = (nibble(hi) << 4) | nibble(lo);
+        }
+        out
+    }
+
+    let mut key_block = [0_u8; 64];
+    if key.len() > 64 {
+        let kh = hex_to_32(&sha256_hex(key));
+        key_block[..32].copy_from_slice(&kh);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0_u8; 64];
+    let mut opad = [0_u8; 64];
+    for i in 0..64 {
+        ipad[i] = key_block[i] ^ 0x36;
+        opad[i] = key_block[i] ^ 0x5c;
+    }
+    let mut inner_in = Vec::with_capacity(64 + data.len());
+    inner_in.extend_from_slice(&ipad);
+    inner_in.extend_from_slice(data);
+    let inner_hash = hex_to_32(&sha256_hex(&inner_in));
+
+    let mut outer_in = Vec::with_capacity(96);
+    outer_in.extend_from_slice(&opad);
+    outer_in.extend_from_slice(&inner_hash);
+    sha256_hex(&outer_in)
+}
+
+fn compute_v5_integrity_hex(binding_tag: &str, payload: &[u8], hmac_key: Option<&[u8]>) -> String {
+    let mut preimage = Vec::with_capacity(6 + binding_tag.len() + 1 + payload.len());
+    preimage.extend_from_slice(b"fdeb5|");
+    preimage.extend_from_slice(binding_tag.as_bytes());
+    preimage.push(b'|');
+    preimage.extend_from_slice(payload);
+    match hmac_key {
+        Some(k) if !k.is_empty() => hmac_sha256_hex(k, &preimage),
+        _ => sha256_hex(&preimage),
+    }
+}
 
 /// Compile-time 256-entry IEEE 802.3 CRC32 lookup table (8x faster than bit-by-bit loop, `RT-SG-14`).
 const CRC32_TABLE: [u32; 256] = {
@@ -173,9 +247,25 @@ fn push_i64(out: &mut Vec<u8>, v: i64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
-/// Encodes a `CodeEdb` into compact binary `.fdeb` format with CRC32 integrity protection.
+/// Encodes a `CodeEdb` into compact binary `.fdeb5` format authenticated by keyed HMAC-SHA256
+/// bound to `binding_tag` (`Project Aegis Core 9.0` / `R2B-01`).
 #[must_use]
-pub fn encode_edb_binary(edb: &CodeEdb) -> Vec<u8> {
+pub fn encode_edb_binary_hmac(edb: &CodeEdb, binding_tag: &str, hmac_key: &[u8]) -> Vec<u8> {
+    encode_edb_binary_inner(edb, binding_tag, Some(hmac_key))
+}
+
+/// Encodes a `CodeEdb` into compact binary `.fdeb5` format cryptographically bound to `binding_tag`
+/// via SHA-256 integrity (`WB-06` anti-poisoning).
+#[must_use]
+pub fn encode_edb_binary_bound(edb: &CodeEdb, binding_tag: &str) -> Vec<u8> {
+    encode_edb_binary_inner(edb, binding_tag, None)
+}
+
+fn encode_edb_binary_inner(
+    edb: &CodeEdb,
+    binding_tag: &str,
+    hmac_key: Option<&[u8]>,
+) -> Vec<u8> {
     let mut payload = Vec::with_capacity(
         edb.nodes.len() * 48 + edb.edges.len() * 24 + edb.interner.len() * 16 + 256,
     );
@@ -257,13 +347,19 @@ pub fn encode_edb_binary(edb: &CodeEdb) -> Vec<u8> {
         push_str(&mut payload, &cl.detail);
     }
 
-    let crc = crc32_ieee(&payload);
-    let mut out = Vec::with_capacity(16 + payload.len());
-    out.extend_from_slice(MAGIC);
+    let mac_hex = compute_v5_integrity_hex(binding_tag, &payload, hmac_key);
+    let mut out = Vec::with_capacity(HEADER_V5_BYTES + payload.len());
+    out.extend_from_slice(MAGIC_V5);
     push_u32(&mut out, u32::try_from(payload.len()).unwrap_or(u32::MAX));
-    push_u32(&mut out, crc);
+    out.extend_from_slice(mac_hex.as_bytes());
     out.extend_from_slice(&payload);
     out
+}
+
+/// Encodes `edb` into a compact binary `.fdeb5` buffer protected by SHA-256 cryptographic integrity.
+#[must_use]
+pub fn encode_edb_binary(edb: &CodeEdb) -> Vec<u8> {
+    encode_edb_binary_bound(edb, "")
 }
 
 struct Cursor<'a> {
@@ -319,7 +415,8 @@ impl<'a> Cursor<'a> {
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             let id = self.read_u32()?;
-            if id >= max_sym && max_sym > 0 {
+            // Strict SymId bounds check even when `max_sym == 0` (`R2B-10`)!
+            if id >= max_sym {
                 return None;
             }
             out.push(SymId(id));
@@ -340,20 +437,46 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Decodes a compact binary `.fdeb` buffer with strict magic, exact frame length, CRC32,
-/// remaining-byte anti-OOM pre-allocation guards, monotonic node IDs, and full SymId/node bounds validation.
+/// Decodes a compact binary `.fdeb5` buffer authenticated by keyed HMAC-SHA256 bound to
+/// `expected_binding_tag` (`Project Aegis Core 9.0` / `R2B-01`).
 #[must_use]
-pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
-    if bytes.len() < 16 || &bytes[0..8] != MAGIC {
+pub fn decode_edb_binary_hmac(
+    bytes: &[u8],
+    expected_binding_tag: &str,
+    hmac_key: &[u8],
+) -> Option<CodeEdb> {
+    decode_edb_binary_inner(bytes, expected_binding_tag, Some(hmac_key))
+}
+
+/// Decodes a compact binary `.fdeb5` buffer bound to `expected_binding_tag` with strict magic,
+/// exact frame length, constant-time SHA-256 cryptographic integrity (`WB-06`), anti-OOM bounds,
+/// monotonic node IDs, and full SymId/node bounds validation.
+#[must_use]
+pub fn decode_edb_binary_bound(bytes: &[u8], expected_binding_tag: &str) -> Option<CodeEdb> {
+    decode_edb_binary_inner(bytes, expected_binding_tag, None)
+}
+
+fn decode_edb_binary_inner(
+    bytes: &[u8],
+    expected_binding_tag: &str,
+    hmac_key: Option<&[u8]>,
+) -> Option<CodeEdb> {
+    if bytes.len() < HEADER_V5_BYTES || &bytes[0..8] != MAGIC_V5 {
         return None;
     }
     let payload_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-    if payload_len > MAX_DECODE_PAYLOAD_BYTES || bytes.len() != 16_usize.saturating_add(payload_len) {
+    if payload_len > MAX_DECODE_PAYLOAD_BYTES
+        || bytes.len() != HEADER_V5_BYTES.saturating_add(payload_len)
+    {
         return None;
     }
-    let expected_crc = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
-    let payload = bytes.get(16..16_usize.checked_add(payload_len)?)?;
-    if payload.len() != payload_len || crc32_ieee(payload) != expected_crc {
+    let header_sig = bytes.get(12..HEADER_V5_BYTES)?;
+    let payload = bytes.get(HEADER_V5_BYTES..HEADER_V5_BYTES.checked_add(payload_len)?)?;
+    if payload.len() != payload_len {
+        return None;
+    }
+    let expected_sig = compute_v5_integrity_hex(expected_binding_tag, payload, hmac_key);
+    if !constant_time_eq_bytes(header_sig, expected_sig.as_bytes()) {
         return None;
     }
 
@@ -409,20 +532,20 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
         };
         let const_str = if cur.read_u8()? != 0 {
             let cs = cur.read_u32()?;
-            if max_sym > 0 && cs >= max_sym {
+            if cs >= max_sym {
                 return None;
             }
             Some(SymId(cs))
         } else {
             None
         };
-        if max_sym > 0
-            && (name.0 >= max_sym
-                || qual_name.0 >= max_sym
-                || type_name.0 >= max_sym
-                || file_id.0 >= max_sym
-                || code_snippet.0 >= max_sym
-                || field_key.0 >= max_sym)
+        // Strict SymId bounds check even when `max_sym == 0` (`R2B-10`)!
+        if name.0 >= max_sym
+            || qual_name.0 >= max_sym
+            || type_name.0 >= max_sym
+            || file_id.0 >= max_sym
+            || code_snippet.0 >= max_sym
+            || field_key.0 >= max_sym
         {
             return None;
         }
@@ -468,7 +591,7 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
         let field_key = SymId(cur.read_u32()?);
         let call_site_id = cur.read_u32()?;
         let sanitizer_domain = SymId(cur.read_u32()?);
-        if max_sym > 0 && (field_key.0 >= max_sym || sanitizer_domain.0 >= max_sym) {
+        if field_key.0 >= max_sym || sanitizer_domain.0 >= max_sym {
             return None;
         }
         edb.edges.push(EdbEdge {
@@ -496,9 +619,7 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
         let qual_name = SymId(cur.read_u32()?);
         let bare_name = SymId(cur.read_u32()?);
         let file_id = SymId(cur.read_u32()?);
-        if max_sym > 0
-            && (qual_name.0 >= max_sym || bare_name.0 >= max_sym || file_id.0 >= max_sym)
-        {
+        if qual_name.0 >= max_sym || bare_name.0 >= max_sym || file_id.0 >= max_sym {
             return None;
         }
         let body_digest = cur.read_str()?.to_owned();
@@ -540,6 +661,12 @@ pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
     }
 
     Some(edb)
+}
+
+/// Decodes a compact binary `.fdeb5` buffer with empty binding tag (`SHA-256` verified).
+#[must_use]
+pub fn decode_edb_binary(bytes: &[u8]) -> Option<CodeEdb> {
+    decode_edb_binary_bound(bytes, "")
 }
 
 #[cfg(test)]
@@ -592,15 +719,15 @@ mod tests {
         // NIST standard IEEE CRC32 test vector
         assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
 
-        // 1. OOM pre-allocation bomb: valid CRC32 but node_count = 3_999_999 in a 16-byte payload!
+        // 1. OOM pre-allocation bomb: valid SHA-256 header but node_count = 3_999_999 in an 8-byte payload!
         let mut evil_payload = Vec::new();
         push_u32(&mut evil_payload, 0); // sym_count = 0
         push_u32(&mut evil_payload, 3_999_999); // absurd node_count
-        let crc = crc32_ieee(&evil_payload);
+        let mac = compute_v5_integrity_hex("", &evil_payload, None);
         let mut frame = Vec::new();
-        frame.extend_from_slice(MAGIC);
+        frame.extend_from_slice(MAGIC_V5);
         push_u32(&mut frame, u32::try_from(evil_payload.len()).unwrap_or(0));
-        push_u32(&mut frame, crc);
+        frame.extend_from_slice(mac.as_bytes());
         frame.extend_from_slice(&evil_payload);
         assert!(decode_edb_binary(&frame).is_none());
 
@@ -609,5 +736,10 @@ mod tests {
         let mut smuggled = encode_edb_binary(&edb);
         smuggled.extend_from_slice(b"SMUGGLED");
         assert!(decode_edb_binary(&smuggled).is_none());
+
+        // 3. Binding tag mismatch (cache poisoning across files) MUST be rejected (`WB-06`).
+        let bound = encode_edb_binary_bound(&edb, "file-sha-A");
+        assert!(decode_edb_binary_bound(&bound, "file-sha-A").is_some());
+        assert!(decode_edb_binary_bound(&bound, "file-sha-B").is_none());
     }
 }

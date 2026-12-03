@@ -11,7 +11,10 @@ pub mod roaring;
 pub mod schema;
 pub mod spill;
 
-pub use binary_codec::{crc32_ieee, decode_edb_binary, encode_edb_binary};
+pub use binary_codec::{
+    crc32_ieee, decode_edb_binary, decode_edb_binary_bound, decode_edb_binary_hmac,
+    encode_edb_binary, encode_edb_binary_bound, encode_edb_binary_hmac, hmac_sha256_hex,
+};
 pub use budget::{
     current_process_rss_bytes, AnalysisBudget, BudgetGuard, BudgetViolation, CoverageLimit,
 };

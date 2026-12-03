@@ -30,6 +30,15 @@ pub struct VerifiedPatch {
     pub patched_line: String,
     pub reparse_verified: bool,
     pub rescan_eliminated: bool,
+    /// Project Logos Core 6.0: `do(patch)` counterfactually severs target vulnerability (`PN: 1 -> 0`).
+    #[serde(default)]
+    pub causal_cut_verified: bool,
+    /// Project Logos Core 6.0: `do(patch)` introduces 0 new regressions & preserves clean AST.
+    #[serde(default)]
+    pub non_interference_verified: bool,
+    /// Chokepoint ID severed by this patch (when linked to a root-cause chokepoint).
+    #[serde(default)]
+    pub chokepoint_id: String,
     pub applied: bool,
 }
 
@@ -42,188 +51,272 @@ pub struct AutoFixReport {
     pub patches: Vec<VerifiedPatch>,
 }
 
-/// Proposes a deterministic, syntax-preserving remediation for a single vulnerable line.
+/// Splits `line` into `(code_part, trailing_comment)` respecting single/double quotes and backslash
+/// parity so Auto-Fix NEVER mutates trailing comments like `# verify=False` (`Project Aegis Core 9.0` / `R2B-04`).
+fn split_code_and_trailing_comment(line: &str) -> (&str, &str) {
+    let bytes = line.as_bytes();
+    let mut in_sq = false;
+    let mut in_dq = false;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let unescaped = {
+            let mut bs = 0_usize;
+            let mut p = i;
+            while p > 0 && bytes[p - 1] == b'\\' {
+                bs += 1;
+                p -= 1;
+            }
+            (bs & 1) == 0
+        };
+        if b == b'\'' && !in_dq && unescaped {
+            in_sq = !in_sq;
+        } else if b == b'"' && !in_sq && unescaped {
+            in_dq = !in_dq;
+        } else if !in_sq
+            && !in_dq
+            && (b == b'#' || (i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'/'))
+        {
+            return (&line[..i], &line[i..]);
+        }
+        i += 1;
+    }
+    (line, "")
+}
+
+/// Architecture-accurate `O_NOFOLLOW` constant (`R2B-02`: x86_64=0o400_000, aarch64/arm/ppc=0o100_000, macOS/BSD=0x0100).
+#[cfg(unix)]
+const fn platform_o_nofollow() -> i32 {
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
+    ))]
+    {
+        0o100_000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
+    ))]
+    {
+        0o400_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x0100
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
+
+/// Proposes a deterministic, syntax-preserving, comment-safe, rule-gated remediation for a single
+/// vulnerable line (`Project Aegis Core 9.0` / `R2B-04`).
 #[must_use]
 pub fn propose_single_line_fix(rule_id: &str, line: &str) -> Option<String> {
     let trimmed = line.trim_start();
     if trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with("/*") {
         return None;
     }
-    if line.contains("yaml.load(") && !line.contains("SafeLoader") {
-        return Some(line.replace("yaml.load(", "yaml.safe_load("));
+    let (code, comment) = split_code_and_trailing_comment(line);
+    let r = rule_id.to_ascii_lowercase();
+    let allow_rule = |keys: &[&str]| r.is_empty() || keys.iter().any(|k| r.contains(k));
+    let finish = |new_code: String| -> Option<String> {
+        let combined = format!("{new_code}{comment}");
+        if combined == line {
+            None
+        } else {
+            Some(combined)
+        }
+    };
+
+    if allow_rule(&["yaml", "deser", "deserialize"]) && code.contains("yaml.load(") && !code.contains("SafeLoader") {
+        return finish(code.replace("yaml.load(", "yaml.safe_load("));
     }
-    if line.contains("sslmode=disable") {
-        return Some(line.replace("sslmode=disable", "sslmode=verify-full"));
+    if allow_rule(&["ssl", "tls", "postgres", "db-"]) && code.contains("sslmode=disable") {
+        return finish(code.replace("sslmode=disable", "sslmode=verify-full"));
     }
-    if line.contains("verify=False") {
-        return Some(line.replace("verify=False", "verify=True"));
+    if allow_rule(&["tls", "ssl", "cert", "verify"]) && code.contains("verify=False") {
+        return finish(code.replace("verify=False", "verify=True"));
     }
-    if line.contains("rejectUnauthorized: false") {
-        return Some(line.replace("rejectUnauthorized: false", "rejectUnauthorized: true"));
+    if allow_rule(&["tls", "ssl", "cert", "reject"]) && code.contains("rejectUnauthorized: false") {
+        return finish(code.replace("rejectUnauthorized: false", "rejectUnauthorized: true"));
     }
-    if line.contains("shell=True") {
-        return Some(line.replace("shell=True", "shell=False"));
+    if allow_rule(&["command", "shell", "cmd", "exec"]) && code.contains("shell=True") {
+        return finish(code.replace("shell=True", "shell=False"));
     }
-    if line.contains("hashlib.md5(") {
-        return Some(line.replace("hashlib.md5(", "hashlib.sha256("));
+    if allow_rule(&["hash", "md5", "crypto"]) && code.contains("hashlib.md5(") {
+        return finish(code.replace("hashlib.md5(", "hashlib.sha256("));
     }
-    if line.contains("hashlib.sha1(") {
-        return Some(line.replace("hashlib.sha1(", "hashlib.sha256("));
+    if allow_rule(&["hash", "sha1", "crypto"]) && code.contains("hashlib.sha1(") {
+        return finish(code.replace("hashlib.sha1(", "hashlib.sha256("));
     }
-    if line.contains("seccompProfile: { type: Unconfined }") {
-        return Some(line.replace(
+    if allow_rule(&["seccomp", "k8s", "iac", "container"]) && code.contains("seccompProfile: { type: Unconfined }") {
+        return finish(code.replace(
             "seccompProfile: { type: Unconfined }",
             "seccompProfile: { type: RuntimeDefault }",
         ));
     }
-    if line.contains("NSAllowsArbitraryLoads: true") {
-        return Some(line.replace("NSAllowsArbitraryLoads: true", "NSAllowsArbitraryLoads: false"));
+    if allow_rule(&["ats", "tls", "mobile", "ios"]) && code.contains("NSAllowsArbitraryLoads: true") {
+        return finish(code.replace("NSAllowsArbitraryLoads: true", "NSAllowsArbitraryLoads: false"));
     }
-    if line.contains("protected-mode no") {
-        return Some(line.replace("protected-mode no", "protected-mode yes"));
+    if allow_rule(&["redis", "protected", "db-"]) && code.contains("protected-mode no") {
+        return finish(code.replace("protected-mode no", "protected-mode yes"));
     }
-    if line.contains("xpack.security.enabled: false") {
-        return Some(line.replace(
+    if allow_rule(&["elastic", "xpack", "db-"]) && code.contains("xpack.security.enabled: false") {
+        return finish(code.replace(
             "xpack.security.enabled: false",
             "xpack.security.enabled: true",
         ));
     }
-    if line.contains("allow_anonymous_access=True") {
-        return Some(line.replace("allow_anonymous_access=True", "allow_anonymous_access=False"));
+    if allow_rule(&["anon", "auth", "storage", "blob"]) && code.contains("allow_anonymous_access=True") {
+        return finish(code.replace("allow_anonymous_access=True", "allow_anonymous_access=False"));
     }
-    if line.contains("encrypt = false") {
-        return Some(line.replace("encrypt = false", "encrypt = true"));
+    if allow_rule(&["encrypt", "iac", "tf", "storage", "kms"]) && code.contains("encrypt = false") {
+        return finish(code.replace("encrypt = false", "encrypt = true"));
     }
-    if line.contains("InsecureSkipVerify: true") {
-        return Some(line.replace("InsecureSkipVerify: true", "InsecureSkipVerify: false"));
+    if allow_rule(&["tls", "ssl", "cert", "insecure"]) && code.contains("InsecureSkipVerify: true") {
+        return finish(code.replace("InsecureSkipVerify: true", "InsecureSkipVerify: false"));
     }
-    if line.contains("privileged: true") {
-        return Some(line.replace("privileged: true", "privileged: false"));
+    if allow_rule(&["priv", "k8s", "container", "iac"]) && code.contains("privileged: true") {
+        return finish(code.replace("privileged: true", "privileged: false"));
     }
-    if line.contains("runAsNonRoot: false") {
-        return Some(line.replace("runAsNonRoot: false", "runAsNonRoot: true"));
+    if allow_rule(&["root", "k8s", "container", "iac"]) && code.contains("runAsNonRoot: false") {
+        return finish(code.replace("runAsNonRoot: false", "runAsNonRoot: true"));
     }
-    if line.contains("failurePolicy: Ignore") {
-        return Some(line.replace("failurePolicy: Ignore", "failurePolicy: Fail"));
+    if allow_rule(&["webhook", "admission", "k8s", "iac"]) && code.contains("failurePolicy: Ignore") {
+        return finish(code.replace("failurePolicy: Ignore", "failurePolicy: Fail"));
     }
-    if line.contains("http_tokens = \"optional\"") {
-        return Some(line.replace("http_tokens = \"optional\"", "http_tokens = \"required\""));
+    if allow_rule(&["imds", "aws", "iac", "ec2"]) && code.contains("http_tokens = \"optional\"") {
+        return finish(code.replace("http_tokens = \"optional\"", "http_tokens = \"required\""));
     }
-    if line.contains("default_action = \"Allow\"") {
-        return Some(line.replace("default_action = \"Allow\"", "default_action = \"Deny\""));
+    if allow_rule(&["network", "acl", "firewall", "iac"]) && code.contains("default_action = \"Allow\"") {
+        return finish(code.replace("default_action = \"Allow\"", "default_action = \"Deny\""));
     }
-    if line.contains("private_cluster_enabled = false") {
-        return Some(line.replace("private_cluster_enabled = false", "private_cluster_enabled = true"));
+    if allow_rule(&["cluster", "aks", "eks", "k8s", "iac"]) && code.contains("private_cluster_enabled = false") {
+        return finish(code.replace("private_cluster_enabled = false", "private_cluster_enabled = true"));
     }
-    if line.contains("expand_entities=True") {
-        return Some(line.replace("expand_entities=True", "expand_entities=False"));
+    if allow_rule(&["xxe", "xml", "entity"]) && code.contains("expand_entities=True") {
+        return finish(code.replace("expand_entities=True", "expand_entities=False"));
     }
-    if line.contains("follow_symlinks_on_write=True") {
-        return Some(line.replace("follow_symlinks_on_write=True", "follow_symlinks_on_write=False"));
+    if allow_rule(&["symlink", "path", "file"]) && code.contains("follow_symlinks_on_write=True") {
+        return finish(code.replace("follow_symlinks_on_write=True", "follow_symlinks_on_write=False"));
     }
-    if line.contains("allow_null_origin: true") {
-        return Some(line.replace("allow_null_origin: true", "allow_null_origin: false"));
+    if allow_rule(&["cors", "origin"]) && code.contains("allow_null_origin: true") {
+        return finish(code.replace("allow_null_origin: true", "allow_null_origin: false"));
     }
-    if line.contains("max_recv_message_length=-1") {
-        return Some(line.replace("max_recv_message_length=-1", "max_recv_message_length=4194304"));
+    if allow_rule(&["grpc", "dos", "limit", "message"]) && code.contains("max_recv_message_length=-1") {
+        return finish(code.replace("max_recv_message_length=-1", "max_recv_message_length=4194304"));
     }
-    if line.contains("allow_any_host_header=True") {
-        return Some(line.replace("allow_any_host_header=True", "allow_any_host_header=False"));
+    if allow_rule(&["host", "header", "http"]) && code.contains("allow_any_host_header=True") {
+        return finish(code.replace("allow_any_host_header=True", "allow_any_host_header=False"));
     }
-    if line.contains("setAllowUniversalAccessFromFileURLs(true)") {
-        return Some(line.replace(
+    if allow_rule(&["webview", "file", "mobile", "android"]) && code.contains("setAllowUniversalAccessFromFileURLs(true)") {
+        return finish(code.replace(
             "setAllowUniversalAccessFromFileURLs(true)",
             "setAllowUniversalAccessFromFileURLs(false)",
         ));
     }
-    if line.contains("prod_sourcemap: true") {
-        return Some(line.replace("prod_sourcemap: true", "prod_sourcemap: false"));
+    if allow_rule(&["sourcemap", "frontend", "spa"]) && code.contains("prod_sourcemap: true") {
+        return finish(code.replace("prod_sourcemap: true", "prod_sourcemap: false"));
     }
-    if line.contains("createHash('md5')") || line.contains("createHash(\"md5\")") {
-        return Some(
-            line.replace("createHash('md5')", "createHash('sha256')")
+    if allow_rule(&["hash", "md5", "crypto"]) && (code.contains("createHash('md5')") || code.contains("createHash(\"md5\")")) {
+        return finish(
+            code.replace("createHash('md5')", "createHash('sha256')")
                 .replace("createHash(\"md5\")", "createHash(\"sha256\")"),
         );
     }
-    if line.contains("createHash('sha1')") || line.contains("createHash(\"sha1\")") {
-        return Some(
-            line.replace("createHash('sha1')", "createHash('sha256')")
+    if allow_rule(&["hash", "sha1", "crypto"]) && (code.contains("createHash('sha1')") || code.contains("createHash(\"sha1\")")) {
+        return finish(
+            code.replace("createHash('sha1')", "createHash('sha256')")
                 .replace("createHash(\"sha1\")", "createHash(\"sha256\")"),
         );
     }
-    if line.contains("yaml.unsafe_load(") {
-        return Some(line.replace("yaml.unsafe_load(", "yaml.safe_load("));
+    if allow_rule(&["yaml", "deser", "deserialize"]) && code.contains("yaml.unsafe_load(") {
+        return finish(code.replace("yaml.unsafe_load(", "yaml.safe_load("));
     }
-    if line.contains("pickle.loads(") {
-        return Some(line.replace("pickle.loads(", "json.loads("));
+    if allow_rule(&["pickle", "deser", "deserialize"]) && code.contains("pickle.loads(") {
+        return finish(code.replace("pickle.loads(", "json.loads("));
     }
-    if line.contains("md5.New()") {
-        return Some(line.replace("md5.New()", "sha256.New()"));
+    if allow_rule(&["hash", "md5", "crypto"]) && code.contains("md5.New()") {
+        return finish(code.replace("md5.New()", "sha256.New()"));
     }
-    if line.contains("sha1.New()") {
-        return Some(line.replace("sha1.New()", "sha256.New()"));
+    if allow_rule(&["hash", "sha1", "crypto"]) && code.contains("sha1.New()") {
+        return finish(code.replace("sha1.New()", "sha256.New()"));
     }
-    // Auto-Fix 3.0: Cloud/IaC, TLS, Cookie, Browser, Memory-Safety & Config remediations
-    if line.contains("rejectUnauthorized: false") {
-        return Some(line.replace("rejectUnauthorized: false", "rejectUnauthorized: true"));
+    if allow_rule(&["priv", "k8s", "container", "iac"]) && code.contains("allowPrivilegeEscalation: true") {
+        return finish(code.replace("allowPrivilegeEscalation: true", "allowPrivilegeEscalation: false"));
     }
-    if line.contains("InsecureSkipVerify: true") {
-        return Some(line.replace("InsecureSkipVerify: true", "InsecureSkipVerify: false"));
+    if allow_rule(&["hostnetwork", "k8s", "container", "iac"]) && code.contains("hostNetwork: true") {
+        return finish(code.replace("hostNetwork: true", "hostNetwork: false"));
     }
-    if line.contains("verify=False") {
-        return Some(line.replace("verify=False", "verify=True"));
+    if allow_rule(&["root", "user", "k8s", "iac"]) && code.contains("runAsUser: 0") {
+        return finish(code.replace("runAsUser: 0", "runAsUser: 10001"));
     }
-    if line.contains("privileged: true") {
-        return Some(line.replace("privileged: true", "privileged: false"));
+    if allow_rule(&["debug", "flask", "django", "framework"]) && code.contains("debug=True") {
+        return finish(code.replace("debug=True", "debug=False"));
     }
-    if line.contains("allowPrivilegeEscalation: true") {
-        return Some(line.replace("allowPrivilegeEscalation: true", "allowPrivilegeEscalation: false"));
+    if allow_rule(&["cookie", "httponly", "session"]) && code.contains("httpOnly: false") {
+        return finish(code.replace("httpOnly: false", "httpOnly: true"));
     }
-    if line.contains("hostNetwork: true") {
-        return Some(line.replace("hostNetwork: true", "hostNetwork: false"));
+    if allow_rule(&["cookie", "secure", "session"]) && code.contains("secure: false") {
+        return finish(code.replace("secure: false", "secure: true"));
     }
-    if line.contains("runAsUser: 0") {
-        return Some(line.replace("runAsUser: 0", "runAsUser: 10001"));
+    if allow_rule(&["xss", "innerhtml", "dom"]) && code.contains(".innerHTML =") {
+        return finish(code.replace(".innerHTML =", ".textContent ="));
     }
-    if line.contains("http_tokens = \"optional\"") {
-        return Some(line.replace("http_tokens = \"optional\"", "http_tokens = \"required\""));
+    // Parenthesized `[0, 1)` CSPRNG formula (`R2B-04`: avoids precedence & exact `1.0` OOB bugs!)
+    if code.contains("Math.random()") && (r.contains("rand") || r.contains("crypto") || r.contains("token")) {
+        return finish(code.replace(
+            "Math.random()",
+            "(crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000)",
+        ));
     }
-    if line.contains("encrypt = false") {
-        return Some(line.replace("encrypt = false", "encrypt = true"));
+    if allow_rule(&["postmessage", "origin", "spa", "client"]) && code.contains("postMessage(") {
+        if let Some(pos) = code.rfind(", \"*\"") {
+            let mut p = code.to_owned();
+            p.replace_range(pos..pos + 5, ", \"https://app.example.com\"");
+            return finish(p);
+        }
+        if let Some(pos) = code.rfind(",\"*\"") {
+            let mut p = code.to_owned();
+            p.replace_range(pos..pos + 4, ",\"https://app.example.com\"");
+            return finish(p);
+        }
     }
-    if line.contains("debug=True") {
-        return Some(line.replace("debug=True", "debug=False"));
+    if allow_rule(&["tabnabbing", "window", "open", "spa"]) && code.contains("window.open(") && code.contains("\"_blank\")") && !code.contains("noopener") {
+        return finish(code.replace("\"_blank\")", "\"_blank\", \"noopener,noreferrer\")"));
     }
-    if line.contains("httpOnly: false") {
-        return Some(line.replace("httpOnly: false", "httpOnly: true"));
-    }
-    if line.contains("secure: false") {
-        return Some(line.replace("secure: false", "secure: true"));
-    }
-    if line.contains(".innerHTML =") {
-        return Some(line.replace(".innerHTML =", ".textContent ="));
-    }
-    if line.contains("Math.random()") && (rule_id.contains("rand") || rule_id.contains("crypto") || rule_id.contains("token")) {
-        return Some(line.replace("Math.random()", "crypto.getRandomValues(new Uint32Array(1))[0] / 0xffffffff"));
-    }
-    if line.contains("postMessage(") && line.contains("\"*\"") {
-        return Some(line.replace("\"*\"", "\"https://app.example.com\""));
-    }
-    if line.contains("window.open(") && line.contains("\"_blank\")") && !line.contains("noopener") {
-        return Some(line.replace("\"_blank\")", "\"_blank\", \"noopener,noreferrer\")"));
-    }
-    if rule_id.contains("dangerously-set-innerhtml") && line.contains("__html:") && !line.contains("DOMPurify") {
-        if let Some(pos) = line.find("__html:") {
+    if r.contains("dangerously-set-innerhtml") && code.contains("__html:") && !code.contains("DOMPurify") {
+        if let Some(pos) = code.find("__html:") {
             let after = pos + "__html:".len();
-            if let Some(rel_end) = line[after..].find('}') {
-                let expr = line[after..after + rel_end].trim();
+            // Balanced brace scan so nested object expressions inside `__html:` are never corrupted (`R2B-04`)!
+            let rest = &code[after..];
+            let mut depth = 0_usize;
+            let mut rel_end = None;
+            for (idx, ch) in rest.char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        if depth == 0 {
+                            rel_end = Some(idx);
+                            break;
+                        }
+                        depth -= 1;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(re) = rel_end {
+                let expr = rest[..re].trim();
                 if !expr.is_empty() {
-                    let mut patched = line.to_owned();
+                    let mut patched = code.to_owned();
                     patched.replace_range(
-                        after..after + rel_end,
+                        after..after + re,
                         &format!(" DOMPurify.sanitize({expr}) "),
                     );
-                    return Some(patched);
+                    return finish(patched);
                 }
             }
         }
@@ -277,24 +370,233 @@ fn is_confined_non_symlink_under_root(root: &Path, rel: &str) -> Option<PathBuf>
     Some(canon_target)
 }
 
-/// Atomically writes `bytes` to a non-symlink sibling temporary file and renames over `target` (`RT-ML-17`).
-fn write_atomic_non_symlink(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Architecture-accurate `O_DIRECTORY` constant (`R4-05`: x86_64/riscv64=0o200_000, aarch64/arm/ppc=0o40_000, macOS/BSD=0x20000).
+#[cfg(unix)]
+const fn platform_o_directory() -> i32 {
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
+    ))]
+    {
+        0o40_000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
+    ))]
+    {
+        0o200_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x20000
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
+
+/// Pins every directory component from `root` to the parent directory of `rel` as open
+/// `O_DIRECTORY | O_NOFOLLOW` file descriptors (`#![forbid(unsafe_code)]`, `R3-10` + `R4-05`) so on Linux
+/// `/proc/self/fd/<parent_fd>/<name>` executes kernel `openat`/`renameat`-equivalent operations
+/// immune to intermediate directory-rename TOCTOU!
+#[cfg(target_os = "linux")]
+fn pin_parent_dir_fd_chain(root: &Path, rel: &str) -> std::io::Result<(Vec<fs::File>, String)> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::io::AsRawFd as _;
+
+    let rel_path = Path::new(rel);
+    if rel_path.is_absolute() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "absolute path rejected",
+        ));
+    }
+    let mut comps: Vec<String> = Vec::new();
+    for c in rel_path.components() {
+        match c {
+            Component::Normal(seg) => comps.push(seg.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "path traversal component rejected",
+                ));
+            }
+        }
+    }
+    let fname = comps.pop().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing filename")
+    })?;
+    let dir_flags = platform_o_directory() | platform_o_nofollow();
+    let mut pinned: Vec<fs::File> = Vec::with_capacity(comps.len() + 1);
+    let root_fd = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(dir_flags)
+        .open(root)?;
+    pinned.push(root_fd);
+    for seg in &comps {
+        let cur_fd = pinned.last().map_or(0, |f| f.as_raw_fd());
+        let step_path = PathBuf::from(format!("/proc/self/fd/{cur_fd}/{seg}"));
+        let next_fd = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(dir_flags)
+            .open(&step_path)?;
+        pinned.push(next_fd);
+    }
+    Ok((pinned, fname))
+}
+
+/// Atomically writes `bytes` using kernel-pinned directory FDs (`O_DIRECTORY | O_NOFOLLOW` +
+/// `/proc/self/fd/<dirfd>` on Linux — `R3-10`), `O_CREAT | O_EXCL | O_NOFOLLOW`, mode `0600` temp
+/// creation, `nlink == 1` hardlink rejection, and original permission preservation (`R2B-02`).
+fn write_atomic_non_symlink(
+    root: &Path,
+    rel: &str,
+    target: &Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TMP_NONCE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    let seq = TMP_NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_u128, |d| d.as_nanos());
+    let mut seed = Vec::with_capacity(96);
+    seed.extend_from_slice(format!("autofix|{}|{seq}|{nanos}|{rel}", std::process::id()).as_bytes());
+    #[cfg(unix)]
+    if let Ok(mut ur) = fs::File::open("/dev/urandom") {
+        let mut r = [0_u8; 16];
+        if ur.read_exact(&mut r).is_ok() {
+            seed.extend_from_slice(&r);
+        }
+    }
+    let nonce_hex = analyzer_edb::sha256_hex(&seed);
+
+    // On Linux, Fail-Closed strictly on FD-pinned directory chain (`R4-05`): NEVER fall through to
+    // unpinned path-based `open`/`rename` if `pin_parent_dir_fd_chain` fails (e.g., `ELOOP` on symlink swap)!
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+        use std::os::unix::io::AsRawFd as _;
+        let _ = target;
+        let (pinned_dirs, fname) = pin_parent_dir_fd_chain(root, rel)?;
+        let parent_fd = pinned_dirs
+            .last()
+            .map(|f| f.as_raw_fd())
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::PermissionDenied, "missing pinned parent fd"))?;
+        let proc_dir = PathBuf::from(format!("/proc/self/fd/{parent_fd}"));
+        let pinned_target = proc_dir.join(&fname);
+        let target_meta = fs::symlink_metadata(&pinned_target)?;
+        if target_meta.file_type().is_symlink() || !target_meta.is_file() || target_meta.nlink() > 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "refusing to patch symlink, non-regular, or hardlinked target",
+            ));
+        }
+        let orig_perms = target_meta.permissions();
+        let pinned_tmp = proc_dir.join(format!(".{fname}.fdai-{}", &nonce_hex[..16]));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(platform_o_nofollow());
+        let mut file = opts.open(&pinned_tmp)?;
+        if let Err(e) = file
+            .write_all(bytes)
+            .and_then(|()| file.set_permissions(orig_perms))
+            .and_then(|()| file.sync_all())
+        {
+            let _ = fs::remove_file(&pinned_tmp);
+            return Err(e);
+        }
+        drop(file);
+        if let Err(e) = fs::rename(&pinned_tmp, &pinned_target) {
+            let _ = fs::remove_file(&pinned_tmp);
+            return Err(e);
+        }
+        drop(pinned_dirs);
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+
+    let target_meta = fs::symlink_metadata(target)?;
+    if target_meta.file_type().is_symlink() || !target_meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing to patch symlink or non-regular target",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if target_meta.nlink() > 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "refusing to overwrite multi-hardlinked target file",
+            ));
+        }
+    }
+    let orig_perms = target_meta.permissions();
+
     let parent = target.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing parent directory")
     })?;
+    if fs::symlink_metadata(parent).map_or(true, |m| m.file_type().is_symlink() || !m.is_dir()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing to write under symlinked or non-directory parent",
+        ));
+    }
     let fname = target
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("patch");
-    let tmp_path = parent.join(format!(".{fname}.fdai-tmp-{}", std::process::id()));
-    if fs::symlink_metadata(&tmp_path).is_ok_and(|m| m.file_type().is_symlink()) {
+    let tmp_path = parent.join(format!(".{fname}.fdai-{}", &nonce_hex[..16]));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600).custom_flags(platform_o_nofollow());
+    }
+    let mut file = opts.open(&tmp_path)?;
+    if let Err(e) = file
+        .write_all(bytes)
+        .and_then(|()| file.set_permissions(orig_perms))
+        .and_then(|()| file.sync_all())
+    {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    drop(file);
+    let Some(rechecked) = is_confined_non_symlink_under_root(root, rel) else {
+        let _ = fs::remove_file(&tmp_path);
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "refusing to write to symlinked temp path",
+            "target confinement changed before rename (TOCTOU blocked)",
+        ));
+    };
+    if rechecked != target {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "target canonical path drifted before rename (TOCTOU blocked)",
         ));
     }
-    fs::write(&tmp_path, bytes)?;
-    fs::rename(&tmp_path, target)
+    if let Err(e) = fs::rename(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+    }
 }
 
 /// Scans `root`, generates candidate remediations, verifies every patch with both AST re-parse
@@ -373,13 +675,32 @@ pub fn generate_verified_autofixes_with_options(
         // Proof 1: Path-aware AST Re-Parse (supports `.tsx`/`.jsx` & C macro normalization)
         let reparse_verified = verify_reparse_clean(&patched_content, unit.language, &unit.path);
 
-        // Baseline single-file error count before patch
-        let base_unit = SourceUnit {
-            path: unit.path.clone(),
-            content: current_content.clone(),
-            language: unit.language,
-        };
-        let mut base_edb = extract_units_to_edb(&[base_unit]);
+        // Proof 2 (`R2B-04`): Full repository-context baseline & re-scan so cross-file findings
+        // (`route.py -> sink.py`) MUST actually appear in `base_rep` and disappear in `rescan_rep`,
+        // with strict set-difference verification of zero newly introduced findings!
+        let mut base_units: Vec<SourceUnit> = Vec::with_capacity(collected.units.len());
+        let mut rescan_units: Vec<SourceUnit> = Vec::with_capacity(collected.units.len());
+        for cu in &collected.units {
+            let cur_txt = applied_per_file
+                .get(&cu.path)
+                .cloned()
+                .unwrap_or_else(|| cu.content.clone());
+            base_units.push(SourceUnit {
+                path: cu.path.clone(),
+                content: cur_txt.clone(),
+                language: cu.language,
+            });
+            rescan_units.push(SourceUnit {
+                path: cu.path.clone(),
+                content: if cu.path == finding.file {
+                    patched_content.clone()
+                } else {
+                    cur_txt
+                },
+                language: cu.language,
+            });
+        }
+        let mut base_edb = extract_units_to_edb(&base_units);
         let _ = apply_alias_and_async_overlay(&mut base_edb);
         let mut b_cache = IncrementalSummaryCache::new();
         let base_rep = analyze_edb_with_rules(
@@ -390,13 +711,7 @@ pub fn generate_verified_autofixes_with_options(
             &mut b_cache,
         );
 
-        // Proof 2: Re-Scan Elimination + Zero New Errors (`no_new_errors`, RT-ML-05)
-        let rescan_unit = SourceUnit {
-            path: unit.path.clone(),
-            content: patched_content.clone(),
-            language: unit.language,
-        };
-        let mut rescan_edb = extract_units_to_edb(&[rescan_unit]);
+        let mut rescan_edb = extract_units_to_edb(&rescan_units);
         let _ = apply_alias_and_async_overlay(&mut rescan_edb);
         let mut r_cache = IncrementalSummaryCache::new();
         let rescan_rep = analyze_edb_with_rules(
@@ -406,24 +721,40 @@ pub fn generate_verified_autofixes_with_options(
             AnalysisBudget::default(),
             &mut r_cache,
         );
-        let still_present = rescan_rep
+        let base_keys: std::collections::BTreeSet<(String, String, u32)> = base_rep
             .findings
             .iter()
-            .any(|f| f.rule_id == finding.rule_id && f.line == finding.line);
-        let no_new_errors = rescan_rep.findings.len() < base_rep.findings.len()
-            || (base_rep.findings.is_empty() && rescan_rep.findings.is_empty());
-        let rescan_eliminated = !still_present && no_new_errors;
+            .map(|f| (f.rule_id.clone(), f.file.clone(), f.line))
+            .collect();
+        let rescan_keys: std::collections::BTreeSet<(String, String, u32)> = rescan_rep
+            .findings
+            .iter()
+            .map(|f| (f.rule_id.clone(), f.file.clone(), f.line))
+            .collect();
+        let target_key = (finding.rule_id.clone(), finding.file.clone(), finding.line);
+        let base_had_target = base_keys.contains(&target_key);
+        let still_present = rescan_keys.contains(&target_key);
+        let no_new_errors = rescan_keys.is_subset(&base_keys);
+        let rescan_eliminated = base_had_target && !still_present && no_new_errors;
+        let causal_cut_verified = reparse_verified && base_had_target && !still_present;
+        let non_interference_verified = reparse_verified && no_new_errors;
 
         let mut applied = false;
-        if apply_changes && reparse_verified && rescan_eliminated {
+        if apply_changes && reparse_verified && rescan_eliminated && non_interference_verified {
             if let Some(confined_target) = is_confined_non_symlink_under_root(root, &finding.file) {
-                if write_atomic_non_symlink(&confined_target, patched_content.as_bytes()).is_ok() {
+                if write_atomic_non_symlink(
+                    root,
+                    &finding.file,
+                    &confined_target,
+                    patched_content.as_bytes(),
+                )
+                .is_ok()
+                {
                     applied = true;
                     applied_per_file.insert(finding.file.clone(), patched_content);
                 }
             }
         }
-
         patches.push(VerifiedPatch {
             file: finding.file.clone(),
             line: finding.line,
@@ -432,6 +763,9 @@ pub fn generate_verified_autofixes_with_options(
             patched_line,
             reparse_verified,
             rescan_eliminated,
+            causal_cut_verified,
+            non_interference_verified,
+            chokepoint_id: finding.chokepoint_id.clone(),
             applied,
         });
     }
