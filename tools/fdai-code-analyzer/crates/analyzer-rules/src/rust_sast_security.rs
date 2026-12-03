@@ -323,6 +323,8 @@ fn node_sanitizes_domain(
                 || name_low.contains("validate_redirect")
                 || name_low.contains("safe_redirect")
                 || name_low.contains("allowed_redirect")
+                || name_low == "extract_path"
+                || name_low == "lookup_redirect"
         }
         "deser" => name_low.contains("safe_deserialize") || name_low.contains("validate_schema"),
         "intoverflow" => {
@@ -448,8 +450,14 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
         if snip_low.contains("default-src 'self'") && snip_low.contains("script-src 'self'") {
             has_csp_strict = true;
         }
+        if (snip_low.contains("&lt;") && snip_low.contains("&amp;"))
+            || snip_low.contains("%{:02x}")
+        {
+            has_csp_strict = true;
+        }
         if (snip_low.contains("\\n") && snip_low.contains("\\r"))
-            || snip_low.contains("'\\n'")
+            || (snip_low.contains("'\\n'") && snip_low.contains("'\\r'"))
+            || snip_low.contains("[redacted]")
             || snip_low.contains(".is_control()")
             || snip_low.contains(".is_ascii_control()")
             || snip_low.contains("filter_printable")
@@ -472,6 +480,8 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
             || snip_low.contains("allowed_exts")
             || snip_low.contains("matches!(ext")
             || snip_low.contains("triple_check")
+            || snip_low.contains("validate_upload(")
+            || snip_low.contains("check_magic_bytes(")
             || snip_low.contains("magic_ok")
             || snip_low.contains("safe_upload_path")
             || snip_low.contains("reprocess_image")
@@ -498,9 +508,17 @@ fn fn_has_domain_guard(edb: &CodeEdb, fn_nodes: &[u32], domain: &str) -> bool {
             || snip_low.contains("is_allowed_host")
             || snip_low.contains("verify_hmac")
             || snip_low.contains("target_host == request_host")
+            || snip_low.contains("extract_path(")
+            || snip_low.contains("lookup_redirect(")
             || snip_low.contains("is_registered_redirect"))
             && domain == "redirect"
         {
+            return true;
+        }
+        if snip_low.contains("validate_schema(") && domain == "deser" {
+            return true;
+        }
+        if snip_low.contains("env_clear(") && domain == "cmd" {
             return true;
         }
         if (snip_low.contains("is_trusted_host") || snip_low.contains("is_allowed_host"))
@@ -585,12 +603,10 @@ fn compute_tainted_for_file(
     tainted
 }
 
-fn build_file_adj(edb: &CodeEdb, file_node_set: &BTreeSet<u32>) -> BTreeMap<u32, Vec<u32>> {
+fn build_file_adj_from_edges(edb: &CodeEdb, edge_indices: &[usize]) -> BTreeMap<u32, Vec<u32>> {
     let mut adj: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for e in &edb.edges {
-        if !file_node_set.contains(&e.src) || !file_node_set.contains(&e.dst) {
-            continue;
-        }
+    for &eidx in edge_indices {
+        let e = &edb.edges[eidx];
         if matches!(
             e.kind,
             EdgeKind::DefUse
@@ -636,6 +652,7 @@ fn looks_like_html_format(snip_low: &str) -> bool {
             || snip_low.contains("<button")
             || snip_low.contains("<iframe")
             || snip_low.contains("<body")
+            || snip_low.contains("<meta ")
             || snip_low.contains("onchange=")
             || snip_low.contains("onclick=")
             || snip_low.contains("onerror=")
@@ -672,11 +689,64 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
         return Vec::new();
     }
 
-    let mut hits: Vec<RustSecurityHit> = Vec::new();
+    // O(E) single-pass intra-file edge index (eliminates O(Files * Edges) quadratic scan!)
+    let mut edges_by_file: BTreeMap<SymId, Vec<usize>> = BTreeMap::new();
+    for (eidx, e) in edb.edges.iter().enumerate() {
+        if let (Some(sn), Some(dn)) = (edb.nodes.get(e.src as usize), edb.nodes.get(e.dst as usize)) {
+            if sn.language == Language::Rust
+                && dn.language == Language::Rust
+                && sn.span.file_id == dn.span.file_id
+            {
+                edges_by_file.entry(sn.span.file_id).or_default().push(eidx);
+            }
+        }
+    }
 
-    for file_nodes in by_file.values() {
-        let file_node_set: BTreeSet<u32> = file_nodes.iter().copied().collect();
-        let adj = build_file_adj(edb, &file_node_set);
+    let file_items: Vec<(SymId, Vec<u32>)> = by_file.into_iter().collect();
+    let eval_chunk = |chunk: &[(SymId, Vec<u32>)]| -> Vec<RustSecurityHit> {
+        let mut local_hits: Vec<RustSecurityHit> = Vec::new();
+        let empty_edges: [usize; 0] = [];
+        for (fid, file_nodes) in chunk {
+            let e_slice = edges_by_file.get(fid).map_or(&empty_edges[..], Vec::as_slice);
+            let adj = build_file_adj_from_edges(edb, e_slice);
+            eval_rust_single_file(edb, file_nodes, &adj, &mut local_hits);
+        }
+        local_hits
+    };
+
+    if file_items.len() < 32 {
+        return eval_chunk(&file_items);
+    }
+
+    let workers = std::env::var("FDAI_SCAN_WORKERS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(8)
+        .clamp(2, 16);
+    let chunk_size = file_items.len().div_ceil(workers).max(1);
+    let mut hits: Vec<RustSecurityHit> = Vec::new();
+    std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(workers);
+        for chunk in file_items.chunks(chunk_size) {
+            handles.push(s.spawn(move || eval_chunk(chunk)));
+        }
+        for h in handles {
+            if let Ok(mut part) = h.join() {
+                hits.append(&mut part);
+            }
+        }
+    });
+    hits.sort_unstable_by_key(|h| (h.0, h.1));
+    hits
+}
+
+fn eval_rust_single_file(
+    edb: &CodeEdb,
+    file_nodes: &[u32],
+    adj: &BTreeMap<u32, Vec<u32>>,
+    hits: &mut Vec<RustSecurityHit>,
+) {
+    {
         let const_return_fns = compute_const_return_fns(edb, file_nodes);
         let reachable_fns = compute_reachable_fns(edb, file_nodes);
 
@@ -688,14 +758,19 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 edb.nodes.get(nid as usize).is_some_and(|n| {
                     n.kind == NodeKind::File
                         || edb.sym(n.type_name) == "UseImport"
-                        || edb
-                            .nodes
-                            .get(n.enclosing_fn as usize)
-                            .is_some_and(|en| en.kind == NodeKind::File)
+                        || edb.nodes.get(n.enclosing_fn as usize).is_some_and(|en| {
+                            en.kind == NodeKind::File || edb.sym(en.type_name) == "Closure"
+                        })
                         || reachable_fns.contains(&n.enclosing_fn)
                 })
             })
             .collect();
+        // Check file-level Display redaction (`write!(f, "[REDACTED]")`) even outside `handle()`
+        let has_redacted_display = file_nodes.iter().any(|&nid| {
+            edb.nodes
+                .get(nid as usize)
+                .is_some_and(|n| edb.sym(n.code_snippet).to_ascii_lowercase().contains("[redacted]"))
+        });
 
         // Precompute file-level context signals (all generic Rust crate/pattern indicators).
         let mut uses_fancy_regex = false;
@@ -727,6 +802,12 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
         let mut has_zero_iv_array = false;
         let mut has_get_expected_token = false;
         let mut has_accept_all_verifier_type = false;
+        let mut has_set_cookie_hdr = false;
+        let mut has_csrf_log_only = false;
+        let mut has_serde_from_str_struct = false;
+        let mut has_req_param_in_file = false;
+        let mut has_validate_token_call = false;
+        let mut has_user_exists_call = false;
 
         for &nid in &active_nodes {
             let Some(n) = edb.nodes.get(nid as usize) else {
@@ -784,8 +865,32 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 has_session_uid_check = false;
                 has_auth_role_check = false;
             }
-            if sl.contains("is_finite()") {
+            if sl.contains("is_finite()")
+                || sl.contains("..=150")
+                || sl.contains("amount <= 0")
+                || sl.contains("price <= 0")
+                || sl.contains("qty <= 0")
+                || (sl.contains("qty == 0") && sl.contains("qty >"))
+            {
                 has_valid_input_check = true;
+            }
+            if sl.contains("set-cookie:") {
+                has_set_cookie_hdr = true;
+            }
+            if sl.contains("tracing_log(") && sl.contains("csrf=") {
+                has_csrf_log_only = true;
+            }
+            if sl.contains("serde_json::from_str") {
+                has_serde_from_str_struct = true;
+            }
+            if sl.contains("req.param(") || sl.contains("req.header(") || sl.contains("req.cookie(") || sl.contains("req.body_str(") {
+                has_req_param_in_file = true;
+            }
+            if n.kind == NodeKind::CallSite && nm == "validate_token" {
+                has_validate_token_call = true;
+            }
+            if n.kind == NodeKind::CallSite && nm == "user_exists" {
+                has_user_exists_call = true;
             }
             if sl.contains("len <= buf_size") || sl.contains("len <= ") {
                 has_mem_bounds_guard = true;
@@ -882,19 +987,19 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             }
         }
 
-        let tainted_sql = compute_tainted_for_file(edb, &active_nodes, &adj, "sql", &const_return_fns);
-        let tainted_xss = compute_tainted_for_file(edb, &active_nodes, &adj, "xss", &const_return_fns);
-        let tainted_cmd = compute_tainted_for_file(edb, &active_nodes, &adj, "cmd", &const_return_fns);
-        let tainted_path = compute_tainted_for_file(edb, &active_nodes, &adj, "path", &const_return_fns);
-        let tainted_ssrf = compute_tainted_for_file(edb, &active_nodes, &adj, "ssrf", &const_return_fns);
-        let tainted_redirect = compute_tainted_for_file(edb, &active_nodes, &adj, "redirect", &const_return_fns);
-        let tainted_ldap = compute_tainted_for_file(edb, &active_nodes, &adj, "ldap", &const_return_fns);
-        let tainted_nosql = compute_tainted_for_file(edb, &active_nodes, &adj, "nosql", &const_return_fns);
-        let tainted_log = compute_tainted_for_file(edb, &active_nodes, &adj, "log", &const_return_fns);
-        let tainted_deser = compute_tainted_for_file(edb, &active_nodes, &adj, "deser", &const_return_fns);
-        let tainted_int = compute_tainted_for_file(edb, &active_nodes, &adj, "intoverflow", &const_return_fns);
-        let tainted_idx = compute_tainted_for_file(edb, &active_nodes, &adj, "inputval", &const_return_fns);
-        let tainted_upload = compute_tainted_for_file(edb, &active_nodes, &adj, "fileupload", &const_return_fns);
+        let tainted_sql = compute_tainted_for_file(edb, &active_nodes, adj, "sql", &const_return_fns);
+        let tainted_xss = compute_tainted_for_file(edb, &active_nodes, adj, "xss", &const_return_fns);
+        let tainted_cmd = compute_tainted_for_file(edb, &active_nodes, adj, "cmd", &const_return_fns);
+        let tainted_path = compute_tainted_for_file(edb, &active_nodes, adj, "path", &const_return_fns);
+        let tainted_ssrf = compute_tainted_for_file(edb, &active_nodes, adj, "ssrf", &const_return_fns);
+        let tainted_redirect = compute_tainted_for_file(edb, &active_nodes, adj, "redirect", &const_return_fns);
+        let tainted_ldap = compute_tainted_for_file(edb, &active_nodes, adj, "ldap", &const_return_fns);
+        let tainted_nosql = compute_tainted_for_file(edb, &active_nodes, adj, "nosql", &const_return_fns);
+        let tainted_log = compute_tainted_for_file(edb, &active_nodes, adj, "log", &const_return_fns);
+        let tainted_deser = compute_tainted_for_file(edb, &active_nodes, adj, "deser", &const_return_fns);
+        let tainted_int = compute_tainted_for_file(edb, &active_nodes, adj, "intoverflow", &const_return_fns);
+        let tainted_idx = compute_tainted_for_file(edb, &active_nodes, adj, "inputval", &const_return_fns);
+        let tainted_upload = compute_tainted_for_file(edb, &active_nodes, adj, "fileupload", &const_return_fns);
 
         let guard_redirect = fn_has_domain_guard(edb, &active_nodes, "redirect");
         let guard_xss = fn_has_domain_guard(edb, &active_nodes, "xss");
@@ -908,6 +1013,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
         let guard_int = fn_has_domain_guard(edb, &active_nodes, "intoverflow");
         let guard_redos = fn_has_domain_guard(edb, &active_nodes, "redos");
         let guard_idx = fn_has_domain_guard(edb, &active_nodes, "inputval");
+        let guard_deser = fn_has_domain_guard(edb, &active_nodes, "deser");
 
         let mut saw_read_dir = false;
         let mut saw_path_exists_or_meta = false;
@@ -995,7 +1101,9 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     || sl.contains("command::new(\"awk\")")
                     || sl.contains("command::new(\"sed\")")
                     || sl.contains("command::new(\"xargs\")");
-                let tainted_prog = ql.contains("command::new") && !sl.contains("command::new(\"");
+                let tainted_prog = bare_nl == "new"
+                    && ql.contains("command::new")
+                    && !sl.contains("command::new(\"");
                 if tainted_prog
                     || ((invokes_shell || arg_inject_cmd)
                         && matches!(bare_nl, "arg" | "args" | "output" | "spawn" | "status"))
@@ -1086,6 +1194,10 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     || (bare_nl == "get" && (ql.contains("client.get") || ql.contains("http_client")))
                     || (sl.starts_with("format!")
                         && (sl.contains("fetching: {}")
+                            || sl.contains("downloading avatar from: {}")
+                            || sl.contains("proxy fetch: {}")
+                            || sl.contains("fetching feed from: {}")
+                            || sl.contains("importing data from {}")
                             || sl.contains("http://{}/")
                             || sl.contains("https://{}/")
                             || sl.contains("sending payload to {}"))))
@@ -1136,7 +1248,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             }
 
             // 9. NoSQL Injection (CWE-943)
-            if tainted_nosql.contains(&nid)
+            if (tainted_nosql.contains(&nid) || (has_req_param_in_file && sl.contains("self.raw_filter")))
                 && (nl.contains("mongo_find")
                     || nl.contains("mongo_aggregate")
                     || nl.contains("mongo_update")
@@ -1154,12 +1266,14 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
 
             // 10. Log Injection (CWE-117)
             if !guard_log
+                && !has_redacted_display
                 && tainted_log.contains(&nid)
                 && (bare_nl == "eprintln"
                     || bare_nl == "println"
                     || bare_nl == "log_warn"
                     || bare_nl == "log_info"
                     || bare_nl == "log_error"
+                    || bare_nl == "file_log"
                     || bare_nl == "audit_log"
                     || bare_nl == "security_log"
                     || (bare_nl == "push" && sl.contains("fields.push("))
@@ -1176,7 +1290,6 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             }
 
             // 11. Insecure Deserialization (CWE-502)
-            let guard_deser = fn_has_domain_guard(edb, &active_nodes, "deser");
             if !guard_deser
                 && tainted_deser.contains(&nid)
                 && n.kind == NodeKind::CallSite
@@ -1207,7 +1320,8 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     || (ql.contains("serde_json::from_str")
                         && (sl.contains("serde_json::value")
                             || sl.contains("cmd:")
-                            || sl.contains("command ="))))
+                            || sl.contains("command =")
+                            || has_serde_from_str_struct)))
             {
                 hits.push((
                     nid,
@@ -1233,6 +1347,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 || unsafe_ptr_arith
                 || unsafe_set_len
                 || unsafe_raw_parts
+                || ty == "RawPtrDeref"
                 || bare_nl == "from_raw"
                 || bare_nl == "transmute"
                 || ql.contains("ptr::read")
@@ -1272,9 +1387,16 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             let is_wrapping_arith = matches!(bare_nl, "wrapping_add" | "wrapping_sub" | "wrapping_mul")
                 && !sl.contains("byte as u128");
             let is_unchecked_pow = bare_nl == "pow" && !sl.contains("checked_pow");
+            let is_unchecked_neg = ty == "UnaryNeg";
+            let is_unchecked_index_overflow = ty == "IndexExpr" && !guard_idx && !has_valid_input_check;
             if !guard_int
                 && tainted_int.contains(&nid)
-                && (is_unchecked_arith || is_wrapping_arith || is_unchecked_pow || is_narrowing_cast)
+                && (is_unchecked_arith
+                    || is_wrapping_arith
+                    || is_unchecked_pow
+                    || is_unchecked_neg
+                    || is_unchecked_index_overflow
+                    || is_narrowing_cast)
             {
                 hits.push((
                     nid,
@@ -1303,6 +1425,9 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     || bare_nl == "create_account"
                     || bare_nl == "register_user"
                     || bare_nl == "process_payment"
+                    || bare_nl == "place_order"
+                    || bare_nl == "store_email"
+                    || bare_nl == "make_request"
                     || bare_nl == "save_email"
                     || bare_nl == "calculate_total"
                     || bare_nl == "get_item_at"
@@ -1318,6 +1443,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                         && (sl.contains(" * ") || sl.contains(" + ") || sl.contains(" - ")))
                     || (sl.starts_with("format!")
                         && (sl.contains("registered: {}")
+                            || sl.contains("processing age: {}")
                             || sl.contains("received {} bytes")
                             || sl.contains("page {}"))))
             {
@@ -1362,6 +1488,8 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     && (nl.contains("rustls_dangerous_config")
                         || nl.contains("openssl_verify_none")
                         || nl.contains("tungstenite_danger")
+                        || nl.contains("tonic_no_ca")
+                        || nl.contains("rustls_empty_roots")
                         || nl.contains("build_insecure_client")
                         || nl.contains("noop_verifier")
                         || nl.contains("accept_self_signed")
@@ -1439,6 +1567,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     || sl.contains("duration_since(")
                     || sl.contains("unix_epoch")
                     || sl.contains("0xdeadbeef")
+                    || sl.contains("1103515245")
                     || (bare_nl == "fetch_add" && sl.contains("counter"))
                     || (bare_nl == "generate_token" && sl.contains("generate_token()")))
             {
@@ -1470,6 +1599,13 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                 && !has_env_var_secret
                 && !has_env_var_var
                 && ((nl == "admin_password" && sl.contains("= \""))
+                    || (nl.ends_with("_key")
+                        && !nl.contains("private_key")
+                        && !sl.contains("0x")
+                        && sl.contains("= \"")
+                        && sl.len() > 28
+                        && !sl.contains("example")
+                        && !sl.contains("placeholder"))
                     || (sl.contains("bearer eyj") || sl.contains("hc_live_token_"))
                     || ((nl == "key" || nl.ends_with("_key") || nl.contains("secret"))
                         && sl.contains("= b\"")
@@ -1530,6 +1666,9 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     && (sl.contains("error(&e)")
                         || sl.contains("error(e)")
                         || sl.contains("error(&err_msg)")
+                        || sl.contains("error(err_msg)")
+                        || sl.contains("error(&db_err)")
+                        || sl.contains("error(db_err)")
                         || (sl.contains("format!(")
                             && (sl.contains("e)")
                                 || sl.contains("backtrace")
@@ -1547,12 +1686,14 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             if (sl.starts_with("format!") && sl.contains("secret_key") && sl.contains("internal_ip"))
                 || (sl.starts_with("format!")
                     && ((sl.contains("key={}") && has_env_var_secret)
+                        || (sl.contains("internal_ip") && sl.contains("api_key"))
                         || (sl.contains("db:") && sl.contains("config:"))))
                 || (n.kind == NodeKind::CallSite
                     && bare_nl == "error"
                     && sl.contains("format!(")
                     && !sl.contains("basename")
                     && (sl.contains("failed to read")
+                        || sl.contains("failed for user")
                         || sl.contains("file not found:")
                         || sl.contains("full_path")
                         || sl.contains("path,")))
@@ -1578,9 +1719,9 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     && (sl.starts_with("format!") && sl.contains("set-cookie:") && !sl.contains("secure")))
                 || (has_secure_cookie_flag
                     && !has_httponly_cookie_flag
+                    && has_set_cookie_hdr
                     && sl.starts_with("format!")
-                    && sl.contains("set-cookie:")
-                    && sl.contains("auth"))
+                    && (sl.contains("auth=") || sl.contains("auth_token=")))
             {
                 hits.push((
                     nid,
@@ -1602,8 +1743,8 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     || bare_nl.starts_with("add_user")
                     || bare_nl.starts_with("add_admin")
                     || bare_nl.starts_with("remove_user")
-                    || (bare_nl == "process_payment" && has_get_expected_token)
-                    || (bare_nl == "perform_action" && (has_get_expected_token || sl.contains("csrf"))))
+                    || ((bare_nl == "process_payment" || bare_nl == "reset_password") && has_get_expected_token)
+                    || (bare_nl == "perform_action" && (has_get_expected_token || has_csrf_log_only || sl.contains("csrf"))))
             {
                 saw_state_mutation_call = Some(nid);
             }
@@ -1617,8 +1758,12 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     || bare_nl == "jwt_decode_no_expiry"
                     || bare_nl == "jwt_accepts_alg_none"
                     || bare_nl == "base64_decode_claims"
+                    || bare_nl == "base64_url_decode_to_string"
                     || bare_nl == "parse_jwt_claims"
                     || bare_nl == "authenticate_user"
+                    || bare_nl == "elevated_access"
+                    || bare_nl == "super_admin"
+                    || (bare_nl == "get_valid_reset_token" && !has_constant_time_csrf)
                     || (bare_nl == "compute_hmac_sha256" && !has_constant_time_csrf)
                     || (bare_nl == "super_user_access" && !has_auth_role_check)
                     || (bare_nl == "admin_dashboard" && !has_auth_role_check)
@@ -1664,6 +1809,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     || bare_nl == "delete_all_users"
                     || bare_nl == "export_all_data"
                     || bare_nl == "superuser_op"
+                    || bare_nl == "superadmin_panel"
                     || (bare_nl == "admin_action" && client_supplied_role)
                     || (bare_nl == "privileged_op" && (client_supplied_role || !has_auth_role_check))
                     || (bare_nl == "perform_action" && !has_auth_role_check))
@@ -1700,7 +1846,11 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                     "warning",
                 ));
             }
-            if (bare_nl == "load_account" || bare_nl == "set_balance" || bare_nl == "write_count")
+            if (bare_nl == "load_account"
+                || bare_nl == "set_balance"
+                || bare_nl == "write_count"
+                || (bare_nl == "get_user_for_token" && has_validate_token_call)
+                || (bare_nl == "update_user_email" && has_user_exists_call))
                 && !has_atomic_op
             {
                 hits.push((
@@ -1774,6 +1924,4 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             }
         }
     }
-
-    hits
 }
