@@ -860,6 +860,77 @@ impl<'a> TsWalker<'a> {
                 }
                 Some(fa)
             }
+            "object" | "dictionary" => {
+                let obj_id = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "object_literal",
+                    bounded_text,
+                    "Object",
+                    self.current_fn_node,
+                    span,
+                    bounded_text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(obj_id as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                let mut cur = node.walk();
+                for child in node.named_children(&mut cur) {
+                    if child.kind() == "pair" {
+                        let k_node = child
+                            .child_by_field_name("key")
+                            .or_else(|| child.named_child(0));
+                        let v_node = child
+                            .child_by_field_name("value")
+                            .or_else(|| child.named_child(1));
+                        if let (Some(kn), Some(vn)) = (k_node, v_node) {
+                            let key = node_text(kn, self.src).trim().trim_matches(['"', '\'']);
+                            if !key.is_empty() {
+                                if let Some(val_id) = self.eval_expr(vn) {
+                                    self.edb.add_edge(
+                                        val_id,
+                                        obj_id,
+                                        EdgeKind::FieldStore,
+                                        key,
+                                        0,
+                                        "",
+                                        SemanticTier::TierAPureRust,
+                                    );
+                                }
+                            }
+                        }
+                    } else if child.kind() == "shorthand_property_identifier" {
+                        let key = node_text(child, self.src).trim();
+                        if let Some(&val_id) = self.var_env.get(key) {
+                            self.edb.add_edge(
+                                val_id,
+                                obj_id,
+                                EdgeKind::FieldStore,
+                                key,
+                                0,
+                                "",
+                                SemanticTier::TierAPureRust,
+                            );
+                        }
+                    } else if matches!(child.kind(), "spread_element" | "dictionary_splat") {
+                        // Propagate `{ ...req.query }` / `{**request.args}` object spread taint (`RT-SG-07`).
+                        if let Some(inner) = child.named_child(0) {
+                            if let Some(val_id) = self.eval_expr(inner) {
+                                self.edb.add_edge(
+                                    val_id,
+                                    obj_id,
+                                    EdgeKind::DefUse,
+                                    "",
+                                    0,
+                                    "",
+                                    SemanticTier::TierAPureRust,
+                                );
+                            }
+                        }
+                    }
+                }
+                Some(obj_id)
+            }
             "subscript" | "subscript_expression" | "array_access" | "index_expression"
             | "element_access_expression" => {
                 let base_name = node.named_child(0).map(|n| node_text(n, self.src).trim()).unwrap_or("");
@@ -1733,11 +1804,23 @@ impl<'a> TsWalker<'a> {
                         }
                     }
 
-                    // CFG Early-Return Sanitizer Barrier: when `if <validation_fail>: ... return/raise`
-                    // guards the post-dominating continuation, attach the validated sanitizer domain
-                    // to the guarded variable for subsequent statements.
+                    // CFG Early-Return Negated-Guard Dominance (`Apex Core 5.0`):
+                    // When `if <cond> { ... return/throw/raise }` has no `else`, all subsequent
+                    // post-dominated statements in this function execute ONLY when `!<cond>` holds!
                     let cons_txt = cons_node.map(|c| node_text(c, self.src)).unwrap_or("");
-                    if cons_txt.contains("return") || cons_txt.contains("raise") {
+                    if cons_txt.contains("return")
+                        || cons_txt.contains("raise")
+                        || cons_txt.contains("throw")
+                    {
+                        if !cond_str.is_empty() && self.guard_stack.len() < 8 {
+                            let neg = negate_cond(cond_str);
+                            if !neg.is_empty() {
+                                let g_post = self.edb.intern(&neg);
+                                if !self.guard_stack.contains(&g_post) {
+                                    self.guard_stack.push(g_post);
+                                }
+                            }
+                        }
                         let cl = cond_str.to_ascii_lowercase();
                         let mut guarded_domains: Vec<&'static str> = Vec::new();
                         if cl.contains("'../'")
@@ -1962,6 +2045,24 @@ impl<'a> TsWalker<'a> {
                 if let Some(l) = lhs {
                     self.bind_var(l, rhs, text, span);
                 }
+            }
+            "declaration" if self.lang == Language::CCpp => {
+                if text.contains('[') && text.contains(']') && !text.contains('=') {
+                    let alloc_id = self.edb.add_node(
+                        NodeKind::AllocSite,
+                        self.lang,
+                        "stack_array",
+                        &format!("{}::stack_arr", self.path),
+                        "StackArray",
+                        self.current_fn_node,
+                        span,
+                        bounded_node_snippet(text),
+                    );
+                    if let Some(n) = self.edb.nodes.get_mut(alloc_id as usize) {
+                        n.active_guards = self.guard_stack.clone();
+                    }
+                }
+                self.walk_children(node);
             }
             "variable_declarator" | "init_declarator" | "resource" => {
                 let lhs = node

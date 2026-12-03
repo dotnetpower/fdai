@@ -146,14 +146,99 @@ fn measure_local_semgrep(target_dir: &Path) -> ToolBenchRow {
     message: "shell=True"
     languages: [python]
     severity: ERROR
+  - id: sg-py-eval
+    pattern: eval($X)
+    message: "eval"
+    languages: [python]
+    severity: ERROR
+  - id: sg-py-pickle
+    pattern: pickle.loads($X)
+    message: "pickle"
+    languages: [python]
+    severity: ERROR
+  - id: sg-py-yaml-load
+    pattern: yaml.load($X)
+    message: "yaml.load"
+    languages: [python]
+    severity: ERROR
+  - id: sg-py-md5
+    pattern: hashlib.md5(...)
+    message: "md5"
+    languages: [python]
+    severity: WARNING
+  - id: sg-py-verify-false
+    pattern: requests.$M(..., verify=False, ...)
+    message: "tls-verify-false"
+    languages: [python]
+    severity: ERROR
   - id: sg-js-dangerously-innerhtml
     pattern: dangerouslySetInnerHTML
     message: "dangerouslySetInnerHTML"
     languages: [typescript, javascript]
     severity: ERROR
+  - id: sg-js-eval
+    pattern: eval($X)
+    message: "js-eval"
+    languages: [typescript, javascript]
+    severity: ERROR
+  - id: sg-js-innerhtml
+    pattern: $EL.innerHTML = $V
+    message: "innerHTML"
+    languages: [typescript, javascript]
+    severity: WARNING
+  - id: sg-js-postmessage
+    pattern: $W.postMessage($D, "*")
+    message: "postMessage-wildcard"
+    languages: [typescript, javascript]
+    severity: WARNING
+  - id: sg-js-tls-reject
+    pattern: "rejectUnauthorized: false"
+    message: "tls-reject-false"
+    languages: [typescript, javascript]
+    severity: ERROR
+  - id: sg-js-child-exec
+    pattern: child_process.exec($CMD)
+    message: "child-exec"
+    languages: [typescript, javascript]
+    severity: ERROR
+  - id: sg-go-exec-sh
+    pattern: exec.Command("sh", "-c", $X)
+    message: "go-exec-sh"
+    languages: [go]
+    severity: ERROR
+  - id: sg-go-tls-skip
+    pattern: "InsecureSkipVerify: true"
+    message: "go-tls-skip"
+    languages: [go]
+    severity: ERROR
+  - id: sg-go-md5
+    pattern: md5.New()
+    message: "go-md5"
+    languages: [go]
+    severity: WARNING
   - id: sg-c-strcpy
     pattern: strcpy(...)
     message: "strcpy"
+    languages: [c]
+    severity: ERROR
+  - id: sg-c-strcat
+    pattern: strcat(...)
+    message: "strcat"
+    languages: [c]
+    severity: ERROR
+  - id: sg-c-sprintf
+    pattern: sprintf(...)
+    message: "sprintf"
+    languages: [c]
+    severity: ERROR
+  - id: sg-c-gets
+    pattern: gets(...)
+    message: "gets"
+    languages: [c]
+    severity: ERROR
+  - id: sg-c-system
+    pattern: system(...)
+    message: "system"
     languages: [c]
     severity: ERROR
 "#;

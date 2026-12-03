@@ -59,7 +59,13 @@ echo "==> [4e/11] 100-Case Real-World Historical CVE Vulnerable-vs-Patched Commi
 echo "==> [4f/11] 60-Case NIST Juliet C/C++ Memory/Buffer/Format/Integer/Typestate Suite"
 "${BIN}" bench --juliet-c
 
-echo "==> [4f2/12] Enterprise DX Verification (Auto-Fix TSX+Py, Incremental Cache, LSP Roundtrip)"
+echo "==> [4f2/14] Securibench Micro Precision Suite (Aliasing/Collections/Interproc/Strong-Update/SMT)"
+"${BIN}" bench --securibench
+
+echo "==> [4f3/14] Apex Core 5.0 Framework Precision & Interval/Octagon Suite"
+"${BIN}" bench --framework-suite
+
+echo "==> [4f4/14] Enterprise DX Verification (Auto-Fix 3.0, Binary EDB v4 Cache, Sub-5ms Delta LSP)"
 "${BIN}" bench --dx-verify
 
 DEFAULT_OSS_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/fdai-code-security/oss-corpus"

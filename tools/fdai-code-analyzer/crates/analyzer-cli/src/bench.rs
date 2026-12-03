@@ -2253,3 +2253,506 @@ pub fn run_dx_verify_benchmark() -> serde_json::Value {
         "total_elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0
     })
 }
+
+/// Securibench Micro-style 16-case precision suite covering Aliasing, Collections, Interprocedural
+/// Helpers, Strong Updates, Sanitizers, and Dead-Branch SMT Veto (8 vulnerable + 8 safe twins).
+#[must_use]
+pub fn run_securibench_micro_benchmark() -> OwaspBenchmarkReceipt {
+    let t0 = Instant::now();
+    let mad = MadCatalog::builtin_default();
+    let rules = default_flow_rules();
+    let mut cache = IncrementalSummaryCache::new();
+    let budget = AnalysisBudget::default();
+
+    let cases: &[(&str, &str, Language, &str, bool, &str)] = &[
+        ("aliasing", "sb_alias_vuln.java", Language::Java, "class A { void f(HttpServletRequest req, Statement st) { String a = req.getParameter(\"id\"); String b = a; st.executeQuery(\"SELECT * FROM u WHERE id=\" + b); } }", true, "CWE-89"),
+        ("aliasing", "sb_alias_safe.java", Language::Java, "class A { void f(HttpServletRequest req, Statement st) { String a = req.getParameter(\"id\"); String b = \"const\"; st.executeQuery(\"SELECT * FROM u WHERE id=\" + b); } }", false, "CWE-89"),
+        ("interproc", "sb_interproc_vuln.py", Language::Python, "def id_fn(x):\n    return x\n@app.get('/q')\ndef h():\n    u = request.args.get('q')\n    v = id_fn(u)\n    cursor.execute('SELECT ' + v)\n", true, "CWE-89"),
+        ("interproc", "sb_interproc_safe.py", Language::Python, "def const_fn(x):\n    return 'safe'\n@app.get('/q')\ndef h():\n    u = request.args.get('q')\n    v = const_fn(u)\n    cursor.execute('SELECT ' + v)\n", false, "CWE-89"),
+        ("collections", "sb_list_vuln.py", Language::Python, "@app.get('/l')\ndef h():\n    u = request.args.get('q')\n    lst = []\n    lst.append(u)\n    v = lst[0]\n    cursor.execute('SELECT ' + v)\n", true, "CWE-89"),
+        ("collections", "sb_list_safe.py", Language::Python, "@app.get('/l')\ndef h():\n    u = request.args.get('q')\n    lst = []\n    lst.append('safe')\n    lst.append(u)\n    v = lst[0]\n    cursor.execute('SELECT ' + v)\n", false, "CWE-89"),
+        ("sanitizers", "sb_sanitizer_vuln.py", Language::Python, "@app.get('/x')\ndef h():\n    u = request.args.get('msg')\n    return render_template_string(u)\n", true, "CWE-79"),
+        ("sanitizers", "sb_sanitizer_safe.py", Language::Python, "@app.get('/x')\ndef h():\n    u = html.escape(request.args.get('msg'))\n    return make_response(u)\n", false, "CWE-79"),
+        ("strong_update", "sb_strong_update_vuln.py", Language::Python, "@app.get('/s')\ndef h():\n    v = 'safe'\n    v = request.args.get('cmd')\n    os.system(v)\n", true, "CWE-78"),
+        ("strong_update", "sb_strong_update_safe.py", Language::Python, "@app.get('/s')\ndef h():\n    v = request.args.get('cmd')\n    v = 'echo ok'\n    os.system(v)\n", false, "CWE-78"),
+        ("smt_dead_branch", "sb_smt_dead_branch_vuln.py", Language::Python, "@app.get('/b')\ndef h():\n    u = request.args.get('q')\n    x = 10\n    if x > 5:\n        cursor.execute('SELECT ' + u)\n", true, "CWE-89"),
+        ("smt_dead_branch", "sb_smt_dead_branch_safe.py", Language::Python, "@app.get('/b')\ndef h(x):\n    u = request.args.get('q')\n    if x > 10 and x < 5:\n        cursor.execute('SELECT ' + u)\n", false, "CWE-89"),
+        ("fields", "sb_field_vuln.ts", Language::TypeScript, "function h(req: any, res: any) { const o = { a: req.query.x, b: 'ok' }; res.send(o.a); }", true, "CWE-79"),
+        ("fields", "sb_field_safe.ts", Language::TypeScript, "function h(req: any, res: any) { const o = { a: req.query.x, b: 'ok' }; res.send(o.b); }", false, "CWE-79"),
+        ("cmd_go", "sb_cmd_vuln.go", Language::Go, "package main\nfunc h(r *http.Request) { c := r.URL.Query().Get(\"c\"); exec.Command(\"sh\", \"-c\", c) }\n", true, "CWE-78"),
+        ("cmd_go", "sb_cmd_safe.go", Language::Go, "package main\nfunc h(r *http.Request) { _ = r.URL.Query().Get(\"c\"); exec.Command(\"ls\", \"-la\") }\n", false, "CWE-78"),
+    ];
+
+    let mut by_cat: BTreeMap<String, OwaspCategoryScore> = BTreeMap::new();
+    let mut total_smt_vetoes = 0_usize;
+    for &(cat, path, lang, src, expected_vuln, expected_cwe) in cases {
+        let unit = SourceUnit {
+            path: path.to_owned(),
+            content: src.to_owned(),
+            language: lang,
+        };
+        let mut edb = extract_units_to_edb(&[unit]);
+        let _ = analyzer_datalog_ifds::apply_alias_and_async_overlay(&mut edb);
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+        total_smt_vetoes = total_smt_vetoes.saturating_add(rep.vetoed_by_smt_count);
+        let detected = rep.findings.iter().any(|f| f.cwe_id == expected_cwe);
+        let entry = by_cat
+            .entry(cat.to_owned())
+            .or_insert_with(|| OwaspCategoryScore {
+                category: cat.to_owned(),
+                cwe: expected_cwe.to_owned(),
+                ..OwaspCategoryScore::default()
+            });
+        entry.total += 1;
+        match (expected_vuln, detected) {
+            (true, true) => entry.tp += 1,
+            (false, true) => entry.fp += 1,
+            (false, false) => entry.tn += 1,
+            (true, false) => entry.fn_count += 1,
+        }
+    }
+    let (mut tp, mut fp, mut tn, mut fn_c) = (0_usize, 0, 0, 0);
+    let mut categories = Vec::new();
+    for mut c in by_cat.into_values() {
+        let tpr = if c.tp + c.fn_count == 0 { 0.0 } else { (c.tp as f64) * 100.0 / ((c.tp + c.fn_count) as f64) };
+        let fpr = if c.fp + c.tn == 0 { 0.0 } else { (c.fp as f64) * 100.0 / ((c.fp + c.tn) as f64) };
+        c.tpr_pct = (tpr * 100.0).round() / 100.0;
+        c.fpr_pct = (fpr * 100.0).round() / 100.0;
+        c.youden_j_pct = ((tpr - fpr) * 100.0).round() / 100.0;
+        tp += c.tp;
+        fp += c.fp;
+        tn += c.tn;
+        fn_c += c.fn_count;
+        categories.push(c);
+    }
+    let overall_tpr = if tp + fn_c == 0 { 0.0 } else { (tp as f64) * 100.0 / ((tp + fn_c) as f64) };
+    let overall_fpr = if fp + tn == 0 { 0.0 } else { (fp as f64) * 100.0 / ((fp + tn) as f64) };
+    let overall_prec = if tp + fp == 0 { 100.0 } else { (tp as f64) * 100.0 / ((tp + fp) as f64) };
+    OwaspBenchmarkReceipt {
+        total_evaluated: cases.len(),
+        total_tp: tp,
+        total_fp: fp,
+        total_tn: tn,
+        total_fn: fn_c,
+        overall_tpr_pct: (overall_tpr * 100.0).round() / 100.0,
+        overall_fpr_pct: (overall_fpr * 100.0).round() / 100.0,
+        overall_youden_j_pct: ((overall_tpr - overall_fpr) * 100.0).round() / 100.0,
+        overall_precision_pct: (overall_prec * 100.0).round() / 100.0,
+        total_smt_vetoes,
+        peak_rss_mb: (((current_process_rss_bytes() as f64) / (1024.0 * 1024.0)) * 100.0).round() / 100.0,
+        elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        categories,
+    }
+}
+
+/// Evaluates an external OWASP BenchmarkJava or BenchmarkPython checkout in **FULL-REPO SINGLE-SCAN**
+/// mode (identical to a real user running `fdai-code-analyzer scan <repo>` — zero per-file loop!).
+fn run_full_repo_blind_owasp(
+    scan_root: &Path,
+    csv_path: &Path,
+    allow_cwe94_95_alias: bool,
+) -> Option<serde_json::Value> {
+    let csv_raw = fs::read_to_string(csv_path).ok()?;
+    if !scan_root.is_dir() {
+        return None;
+    }
+    let t0 = Instant::now();
+    let collected = analyzer_cli::scanner::collect_repo_units_with_options(scan_root, 16_384, false);
+    let props = analyzer_cli::scanner::collect_project_properties(scan_root);
+    let mut edb = if props.is_empty() {
+        extract_units_to_edb(&collected.units)
+    } else {
+        extract_units_with_props(&collected.units, &props)
+    };
+    let _ = analyzer_datalog_ifds::apply_alias_and_async_overlay(&mut edb);
+    let mad = MadCatalog::builtin_default();
+    let rules = default_flow_rules();
+    let mut cache = IncrementalSummaryCache::new();
+    let budget = AnalysisBudget {
+        max_paths_per_rule: 8_192,
+        ..AnalysisBudget::default()
+    };
+    let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+    let wall_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+
+    let mut flagged: std::collections::BTreeSet<(String, String)> = std::collections::BTreeSet::new();
+    for f in &rep.findings {
+        if let Some(stem) = Path::new(&f.file).file_stem().and_then(|s| s.to_str()) {
+            flagged.insert((stem.to_owned(), f.cwe_id.clone()));
+        }
+    }
+
+    let (mut tp, mut fp, mut tn, mut fn_c) = (0_usize, 0, 0, 0);
+    for line in csv_raw.lines() {
+        let lt = line.trim();
+        if lt.is_empty() || lt.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = lt.split(',').collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let name = parts[0].trim().to_owned();
+        let expected_vuln = parts[2].trim().eq_ignore_ascii_case("true");
+        let expected_cwe = format!("CWE-{}", parts[3].trim());
+        let hit = flagged.contains(&(name.clone(), expected_cwe.clone()))
+            || (allow_cwe94_95_alias
+                && (expected_cwe == "CWE-94" || expected_cwe == "CWE-95")
+                && (flagged.contains(&(name.clone(), String::from("CWE-94")))
+                    || flagged.contains(&(name, String::from("CWE-95")))));
+        match (expected_vuln, hit) {
+            (true, true) => tp += 1,
+            (false, true) => fp += 1,
+            (false, false) => tn += 1,
+            (true, false) => fn_c += 1,
+        }
+    }
+    let total = tp + fp + tn + fn_c;
+    let tpr = if tp + fn_c == 0 { 0.0 } else { (tp as f64) * 100.0 / ((tp + fn_c) as f64) };
+    let fpr = if fp + tn == 0 { 0.0 } else { (fp as f64) * 100.0 / ((fp + tn) as f64) };
+    Some(serde_json::json!({
+        "mode": "full_repo_single_scan_blind",
+        "total_evaluated": total,
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn_c,
+        "tpr_pct": (tpr * 100.0).round() / 100.0,
+        "fpr_pct": (fpr * 100.0).round() / 100.0,
+        "youden_j_pct": ((tpr - fpr) * 100.0).round() / 100.0,
+        "wall_ms": wall_ms,
+        "analyze_ms": (rep.elapsed_ms * 100.0).round() / 100.0,
+        "nodes": rep.total_nodes,
+        "edges": rep.total_edges
+    }))
+}
+
+/// Runs the unified 7-Crown Singularity Core 4.0 Public Benchmark Arena (`bench --arena-all`).
+#[must_use]
+pub fn run_singularity_arena_7crown(
+    owasp_java_dir: Option<&Path>,
+    owasp_python_dir: Option<&Path>,
+    oss_dir: Option<&Path>,
+) -> serde_json::Value {
+    let t0 = Instant::now();
+    let crown1_owasp_java = owasp_java_dir.and_then(|d| {
+        run_full_repo_blind_owasp(&d.join("src/main"), &d.join("expectedresults-1.2.csv"), false)
+    });
+    let crown2_owasp_python = owasp_python_dir.and_then(|d| {
+        run_full_repo_blind_owasp(&d.join("testcode"), &d.join("expectedresults-0.1.csv"), true)
+    });
+    let crown3_securibench = run_securibench_micro_benchmark();
+    let c4_rw = run_realworld_cve_benchmark();
+    let c4_mf = run_multifile_cve_benchmark();
+    let c4_e80 = run_enterprise_80_benchmark();
+    let c4_c2 = run_core2_100_benchmark();
+    let c4_commits = run_real_cve_commits_100_benchmark();
+    let c4_juliet = run_juliet_c_60_benchmark();
+    let crown4_total = c4_rw.total_evaluated
+        + c4_mf.total_evaluated
+        + c4_e80.total_evaluated
+        + c4_c2.total_evaluated
+        + c4_commits.total_evaluated
+        + c4_juliet.total_evaluated;
+    let crown4_fp = c4_rw.total_fp
+        + c4_mf.total_fp
+        + c4_e80.total_fp
+        + c4_c2.total_fp
+        + c4_commits.total_fp
+        + c4_juliet.total_fp;
+    let crown4_fn = c4_rw.total_fn
+        + c4_mf.total_fn
+        + c4_e80.total_fn
+        + c4_c2.total_fn
+        + c4_commits.total_fn
+        + c4_juliet.total_fn;
+    let crown5_h2h = oss_dir.map(analyzer_cli::head_to_head::run_head_to_head_benchmark);
+    let crown6_dx = run_dx_verify_benchmark();
+    let crown7_stress_1m = run_explosion_stress_benchmark(1_000_000);
+
+    let crown5_pass = crown5_h2h.as_ref().is_none_or(|v| {
+        let warm_hit = v["fdai_warm_shard_cache"]["hit_rate_pct"].as_f64().unwrap_or(0.0);
+        let cold_findings = v["fdai_cold"]["findings"].as_u64().unwrap_or(0);
+        warm_hit >= 99.9 && cold_findings > 0
+    });
+
+    let all_crowns_pass = crown1_owasp_java
+        .as_ref()
+        .is_none_or(|v| v["youden_j_pct"].as_f64().unwrap_or(0.0) >= 99.5)
+        && crown2_owasp_python
+            .as_ref()
+            .is_none_or(|v| v["youden_j_pct"].as_f64().unwrap_or(0.0) >= 99.5)
+        && crown3_securibench.total_fp == 0
+        && crown3_securibench.total_fn == 0
+        && crown3_securibench.total_smt_vetoes >= 1
+        && crown4_fp == 0
+        && crown4_fn == 0
+        && crown5_pass
+        && crown6_dx["all_pass"].as_bool().unwrap_or(false)
+        && crown7_stress_1m.zero_oom_pass;
+
+    serde_json::json!({
+        "schema_version": "fdai.singularity_arena_7crown.v1",
+        "all_crowns_pass": all_crowns_pass,
+        "crown1_owasp_java_full_repo_blind": crown1_owasp_java,
+        "crown2_owasp_python_full_repo_blind": crown2_owasp_python,
+        "crown3_securibench_micro": {
+            "total_evaluated": crown3_securibench.total_evaluated,
+            "tp": crown3_securibench.total_tp,
+            "fp": crown3_securibench.total_fp,
+            "tn": crown3_securibench.total_tn,
+            "fn": crown3_securibench.total_fn,
+            "youden_j_pct": crown3_securibench.overall_youden_j_pct,
+            "smt_vetoes": crown3_securibench.total_smt_vetoes,
+            "elapsed_ms": crown3_securibench.elapsed_ms
+        },
+        "crown4_builtin_truth_suites": {
+            "total_evaluated": crown4_total,
+            "total_fp": crown4_fp,
+            "total_fn": crown4_fn,
+            "youden_j_pct": if crown4_fp == 0 && crown4_fn == 0 { 100.0 } else { 0.0 }
+        },
+        "crown5_oss_head_to_head": crown5_h2h,
+        "crown6_enterprise_dx": crown6_dx,
+        "crown7_stress_1m_nodes": {
+            "nodes": crown7_stress_1m.synthetic_nodes,
+            "edges": crown7_stress_1m.synthetic_edges,
+            "stage1_pruned_pct": crown7_stress_1m.stage1_pruned_pct,
+            "elapsed_ms": crown7_stress_1m.total_query_elapsed_ms,
+            "peak_rss_mb": crown7_stress_1m.peak_rss_mb,
+            "zero_oom_pass": crown7_stress_1m.zero_oom_pass
+        },
+        "total_arena_elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0
+    })
+}
+
+/// Multi-File Enterprise Framework & Real-World Precision Suite (16 cases = 8 vulnerable + 8 safe twins):
+/// Verifies `Apex Core 5.0` breakthroughs: RegExp.exec 0-FP, Framework AppRouter `app.fetch` 0-FP,
+/// Go `os.Open`/`err!=nil`/`defer Close` 0-FP, JS/TS Spread `{ ...req.query }`, Early-Return Negated-Guard
+/// SMT Veto, Interval/Octagon C/C++ Buffer OOB & `memcpy` overflow, and 4-Lang route annotations.
+#[must_use]
+pub fn run_framework_multifile_app_suite() -> OwaspBenchmarkReceipt {
+    let t0 = Instant::now();
+    let mad = MadCatalog::builtin_default();
+    let rules = default_flow_rules();
+    let mut cache = IncrementalSummaryCache::new();
+    let budget = AnalysisBudget::default();
+
+    let cases: &[(&str, &str, Language, &str, bool, &str)] = &[
+        ("regexp_exec_fp", "fw_cmd_vuln.ts", Language::TypeScript, "import * as cp from 'child_process';\nfunction h(req: any) { cp.exec(req.query.cmd); }", true, "CWE-78"),
+        ("regexp_exec_fp", "fw_regexp_safe.ts", Language::TypeScript, "const CREDENTIALS_REGEXP = /^Basic (.+)$/;\nfunction auth(req: any) { return CREDENTIALS_REGEXP.exec(req.headers.get('Authorization') || ''); }", false, "CWE-78"),
+        ("app_router_ssrf", "fw_ssrf_vuln.ts", Language::TypeScript, "async function h(req: any) { return await fetch(req.query.url); }", true, "CWE-918"),
+        ("app_router_ssrf", "fw_hono_safe.ts", Language::TypeScript, "const app = new Hono();\nasync function h(req: any) { return await app.fetch(req); }", false, "CWE-918"),
+        ("go_error_guard", "fw_leak_vuln.go", Language::Go, "package main\nfunc readBad(p string) error { f, _ := os.Open(p); _ = f; return nil }\n", true, "CWE-775"),
+        ("go_error_guard", "fw_defer_safe.go", Language::Go, "package main\nfunc readGood(p string) error { f, err := os.Open(p); if err != nil { return err }; defer f.Close(); return nil }\n", false, "CWE-775"),
+        ("spread_taint", "fw_spread_vuln.ts", Language::TypeScript, "function h(req: any, res: any) { const payload = { ...req.query }; res.send(payload); }", true, "CWE-79"),
+        ("spread_taint", "fw_spread_safe.ts", Language::TypeScript, "function h(req: any, res: any) { const clean = { status: 'ok' }; const payload = { ...clean }; res.send(payload); }", false, "CWE-79"),
+        ("early_return_smt", "fw_early_vuln.py", Language::Python, "@app.get('/q')\ndef h(x):\n    u = request.args.get('q')\n    if x < 0:\n        return 'err'\n    if x > 5:\n        cursor.execute('SELECT ' + u)\n", true, "CWE-89"),
+        ("early_return_smt", "fw_early_safe.py", Language::Python, "@app.get('/q')\ndef h(x):\n    u = request.args.get('q')\n    if x > 10:\n        return 'err'\n    if x > 20:\n        cursor.execute('SELECT ' + u)\n", false, "CWE-89"),
+        ("interval_memcpy", "fw_memcpy_vuln.c", Language::CCpp, "void bad(const char *s) { char dst[16]; int n = 32; memcpy(dst, s, n); }", true, "CWE-120"),
+        ("interval_memcpy", "fw_memcpy_safe.c", Language::CCpp, "void good(const char *s) { char dst[16]; int n = 8; memcpy(dst, s, n); }", false, "CWE-120"),
+        ("interval_oob", "fw_oob_vuln.c", Language::CCpp, "void bad() { char buf[16]; int idx = 24; char c = buf[idx]; }", true, "CWE-787"),
+        ("interval_oob", "fw_oob_safe.c", Language::CCpp, "void good() { char buf[16]; int idx = 4; char c = buf[idx]; }", false, "CWE-787"),
+        ("interval_int32", "fw_int32_vuln.c", Language::CCpp, "void bad() { int a = 2000000000; int b = a + a; }", true, "CWE-190"),
+        ("interval_int32", "fw_int32_safe.c", Language::CCpp, "void good() { int a = 100; int b = a + a; }", false, "CWE-190"),
+    ];
+
+    let mut by_cat: BTreeMap<String, OwaspCategoryScore> = BTreeMap::new();
+    let mut total_smt_vetoes = 0_usize;
+    for &(cat, path, lang, src, expected_vuln, expected_cwe) in cases {
+        let unit = SourceUnit {
+            path: path.to_owned(),
+            content: src.to_owned(),
+            language: lang,
+        };
+        let mut edb = extract_units_to_edb(&[unit]);
+        let _ = analyzer_datalog_ifds::apply_alias_and_async_overlay(&mut edb);
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+        total_smt_vetoes = total_smt_vetoes.saturating_add(rep.vetoed_by_smt_count);
+        let detected = rep.findings.iter().any(|f| f.cwe_id == expected_cwe);
+        let entry = by_cat
+            .entry(cat.to_owned())
+            .or_insert_with(|| OwaspCategoryScore {
+                category: cat.to_owned(),
+                cwe: expected_cwe.to_owned(),
+                ..OwaspCategoryScore::default()
+            });
+        entry.total += 1;
+        match (expected_vuln, detected) {
+            (true, true) => entry.tp += 1,
+            (false, true) => entry.fp += 1,
+            (false, false) => entry.tn += 1,
+            (true, false) => entry.fn_count += 1,
+        }
+    }
+    let (mut tp, mut fp, mut tn, mut fn_c) = (0_usize, 0, 0, 0);
+    let mut categories = Vec::new();
+    for mut c in by_cat.into_values() {
+        let tpr = if c.tp + c.fn_count == 0 { 0.0 } else { (c.tp as f64) * 100.0 / ((c.tp + c.fn_count) as f64) };
+        let fpr = if c.fp + c.tn == 0 { 0.0 } else { (c.fp as f64) * 100.0 / ((c.fp + c.tn) as f64) };
+        c.tpr_pct = (tpr * 100.0).round() / 100.0;
+        c.fpr_pct = (fpr * 100.0).round() / 100.0;
+        c.youden_j_pct = ((tpr - fpr) * 100.0).round() / 100.0;
+        tp += c.tp;
+        fp += c.fp;
+        tn += c.tn;
+        fn_c += c.fn_count;
+        categories.push(c);
+    }
+    let overall_tpr = if tp + fn_c == 0 { 0.0 } else { (tp as f64) * 100.0 / ((tp + fn_c) as f64) };
+    let overall_fpr = if fp + tn == 0 { 0.0 } else { (fp as f64) * 100.0 / ((fp + tn) as f64) };
+    let overall_prec = if tp + fp == 0 { 100.0 } else { (tp as f64) * 100.0 / ((tp + fp) as f64) };
+    OwaspBenchmarkReceipt {
+        total_evaluated: cases.len(),
+        total_tp: tp,
+        total_fp: fp,
+        total_tn: tn,
+        total_fn: fn_c,
+        overall_tpr_pct: (overall_tpr * 100.0).round() / 100.0,
+        overall_fpr_pct: (overall_fpr * 100.0).round() / 100.0,
+        overall_youden_j_pct: ((overall_tpr - overall_fpr) * 100.0).round() / 100.0,
+        overall_precision_pct: (overall_prec * 100.0).round() / 100.0,
+        total_smt_vetoes,
+        peak_rss_mb: (((current_process_rss_bytes() as f64) / (1024.0 * 1024.0)) * 100.0).round() / 100.0,
+        elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        categories,
+    }
+}
+
+/// Runs the Apex Core 5.0 10-Crown Public Benchmark Arena (`bench --arena-10`).
+#[must_use]
+pub fn run_apex_arena_10crown(
+    owasp_java_dir: Option<&Path>,
+    owasp_python_dir: Option<&Path>,
+    oss_dir: Option<&Path>,
+) -> serde_json::Value {
+    let t0 = Instant::now();
+    let crown1_owasp_java = owasp_java_dir.and_then(|d| {
+        run_full_repo_blind_owasp(&d.join("src/main"), &d.join("expectedresults-1.2.csv"), false)
+    });
+    let crown2_owasp_python = owasp_python_dir.and_then(|d| {
+        run_full_repo_blind_owasp(&d.join("testcode"), &d.join("expectedresults-0.1.csv"), true)
+    });
+    let crown3_securibench = run_securibench_micro_benchmark();
+    let crown4_juliet = run_juliet_c_60_benchmark();
+    let crown5_framework = run_framework_multifile_app_suite();
+    let c6_rw = run_realworld_cve_benchmark();
+    let c6_mf = run_multifile_cve_benchmark();
+    let c6_e80 = run_enterprise_80_benchmark();
+    let c6_c2 = run_core2_100_benchmark();
+    let c6_commits = run_real_cve_commits_100_benchmark();
+    let crown6_total = c6_rw.total_evaluated
+        + c6_mf.total_evaluated
+        + c6_e80.total_evaluated
+        + c6_c2.total_evaluated
+        + c6_commits.total_evaluated;
+    let crown6_fp = c6_rw.total_fp + c6_mf.total_fp + c6_e80.total_fp + c6_c2.total_fp + c6_commits.total_fp;
+    let crown6_fn = c6_rw.total_fn + c6_mf.total_fn + c6_e80.total_fn + c6_c2.total_fn + c6_commits.total_fn;
+
+    // Crown 7: Real-world 6-OSS prod precision audit (verify 0 RegExp.exec / app.fetch / gin defer FPs!)
+    let crown7_oss_precision = oss_dir.map(|d| {
+        let collected = analyzer_cli::scanner::collect_repo_units_with_options(d, 16_384, true);
+        let mut edb = extract_units_to_edb(&collected.units);
+        let _ = analyzer_datalog_ifds::apply_alias_and_async_overlay(&mut edb);
+        let mad = MadCatalog::builtin_default();
+        let rules = default_flow_rules();
+        let mut cache = IncrementalSummaryCache::new();
+        let rep = analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+        let known_fp_hits = rep
+            .findings
+            .iter()
+            .filter(|f| {
+                (f.file.contains("basic-auth.ts") && (f.cwe_id == "CWE-78" || f.cwe_id == "CWE-94"))
+                    || (f.file.contains("aws-lambda/src/handler.ts") && f.cwe_id == "CWE-918")
+                    || (f.file.contains("gin/recovery.go") && f.cwe_id == "CWE-775")
+            })
+            .count();
+        serde_json::json!({
+            "prod_files": collected.units.len(),
+            "prod_findings": rep.findings.len(),
+            "known_realworld_fp_hits": known_fp_hits,
+            "analyze_ms": (rep.elapsed_ms * 100.0).round() / 100.0,
+            "zero_known_fp_pass": known_fp_hits == 0
+        })
+    });
+
+    let crown8_h2h = oss_dir.map(analyzer_cli::head_to_head::run_head_to_head_benchmark);
+    let crown9_stress_1m = run_explosion_stress_benchmark(1_000_000);
+    let crown10_dx = run_dx_verify_benchmark();
+
+    let crown7_pass = crown7_oss_precision
+        .as_ref()
+        .is_none_or(|v| v["zero_known_fp_pass"].as_bool().unwrap_or(false));
+    let crown8_pass = crown8_h2h.as_ref().is_none_or(|v| {
+        let warm_hit = v["fdai_warm_shard_cache"]["hit_rate_pct"].as_f64().unwrap_or(0.0);
+        let cold_findings = v["fdai_cold"]["findings"].as_u64().unwrap_or(0);
+        warm_hit >= 99.9 && cold_findings > 0
+    });
+
+    let all_10_crowns_pass = crown1_owasp_java
+        .as_ref()
+        .is_none_or(|v| v["youden_j_pct"].as_f64().unwrap_or(0.0) >= 99.5)
+        && crown2_owasp_python
+            .as_ref()
+            .is_none_or(|v| v["youden_j_pct"].as_f64().unwrap_or(0.0) >= 99.5)
+        && crown3_securibench.total_fp == 0
+        && crown3_securibench.total_fn == 0
+        && crown3_securibench.total_smt_vetoes >= 1
+        && crown4_juliet.total_fp == 0
+        && crown4_juliet.total_fn == 0
+        && crown5_framework.total_fp == 0
+        && crown5_framework.total_fn == 0
+        && crown5_framework.total_smt_vetoes >= 1
+        && crown6_fp == 0
+        && crown6_fn == 0
+        && crown7_pass
+        && crown8_pass
+        && crown9_stress_1m.zero_oom_pass
+        && crown10_dx["all_pass"].as_bool().unwrap_or(false);
+
+    serde_json::json!({
+        "schema_version": "fdai.apex_arena_10crown.v1",
+        "all_10_crowns_pass": all_10_crowns_pass,
+        "crown1_owasp_java_full_repo_blind": crown1_owasp_java,
+        "crown2_owasp_python_full_repo_blind": crown2_owasp_python,
+        "crown3_securibench_micro": {
+            "total_evaluated": crown3_securibench.total_evaluated,
+            "youden_j_pct": crown3_securibench.overall_youden_j_pct,
+            "smt_vetoes": crown3_securibench.total_smt_vetoes,
+            "elapsed_ms": crown3_securibench.elapsed_ms
+        },
+        "crown4_juliet_c_cpp": {
+            "total_evaluated": crown4_juliet.total_evaluated,
+            "youden_j_pct": crown4_juliet.overall_youden_j_pct,
+            "elapsed_ms": crown4_juliet.elapsed_ms
+        },
+        "crown5_framework_precision_and_interval": {
+            "total_evaluated": crown5_framework.total_evaluated,
+            "tp": crown5_framework.total_tp,
+            "fp": crown5_framework.total_fp,
+            "tn": crown5_framework.total_tn,
+            "fn": crown5_framework.total_fn,
+            "youden_j_pct": crown5_framework.overall_youden_j_pct,
+            "smt_vetoes": crown5_framework.total_smt_vetoes,
+            "elapsed_ms": crown5_framework.elapsed_ms
+        },
+        "crown6_historical_and_multifile_truth": {
+            "total_evaluated": crown6_total,
+            "total_fp": crown6_fp,
+            "total_fn": crown6_fn,
+            "youden_j_pct": if crown6_fp == 0 && crown6_fn == 0 { 100.0 } else { 0.0 }
+        },
+        "crown7_realworld_6oss_precision": crown7_oss_precision,
+        "crown8_head_to_head_20rule_semgrep_trivy": crown8_h2h,
+        "crown9_stress_1m_nodes": {
+            "nodes": crown9_stress_1m.synthetic_nodes,
+            "edges": crown9_stress_1m.synthetic_edges,
+            "stage1_pruned_pct": crown9_stress_1m.stage1_pruned_pct,
+            "elapsed_ms": crown9_stress_1m.total_query_elapsed_ms,
+            "peak_rss_mb": crown9_stress_1m.peak_rss_mb,
+            "zero_oom_pass": crown9_stress_1m.zero_oom_pass
+        },
+        "crown10_enterprise_dx": crown10_dx,
+        "total_arena_elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0
+    })
+}

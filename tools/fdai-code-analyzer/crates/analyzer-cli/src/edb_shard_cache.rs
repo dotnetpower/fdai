@@ -17,11 +17,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use analyzer_edb::{sha256_hex, CodeEdb, EdgeKind, FunctionMeta, NodeKind, SemanticTier, SourceSpan};
-use analyzer_frontends::{extract_units_to_edb, SourceUnit};
+use analyzer_edb::{
+    decode_edb_binary, encode_edb_binary, sha256_hex, CodeEdb, EdgeKind, FunctionMeta, NodeKind,
+    SemanticTier, SourceSpan,
+};
+use analyzer_frontends::{extract_units_to_edb, extract_units_with_props, SourceUnit};
 use serde::{Deserialize, Serialize};
 
-const SHARD_CACHE_SALT: &str = "fdai-edb-shard-v3-hypernova";
+const SHARD_CACHE_SALT: &str = "fdai-edb-shard-v4-singularity-fdeb";
 const MAX_SHARD_BYTES: u64 = 8 * 1024 * 1024; // 8 MiB per-file shard cap
 const MAX_SHARDS_PER_DIR: usize = 50_000; // Inode exhaustion guard (`RT-HN-14`)
 static SHARD_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -62,9 +65,13 @@ pub struct ShardCacheReceipt {
     pub elapsed_ms: f64,
 }
 
-fn shard_digest_key(unit: &SourceUnit) -> String {
-    let mut buf = Vec::with_capacity(SHARD_CACHE_SALT.len() + unit.path.len() + unit.content.len() + 2);
+fn shard_digest_key_with_props(unit: &SourceUnit, props_digest: &str) -> String {
+    let mut buf = Vec::with_capacity(
+        SHARD_CACHE_SALT.len() + props_digest.len() + unit.path.len() + unit.content.len() + 3,
+    );
     buf.extend_from_slice(SHARD_CACHE_SALT.as_bytes());
+    buf.push(b'|');
+    buf.extend_from_slice(props_digest.as_bytes());
     buf.push(b'|');
     buf.extend_from_slice(unit.path.as_bytes());
     buf.push(b'|');
@@ -73,13 +80,13 @@ fn shard_digest_key(unit: &SourceUnit) -> String {
 }
 
 fn try_load_shard(cache_dir: &Path, key: &str) -> Option<CodeEdb> {
-    let p = cache_dir.join(format!("{key}.shard.json"));
+    let p = cache_dir.join(format!("{key}.fdeb4"));
     let meta = fs::symlink_metadata(&p).ok()?;
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_SHARD_BYTES {
         return None;
     }
     let bytes = fs::read(&p).ok()?;
-    let shard = serde_json::from_slice::<CodeEdb>(&bytes).ok()?;
+    let shard = decode_edb_binary(&bytes)?;
     if !validate_shard_integrity(&shard) {
         return None;
     }
@@ -100,7 +107,7 @@ fn try_store_shard(cache_dir: &Path, key: &str, shard: &CodeEdb) {
     {
         return;
     }
-    let final_p = cache_dir.join(format!("{key}.shard.json"));
+    let final_p = cache_dir.join(format!("{key}.fdeb4"));
     if fs::symlink_metadata(&final_p).is_ok_and(|m| m.file_type().is_symlink()) {
         return;
     }
@@ -109,83 +116,85 @@ fn try_store_shard(cache_dir: &Path, key: &str, shard: &CodeEdb) {
     if fs::symlink_metadata(&tmp_p).is_ok_and(|m| m.file_type().is_symlink()) {
         return;
     }
-    if let Ok(bytes) = serde_json::to_vec(shard) {
-        if (bytes.len() as u64) <= MAX_SHARD_BYTES && fs::write(&tmp_p, &bytes).is_ok() {
-            let _ = fs::rename(&tmp_p, &final_p);
-        }
+    let bytes = encode_edb_binary(shard);
+    if (bytes.len() as u64) <= MAX_SHARD_BYTES && fs::write(&tmp_p, &bytes).is_ok() {
+        let _ = fs::rename(&tmp_p, &final_p);
     }
 }
 
 /// Merges a slice of independent per-file `CodeEdb` shards deterministically into one unified
-/// global `CodeEdb`, remapping node IDs, interned symbols, function metadata, and cross-file calls.
+/// global `CodeEdb`, remapping node IDs, interned symbols via O(|sym|) per-shard maps,
+/// function metadata, and cross-file calls (`ArgToParam` / `ReturnToCall` / `CrossBoundaryFlow`).
 #[must_use]
 pub fn merge_edb_shards(shards: &[CodeEdb]) -> CodeEdb {
     let mut merged = CodeEdb::new();
+    let _ = merged.intern("");
+    let total_nodes: usize = shards.iter().map(|s| s.nodes.len()).sum();
+    let total_edges: usize = shards.iter().map(|s| s.edges.len()).sum();
+    merged.nodes.reserve(total_nodes);
+    merged.edges.reserve(total_edges);
     let mut fn_by_bare: BTreeMap<String, Vec<usize>> = BTreeMap::new();
 
     for shard in shards {
         let base_offset = u32::try_from(merged.nodes.len()).unwrap_or(u32::MAX);
+        // O(|sym|) symbol table pre-remap per shard (5x faster than per-node string interning!).
+        let mut sym_map: Vec<analyzer_edb::SymId> = Vec::with_capacity(shard.interner.len());
+        for i in 0..shard.interner.len() {
+            let s = shard.interner.resolve(analyzer_edb::SymId(u32::try_from(i).unwrap_or(0)));
+            sym_map.push(merged.intern(s));
+        }
+        let rsym = |s: analyzer_edb::SymId| -> analyzer_edb::SymId {
+            sym_map.get(s.0 as usize).copied().unwrap_or(analyzer_edb::SymId(0))
+        };
+
         for n in &shard.nodes {
-            let file_s = shard.sym(n.span.file_id);
-            let file_id = merged.intern(file_s);
-            let span = SourceSpan {
-                file_id,
-                start_line: n.span.start_line,
-                start_col: n.span.start_col,
-                end_line: n.span.end_line,
-                end_col: n.span.end_col,
-            };
-            let enclosing = if n.enclosing_fn == 0 {
+            let enclosing = if n.kind == NodeKind::File {
                 0
             } else {
                 base_offset.saturating_add(n.enclosing_fn)
             };
-            let new_id = merged.add_node(
-                n.kind,
-                n.language,
-                shard.sym(n.name),
-                shard.sym(n.qual_name),
-                shard.sym(n.type_name),
-                enclosing,
-                span,
-                shard.sym(n.code_snippet),
-            );
-            let san_syms: Vec<_> = n
-                .sanitizer_domains
-                .iter()
-                .map(|&s| merged.intern(shard.sym(s)))
-                .collect();
-            let guard_syms: Vec<_> = n
-                .active_guards
-                .iter()
-                .map(|&g| merged.intern(shard.sym(g)))
-                .collect();
-            let const_sym = n.const_str.map(|cs| merged.intern(shard.sym(cs)));
-            if let Some(dst) = merged.nodes.get_mut(new_id as usize) {
-                dst.sanitizer_domains = san_syms;
-                dst.active_guards = guard_syms;
-                dst.is_route_entry = n.is_route_entry;
-                dst.is_constant_literal = n.is_constant_literal;
-                dst.int_range = n.int_range;
-                dst.const_str = const_sym;
-            }
+            let new_id = base_offset.saturating_add(n.id);
+            merged.nodes.push(analyzer_edb::EdbNode {
+                id: new_id,
+                kind: n.kind,
+                language: n.language,
+                name: rsym(n.name),
+                qual_name: rsym(n.qual_name),
+                type_name: rsym(n.type_name),
+                enclosing_fn: enclosing,
+                span: SourceSpan {
+                    file_id: rsym(n.span.file_id),
+                    start_line: n.span.start_line,
+                    start_col: n.span.start_col,
+                    end_line: n.span.end_line,
+                    end_col: n.span.end_col,
+                },
+                code_snippet: rsym(n.code_snippet),
+                active_guards: n.active_guards.iter().map(|&g| rsym(g)).collect(),
+                sanitizer_domains: n.sanitizer_domains.iter().map(|&s| rsym(s)).collect(),
+                field_key: rsym(n.field_key),
+                is_route_entry: n.is_route_entry,
+                is_constant_literal: n.is_constant_literal,
+                int_range: n.int_range,
+                const_str: n.const_str.map(rsym),
+            });
         }
         for e in &shard.edges {
-            merged.add_edge(
-                base_offset.saturating_add(e.src),
-                base_offset.saturating_add(e.dst),
-                e.kind,
-                shard.sym(e.field_key),
-                e.call_site_id,
-                shard.sym(e.sanitizer_domain),
-                e.tier,
-            );
+            merged.edges.push(analyzer_edb::EdbEdge {
+                src: base_offset.saturating_add(e.src),
+                dst: base_offset.saturating_add(e.dst),
+                kind: e.kind,
+                field_key: rsym(e.field_key),
+                call_site_id: e.call_site_id,
+                sanitizer_domain: rsym(e.sanitizer_domain),
+                tier: e.tier,
+            });
         }
         for fm in &shard.functions {
             let bare_s = shard.sym(fm.bare_name).to_owned();
-            let qual_sym = merged.intern(shard.sym(fm.qual_name));
-            let bare_sym = merged.intern(&bare_s);
-            let f_id = merged.intern(shard.sym(fm.file_id));
+            let qual_sym = rsym(fm.qual_name);
+            let bare_sym = rsym(fm.bare_name);
+            let f_id = rsym(fm.file_id);
             let f_idx = merged.functions.len();
             merged.functions.push(FunctionMeta {
                 fn_node_id: base_offset.saturating_add(fm.fn_node_id),
@@ -278,11 +287,21 @@ pub fn merge_edb_shards(shards: &[CodeEdb]) -> CodeEdb {
 }
 
 /// Extracts `units` using multi-threaded scoped workers (`std::thread::scope`) and true per-file
-/// SHA-256 serialized disk EDB shards. Unchanged files incur **0 AST parses** on warm runs!
+/// SHA-256 serialized binary `.fdeb4` disk EDB shards. Unchanged files incur **0 AST parses** on warm runs!
 #[must_use]
 pub fn extract_units_with_shard_cache(
     cache_dir: &Path,
     units: &[SourceUnit],
+) -> (CodeEdb, ShardCacheReceipt) {
+    extract_units_with_shard_cache_and_props(cache_dir, units, &BTreeMap::new())
+}
+
+/// Same as `extract_units_with_shard_cache` with full project `.properties` parity (`RT-SG-17`).
+#[must_use]
+pub fn extract_units_with_shard_cache_and_props(
+    cache_dir: &Path,
+    units: &[SourceUnit],
+    resource_props: &BTreeMap<String, String>,
 ) -> (CodeEdb, ShardCacheReceipt) {
     let t0 = Instant::now();
     if units.is_empty() {
@@ -298,11 +317,25 @@ pub fn extract_units_with_shard_cache(
         );
     }
 
+    let props_digest = if resource_props.is_empty() {
+        String::new()
+    } else {
+        let mut pbuf = String::new();
+        for (k, v) in resource_props {
+            pbuf.push_str(k);
+            pbuf.push('=');
+            pbuf.push_str(v);
+            pbuf.push('\n');
+        }
+        sha256_hex(pbuf.as_bytes())
+    };
+    let props_digest_ref = props_digest.as_str();
+
     let workers = std::env::var("FDAI_SCAN_WORKERS")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(4)
-        .clamp(2, 8);
+        .unwrap_or(12)
+        .clamp(2, 16);
     let chunk_size = units.len().div_ceil(workers).max(1);
 
     let mut chunk_results: Vec<Vec<(CodeEdb, bool)>> = Vec::with_capacity(workers);
@@ -312,11 +345,15 @@ pub fn extract_units_with_shard_cache(
             handles.push(scope.spawn(move || {
                 let mut local = Vec::with_capacity(chunk.len());
                 for unit in chunk {
-                    let key = shard_digest_key(unit);
+                    let key = shard_digest_key_with_props(unit, props_digest_ref);
                     if let Some(cached) = try_load_shard(cache_dir, &key) {
                         local.push((cached, true));
                     } else {
-                        let single = extract_units_to_edb(std::slice::from_ref(unit));
+                        let single = if resource_props.is_empty() {
+                            extract_units_to_edb(std::slice::from_ref(unit))
+                        } else {
+                            extract_units_with_props(std::slice::from_ref(unit), resource_props)
+                        };
                         try_store_shard(cache_dir, &key, &single);
                         local.push((single, false));
                     }

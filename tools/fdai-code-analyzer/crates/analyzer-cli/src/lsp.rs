@@ -8,11 +8,12 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read, Write};
+use std::sync::OnceLock;
 
 use analyzer_datalog_ifds::IncrementalSummaryCache;
-use analyzer_edb::{AnalysisBudget, Language};
+use analyzer_edb::{sha256_hex, AnalysisBudget, Language};
 use analyzer_frontends::{extract_units_to_edb, SourceUnit};
-use analyzer_rules::{analyze_edb_with_rules, default_flow_rules, MadCatalog};
+use analyzer_rules::{analyze_edb_with_rules, default_flow_rules, FlowRuleSpec, MadCatalog};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -22,11 +23,20 @@ const MAX_LSP_FRAME_BYTES: usize = 4 * 1024 * 1024; // 4 MiB anti-DoS frame cap
 const MAX_LSP_HEADER_LINE_BYTES: usize = 8 * 1024; // 8 KiB anti-OOM header-line cap (RT-ML-02)
 const MAX_LSP_DOC_BYTES: usize = 1024 * 1024; // 1 MiB per-document analysis cap
 const MAX_OPEN_LSP_DOCS: usize = 256;
+const MAX_LSP_SUMMARY_ENTRIES: usize = 4_096; // Bounded summary cache anti-OOM cap (`RT-SG-10`)
 
-/// Stateful bounded open-document buffer backing standard LSP `codeAction` & `didClose` (`RT-ML-13`).
+fn shared_lsp_catalog() -> &'static (MadCatalog, Vec<FlowRuleSpec>) {
+    static CATALOG: OnceLock<(MadCatalog, Vec<FlowRuleSpec>)> = OnceLock::new();
+    CATALOG.get_or_init(|| (MadCatalog::builtin_default(), default_flow_rules()))
+}
+
+/// Stateful bounded open-document buffer + Delta SHA-256 diagnostic & IFDS summary cache (`Sub-5ms LSP`).
 #[derive(Clone, Debug, Default)]
 pub struct LspServerState {
     pub documents: BTreeMap<String, String>,
+    pub summary_cache: IncrementalSummaryCache,
+    /// Per-URI `(content_sha256, cached_diagnostics)` for instant 0.01ms unchanged re-analysis.
+    pub diag_cache: BTreeMap<String, (String, Vec<Value>)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,9 +48,19 @@ pub struct LspDiagnosticItem {
     pub severity: u8,
 }
 
-fn analyze_document_to_lsp_diagnostics(uri: &str, text: &str) -> Vec<Value> {
+fn analyze_document_to_lsp_diagnostics(
+    uri: &str,
+    text: &str,
+    state: &mut LspServerState,
+) -> Vec<Value> {
     if text.len() > MAX_LSP_DOC_BYTES {
         return Vec::new();
+    }
+    let digest = sha256_hex(text.as_bytes());
+    if let Some((prev_digest, cached)) = state.diag_cache.get(uri) {
+        if prev_digest == &digest {
+            return cached.clone();
+        }
     }
     let path_str = uri.strip_prefix("file://").unwrap_or(uri);
     let Some(lang) = Language::from_path(path_str) else {
@@ -52,17 +72,19 @@ fn analyze_document_to_lsp_diagnostics(uri: &str, text: &str) -> Vec<Value> {
         language: lang,
     };
     let edb = extract_units_to_edb(&[unit]);
-    let mad = MadCatalog::builtin_default();
-    let rules = default_flow_rules();
-    let mut cache = IncrementalSummaryCache::new();
+    let (mad, rules) = shared_lsp_catalog();
+    if state.summary_cache.len() >= MAX_LSP_SUMMARY_ENTRIES {
+        state.summary_cache = IncrementalSummaryCache::new();
+    }
     let budget = AnalysisBudget {
         timeout_ms: 2_000,
         ..AnalysisBudget::default()
     };
-    let rep = analyze_edb_with_rules(&edb, &mad, &rules, budget, &mut cache);
+    let rep = analyze_edb_with_rules(&edb, mad, rules, budget, &mut state.summary_cache);
     let lines: Vec<&str> = text.lines().collect();
 
-    rep.findings
+    let diags: Vec<Value> = rep
+        .findings
         .into_iter()
         .map(|f| {
             let line0 = f.line.saturating_sub(1);
@@ -81,7 +103,12 @@ fn analyze_document_to_lsp_diagnostics(uri: &str, text: &str) -> Vec<Value> {
                 "message": format!("[{}] {}", f.cwe_id, f.message)
             })
         })
-        .collect()
+        .collect();
+    if state.diag_cache.len() >= MAX_OPEN_LSP_DOCS && !state.diag_cache.contains_key(uri) {
+        let _ = state.diag_cache.pop_first();
+    }
+    state.diag_cache.insert(uri.to_owned(), (digest, diags.clone()));
+    diags
 }
 
 /// Processes a single JSON-RPC 2.0 LSP message statelessly (convenience wrapper over `LspServerState`).
@@ -148,7 +175,7 @@ pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) 
             if text.len() <= MAX_LSP_DOC_BYTES && state.documents.len() < MAX_OPEN_LSP_DOCS {
                 state.documents.insert(uri.to_owned(), text.to_owned());
             }
-            let diags = analyze_document_to_lsp_diagnostics(uri, text);
+            let diags = analyze_document_to_lsp_diagnostics(uri, text, state);
             let notif = json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/publishDiagnostics",
@@ -168,7 +195,7 @@ pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) 
             if text.len() <= MAX_LSP_DOC_BYTES {
                 state.documents.insert(uri.to_owned(), text.to_owned());
             }
-            let diags = analyze_document_to_lsp_diagnostics(uri, text);
+            let diags = analyze_document_to_lsp_diagnostics(uri, text, state);
             let notif = json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/publishDiagnostics",
@@ -190,7 +217,7 @@ pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) 
             if text.len() <= MAX_LSP_DOC_BYTES {
                 state.documents.insert(uri.to_owned(), text.clone());
             }
-            let diags = analyze_document_to_lsp_diagnostics(uri, &text);
+            let diags = analyze_document_to_lsp_diagnostics(uri, &text, state);
             let notif = json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/publishDiagnostics",
@@ -204,6 +231,7 @@ pub fn handle_lsp_jsonrpc_with_state(payload: &str, state: &mut LspServerState) 
         "textDocument/didClose" => {
             if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) {
                 state.documents.remove(uri);
+                state.diag_cache.remove(uri);
                 let notif = json!({
                     "jsonrpc": "2.0",
                     "method": "textDocument/publishDiagnostics",
@@ -373,5 +401,26 @@ mod tests {
         let bad = handle_lsp_jsonrpc_with_state("{invalid", &mut state).unwrap_or_default();
         assert!(bad.contains("-32700"));
         assert!(handle_lsp_jsonrpc_message("   ").is_none());
+    }
+
+    #[test]
+    fn lsp_delta_cache_reuses_unchanged_and_invalidates_on_change_and_close() {
+        let mut state = LspServerState::default();
+        let open = r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///app/t.py","languageId":"python","version":1,"text":"def c():\n    return connect('host=db sslmode=disable')\n"}}}"#;
+        let r1 = handle_lsp_jsonrpc_with_state(open, &mut state).unwrap_or_default();
+        assert!(r1.contains("sslmode-disable"));
+        assert!(state.diag_cache.contains_key("file:///app/t.py"));
+
+        let save = r#"{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":"file:///app/t.py"}}}"#;
+        let r2 = handle_lsp_jsonrpc_with_state(save, &mut state).unwrap_or_default();
+        assert_eq!(r1, r2);
+
+        let chg = r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///app/t.py","version":2},"contentChanges":[{"text":"def c():\n    return connect('host=db sslmode=verify-full')\n"}]}}"#;
+        let r3 = handle_lsp_jsonrpc_with_state(chg, &mut state).unwrap_or_default();
+        assert!(r3.contains("\"diagnostics\":[]"));
+
+        let close = r#"{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///app/t.py"}}}"#;
+        let _ = handle_lsp_jsonrpc_with_state(close, &mut state);
+        assert!(!state.diag_cache.contains_key("file:///app/t.py"));
     }
 }

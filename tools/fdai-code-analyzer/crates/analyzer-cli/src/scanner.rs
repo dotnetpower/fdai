@@ -1,5 +1,6 @@
 //! Sandbox-safe recursive repository collector (symlink-rejecting, bounded file size & count).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +10,7 @@ use analyzer_frontends::SourceUnit;
 const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB per source file
 const MAX_DEPTH: usize = 20;
 const SCOPED_READ_THRESHOLD: usize = 16;
-const DEFAULT_SCOPED_WORKERS: usize = 4;
+const DEFAULT_SCOPED_WORKERS: usize = 8;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -264,4 +265,98 @@ pub fn collect_repo_units_with_options(
     }
     read_candidates_scoped(candidates, &mut out);
     out
+}
+
+/// Parses a single Java `.properties` key/value line supporting both `=` and `:` separators (`RT-SG-11`).
+fn parse_properties_kv(line: &str) -> Option<(String, String)> {
+    let lt = line.trim();
+    if lt.is_empty() || lt.starts_with('#') || lt.starts_with('!') {
+        return None;
+    }
+    let sep_pos = lt.find(['=', ':'])?;
+    let kt = lt[..sep_pos].trim();
+    let vt = lt[sep_pos + 1..].trim();
+    if kt.is_empty() {
+        return None;
+    }
+    Some((kt.to_owned(), vt.to_owned()))
+}
+
+/// Safely collects key=value pairs from non-symlink project `.properties` configuration files.
+#[must_use]
+pub fn collect_project_properties(root: &Path) -> BTreeMap<String, String> {
+    let mut props = BTreeMap::new();
+    if !root.is_dir() {
+        return props;
+    }
+    let mut files_read = 0_usize;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 8 || files_read >= 64 {
+            break;
+        }
+        let Ok(meta) = fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            if files_read >= 64 {
+                break;
+            }
+            let p = entry.path();
+            let Ok(em) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if em.file_type().is_symlink() {
+                continue;
+            }
+            if em.is_dir() {
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if !IGNORED_DIRS.contains(&name) {
+                    stack.push((p, depth + 1));
+                }
+            } else if em.is_file()
+                && em.len() <= 256 * 1024
+                && p.extension().and_then(|e| e.to_str()) == Some("properties")
+            {
+                if let Ok(raw) = fs::read_to_string(&p) {
+                    files_read += 1;
+                    for line in raw.lines() {
+                        if let Some((kt, vt)) = parse_properties_kv(line) {
+                            props.insert(kt, vt);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    props
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_project_properties_handles_colon_and_equals() {
+        let dir = std::env::temp_dir().join(format!("fdai_props_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).ok();
+        fs::write(
+            dir.join("app.properties"),
+            "# comment\ncryptoAlg1 = AES/GCM/NoPadding\ncryptoAlg2: DES/ECB/PKCS5Padding\n! bang\n",
+        )
+        .ok();
+        let props = collect_project_properties(&dir);
+        assert_eq!(props.get("cryptoAlg1").map(String::as_str), Some("AES/GCM/NoPadding"));
+        assert_eq!(props.get("cryptoAlg2").map(String::as_str), Some("DES/ECB/PKCS5Padding"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -251,6 +251,8 @@ fn extract_four_new_languages(
     let mut emitted = 0_usize;
     let mut current_fn = file_node;
     let mut var_env: BTreeMap<String, u32> = BTreeMap::new();
+    let mut pending_route = false;
+    let mut pending_auth = false;
 
     for (idx, raw) in content.lines().enumerate() {
         let line_no = u32::try_from(idx + 1).unwrap_or(1);
@@ -262,6 +264,26 @@ fn extract_four_new_languages(
             || trimmed.starts_with('*')
         {
             continue;
+        }
+        // Track preceding framework route/auth annotations for Kotlin/PHP/Ruby/Swift (`Apex Core 5.0`)
+        let t_low = trimmed.to_ascii_lowercase();
+        if t_low.contains("@getmapping")
+            || t_low.contains("@postmapping")
+            || t_low.contains("@deletemapping")
+            || t_low.contains("@requestmapping")
+            || t_low.contains("route::")
+            || t_low.contains("app.get(")
+            || t_low.contains("app.post(")
+        {
+            pending_route = true;
+        }
+        if t_low.contains("@preauthorize")
+            || t_low.contains("@secured")
+            || t_low.contains("before_action :authenticate")
+            || t_low.contains("middleware('auth")
+            || t_low.contains("middleware(\"auth")
+        {
+            pending_auth = true;
         }
         let span = SourceSpan {
             file_id,
@@ -299,8 +321,54 @@ fn extract_four_new_languages(
                         span,
                         trimmed,
                     );
+                    let mut param_node_ids = Vec::new();
+                    if let Some(lp) = after.find('(') {
+                        if let Some(rp) = after[lp + 1..].find(')') {
+                            for p_raw in after[lp + 1..lp + 1 + rp].split(',') {
+                                let p_tok = p_raw
+                                    .split(':')
+                                    .next()
+                                    .unwrap_or("")
+                                    .split('=')
+                                    .next()
+                                    .unwrap_or("")
+                                    .split_whitespace()
+                                    .last()
+                                    .unwrap_or("")
+                                    .trim_start_matches(['$', '&', '_']);
+                                if !p_tok.is_empty()
+                                    && p_tok
+                                        .bytes()
+                                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                                {
+                                    let pid = edb.add_node(
+                                        NodeKind::Param,
+                                        lang,
+                                        p_tok,
+                                        &format!("{qual}::{p_tok}"),
+                                        "Param",
+                                        fnode,
+                                        span,
+                                        p_tok,
+                                    );
+                                    if pending_route {
+                                        if let Some(pn) = edb.nodes.get_mut(pid as usize) {
+                                            pn.is_route_entry = true;
+                                        }
+                                    }
+                                    var_env.insert(p_tok.to_owned(), pid);
+                                    param_node_ids.push(pid);
+                                }
+                            }
+                        }
+                    }
                     let q_sym = edb.intern(&qual);
                     let b_sym = edb.intern(&fname);
+                    let is_route = pending_route
+                        || trimmed.contains("@GetMapping")
+                        || trimmed.contains("@PostMapping")
+                        || trimmed.contains("get(")
+                        || trimmed.contains("Route::");
                     edb.functions.push(FunctionMeta {
                         fn_node_id: fnode,
                         language: lang,
@@ -308,14 +376,13 @@ fn extract_four_new_languages(
                         bare_name: b_sym,
                         file_id,
                         body_digest: String::new(),
-                        param_node_ids: Vec::new(),
+                        param_node_ids,
                         return_node_ids: Vec::new(),
-                        is_route_entry: trimmed.contains("@GetMapping")
-                            || trimmed.contains("@PostMapping")
-                            || trimmed.contains("get(")
-                            || trimmed.contains("Route::"),
-                        has_auth_guard: false,
+                        is_route_entry: is_route,
+                        has_auth_guard: pending_auth,
                     });
+                    pending_route = false;
+                    pending_auth = false;
                     current_fn = fnode;
                     emitted += 1;
                     continue;

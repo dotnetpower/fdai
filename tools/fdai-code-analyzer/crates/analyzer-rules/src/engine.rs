@@ -371,10 +371,13 @@ pub fn default_flow_rules() -> Vec<FlowRuleSpec> {
     ]
 }
 
-fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
+fn collect_sources_slice(
+    edb: &CodeEdb,
+    mad: &MadCatalog,
+    nodes: &[analyzer_edb::EdbNode],
+) -> Vec<u32> {
     let mut out = Vec::new();
-    for node in &edb.nodes {
-        // String/int/bool literals and pure binary expressions are NEVER taint sources!
+    for node in nodes {
         if node.is_constant_literal || matches!(node.kind, NodeKind::Literal | NodeKind::Expr) {
             continue;
         }
@@ -396,25 +399,46 @@ fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
             out.push(node.id);
         }
     }
+    out
+}
+
+fn collect_sources(edb: &CodeEdb, mad: &MadCatalog) -> Vec<u32> {
+    let mut out = if edb.nodes.len() < 8_192 {
+        collect_sources_slice(edb, mad, &edb.nodes)
+    } else {
+        let workers = std::env::var("FDAI_SCAN_WORKERS")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(12)
+            .clamp(2, 16);
+        let chunk_size = edb.nodes.len().div_ceil(workers).max(1);
+        let mut combined = Vec::new();
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for chunk in edb.nodes.chunks(chunk_size) {
+                handles.push(scope.spawn(move || collect_sources_slice(edb, mad, chunk)));
+            }
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    combined.extend(part);
+                }
+            }
+        });
+        combined
+    };
     out.sort_unstable();
     out.dedup();
     out
 }
 
-/// Single-pass CallSite sink indexer: scans `edb.nodes` ONCE for all flow rules instead of
-/// scanning the full EDB 14 separate times (one per FlowRuleSpec).
-fn collect_all_sinks_single_pass<'a>(
+fn collect_all_sinks_slice<'a>(
     edb: &CodeEdb,
     mad: &MadCatalog,
-    rules: &'a [FlowRuleSpec],
+    allowed_kinds: &std::collections::BTreeMap<&str, &'a str>,
+    nodes: &[analyzer_edb::EdbNode],
 ) -> std::collections::BTreeMap<&'a str, Vec<u32>> {
-    let mut allowed_kinds: std::collections::BTreeMap<&str, &'a str> =
-        std::collections::BTreeMap::new();
-    for r in rules {
-        allowed_kinds.entry(r.mad_sink_kind.as_str()).or_insert(r.mad_sink_kind.as_str());
-    }
     let mut by_kind: std::collections::BTreeMap<&'a str, Vec<u32>> = std::collections::BTreeMap::new();
-    for node in &edb.nodes {
+    for node in nodes {
         if node.kind != NodeKind::CallSite {
             continue;
         }
@@ -423,10 +447,40 @@ fn collect_all_sinks_single_pass<'a>(
         let snip = edb.sym(node.code_snippet);
         let rtype = edb.sym(node.type_name);
         mad.for_each_matching_sink_kind(name, qual, snip, |kind| {
-            // Language & Receiver-Scoped MaD v2 Precision Guards:
+            // Language & Receiver-Scoped MaD v4 Precision Guards (`Apex Core 5.0`):
+            // - `RegExp.exec(...)` is regex matching, NEVER OS command/code injection!
+            // - Framework internal dispatch (`app.fetch(req)` / `router.fetch(req)`) is NEVER SSRF!
             // - Python/TS `dict.update()` is NOT Java `JdbcTemplate.update()` SQLi
-            // - TS/Hono `req.query()` / `c.req.query()` is NOT SQLi
-            // - TS/Hono JSX helper bare `raw(docType)` is NOT Django `objects.raw()` SQLi
+            if kind == "command-injection" || kind == "code-injection" {
+                let name_low = name.to_ascii_lowercase();
+                let qual_low = qual.to_ascii_lowercase();
+                let short_name = name_low.rsplit(['.', ':']).next().unwrap_or(&name_low);
+                if short_name == "exec"
+                    && (rtype == "builtin.RegExp"
+                        || qual_low.contains("regexp.")
+                        || qual_low.contains("regex.")
+                        || qual_low.contains("_re.")
+                        || qual_low.contains("pattern."))
+                {
+                    return;
+                }
+            }
+            if kind == "ssrf" {
+                let name_low = name.to_ascii_lowercase();
+                let qual_low = qual.to_ascii_lowercase();
+                let short_name = name_low.rsplit(['.', ':']).next().unwrap_or(&name_low);
+                if short_name == "fetch"
+                    && (rtype == "framework.AppRouter"
+                        || qual_low == "app.fetch"
+                        || qual_low == "router.fetch"
+                        || qual_low == "hono.fetch"
+                        || qual_low == "this.fetch"
+                        || qual_low.ends_with(".app.fetch")
+                        || qual_low.ends_with(".router.fetch"))
+                {
+                    return;
+                }
+            }
             if kind == "sql-injection" {
                 let name_low = name.to_ascii_lowercase();
                 let qual_low = qual.to_ascii_lowercase();
@@ -466,6 +520,49 @@ fn collect_all_sinks_single_pass<'a>(
             }
         });
     }
+    by_kind
+}
+
+/// Single-pass 12-core CallSite sink indexer: scans `edb.nodes` ONCE across worker chunks (`RT-SG-08`).
+fn collect_all_sinks_single_pass<'a>(
+    edb: &CodeEdb,
+    mad: &MadCatalog,
+    rules: &'a [FlowRuleSpec],
+) -> std::collections::BTreeMap<&'a str, Vec<u32>> {
+    let mut allowed_kinds: std::collections::BTreeMap<&str, &'a str> =
+        std::collections::BTreeMap::new();
+    for r in rules {
+        allowed_kinds.entry(r.mad_sink_kind.as_str()).or_insert(r.mad_sink_kind.as_str());
+    }
+    let mut by_kind: std::collections::BTreeMap<&'a str, Vec<u32>> = if edb.nodes.len() < 8_192 {
+        collect_all_sinks_slice(edb, mad, &allowed_kinds, &edb.nodes)
+    } else {
+        let workers = std::env::var("FDAI_SCAN_WORKERS")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(12)
+            .clamp(2, 16);
+        let chunk_size = edb.nodes.len().div_ceil(workers).max(1);
+        let allowed_ref = &allowed_kinds;
+        let mut merged: std::collections::BTreeMap<&'a str, Vec<u32>> =
+            std::collections::BTreeMap::new();
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for chunk in edb.nodes.chunks(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    collect_all_sinks_slice(edb, mad, allowed_ref, chunk)
+                }));
+            }
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    for (k, v) in part {
+                        merged.entry(k).or_default().extend(v);
+                    }
+                }
+            }
+        });
+        merged
+    };
     for list in by_kind.values_mut() {
         list.sort_unstable();
         list.dedup();
@@ -977,6 +1074,22 @@ pub fn analyze_edb_with_rules_and_fdql(
         }
     }
 
+    // 6b. Interval & Octagon Relational Abstract Interpretation (C/C++ Buffer OOB, memcpy Overflow, Signed i32 Overflow)
+    for af in crate::abstract_interp::evaluate_interval_octagon_proofs(edb) {
+        if let Some(target_node) = edb.nodes.get(af.node_id as usize) {
+            push_structural_finding(
+                edb,
+                target_node,
+                &af.rule_id,
+                &af.cwe_id,
+                &af.title,
+                &af.severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
+    }
+
     // 7. Compiled Declarative FDQL / Semgrep-Compatible YAML Rules (external `--rules` + built-in)
     if !extra_fdql_rules.is_empty() {
         for fm in evaluate_fdql_ruleset(edb, extra_fdql_rules) {
@@ -1000,23 +1113,56 @@ pub fn analyze_edb_with_rules_and_fdql(
         }
     }
 
-    // 8. Live WCOJ Leapfrog Triejoin Relational Cross-Check on Kotlin/PHP/Ruby/Swift direct taint paths
-    let has_new_lang = edb.nodes.iter().any(|n| {
-        matches!(
-            n.language,
-            Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
-        )
-    });
-    if has_new_lang && !sources.is_empty() {
+    // 8. Live WCOJ Leapfrog Triejoin Relational Cross-Check scoped strictly to Kotlin/PHP/Ruby/Swift nodes
+    let new_lang_sources: Vec<u32> = sources
+        .iter()
+        .copied()
+        .filter(|&nid| {
+            edb.nodes.get(nid as usize).is_some_and(|n| {
+                matches!(
+                    n.language,
+                    Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+                )
+            })
+        })
+        .collect();
+    if !new_lang_sources.is_empty() {
         let san_nodes: Vec<u32> = edb
             .nodes
             .iter()
-            .filter(|n| !n.sanitizer_domains.is_empty())
+            .filter(|n| {
+                !n.sanitizer_domains.is_empty()
+                    && matches!(
+                        n.language,
+                        Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+                    )
+            })
             .map(|n| n.id)
             .collect();
         for rule in rules {
             if let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) {
-                for hit in eval_wcoj_relational_taint(edb, &sources, sinks, &san_nodes, budget) {
+                let new_lang_sinks: Vec<u32> = sinks
+                    .iter()
+                    .copied()
+                    .filter(|&nid| {
+                        edb.nodes.get(nid as usize).is_some_and(|n| {
+                            matches!(
+                                n.language,
+                                Language::Kotlin | Language::Php | Language::Ruby | Language::Swift
+                            )
+                        })
+                    })
+                    .collect();
+                if new_lang_sinks.is_empty() {
+                    continue;
+                }
+                for hit in eval_wcoj_relational_taint(
+                    edb,
+                    &new_lang_sources,
+                    &new_lang_sinks,
+                    &san_nodes,
+                    budget,
+                ) {
                     if let Some(sink_node) = edb.nodes.get(hit.sink_node_id as usize) {
                         push_structural_finding(
                             edb,
@@ -1114,8 +1260,8 @@ struct StructuralEvalCtx<'a> {
 }
 
 fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFinding>, usize) {
-    const SCOPED_NODE_THRESHOLD: usize = 8_192;
-    const DEFAULT_SCOPED_WORKERS: usize = 4;
+    const SCOPED_NODE_THRESHOLD: usize = 4_096;
+    const DEFAULT_SCOPED_WORKERS: usize = 12;
     if ctx.edb.nodes.len() < SCOPED_NODE_THRESHOLD {
         return evaluate_structural_node_slice(ctx, &ctx.edb.nodes);
     }
@@ -1123,7 +1269,7 @@ fn run_structural_eval_scoped(ctx: &StructuralEvalCtx<'_>) -> (Vec<AnalyzerFindi
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(DEFAULT_SCOPED_WORKERS)
-        .clamp(2, 8);
+        .clamp(2, 16);
     let chunk_size = ctx.edb.nodes.len().div_ceil(workers).max(1);
     let mut batches: Vec<(Vec<AnalyzerFinding>, usize)> = Vec::with_capacity(workers);
     std::thread::scope(|scope| {
@@ -1199,7 +1345,36 @@ fn is_analyzer_self_meta_call(edb: &CodeEdb, node: &analyzer_edb::EdbNode, snip:
         .nodes
         .get(node.enclosing_fn as usize)
         .map_or("", |n| edb.sym(n.name));
-    fn_name == "propose_single_line_fix" || fn_name == "run_dx_verify_benchmark"
+    fn_name == "propose_single_line_fix"
+        || fn_name == "run_dx_verify_benchmark"
+        || fn_name == "measure_local_semgrep"
+}
+
+fn structural_trigger_automaton() -> &'static crate::ac_prefilter::DomainAutomaton {
+    static AC: std::sync::OnceLock<crate::ac_prefilter::DomainAutomaton> = std::sync::OnceLock::new();
+    AC.get_or_init(|| {
+        crate::ac_prefilter::DomainAutomaton::build(&[
+            ("(", 1 << 0),
+            ("=", 1 << 1),
+            (":", 1 << 2),
+            ("/", 1 << 3),
+            (".", 1 << 4),
+            ("<", 1 << 5),
+            ("[", 1 << 6),
+            ("@", 1 << 7),
+            ("-", 1 << 8),
+            ("'", 1 << 9),
+            ("\"", 1 << 10),
+            ("$", 1 << 11),
+            ("#", 1 << 12),
+            ("!", 1 << 13),
+            ("*", 1 << 14),
+            ("|", 1 << 15),
+            ("&", 1 << 16),
+            ("{", 1 << 17),
+            (" ", 1 << 18),
+        ])
+    })
 }
 
 fn evaluate_structural_node_slice(
@@ -1207,6 +1382,8 @@ fn evaluate_structural_node_slice(
     nodes: &[analyzer_edb::EdbNode],
 ) -> (Vec<AnalyzerFinding>, usize) {
     let edb = ctx.edb;
+    let trigger_ac = structural_trigger_automaton();
+    let srp_ac = crate::srp_dispatch::srp_domain_automaton();
     let zero_vars = ctx.zero_vars;
     let fn_has_secure_cookie = ctx.fn_has_secure_cookie;
     let fn_has_null_check = ctx.fn_has_null_check;
@@ -1221,6 +1398,10 @@ fn evaluate_structural_node_slice(
 
     for node in nodes {
         let snip = edb.sym(node.code_snippet);
+        // Zero-allocation Aho-Corasick single-pass prefilter (`RT-SG-08` & `RT-SG-15`).
+        if snip.len() < 3 || trigger_ac.scan_mask(snip) == 0 {
+            continue;
+        }
         if is_analyzer_self_meta_call(edb, node, snip) {
             continue;
         }
@@ -2631,586 +2812,659 @@ fn evaluate_structural_node_slice(
         }
 
         // Wave-12 Modular SRP Security Engines: AI/LLM (10/10), OWASP API (10/10), Crypto/TLS, CIS Cloud/K8s IaC
-        for hit in crate::ai_llm_security::evaluate_ai_llm_node(node, &lower, &compact_node_low) {
-            push_structural_finding(
-                edb,
-                node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+        // Single-pass 0-alloc 64-bit 44-Domain Aho-Corasick dispatch (`Apex Core 5.0`)
+        let srp_mask = srp_ac.scan_mask_dual(snip);
+        if srp_mask != 0 {
+        if (srp_mask & crate::srp_dispatch::BIT_AI_LLM_SECURITY) != 0 {
+            for hit in crate::ai_llm_security::evaluate_ai_llm_node(node, &lower, &compact_node_low) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::web_api_security::evaluate_web_api_node(node, &lower, &compact_node_low) {
-            push_structural_finding(
-                edb,
-                node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+        if (srp_mask & crate::srp_dispatch::BIT_WEB_API_SECURITY) != 0 {
+            for hit in crate::web_api_security::evaluate_web_api_node(node, &lower, &compact_node_low) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::crypto_protocol_security::evaluate_crypto_protocol_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_CRYPTO_PROTOCOL_SECURITY) != 0 {
+            for hit in crate::crypto_protocol_security::evaluate_crypto_protocol_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::cloud_iac_security::evaluate_cloud_iac_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_CLOUD_IAC_SECURITY) != 0 {
+            for hit in crate::cloud_iac_security::evaluate_cloud_iac_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
 
         // Wave-13 Modular SRP Security Engines: Multi-Cloud IaC/Mesh, Supply-Chain/Multi-CI, Modern Backend Frameworks, Mobile/Serverless/Secrets
-        for hit in crate::multicloud_iac_security::evaluate_multicloud_iac_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_MULTICLOUD_IAC_SECURITY) != 0 {
+            for hit in crate::multicloud_iac_security::evaluate_multicloud_iac_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
-        }
-        for hit in crate::supply_chain_security::evaluate_supply_chain_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
-                node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
-        }
-        for hit in crate::backend_framework_security::evaluate_backend_framework_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            if hit.rule_id == "fdai-ql/fw-spring-spel-injection"
-                && fn_has_safe_spel_ctx.contains(&node.enclosing_fn)
-            {
-                continue;
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
             }
-            push_structural_finding(
-                edb,
-                node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
         }
-        for hit in crate::mobile_serverless_security::evaluate_mobile_serverless_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_SUPPLY_CHAIN_SECURITY) != 0 {
+            for hit in crate::supply_chain_security::evaluate_supply_chain_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+        }
+        if (srp_mask & crate::srp_dispatch::BIT_BACKEND_FRAMEWORK_SECURITY) != 0 {
+            for hit in crate::backend_framework_security::evaluate_backend_framework_node(
+                node,
+                &lower,
+                &compact_node_low,
+            ) {
+                if hit.rule_id == "fdai-ql/fw-spring-spel-injection"
+                    && fn_has_safe_spel_ctx.contains(&node.enclosing_fn)
+                {
+                    continue;
+                }
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+        }
+        if (srp_mask & crate::srp_dispatch::BIT_MOBILE_SERVERLESS_SECURITY) != 0 {
+            for hit in crate::mobile_serverless_security::evaluate_mobile_serverless_node(
+                node,
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
 
         // Wave-14 Modular SRP Security Engines: NIST PQC/CBOM, Agentic AI/MCP (ASI01..10), Data Privacy/PCI/GDPR/HIPAA, Distributed Messaging/Resilience
-        for hit in crate::post_quantum_crypto_security::evaluate_post_quantum_crypto_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_POST_QUANTUM_CRYPTO_SECURITY) != 0 {
+            for hit in crate::post_quantum_crypto_security::evaluate_post_quantum_crypto_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::agentic_mcp_security::evaluate_agentic_mcp_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_AGENTIC_MCP_SECURITY) != 0 {
+            for hit in crate::agentic_mcp_security::evaluate_agentic_mcp_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::data_privacy_compliance_security::evaluate_data_privacy_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_DATA_PRIVACY_COMPLIANCE_SECURITY) != 0 {
+            for hit in crate::data_privacy_compliance_security::evaluate_data_privacy_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::distributed_messaging_security::evaluate_distributed_messaging_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_DISTRIBUTED_MESSAGING_SECURITY) != 0 {
+            for hit in crate::distributed_messaging_security::evaluate_distributed_messaging_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
 
         // Wave-15 Modular SRP Security Engines: Data/MLOps Pipelines, Embedded/IoT/OT, Smart-Contract/Ledger, Browser/WASM/Client
-        for hit in crate::data_mlops_pipeline_security::evaluate_data_mlops_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_DATA_MLOPS_PIPELINE_SECURITY) != 0 {
+            for hit in crate::data_mlops_pipeline_security::evaluate_data_mlops_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::embedded_iot_ot_security::evaluate_embedded_iot_ot_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_EMBEDDED_IOT_OT_SECURITY) != 0 {
+            for hit in crate::embedded_iot_ot_security::evaluate_embedded_iot_ot_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::ledger_smart_contract_security::evaluate_ledger_smart_contract_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_LEDGER_SMART_CONTRACT_SECURITY) != 0 {
+            for hit in crate::ledger_smart_contract_security::evaluate_ledger_smart_contract_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::browser_wasm_client_security::evaluate_browser_wasm_client_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_BROWSER_WASM_CLIENT_SECURITY) != 0 {
+            for hit in crate::browser_wasm_client_security::evaluate_browser_wasm_client_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
 
         // Wave-16 Modular SRP Security Engines: Enterprise IAM/Federation, Observability/SIEM/Audit, Runtime/Kernel/eBPF, OPA/Vault/Database
-        for hit in crate::identity_iam_federation_security::evaluate_identity_iam_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_IDENTITY_IAM_FEDERATION_SECURITY) != 0 {
+            for hit in crate::identity_iam_federation_security::evaluate_identity_iam_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::observability_audit_security::evaluate_observability_audit_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_OBSERVABILITY_AUDIT_SECURITY) != 0 {
+            for hit in crate::observability_audit_security::evaluate_observability_audit_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::runtime_kernel_ebpf_security::evaluate_runtime_kernel_ebpf_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_RUNTIME_KERNEL_EBPF_SECURITY) != 0 {
+            for hit in crate::runtime_kernel_ebpf_security::evaluate_runtime_kernel_ebpf_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::policy_vault_database_security::evaluate_policy_vault_db_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_POLICY_VAULT_DATABASE_SECURITY) != 0 {
+            for hit in crate::policy_vault_database_security::evaluate_policy_vault_db_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
 
         // Wave-17 Modular SRP Security Engines: MITRE ATT&CK v16 / CVSS4, Artifact Provenance/Signing, Network Gateway/WAF/mTLS, FinOps/7-Safeguards
-        for hit in crate::mitre_attack_threat_intel::evaluate_mitre_attack_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_MITRE_ATTACK_THREAT_INTEL) != 0 {
+            for hit in crate::mitre_attack_threat_intel::evaluate_mitre_attack_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::artifact_provenance_signing_security::evaluate_artifact_provenance_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ARTIFACT_PROVENANCE_SIGNING_SECURITY) != 0 {
+            for hit in crate::artifact_provenance_signing_security::evaluate_artifact_provenance_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::network_gateway_zerotrust_security::evaluate_network_gateway_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_NETWORK_GATEWAY_ZEROTRUST_SECURITY) != 0 {
+            for hit in crate::network_gateway_zerotrust_security::evaluate_network_gateway_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::finops_governance_safety_security::evaluate_finops_safety_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_FINOPS_GOVERNANCE_SAFETY_SECURITY) != 0 {
+            for hit in crate::finops_governance_safety_security::evaluate_finops_safety_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::multitenant_saas_isolation_security::evaluate_multitenant_saas_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_MULTITENANT_SAAS_ISOLATION_SECURITY) != 0 {
+            for hit in crate::multitenant_saas_isolation_security::evaluate_multitenant_saas_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::cicd_runner_ephemeral_security::evaluate_cicd_runner_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_CICD_RUNNER_EPHEMERAL_SECURITY) != 0 {
+            for hit in crate::cicd_runner_ephemeral_security::evaluate_cicd_runner_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::memory_concurrency_unsafe_security::evaluate_memory_concurrency_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_MEMORY_CONCURRENCY_UNSAFE_SECURITY) != 0 {
+            for hit in crate::memory_concurrency_unsafe_security::evaluate_memory_concurrency_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::genai_rag_vector_finetune_security::evaluate_genai_rag_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_GENAI_RAG_VECTOR_FINETUNE_SECURITY) != 0 {
+            for hit in crate::genai_rag_vector_finetune_security::evaluate_genai_rag_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::graphql_grpc_realtime_api_security::evaluate_realtime_api_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_GRAPHQL_GRPC_REALTIME_API_SECURITY) != 0 {
+            for hit in crate::graphql_grpc_realtime_api_security::evaluate_realtime_api_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::zerotrust_service_mesh_workload_id_security::evaluate_zerotrust_mesh_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ZEROTRUST_SERVICE_MESH_WORKLOAD_ID_SECURITY) != 0 {
+            for hit in crate::zerotrust_service_mesh_workload_id_security::evaluate_zerotrust_mesh_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::quantum_safe_pki_hsm_kms_security::evaluate_pki_kms_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_QUANTUM_SAFE_PKI_HSM_KMS_SECURITY) != 0 {
+            for hit in crate::quantum_safe_pki_hsm_kms_security::evaluate_pki_kms_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::autonomous_tool_isolation_security::evaluate_tool_isolation_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_AUTONOMOUS_TOOL_ISOLATION_SECURITY) != 0 {
+            for hit in crate::autonomous_tool_isolation_security::evaluate_tool_isolation_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
         // Wave-21 Modular SRP Enterprise Engines: ORM/DI/Reflection, Deser/SSTI/XXE, AuthZ/Business-Logic, Supply-Chain/SBOM/VEX
-        for hit in crate::enterprise_orm_di_reflection_security::evaluate_enterprise_orm_di_reflection_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            if hit.rule_id == "fdai-ql/di-spring-spel-ognl-injection"
-                && fn_has_safe_spel_ctx.contains(&node.enclosing_fn)
-            {
-                continue;
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_ORM_DI_REFLECTION_SECURITY) != 0 {
+            for hit in crate::enterprise_orm_di_reflection_security::evaluate_enterprise_orm_di_reflection_node(
+                node,
+                &lower,
+                &compact_node_low,
+            ) {
+                if hit.rule_id == "fdai-ql/di-spring-spel-ognl-injection"
+                    && fn_has_safe_spel_ctx.contains(&node.enclosing_fn)
+                {
+                    continue;
+                }
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
             }
-            push_structural_finding(
-                edb,
-                node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
         }
-        for hit in crate::deserialization_template_ssti_security::evaluate_deser_ssti_xxe_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_DESERIALIZATION_TEMPLATE_SSTI_SECURITY) != 0 {
+            for hit in crate::deserialization_template_ssti_security::evaluate_deser_ssti_xxe_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::enterprise_authz_session_business_logic_security::evaluate_authz_business_logic_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_AUTHZ_SESSION_BUSINESS_LOGIC_SECURITY) != 0 {
+            for hit in crate::enterprise_authz_session_business_logic_security::evaluate_authz_business_logic_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
         if fn_has_build_rs_ctx.contains(&node.enclosing_fn)
             && (lower.contains("reqwest::blocking::get")
@@ -3228,156 +3482,175 @@ fn evaluate_structural_node_slice(
                 &mut findings,
             );
         }
-        for hit in crate::supply_chain_binary_sbom_vex_security::evaluate_supply_chain_sbom_vex_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_SUPPLY_CHAIN_BINARY_SBOM_VEX_SECURITY) != 0 {
+            for hit in crate::supply_chain_binary_sbom_vex_security::evaluate_supply_chain_sbom_vex_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
         // Wave-22 Modular SRP Enterprise Engines: Cloud IAM/K8s Drift, API Abuse/SSRF/Upload, AI Agent/MCP Runtime, Enterprise Crypto/Secrets/Compliance
-        for hit in crate::enterprise_cloud_iam_k8s_drift_security::evaluate_cloud_iam_k8s_drift_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_CLOUD_IAM_K8S_DRIFT_SECURITY) != 0 {
+            for hit in crate::enterprise_cloud_iam_k8s_drift_security::evaluate_cloud_iam_k8s_drift_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::enterprise_api_abuse_ratelimit_ssrf_security::evaluate_api_abuse_ssrf_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_API_ABUSE_RATELIMIT_SSRF_SECURITY) != 0 {
+            for hit in crate::enterprise_api_abuse_ratelimit_ssrf_security::evaluate_api_abuse_ssrf_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::enterprise_ai_agent_mcp_runtime_security::evaluate_ai_agent_runtime_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_AI_AGENT_MCP_RUNTIME_SECURITY) != 0 {
+            for hit in crate::enterprise_ai_agent_mcp_runtime_security::evaluate_ai_agent_runtime_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::enterprise_crypto_secrets_compliance_security::evaluate_crypto_secrets_compliance_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_CRYPTO_SECRETS_COMPLIANCE_SECURITY) != 0 {
+            for hit in crate::enterprise_crypto_secrets_compliance_security::evaluate_crypto_secrets_compliance_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
         // Wave-23 Modular SRP Enterprise Engines: DB/Storage, Frontend SPA/Mobile, DevSecOps IaC/Helm, Zero-Day Exploit-Chain Resilience
-        for hit in crate::enterprise_database_sql_nosql_storage_security::evaluate_database_storage_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_DATABASE_SQL_NOSQL_STORAGE_SECURITY) != 0 {
+            for hit in crate::enterprise_database_sql_nosql_storage_security::evaluate_database_storage_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::enterprise_frontend_spa_mobile_webview_security::evaluate_frontend_spa_mobile_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_FRONTEND_SPA_MOBILE_WEBVIEW_SECURITY) != 0 {
+            for hit in crate::enterprise_frontend_spa_mobile_webview_security::evaluate_frontend_spa_mobile_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::enterprise_devsecops_iac_terraform_helm_security::evaluate_devsecops_iac_helm_node(
-            node,
-            snip,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_DEVSECOPS_IAC_TERRAFORM_HELM_SECURITY) != 0 {
+            for hit in crate::enterprise_devsecops_iac_terraform_helm_security::evaluate_devsecops_iac_helm_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                snip,
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
         }
-        for hit in crate::enterprise_zero_day_exploit_chain_resilience_security::evaluate_exploit_chain_resilience_node(
-            node,
-            &lower,
-            &compact_node_low,
-        ) {
-            push_structural_finding(
-                edb,
+        if (srp_mask & crate::srp_dispatch::BIT_ENTERPRISE_ZERO_DAY_EXPLOIT_CHAIN_RESILIENCE_SECURITY) != 0 {
+            for hit in crate::enterprise_zero_day_exploit_chain_resilience_security::evaluate_exploit_chain_resilience_node(
                 node,
-                &hit.rule_id,
-                &hit.cwe_id,
-                &hit.title,
-                &hit.severity,
-                &mut seen_ids,
-                &mut findings,
-            );
+                &lower,
+                &compact_node_low,
+            ) {
+                push_structural_finding(
+                    edb,
+                    node,
+                    &hit.rule_id,
+                    &hit.cwe_id,
+                    &hit.title,
+                    &hit.severity,
+                    &mut seen_ids,
+                    &mut findings,
+                );
+            }
+        }
         }
     }
     (findings, vetoed_by_smt_count)

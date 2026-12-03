@@ -64,13 +64,18 @@ impl AccessPath {
     }
 }
 
-/// Reusable function summary (`param_idx -> returns_tainted`) cached by content SHA-256.
+/// Reusable function summary (`param_idx -> return_idx`) cached by content SHA-256.
+/// Stores relative `(param_index, return_index)` into `FunctionMeta::return_node_ids` so
+/// identical-body functions across different files safely share one summary without node-ID collision!
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionFlowSummary {
     pub fn_node_id: u32,
     pub cache_key: String,
-    /// `(param_index, tainted_return_node_id, sanitizers_applied)`
-    pub param_to_returns: Vec<(usize, u32)>,
+    /// `(param_index, return_index_in_fn_meta)`
+    pub param_to_returns: Vec<(usize, usize)>,
+    /// True when the function invokes another user-defined function (`ArgToParam` inside body).
+    #[serde(default)]
+    pub has_nested_calls: bool,
 }
 
 /// Salsa-style incremental summary cache keyed by `SHA-256(fn_body + rule_context)`.
@@ -107,8 +112,14 @@ impl IncrementalSummaryCache {
         self.misses = self.misses.saturating_add(1);
 
         let san_sym = edb.interner.get(sanitizer_context);
-        let return_set: BTreeSet<u32> = fmeta.return_node_ids.iter().copied().collect();
+        let return_idx_by_node: BTreeMap<u32, usize> = fmeta
+            .return_node_ids
+            .iter()
+            .enumerate()
+            .map(|(idx, &nid)| (nid, idx))
+            .collect();
         let mut param_to_returns = Vec::new();
+        let mut has_nested_calls = false;
 
         for (p_idx, &p_node) in fmeta.param_node_ids.iter().enumerate() {
             let mut visited = SparseBitset::new();
@@ -117,8 +128,10 @@ impl IncrementalSummaryCache {
             q.push_back(p_node);
 
             while let Some(u) = q.pop_front() {
-                if return_set.contains(&u) {
-                    param_to_returns.push((p_idx, u));
+                if let Some(&r_idx) = return_idx_by_node.get(&u) {
+                    if !param_to_returns.contains(&(p_idx, r_idx)) {
+                        param_to_returns.push((p_idx, r_idx));
+                    }
                 }
                 if let Some(node) = edb.nodes.get(u as usize) {
                     if san_sym.is_some_and(|s| node.sanitizer_domains.contains(&s)) {
@@ -131,7 +144,11 @@ impl IncrementalSummaryCache {
                     let Some(edge) = edb.edges.get(e_idx as usize) else {
                         continue;
                     };
-                    if matches!(edge.kind, EdgeKind::ArgToParam | EdgeKind::ReturnToCall) {
+                    if edge.kind == EdgeKind::ArgToParam {
+                        has_nested_calls = true;
+                        continue;
+                    }
+                    if edge.kind == EdgeKind::ReturnToCall {
                         continue;
                     }
                     if san_sym.is_some_and(|s| edge.sanitizer_domain == s) {
@@ -153,6 +170,7 @@ impl IncrementalSummaryCache {
             fn_node_id: fmeta.fn_node_id,
             cache_key: key.clone(),
             param_to_returns,
+            has_nested_calls,
         };
         self.entries.insert(key, summary.clone());
         Some(summary)
@@ -237,6 +255,8 @@ pub struct IfdsAnalysisResult {
     pub proof_nodes_explored: usize,
     pub summary_cache_hits: usize,
     pub summary_cache_misses: usize,
+    #[serde(default)]
+    pub summary_jumps_applied: usize,
     pub violation: Option<BudgetViolation>,
     pub coverage_limits: Vec<CoverageLimit>,
 }
@@ -291,11 +311,19 @@ pub fn run_ifds_taint_analysis(
         };
     }
 
-    // Warm incremental summaries for functions touching surviving nodes.
+    // Warm and index incremental summaries for functions touching surviving nodes (Reps-Horwitz-Sagiv O(1) jump table).
+    let sink_set: BTreeSet<u32> = config.sinks.iter().copied().collect();
+    let barrier_set: BTreeSet<u32> = config.barriers.iter().copied().collect();
+    let san_sym = edb.interner.get(&config.sanitizer_context);
+
     let mut touched_fns: BTreeSet<u32> = BTreeSet::new();
+    let mut sink_fns: BTreeSet<u32> = BTreeSet::new();
     for nid in stage1.surviving.to_vec() {
         if let Some(n) = edb.nodes.get(nid as usize) {
             touched_fns.insert(n.enclosing_fn);
+            if sink_set.contains(&nid) {
+                sink_fns.insert(n.enclosing_fn);
+            }
         }
     }
     let fn_id_to_idx: BTreeMap<u32, usize> = edb
@@ -304,27 +332,38 @@ pub fn run_ifds_taint_analysis(
         .enumerate()
         .map(|(i, f)| (f.fn_node_id, i))
         .collect();
-    let hits_before = summary_cache.hits;
-    let misses_before = summary_cache.misses;
-    for fn_id in touched_fns {
-        if let Some(&idx) = fn_id_to_idx.get(&fn_id) {
-            let _ = summary_cache.get_or_compute(edb, idx, &config.sanitizer_context);
+    let mut param_to_fn_idx: BTreeMap<u32, (u32, usize)> = BTreeMap::new();
+    for f in &edb.functions {
+        if touched_fns.contains(&f.fn_node_id) {
+            for (p_idx, &p_node) in f.param_node_ids.iter().enumerate() {
+                param_to_fn_idx.insert(p_node, (f.fn_node_id, p_idx));
+            }
         }
     }
-
-    let sink_set: BTreeSet<u32> = config.sinks.iter().copied().collect();
-    let barrier_set: BTreeSet<u32> = config.barriers.iter().copied().collect();
-    let san_sym = edb.interner.get(&config.sanitizer_context);
+    let hits_before = summary_cache.hits;
+    let misses_before = summary_cache.misses;
+    let mut summaries_by_fn: BTreeMap<u32, FunctionFlowSummary> = BTreeMap::new();
+    for fn_id in touched_fns {
+        if let Some(&idx) = fn_id_to_idx.get(&fn_id) {
+            if let Some(sum) = summary_cache.get_or_compute(edb, idx, &config.sanitizer_context) {
+                summaries_by_fn.insert(fn_id, sum);
+            }
+        }
+    }
 
     // State key: `(node_id, full_call_stack_hash, access_path_hash)` prevents both exponential
     // context cloning AND 2-hop call-stack collisions (`CA-RT-06`).
     let mut visited_states: BTreeSet<(u32, u64, u64)> = BTreeSet::new();
     let mut proof_dag = ProofDag::default();
     let mut queue: VecDeque<(u32, Vec<u32>, AccessPath, u32)> = VecDeque::new();
+    let mut source_origin_fns: BTreeSet<u32> = BTreeSet::new();
 
     for &src in &config.sources {
         if !stage1.surviving.contains(src) || barrier_set.contains(&src) {
             continue;
+        }
+        if let Some(n) = edb.nodes.get(src as usize) {
+            source_origin_fns.insert(n.enclosing_fn);
         }
         let ap = AccessPath::empty();
         let ap_hash = fnv1a64(&[]);
@@ -345,8 +384,10 @@ pub fn run_ifds_taint_analysis(
     let max_steps = guard.budget().max_path_steps;
     let mut found_paths = Vec::new();
     let mut seen_path_ids: BTreeSet<String> = BTreeSet::new();
+    let mut sink_hit_counts: BTreeMap<u32, usize> = BTreeMap::new();
     let mut violation: Option<BudgetViolation> = None;
     let mut steps_explored = 0_usize;
+    let mut summary_jumps_applied = 0_usize;
 
     while let Some((u, call_stack, ap, proof_idx)) = queue.pop_front() {
         steps_explored = steps_explored.saturating_add(1);
@@ -393,6 +434,10 @@ pub fn run_ifds_taint_analysis(
             && current_depth > 0
             && (ap.fields.is_empty() || ap.wildcard_tail)
         {
+            let per_sink = sink_hit_counts.entry(u).or_insert(0);
+            if *per_sink >= 2 {
+                continue;
+            }
             let steps = proof_dag.reconstruct_path(proof_idx, max_steps);
             let src_node = steps.first().map_or(u, |s| s.node_id);
             let canonical_sig = steps
@@ -405,6 +450,7 @@ pub fn run_ifds_taint_analysis(
                 sha256_hex(format!("{}|{}", config.rule_id, canonical_sig).as_bytes())
             );
             if seen_path_ids.insert(path_id.clone()) {
+                *per_sink += 1;
                 found_paths.push(MaterializedFlowPath {
                     path_id,
                     rule_id: config.rule_id.clone(),
@@ -416,6 +462,7 @@ pub fn run_ifds_taint_analysis(
             continue;
         }
 
+        let u_fn = edb.nodes.get(u as usize).map_or(0, |n| n.enclosing_fn);
         let nbrs = edb.dfg_fwd_csr.neighbors(u);
         let e_idxs = edb.dfg_fwd_csr.neighbor_edge_indices(u);
 
@@ -430,14 +477,88 @@ pub fn run_ifds_taint_analysis(
                 continue;
             }
 
-            // Context-sensitive call/return matching (IFDS matched-parentheses rule).
+            // O(1) Reps-Horwitz-Sagiv Summary Jump Edge when entering a pure helper function
+            // (no internal sinks, no nested user calls, empty access-path): avoids O(N^2) re-exploration.
+            if edge.kind == EdgeKind::ArgToParam && edge.call_site_id != 0 && ap.fields.is_empty() {
+                if let Some(&(callee_fn, p_idx)) = param_to_fn_idx.get(&v) {
+                    if !sink_fns.contains(&callee_fn) {
+                        if let Some(sum) = summaries_by_fn.get(&callee_fn) {
+                            if !sum.has_nested_calls {
+                                let mut stack_bytes = Vec::with_capacity(call_stack.len() * 4);
+                                for &cs in &call_stack {
+                                    stack_bytes.extend_from_slice(&cs.to_le_bytes());
+                                }
+                                let stack_hash = fnv1a64(&stack_bytes);
+                                let ap_hash = fnv1a64(&[u8::from(ap.wildcard_tail)]);
+                                let callee_returns: &[u32] = fn_id_to_idx
+                                    .get(&callee_fn)
+                                    .and_then(|&fi| edb.functions.get(fi))
+                                    .map_or(&[], |fm| fm.return_node_ids.as_slice());
+                                for &(sp_idx, ret_idx) in &sum.param_to_returns {
+                                    if sp_idx != p_idx {
+                                        continue;
+                                    }
+                                    let Some(&ret_node) = callee_returns.get(ret_idx) else {
+                                        continue;
+                                    };
+                                    let r_nbrs = edb.dfg_fwd_csr.neighbors(ret_node);
+                                    let r_eidxs = edb.dfg_fwd_csr.neighbor_edge_indices(ret_node);
+                                    for (&ret_dst, &re_idx) in r_nbrs.iter().zip(r_eidxs.iter()) {
+                                        if !stage1.surviving.contains(ret_dst)
+                                            || barrier_set.contains(&ret_dst)
+                                        {
+                                            continue;
+                                        }
+                                        let Some(re) = edb.edges.get(re_idx as usize) else {
+                                            continue;
+                                        };
+                                        if re.kind == EdgeKind::ReturnToCall
+                                            && re.call_site_id == edge.call_site_id
+                                            && visited_states.insert((ret_dst, stack_hash, ap_hash))
+                                        {
+                                            // Preserve 2-step `ArgToParam -> ReturnToCall` proof chain for SARIF codeFlows (`RT-SG-06`).
+                                            let arg_depth =
+                                                u16::try_from(current_depth + 1).unwrap_or(u16::MAX);
+                                            let arg_pidx = proof_dag.push(ProofNode {
+                                                node_id: v,
+                                                edge_kind: Some(EdgeKind::ArgToParam),
+                                                call_site_id: edge.call_site_id,
+                                                parent: Some(proof_idx),
+                                                depth: arg_depth,
+                                            });
+                                            let next_depth =
+                                                u16::try_from(current_depth + 2).unwrap_or(u16::MAX);
+                                            let next_pidx = proof_dag.push(ProofNode {
+                                                node_id: ret_dst,
+                                                edge_kind: Some(EdgeKind::ReturnToCall),
+                                                call_site_id: edge.call_site_id,
+                                                parent: Some(arg_pidx),
+                                                depth: next_depth,
+                                            });
+                                            summary_jumps_applied =
+                                                summary_jumps_applied.saturating_add(1);
+                                            queue.push_back((
+                                                ret_dst,
+                                                call_stack.clone(),
+                                                ap.clone(),
+                                                next_pidx,
+                                            ));
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Context-sensitive call/return matching (IFDS matched-parentheses rule + empty-stack guard).
             let mut next_stack = call_stack.clone();
             match edge.kind {
                 EdgeKind::ArgToParam => {
                     if edge.call_site_id != 0 {
-                        // Cycle-collapsed call-string: block direct/mutual recursive call-site
-                        // re-entry while keeping distinct acyclic k-depth contexts fully separated!
-                        if next_stack.contains(&edge.call_site_id) || next_stack.len() >= 16 {
+                        if next_stack.contains(&edge.call_site_id) || next_stack.len() >= 4 {
                             continue;
                         }
                         next_stack.push(edge.call_site_id);
@@ -446,10 +567,11 @@ pub fn run_ifds_taint_analysis(
                 EdgeKind::ReturnToCall => {
                     if let Some(&top) = next_stack.last() {
                         if edge.call_site_id != 0 && top != edge.call_site_id {
-                            // Mismatched caller context — reject unrealizable interprocedural flow!
                             continue;
                         }
                         next_stack.pop();
+                    } else if edge.call_site_id != 0 && !source_origin_fns.contains(&u_fn) {
+                        continue;
                     }
                 }
                 _ => {}
@@ -509,6 +631,7 @@ pub fn run_ifds_taint_analysis(
         proof_nodes_explored: proof_dag.entries.len(),
         summary_cache_hits: summary_cache.hits.saturating_sub(hits_before),
         summary_cache_misses: summary_cache.misses.saturating_sub(misses_before),
+        summary_jumps_applied,
         violation,
         coverage_limits,
     }
