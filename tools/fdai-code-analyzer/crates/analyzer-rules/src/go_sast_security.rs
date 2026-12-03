@@ -576,6 +576,8 @@ fn eval_go_single_file(
         let mut has_url_scheme_or_host_check = false;
         let mut has_cert_pinning = false;
         let mut has_r_form_range = false;
+        let mut has_rlock_call = false;
+        let mut has_map_write_assign = false;
         let mut first_go_routine_nid: Option<u32> = None;
         let mut post_mutation_nid: Option<u32> = None;
 
@@ -703,6 +705,12 @@ fn eval_go_single_file(
                 let ln = n.span.start_line;
                 first_nondefer_runlock_line = Some(first_nondefer_runlock_line.map_or(ln, |prev| prev.min(ln)));
             }
+            if sl.contains(".rlock()") {
+                has_rlock_call = true;
+            }
+            if sl.contains("data[") && sl.contains("] =") {
+                has_map_write_assign = true;
+            }
             if sl.contains(".lock()") && !sl.contains(".rlock()") {
                 let ln = n.span.start_line;
                 last_write_lock_line = Some(last_write_lock_line.map_or(ln, |prev| prev.max(ln)));
@@ -818,6 +826,9 @@ fn eval_go_single_file(
                 || sl.contains("salt")
                 || sl.contains("auth")
                 || sl.contains("key")
+                || sl.contains("iv :=")
+                || sl.contains("rand.newsource(")
+                || sl.contains("rand.perm(")
             {
                 has_security_rand_ctx = true;
             }
@@ -1231,9 +1242,11 @@ fn eval_go_single_file(
                     || ql.contains("rand.uint64")
                     || ql.contains("rand.float")
                     || ql.contains("rand.read")
+                    || ql.contains("rand.perm")
                     || ql.contains("rand.new(")
                     || ql.contains("rand.newsource")
                     || sl.contains("rand.newsource(")
+                    || sl.contains("rng.read(")
                     || sl.contains("rand.int()")
                     || sl.contains("rand.uint32()"))
             {
@@ -1259,12 +1272,13 @@ fn eval_go_single_file(
                 ));
             }
 
-            // 13. Weak Cipher (CWE-327): DES/3DES/RC4/Blowfish/AES-ECB/unauthenticated CBC/XOR
+            // 13. Weak Cipher (CWE-327): DES/3DES/RC4/Blowfish/AES-ECB/unauthenticated CBC/XOR/Caesar-shift/base64-pseudo-encryption
             if (imp_crypto_des && (ql.contains("des.newcipher") || ql.contains("des.newtripledescipher")))
                 || (imp_crypto_rc4 && ql.contains("rc4.newcipher"))
                 || (imp_crypto_weak_ext && ql.contains(".newcipher"))
                 || (!has_safe_aes_mode && !has_hmac_auth && ql.contains("aes.newcipher"))
                 || (sl.contains("^=") && sl.contains("key["))
+                || (sl.contains("plaintext") && sl.contains("shift"))
             {
                 hits.push((
                     nid,
@@ -1560,10 +1574,12 @@ fn eval_go_single_file(
             (first_nondefer_runlock_line, last_write_lock_line),
             (Some(ru), Some(wl)) if ru < wl
         );
+        let has_rlock_write_race = has_rlock_call && last_write_lock_line.is_none() && has_map_write_assign;
         if (has_goroutine && !has_mutex_lock && !has_sync_map_or_atomic && !has_chan_sync)
             || has_loop_goroutine_no_param
             || (has_global_map_var && !has_mutex_lock && !has_sync_map_or_atomic)
             || (has_rwmutex_upgrade && has_mutex_lock && !has_sync_map_or_atomic)
+            || has_rlock_write_race
             || (has_lazy_singleton_race && !has_mutex_lock && !has_sync_map_or_atomic)
         {
             if let Some(gnid) = first_go_routine_nid.or_else(|| file_nodes.first().copied()) {
