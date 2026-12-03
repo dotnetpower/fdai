@@ -284,7 +284,7 @@ fn extract_four_new_languages(
         let trimmed = raw.trim();
         if trimmed.is_empty()
             || trimmed.starts_with("//")
-            || trimmed.starts_with('#')
+            || (trimmed.starts_with('#') && !trimmed.starts_with("#{"))
             || trimmed.starts_with("/*")
             || trimmed.starts_with('*')
         {
