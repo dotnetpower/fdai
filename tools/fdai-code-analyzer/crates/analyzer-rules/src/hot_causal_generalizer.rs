@@ -725,11 +725,22 @@ pub fn discover_hot_causal_unseen_findings(
 ) -> Vec<ZeroShotCausalHit> {
     let mut hits: Vec<ZeroShotCausalHit> = Vec::new();
     let mut seen_sinks: BTreeSet<(String, u32, &'static str)> = BTreeSet::new();
-    let (_fn_summaries, summary_by_bare) =
+    let (fn_summaries, summary_by_bare) =
         crate::interproc_sink_summary::compute_interproc_sink_summaries(edb);
+    let mut summary_detail_by_bare: BTreeMap<String, crate::interproc_sink_summary::FunctionSinkSummary> =
+        BTreeMap::new();
+    for fm in &edb.functions {
+        if let Some(&sum) = fn_summaries.get(&fm.fn_node_id) {
+            let b = edb.sym(fm.bare_name);
+            if !b.is_empty() {
+                summary_detail_by_bare.entry(b.to_owned()).or_insert(sum);
+            }
+        }
+    }
     let nodes_by_fn = crate::hot_causal_promoter::build_nodes_by_enclosing_fn(edb);
 
     for node in &edb.nodes {
+        let mut matched_wrapper: Option<crate::interproc_sink_summary::FunctionSinkSummary> = None;
         let pillar = if node.kind == NodeKind::CallSite {
             let name = edb.sym(node.name);
             let bare_raw = name.rsplit(['.', ':', '/']).next().unwrap_or(name);
@@ -740,6 +751,7 @@ pub fn discover_hot_causal_unseen_findings(
             if is_internal_fn {
                 // Bottom-up interprocedural sink summary: propagate ONLY when the internal wrapper
                 // was proven to forward a parameter into a real sink without a dominating barrier.
+                matched_wrapper = summary_detail_by_bare.get(bare_raw).copied();
                 summary_by_bare.get(bare_raw).copied()
             } else {
                 let qual = edb.sym(node.qual_name);
@@ -792,6 +804,17 @@ pub fn discover_hot_causal_unseen_findings(
         }
         if sweep.verdict != "verified_causal" || sweep.causal_pn < 0.99 || sweep.witness_path.len() < 2 {
             continue;
+        }
+        // Cross-file 3-Hop+ witness synthesis when an internal wrapper summary links caller -> wrapper -> sink
+        if let Some(ws) = matched_wrapper {
+            if let Some(extended) = crate::hot_causal_crossfile::synthesize_cross_file_witness(
+                edb,
+                &sweep.witness_path,
+                ws.fn_node_id,
+                ws.sink_node_id,
+            ) {
+                sweep.witness_path = extended;
+            }
         }
 
         let mut steps = Vec::with_capacity(sweep.witness_path.len());

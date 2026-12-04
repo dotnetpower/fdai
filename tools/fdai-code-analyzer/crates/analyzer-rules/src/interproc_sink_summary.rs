@@ -34,6 +34,7 @@ const MAX_LOCAL_REACH_VISITS: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FunctionSinkSummary {
     pub fn_node_id: u32,
+    pub sink_node_id: u32,
     pub pillar: UniversalSinkPillar,
     pub depth: u8,
 }
@@ -72,14 +73,29 @@ pub fn classify_primitive_sink_callee(
         return Some(UniversalSinkPillar::SqlQuery);
     }
 
-    // 3. Dynamic Code / Template / JNDI Evaluation primitives
+    // 3. Dynamic Code / Template / Expression / Reflection / JNDI Evaluation primitives
     if matches!(
         bare.as_str(),
         "eval" | "execfile" | "runinthiscontext" | "runinnewcontext" | "runincontext" | "from_string"
     ) || (bare == "function" && sl.contains("new function("))
         || (bare == "lookup" && (ql.contains("initialcontext") || ql.contains("jndi") || sl.contains("initialcontext")))
+        || (bare == "forname" && (ql.contains("class") || sl.contains("class.forname")))
+        || (bare == "import_module" && (ql.contains("importlib") || sl.contains("importlib")))
+        || (bare == "parseexpression" && (ql.contains("spel") || sl.contains("spelexpressionparser")))
+        || (bare == "getvalue" && (ql.contains("ognl") || sl.contains("ognl.")))
+        || (bare == "evaluate" && (ql.contains("groovyshell") || ql.contains("mvel") || sl.contains("groovyshell")))
     {
         return Some(UniversalSinkPillar::CodeEval);
+    }
+
+    // 3b. Dynamic Path I/O primitives (Java/JS/Python wrappers without canonical/realpath guard)
+    if (matches!(bare.as_str(), "readallbytes" | "readstring" | "newinputstream")
+        && (ql.contains("files") || sl.contains("files."))
+        && !sl.contains("normalize()")
+        && !sl.contains("startswith("))
+        || (bare == "sendfile" && !sl.contains("realpath") && !sl.contains("resolve("))
+    {
+        return Some(UniversalSinkPillar::PathIO);
     }
 
     // 4. Unsafe Deserialization primitives
@@ -262,7 +278,12 @@ pub fn has_unguarded_nested_proto_write(snippet: &str) -> bool {
     }
     let lhs = snippet_low[..eq_pos].trim();
     let rhs = snippet_low[eq_pos + 1..].trim();
-    if lhs.is_empty() || rhs.is_empty() {
+    if lhs.is_empty()
+        || rhs.is_empty()
+        || lhs.contains(':')
+        || lhs.contains('{')
+        || lhs.contains("[]")
+    {
         return false;
     }
     // Pattern A: chained dynamic bracket write `a[b][c] = val` (two+ non-numeric subscript indices)
@@ -445,6 +466,7 @@ pub fn compute_interproc_sink_summaries(
                 if param_reaches_sink_unblocked(edb, cid, fn_id, pset, p.cwe_id()) {
                     summaries.entry(fn_id).or_insert(FunctionSinkSummary {
                         fn_node_id: fn_id,
+                        sink_node_id: cid,
                         pillar: p,
                         depth: 1,
                     });
@@ -459,7 +481,7 @@ pub fn compute_interproc_sink_summaries(
 
     // Passes 2..=MAX_INTERPROC_SUMMARY_DEPTH: fixed-point upward propagation through internal wrappers.
     for depth in 2..=MAX_INTERPROC_SUMMARY_DEPTH {
-        let mut newly_added: Vec<(u32, UniversalSinkPillar)> = Vec::new();
+        let mut newly_added: Vec<(u32, u32, UniversalSinkPillar)> = Vec::new();
         for (&fn_id, call_ids) in &calls_by_fn {
             if summaries.contains_key(&fn_id) {
                 continue;
@@ -481,7 +503,7 @@ pub fn compute_interproc_sink_summaries(
                 let callee_bare = raw_name.rsplit(['.', ':', '/']).next().unwrap_or(raw_name);
                 if let Some(&pillar) = by_bare.get(callee_bare) {
                     if param_reaches_sink_unblocked(edb, cid, fn_id, pset, pillar.cwe_id()) {
-                        newly_added.push((fn_id, pillar));
+                        newly_added.push((fn_id, cid, pillar));
                         break;
                     }
                 }
@@ -490,9 +512,10 @@ pub fn compute_interproc_sink_summaries(
         if newly_added.is_empty() {
             break;
         }
-        for (fn_id, pillar) in newly_added {
+        for (fn_id, cid, pillar) in newly_added {
             summaries.entry(fn_id).or_insert(FunctionSinkSummary {
                 fn_node_id: fn_id,
+                sink_node_id: cid,
                 pillar,
                 depth,
             });
@@ -592,6 +615,7 @@ mod tests {
         assert!(has_unguarded_nested_proto_write("dst[k1][k2] = val"));
         assert!(!has_unguarded_nested_proto_write("if (key !== '__proto__') dst[key] = src[key]"));
         assert!(!has_unguarded_nested_proto_write("if (Object.hasOwn(src, key)) dst[key] = src[key]"));
+        assert!(!has_unguarded_nested_proto_write("const map: { [cve: string]: string[] } = {}"));
     }
 
     #[test]
