@@ -793,7 +793,7 @@ pub fn evaluate_c_extra_unseen_cwes(
     fn_has_taint: bool,
     hits: &mut Vec<CCppSecurityHit>,
 ) {
-    // 13. CWE-590: Free of Memory Not on Heap (stack/alloca/static buffer passed to `free(data)`)
+    // 13. CWE-590: Free of Memory Not on Heap (stack/alloca/static buffer passed to `free` / `delete` / `delete[]`)
     let mut has_non_heap_data = false;
     let mut has_heap_alloc = false;
     for &gnid in fn_nodes {
@@ -804,11 +804,16 @@ pub fn evaluate_c_extra_unseen_cwes(
         if gsl.contains("alloca(")
             || gsl.contains("data = databuffer")
             || gsl.contains("data = datastack")
+            || (gsl.contains("static ") && gsl.contains("databuffer["))
+            || (gsl.contains("databuffer[") && !gsl.contains("new ") && !gsl.contains("malloc("))
         {
             has_non_heap_data = true;
         }
         if !gsl.contains("alloca(")
-            && (gsl.contains("malloc(") || gsl.contains("calloc(") || gsl.contains("realloc("))
+            && (gsl.contains("malloc(")
+                || gsl.contains("calloc(")
+                || gsl.contains("realloc(")
+                || gsl.contains("= new "))
         {
             has_heap_alloc = true;
         }
@@ -820,12 +825,17 @@ pub fn evaluate_c_extra_unseen_cwes(
             };
             let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
             let nl = edb.sym(n.name).to_ascii_lowercase();
-            if (n.kind == NodeKind::CallSite && nl == "free") || sl.starts_with("free(data") {
+            if (n.kind == NodeKind::CallSite && nl == "free")
+                || sl.contains("free(data")
+                || sl.contains("delete[] data")
+                || sl.contains("delete [] data")
+                || sl.contains("delete data")
+            {
                 hits.push((
                     nid,
                     "fdai-ql/c-free-non-heap",
                     "CWE-590",
-                    "Free of memory not allocated on the heap (stack/static/alloca buffer passed to free)",
+                    "Free of memory not allocated on the heap (stack/static/alloca buffer passed to free/delete)",
                     "error",
                 ));
                 break;

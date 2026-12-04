@@ -240,7 +240,40 @@ pub fn infer_structural_sink_pillar(
         return Some(UniversalSinkPillar::ProtoMerge);
     }
 
-    // 4. Explicit unseen wrapper morphology
+    // 4. Dynamic RegExp compilation (`new RegExp(var)` / `re.compile(var)`) without literal pattern or escape barrier
+    if matches!(node.kind, NodeKind::CallSite | NodeKind::Expr | NodeKind::Var)
+        && (sl.contains("new regexp(")
+            || (node.kind == NodeKind::CallSite
+                && bare_low == "compile"
+                && (qual.to_ascii_lowercase().contains("re.") || sl.contains("re.compile("))))
+        && !sl.contains("re.escape(")
+        && !sl.contains("escaperegexp(")
+        && !sl.contains("regex.escape(")
+    {
+        if let Some(open) = sl.find("regexp(").map(|i| i + 6).or_else(|| sl.find('(')) {
+            let arg = sl[open + 1..].trim_start();
+            let is_literal = arg.starts_with('"')
+                || arg.starts_with('\'')
+                || arg.starts_with("r\"")
+                || arg.starts_with("r'")
+                || arg.starts_with('/');
+            if !is_literal && !arg.starts_with(')') {
+                return Some(UniversalSinkPillar::RegexCompile);
+            }
+        }
+    }
+
+    // 5. Dynamic NoSQL `$where` / LDAP `search_s` filter injection without escape barrier
+    if node.kind == NodeKind::CallSite
+        && ((sl.contains("$where") && (sl.contains('+') || sl.contains("${") || !sl.contains("\"$where\": \"")))
+            || (bare_low == "search_s" && !sl.contains("escape_filter_chars")))
+        && !sl.contains("sanitizefilter")
+        && !sl.contains("mongosanitize")
+    {
+        return Some(UniversalSinkPillar::NoSqlOrDirectoryQuery);
+    }
+
+    // 6. Explicit unseen wrapper morphology
     if node.kind == NodeKind::CallSite {
         if let Some(p) = classify_unseen_sink(name, qual, snip) {
             return Some(p);

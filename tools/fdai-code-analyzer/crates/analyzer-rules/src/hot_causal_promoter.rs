@@ -92,7 +92,9 @@ pub fn is_dataflow_injection_cwe(cwe_id: &str) -> bool {
             | "CWE-611"
             | "CWE-643"
             | "CWE-918"
+            | "CWE-943"
             | "CWE-1321"
+            | "CWE-1333"
             | "CWE-1336"
     )
 }

@@ -67,6 +67,7 @@ pub mod ai_llm_security;
 pub mod hot_causal_crossfile;
 pub mod hot_causal_generalizer;
 pub mod hot_causal_promoter;
+pub mod hot_causal_state_bridge;
 pub mod hot_monitor;
 pub mod interproc_sink_summary;
 pub mod compliance;
