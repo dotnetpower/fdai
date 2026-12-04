@@ -53,13 +53,14 @@ pub fn classify_primitive_sink_callee(
     let ql = qual_name.to_ascii_lowercase();
     let sl = snippet.to_ascii_lowercase();
 
-    // 1. OS Command Execution primitives
-    if matches!(
-        bare.as_str(),
-        "system" | "popen" | "execsync" | "execfilesync" | "spawnsync" | "shell_exec" | "passthru"
-    ) || (bare == "exec" && (ql.contains("child_process") || sl.contains("child_process") || ql.contains("runtime")))
+    // 1. OS Command Execution primitives (polyglot: C/Python/JS/TS/Java/PHP/Ruby)
+    //    Non-shell array APIs (`execFileSync`/`spawnSync`) require explicit `shell: true`!
+    let has_shell_opt = sl.contains("shell: true") || sl.contains("shell:true") || sl.contains("shell=true");
+    if matches!(bare.as_str(), "system" | "popen" | "execsync" | "shell_exec" | "passthru")
+        || (matches!(bare.as_str(), "execfilesync" | "spawnsync" | "spawn" | "execfile") && has_shell_opt)
+        || (bare == "exec" && (ql.contains("child_process") || sl.contains("child_process") || ql.contains("runtime") || sl.contains("getruntime")))
+        || (bare == "start" && (ql.contains("processbuilder") || sl.contains("processbuilder")))
         || (bare == "run" && sl.contains("shell=true"))
-        || (bare == "popen" && sl.contains("shell=true"))
     {
         return Some(UniversalSinkPillar::CommandExec);
     }
@@ -71,9 +72,12 @@ pub fn classify_primitive_sink_callee(
         return Some(UniversalSinkPillar::SqlQuery);
     }
 
-    // 3. Dynamic Code / Template Evaluation primitives
-    if matches!(bare.as_str(), "eval" | "execfile" | "runinthiscontext" | "runinnewcontext" | "from_string")
-        || (bare == "function" && sl.contains("new function("))
+    // 3. Dynamic Code / Template / JNDI Evaluation primitives
+    if matches!(
+        bare.as_str(),
+        "eval" | "execfile" | "runinthiscontext" | "runinnewcontext" | "runincontext" | "from_string"
+    ) || (bare == "function" && sl.contains("new function("))
+        || (bare == "lookup" && (ql.contains("initialcontext") || ql.contains("jndi") || sl.contains("initialcontext")))
     {
         return Some(UniversalSinkPillar::CodeEval);
     }
@@ -82,6 +86,7 @@ pub fn classify_primitive_sink_callee(
     if (bare == "loads" && (ql.contains("pickle") || sl.contains("pickle")))
         || (bare == "load" && (ql.contains("yaml") || sl.contains("yaml.")) && !sl.contains("safe_load") && !sl.contains("safeloader"))
         || matches!(bare.as_str(), "unserialize" | "readobject")
+        || (bare == "readobject" && (ql.contains("xmldecoder") || sl.contains("xmldecoder")))
     {
         return Some(UniversalSinkPillar::UnsafeDeser);
     }

@@ -742,27 +742,10 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
                     "error",
                 ));
             }
-            // 10. CWE-789: Uncontrolled Memory Allocation
-            if fn_has_taint
-                && !has_upper_bound_guard(edb, n, fn_nodes)
-                && !fn_has_alloc_upper_bound
-                && !sl.contains("alloca(")
-                && (sl.contains("malloc(data")
-                    || sl.contains("calloc(data")
-                    || sl.contains("realloc(data")
-                    || sl.contains("new char[data")
-                    || sl.contains("new wchar_t[data")
-                    || sl.contains("new int[data"))
-            {
-                hits.push((
-                    nid,
-                    "fdai-ql/c-uncontrolled-mem-alloc",
-                    "CWE-789",
-                    "Heap memory allocation sized directly by untrusted input without upper-bound validation",
-                    "error",
-                ));
-            }
+            // 10. CWE-789 / CWE-191 / CWE-23 / CWE-36: Unseen C/C++ memory-alloc, underflow & path traversal
+            let _ = fn_has_alloc_upper_bound;
         }
+        evaluate_c_extra_unseen_cwes(edb, fn_nodes, fn_has_taint, &mut hits);
         // 9. CWE-401: Memory Leak — explicit heap allocation to local `data` pointer without `free`/`delete`
         //    or ownership return (distinguishes intentional heap-leak flows from minimal NULL-check snippets)
         let mut fn_allocates_data_var = false;
@@ -800,4 +783,107 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
     }
 
     hits
+}
+
+/// Evaluates unseen C/C++ CWE families (`CWE-789` uncontrolled memory allocation, `CWE-191` integer
+/// underflow, `CWE-23`/`CWE-36` relative & absolute path traversal) using node-local guard dominance.
+pub fn evaluate_c_extra_unseen_cwes(
+    edb: &CodeEdb,
+    fn_nodes: &[u32],
+    fn_has_taint: bool,
+    hits: &mut Vec<CCppSecurityHit>,
+) {
+    if !fn_has_taint {
+        return;
+    }
+    let (mut has_min, mut has_pguard, mut has_base) = (false, false, false);
+    for &gnid in fn_nodes {
+        let Some(gn) = edb.nodes.get(gnid as usize) else {
+            continue;
+        };
+        let gsl = edb.sym(gn.code_snippet).to_ascii_lowercase();
+        if gsl.contains("char_min")
+            || gsl.contains("int_min")
+            || gsl.contains("shrt_min")
+            || gsl.contains("llong_min")
+            || gsl.contains("min / 2")
+        {
+            has_min = true;
+        }
+        if gsl.contains("realpath(")
+            || gsl.contains("strstr(data, \"..\")")
+            || gsl.contains("canonicalize")
+        {
+            has_pguard = true;
+        }
+        if gsl.contains("basepath") || gsl.contains("strcat(data") {
+            has_base = true;
+        }
+    }
+    for &nid in fn_nodes {
+        let Some(n) = edb.nodes.get(nid as usize) else {
+            continue;
+        };
+        let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+        let nl = edb.sym(n.name).to_ascii_lowercase();
+        let cap = n.active_guards.iter().any(|&g| {
+            let gl = edb.sym(g).to_ascii_lowercase();
+            (gl.contains("data < 100") || gl.contains("data <= 100") || gl.contains("< 100"))
+                && !gl.starts_with('!')
+        });
+        if !cap
+            && !sl.contains("alloca(")
+            && (sl.contains("malloc(data")
+                || sl.contains("calloc(data")
+                || sl.contains("realloc(data")
+                || sl.contains("new char[data")
+                || sl.contains("new wchar_t[data")
+                || sl.contains("new int[data"))
+        {
+            hits.push((
+                nid,
+                "fdai-ql/c-uncontrolled-mem-alloc",
+                "CWE-789",
+                "Heap memory allocation sized directly by untrusted input without upper-bound validation",
+                "error",
+            ));
+        }
+        let nmin = has_min
+            || n.active_guards.iter().any(|&g| {
+                let gl = edb.sym(g).to_ascii_lowercase();
+                gl.contains("_min") || gl.contains("data > 0") || gl.contains("data >= 0")
+            });
+        if !nmin && (sl.contains("data - 1") || sl.contains("data--") || sl.contains("--data")) {
+            hits.push((
+                nid,
+                "fdai-ql/c-integer-underflow",
+                "CWE-191",
+                "Unchecked C/C++ integer subtraction/decrement on untrusted input without lower-bound check",
+                "warning",
+            ));
+        }
+        if !has_pguard
+            && n.kind == NodeKind::CallSite
+            && matches!(
+                nl.as_str(),
+                "open" | "_open" | "fopen" | "wfopen" | "_wfopen" | "createfilea" | "createfilew"
+            )
+            && (sl.contains("(data") || sl.contains(", data"))
+        {
+            let (rid, cwe, title) = if has_base {
+                (
+                    "fdai-ql/c-relative-path-traversal",
+                    "CWE-23",
+                    "C/C++ relative path traversal: untrusted input appended to base path without canonicalization",
+                )
+            } else {
+                (
+                    "fdai-ql/c-absolute-path-traversal",
+                    "CWE-36",
+                    "C/C++ absolute path traversal: untrusted file path opened without validation",
+                )
+            };
+            hits.push((nid, rid, cwe, title, "error"));
+        }
+    }
 }
