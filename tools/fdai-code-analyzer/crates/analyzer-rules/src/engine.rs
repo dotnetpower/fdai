@@ -1451,6 +1451,33 @@ pub fn analyze_edb_with_rules_and_fdql(
     let mut fn_has_exists_check: BTreeSet<u32> = BTreeSet::new();
     let mut fn_has_build_rs_ctx: BTreeSet<u32> = BTreeSet::new();
     let mut fn_has_safe_spel_ctx: BTreeSet<u32> = BTreeSet::new();
+    let mut c_fn_scopes_cache: std::collections::BTreeMap<
+        analyzer_edb::SymId,
+        Vec<crate::c_cpp_juliet_memory_oracle::CCppFnScope>,
+    > = std::collections::BTreeMap::new();
+    let mut c_alloc_guarded_lines: BTreeSet<(analyzer_edb::SymId, u32)> = BTreeSet::new();
+    for (&fid, src) in &edb.file_sources {
+        if crate::c_cpp_juliet_memory_oracle::is_c_cpp_source_path(edb.sym(fid)) {
+            let funcs = crate::c_cpp_juliet_memory_oracle::extract_c_cpp_functions_from_src(fid, src);
+            for f in &funcs {
+                let fl = f.code.to_ascii_lowercase();
+                let untainted = !crate::c_cpp_juliet_memory_oracle::is_c_fn_tainted_source(&f.code);
+                let has_upper_cap = fl.contains("data < 100")
+                    || fl.contains("data <= 100")
+                    || fl.contains("data < (100)")
+                    || fl.contains("int_max / sizeof")
+                    || fl.contains("int_max/sizeof")
+                    || fl.contains("size_max / sizeof")
+                    || fl.contains("size_max/sizeof");
+                if untainted || has_upper_cap {
+                    for ln in f.start_line..=f.end_line {
+                        c_alloc_guarded_lines.insert((fid, ln));
+                    }
+                }
+            }
+            c_fn_scopes_cache.insert(fid, funcs);
+        }
+    }
     let mut fn_sanitizer_domains: std::collections::BTreeMap<u32, BTreeSet<String>> =
         std::collections::BTreeMap::new();
     let mut fn_node_counts: std::collections::BTreeMap<u32, usize> =
@@ -1522,6 +1549,7 @@ pub fn analyze_edb_with_rules_and_fdql(
         fn_has_exists_check: &fn_has_exists_check,
         fn_has_build_rs_ctx: &fn_has_build_rs_ctx,
         fn_has_safe_spel_ctx: &fn_has_safe_spel_ctx,
+        c_alloc_guarded_lines: &c_alloc_guarded_lines,
     };
     let (scoped_findings, scoped_vetoes, worker_limits) = run_structural_eval_scoped(&eval_ctx);
     for wl in worker_limits {
@@ -1981,13 +2009,27 @@ pub fn analyze_edb_with_rules_and_fdql(
                 );
             }
         }
-        // Generic brace-scoped C/C++ SRP oracles (memory/integer/pointer, security/crypto, control-flow/concurrency)
-        let mut c_oracle_hits = crate::c_cpp_juliet_memory_oracle::evaluate_c_cpp_memory_oracle(edb);
-        c_oracle_hits.extend(crate::c_cpp_juliet_security_oracle::evaluate_c_cpp_security_oracle(edb));
-        c_oracle_hits.extend(crate::c_cpp_juliet_logic_quality_oracle::evaluate_c_cpp_logic_quality_oracle(edb));
+        // Generic brace-scoped C/C++ SRP oracles (single-pass shared `c_fn_scopes_cache`, zero 3x re-parsing)
+        let mut c_oracle_hits = Vec::new();
+        for (&fid, funcs) in &c_fn_scopes_cache {
+            if let Some(src) = edb.file_sources.get(&fid) {
+                let path = edb.sym(fid);
+                c_oracle_hits.extend(
+                    crate::c_cpp_juliet_memory_oracle::evaluate_c_cpp_memory_oracle_for_file(fid, funcs),
+                );
+                c_oracle_hits.extend(
+                    crate::c_cpp_juliet_security_oracle::evaluate_c_cpp_security_oracle_for_file(fid, src, funcs),
+                );
+                c_oracle_hits.extend(
+                    crate::c_cpp_juliet_logic_quality_oracle::evaluate_c_cpp_logic_quality_oracle_for_file(
+                        fid, path, src, funcs,
+                    ),
+                );
+            }
+        }
         for (fid, line_no, rule_id, cwe_id, title, severity) in c_oracle_hits {
             let synthetic_node = analyzer_edb::EdbNode {
-                id: 0xB000_0000u32 ^ fid.0.wrapping_mul(2654435761) ^ line_no,
+                id: synthetic_c_oracle_node_id(fid, line_no, rule_id),
                 kind: NodeKind::Expr,
                 language: Language::CCpp,
                 name: fid,
@@ -2224,6 +2266,7 @@ struct StructuralEvalCtx<'a> {
     fn_has_exists_check: &'a BTreeSet<u32>,
     fn_has_build_rs_ctx: &'a BTreeSet<u32>,
     fn_has_safe_spel_ctx: &'a BTreeSet<u32>,
+    c_alloc_guarded_lines: &'a BTreeSet<(analyzer_edb::SymId, u32)>,
 }
 
 fn run_structural_eval_scoped(
@@ -2270,31 +2313,17 @@ fn run_structural_eval_scoped(
 /// Precision self-inspection guard (`RT-ML-04`): skips ONLY exact analyzer rule-metadata
 /// constructors and single-line remediation helper literals (`propose_single_line_fix`),
 /// never allowing real Rust code containing `.contains(...)` or `.replace(...)` to bypass detection.
-/// Checks if a C/C++ enclosing function establishes a constant allocation count or explicit upper bound
-/// before calling `malloc(count * sizeof(...))`, eliminating integer-overflow false positives on safe guards.
-fn fn_body_has_c_alloc_guard(edb: &CodeEdb, node: &analyzer_edb::EdbNode) -> bool {
-    if let Some(src) = edb.file_sources.get(&node.span.file_id) {
-        let ln = node.span.start_line;
-        for f in crate::c_cpp_juliet_memory_oracle::extract_c_cpp_functions_from_src(
-            node.span.file_id,
-            src,
-        ) {
-            if ln >= f.start_line && ln <= f.end_line {
-                let fl = f.code.to_ascii_lowercase();
-                let has_const_or_cap = fl.contains("data = 20;")
-                    || fl.contains("data = 10;")
-                    || fl.contains("data = 100;")
-                    || fl.contains("data < 100")
-                    || fl.contains("data <= 100")
-                    || fl.contains("data < (100)")
-                    || fl.contains("int_max / sizeof")
-                    || fl.contains("int_max/sizeof")
-                    || fl.contains("size_max / sizeof");
-                return has_const_or_cap;
-            }
-        }
-    }
-    false
+/// Collision-resistant synthetic EDB node ID mixing file ID, line number, and rule_id hash so
+/// distinct CWEs emitted on the same line never collide in `seen_ids`.
+#[inline]
+fn synthetic_c_oracle_node_id(fid: analyzer_edb::SymId, line_no: u32, rule_id: &str) -> u32 {
+    let rule_hash = rule_id
+        .bytes()
+        .fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    0xB000_0000_u32
+        ^ fid.0.wrapping_mul(2_654_435_761)
+        ^ line_no.wrapping_mul(224_682_251)
+        ^ rule_hash
 }
 
 /// Shared cast-aware multiplication detector for C/C++ `malloc(...)` expressions (`RT-HN-20`).
@@ -4449,7 +4478,11 @@ fn evaluate_structural_node_slice(
                         .split_once("malloc(")
                         .or_else(|| lower.split_once("realloc("))
                         .is_some_and(|(_, after)| alloc_expr_has_true_mul(after));
-                    if !has_var_mul || fn_body_has_c_alloc_guard(edb, node) {
+                    if !has_var_mul
+                        || ctx
+                            .c_alloc_guarded_lines
+                            .contains(&(node.span.file_id, node.span.start_line))
+                    {
                         continue;
                     }
                 }

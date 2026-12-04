@@ -5,12 +5,54 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use analyzer_edb::CodeEdb;
+use analyzer_edb::{CodeEdb, SymId};
 
 use crate::c_cpp_juliet_memory_oracle::{
-    extract_c_cpp_functions_from_src, is_c_cpp_source_path, is_c_fn_tainted_source,
-    is_trivial_dispatcher_fn, CCppLineHit,
+    count_code_braces_outside_literals, extract_c_cpp_functions_from_src, is_c_cpp_source_path,
+    is_c_fn_tainted_source, is_trivial_dispatcher_fn, strip_c_comments_preserve_lines,
+    CCppFnScope, CCppLineHit,
 };
+
+/// Replaces C/C++ double-quoted string literal contents with spaces while properly respecting
+/// `\"` and `\\` escape sequences (never flips quote parity on escaped quotes).
+#[must_use]
+pub fn strip_c_string_literals(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0_usize;
+    let mut in_str = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if b == b'\\' && i + 1 < bytes.len() {
+                out.push(b' ');
+                out.push(b' ');
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_str = false;
+                out.push(b' ');
+            } else if b == b'\n' {
+                in_str = false;
+                out.push(b'\n');
+            } else {
+                out.push(b' ');
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(b);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| src.to_owned())
+}
 
 #[inline]
 #[must_use]
@@ -27,35 +69,30 @@ pub fn has_c_error_or_lock_barrier(fn_code: &str) -> bool {
 pub fn evaluate_c_cpp_logic_quality_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
     let mut hits: Vec<CCppLineHit> = Vec::new();
     for (&fid, src) in &edb.file_sources {
-        if !is_c_cpp_source_path(edb.sym(fid)) {
+        let path = edb.sym(fid);
+        if !is_c_cpp_source_path(path) {
             continue;
         }
-        // Class-level CWE-500: public non-const static field in C++ class
-        if edb.sym(fid).ends_with(".cpp") || edb.sym(fid).ends_with(".hpp") {
-            let mut in_public = false;
-            for (idx, line) in src.lines().enumerate() {
-                let t = line.trim();
-                if t == "public:" {
-                    in_public = true;
-                } else if t == "private:" || t == "protected:" {
-                    in_public = false;
-                } else if in_public
-                    && t.starts_with("static ")
-                    && !t.contains("const ")
-                    && !t.contains('(')
-                    && t.ends_with(';')
-                {
-                    hits.push((fid, idx as u32 + 1, "fdai-ql/cpp-public-mutable-static", "CWE-500", "Public static class field is not declared const", "warning"));
-                }
-            }
-        }
-
         let funcs = extract_c_cpp_functions_from_src(fid, src);
+        hits.extend(evaluate_c_cpp_logic_quality_oracle_for_file(fid, path, src, &funcs));
+    }
+    hits
+}
+
+/// Evaluates C/C++ logic/quality/concurrency/resource rules on pre-extracted function scopes (single-pass shared parse).
+#[must_use]
+pub fn evaluate_c_cpp_logic_quality_oracle_for_file(
+    fid: SymId,
+    _path: &str,
+    src: &str,
+    funcs: &[CCppFnScope],
+) -> Vec<CCppLineHit> {
+    let mut hits: Vec<CCppLineHit> = Vec::new();
         // Pre-index file-local static helper functions that invoke non-reentrant APIs (for CWE-479 signal check)
         // and all defined function names in this file (for CWE-480 function-pointer-vs-NULL check without name heuristics).
         let mut non_reentrant_helpers: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         let mut defined_fn_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for ff in &funcs {
+        for ff in funcs {
             let ffl = ff.code.to_ascii_lowercase();
             if let Some(fn_end) = ff.header.find('(') {
                 let hname = ff.header[..fn_end]
@@ -92,21 +129,21 @@ pub fn evaluate_c_cpp_logic_quality_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
             false
         };
         // CWE-563: file-scope global variable initialized to 0 and either overwritten before read or never read
-        let clean_whole = crate::c_cpp_juliet_memory_oracle::strip_c_comments_preserve_lines(src);
+        let clean_whole = strip_c_comments_preserve_lines(src);
+        let code_no_strings = strip_c_string_literals(&clean_whole);
+        let code_no_strings_lines: Vec<&str> = code_no_strings.lines().collect();
         for (lidx, line) in clean_whole.lines().enumerate() {
             let t = line.trim();
             if t.starts_with("int ") && t.ends_with("= 0;") && !t.contains('(') && !t.starts_with("int main") {
                 if let Some(vname) = t.strip_prefix("int ").and_then(|r| r.split('=').next()).map(str::trim) {
                     if vname.len() >= 6 && vname.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-                        // Count non-string identifier-boundary occurrences of `vname` across the entire file
                         let mut non_decl_uses = 0usize;
                         let mut first_use_is_assign = false;
-                        for (j, cl) in clean_whole.lines().enumerate() {
+                        for (j, without_strings) in code_no_strings_lines.iter().enumerate() {
                             if j == lidx {
                                 continue;
                             }
-                            let without_strings = cl.split('"').step_by(2).collect::<Vec<_>>().join(" ");
-                            if contains_ident(&without_strings, vname) && !without_strings.contains(&format!("{vname}(")) {
+                            if contains_ident(without_strings, vname) && !without_strings.contains(&format!("{vname}(")) {
                                 non_decl_uses += 1;
                                 if non_decl_uses == 1
                                     && without_strings.contains(&format!("{vname} ="))
@@ -124,7 +161,7 @@ pub fn evaluate_c_cpp_logic_quality_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
             }
         }
 
-        for f in &funcs {
+        for f in funcs {
             if is_trivial_dispatcher_fn(&f.code) {
                 continue;
             }
@@ -523,14 +560,9 @@ pub fn evaluate_c_cpp_logic_quality_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
             }
         }
 
-        // File-level CWE-561 (unused static function, stripping string literals so log strings don't count as calls) & CWE-500 (mutable C++ public static field)
-        let code_no_strings: String = clean_whole
-            .lines()
-            .map(|l| l.split('"').step_by(2).collect::<Vec<_>>().join(" "))
-            .collect::<Vec<_>>()
-            .join("\n");
+        // File-level CWE-561 (unused static function using escape-aware stripped string literals) & CWE-500 (mutable C++ public static field)
         let stripped_low = clean_whole.to_ascii_lowercase();
-        for f in &funcs {
+        for f in funcs {
             let hdr_trim = f.header.trim();
             if hdr_trim.starts_with("static ") {
                 if let Some(paren_pos) = hdr_trim.find('(') {
@@ -539,7 +571,6 @@ pub fn evaluate_c_cpp_logic_quality_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
                         .last()
                         .unwrap_or("")
                         .trim_start_matches('*');
-                    // An internal `static` function referenced only at its own definition site (1 occurrence of `name(` and not taken as function pointer) is dead code.
                     if fn_name.len() >= 4 && !fn_name.eq_ignore_ascii_case("main") {
                         let call_pat = format!("{fn_name}(");
                         let call_sites = code_no_strings.matches(&call_pat).count();
@@ -554,25 +585,41 @@ pub fn evaluate_c_cpp_logic_quality_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
             }
         }
         if stripped_low.contains("class ") && stripped_low.contains("public:") {
+            let mut in_class = false;
+            let mut class_brace_depth: i32 = 0;
             let mut in_public = false;
             for (idx, line) in clean_whole.lines().enumerate() {
                 let t = line.trim();
-                if t == "public:" || t.starts_with("public:") {
-                    in_public = true;
-                } else if t.starts_with("private:") || t.starts_with("protected:") || t.starts_with("};") {
+                let (d, opened) = count_code_braces_outside_literals(t);
+                if !in_class && t.starts_with("class ") && !t.ends_with(';') {
+                    in_class = true;
+                    class_brace_depth = d;
                     in_public = false;
-                } else if in_public
-                    && t.starts_with("static ")
-                    && t.ends_with(';')
-                    && !t.contains('(')
-                    && !t.contains("const ")
-                    && !t.contains("constexpr ")
-                {
-                    hits.push((fid, idx as u32 + 1, "fdai-ql/cpp-public-static-not-final", "CWE-500", "Public static class field is mutable (missing const qualifier)", "warning"));
+                    continue;
+                }
+                if in_class {
+                    if class_brace_depth == 1 {
+                        if t == "public:" || t.starts_with("public:") {
+                            in_public = true;
+                        } else if t.starts_with("private:") || t.starts_with("protected:") {
+                            in_public = false;
+                        } else if in_public
+                            && t.starts_with("static ")
+                            && t.ends_with(';')
+                            && !t.contains('(')
+                            && !t.split_whitespace().any(|tok| matches!(tok, "const" | "constexpr" | "constinit"))
+                        {
+                            hits.push((fid, idx as u32 + 1, "fdai-ql/cpp-public-static-not-final", "CWE-500", "Public static class field is mutable (missing const qualifier)", "warning"));
+                        }
+                    }
+                    class_brace_depth += d;
+                    if (opened || class_brace_depth <= 0) && class_brace_depth <= 0 && t.contains('}') {
+                        in_class = false;
+                        in_public = false;
+                    }
                 }
             }
         }
-    }
     hits
 }
 
@@ -584,5 +631,23 @@ mod tests {
     fn test_module_invariants() {
         assert!(has_c_error_or_lock_barrier("stdThreadLockRelease(lk);"));
         assert!(!has_c_error_or_lock_barrier("stdThreadLockAcquire(lk);"));
+    }
+
+    #[test]
+    fn strip_c_string_literals_handles_escaped_quotes_and_unused_static_fn() {
+        let src = "static void dead_helper() {\n    printf(\"quote \\\"dead_helper()\\\"\\n\");\n}\nvoid entry() { puts(\"ok\"); }\n";
+        let stripped = strip_c_string_literals(src);
+        assert_eq!(stripped.matches("dead_helper(").count(), 1);
+        let funcs = extract_c_cpp_functions_from_src(SymId(1), src);
+        let hits = evaluate_c_cpp_logic_quality_oracle_for_file(SymId(1), "t.c", src, &funcs);
+        assert!(hits.iter().any(|h| h.3 == "CWE-561"));
+    }
+
+    #[test]
+    fn cpp_public_static_field_respects_const_constexpr_and_class_depth() {
+        let src = "class BadC {\npublic:\n    static int MUTABLE_VAL;\n};\nclass GoodC {\npublic:\n    static inline constexpr int SAFE_VAL = 1;\n    static const int SAFE_CONST = 2;\n};\n";
+        let funcs = extract_c_cpp_functions_from_src(SymId(1), src);
+        let hits = evaluate_c_cpp_logic_quality_oracle_for_file(SymId(1), "t.cpp", src, &funcs);
+        assert_eq!(hits.iter().filter(|h| h.3 == "CWE-500").count(), 1);
     }
 }

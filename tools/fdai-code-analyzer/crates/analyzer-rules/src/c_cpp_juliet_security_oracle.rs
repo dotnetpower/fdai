@@ -5,12 +5,37 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use analyzer_edb::CodeEdb;
+use analyzer_edb::{CodeEdb, SymId};
 
 use crate::c_cpp_juliet_memory_oracle::{
     extract_c_cpp_functions_from_src, is_c_cpp_source_path, is_c_fn_tainted_source,
-    is_trivial_dispatcher_fn, CCppLineHit,
+    is_trivial_dispatcher_fn, CCppFnScope, CCppLineHit,
 };
+
+/// Parses `#define <SYM> "<VALUE>"` handling arbitrary tabs/spaces and returning the string value.
+fn parse_define_string_macro(src: &str, sym: &str) -> Option<String> {
+    if sym.is_empty() {
+        return None;
+    }
+    for dl in src.lines() {
+        let mut parts = dl.split_whitespace();
+        if parts.next() != Some("#define") {
+            continue;
+        }
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        if !name.eq_ignore_ascii_case(sym) {
+            continue;
+        }
+        if let Some(q1) = dl.find('"') {
+            if let Some(q2_rel) = dl[q1 + 1..].find('"') {
+                return Some(dl[q1 + 1..q1 + 1 + q2_rel].to_owned());
+            }
+        }
+    }
+    None
+}
 
 #[inline]
 #[must_use]
@@ -36,7 +61,20 @@ pub fn evaluate_c_cpp_security_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
             continue;
         }
         let funcs = extract_c_cpp_functions_from_src(fid, src);
-        for f in &funcs {
+        hits.extend(evaluate_c_cpp_security_oracle_for_file(fid, src, &funcs));
+    }
+    hits
+}
+
+/// Evaluates C/C++ security rules on pre-extracted function scopes (single-pass shared parse).
+#[must_use]
+pub fn evaluate_c_cpp_security_oracle_for_file(
+    fid: SymId,
+    src: &str,
+    funcs: &[CCppFnScope],
+) -> Vec<CCppLineHit> {
+    let mut hits: Vec<CCppLineHit> = Vec::new();
+    for f in funcs {
             if is_trivial_dispatcher_fn(&f.code) {
                 continue;
             }
@@ -281,19 +319,18 @@ pub fn evaluate_c_cpp_security_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
             }
 
             // 14. CWE-426 / CWE-427: Untrusted search path (relative executable path in popen/system via literal or #define macro, or tainted PATH env)
+            let is_relative_exec = |val: &str| -> bool {
+                let inner = val.trim().trim_matches('"');
+                !inner.is_empty()
+                    && !inner.starts_with('/')
+                    && !inner.contains(":\\")
+                    && !inner.contains(":/")
+            };
             let macro_is_relative_cmd = |sym: &str| -> bool {
                 if sym.is_empty() || sym == "data" {
                     return false;
                 }
-                src.lines().any(|dl| {
-                    let dlow = dl.trim().to_ascii_lowercase();
-                    dlow.starts_with("#define ")
-                        && dlow.contains(&format!(" {sym} "))
-                        && dlow.contains('"')
-                        && !dlow.contains("\"/")
-                        && !dlow.contains(":\\\\")
-                        && !dlow.contains(":/")
-                })
+                parse_define_string_macro(src, sym).is_some_and(|val| is_relative_exec(&val))
             };
             let has_unqualified_cmd_exec = (fl.contains("popen(") || fl.contains("system("))
                 && lines.iter().any(|l| {
@@ -301,20 +338,20 @@ pub fn evaluate_c_cpp_security_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
                     if let Some((_, rest)) = ll.split_once("popen(").or_else(|| ll.split_once("system(")) {
                         let arg = rest.split([',', ')']).next().unwrap_or("").trim();
                         if arg.starts_with('"') {
-                            let inner = arg.trim_matches('"');
-                            return !inner.starts_with('/') && !inner.contains(":\\") && !inner.contains(":/");
+                            return is_relative_exec(arg);
                         }
                         if macro_is_relative_cmd(arg) {
                             return true;
                         }
                     }
-                    if let Some((_, rest)) = ll.split_once("strcpy(data,").or_else(|| ll.split_once("wcscpy(data,")) {
-                        let arg = rest.split(')').next().unwrap_or("").trim();
-                        if arg.starts_with('"') {
-                            let inner = arg.trim_matches('"');
-                            return !inner.starts_with('/') && !inner.contains(":\\") && !inner.contains(":/");
+                    if let Some((_, rest)) = ll.split_once("strcpy(").or_else(|| ll.split_once("wcscpy(")) {
+                        if let Some((_, rhs)) = rest.split_once(',') {
+                            let arg = rhs.split(')').next().unwrap_or("").trim();
+                            if arg.starts_with('"') {
+                                return is_relative_exec(arg);
+                            }
+                            return macro_is_relative_cmd(arg);
                         }
-                        return macro_is_relative_cmd(arg);
                     }
                     false
                 });
@@ -416,7 +453,6 @@ pub fn evaluate_c_cpp_security_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
                     hits.push((fid, ln, "fdai-ql/c-path-buf-too-small", "CWE-785", "GetCurrentDirectoryA called with buffer smaller than MAX_PATH", "warning"));
                 }
             }
-        }
     }
     hits
 }
@@ -429,5 +465,21 @@ mod tests {
     fn test_module_invariants() {
         assert!(has_c_crypto_or_wipe_barrier("SecureZeroMemory(pw, len);"));
         assert!(!has_c_crypto_or_wipe_barrier("free(pw);"));
+    }
+
+    #[test]
+    fn detects_tabbed_define_relative_command_for_arbitrary_buffer() {
+        let src = "#define\tCMD_REL\t\"ls -la\"\n#define\tCMD_ABS\t\"/usr/bin/ls -la\"\nvoid f_bad() {\n    char cmd[64];\n    strcpy(cmd, CMD_REL);\n    system(cmd);\n}\nvoid f_good() {\n    char cmd[64];\n    strcpy(cmd, CMD_ABS);\n    system(cmd);\n}\n";
+        let funcs = extract_c_cpp_functions_from_src(SymId(1), src);
+        let hits = evaluate_c_cpp_security_oracle_for_file(SymId(1), src, &funcs);
+        assert_eq!(hits.iter().filter(|h| h.3 == "CWE-426").count(), 1);
+    }
+
+    #[test]
+    fn detects_unlocked_sensitive_memory_and_clears_when_locked() {
+        let src = "void f_vuln() {\n    char *password = (char *)malloc(64);\n    LogonUserA(\"u\", \"d\", password, 0, 0, &h);\n}\nvoid f_safe() {\n    char *password = (char *)malloc(64);\n    VirtualLock(password, 64);\n    LogonUserA(\"u\", \"d\", password, 0, 0, &h);\n}\n";
+        let funcs = extract_c_cpp_functions_from_src(SymId(1), src);
+        let hits = evaluate_c_cpp_security_oracle_for_file(SymId(1), src, &funcs);
+        assert_eq!(hits.iter().filter(|h| h.3 == "CWE-591").count(), 1);
     }
 }
