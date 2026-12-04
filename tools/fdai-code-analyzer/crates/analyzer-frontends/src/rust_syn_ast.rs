@@ -1913,12 +1913,79 @@ impl<'a> RustAstContext<'a> {
         Some(mac_node)
     }
 
-    fn ingest_fn(&mut self, name: &str, attrs: &[Attribute], inputs: &syn::punctuated::Punctuated<FnArg, syn::token::Comma>, block: &syn::Block, line: u32) {
+    fn ingest_fn(&mut self, name: &str, attrs: &[Attribute], sig: &syn::Signature, block: &syn::Block, line: u32) {
         if self.in_test_scope || has_cfg_test_attr(attrs) {
             return;
         }
         let is_route = has_route_attr(attrs);
         let qual = format!("{}::{name}", self.file_path);
+        let fn_sig_str = {
+            fn ty_str(ty: &syn::Type) -> String {
+                match ty {
+                    syn::Type::Path(tp) => tp
+                        .path
+                        .segments
+                        .iter()
+                        .map(|seg| {
+                            let id = seg.ident.to_string();
+                            match &seg.arguments {
+                                syn::PathArguments::AngleBracketed(ab) => {
+                                    let args = ab
+                                        .args
+                                        .iter()
+                                        .filter_map(|a| match a {
+                                            syn::GenericArgument::Type(t) => Some(ty_str(t)),
+                                            _ => None,
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    format!("{id}<{args}>")
+                                }
+                                _ => id,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                    syn::Type::Reference(r) => format!("&{}", ty_str(&r.elem)),
+                    syn::Type::ImplTrait(it) => {
+                        let b = it
+                            .bounds
+                            .iter()
+                            .filter_map(|b| match b {
+                                syn::TypeParamBound::Trait(tb) => Some(
+                                    tb.path
+                                        .segments
+                                        .iter()
+                                        .map(|s| s.ident.to_string())
+                                        .collect::<Vec<_>>()
+                                        .join("::"),
+                                ),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" + ");
+                        format!("impl {b}")
+                    }
+                    _ => String::from("_"),
+                }
+            }
+            let route_prefix = if is_route { "#[get(\"/\")] " } else { "" };
+            let async_prefix = if sig.asyncness.is_some() { "async " } else { "" };
+            let ret_s = match &sig.output {
+                syn::ReturnType::Default => String::new(),
+                syn::ReturnType::Type(_, ty) => format!(" -> {}", ty_str(ty)),
+            };
+            let params_s = sig
+                .inputs
+                .iter()
+                .map(|a| match a {
+                    FnArg::Typed(pt) => ty_str(&pt.ty),
+                    FnArg::Receiver(_) => String::from("self"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{route_prefix}{async_prefix}fn {name}({params_s}){ret_s}")
+        };
         let fn_node = self.edb.add_node(
             NodeKind::Function,
             Language::Rust,
@@ -1927,7 +1994,7 @@ impl<'a> RustAstContext<'a> {
             "Function",
             self.file_node,
             self.span_here(line),
-            name,
+            &fn_sig_str,
         );
         if let Some(n) = self.edb.nodes.get_mut(fn_node as usize) {
             n.is_route_entry = is_route;
@@ -1945,7 +2012,7 @@ impl<'a> RustAstContext<'a> {
 
         self.current_fn_node = fn_node;
         let mut param_nodes = Vec::new();
-        for arg in inputs {
+        for arg in &sig.inputs {
             match arg {
                 FnArg::Receiver(_) => {
                     let p_node = self.edb.add_node(
@@ -1968,13 +2035,37 @@ impl<'a> RustAstContext<'a> {
                         let id = s.ident.to_string();
                         id == "Query" || id == "Path" || id == "Json" || id == "Form"
                     }));
+                    let param_ty_str = if is_axum_extract {
+                        String::from("HttpExtractor")
+                    } else {
+                        match pt.ty.as_ref() {
+                            syn::Type::Path(tp) => tp
+                                .path
+                                .segments
+                                .iter()
+                                .map(|s| s.ident.to_string())
+                                .collect::<Vec<_>>()
+                                .join("::"),
+                            syn::Type::Reference(r) => match r.elem.as_ref() {
+                                syn::Type::Path(tp) => tp
+                                    .path
+                                    .segments
+                                    .iter()
+                                    .map(|s| s.ident.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("::"),
+                                _ => String::from("Param"),
+                            },
+                            _ => String::from("Param"),
+                        }
+                    };
                     for nm in names {
                         let p_node = self.edb.add_node(
                             NodeKind::Param,
                             Language::Rust,
                             &nm,
                             &format!("{qual}::{nm}"),
-                            if is_axum_extract { "HttpExtractor" } else { "Param" },
+                            &param_ty_str,
                             fn_node,
                             self.span_here(line),
                             &nm,
@@ -2150,7 +2241,7 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         let name = node.sig.ident.to_string();
         let real_line = self.find_line_for_ident(&format!("fn {name}"), 1);
-        self.ingest_fn(&name, &node.attrs, &node.sig.inputs, &node.block, real_line);
+        self.ingest_fn(&name, &node.attrs, &node.sig, &node.block, real_line);
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
@@ -2167,7 +2258,7 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
         let name = node.sig.ident.to_string();
         let real_line = self.find_line_for_ident(&format!("fn {name}"), 1);
-        self.ingest_fn(&name, &node.attrs, &node.sig.inputs, &node.block, real_line);
+        self.ingest_fn(&name, &node.attrs, &node.sig, &node.block, real_line);
     }
 }
 
