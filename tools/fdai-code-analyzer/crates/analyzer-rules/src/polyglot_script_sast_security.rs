@@ -2124,6 +2124,7 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                         || rlow.contains("integer(")
                         || rlow.contains("json.generate(")
                         || rlow.contains("shellwords.shellescape(")
+                        || rlow.contains("shellwords.escape(")
                         || rlow.contains(".gsub(/[^a-z0-9")
                         || rlow.contains("escape_html(")
                         || rlow.contains("erb_escape(")

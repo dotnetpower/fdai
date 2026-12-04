@@ -66,8 +66,16 @@ pub fn count_distinct_causal_paths(
     let mut q: std::collections::VecDeque<(u32, usize, bool)> = std::collections::VecDeque::new();
     let mut vis_u: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut vis_b: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
-    q.push_back((src_id, 0, false));
-    vis_u.insert(src_id);
+    let src_blocked = edb.nodes.get(src_id as usize).is_some_and(|sn| {
+        let (hb, sp) = crate::hot_causal_generalizer::is_domain_exact_causal_barrier(edb, sn, cwe_id);
+        hb && !sp
+    });
+    q.push_back((src_id, 0, src_blocked));
+    if src_blocked {
+        vis_b.insert(src_id);
+    } else {
+        vis_u.insert(src_id);
+    }
     let mut visits = 0usize;
     while let Some((u, depth, is_blk)) = q.pop_front() {
         visits += 1;

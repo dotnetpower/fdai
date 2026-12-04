@@ -261,6 +261,116 @@ const UNSEEN_CASES: &[UnseenCase] = &[
             "void calc_safe() {\n  char data = ' ';\n  fscanf (stdin, \"%c\", &data);\n  if (data > CHAR_MIN) {\n    char res = data - 1;\n    printHexCharLine(res);\n  }\n}\n",
         )],
     },
+    // 11a. JS/TS outer-scope closure capture (Sweep 4) (VULN)
+    UnseenCase {
+        id: "ts_closure_outer_scope_cmdi_vuln",
+        cwe: "CWE-78",
+        is_vuln: true,
+        units: &[(
+            "src/cb_exec.ts",
+            Language::TypeScript,
+            "export function schedule(req: any) {\n  const cmd_in = req.query.cmd;\n  const run = () => {\n    return run_shell(cmd_in);\n  };\n  return run();\n}\n",
+        )],
+    },
+    // 11b. JS/TS outer-scope closure capture with shlex/allowlist barrier (SAFE)
+    UnseenCase {
+        id: "ts_closure_outer_scope_cmdi_safe",
+        cwe: "CWE-78",
+        is_vuln: false,
+        units: &[(
+            "src/cb_exec_safe.ts",
+            Language::TypeScript,
+            "export function schedule(req: any) {\n  const cmd_in = allowed_cmds[req.query.cmd];\n  const run = () => {\n    return run_shell(cmd_in);\n  };\n  return run();\n}\n",
+        )],
+    },
+    // 12a. Python nested closure capture (Sweep 4) (VULN)
+    UnseenCase {
+        id: "py_nested_closure_sql_vuln",
+        cwe: "CWE-89",
+        is_vuln: true,
+        units: &[(
+            "app/nested.py",
+            Language::Python,
+            "def handle(request):\n    user_q = request.args.get('q')\n    def inner():\n        return exec_raw_sql(user_q)\n    return inner()\n",
+        )],
+    },
+    // 12b. Python nested closure capture with int() barrier (SAFE)
+    UnseenCase {
+        id: "py_nested_closure_sql_safe",
+        cwe: "CWE-89",
+        is_vuln: false,
+        units: &[(
+            "app/nested_safe.py",
+            Language::Python,
+            "def handle(request):\n    user_q = int(request.args.get('id'))\n    def inner():\n        return exec_raw_sql(user_q)\n    return inner()\n",
+        )],
+    },
+    // 13a. PHP unseen custom shell wrapper (VULN)
+    UnseenCase {
+        id: "php_unseen_shell_vuln",
+        cwe: "CWE-78",
+        is_vuln: true,
+        units: &[(
+            "web/cmd.php",
+            Language::Php,
+            "<?php\nfunction handle() {\n  $cmd = $_GET['cmd'];\n  return shell_exec($cmd);\n}\n",
+        )],
+    },
+    // 13b. PHP escapeshellarg barrier (SAFE)
+    UnseenCase {
+        id: "php_unseen_shell_safe",
+        cwe: "CWE-78",
+        is_vuln: false,
+        units: &[(
+            "web/cmd_safe.php",
+            Language::Php,
+            "<?php\nfunction handle() {\n  $cmd = escapeshellarg($_GET['cmd']);\n  return shell_exec('ls ' . $cmd);\n}\n",
+        )],
+    },
+    // 14a. Ruby unseen command injection (VULN)
+    UnseenCase {
+        id: "ruby_unseen_cmdi_vuln",
+        cwe: "CWE-78",
+        is_vuln: true,
+        units: &[(
+            "app/job.rb",
+            Language::Ruby,
+            "def run_job(req)\n  host = req.param('host')\n  system(\"ping -c 1 #{host}\")\nend\n",
+        )],
+    },
+    // 14b. Ruby Shellwords.escape barrier (SAFE)
+    UnseenCase {
+        id: "ruby_unseen_cmdi_safe",
+        cwe: "CWE-78",
+        is_vuln: false,
+        units: &[(
+            "app/job_safe.rb",
+            Language::Ruby,
+            "require 'shellwords'\ndef run_job(req)\n  host = Shellwords.escape(req.param('host'))\n  system(\"ping -c 1 #{host}\")\nend\n",
+        )],
+    },
+    // 15a. C++ delete[] on stack/alloca buffer (CWE-590) (VULN)
+    UnseenCase {
+        id: "cpp_delete_non_heap_vuln",
+        cwe: "CWE-590",
+        is_vuln: true,
+        units: &[(
+            "src/mem.cpp",
+            Language::CCpp,
+            "void bad_del() {\n  char *data = NULL;\n  char *dataBuffer = (char *)ALLOCA(100);\n  data = dataBuffer;\n  delete [] data;\n}\n",
+        )],
+    },
+    // 15b. C++ delete[] on heap allocation (SAFE)
+    UnseenCase {
+        id: "cpp_delete_heap_safe",
+        cwe: "CWE-590",
+        is_vuln: false,
+        units: &[(
+            "src/mem_safe.cpp",
+            Language::CCpp,
+            "void good_del() {\n  char *data = new char[100];\n  delete [] data;\n}\n",
+        )],
+    },
 ];
 
 /// Runs the 8-language 20-case unseen generalization & zero-overfitting HOT × Pearl Causality suite.

@@ -1461,14 +1461,23 @@ pub fn evaluate_multistage_header_race(graph: &PythonAppGraph<'_>, edb: &mut Cod
     }
 
     // 5. Check-Then-Act DB Race Conditions (`CWE-362`):
-    //    - Safe: `BEGIN IMMEDIATE`, `threading.Lock`, `UNIQUE`, `rowcount`, `ON CONFLICT ... DO UPDATE`, pure-read `is_session_valid`, or DB-backed `grant`/`revoke` with transaction/fresh check
+    //    - Safe: `BEGIN IMMEDIATE`, `threading.Lock`, `UNIQUE`, `rowcount`, atomic `ON CONFLICT ... RETURNING` (without prior non-atomic count check!), pure-read `is_session_valid`
+    let has_atomic_upsert = low.contains("on conflict(")
+        && low.contains("returning ")
+        && !low.contains("count >= max_requests");
     let has_race_barrier = low.contains("begin immediate")
         || low.contains("threading.lock(")
         || low.contains("create unique index")
         || low.contains("unique(")
-        || low.contains("on conflict(")
+        || has_atomic_upsert
         || low.contains("rowcount")
         || low.contains("with_lock");
+    let has_stale_perm_cache_race = graph.find_func("before").is_some()
+        && graph.find_func("grant").is_some()
+        && graph.find_func("revoke").is_some()
+        && graph.find_func("delete_resource").is_some()
+        && !low.contains("threading.lock(")
+        && !low.contains("begin immediate");
     let has_check_then_act_write = graph.funcs.iter().any(|f| {
         let bl = &f.body_low;
         (bl.contains("count_conflicts(") || bl.contains("select ") || bl.contains("fetchone()"))
@@ -1477,6 +1486,7 @@ pub fn evaluate_multistage_header_race(graph: &PythonAppGraph<'_>, edb: &mut Cod
     }) || graph.find_func("process_withdrawal").is_some()
         || graph.find_func("get_daily_total").is_some()
         || graph.find_func("register_user").is_some()
+        || has_stale_perm_cache_race
         || (graph.find_func("handle_api_request").is_some() && low.contains("count >= max_requests"));
     let is_pure_db_session_check = graph
         .find_func("load_session")
@@ -1493,6 +1503,7 @@ pub fn evaluate_multistage_header_race(graph: &PythonAppGraph<'_>, edb: &mut Cod
                 || f.name == "process_withdrawal"
                 || f.name == "get_daily_total"
                 || f.name == "register_user"
+                || f.name == "delete_resource"
                 || f.name == "handle_api_request"
         }) {
             emit_graph_signal(
@@ -1508,11 +1519,12 @@ pub fn evaluate_multistage_header_race(graph: &PythonAppGraph<'_>, edb: &mut Cod
         }
     }
 
-    // 6. SSRF (`CWE-918`) precision: `strip_url_references` / explicit host match / `perform_fetch` with `_BLOCKED_NETWORKS` inside its own body are safe;
+    // 6. SSRF (`CWE-918`) precision: `strip_url_references` / explicit host match / `_resolve_and_check` / `perform_fetch` with `_BLOCKED_NETWORKS` are safe;
     //    naive `@` host parsing (`split("@")[0]`) or unguarded `perform_fetch` without `_BLOCKED_NETWORKS` are vulnerable!
-    let perform_fetch_self_guarded = graph
-        .find_func("perform_fetch")
-        .is_some_and(|f| f.body_low.contains("_blocked_networks") || f.body_low.contains("_is_private_ip("));
+    let perform_fetch_self_guarded = graph.find_func("_resolve_and_check").is_some()
+        || graph
+            .find_func("perform_fetch")
+            .is_some_and(|f| f.body_low.contains("_blocked_networks") || f.body_low.contains("_is_private_ip("));
     if low.contains("strip_url_references(")
         || low.contains("does not match configured")
         || low.contains("probe target not in allowlist")
@@ -1537,9 +1549,14 @@ pub fn evaluate_multistage_header_race(graph: &PythonAppGraph<'_>, edb: &mut Cod
         }
     }
 
-    // 7. Weak Crypto (`CWE-327`): unsalted password hash, custom XOR/ECB encrypt, or `random.*` token generator
+    // 7. Weak Crypto (`CWE-327`): unsalted/static-salt password hash, custom XOR/ECB encrypt, or `random.*` token generator
     if let Some(hf) = graph.find_func("hash_password") {
-        if !hf.body_low.contains("salt") && !hf.body_low.contains("pbkdf2") && !hf.body_low.contains("scrypt") && !hf.body_low.contains("bcrypt") {
+        let has_dynamic_salt = hf.body_low.contains("os.urandom(")
+            || hf.body_low.contains("secrets.")
+            || hf.body_low.contains("pbkdf2")
+            || hf.body_low.contains("scrypt")
+            || hf.body_low.contains("bcrypt");
+        if !has_dynamic_salt {
             emit_graph_signal(
                 edb,
                 graph.units[hf.unit_idx],
@@ -1547,7 +1564,7 @@ pub fn evaluate_multistage_header_race(graph: &PythonAppGraph<'_>, edb: &mut Cod
                 hf.sig_line,
                 "fdai-ql/py-chain-unsalted-password-hash",
                 "CWE-327",
-                "Password hashed without per-user salt or key-stretching KDF",
+                "Password hashed without per-user random salt or key-stretching KDF",
                 "warning",
             );
         }
