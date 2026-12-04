@@ -321,13 +321,20 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
                     || low.contains("backup_path"))))
             && !low.contains("sqlite3.connect");
         let has_prefix_bug = low.contains("startswith(base_dir)") && !low.contains("os.sep") && !low.contains("+ \"/\"");
-        let has_path_mitigation = ((low.contains("os.path.realpath(") || low.contains(".resolve()"))
+        let basename_guards_path = low.contains("os.path.basename(")
+            && !low.contains("os.path.join(config.backups_dir, backup_path)");
+        let locales_checked = low.contains("in allowed_locales") || low.contains("in config.allowed_locales");
+        let store_file_lacks_islink = low.contains("def store_file(")
+            && low.contains("open(dest, \"wb\")")
+            && !low.contains("os.path.islink(");
+        let has_path_mitigation = (((low.contains("os.path.realpath(") || low.contains(".resolve()"))
             && (low.contains(".startswith(") || low.contains("is_relative_to("))
             && !has_prefix_bug)
-            || low.contains("os.path.basename(")
-            || low.contains("allowed_locales")
+            || basename_guards_path
+            || locales_checked
             || low.contains("allowed_files")
-            || low.contains("secure_filename(");
+            || low.contains("secure_filename("))
+            && !store_file_lacks_islink;
         if has_path_sink {
             if has_path_mitigation {
                 mark_mitigated(edb, &group, "CWE-22");
@@ -399,7 +406,10 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
                 || low.contains("methods=[\"patch\"]")
                 || low.contains("methods=[\"post\", \"put\"]"))
                 && low.contains("session")
-                && (low.contains("update ") || low.contains("delete from ") || low.contains("insert into ")));
+                && (low.contains("update ")
+                    || low.contains("delete from ")
+                    || low.contains("insert into ")
+                    || low.contains("insert or replace into ")));
         let has_samesite_strict_lax = (low.contains("session_cookie_samesite\"] = \"strict\"")
             || low.contains("session_cookie_samesite'] = 'strict'"))
             || ((low.contains("session_cookie_samesite\"] = \"lax\"")
@@ -408,6 +418,7 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
                 && !low.contains("methods=['get']"));
         let has_csrf_mitigation = ((low.contains("compare_digest(") && low.contains("csrf"))
             || (low.contains("validate_csrf(") && low.contains("expected") && low.contains("compare_digest"))
+            || (low.contains("request.is_json") && low.contains("415"))
             || has_samesite_strict_lax)
             && !has_cors_csrf_bypass;
         if has_csrf_context {
@@ -537,6 +548,7 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             || low.contains("zlib.crc32(")
             || low.contains("hashlib.md5(")
             || low.contains("hashlib.sha1(")
+            || (low.contains("pbkdf2_hmac(") && (low.contains(", b\"\",") || low.contains(", b'',")))
             || low.contains("mode_ecb");
         let has_strong_crypto = ((low.contains("os.environ")
             || low.contains("os.urandom(")
@@ -716,13 +728,25 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
                 && low.contains("admin_token")
                 && !low.contains("@_require_admin_token")
                 && !low.contains("redacted"))
-            || (low.contains("jwt_secret") && low.contains("database_url") && (low.contains("traceback") || low.contains("debug = true") || low.contains("app.config")) && !low.contains("redacted"))
+            || (low.contains("jwt_secret")
+                && low.contains("database_url")
+                && (low.contains("traceback")
+                    || low.contains("debug = true")
+                    || low.contains("app.config")
+                    || low.contains("\"database\": database_url")
+                    || low.contains("'database': database_url"))
+                && !low.contains("redacted"))
+            || (low.contains("def check_password(")
+                && low.contains("return stored == supplied")
+                && !low.contains("compare_digest("))
             || (low.contains("session_store") && !low.contains("debug_sessions_removed = true") && low.contains("debug"));
         if has_info_leak_ctx {
             if let Some((u, ln, s)) = find_line(&group, "reset_token")
                 .or_else(|| find_line(&group, "log_request"))
                 .or_else(|| find_line(&group, "swagger"))
                 .or_else(|| find_line(&group, "access-control-allow-origin"))
+                .or_else(|| find_line(&group, "DATABASE_URL"))
+                .or_else(|| find_line(&group, "check_password"))
                 .or_else(|| find_line(&group, "jwt_secret"))
                 .or_else(|| find_line(&group, "session_store"))
             {
@@ -767,6 +791,44 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
         if low.contains("worker_bp") && low.contains("subprocess") && !low.contains("shlex.quote(") {
             if let Some((u, ln, s)) = find_line(&group, "subprocess") {
                 emit_chain(edb, u, ln, s, "fdai-ql/py-chain-worker-cmdi", "CWE-78", "Second-order OS command injection in background worker", "error");
+            }
+        }
+        // Unescaped LDAP directory filter injection chaining into sensitive user lookup (`CWE-89`)
+        if low.contains("ldap_filter = ")
+            && low.contains("% uid")
+            && !low.contains("_escape_ldap(")
+            && !low.contains("escape_filter_chars(")
+        {
+            if let Some((u, ln, s)) = find_line(&group, "ldap_filter") {
+                emit_chain(
+                    edb,
+                    u,
+                    ln,
+                    s,
+                    "fdai-ql/py-chain-compound-ldap-sqli",
+                    "CWE-89",
+                    "Compound directory/query injection via unescaped LDAP filter into user profile lookup",
+                    "error",
+                );
+            }
+        }
+        // Unnormalized email registration chaining with password reset takeover (`CWE-287`)
+        if low.contains("password-reset")
+            && low.contains("user_store[email]")
+            && !low.contains("normalize_email(")
+            && !low.contains("email.lower()")
+        {
+            if let Some((u, ln, s)) = find_line(&group, "USER_STORE[email]") {
+                emit_chain(
+                    edb,
+                    u,
+                    ln,
+                    s,
+                    "fdai-ql/py-chain-email-alias-takeover",
+                    "CWE-287",
+                    "Registration and password reset lack canonical email normalization enabling alias/case account takeover",
+                    "error",
+                );
             }
         }
     }

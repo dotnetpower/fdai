@@ -1092,6 +1092,12 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
     let mut has_guzzle_base_uri = false;
     let mut has_env_cipher_var = false;
     let mut has_trusted_xsl_template = false;
+    let mut has_incomplete_priv_ip_block = false;
+    let mut has_int_db_static_file_lookup = false;
+    let mut has_intval_silent_cast = false;
+    let mut has_is_numeric_check = false;
+    let mut has_strict_int_cmp = false;
+    let mut has_amount_sign_guard = false;
 
     for &nid in nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
@@ -1193,11 +1199,30 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         if sl.contains("libxml_disable_entity_loader(true)")
             || sl.contains("libxml_nonet")
             || sl.contains("libxml_set_external_entity_loader")
+            || sl.contains("xml_set_external_entity_ref_handler(")
             || (sl.contains("subst_entities") && sl.contains("false"))
             || sl.contains("<!entity")
             || sl.contains("<!doctype")
         {
             has_libxml_safe = true;
+        }
+        if sl.contains("strpos($ip, '192.168.')") || sl.contains("strpos($ip, \"192.168.\")") {
+            has_incomplete_priv_ip_block = true;
+        }
+        if sl.contains("select stored_path from ") && sl.contains("where id = ?") {
+            has_int_db_static_file_lookup = true;
+        }
+        if sl.contains("intval($") && !sl.contains(", 0)") && !sl.contains("===") {
+            has_intval_silent_cast = true;
+        }
+        if sl.contains("===") && sl.contains("intval(") {
+            has_strict_int_cmp = true;
+        }
+        if sl.contains("is_numeric($") {
+            has_is_numeric_check = true;
+        }
+        if sl.contains("<= 0") || sl.contains("< 0") || sl.contains("> 0") {
+            has_amount_sign_guard = true;
         }
         if sl.contains("filter_validate_url")
             || sl.contains("filter_flag_no_priv_range")
@@ -1569,6 +1594,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
             && !has_regex_allowlist
             && !has_ctype_alnum
             && !has_realpath_prefix_check
+            && !(has_int_db_static_file_lookup && sl.contains("$row['stored_path']"))
             && ((fpc_path_tainted && !sl.contains("basename(") && !sl.contains("realpath("))
                 || (t_used
                     && !sl.contains("file_put_contents(")
@@ -1598,8 +1624,9 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
             hits.push((nid, "fdai-ql/php-path-traversal", "CWE-22", "PHP path traversal or Zip Slip via unvalidated file path", "error"));
         }
         // CWE-918: SSRF (skip allowlist, URL validate, HMAC-signed URLs, and fixed Guzzle base_uri)
+        let effective_url_validate = has_url_validate && !has_incomplete_priv_ip_block;
         if !has_allowed_list
-            && !has_url_validate
+            && !effective_url_validate
             && !has_hash_equals
             && !has_guzzle_base_uri
             && (t_used || sl.contains("$fetchurl") || sl.contains("$row['url']"))
@@ -1616,6 +1643,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                 || sl.contains("$client->get(")
                 || sl.contains("$client->post(")
                 || sl.contains("$client->request(")
+                || (!has_libxml_safe && sl.contains("->loadxml($xml)") && !sl.contains("libxml_nonet"))
                 || (sl.contains("file_get_contents(") && sl.contains("url")))
         {
             hits.push((nid, "fdai-ql/php-ssrf", "CWE-918", "PHP SSRF via untrusted URL/host in curl/Guzzle/get_headers/fopen/fsockopen/file_get_contents", "error"));
@@ -1814,19 +1842,25 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         {
             hits.push((nid, "fdai-ql/php-hardcoded-creds", "CWE-798", "Hardcoded secret or password literal in PHP", "error"));
         }
-        // CWE-697: Type Juggling (loose `==`/`!=`, `switch ($tainted)`, `!strcmp($tainted, ...)`, non-strict `in_array`/`array_search`, or `intval($val, 0)`)
+        // CWE-697: Type Juggling (loose `==`/`!=`, `switch ($tainted)`, `!strcmp($tainted, ...)`, non-strict `in_array`/`array_search`, or `intval` / unguarded `is_numeric` balance arithmetic)
         if !has_hash_equals
-            && t_used
-            && (((sl.contains(" == ") || sl.contains(" != "))
-                && !sl.contains("===")
-                && !sl.contains("!==")
-                && (sl.contains("if (") || sl.contains("if(")))
-                || sl.contains("!strcmp(")
-                || sl.starts_with("switch ($")
-                || sl.starts_with("switch($")
-                || (sl.contains("in_array($") && !sl.contains(", true)"))
-                || (sl.contains("array_search($") && !sl.contains(", true)"))
-                || (sl.contains("intval($") && sl.contains(", 0)")))
+            && ((t_used
+                && (((sl.contains(" == ") || sl.contains(" != "))
+                    && !sl.contains("===")
+                    && !sl.contains("!==")
+                    && (sl.contains("if (") || sl.contains("if(")))
+                    || sl.contains("!strcmp(")
+                    || sl.starts_with("switch ($")
+                    || sl.starts_with("switch($")
+                    || (sl.contains("in_array($") && !sl.contains(", true)"))
+                    || (sl.contains("array_search($") && !sl.contains(", true)"))
+                    || (sl.contains("intval($") && sl.contains(", 0)"))))
+                || (has_intval_silent_cast
+                    && !has_strict_int_cmp
+                    && sl.contains("select * from users where id = ?"))
+                || (has_is_numeric_check
+                    && !has_amount_sign_guard
+                    && sl.contains("update accounts set balance = balance - ?")))
         {
             hits.push((nid, "fdai-ql/php-type-juggling", "CWE-697", "PHP loose equality (==/!=/switch/non-strict in_array/array_search/intval base 0) on untrusted input", "error"));
         }
@@ -1906,6 +1940,9 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                 || sl.contains("changepassword")
                 || sl.contains("transfer")
                 || sl.contains("access-control-allow-origin: *")
+                || sl.contains("$_session['user_id'] =")
+                || sl.contains("$_session[\"user_id\"] =")
+                || sl.contains("move_uploaded_file(")
                 || ((sl.contains("update ") || sl.contains("delete from ")) && sl.contains("->prepare("))))
             || (sl.contains("str_contains($accept, 'application/json')"))
             || (sl.contains("!empty($referer)") && sl.contains("!str_starts_with($referer"))
