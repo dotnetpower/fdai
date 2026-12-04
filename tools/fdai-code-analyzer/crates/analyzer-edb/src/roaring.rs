@@ -283,4 +283,29 @@ impl SparseBitset {
             .map(|c| c.estimated_bytes() + 32)
             .sum()
     }
+
+    /// Alias reporting heap memory footprint estimate across all Roaring chunks.
+    #[must_use]
+    pub fn memory_bytes_estimate(&self) -> usize {
+        self.estimated_bytes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn array_union_promotes_to_bitset_and_reports_memory() {
+        let mut a = SparseBitset::new();
+        let mut b = SparseBitset::new();
+        for i in 0..3000_u32 {
+            a.insert(i * 2);
+            b.insert(i * 2 + 1);
+        }
+        a.union_with(&b);
+        assert_eq!(a.len(), 6000);
+        assert!(a.memory_bytes_estimate() >= BITSET_WORDS * 8);
+        assert!(a.contains(0) && a.contains(5999));
+    }
 }

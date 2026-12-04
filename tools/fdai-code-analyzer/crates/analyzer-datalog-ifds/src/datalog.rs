@@ -139,7 +139,11 @@ fn collect_ordered_vars(rule: &DatalogRule) -> Vec<String> {
     vars
 }
 
-/// Evaluates one rule body using WCOJ variable-by-variable Leapfrog intersection.
+const MAX_WCOJ_RECURSION_DEPTH: usize = 64;
+const MAX_WCOJ_VISIT_STEPS: usize = 500_000;
+
+/// Evaluates one rule body using WCOJ variable-by-variable Leapfrog intersection with hard
+/// recursion-depth and visit-step caps preventing exponential backtracking DoS.
 fn eval_rule_wcoj(
     rule: &DatalogRule,
     pos_relations: &[&ColumnarRelation],
@@ -147,11 +151,15 @@ fn eval_rule_wcoj(
     max_results: usize,
 ) -> Vec<Vec<u32>> {
     let vars = collect_ordered_vars(rule);
+    if vars.len() > MAX_WCOJ_RECURSION_DEPTH {
+        return Vec::new();
+    }
     let pos_atoms: Vec<&Atom> = rule.body.iter().filter(|a| !a.negated).collect();
     let neg_atoms: Vec<&Atom> = rule.body.iter().filter(|a| a.negated).collect();
 
     let mut env: BTreeMap<String, u32> = BTreeMap::new();
     let mut out = Vec::new();
+    let mut visit_steps: usize = 0;
 
     #[allow(clippy::too_many_arguments)]
     fn recurse(
@@ -165,10 +173,15 @@ fn eval_rule_wcoj(
         env: &mut BTreeMap<String, u32>,
         out: &mut Vec<Vec<u32>>,
         max_results: usize,
+        visit_steps: &mut usize,
     ) {
-        if out.len() >= max_results {
+        if out.len() >= max_results
+            || var_idx > MAX_WCOJ_RECURSION_DEPTH
+            || *visit_steps >= MAX_WCOJ_VISIT_STEPS
+        {
             return;
         }
+        *visit_steps = visit_steps.saturating_add(1);
         if var_idx == vars.len() {
             // Verify all positive atoms with constant constraints and negated atoms.
             for (atom, rel) in pos_atoms.iter().zip(pos_relations.iter()) {
@@ -260,6 +273,9 @@ fn eval_rule_wcoj(
         let slices: Vec<&[u32]> = domains.iter().map(Vec::as_slice).collect();
         let candidates = leapfrog_intersect(&slices, max_results.saturating_sub(out.len()).max(1));
         for val in candidates {
+            if *visit_steps >= MAX_WCOJ_VISIT_STEPS {
+                break;
+            }
             env.insert(var_name.clone(), val);
             recurse(
                 var_idx + 1,
@@ -272,9 +288,10 @@ fn eval_rule_wcoj(
                 env,
                 out,
                 max_results,
+                visit_steps,
             );
             env.remove(var_name);
-            if out.len() >= max_results {
+            if out.len() >= max_results || *visit_steps >= MAX_WCOJ_VISIT_STEPS {
                 break;
             }
         }
@@ -291,6 +308,7 @@ fn eval_rule_wcoj(
         &mut env,
         &mut out,
         max_results,
+        &mut visit_steps,
     );
     out
 }
@@ -482,4 +500,41 @@ pub fn eval_stratified_program(
         violation,
         coverage_limits,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn datalog_wcoj_enforces_step_cap_and_rejects_neg_cycle() {
+        // Negated cycle p(X) :- !p(X) must be rejected Fail-Closed
+        let bad_prog = DatalogProgram {
+            rules: vec![DatalogRule {
+                head_relation: String::from("p"),
+                head_terms: vec![Term::Var(String::from("X"))],
+                body: vec![Atom::neg("p", vec![Term::Var(String::from("X"))])],
+            }],
+        };
+        assert!(stratify_program(&bad_prog).is_err());
+
+        // Safe positive 2-hop join executes cleanly within WCOJ step & depth caps
+        let mut edge = ColumnarRelation::new("edge", 2);
+        edge.push_unchecked(vec![1, 2]);
+        edge.push_unchecked(vec![2, 3]);
+        edge.canonicalize();
+        let mut all_rels = BTreeMap::new();
+        all_rels.insert(String::from("edge"), edge);
+        let rule = DatalogRule {
+            head_relation: String::from("reach"),
+            head_terms: vec![Term::Var(String::from("A")), Term::Var(String::from("C"))],
+            body: vec![
+                Atom::pos("edge", vec![Term::Var(String::from("A")), Term::Var(String::from("B"))]),
+                Atom::pos("edge", vec![Term::Var(String::from("B")), Term::Var(String::from("C"))]),
+            ],
+        };
+        let e_ref = &all_rels["edge"];
+        let rows = eval_rule_wcoj(&rule, &[e_ref, e_ref], &all_rels, 100);
+        assert_eq!(rows, vec![vec![1, 3]]);
+    }
 }

@@ -3,6 +3,10 @@
 
 use std::cmp::Ordering;
 
+pub const MAX_VERSION_STR_BYTES: usize = 256;
+pub const MAX_VERSION_SEGMENTS: usize = 32;
+pub const MAX_PACKAGE_NAME_BYTES: usize = 256;
+
 /// Supported OSV.dev canonical ecosystem identifiers (App + Container OS).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Ecosystem {
@@ -116,10 +120,17 @@ impl Ecosystem {
 }
 
 /// Normalizes package names according to ecosystem rules (e.g. PEP 503 for PyPI,
-/// hyphen/underscore equivalence for crates.io, case-insensitivity for NuGet/PyPI/OS).
+/// hyphen/underscore equivalence for crates.io, case-insensitivity for NuGet/PyPI/OS),
+/// enforcing strict byte-length cap and stripping ASCII/Unicode control characters.
 #[must_use]
 pub fn normalize_package_name(ecosystem: Ecosystem, raw: &str) -> String {
-    let trimmed = raw.trim();
+    let sanitized: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_PACKAGE_NAME_BYTES)
+        .collect();
+    let trimmed = sanitized.as_str();
     match ecosystem {
         Ecosystem::PyPi => {
             // PEP 503: lowercase and collapse runs of '-', '_', '.' into '-'.
@@ -208,6 +219,9 @@ fn parse_pre_tokens(raw: &str) -> Vec<PreToken> {
         }
     };
     for ch in raw.chars() {
+        if tokens.len() >= MAX_VERSION_SEGMENTS {
+            break;
+        }
         if ch.is_ascii_digit() {
             if !cur_txt.is_empty() {
                 flush(&mut cur_num, &mut cur_txt, &mut tokens);
@@ -227,7 +241,16 @@ fn parse_pre_tokens(raw: &str) -> Vec<PreToken> {
 }
 
 fn parse_version(raw: &str) -> ParsedVersion {
-    let mut s = raw.trim();
+    let bounded = if raw.len() > MAX_VERSION_STR_BYTES {
+        let mut end = MAX_VERSION_STR_BYTES;
+        while end > 0 && !raw.is_char_boundary(end) {
+            end -= 1;
+        }
+        &raw[..end]
+    } else {
+        raw
+    };
+    let mut s = bounded.trim();
     // Strip leading 'v' or 'V' (Go / git tags).
     if let Some(rest) = s.strip_prefix('v').or_else(|| s.strip_prefix('V')) {
         if rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
@@ -255,7 +278,7 @@ fn parse_version(raw: &str) -> ParsedVersion {
     let mut rest_idx = s.len();
     let bytes = s.as_bytes();
     let mut idx = 0_usize;
-    while idx < bytes.len() {
+    while idx < bytes.len() && nums.len() < MAX_VERSION_SEGMENTS {
         let start = idx;
         while idx < bytes.len() && bytes[idx].is_ascii_digit() {
             idx += 1;
@@ -560,6 +583,21 @@ mod tests {
             ),
             Ordering::Less
         );
+    }
+
+    #[test]
+    fn version_parser_bounds_length_and_strips_control_chars() {
+        let huge = format!("1.{}", "0.".repeat(500));
+        let parsed = parse_version(&huge);
+        assert!(parsed.nums.len() <= MAX_VERSION_SEGMENTS);
+        let dirty = format!("pkg\x00\r\n\t{}", "a".repeat(400));
+        let norm = normalize_package_name(Ecosystem::Npm, &dirty);
+        assert!(norm.len() <= MAX_PACKAGE_NAME_BYTES);
+        assert!(!norm.chars().any(char::is_control));
+    }
+
+    #[test]
+    fn go_pseudo_version_tie_check() {
         assert_eq!(
             compare_versions(
                 "v0.0.0-20260101120000-abcdef123456",

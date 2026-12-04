@@ -17,9 +17,15 @@ use crate::extractors::ExtractedImageInventory;
 use crate::forensics::ImageForensicFinding;
 use crate::loader::LoadedImageManifest;
 
+const MAX_JSON_TRAVERSAL_DEPTH: usize = 64;
+const MAX_ACR_CVES: usize = 50_000;
+const MAX_SBOM_DECLARED_PACKAGES: usize = 100_000;
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ProvenanceVerificationReport {
     pub has_signature: bool,
+    #[serde(default)]
+    pub signature_verified_structurally: bool,
     pub has_slsa_provenance: bool,
     #[serde(default)]
     pub slsa_provenance_level: String,
@@ -43,21 +49,75 @@ pub struct AcrGapComparison {
     pub noise_deprioritized_unused_cves: usize,
 }
 
+fn extract_name_from_purl(purl: &str) -> Option<String> {
+    let after_type = purl.trim().strip_prefix("pkg:")?.split_once('/')?.1;
+    let without_qual = after_type.split(['?', '#']).next().unwrap_or(after_type);
+    let without_ver = without_qual.split('@').next().unwrap_or(without_qual);
+    let decoded = without_ver.replace("%40", "@");
+    let clean = decoded.trim().to_ascii_lowercase();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+fn is_valid_signature_referrer(r: &crate::loader::ReferrerArtifact) -> bool {
+    let low = format!("{} {}", r.artifact_type, r.media_type).to_ascii_lowercase();
+    let recognized_type = low.contains("application/vnd.cncf.notary.signature")
+        || low.contains("application/vnd.dev.cosign.artifact.sig")
+        || low.contains("application/vnd.dev.sigstore.bundle")
+        || low.contains("application/vnd.dsse.envelope")
+        || (low.contains("cosign") && r.annotations.keys().any(|k| k.contains("signature")))
+        || (low.contains("notary") && !r.digest.is_empty());
+    let has_valid_digest = crate::loader::is_safe_oci_digest(&r.digest);
+    let has_sig_material = r.payload_json.is_some()
+        || r.annotations.keys().any(|k| k.to_ascii_lowercase().contains("signature"));
+    recognized_type && has_valid_digest && has_sig_material
+}
+
+fn is_valid_slsa_provenance_referrer(r: &crate::loader::ReferrerArtifact) -> bool {
+    let has_valid_digest = crate::loader::is_safe_oci_digest(&r.digest);
+    if !has_valid_digest {
+        return false;
+    }
+    let Some(ref payload) = r.payload_json else {
+        return false;
+    };
+    let pt = payload
+        .get("predicateType")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let valid_predicate = pt.contains("slsa.dev/provenance") || pt.contains("in-toto.io");
+    let has_subject_and_pred =
+        payload.get("subject").is_some() && payload.get("predicate").is_some();
+    valid_predicate && has_subject_and_pred
+}
+
 fn extract_sbom_package_names(doc: &Value) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    // CycloneDX `components[].name`
+    // CycloneDX `components[].name` + `purl`
     if let Some(arr) = doc.get("components").and_then(Value::as_array) {
-        for c in arr {
+        for c in arr.iter().take(MAX_SBOM_DECLARED_PACKAGES) {
             if let Some(n) = c.get("name").and_then(Value::as_str).map(str::trim) {
                 if !n.is_empty() {
                     names.insert(n.to_ascii_lowercase());
+                }
+            }
+            if let Some(p) = c.get("purl").and_then(Value::as_str) {
+                if let Some(pn) = extract_name_from_purl(p) {
+                    names.insert(pn);
                 }
             }
         }
     }
     // SPDX `packages[].name`
     if let Some(arr) = doc.get("packages").and_then(Value::as_array) {
-        for p in arr {
+        for p in arr.iter().take(MAX_SBOM_DECLARED_PACKAGES) {
+            if names.len() >= MAX_SBOM_DECLARED_PACKAGES {
+                break;
+            }
             if let Some(n) = p.get("name").and_then(Value::as_str).map(str::trim) {
                 if !n.is_empty() {
                     names.insert(n.to_ascii_lowercase());
@@ -68,7 +128,7 @@ fn extract_sbom_package_names(doc: &Value) -> BTreeSet<String> {
     names
 }
 
-/// Evaluates OCI Referrers signatures/provenance and cross-checks attached SBOM truthfulness.
+/// Evaluates OCI Referrers signatures/provenance structurally (anti-spoofing) and cross-checks attached SBOM truthfulness.
 #[must_use]
 pub fn verify_provenance_and_sbom_drift(
     manifest: &LoadedImageManifest,
@@ -82,10 +142,11 @@ pub fn verify_provenance_and_sbom_drift(
     let mut declared: BTreeSet<String> = BTreeSet::new();
     for r in &manifest.referrers {
         let low = format!("{} {}", r.artifact_type, r.media_type).to_ascii_lowercase();
-        if low.contains("cosign") || low.contains("notary") || low.contains("signature") {
+        if is_valid_signature_referrer(r) {
             rep.has_signature = true;
+            rep.signature_verified_structurally = true;
         }
-        if low.contains("slsa") || low.contains("in-toto") || low.contains("provenance") {
+        if is_valid_slsa_provenance_referrer(r) {
             rep.has_slsa_provenance = true;
             if let Some(ref payload) = r.payload_json {
                 if let Some(pt) = payload.get("predicateType").and_then(Value::as_str) {
@@ -98,7 +159,12 @@ pub fn verify_provenance_and_sbom_drift(
         if low.contains("cyclonedx") || low.contains("spdx") || low.contains("sbom") {
             rep.attached_sbom_count += 1;
             if let Some(ref payload) = r.payload_json {
-                declared.extend(extract_sbom_package_names(payload));
+                for n in extract_sbom_package_names(payload) {
+                    if declared.len() >= MAX_SBOM_DECLARED_PACKAGES {
+                        break;
+                    }
+                    declared.insert(n);
+                }
             }
         }
     }
@@ -194,7 +260,10 @@ pub fn compare_with_acr_assessments(
 ) -> AcrGapComparison {
     let mut acr_cves: BTreeSet<String> = BTreeSet::new();
     if let Some(doc) = acr_json {
-        fn collect_cves(v: &Value, out: &mut BTreeSet<String>) {
+        fn collect_cves(v: &Value, out: &mut BTreeSet<String>, depth: usize) {
+            if depth > MAX_JSON_TRAVERSAL_DEPTH || out.len() >= MAX_ACR_CVES {
+                return;
+            }
             match v {
                 Value::String(s) => {
                     let up = s.trim().to_ascii_uppercase();
@@ -204,18 +273,24 @@ pub fn compare_with_acr_assessments(
                 }
                 Value::Array(arr) => {
                     for item in arr {
-                        collect_cves(item, out);
+                        if out.len() >= MAX_ACR_CVES {
+                            break;
+                        }
+                        collect_cves(item, out, depth + 1);
                     }
                 }
                 Value::Object(map) => {
                     for val in map.values() {
-                        collect_cves(val, out);
+                        if out.len() >= MAX_ACR_CVES {
+                            break;
+                        }
+                        collect_cves(val, out, depth + 1);
                     }
                 }
                 _ => {}
             }
         }
-        collect_cves(doc, &mut acr_cves);
+        collect_cves(doc, &mut acr_cves, 0);
     }
 
     let mut fdai_cves: BTreeSet<String> = BTreeSet::new();
@@ -247,5 +322,42 @@ pub fn compare_with_acr_assessments(
         fdai_exclusive_elf_static_cves: elf_static_cves,
         fdai_exclusive_sbom_drift: sbom_drift,
         noise_deprioritized_unused_cves: unused_cves,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::loader::{ImageConfigSummary, ReferrerArtifact};
+
+    #[test]
+    fn spoofed_signature_and_slsa_rejected_and_deep_acr_json_bounded() {
+        // Spoofed referrer with bare "cosign"/"slsa" words and empty payload/invalid digest MUST NOT get SLSA-3
+        let spoof_manifest = LoadedImageManifest {
+            image_ref: String::from("demo:1"),
+            digest: format!("sha256:{}", "a".repeat(64)),
+            platform: String::from("linux/amd64"),
+            config: ImageConfigSummary::default(),
+            layers: Vec::new(),
+            referrers: vec![ReferrerArtifact {
+                digest: String::from("bad-digest"),
+                artifact_type: String::from("application/vnd.fake.cosign.slsa"),
+                media_type: String::from("application/json"),
+                annotations: std::collections::BTreeMap::new(),
+                payload_json: None,
+            }],
+        };
+        let rep = verify_provenance_and_sbom_drift(&spoof_manifest, &ExtractedImageInventory::default());
+        assert!(!rep.has_signature);
+        assert!(!rep.has_slsa_provenance);
+        assert_eq!(rep.slsa_provenance_level, "SLSA-0");
+
+        // Deeply nested ACR JSON (>64 levels) terminates safely without stack overflow
+        let mut deep = Value::String(String::from("CVE-2026-0001"));
+        for _ in 0..80 {
+            deep = Value::Array(vec![deep]);
+        }
+        let cmp = compare_with_acr_assessments(&[], &[], Some(&deep));
+        assert_eq!(cmp.acr_reported_cves, 0);
     }
 }
