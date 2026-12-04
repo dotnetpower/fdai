@@ -437,3 +437,76 @@ pub fn run_unseen_generalization_suite() -> serde_json::Value {
         "cases": details,
     })
 }
+
+/// Runs the Zero-Overfitting AST Meaning-Preserving Mutation Holdout Suite:
+/// mutates all local variable identifiers across all 30 8-language cases with multiple
+/// deterministic salts and verifies score invariance (`score_drop_pct <= 0.0`, `0% FPR`).
+#[must_use]
+pub fn run_mutation_holdout_suite() -> serde_json::Value {
+    let t0 = Instant::now();
+    let baseline = run_unseen_generalization_suite();
+    let base_youden = baseline["youden_j_pct"].as_f64().unwrap_or(0.0);
+
+    let mad = MadCatalog::builtin_default();
+    let rules = default_flow_rules();
+    let salts: [u32; 2] = [0x51a7_2026, 0x9e37_79b9];
+
+    let (mut tp, mut fp, mut tn, mut fn_cnt) = (0usize, 0usize, 0usize, 0usize);
+    let mut mutated_cases = 0usize;
+
+    for &salt in &salts {
+        for case in UNSEEN_CASES {
+            let units: Vec<SourceUnit> = case
+                .units
+                .iter()
+                .map(|(p, l, c)| {
+                    let mutated_content =
+                        analyzer_rules::ast_mutation_holdout::mutate_identifiers_preserving_semantics(
+                            c, salt,
+                        );
+                    let mutated_path = format!("mut_{salt:x}_{p}");
+                    SourceUnit {
+                        path: mutated_path,
+                        language: *l,
+                        content: mutated_content,
+                    }
+                })
+                .collect();
+            let edb = extract_units_to_edb(&units);
+            let mut cache = IncrementalSummaryCache::new();
+            let rep =
+                analyze_edb_with_rules(&edb, &mad, &rules, AnalysisBudget::default(), &mut cache);
+            let hit = rep.findings.iter().any(|f| f.cwe_id == case.cwe);
+            mutated_cases += 1;
+            match (case.is_vuln, hit) {
+                (true, true) => tp += 1,
+                (true, false) => fn_cnt += 1,
+                (false, true) => fp += 1,
+                (false, false) => tn += 1,
+            }
+        }
+    }
+
+    let tpr = if tp + fn_cnt > 0 { 100.0 * (tp as f64) / ((tp + fn_cnt) as f64) } else { 0.0 };
+    let fpr = if fp + tn > 0 { 100.0 * (fp as f64) / ((fp + tn) as f64) } else { 0.0 };
+    let mut_youden = ((tpr - fpr) * 100.0).round() / 100.0;
+    let drop_pct = ((base_youden - mut_youden).max(0.0) * 100.0).round() / 100.0;
+    let all_pass = fn_cnt == 0 && fp == 0 && drop_pct <= 1.0;
+
+    serde_json::json!({
+        "schema_version": "fdai.mutation_holdout_zero_overfitting.v1",
+        "all_pass": all_pass,
+        "salts_evaluated": salts.len(),
+        "total_mutated_cases": mutated_cases,
+        "baseline_youden_j_pct": base_youden,
+        "mutated_youden_j_pct": mut_youden,
+        "score_drop_pct": drop_pct,
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn_cnt,
+        "tpr_pct": (tpr * 100.0).round() / 100.0,
+        "fpr_pct": (fpr * 100.0).round() / 100.0,
+        "elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+    })
+}

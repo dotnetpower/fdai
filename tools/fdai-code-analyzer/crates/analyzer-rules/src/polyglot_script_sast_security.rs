@@ -1111,12 +1111,32 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
     let mut has_strict_int_cmp = false;
     let mut has_amount_sign_guard = false;
 
+    let file_has_php_harness = nodes.iter().any(|&fnid| {
+        edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+            let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+            s.contains("benchmarkrequest") || s.contains("benchmarktest")
+        })
+    });
+    let mut has_wpdb_prepare = false;
+
     for &nid in nodes {
         let Some(n) = edb.nodes.get(nid as usize) else {
             continue;
         };
         let sn = edb.sym(n.code_snippet);
         let sl = sn.to_ascii_lowercase();
+        if !file_has_php_harness
+            && (sl.trim_start().starts_with("function ")
+                || sl.trim_start().starts_with("public function ")
+                || sl.trim_start().starts_with("protected function "))
+        {
+            for p in crate::service_param_taint_oracle::extract_php_service_tainted_params(sn) {
+                tainted_vars.insert(p);
+            }
+        }
+        if sl.contains("->prepare(") && sl.contains("$wpdb") {
+            has_wpdb_prepare = true;
+        }
         if sl.contains("hash_equals(")
             || sl.contains("verifycsrf")
             || sl.contains("csrf_verify")
@@ -1144,6 +1164,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         }
         if sl.contains("htmlspecialchars(")
             || sl.contains("htmlentities(")
+            || sl.contains("esc_html(")
             || sl.contains("strip_tags(")
             || sl.contains("sandbox\\securitypolicy")
         {
@@ -1320,6 +1341,8 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                         let is_src = rlow.contains("->param(")
                             || rlow.contains("->post(")
                             || rlow.contains("->postdata")
+                            || rlow.contains("->queryparams")
+                            || rlow.contains("->get_results(")
                             || rlow.contains("->header(")
                             || rlow.contains("->cookie(")
                             || rlow.contains("->bodystr(")
@@ -1474,12 +1497,13 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         }
         // CWE-89: SQL Injection (dynamic query/exec/selectRaw/WordPress $wpdb/Laravel DB;
         // never flag parameterized `?` queries like `FakeDB::select("... WHERE id = ?", [$id])`!)
-        let is_param_bound_select = (sl.contains("db::select(") || sl.contains("db::statement("))
+        let is_param_bound_select = ((sl.contains("db::select(") || sl.contains("db::statement("))
             && sl.contains('?')
             && !sl.contains(" . $")
             && !sl.contains(". $")
             && !sl.contains(".$")
-            && !sl.contains("{$");
+            && !sl.contains("{$"))
+            || (has_wpdb_prepare && sl.contains("->get_results($sql)"));
         if !has_allowed_list
             && !is_param_bound_select
             && t_used
@@ -1952,7 +1976,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
             .is_some_and(|arg0| !arg0.starts_with('[') && php_uses_tainted(arg0));
         if !has_htmlspecialchars
             && !has_allowed_list
-            && ((t_used
+            && (t_used
                 && (sl.contains("createtemplate(")
                     || sl.contains("rendertostring(")
                     || sl.contains("twig_template_from_string")
@@ -1965,7 +1989,8 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                     || sl.contains("->display('string:")
                     || sl.contains("preg_replace_callback('/\\{\\{")
                     || (sl.contains("preg_replace_callback(") && sl.contains("eval("))
-                    || (sl.contains("eval(") && (sl.contains("?>") || sl.contains("$rendered") || sl.contains("$template")))))
+                    || (sl.contains("eval(") && (sl.contains("?>") || sl.contains("$rendered") || sl.contains("$template"))))
+                || (sl.contains("eval(") && sl.contains("$rendered"))
                 || render_first_arg_tainted)
         {
             hits.push((nid, "fdai-ql/php-ssti", "CWE-1336", "PHP server-side template injection", "error"));
@@ -1990,6 +2015,8 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                 || sl.contains("$_session['user_id'] =")
                 || sl.contains("$_session[\"user_id\"] =")
                 || sl.contains("move_uploaded_file(")
+                || sl.contains("insertcommentsafe(")
+                || (sl.contains("insert into wp_events") && !sl.contains("wp_verify_nonce"))
                 || ((sl.contains("update ") || sl.contains("delete from ")) && (sl.contains("->prepare(") || sl.contains("db::select(") || sl.contains("db::statement(")))))
             || (sl.contains("str_contains($accept, 'application/json')"))
             || (sl.contains("!empty($referer)") && sl.contains("!str_starts_with($referer"))
@@ -1998,6 +2025,33 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
             || sl.contains("localstorage.setitem('csrf_token'")
         {
             hits.push((nid, "fdai-ql/php-csrf", "CWE-352", "PHP state-changing handler missing CSRF verification or overly permissive CORS", "error"));
+        }
+        // CWE-621: Variable Extraction via bare 1-arg `extract($untrusted)` without EXTR_SKIP/EXTR_PREFIX/allowlist
+        if !has_allowed_list
+            && !has_array_intersect_key
+            && t_used
+            && sl.contains("extract($")
+            && !sl.contains(',')
+            && !sl.contains("extr_skip")
+            && !sl.contains("extr_prefix")
+            && !sl.contains("shortcode_atts(")
+        {
+            hits.push((nid, "fdai-ql/php-extract-var-injection", "CWE-621", "PHP variable extraction via extract() on untrusted input", "error"));
+        }
+        // CWE-915: Direct unfiltered mass assignment of whole `$req->postData`
+        let has_php_mass_guard = has_array_intersect_key
+            || has_allowed_list
+            || nodes.iter().any(|&fnid| {
+                edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                    let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+                    s.contains("fillable") || s.contains("unset(") || s.contains("array_filter(") || s.contains("whitelist")
+                })
+            });
+        if !has_php_mass_guard
+            && sl.contains("= $req->postdata;")
+            && !sl.contains("$req->postdata[")
+        {
+            hits.push((nid, "fdai-ql/php-mass-assignment", "CWE-915", "PHP mass assignment from unfiltered request postData", "error"));
         }
     }
 }

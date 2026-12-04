@@ -32,5 +32,5 @@ This directory contains the drop-in SARIF 2.1.0 reader (`FdaiSarifReader.java`) 
 4. Or run the multi-suite reproducible script locally:
 
    ```bash
-   python3 scripts/security/run-official-leaderboards.py
+   bash scripts/security/run-official-leaderboards.sh
    ```
