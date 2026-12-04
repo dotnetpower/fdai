@@ -441,7 +441,12 @@ pub fn promote_single_step_finding_with_hot_causality(
     nodes_by_fn: &BTreeMap<u32, Vec<u32>>,
 ) -> SingleStepPromotionReceipt {
     let mut receipt = SingleStepPromotionReceipt::default();
-    if f.steps.len() != 1 || !initial.tot_active || !is_dataflow_injection_cwe(&f.cwe_id) {
+    let is_inj = is_dataflow_injection_cwe(&f.cwe_id);
+    let is_promote_only = matches!(
+        f.cwe_id.as_str(),
+        "CWE-23" | "CWE-36" | "CWE-190" | "CWE-191" | "CWE-369" | "CWE-789"
+    );
+    if f.steps.len() != 1 || !initial.tot_active || !(is_inj || is_promote_only) {
         return receipt;
     }
     let sink_nid = f.steps[0].node_id;
@@ -462,7 +467,8 @@ pub fn promote_single_step_finding_with_hot_causality(
         }
     }
 
-    let specialized = is_self_guarded_specialized_rule(&f.rule_id)
+    let specialized = is_promote_only
+        || is_self_guarded_specialized_rule(&f.rule_id)
         || is_static_policy_or_infra_rule(&f.rule_id);
     let sink_snip = edb.sym(sink_node.code_snippet);
 
@@ -474,10 +480,39 @@ pub fn promote_single_step_finding_with_hot_causality(
         return receipt;
     }
 
-    // 3. Intra-function bounded witness / constant-override fallback when `dfg_rev_csr` had thin edges
+    // 3. HOT ToT Sweep 2/3: Reverse Symbol-Alias/Field/Container Bridge + 2-Tier Public API Root
     let content_tainted = is_content_tainted_api_sink(sink_snip, &f.cwe_id);
     if sink_node.enclosing_fn != 0 {
         if let Some(fn_nodes) = nodes_by_fn.get(&sink_node.enclosing_fn) {
+            let (sw2_witness, sw2_barrier, sw2_spoofed, sw2_const) =
+                crate::hot_causal_bridge::run_symbol_alias_tot_sweep2(
+                    edb,
+                    sink_node,
+                    &f.cwe_id,
+                    fn_nodes,
+                    true,
+                );
+            if let Some(witness) = sw2_witness {
+                let promoted = build_steps_from_witness(edb, &witness, &f.steps[0]);
+                if promoted.len() >= 2 {
+                    f.steps = promoted;
+                    receipt.decision = SingleStepCausalDecision::PromotedWitness;
+                    receipt.sweep = Some(sweep);
+                    return receipt;
+                }
+            }
+            if !specialized && sw2_barrier && !sw2_spoofed {
+                receipt.decision = SingleStepCausalDecision::CounterfactualVeto;
+                receipt.veto_reason = "hot_sweep2_dominating_domain_barrier";
+                receipt.sweep = Some(sweep);
+                return receipt;
+            }
+            if !specialized && !content_tainted && sw2_const && !has_untraced_dynamic_arg(sink_snip) {
+                receipt.decision = SingleStepCausalDecision::CounterfactualVeto;
+                receipt.veto_reason = "hot_sweep2_constant_confounder";
+                receipt.sweep = Some(sweep);
+                return receipt;
+            }
             let (intra_witness, intra_barrier, intra_const) =
                 recover_intra_fn_witness(edb, sink_node, &f.cwe_id, fn_nodes);
             if let Some(witness) = intra_witness {

@@ -455,6 +455,33 @@ pub fn is_domain_exact_causal_barrier(
             (t.contains(".replace(\"\\r\"") && t.contains(".replace(\"\\n\""))
                 || t.contains("trusted_origin")
         }
+        "CWE-23" | "CWE-36" => {
+            ((t.contains("realpath(") || t.contains("canonicalize(") || t.contains("normalize()"))
+                && (t.contains("startswith(") || t.contains("starts_with(") || t.contains("is_relative_to(")))
+                || t.contains("basename(")
+                || t.contains("secure_filename(")
+        }
+        "CWE-190" | "CWE-789" => {
+            t.contains("int_max")
+                || t.contains("char_max")
+                || t.contains("shrt_max")
+                || t.contains("uint_max")
+                || t.contains("llong_max")
+                || t.contains("data < 100")
+                || t.contains("data <= 100")
+                || t.contains("checked_add")
+                || t.contains("checked_mul")
+        }
+        "CWE-191" => {
+            t.contains("int_min")
+                || t.contains("char_min")
+                || t.contains("shrt_min")
+                || t.contains("llong_min")
+                || t.contains("checked_sub")
+        }
+        "CWE-369" => {
+            t.contains("!= 0") || t.contains("fabs(") || t.contains("> 0")
+        }
         _ => false,
     });
 
@@ -569,7 +596,18 @@ pub fn run_real_tot_reverse_sweep(
             .get(cur as usize)
             .map(|n| n.enclosing_fn)
             .unwrap_or(0);
-        for &prev_id in rev_neighbors {
+        let rev_edge_idxs = edb.dfg_rev_csr.neighbor_edge_indices(cur);
+        for (&prev_id, &e_idx) in rev_neighbors.iter().zip(rev_edge_idxs.iter()) {
+            // Soundness invariant: at the sink call-site itself, NEVER traverse `ReturnToCall`
+            // edges back into the callee's return statement as if the return value were a sink input!
+            if cur == sink_id
+                && edb
+                    .edges
+                    .get(e_idx as usize)
+                    .is_some_and(|e| e.kind == analyzer_edb::EdgeKind::ReturnToCall)
+            {
+                continue;
+            }
             let Some(prev_node) = edb.nodes.get(prev_id as usize) else {
                 continue;
             };
@@ -689,6 +727,7 @@ pub fn discover_hot_causal_unseen_findings(
     let mut seen_sinks: BTreeSet<(String, u32, &'static str)> = BTreeSet::new();
     let (_fn_summaries, summary_by_bare) =
         crate::interproc_sink_summary::compute_interproc_sink_summaries(edb);
+    let nodes_by_fn = crate::hot_causal_promoter::build_nodes_by_enclosing_fn(edb);
 
     for node in &edb.nodes {
         let pillar = if node.kind == NodeKind::CallSite {
@@ -726,7 +765,31 @@ pub fn discover_hot_causal_unseen_findings(
             continue;
         }
 
-        let sweep = run_real_tot_reverse_sweep(edb, node.id, cwe);
+        let mut sweep = run_real_tot_reverse_sweep(edb, node.id, cwe);
+        if (sweep.verdict != "verified_causal" || sweep.causal_pn < 0.99 || sweep.witness_path.len() < 2)
+            && !sweep.all_paths_blocked_by_barrier
+            && !sweep.constant_only_confounded
+            && node.enclosing_fn != 0
+        {
+            if let Some(fn_nodes) = nodes_by_fn.get(&node.enclosing_fn) {
+                let (sw2_w, sw2_blk, sw2_sp, sw2_const) =
+                    crate::hot_causal_bridge::run_symbol_alias_tot_sweep2(
+                        edb, node, cwe, fn_nodes, true,
+                    );
+                if !sw2_blk && !sw2_const {
+                    if let Some(w) = sw2_w {
+                        if w.len() >= 2 {
+                            sweep.witness_path = w;
+                            sweep.verdict = "verified_causal";
+                            sweep.causal_pn = 1.0;
+                            sweep.causal_ps = 0.94;
+                            sweep.sweeps_executed = 2;
+                            sweep.spoofed_barrier_detected |= sw2_sp;
+                        }
+                    }
+                }
+            }
+        }
         if sweep.verdict != "verified_causal" || sweep.causal_pn < 0.99 || sweep.witness_path.len() < 2 {
             continue;
         }

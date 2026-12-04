@@ -1,8 +1,10 @@
+//! Layer: L6 | Domain: auto_healed
 //! FDAI-QL declarative rule engine, CodeQL Models-as-Data (MaD) YAML/CSV loader,
 //! CFG/Typestate/Interval abstract interpretation, and Bounded SMT Dead-Branch Veto.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod hot_causal_bridge;
 pub mod abstract_interp;
 pub mod ac_prefilter;
 pub mod c_cpp_sast_security;
