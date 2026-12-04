@@ -1535,7 +1535,18 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
             hits.push((nid, "fdai-ql/php-sqli", "CWE-89", "PHP SQL injection via unparameterized query", "error"));
         }
         // CWE-79: XSS (echo/print/printf/HTML response or HTML tag interpolation without htmlspecialchars/esc_html)
-        if !has_htmlspecialchars
+        // Check line-level escape barrier as well as sanitized variable tracking so an unrelated
+        // `htmlspecialchars($row['title'])` elsewhere in the same function never masks an unescaped `echo $query`.
+        let line_escaped_html = sl.contains("htmlspecialchars(")
+            || sl.contains("htmlentities(")
+            || sl.contains("esc_html(")
+            || sl.contains("esc_attr(")
+            || sl.contains("esc_url(")
+            || sl.contains("wp_kses(")
+            || sl.contains("wp_kses_post(")
+            || sl.contains("urlencode(")
+            || sl.contains("json_encode(");
+        if (!has_htmlspecialchars || (!line_escaped_html && (sl.contains("echo ") || sl.contains("print ") || sl.contains("printf("))))
             && t_used
             && (((sl.contains("echo ") || sl.contains("print ") || sl.contains("printf("))
                 && (sl.contains('<') || sl.contains("%s") || sl.contains("html") || sl.contains("$name") || sl.contains("$input") || sl.contains("$msg")))

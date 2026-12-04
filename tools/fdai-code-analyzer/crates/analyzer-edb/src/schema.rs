@@ -347,6 +347,9 @@ pub struct CodeEdb {
     /// Multi-module application `(file_id, cwe_id)` pairs mitigated by a verified sibling helper/middleware.
     #[serde(default)]
     pub chain_mitigated_cwes: std::collections::BTreeSet<(SymId, String)>,
+    /// In-memory original source text per interned `file_id` (populated by frontends, zero disk re-reads).
+    #[serde(skip)]
+    pub file_sources: BTreeMap<SymId, String>,
     pub edb_digest: String,
 }
 
@@ -354,6 +357,18 @@ impl CodeEdb {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns an owned 1-based inclusive line slice `[start_line..=end_line]` from in-memory `file_sources`.
+    #[must_use]
+    pub fn source_slice(&self, file_id: SymId, start_line: u32, end_line: u32) -> Option<String> {
+        let src = self.file_sources.get(&file_id)?;
+        if start_line == 0 || end_line < start_line {
+            return None;
+        }
+        let skip = start_line.saturating_sub(1) as usize;
+        let take = (end_line.saturating_sub(start_line) + 1) as usize;
+        Some(src.lines().skip(skip).take(take).collect::<Vec<_>>().join("\n"))
     }
 
     pub fn intern(&mut self, s: &str) -> SymId {

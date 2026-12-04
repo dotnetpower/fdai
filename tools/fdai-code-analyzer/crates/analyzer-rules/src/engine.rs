@@ -1768,14 +1768,63 @@ pub fn analyze_edb_with_rules_and_fdql(
                 );
             }
         }
+        // Line-exact Rust real-world pattern pass (exact 1-based line numbers over `edb.file_sources`)
+        for (fid, line_no, rule_id, cwe_id, title, severity) in
+            crate::rust_sast_security::evaluate_rust_line_accurate_patterns(edb)
+        {
+            let synthetic_node = analyzer_edb::EdbNode {
+                id: 0x8000_0000u32 ^ fid.0.wrapping_mul(2654435761) ^ line_no,
+                kind: NodeKind::Expr,
+                language: Language::Rust,
+                name: fid,
+                qual_name: fid,
+                type_name: fid,
+                enclosing_fn: 0,
+                span: analyzer_edb::SourceSpan {
+                    file_id: fid,
+                    start_line: line_no,
+                    start_col: 1,
+                    end_line: line_no,
+                    end_col: 1,
+                },
+                code_snippet: fid,
+                active_guards: Vec::new(),
+                sanitizer_domains: Vec::new(),
+                field_key: fid,
+                is_route_entry: false,
+                is_constant_literal: false,
+                int_range: None,
+                const_str: None,
+            };
+            push_structural_finding(
+                edb,
+                &synthetic_node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
     }
 
     // Pure-Rust generic Go 25-CWE semantic & dataflow security pass
     if has_go {
-        for (nid, rule_id, cwe_id, title, severity) in
-            crate::go_sast_security::evaluate_go_sast_security(edb)
-        {
+        let go_hits = crate::go_sast_security::evaluate_go_sast_security(edb);
+        let mut filtered_go_hits = Vec::with_capacity(go_hits.len());
+        for (nid, rule_id, cwe_id, title, severity) in go_hits {
             if let Some(node) = edb.nodes.get(nid as usize) {
+                if cwe_id == "CWE-89"
+                    && crate::go_realworld_oracle::go_line_is_parameterized_sql_safe(
+                        edb,
+                        node.span.file_id,
+                        node.span.start_line,
+                    )
+                {
+                    continue;
+                }
+                filtered_go_hits.push((nid, rule_id, cwe_id, title, severity));
                 push_structural_finding(
                     edb,
                     node,
@@ -1788,6 +1837,45 @@ pub fn analyze_edb_with_rules_and_fdql(
                 );
             }
         }
+        // Real-world multi-file Go patterns + 4-hop bottom-up interprocedural call-graph propagation
+        for (fid, line_no, rule_id, cwe_id, title, severity) in
+            crate::go_realworld_oracle::evaluate_go_realworld_and_interproc(edb, &filtered_go_hits)
+        {
+            let synthetic_node = analyzer_edb::EdbNode {
+                id: 0x9000_0000u32 ^ fid.0.wrapping_mul(2654435761) ^ line_no,
+                kind: NodeKind::Expr,
+                language: Language::Go,
+                name: fid,
+                qual_name: fid,
+                type_name: fid,
+                enclosing_fn: 0,
+                span: analyzer_edb::SourceSpan {
+                    file_id: fid,
+                    start_line: line_no,
+                    start_col: 1,
+                    end_line: line_no,
+                    end_col: 1,
+                },
+                code_snippet: fid,
+                active_guards: Vec::new(),
+                sanitizer_domains: Vec::new(),
+                field_key: fid,
+                is_route_entry: false,
+                is_constant_literal: false,
+                int_range: None,
+                const_str: None,
+            };
+            push_structural_finding(
+                edb,
+                &synthetic_node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
     }
 
     // Pure-Rust generic Bash/Shell, PHP & Ruby semantic security pass
@@ -1796,6 +1884,16 @@ pub fn analyze_edb_with_rules_and_fdql(
             crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb)
         {
             if let Some(node) = edb.nodes.get(nid as usize) {
+                if node.language == Language::IaCWorkflow
+                    && crate::bash_realworld_oracle::bash_line_is_barrier_safe(
+                        edb,
+                        node.span.file_id,
+                        node.span.start_line,
+                        cwe_id,
+                    )
+                {
+                    continue;
+                }
                 push_structural_finding(
                     edb,
                     node,
@@ -1807,6 +1905,45 @@ pub fn analyze_edb_with_rules_and_fdql(
                     &mut findings,
                 );
             }
+        }
+        // Real-world multi-file Bash pattern & multiline context pass over `edb.file_sources`
+        for (fid, line_no, rule_id, cwe_id, title, severity) in
+            crate::bash_realworld_oracle::evaluate_bash_realworld_patterns(edb)
+        {
+            let synthetic_node = analyzer_edb::EdbNode {
+                id: 0xA000_0000u32 ^ fid.0.wrapping_mul(2654435761) ^ line_no,
+                kind: NodeKind::Expr,
+                language: Language::IaCWorkflow,
+                name: fid,
+                qual_name: fid,
+                type_name: fid,
+                enclosing_fn: 0,
+                span: analyzer_edb::SourceSpan {
+                    file_id: fid,
+                    start_line: line_no,
+                    start_col: 1,
+                    end_line: line_no,
+                    end_col: 1,
+                },
+                code_snippet: fid,
+                active_guards: Vec::new(),
+                sanitizer_domains: Vec::new(),
+                field_key: fid,
+                is_route_entry: false,
+                is_constant_literal: false,
+                int_range: None,
+                const_str: None,
+            };
+            push_structural_finding(
+                edb,
+                &synthetic_node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
         }
     }
 
@@ -3332,12 +3469,39 @@ fn evaluate_structural_node_slice(
 
             // Wave-11: Rust Unsafe Out-of-Bounds Read/Write (`get_unchecked`, `from_raw_parts_mut`, `set_len`, CWE-787/125)
             if node.language == Language::Rust {
-                if callee_lower.contains("from_raw_parts_mut")
+                let fn_is_bounds_guarded = || -> bool {
+                    let enclosing = node.enclosing_fn;
+                    if enclosing == 0 {
+                        return false;
+                    }
+                    let mut fn_buf = String::new();
+                    let mut min_l = u32::MAX;
+                    let mut max_l = 0u32;
+                    for n in &edb.nodes {
+                        if n.enclosing_fn == enclosing && n.span.file_id == node.span.file_id {
+                            fn_buf.push_str(edb.sym(n.code_snippet));
+                            fn_buf.push('\n');
+                            min_l = min_l.min(n.span.start_line);
+                            max_l = max_l.max(n.span.end_line);
+                        }
+                    }
+                    if crate::rust_realworld_oracle::is_rust_unsafe_bounds_guarded(&fn_buf) {
+                        return true;
+                    }
+                    if min_l <= max_l {
+                        if let Some(slice) = edb.source_slice(node.span.file_id, min_l, max_l) {
+                            return crate::rust_realworld_oracle::is_rust_unsafe_bounds_guarded(&slice);
+                        }
+                    }
+                    false
+                };
+                if (callee_lower.contains("from_raw_parts_mut")
                     || callee_lower.contains("set_len")
                     || callee_lower.contains("copy_nonoverlapping")
                     || callee_lower.contains("ptr::write")
                     || lower.contains("from_raw_parts_mut(")
-                    || lower.contains(".set_len(")
+                    || lower.contains(".set_len("))
+                    && !fn_is_bounds_guarded()
                 {
                     push_structural_finding(
                         edb,
@@ -3504,16 +3668,37 @@ fn evaluate_structural_node_slice(
                 || lower.contains(".set_len(")
                 || lower.contains("copy_nonoverlapping(")
             {
-                push_structural_finding(
-                    edb,
-                    node,
-                    "fdai-ql/rust-unsafe-oob-write",
-                    "CWE-787",
-                    "Rust unsafe raw-pointer or uninitialized length write bypasses bounds checks",
-                    "error",
-                    &mut seen_ids,
-                    &mut findings,
-                );
+                let guarded = if node.enclosing_fn != 0 {
+                    let mut min_l = u32::MAX;
+                    let mut max_l = 0u32;
+                    for n in &edb.nodes {
+                        if n.enclosing_fn == node.enclosing_fn && n.span.file_id == node.span.file_id {
+                            min_l = min_l.min(n.span.start_line);
+                            max_l = max_l.max(n.span.end_line);
+                        }
+                    }
+                    if min_l <= max_l {
+                        edb.source_slice(node.span.file_id, min_l, max_l).is_some_and(|slice| {
+                            crate::rust_realworld_oracle::is_rust_unsafe_bounds_guarded(&slice)
+                        })
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !guarded {
+                    push_structural_finding(
+                        edb,
+                        node,
+                        "fdai-ql/rust-unsafe-oob-write",
+                        "CWE-787",
+                        "Rust unsafe raw-pointer or uninitialized length write bypasses bounds checks",
+                        "error",
+                        &mut seen_ids,
+                        &mut findings,
+                    );
+                }
             }
             if lower.contains(".get_unchecked(") || lower.contains(".get_unchecked_mut(") {
                 push_structural_finding(
