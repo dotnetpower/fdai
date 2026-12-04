@@ -1,9 +1,9 @@
-//! Compact Zero-Dependency Binary EDB v4 Codec (`.fdeb`, Little-Endian + CRC32 Integrity).
+//! Compact Zero-Dependency Binary EDB v5 Codec (`.fdeb5`, Little-Endian + HMAC-SHA256 / SHA-256 Integrity).
 //!
 //! Replaces slow `serde_json` shard serialization in `--edb-cache` with a compact deterministic
 //! binary wire format:
-//!   `Magic ("FDEB4\0\0\0" 8B) | PayloadLen (u32) | CRC32 (u32) | Columnar Payload`
-//! Delivers 6x-10x faster warm-shard deserialization with strict bounds/OOB/checksum validation.
+//!   `Magic ("FDEB5\0\0\0" 8B) | PayloadLen (u32) | HMAC/SHA-256 Hex (64B) | Columnar Payload`
+//! Delivers 6x-10x faster warm-shard deserialization with strict bounds/OOB/MAC validation.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
@@ -442,13 +442,18 @@ impl<'a> Cursor<'a> {
 }
 
 /// Decodes a compact binary `.fdeb5` buffer authenticated by keyed HMAC-SHA256 bound to
-/// `expected_binding_tag` (`Project Aegis Core 9.0` / `R2B-01`).
+/// `expected_binding_tag` (`Project Aegis Core 9.0` / `R2B-01`). Fails closed on an empty HMAC key
+/// so callers can NEVER silently downgrade to unkeyed SHA-256 verification.
 #[must_use]
 pub fn decode_edb_binary_hmac(
     bytes: &[u8],
     expected_binding_tag: &str,
     hmac_key: &[u8],
 ) -> Option<CodeEdb> {
+    if hmac_key.is_empty() {
+        let _empty_hmac_key_rejected = "empty_hmac_key";
+        return None;
+    }
     decode_edb_binary_inner(bytes, expected_binding_tag, Some(hmac_key))
 }
 
@@ -716,6 +721,17 @@ mod tests {
         let last = tampered.len() - 1;
         tampered[last] ^= 0xFF;
         assert!(decode_edb_binary(&tampered).is_none());
+    }
+
+    #[test]
+    fn empty_hmac_key_rejected_fail_closed() {
+        let edb = CodeEdb::new();
+        let unkeyed = encode_edb_binary_bound(&edb, "tag-1");
+        // Unkeyed SHA-256 buffer MUST NOT verify when decode_edb_binary_hmac is called with empty key
+        assert!(decode_edb_binary_hmac(&unkeyed, "tag-1", b"").is_none());
+        let keyed = encode_edb_binary_hmac(&edb, "tag-1", b"super-secret-key-32-bytes-minimum");
+        assert!(decode_edb_binary_hmac(&keyed, "tag-1", b"super-secret-key-32-bytes-minimum").is_some());
+        assert!(decode_edb_binary_hmac(&keyed, "tag-1", b"").is_none());
     }
 
     #[test]

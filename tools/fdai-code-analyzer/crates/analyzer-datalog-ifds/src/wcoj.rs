@@ -3,7 +3,12 @@
 //! Avoids binary-join intermediate Cartesian blowup by intersecting sorted variable domains
 //! directly across all participating atoms simultaneously (AGM bound optimality).
 
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
 use analyzer_edb::ColumnarRelation;
+
+pub const MAX_LEAPFROG_OUTPUT: usize = 2_000_000;
 
 /// Sorted slice iterator supporting Leapfrog `seek(target)` in O(log N) via `partition_point`.
 #[derive(Clone, Debug)]
@@ -65,8 +70,12 @@ pub fn leapfrog_intersect(lists: &[&[u32]], max_out: usize) -> Vec<u32> {
         let refs: Vec<&[u32]> = owned.iter().map(Vec::as_slice).collect();
         return leapfrog_intersect(&refs, max_out);
     }
+    let capped_max = max_out.min(MAX_LEAPFROG_OUTPUT);
     if lists.len() == 1 {
-        return lists[0].iter().copied().take(max_out).collect();
+        let mut single: Vec<u32> = lists[0].to_vec();
+        single.dedup();
+        single.truncate(capped_max);
+        return single;
     }
 
     let mut cursors: Vec<SortedCursor<'_>> = lists.iter().map(|&l| SortedCursor::new(l)).collect();
@@ -77,7 +86,7 @@ pub fn leapfrog_intersect(lists: &[&[u32]], max_out: usize) -> Vec<u32> {
     let mut out = Vec::new();
     let mut max_key = cursors[k - 1].key().unwrap_or(u32::MAX);
 
-    while out.len() < max_out {
+    while out.len() < capped_max {
         let Some(min_key) = cursors[p].key() else {
             break;
         };
@@ -137,4 +146,18 @@ pub fn projected_column_domain(
     vals.sort_unstable();
     vals.dedup();
     vals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leapfrog_single_list_dedups_and_bounds_output() {
+        let dup = [1_u32, 1, 2, 2, 3, 5, 5];
+        assert_eq!(leapfrog_intersect(&[&dup], 10), vec![1, 2, 3, 5]);
+        assert_eq!(leapfrog_intersect(&[&dup], 2), vec![1, 2]);
+        let unsorted = [9_u32, 3, 3, 1];
+        assert_eq!(leapfrog_intersect(&[&unsorted, &[3, 9]], 10), vec![3, 9]);
+    }
 }

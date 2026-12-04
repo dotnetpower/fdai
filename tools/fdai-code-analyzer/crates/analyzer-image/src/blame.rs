@@ -52,17 +52,19 @@ pub struct BaseImageFixGroup {
     pub recommendation: String,
 }
 
-/// Heuristically determines whether a layer index belongs to the upstream base image
-/// (layer 0 or layers carrying base OS `ADD file:...` / `FROM` rootfs commands).
+/// Determines whether a layer index belongs to the upstream base image
+/// (layer 0 or layer 1 carrying rootfs tarball / base-image `ADD file:` injection — never app `RUN`).
 #[must_use]
 pub fn is_base_image_layer(layer_index: usize, manifest: &LoadedImageManifest) -> bool {
     if layer_index == 0 {
         return true;
     }
-    if let Some(layer) = manifest.layers.get(layer_index) {
-        let low = layer.created_by.to_ascii_lowercase();
-        if low.contains("add file:") || low.contains("base image") || low.contains("debian") || low.contains("alpine") {
-            return layer_index <= 1;
+    if layer_index == 1 {
+        if let Some(layer) = manifest.layers.get(layer_index) {
+            let low = layer.created_by.to_ascii_lowercase();
+            if low.contains("add file:") || low.contains("base image") || low.contains("rootfs") {
+                return true;
+            }
         }
     }
     false
@@ -126,4 +128,41 @@ pub fn build_base_image_fix_groups(vulns: &[ImageVulnFinding]) -> Vec<BaseImageF
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::loader::{ExtractedLayer, ImageConfigSummary};
+
+    #[test]
+    fn base_image_layer_does_not_misclassify_app_run_layer() {
+        let manifest = LoadedImageManifest {
+            image_ref: String::from("app:1"),
+            digest: String::from("sha256:00"),
+            platform: String::from("linux/amd64"),
+            config: ImageConfigSummary::default(),
+            layers: vec![
+                ExtractedLayer {
+                    index: 0,
+                    digest: String::from("sha256:l0"),
+                    created_by: String::from("ADD file:rootfs.tar.xz /"),
+                    entries: Vec::new(),
+                    whiteouts: Vec::new(),
+                    opaque_dirs: Vec::new(),
+                },
+                ExtractedLayer {
+                    index: 1,
+                    digest: String::from("sha256:l1"),
+                    created_by: String::from("RUN pip install --no-cache-dir app-for-debian"),
+                    entries: Vec::new(),
+                    whiteouts: Vec::new(),
+                    opaque_dirs: Vec::new(),
+                },
+            ],
+            referrers: Vec::new(),
+        };
+        assert!(is_base_image_layer(0, &manifest));
+        assert!(!is_base_image_layer(1, &manifest));
+    }
 }
