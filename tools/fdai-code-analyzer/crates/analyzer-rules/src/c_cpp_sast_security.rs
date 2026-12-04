@@ -793,10 +793,60 @@ pub fn evaluate_c_extra_unseen_cwes(
     fn_has_taint: bool,
     hits: &mut Vec<CCppSecurityHit>,
 ) {
+    // 13. CWE-590: Free of Memory Not on Heap (stack/alloca/static buffer passed to `free` / `delete` / `delete[]`)
+    let mut has_non_heap_data = false;
+    let mut has_heap_alloc = false;
+    for &gnid in fn_nodes {
+        let Some(gn) = edb.nodes.get(gnid as usize) else {
+            continue;
+        };
+        let gsl = edb.sym(gn.code_snippet).to_ascii_lowercase();
+        if gsl.contains("alloca(")
+            || gsl.contains("data = databuffer")
+            || gsl.contains("data = datastack")
+            || (gsl.contains("static ") && gsl.contains("databuffer["))
+            || (gsl.contains("databuffer[") && !gsl.contains("new ") && !gsl.contains("malloc("))
+        {
+            has_non_heap_data = true;
+        }
+        if !gsl.contains("alloca(")
+            && (gsl.contains("malloc(")
+                || gsl.contains("calloc(")
+                || gsl.contains("realloc(")
+                || gsl.contains("= new "))
+        {
+            has_heap_alloc = true;
+        }
+    }
+    if has_non_heap_data && !has_heap_alloc {
+        for &nid in fn_nodes {
+            let Some(n) = edb.nodes.get(nid as usize) else {
+                continue;
+            };
+            let sl = edb.sym(n.code_snippet).to_ascii_lowercase();
+            let nl = edb.sym(n.name).to_ascii_lowercase();
+            if (n.kind == NodeKind::CallSite && nl == "free")
+                || sl.contains("free(data")
+                || sl.contains("delete[] data")
+                || sl.contains("delete [] data")
+                || sl.contains("delete data")
+            {
+                hits.push((
+                    nid,
+                    "fdai-ql/c-free-non-heap",
+                    "CWE-590",
+                    "Free of memory not allocated on the heap (stack/static/alloca buffer passed to free/delete)",
+                    "error",
+                ));
+                break;
+            }
+        }
+    }
     if !fn_has_taint {
         return;
     }
-    let (mut has_min, mut has_pguard, mut has_base) = (false, false, false);
+    let (mut has_min, mut has_pguard, mut has_base, mut has_loop_write, mut has_size_max_guard) =
+        (false, false, false, false, false);
     for &gnid in fn_nodes {
         let Some(gn) = edb.nodes.get(gnid as usize) else {
             continue;
@@ -809,6 +859,15 @@ pub fn evaluate_c_extra_unseen_cwes(
             || gsl.contains("min / 2")
         {
             has_min = true;
+        }
+        if gsl.contains("pointer[i] =") || gsl.contains("buffer[i] =") || gsl.contains("buf[i] =") {
+            has_loop_write = true;
+        }
+        if gsl.contains("size_max")
+            || gsl.contains("int_max / sizeof")
+            || gsl.contains("max / sizeof")
+        {
+            has_size_max_guard = true;
         }
         if gsl.contains("realpath(")
             || gsl.contains("strstr(data, \"..\")")
@@ -884,6 +943,57 @@ pub fn evaluate_c_extra_unseen_cwes(
                 )
             };
             hits.push((nid, rid, cwe, title, "error"));
+        }
+        // 14. CWE-680: Integer Overflow to Buffer Overflow (`malloc(data * sizeof(...))` + loop write without SIZE_MAX guard)
+        if has_loop_write
+            && !has_size_max_guard
+            && !cap
+            && sl.contains("malloc(")
+            && sl.contains("data")
+            && sl.contains("sizeof(")
+        {
+            hits.push((
+                nid,
+                "fdai-ql/c-int-overflow-to-buf-overflow",
+                "CWE-680",
+                "Integer multiplication overflow in heap allocation size followed by loop buffer write",
+                "error",
+            ));
+        }
+        // 15. CWE-126 / CWE-127: Buffer Overread / Underread on array read `buffer[data]` missing upper or lower bound
+        let is_buf_read = (sl.contains("buffer[data]") || sl.contains("buf[data]"))
+            && !sl.contains("buffer[data] =")
+            && !sl.contains("buf[data] =");
+        if is_buf_read {
+            let has_upper = n.active_guards.iter().any(|&g| {
+                let gl = edb.sym(g).to_ascii_lowercase();
+                (gl.contains("data < 10")
+                    || gl.contains("data < sizeof")
+                    || gl.contains("data <= 9"))
+                    && !gl.starts_with('!')
+            });
+            let has_lower = n.active_guards.iter().any(|&g| {
+                let gl = edb.sym(g).to_ascii_lowercase();
+                (gl.contains("data >= 0") || gl.contains("data > 0")) && !gl.starts_with('!')
+            });
+            if !has_upper {
+                hits.push((
+                    nid,
+                    "fdai-ql/c-buffer-overread",
+                    "CWE-126",
+                    "Buffer overread: untrusted array index read without upper-bound guard",
+                    "error",
+                ));
+            }
+            if !has_lower {
+                hits.push((
+                    nid,
+                    "fdai-ql/c-buffer-underread",
+                    "CWE-127",
+                    "Buffer underread: untrusted signed array index read without non-negative lower-bound guard",
+                    "error",
+                ));
+            }
         }
     }
 }

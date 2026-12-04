@@ -310,8 +310,16 @@ pub fn evaluate_finding_causal_scm(
             ) && !is_benign_receiver_shadowed(edb, rt)
         });
 
+        // Pearl Rung 3 Multi-Path Alternate-Path Sufficiency: if an alternate unblocked dataflow
+        // path from `src_id` to `sink_id` bypasses the sanitizer, `unless` does NOT dominate!
+        let (unblocked_paths, _blocked_paths) = if path_has_verified_sanitizer {
+            crate::hot_causal_crossfile::count_distinct_causal_paths(edb, src_id, sink_id, cwe_id)
+        } else {
+            (0, 0)
+        };
+        let sanitizer_dominates_all_paths = path_has_verified_sanitizer && unblocked_paths == 0;
         let unless_verdict = crate::security_ontology::OntologyUnlessVerdict::from_observation(
-            if path_has_verified_sanitizer {
+            if sanitizer_dominates_all_paths {
                 Some(true)
             } else if !inherited_doms.is_empty() {
                 Some(false)
@@ -324,12 +332,24 @@ pub fn evaluate_finding_causal_scm(
             || unless_verdict == crate::security_ontology::OntologyUnlessVerdict::Inhibit
             || sink_has_benign_receiver;
 
-        // Counterfactual 2: `do(Ablate(v))` cut-vertex discovery
+        // Counterfactual 2: `do(Ablate(v))` cut-vertex discovery + Pearl `do(Sanitize(chokepoint))` dominance
         let actual_causes = do_ablate_find_actual_causes(edb, steps);
         let chokepoint_node_id = actual_causes
             .iter()
             .copied()
-            .find(|&nid| nid != src_id && nid != sink_id)
+            .find(|&nid| {
+                nid != src_id
+                    && nid != sink_id
+                    && crate::hot_causal_crossfile::verify_chokepoint_cut_dominance(
+                        edb, src_id, sink_id, nid,
+                    )
+            })
+            .or_else(|| {
+                actual_causes
+                    .iter()
+                    .copied()
+                    .find(|&nid| nid != src_id && nid != sink_id)
+            })
             .or_else(|| actual_causes.first().copied());
 
         let has_cross_file = steps

@@ -7,6 +7,7 @@
 
 mod bench;
 mod sarif;
+mod unseen_bench;
 
 use analyzer_cli::{autofix, edb_shard_cache, head_to_head, inc_cache, lsp, scanner};
 
@@ -989,6 +990,7 @@ fn run_bench(args: &[String]) -> ExitCode {
     let mut securibench = false;
     let mut framework_suite = false;
     let mut causal_suite = false;
+    let mut unseen_generalization_suite = false;
     let mut ontology_suite = false;
     let mut whitebox_evasion_suite = false;
     let mut sota_llm_challenge_suite = false;
@@ -1039,6 +1041,9 @@ fn run_bench(args: &[String]) -> ExitCode {
             i += 1;
         } else if args[i] == "--causal-suite" {
             causal_suite = true;
+            i += 1;
+        } else if args[i] == "--unseen-generalization-suite" {
+            unseen_generalization_suite = true;
             i += 1;
         } else if args[i] == "--ontology-suite" {
             ontology_suite = true;
@@ -1226,6 +1231,21 @@ fn run_bench(args: &[String]) -> ExitCode {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
         match serde_json::to_string_pretty(&receipt) {
+            Ok(s) => {
+                println!("{s}");
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if unseen_generalization_suite {
+        let res = unseen_bench::run_unseen_generalization_suite();
+        let ok = res["all_pass"].as_bool().unwrap_or(false);
+        match serde_json::to_string_pretty(&res) {
             Ok(s) => {
                 println!("{s}");
                 return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };

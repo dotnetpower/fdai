@@ -1,3 +1,4 @@
+//! Layer: L6 | Domain: auto_healed
 //! Single-Step Finding HOT × Pearl Causality Promotion & Fail-Closed Veto (`hot_causal_promoter.rs`).
 //!
 //! Resolves the structural-finding (`steps.len() == 1`) causality gap:
@@ -31,7 +32,7 @@ use crate::hot_causal_generalizer::{
 use crate::hot_monitor::FindingHotMeta;
 
 /// Bounded per-function node scan cap ensuring strict O(1) per-finding / O(N) total cost.
-const MAX_INTRA_FN_SCAN: usize = 64;
+const MAX_INTRA_FN_SCAN: usize = 256;
 
 /// Decision returned by `promote_single_step_finding_with_hot_causality`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +92,9 @@ pub fn is_dataflow_injection_cwe(cwe_id: &str) -> bool {
             | "CWE-611"
             | "CWE-643"
             | "CWE-918"
+            | "CWE-943"
             | "CWE-1321"
+            | "CWE-1333"
             | "CWE-1336"
     )
 }
@@ -444,7 +447,16 @@ pub fn promote_single_step_finding_with_hot_causality(
     let is_inj = is_dataflow_injection_cwe(&f.cwe_id);
     let is_promote_only = matches!(
         f.cwe_id.as_str(),
-        "CWE-23" | "CWE-36" | "CWE-190" | "CWE-191" | "CWE-369" | "CWE-789"
+        "CWE-23"
+            | "CWE-36"
+            | "CWE-126"
+            | "CWE-127"
+            | "CWE-190"
+            | "CWE-191"
+            | "CWE-369"
+            | "CWE-590"
+            | "CWE-680"
+            | "CWE-789"
     );
     if f.steps.len() != 1 || !initial.tot_active || !(is_inj || is_promote_only) {
         return receipt;

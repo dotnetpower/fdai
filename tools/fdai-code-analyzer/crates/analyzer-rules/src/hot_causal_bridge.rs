@@ -142,7 +142,8 @@ pub fn is_conditional_library_api_root(edb: &analyzer_edb::CodeEdb, node: &analy
     {
         return false;
     }
-    let is_exported_surface = fn_snip.contains("export ")
+    let is_exported_surface = fn_node.kind == analyzer_edb::NodeKind::Function
+        || fn_snip.contains("export ")
         || fn_snip.contains("module.exports")
         || fn_snip.contains("exports.")
         || fn_snip.contains("public ")

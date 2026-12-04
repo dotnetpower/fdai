@@ -44,6 +44,8 @@ pub enum UniversalSinkPillar {
     HtmlRender,
     RedirectSink,
     XmlParse,
+    RegexCompile,
+    NoSqlOrDirectoryQuery,
 }
 
 impl UniversalSinkPillar {
@@ -60,6 +62,8 @@ impl UniversalSinkPillar {
             Self::HtmlRender => "CWE-79",
             Self::RedirectSink => "CWE-601",
             Self::XmlParse => "CWE-611",
+            Self::RegexCompile => "CWE-1333",
+            Self::NoSqlOrDirectoryQuery => "CWE-943",
         }
     }
 
@@ -76,6 +80,8 @@ impl UniversalSinkPillar {
             Self::HtmlRender => "fdai-ql/hot-causal-zero-shot-xss",
             Self::RedirectSink => "fdai-ql/hot-causal-zero-shot-open-redirect",
             Self::XmlParse => "fdai-ql/hot-causal-zero-shot-xxe",
+            Self::RegexCompile => "fdai-ql/hot-causal-zero-shot-redos",
+            Self::NoSqlOrDirectoryQuery => "fdai-ql/hot-causal-zero-shot-nosql-ldap",
         }
     }
 
@@ -92,6 +98,8 @@ impl UniversalSinkPillar {
             Self::HtmlRender => "HOT×Causal zero-shot raw HTML rendering (XSS) from untrusted causal root",
             Self::RedirectSink => "HOT×Causal zero-shot open redirect from untrusted causal root",
             Self::XmlParse => "HOT×Causal zero-shot XML external entity parsing from untrusted causal root",
+            Self::RegexCompile => "HOT×Causal zero-shot dynamic RegExp compilation (ReDoS) from untrusted causal root",
+            Self::NoSqlOrDirectoryQuery => "HOT×Causal zero-shot dynamic NoSQL/directory query injection from untrusted causal root",
         }
     }
 
@@ -103,8 +111,13 @@ impl UniversalSinkPillar {
             | Self::CodeEval
             | Self::UnsafeDeser
             | Self::ProtoMerge
-            | Self::XmlParse => "error",
-            Self::PathIO | Self::OutboundNet | Self::HtmlRender | Self::RedirectSink => "warning",
+            | Self::XmlParse
+            | Self::NoSqlOrDirectoryQuery => "error",
+            Self::PathIO
+            | Self::OutboundNet
+            | Self::HtmlRender
+            | Self::RedirectSink
+            | Self::RegexCompile => "warning",
         }
     }
 }
@@ -325,10 +338,14 @@ pub fn is_universal_untrusted_root(edb: &CodeEdb, node: &analyzer_edb::EdbNode) 
         || sl.contains("env::args")
         || sl.contains("env::var(")
         || sl.contains("fgets(")
+        || sl.contains("fgets (")
         || sl.contains("getenv(")
         || sl.contains("recv(")
+        || sl.contains("recv (")
         || sl.contains("scanf(")
+        || sl.contains("scanf (")
         || sl.contains("fscanf(")
+        || sl.contains("fscanf (")
         || sl.contains("argv[")
         || sl.contains("readline(")
         || sl.contains("system.getenv(")
@@ -481,6 +498,12 @@ pub fn is_domain_exact_causal_barrier(
         }
         "CWE-369" => {
             t.contains("!= 0") || t.contains("fabs(") || t.contains("> 0")
+        }
+        "CWE-1333" => {
+            t.contains("re.escape(") || t.contains("escaperegexp(") || t.contains("regex.escape(")
+        }
+        "CWE-943" => {
+            t.contains("escape_filter_chars(") || t.contains("sanitizefilter(") || t.contains("mongosanitize")
         }
         _ => false,
     });
@@ -725,11 +748,23 @@ pub fn discover_hot_causal_unseen_findings(
 ) -> Vec<ZeroShotCausalHit> {
     let mut hits: Vec<ZeroShotCausalHit> = Vec::new();
     let mut seen_sinks: BTreeSet<(String, u32, &'static str)> = BTreeSet::new();
-    let (_fn_summaries, summary_by_bare) =
+    let (fn_summaries, summary_by_bare) =
         crate::interproc_sink_summary::compute_interproc_sink_summaries(edb);
+    let mut summary_detail_by_bare: BTreeMap<String, crate::interproc_sink_summary::FunctionSinkSummary> =
+        BTreeMap::new();
+    for fm in &edb.functions {
+        if let Some(&sum) = fn_summaries.get(&fm.fn_node_id) {
+            let b = edb.sym(fm.bare_name);
+            if !b.is_empty() {
+                summary_detail_by_bare.entry(b.to_owned()).or_insert(sum);
+            }
+        }
+    }
     let nodes_by_fn = crate::hot_causal_promoter::build_nodes_by_enclosing_fn(edb);
+    let nodes_by_file = crate::hot_causal_state_bridge::build_nodes_by_file(edb);
 
     for node in &edb.nodes {
+        let mut matched_wrapper: Option<crate::interproc_sink_summary::FunctionSinkSummary> = None;
         let pillar = if node.kind == NodeKind::CallSite {
             let name = edb.sym(node.name);
             let bare_raw = name.rsplit(['.', ':', '/']).next().unwrap_or(name);
@@ -740,6 +775,7 @@ pub fn discover_hot_causal_unseen_findings(
             if is_internal_fn {
                 // Bottom-up interprocedural sink summary: propagate ONLY when the internal wrapper
                 // was proven to forward a parameter into a real sink without a dominating barrier.
+                matched_wrapper = summary_detail_by_bare.get(bare_raw).copied();
                 summary_by_bare.get(bare_raw).copied()
             } else {
                 let qual = edb.sym(node.qual_name);
@@ -790,8 +826,47 @@ pub fn discover_hot_causal_unseen_findings(
                 }
             }
         }
+        // HOT ToT Sweep 3: Stateful Object/Class Field 2-Method Bridge (`this.x` / `self.x`)
+        if (sweep.verdict != "verified_causal" || sweep.causal_pn < 0.99 || sweep.witness_path.len() < 2)
+            && !sweep.all_paths_blocked_by_barrier
+            && !sweep.constant_only_confounded
+        {
+            if let Some(file_nodes) = nodes_by_file.get(&node.span.file_id) {
+                let (sw3_w, sw3_blk, sw3_sp) =
+                    crate::hot_causal_state_bridge::run_object_field_tot_sweep3(
+                        edb,
+                        node,
+                        cwe,
+                        file_nodes,
+                        &nodes_by_fn,
+                    );
+                if !sw3_blk {
+                    if let Some(w) = sw3_w {
+                        if w.len() >= 2 {
+                            sweep.witness_path = w;
+                            sweep.verdict = "verified_causal";
+                            sweep.causal_pn = 1.0;
+                            sweep.causal_ps = 0.92;
+                            sweep.sweeps_executed = 3;
+                            sweep.spoofed_barrier_detected |= sw3_sp;
+                        }
+                    }
+                }
+            }
+        }
         if sweep.verdict != "verified_causal" || sweep.causal_pn < 0.99 || sweep.witness_path.len() < 2 {
             continue;
+        }
+        // Cross-file 3-Hop+ witness synthesis when an internal wrapper summary links caller -> wrapper -> sink
+        if let Some(ws) = matched_wrapper {
+            if let Some(extended) = crate::hot_causal_crossfile::synthesize_cross_file_witness(
+                edb,
+                &sweep.witness_path,
+                ws.fn_node_id,
+                ws.sink_node_id,
+            ) {
+                sweep.witness_path = extended;
+            }
         }
 
         let mut steps = Vec::with_capacity(sweep.witness_path.len());
