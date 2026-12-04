@@ -2386,7 +2386,13 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                         || sl.contains("local_variable_get(")
                         || (sl.contains("method(") && !sl.contains("def "))
                         || sl.contains("instance_variable_get(")
-                        || sl.contains("instance_variable_set(")
+                        || (sl.contains("instance_variable_set(")
+                            && !nodes.iter().any(|&fnid| {
+                                edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                                    let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+                                    s.contains("=> :@") || (s.contains("_map[") && s.contains("ivar"))
+                                })
+                            }))
                         || sl.contains(".send(:alias_method")
                         || (sl.contains(".send(") && !sl.contains(".send(:"))
                         || (sl.contains(".public_send(") && !sl.contains(".public_send(:"))
