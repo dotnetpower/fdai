@@ -100,7 +100,11 @@ pub fn classify_primitive_sink_callee(
 
     // 4. Unsafe Deserialization primitives
     if (bare == "loads" && (ql.contains("pickle") || sl.contains("pickle")))
-        || (bare == "load" && (ql.contains("yaml") || sl.contains("yaml.")) && !sl.contains("safe_load") && !sl.contains("safeloader"))
+        || (bare == "load"
+            && (ql.contains("yaml") || sl.contains("yaml."))
+            && !sl.contains("safe_load")
+            && !sl.contains("safeloader")
+            && !sl.contains("safeconstructor"))
         || matches!(bare.as_str(), "unserialize" | "readobject")
         || (bare == "readobject" && (ql.contains("xmldecoder") || sl.contains("xmldecoder")))
     {

@@ -636,6 +636,14 @@ fn collect_all_sinks_slice<'a>(
                 let name_low = name.to_ascii_lowercase();
                 let qual_low = qual.to_ascii_lowercase();
                 let short_name = name_low.rsplit(['.', ':']).next().unwrap_or(&name_low);
+                // Ruby/PHP prepared statement binding `stmt.execute(a, b)` executes a pre-compiled
+                // parameterized SQL template without an inline SQL string.
+                if node.language == Language::Ruby
+                    && short_name == "execute"
+                    && (qual_low.contains("stmt.execute") || snip.to_ascii_lowercase().contains("stmt.execute("))
+                {
+                    return;
+                }
                 if short_name == "update"
                     && (node.language == Language::Python
                         || node.language == Language::TypeScript
