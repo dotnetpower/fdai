@@ -102,11 +102,15 @@ impl<'a> PythonAppGraph<'a> {
     /// Builds a function-scoped and route-scoped cross-module graph over sibling `.py` units.
     #[must_use]
     pub fn build(group: &[&'a SourceUnit]) -> Self {
+        const MAX_CHAIN_GRAPH_FUNCS: usize = 256;
         let mut combined = String::new();
         let mut funcs = Vec::new();
         let mut routes = Vec::new();
 
         for (u_idx, &u) in group.iter().enumerate() {
+            if funcs.len() >= MAX_CHAIN_GRAPH_FUNCS {
+                break;
+            }
             combined.push_str(&u.content);
             combined.push('\n');
             let lines: Vec<&str> = u.content.lines().collect();

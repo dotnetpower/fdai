@@ -36,8 +36,10 @@ pub fn run_closure_outer_scope_tot_sweep4(
         .get(sink_node.enclosing_fn as usize)
         .map(|n| n.enclosing_fn)
         .unwrap_or(0);
+    const MAX_CLOSURE_FILE_SCAN: usize = 512;
+    const MAX_CLOSURE_VISITS: usize = 48;
     let mut outer_defs: std::collections::BTreeMap<String, Vec<u32>> = std::collections::BTreeMap::new();
-    for &nid in file_nodes {
+    for &nid in file_nodes.iter().take(MAX_CLOSURE_FILE_SCAN) {
         if nid == sink_node.id { continue; }
         let Some(n) = edb.nodes.get(nid as usize) else { continue; };
         if n.span.start_line > sink_node.span.start_line { continue; }
@@ -76,7 +78,7 @@ pub fn run_closure_outer_scope_tot_sweep4(
     let (mut uroot, mut saw_b, mut saw_sp, mut visits) = (None, false, ssp, 0usize);
     while let Some((id, cid, depth, blk)) = q.pop_front() {
         visits += 1;
-        if visits > 48 || depth >= 4 { continue; }
+        if visits > MAX_CLOSURE_VISITS || depth >= 4 { continue; }
         let Some(dnids) = outer_defs.get(&id) else { continue; };
         for &dnid in dnids {
             if dnid == cid { continue; }

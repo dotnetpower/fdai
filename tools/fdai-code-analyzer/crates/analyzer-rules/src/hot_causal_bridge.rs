@@ -161,9 +161,10 @@ pub fn build_fn_def_index(
     fn_nodes: &[u32],
     allow_tier2: bool,
 ) -> (std::collections::BTreeMap<String, Vec<u32>>, bool) {
+    const MAX_BRIDGE_FN_SCAN: usize = 256;
     let mut defs: std::collections::BTreeMap<String, Vec<u32>> = std::collections::BTreeMap::new();
     let mut any_root = false;
-    for &nid in fn_nodes {
+    for &nid in fn_nodes.iter().take(MAX_BRIDGE_FN_SCAN) {
         if nid == sink_node.id {
             continue;
         }
@@ -223,9 +224,11 @@ pub fn run_symbol_alias_tot_sweep2(
         if vis_u.insert((id.clone(), sink_node.id)) { q.push_back((id, sink_node.id, 0, false)); }
     }
     let (mut uroot, mut saw_b, mut saw_sp, mut saw_c, mut vis) = (None, false, ssp, false, 0usize);
+    const MAX_BRIDGE_VISITS: usize = 64;
+    const MAX_BRIDGE_DEPTH: usize = 6;
     while let Some((id, cid, depth, blk)) = q.pop_front() {
         vis += 1;
-        if vis > 64 || depth >= 6 { continue; }
+        if vis > MAX_BRIDGE_VISITS || depth >= MAX_BRIDGE_DEPTH { continue; }
         let Some(dnids) = defs.get(&id) else { continue; };
         for &dnid in dnids {
             if dnid == cid { continue; }

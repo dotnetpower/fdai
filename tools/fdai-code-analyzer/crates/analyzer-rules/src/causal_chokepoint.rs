@@ -75,6 +75,11 @@ fn key_for_node(edb: &CodeEdb, node_id: u32) -> Option<ChokepointKey> {
     })
 }
 
+/// Maximum number of global chokepoints emitted into SARIF/JSON summaries.
+pub const MAX_CHOKEPOINTS: usize = 64;
+/// Maximum number of findings indexed into the global chokepoint hitting-set solver.
+pub const MAX_CHOKEPOINT_FINDINGS: usize = 50_000;
+
 /// Computes the deterministic Minimal Cut-Set of Root-Cause Chokepoints across all findings
 /// and binds each finding's `chokepoint_id` in place.
 #[must_use]
@@ -82,7 +87,7 @@ pub fn compute_global_causal_chokepoints(
     edb: &CodeEdb,
     findings: &mut [AnalyzerFinding],
 ) -> CausalChokepointSummary {
-    let total_findings = findings.len();
+    let total_findings = findings.len().min(MAX_CHOKEPOINT_FINDINGS);
     if total_findings == 0 {
         return CausalChokepointSummary::default();
     }
@@ -91,7 +96,7 @@ pub fn compute_global_causal_chokepoints(
     let mut incidence: BTreeMap<ChokepointKey, BTreeSet<usize>> = BTreeMap::new();
     let mut dominant_cwe: BTreeMap<ChokepointKey, String> = BTreeMap::new();
 
-    for (idx, f) in findings.iter().enumerate() {
+    for (idx, f) in findings.iter().take(total_findings).enumerate() {
         let mut added = false;
         // Prefer actual-cause cut-vertices from `causal_scm` so shared upstream sources/helpers collapse!
         for &nid in &f.causal_scm.actual_cause_nodes {
@@ -125,7 +130,7 @@ pub fn compute_global_causal_chokepoints(
         .map(|(k, s)| (k, s.into_iter().collect()))
         .collect();
 
-    while uncovered_count > 0 && chokepoints.len() < 256 {
+    while uncovered_count > 0 && chokepoints.len() < MAX_CHOKEPOINTS {
         let mut best_idx: Option<usize> = None;
         let mut best_count = 0_usize;
 

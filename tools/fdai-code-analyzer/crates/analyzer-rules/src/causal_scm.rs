@@ -373,7 +373,7 @@ pub fn evaluate_finding_causal_scm(
                 || s.edge_kind == EdgeKind::ReturnToCall.as_str()
         });
 
-        let (verdict, pn, ps) = if confounder_detected {
+        let (verdict, pn, ps): (CausalVerdict, f64, f64) = if confounder_detected {
             (CausalVerdict::SpuriousConfounded, 0.0, 0.0)
         } else {
             let ps_val = if competing_sanitizer_in_fn { 0.72 } else { 0.96 };
@@ -411,8 +411,8 @@ pub fn evaluate_finding_causal_scm(
         );
         return CausalScmReceipt {
             verdict,
-            probability_of_necessity: round4(pn),
-            probability_of_sufficiency: round4(ps),
+            probability_of_necessity: round4(if pn.is_finite() { pn.clamp(0.0, 1.0) } else { 0.0 }),
+            probability_of_sufficiency: round4(if ps.is_finite() { ps.clamp(0.0, 1.0) } else { 0.0 }),
             actual_cause_nodes: actual_causes,
             chokepoint_node_id,
             unless_prevention_gap: unless_gap,

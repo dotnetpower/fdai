@@ -52,10 +52,33 @@ pub struct LspDiagnosticItem {
     pub severity: u8,
 }
 
+/// Validates an incoming LSP document URI against path traversal (`..`), null bytes,
+/// UNC network paths, and non-local remote schemes (`CA-RT-35`).
+#[must_use]
+pub fn is_safe_lsp_uri(uri: &str) -> bool {
+    if uri.is_empty() || uri.len() > MAX_LSP_URI_BYTES || uri.contains('\0') {
+        return false;
+    }
+    let low = uri.to_ascii_lowercase();
+    if low.starts_with("http://")
+        || low.starts_with("https://")
+        || low.starts_with("ftp://")
+        || low.starts_with("ssh://")
+        || low.starts_with("\\\\")
+        || low.starts_with("file:////")
+    {
+        return false;
+    }
+    let path_part = uri.strip_prefix("file://").unwrap_or(uri);
+    !path_part
+        .split(['/', '\\'])
+        .any(|seg| seg == ".." || seg.eq_ignore_ascii_case("%2e%2e"))
+}
+
 /// Bounded document insertion helper enforced across `didOpen`, `didChange`, and `didSave` (`R2B-05`):
 /// caps URI length (`<= 4096`), document count (`<= 256`), and total buffered bytes (`<= 32 MiB`)!
 fn insert_bounded_lsp_doc(state: &mut LspServerState, uri: &str, text: &str) {
-    if uri.is_empty() || uri.len() > MAX_LSP_URI_BYTES || text.len() > MAX_LSP_DOC_BYTES {
+    if !is_safe_lsp_uri(uri) || text.len() > MAX_LSP_DOC_BYTES {
         return;
     }
     if !state.documents.contains_key(uri) {
@@ -113,7 +136,7 @@ fn analyze_document_to_lsp_diagnostics(
             "message": format!("Document size ({} bytes) exceeded MAX_LSP_DOC_BYTES ({MAX_LSP_DOC_BYTES}); security analysis truncated", text.len())
         })];
     }
-    if uri.len() > MAX_LSP_URI_BYTES {
+    if !is_safe_lsp_uri(uri) {
         return Vec::new();
     }
     let digest = sha256_hex(text.as_bytes());

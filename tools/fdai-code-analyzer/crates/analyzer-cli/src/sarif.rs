@@ -8,12 +8,71 @@ use analyzer_rules::{
 use analyzer_sca::{ScaFinding, ScaReport};
 use serde_json::{json, Value};
 
+const MAX_SARIF_SNIPPET_CHARS: usize = 512;
+
+/// Redacts inline secrets (PEM private keys, AWS/GitHub/Stripe/Slack keys, Bearer tokens)
+/// and caps snippet length before emitting any code snippet into SARIF 2.1.0 artifacts.
+#[must_use]
+pub fn redact_sarif_snippet(raw: &str) -> String {
+    let mut s: String = raw
+        .chars()
+        .filter(|c| !c.is_control() || *c == ' ' || *c == '\t')
+        .take(MAX_SARIF_SNIPPET_CHARS)
+        .collect();
+    let up = s.to_ascii_uppercase();
+    if up.contains("BEGIN RSA PRIVATE KEY")
+        || up.contains("BEGIN EC PRIVATE KEY")
+        || up.contains("BEGIN OPENSSH PRIVATE KEY")
+        || up.contains("BEGIN PRIVATE KEY")
+    {
+        return String::from("***REDACTED_PRIVATE_KEY***");
+    }
+    for prefix in [
+        "AKIA",
+        "ASIA",
+        "ghp_",
+        "gho_",
+        "github_pat_",
+        "sk-live-",
+        "sk_live_",
+        "xoxb-",
+        "xoxp-",
+    ] {
+        while let Some(pos) = s.find(prefix) {
+            let tail = &s[pos..];
+            let token_len = tail
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'-'))
+                .count();
+            if token_len < prefix.len() + 4 {
+                break;
+            }
+            s.replace_range(pos..pos + token_len, "***REDACTED_SECRET***");
+        }
+    }
+    let low = s.to_ascii_lowercase();
+    if let Some(bpos) = low.find("bearer ") {
+        let start = bpos + 7;
+        let tok_len = s[start..]
+            .bytes()
+            .take_while(|b| {
+                b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'_' | b'-' | b'+' | b'/' | b'=')
+            })
+            .count();
+        if tok_len >= 12 {
+            s.replace_range(start..start + tok_len, "***REDACTED_TOKEN***");
+        }
+    }
+    s
+}
+
 fn build_code_flows(finding: &AnalyzerFinding) -> Value {
     let locations: Vec<Value> = finding
         .steps
         .iter()
         .enumerate()
         .map(|(idx, step)| {
+            let safe_snip = redact_sarif_snippet(&step.snippet);
             json!({
                 "executionOrder": idx + 1,
                 "location": {
@@ -22,11 +81,11 @@ fn build_code_flows(finding: &AnalyzerFinding) -> Value {
                         "region": {
                             "startLine": step.line,
                             "startColumn": step.col,
-                            "snippet": { "text": step.snippet }
+                            "snippet": { "text": safe_snip }
                         }
                     },
                     "message": {
-                        "text": format!("[{}:{}] {}", step.role, step.edge_kind, step.snippet)
+                        "text": format!("[{}:{}] {}", step.role, step.edge_kind, safe_snip)
                     }
                 }
             })
@@ -73,6 +132,7 @@ fn build_sca_code_flows(f: &ScaFinding) -> Value {
         }
     }));
     for (idx, site) in f.reachable_sites.iter().enumerate() {
+        let safe_snip = redact_sarif_snippet(&site.snippet);
         locations.push(json!({
             "executionOrder": idx + 2,
             "location": {
@@ -80,11 +140,11 @@ fn build_sca_code_flows(f: &ScaFinding) -> Value {
                     "artifactLocation": { "uri": encode_sarif_uri(&site.file) },
                     "region": {
                         "startLine": site.line.max(1),
-                        "snippet": { "text": site.snippet }
+                        "snippet": { "text": safe_snip }
                     }
                 },
                 "message": {
-                    "text": format!("[sink:import] {}", site.snippet)
+                    "text": format!("[sink:import] {}", safe_snip)
                 }
             }
         }));
