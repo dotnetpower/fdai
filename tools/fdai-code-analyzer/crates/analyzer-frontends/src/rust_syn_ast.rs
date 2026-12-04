@@ -164,6 +164,7 @@ fn expr_to_compact_str(expr: &Expr) -> String {
             Lit::ByteStr(bs) => format!("b\"{}\"", String::from_utf8_lossy(&bs.value())),
             Lit::Char(c) => format!("{:?}", c.value()),
             Lit::Int(i) => i.base10_digits().to_owned(),
+            Lit::Float(f) => f.base10_digits().to_owned(),
             Lit::Bool(b) => b.value.to_string(),
             _ => String::from("<lit>"),
         },
@@ -214,10 +215,33 @@ fn expr_to_compact_str(expr: &Expr) -> String {
         }
         Expr::MethodCall(mc) => {
             let arg_s: Vec<String> = mc.args.iter().take(4).map(expr_to_compact_str).collect();
+            let tf = mc
+                .turbofish
+                .as_ref()
+                .map(|t| {
+                    let args: Vec<String> = t
+                        .args
+                        .iter()
+                        .take(2)
+                        .map(|a| match a {
+                            syn::GenericArgument::Type(syn::Type::Path(tp)) => tp
+                                .path
+                                .segments
+                                .iter()
+                                .map(|s| s.ident.to_string())
+                                .collect::<Vec<_>>()
+                                .join("::"),
+                            _ => "_".to_owned(),
+                        })
+                        .collect();
+                    format!("::<{}>", args.join(", "))
+                })
+                .unwrap_or_default();
             format!(
-                "{}.{}({})",
+                "{}.{}{}({})",
                 expr_to_compact_str(&mc.receiver),
                 mc.method,
+                tf,
                 arg_s.join(", ")
             )
         }

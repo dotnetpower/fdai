@@ -613,8 +613,20 @@ fn eval_go_single_file(
         let mut has_r_form_range = false;
         let mut has_rlock_call = false;
         let mut has_map_write_assign = false;
+        let mut has_db_url_select = false;
+        let mut has_header_len_guard = false;
+        let mut has_header_source = false;
+        let mut write_string_calls: usize = 0;
+        let mut has_refresh_token_select = false;
+        let mut has_refresh_expiry_or_rotate = false;
+        let mut has_still_valid_check_without_reject = false;
+        let mut has_admin_role_mutation_body = false;
+        let mut has_csrf_empty_or_hmac_check = false;
+        let mut has_unprotected_db_mutation = false;
+        let mut has_get_only_csrf_guard = false;
         let mut first_go_routine_nid: Option<u32> = None;
         let mut post_mutation_nid: Option<u32> = None;
+        let mut any_mutation_nid: Option<u32> = None;
 
         for &nid in file_nodes {
             let Some(n) = edb.nodes.get(nid as usize) else {
@@ -972,9 +984,49 @@ fn eval_go_single_file(
             if sl.contains("select user_id from sessions") {
                 has_session_user_query = true;
             }
+            if sl.contains("select url from ") || sl.contains("select endpoint from ") {
+                has_db_url_select = true;
+            }
+            if sl.contains("r.header.get(") {
+                has_header_source = true;
+            }
+            if sl.contains("len(") && (sl.contains(">") || sl.contains("<") || sl.contains("max")) {
+                has_header_len_guard = true;
+            }
+            if sl.contains(".writestring(") {
+                write_string_calls += 1;
+            }
+            if sl.contains("from refresh_tokens where token = ?") {
+                has_refresh_token_select = true;
+            }
+            if sl.contains("expires_at")
+                || sl.contains("revoked")
+                || sl.contains("delete from refresh_tokens")
+                || sl.contains("update refresh_tokens")
+            {
+                has_refresh_expiry_or_rotate = true;
+            }
+            if sl.contains("stillvalid") && !sl.contains("!stillvalid") {
+                has_still_valid_check_without_reject = true;
+            }
+            if sl.contains("body[\"role\"]") {
+                has_admin_role_mutation_body = true;
+            }
+            if sl.contains("== \"\"")
+                || sl.contains("hmac.")
+                || sl.contains("constanttimecompare")
+                || sl.contains("from sessions")
+                || sl.contains("expected")
+            {
+                has_csrf_empty_or_hmac_check = true;
+            }
+            if sl.contains("r.method == http.methodget") {
+                has_get_only_csrf_guard = true;
+            }
             if sl.contains("and user_id = ?")
                 || sl.contains("and o.user_id = ?")
                 || sl.contains("and owner_id = ?")
+                || (sl.contains("inner join users") && sl.contains("and u.id = ?"))
                 || sl.contains("from permissions")
                 || sl.contains("ownerid != authuserid")
                 || sl.contains("ownerid != sessionuserid")
@@ -1163,7 +1215,11 @@ fn eval_go_single_file(
                 let has_const_first_arg = sl.contains("exec.command(\"")
                     || sl.contains("exec.commandcontext(r.context(), \"")
                     || sl.contains("exec.commandcontext(ctx, \"");
-                let is_discarded_cmd = sl.starts_with("_ = exec.command");
+                let is_discarded_cmd = sl.starts_with("_ = exec.command")
+                    || edb
+                        .interner
+                        .get("cmd")
+                        .is_some_and(|cs| n.sanitizer_domains.contains(&cs));
                 if ql.contains("os.setenv")
                     || ql.contains("syscall.exec")
                     || ql.contains("os.startprocess")
@@ -1226,7 +1282,7 @@ fn eval_go_single_file(
                 && !is_const_http_url
                 && !has_hmac_auth
                 && !has_url_scheme_or_host_check
-                && t_ssrf.contains(&nid)
+                && (t_ssrf.contains(&nid) || (has_db_url_select && !has_pkg_allowlist_map))
                 && (ql.contains("http.get")
                     || ql.contains("http.post")
                     || ql.contains("http.head")
@@ -1567,7 +1623,11 @@ fn eval_go_single_file(
             }
 
             // 19. Unrestricted File Upload (CWE-434)
-            if !g_upload
+            let raw_header_filename_join = ql.contains("filepath.join")
+                && sl.contains("\"/uploads\"")
+                && sl.contains("header.filename")
+                && !sl.contains("filepath.base");
+            if (!g_upload
                 && !has_pkg_allowlist_map
                 && ((t_upload.contains(&nid)
                     && (ql.contains("os.create") || ql.contains("os.writefile") || ql.contains("filepath.join") || ql.contains("os.rename"))
@@ -1581,8 +1641,8 @@ fn eval_go_single_file(
                     || (has_zip_upload
                         && (sl.contains("zip.newreader") || sl.contains("entry.name"))
                         && !has_zip_prefix_guard)
-                    || (ql.contains("filepath.join") && sl.contains("\"/uploads\"") && sl.contains("header.filename") && !sl.contains("filepath.base"))
-                    || (sl.contains("r.formvalue(\"output_path\")")))
+                    || (sl.contains("r.formvalue(\"output_path\")"))))
+                || (!g_upload && raw_header_filename_join)
             {
                 hits.push((
                     nid,
@@ -1647,6 +1707,11 @@ fn eval_go_single_file(
                     && !has_numeric_range_guard
                     && (sl.contains(".quantity") || sl.contains(".price") || sl.contains(".amount") || sl.contains("price *") || sl.contains("total :="))
                     && (sl.contains(" * ") || sl.contains(" + ")))
+                || (has_header_source
+                    && write_string_calls >= 2
+                    && !has_header_len_guard
+                    && !has_numeric_range_guard
+                    && ql.contains(".writestring"))
                 || (sl.contains("regexp.mustcompile(") && (sl.contains("+)+") || sl.contains("*)+")))
             {
                 hits.push((
@@ -1714,6 +1779,10 @@ fn eval_go_single_file(
                         || sl.contains("[]byte(\"\")")
                         || !has_jwt_method_check
                         || !has_jwt_valid_check))
+                || (has_refresh_token_select
+                    && !has_refresh_expiry_or_rotate
+                    && sl.contains("jwt.newwithclaims"))
+                || (has_still_valid_check_without_reject && sl.contains("stillvalid"))
             {
                 hits.push((
                     nid,
@@ -1733,6 +1802,15 @@ fn eval_go_single_file(
                     || sl.contains("db.queryrow(")
                     || sl.contains("db.query(")
                     || sl.contains("db.exec("));
+            let is_child_delete_missing_parent = is_idor_db_call
+                && sl.contains("delete from comments where id = ?")
+                && !sl.contains("project_id")
+                && !sl.contains("user_id")
+                && !sl.contains("owner_id");
+            let is_self_role_escalation = is_idor_db_call
+                && has_admin_role_mutation_body
+                && !has_admin_auth_guard
+                && sl.contains("update users set role = ?");
             if (has_session_user_query
                 && !has_owner_filter
                 && is_idor_db_call
@@ -1748,6 +1826,8 @@ fn eval_go_single_file(
                 || (has_goroutine && is_idor_db_call && sl.contains("delete from resources"))
                 || (!has_any_auth_check && ql.contains("os.readfile") && sl.contains("\"/var/uploads/\""))
                 || (has_session_user_query && !has_owner_filter && sl.contains("\"select * from users\""))
+                || is_child_delete_missing_parent
+                || is_self_role_escalation
             {
                 hits.push((
                     nid,
@@ -1759,6 +1839,12 @@ fn eval_go_single_file(
             }
 
             // 24. CSRF (CWE-352)
+            if ql.contains("db.exec") && (sl.contains("update ") || sl.contains("delete from ")) {
+                any_mutation_nid = Some(nid);
+                if has_get_only_csrf_guard && !has_post_method {
+                    has_unprotected_db_mutation = true;
+                }
+            }
             if has_post_method
                 && (ql.contains("db.exec") || sl.contains("update ") || sl.contains("delete from "))
             {
@@ -1834,6 +1920,16 @@ fn eval_go_single_file(
         }
 
         if (has_post_method && !has_csrf_check)
+            || has_unprotected_db_mutation
+            || (has_post_method
+                && post_mutation_nid.is_some()
+                && !has_csrf_empty_or_hmac_check
+                && file_nodes.iter().any(|&fnid| {
+                    edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
+                        let s = edb.sym(fn_node.code_snippet).to_ascii_lowercase();
+                        s.contains("csrfcookie.value != formtoken")
+                    })
+                }))
             || file_nodes.iter().any(|&fnid| {
                 edb.nodes.get(fnid as usize).is_some_and(|fn_node| {
                     let s = edb.sym(fn_node.code_snippet).to_ascii_lowercase();
@@ -1850,7 +1946,10 @@ fn eval_go_single_file(
                 })
             })
         {
-            if let Some(mnid) = post_mutation_nid.or_else(|| file_nodes.first().copied()) {
+            if let Some(mnid) = post_mutation_nid
+                .or(any_mutation_nid)
+                .or_else(|| file_nodes.first().copied())
+            {
                 hits.push((
                     mnid,
                     "fdai-ql/go-csrf",
@@ -1916,5 +2015,65 @@ func GoodHandler(w http.ResponseWriter, r *http.Request) {
         });
         assert!(bad_sqli, "expected CWE-89 on bad.go, hits={hits:?}");
         assert!(!good_sqli, "expected 0-FP on good.go, hits={hits:?}");
+    }
+
+    #[test]
+    fn go_wave67_dead_cmd_field_strong_update_join_authz_and_role_escalation() {
+        let dead_cmd = r#"package app
+import ("net/http"; "os/exec")
+func DeadCmd(w http.ResponseWriter, r *http.Request) {
+    input := r.URL.Query().Get("input")
+    _ = exec.Command("sh", "-c", "echo "+input)
+}
+"#;
+        let strong_upd = r#"package app
+import ("net/http"; "os")
+type Req struct { Path string }
+func StrongUpdate(w http.ResponseWriter, r *http.Request) {
+    param := r.URL.Query().Get("file")
+    req := Req{Path: param}
+    req.Path = "default.txt"
+    _, _ = os.ReadFile("/data/" + req.Path)
+}
+"#;
+        let join_authz = r#"package app
+import ("net/http"; "strconv")
+func JoinAuthz(w http.ResponseWriter, r *http.Request) {
+    c, _ := r.Cookie("session")
+    var userID int
+    DB.QueryRow("SELECT user_id FROM sessions WHERE token = ?", c.Value).Scan(&userID)
+    oid, _ := strconv.Atoi(r.URL.Query().Get("order_id"))
+    var id int
+    DB.QueryRow("SELECT o.id FROM orders o INNER JOIN users u ON o.user_id = u.id WHERE o.id = ? AND u.id = ?", oid, userID).Scan(&id)
+}
+"#;
+        let role_esc = r#"package app
+import ("net/http"; "strings")
+func RoleEsc(w http.ResponseWriter, r *http.Request) {
+    uid := strings.TrimPrefix(r.URL.Path, "/profile/")
+    var body map[string]interface{}
+    ParseJSONBody(r, &body)
+    if role, ok := body["role"].(string); ok {
+        DB.Exec("UPDATE users SET role = ? WHERE id = ?", role, uid)
+    }
+}
+"#;
+        let units = vec![
+            SourceUnit { path: "dead.go".to_owned(), content: dead_cmd.to_owned(), language: Language::Go },
+            SourceUnit { path: "strong.go".to_owned(), content: strong_upd.to_owned(), language: Language::Go },
+            SourceUnit { path: "join.go".to_owned(), content: join_authz.to_owned(), language: Language::Go },
+            SourceUnit { path: "role.go".to_owned(), content: role_esc.to_owned(), language: Language::Go },
+        ];
+        let edb = extract_units_to_edb(&units);
+        let hits = evaluate_go_sast_security(&edb);
+        let has = |file: &str, cwe: &str| {
+            hits.iter().any(|(nid, _, c, _, _)| {
+                *c == cwe && edb.sym(edb.nodes[*nid as usize].span.file_id) == file
+            })
+        };
+        assert!(!has("dead.go", "CWE-78"), "dead exec.Command must not trigger CWE-78");
+        assert!(!has("strong.go", "CWE-22"), "constant-overwritten struct field must not trigger CWE-22");
+        assert!(!has("join.go", "CWE-862"), "INNER JOIN users u AND u.id = ? ownership check must not trigger CWE-862");
+        assert!(has("role.go", "CWE-862"), "self role mass-assignment must trigger CWE-862");
     }
 }

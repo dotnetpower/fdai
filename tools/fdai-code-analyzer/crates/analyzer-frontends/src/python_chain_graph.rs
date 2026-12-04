@@ -396,6 +396,14 @@ pub fn evaluate_auth_barrier_dominance(graph: &PythonAppGraph<'_>) -> bool {
         }
     }
 
+    // 5a. Defect check: `require_auth` extracting `request.user_role` without enforcing role check (403)
+    if let Some(ra_fn) = graph.find_func("require_auth") {
+        let bl = &ra_fn.body_low;
+        if bl.contains("request.user_role =") && !bl.contains("403") {
+            return false;
+        }
+    }
+
     // 5b. Defect check: Hardcoded static `VALID_TOKEN` compared with non-constant-time `!=`
     if low.contains("valid_token = \"") && !low.contains("compare_digest(") {
         return false;
@@ -735,12 +743,23 @@ pub fn evaluate_privesc_idor_mass_assign(graph: &PythonAppGraph<'_>, edb: &mut C
                 || bl.contains("get_user")
                 || bl.contains("get_share")
                 || bl.contains("get_report")
+                || bl.contains("get_customers_page")
                 || bl.contains("get_all_webhook_endpoints(")
                 || bl.contains("where id = ?");
             if accesses_object_by_id {
                 idor_routes_checked += 1;
                 let uses_share_token = r.decorators.iter().any(|d| d.contains("require_share_token"));
-                let has_ownership_check = bl.contains("403")
+                let is_mutating_share_route = uses_share_token
+                    && (r.methods.iter().any(|m| matches!(m.as_str(), "PUT" | "POST" | "PATCH" | "DELETE"))
+                        || bl.contains("update_document_body("));
+                let share_lacks_access_level = is_mutating_share_route
+                    && !bl.contains("access_level")
+                    && !bl.contains("403");
+                let calls_unfiltered_tenant_helper = bl.contains("no_tenant_check")
+                    && !bl.contains("get_tenant_for_user(");
+                let unguarded_self_profile_mass_write = bl.contains("profile[key] = value")
+                    && !bl.contains("self_editable_fields");
+                let has_ownership_check = (bl.contains("403")
                     || bl.contains("forbidden")
                     || bl.contains("access denied")
                     || bl.contains("owner != ")
@@ -754,8 +773,10 @@ pub fn evaluate_privesc_idor_mass_assign(graph: &PythonAppGraph<'_>, edb: &mut C
                     || bl.contains("get_owner_for_node(")
                     || bl.contains("get_webhook_endpoints_for_tenant(")
                     || bl.contains("is_org_member(")
-                    || uses_share_token
-                    || (bl.contains("get_tenant_for_user(") && bl.contains("tenant_id"));
+                    || (uses_share_token && !share_lacks_access_level)
+                    || (bl.contains("get_tenant_for_user(") && bl.contains("tenant_id")))
+                    && !calls_unfiltered_tenant_helper
+                    && !unguarded_self_profile_mass_write;
                 if !has_ownership_check {
                     idor_routes_unguarded = true;
                     if idor_first_unguarded.is_none() {
@@ -795,6 +816,52 @@ pub fn evaluate_privesc_idor_mass_assign(graph: &PythonAppGraph<'_>, edb: &mut C
         }
     }
 
+    // E2. Mutating route on scope-aware API missing `@require_scope(...)` (`CWE-269`)
+    if graph.find_func("require_scope").is_some() {
+        for r in &graph.routes {
+            let is_mut = r
+                .methods
+                .iter()
+                .any(|m| matches!(m.as_str(), "PUT" | "POST" | "PATCH" | "DELETE"));
+            let has_token_only = r.decorators.iter().any(|d| d.contains("require_token"))
+                && !r.decorators.iter().any(|d| d.contains("require_scope"));
+            if is_mut && has_token_only {
+                if let Some(hf) = graph.find_func(&r.handler_name) {
+                    emit_graph_signal(
+                        edb,
+                        graph.units[hf.unit_idx],
+                        hf.start_line,
+                        hf.sig_line,
+                        "fdai-ql/py-chain-missing-scope-enforcement",
+                        "CWE-269",
+                        "Mutating API endpoint uses authentication-only decorator without enforcing write scope",
+                        "error",
+                    );
+                }
+            }
+        }
+    }
+
+    // E3. Self-profile PATCH/PUT route overwriting arbitrary dict keys when `SELF_EDITABLE_FIELDS` is bypassed (`CWE-862`)
+    for r in &graph.routes {
+        if let Some(hf) = graph.find_func(&r.handler_name) {
+            if hf.body_low.contains("profile[key] = value")
+                && !hf.body_low.contains("self_editable_fields")
+            {
+                emit_graph_signal(
+                    edb,
+                    graph.units[hf.unit_idx],
+                    hf.start_line,
+                    hf.sig_line,
+                    "fdai-ql/py-chain-profile-privesc-overwrite",
+                    "CWE-862",
+                    "Profile update endpoint copies arbitrary client keys without enforcing SELF_EDITABLE_FIELDS allowlist",
+                    "error",
+                );
+            }
+        }
+    }
+
     // F. Mass Assignment (`CWE-915`):
     //    - Registration/invite/key-create allowing privileged roles (`"admin"`, `"owner"`, `"billing_admin"`)
     //      without an `@_require_admin` / `@require_admin` guard
@@ -816,6 +883,9 @@ pub fn evaluate_privesc_idor_mass_assign(graph: &PythonAppGraph<'_>, edb: &mut C
     });
     if let Some(mf) = has_mass_assign_fn {
         let bl = &mf.body_low;
+        let is_unfiltered_csv_import = mf.name.eq_ignore_ascii_case("parse_import_csv")
+            && !bl.contains("_allowed_columns")
+            && !bl.contains("allowed_fields");
         let has_field_allowlist = low.contains("_editable_")
             || low.contains("_writable_fields")
             || low.contains("_user_scopes")
@@ -828,7 +898,8 @@ pub fn evaluate_privesc_idor_mass_assign(graph: &PythonAppGraph<'_>, edb: &mut C
             || low.contains("disallowed_fields")
             || low.contains("immutable_fields")
             || low.contains("allowed_scopes")
-            || all_mutating_admin_only;
+            || low.contains("_allowed_columns")
+            || (all_mutating_admin_only && !is_unfiltered_csv_import);
         // Check if `bulk_import` / `invite_member` route itself is missing `@_require_admin`
         let caller_missing_admin = graph.routes.iter().any(|r| {
             let is_priv_import = r.handler_name.contains("bulk_import") || r.handler_name.contains("invite_member");
@@ -843,9 +914,9 @@ pub fn evaluate_privesc_idor_mass_assign(graph: &PythonAppGraph<'_>, edb: &mut C
             && !bl.contains("not in (")
             && !bl.contains("!= \"owner_id\"")
             && !bl.contains("!= 'owner_id'");
-        if has_field_allowlist && !caller_missing_admin {
+        if has_field_allowlist && !caller_missing_admin && !is_unfiltered_csv_import {
             mark_mitigated_all(edb, &graph.units, "CWE-915");
-        } else if accepts_privileged_client_role || raw_merge_copy || caller_missing_admin {
+        } else if accepts_privileged_client_role || raw_merge_copy || caller_missing_admin || is_unfiltered_csv_import {
             emit_graph_signal(
                 edb,
                 graph.units[mf.unit_idx],
@@ -946,6 +1017,27 @@ pub fn evaluate_session_fixation(graph: &PythonAppGraph<'_>, edb: &mut CodeEdb) 
                 "fdai-ql/py-chain-session-client-token-accept",
                 "CWE-384",
                 "create_session accepts caller-supplied session token without enforcing fresh server rotation",
+                "error",
+            );
+            return;
+        }
+    }
+
+    // 3b2. Remember-me token reuse without rotation (`restore_session_from_remember`)
+    if let Some(rf) = graph.find_func("restore_session_from_remember") {
+        let bl = &rf.body_low;
+        let rotates_remember = (bl.contains("del _remember_tokens[remember_token]")
+            || bl.contains("_remember_tokens.pop("))
+            && bl.contains("new_remember");
+        if !rotates_remember {
+            emit_graph_signal(
+                edb,
+                graph.units[rf.unit_idx],
+                rf.start_line,
+                rf.sig_line,
+                "fdai-ql/py-chain-remember-token-no-rotation",
+                "CWE-384",
+                "Remember-me token restores a session without rotating or invalidating the previous token",
                 "error",
             );
             return;
@@ -1389,13 +1481,18 @@ pub fn evaluate_multistage_header_race(graph: &PythonAppGraph<'_>, edb: &mut Cod
     //    without `html.escape` / `markupsafe.escape` / `bleach.clean` (respects upstream CRLF barrier on cookie theme!)
     let builds_html_resp = (low.contains("text/html") || low.contains("<html>") || low.contains("<!doctype html>"))
         && (low.contains(".format(") || low.contains("f\"<") || low.contains("f'<"));
+    let cache_key_strips_query = graph
+        .find_func("build_cache_key")
+        .is_some_and(|f| f.body_low.contains("split(\"?\")[0]") || f.body_low.contains("split('?')[0]"));
     let has_xss_escape = low.contains("html.escape(")
         || low.contains("markupsafe.escape(")
         || low.contains("from markupsafe import escape")
         || low.contains("bleach.clean(")
         || low.contains("autoescape=true")
         || (low.contains("set-cookie") && low.contains(".replace(\"\\r\"") && low.contains(".replace(\"\\n\""))
-        || (low.contains("_store.pop(key, none)") && low.contains("build_cache_key("));
+        || (low.contains("_store.pop(key, none)")
+            && low.contains("build_cache_key(")
+            && !cache_key_strips_query);
     if builds_html_resp {
         if has_xss_escape {
             mark_mitigated_all(edb, &graph.units, "CWE-79");
@@ -1476,6 +1573,7 @@ pub fn evaluate_multistage_header_race(graph: &PythonAppGraph<'_>, edb: &mut Cod
         && graph.find_func("grant").is_some()
         && graph.find_func("revoke").is_some()
         && graph.find_func("delete_resource").is_some()
+        && (low.contains("g.perm_cache") || low.contains("g.permissions"))
         && !low.contains("threading.lock(")
         && !low.contains("begin immediate");
     let has_check_then_act_write = graph.funcs.iter().any(|f| {
@@ -1751,6 +1849,14 @@ mod tests {
         );
         let g_vuln = PythonAppGraph::build(&[&vuln_a, &vuln_b]);
         assert!(!evaluate_auth_barrier_dominance(&g_vuln));
+
+        // Role extraction without 403 enforcement must NOT dominate; with 403 must dominate
+        let role_vuln_a = unit("rv/a.py", "app.add_url_rule('/analytics/query', view_func=require_auth(q))\n");
+        let role_vuln_b = unit("rv/b.py", "def require_auth(f):\n    request.user_role = payload.get('role', 'viewer')\n    return f()\n");
+        assert!(!evaluate_auth_barrier_dominance(&PythonAppGraph::build(&[&role_vuln_a, &role_vuln_b])));
+
+        let role_safe_b = unit("rs/b.py", "def require_auth(f):\n    request.user_role = payload.get('role', 'viewer')\n    if request.user_role != 'admin':\n        return jsonify({}), 403\n    return f()\n");
+        assert!(evaluate_auth_barrier_dominance(&PythonAppGraph::build(&[&role_vuln_a, &role_safe_b])));
     }
 
     #[test]

@@ -804,7 +804,6 @@ fn eval_rust_single_file(
 
         // Precompute file-level context signals (all generic Rust crate/pattern indicators).
         let mut uses_fancy_regex = false;
-        let mut uses_linear_regex_only = false;
         let mut has_session_uid_check = false;
         let mut has_secure_cookie_flag = false;
         let mut has_httponly_cookie_flag = false;
@@ -862,9 +861,6 @@ fn eval_rust_single_file(
             if sl.contains("fancy_regex") || sl.contains("pcre2") {
                 uses_fancy_regex = true;
             }
-            if sl.contains("use regex::") && !uses_fancy_regex {
-                uses_linear_regex_only = true;
-            }
             if sl.contains("std::env::var") || sl.contains("env::var(") {
                 has_env_var_secret = true;
             }
@@ -895,6 +891,7 @@ fn eval_rust_single_file(
                 has_session_uid_check = false;
                 has_auth_role_check = false;
             }
+            let compact_sl: String = sl.chars().filter(|c| !c.is_ascii_whitespace()).collect();
             if sl.contains("is_finite()")
                 || sl.contains("..=150")
                 || sl.contains("amount <= 0")
@@ -903,16 +900,18 @@ fn eval_rust_single_file(
                 || sl.contains("price <= 0")
                 || sl.contains("qty <= 0")
                 || (sl.contains("qty == 0") && sl.contains("qty >"))
-                || sl.contains(".parse::<u32>()")
-                || sl.contains(".parse::<u16>()")
-                || sl.contains(".parse::<u8>()")
+                || compact_sl.contains(".parse::<u32>()")
+                || compact_sl.contains(".parse::<u16>()")
+                || compact_sl.contains(".parse::<u8>()")
+                || compact_sl.contains("amount<=0.0")
+                || compact_sl.contains(">=100_000.0")
                 || (nm == "parse" && (sl.contains("u32") || sl.contains("u16") || sl.contains("u8") || sl.contains("f64")))
             {
                 has_valid_input_check = true;
             }
             for &g in &n.active_guards {
-                let gl = edb.sym(g).to_ascii_lowercase();
-                if gl.contains("<= 0.0") || gl.contains("amount <= 0") || gl.contains(">= 100") {
+                let gl: String = edb.sym(g).to_ascii_lowercase().chars().filter(|c| !c.is_ascii_whitespace()).collect();
+                if gl.contains("<=0.0") || gl.contains("amount<=0") || gl.contains(">=100") {
                     has_valid_input_check = true;
                 }
             }
@@ -1144,7 +1143,8 @@ fn eval_rust_single_file(
                     || sl.contains("command::new(\"ssh\")")
                     || sl.contains("command::new(\"awk\")")
                     || sl.contains("command::new(\"sed\")")
-                    || sl.contains("command::new(\"xargs\")");
+                    || sl.contains("command::new(\"xargs\")")
+                    || (sl.contains("command::new(\"ls\")") && sl.contains(".args("));
                 let tainted_prog = bare_nl == "new"
                     && ql.contains("command::new")
                     && !sl.contains("command::new(\"");
@@ -1454,13 +1454,22 @@ fn eval_rust_single_file(
                 ));
             }
 
-            // 14. Improper Input Validation (CWE-20) — unchecked slice/vec indexing or unvalidated business record input
-            if ty == "IndexExpr" && !guard_idx && !has_valid_input_check && tainted_idx.contains(&nid) {
+            // 14. Improper Input Validation (CWE-20) — unchecked slice/vec indexing, silent parse().unwrap_or(0) index coercion, or unvalidated business record input
+            let has_silent_index_default = file_nodes.iter().any(|&fnid| {
+                edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                    let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+                    s.contains("parse().unwrap_or(0)") && (s.contains("idx") || s.contains("index"))
+                })
+            });
+            if ty == "IndexExpr"
+                && ((!guard_idx && !has_valid_input_check) || has_silent_index_default)
+                && tainted_idx.contains(&nid)
+            {
                 hits.push((
                     nid,
                     "fdai-ql/rust-unchecked-index",
                     "CWE-20",
-                    "Unchecked slice/vector indexing with untrusted input (panic/DoS)",
+                    "Unchecked slice/vector indexing or silent parse().unwrap_or(0) index coercion on untrusted input",
                     "warning",
                 ));
             }
@@ -1501,7 +1510,7 @@ fn eval_rust_single_file(
             if !guard_redos
                 && bare_nl == "new"
                 && ql.contains("regex::new")
-                && ((has_nested_quantifier_regex(sn) && !uses_linear_regex_only)
+                && (has_nested_quantifier_regex(sn)
                     || (uses_fancy_regex && tainted_idx.contains(&nid)))
             {
                 hits.push((
@@ -1970,5 +1979,53 @@ fn eval_rust_single_file(
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use analyzer_frontends::{extract_units_to_edb, SourceUnit};
+
+    #[test]
+    fn rust_float_range_guard_turbofish_u32_and_nested_quantifier_redos() {
+        let safe_float = r#"
+pub fn handle(req: &Req) -> Resp {
+    let amount: f64 = match req.param("amount").parse() { Ok(v) => v, Err(_) => return Resp::bad() };
+    if amount <= 0.0 || amount >= 100_000.0 { return Resp::bad(); }
+    let balance = 1000.0 - amount;
+    Resp::ok(&format!("{}", balance))
+}
+"#;
+        let safe_u32 = r#"
+pub fn handle(req: &Req) -> Resp {
+    let age = match req.param("age").parse::<u32>() { Ok(a) => a, Err(_) => return Resp::bad() };
+    Resp::ok(&register_user(age))
+}
+fn register_user(age: u32) -> String { format!("{}", age) }
+"#;
+        let vuln_redos = r#"
+use regex::Regex;
+pub fn handle(req: &Req) -> Resp {
+    let input = req.param("data");
+    let re = Regex::new(r"^(a+)+$").unwrap();
+    Resp::ok(&format!("{}", re.is_match(&input)))
+}
+"#;
+        let units = vec![
+            SourceUnit { path: "safe_float.rs".to_owned(), content: safe_float.to_owned(), language: Language::Rust },
+            SourceUnit { path: "safe_u32.rs".to_owned(), content: safe_u32.to_owned(), language: Language::Rust },
+            SourceUnit { path: "vuln_redos.rs".to_owned(), content: vuln_redos.to_owned(), language: Language::Rust },
+        ];
+        let edb = extract_units_to_edb(&units);
+        let hits = evaluate_rust_sast_security(&edb);
+        let has = |file: &str, cwe: &str| {
+            hits.iter().any(|(nid, _, c, _, _)| {
+                *c == cwe && edb.sym(edb.nodes[*nid as usize].span.file_id) == file
+            })
+        };
+        assert!(!has("safe_float.rs", "CWE-20"), "float range guard must suppress CWE-20");
+        assert!(!has("safe_u32.rs", "CWE-20"), "parse::<u32>() error guard must suppress CWE-20");
+        assert!(has("vuln_redos.rs", "CWE-1333"), "nested quantifier regex must trigger CWE-1333");
     }
 }

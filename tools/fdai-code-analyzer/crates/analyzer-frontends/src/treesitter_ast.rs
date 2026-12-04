@@ -836,6 +836,19 @@ impl<'a> TsWalker<'a> {
             }
             "attribute" | "member_expression" | "field_access" | "member_access_expression"
             | "selector_expression" | "field_expression" => {
+                if let Some(cv) = self.const_strs.get(text).cloned() {
+                    let lit_id = self.edb.add_node(
+                        NodeKind::Literal,
+                        self.lang,
+                        &cv,
+                        &cv,
+                        "ConstStr",
+                        self.current_fn_node,
+                        span,
+                        bounded_text,
+                    );
+                    return Some(lit_id);
+                }
                 let obj = node
                     .child_by_field_name("object")
                     .or_else(|| node.child_by_field_name("operand"))
@@ -1857,15 +1870,39 @@ impl<'a> TsWalker<'a> {
                 self.bind_var(lc, rc, full_text, span);
             }
             // Never drop RHS side-effects/sinks when every LHS target is `_` (e.g., `_ = DB.Exec(q)`, `_, _ = fmt.Fprintf(w, ...)`)!
+            // However, in Go, `_ = exec.Command(...)` without `.Run()/.Output()/.Start()/.CombinedOutput()` constructs a dead Cmd that never executes.
             if !bound_any {
                 if let Some(rn) = rhs_node {
+                    let mark_dead_go_cmd = |this: &mut Self, expr_n: Node<'_>, eid: Option<u32>| {
+                        if this.lang == Language::Go {
+                            let rt = node_text(expr_n, this.src).trim().to_ascii_lowercase();
+                            let is_unexecuted_cmd = (rt.starts_with("exec.command(")
+                                || rt.starts_with("exec.commandcontext("))
+                                && !rt.contains(".run(")
+                                && !rt.contains(".output(")
+                                && !rt.contains(".start(")
+                                && !rt.contains(".combinedoutput(");
+                            if is_unexecuted_cmd {
+                                if let Some(id) = eid {
+                                    let cmd_sym = this.edb.intern("cmd");
+                                    if let Some(cn) = this.edb.nodes.get_mut(id as usize) {
+                                        if !cn.sanitizer_domains.contains(&cmd_sym) {
+                                            cn.sanitizer_domains.push(cmd_sym);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
                     if rhs_is_list {
                         let mut cur = rn.walk();
                         for rc in rn.named_children(&mut cur) {
-                            let _ = self.eval_expr(rc);
+                            let eid = self.eval_expr(rc);
+                            mark_dead_go_cmd(self, rc, eid);
                         }
                     } else {
-                        let _ = self.eval_expr(rn);
+                        let eid = self.eval_expr(rn);
+                        mark_dead_go_cmd(self, rn, eid);
                     }
                 }
             }
@@ -2011,6 +2048,27 @@ impl<'a> TsWalker<'a> {
                         "",
                         SemanticTier::TierAPureRust,
                     );
+                }
+                // Unconditional field strong-update with a constant literal kills prior field taint
+                if let Some(rn) = rhs_node {
+                    let rtxt = node_text(rn, self.src).trim();
+                    let is_binary_expr =
+                        matches!(rn.kind(), "binary_operator" | "binary_expression" | "concatenation");
+                    let is_const_str = !is_binary_expr
+                        && ((rtxt.starts_with('"')
+                            && rtxt.ends_with('"')
+                            && rtxt.len() >= 2
+                            && !rtxt[1..rtxt.len() - 1].contains('"'))
+                            || (rtxt.starts_with('\'')
+                                && rtxt.ends_with('\'')
+                                && rtxt.len() >= 2
+                                && !rtxt[1..rtxt.len() - 1].contains('\'')));
+                    if self.guard_stack.is_empty() && is_const_str {
+                        self.const_strs
+                            .insert(lhs_text.to_owned(), rtxt[1..rtxt.len() - 1].to_owned());
+                    } else {
+                        self.const_strs.remove(lhs_text);
+                    }
                 }
             }
             return;
