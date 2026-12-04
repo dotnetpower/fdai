@@ -303,9 +303,14 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
     }
 
     let line_uses_tainted = |s: &str| -> bool {
+        let env_tainted = crate::web_handler_source_oracle::snippet_references_untrusted_bash_env(s)
+            && !safe_vars
+                .iter()
+                .any(|sv| s.contains(&format!("${sv}")) || s.contains(&format!("${{{sv}")));
         s.contains("$1")
             || s.contains("$2")
             || s.contains("$3")
+            || env_tainted
             || tainted_vars
                 .iter()
                 .any(|tv| s.contains(&format!("${tv}")) || s.contains(&format!("${{{tv}")))
@@ -341,6 +346,10 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 || sl.contains("; eval ")
                 || (sl.contains("bash -c ") && !sl.contains("bash -c '"))
                 || (sl.contains("sh -c ") && !sl.contains("sh -c '"))))
+            || (!has_printf_q
+                && !has_log_sanitize
+                && crate::web_handler_source_oracle::is_bash_dynamic_eval_sink(sn)
+                && t_used)
             || cmd_pos_tainted
             || backtick_tainted
             || nameref_tainted

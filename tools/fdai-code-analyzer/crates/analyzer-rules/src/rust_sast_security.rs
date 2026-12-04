@@ -41,6 +41,12 @@ fn is_rust_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
         if is_web_extractor_type {
             return true;
         }
+        if let Some(fn_node) = edb.nodes.get(n.enclosing_fn as usize) {
+            let fn_sig = edb.sym(fn_node.code_snippet);
+            if crate::web_handler_source_oracle::is_rust_handler_param_tainted(fn_sig, name, ty) {
+                return true;
+            }
+        }
     }
     matches!(
         name,

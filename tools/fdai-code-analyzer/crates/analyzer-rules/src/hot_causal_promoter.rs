@@ -454,9 +454,11 @@ pub fn promote_single_step_finding_with_hot_causality(
             | "CWE-190"
             | "CWE-191"
             | "CWE-369"
+            | "CWE-502"
             | "CWE-590"
             | "CWE-680"
             | "CWE-789"
+            | "CWE-943"
     );
     if f.steps.len() != 1 || !initial.tot_active || !(is_inj || is_promote_only) {
         return receipt;
@@ -545,6 +547,21 @@ pub fn promote_single_step_finding_with_hot_causality(
             if !specialized && !content_tainted && intra_const {
                 receipt.decision = SingleStepCausalDecision::CounterfactualVeto;
                 receipt.veto_reason = "hot_intra_fn_constant_confounder";
+                receipt.sweep = Some(sweep);
+                return receipt;
+            }
+        }
+    }
+
+    // 3b. HOT ToT Sweep 5: JS/TS Exported Module API & Payload Root Bridge
+    if sink_node.language == analyzer_edb::Language::TypeScript {
+        if let Some((js_src, _hops)) =
+            crate::hot_causal_js_export::run_js_export_tot_sweep5(edb, sink_nid, &f.cwe_id)
+        {
+            let promoted = build_steps_from_witness(edb, &[js_src, sink_nid], &f.steps[0]);
+            if promoted.len() >= 2 {
+                f.steps = promoted;
+                receipt.decision = SingleStepCausalDecision::PromotedWitness;
                 receipt.sweep = Some(sweep);
                 return receipt;
             }
