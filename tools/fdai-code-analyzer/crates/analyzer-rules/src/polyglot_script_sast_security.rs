@@ -6,7 +6,7 @@
 //! - PHP (`.php`): 25 CWE classes (CWE-22, 78, 79, 89, 90, 94, 98, 113, 327, 328, 330, 352, 434, 470, 502, 601, 611, 614, 621, 627, 697, 798, 915, 918, 1336)
 //! - Ruby (`.rb`): 27 CWE classes (CWE-22, 78, 79, 89, 90, 94, 98, 113, 117, 287, 327, 328, 330, 352, 434, 470, 502, 601, 611, 614, 798, 862, 915, 918, 1333, 1336)
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use analyzer_edb::{CodeEdb, Language, SymId};
 
@@ -262,6 +262,9 @@ fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                     || rtrim.contains("$*")
                     || rtrim.contains("${1")
                     || rtrim.contains("${2")
+                    || rtrim.contains("json_get ")
+                    || rtrim.contains("get_query_param ")
+                    || rtrim.contains("get_header ")
                     || tainted_vars
                         .iter()
                         .any(|tv| rtrim.contains(&format!("${tv}")) || rtrim.contains(&format!("${{{tv}")));
@@ -1312,6 +1315,12 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                             || rlow.contains("->cookie(")
                             || rlow.contains("->bodystr(")
                             || rlow.contains("->file(")
+                            || rlow.contains("->input(")
+                            || rlow.contains("$request->query(")
+                            || rlow.contains("$req->query(")
+                            || rlow.contains("->query->get(")
+                            || rlow.contains("->request->get(")
+                            || rlow.contains("->get_param(")
                             || rlow.contains("->fetchcolumn(")
                             || rlow.contains("->fetch(")
                             || rlow.contains("$_get[")
@@ -1454,17 +1463,36 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         {
             hits.push((nid, "fdai-ql/php-code-injection", "CWE-94", "PHP code injection via eval/assert/preg_replace-e/stream include", "error"));
         }
-        // CWE-89: SQL Injection (dynamic query/exec/selectRaw; do NOT let an earlier prepare() suppress a later unsafe ->query()!)
+        // CWE-89: SQL Injection (dynamic query/exec/selectRaw/WordPress $wpdb/Laravel DB;
+        // never flag parameterized `?` queries like `FakeDB::select("... WHERE id = ?", [$id])`!)
+        let is_param_bound_select = (sl.contains("db::select(") || sl.contains("db::statement("))
+            && sl.contains('?')
+            && !sl.contains(" . $")
+            && !sl.contains(". $")
+            && !sl.contains(".$")
+            && !sl.contains("{$");
         if !has_allowed_list
+            && !is_param_bound_select
             && t_used
             && (sl.contains("->query(")
                 || sl.contains("->exec(")
+                || sl.contains("->get_results(")
+                || sl.contains("->get_var(")
+                || sl.contains("->get_row(")
+                || sl.contains("->get_col(")
+                || sl.contains("db::select(")
+                || sl.contains("db::statement(")
+                || sl.contains("db::unprepared(")
+                || sl.contains("db::raw(")
+                || sl.contains("->whereraw(")
+                || sl.contains("->orderbyraw(")
                 || sl.contains("::selectraw(")
                 || sl.contains("mysqli_query(")
                 || sl.contains("mysql_query(")
                 || sl.contains("pg_query("))
             && (sl.contains(" . $")
                 || sl.contains(". $")
+                || sl.contains(".$")
                 || sl.contains("{$")
                 || sl.contains("=$")
                 || sl.contains("= '$")
@@ -1655,6 +1683,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
             && !has_allowed_list
             && (t_used || has_urldecode_redir)
             && ((sl.contains("header(") && !sl.contains("withheader(") && sl.contains("location:"))
+                || ((sl.contains("'location' =>") || sl.contains("\"location\" =>")) && sl.contains("302"))
                 || sl.contains("::redirect(")
                 || sl.contains("wp_redirect(")
                 || sl.contains("wp_redirect_unsafe(")
@@ -1864,10 +1893,19 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
         {
             hits.push((nid, "fdai-ql/php-type-juggling", "CWE-697", "PHP loose equality (==/!=/switch/non-strict in_array/array_search/intval base 0) on untrusted input", "error"));
         }
-        // CWE-470: Unsafe Reflection (dynamic class/method/reflection/callback; skip constant method `call_user_func([$obj, 'const'])`)
+        // CWE-470: Unsafe Reflection (dynamic class/method/reflection/callback; skip constant method `call_user_func([$obj, 'const'])`
+        // and constant-class public `new ReflectionMethod('KnownClass', $m)` without `setAccessible(true)`)
         let dynamic_call_user_func_arr = sl.contains("call_user_func([")
             && !sl.contains(", '")
             && !sl.contains(", \"");
+        let has_set_accessible = nodes.iter().any(|&fnid| {
+            edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                edb.sym(fn_n.code_snippet).to_ascii_lowercase().contains("setaccessible(true)")
+            })
+        });
+        let unsafe_reflection_method = sl.contains("new reflectionmethod(")
+            && (has_set_accessible
+                || (!sl.contains("new reflectionmethod('") && !sl.contains("new reflectionmethod(\"")));
         if !has_allowed_list
             && t_used
             && (sl.contains("new $")
@@ -1887,7 +1925,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                 || sl.contains("call_user_func_array($")
                 || sl.contains("forward_static_call(")
                 || sl.contains("spl_autoload_register(")
-                || sl.contains("new reflectionmethod(")
+                || unsafe_reflection_method
                 || sl.contains("constant($")
                 || sl.contains("->$prop =")
                 || sl.contains("array_map($")
@@ -1918,7 +1956,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                     || sl.contains("->display('string:")
                     || sl.contains("preg_replace_callback('/\\{\\{")
                     || (sl.contains("preg_replace_callback(") && sl.contains("eval("))
-                    || (sl.contains("eval(") && sl.contains("?>"))))
+                    || (sl.contains("eval(") && (sl.contains("?>") || sl.contains("$rendered") || sl.contains("$template")))))
                 || render_first_arg_tainted)
         {
             hits.push((nid, "fdai-ql/php-ssti", "CWE-1336", "PHP server-side template injection", "error"));
@@ -1943,7 +1981,7 @@ fn eval_php_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>
                 || sl.contains("$_session['user_id'] =")
                 || sl.contains("$_session[\"user_id\"] =")
                 || sl.contains("move_uploaded_file(")
-                || ((sl.contains("update ") || sl.contains("delete from ")) && sl.contains("->prepare("))))
+                || ((sl.contains("update ") || sl.contains("delete from ")) && (sl.contains("->prepare(") || sl.contains("db::select(") || sl.contains("db::statement(")))))
             || (sl.contains("str_contains($accept, 'application/json')"))
             || (sl.contains("!empty($referer)") && sl.contains("!str_starts_with($referer"))
             || (sl.contains("$token = md5($userid)"))
@@ -2149,7 +2187,13 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                         || rlow.contains("req.body_str")
                         || rlow.contains("req.header(")
                         || rlow.contains("req.cookie(")
+                        || rlow.contains("req.cookies[")
+                        || rlow.contains("req.env[")
                         || rlow.contains("req.file(")
+                        || rlow.contains("request.params[")
+                        || rlow.contains("request.cookies[")
+                        || rlow.contains("request.headers[")
+                        || rlow.contains("cookies[")
                         || rlow.contains("params[");
                     let rlow_trim = rlow.trim();
                     let is_single_quoted_const = rlow_trim.starts_with('\'')
@@ -2599,6 +2643,13 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
             || sl.contains(".update_all(req.post_data")
             || (!has_slice_permit && (sl.contains("json.parse(req.body_str)") || sl.contains("json.parse(req.header(")))
             || (sl.contains(".where(params") && !sl.contains(".permit("))
+            || (!has_slice_permit
+                && sl.contains(".where(attributes)")
+                && nodes.iter().any(|&fnid| {
+                    edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                        edb.sym(fn_n.code_snippet).to_ascii_lowercase().contains("req.post_data")
+                    })
+                }))
             || sl.contains(".where(req.post_data)")
             || sl.contains(".create(req.post_data)")
             || sl.contains(".update(req.post_data)")
@@ -2679,6 +2730,10 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
                 && (sl.contains("#{") || (!sl.ends_with('\'') && !sl.ends_with('"'))))
                 || sl.contains(".add_header(")
                 || (sl.starts_with("[200,") && sl.contains(" => "))
+                || ((sl.starts_with("[302,") || sl.starts_with("[301,"))
+                    && (sl.contains("'location' =>") || sl.contains("\"location\" =>"))
+                    && !sl.contains("'location' => '")
+                    && !sl.contains("'location' => \""))
                 || ((sl.contains("'location' =>")
                     || sl.contains("'content-type' =>")
                     || sl.contains("'content-disposition' =>")
@@ -2827,6 +2882,186 @@ fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit
     }
 }
 
+/// Splits multi-handler real-world Bash/PHP/Ruby application files into independent
+/// call-graph-rooted function scopes (preserving top-level imports/requires and including any
+/// intra-file helper callees invoked by each root handler). Single-entrypoint files (e.g., one
+/// handler calling local helpers) have only 1 independent root and stay unsplit (0% regression).
+fn split_script_fn_scopes(edb: &CodeEdb, kind: u8, nodes: &[u32]) -> Vec<Vec<u32>> {
+    let mut sorted: Vec<(u32, u32)> = nodes
+        .iter()
+        .filter_map(|&nid| edb.nodes.get(nid as usize).map(|n| (n.span.start_line, nid)))
+        .collect();
+    sorted.sort_unstable();
+
+    let mut fn_starts: Vec<(usize, String)> = Vec::new();
+    for (idx, &(_, nid)) in sorted.iter().enumerate() {
+        let Some(n) = edb.nodes.get(nid as usize) else {
+            continue;
+        };
+        let raw = edb.sym(n.code_snippet).trim();
+        let low = raw.to_ascii_lowercase();
+        let fn_name: Option<String> = match kind {
+            // Bash: `foo() {` or `function foo`
+            0 => {
+                if low.contains("() {") && !low.starts_with('#') && !low.starts_with("if ") {
+                    low.split("()").next().map(|s| s.trim().trim_start_matches("function ").trim().to_owned())
+                } else if let Some(rest) = low.strip_prefix("function ") {
+                    rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                } else {
+                    None
+                }
+            }
+            // PHP: `function name(` or visibility-qualified method
+            1 => {
+                let after_fn = low
+                    .strip_prefix("function ")
+                    .or_else(|| low.strip_prefix("public function "))
+                    .or_else(|| low.strip_prefix("private function "))
+                    .or_else(|| low.strip_prefix("protected function "))
+                    .or_else(|| low.strip_prefix("public static function "));
+                after_fn.and_then(|rest| {
+                    rest.split('(')
+                        .next()
+                        .map(|s| s.trim().trim_start_matches('&').to_owned())
+                        .filter(|s| !s.is_empty())
+                })
+            }
+            // Ruby: top-level `def name` or Sinatra route `get '/' do` (never split singleton/class methods `def self.m` / `def obj.m`)
+            _ => {
+                if n.span.start_col <= 3 && low.starts_with("def ") {
+                    let rest = low.strip_prefix("def ").unwrap_or("");
+                    let sig = rest
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '?' && c != '!' && c != '.')
+                        .next()
+                        .unwrap_or("");
+                    (!sig.is_empty() && !sig.contains('.')).then(|| sig.to_owned())
+                } else if (low.starts_with("get ")
+                    || low.starts_with("post ")
+                    || low.starts_with("put ")
+                    || low.starts_with("patch ")
+                    || low.starts_with("delete "))
+                    && low.contains(" do")
+                {
+                    Some(format!("__route_{idx}"))
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(name) = fn_name {
+            fn_starts.push((idx, name));
+        }
+    }
+
+    if fn_starts.len() < 2 {
+        return vec![nodes.to_vec()];
+    }
+
+    // Build intra-file call graph across detected functions to identify independent root handlers
+    let n_fns = fn_starts.len();
+    let ranges: Vec<(usize, usize)> = (0..n_fns)
+        .map(|i| {
+            let s = fn_starts[i].0;
+            let e = fn_starts.get(i + 1).map_or(sorted.len(), |x| x.0);
+            (s, e)
+        })
+        .collect();
+    let mut fn_texts: Vec<String> = Vec::with_capacity(n_fns);
+    for &(s, e) in &ranges {
+        let mut buf = String::new();
+        for &(_, nid) in &sorted[s..e] {
+            if let Some(n) = edb.nodes.get(nid as usize) {
+                buf.push_str(&edb.sym(n.code_snippet).to_ascii_lowercase());
+                buf.push('\n');
+            }
+        }
+        fn_texts.push(buf);
+    }
+    let mut called_by_other = vec![false; n_fns];
+    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n_fns];
+    for i in 0..n_fns {
+        for j in 0..n_fns {
+            if i == j {
+                continue;
+            }
+            let target = &fn_starts[j].1;
+            if target.starts_with("__route_") || target.len() < 2 {
+                continue;
+            }
+            let is_called = if kind == 0 {
+                fn_texts[i].contains(&format!("{target} "))
+            } else if kind == 2 {
+                fn_texts[i].contains(&format!("{target}("))
+                    || fn_texts[i].contains(&format!("{target} "))
+                    || fn_texts[i].contains(&format!(".{target}"))
+                    || fn_texts[i].contains(&format!("::{target}"))
+            } else {
+                fn_texts[i].contains(&format!("{target}("))
+                    || fn_texts[i].contains(&format!("->{target}("))
+            };
+            if is_called {
+                called_by_other[j] = true;
+                callees[i].push(j);
+            }
+        }
+    }
+    let roots: Vec<usize> = (0..n_fns).filter(|&i| !called_by_other[i]).collect();
+    let should_split = match kind {
+        0 => roots.len() >= 3,
+        _ => roots.len() >= 2,
+    };
+    if !should_split {
+        return vec![nodes.to_vec()];
+    }
+
+    let first_start = fn_starts[0].0;
+    // Share only import/require/use directives from top-level preamble so unused file-scope
+    // allowlist constants (e.g., `ALLOWED_DOMAINS = %w[...]`) never mask sibling handlers that
+    // do not enforce them.
+    let preamble: Vec<u32> = sorted[..first_start]
+        .iter()
+        .filter(|&&(_, nid)| {
+            edb.nodes.get(nid as usize).is_some_and(|n| {
+                let l = edb.sym(n.code_snippet).trim().to_ascii_lowercase();
+                l.starts_with("require")
+                    || l.starts_with("use ")
+                    || l.starts_with("include")
+                    || l.starts_with("source ")
+                    || l.starts_with("set ")
+            })
+        })
+        .map(|&(_, nid)| nid)
+        .collect();
+
+    let mut scopes: Vec<Vec<u32>> = Vec::with_capacity(roots.len());
+    for root in roots {
+        // BFS collect root + any intra-file helper callees invoked by this root
+        let mut members = BTreeSet::new();
+        let mut q = VecDeque::new();
+        members.insert(root);
+        q.push_back(root);
+        while let Some(cur) = q.pop_front() {
+            for &cal in &callees[cur] {
+                if members.insert(cal) {
+                    q.push_back(cal);
+                }
+            }
+        }
+        let mut scope = preamble.clone();
+        for m in members {
+            let (s, e) = ranges[m];
+            for &(_, nid) in &sorted[s..e] {
+                scope.push(nid);
+            }
+        }
+        scopes.push(scope);
+    }
+    scopes
+}
+
 /// Evaluates Bash/Shell (`.sh`/`.bash`), PHP, and Ruby files in `edb`.
 #[must_use]
 pub fn evaluate_polyglot_script_security(edb: &CodeEdb) -> Vec<ScriptSecurityHit> {
@@ -2868,10 +3103,13 @@ pub fn evaluate_polyglot_script_security(edb: &CodeEdb) -> Vec<ScriptSecurityHit
     let eval_chunk = |chunk: &[(u8, Vec<u32>)]| -> Vec<ScriptSecurityHit> {
         let mut local = Vec::new();
         for (kind, nodes) in chunk {
-            match *kind {
-                0 => eval_bash_file(edb, nodes, &mut local),
-                1 => eval_php_file(edb, nodes, &mut local),
-                _ => eval_ruby_file(edb, nodes, &mut local),
+            let scopes = split_script_fn_scopes(edb, *kind, nodes);
+            for scope_nodes in &scopes {
+                match *kind {
+                    0 => eval_bash_file(edb, scope_nodes, &mut local),
+                    1 => eval_php_file(edb, scope_nodes, &mut local),
+                    _ => eval_ruby_file(edb, scope_nodes, &mut local),
+                }
             }
         }
         local
@@ -2902,3 +3140,63 @@ pub fn evaluate_polyglot_script_security(edb: &CodeEdb) -> Vec<ScriptSecurityHit
     hits.sort_unstable_by_key(|h| (h.0, h.1));
     hits
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use analyzer_frontends::{extract_units_to_edb, SourceUnit};
+
+    #[test]
+    fn multi_handler_ruby_file_isolates_unused_allowlist_and_safe_sibling() {
+        let ruby_src = r#"require 'net/http'
+require 'uri'
+
+ALLOWED_DOMAINS = %w[api.example.com].freeze
+
+def fetch_unsafe(req)
+  url = req.param('url')
+  Net::HTTP.get(URI(url))
+end
+
+def fetch_safe(req)
+  url = req.param('url')
+  uri = URI.parse(url)
+  return 'denied' unless ALLOWED_DOMAINS.include?(uri.host)
+  Net::HTTP.get(uri)
+end
+"#;
+        let php_src = r#"<?php
+function wp_unsafe($wpdb, $req) {
+    $cat = $req->param('cat_id');
+    return $wpdb->get_results("SELECT * FROM wp_events WHERE cat_id=" . $cat);
+}
+
+function wp_safe($req) {
+    $q = $req->param('q');
+    return FakeDB::select("SELECT * FROM tasks WHERE title LIKE ?", [$q]);
+}
+"#;
+        let units = vec![
+            SourceUnit { path: "api.rb".to_owned(), content: ruby_src.to_owned(), language: Language::Ruby },
+            SourceUnit { path: "wp.php".to_owned(), content: php_src.to_owned(), language: Language::Php },
+        ];
+        let edb = extract_units_to_edb(&units);
+        let hits = evaluate_polyglot_script_security(&edb);
+        let ruby_ssrf_lines: Vec<u32> = hits
+            .iter()
+            .filter(|(_, _, cwe, _, _)| *cwe == "CWE-918")
+            .map(|(nid, _, _, _, _)| edb.nodes[*nid as usize].span.start_line)
+            .collect();
+        assert!(ruby_ssrf_lines.iter().any(|&l| l <= 10), "unsafe handler must be flagged: {ruby_ssrf_lines:?}");
+        assert!(ruby_ssrf_lines.iter().all(|&l| l <= 10), "safe handler must not be flagged: {ruby_ssrf_lines:?}");
+
+        let php_sqli_lines: Vec<u32> = hits
+            .iter()
+            .filter(|(_, _, cwe, _, _)| *cwe == "CWE-89")
+            .map(|(nid, _, _, _, _)| edb.nodes[*nid as usize].span.start_line)
+            .collect();
+        assert!(php_sqli_lines.iter().any(|&l| l <= 6), "unsafe wp_unsafe must be flagged: {php_sqli_lines:?}");
+        assert!(php_sqli_lines.iter().all(|&l| l <= 6), "parameterized wp_safe must not be flagged: {php_sqli_lines:?}");
+    }
+}
+

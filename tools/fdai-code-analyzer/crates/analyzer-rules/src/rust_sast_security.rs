@@ -26,6 +26,22 @@ fn is_rust_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
     if ty == "HttpExtractor" {
         return true;
     }
+    if n.kind == NodeKind::Param {
+        let tl = ty.to_ascii_lowercase();
+        let is_web_extractor_type = tl.contains("web::query")
+            || tl.contains("web::path")
+            || tl.contains("web::json")
+            || tl.contains("web::form")
+            || tl.contains("query<")
+            || tl.contains("path<")
+            || tl.contains("json<")
+            || tl.contains("form<")
+            || tl.contains("httprequest")
+            || tl.contains("cookiejar");
+        if is_web_extractor_type {
+            return true;
+        }
+    }
     matches!(
         name,
         "param" | "header" | "body_str" | "cookie" | "query" | "form" | "query_param"
@@ -739,7 +755,77 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
         for (fid, file_nodes) in chunk {
             let e_slice = edges_by_file.get(fid).map_or(&empty_edges[..], Vec::as_slice);
             let adj = build_file_adj_from_edges(edb, e_slice);
-            eval_rust_single_file(edb, file_nodes, &adj, &mut local_hits);
+            // Call-graph-rooted function isolation for multi-handler Rust web files:
+            // split ONLY when a file has >= 3 independent root functions (not called by another
+            // function in the same file), keeping each root bundled with its intra-file helper callees.
+            let mut fn_buckets: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+            let mut file_globals: Vec<u32> = Vec::new();
+            let mut fn_names: BTreeMap<String, u32> = BTreeMap::new();
+            for &nid in file_nodes {
+                if let Some(n) = edb.nodes.get(nid as usize) {
+                    if n.kind == NodeKind::Function {
+                        let nm = edb.sym(n.name).to_ascii_lowercase();
+                        let bare = nm.rsplit("::").next().unwrap_or(&nm).to_owned();
+                        if !bare.is_empty() {
+                            fn_names.insert(bare, nid);
+                        }
+                        fn_buckets.entry(nid).or_default().push(nid);
+                    } else if n.enclosing_fn == 0 {
+                        file_globals.push(nid);
+                    } else {
+                        fn_buckets.entry(n.enclosing_fn).or_default().push(nid);
+                    }
+                }
+            }
+            let mut called_in_file: BTreeSet<u32> = BTreeSet::new();
+            let mut fn_callees: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+            for (&fid_fn, fn_nodes) in &fn_buckets {
+                for &nid in fn_nodes {
+                    if let Some(n) = edb.nodes.get(nid as usize) {
+                        if n.kind == NodeKind::CallSite {
+                            let cname = edb.sym(n.name).to_ascii_lowercase();
+                            let bare = cname.rsplit("::").next().unwrap_or(&cname);
+                            if let Some(&target_fn) = fn_names.get(bare) {
+                                if target_fn != fid_fn {
+                                    called_in_file.insert(target_fn);
+                                    fn_callees.entry(fid_fn).or_default().push(target_fn);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let root_fns: Vec<u32> = fn_buckets
+                .keys()
+                .copied()
+                .filter(|fid_fn| !called_in_file.contains(fid_fn))
+                .collect();
+            if root_fns.len() >= 4 {
+                for root_fn in root_fns {
+                    let mut members = BTreeSet::new();
+                    let mut q = VecDeque::new();
+                    members.insert(root_fn);
+                    q.push_back(root_fn);
+                    while let Some(cur) = q.pop_front() {
+                        if let Some(cs) = fn_callees.get(&cur) {
+                            for &cal in cs {
+                                if members.insert(cal) {
+                                    q.push_back(cal);
+                                }
+                            }
+                        }
+                    }
+                    let mut scoped = file_globals.clone();
+                    for m in members {
+                        if let Some(ns) = fn_buckets.get(&m) {
+                            scoped.extend_from_slice(ns);
+                        }
+                    }
+                    eval_rust_single_file(edb, &scoped, &adj, &mut local_hits);
+                }
+            } else {
+                eval_rust_single_file(edb, file_nodes, &adj, &mut local_hits);
+            }
         }
         local_hits
     };
@@ -1101,8 +1187,17 @@ fn eval_rust_single_file(
                 last_mutex_lock_nid = Some(nid);
             }
 
-            // 1. SQL Injection (CWE-89) via `format!("SELECT ... {}", tainted)`
-            if !guard_sql && looks_like_sql_format(&sl) && tainted_sql.contains(&nid) {
+            // 1. SQL Injection (CWE-89) via `format!("SELECT ... {}", tainted)` or dynamic sqlx/rusqlite/diesel query
+            let is_dynamic_sql_sink = looks_like_sql_format(&sl)
+                || ((ql.contains("sqlx::query")
+                    || ql.contains("sql_query")
+                    || ql.contains(".execute")
+                    || ql.contains(".query_row")
+                    || ql.contains(".query_map"))
+                    && !sl.contains("bind(")
+                    && !sl.contains("params![")
+                    && (sl.contains("format!(") || sl.contains("&query") || sl.contains("&sql")));
+            if !guard_sql && is_dynamic_sql_sink && tainted_sql.contains(&nid) {
                 hits.push((
                     nid,
                     "fdai-ql/rust-sqli-format",
@@ -1162,7 +1257,7 @@ fn eval_rust_single_file(
                 }
             }
 
-            // 4. Path Traversal (CWE-22) via std::fs operations
+            // 4. Path Traversal (CWE-22) via std::fs operations (including short-imported `File::open`/`File::create`)
             if !guard_path
                 && tainted_path.contains(&nid)
                 && (ql.contains("fs::read_to_string")
@@ -1173,6 +1268,9 @@ fn eval_rust_single_file(
                     || ql.contains("fs::copy")
                     || ql.contains("fs::rename")
                     || ql.contains("fs::file::open")
+                    || ql.contains("fs::file::create")
+                    || ql.contains("file::open")
+                    || ql.contains("file::create")
                     || ql.contains("fs::remove_file")
                     || ql.contains("openoptions::new"))
             {

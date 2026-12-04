@@ -21,6 +21,28 @@ fn is_go_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
     let sn = edb.sym(n.code_snippet);
     let sl = sn.to_ascii_lowercase();
     let ql = edb.sym(n.qual_name).to_ascii_lowercase();
+    let ty = edb.sym(n.type_name).to_ascii_lowercase();
+    // gRPC protobuf request struct parameters (`req *SearchUsersRequest`, `req *GetUserRequest`)
+    if n.kind == NodeKind::Param
+        && ty.contains("request")
+        && !ty.contains("http.request")
+        && !ty.contains("responsewriter")
+    {
+        return true;
+    }
+    if n.kind == NodeKind::FieldAccess
+        && sl.starts_with("req.")
+        && !sl.starts_with("req.context")
+        && edb
+            .nodes
+            .get(n.enclosing_fn as usize)
+            .is_some_and(|fn_n| {
+                let fs = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+                fs.contains("context.context") && fs.contains("request)")
+            })
+    {
+        return true;
+    }
     sl.contains("r.url.query().get(")
         || sl.contains("r.url.path")
         || sl.contains("r.url.rawquery")
@@ -44,18 +66,25 @@ fn is_go_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
         || sl.contains("ctx.formvalue(")
         || sl.contains("chi.urlparam(")
         || sl.contains("c.query(")
+        || sl.contains("c.defaultquery(")
         || sl.contains("c.param(")
         || sl.contains("c.params(")
         || sl.contains("c.body()")
         || sl.contains("c.formvalue(")
         || sl.contains("c.postform(")
+        || sl.contains("c.shouldbind")
+        || sl.contains("c.bind(")
+        || sl.contains("c.bindjson(")
         || sl.contains("c.getheader(")
         || sl.contains("c.getstring(")
+        || sl.contains("c.input().query(")
         || sl.contains("c.ctx.input.param(")
         || sl.contains("c.ctx.input.query(")
+        || sl.contains("c.ctx.input.requestbody")
         || sl.contains("mux.vars(")
         || ql.contains("c.query")
         || ql.contains("c.param")
+        || ql.contains("c.getstring")
 }
 
 fn go_node_sanitizes_domain(edb: &CodeEdb, node_id: u32, domain: &str) -> bool {
@@ -499,7 +528,30 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
         for (fid, file_nodes) in chunk {
             let e_slice = edges_by_file.get(fid).map_or(&empty_edges[..], Vec::as_slice);
             let adj = build_go_adj_from_edge_indices(edb, file_nodes, e_slice);
-            eval_go_single_file(edb, file_nodes, &adj, &pkg_summaries, &mut local_hits);
+            // Function-scoped Pearl barrier isolation for multi-handler Go controllers/services (>= 4 functions)
+            let mut fn_buckets: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+            let mut file_globals: Vec<u32> = Vec::new();
+            for &nid in file_nodes {
+                if let Some(n) = edb.nodes.get(nid as usize) {
+                    if n.kind == NodeKind::Function {
+                        fn_buckets.entry(nid).or_default().push(nid);
+                    } else if n.enclosing_fn == 0 {
+                        file_globals.push(nid);
+                    } else {
+                        fn_buckets.entry(n.enclosing_fn).or_default().push(nid);
+                    }
+                }
+            }
+            if fn_buckets.len() >= 4 {
+                for fn_nodes in fn_buckets.into_values() {
+                    let mut scoped = Vec::with_capacity(file_globals.len() + fn_nodes.len());
+                    scoped.extend_from_slice(&file_globals);
+                    scoped.extend_from_slice(&fn_nodes);
+                    eval_go_single_file(edb, &scoped, &adj, &pkg_summaries, &mut local_hits);
+                }
+            } else {
+                eval_go_single_file(edb, file_nodes, &adj, &pkg_summaries, &mut local_hits);
+            }
         }
         local_hits
     };
@@ -1156,6 +1208,8 @@ fn eval_go_single_file(
             //    (NEVER match `r.URL.Query()` or `ctx.QueryParam()` — check exact `.query` / `tx.query`!)
             let is_db_sql_call = !ql.contains("url.query")
                 && !ql.contains("queryparam")
+                && !ql.contains("c.query")
+                && !ql.contains("input.query")
                 && (ql.contains("db.query")
                     || ql.contains("db.exec")
                     || ql == "tx.query"
@@ -1167,7 +1221,13 @@ fn eval_go_single_file(
                     || ql.ends_with(".querycontext")
                     || ql.ends_with(".execcontext")
                     || ql.ends_with(".queryrow")
-                    || ql.ends_with(".queryrowcontext"));
+                    || ql.ends_with(".queryrowcontext")
+                    || sl.contains(".db.query(")
+                    || sl.contains(".db.queryrow(")
+                    || sl.contains(".db.querycontext(")
+                    || sl.contains(".db.queryrowcontext(")
+                    || sl.contains(".db.exec(")
+                    || sl.contains(".db.execcontext("));
             if !g_sql
                 && !has_db_prepare_param
                 && !has_switch_const_sql_param
