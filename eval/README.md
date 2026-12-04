@@ -85,3 +85,10 @@ Run the Pure-Rust Autonomous Operations Security & Chaos Scorecard (`xpia-redtea
 ```bash
 bash scripts/security/run-phase2-scorecard.sh
 ```
+
+Run the unified reproducible scorecard across operational security/chaos (205 scenarios),
+code-security unseen-generalization, and AST mutation zero-overfitting holdouts:
+
+```bash
+bash scripts/security/run-full-scorecard.sh
+```
