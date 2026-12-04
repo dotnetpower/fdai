@@ -553,16 +553,45 @@ pub fn promote_single_step_finding_with_hot_causality(
         }
     }
 
-    // 3b. HOT ToT Sweep 5: JS/TS Exported Module API & Payload Root Bridge
+    // 3b. HOT ToT Sweep 5: Bounded File-Indexed JS/TS Exported Module API & Payload Root Bridge
     if sink_node.language == analyzer_edb::Language::TypeScript {
-        if let Some((js_src, _hops)) =
-            crate::hot_causal_js_export::run_js_export_tot_sweep5(edb, sink_nid, &f.cwe_id)
-        {
+        let mut nodes_by_file: Vec<u32> = Vec::with_capacity(
+            crate::hot_causal_js_export::MAX_JS_EXPORT_SCAN.min(edb.nodes.len()),
+        );
+        let lo = sink_nid.saturating_sub(crate::hot_causal_js_export::MAX_JS_EXPORT_SCAN as u32);
+        let hi = sink_nid
+            .saturating_add(crate::hot_causal_js_export::MAX_JS_EXPORT_SCAN as u32)
+            .min(edb.nodes.len().saturating_sub(1) as u32);
+        for cand_id in lo..=hi {
+            if let Some(cn) = edb.nodes.get(cand_id as usize) {
+                if cn.span.file_id == sink_node.span.file_id {
+                    nodes_by_file.push(cand_id);
+                }
+            }
+        }
+        let (js_hit, js_barrier_blocked) = crate::hot_causal_js_export::run_js_export_tot_sweep5(
+            edb,
+            sink_nid,
+            &f.cwe_id,
+            &nodes_by_file,
+        );
+        if js_barrier_blocked && !specialized {
+            receipt.decision = SingleStepCausalDecision::CounterfactualVeto;
+            receipt.veto_reason = "hot_js_export_dominating_barrier";
+            receipt.sweep = Some(sweep);
+            return receipt;
+        }
+        if let Some((js_src, _hops)) = js_hit {
             let promoted = build_steps_from_witness(edb, &[js_src, sink_nid], &f.steps[0]);
             if promoted.len() >= 2 {
                 f.steps = promoted;
                 receipt.decision = SingleStepCausalDecision::PromotedWitness;
-                receipt.sweep = Some(sweep);
+                let mut clean_sweep = sweep;
+                if !clean_sweep.causal_pn.is_finite() {
+                    clean_sweep.causal_pn = 0.0;
+                }
+                clean_sweep.causal_pn = clean_sweep.causal_pn.clamp(0.0, 1.0);
+                receipt.sweep = Some(clean_sweep);
                 return receipt;
             }
         }

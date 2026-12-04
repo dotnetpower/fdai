@@ -6,6 +6,11 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+const MAX_CUT_EXPLORED: usize = 128;
+const MAX_PATH_VISITS: usize = 96;
+const MAX_PATH_DEPTH: usize = 10;
+const MAX_WITNESS_CHAIN: usize = 64;
+
 #[inline]
 #[must_use]
 pub fn is_trackable_file_path(path: &str) -> bool {
@@ -35,7 +40,7 @@ pub fn verify_chokepoint_cut_dominance(
             return false;
         }
         explored += 1;
-        if explored > 128 {
+        if explored > MAX_CUT_EXPLORED {
             return false;
         }
         let nbrs = edb.dfg_fwd_csr.neighbors(u);
@@ -79,7 +84,7 @@ pub fn count_distinct_causal_paths(
     let mut visits = 0usize;
     while let Some((u, depth, is_blk)) = q.pop_front() {
         visits += 1;
-        if visits > 96 || depth > 10 {
+        if visits > MAX_PATH_VISITS || depth > MAX_PATH_DEPTH {
             continue;
         }
         if u == dst_id {
@@ -117,8 +122,9 @@ pub fn synthesize_cross_file_witness(
     if caller_witness.len() < 2 {
         return None;
     }
-    let mut chain: Vec<u32> = Vec::with_capacity(caller_witness.len() + 2);
-    for &nid in caller_witness {
+    let cap = caller_witness.len().min(MAX_WITNESS_CHAIN);
+    let mut chain: Vec<u32> = Vec::with_capacity(cap + 2);
+    for &nid in caller_witness.iter().take(MAX_WITNESS_CHAIN) {
         if edb.nodes.get(nid as usize).is_some() && !chain.contains(&nid) {
             chain.push(nid);
         }

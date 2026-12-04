@@ -104,9 +104,14 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
     }
 
     for (_dir, group) in by_dir {
+        const MAX_CHAIN_COMBINED_BYTES: usize = 512 * 1024;
         // Multi-file Python Flask/web app gate: 2..=8 sibling `.py` files with Flask app entrypoints
         // (completely skips single-file benchmark dirs like OWASP BenchmarkPython with 1,230 files!).
         if !(2..=8).contains(&group.len()) {
+            continue;
+        }
+        let total_bytes: usize = group.iter().map(|u| u.content.len()).sum();
+        if total_bytes > MAX_CHAIN_COMBINED_BYTES {
             continue;
         }
         let mut combined = String::new();

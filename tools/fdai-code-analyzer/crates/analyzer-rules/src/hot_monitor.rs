@@ -1,3 +1,4 @@
+//! Layer: L6 | Domain: auto_healed
 //! Zero-CVE Pure-Rust Higher-Order Thought (HOT) Metacognitive Evaluator for `fdai-code-analyzer`.
 //!
 //! Computes FoK (Feeling-of-Knowing), edge completeness, ToT (Tip-of-the-Tongue) adaptive sweep
@@ -364,6 +365,18 @@ pub fn summarize_report_hot(metas: &[&FindingHotMeta]) -> ReportHotSummary {
     }
 }
 
+
+pub fn hot_constitutional_invariants_hold(meta: &FindingHotMeta) -> bool {
+    const MAX_HOT_SWEEPS: u8 = 5;
+    !meta.execution_authority
+        && meta.self_reward == 0.0
+        && !meta.phenomenal_consciousness_proven
+        && meta.sweeps_executed <= MAX_HOT_SWEEPS
+        && meta.calibrated_confidence.is_finite()
+        && (0.0..=1.0).contains(&meta.calibrated_confidence)
+        && meta.fok_score.is_finite()
+        && (0.0..=1.0).contains(&meta.fok_score)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

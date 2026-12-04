@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 const MANIFEST_FILENAME: &str = "edb-incremental-manifest.v1.json";
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB bounded manifest cap (RT-ML-18)
+const MAX_INCREMENTAL_FILES: usize = 250_000; // Anti-OOM manifest entry cap (CA-RT-27)
 const CACHE_ENGINE_SALT: &str = "fdai-analyzer-v7-core2";
 
 fn salted_unit_digest(path: &str, content: &str) -> String {
@@ -68,7 +69,7 @@ pub fn load_or_update_incremental_cache(
     let mut cache_misses = 0_usize;
     let mut saved_bytes = 0_usize;
 
-    for u in units {
+    for u in units.iter().take(MAX_INCREMENTAL_FILES) {
         let dig = salted_unit_digest(&u.path, &u.content);
         if prev.file_digests.get(&u.path).is_some_and(|p| p == &dig) {
             cache_hits += 1;
@@ -81,6 +82,11 @@ pub fn load_or_update_incremental_cache(
 
     let is_sym_dir = fs::symlink_metadata(cache_dir).is_ok_and(|m| m.file_type().is_symlink());
     if !is_sym_dir && fs::create_dir_all(cache_dir).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(cache_dir, fs::Permissions::from_mode(0o700));
+        }
         let is_sym_file =
             fs::symlink_metadata(&manifest_path).is_ok_and(|m| m.file_type().is_symlink());
         if !is_sym_file {
@@ -89,7 +95,18 @@ pub fn load_or_update_incremental_cache(
                 file_digests: next_digests,
             };
             if let Ok(bytes) = serde_json::to_vec_pretty(&next_manifest) {
-                let _ = fs::write(&manifest_path, bytes);
+                let tmp_path = cache_dir.join(format!(
+                    ".{MANIFEST_FILENAME}.{}.tmp",
+                    std::process::id()
+                ));
+                let is_sym_tmp =
+                    fs::symlink_metadata(&tmp_path).is_ok_and(|m| m.file_type().is_symlink());
+                if !is_sym_tmp
+                    && fs::write(&tmp_path, bytes).is_ok()
+                    && fs::rename(&tmp_path, &manifest_path).is_err()
+                {
+                    let _ = fs::remove_file(&tmp_path);
+                }
             }
         }
     }

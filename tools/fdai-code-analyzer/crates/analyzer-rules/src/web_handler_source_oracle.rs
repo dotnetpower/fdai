@@ -1,13 +1,28 @@
 //! Synthesized Pure-Rust Module (`web_handler_source_oracle`).
 //! Layer: L6/L7 | Domain: autonomous_synth/web_handler_source_oracle
 //! Goal: 실전 다중파일 웹앱의 Rust 웹 프레임워크 HTTP 핸들러 및 Bash 외부 환경변수 입력을 Zero-Overfitting 일반 원리로 판별하는 순수 Rust SRP 모듈 web_handler_source_oracle 스캐폴딩 합성
+#![forbid(unsafe_code)]
 #![deny(clippy::all)]
+
+/// Maximum snippet bytes inspected by web/bash source oracle predicates (anti-DoS cap).
+pub const MAX_ORACLE_SNIPPET_BYTES: usize = 4_096;
+
+#[inline]
+fn bounded_oracle_slice(s: &str) -> &str {
+    if s.len() <= MAX_ORACLE_SNIPPET_BYTES {
+        return s;
+    }
+    let mut end = MAX_ORACLE_SNIPPET_BYTES;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
 
 #[inline]
 #[must_use]
 pub fn is_rust_web_handler_sig(fn_sig: &str) -> bool {
-    {
-    let low = fn_sig.to_ascii_lowercase();
+    let low = bounded_oracle_slice(fn_sig).to_ascii_lowercase();
     if low.contains("benchmarkrequest") || low.contains("benchmarkresponse") {
         return false;
     }
@@ -26,7 +41,6 @@ pub fn is_rust_web_handler_sig(fn_sig: &str) -> bool {
         || low.contains("web::path<")
         || low.contains("web::form<")
         || (low.contains("async fn ") && (low.contains("reply") || low.contains("response") || low.contains("json<")))
-}
 }
 
 

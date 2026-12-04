@@ -400,7 +400,11 @@ impl<'a> Cursor<'a> {
     }
 
     fn read_str(&mut self) -> Option<&'a str> {
+        const MAX_READ_STR_BYTES: usize = 1024 * 1024;
         let len = self.read_u32()? as usize;
+        if len > MAX_READ_STR_BYTES {
+            return None;
+        }
         let end = self.pos.checked_add(len)?;
         let slice = self.data.get(self.pos..end)?;
         self.pos = end;

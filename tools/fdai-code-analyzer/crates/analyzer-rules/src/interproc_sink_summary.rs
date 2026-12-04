@@ -457,8 +457,9 @@ pub fn compute_interproc_sink_summaries(
     // Also collect any `NodeKind::Param` nodes indexed by `enclosing_fn` in case a frontend
     // populated `node.enclosing_fn` without listing them in `FunctionMeta::param_node_ids`.
     // Note: `fn_node_id` can legitimately be `0` in minimal synthetic EDBs!
+    const MAX_INTERPROC_SCAN_NODES: usize = 500_000;
     let known_fns: BTreeSet<u32> = fn_params.keys().copied().collect();
-    for n in &edb.nodes {
+    for n in edb.nodes.iter().take(MAX_INTERPROC_SCAN_NODES) {
         if n.kind == NodeKind::Param && (n.enclosing_fn != 0 || known_fns.contains(&0)) {
             fn_params.entry(n.enclosing_fn).or_default().insert(n.id);
         }
@@ -466,7 +467,7 @@ pub fn compute_interproc_sink_summaries(
 
     // Group call-sites and structural sink candidates by enclosing function.
     let mut calls_by_fn: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for n in &edb.nodes {
+    for n in edb.nodes.iter().take(MAX_INTERPROC_SCAN_NODES) {
         if matches!(n.kind, NodeKind::CallSite | NodeKind::Expr)
             && (n.enclosing_fn != 0 || known_fns.contains(&0))
         {

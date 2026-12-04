@@ -1,3 +1,4 @@
+//! Layer: L6 | Domain: auto_healed
 //! CycloneDX 1.5 SBOM Generator & License Policy Evaluator (`sbom.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -119,8 +120,9 @@ pub fn build_sbom_components(
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut out: Vec<SbomComponent> = Vec::new();
 
-    for dep in deps {
-        if !seen.insert(dep.purl.clone()) {
+    for dep in deps.iter().take(MAX_SBOM_COMPONENTS) {
+        let clean_purl = sanitize_sbom_text(&dep.purl);
+        if !seen.insert(clean_purl.clone()) {
             continue;
         }
         let vuln_ids = vulns_by_purl.get(&dep.purl).cloned().unwrap_or_default();
@@ -132,17 +134,17 @@ pub fn build_sbom_components(
         let forbidden = is_license_forbidden(&dep.license_spdx, forbidden_licenses);
         let license_category = classify_license_category(&dep.license_spdx).to_string();
         out.push(SbomComponent {
-            purl: dep.purl.clone(),
-            name: dep.name.clone(),
-            version: dep.version.clone(),
+            purl: clean_purl,
+            name: sanitize_sbom_text(&dep.name),
+            version: sanitize_sbom_text(&dep.version),
             ecosystem: dep.ecosystem.display_label().to_string(),
-            license_spdx: dep.license_spdx.clone(),
+            license_spdx: sanitize_sbom_text(&dep.license_spdx),
             license_category,
             license_forbidden: forbidden,
             direct: dep.direct,
             vex_status,
             vulnerability_ids: vuln_ids,
-            lockfile_path: dep.lockfile_path.clone(),
+            lockfile_path: sanitize_sbom_text(&dep.lockfile_path),
         });
     }
 
@@ -617,6 +619,15 @@ pub fn validate_openvex_compliance(doc: &Value) -> Value {
     })
 }
 
+
+pub const MAX_SBOM_COMPONENTS: usize = 50_000;
+
+pub fn sanitize_sbom_text(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control() || *c == ' ')
+        .take(512)
+        .collect()
+}
 #[cfg(test)]
 mod tests {
     use super::*;

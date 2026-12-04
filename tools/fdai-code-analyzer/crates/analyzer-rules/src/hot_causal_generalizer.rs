@@ -1,3 +1,4 @@
+//! Layer: L6 | Domain: auto_healed
 //! Active Higher-Order Thought (HOT) × Pearl Causality Zero-Shot Generalizer (`hot_causal_generalizer.rs`).
 //!
 //! Bridges the gap between first-order rule catalogs and unseen benchmarks / novel custom frameworks:
@@ -282,9 +283,13 @@ pub fn is_universal_untrusted_root(edb: &CodeEdb, node: &analyzer_edb::EdbNode) 
     if node.kind == NodeKind::Literal {
         return false;
     }
+    let raw_snip = edb.sym(node.code_snippet);
+    if is_comment_only_snippet(raw_snip) {
+        return false;
+    }
     let name_low = edb.sym(node.name).to_ascii_lowercase();
     let ql = edb.sym(node.qual_name).to_ascii_lowercase();
-    let sl = edb.sym(node.code_snippet).to_ascii_lowercase();
+    let sl = raw_snip.to_ascii_lowercase();
 
     // Never treat response handles or constant literals as untrusted roots
     if matches!(name_low.as_str(), "res" | "resp" | "response" | "w" | "writer" | "out" | "self" | "this") {
@@ -763,10 +768,11 @@ pub fn discover_hot_causal_unseen_findings(
             }
         }
     }
+    const MAX_GENERALIZER_SINKS: usize = 250_000;
     let nodes_by_fn = crate::hot_causal_promoter::build_nodes_by_enclosing_fn(edb);
     let nodes_by_file = crate::hot_causal_state_bridge::build_nodes_by_file(edb);
 
-    for node in &edb.nodes {
+    for node in edb.nodes.iter().take(MAX_GENERALIZER_SINKS) {
         let mut matched_wrapper: Option<crate::interproc_sink_summary::FunctionSinkSummary> = None;
         let pillar = if node.kind == NodeKind::CallSite {
             let name = edb.sym(node.name);
@@ -887,7 +893,12 @@ pub fn discover_hot_causal_unseen_findings(
                 }
             }
         }
-        if sweep.verdict != "verified_causal" || sweep.causal_pn < 0.99 || sweep.witness_path.len() < 2 {
+        let clean_pn = if sweep.causal_pn.is_finite() {
+            sweep.causal_pn.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if sweep.verdict != "verified_causal" || clean_pn < 0.99 || sweep.witness_path.len() < 2 {
             continue;
         }
         // Cross-file 3-Hop+ witness synthesis when an internal wrapper summary links caller -> wrapper -> sink
@@ -1006,6 +1017,15 @@ pub fn append_hot_causal_unseen_findings(
     }
 }
 
+
+pub fn is_comment_only_snippet(snippet: &str) -> bool {
+    let t = snippet.trim_start();
+    t.starts_with("//")
+        || t.starts_with("/*")
+        || t.starts_with("* ")
+        || t.starts_with("# ")
+        || t.starts_with("-- ")
+}
 #[cfg(test)]
 mod tests {
     use super::*;

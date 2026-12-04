@@ -607,6 +607,11 @@ pub fn generate_verified_autofixes(root: &Path, apply_changes: bool) -> AutoFixR
 }
 
 /// Scans `root` with optional `--exclude-tests` filtering, verifies every patch with path-aware
+/// Maximum files patched in a single AutoFix invocation (CA-RT-34 anti-DoS cap).
+pub const MAX_AUTOFIX_FILES: usize = 500;
+/// Maximum single-file byte size eligible for AutoFix mutation (CA-RT-34 anti-OOM cap).
+pub const MAX_AUTOFIX_FILE_BYTES: usize = 4 * 1024 * 1024;
+
 /// AST re-parse + Alias/Async re-scan elimination + zero new errors (`no_new_errors`), and
 /// atomically writes confined non-symlink patches when `apply_changes == true`.
 #[must_use]
@@ -641,12 +646,18 @@ pub fn generate_verified_autofixes_with_options(
         std::collections::BTreeSet::new();
 
     for finding in &report.findings {
+        if applied_per_file.len() >= MAX_AUTOFIX_FILES && !applied_per_file.contains_key(&finding.file) {
+            continue;
+        }
         if !seen_file_line.insert((finding.file.clone(), finding.line)) {
             continue;
         }
         let Some(unit) = unit_by_path.get(finding.file.as_str()) else {
             continue;
         };
+        if unit.content.len() > MAX_AUTOFIX_FILE_BYTES {
+            continue;
+        }
         let current_content = applied_per_file
             .get(&finding.file)
             .cloned()
