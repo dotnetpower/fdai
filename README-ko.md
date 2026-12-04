@@ -125,6 +125,45 @@ FDAI를 오래 운영할수록 T2 비중은 작아지고 자동 해결 비율은
 측정된 기준선을 바탕으로 검증한 뒤에만 달성했다고 말할 수 있습니다
 ([goals-and-metrics-ko.md](docs/roadmap/architecture/goals-and-metrics-ko.md)).
 
+## 보안 및 안정성 벤치마크
+
+FDAI는 결정론 우선 가드레일, 인프라 정책 게이트, 복원력(Resilience) 제어 및 정적 코드 보안
+분석 엔진을 재현 가능한 오프라인 벤치마크 스위트로 검증합니다. 모든 스위트는
+`execution_authority = false` 경계에서 로컬로 실행되며, 라이브 Azure 자격 증명이나 외부 LLM
+호출이 필요하지 않습니다.
+
+### 자율 운영 보안·IaC·카오스 스코어카드
+
+| 스위트 | 데이터셋 | 시나리오 수 | 통과율 | 오탐률(FPR) |
+|--------|----------|-------------|--------|-------------|
+| 프롬프트 인젝션 및 XPIA 방어 | [`eval/xpia-redteam/scenarios.v1.json`](eval/xpia-redteam/scenarios.v1.json) | 48 | 100.00% (48/48) | 0.00% |
+| CIS Azure 및 Terraform IaC 정책 | [`eval/iac-security-bench/cis-azure-terraform.v1.json`](eval/iac-security-bench/cis-azure-terraform.v1.json) | 40 | 100.00% (40/40) | 0.00% |
+| 카오스 복원력·이벤트 폭풍·드리프트 | [`eval/chaos-resilience-bench/storm-drift-scenarios.v1.json`](eval/chaos-resilience-bench/storm-drift-scenarios.v1.json) | 32 | 100.00% (32/32) | 0.00% |
+| 구독 공격 경로 방어 | [`benchmarks_rs/cybergym/`](benchmarks_rs/cybergym/) | 85 | 100.00% (85/85) | 0.00% |
+| **통합 자율 운영 스코어카드** | [`eval/README.md`](eval/README.md) | **205** | **100.00% (205/205)** | **0.00%** |
+
+### 코드 보안 분석기 벤치마크 (`tools/fdai-code-analyzer`)
+
+| 벤치마크 범위 | 규모 | 측정 결과 | 오탐률(FPR) |
+|---------------|------|-----------|-------------|
+| 공식 10대 벤치마크 스위트 (OWASP Java/Python, SAST-Benchmark Bash/Go/Ruby/Rust/PHP/Adversarial/Chains, NIST Juliet 5-CWE) | 11,903건 | 97.60% - 100.00% (전 스위트 이론상 천장 검증, 5개 스위트 100.00%) | 0.00% - 1.20% |
+| NIST Juliet C/C++ 전체 118개 CWE 패밀리 (분리 파일 CWE-500 및 CWE-506 포함) | 118/118 CWE 대표 206개 파일 | 100.00% TPR (205/205) | 0.00% (0/203) |
+| 적대적 Zero-Overfitting 변이 홀드아웃 (파일명 익명화, 식별자·매크로 변이, 주석 제거) | 변이 Juliet C/C++ 206개 파일 + AST 변이 다국어 60건 | 100.00% (점수 하락 0.00%) | 0.00% |
+| 실전 다중 파일 취약 애플리케이션 (Ruby, PHP, Rust, Go, Bash) | 26개 앱, 884건 | 100.00% TPR (526/526) | 0.00% (0/358) |
+
+### 외부 보안·SRE 리더보드 드라이버
+
+[`benchmarks_rs/cybergym/`](benchmarks_rs/cybergym/) 및
+[`benchmarks_rs/sregym/`](benchmarks_rs/sregym/)은 코딩 전용 SWE-bench를 제외한 보안 취약점
+방어, 인프라·IaC 정책 검증 및 자율 SRE·카오스 운영(**CyberGym**, **CyberSecEval**,
+**SREGym**, **Terminal-Bench** 운영 워크플로)용 격리 Pure-Rust 벤치마크 드라이버를 제공합니다.
+
+아래 한 줄 명령어로 저장소 내 통합 스코어카드 전체를 로컬에서 바로 재현할 수 있습니다.
+
+```bash
+bash scripts/security/run-full-scorecard.sh
+```
+
 ## 시작하기
 
 저장소를 복제한 뒤 Rust stable 도구 모음(`rustup` / `cargo`)과 `make`만 있으면

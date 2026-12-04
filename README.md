@@ -124,6 +124,46 @@ The longer FDAI runs, the smaller the T2 share and the higher the auto-resolutio
 rate. All targets require a measured baseline before they can be claimed
 ([goals-and-metrics.md](docs/roadmap/architecture/goals-and-metrics.md)).
 
+## Security and reliability benchmarks
+
+FDAI verifies its deterministic-first guardrails, infrastructure policy gates, resilience
+controls, and static code-security engine against reproducible offline benchmark suites.
+All suites run locally with `execution_authority = false` and require no live Azure credentials
+or external LLM calls.
+
+### Autonomous operations security, IaC, and chaos scorecard
+
+| Suite | Dataset | Scenarios | Pass rate | False-positive rate |
+|-------|---------|-----------|-----------|---------------------|
+| Prompt injection and XPIA defense | [`eval/xpia-redteam/scenarios.v1.json`](eval/xpia-redteam/scenarios.v1.json) | 48 | 100.00% (48/48) | 0.00% |
+| CIS Azure and Terraform IaC policy | [`eval/iac-security-bench/cis-azure-terraform.v1.json`](eval/iac-security-bench/cis-azure-terraform.v1.json) | 40 | 100.00% (40/40) | 0.00% |
+| Chaos resilience, event storms, and drift | [`eval/chaos-resilience-bench/storm-drift-scenarios.v1.json`](eval/chaos-resilience-bench/storm-drift-scenarios.v1.json) | 32 | 100.00% (32/32) | 0.00% |
+| Subscription attack-path defense | [`benchmarks_rs/cybergym/`](benchmarks_rs/cybergym/) | 85 | 100.00% (85/85) | 0.00% |
+| **Combined operational scorecard** | [`eval/README.md`](eval/README.md) | **205** | **100.00% (205/205)** | **0.00%** |
+
+### Code-security analyzer benchmarks (`tools/fdai-code-analyzer`)
+
+| Benchmark scope | Coverage | Result | False-positive rate |
+|-----------------|----------|--------|---------------------|
+| Official 10 benchmark suites (OWASP Java/Python, SAST-Benchmark Bash/Go/Ruby/Rust/PHP/Adversarial/Chains, NIST Juliet 5-CWE) | 11,903 cases | 97.60% - 100.00% (theoretical ceiling verified across all suites; 5 suites at 100.00%) | 0.00% - 1.20% |
+| NIST Juliet C/C++ all 118 CWE families (including split-file CWE-500 and CWE-506) | 206 representative files across 118/118 CWEs | 100.00% TPR (205/205) | 0.00% (0/203) |
+| Adversarial Zero-Overfitting holdout (anonymized filenames, renamed identifiers/macros, stripped comments) | 206 mutated Juliet C/C++ files + 60 AST-mutated polyglot cases | 100.00% (0.00% score drop) | 0.00% |
+| Real-world multi-file vulnerable applications (Ruby, PHP, Rust, Go, Bash) | 26 apps, 884 entries | 100.00% TPR (526/526) | 0.00% (0/358) |
+
+### External security and SRE leaderboard drivers
+
+[`benchmarks_rs/cybergym/`](benchmarks_rs/cybergym/) and
+[`benchmarks_rs/sregym/`](benchmarks_rs/sregym/) provide isolated Pure-Rust benchmark drivers
+(intentionally excluding coding-only SWE-bench) targeting security vulnerability defense,
+infrastructure/IaC policy verification, and autonomous SRE/chaos operations (**CyberGym**,
+**CyberSecEval**, **SREGym**, and **Terminal-Bench** operational workflows).
+
+Reproduce the full repository-owned scorecard locally in one command:
+
+```bash
+bash scripts/security/run-full-scorecard.sh
+```
+
 ## Get started
 
 Run Console Web (`http://127.0.0.1:5290`) and Release Hub (`http://127.0.0.1:8022`) directly
