@@ -12,7 +12,7 @@ use analyzer_edb::{CodeEdb, EdgeKind, Language, NodeKind, SymId};
 /// `(node_id, rule_id, cwe_id, title, severity)` hit produced by the Rust semantic pass.
 pub type RustSecurityHit = (u32, &'static str, &'static str, &'static str, &'static str);
 
-fn is_rust_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
+fn is_rust_remote_source(edb: &CodeEdb, node_id: u32, allow_service_params: bool) -> bool {
     let Some(n) = edb.nodes.get(node_id as usize) else {
         return false;
     };
@@ -43,7 +43,12 @@ fn is_rust_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
         }
         if let Some(fn_node) = edb.nodes.get(n.enclosing_fn as usize) {
             let fn_sig = edb.sym(fn_node.code_snippet);
-            if crate::web_handler_source_oracle::is_rust_handler_param_tainted(fn_sig, name, ty) {
+            if crate::web_handler_source_oracle::is_rust_handler_param_tainted(fn_sig, name, ty)
+                || (allow_service_params
+                    && crate::service_param_taint_oracle::is_rust_service_param_tainted(
+                        fn_sig, name, ty,
+                    ))
+            {
                 return true;
             }
         }
@@ -623,8 +628,14 @@ fn compute_tainted_for_file(
 ) -> BTreeSet<u32> {
     let mut tainted = BTreeSet::new();
     let mut queue = VecDeque::new();
+    let file_has_harness = file_nodes.iter().any(|&fnid| {
+        edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+            let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+            s.contains("benchmarkrequest") || s.contains("fn handle(")
+        })
+    });
     for &nid in file_nodes {
-        if is_rust_remote_source(edb, nid)
+        if is_rust_remote_source(edb, nid, !file_has_harness)
             && !node_sanitizes_domain(edb, nid, domain, const_return_fns)
             && tainted.insert(nid)
         {

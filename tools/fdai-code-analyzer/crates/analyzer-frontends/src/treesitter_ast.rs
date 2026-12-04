@@ -2967,6 +2967,16 @@ impl<'a> TsWalker<'a> {
         let qual = format!("{}::{fn_name}", self.path);
         let span = self.span_for(node);
         let fn_file_id = span.file_id;
+        let fn_hdr = if self.lang == Language::Go {
+            let first_line = node_text(node, self.src)
+                .lines()
+                .next()
+                .unwrap_or(fn_name)
+                .trim();
+            bounded_node_snippet(first_line)
+        } else {
+            fn_name
+        };
         let fn_node = self.edb.add_node(
             NodeKind::Function,
             self.lang,
@@ -2975,7 +2985,7 @@ impl<'a> TsWalker<'a> {
             "Function",
             self.file_node,
             span,
-            fn_name,
+            fn_hdr,
         );
         if let Some(n) = self.edb.nodes.get_mut(fn_node as usize) {
             n.is_route_entry = is_route;

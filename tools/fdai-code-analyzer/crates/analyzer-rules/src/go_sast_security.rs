@@ -30,6 +30,26 @@ fn is_go_remote_source(edb: &CodeEdb, node_id: u32) -> bool {
     {
         return true;
     }
+    // Tier-2 Exported Go Service/Repository/Channel method string & notification parameters
+    if n.kind == NodeKind::Param
+        && !ty.contains("context")
+        && !ty.contains("http.responsewriter")
+        && !ty.contains("int")
+        && !ty.contains("bool")
+        && !ty.contains("float")
+        && !ty.contains("sql.db")
+        && !ty.contains("gorm.db")
+        && edb
+            .nodes
+            .get(n.enclosing_fn as usize)
+            .is_some_and(|fn_n| {
+                crate::service_param_taint_oracle::is_go_exported_service_method_sig(
+                    edb.sym(fn_n.code_snippet),
+                )
+            })
+    {
+        return true;
+    }
     if n.kind == NodeKind::FieldAccess
         && sl.starts_with("req.")
         && !sl.starts_with("req.context")
@@ -1227,7 +1247,10 @@ fn eval_go_single_file(
                     || sl.contains(".db.querycontext(")
                     || sl.contains(".db.queryrowcontext(")
                     || sl.contains(".db.exec(")
-                    || sl.contains(".db.execcontext("));
+                    || sl.contains(".db.execcontext(")
+                    || sl.contains(".db.raw(")
+                    || (ql.ends_with(".order") && !sl.contains("\"") && !sl.contains('\''))
+                    || (ql.ends_with(".where") && !sl.contains('?') && !sl.contains("$1")));
             if !g_sql
                 && !has_db_prepare_param
                 && !has_switch_const_sql_param

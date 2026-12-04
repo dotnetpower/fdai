@@ -4,7 +4,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod ast_mutation_holdout;
 pub mod hot_causal_bridge;
+pub mod service_param_taint_oracle;
 pub mod abstract_interp;
 pub mod ac_prefilter;
 pub mod c_cpp_sast_security;

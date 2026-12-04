@@ -103,3 +103,8 @@ for lang in rust go php ruby bash; do
       "${CACHE_DIR}/sast-benchmark/${lang}/testcode" "${csv_match}" digits5
   fi
 done
+
+echo ""
+echo "### Zero-Overfitting Unseen & AST Mutation Holdout Verification"
+"${BIN}" bench --unseen-generalization-suite | jq -c '{suite: .schema_version, cases: .total_cases, tpr: .tpr_pct, fpr: .fpr_pct, youden: .youden_j_pct, all_pass: .all_pass}'
+"${BIN}" bench --mutation-holdout-suite | jq -c '{suite: .schema_version, cases: .total_mutated_cases, base: .baseline_youden_j_pct, mutated: .mutated_youden_j_pct, drop: .score_drop_pct, fpr: .fpr_pct, all_pass: .all_pass}'
