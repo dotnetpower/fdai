@@ -7,12 +7,71 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read as _;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const MAX_INTEL_FILE_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB safety cap
+const MAX_INTEL_ENTRIES: usize = 250_000; // Anti-OOM entry cap
+
+#[cfg(unix)]
+const fn intel_o_nofollow_nonblock() -> i32 {
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
+    ))]
+    {
+        0o100_000 | 0o4_000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
+    ))]
+    {
+        0o400_000 | 0o4_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x0100 | 0x0004
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
+
+/// Opens a regular non-symlink intelligence file with `O_NOFOLLOW | O_NONBLOCK`, verifies `fstat`
+/// regular file and byte cap, and reads at most `MAX_INTEL_FILE_BYTES` bytes.
+fn read_intel_file_bounded(path: &Path) -> Option<String> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(intel_o_nofollow_nonblock());
+    }
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_INTEL_FILE_BYTES {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(1024 * 1024));
+    file.take(MAX_INTEL_FILE_BYTES + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 > MAX_INTEL_FILE_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+#[inline]
+fn finite_score_or(val: Option<f64>, fallback: f64, lo: f64, hi: f64) -> f64 {
+    match val {
+        Some(v) if v.is_finite() => v.clamp(lo, hi),
+        _ => fallback,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KevEntry {
@@ -40,28 +99,16 @@ impl ThreatIntelCatalog {
         let mut cat = Self::with_builtin_baseline();
 
         let kev_path = db_dir.join("kev-catalog.json");
-        if let Ok(meta) = fs::symlink_metadata(&kev_path) {
-            if !meta.file_type().is_symlink() && meta.is_file() && meta.len() <= MAX_INTEL_FILE_BYTES
-            {
-                if let Ok(raw) = fs::read_to_string(&kev_path) {
-                    if cat.ingest_cisa_kev_json(&raw) > 0 {
-                        cat.kev_source_loaded = true;
-                    }
-                }
+        if let Some(raw) = read_intel_file_bounded(&kev_path) {
+            if cat.ingest_cisa_kev_json(&raw) > 0 {
+                cat.kev_source_loaded = true;
             }
         }
 
         let epss_path = db_dir.join("epss-scores.json");
-        if let Ok(meta) = fs::symlink_metadata(&epss_path) {
-            if !meta.file_type().is_symlink()
-                && meta.is_file()
-                && meta.len() <= MAX_INTEL_FILE_BYTES
-            {
-                if let Ok(raw) = fs::read_to_string(&epss_path) {
-                    if cat.ingest_epss_json(&raw) > 0 {
-                        cat.epss_source_loaded = true;
-                    }
-                }
+        if let Some(raw) = read_intel_file_bounded(&epss_path) {
+            if cat.ingest_epss_json(&raw) > 0 {
+                cat.epss_source_loaded = true;
             }
         }
 
@@ -107,7 +154,7 @@ impl ThreatIntelCatalog {
             return 0;
         };
         let mut count = 0_usize;
-        for item in arr {
+        for item in arr.iter().take(MAX_INTEL_ENTRIES) {
             let Some(cve) = item
                 .get("cveID")
                 .or_else(|| item.get("cve_id"))
@@ -153,7 +200,7 @@ impl ThreatIntelCatalog {
         };
         let mut count = 0_usize;
         if let Some(arr) = val.get("data").and_then(Value::as_array) {
-            for item in arr {
+            for item in arr.iter().take(MAX_INTEL_ENTRIES) {
                 let Some(cve) = item
                     .get("cve")
                     .and_then(Value::as_str)
@@ -168,14 +215,14 @@ impl ThreatIntelCatalog {
                             .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
                     });
                 if let Some(s) = score {
-                    if (0.0..=1.0).contains(&s) {
+                    if s.is_finite() && (0.0..=1.0).contains(&s) {
                         self.epss_by_cve.insert(cve, s);
                         count += 1;
                     }
                 }
             }
         } else if let Some(obj) = val.as_object() {
-            for (k, v) in obj {
+            for (k, v) in obj.iter().take(MAX_INTEL_ENTRIES) {
                 let cve = k.trim().to_ascii_uppercase();
                 if !cve.starts_with("CVE-") {
                     continue;
@@ -184,7 +231,7 @@ impl ThreatIntelCatalog {
                     .as_f64()
                     .or_else(|| v.as_str().and_then(|x| x.parse::<f64>().ok()))
                 {
-                    if (0.0..=1.0).contains(&s) {
+                    if s.is_finite() && (0.0..=1.0).contains(&s) {
                         self.epss_by_cve.insert(cve, s);
                         count += 1;
                     }
@@ -239,9 +286,11 @@ pub fn compute_composite_exploitability_score(
     epss: Option<f64>,
     reachability: &str,
 ) -> f64 {
-    let cvss_pts = (cvss.unwrap_or(5.0).clamp(0.0, 10.0) / 10.0) * 45.0;
+    let cvss_clean = finite_score_or(cvss, 5.0, 0.0, 10.0);
+    let epss_clean = finite_score_or(epss, 0.0, 0.0, 1.0);
+    let cvss_pts = (cvss_clean / 10.0) * 45.0;
     let kev_pts = if is_kev { 30.0 } else { 0.0 };
-    let epss_pts = epss.unwrap_or(0.0).clamp(0.0, 1.0) * 15.0;
+    let epss_pts = epss_clean * 15.0;
     let reach_pts = match reachability {
         "imported_and_called" | "entrypoint_reachable" => 10.0,
         "imported" | "runtime_loaded" => 6.0,
@@ -249,7 +298,11 @@ pub fn compute_composite_exploitability_score(
         _ => 0.0,
     };
     let raw = (cvss_pts + kev_pts + epss_pts + reach_pts).clamp(0.0, 100.0);
-    (raw * 10.0).round() / 10.0
+    if raw.is_finite() {
+        (raw * 10.0).round() / 10.0
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]
@@ -275,5 +328,14 @@ mod tests {
         let score_unused = compute_composite_exploitability_score(Some(5.0), false, Some(0.02), "unused");
         assert!(score_kev >= 95.0, "KEV+high EPSS+reachable must be near 100: {score_kev}");
         assert!(score_unused < 20.0, "non-KEV unused medium must be deprioritized: {score_unused}");
+    }
+
+    #[test]
+    fn nan_and_inf_inputs_never_poison_composite_score() {
+        let s1 = compute_composite_exploitability_score(Some(f64::NAN), true, Some(f64::NAN), "imported_and_called");
+        assert!(s1.is_finite() && (0.0..=100.0).contains(&s1));
+        assert!(s1 >= 50.0);
+        let s2 = compute_composite_exploitability_score(Some(f64::INFINITY), false, Some(f64::NEG_INFINITY), "unused");
+        assert!(s2.is_finite() && (0.0..=100.0).contains(&s2));
     }
 }

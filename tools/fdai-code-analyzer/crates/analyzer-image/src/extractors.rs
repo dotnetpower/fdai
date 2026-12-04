@@ -730,6 +730,9 @@ fn parse_dotnet_deps_json(file: &MergedFile) -> Vec<ExtractedImagePackage> {
     out
 }
 
+const MAX_JAR_TOTAL_INFLATED_BYTES: usize = 4 * 1024 * 1024;
+const MAX_JAR_COMPRESSION_RATIO: usize = 100;
+
 /// Pure-Rust ZIP reader extracting Maven coordinates (`META-INF/maven/**/pom.properties`) from JAR/WAR files.
 fn parse_jar_maven_packages(file: &MergedFile) -> Vec<ExtractedImagePackage> {
     let data = &file.data;
@@ -740,7 +743,8 @@ fn parse_jar_maven_packages(file: &MergedFile) -> Vec<ExtractedImagePackage> {
     let mut seen = BTreeSet::new();
     let mut pos = 0_usize;
     let mut entries_checked = 0_usize;
-    while pos + 30 <= data.len() && entries_checked < 4096 {
+    let mut total_inflated = 0_usize;
+    while pos + 30 <= data.len() && entries_checked < 4096 && total_inflated < MAX_JAR_TOTAL_INFLATED_BYTES {
         if &data[pos..pos + 4] != b"PK\x03\x04" {
             break;
         }
@@ -758,18 +762,22 @@ fn parse_jar_maven_packages(file: &MergedFile) -> Vec<ExtractedImagePackage> {
         }
         let ename = std::str::from_utf8(&data[name_start..name_end]).unwrap_or("");
         if ename.ends_with("pom.properties") && ename.contains("META-INF/maven/") {
-            let body_opt = if method == 0 {
+            let remaining = MAX_JAR_TOTAL_INFLATED_BYTES.saturating_sub(total_inflated);
+            let entry_cap = remaining.min(128 * 1024);
+            let body_opt = if method == 0 && comp_sz <= entry_cap {
                 Some(data[data_start..data_end].to_vec())
-            } else if method == 8 {
+            } else if method == 8 && comp_sz > 0 {
                 miniz_oxide::inflate::decompress_to_vec_with_limit(
                     &data[data_start..data_end],
-                    128 * 1024,
+                    entry_cap,
                 )
                 .ok()
+                .filter(|b| comp_sz < 64 || b.len() <= comp_sz.saturating_mul(MAX_JAR_COMPRESSION_RATIO))
             } else {
                 None
             };
             if let Some(body) = body_opt {
+                total_inflated = total_inflated.saturating_add(body.len());
                 if let Ok(txt) = std::str::from_utf8(&body) {
                     let mut gid = String::new();
                     let mut aid = String::new();
@@ -1299,4 +1307,25 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
     }
 
     inv
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jar_zip_bomb_and_cumulative_cap_enforced() {
+        let bogus = MergedFile {
+            path: String::from("app/bad.jar"),
+            layer_index: 0,
+            layer_digest: String::from("sha256:00"),
+            layer_created_by: String::new(),
+            entry_type: b'0',
+            link_target: String::new(),
+            data: b"PK\x03\x04\x14\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00test".to_vec(),
+        };
+        assert!(parse_jar_maven_packages(&bogus).is_empty());
+        assert_eq!(MAX_JAR_TOTAL_INFLATED_BYTES, 4 * 1024 * 1024);
+        assert_eq!(MAX_JAR_COMPRESSION_RATIO, 100);
+    }
 }

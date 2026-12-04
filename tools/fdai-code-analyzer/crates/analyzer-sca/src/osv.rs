@@ -24,6 +24,46 @@ const MAX_COMPRESSION_RATIO: usize = 100;
 const MAX_ZIP_ENTRIES: usize = 500_000;
 const MAX_INDEX_FILE_BYTES: u64 = 384 * 1024 * 1024;
 
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
+))]
+const O_NOFOLLOW_OSV: i32 = 0o100_000 | 0o4_000;
+#[cfg(all(
+    target_os = "linux",
+    not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
+))]
+const O_NOFOLLOW_OSV: i32 = 0o400_000 | 0o4_000;
+#[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+const O_NOFOLLOW_OSV: i32 = 0x0100 | 0x0004;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+const O_NOFOLLOW_OSV: i32 = 0;
+
+/// Opens a regular non-symlink OSV advisory/index file with `O_NOFOLLOW | O_NONBLOCK`, verifies
+/// `fstat` regular file and byte cap, and reads at most `max_bytes` bytes (prevents TOCTOU/FIFO DoS).
+pub fn open_regular_non_symlink_bounded(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(O_NOFOLLOW_OSV);
+    }
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(1024 * 1024));
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() as u64 > max_bytes {
+        return None;
+    }
+    Some(buf)
+}
+
 /// Pure-Rust, zero-dependency FIPS 180-4 SHA-256 digest (hex lowercase) for OSV shard integrity.
 #[must_use]
 pub fn sha256_hex_bytes(input: &[u8]) -> String {
@@ -1503,13 +1543,7 @@ pub fn load_or_match_offline_db_with_releases(
         }) {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(jp) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_SINGLE_ENTRY_BYTES as u64 {
-            continue;
-        }
-        if let Ok(bytes) = fs::read(jp) {
+        if let Some(bytes) = open_regular_non_symlink_bounded(jp, MAX_SINGLE_ENTRY_BYTES as u64) {
             scanned_count += 1;
             for adv in parse_osv_advisory_json(&bytes) {
                 ecosystems.insert(adv.ecosystem.osv_name().to_string());
@@ -1826,6 +1860,17 @@ mod tests {
         let bad = load_or_match_offline_db(&tmp, &[dep0]);
         assert!(bad.as_ref().is_ok_and(|l| !l.index_sha256_verified
             && l.corrupted_shards.iter().any(|c| c.contains("slice_sha256_mismatch"))));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn open_regular_non_symlink_bounded_rejects_oversized() {
+        let tmp = std::env::temp_dir().join(format!("fdai_osv_bnd_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let fp = tmp.join("sample.json");
+        assert!(fs::write(&fp, b"{\"id\":\"OSV-1\"}").is_ok());
+        assert!(open_regular_non_symlink_bounded(&fp, 64).is_some());
+        assert!(open_regular_non_symlink_bounded(&fp, 4).is_none());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

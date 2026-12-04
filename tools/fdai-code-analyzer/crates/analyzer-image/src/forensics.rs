@@ -35,10 +35,10 @@ pub struct ImageForensicFinding {
 
 fn mask_secret_value(raw: &str) -> String {
     let chars: Vec<char> = raw.chars().collect();
-    if chars.len() <= 8 {
+    if chars.len() < 16 {
         return String::from("***REDACTED***");
     }
-    let prefix: String = chars.iter().take(4).collect();
+    let prefix: String = chars.iter().take(3).collect();
     let suffix: String = chars.iter().rev().take(2).collect::<String>().chars().rev().collect();
     format!("{prefix}***{suffix}")
 }
@@ -73,10 +73,16 @@ fn detect_secret_in_line(line: &str) -> Option<(&'static str, String)> {
     let has_delim = bytes.iter().any(|&b| b == b'=' || b == b':');
     let has_marker = t.contains("BEGIN")
         || t.contains("AKIA")
+        || t.contains("ASIA")
         || t.contains("ghp_")
         || t.contains("github_pat_")
         || t.contains("xoxb-")
-        || t.contains("sk-proj-");
+        || t.contains("sk-proj-")
+        || t.contains("sk-ant-")
+        || t.contains("sk_live_")
+        || t.contains("AIza")
+        || t.contains("glpat-")
+        || t.contains("SharedAccessSignature");
     if !has_delim && !has_marker {
         return None;
     }
@@ -90,11 +96,17 @@ fn detect_secret_in_line(line: &str) -> Option<(&'static str, String)> {
     // High-confidence token prefixes
     let prefixes = [
         ("aws-access-key", "AKIA", 20_usize),
+        ("aws-sts-key", "ASIA", 20),
         ("github-pat", "ghp_", 30),
         ("github-fine-grained-pat", "github_pat_", 32),
+        ("gitlab-pat", "glpat-", 24),
         ("slack-token", "xoxb-", 24),
         ("openai-api-key", "sk-proj-", 28),
+        ("anthropic-api-key", "sk-ant-", 28),
+        ("stripe-live-key", "sk_live_", 24),
+        ("gcp-api-key", "AIza", 35),
         ("azure-storage-key", "AccountKey=", 32),
+        ("azure-sas-token", "SharedAccessSignature", 28),
     ];
     for (kind, pfx, min_len) in prefixes {
         if let Some(pos) = t.find(pfx) {
@@ -726,5 +738,14 @@ mod tests {
         // Re-created in layer 2 (after layer 1 whiteout) is NOT ghost-deleted!
         assert!(!idx.is_deleted_after("app/.env", 2));
         assert!(!idx.is_deleted_after("etc/normal.conf", 0));
+    }
+
+    #[test]
+    fn short_secret_fully_redacted_and_cloud_prefixes_detected() {
+        assert_eq!(mask_secret_value("short9tok"), "***REDACTED***");
+        assert_eq!(mask_secret_value("123456789012345"), "***REDACTED***");
+        assert!(detect_secret_in_line("AWS_KEY=ASIA1234567890ABCDEF").is_some());
+        assert!(detect_secret_in_line("TOKEN=glpat-abcdefghijklmnopqrstuvwx").is_some());
+        assert!(detect_secret_in_line("SAS=SharedAccessSignature=sr=https%3A%2F%2Fx&sig=abc").is_some());
     }
 }

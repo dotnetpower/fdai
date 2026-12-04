@@ -1,4 +1,3 @@
-//! Layer: L6 | Domain: auto_healed
 //! CycloneDX 1.5 SBOM Generator & License Policy Evaluator (`sbom.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,15 +79,105 @@ fn single_spdx_token_forbidden(token: &str, forbidden_upper: &[String]) -> bool 
     })
 }
 
-/// Evaluates an SPDX license expression against `forbidden_licenses` with proper
-/// `OR` (allowed if ANY branch is allowed) and `AND` (forbidden if ANY term is forbidden) semantics.
+const MAX_SPDX_DEPTH: usize = 32;
+
+/// Finds top-level binary operator (`" OR "` or `" AND "`) at parenthesis depth 0 and returns all split slices.
+fn split_spdx_top_level<'a>(expr: &'a str, op: &str) -> Vec<&'a str> {
+    let bytes = expr.as_bytes();
+    let op_bytes = op.as_bytes();
+    let mut parts = Vec::new();
+    let mut depth: i32 = 0;
+    let mut start = 0_usize;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth = (depth - 1).max(0),
+            _ if depth == 0 && bytes[i..].starts_with(op_bytes) => {
+                parts.push(expr[start..i].trim());
+                i += op_bytes.len();
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    parts.push(expr[start..].trim());
+    parts
+}
+
+fn strip_outer_matching_parens_bounded(expr: &str) -> Result<&str, ()> {
+    let mut s = expr.trim();
+    let mut stripped: usize = 0;
+    loop {
+        if !(s.starts_with('(') && s.ends_with(')')) {
+            return Ok(s);
+        }
+        let mut depth: i32 = 0;
+        let mut wraps_whole = true;
+        for (idx, b) in s.bytes().enumerate() {
+            if b == b'(' {
+                depth += 1;
+            } else if b == b')' {
+                depth -= 1;
+                if depth == 0 && idx + 1 < s.len() {
+                    wraps_whole = false;
+                    break;
+                }
+            }
+        }
+        if wraps_whole && depth == 0 {
+            stripped += 1;
+            if stripped > MAX_SPDX_DEPTH {
+                return Err(());
+            }
+            s = s[1..s.len() - 1].trim();
+        } else {
+            return Ok(s);
+        }
+    }
+}
+
+/// Recursive SPDX boolean evaluator honoring strict precedence `()` > `AND` > `OR` with
+/// fail-closed nesting depth cap (`depth > MAX_SPDX_DEPTH => true`).
+fn eval_spdx_expr_forbidden(expr: &str, forbidden_upper: &[String], depth: usize) -> bool {
+    if depth > MAX_SPDX_DEPTH {
+        return true;
+    }
+    let Ok(clean) = strip_outer_matching_parens_bounded(expr) else {
+        return true;
+    };
+    if clean.is_empty() || clean == "UNKNOWN" {
+        return false;
+    }
+    // Lowest precedence: `OR` — allowed if ANY branch is allowed (forbidden iff ALL branches forbidden).
+    let or_parts = split_spdx_top_level(clean, " OR ");
+    if or_parts.len() > 1 {
+        return or_parts
+            .iter()
+            .all(|part| eval_spdx_expr_forbidden(part, forbidden_upper, depth + 1));
+    }
+    // Higher precedence: `AND` — forbidden if ANY required conjunct is forbidden.
+    let and_parts = split_spdx_top_level(clean, " AND ");
+    if and_parts.len() > 1 {
+        return and_parts
+            .iter()
+            .any(|part| eval_spdx_expr_forbidden(part, forbidden_upper, depth + 1));
+    }
+    single_spdx_token_forbidden(clean, forbidden_upper)
+}
+
+/// Evaluates an SPDX license expression against `forbidden_licenses` with proper parenthesized
+/// precedence (`()` > `AND` > `OR`) so `(MIT OR Apache-2.0) AND AGPL-3.0` is strictly blocked.
 #[must_use]
 pub fn is_license_forbidden(license_spdx: &str, forbidden_licenses: &[String]) -> bool {
-    let upper = license_spdx
+    let spaced = license_spdx
         .trim()
         .to_ascii_uppercase()
-        .replace(['(', ')'], " ");
-    let normalized = upper.split_whitespace().collect::<Vec<_>>().join(" ");
+        .replace('(', " ( ")
+        .replace(')', " ) ");
+    let normalized = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.is_empty() || normalized == "UNKNOWN" {
         return false;
     }
@@ -100,14 +189,7 @@ pub fn is_license_forbidden(license_spdx: &str, forbidden_licenses: &[String]) -
     if forbidden_upper.is_empty() {
         return false;
     }
-    // Dual/multi-choice (`A OR B`): forbidden ONLY when EVERY alternative is forbidden.
-    // Conjunction (`A AND B`): forbidden if ANY required license in the branch is forbidden.
-    let or_branches: Vec<&str> = normalized.split(" OR ").collect();
-    or_branches.iter().all(|branch| {
-        branch
-            .split(" AND ")
-            .any(|term| single_spdx_token_forbidden(term, &forbidden_upper))
-    })
+    eval_spdx_expr_forbidden(&normalized, &forbidden_upper, 0)
 }
 
 /// Builds deduplicated SBOM components enriched with VEX status and license verdict.
@@ -720,5 +802,19 @@ mod tests {
         let cdx = to_cyclonedx_1_5("demo-app", &[]);
         let v = validate_cyclonedx_ntia_compliance(&cdx);
         assert_eq!(v.get("ntia_minimum_elements_compliant").and_then(Value::as_bool), Some(true));
+    }
+
+    #[test]
+    fn paren_precedence_blocks_required_copyleft_even_with_or_branch() {
+        let forbidden = vec![String::from("AGPL-3.0"), String::from("GPL-3.0")];
+        // Required AGPL-3.0 combined with an OR choice MUST be forbidden
+        assert!(is_license_forbidden("(MIT OR Apache-2.0) AND AGPL-3.0", &forbidden));
+        assert!(is_license_forbidden("AGPL-3.0 AND (MIT OR BSD-3-Clause)", &forbidden));
+        // Genuine dual-license choice where one option is permissive MUST be allowed
+        assert!(!is_license_forbidden("(MIT AND Apache-2.0) OR AGPL-3.0", &forbidden));
+        assert!(!is_license_forbidden("MIT OR GPL-3.0", &forbidden));
+        // Excessive nesting depth fails closed (forbidden = true)
+        let deep = format!("{}MIT{}", "(".repeat(40), ")".repeat(40));
+        assert!(is_license_forbidden(&deep, &forbidden));
     }
 }
