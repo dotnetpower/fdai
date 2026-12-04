@@ -51,8 +51,73 @@ pub struct AutoFixReport {
     pub patches: Vec<VerifiedPatch>,
 }
 
-/// Splits `line` into `(code_part, trailing_comment)` respecting single/double quotes and backslash
-/// parity so Auto-Fix NEVER mutates trailing comments like `# verify=False` (`Project Aegis Core 9.0` / `R2B-04`).
+/// Returns true when `#` at `idx` starts a Rust attribute (`#[`, `#![`) or C/C++ preprocessor directive
+/// rather than a Python/Shell/YAML trailing comment.
+#[inline]
+fn is_rust_or_preproc_hash(line: &str, idx: usize) -> bool {
+    let tail = &line[idx..];
+    tail.starts_with("#[")
+        || tail.starts_with("#![")
+        || tail.starts_with("#include")
+        || tail.starts_with("#define")
+        || tail.starts_with("#ifdef")
+        || tail.starts_with("#ifndef")
+        || tail.starts_with("#endif")
+        || tail.starts_with("#pragma")
+}
+
+/// Replaces occurrences of `needle` with `replacement` strictly outside single/double-quoted string
+/// literals so Auto-Fix never corrupts log messages or documentation strings (e.g. `"verify=False"`).
+fn replace_outside_quotes(code: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() || !code.contains(needle) {
+        return code.to_owned();
+    }
+    let bytes = code.as_bytes();
+    let nbytes = needle.as_bytes();
+    let mut out = String::with_capacity(code.len());
+    let mut in_sq = false;
+    let mut in_dq = false;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let unescaped = {
+            let mut bs = 0_usize;
+            let mut p = i;
+            while p > 0 && bytes[p - 1] == b'\\' {
+                bs += 1;
+                p -= 1;
+            }
+            (bs & 1) == 0
+        };
+        if b == b'\'' && !in_dq && unescaped {
+            in_sq = !in_sq;
+            out.push('\'');
+            i += 1;
+            continue;
+        }
+        if b == b'"' && !in_sq && unescaped {
+            in_dq = !in_dq;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if !in_sq && !in_dq && bytes[i..].starts_with(nbytes) {
+            out.push_str(replacement);
+            i += nbytes.len();
+            continue;
+        }
+        if let Some(ch) = code[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Splits `line` into `(code_part, trailing_comment)` respecting single/double quotes, backslash
+/// parity, and Rust/C preprocessor `#` syntax so Auto-Fix NEVER mutates trailing comments or attributes.
 fn split_code_and_trailing_comment(line: &str) -> (&str, &str) {
     let bytes = line.as_bytes();
     let mut in_sq = false;
@@ -75,7 +140,8 @@ fn split_code_and_trailing_comment(line: &str) -> (&str, &str) {
             in_dq = !in_dq;
         } else if !in_sq
             && !in_dq
-            && (b == b'#' || (i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'/'))
+            && ((b == b'#' && !is_rust_or_preproc_hash(line, i))
+                || (i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'/'))
         {
             return (&line[..i], &line[i..]);
         }
@@ -132,19 +198,19 @@ pub fn propose_single_line_fix(rule_id: &str, line: &str) -> Option<String> {
     };
 
     if allow_rule(&["yaml", "deser", "deserialize"]) && code.contains("yaml.load(") && !code.contains("SafeLoader") {
-        return finish(code.replace("yaml.load(", "yaml.safe_load("));
+        return finish(replace_outside_quotes(code, "yaml.load(", "yaml.safe_load("));
     }
     if allow_rule(&["ssl", "tls", "postgres", "db-"]) && code.contains("sslmode=disable") {
         return finish(code.replace("sslmode=disable", "sslmode=verify-full"));
     }
     if allow_rule(&["tls", "ssl", "cert", "verify"]) && code.contains("verify=False") {
-        return finish(code.replace("verify=False", "verify=True"));
+        return finish(replace_outside_quotes(code, "verify=False", "verify=True"));
     }
     if allow_rule(&["tls", "ssl", "cert", "reject"]) && code.contains("rejectUnauthorized: false") {
-        return finish(code.replace("rejectUnauthorized: false", "rejectUnauthorized: true"));
+        return finish(replace_outside_quotes(code, "rejectUnauthorized: false", "rejectUnauthorized: true"));
     }
     if allow_rule(&["command", "shell", "cmd", "exec"]) && code.contains("shell=True") {
-        return finish(code.replace("shell=True", "shell=False"));
+        return finish(replace_outside_quotes(code, "shell=True", "shell=False"));
     }
     if allow_rule(&["hash", "md5", "crypto"]) && code.contains("hashlib.md5(") {
         return finish(code.replace("hashlib.md5(", "hashlib.sha256("));

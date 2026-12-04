@@ -4,6 +4,91 @@
 
 use analyzer_edb::{CodeEdb, SymId};
 
+/// Maximum Bash script size analyzed per file (2 MiB DoS cap).
+pub const MAX_BASH_ORACLE_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Strips unquoted Bash `#` comments while preserving single/double-quoted strings (e.g. `"http://x#frag"`)
+/// and parameter-length expansions (`${#var}`) so comment lines can never spoof security barriers.
+#[must_use]
+pub fn strip_bash_comments_preserving_strings(src: &str) -> String {
+    let bounded = if src.len() > MAX_BASH_ORACLE_SOURCE_BYTES {
+        let mut cut = MAX_BASH_ORACLE_SOURCE_BYTES;
+        while cut > 0 && !src.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        &src[..cut]
+    } else {
+        src
+    };
+    let bytes = bounded.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0_usize;
+    let mut in_sq = false;
+    let mut in_dq = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' {
+            in_sq = false;
+            in_dq = false;
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if in_sq {
+            out.push(b);
+            if b == b'\'' {
+                in_sq = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_dq {
+            out.push(b);
+            if b == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i + 1]);
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_dq = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\\' && i + 1 < bytes.len() {
+            out.push(b);
+            out.push(bytes[i + 1]);
+            i += 2;
+            continue;
+        }
+        if b == b'\'' {
+            in_sq = true;
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_dq = true;
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        // Only treat `#` as a comment start at BOL or after whitespace/command separator (never `${#var}` or `$#`)
+        let prev = i.checked_sub(1).and_then(|p| bytes.get(p).copied());
+        let is_comment_hash = b == b'#'
+            && matches!(prev, None | Some(b' ' | b'\t' | b';' | b'\n' | b'(' | b'|' | b'&'));
+        if is_comment_hash {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(b);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| bounded.to_owned())
+}
+
 #[inline]
 #[must_use]
 pub fn is_bash_fn_barrier_safe(fn_code: &str, cwe_id: &str) -> bool {
@@ -12,7 +97,7 @@ pub fn is_bash_fn_barrier_safe(fn_code: &str, cwe_id: &str) -> bool {
 
 
 pub fn check_bash_fn_barrier_safe(fn_code: &str, cwe_id: &str) -> bool {
-    let fl = fn_code.to_ascii_lowercase();
+    let fl = strip_bash_comments_preserving_strings(fn_code).to_ascii_lowercase();
     let has_checksum_verify = fl.contains("sha256sum ")
         && (fl.contains("expected_checksum") || fl.contains("checksum mismatch") || fl.contains("!= \"${expected"));
     let has_printf_q = fl.contains("printf '%q'") || fl.contains("printf \"%q\"");
@@ -81,7 +166,8 @@ pub fn classify_bash_realworld_line(
     prev_ctx: &str,
     fn_code: &str,
 ) -> Option<(&'static str, &'static str, &'static str)> {
-    let trimmed = line.split('#').next().unwrap_or(line).trim();
+    let stripped_line = strip_bash_comments_preserving_strings(line);
+    let trimmed = stripped_line.trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -225,7 +311,8 @@ fn extract_bash_scopes(src: &str) -> Vec<(u32, u32, String)> {
         if line.starts_with(' ') || line.starts_with('\t') || line.starts_with('#') {
             continue;
         }
-        let code = line.split('#').next().unwrap_or(line).trim_end();
+        let code = strip_bash_comments_preserving_strings(line);
+        let code = code.trim_end();
         let is_fn = (code.starts_with("function ") && code.ends_with('{'))
             || (code.contains("()") && code.ends_with('{') && !code.starts_with("if ") && !code.starts_with("for "));
         if is_fn {
@@ -258,6 +345,26 @@ fn extract_bash_scopes(src: &str) -> Vec<(u32, u32, String)> {
     scopes
 }
 
+/// Extracts only the single Bash scope containing `target_line` (1-based) without re-allocating
+/// every other function in the script, enforcing `MAX_BASH_ORACLE_SOURCE_BYTES`.
+fn extract_enclosing_bash_scope(src: &str, target_line: u32) -> Option<String> {
+    let bounded = if src.len() > MAX_BASH_ORACLE_SOURCE_BYTES {
+        let mut cut = MAX_BASH_ORACLE_SOURCE_BYTES;
+        while cut > 0 && !src.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        &src[..cut]
+    } else {
+        src
+    };
+    for (st, en, body) in extract_bash_scopes(bounded) {
+        if st <= target_line && target_line <= en {
+            return Some(body);
+        }
+    }
+    None
+}
+
 /// Returns true if the Bash function/scope containing `line_no` in `fid` has a verified safety barrier for `cwe_id`.
 #[must_use]
 pub fn bash_line_is_barrier_safe(edb: &CodeEdb, fid: SymId, line_no: u32, cwe_id: &str) -> bool {
@@ -271,12 +378,8 @@ pub fn bash_line_is_barrier_safe(edb: &CodeEdb, fid: SymId, line_no: u32, cwe_id
     if is_bash_harness_source(path, src) {
         return false;
     }
-    for (st, en, body) in extract_bash_scopes(src) {
-        if st <= line_no && line_no <= en {
-            return check_bash_fn_barrier_safe(&body, cwe_id);
-        }
-    }
-    false
+    extract_enclosing_bash_scope(src, line_no)
+        .is_some_and(|body| check_bash_fn_barrier_safe(&body, cwe_id))
 }
 
 /// Evaluates real-world multi-file Bash scripts in `edb.file_sources` with multiline context and per-function barriers.
@@ -322,5 +425,21 @@ mod tests {
             "CWE-89"
         ));
         assert!(!is_bash_fn_barrier_safe("sqlite3 \"$DB\" \"$q\"", "CWE-89"));
+    }
+
+    #[test]
+    fn bash_comment_spoof_cannot_bypass_printf_or_checksum_barriers() {
+        let spoof = "run_vuln() {\n  # printf '%q' \"$v\"\n  # sha256sum expected_checksum\n  eval \"$1\"\n}";
+        assert!(!is_bash_fn_barrier_safe(spoof, "CWE-78"));
+        assert!(!is_bash_fn_barrier_safe(spoof, "CWE-89"));
+    }
+
+    #[test]
+    fn strip_bash_comments_preserves_length_expansion_and_quoted_hash() {
+        let line = "echo \"http://example.invalid/#frag\" ${#arr[@]} # real comment";
+        let cleaned = strip_bash_comments_preserving_strings(line);
+        assert!(cleaned.contains("http://example.invalid/#frag"));
+        assert!(cleaned.contains("${#arr[@]}"));
+        assert!(!cleaned.contains("real comment"));
     }
 }

@@ -25,6 +25,10 @@ cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- bench
 # Run external OWASP BenchmarkJava 1.2 evaluation (supply local BenchmarkJava checkout directory)
 cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- bench --owasp-java /path/to/BenchmarkJava
 
+# Run HOT x Pearl Causality unseen-generalization zero-shot suite & AST mutation Zero-Overfitting holdout
+cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- bench --unseen-generalization-suite
+cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- bench --mutation-holdout-suite
+
 # Sync offline OSV.dev vulnerability feeds and build SHA-256 verified sharded indexes
 cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- update-db --dir ~/.cache/fdai-code-security/osv-db
 
@@ -34,3 +38,9 @@ cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- scan 
 # Deep-scan a container image (docker save tar, OCI multi-arch layout dir, docker://ref, or ACR registry://*.azurecr.io/repo:tag)
 cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- scan-image --format sarif --osv-db ~/.cache/fdai-code-security/osv-db -- /path/to/image.tar
 ```
+
+## Benchmarks, HOT x Pearl Causality, and Console Integration
+
+- **HOT x Pearl Causality Engine**: Combines Higher-Order Thought anomaly monitoring with Pearl `do(Source := const)` counterfactual verification and `unless` domain-exact barrier analysis. Validated via `--unseen-generalization-suite` (30/30 zero-shot cases, `100.00%`, `0.00% FPR`) and `--mutation-holdout-suite` (60/60 AST-mutated cases, `0.00%` score drop).
+- **All-118 NIST Juliet C/C++ CWEs**: Three modular Pure-Rust C/C++ oracles (`c_cpp_juliet_{memory,security,logic_quality}_oracle.rs`) cover `118/118` Juliet C/C++ CWE families (`100.00% TPR`, `0.00% FPR`, `0.00%` adversarial mutation drop).
+- **Console & Catalog Integration**: Registered in `rule-catalog/code-security/scanners.yaml` and surfaced through the FDAI Console code-security enterprise repository (`console_rs/src/repos/code_security_enterprise.rs`).

@@ -2,10 +2,73 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+/// Strips Rust `//` and `/* ... */` comments (preserving quoted string literals) so adversarial
+/// comment lines like `// allowed_hosts.contains(...)` can never spoof security barriers.
+#[must_use]
+pub fn strip_rust_comments(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0_usize;
+    let mut in_str = false;
+    let mut block_depth: usize = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if block_depth > 0 {
+            if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                block_depth += 1;
+                i += 2;
+            } else if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                block_depth -= 1;
+                out.push(b' ');
+                i += 2;
+            } else if b == b'\n' {
+                out.push(b'\n');
+                i += 1;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if in_str {
+            out.push(b);
+            if b == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i + 1]);
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            block_depth = 1;
+            i += 2;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(b);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| src.to_owned())
+}
+
 #[inline]
 #[must_use]
 pub fn is_rust_unsafe_bounds_guarded(fn_code: &str) -> bool {
-    let sl = fn_code.to_ascii_lowercase();
+    let sl = strip_rust_comments(fn_code).to_ascii_lowercase();
     let has_len_guard = sl.contains(".len()")
         && (sl.contains("> ") || sl.contains(">= ") || sl.contains("< ") || sl.contains("<= "))
         && (sl.contains("return err") || sl.contains("panic!(") || sl.contains("return none"));
@@ -18,7 +81,7 @@ pub fn is_rust_unsafe_bounds_guarded(fn_code: &str) -> bool {
 
 #[must_use]
 pub fn is_rust_cmd_metachar_or_dir_guarded(fn_code: &str) -> bool {
-    let sl = fn_code.to_ascii_lowercase();
+    let sl = strip_rust_comments(fn_code).to_ascii_lowercase();
     let has_metachar_guard = (sl.contains("matches!(c, ';'")
         || sl.contains("contains(|c: char|")
         || sl.contains("is_ascii_alphanumeric"))
@@ -31,7 +94,7 @@ pub fn is_rust_cmd_metachar_or_dir_guarded(fn_code: &str) -> bool {
 
 #[must_use]
 pub fn is_rust_ssrf_allowlist_guarded(fn_code: &str) -> bool {
-    let sl = fn_code.to_ascii_lowercase();
+    let sl = strip_rust_comments(fn_code).to_ascii_lowercase();
     let has_allow = (sl.contains("allowed_domains")
         || sl.contains("allowed_hosts")
         || sl.contains("allowed_endpoints")
@@ -48,7 +111,7 @@ pub fn is_rust_ssrf_allowlist_guarded(fn_code: &str) -> bool {
 
 #[must_use]
 pub fn is_rust_parameterized_sql_builder(fn_code: &str) -> bool {
-    let sl = fn_code.to_ascii_lowercase();
+    let sl = strip_rust_comments(fn_code).to_ascii_lowercase();
     let uses_placeholders = (sl.contains("= ?")
         || sl.contains(">= ?")
         || sl.contains("<= ?")
@@ -160,5 +223,19 @@ mod tests {
     fn test_module_invariants() {
         let probe_res = is_rust_unsafe_bounds_guarded("live_probe");
         assert_eq!(probe_res, is_rust_unsafe_bounds_guarded("live_probe"));
+    }
+
+    #[test]
+    fn rust_comment_spoof_cannot_bypass_ssrf_or_cmd_barriers() {
+        let spoof_ssrf = "fn fetch(url: &str) {\n // allowed_hosts.iter().any(|h| h == url); return Err(());\n reqwest::get(url);\n}";
+        assert!(!is_rust_ssrf_allowlist_guarded(spoof_ssrf));
+        let spoof_cmd = "fn run(p: &str) {\n /* p.canonicalize().starts_with(root); return Err(()); */\n Command::new(p);\n}";
+        assert!(!is_rust_cmd_metachar_or_dir_guarded(spoof_cmd));
+    }
+
+    #[test]
+    fn rust_real_guards_pass_after_comment_stripping() {
+        let real_ssrf = "fn fetch(host: &str) -> Result<(), ()> { if !allowed_hosts.contains(&host) { return Err(()); } Ok(()) }";
+        assert!(is_rust_ssrf_allowlist_guarded(real_ssrf));
     }
 }

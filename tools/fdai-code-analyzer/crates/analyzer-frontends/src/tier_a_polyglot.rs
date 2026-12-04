@@ -2680,9 +2680,33 @@ fn dir_of_path(path: &str) -> &str {
     let _sym_stats = crate::symbol_resolver::resolve_imports_and_receiver_types(units, &mut edb);
     crate::adversarial_scanner::scan_units_into_edb(units, &mut edb);
     crate::python_chain_scanner::scan_python_app_chains(units, &mut edb);
+    const MAX_EDB_FILE_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_EDB_TOTAL_SOURCE_BYTES: usize = 128 * 1024 * 1024;
+    let mut total_source_bytes: usize = 0;
+    let mut file_sources_cap_reached = false;
     for unit in units {
+        if total_source_bytes >= MAX_EDB_TOTAL_SOURCE_BYTES {
+            file_sources_cap_reached = true;
+            break;
+        }
         let fid = edb.intern(&unit.path);
-        edb.file_sources.insert(fid, unit.content.clone());
+        let remaining = MAX_EDB_TOTAL_SOURCE_BYTES.saturating_sub(total_source_bytes);
+        let cap = MAX_EDB_FILE_SOURCE_BYTES.min(remaining);
+        let stored = if unit.content.len() > cap {
+            file_sources_cap_reached = true;
+            let mut cut = cap;
+            while cut > 0 && !unit.content.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            unit.content[..cut].to_owned()
+        } else {
+            unit.content.clone()
+        };
+        total_source_bytes = total_source_bytes.saturating_add(stored.len());
+        edb.file_sources.insert(fid, stored);
+    }
+    if file_sources_cap_reached {
+        let _ = edb.intern("edb.file_sources_truncated");
     }
     edb.finalize();
     edb
