@@ -1,3 +1,4 @@
+pub mod chaos_resilience_bench;
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;
