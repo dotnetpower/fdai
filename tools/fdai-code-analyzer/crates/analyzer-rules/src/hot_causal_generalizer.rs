@@ -397,7 +397,9 @@ pub fn is_domain_exact_causal_barrier(
                 || t.contains("strconv.atoi")
                 || t.contains(".parse::<i")
                 || t.contains(".parse::<u")
-                || (t.contains("?") && (t.contains("execute(") || t.contains("query(")))
+                || (t.contains("?") && (t.contains("execute(") || t.contains("query(") || t.contains("push_str(")))
+                || t.contains(".bind(")
+                || t.contains("bindings.push(")
                 || t.contains("$1")
                 || t.contains("preparedstatement")
                 || t.contains("allowed_cols")
@@ -941,6 +943,27 @@ pub fn discover_hot_causal_unseen_findings(
             }
         }
         if steps.len() >= 2 {
+            // Suppress Rust zero-shot SQLi on provably parameterized SQL builders (`= ?` + `bindings.push`/`.bind`)
+            if node.language == analyzer_edb::Language::Rust && pillar == UniversalSinkPillar::SqlQuery {
+                let fn_id = node.enclosing_fn;
+                if fn_id != 0 {
+                    let mut min_l = u32::MAX;
+                    let mut max_l = 0u32;
+                    for n in &edb.nodes {
+                        if n.enclosing_fn == fn_id && n.span.file_id == node.span.file_id {
+                            min_l = min_l.min(n.span.start_line);
+                            max_l = max_l.max(n.span.end_line);
+                        }
+                    }
+                    if min_l <= max_l {
+                        if let Some(slice) = edb.source_slice(node.span.file_id, min_l, max_l) {
+                            if crate::rust_realworld_oracle::is_rust_parameterized_sql_builder(&slice) {
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
             hits.push(ZeroShotCausalHit {
                 sink_node_id: node.id,
                 rule_id: pillar.rule_id(),

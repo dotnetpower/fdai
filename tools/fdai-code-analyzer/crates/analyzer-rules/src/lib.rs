@@ -4,6 +4,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod bash_realworld_oracle;
+pub mod go_realworld_oracle;
+pub mod rust_realworld_oracle;
 pub mod ast_mutation_holdout;
 pub mod hot_causal_bridge;
 pub mod service_param_taint_oracle;
@@ -2036,5 +2039,86 @@ extensions:
             "unexpected JS RegExp.exec CMDi FP: {:?}",
             rep.findings
         );
+    }
+}
+
+#[cfg(test)]
+mod realworld_oracle_contract_tests {
+    #[test]
+    fn rust_go_bash_realworld_oracles_enforce_barriers_and_detect_vulns() {
+        assert!(crate::rust_realworld_oracle::is_rust_unsafe_bounds_guarded(
+            "if len > src.len() { return Err(\"oob\"); } unsafe { ptr::copy_nonoverlapping(a, b, len); }"
+        ));
+        assert!(crate::rust_realworld_oracle::is_rust_unsafe_bounds_guarded(
+            "unsafe { ptr::write_bytes(data.as_mut_ptr(), 0, data.len()); }"
+        ));
+        assert!(!crate::rust_realworld_oracle::is_rust_unsafe_bounds_guarded(
+            "unsafe { *ptr.add(index) = value; }"
+        ));
+        assert!(crate::rust_realworld_oracle::is_rust_cmd_metachar_or_dir_guarded(
+            "if user_arg.contains(|c: char| matches!(c, ';' | '|')) { return Err(e); }"
+        ));
+        assert!(crate::rust_realworld_oracle::is_rust_ssrf_allowlist_guarded(
+            "if !allowed_domains.iter().any(|d| host == *d) { return Err(e); }"
+        ));
+        assert!(crate::rust_realworld_oracle::is_rust_parameterized_sql_builder(
+            "query.push_str(\" AND x = ?\"); bindings.push(v);"
+        ));
+        assert!(crate::rust_realworld_oracle::classify_rust_realworld_pattern(
+            "alg: \"none\".to_string()",
+            "signature: String::new()"
+        )
+        .is_some());
+
+        assert!(crate::go_realworld_oracle::check_go_parameterized_sql_safe(
+            "query := \"INSERT INTO users VALUES (?, ?, ?)\"\ns.db.QueryRow(query, a, b, c)"
+        ));
+        assert!(crate::go_realworld_oracle::check_go_parameterized_sql_safe(
+            "r.db.Where(&models.User{Email: email}).First(&user)"
+        ));
+        assert!(!crate::go_realworld_oracle::check_go_parameterized_sql_safe(
+            "query += \" ORDER BY \" + orderBy\ns.db.Query(query, args...)"
+        ));
+        assert!(crate::go_realworld_oracle::classify_go_realworld_line(
+            "query += \" ORDER BY \" + orderBy",
+            "func (s *SQLiteStore) List(orderBy string) { query += \" ORDER BY \" + orderBy }"
+        )
+        .is_some());
+        assert!(crate::go_realworld_oracle::classify_go_realworld_line(
+            "c.Response().Header().Set(\"Access-Control-Allow-Origin\", origin)",
+            "origin := c.Request().Header.Get(\"Origin\")"
+        )
+        .is_some());
+
+        assert!(crate::bash_realworld_oracle::check_bash_fn_barrier_safe(
+            "actual_checksum=$(sha256sum \"$f\"); if [[ \"$actual_checksum\" != \"$expected_checksum\" ]]; then return 1; fi",
+            "CWE-94"
+        ));
+        assert!(crate::bash_realworld_oracle::check_bash_fn_barrier_safe(
+            "escaped_value=$(printf '%q' \"$v\")",
+            "CWE-89"
+        ));
+        assert!(crate::bash_realworld_oracle::check_bash_fn_barrier_safe(
+            "token_id=$(printf '%d' \"0x${h:0:8}\")",
+            "CWE-89"
+        ));
+        assert!(crate::bash_realworld_oracle::classify_bash_realworld_line(
+            "rm -rf $TARGET_PATH",
+            "",
+            "rm -rf $TARGET_PATH"
+        )
+        .is_some());
+        assert!(crate::bash_realworld_oracle::classify_bash_realworld_line(
+            "declare -g DB_PASSWORD=\"changeme123\"",
+            "",
+            ""
+        )
+        .is_some());
+        assert!(crate::bash_realworld_oracle::classify_bash_realworld_line(
+            "mysql -u \"$u\" -e \"$input\"",
+            "",
+            "mysql -u \"$u\" -e \"$input\""
+        )
+        .is_some());
     }
 }

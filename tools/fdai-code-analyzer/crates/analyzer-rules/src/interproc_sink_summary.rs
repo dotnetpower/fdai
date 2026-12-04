@@ -268,8 +268,11 @@ pub fn infer_structural_sink_pillar(
     }
 
     // 5. Dynamic NoSQL `$where` / LDAP `search_s` filter injection without escape barrier
+    //    Exclude PHP local variable `$where` (PHP variables start with `$`, not MongoDB `$where` operators).
     if node.kind == NodeKind::CallSite
-        && ((sl.contains("$where") && (sl.contains('+') || sl.contains("${") || !sl.contains("\"$where\": \"")))
+        && ((node.language != Language::Php
+            && sl.contains("$where")
+            && (sl.contains('+') || sl.contains("${") || !sl.contains("\"$where\": \"")))
             || (bare_low == "search_s" && !sl.contains("escape_filter_chars")))
         && !sl.contains("sanitizefilter")
         && !sl.contains("mongosanitize")
