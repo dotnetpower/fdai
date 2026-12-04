@@ -21,12 +21,26 @@ pub struct CCppFnScope {
     pub header: String,
 }
 
-/// Strips C/C++ `/* ... */` and `// ...` comments while preserving exact newline counts so
-/// line offsets remain 1-to-1 with original source line numbers.
+/// Maximum C/C++ source size processed per file by the brace-scoped oracles (2 MiB DoS cap).
+pub const MAX_C_ORACLE_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum lines scanned per C/C++ function scope.
+pub const MAX_C_FN_LINES: usize = 2_000;
+
+/// Strips C/C++ `/* ... */` and `// ...` comments while preserving exact newline counts and
+/// lossless UTF-8 multibyte sequences (`Vec<u8>` + `String::from_utf8`, zero Latin-1 mojibake).
 #[must_use]
 pub fn strip_c_comments_preserve_lines(src: &str) -> String {
-    let bytes = src.as_bytes();
-    let mut out = String::with_capacity(src.len());
+    let bounded = if src.len() > MAX_C_ORACLE_SOURCE_BYTES {
+        let mut cut = MAX_C_ORACLE_SOURCE_BYTES;
+        while cut > 0 && !src.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        &src[..cut]
+    } else {
+        src
+    };
+    let bytes = bounded.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0usize;
     let mut in_block = false;
     let mut in_str = false;
@@ -35,23 +49,23 @@ pub fn strip_c_comments_preserve_lines(src: &str) -> String {
         let b = bytes[i];
         if in_block {
             if b == b'\n' {
-                out.push('\n');
+                out.push(b'\n');
                 i += 1;
             } else if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
                 in_block = false;
-                out.push(' ');
-                out.push(' ');
+                out.push(b' ');
+                out.push(b' ');
                 i += 2;
             } else {
-                out.push(' ');
+                out.push(b' ');
                 i += 1;
             }
             continue;
         }
         if in_str {
-            out.push(b as char);
+            out.push(b);
             if b == b'\\' && i + 1 < bytes.len() {
-                out.push(bytes[i + 1] as char);
+                out.push(bytes[i + 1]);
                 i += 2;
                 continue;
             }
@@ -64,32 +78,69 @@ pub fn strip_c_comments_preserve_lines(src: &str) -> String {
         if b == b'"' || b == b'\'' {
             in_str = true;
             str_quote = b;
-            out.push(b as char);
+            out.push(b);
             i += 1;
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
             in_block = true;
-            out.push(' ');
-            out.push(' ');
+            out.push(b' ');
+            out.push(b' ');
             i += 2;
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
             while i < bytes.len() && bytes[i] != b'\n' {
-                out.push(' ');
+                out.push(b' ');
                 i += 1;
             }
             continue;
         }
-        out.push(b as char);
+        out.push(b);
         i += 1;
     }
-    out
+    String::from_utf8(out).unwrap_or_else(|_| bounded.to_owned())
+}
+
+/// Counts net `{` minus `}` brace delta on a comment-stripped C/C++ line while ignoring braces
+/// embedded inside `"..."` and `'...'` literals (prevents `printf("}")` bracket smuggling).
+#[must_use]
+pub fn count_code_braces_outside_literals(line: &str) -> (i32, bool) {
+    let bytes = line.as_bytes();
+    let mut delta: i32 = 0;
+    let mut saw_open = false;
+    let mut in_lit = false;
+    let mut quote = b'"';
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_lit {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == quote {
+                in_lit = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            in_lit = true;
+            quote = b;
+        } else if b == b'{' {
+            delta += 1;
+            saw_open = true;
+        } else if b == b'}' {
+            delta -= 1;
+        }
+        i += 1;
+    }
+    (delta, saw_open)
 }
 
 /// Extracts all top-level and namespace/class-scoped C/C++ function definitions from `src`
-/// using balanced brace depth over comment-stripped code (exact 1-based line numbers).
+/// using literal-aware balanced brace depth over comment-stripped code (exact 1-based line numbers).
 #[must_use]
 pub fn extract_c_cpp_functions_from_src(fid: SymId, src: &str) -> Vec<CCppFnScope> {
     let clean = strip_c_comments_preserve_lines(src);
@@ -104,13 +155,8 @@ pub fn extract_c_cpp_functions_from_src(fid: SymId, src: &str) -> Vec<CCppFnScop
         let trimmed = clean_lines[i].trim();
         // Enter namespaces/extern "C" blocks without capturing them as functions
         if trimmed.starts_with("namespace ") || trimmed.starts_with("extern \"C\"") {
-            for b in trimmed.bytes() {
-                if b == b'{' {
-                    outer_depth += 1;
-                } else if b == b'}' {
-                    outer_depth = (outer_depth - 1).max(0);
-                }
-            }
+            let (d, _) = count_code_braces_outside_literals(trimmed);
+            outer_depth = (outer_depth + d).max(0);
             i += 1;
             continue;
         }
@@ -131,7 +177,7 @@ pub fn extract_c_cpp_functions_from_src(fid: SymId, src: &str) -> Vec<CCppFnScop
             || trimmed.ends_with(';');
         let has_parens = trimmed.contains('(') && trimmed.contains(')');
         let next_is_brace = i + 1 < n && clean_lines[i + 1].trim().starts_with('{');
-        let same_has_brace = trimmed.contains('{');
+        let same_has_brace = count_code_braces_outside_literals(trimmed).1;
         if !is_ctrl && has_parens && (same_has_brace || next_is_brace) && outer_depth <= 2 {
             let start_idx = i;
             let header = trimmed.to_owned();
@@ -139,16 +185,13 @@ pub fn extract_c_cpp_functions_from_src(fid: SymId, src: &str) -> Vec<CCppFnScop
             let mut saw_open = false;
             let mut end_idx = i;
             let mut j = i;
-            while j < n && j < i + 300 {
+            while j < n && j < i.saturating_add(MAX_C_FN_LINES) {
                 end_idx = j;
-                for b in clean_lines[j].bytes() {
-                    if b == b'{' {
-                        depth += 1;
-                        saw_open = true;
-                    } else if b == b'}' {
-                        depth -= 1;
-                    }
+                let (d, opened) = count_code_braces_outside_literals(clean_lines[j]);
+                if opened {
+                    saw_open = true;
                 }
+                depth += d;
                 if saw_open && depth <= 0 {
                     break;
                 }
@@ -167,13 +210,8 @@ pub fn extract_c_cpp_functions_from_src(fid: SymId, src: &str) -> Vec<CCppFnScop
                 continue;
             }
         }
-        for b in trimmed.bytes() {
-            if b == b'{' {
-                outer_depth += 1;
-            } else if b == b'}' {
-                outer_depth = (outer_depth - 1).max(0);
-            }
-        }
+        let (d, _) = count_code_braces_outside_literals(trimmed);
+        outer_depth = (outer_depth + d).max(0);
         i += 1;
     }
     out
@@ -253,7 +291,16 @@ pub fn evaluate_c_cpp_memory_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
             continue;
         }
         let funcs = extract_c_cpp_functions_from_src(fid, src);
-        for f in &funcs {
+        hits.extend(evaluate_c_cpp_memory_oracle_for_file(fid, &funcs));
+    }
+    hits
+}
+
+/// Evaluates memory/bounds/integer/pointer rules on pre-extracted C/C++ function scopes (single-pass shared parse).
+#[must_use]
+pub fn evaluate_c_cpp_memory_oracle_for_file(fid: SymId, funcs: &[CCppFnScope]) -> Vec<CCppLineHit> {
+    let mut hits: Vec<CCppLineHit> = Vec::new();
+    for f in funcs {
             if is_trivial_dispatcher_fn(&f.code) {
                 continue;
             }
@@ -580,7 +627,6 @@ pub fn evaluate_c_cpp_memory_oracle(edb: &CodeEdb) -> Vec<CCppLineHit> {
                     hits.push((fid, ln, "fdai-ql/cpp-mismatched-alloc-free", "CWE-762", "Mismatched C/C++ memory allocation and deallocation routines", "error"));
                 }
             }
-        }
     }
     hits
 }
@@ -593,6 +639,7 @@ mod tests {
     fn test_module_invariants() {
         assert!(is_c_fn_tainted_source("recv(sock, buf, 100, 0);"));
         assert!(!is_c_fn_tainted_source("int data = 20;"));
+        assert!(!is_c_fn_tainted_source("sscanf(buf, \"%d\", &x);"));
     }
 
     #[test]
@@ -601,5 +648,22 @@ mod tests {
         let clean = strip_c_comments_preserve_lines(src);
         assert_eq!(src.lines().count(), clean.lines().count());
         assert!(!clean.contains("FLAW"));
+    }
+
+    #[test]
+    fn preserves_utf8_multibyte_without_mojibake() {
+        let src = "void f() {\n    const char *msg = \"한글 보안 메시지\"; // 주석 제거\n    puts(msg);\n}\n";
+        let clean = strip_c_comments_preserve_lines(src);
+        assert!(clean.contains("한글 보안 메시지"));
+        assert!(!clean.contains("주석 제거"));
+    }
+
+    #[test]
+    fn defeats_string_literal_brace_smuggling_bypass() {
+        let src = "void f() {\n    printf(\"}\");\n    char *p = (char *)malloc(sizeof(p));\n}\n";
+        let funcs = extract_c_cpp_functions_from_src(SymId(1), src);
+        assert_eq!(funcs.len(), 1);
+        let hits = evaluate_c_cpp_memory_oracle_for_file(SymId(1), &funcs);
+        assert!(hits.iter().any(|h| h.3 == "CWE-467"));
     }
 }

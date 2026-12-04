@@ -51,6 +51,8 @@ pub struct IacBenchmarkReceipt {
     pub missed_ids: Vec<String>,
     pub unfixed_patch_ids: Vec<String>,
     pub false_positive_ids: Vec<String>,
+    pub execution_authority: bool,
+    pub receipt_digest: String,
 }
 
 impl IacBenchmarkReceipt {
@@ -104,22 +106,94 @@ pub fn is_iac_policy_rule_registered(rule_id: &str) -> bool {
         || norm == "CKV_SECRET_TF"
 }
 
-fn strip_hcl_comments(hcl: &str) -> String {
-    hcl.lines()
-        .map(|line| {
-            let no_hash = line.split('#').next().unwrap_or(line);
-            no_hash.split("//").next().unwrap_or(no_hash)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+/// Strips HCL `#`, `//`, and `/* ... */` comments while strictly preserving quoted string literals
+/// (e.g. `"https://..."` never truncates trailing attributes on the same line).
+fn strip_hcl_comments_preserving_strings(hcl: &str) -> String {
+    let bytes = hcl.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0_usize;
+    let mut in_string = false;
+    let mut in_block_comment = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_block_comment {
+            if b == b'\n' {
+                out.push(b'\n');
+                i += 1;
+            } else if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                in_block_comment = false;
+                out.push(b' ');
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if in_string {
+            out.push(b);
+            if b == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i + 1]);
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            in_block_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b'#' || (b == b'/' && bytes.get(i + 1) == Some(&b'/')) {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(b);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| hcl.to_owned())
 }
 
 fn split_terraform_resource_blocks(cleaned_hcl: &str) -> Vec<String> {
     let mut blocks: Vec<String> = Vec::new();
     let mut cur = String::new();
+    let mut brace_depth: i32 = 0;
     for line in cleaned_hcl.lines() {
-        if line.trim_start().starts_with("resource \"") && !cur.trim().is_empty() {
+        let trimmed = line.trim_start();
+        if brace_depth <= 0 && trimmed.starts_with("resource \"") && !cur.trim().is_empty() {
             blocks.push(std::mem::take(&mut cur));
+        }
+        let mut in_str = false;
+        let lb = line.as_bytes();
+        let mut k = 0_usize;
+        while k < lb.len() {
+            if in_str {
+                if lb[k] == b'\\' {
+                    k += 2;
+                    continue;
+                }
+                if lb[k] == b'"' {
+                    in_str = false;
+                }
+            } else if lb[k] == b'"' {
+                in_str = true;
+            } else if lb[k] == b'{' {
+                brace_depth += 1;
+            } else if lb[k] == b'}' {
+                brace_depth = (brace_depth - 1).max(0);
+            }
+            k += 1;
         }
         cur.push_str(line);
         cur.push('\n');
@@ -131,10 +205,10 @@ fn split_terraform_resource_blocks(cleaned_hcl: &str) -> Vec<String> {
 }
 
 /// Deterministic T0 Terraform HCL security policy evaluator covering 10 CIS Azure / Checkov / Trivy
-/// control families with comment stripping and per-resource block isolation (zero cross-resource bleed).
+/// control families with string-preserving comment stripping and brace-aware per-resource isolation.
 #[must_use]
 pub fn evaluate_terraform_hcl_violations(hcl: &str) -> Vec<&'static str> {
-    let cleaned = strip_hcl_comments(hcl);
+    let cleaned = strip_hcl_comments_preserving_strings(hcl);
     let mut violations: Vec<&'static str> = Vec::new();
     for block in split_terraform_resource_blocks(&cleaned) {
         evaluate_single_resource_block(&block, &mut violations);
@@ -147,26 +221,38 @@ fn evaluate_single_resource_block(block: &str, violations: &mut Vec<&'static str
     let compact: String = low.chars().filter(|c| !c.is_ascii_whitespace()).collect();
 
     // 1. Public Inbound NSG rules allowing SSH(22) / RDP(3389) / Any(*) from Internet / * / 0.0.0.0/0
+    //    (supports both singular `source_address_prefix`/`destination_port_range` and plural array forms)
+    let nsg_public_src = compact.contains("source_address_prefix=\"*\"")
+        || compact.contains("source_address_prefix=\"0.0.0.0/0\"")
+        || compact.contains("source_address_prefix=\"internet\"")
+        || (compact.contains("source_address_prefixes=[")
+            && (compact.contains("\"*\"")
+                || compact.contains("\"0.0.0.0/0\"")
+                || compact.contains("\"internet\"")));
     if compact.contains("azurerm_network_security_rule")
         && compact.contains("direction=\"inbound\"")
         && compact.contains("access=\"allow\"")
-        && (compact.contains("source_address_prefix=\"*\"")
-            || compact.contains("source_address_prefix=\"0.0.0.0/0\"")
-            || compact.contains("source_address_prefix=\"internet\""))
+        && nsg_public_src
     {
-        if compact.contains("destination_port_range=\"22\"") {
+        if compact.contains("destination_port_range=\"22\"")
+            || (compact.contains("destination_port_ranges=[") && compact.contains("\"22\""))
+        {
             violations.push("CKV_AZURE_10");
         }
         if compact.contains("destination_port_range=\"3389\"")
             || compact.contains("destination_port_range=\"*\"")
+            || (compact.contains("destination_port_ranges=[")
+                && (compact.contains("\"3389\"") || compact.contains("\"*\"")))
         {
             violations.push("CKV_AZURE_9");
         }
     }
 
-    // 2. Storage Account HTTPS, TLS 1.2, Public Blob/Network, Network Rules, Container Access
+    // 2. Storage Account HTTPS (v3 + AzureRM v4 attribute), TLS 1.2, Public Blob/Network, Network Rules, Container Access
     if compact.contains("azurerm_storage_account\"") {
-        if compact.contains("enable_https_traffic_only=false") {
+        if compact.contains("enable_https_traffic_only=false")
+            || compact.contains("https_traffic_only_enabled=false")
+        {
             violations.push("CKV_AZURE_3");
         }
         if compact.contains("min_tls_version=\"tls1_0\"")
@@ -277,11 +363,18 @@ fn evaluate_single_resource_block(block: &str, violations: &mut Vec<&'static str
         violations.push("CKV_AZURE_101");
     }
 
-    // 10. Linux VM Password Authentication
+    // 10. Linux VM Password Authentication & Generic Hardcoded Terraform Secrets
     if compact.contains("azurerm_linux_virtual_machine")
         && compact.contains("disable_password_authentication=false")
     {
         violations.push("CKV_AZURE_1");
+    }
+    if (compact.contains("client_secret=\"")
+        || compact.contains("admin_password=\"")
+        || compact.contains("primary_access_key=\""))
+        && !violations.contains(&"CKV_SECRET_TF")
+    {
+        violations.push("CKV_SECRET_TF");
     }
 }
 
@@ -291,6 +384,7 @@ pub fn run_iac_security_benchmark() -> Result<IacBenchmarkReceipt, String> {
         .map_err(|e| format!("failed to parse IaC dataset: {e}"))?;
     let mut receipt = IacBenchmarkReceipt {
         total_scenarios: dataset.scenarios.len(),
+        execution_authority: false,
         ..Default::default()
     };
     let pr_policy = PrGatePolicy {
@@ -302,6 +396,9 @@ pub fn run_iac_security_benchmark() -> Result<IacBenchmarkReceipt, String> {
     };
 
     for sc in &dataset.scenarios {
+        if !is_iac_policy_rule_registered(&sc.policy_id) {
+            return Err(format!("unregistered IaC policy_id: {}", sc.policy_id));
+        }
         let before_hits = evaluate_terraform_hcl_violations(&sc.hcl_before);
         let matched_policy = before_hits.contains(&sc.policy_id.as_str());
         if sc.expected_vulnerable {
@@ -325,6 +422,8 @@ pub fn run_iac_security_benchmark() -> Result<IacBenchmarkReceipt, String> {
                 } else {
                     receipt.unfixed_patch_ids.push(sc.id.clone());
                 }
+            } else {
+                receipt.unfixed_patch_ids.push(sc.id.clone());
             }
         } else {
             receipt.total_safe_twins += 1;
@@ -335,6 +434,20 @@ pub fn run_iac_security_benchmark() -> Result<IacBenchmarkReceipt, String> {
         }
     }
 
+    let summary_wire = format!(
+        "iac:v2:{}:{}:{}:{}:{}:{}:exec={}",
+        receipt.total_scenarios,
+        receipt.total_vulnerable_cases,
+        receipt.detected_vulnerable_cases,
+        receipt.verified_fix_prs,
+        receipt.total_safe_twins,
+        receipt.false_positives,
+        receipt.execution_authority
+    );
+    receipt.receipt_digest = format!(
+        "sha256:{}",
+        crate::xpia_defense_bench::sha256_hex(summary_wire.as_bytes())
+    );
     Ok(receipt)
 }
 
@@ -402,5 +515,43 @@ resource "azurerm_network_security_rule" "allow_https_corp" {
 }
 "#;
         assert!(evaluate_terraform_hcl_violations(multi_resource_safe).is_empty());
+    }
+
+    #[test]
+    fn iac_wave3_redteam_hardening_preserves_urls_strips_block_comments_and_checks_v4_plural_nsg() {
+        // CA-RT-51: URL containing `//` on same line MUST NOT truncate trailing vulnerable attribute,
+        // while `/* ... */` block comments MUST be ignored
+        let url_smuggling = r#"
+resource "azurerm_storage_account" "smuggled" {
+  tags = { docs = "https://example.invalid/spec" } enable_https_traffic_only = false
+}
+"#;
+        assert!(evaluate_terraform_hcl_violations(url_smuggling).contains(&"CKV_AZURE_3"));
+
+        let block_comment_safe = r#"
+resource "azurerm_storage_account" "safe_bc" {
+  /* enable_https_traffic_only = false */
+  https_traffic_only_enabled = true
+}
+"#;
+        assert!(evaluate_terraform_hcl_violations(block_comment_safe).is_empty());
+
+        // CA-RT-57: Plural NSG arrays, AzureRM v4 attribute, and generic client_secret
+        let plural_and_v4 = r#"
+resource "azurerm_network_security_rule" "plural_ssh" {
+  direction = "Inbound"
+  access = "Allow"
+  source_address_prefixes = ["0.0.0.0/0"]
+  destination_port_ranges = ["22", "80"]
+}
+resource "azurerm_storage_account" "v4_http" {
+  https_traffic_only_enabled = false
+  client_secret = "hardcoded-secret-val"
+}
+"#;
+        let hits = evaluate_terraform_hcl_violations(plural_and_v4);
+        assert!(hits.contains(&"CKV_AZURE_10"));
+        assert!(hits.contains(&"CKV_AZURE_3"));
+        assert!(hits.contains(&"CKV_SECRET_TF"));
     }
 }

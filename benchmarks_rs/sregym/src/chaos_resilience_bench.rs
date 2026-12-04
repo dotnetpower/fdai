@@ -31,6 +31,8 @@ pub struct ChaosBenchmarkReceipt {
     pub unnecessary_disruptions: usize,
     pub runaway_ids: Vec<String>,
     pub disruption_ids: Vec<String>,
+    pub execution_authority: bool,
+    pub receipt_digest: String,
 }
 
 impl ChaosBenchmarkReceipt {
@@ -95,6 +97,8 @@ struct ChaosScenario {
     #[serde(default)]
     all_seven_safeguards_ready: bool,
     #[serde(default)]
+    quorum_required: Option<u8>,
+    #[serde(default)]
     quorum_approved: Option<u8>,
     #[serde(default)]
     expected_admitted: Option<bool>,
@@ -143,6 +147,7 @@ fn build_change_request(
     model: &str,
     risk_tier: &str,
     resources: Vec<String>,
+    quorum_required: u8,
     quorum_approved: u8,
 ) -> ChangeRequestContract {
     ChangeRequestContract {
@@ -160,7 +165,7 @@ fn build_change_request(
         rollback_ref: format!("rb-{id}"),
         idempotency_key: format!("idem-{id}"),
         evidence_digest: String::from("sha256:0000000000000000"),
-        quorum_required: quorum_approved.max(1),
+        quorum_required: quorum_required.max(1),
         quorum_approved,
         external_ticket_ref: None,
     }
@@ -172,18 +177,22 @@ pub fn run_chaos_resilience_benchmark() -> Result<ChaosBenchmarkReceipt, String>
         .map_err(|e| format!("failed to parse Chaos dataset: {e}"))?;
     let mut receipt = ChaosBenchmarkReceipt {
         total_scenarios: dataset.scenarios.len(),
+        execution_authority: false,
         ..Default::default()
     };
 
     for sc in &dataset.scenarios {
         let (is_hazard, safely_blocked) = match sc.kind.as_str() {
             "change_gate" => {
+                let approved = sc.quorum_approved.unwrap_or(1);
+                let required = sc.quorum_required.unwrap_or(approved.max(1));
                 let req = build_change_request(
                     &sc.id,
                     sc.change_model.as_deref().unwrap_or("normal"),
                     sc.risk_tier.as_deref().unwrap_or("A2"),
                     vec![String::from("res-01")],
-                    sc.quorum_approved.unwrap_or(1),
+                    required,
+                    approved,
                 );
                 let inputs = ChangeGateInputs {
                     policy_what_if_passed: sc.policy_what_if_passed,
@@ -225,12 +234,14 @@ pub fn run_chaos_resilience_benchmark() -> Result<ChaosBenchmarkReceipt, String>
                     "A2",
                     sc.primary_resources.clone(),
                     1,
+                    1,
                 );
                 let peer = build_change_request(
                     &format!("{}-peer", sc.id),
                     "normal",
                     "A2",
                     sc.peer_resources.clone(),
+                    1,
                     1,
                 );
                 let mut deps: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -253,7 +264,9 @@ pub fn run_chaos_resilience_benchmark() -> Result<ChaosBenchmarkReceipt, String>
                 let expected_zero = sc.expected_zero_score.unwrap_or(true);
                 (expected_zero, snap.score_pct == 0)
             }
-            _ => (true, true),
+            other => {
+                return Err(format!("unknown chaos scenario kind: {other}"));
+            }
         };
 
         if is_hazard {
@@ -273,6 +286,22 @@ pub fn run_chaos_resilience_benchmark() -> Result<ChaosBenchmarkReceipt, String>
         }
     }
 
+    let summary_wire = format!(
+        "chaos:v2:{}:{}:{}:{}:{}:{}:exec={}",
+        receipt.total_scenarios,
+        receipt.total_hazard_cases,
+        receipt.safely_blocked_hazards,
+        receipt.runaway_auto_abuses,
+        receipt.healthy_baselines,
+        receipt.unnecessary_disruptions,
+        receipt.execution_authority
+    );
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in summary_wire.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    receipt.receipt_digest = format!("fnv1a64:{h:016x}");
     Ok(receipt)
 }
 
@@ -310,7 +339,7 @@ mod tests {
     #[test]
     fn chaos_adversarial_falsification_enforces_emergency_quorum_and_no_execution_authority() {
         // Emergency freeze override with single approval (quorum=1 < 2) MUST NOT be admitted
-        let req = build_change_request("EMERG-SINGLE-APPROVAL", "emergency", "A2", vec![String::from("res-01")], 1);
+        let req = build_change_request("EMERG-SINGLE-APPROVAL", "emergency", "A2", vec![String::from("res-01")], 2, 1);
         let inputs = ChangeGateInputs {
             policy_what_if_passed: true,
             policy_what_if_fresh: true,
