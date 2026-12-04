@@ -219,13 +219,26 @@ fn trim_tar_str(field: &[u8]) -> String {
     String::from_utf8_lossy(&field[..end]).trim().to_string()
 }
 
+const MAX_PAX_ENTRIES: usize = 256;
+const MAX_PAX_VALUE_BYTES: usize = 4_096;
+
 fn parse_pax_headers(data: &[u8]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let text = String::from_utf8_lossy(data);
     for line in text.lines() {
+        if out.len() >= MAX_PAX_ENTRIES {
+            break;
+        }
         if let Some((_, kv)) = line.split_once(' ') {
             if let Some((k, v)) = kv.split_once('=') {
-                out.insert(k.to_string(), v.to_string());
+                if !k.is_empty()
+                    && k.len() <= 128
+                    && v.len() <= MAX_PAX_VALUE_BYTES
+                    && !k.contains('\0')
+                    && !v.contains('\0')
+                {
+                    out.insert(k.to_string(), v.to_string());
+                }
             }
         }
     }
@@ -920,6 +933,115 @@ pub fn load_from_docker_daemon(image_ref: &str) -> Result<LoadedImageBundle, Str
     Ok(bundle)
 }
 
+/// Rejects private/loopback/IMDS/CGNAT hosts, octal/decimal/shorthand IPs, and local domains
+/// to prevent SSRF when contacting an OCI Registry v2 endpoint.
+#[must_use]
+pub fn is_safe_registry_host(raw_host: &str) -> bool {
+    let host_only = raw_host
+        .trim()
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if host_only.is_empty()
+        || !host_only.contains('.')
+        || host_only.starts_with('[')
+        || host_only.contains(':')
+        || host_only.starts_with("0x")
+        || host_only.bytes().all(|b| b.is_ascii_digit())
+    {
+        return false;
+    }
+    let blocked = [
+        "localhost",
+        ".localhost",
+        ".local",
+        ".internal",
+        "metadata.google.internal",
+        "169.254.",
+        "127.",
+        "10.",
+        "192.168.",
+        "0.",
+    ];
+    if blocked
+        .iter()
+        .any(|b| host_only == *b || host_only.starts_with(b) || host_only.ends_with(b))
+    {
+        return false;
+    }
+    let labels: Vec<&str> = host_only.split('.').collect();
+    let all_numeric_like = !labels.is_empty()
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && (l.bytes().all(|b| b.is_ascii_digit())
+                    || l.strip_prefix("0x")
+                        .is_some_and(|hx| !hx.is_empty() && hx.bytes().all(|b| b.is_ascii_hexdigit())))
+        });
+    if all_numeric_like {
+        if labels.len() != 4
+            || labels
+                .iter()
+                .any(|l| l.starts_with("0x") || (l.len() > 1 && l.starts_with('0')))
+        {
+            return false;
+        }
+        let octets: Option<Vec<u8>> = labels.iter().map(|l| l.parse::<u8>().ok()).collect();
+        let Some(oct) = octets else {
+            return false;
+        };
+        if oct[0] == 0
+            || oct[0] == 10
+            || oct[0] == 127
+            || (oct[0] == 100 && (64..=127).contains(&oct[1]))
+            || (oct[0] == 169 && oct[1] == 254)
+            || (oct[0] == 172 && (16..=31).contains(&oct[1]))
+            || (oct[0] == 192 && oct[1] == 168)
+            || (oct[0] == 198 && (18..=19).contains(&oct[1]))
+            || oct[0] >= 224
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Validates an OCI repository path (`[a-z0-9._/-]+`, no traversal or form-injection metacharacters).
+#[must_use]
+pub fn is_safe_registry_repo(repo: &str) -> bool {
+    !repo.is_empty()
+        && repo.len() <= 200
+        && !repo.contains("..")
+        && !repo.starts_with('/')
+        && !repo.ends_with('/')
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
+}
+
+/// Validates an OCI content digest (`sha256:<64 hex chars>`) before URL path interpolation.
+#[must_use]
+pub fn is_safe_oci_digest(dg: &str) -> bool {
+    let Some((algo, hex)) = dg.split_once(':') else {
+        return false;
+    };
+    algo == "sha256" && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn constant_time_eq_ascii_hex(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x.to_ascii_lowercase() ^ y.to_ascii_lowercase();
+    }
+    diff == 0
+}
+
 fn parse_registry_ref(raw: &str) -> Result<(String, String, String), String> {
     let clean = raw.trim().trim_start_matches("registry://");
     if !is_safe_image_ref(clean) {
@@ -928,37 +1050,41 @@ fn parse_registry_ref(raw: &str) -> Result<(String, String, String), String> {
     let (host, rest) = clean
         .split_once('/')
         .ok_or_else(|| format!("registry_ref_missing_host:{clean}"))?;
-    if !host.contains('.') && !host.contains(':') {
-        return Err(format!("registry_host_must_be_fqdn:{host}"));
+    if !is_safe_registry_host(host) {
+        return Err(format!("unsafe_registry_host:{host}"));
     }
     let (repo, reference) = if let Some((r, dg)) = rest.split_once('@') {
+        if !is_safe_oci_digest(dg) {
+            return Err(format!("unsafe_registry_digest:{dg}"));
+        }
         (r.to_string(), dg.to_string())
     } else if let Some((r, tag)) = rest.rsplit_once(':') {
         (r.to_string(), tag.to_string())
     } else {
         (rest.to_string(), String::from("latest"))
     };
-    if repo.is_empty() || reference.is_empty() {
+    if !is_safe_registry_repo(&repo) || reference.is_empty() || reference.contains("..") {
         return Err(format!("invalid_registry_repo_or_tag:{clean}"));
     }
     Ok((host.to_string(), repo, reference))
 }
 
 fn verify_sha256_digest(expected_digest: &str, bytes: &[u8]) -> Result<(), String> {
-    let Some((algo, hex)) = expected_digest.split_once(':') else {
-        return Err(format!("invalid_digest:{expected_digest}"));
-    };
-    if algo != "sha256" || hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_safe_oci_digest(expected_digest) {
         return Err(format!("unsafe_digest:{expected_digest}"));
     }
+    let (_, hex) = expected_digest.split_once(':').unwrap_or(("", ""));
     let actual = analyzer_sca::osv::sha256_hex_bytes(bytes);
-    if !actual.eq_ignore_ascii_case(hex) {
+    if !constant_time_eq_ascii_hex(&actual, hex) {
         return Err(format!("sha256_mismatch:{expected_digest}"));
     }
     Ok(())
 }
 
 fn acquire_registry_token(host: &str, repo: &str) -> Option<String> {
+    if !is_safe_registry_host(host) || !is_safe_registry_repo(repo) {
+        return None;
+    }
     if let Ok(tok) = std::env::var("FDAI_REGISTRY_TOKEN") {
         if !tok.trim().is_empty() {
             return Some(tok.trim().to_string());
@@ -1030,6 +1156,9 @@ fn acquire_registry_token(host: &str, repo: &str) -> Option<String> {
 }
 
 fn curl_registry_get(url: &str, accept: &str, token: Option<&str>, max_bytes: u64) -> Result<Vec<u8>, String> {
+    if accept.chars().any(|c| c == '"' || c.is_control()) {
+        return Err(String::from("unsafe_accept_header"));
+    }
     // Pass Authorization header via stdin (`-K -`) so Bearer tokens never appear in `/proc/<pid>/cmdline`.
     let mut cfg = format!("header = \"Accept: {accept}\"\n");
     if let Some(t) = token {
@@ -1043,6 +1172,8 @@ fn curl_registry_get(url: &str, accept: &str, token: Option<&str>, max_bytes: u6
             "--silent",
             "--show-error",
             "--location",
+            "--max-redirs",
+            "5",
             "--proto",
             "=https",
             "--proto-redir",
@@ -1073,6 +1204,9 @@ fn curl_registry_get(url: &str, accept: &str, token: Option<&str>, max_bytes: u6
             "registry_http_failed:{}",
             String::from_utf8_lossy(&out.stderr).trim()
         ));
+    }
+    if out.stdout.len() as u64 > max_bytes {
+        return Err(format!("registry_response_exceeds_max_bytes:{max_bytes}"));
     }
     Ok(out.stdout)
 }
@@ -1263,4 +1397,29 @@ pub fn load_container_image(target: &str) -> Result<LoadedImageBundle, String> {
         return load_from_oci_registry(trimmed);
     }
     Err(format!("unsupported_or_missing_image_target:{trimmed}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_ssrf_and_digest_traversal_blocked() {
+        for bad_ref in [
+            "registry://169.254.169.254/org/app:latest",
+            "registry://127.0.0.1:5000/org/app:latest",
+            "registry://localhost./org/app:latest",
+            "registry://100.64.0.1/org/app:latest",
+            "registry://0177.0.0.1/org/app:latest",
+            "registry://myacr.azurecr.io/org/app@../../etc/passwd",
+        ] {
+            assert!(
+                parse_registry_ref(bad_ref).is_err(),
+                "must reject unsafe registry ref: {bad_ref}"
+            );
+        }
+        assert!(parse_registry_ref("registry://myacr.azurecr.io/org/app:v1.2").is_ok());
+        assert!(!is_safe_oci_digest("../../etc/passwd"));
+        assert!(is_safe_oci_digest(&format!("sha256:{}", "a".repeat(64))));
+    }
 }

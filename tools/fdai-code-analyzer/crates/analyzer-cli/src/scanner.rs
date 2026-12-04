@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use analyzer_edb::{CoverageLimit, Language};
@@ -11,6 +12,48 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB per source file
 const MAX_DEPTH: usize = 20;
 const SCOPED_READ_THRESHOLD: usize = 16;
 const DEFAULT_SCOPED_WORKERS: usize = 8;
+
+#[cfg(unix)]
+const fn platform_o_nofollow() -> i32 {
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
+    ))]
+    {
+        0o100_000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
+    ))]
+    {
+        0o400_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x0100
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
+
+#[cfg(unix)]
+const fn platform_o_nonblock() -> i32 {
+    #[cfg(target_os = "linux")]
+    {
+        0o4_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x0004
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
 
 /// Standard CACHEDIR.TAG signature required to prove a genuine Cargo/build cache directory (`R2A-02`).
 const CACHEDIR_TAG_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
@@ -140,19 +183,53 @@ pub struct CollectionResult {
     pub skipped_ignored_dirs: Vec<String>,
 }
 
-/// Reads raw bytes and decodes UTF-8 lossily if invalid bytes are injected so a 1-byte non-UTF8
-/// comment (`0xFF`) can NEVER cause silent file skipping (`WB-03`). Always emits an explicit
-/// `scanner.non_utf8_evasion_attempt` `CoverageLimit` when lossy fallback triggers.
+/// Opens with `O_NOFOLLOW | O_NONBLOCK`, verifies `fstat` regular file & size cap (`MAX_FILE_BYTES`),
+/// reads at most `MAX_FILE_BYTES` bytes, and decodes UTF-8 lossily if invalid bytes are injected so
+/// a 1-byte non-UTF8 comment (`0xFF`) can NEVER cause silent file skipping (`WB-03`).
 fn read_source_lossy_with_audit(
     path: &Path,
     rel: &str,
 ) -> Result<(String, Option<CoverageLimit>), CoverageLimit> {
-    let bytes = fs::read(path).map_err(|e| {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(platform_o_nofollow() | platform_o_nonblock());
+    }
+    let file = opts.open(path).map_err(|e| {
         CoverageLimit::new(
             "scanner.unreadable_file",
-            format!("failed to read {rel}: {e}"),
+            format!("failed to open {rel} safely: {e}"),
         )
     })?;
+    let meta = file.metadata().map_err(|e| {
+        CoverageLimit::new(
+            "scanner.unreadable_file",
+            format!("failed to fstat {rel}: {e}"),
+        )
+    })?;
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return Err(CoverageLimit::new(
+            "scanner.file_size_or_type_rejected",
+            format!("{rel}: non-regular file or exceeds MAX_FILE_BYTES ({MAX_FILE_BYTES})"),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            CoverageLimit::new(
+                "scanner.unreadable_file",
+                format!("failed to read {rel}: {e}"),
+            )
+        })?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(CoverageLimit::new(
+            "scanner.file_size_or_type_rejected",
+            format!("{rel}: grew beyond MAX_FILE_BYTES during read"),
+        ));
+    }
     match String::from_utf8(bytes) {
         Ok(s) => Ok((s, None)),
         Err(err) => {
@@ -757,6 +834,30 @@ pub fn collect_project_properties_with_audit(
 #[must_use]
 pub fn collect_project_properties(root: &Path) -> BTreeMap<String, String> {
     collect_project_properties_with_audit(root).0
+}
+
+#[cfg(test)]
+mod wave5_scanner_security_tests {
+    use super::*;
+
+    #[test]
+    fn read_source_lossy_rejects_oversized_and_symlink() {
+        let dir = std::env::temp_dir().join(format!("fdai_scan_sec_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let big = dir.join("big.py");
+        assert!(fs::write(&big, vec![b'a'; (MAX_FILE_BYTES as usize) + 16]).is_ok());
+        assert!(read_source_lossy_with_audit(&big, "big.py").is_err());
+        #[cfg(unix)]
+        {
+            let target = dir.join("ok.py");
+            assert!(fs::write(&target, b"x = 1\n").is_ok());
+            let link = dir.join("link.py");
+            assert!(std::os::unix::fs::symlink(&target, &link).is_ok());
+            assert!(read_source_lossy_with_audit(&link, "link.py").is_err());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

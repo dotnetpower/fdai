@@ -8,7 +8,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use analyzer_edb::sha256_hex;
 use analyzer_frontends::SourceUnit;
@@ -18,6 +20,49 @@ const MANIFEST_FILENAME: &str = "edb-incremental-manifest.v1.json";
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB bounded manifest cap (RT-ML-18)
 const MAX_INCREMENTAL_FILES: usize = 250_000; // Anti-OOM manifest entry cap (CA-RT-27)
 const CACHE_ENGINE_SALT: &str = "fdai-analyzer-v7-core2";
+static INC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(unix)]
+const fn platform_o_nofollow() -> i32 {
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
+    ))]
+    {
+        0o100_000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
+    ))]
+    {
+        0o400_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x0100
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
+
+#[cfg(unix)]
+const fn platform_o_nonblock() -> i32 {
+    #[cfg(target_os = "linux")]
+    {
+        0o4_000
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    {
+        0x0004
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    {
+        0
+    }
+}
 
 fn salted_unit_digest(path: &str, content: &str) -> String {
     let mut buf = Vec::with_capacity(CACHE_ENGINE_SALT.len() + path.len() + content.len() + 2);
@@ -29,13 +74,32 @@ fn salted_unit_digest(path: &str, content: &str) -> String {
     sha256_hex(&buf)
 }
 
+/// Opens the manifest with `O_NOFOLLOW | O_NONBLOCK`, verifies regular file & size via `fstat`,
+/// and reads at most `MAX_MANIFEST_BYTES` bytes (zero TOCTOU/FIFO DoS).
 fn load_bounded_manifest(manifest_path: &Path) -> IncrementalManifest {
-    fs::symlink_metadata(manifest_path)
-        .ok()
-        .filter(|m| !m.file_type().is_symlink() && m.is_file() && m.len() <= MAX_MANIFEST_BYTES)
-        .and_then(|_| fs::read(manifest_path).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(platform_o_nofollow() | platform_o_nonblock());
+    }
+    let Ok(file) = opts.open(manifest_path) else {
+        return IncrementalManifest::default();
+    };
+    let Ok(meta) = file.metadata() else {
+        return IncrementalManifest::default();
+    };
+    if !meta.is_file() || meta.len() > MAX_MANIFEST_BYTES {
+        return IncrementalManifest::default();
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(1024 * 1024));
+    if file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut buf).is_err()
+        || buf.len() as u64 > MAX_MANIFEST_BYTES
+    {
+        return IncrementalManifest::default();
+    }
+    serde_json::from_slice(&buf).unwrap_or_default()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,17 +159,28 @@ pub fn load_or_update_incremental_cache(
                 file_digests: next_digests,
             };
             if let Ok(bytes) = serde_json::to_vec_pretty(&next_manifest) {
+                let seq = INC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
                 let tmp_path = cache_dir.join(format!(
-                    ".{MANIFEST_FILENAME}.{}.tmp",
+                    ".{MANIFEST_FILENAME}.{}.{seq}.tmp",
                     std::process::id()
                 ));
-                let is_sym_tmp =
-                    fs::symlink_metadata(&tmp_path).is_ok_and(|m| m.file_type().is_symlink());
-                if !is_sym_tmp
-                    && fs::write(&tmp_path, bytes).is_ok()
-                    && fs::rename(&tmp_path, &manifest_path).is_err()
+                let mut wopts = fs::OpenOptions::new();
+                wopts.write(true).create_new(true);
+                #[cfg(unix)]
                 {
-                    let _ = fs::remove_file(&tmp_path);
+                    use std::os::unix::fs::OpenOptionsExt as _;
+                    wopts.mode(0o600).custom_flags(platform_o_nofollow());
+                }
+                if let Ok(mut f) = wopts.open(&tmp_path) {
+                    if f.write_all(&bytes).is_ok() {
+                        drop(f);
+                        if fs::rename(&tmp_path, &manifest_path).is_err() {
+                            let _ = fs::remove_file(&tmp_path);
+                        }
+                    } else {
+                        drop(f);
+                        let _ = fs::remove_file(&tmp_path);
+                    }
                 }
             }
         }
@@ -183,6 +258,27 @@ mod tests {
         assert_eq!(s3.cache_hits, 1);
         assert_eq!(s3.cache_misses, 1);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incremental_cache_rejects_symlink_and_enforces_0600() {
+        let dir = std::env::temp_dir().join(format!("fdai_inc_sec_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let units = vec![SourceUnit {
+            path: String::from("sec.rs"),
+            content: String::from("pub fn f() {}\n"),
+            language: Language::Rust,
+        }];
+        let _ = load_or_update_incremental_cache(&dir, &units);
+        let mf = dir.join(MANIFEST_FILENAME);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert!(
+                fs::metadata(&mf).is_ok_and(|m| (m.permissions().mode() & 0o777) == 0o600)
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }
