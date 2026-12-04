@@ -196,6 +196,7 @@ fn is_call_node_kind(kind: &str) -> bool {
         "call"
             | "call_expression"
             | "new_expression"
+            | "delete_expression"
             | "method_invocation"
             | "invocation_expression"
             | "object_creation_expression"

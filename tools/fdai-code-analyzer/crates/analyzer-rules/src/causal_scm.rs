@@ -289,13 +289,25 @@ pub fn evaluate_finding_causal_scm(
         let mut path_has_verified_sanitizer = false;
         let mut spoofed_sanitizer_detected = false;
         let primary_dom = inherited_doms.first().copied().unwrap_or("");
-        if !target_san_syms.is_empty() {
+        if !inherited_doms.is_empty() {
             for st in steps {
                 if let Some(n) = edb.nodes.get(st.node_id as usize) {
-                    if target_san_syms.iter().any(|s| n.sanitizer_domains.contains(s)) {
+                    if !target_san_syms.is_empty()
+                        && target_san_syms.iter().any(|s| n.sanitizer_domains.contains(s))
+                    {
                         if is_spoofed_noop_sanitizer(edb, n, primary_dom) {
                             spoofed_sanitizer_detected = true;
                         } else {
+                            path_has_verified_sanitizer = true;
+                        }
+                    } else {
+                        let (dom_bar, dom_sp) =
+                            crate::hot_causal_generalizer::is_domain_exact_causal_barrier(
+                                edb, n, cwe_id,
+                            );
+                        if dom_sp {
+                            spoofed_sanitizer_detected = true;
+                        } else if dom_bar {
                             path_has_verified_sanitizer = true;
                         }
                     }

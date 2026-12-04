@@ -245,8 +245,9 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
             && !low.contains("def is_allowed_scheme(url):\n    return true"))
             || (low.contains("registered_uris") && low.contains("in allowed"))
             || (low.contains("def build_redirect_url")
-                && (low.contains("startswith(\"/\")") || low.contains("startswith('/')"))
-                && low.contains("startswith(\"//\")"));
+                && (low.contains("if not path.startswith(\"/\")")
+                    || low.contains("if not path.startswith('/')"))
+                && !low.contains("f\"https://{host}{path}\""));
         if has_redirect {
             if has_safe_redirect {
                 mark_mitigated(edb, &group, "CWE-601");
@@ -315,6 +316,7 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
                 && (low.contains("request.args")
                     || low.contains("request.form")
                     || low.contains("<path:")
+                    || low.contains("full_path")
                     || low.contains("locale_file")
                     || low.contains("backup_path"))))
             && !low.contains("sqlite3.connect");
@@ -390,7 +392,12 @@ pub fn scan_python_app_chains(units: &[SourceUnit], edb: &mut CodeEdb) {
         let has_csrf_context = low.contains("csrf")
             || low.contains("session_cookie_samesite")
             || has_cors_csrf_bypass
-            || ((low.contains("methods=[\"post\"]") || low.contains("methods=['post']"))
+            || ((low.contains("methods=[\"post\"]")
+                || low.contains("methods=['post']")
+                || low.contains("methods=[\"put\"]")
+                || low.contains("methods=['put']")
+                || low.contains("methods=[\"patch\"]")
+                || low.contains("methods=[\"post\", \"put\"]"))
                 && low.contains("session")
                 && (low.contains("update ") || low.contains("delete from ") || low.contains("insert into ")));
         let has_samesite_strict_lax = (low.contains("session_cookie_samesite\"] = \"strict\"")

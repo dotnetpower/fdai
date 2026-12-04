@@ -401,6 +401,9 @@ pub fn is_domain_exact_causal_barrier(
         "CWE-78" => {
             t.contains("shlex.quote(")
                 || t.contains("escapeshellarg(")
+                || t.contains("escapeshellcmd(")
+                || t.contains("shellwords.escape(")
+                || t.contains("shellwords.shellescape(")
                 || t.contains("allowed_cmds")
                 || t.contains("allowlist")
                 || t.contains("is_alphanumeric")
@@ -812,7 +815,11 @@ pub fn discover_hot_causal_unseen_findings(
                     crate::hot_causal_bridge::run_symbol_alias_tot_sweep2(
                         edb, node, cwe, fn_nodes, true,
                     );
-                if !sw2_blk && !sw2_const {
+                if sw2_blk && !sw2_sp {
+                    sweep.all_paths_blocked_by_barrier = true;
+                } else if sw2_const && !sw2_sp {
+                    sweep.constant_only_confounded = true;
+                } else if !sw2_blk && !sw2_const {
                     if let Some(w) = sw2_w {
                         if w.len() >= 2 {
                             sweep.witness_path = w;
@@ -840,7 +847,9 @@ pub fn discover_hot_causal_unseen_findings(
                         file_nodes,
                         &nodes_by_fn,
                     );
-                if !sw3_blk {
+                if sw3_blk && !sw3_sp {
+                    sweep.all_paths_blocked_by_barrier = true;
+                } else if !sw3_blk {
                     if let Some(w) = sw3_w {
                         if w.len() >= 2 {
                             sweep.witness_path = w;
@@ -849,6 +858,30 @@ pub fn discover_hot_causal_unseen_findings(
                             sweep.causal_ps = 0.92;
                             sweep.sweeps_executed = 3;
                             sweep.spoofed_barrier_detected |= sw3_sp;
+                        }
+                    }
+                }
+            }
+        }
+        // HOT ToT Sweep 4: Closure / Outer-Scope Lexical Capture Bridge
+        if (sweep.verdict != "verified_causal" || sweep.causal_pn < 0.99 || sweep.witness_path.len() < 2)
+            && !sweep.all_paths_blocked_by_barrier
+            && !sweep.constant_only_confounded
+        {
+            if let Some(file_nodes) = nodes_by_file.get(&node.span.file_id) {
+                let (sw4_w, sw4_blk, sw4_sp) =
+                    crate::hot_causal_closure::run_closure_outer_scope_tot_sweep4(
+                        edb, node, cwe, file_nodes,
+                    );
+                if !sw4_blk {
+                    if let Some(w) = sw4_w {
+                        if w.len() >= 2 {
+                            sweep.witness_path = w;
+                            sweep.verdict = "verified_causal";
+                            sweep.causal_pn = 1.0;
+                            sweep.causal_ps = 0.90;
+                            sweep.sweeps_executed = 3;
+                            sweep.spoofed_barrier_detected |= sw4_sp;
                         }
                     }
                 }
