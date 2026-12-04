@@ -4,6 +4,7 @@
 //! into `fdai_domain_core::subscription_security_shield::evaluate_subscription_defense`,
 //! dispatches shadow-mode HIL-gated notifications via the `notifications-matrix.yaml` contract
 //! with `on_all_fail = hil_escalate`, and enforces fail-closed constant-time operator auth.
+#![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
 use crate::ai_mcp_and_rule_evolution::{

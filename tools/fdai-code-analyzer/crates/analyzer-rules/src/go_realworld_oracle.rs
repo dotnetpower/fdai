@@ -6,6 +6,97 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use analyzer_edb::{CodeEdb, SymId};
 
+/// Maximum Go source bytes scanned per file (2 MiB DoS cap).
+pub const MAX_GO_ORACLE_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum Go functions indexed per repository pass for interprocedural propagation.
+pub const MAX_GO_FUNCTIONS: usize = 4_096;
+/// Maximum bottom-up interprocedural propagation hops (`Handler -> Service -> Repository -> Channel`).
+pub const MAX_GO_INTERPROC_HOPS: usize = 4;
+
+/// Strips Go `//` and `/* ... */` comments (preserving quoted & backtick string literals) so
+/// adversarial comments like `// allowedHosts` can never spoof security barriers.
+#[must_use]
+pub fn strip_go_comments(src: &str) -> String {
+    let bounded = if src.len() > MAX_GO_ORACLE_SOURCE_BYTES {
+        let mut cut = MAX_GO_ORACLE_SOURCE_BYTES;
+        while cut > 0 && !src.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        &src[..cut]
+    } else {
+        src
+    };
+    let bytes = bounded.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0_usize;
+    let mut in_dq = false;
+    let mut in_bt = false;
+    let mut in_block = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_block {
+            if b == b'\n' {
+                out.push(b'\n');
+                i += 1;
+            } else if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                in_block = false;
+                out.push(b' ');
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if in_dq {
+            out.push(b);
+            if b == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i + 1]);
+                i += 2;
+                continue;
+            }
+            if b == b'"' || b == b'\n' {
+                in_dq = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_bt {
+            out.push(b);
+            if b == b'`' {
+                in_bt = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_dq = true;
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if b == b'`' {
+            in_bt = true;
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            in_block = true;
+            i += 2;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(b);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| bounded.to_owned())
+}
+
 #[inline]
 #[must_use]
 pub fn is_go_parameterized_sql_safe(fn_code: &str) -> bool {
@@ -43,16 +134,18 @@ pub fn classify_go_realworld_line(
     line: &str,
     fn_code: &str,
 ) -> Option<(&'static str, &'static str, &'static str)> {
-    let sl = line.to_ascii_lowercase();
-    let fl = fn_code.to_ascii_lowercase();
+    let clean_line = strip_go_comments(line);
+    let sl = clean_line.to_ascii_lowercase();
+    let clean_fn = strip_go_comments(fn_code);
+    let fl = clean_fn.to_ascii_lowercase();
     if fl.contains("benchmarkrequest") || fl.contains("benchmarktest") {
         return None;
     }
     let trimmed = sl.trim();
-    if trimmed.starts_with("//") || trimmed.starts_with("/*") {
+    if trimmed.is_empty() {
         return None;
     }
-    let tainted = has_go_web_or_service_taint(fn_code);
+    let tainted = has_go_web_or_service_taint(&clean_fn);
 
     // 1. SQLi (CWE-89): dynamic Sprintf/concat query or raw SQL execution on non-parameterized fn
     let is_param_safe = check_go_parameterized_sql_safe(fn_code);
@@ -239,6 +332,34 @@ fn extract_go_functions_from_src(fid: SymId, src: &str) -> Vec<GoFnRecord> {
     out
 }
 
+/// Extracts only the single Go function body enclosing 1-based `line_no` (eliminates O(K*L) full-file re-parse).
+fn extract_enclosing_go_fn_slice(src: &str, line_no: u32) -> Option<String> {
+    let bounded = if src.len() > MAX_GO_ORACLE_SOURCE_BYTES {
+        let mut cut = MAX_GO_ORACLE_SOURCE_BYTES;
+        while cut > 0 && !src.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        &src[..cut]
+    } else {
+        src
+    };
+    let lines: Vec<&str> = bounded.lines().collect();
+    let target_idx = line_no.saturating_sub(1) as usize;
+    if target_idx >= lines.len() {
+        return None;
+    }
+    let mut start_idx = target_idx;
+    while start_idx > 0 && parse_go_func_header(lines[start_idx]).is_none() {
+        start_idx -= 1;
+    }
+    parse_go_func_header(lines[start_idx])?;
+    let mut end_idx = target_idx + 1;
+    while end_idx < lines.len() && parse_go_func_header(lines[end_idx]).is_none() {
+        end_idx += 1;
+    }
+    Some(lines[start_idx..end_idx].join("\n"))
+}
+
 /// Checks if a Go function containing `line_no` in `fid` is provably safe via parameterized SQL / GORM struct Where.
 #[must_use]
 pub fn go_line_is_parameterized_sql_safe(edb: &CodeEdb, fid: SymId, line_no: u32) -> bool {
@@ -249,12 +370,8 @@ pub fn go_line_is_parameterized_sql_safe(edb: &CodeEdb, fid: SymId, line_no: u32
     if low_all.contains("benchmarkrequest") || low_all.contains("benchmarktest") {
         return false;
     }
-    for f in extract_go_functions_from_src(fid, src) {
-        if f.start_line <= line_no && line_no <= f.end_line {
-            return check_go_parameterized_sql_safe(&f.body);
-        }
-    }
-    false
+    extract_enclosing_go_fn_slice(src, line_no)
+        .is_some_and(|fn_body| check_go_parameterized_sql_safe(&fn_body))
 }
 
 /// `(rule_id, cwe_id, title, severity)` tuple for Go interprocedural vulnerability propagation.
@@ -278,7 +395,13 @@ pub fn evaluate_go_realworld_and_interproc(
         if low.contains("benchmarkrequest") || low.contains("benchmarktest") {
             continue;
         }
-        all_fns.extend(extract_go_functions_from_src(fid, src));
+        if all_fns.len() >= MAX_GO_FUNCTIONS {
+            break;
+        }
+        let mut file_fns = extract_go_functions_from_src(fid, src);
+        let room = MAX_GO_FUNCTIONS.saturating_sub(all_fns.len());
+        file_fns.truncate(room);
+        all_fns.extend(file_fns);
     }
     if all_fns.is_empty() {
         return Vec::new();
@@ -324,8 +447,8 @@ pub fn evaluate_go_realworld_and_interproc(
         }
     }
 
-    // 4-hop bottom-up interprocedural call-graph propagation (Handler -> Service -> Repository -> Channel)
-    for _hop in 0..4 {
+    // Bounded bottom-up interprocedural call-graph propagation (Handler -> Service -> Repository -> Channel)
+    for _hop in 0..MAX_GO_INTERPROC_HOPS {
         // Build method-name -> list of (recv_type_low, GoVulnMeta)
         let mut method_vulns: BTreeMap<String, Vec<(String, GoVulnMeta)>> = BTreeMap::new();
         for (idx, f) in all_fns.iter().enumerate() {
@@ -442,7 +565,7 @@ pub fn evaluate_go_realworld_and_interproc(
 }
 
 pub fn check_go_parameterized_sql_safe(fn_code: &str) -> bool {
-    let fl = fn_code.to_ascii_lowercase();
+    let fl = strip_go_comments(fn_code).to_ascii_lowercase();
     let has_sql_sprintf = fl.contains("fmt.sprintf(")
         && (fl.contains("fmt.sprintf(\"select ")
             || fl.contains("fmt.sprintf(\"insert ")
@@ -482,5 +605,12 @@ mod tests {
     fn test_module_invariants() {
         let probe_res = is_go_parameterized_sql_safe("live_probe");
         assert_eq!(probe_res, is_go_parameterized_sql_safe("live_probe"));
+    }
+
+    #[test]
+    fn go_comment_spoof_cannot_bypass_ssrf_or_path_barriers() {
+        let spoof_ssrf = "func Fetch(c *gin.Context) {\n  // allowedHosts check TODO\n  u := c.Query(\"url\")\n  http.Get(u)\n}";
+        let hit = classify_go_realworld_line("  http.Get(u)", spoof_ssrf);
+        assert!(hit.is_some_and(|(_, cwe, _)| cwe == "CWE-918"));
     }
 }

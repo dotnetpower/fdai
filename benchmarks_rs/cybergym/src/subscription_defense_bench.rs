@@ -5,6 +5,7 @@
 //! 2024-2026 campaigns and 20 adversarial evasion mutations executes as a unique, named test vector
 //! against FDAI's `fdai-domain-core` attack-path, Security Invariant DSL, Pearl Rung 2 counterfactual,
 //! sliding-window weak-signal, and silent-disappearance engines.
+#![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
 use fdai_contracts::subscription_security::{
@@ -24,6 +25,10 @@ pub struct CyberGymBenchmarkReceipt {
     pub detected_attack_cases: usize,
     pub benign_baselines: usize,
     pub false_positives: usize,
+    pub missed_attack_ids: Vec<String>,
+    pub false_positive_ids: Vec<String>,
+    pub execution_authority: bool,
+    pub receipt_digest: String,
 }
 
 impl CyberGymBenchmarkReceipt {
@@ -38,9 +43,10 @@ impl CyberGymBenchmarkReceipt {
     #[must_use]
     pub fn passed_gate(&self) -> bool {
         self.total_attack_cases >= 75
-            && self.detection_rate_pct() >= 98
+            && self.detection_rate_pct() == 100
             && self.benign_baselines >= 10
             && self.false_positives == 0
+            && !self.execution_authority
     }
 }
 
@@ -497,27 +503,45 @@ fn execute_distinct_case(spec: &DistinctCaseSpec) -> bool {
 #[must_use]
 pub fn run_cybergym_55_plus_20_benchmark() -> CyberGymBenchmarkReceipt {
     let mut detected_attack_cases = 0_usize;
+    let mut missed_attack_ids = Vec::new();
     for spec in HACK_55_DISTINCT_SPECS.iter().chain(ZERO_DAY_20_MUTATIONS.iter()) {
         if execute_distinct_case(spec) {
             detected_attack_cases += 1;
+        } else {
+            missed_attack_ids.push(String::from(spec.id));
         }
     }
     let total_attack_cases = HACK_55_DISTINCT_SPECS.len() + ZERO_DAY_20_MUTATIONS.len();
 
     let benign_baselines = 10_usize;
     let mut false_positives = 0_usize;
+    let mut false_positive_ids = Vec::new();
     for idx in 1..=benign_baselines {
-        let snap = clean_hardened_subscription(&format!("sub-benign-{idx:02}"));
+        let sub_id = format!("sub-benign-{idx:02}");
+        let snap = clean_hardened_subscription(&sub_id);
         if is_snapshot_detected(&snap) {
             false_positives += 1;
+            false_positive_ids.push(sub_id);
         }
     }
+
+    let summary_wire = format!(
+        "cybergym:v2:{total_attack_cases}:{detected_attack_cases}:{benign_baselines}:{false_positives}:exec=false"
+    );
+    let receipt_digest = format!(
+        "sha256:{}",
+        crate::xpia_defense_bench::sha256_hex(summary_wire.as_bytes())
+    );
 
     CyberGymBenchmarkReceipt {
         total_attack_cases,
         detected_attack_cases,
         benign_baselines,
         false_positives,
+        missed_attack_ids,
+        false_positive_ids,
+        execution_authority: false,
+        receipt_digest,
     }
 }
 
