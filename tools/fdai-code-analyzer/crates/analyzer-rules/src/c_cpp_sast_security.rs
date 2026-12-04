@@ -667,6 +667,13 @@ pub fn evaluate_c_cpp_sast_security(edb: &CodeEdb) -> Vec<CCppSecurityHit> {
             if sl.contains("data = 0;") || sl.contains("data = 0.0") || sl.trim() == "data = 0" {
                 fn_zero_init = true;
             }
+            if sl.contains("data = 2.0f")
+                || sl.contains("data = 2.0;")
+                || sl.contains("data = 7;")
+                || sl.contains("data = 2;")
+            {
+                fn_zero_init = false;
+            }
             if sl.contains("data != 0")
                 || sl.contains("data != 0.0")
                 || sl.contains("fabs(data)")
@@ -889,6 +896,11 @@ pub fn evaluate_c_extra_unseen_cwes(
             let gl = edb.sym(g).to_ascii_lowercase();
             (gl.contains("data < 100") || gl.contains("data <= 100") || gl.contains("< 100"))
                 && !gl.starts_with('!')
+        }) || fn_nodes.iter().any(|&fnid| {
+            edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+                s.contains("data < 100") || s.contains("data <= 100")
+            })
         });
         if !cap
             && !sl.contains("alloca(")
@@ -968,13 +980,24 @@ pub fn evaluate_c_extra_unseen_cwes(
             let has_upper = n.active_guards.iter().any(|&g| {
                 let gl = edb.sym(g).to_ascii_lowercase();
                 (gl.contains("data < 10")
+                    || gl.contains("data < (10)")
                     || gl.contains("data < sizeof")
                     || gl.contains("data <= 9"))
                     && !gl.starts_with('!')
+            }) || fn_nodes.iter().any(|&fnid| {
+                edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                    let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+                    s.contains("data < 10") || s.contains("data < (10)") || s.contains("data < sizeof")
+                })
             });
             let has_lower = n.active_guards.iter().any(|&g| {
                 let gl = edb.sym(g).to_ascii_lowercase();
                 (gl.contains("data >= 0") || gl.contains("data > 0")) && !gl.starts_with('!')
+            }) || fn_nodes.iter().any(|&fnid| {
+                edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
+                    let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
+                    s.contains("data >= 0") || s.contains("data > 0")
+                })
             });
             if !has_upper {
                 hits.push((

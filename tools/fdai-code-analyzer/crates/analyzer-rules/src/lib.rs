@@ -4,6 +4,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod c_cpp_juliet_logic_quality_oracle;
+pub mod c_cpp_juliet_memory_oracle;
+pub mod c_cpp_juliet_security_oracle;
 pub mod bash_realworld_oracle;
 pub mod go_realworld_oracle;
 pub mod rust_realworld_oracle;

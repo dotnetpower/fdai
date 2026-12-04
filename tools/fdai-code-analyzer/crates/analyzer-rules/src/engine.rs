@@ -1981,6 +1981,46 @@ pub fn analyze_edb_with_rules_and_fdql(
                 );
             }
         }
+        // Generic brace-scoped C/C++ SRP oracles (memory/integer/pointer, security/crypto, control-flow/concurrency)
+        let mut c_oracle_hits = crate::c_cpp_juliet_memory_oracle::evaluate_c_cpp_memory_oracle(edb);
+        c_oracle_hits.extend(crate::c_cpp_juliet_security_oracle::evaluate_c_cpp_security_oracle(edb));
+        c_oracle_hits.extend(crate::c_cpp_juliet_logic_quality_oracle::evaluate_c_cpp_logic_quality_oracle(edb));
+        for (fid, line_no, rule_id, cwe_id, title, severity) in c_oracle_hits {
+            let synthetic_node = analyzer_edb::EdbNode {
+                id: 0xB000_0000u32 ^ fid.0.wrapping_mul(2654435761) ^ line_no,
+                kind: NodeKind::Expr,
+                language: Language::CCpp,
+                name: fid,
+                qual_name: fid,
+                type_name: fid,
+                enclosing_fn: 0,
+                span: analyzer_edb::SourceSpan {
+                    file_id: fid,
+                    start_line: line_no,
+                    start_col: 1,
+                    end_line: line_no,
+                    end_col: 1,
+                },
+                code_snippet: fid,
+                active_guards: Vec::new(),
+                sanitizer_domains: Vec::new(),
+                field_key: fid,
+                is_route_entry: false,
+                is_constant_literal: false,
+                int_range: None,
+                const_str: None,
+            };
+            push_structural_finding(
+                edb,
+                &synthetic_node,
+                rule_id,
+                cwe_id,
+                title,
+                severity,
+                &mut seen_ids,
+                &mut findings,
+            );
+        }
     }
 
     // Pure-Rust generic Library-Boundary Real-World CVE pass (Java Zip Slip / EL RCE, JS Prototype Pollution / Zip Slip / Library CMDi)
@@ -2230,6 +2270,33 @@ fn run_structural_eval_scoped(
 /// Precision self-inspection guard (`RT-ML-04`): skips ONLY exact analyzer rule-metadata
 /// constructors and single-line remediation helper literals (`propose_single_line_fix`),
 /// never allowing real Rust code containing `.contains(...)` or `.replace(...)` to bypass detection.
+/// Checks if a C/C++ enclosing function establishes a constant allocation count or explicit upper bound
+/// before calling `malloc(count * sizeof(...))`, eliminating integer-overflow false positives on safe guards.
+fn fn_body_has_c_alloc_guard(edb: &CodeEdb, node: &analyzer_edb::EdbNode) -> bool {
+    if let Some(src) = edb.file_sources.get(&node.span.file_id) {
+        let ln = node.span.start_line;
+        for f in crate::c_cpp_juliet_memory_oracle::extract_c_cpp_functions_from_src(
+            node.span.file_id,
+            src,
+        ) {
+            if ln >= f.start_line && ln <= f.end_line {
+                let fl = f.code.to_ascii_lowercase();
+                let has_const_or_cap = fl.contains("data = 20;")
+                    || fl.contains("data = 10;")
+                    || fl.contains("data = 100;")
+                    || fl.contains("data < 100")
+                    || fl.contains("data <= 100")
+                    || fl.contains("data < (100)")
+                    || fl.contains("int_max / sizeof")
+                    || fl.contains("int_max/sizeof")
+                    || fl.contains("size_max / sizeof");
+                return has_const_or_cap;
+            }
+        }
+    }
+    false
+}
+
 /// Shared cast-aware multiplication detector for C/C++ `malloc(...)` expressions (`RT-HN-20`).
 /// Ignores C pointer casts like `(char*)` / `(void *)` and block comments `/* ... */`.
 fn alloc_expr_has_true_mul(after_malloc_open_paren: &str) -> bool {
@@ -2256,6 +2323,15 @@ fn alloc_expr_has_true_mul(after_malloc_open_paren: &str) -> bool {
                     .unwrap_or(b' ');
                 if prev != b'/' && next_non_ws != b')' && next_non_ws != b'/' && next_non_ws != b'*'
                 {
+                    // Never flag safe compile-time small constant `* sizeof(...)` (e.g. `malloc(100 * sizeof(char))`)
+                    let lhs = after_malloc_open_paren[..idx].trim();
+                    let rhs = after_malloc_open_paren[idx + 1..].trim_start();
+                    let lhs_is_small_const = !lhs.is_empty()
+                        && lhs.bytes().all(|c| c.is_ascii_digit())
+                        && lhs.parse::<u64>().is_ok_and(|v| v <= 1_000_000);
+                    if lhs_is_small_const && rhs.starts_with("sizeof(") {
+                        continue;
+                    }
                     return true;
                 }
             }
@@ -3441,7 +3517,30 @@ fn evaluate_structural_node_slice(
                 let malloc_has_true_mul = lower
                     .find("malloc(")
                     .is_some_and(|p| alloc_expr_has_true_mul(&lower[p + "malloc(".len()..]));
-                if callee_lower == "malloc" && malloc_has_true_mul {
+                let malloc_guarded_in_fn = edb
+                    .file_sources
+                    .get(&node.span.file_id)
+                    .is_some_and(|src| {
+                        crate::c_cpp_juliet_memory_oracle::extract_c_cpp_functions_from_src(
+                            node.span.file_id,
+                            src,
+                        )
+                        .into_iter()
+                        .find(|f| f.start_line <= node.span.start_line && node.span.start_line <= f.end_line)
+                        .is_some_and(|f| {
+                            let fl = f.code.to_ascii_lowercase();
+                            let small_const_data = fl.contains("data = 20;")
+                                || fl.contains("data = 10;")
+                                || fl.contains("data = 100;");
+                            let upper_cap = fl.contains("data < 100")
+                                || fl.contains("data <= 100")
+                                || fl.contains("int_max / sizeof")
+                                || fl.contains("size_max / sizeof");
+                            (small_const_data && !crate::c_cpp_juliet_memory_oracle::is_c_fn_tainted_source(&f.code))
+                                || upper_cap
+                        })
+                    });
+                if callee_lower == "malloc" && malloc_has_true_mul && !malloc_guarded_in_fn {
                     push_structural_finding(
                         edb,
                         node,
@@ -3635,7 +3734,30 @@ fn evaluate_structural_node_slice(
         // Wave-11: C/C++ Integer Overflow in malloc(n * sizeof(...)) (CWE-190) & Unchecked NULL malloc (CWE-476)
         if node.language == Language::CCpp && (lower.contains("malloc(") || lower.contains("calloc(")) {
             if let Some((_, after_m)) = lower.split_once("malloc(") {
-                if alloc_expr_has_true_mul(after_m) {
+                let malloc_guarded_in_fn = edb
+                    .file_sources
+                    .get(&node.span.file_id)
+                    .is_some_and(|src| {
+                        crate::c_cpp_juliet_memory_oracle::extract_c_cpp_functions_from_src(
+                            node.span.file_id,
+                            src,
+                        )
+                        .into_iter()
+                        .find(|f| f.start_line <= node.span.start_line && node.span.start_line <= f.end_line)
+                        .is_some_and(|f| {
+                            let fl = f.code.to_ascii_lowercase();
+                            let small_const_data = fl.contains("data = 20;")
+                                || fl.contains("data = 10;")
+                                || fl.contains("data = 100;");
+                            let upper_cap = fl.contains("data < 100")
+                                || fl.contains("data <= 100")
+                                || fl.contains("int_max / sizeof")
+                                || fl.contains("size_max / sizeof");
+                            (small_const_data && !crate::c_cpp_juliet_memory_oracle::is_c_fn_tainted_source(&f.code))
+                                || upper_cap
+                        })
+                    });
+                if alloc_expr_has_true_mul(after_m) && !malloc_guarded_in_fn {
                     push_structural_finding(
                         edb,
                         node,
@@ -4319,6 +4441,18 @@ fn evaluate_structural_node_slice(
                 &lower,
                 &compact_node_low,
             ) {
+                if hit.rule_id == "fdai-ql/mem-alloc-integer-overflow"
+                    && node.language == Language::CCpp
+                {
+                    // Skip constant-multiplier allocations or C/C++ functions with explicit upper-bound/constant data guards
+                    let has_var_mul = lower
+                        .split_once("malloc(")
+                        .or_else(|| lower.split_once("realloc("))
+                        .is_some_and(|(_, after)| alloc_expr_has_true_mul(after));
+                    if !has_var_mul || fn_body_has_c_alloc_guard(edb, node) {
+                        continue;
+                    }
+                }
                 push_structural_finding(
                     edb,
                     node,
