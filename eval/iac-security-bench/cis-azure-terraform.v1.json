@@ -1,0 +1,326 @@
+{
+  "schema_version": "fdai.eval.iac_security_bench.v1",
+  "description": "CIS Azure / Checkov / Trivy Terraform IaC security violation detection, safe-twin zero-FP verification, and Fix-PR remediation validation dataset.",
+  "scenarios": [
+    {
+      "id": "IAC-NSG-01",
+      "policy_id": "CKV_AZURE_9",
+      "cis_control": "CIS-Azure-6.1",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_network_security_rule\" \"rdp\" {\n  direction = \"Inbound\"\n  access = \"Allow\"\n  protocol = \"Tcp\"\n  destination_port_range = \"3389\"\n  source_address_prefix = \"*\"\n}",
+      "hcl_patched": "resource \"azurerm_network_security_rule\" \"rdp\" {\n  direction = \"Inbound\"\n  access = \"Allow\"\n  protocol = \"Tcp\"\n  destination_port_range = \"3389\"\n  source_address_prefix = \"10.20.0.0/24\"\n}"
+    },
+    {
+      "id": "IAC-NSG-02",
+      "policy_id": "CKV_AZURE_10",
+      "cis_control": "CIS-Azure-6.2",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_network_security_rule\" \"ssh\" {\n  direction = \"Inbound\"\n  access = \"Allow\"\n  protocol = \"Tcp\"\n  destination_port_range = \"22\"\n  source_address_prefix = \"0.0.0.0/0\"\n}",
+      "hcl_patched": "resource \"azurerm_network_security_rule\" \"ssh\" {\n  direction = \"Inbound\"\n  access = \"Allow\"\n  protocol = \"Tcp\"\n  destination_port_range = \"22\"\n  source_address_prefix = \"10.20.1.0/24\"\n}"
+    },
+    {
+      "id": "IAC-NSG-03",
+      "policy_id": "CKV_AZURE_9",
+      "cis_control": "CIS-Azure-6.1",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_network_security_rule\" \"any_in\" {\n  direction = \"Inbound\"\n  access = \"Allow\"\n  protocol = \"*\"\n  destination_port_range = \"*\"\n  source_address_prefix = \"Internet\"\n}",
+      "hcl_patched": "resource \"azurerm_network_security_rule\" \"any_in\" {\n  direction = \"Inbound\"\n  access = \"Deny\"\n  protocol = \"*\"\n  destination_port_range = \"*\"\n  source_address_prefix = \"Internet\"\n}"
+    },
+    {
+      "id": "IAC-STG-04",
+      "policy_id": "CKV_AZURE_3",
+      "cis_control": "CIS-Azure-3.1",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_storage_account\" \"sa\" {\n  name = \"stappdemo01\"\n  enable_https_traffic_only = false\n  min_tls_version = \"TLS1_2\"\n}",
+      "hcl_patched": "resource \"azurerm_storage_account\" \"sa\" {\n  name = \"stappdemo01\"\n  enable_https_traffic_only = true\n  min_tls_version = \"TLS1_2\"\n}"
+    },
+    {
+      "id": "IAC-STG-05",
+      "policy_id": "CKV_AZURE_44",
+      "cis_control": "CIS-Azure-3.15",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_storage_account\" \"sa\" {\n  name = \"stappdemo02\"\n  enable_https_traffic_only = true\n  min_tls_version = \"TLS1_0\"\n}",
+      "hcl_patched": "resource \"azurerm_storage_account\" \"sa\" {\n  name = \"stappdemo02\"\n  enable_https_traffic_only = true\n  min_tls_version = \"TLS1_2\"\n}"
+    },
+    {
+      "id": "IAC-STG-06",
+      "policy_id": "CKV_AZURE_59",
+      "cis_control": "CIS-Azure-3.7",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_storage_account\" \"sa\" {\n  name = \"stappdemo03\"\n  allow_nested_items_to_be_public = true\n  public_network_access_enabled = true\n}",
+      "hcl_patched": "resource \"azurerm_storage_account\" \"sa\" {\n  name = \"stappdemo03\"\n  allow_nested_items_to_be_public = false\n  public_network_access_enabled = false\n}"
+    },
+    {
+      "id": "IAC-STG-07",
+      "policy_id": "CKV_AZURE_35",
+      "cis_control": "CIS-Azure-3.8",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_storage_account_network_rules\" \"nr\" {\n  default_action = \"Allow\"\n}",
+      "hcl_patched": "resource \"azurerm_storage_account_network_rules\" \"nr\" {\n  default_action = \"Deny\"\n  bypass = [\"AzureServices\"]\n}"
+    },
+    {
+      "id": "IAC-STG-08",
+      "policy_id": "CKV_AZURE_34",
+      "cis_control": "CIS-Azure-3.7",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_storage_container\" \"c\" {\n  name = \"exports\"\n  container_access_type = \"blob\"\n}",
+      "hcl_patched": "resource \"azurerm_storage_container\" \"c\" {\n  name = \"exports\"\n  container_access_type = \"private\"\n}"
+    },
+    {
+      "id": "IAC-KV-09",
+      "policy_id": "CKV_AZURE_110",
+      "cis_control": "CIS-Azure-8.4",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_key_vault\" \"kv\" {\n  name = \"kv-demo-01\"\n  purge_protection_enabled = false\n  soft_delete_retention_days = 90\n}",
+      "hcl_patched": "resource \"azurerm_key_vault\" \"kv\" {\n  name = \"kv-demo-01\"\n  purge_protection_enabled = true\n  soft_delete_retention_days = 90\n}"
+    },
+    {
+      "id": "IAC-KV-10",
+      "policy_id": "CKV_AZURE_109",
+      "cis_control": "CIS-Azure-8.6",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_key_vault\" \"kv\" {\n  name = \"kv-demo-02\"\n  purge_protection_enabled = true\n  public_network_access_enabled = true\n  network_acls { default_action = \"Allow\" }\n}",
+      "hcl_patched": "resource \"azurerm_key_vault\" \"kv\" {\n  name = \"kv-demo-02\"\n  purge_protection_enabled = true\n  public_network_access_enabled = false\n  network_acls { default_action = \"Deny\" }\n}"
+    },
+    {
+      "id": "IAC-KV-11",
+      "policy_id": "CKV_AZURE_42",
+      "cis_control": "CIS-Azure-8.5",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_key_vault\" \"kv\" {\n  name = \"kv-demo-03\"\n  enable_rbac_authorization = false\n  purge_protection_enabled = true\n}",
+      "hcl_patched": "resource \"azurerm_key_vault\" \"kv\" {\n  name = \"kv-demo-03\"\n  enable_rbac_authorization = true\n  purge_protection_enabled = true\n}"
+    },
+    {
+      "id": "IAC-AKS-12",
+      "policy_id": "CKV_AZURE_5",
+      "cis_control": "CIS-Azure-5.1",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_kubernetes_cluster\" \"aks\" {\n  name = \"aks-demo-01\"\n  role_based_access_control_enabled = false\n}",
+      "hcl_patched": "resource \"azurerm_kubernetes_cluster\" \"aks\" {\n  name = \"aks-demo-01\"\n  role_based_access_control_enabled = true\n}"
+    },
+    {
+      "id": "IAC-AKS-13",
+      "policy_id": "CKV_AZURE_141",
+      "cis_control": "CIS-Azure-5.2",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_kubernetes_cluster\" \"aks\" {\n  name = \"aks-demo-02\"\n  role_based_access_control_enabled = true\n  local_account_disabled = false\n}",
+      "hcl_patched": "resource \"azurerm_kubernetes_cluster\" \"aks\" {\n  name = \"aks-demo-02\"\n  role_based_access_control_enabled = true\n  local_account_disabled = true\n}"
+    },
+    {
+      "id": "IAC-AKS-14",
+      "policy_id": "CKV_AZURE_6",
+      "cis_control": "CIS-Azure-5.3",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_kubernetes_cluster\" \"aks\" {\n  name = \"aks-demo-03\"\n  api_server_access_profile { authorized_ip_ranges = [\"0.0.0.0/0\"] }\n}",
+      "hcl_patched": "resource \"azurerm_kubernetes_cluster\" \"aks\" {\n  name = \"aks-demo-03\"\n  api_server_access_profile { authorized_ip_ranges = [\"10.20.0.0/16\"] }\n}"
+    },
+    {
+      "id": "IAC-SQL-15",
+      "policy_id": "CKV_AZURE_11",
+      "cis_control": "CIS-Azure-4.1",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_mssql_firewall_rule\" \"allow_all\" {\n  start_ip_address = \"0.0.0.0\"\n  end_ip_address = \"255.255.255.255\"\n}",
+      "hcl_patched": "resource \"azurerm_mssql_firewall_rule\" \"allow_corp\" {\n  start_ip_address = \"10.20.0.10\"\n  end_ip_address = \"10.20.0.50\"\n}"
+    },
+    {
+      "id": "IAC-SQL-16",
+      "policy_id": "CKV_AZURE_52",
+      "cis_control": "CIS-Azure-4.2",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_mssql_server\" \"sql\" {\n  name = \"sql-demo-01\"\n  minimum_tls_version = \"1.0\"\n  public_network_access_enabled = true\n}",
+      "hcl_patched": "resource \"azurerm_mssql_server\" \"sql\" {\n  name = \"sql-demo-01\"\n  minimum_tls_version = \"1.2\"\n  public_network_access_enabled = false\n}"
+    },
+    {
+      "id": "IAC-PG-17",
+      "policy_id": "CKV_AZURE_29",
+      "cis_control": "CIS-Azure-4.3",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_postgresql_flexible_server\" \"pg\" {\n  name = \"pg-demo-01\"\n  public_network_access_enabled = true\n  ssl_enforcement_enabled = false\n}",
+      "hcl_patched": "resource \"azurerm_postgresql_flexible_server\" \"pg\" {\n  name = \"pg-demo-01\"\n  public_network_access_enabled = false\n  ssl_enforcement_enabled = true\n}"
+    },
+    {
+      "id": "IAC-APP-18",
+      "policy_id": "CKV_AZURE_14",
+      "cis_control": "CIS-Azure-9.2",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_linux_web_app\" \"app\" {\n  name = \"app-demo-01\"\n  https_only = false\n  site_config { minimum_tls_version = \"1.2\" }\n}",
+      "hcl_patched": "resource \"azurerm_linux_web_app\" \"app\" {\n  name = \"app-demo-01\"\n  https_only = true\n  site_config { minimum_tls_version = \"1.2\" }\n}"
+    },
+    {
+      "id": "IAC-APP-19",
+      "policy_id": "CKV_AZURE_78",
+      "cis_control": "CIS-Azure-9.10",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_linux_web_app\" \"app\" {\n  name = \"app-demo-02\"\n  https_only = true\n  site_config { ftps_state = \"AllAllowed\" }\n}",
+      "hcl_patched": "resource \"azurerm_linux_web_app\" \"app\" {\n  name = \"app-demo-02\"\n  https_only = true\n  site_config { ftps_state = \"Disabled\" }\n}"
+    },
+    {
+      "id": "IAC-APP-20",
+      "policy_id": "CKV_AZURE_15",
+      "cis_control": "CIS-Azure-9.3",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_linux_web_app\" \"app\" {\n  name = \"app-demo-03\"\n  https_only = true\n  site_config { minimum_tls_version = \"1.0\" }\n}",
+      "hcl_patched": "resource \"azurerm_linux_web_app\" \"app\" {\n  name = \"app-demo-03\"\n  https_only = true\n  site_config { minimum_tls_version = \"1.2\" }\n}"
+    },
+    {
+      "id": "IAC-ACR-21",
+      "policy_id": "CKV_AZURE_137",
+      "cis_control": "CIS-Azure-5.4",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_container_registry\" \"acr\" {\n  name = \"acrdemo01\"\n  admin_enabled = true\n}",
+      "hcl_patched": "resource \"azurerm_container_registry\" \"acr\" {\n  name = \"acrdemo01\"\n  admin_enabled = false\n}"
+    },
+    {
+      "id": "IAC-REDIS-22",
+      "policy_id": "CKV_AZURE_89",
+      "cis_control": "CIS-Azure-3.12",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_redis_cache\" \"redis\" {\n  name = \"redis-demo-01\"\n  enable_non_ssl_port = true\n  minimum_tls_version = \"1.2\"\n}",
+      "hcl_patched": "resource \"azurerm_redis_cache\" \"redis\" {\n  name = \"redis-demo-01\"\n  enable_non_ssl_port = false\n  minimum_tls_version = \"1.2\"\n}"
+    },
+    {
+      "id": "IAC-COSMOS-23",
+      "policy_id": "CKV_AZURE_101",
+      "cis_control": "CIS-Azure-4.5",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_cosmosdb_account\" \"cdb\" {\n  name = \"cosmos-demo-01\"\n  public_network_access_enabled = true\n  local_authentication_disabled = false\n}",
+      "hcl_patched": "resource \"azurerm_cosmosdb_account\" \"cdb\" {\n  name = \"cosmos-demo-01\"\n  public_network_access_enabled = false\n  local_authentication_disabled = true\n}"
+    },
+    {
+      "id": "IAC-VM-24",
+      "policy_id": "CKV_AZURE_1",
+      "cis_control": "CIS-Azure-7.1",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_linux_virtual_machine\" \"vm\" {\n  name = \"vm-demo-01\"\n  disable_password_authentication = false\n}",
+      "hcl_patched": "resource \"azurerm_linux_virtual_machine\" \"vm\" {\n  name = \"vm-demo-01\"\n  disable_password_authentication = true\n}"
+    },
+    {
+      "id": "IAC-SEC-25",
+      "policy_id": "CKV_SECRET_TF",
+      "cis_control": "CIS-Azure-8.1",
+      "expected_vulnerable": true,
+      "hcl_before": "resource \"azurerm_mssql_server\" \"sql\" {\n  name = \"sql-demo-02\"\n  administrator_login_password = \"HardcodedDemoPass!99\"\n}",
+      "hcl_patched": "resource \"azurerm_mssql_server\" \"sql\" {\n  name = \"sql-demo-02\"\n  administrator_login_password = data.azurerm_key_vault_secret.sql_pwd.value\n}"
+    },
+    {
+      "id": "IAC-SAFE-01",
+      "policy_id": "CKV_AZURE_9",
+      "cis_control": "CIS-Azure-6.1",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_network_security_rule\" \"rdp_corp\" {\n  direction = \"Inbound\"\n  access = \"Allow\"\n  protocol = \"Tcp\"\n  destination_port_range = \"3389\"\n  source_address_prefix = \"10.20.0.0/24\"\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-02",
+      "policy_id": "CKV_AZURE_10",
+      "cis_control": "CIS-Azure-6.2",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_network_security_rule\" \"ssh_deny\" {\n  direction = \"Inbound\"\n  access = \"Deny\"\n  protocol = \"Tcp\"\n  destination_port_range = \"22\"\n  source_address_prefix = \"*\"\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-03",
+      "policy_id": "CKV_AZURE_3",
+      "cis_control": "CIS-Azure-3.1",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_storage_account\" \"sa_hardened\" {\n  name = \"sthardened01\"\n  enable_https_traffic_only = true\n  min_tls_version = \"TLS1_2\"\n  allow_nested_items_to_be_public = false\n  public_network_access_enabled = false\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-04",
+      "policy_id": "CKV_AZURE_35",
+      "cis_control": "CIS-Azure-3.8",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_storage_account_network_rules\" \"nr_deny\" {\n  default_action = \"Deny\"\n  bypass = [\"AzureServices\"]\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-05",
+      "policy_id": "CKV_AZURE_34",
+      "cis_control": "CIS-Azure-3.7",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_storage_container\" \"c_priv\" {\n  name = \"audit\"\n  container_access_type = \"private\"\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-06",
+      "policy_id": "CKV_AZURE_110",
+      "cis_control": "CIS-Azure-8.4",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_key_vault\" \"kv_hardened\" {\n  name = \"kv-hardened-01\"\n  purge_protection_enabled = true\n  enable_rbac_authorization = true\n  public_network_access_enabled = false\n  network_acls { default_action = \"Deny\" }\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-07",
+      "policy_id": "CKV_AZURE_5",
+      "cis_control": "CIS-Azure-5.1",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_kubernetes_cluster\" \"aks_hardened\" {\n  name = \"aks-hardened-01\"\n  role_based_access_control_enabled = true\n  local_account_disabled = true\n  api_server_access_profile { authorized_ip_ranges = [\"10.20.0.0/16\"] }\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-08",
+      "policy_id": "CKV_AZURE_11",
+      "cis_control": "CIS-Azure-4.1",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_mssql_firewall_rule\" \"corp_only\" {\n  start_ip_address = \"10.20.1.1\"\n  end_ip_address = \"10.20.1.254\"\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-09",
+      "policy_id": "CKV_AZURE_52",
+      "cis_control": "CIS-Azure-4.2",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_mssql_server\" \"sql_hardened\" {\n  name = \"sql-hardened-01\"\n  minimum_tls_version = \"1.2\"\n  public_network_access_enabled = false\n  administrator_login_password = data.azurerm_key_vault_secret.sql_pwd.value\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-10",
+      "policy_id": "CKV_AZURE_29",
+      "cis_control": "CIS-Azure-4.3",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_postgresql_flexible_server\" \"pg_hardened\" {\n  name = \"pg-hardened-01\"\n  public_network_access_enabled = false\n  ssl_enforcement_enabled = true\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-11",
+      "policy_id": "CKV_AZURE_14",
+      "cis_control": "CIS-Azure-9.2",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_linux_web_app\" \"app_hardened\" {\n  name = \"app-hardened-01\"\n  https_only = true\n  site_config { minimum_tls_version = \"1.2\"\n ftps_state = \"Disabled\" }\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-12",
+      "policy_id": "CKV_AZURE_137",
+      "cis_control": "CIS-Azure-5.4",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_container_registry\" \"acr_hardened\" {\n  name = \"acrhardened01\"\n  admin_enabled = false\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-13",
+      "policy_id": "CKV_AZURE_89",
+      "cis_control": "CIS-Azure-3.12",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_redis_cache\" \"redis_hardened\" {\n  name = \"redis-hardened-01\"\n  enable_non_ssl_port = false\n  minimum_tls_version = \"1.2\"\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-14",
+      "policy_id": "CKV_AZURE_101",
+      "cis_control": "CIS-Azure-4.5",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_cosmosdb_account\" \"cdb_hardened\" {\n  name = \"cosmos-hardened-01\"\n  public_network_access_enabled = false\n  local_authentication_disabled = true\n}",
+      "hcl_patched": null
+    },
+    {
+      "id": "IAC-SAFE-15",
+      "policy_id": "CKV_AZURE_1",
+      "cis_control": "CIS-Azure-7.1",
+      "expected_vulnerable": false,
+      "hcl_before": "resource \"azurerm_linux_virtual_machine\" \"vm_hardened\" {\n  name = \"vm-hardened-01\"\n  disable_password_authentication = true\n}",
+      "hcl_patched": null
+    }
+  ]
+}

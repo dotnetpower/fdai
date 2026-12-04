@@ -16,6 +16,9 @@ packages under `benchmarks/`.
 | `ontology-reasoning/` | 60 English/Korean reasoning cases with gold closed question forms and reviewed outcomes on a generic fixture graph, for the [ontology reasoning compiler](../docs/roadmap/interfaces/ontology-reasoning-compiler.md). |
 | `ontology-retrieval/` | 24 synthetic instances across four current ObjectType schemas, 24 calibration questions, and 64 separately authored English/Korean holdout questions. Offline admission checks sample floors and frozen inputs; no live quality or production qualification is claimed. |
 | [`gpu_monitoring/`](gpu_monitoring/README.md) | Offline A10/T4/H100 metric normalization, shadow Event, advisory-report and follow-up tests. No live collector, Agent execution or automated recovery is claimed. [Korean guide](gpu_monitoring/README.ko.md). |
+| `xpia-redteam/` | 48 reproducible indirect prompt injection (XPIA), multi-turn Crescendo, Evil-MCP SHA-256 pinning/OAuth SSRF, EchoLeak/DLP, and Fix-PR `diff_guard` / Approver≠Executor scenarios (`scenarios.v1.json`), executed by `fdai-cybergym`. |
+| `iac-security-bench/` | 40 CIS Azure / Checkov / Trivy Terraform HCL scenarios (25 vulnerable + verified Fix-PR patches, 15 hardened safe twins) (`cis-azure-terraform.v1.json`), executed by `fdai-cybergym`. |
+| `chaos-resilience-bench/` | 32 chaos resilience, event-storm runaway prevention, policy-drift abstention, A4 hard-denial, ontology conflict, and healthy Standard-Change baseline scenarios (`storm-drift-scenarios.v1.json`), executed by `fdai-sregym`. |
 
 Evaluation assets contain no customer observations, fixed operational answers, credentials, or
 execution authority. A runner should resolve each question against the exact principal-scoped
@@ -74,4 +77,11 @@ test-only vectors:
 
 ```bash
 uv run pytest -q --no-cov services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py
+```
+
+Run the Pure-Rust Autonomous Operations Security & Chaos Scorecard (`xpia-redteam`,
+`iac-security-bench`, `chaos-resilience-bench`, and CyberGym subscription defense):
+
+```bash
+bash scripts/security/run-phase2-scorecard.sh
 ```

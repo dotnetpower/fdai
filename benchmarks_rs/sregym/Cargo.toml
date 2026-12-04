@@ -11,3 +11,5 @@ fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
 fdai-diagnostics = { path = "../../crates/contracts/fdai-diagnostics" }
 fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
 fdai-ports = { path = "../../crates/ports/fdai-ports" }
+serde = { workspace = true }
+serde_json = { workspace = true }
