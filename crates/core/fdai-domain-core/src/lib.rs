@@ -5,6 +5,8 @@ pub mod code_security_rules;
 pub mod ag_ui_surface;
 pub mod azure_support_ticket;
 pub mod constitutional_command_deck;
+pub mod continual_options;
+pub mod continual_rl_core;
 pub mod conversation_grounding;
 pub mod higher_order_monitor;
 pub mod k8s_workload_analyzer;
