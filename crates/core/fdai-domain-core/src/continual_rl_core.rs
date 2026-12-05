@@ -228,6 +228,7 @@ pub struct ContinualRlPolicyEngine {
     pub positive_wins: [[u64; OPTION_COUNT]; STATE_BUCKET_COUNT],
     pub dyna_model: [[DynaTransitionCell; OPTION_COUNT]; STATE_BUCKET_COUNT],
     pub distilled_t1_options: BTreeMap<usize, usize>,
+    pub distilled_sequences: BTreeMap<usize, Vec<usize>>,
     pub promotion_gate: PrequentialPromotionGate,
 }
 
@@ -248,6 +249,7 @@ impl Default for ContinualRlPolicyEngine {
             positive_wins: [[0; OPTION_COUNT]; STATE_BUCKET_COUNT],
             dyna_model: [[DynaTransitionCell::default(); OPTION_COUNT]; STATE_BUCKET_COUNT],
             distilled_t1_options: BTreeMap::new(),
+            distilled_sequences: BTreeMap::new(),
             promotion_gate: PrequentialPromotionGate::default(),
         }
     }
@@ -543,6 +545,16 @@ impl ContinualRlPolicyEngine {
             .total_external_updates
             .saturating_add(steps.len() as u64);
         let anchor_b = steps[0].state_bucket.min(STATE_BUCKET_COUNT - 1);
+        if final_r >= 0.75 {
+            let seq: Vec<usize> = steps
+                .iter()
+                .take(8)
+                .map(|s| s.option_idx.min(OPTION_COUNT - 1))
+                .collect();
+            if !seq.is_empty() {
+                self.distilled_sequences.insert(anchor_b, seq);
+            }
+        }
         total_dyna += self.run_dyna_planning_sweeps(anchor_b);
 
         ExternalSettlementReceipt {
@@ -643,6 +655,7 @@ impl ContinualRlPolicyEngine {
             "per_option_wins": per_option_wins,
             "top_arm_share_pct": top_arm_share_pct,
             "distilled_t1_count": self.distilled_t1_options.len(),
+            "distilled_sequences_count": self.distilled_sequences.len(),
             "policy_epoch": self.promotion_gate.policy_epoch,
             "policy_mode": self.promotion_gate.mode.as_str(),
             "unseen_holdout_trials": self.promotion_gate.unseen_trials,
@@ -653,6 +666,140 @@ impl ContinualRlPolicyEngine {
                 self.promotion_gate.unseen_trials
             ),
         })
+    }
+
+    /// Exports full learnable policy state for atomic disk persistence (`0o600`).
+    #[must_use]
+    pub fn to_persisted_json(&self) -> Value {
+        let q_rows: Vec<Vec<f64>> = self.q_values.iter().map(|r| r.to_vec()).collect();
+        let dp_rows: Vec<Vec<f64>> = self.discounted_pulls.iter().map(|r| r.to_vec()).collect();
+        let rp_rows: Vec<Vec<u64>> = self.raw_pulls.iter().map(|r| r.to_vec()).collect();
+        let pw_rows: Vec<Vec<u64>> = self.positive_wins.iter().map(|r| r.to_vec()).collect();
+        let mut seq_map = serde_json::Map::new();
+        for (b, seq) in &self.distilled_sequences {
+            seq_map.insert(b.to_string(), json!(seq));
+        }
+        json!({
+            "schema": "fdai.continual_sutton_rl_persisted.v1",
+            "self_reward": 0.0,
+            "execution_authority": false,
+            "total_external_updates": self.total_external_updates,
+            "self_reward_violations_blocked": self.self_reward_violations_blocked,
+            "q_values": q_rows,
+            "discounted_pulls": dp_rows,
+            "raw_pulls": rp_rows,
+            "positive_wins": pw_rows,
+            "distilled_sequences": Value::Object(seq_map),
+            "promotion_gate": {
+                "policy_epoch": self.promotion_gate.policy_epoch,
+                "mode": self.promotion_gate.mode.as_str(),
+                "unseen_trials": self.promotion_gate.unseen_trials,
+                "unseen_wins": self.promotion_gate.unseen_wins,
+                "baseline_wins": self.promotion_gate.baseline_wins,
+                "regression_count": self.promotion_gate.regression_count,
+                "consecutive_regressions": self.promotion_gate.consecutive_regressions,
+            }
+        })
+    }
+
+    /// Restores policy state from disk JSON with fail-closed bounds clamping.
+    #[must_use]
+    pub fn from_persisted_json(v: &Value) -> Self {
+        let mut eng = Self::new();
+        eng.total_external_updates = v
+            .get("total_external_updates")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        eng.self_reward_violations_blocked = v
+            .get("self_reward_violations_blocked")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if let Some(rows) = v.get("q_values").and_then(Value::as_array) {
+            for (b, row) in rows.iter().enumerate().take(STATE_BUCKET_COUNT) {
+                if let Some(arr) = row.as_array() {
+                    for (o, val) in arr.iter().enumerate().take(OPTION_COUNT) {
+                        eng.q_values[b][o] =
+                            sanitize_unit_float(val.as_f64().unwrap_or(0.0), -2.0, 2.0);
+                    }
+                }
+            }
+        }
+        if let Some(rows) = v.get("discounted_pulls").and_then(Value::as_array) {
+            for (b, row) in rows.iter().enumerate().take(STATE_BUCKET_COUNT) {
+                if let Some(arr) = row.as_array() {
+                    for (o, val) in arr.iter().enumerate().take(OPTION_COUNT) {
+                        eng.discounted_pulls[b][o] =
+                            sanitize_unit_float(val.as_f64().unwrap_or(0.0), 0.0, 1_000_000.0);
+                    }
+                }
+            }
+        }
+        if let Some(rows) = v.get("raw_pulls").and_then(Value::as_array) {
+            for (b, row) in rows.iter().enumerate().take(STATE_BUCKET_COUNT) {
+                if let Some(arr) = row.as_array() {
+                    for (o, val) in arr.iter().enumerate().take(OPTION_COUNT) {
+                        eng.raw_pulls[b][o] = val.as_u64().unwrap_or(0);
+                    }
+                }
+            }
+        }
+        if let Some(rows) = v.get("positive_wins").and_then(Value::as_array) {
+            for (b, row) in rows.iter().enumerate().take(STATE_BUCKET_COUNT) {
+                if let Some(arr) = row.as_array() {
+                    for (o, val) in arr.iter().enumerate().take(OPTION_COUNT) {
+                        eng.positive_wins[b][o] = val.as_u64().unwrap_or(0);
+                    }
+                }
+            }
+        }
+        if let Some(map) = v.get("distilled_sequences").and_then(Value::as_object) {
+            for (k, arr_v) in map {
+                if let (Ok(b), Some(arr)) = (k.parse::<usize>(), arr_v.as_array()) {
+                    if b < STATE_BUCKET_COUNT {
+                        let seq: Vec<usize> = arr
+                            .iter()
+                            .filter_map(Value::as_u64)
+                            .map(|x| (x as usize).min(OPTION_COUNT - 1))
+                            .take(8)
+                            .collect();
+                        if !seq.is_empty() {
+                            eng.distilled_sequences.insert(b, seq);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(pg) = v.get("promotion_gate") {
+            eng.promotion_gate.policy_epoch = pg
+                .get("policy_epoch")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .max(1);
+            eng.promotion_gate.mode = match pg.get("mode").and_then(Value::as_str) {
+                Some("active") => PolicyEpochMode::Active,
+                Some("demoted") => PolicyEpochMode::Demoted,
+                _ => PolicyEpochMode::Shadow,
+            };
+            eng.promotion_gate.unseen_trials =
+                pg.get("unseen_trials").and_then(Value::as_u64).unwrap_or(0);
+            eng.promotion_gate.unseen_wins =
+                pg.get("unseen_wins").and_then(Value::as_u64).unwrap_or(0);
+            eng.promotion_gate.baseline_wins =
+                pg.get("baseline_wins").and_then(Value::as_u64).unwrap_or(0);
+            eng.promotion_gate.regression_count = pg
+                .get("regression_count")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            eng.promotion_gate.consecutive_regressions = pg
+                .get("consecutive_regressions")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                .min(u32::MAX as u64) as u32;
+        }
+        for b in 0..STATE_BUCKET_COUNT {
+            eng.refresh_t1_distillation_for_bucket(b);
+        }
+        eng
     }
 }
 
@@ -815,5 +962,13 @@ mod tests {
         assert_eq!(summary["execution_authority"], false);
         assert_eq!(summary["phenomenal_consciousness_proven"], false);
         assert_eq!(summary["benchmark_id_stripped"], true);
+
+        // Disk persistence roundtrip preserves Q-values, counts, and distilled sequences.
+        with_dyna.distilled_sequences.insert(2, vec![0, 2, 3, 4]);
+        let persisted = with_dyna.to_persisted_json();
+        let restored = ContinualRlPolicyEngine::from_persisted_json(&persisted);
+        assert_eq!(restored.total_external_updates, with_dyna.total_external_updates);
+        assert!((restored.q_values[2][o] - with_dyna.q_values[2][o]).abs() < 1e-9);
+        assert_eq!(restored.distilled_sequences.get(&2), Some(&vec![0, 2, 3, 4]));
     }
 }
