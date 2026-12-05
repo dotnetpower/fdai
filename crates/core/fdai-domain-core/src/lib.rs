@@ -18,6 +18,7 @@ pub mod change_verification;
 pub mod change_management;
 pub mod azure_iam_catalog;
 pub mod telemetry_governance;
+pub mod t1_case_memory_and_verifier;
 pub mod subscription_security_shield;
 pub mod migrated;
 pub mod anti_hallucination;
