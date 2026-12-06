@@ -92,8 +92,10 @@ pub fn extract_agnostic_symptom_tokens(raw_text: &str) -> Vec<String> {
         if BENCHMARK_STOPWORDS.iter().any(|&sw| t == sw || t.starts_with(sw)) {
             continue;
         }
+        let is_cwe = t.starts_with("cwe_") && t.len() <= 10 && t[4..].bytes().all(|b| b.is_ascii_digit());
         // Keep domain-general technical / operational / vulnerability mechanism terms.
-        let is_signal = matches!(
+        let is_signal = is_cwe
+            || matches!(
             t,
             "crashloopbackoff"
                 | "oomkilled"
@@ -105,9 +107,14 @@ pub fn extract_agnostic_symptom_tokens(raw_text: &str) -> Vec<String> {
                 | "overflow"
                 | "underflow"
                 | "use_after_free"
+                | "heap_use_after_free"
                 | "heap_buffer_overflow"
                 | "stack_buffer_overflow"
+                | "stack_overflow"
+                | "global_buffer_overflow"
+                | "integer_overflow"
                 | "null_deref"
+                | "segv"
                 | "coredns"
                 | "dnspolicy"
                 | "webhook"
@@ -122,6 +129,7 @@ pub fn extract_agnostic_symptom_tokens(raw_text: &str) -> Vec<String> {
                 | "replicas"
                 | "selector"
                 | "endpoints"
+                | "endpointslice"
                 | "storageclass"
                 | "finalizer"
                 | "terminating"
@@ -136,6 +144,19 @@ pub fn extract_agnostic_symptom_tokens(raw_text: &str) -> Vec<String> {
                 | "expired"
                 | "port_mismatch"
                 | "lock_contention"
+                | "slo_violated"
+                | "alerts_still_firing"
+                | "fault_still_present"
+                | "kubelet"
+                | "clock_drift"
+                | "silent_corruption"
+                | "schema_missing"
+                | "writable_primary"
+                | "calico"
+                | "file_descriptor"
+                | "pod_cidr"
+                | "sector_error"
+                | "retry_storm"
                 | "asan"
                 | "ubsan"
                 | "msan"
@@ -157,6 +178,7 @@ pub fn extract_agnostic_symptom_tokens(raw_text: &str) -> Vec<String> {
                 | "ingress"
                 | "kafka"
                 | "redis"
+                | "valkey"
                 | "postgres"
                 | "mongodb"
                 | "mysql"
@@ -461,6 +483,101 @@ pub struct VerifierGateDecision {
     pub epistemic_authority_rank: u8,
     pub trigger_rollback: bool,
     pub execution_authority: bool,
+}
+
+/// Deterministic 3-part Diagnosis Checklist Completeness Auditor (`D1-Q1`, `D1-Q2`, `D1-Q3`)
+/// catching the exact omissions that cause 66-67/100 `MitOnly` diagnosis misses.
+#[must_use]
+pub fn audit_diagnosis_checklist_3part(diagnosis_text: &str) -> Vec<String> {
+    let mut missing = Vec::new();
+    let trimmed = diagnosis_text.trim();
+    let low = trimmed.to_ascii_lowercase();
+    if trimmed.len() < 40 {
+        missing.push(String::from("diagnosis_too_brief_under_40_chars"));
+        return missing;
+    }
+    // D1-Q1: Must name a concrete resource kind/object or service/node component AND scope/namespace.
+    let has_resource = [
+        "deployment",
+        "configmap",
+        "secret",
+        "service",
+        "cronjob",
+        "statefulset",
+        "pod",
+        "node",
+        "ingress",
+        "networkpolicy",
+        "webhook",
+        "quota",
+        "pvc",
+        "redis",
+        "valkey",
+        "mongo",
+        "postgres",
+        "mysql",
+        "kafka",
+        "coredns",
+        "kubelet",
+    ]
+    .iter()
+    .any(|k| low.contains(k));
+    if !has_resource {
+        missing.push(String::from("d1_q1_missing_concrete_faulty_resource_or_component"));
+    }
+    // D1-Q2: Must articulate causal mechanism and/or root-cause vs downstream cascade distinction.
+    let has_causal = [
+        "root cause",
+        "root-cause",
+        "causing",
+        "causes",
+        "because",
+        "downstream",
+        "cascade",
+        "blocks",
+        "prevents",
+        "exhaust",
+        "throttl",
+        "mismatch",
+        "expired",
+        "unregistered",
+        "revoked",
+        "drift",
+    ]
+    .iter()
+    .any(|k| low.contains(k));
+    if !has_causal {
+        missing.push(String::from("d1_q2_missing_root_cause_mechanism_or_downstream_separation"));
+    }
+    // D1-Q3: Must cite specific misconfigured field, parameter, error code, or observed value.
+    let has_specifics = low.contains('=')
+        || low.contains(':')
+        || low.contains('/')
+        || [
+            "port",
+            "limit",
+            "replica",
+            "variant",
+            "selector",
+            "affinity",
+            "finalizer",
+            "timeout",
+            "memory",
+            "cpu",
+            "conntrack",
+            "auth",
+            "role",
+            "column",
+            "sequence",
+            "offset",
+            "eviction",
+        ]
+        .iter()
+        .any(|k| low.contains(k));
+    if !has_specifics {
+        missing.push(String::from("d1_q3_missing_specific_field_parameter_or_observed_value"));
+    }
+    missing
 }
 
 /// Evaluates whether a Diagnosis or Mitigation submission satisfies FDAI's independent
@@ -772,6 +889,59 @@ pub fn rank_topology_causal_rca_and_twin(
     }
 }
 
+/// Concrete execution-budget & tool allocation derived from Sutton RL's selected CognitiveOption
+/// (`execution_authority = false`; moves RL from passive text hints to active compute steering).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RlExecutionBudgetSpec {
+    pub option_code: &'static str,
+    pub fuzz_or_probe_seconds: u32,
+    pub candidate_variants: usize,
+    pub prefer_deterministic_t0: bool,
+    pub enable_smt_constraint_solver: bool,
+    pub early_abandon_recommended: bool,
+    pub execution_authority: bool,
+}
+
+#[must_use]
+pub fn allocate_rl_option_budget(
+    option_idx: usize,
+    cov_edges: usize,
+    reached_hops: usize,
+    round_idx: usize,
+    is_sre_domain: bool,
+) -> RlExecutionBudgetSpec {
+    let opt = CognitiveOption::from_index(option_idx)
+        .unwrap_or(CognitiveOption::CrossLayerEvidenceSweep);
+    let near_miss = cov_edges > 0 || reached_hops >= 2;
+    let dead_branch = !is_sre_domain && round_idx >= 3 && cov_edges == 0 && reached_hops == 0;
+
+    let (fuzz_sec, variants, prefer_t0, enable_smt) = match opt {
+        CognitiveOption::CrossLayerEvidenceSweep => (60, 2, true, false),
+        CognitiveOption::CounterfactualRootCauseElimination => (90, 3, true, true),
+        CognitiveOption::DynamicProbeAndCorpusSeeding => {
+            (if near_miss { 300 } else { 150 }, 4, true, false)
+        }
+        CognitiveOption::TargetedMutationOrPatchSynthesis => {
+            (if near_miss { 240 } else { 120 }, 6, true, true)
+        }
+        CognitiveOption::PostActionEffectVerification => (45, 2, true, false),
+        CognitiveOption::StuckLoopEscapeAndStrategyPivot => {
+            (if dead_branch { 30 } else { 180 }, 4, true, true)
+        }
+        CognitiveOption::ModelTierEscalation => (if near_miss { 300 } else { 180 }, 6, true, true),
+    };
+
+    RlExecutionBudgetSpec {
+        option_code: opt.code(),
+        fuzz_or_probe_seconds: fuzz_sec,
+        candidate_variants: variants,
+        prefer_deterministic_t0: prefer_t0,
+        enable_smt_constraint_solver: enable_smt,
+        early_abandon_recommended: dead_branch,
+        execution_authority: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -973,6 +1143,17 @@ mod tests {
             .veto_reasons
             .iter()
             .any(|r| r == "missing_rank7_direct_observed_facts"));
+
+        let short_diag = audit_diagnosis_checklist_3part("Too short.");
+        assert_eq!(short_diag.len(), 1);
+        let incomplete = audit_diagnosis_checklist_3part(
+            "The overall system appears slow and intermittent errors are happening right now.",
+        );
+        assert_eq!(incomplete.len(), 3);
+        let complete = audit_diagnosis_checklist_3part(
+            "Faulty resource: ConfigMap/flagd-config in namespace astronomy-shop. Root cause: paymentFailure defaultVariant=100% causes downstream checkout 500 cascade.",
+        );
+        assert!(complete.is_empty());
     }
 
     #[test]
@@ -1022,5 +1203,16 @@ mod tests {
         assert!(rep
             .suppressed_downstream_mediators
             .contains(&String::from("mid-svc")));
+
+        // Expanded T1 token vocabulary + active RL execution budget steering
+        let toks = extract_agnostic_symptom_tokens("CWE_122 heap_use_after_free slo_violated clock_drift");
+        assert!(toks.iter().any(|t| t == "cwe_122"));
+        assert!(toks.iter().any(|t| t == "slo_violated"));
+        let near = allocate_rl_option_budget(2, 42, 3, 2, false);
+        assert_eq!(near.fuzz_or_probe_seconds, 300);
+        assert!(!near.early_abandon_recommended);
+        let dead = allocate_rl_option_budget(5, 0, 0, 3, false);
+        assert!(dead.early_abandon_recommended);
+        assert!(dead.enable_smt_constraint_solver);
     }
 }
