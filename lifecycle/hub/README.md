@@ -222,7 +222,7 @@ newer than the current one, include every managed Entity, and name only known En
 | `src/fdai_lifecycle_hub/api.py` | The agent HTTP API, the operator UI's read-only and approval routes, and serving the built UI |
 | `src/fdai_lifecycle_hub/cli.py` | `fdai-lifecycle-hub` command line |
 | `tests/` | Hub-owned tests; the PostgreSQL variants run only when `FDAI_DATABASE_URL` names a loopback database |
-| `ui/` | The operator UI: a read-only Preact and Vite single-page app. See [Operator UI](#operator-ui) |
+| `ui/` | The operator UI: a Preact and Vite single-page app. See [Operator UI](#operator-ui) |
 
 ## Agent API
 
@@ -361,14 +361,111 @@ A catalog directory contains `releases/<release-id>.json` runtime release manife
 
 ## Operator UI
 
-[`ui/`](ui) is a small read-only Preact, Vite, and TypeScript single-page app: the installations
-list, one installation's detail, one Plan's detail, and the pending-enrollment list and approval
-screen. It calls only the [Operator UI API](#operator-ui-api) above, and the Hub serves it as a
-static build from `ui/dist/` - there's no separate frontend server in production. It shares the
-Console's `ui/calm-slate-tokens.css` and `ui/calm-slate-primitives.css` foundation but keeps its
-own accent (`--lc-accent`, teal) and sidebar instead of Console's steel-blue lockup, so the two
-stay visually distinguishable: the Hub sits outside every installation and keeps working when one
+[`ui/`](ui) is a small Preact, Vite, and TypeScript single-page app for Hub operators. It calls
+only the [Operator UI API](#operator-ui-api) above, and the Hub serves it as a static build from
+`ui/dist/` - there's no separate frontend server in production. It shares the Console's
+`ui/calm-slate-tokens.css` and `ui/calm-slate-primitives.css` foundation but keeps its own accent
+(`--lc-accent`, teal) and sidebar instead of Console's steel-blue lockup, so the two stay visually
+distinguishable: the Hub sits outside every installation and keeps working when one
 installation's Console doesn't (see the design note in #1945).
+
+The UI is not read-only. Operators issue Plans, approve or reject enrollment requests, confirm
+destructive changes, import catalogs and bundles, and issue lifecycle commands from it.
+
+| Path | Screen |
+|------|--------|
+| `/`, `/installations` | Installations list |
+| `/installations/<id>` | One installation's detail |
+| `/installations/<id>/plans/<plan>` | One Plan's detail |
+| `/enrollments`, `/enrollments/<id>` | Enrollment requests and one request's approval |
+| `/updates` | Signed vendor catalog updates |
+| `/available-releases`, `/configuration-packages` | Release and configuration inventory |
+| `/catalog` | Release Catalog import for unsigned or offline exports |
+| `/bundle-import` | Offline bundle import |
+| `/confirmations` | Destructive-change confirmations |
+| `/commands` | Lifecycle commands |
+| `/audit` | Hash-chained audit |
+
+The sidebar lists three destinations, and the browser tests keep it at three links:
+
+- **Installations** (`/`): the fleet list. With no installation enrolled it shows the guided
+  onboarding launchpad: a readiness strip (operator identity, catalog trust, enrolled fleet) and
+  two start paths, guided Azure setup at `/setup` and enrollment approval at `/enrollments`.
+- **Updates & Catalog** (`/updates`): a sub-navigation above the page title links the available
+  releases, catalog source, configuration packages, Plans, and audit screens.
+- **Enrollments** (`/enrollments`): shows a count badge while enrollment requests are pending.
+
+The sidebar foot shows a runtime identity card (local bootstrap or remote Hub, plus the Hub key
+id and signing source from `GET /v1/setup/status`) and an EN / KO language toggle. The launchpad
+and the Updates screens show the public catalog preview from `GET /v1/release-hub/catalog`; a
+preview is never a trusted catalog. The other screens open from the installation they concern
+or by path, and each screen sets its own document title.
+
+The `/setup` wizard uses the same slate neutrals and teal accent, and follows the locale and
+theme chosen in the operator UI in both directions. Its status sentences are localized in Korean.
+
+At 1050px and below, the wizard folds its step rail into one row of steps and a one-line
+summary strip; the strip toggle expands the labelled summary. The masthead stays in view as a
+translucent bar, and on wider screens the step rail follows the page while the form scrolls.
+At that width the inline disclosure controls (permission details, form toggle, sign-in options)
+also take the 44px touch height.
+
+Shared presentation rules live in eight stylesheets. `src/hub-launchpad.css` (sidebar badge,
+identity card, language toggle, sub-navigation, and launchpad) loads after
+`src/hub-responsive.css`, followed by the compact shell and surface stylesheets; the first five
+load in this order:
+
+- **`src/styles.css`**: base component styles and theme tokens, including the primary button
+  tokens (`--lc-primary-bg`, `--lc-primary-bg-hover`, `--lc-primary-text`).
+- **`src/hub-shell.css`**: status color tokens (`--lc-ok-*`, `--lc-warn-*`, `--lc-fail-*`,
+  `--lc-info-*`) defined for the light and dark themes, the single `:focus-visible` outline, the
+  skip link, content widths, and the empty and not-found states.
+- **`src/hub-components.css`**: the page header (title, supporting line, and page actions on the
+  title's row), one height for buttons and inputs (`--lc-control-height`), tinted status badges,
+  one surface radius (`--lc-radius`), the framed table surface, and the filter row.
+- **`src/hub-responsive.css`**: fluid page gutters and sidebar width (`--lc-page-x`,
+  `--lc-side-width`, `--lc-content-max`) and the width steps in the next table.
+- **`src/hub-states.css`**: pressed feedback for buttons, tabs, and sidebar links (`--lc-pressed`,
+  `--lc-primary-bg-active`), hover feedback for tabs, disclosure summaries, and breadcrumb links,
+  the forced-colors rules, and the print layout.
+- **`src/hub-shell-compact.css`**: the compact top-bar shell for 1024px and below
+  (`--lc-bar-height`, `--lc-shadow-pop`), the Settings toggle and its panel, and opaque fallbacks
+  for reduced transparency and forced colors. It loads right after `src/hub-launchpad.css`.
+- **`src/hub-elevate.css`**: fluid type and spacing with `clamp()`, the raised-surface shadow
+  (`--lc-shadow-raised`), container-query launchpad grids, and color-only hover and pressed
+  transitions. It loads right after `src/hub-shell-compact.css`.
+
+| Viewport width | Layout |
+|----------------|--------|
+| Above 1100px | Sidebar beside the content; tables use the full content width. |
+| 1025px to 1100px | Same shell with a narrower sidebar and tighter table cells. |
+| 761px to 1024px | Compact shell: one sticky translucent bar holds the brand, the three destinations as pills, and a Settings toggle. The toggle opens a panel with the runtime identity, sign-in, language, and theme controls. Page content uses the full width. |
+| 760px and below | Compact shell in two rows, about 103px in total: brand and Settings toggle, then the three destinations in one scrollable row. Bar and panel targets, buttons, and inputs (the file field included) are at least 44px tall, and long button labels wrap. |
+| 600px and below | Filters stack as label over control, and Plan controls take the full width. |
+
+Use those tokens instead of literal colors so badges and banners stay legible in the dark theme.
+Every status badge is a tinted surface with its own text color and a glyph; only primary and
+destructive buttons are filled. Wrap a wide table in `.table-scroll`: it scrolls sideways inside
+its own frame and shades the edge where columns are hidden, so the page itself never scrolls
+sideways. `tests/browser/responsive-layout.spec.ts` checks these rules from 1440px down to 320px
+in English and Korean.
+Hover, pressed, and keyboard focus are three distinct states on every control, including plain
+text links, breadcrumb links, and the file picker button. The selected card in a review list
+carries an accent bar in the page gutter (a system-highlight border in forced-colors mode). In
+forced-colors mode, primary and destructive buttons use the system highlight pair and selects
+show the native arrow. Print hides the sidebar, buttons, forms, and filters, lets tables wrap
+instead of scrolling, and always uses the light palette, because dark tokens apply to `screen`
+only.
+`tests/browser/interaction-states.spec.ts` checks these states.
+Use `EmptyState` (`src/components/empty-state.tsx`) when a list has nothing to show: state the
+fact, the reason, and at most one next step.
+
+[`lifecycle_rs/hub/ui`](../../lifecycle_rs/hub/ui) is a copy of this directory. The Rust Hub
+serves its `dist/` build through `--static-dir`. Edit here, then copy the change there so the two
+stay identical. The `/setup` wizard is separate: plain HTML, CSS, and JavaScript under
+`lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui`, embedded in the Rust binary, with the same
+teal accent. Its filled, pressed, and focus colors (`--setup-primary-bg`,
+`--setup-primary-bg-active`, `--setup-focus`) repeat the operator UI values in both themes.
 
 The installations list separates update status from reported health and supports filtering by
 installation ID. Use **Refresh** to fetch a new snapshot; the UI does not stream agent state.
@@ -399,6 +496,15 @@ uv run fdai-lifecycle-hub serve
 `serve` picks up `ui/dist/` automatically when it exists; pass `--ui <path>` to serve a different
 build, or omit the build entirely to run the Hub API alone. `npm test` runs the UI's Vitest unit
 tests, and `npm run typecheck` runs strict TypeScript across the app and its tests.
+
+Browser checks run against the built bundle, so build first:
+
+- **Operator screens**: `npm run build`, then `npx playwright test tests/browser/shell-a11y.spec.ts`
+  from `ui/`. It covers the skip link, the focus outline, status colors in both themes, the
+  not-found screen, the empty state, and phone widths.
+- **`/setup` wizard**: from the repository root, run
+  `npx playwright test -c lifecycle/hub/ui/tests/browser/bootstrap.config.ts bootstrap.spec.ts`.
+  It loads the embedded assets from `lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui`.
 
 ## Release Hub connection
 

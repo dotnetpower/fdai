@@ -1,0 +1,1498 @@
+//! SRP submodule `part1_panel_ids` split from `operations`.
+
+#[allow(unused_imports)]
+use super::*;
+
+
+#[cfg(test)]
+pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_OPERATIONS;
+
+pub(super) const PANELS: [&str; 15] = [
+    "live",
+    "gpu",
+    "incidents",
+    "code-security",
+    "vulnerability-risk",
+    "configuration-baselines",
+    "hil-queue",
+    "alert-quality",
+    "detection-readiness",
+    "workflow-apps",
+    "processes",
+    "scheduler-runs",
+    "background-tasks",
+    "change-requests",
+    "change-calendar",
+];
+
+pub(super) const API_ENDPOINTS: [&str; 22] = [
+    "/api/v4/operations/summary",
+    "/api/v4/operations/live",
+    "/api/v4/operations/live/stream",
+    "/api/v4/operations/incidents",
+    "/api/v4/operations/incidents/intervention",
+    "/api/v4/operations/hil-queue",
+    "/api/v4/operations/hil-queue/decision",
+    "/api/v4/operations/alert-quality",
+    "/api/v4/operations/detection-readiness",
+    "/api/v4/operations/gpu",
+    "/api/v4/operations/security",
+    "/api/v4/operations/baselines",
+    "/api/v4/operations/conversation-delivery",
+    "/api/v4/operations/automation",
+    "/api/v4/operations/workflow-apps",
+    "/api/v4/operations/automation-blueprints",
+    "/api/v4/operations/processes",
+    "/api/v4/operations/scheduler-runs",
+    "/api/v4/operations/background-tasks",
+    "/api/v4/operations/scheduled-continuations",
+    "/api/v4/operations/provision",
+    "/api/v4/operations/onboarding",
+];
+
+pub fn panel_ids() -> &'static [&'static str] {
+    &PANELS
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/operations", get(page_operations))
+        .route("/api/v4/operations/summary", get(api_operations_summary))
+        .route("/api/v4/operations/live", get(api_operations_live))
+        .route(
+            "/api/v4/operations/live/stream",
+            get(api_operations_live_stream),
+        )
+        .route(
+            "/api/v4/operations/incidents",
+            get(api_operations_incidents).post(api_operations_create_incident),
+        )
+        .route(
+            "/api/v4/operations/incidents/intervention",
+            post(api_operations_incident_intervention),
+        )
+        .route("/api/v4/operations/hil-queue", get(api_operations_hil_queue))
+        .route(
+            "/api/v4/operations/hil-queue/decision",
+            post(api_operations_hil_decision),
+        )
+        .route(
+            "/api/v4/operations/alert-quality",
+            get(api_operations_alert_quality),
+        )
+        .route(
+            "/api/v4/operations/detection-readiness",
+            get(api_operations_detection_readiness),
+        )
+        .route("/api/v4/operations/gpu", get(api_operations_gpu))
+        .route("/api/v4/operations/security", get(api_operations_security))
+        .route(
+            "/api/v4/operations/code-security/issues/{issue_id}/source-context",
+            get(api_code_security_source_context),
+        )
+        .route(
+            "/api/v4/operations/code-security/repositories",
+            get(api_cs_list_repositories).post(api_cs_register_repository),
+        )
+        .route(
+            "/api/v4/operations/code-security/scans",
+            post(api_cs_trigger_scan),
+        )
+        .route(
+            "/api/v4/operations/code-security/import-sarif",
+            post(api_cs_import_sarif).layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/osv-db/refresh",
+            post(api_cs_refresh_osv_db),
+        )
+        .route(
+            "/api/v4/operations/code-security/scan-image",
+            post(api_cs_scan_container_image).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/cwe-coverage",
+            get(api_cs_cwe_coverage),
+        )
+        .route(
+            "/api/v4/operations/code-security/framework-scorecard",
+            get(api_cs_framework_scorecard),
+        )
+        .route(
+            "/api/v4/operations/code-security/attack-paths",
+            get(api_cs_attack_paths),
+        )
+        .route(
+            "/api/v4/operations/code-security/compliance-summary",
+            get(api_cs_compliance_summary),
+        )
+        .route(
+            "/api/v4/operations/code-security/compare-images",
+            post(api_cs_compare_images).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-attack-paths",
+            get(api_cs_hot_attack_paths),
+        )
+        .route(
+            "/api/v4/operations/code-security/counterfactual-remediation",
+            post(api_cs_counterfactual_remediation).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-calibration",
+            get(api_cs_hot_calibration),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-preregister",
+            post(api_cs_hot_preregister).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-settle",
+            post(api_cs_hot_settle).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/hot-attack-path-drift",
+            post(api_cs_hot_attack_path_drift).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/api/v4/operations/code-security/policy-gate",
+            get(api_cs_policy_gate),
+        )
+        .route(
+            "/api/v4/operations/code-security/pipeline-readiness",
+            get(api_cs_pipeline_readiness),
+        )
+        .route(
+            "/api/v4/operations/code-security/issues/{issue_id}/adjudicate",
+            post(api_cs_adjudicate_issue),
+        )
+        .route(
+            "/api/v4/operations/code-security/fix-groups/{group_id}/remediation-pack",
+            post(api_cs_remediation_pack),
+        )
+        .route(
+            "/api/v4/operations/code-security/sbom",
+            get(api_cs_query_sbom),
+        )
+        .route(
+            "/api/v4/operations/code-security/sbom/export",
+            get(api_cs_export_sbom_cyclonedx),
+        )
+        .route(
+            "/api/v4/operations/code-security/policy",
+            post(api_cs_update_policy),
+        )
+        .route("/api/v4/operations/baselines", get(api_operations_baselines))
+        .route(
+            "/api/v4/operations/conversation-delivery",
+            get(api_operations_conversation_delivery),
+        )
+        .route(
+            "/api/v4/operations/automation",
+            get(api_operations_automation),
+        )
+        .route(
+            "/api/v4/operations/workflow-apps",
+            get(api_operations_workflow_apps),
+        )
+        .route(
+            "/api/v4/operations/automation-blueprints",
+            get(api_operations_automation_blueprints),
+        )
+        .route("/api/v4/operations/processes", get(api_operations_processes))
+        .route(
+            "/api/v4/operations/scheduler-runs",
+            get(api_operations_scheduler_runs),
+        )
+        .route(
+            "/api/v4/operations/background-tasks",
+            get(api_operations_background_tasks),
+        )
+        .route(
+            "/api/v4/operations/scheduled-continuations",
+            get(api_operations_scheduled_continuations),
+        )
+        .route("/api/v4/operations/provision", get(api_operations_provision))
+        .route(
+            "/api/v4/operations/onboarding",
+            get(api_operations_onboarding),
+        )
+}
+
+pub(super) const MAX_LIVE_SSE_CONNECTIONS: usize = 32;
+pub(super) const MAX_LIVE_SSE_TICKS: u64 = 180;
+pub(super) const LIVE_SSE_INTERVAL_SECS: u64 = 3;
+pub(super) const MAX_QUERY_LEN: usize = 512;
+pub(super) const MAX_AUTH_HEADER_LEN: usize = 4096;
+
+pub(super) static LIVE_SSE_LIMITER: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+pub(super) fn live_sse_limiter() -> Arc<Semaphore> {
+    Arc::clone(LIVE_SSE_LIMITER.get_or_init(|| Arc::new(Semaphore::new(MAX_LIVE_SSE_CONNECTIONS))))
+}
+
+pub(super) fn auth_header_str(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())?
+        .trim();
+    if raw.is_empty() || raw.len() > MAX_AUTH_HEADER_LEN {
+        return None;
+    }
+    if !raw.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        return None;
+    }
+    Some(raw)
+}
+
+pub(super) fn validated_bearer_actor(headers: &HeaderMap) -> Option<&'static str> {
+    let raw = auth_header_str(headers)?;
+    let mut parts = raw.split_whitespace();
+    let scheme = parts.next()?;
+    let token = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if !scheme.eq_ignore_ascii_case("bearer") || token.len() < 8 {
+        return None;
+    }
+    Some("authenticated-operator")
+}
+
+pub(super) fn query_param_value(uri: &Uri, name: &str) -> Option<String> {
+    let q = uri.query().and_then(sanitize_query_string)?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == name && !v.is_empty() && v.len() <= 128 {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn is_db_measured(val: &Value) -> bool {
+    val.get("measurement_status")
+        .and_then(Value::as_str)
+        == Some("measured")
+}
+
+pub(super) fn postgres_direct_response(
+    panel: &str,
+    endpoint: &str,
+    db_payload: Value,
+    extra: Value,
+    upstream_reachable: bool,
+    upstream_status: u16,
+) -> Response {
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "source": "postgres-direct",
+            "domain": "operations",
+            "panel": panel,
+            "endpoint": endpoint,
+            "measurement_state": "measured",
+            "measurement_status": "measured",
+            "execution_authority": false,
+            "zero_substitution_forbidden": true,
+            "observed_unix_ms": now_unix_ms(),
+            "upstream_reachable": upstream_reachable,
+            "upstream_status": upstream_status,
+            "meta": extra,
+            "data": db_payload
+        }),
+    )
+}
+
+pub(super) fn sanitize_query_string(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_QUERY_LEN {
+        return None;
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    if lowered.contains("%0d")
+        || lowered.contains("%0a")
+        || lowered.contains("%00")
+        || trimmed.contains("..")
+        || trimmed.contains('#')
+        || trimmed.contains('@')
+        || trimmed.contains('\\')
+    {
+        return None;
+    }
+    let safe = trimmed.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'-' | b'_' | b'.' | b'=' | b'&' | b'%' | b':' | b',' | b'+' | b'/'
+            )
+    });
+    if !safe {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+pub(super) fn with_optional_query(base_path: &str, uri: &Uri) -> String {
+    match uri.query().and_then(sanitize_query_string) {
+        Some(q) => format!("{base_path}?{q}"),
+        None => base_path.to_string(),
+    }
+}
+
+pub(super) fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+pub(super) fn is_safe_path_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && !value.contains("..")
+}
+
+pub(super) fn has_disallowed_control_chars(value: &str) -> bool {
+    value.chars().any(|c| c.is_control() && c != ' ')
+}
+
+pub(super) fn json_no_store_response(status: StatusCode, body: Value) -> Response {
+    (
+        status,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(body),
+    )
+        .into_response()
+}
+
+pub(super) fn is_measured(outcome: &UpstreamOutcome) -> bool {
+    outcome.reachable && (200..300).contains(&outcome.status) && outcome.payload.is_some()
+}
+
+pub(super) fn not_measured_reason(outcome: &UpstreamOutcome) -> &'static str {
+    if !outcome.reachable {
+        "operator-service offline or unreachable"
+    } else if outcome.status == 401 || outcome.status == 403 {
+        "operator-service authentication or authorization required"
+    } else if outcome.status == 404 {
+        "operator-service projection endpoint not configured"
+    } else if outcome.status == 429 {
+        "operator-service rate limited"
+    } else if outcome.status == 502 || outcome.status == 504 {
+        "operator-service gateway timeout or bad gateway"
+    } else if outcome.status == 503 {
+        "operator-service collector or upstream unavailable"
+    } else if (200..300).contains(&outcome.status) && outcome.payload.is_none() {
+        "operator-service returned malformed non-json payload"
+    } else {
+        "operator-service returned non-measured response"
+    }
+}
+
+pub(super) fn single_upstream_response(
+    state: &AppState,
+    panel: &str,
+    endpoint: &str,
+    outcome: UpstreamOutcome,
+    db_fallback: Option<Value>,
+    extra: Value,
+) -> Response {
+    if is_measured(&outcome) {
+        if let Some(mut payload) = outcome.payload {
+            if let (Some(ref db_val), Some(map)) = (&db_fallback, payload.as_object_mut()) {
+                enrich_upstream_object_from_db(panel, map, db_val);
+            }
+            return json_no_store_response(
+                StatusCode::OK,
+                json!({
+                    "source": "operator-service",
+                    "domain": "operations",
+                    "panel": panel,
+                    "endpoint": endpoint,
+                    "measurement_state": "measured",
+                    "measurement_status": "measured",
+                    "execution_authority": false,
+                    "zero_substitution_forbidden": true,
+                    "observed_unix_ms": now_unix_ms(),
+                    "upstream_reachable": true,
+                    "upstream_status": outcome.status,
+                    "meta": extra,
+                    "data": payload
+                }),
+            );
+        }
+    }
+
+    if let Some(db_val) = db_fallback {
+        if is_db_measured(&db_val) {
+            return postgres_direct_response(
+                panel,
+                endpoint,
+                db_val,
+                extra,
+                outcome.reachable,
+                outcome.status,
+            );
+        }
+    }
+
+    let reason = not_measured_reason(&outcome);
+    let mut env = state
+        .upstream
+        .not_measured_envelope("operations", endpoint, reason);
+    if let Value::Object(ref mut map) = env {
+        map.insert("panel".to_string(), json!(panel));
+        map.insert("measurement_status".to_string(), json!("not-measured"));
+        map.insert("execution_authority".to_string(), json!(false));
+        map.insert("zero_substitution_forbidden".to_string(), json!(true));
+        map.insert("observed_unix_ms".to_string(), json!(now_unix_ms()));
+        map.insert("upstream_reachable".to_string(), json!(outcome.reachable));
+        map.insert("upstream_status".to_string(), json!(outcome.status));
+        map.insert("meta".to_string(), extra);
+    }
+    json_no_store_response(StatusCode::OK, env)
+}
+
+pub(super) fn aggregate_upstream_response(
+    state: &AppState,
+    panel: &str,
+    primary_endpoint: &str,
+    parts: Vec<(&'static str, &'static str, UpstreamOutcome)>,
+    db_fallback: Option<Value>,
+    extra: Value,
+) -> Response {
+    let mut measured_count: usize = 0;
+    let total_count = parts.len();
+    let mut data_map = Map::new();
+    let mut sources_map = Map::new();
+    let mut any_reachable = false;
+    let mut first_status: u16 = 0;
+    let mut first_reason = "operator-service offline or unauthenticated";
+
+    for (key, endpoint, outcome) in parts {
+        if outcome.reachable {
+            any_reachable = true;
+        }
+        if first_status == 0 && outcome.status != 0 {
+            first_status = outcome.status;
+        }
+        if is_measured(&outcome) {
+            measured_count += 1;
+            if let Some(payload) = outcome.payload {
+                data_map.insert(key.to_string(), payload);
+            }
+            sources_map.insert(
+                key.to_string(),
+                json!({
+                    "endpoint": endpoint,
+                    "measurement_state": "measured",
+                    "reachable": true,
+                    "status": outcome.status
+                }),
+            );
+        } else {
+            let reason = not_measured_reason(&outcome);
+            first_reason = reason;
+            data_map.insert(key.to_string(), Value::Null);
+            sources_map.insert(
+                key.to_string(),
+                json!({
+                    "endpoint": endpoint,
+                    "measurement_state": "not-measured",
+                    "reachable": outcome.reachable,
+                    "status": outcome.status,
+                    "reason": reason
+                }),
+            );
+        }
+    }
+
+    if measured_count == 0 {
+        if let Some(db_val) = db_fallback {
+            if is_db_measured(&db_val) {
+                return postgres_direct_response(
+                    panel,
+                    primary_endpoint,
+                    db_val,
+                    extra,
+                    any_reachable,
+                    first_status,
+                );
+            }
+        }
+        let mut env =
+            state
+                .upstream
+                .not_measured_envelope("operations", primary_endpoint, first_reason);
+        if let Value::Object(ref mut map) = env {
+            map.insert("panel".to_string(), json!(panel));
+            map.insert("measurement_status".to_string(), json!("not-measured"));
+            map.insert("execution_authority".to_string(), json!(false));
+            map.insert("zero_substitution_forbidden".to_string(), json!(true));
+            map.insert("observed_unix_ms".to_string(), json!(now_unix_ms()));
+            map.insert("upstream_reachable".to_string(), json!(any_reachable));
+            map.insert("upstream_status".to_string(), json!(first_status));
+            map.insert("sources".to_string(), Value::Object(sources_map));
+            map.insert("meta".to_string(), extra);
+        }
+        return json_no_store_response(StatusCode::OK, env);
+    }
+
+    if let Some(ref db_val) = db_fallback {
+        if panel == "live" {
+            merge_db_live_fields(&mut data_map, db_val);
+        } else {
+            enrich_upstream_object_from_db(panel, &mut data_map, db_val);
+        }
+    }
+
+    let state_label = if measured_count == total_count {
+        "measured"
+    } else {
+        "partial"
+    };
+
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "source": "operator-service",
+            "domain": "operations",
+            "panel": panel,
+            "endpoint": primary_endpoint,
+            "measurement_state": state_label,
+            "measurement_status": state_label,
+            "execution_authority": false,
+            "zero_substitution_forbidden": true,
+            "observed_unix_ms": now_unix_ms(),
+            "measured_sources": measured_count,
+            "total_sources": total_count,
+            "sources": Value::Object(sources_map),
+            "meta": extra,
+            "data": Value::Object(data_map)
+        }),
+    )
+}
+
+pub(super) async fn page_operations(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("operations");
+    let html = crate::shell::finalize_v4_html_with_stencil(
+        &tpl,
+        "operations",
+        "live",
+        &state.operator_url,
+        json!({
+            "panels": PANELS,
+            "endpoints": API_ENDPOINTS
+        }),
+        state.stencil_script_tag(),
+    );
+    crate::shell::html_response_with_stencil_injected(html)
+}
+
+pub(super) async fn api_operations_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    static OPS_SUMMARY_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
+        OnceLock::new();
+    let auth = auth_header_str(&headers);
+    let db_fut = async {
+        if state.db.is_configured() {
+            let cache = OPS_SUMMARY_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(5), 8)
+            });
+            let db_scope = state.db.cache_scope_key();
+            let db = state.db.clone();
+            let val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = ops_repo::fetch_summary(&db).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
+            Some(val)
+        } else {
+            None
+        }
+    };
+    let (incidents, hil_queue, findings, detection, db_fallback) = tokio::join!(
+        state.upstream.get_json("/incidents", auth),
+        state.upstream.get_json("/hil-queue", auth),
+        state.upstream.get_json("/findings", auth),
+        state.upstream.get_json("/detection-readiness", auth),
+        db_fut,
+    );
+    aggregate_upstream_response(
+        &state,
+        "summary",
+        "/incidents",
+        vec![
+            ("incidents", "/incidents", incidents),
+            ("hil_queue", "/hil-queue", hil_queue),
+            ("findings", "/findings", findings),
+            ("detection_readiness", "/detection-readiness", detection),
+        ],
+        db_fallback,
+        json!({
+            "panels": PANELS,
+            "panel_count": PANELS.len()
+        }),
+    )
+}
+
+pub(super) fn is_db_envelope_meta_key(key: &str) -> bool {
+    matches!(
+        key,
+        "measurement_status"
+            | "measurement_state"
+            | "source"
+            | "domain"
+            | "panel"
+            | "endpoint"
+            | "reason"
+    )
+}
+
+pub(super) fn is_enrichable_count_key(key: &str) -> bool {
+    matches!(
+        key,
+        "count"
+            | "total"
+            | "total_count"
+            | "pending_total"
+            | "open"
+            | "active_count"
+            | "critical_high"
+            | "coverage_records"
+            | "complete_records"
+            | "sample_count"
+    )
+}
+
+pub(super) fn merge_db_object_fields(
+    target: &mut Map<String, Value>,
+    db_obj: &Map<String, Value>,
+    skip_meta: bool,
+) {
+    for (k, db_v) in db_obj {
+        if skip_meta && is_db_envelope_meta_key(k) {
+            continue;
+        }
+        if let Some(existing) = target.get_mut(k) {
+            match (existing, db_v) {
+                (slot @ Value::Null, _) => {
+                    *slot = db_v.clone();
+                }
+                (Value::Array(up_arr), Value::Array(db_arr)) => {
+                    if up_arr.is_empty() && !db_arr.is_empty() {
+                        *up_arr = db_arr.clone();
+                    }
+                }
+                (Value::Object(up_map), Value::Object(db_map)) => {
+                    merge_db_object_fields(up_map, db_map, false);
+                }
+                (Value::Number(up_num), Value::Number(db_num)) => {
+                    if is_enrichable_count_key(k)
+                        && up_num.as_i64() == Some(0)
+                        && db_num.as_i64().is_some_and(|n| n > 0)
+                    {
+                        *up_num = db_num.clone();
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            target.insert(k.clone(), db_v.clone());
+        }
+    }
+}
+
+pub(super) fn enrich_incident_items_from_db(target: &mut Map<String, Value>, db_obj: &Map<String, Value>) {
+    let Some(db_items) = db_obj.get("items").and_then(Value::as_array) else {
+        return;
+    };
+    let Some(up_items) = target.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut db_by_corr: std::collections::BTreeMap<String, &Map<String, Value>> =
+        std::collections::BTreeMap::new();
+    for item in db_items {
+        if let Some(obj) = item.as_object() {
+            for key_field in ["correlation_id", "canonical_incident_id"] {
+                if let Some(id) = obj
+                    .get(key_field)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    db_by_corr.entry(id.to_string()).or_insert(obj);
+                }
+            }
+        }
+    }
+    let mut seen_corrs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for up_item in up_items.iter_mut() {
+        let Some(up_obj) = up_item.as_object_mut() else {
+            continue;
+        };
+        let corr_key = up_obj
+            .get("correlation_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                up_obj
+                    .get("incident_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(ToOwned::to_owned);
+        if let Some(ref k) = corr_key {
+            seen_corrs.insert(k.clone());
+            if let Some(db_map) = db_by_corr.get(k) {
+                merge_db_object_fields(up_obj, db_map, false);
+            }
+        }
+        if !up_obj.contains_key("state") || up_obj.get("state").is_some_and(Value::is_null) {
+            let derived = up_obj
+                .get("lifecycle_state")
+                .or_else(|| up_obj.get("status"))
+                .or_else(|| up_obj.get("disposition"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            if let Some(st) = derived {
+                up_obj.insert("state".to_string(), Value::String(st));
+            }
+        }
+        if !up_obj.contains_key("canonical_incident_number") {
+            if let Some(num) = up_obj
+                .get("incident_number")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+            {
+                up_obj.insert("canonical_incident_number".to_string(), Value::String(num));
+            }
+        }
+    }
+    for db_item in db_items {
+        let corr = db_item
+            .get("correlation_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !corr.is_empty() && !seen_corrs.contains(corr) {
+            seen_corrs.insert(corr.to_string());
+            up_items.push(db_item.clone());
+        }
+    }
+    let new_len = up_items.len();
+    if let Some(Value::Number(cnt)) = target.get_mut("count") {
+        if cnt.as_u64().is_some_and(|n| (n as usize) < new_len) {
+            *cnt = serde_json::Number::from(new_len as u64);
+        }
+    }
+}
+
+pub(super) fn enrich_upstream_object_from_db(panel: &str, target: &mut Map<String, Value>, db_val: &Value) {
+    if !is_db_measured(db_val) {
+        return;
+    }
+    let Some(db_obj) = db_val.as_object() else {
+        return;
+    };
+    merge_db_object_fields(target, db_obj, true);
+    match panel {
+        "incidents" => {
+            enrich_incident_items_from_db(target, db_obj);
+        }
+        "hil-queue" => {
+            let db_items = db_obj.get("items").and_then(Value::as_array);
+            let db_total = db_obj.get("total_count").and_then(Value::as_i64);
+            if let Some(queue_obj) = target.get_mut("queue").and_then(Value::as_object_mut) {
+                let queue_empty = queue_obj
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .map_or(true, Vec::is_empty);
+                if queue_empty {
+                    if let Some(items) = db_items.filter(|arr| !arr.is_empty()) {
+                        queue_obj.insert("items".to_string(), Value::Array(items.clone()));
+                    }
+                    if queue_obj.get("total").and_then(Value::as_i64).unwrap_or(0) == 0 {
+                        if let Some(tot) = db_total.filter(|&n| n > 0) {
+                            queue_obj.insert("total".to_string(), json!(tot));
+                        }
+                    }
+                }
+            }
+        }
+        "summary" => {
+            if let Some(hil_obj) = target.get_mut("hil_queue").and_then(Value::as_object_mut) {
+                let pending = hil_obj
+                    .get("pending_total")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                if pending > 0 && hil_obj.get("total").and_then(Value::as_i64) == Some(0) {
+                    hil_obj.insert("total".to_string(), json!(pending));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) const LIVE_DB_ENRICH_KEYS: &[&str] = &[
+    "server_now_utc",
+    "latest_event_at",
+    "events_last_1h",
+    "events_last_24h",
+    "events_last_7d",
+    "active_snapshot",
+    "effective_scope",
+    "ontology_resource_count",
+    "hil_pending_count",
+    "hil_preview",
+    "hil_queue",
+    "latest_audit_events",
+    "realtime_resources",
+    "source_health",
+    "state_transitions",
+    "heatmap_buckets",
+    "heatmap_day_buckets",
+    "heatmap_anchor_at",
+    "heatmap_total_events",
+    "heatmap_day_total_events",
+    "recent_5m_buckets",
+    "observed_at",
+    "db_latency_ms",
+    "latest_audit_seq",
+    "counts",
+];
+
+pub(super) fn merge_db_live_fields(target: &mut Map<String, Value>, db_val: &Value) {
+    if !is_db_measured(db_val) {
+        return;
+    }
+    let Some(obj) = db_val.as_object() else {
+        return;
+    };
+    for &key in LIVE_DB_ENRICH_KEYS {
+        if !target.contains_key(key) {
+            if let Some(val) = obj.get(key) {
+                target.insert(key.to_string(), val.clone());
+            }
+        }
+    }
+}
+
+pub(super) async fn api_operations_live(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let auth = auth_header_str(&headers);
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_live_inventory(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (data_sources, incidents, activity, db_live) = tokio::join!(
+        state.upstream.get_json("/system/data-sources", auth),
+        state.upstream.get_json("/incidents", auth),
+        state.upstream.get_json("/agents/activity", auth),
+        db_fut,
+    );
+    aggregate_upstream_response(
+        &state,
+        "live",
+        "/system/data-sources",
+        vec![
+            ("data_sources", "/system/data-sources", data_sources),
+            ("incidents", "/incidents", incidents),
+            ("agents_activity", "/agents/activity", activity),
+        ],
+        db_live,
+        json!({
+            "stream_endpoint": "/api/v4/operations/live/stream",
+            "dropped_frames": 0
+        }),
+    )
+}
+
+pub(super) async fn build_live_stream_payload(
+    state: &AppState,
+    auth: Option<&str>,
+    seq: u64,
+    event_kind: &'static str,
+) -> Value {
+    static OPS_LIVE_DB_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<u64, Value>> =
+        OnceLock::new();
+    let db_fut = async {
+        if state.db.is_configured() {
+            let cache = OPS_LIVE_DB_CACHE.get_or_init(|| {
+                crate::perf_http::SingleflightTtlCache::new(Duration::from_secs(4), 8)
+            });
+            let db_scope = state.db.cache_scope_key();
+            let db = state.db.clone();
+            let val = match cache
+                .get_or_try_load(db_scope, false, || async move {
+                    let v = ops_repo::fetch_live_stream_snapshot(&db).await;
+                    if v.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                        Ok(v)
+                    } else {
+                        Err(v)
+                    }
+                })
+                .await
+            {
+                Ok(v) | Err(v) => v,
+            };
+            Some(val)
+        } else {
+            None
+        }
+    };
+    let (data_sources, incidents, db_snap_opt) = tokio::join!(
+        state.upstream.get_json("/system/data-sources", auth),
+        state.upstream.get_json("/incidents", auth),
+        db_fut,
+    );
+    let ds_measured = is_measured(&data_sources);
+    let inc_measured = is_measured(&incidents);
+    if ds_measured || inc_measured {
+        let measurement_state = if ds_measured && inc_measured {
+            "measured"
+        } else {
+            "partial"
+        };
+        let mut frame = json!({
+            "kind": event_kind,
+            "seq": seq,
+            "domain": "operations",
+            "panel": "live",
+            "source": "operator-service",
+            "measurement_state": measurement_state,
+            "measurement_status": measurement_state,
+            "execution_authority": false,
+            "zero_substitution_forbidden": true,
+            "observed_unix_ms": now_unix_ms(),
+            "dropped_frames": 0,
+            "upstream_url": state.upstream.base_url(),
+            "upstream_reachable": true,
+            "data_sources": if ds_measured { data_sources.payload } else { None },
+            "incidents": if inc_measured { incidents.payload } else { None },
+            "reason": Value::Null
+        });
+        if let (Some(ref db_snap), Some(map)) = (&db_snap_opt, frame.as_object_mut()) {
+            merge_db_live_fields(map, db_snap);
+        }
+        return frame;
+    }
+
+    if let Some(db_snap) = db_snap_opt {
+        if is_db_measured(&db_snap) {
+            return json!({
+                "kind": event_kind,
+                "seq": seq,
+                "domain": "operations",
+                "panel": "live",
+                "source": "postgres-direct",
+                "measurement_state": "measured",
+                "measurement_status": "measured",
+                "execution_authority": false,
+                "zero_substitution_forbidden": true,
+                "observed_unix_ms": now_unix_ms(),
+                "server_now_utc": db_snap.get("server_now_utc").cloned().unwrap_or_else(|| json!("")),
+                "latest_event_at": db_snap.get("latest_event_at").cloned().unwrap_or_else(|| json!("")),
+                "events_last_1h": db_snap.get("events_last_1h").cloned().unwrap_or_else(|| json!(0)),
+                "events_last_24h": db_snap.get("events_last_24h").cloned().unwrap_or_else(|| json!(0)),
+                "recent_5m_buckets": db_snap.get("recent_5m_buckets").cloned().unwrap_or_else(|| json!([])),
+                "source_health": db_snap.get("source_health").cloned().unwrap_or_else(|| json!([])),
+                "observed_at": db_snap.get("observed_at").cloned().unwrap_or_else(|| json!("")),
+                "db_latency_ms": db_snap.get("db_latency_ms").cloned().unwrap_or(Value::Null),
+                "latest_audit_seq": db_snap.get("latest_audit_seq").cloned().unwrap_or(Value::Null),
+                "latest_audit_events": db_snap.get("latest_audit_events").cloned().unwrap_or_else(|| json!([])),
+                "dropped_frames": 0,
+                "upstream_url": state.upstream.base_url(),
+                "upstream_reachable": false,
+                "counts": db_snap.get("counts").cloned().unwrap_or(Value::Null),
+                "realtime_resources": db_snap.get("realtime_resources").cloned().unwrap_or(Value::Null),
+                "incidents": db_snap.get("incidents").cloned().unwrap_or(Value::Null),
+                "hil_queue": db_snap.get("hil_queue").cloned().unwrap_or(Value::Null),
+                "reason": Value::Null
+            });
+        }
+    }
+
+    let reason = Some(not_measured_reason(&data_sources));
+    json!({
+        "kind": event_kind,
+        "seq": seq,
+        "domain": "operations",
+        "panel": "live",
+        "source": "console-v4-rust",
+        "measurement_state": "not-measured",
+        "measurement_status": "not-measured",
+        "execution_authority": false,
+        "zero_substitution_forbidden": true,
+        "observed_unix_ms": now_unix_ms(),
+        "dropped_frames": 0,
+        "upstream_url": state.upstream.base_url(),
+        "upstream_reachable": data_sources.reachable || incidents.reachable,
+        "data_sources": Value::Null,
+        "incidents": Value::Null,
+        "reason": reason
+    })
+}
+
+pub(super) async fn api_operations_live_stream(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(permit) = live_sse_limiter().try_acquire_owned() else {
+        let mut resp = json_no_store_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "source": "console-v4-rust",
+                "domain": "operations",
+                "panel": "live",
+                "measurement_state": "not-measured",
+                "measurement_status": "not-measured",
+                "execution_authority": false,
+                "fail_closed": true,
+                "error": "sse_capacity_exceeded",
+                "max_connections": MAX_LIVE_SSE_CONNECTIONS,
+                "observed_unix_ms": now_unix_ms(),
+                "reason": "live SSE concurrent connection cap reached"
+            }),
+        );
+        resp.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+        return resp;
+    };
+
+    let lease_guard = SseLeaseDropGuard::acquire(Arc::clone(&state.active_sse));
+    let auth_owned = auth_header_str(&headers).map(ToString::to_string);
+    let mut ticker = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(LIVE_SSE_INTERVAL_SECS),
+        Duration::from_secs(LIVE_SSE_INTERVAL_SECS),
+    );
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    let event_stream = stream::unfold(
+        (state, auth_owned, ticker, 0_u64, permit, lease_guard),
+        |(state, auth_owned, mut ticker, seq, permit, lease_guard)| async move {
+            if seq >= MAX_LIVE_SSE_TICKS {
+                return None;
+            }
+            if seq > 0 {
+                ticker.tick().await;
+            }
+            let event_kind = if seq == 0 { "snapshot" } else { "tick" };
+            let payload =
+                build_live_stream_payload(&state, auth_owned.as_deref(), seq, event_kind).await;
+            let event = Event::default()
+                .id(format!("ops-live-{seq}"))
+                .event(event_kind)
+                .retry(Duration::from_secs(LIVE_SSE_INTERVAL_SECS))
+                .data(payload.to_string());
+            Some((
+                Ok::<Event, Infallible>(event),
+                (
+                    state,
+                    auth_owned,
+                    ticker,
+                    seq.saturating_add(1),
+                    permit,
+                    lease_guard,
+                ),
+            ))
+        },
+    );
+
+    let mut resp = Sse::new(event_stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("keep-alive"),
+        )
+        .into_response();
+    let hdrs = resp.headers_mut();
+    hdrs.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    hdrs.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    hdrs.insert(
+        HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    resp
+}
+
+pub(super) async fn api_operations_incidents(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    let auth = auth_header_str(&headers);
+    let path = with_optional_query("/incidents", &uri);
+    let limit = query_param_value(&uri, "limit").and_then(|s| s.parse::<usize>().ok());
+    let search = query_param_value(&uri, "q").or_else(|| query_param_value(&uri, "search"));
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_incidents_filtered(&state.db, limit, search.as_deref()).await)
+        } else {
+            None
+        }
+    };
+    let (up, db_fallback) = tokio::join!(state.upstream.get_json(&path, auth), db_fut);
+    single_upstream_response(
+        &state,
+        "incidents",
+        &path,
+        up,
+        db_fallback,
+        json!({
+            "intervention_endpoint": "/api/v4/operations/incidents/intervention",
+            "lifecycle_phases": ["investigate", "approve", "respond", "verify"]
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CreateIncidentRequest {
+    pub(super) title: String,
+    pub(super) severity: String,
+    pub(super) subscription: String,
+    pub(super) resource: String,
+    #[serde(default = "default_incident_vertical")]
+    pub(super) vertical: String,
+    pub(super) summary: String,
+    #[serde(default)]
+    pub(super) idempotency_key: Option<String>,
+}
+
+pub(super) fn default_incident_vertical() -> String {
+    "sre".to_string()
+}
+
+pub(super) async fn api_operations_create_incident(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateIncidentRequest>,
+) -> Response {
+    let title = req.title.trim();
+    let title_len = title.chars().count();
+    if !(5..=160).contains(&title_len) || has_disallowed_control_chars(title) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "invalid_title",
+                "message": "장애 제목은 제어문자 없이 5자 이상 160자 이하로 입력해야 합니다."
+            }),
+        );
+    }
+
+    let severity = req.severity.trim().to_ascii_lowercase();
+    if !matches!(severity.as_str(), "critical" | "high" | "medium" | "low") {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "invalid_severity",
+                "message": "심각도는 critical, high, medium, low 중 하나여야 합니다."
+            }),
+        );
+    }
+
+    let subscription = req.subscription.trim();
+    if !is_safe_path_segment(subscription) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "invalid_subscription",
+                "message": "유효한 대상 구독 식별자가 필요합니다."
+            }),
+        );
+    }
+
+    let resource = req.resource.trim();
+    let resource_len = resource.chars().count();
+    if !(2..=120).contains(&resource_len) || has_disallowed_control_chars(resource) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "invalid_resource",
+                "message": "대상 리소스는 제어문자 없이 2자 이상 120자 이하로 입력해야 합니다."
+            }),
+        );
+    }
+
+    let vertical = req.vertical.trim().to_ascii_lowercase();
+    if !matches!(vertical.as_str(), "sre" | "security" | "finops") {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "invalid_vertical",
+                "message": "영역은 sre, security, finops 중 하나여야 합니다."
+            }),
+        );
+    }
+
+    let summary = req.summary.trim();
+    let summary_len = summary.chars().count();
+    if !(10..=2000).contains(&summary_len) || has_disallowed_control_chars(summary) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "invalid_summary",
+                "message": "초기 상황 및 근거는 제어문자 없이 10자 이상 2000자 이하로 입력해야 합니다."
+            }),
+        );
+    }
+
+    if let Some(ref key) = req.idempotency_key {
+        if !is_safe_path_segment(key.trim()) {
+            return json_no_store_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "domain": "operations",
+                    "panel": "incidents",
+                    "recorded": false,
+                    "fail_closed": true,
+                    "execution_authority": false,
+                    "observed_unix_ms": now_unix_ms(),
+                    "error": "invalid_idempotency_key",
+                    "message": "유효한 멱등키(idempotency_key) 형식이 필요합니다."
+                }),
+            );
+        }
+    }
+
+    let auth = auth_header_str(&headers);
+    let mut payload_body = json!({
+        "title": title,
+        "severity": severity,
+        "subscription": subscription,
+        "resource": resource,
+        "vertical": vertical,
+        "summary": summary,
+        "origin": "human-manual"
+    });
+    if let (Some(key), Value::Object(ref mut map)) =
+        (req.idempotency_key.as_deref(), &mut payload_body)
+    {
+        map.insert("idempotency_key".to_string(), json!(key.trim()));
+    }
+
+    let up = state
+        .upstream
+        .post_json("/incidents", payload_body, auth)
+        .await;
+
+    if up.reachable && (200..300).contains(&up.status) {
+        return json_no_store_response(
+            StatusCode::CREATED,
+            json!({
+                "source": "operator-service",
+                "domain": "operations",
+                "panel": "incidents",
+                "endpoint": "/incidents",
+                "measurement_state": "measured",
+                "measurement_status": "measured",
+                "recorded": true,
+                "persisted": true,
+                "fail_closed": false,
+                "execution_authority": false,
+                "origin": "human-manual",
+                "observed_unix_ms": now_unix_ms(),
+                "upstream_status": up.status,
+                "data": up.payload
+            }),
+        );
+    }
+
+    if !up.reachable && state.db.mutations_allowed() {
+        let Some(actor) = validated_bearer_actor(&headers) else {
+            return json_no_store_response(
+                StatusCode::UNAUTHORIZED,
+                json!({
+                    "source": "console-v4-rust",
+                    "domain": "operations",
+                    "panel": "incidents",
+                    "endpoint": "/incidents",
+                    "measurement_state": "not-measured",
+                    "measurement_status": "not-measured",
+                    "recorded": false,
+                    "persisted": false,
+                    "fail_closed": true,
+                    "execution_authority": false,
+                    "origin": "human-manual",
+                    "observed_unix_ms": now_unix_ms(),
+                    "error": "bearer_token_required",
+                    "reason": "DB 직접 영속화에는 유효한 Bearer 인증 토큰이 필요합니다."
+                }),
+            );
+        };
+        let ts = now_unix_ms();
+        let inc_id = format!("INC-V4-{ts}");
+        let idem = req
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("inc-create-{ts}"));
+        let kv_key = format!("console_v4:operations:incident:{inc_id}");
+        let stored = json!({
+            "id": inc_id,
+            "title": title,
+            "severity": severity,
+            "subscription": subscription,
+            "resource": resource,
+            "vertical": vertical,
+            "summary": summary,
+            "actor": actor,
+            "origin": "human-manual",
+            "idempotency_key": idem,
+            "observed_unix_ms": ts
+        });
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &stored.to_string(),
+                actor,
+                "operations.incident.create",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return json_no_store_response(
+                    StatusCode::CREATED,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "operations",
+                        "panel": "incidents",
+                        "endpoint": "/incidents",
+                        "measurement_state": "measured",
+                        "measurement_status": "measured",
+                        "recorded": true,
+                        "persisted": true,
+                        "fail_closed": false,
+                        "execution_authority": false,
+                        "origin": "human-manual",
+                        "observed_unix_ms": ts,
+                        "data": {
+                            "id": inc_id,
+                            "incident_id": inc_id,
+                            "receipt": receipt
+                        }
+                    }),
+                );
+            }
+            Err(code) => {
+                return json_no_store_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "operations",
+                        "panel": "incidents",
+                        "endpoint": "/incidents",
+                        "measurement_state": "not-measured",
+                        "measurement_status": "not-measured",
+                        "recorded": false,
+                        "persisted": false,
+                        "fail_closed": true,
+                        "execution_authority": false,
+                        "origin": "human-manual",
+                        "observed_unix_ms": ts,
+                        "reason": code
+                    }),
+                );
+            }
+        }
+    }
+
+    let status = if up.reachable && matches!(up.status, 401 | 403 | 409 | 429) {
+        StatusCode::from_u16(up.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+
+    json_no_store_response(
+        status,
+        json!({
+            "source": "console-v4-rust",
+            "domain": "operations",
+            "panel": "incidents",
+            "endpoint": "/incidents",
+            "measurement_state": "not-measured",
+            "measurement_status": "not-measured",
+            "recorded": false,
+            "persisted": false,
+            "db_writes_enabled": state.db.mutations_allowed(),
+            "fail_closed": true,
+            "execution_authority": false,
+            "origin": "human-manual",
+            "observed_unix_ms": now_unix_ms(),
+            "upstream_reachable": up.reachable,
+            "upstream_status": up.status,
+            "reason": not_measured_reason(&up),
+            "data": up.payload
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IncidentInterventionRequest {
+    pub(super) correlation_id: String,
+    pub(super) action: String,
+    pub(super) reason: String,
+    #[serde(default)]
+    pub(super) idempotency_key: Option<String>,
+}

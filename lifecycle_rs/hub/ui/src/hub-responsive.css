@@ -1,0 +1,126 @@
+/* Lifecycle Hub responsive layer: fluid page gutters, a sidebar that narrows before it folds,
+ * and phone-sized controls. Loaded after hub-components.css and before hub-launchpad.css (see
+ * main.tsx). The top-bar shell for tablets and phones is hub-shell-compact.css.
+ *
+ * Width steps: above 1100px the full shell; 1025-1100px a tighter sidebar; 1024px and below the
+ * compact top bar and 44px touch targets; 760px and below wrapping button labels and stacked page
+ * actions; 600px and below single-column filters and full-width primary actions. */
+:root {
+  --lc-side-width: clamp(208px, 17vw, 244px);
+  --lc-page-x: clamp(16px, 3vw, 40px);
+  --lc-page-top: clamp(20px, 2.4vw, 32px);
+  /* Tables use the whole main column up to this width; wider screens keep the extra as margin. */
+  --lc-content-max: 1480px;
+}
+
+.app {
+  grid-template-columns: var(--lc-side-width) minmax(0, 1fr);
+}
+.main {
+  width: 100%;
+  max-width: calc(var(--lc-content-max) + 2 * var(--lc-page-x));
+  padding: var(--lc-page-top) var(--lc-page-x) 48px;
+}
+
+@media (max-width: 1100px) {
+  .table-scroll table.t :is(th, td) {
+    padding-inline: 10px;
+  }
+  .installation-console {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+
+/* Touch targets. The compact top bar marks the widths where a finger is the likely pointer
+ * (tablets and phones), so from there down every pressable control in the page is at least 44px
+ * tall: buttons and button-styled links (table row actions included), fields and selects, tabs,
+ * and disclosures. Only the minimum grows; a control keeps its label on one line until the
+ * 760px step lets long labels wrap. The section navigation links follow in hub-launchpad.css and
+ * the file field in hub-shell-compact.css. Screen only: paper has no pointer, and the print sheet
+ * in hub-states.css keeps its own compact rhythm. */
+@media screen and (max-width: 1024px) {
+  .btn,
+  .input,
+  .tabs > button {
+    min-height: 44px;
+  }
+  /* A disclosure is a list item: padding grows it, so the marker and the label stay on one
+   * centred line. */
+  summary,
+  .inventory-page summary {
+    min-height: 44px;
+    padding-block: 11px;
+  }
+}
+
+@media (max-width: 760px) {
+  .main {
+    padding-bottom: 40px;
+  }
+
+  /* Long labels (for example, a Plan button naming its installation) wrap instead of pushing
+   * the page sideways. The 44px minimum comes from the touch-target step above. */
+  .btn {
+    height: auto;
+    padding-block: 8px;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* Inside a table the cell would shrink a wrapping label to one letter per line; the table
+   * scrolls sideways instead, so row actions keep their label on one line. */
+  table.t .btn {
+    height: auto;
+    padding-block: 8px;
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+
+  .m-head {
+    margin-bottom: 20px;
+  }
+  .m-head > div:only-child {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .m-head > div:only-child > .acts {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+    margin-top: 12px;
+  }
+  .section-title-row {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .table-scroll table.t :is(th, td) {
+    padding-inline: 12px;
+  }
+}
+
+@media (max-width: 600px) {
+  /* Filters stack as label over control; each new pair gets a little air above its label. */
+  .table-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .table-toolbar label:not(:first-child) {
+    margin-top: 8px;
+  }
+  .quick-provision-controls > * {
+    flex: 1 1 100%;
+  }
+  .m-head > :not(:first-child):not(:only-child) {
+    margin-left: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .side .it.on,
+  .side a.it.on:hover {
+    border-color: Highlight;
+  }
+  .table-scroll {
+    background: Canvas;
+  }
+}

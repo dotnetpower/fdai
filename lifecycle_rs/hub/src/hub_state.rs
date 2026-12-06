@@ -499,6 +499,12 @@ pub struct CatalogTrustState {
     pub snapshot_version: u64,
     pub timestamp_version: u64,
     pub max_recall_sequence: u64,
+    #[serde(default)]
+    pub approved_revision: u64,
+    #[serde(default)]
+    pub approved_sha256: Option<String>,
+    #[serde(default)]
+    pub approval_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -717,11 +723,31 @@ impl LifecycleHubState {
         let hub_key_id = sha256_hex(&pub_bytes).chars().take(16).collect::<String>();
         let hub_public_key_b64 = B64.encode(&pub_bytes);
         let hub_public_key_pem = encode_ed25519_spki_pem(&pub_bytes);
-        let data = state_path
-            .as_deref()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice::<PersistedLifecycleHubData>(&b).ok())
-            .unwrap_or_else(|| PersistedLifecycleHubData::fresh(default_endpoint, source));
+        let data = match state_path.as_deref() {
+            Some(p) => match fs::read(p) {
+                Ok(b) => match serde_json::from_slice::<PersistedLifecycleHubData>(&b) {
+                    Ok(loaded) => loaded,
+                    Err(err) => {
+                        let backup = p.with_extension(format!("json.corrupt.{}", now_unix_secs()));
+                        if fs::rename(p, &backup).is_ok() {
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::PermissionsExt as _;
+                                let _ = fs::set_permissions(&backup, fs::Permissions::from_mode(0o600));
+                            }
+                            eprintln!(
+                                "WARN: Lifecycle Hub state JSON '{}' was corrupt ({err}); quarantined to '{}'.",
+                                p.display(),
+                                backup.display()
+                            );
+                        }
+                        PersistedLifecycleHubData::fresh(default_endpoint, source)
+                    }
+                },
+                Err(_) => PersistedLifecycleHubData::fresh(default_endpoint, source),
+            },
+            None => PersistedLifecycleHubData::fresh(default_endpoint, source),
+        };
         let authenticator = fdai_http_runtime::OperatorAuthenticator::from_env()
             .unwrap_or_else(|_| fdai_http_runtime::OperatorAuthenticator::new(fdai_http_runtime::AuthMode::FailClosedUnconfigured));
         Arc::new(Self {
@@ -1193,5 +1219,6 @@ pub fn detect_workstation_accounts() -> Vec<Value> {
             }));
         }
     }
+    out.sort_by_key(|v| !v.get("is_default").and_then(Value::as_bool).unwrap_or(false));
     out
 }

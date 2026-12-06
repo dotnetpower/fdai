@@ -1,6 +1,6 @@
 ---
-description: "Use when editing Python, TypeScript, JavaScript, shell, or Terraform source. Covers bilingual literals, ASCII identifiers, stable machine records, and product strings."
-applyTo: "**/*.{py,ts,tsx,js,sh,tf}"
+description: "Use when editing Rust, Python, TypeScript, JavaScript, shell, or Terraform source. Covers bilingual literals, ASCII identifiers, stable machine records, and product strings."
+applyTo: "**/*.{rs,py,ts,tsx,js,sh,tf}"
 ---
 
 # Source Language Policy
@@ -27,9 +27,15 @@ in [language.instructions.md](language.instructions.md).
 
 - Audit fields, event payloads, serialized decisions, log keys, rule ids, config keys, and canonical
   contract tokens SHOULD remain English for replay and cross-system correlation.
-- Runtime errors MUST be English, actionable, and free of secrets or customer-identifying values.
-- Reusable product strings SHOULD use the English-source message catalog with Korean overlay and
-  mandatory English fallback. Inline Korean remains valid for one-off internal text.
+- Runtime errors and validation failures MUST be English, actionable, and free of secrets or
+  customer-identifying values. Never hardcode Korean-only error strings in backend or frontend code.
+- Product UI copy, API display text, tooltips, notifications, and operator-facing labels MUST NOT
+  hardcode Korean-only literals directly in source code. Always provide canonical English text and
+  resolve Korean via i18n catalogs (`messages.{en,ko}.json`, `fdai-console-i18n*`, `framework_i18n`,
+  or locale-aware helpers such as `tUi(ko, en)` / `t(ko, en)` / `i18n::pick(locale, en, ko)`) with
+  mandatory English fallback. Dedicated Korean language-processing/catalog modules (such as
+  `korean_text.rs`, `typo_normalizer.rs`, `framework_i18n.rs`, and `*-i18n*.js`) are the only
+  places where Korean lookup tables belong.
 - Keep canonical tokens such as `verdict`, `hil`, and `stewardship` in identifiers and serialized
   values. Map them to plain localized labels on user-facing surfaces.
 - Bragi renders the final answer in the operator locale, while typed intent, tool calls, decisions,

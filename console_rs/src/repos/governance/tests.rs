@@ -1,0 +1,265 @@
+//! Unit tests for `repos::governance`.
+
+use super::*;
+
+    #[test]
+    fn parse_rule_catalog_snapshot_computes_counts_and_deterministic_sort() {
+        let raw = r#"{
+            "rules": [
+                {"id":"r-crit","severity":"critical","origin":"collected"},
+                {"id":"r-high-act","severity":"high","origin":"active"},
+                {"id":"r-med-act","severity":"medium","origin":"active"},
+                {"id":"r-low","severity":"low","origin":"collected"}
+            ],
+            "details": {
+                "collected:r-low": {
+                    "id":"r-low","severity":"low","origin":"collected","category":"cost","source":"wara",
+                    "resource_type":"azure.storage","explanation":{"title":"Low Rule","details":{"title_ko":"낮음 규칙"}}
+                },
+                "active:r-high-act": {
+                    "id":"r-high-act","severity":"high","origin":"active","category":"security","source":"mcsb",
+                    "resource_type":"azure.aks","explanation":{"title":"High Active","details":{"title_ko":"높음 활성"}}
+                },
+                "collected:r-crit": {
+                    "id":"r-crit","severity":"critical","origin":"collected","category":"security","source":"msrc_csaf",
+                    "resource_type":"azure.vm","explanation":{"title":"Crit Rule","details":{"title_ko":"긴급 규칙"}}
+                },
+                "active:r-med-act": {
+                    "id":"r-med-act","severity":"medium","origin":"active","category":"reliability","source":"azure_policy",
+                    "resource_type":"azure.sql","explanation":{"title":"Med Active","details":{"title_ko":"보통 활성"}}
+                }
+            }
+        }"#;
+        let snap = parse_rule_catalog_snapshot("fdai|2026-11-29|42".to_string(), raw);
+        assert_eq!(snap.rules_total, 4);
+        assert_eq!(snap.rules_mandatory, 2);
+        assert_eq!(snap.rules_active, 2);
+        assert_eq!(snap.rules_mandatory_not_active, 1);
+
+        assert_eq!(snap.details_total, 4);
+        assert_eq!(snap.details_mandatory, 2);
+        assert_eq!(snap.details_non_mandatory_active, 1);
+        assert_eq!(snap.details_critical, 1);
+        assert_eq!(snap.details_high, 1);
+        assert_eq!(snap.details_medium, 1);
+        assert_eq!(snap.details_low, 1);
+        assert_eq!(snap.details_msrc_cnt, 1);
+        assert_eq!(snap.details_security_cnt, 2);
+        assert_eq!(snap.details_active_security_cnt, 1);
+        assert_eq!(snap.details_mcsb_cnt, 1);
+        assert_eq!(snap.details_azure_policy_cnt, 1);
+        assert_eq!(
+            snap.severity_by_detail_key.get("collected:r-crit").map(String::as_str),
+            Some("critical")
+        );
+
+        let ordered_ids: Vec<&str> = snap.details.iter().map(|d| d.rule_id.as_str()).collect();
+        assert_eq!(ordered_ids, vec!["r-crit", "r-high-act", "r-med-act", "r-low"]);
+    }
+
+    #[test]
+    fn tokenize_for_similarity_handles_korean_particles_and_dotted_ids() {
+        let a = document_upload_parser::tokenize_for_similarity("클러스터에서만 ops.scale-in 장애 발생");
+        let b = document_upload_parser::tokenize_for_similarity("클러스터 ops.scale-in 장애 발생");
+        assert!(a.contains("클러스터"));
+        assert!(a.contains("ops.scale-in"));
+        let sim = document_upload_parser::jaccard_similarity(&a, &b);
+        assert!(sim >= 0.99, "expected near-identical similarity across Korean particle forms, got {sim}");
+    }
+
+    #[test]
+    fn parse_rule_catalog_snapshot_tolerates_explicit_null_fields() {
+        let raw = r#"{
+            "rules": [
+                {"id":"r-collected-null","severity":"high","origin":"collected"}
+            ],
+            "details": {
+                "collected:r-collected-null": {
+                    "id": "r-collected-null",
+                    "rule_id": null,
+                    "severity": "high",
+                    "origin": "collected",
+                    "category": "security",
+                    "source": "azure_policy",
+                    "resource_type": "azure.storage",
+                    "remediates": null,
+                    "check_logic_body": null,
+                    "remediation_body": null,
+                    "explanation": {
+                        "title": "Storage HTTPS Only",
+                        "description": null,
+                        "details": {
+                            "title_ko": "스토리지 HTTPS 전용 강제",
+                            "description_ko": null,
+                            "remediation_action": null,
+                            "evaluated_properties": null,
+                            "trigger_signals": null
+                        }
+                    },
+                    "applies_to": {"resource_types": null},
+                    "remediation": {"template_ref": null},
+                    "check_logic": {"kind": null, "reference": null},
+                    "provenance": {"source_url": null},
+                    "parameters": null
+                }
+            }
+        }"#;
+        let snap = parse_rule_catalog_snapshot("fdai|2026-12-04|77".to_string(), raw);
+        assert_eq!(snap.rules_total, 1);
+        assert_eq!(snap.details_total, 1);
+        assert_eq!(snap.details.len(), 1);
+        assert_eq!(snap.details[0].rule_id, "r-collected-null");
+        assert_eq!(snap.details[0].title_ko, "스토리지 HTTPS 전용 강제");
+        assert_eq!(snap.details[0].check_logic_body, "");
+    }
+
+    #[test]
+    fn reassemble_chunked_rule_list_rows_joins_chunks_and_enforces_limit() {
+        let empty: Vec<Vec<Option<String>>> = Vec::new();
+        assert_eq!(
+            rules_cache::reassemble_chunked_rule_list_rows(&empty, 1024).unwrap(),
+            None
+        );
+
+        let rows = vec![
+            vec![
+                Some("fdai".to_string()),
+                Some("2026-12-04".to_string()),
+                Some("99".to_string()),
+                Some("{\"rules\":[],".to_string()),
+            ],
+            vec![
+                Some("fdai".to_string()),
+                Some("2026-12-04".to_string()),
+                Some("99".to_string()),
+                Some("\"details\":{}}".to_string()),
+            ],
+        ];
+        let (ver, joined) = rules_cache::reassemble_chunked_rule_list_rows(&rows, 1024)
+            .unwrap()
+            .expect("expected joined payload");
+        assert_eq!(ver, "fdai|2026-12-04|99");
+        assert_eq!(joined, "{\"rules\":[],\"details\":{}}");
+
+        let err = rules_cache::reassemble_chunked_rule_list_rows(&rows, 10)
+            .expect_err("expected payload limit enforcement");
+        assert_eq!(err, "rule_catalog_payload_exceeds_limit");
+    }
+
+    #[test]
+    fn blast_radius_meta_node_filter_rejects_resource_type_and_classification_links() {
+        assert!(exemptions_and_gates_p1::is_blast_radius_meta_node(
+            "ResourceType",
+            "ResourceType",
+            "resource_classified_as"
+        ));
+        assert!(exemptions_and_gates_p1::is_blast_radius_meta_node(
+            "Resource",
+            "api-gateway",
+            "resource_classified_as"
+        ));
+        assert!(exemptions_and_gates_p1::is_blast_radius_meta_node(
+            "Resource",
+            "ResourceType",
+            "contains"
+        ));
+        assert!(!exemptions_and_gates_p1::is_blast_radius_meta_node(
+            "Resource",
+            "api-gateway",
+            "contains"
+        ));
+        assert!(!exemptions_and_gates_p1::is_blast_radius_meta_node(
+            "Resource",
+            "kubernetes-cluster",
+            "depends_on"
+        ));
+    }
+
+    #[test]
+    fn expand_ontology_search_terms_maps_korean_resource_aliases() {
+        let k8s = ontology_graph::expand_ontology_search_terms("쿠버네티스");
+        assert!(k8s.iter().any(|t| t == "kubernetes"));
+        assert!(k8s.iter().any(|t| t == "aks"));
+
+        let kv = ontology_graph::expand_ontology_search_terms("키 볼트");
+        assert!(kv.iter().any(|t| t == "keyvault"));
+
+        let rg = ontology_graph::expand_ontology_search_terms("리소스 그룹");
+        assert!(rg.iter().any(|t| t == "resource-group"));
+
+        let plain = ontology_graph::expand_ontology_search_terms("apim-fdai");
+        assert_eq!(plain, vec!["apim-fdai"]);
+    }
+
+    #[test]
+    fn ontology_structured_search_tokens_and_redacted_tags_behave_safely() {
+        let vm_clause = crate::repos::overview::parse_structured_search_token("type:vm");
+        assert!(vm_clause
+            .as_deref()
+            .is_some_and(|s| s.contains("virtualmachines") && s.contains("NOT ILIKE '%/extensions%'")));
+
+        let rg_clause = crate::repos::overview::parse_structured_search_token("rg:rg-bench-cybergym");
+        assert!(rg_clause
+            .as_deref()
+            .is_some_and(|s| s.contains("rg-bench-cybergym")));
+
+        let bad_tag = crate::repos::overview::parse_structured_search_token("tag:=");
+        assert_eq!(bad_tag.as_deref(), Some("(1 = 0)"));
+
+        let redacted = crate::repos::overview::sanitize_resource_tags(&serde_json::json!({
+            "env": "benchmark",
+            "client_secret": "do-not-leak"
+        }));
+        assert_eq!(redacted["env"], "benchmark");
+        assert_eq!(redacted["client_secret"], "[REDACTED]");
+    }
+
+    #[test]
+    fn extract_ancestor_candidate_ids_resolves_hierarchy_in_priority_order() {
+        let disk = "scope-ddcc51d93c16973d/resource-group/rg-fdai-ci-workers-wus3/providers/microsoft.compute/disks/fdai-ci-worker-docker-99a53e4baf6447f6881disk1_78fd906d8dda4c368f521204377f3d91";
+        let disk_anc = ontology_graph::extract_ancestor_candidate_ids(disk);
+        assert_eq!(
+            disk_anc,
+            vec![
+                "scope-ddcc51d93c16973d/resource-group/rg-fdai-ci-workers-wus3",
+                "scope-ddcc51d93c16973d",
+            ]
+        );
+
+        let subnet = "scope-abc123/resource-group/rg-net/providers/microsoft.network/virtualnetworks/vnet-main/subnets/snet-app";
+        let subnet_anc = ontology_graph::extract_ancestor_candidate_ids(subnet);
+        assert_eq!(
+            subnet_anc,
+            vec![
+                "scope-abc123/resource-group/rg-net/providers/microsoft.network/virtualnetworks/vnet-main",
+                "scope-abc123/resource-group/rg-net",
+                "scope-abc123",
+            ]
+        );
+
+        assert!(ontology_graph::extract_ancestor_candidate_ids("plain-name").is_empty());
+    }
+
+    #[test]
+    fn extract_arch_rg_from_item_parses_rg_and_resource_paths() {
+        let rg_item = "scope-ddcc51d93c16973d/resource-group/rg-fdai-ci-workers-wus3";
+        assert_eq!(
+            exemptions_and_gates_p1::extract_arch_rg_from_item(rg_item).as_deref(),
+            Some("rg-fdai-ci-workers-wus3")
+        );
+        assert!(exemptions_and_gates_p1::is_arch_rg_item_only(rg_item));
+
+        let res_item = "/subscriptions/0000/resourceGroups/rg-demo/providers/Microsoft.Compute/virtualMachines/vm-01";
+        assert_eq!(
+            exemptions_and_gates_p1::extract_arch_rg_from_item(res_item).as_deref(),
+            Some("rg-demo")
+        );
+        assert!(!exemptions_and_gates_p1::is_arch_rg_item_only(res_item));
+
+        assert_eq!(
+            exemptions_and_gates_p1::extract_arch_rg_from_item("rg:rg-ops").as_deref(),
+            Some("rg-ops")
+        );
+        assert!(exemptions_and_gates_p1::is_arch_rg_item_only("rg:rg-ops"));
+        assert_eq!(exemptions_and_gates_p1::extract_arch_rg_from_item("vm-plain"), None);
+    }

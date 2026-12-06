@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: image_deployed_as_workload
+version: 1.0.0
+from_type: ContainerImage
+to_type: Workload
+cardinality: many_to_many
+description: Container image digest explicitly deployed and running on a cloud workload.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:image_deployed_as_workload@1.0.0
+  content_hash: sha256:a145c0869b39f6e6871a26e809c3d8496a2cf3519351be95885c4a1e6c46f203
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+semantic_traits:
+- topology
+forward_role: image_deployed_as_workload
+reverse_role: inverse_image_deployed_as_workload

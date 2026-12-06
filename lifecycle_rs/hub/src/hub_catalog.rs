@@ -105,7 +105,15 @@ pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16,
     let req = builder
         .body(Full::new(Bytes::new()))
         .map_err(|_| HubError::unavailable("release_hub_unreachable"))?;
-    let resp = tokio::time::timeout(Duration::from_secs(5), client.request(req))
+    let is_loopback_target = url.starts_with("http://127.0.0.1")
+        || url.starts_with("http://localhost")
+        || url.starts_with("http://[::1]");
+    let connect_timeout = if is_loopback_target {
+        Duration::from_millis(1500)
+    } else {
+        Duration::from_secs(5)
+    };
+    let resp = tokio::time::timeout(connect_timeout, client.request(req))
         .await
         .map_err(|_| HubError::unavailable("release_hub_timeout"))?
         .map_err(|_| HubError::unavailable("release_hub_unreachable"))?;
@@ -127,43 +135,79 @@ pub async fn fetch_release_hub_catalog_preview(
     endpoint: &str,
     enrolled_installations: &[String],
 ) -> Value {
-    let url = format!("{endpoint}/v1/catalog");
-    match fetch_http_get_bounded(&url, MAX_CATALOG_BYTES).await {
-        Ok((200, _, bytes)) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(doc) => json!({
-                "reachable": true,
-                "trusted": false,
-                "endpoint": endpoint,
-                "revision": doc.get("revision").and_then(Value::as_u64).unwrap_or(0),
-                "updated_at": doc.get("updated_at"),
-                "expires_at": doc.get("expires_at"),
-                "expired": doc.get("expired").and_then(Value::as_bool).unwrap_or(false),
-                "key_id": doc.get("key_id"),
-                "public_key_b64": doc.get("public_key_b64"),
-                "export_sha256": doc.get("export_sha256"),
-                "releases": doc.get("releases").cloned().unwrap_or_else(|| json!([])),
-                "channels": doc.get("channels").cloned().unwrap_or_else(|| json!({})),
-                "enrolled_installations": enrolled_installations,
-            }),
+    let base = endpoint.trim_end_matches('/');
+    // Prefer the public read-only catalog export so Entra-protected Release Hubs work without
+    // operator credentials; fall back to /v1/catalog for legacy local endpoints that omit export.
+    let export_url = format!("{base}/v1/catalog/export");
+    let primary = fetch_http_get_bounded(&export_url, MAX_CATALOG_BYTES).await;
+    let fetched = match primary {
+        Ok((200, _, bytes)) => Ok((200, bytes)),
+        Ok((404, _, _)) => {
+            let legacy_url = format!("{base}/v1/catalog");
+            fetch_http_get_bounded(&legacy_url, MAX_CATALOG_BYTES)
+                .await
+                .map(|(st, _, b)| (st, b))
+        }
+        Ok((status, _, bytes)) => Ok((status, bytes)),
+        Err(e) => Err(e),
+    };
+    match fetched {
+        Ok((200, bytes)) => match serde_json::from_slice::<Value>(&bytes) {
+            Ok(doc) => {
+                let releases_val = doc.get("releases").cloned().unwrap_or_else(|| json!([]));
+                let release_count = releases_val.as_array().map_or(0, Vec::len);
+                json!({
+                    "reachable": true,
+                    "trusted": false,
+                    "build_verification": "not-performed",
+                    "endpoint": base,
+                    "revision": doc.get("revision").and_then(Value::as_u64).unwrap_or(0),
+                    "updated_at": doc.get("updated_at"),
+                    "expires_at": doc.get("expires_at"),
+                    "expired": doc.get("expired").and_then(Value::as_bool).unwrap_or(false),
+                    "key_id": doc.get("key_id"),
+                    "public_key_b64": doc.get("public_key_b64"),
+                    "export_sha256": doc.get("export_sha256"),
+                    "release_count": release_count,
+                    "releases": releases_val,
+                    "channels": doc.get("channels").cloned().unwrap_or_else(|| json!({})),
+                    "enrolled_installations": enrolled_installations,
+                })
+            }
             Err(_) => json!({
                 "reachable": false,
                 "trusted": false,
-                "endpoint": endpoint,
+                "build_verification": "not-performed",
+                "endpoint": base,
+                "revision": 0,
+                "expired": false,
+                "release_count": 0,
+                "releases": [],
                 "error": "invalid_release_hub_catalog",
                 "enrolled_installations": enrolled_installations,
             }),
         },
-        Ok((status, _, _)) => json!({
+        Ok((status, _)) => json!({
             "reachable": false,
             "trusted": false,
-            "endpoint": endpoint,
+            "build_verification": "not-performed",
+            "endpoint": base,
+            "revision": 0,
+            "expired": false,
+            "release_count": 0,
+            "releases": [],
             "error": format!("release_hub_http_{status}"),
             "enrolled_installations": enrolled_installations,
         }),
         Err(e) => json!({
             "reachable": false,
             "trusted": false,
-            "endpoint": endpoint,
+            "build_verification": "not-performed",
+            "endpoint": base,
+            "revision": 0,
+            "expired": false,
+            "release_count": 0,
+            "releases": [],
             "error": e.code,
             "enrolled_installations": enrolled_installations,
         }),
@@ -519,6 +563,104 @@ pub async fn fetch_and_verify_tuf_metadata(
 }
 
 #[must_use]
+pub fn build_catalog_trust_json(guard: &PersistedLifecycleHubData) -> Value {
+    let accepted = guard.accepted_catalog.as_ref();
+    let mode = if guard.catalog_trust.trusted_key_id.is_some() {
+        "tuf-catalog-roles"
+    } else {
+        "pinned-export"
+    };
+    json!({
+        "configured": guard.catalog_trust.trusted_key_id.is_some() || guard.catalog_trust.approved_sha256.is_some(),
+        "trust": guard.catalog_trust,
+        "endpoint": guard.release_connection.endpoint,
+        "approved_revision": guard.catalog_trust.approved_revision,
+        "approved_sha256": guard.catalog_trust.approved_sha256,
+        "minimum_revision": accepted.map_or(guard.catalog_trust.approved_revision, |c| c.revision),
+        "accepted_sha256": accepted.map(|c| c.sha256.as_str()),
+        "imported": accepted.is_some(),
+        "mode": mode,
+    })
+}
+
+pub fn apply_catalog_trust_approval(
+    guard: &mut PersistedLifecycleHubData,
+    body: &Map<String, Value>,
+    actor: &str,
+) -> Result<Value, HubError> {
+    let key_id = body.get("key_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let pub_b64 = body.get("public_key_b64").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let sha_pin = body.get("sha256").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+    let rev_pin = body.get("revision").and_then(Value::as_u64);
+    let reason = body.get("reason").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let confirmation = body.get("confirmation").and_then(Value::as_str).unwrap_or("").trim().to_string();
+
+    let is_key_mode = !key_id.is_empty() && !pub_b64.is_empty();
+    let is_pin_mode = !sha_pin.is_empty() && rev_pin.is_some();
+    if !is_key_mode && !is_pin_mode {
+        return Err(HubError::unprocessable("trust_key_invalid"));
+    }
+    if is_pin_mode {
+        let rev = rev_pin.unwrap_or(0);
+        let valid_sha = sha_pin.len() == 64 && sha_pin.bytes().all(|b| b.is_ascii_hexdigit());
+        if !valid_sha || reason.len() < 3 || confirmation != format!("approve {rev} {sha_pin}") {
+            return Err(HubError::unprocessable("trust_pin_confirmation_invalid"));
+        }
+        if let Some(ref acc) = guard.accepted_catalog {
+            if rev < acc.revision {
+                return Err(HubError::conflict("trust_pin_revision_rollback"));
+            }
+        }
+        guard.catalog_trust.approved_revision = rev;
+        guard.catalog_trust.approved_sha256 = Some(sha_pin.clone());
+        guard.catalog_trust.approval_reason = Some(reason);
+    }
+    if is_key_mode {
+        guard.catalog_trust.trusted_key_id = Some(key_id.clone());
+        guard.catalog_trust.trusted_public_key_b64 = Some(pub_b64);
+        guard.catalog_trust.root_version = guard.catalog_trust.root_version.max(1);
+    }
+    guard.catalog_trust.approved_by = Some(actor.to_string());
+    guard.catalog_trust.approved_at = Some(format_utc_rfc3339_now());
+    let subject = if is_key_mode {
+        key_id
+    } else {
+        format!("rev:{}:{}", rev_pin.unwrap_or(0), &sha_pin[..12.min(sha_pin.len())])
+    };
+    LifecycleHubState::append_audit(guard, "catalog_trust_approved", "hub", &subject);
+    Ok(build_catalog_trust_json(guard))
+}
+
+pub async fn resolve_catalog_import_bytes(
+    st: &LifecycleHubState,
+    body: &Map<String, Value>,
+) -> Result<(Vec<u8>, String, Option<String>), HubError> {
+    let raw_str = body.get("export_raw").and_then(Value::as_str).unwrap_or("");
+    if !raw_str.is_empty() {
+        let sig = body.get("signature").and_then(Value::as_str).unwrap_or("").to_string();
+        let kid = body.get("key_id").and_then(Value::as_str).map(String::from);
+        return Ok((raw_str.as_bytes().to_vec(), sig, kid));
+    }
+    let (endpoint, approved_sha) = st
+        .data
+        .read()
+        .map(|g| (g.release_connection.endpoint.clone(), g.catalog_trust.approved_sha256.clone()))
+        .map_err(|_| HubError::unavailable("storage_unavailable"))?;
+    let (status, hdrs, bytes) =
+        fetch_http_get_bounded(&format!("{endpoint}/v1/catalog/export"), MAX_CATALOG_BYTES).await?;
+    if status != 200 {
+        return Err(HubError::unavailable("release_hub_export_unavailable"));
+    }
+    if let Some(expected_sha) = approved_sha {
+        if sha256_hex(&bytes) != expected_sha {
+            return Err(HubError::conflict("catalog_export_digest_mismatch"));
+        }
+    }
+    let sig = hdrs.get("x-fdai-export-signature").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let kid = hdrs.get("x-fdai-export-key-id").and_then(|v| v.to_str().ok()).map(String::from);
+    Ok((bytes, sig, kid))
+}
+
 pub fn build_update_status_payload(data: &PersistedLifecycleHubData) -> Value {
     let accepted = data.accepted_catalog.as_ref().map(|c| {
         json!({
@@ -551,4 +693,32 @@ pub fn build_update_status_payload(data: &PersistedLifecycleHubData) -> Value {
         "events": data.update_events,
         "integrity": integrity,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_trust_approval_supports_pin_and_key_contracts() {
+        let mut data = PersistedLifecycleHubData::fresh(
+            String::from("http://127.0.0.1:8022"),
+            String::from("test"),
+        );
+        let sha = "a".repeat(64);
+        let mut pin_body = Map::new();
+        pin_body.insert(String::from("revision"), json!(3));
+        pin_body.insert(String::from("sha256"), json!(sha));
+        pin_body.insert(String::from("reason"), json!("Verified out of band"));
+        pin_body.insert(String::from("confirmation"), json!(format!("approve 3 {}", "a".repeat(64))));
+
+        let approved = apply_catalog_trust_approval(&mut data, &pin_body, "operator@example.com").unwrap();
+        assert_eq!(approved["approved_revision"], 3);
+        assert_eq!(approved["approved_sha256"], "a".repeat(64));
+        assert_eq!(approved["configured"], true);
+        assert_eq!(approved["imported"], false);
+
+        pin_body.insert(String::from("confirmation"), json!("wrong"));
+        assert!(apply_catalog_trust_approval(&mut data, &pin_body, "operator@example.com").is_err());
+    }
 }

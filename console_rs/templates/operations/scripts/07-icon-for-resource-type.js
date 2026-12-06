@@ -1,5 +1,9 @@
-    function iconForResourceType(rtype) {
-      const s = String(rtype || "").toLowerCase();
+    function iconForResourceType(rtype, rname) {
+      if (typeof window.fdaiResolveAzureIcon === "function") {
+        const resolved = window.fdaiResolveAzureIcon(rtype || "", rname || "");
+        if (resolved) return resolved;
+      }
+      const s = `${String(rtype || "")} ${String(rname || "")}`.toLowerCase();
       if (s.includes("kubernetes") || s.includes("aks") || s.includes("container")) return "/azure-icons/kubernetes-services.svg";
       if (s.includes("postgres") || s.includes("sql") || s.includes("database")) return "/azure-icons/postgresql.svg";
       if (s.includes("key-vault") || s.includes("keyvault") || s.includes("secret")) return "/azure-icons/key-vault.svg";
@@ -180,7 +184,26 @@
       });
     }
 
+    let liveActiveIncidentCount = null;
+    let liveLastSeenEventAtMs = 0;
+    let liveLastSeenAuditSeq = 0;
+    let liveSseFirstFrameApplied = false;
+
+    function getLiveSourceAgeSeconds(s) {
+      if (typeof s?.age_seconds === "number" && Number.isFinite(s.age_seconds) && s.age_seconds >= 0) {
+        return Math.floor(s.age_seconds);
+      }
+      const ts = s?.observed_at || s?.updated_at || "";
+      const parsed = ts ? Date.parse(ts) : NaN;
+      if (!Number.isFinite(parsed)) return null;
+      return Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+    }
+
     function isLiveSourceHealthy(s) {
+      const ageSec = getLiveSourceAgeSeconds(s);
+      if (typeof ageSec === "number" && ageSec >= 21600) return false;
+      const freshSt = String(s?.freshness_state || "").toLowerCase();
+      if (freshSt === "expired" || freshSt === "stale") return false;
       const stLower = String(s?.status || "").toLowerCase();
       const covLower = String(s?.coverage || "").toLowerCase();
       return (
@@ -193,19 +216,28 @@
     function renderLiveSourceHealth(srcArr, opts = {}) {
       const arr = Array.isArray(srcArr) ? srcArr.slice() : [];
       arr.sort((a, b) => {
-        const ta = Date.parse(a?.updated_at || "") || 0;
-        const tb = Date.parse(b?.updated_at || "") || 0;
+        const ta = Date.parse(a?.observed_at || a?.updated_at || "") || 0;
+        const tb = Date.parse(b?.observed_at || b?.updated_at || "") || 0;
         if (tb !== ta) return tb - ta;
         return String(a?.source_id || a?.domain || "").localeCompare(String(b?.source_id || b?.domain || ""));
       });
       const unmEl = document.getElementById("liveUnmeasuredNotice");
       if (unmEl) {
         if (arr.length) {
+          const expiredCnt = arr.filter((s) => {
+            const ageSec = getLiveSourceAgeSeconds(s);
+            return typeof ageSec === "number" && ageSec >= 86400;
+          }).length;
           const degraded = arr.filter((s) => !isLiveSourceHealthy(s)).length;
           unmEl.className = `cs-badge tone-${degraded > 0 ? "sre" : "live"}`;
+          const noticeTxt = expiredCnt > 0
+            ? `만료/지연 소스 ${degraded}/${arr.length}개 (0 대체 금지)`
+            : degraded > 0
+              ? `지연/부분 소스 ${degraded}/${arr.length}개 (0 대체 금지)`
+              : `관측 소스 ${arr.length}개 정상 연결`;
           unmEl.replaceChildren(
             domEl("span", { className: "cs-dot" }),
-            document.createTextNode(degraded > 0 ? `지연/부분 소스 ${degraded}개 (0 대체 금지)` : `관측 소스 ${arr.length}개 정상 연결`)
+            document.createTextNode(noticeTxt)
           );
         } else {
           unmEl.className = "cs-badge tone-neutral";
@@ -240,12 +272,14 @@
         metrics_query_error: "메트릭 조회 오류 (토큰/권한 점검)",
         source_throttled: "원천 API 호출 제한 (Throttled)",
       };
-      const visible = arr.slice(0, 8);
+      const visible = arr;
       const nextSig = new Map();
       const changedKeys = [];
       visible.forEach((s) => {
         const k = String(s.source_id || s.domain || s.key || "");
-        const sig = `${s.status || ""}|${s.coverage || ""}|${s.duration_ms ?? ""}|${s.updated_at || ""}`;
+        const ageSec = getLiveSourceAgeSeconds(s);
+        const ageBucket = typeof ageSec === "number" ? (ageSec >= 86400 ? `d${Math.floor(ageSec / 86400)}` : ageSec >= 21600 ? `h${Math.floor(ageSec / 3600)}` : "fresh") : "na";
+        const sig = `${s.status || ""}|${s.coverage || ""}|${s.duration_ms ?? ""}|${s.updated_at || ""}|${ageBucket}`;
         nextSig.set(k, sig);
         if (opts.detectDelta && liveSourceHealthSig.size > 0 && liveSourceHealthSig.get(k) !== sig) {
           changedKeys.push(k);
@@ -259,35 +293,55 @@
       visible.forEach((s) => {
         const stLower = String(s.status || "").toLowerCase();
         const covLower = String(s.coverage || "").toLowerCase();
+        const ageSec = getLiveSourceAgeSeconds(s);
+        const isExpired = typeof ageSec === "number" && ageSec >= 86400;
+        const isStale = !isExpired && typeof ageSec === "number" && ageSec >= 21600;
         const ok = isLiveSourceHealthy(s);
-        const tone = ok ? "live" : (covLower === "unreachable" ? "neutral" : "sre");
+        const tone = ok ? "live" : (covLower === "unreachable" ? "neutral" : (isExpired ? "human" : "sre"));
         const srcKey = String(s.source_id || s.domain || "").toLowerCase();
         const srcLabel = srcNameMap[srcKey] || hRes(s.source_id || s.domain || "관측 소스");
         const covLabel = covMap[covLower] || hMode(s.coverage || "미측정");
-        const label = (() => {
-          if (ok) return "정상";
-          if (stLower === "degraded") {
-            return covLabel === "지연" ? "지연" : `${covLabel} · 지연`;
+        const dur = typeof s.duration_ms === "number" ? `${Math.round(s.duration_ms)}ms` : "";
+        const statusDisplay = (() => {
+          if (isExpired) {
+            const days = Math.max(1, Math.floor(ageSec / 86400));
+            return `만료 (${days}일 전)`;
           }
-          const stWord = hMode(s.status || "지연");
-          if (stWord === covLabel || (stWord === "완료" && covLabel === "정상")) return covLabel;
-          return `${stWord} · ${covLabel}`;
+          if (isStale) {
+            const hrs = Math.max(6, Math.floor(ageSec / 3600));
+            return `지연 (${hrs}시간 전)`;
+          }
+          const baseLbl = (() => {
+            if (ok) return "정상";
+            if (stLower === "degraded") {
+              return covLabel === "지연" ? "지연" : `${covLabel} · 지연`;
+            }
+            const stWord = hMode(s.status || "지연");
+            if (stWord === covLabel || (stWord === "완료" && covLabel === "정상")) return covLabel;
+            return `${stWord} · ${covLabel}`;
+          })();
+          const tail = dur || formatEventClockWithDate(s.observed_at || s.updated_at);
+          return tail ? `${baseLbl} · ${tail}` : baseLbl;
         })();
-        const dur = typeof s.duration_ms === "number" ? `${Math.round(s.duration_ms)}ms` : formatEventClockWithDate(s.updated_at);
         const reasons = Array.isArray(s.reason_codes) ? s.reason_codes.filter(Boolean) : [];
         const reasonTxt = reasons.map((r) => reasonMap[r] || r).join(", ");
-        const updTxt = s.updated_at ? formatEventClockWithDate(s.updated_at) : "-";
+        const updTxt = (s.observed_at || s.updated_at) ? formatEventClockWithDate(s.observed_at || s.updated_at) : "-";
+        const metaParts = [];
+        if (reasonTxt) metaParts.push(reasonTxt);
+        metaParts.push(`상태 ${statusDisplay}`);
+        if (dur) metaParts.push(`응답 ${dur}`);
+        metaParts.push(`마지막 관측 ${updTxt}`);
         const rowAttrs = {
           "data-src-key": String(s.source_id || s.domain || s.key || ""),
           "data-ut-title": `${srcLabel} (${s.owner_agent || "Heimdall"})`,
-          "data-ut-meta": reasonTxt ? `${reasonTxt} · 갱신 ${updTxt}` : `상태 ${label} · 갱신 ${updTxt}`,
+          "data-ut-meta": metaParts.join(" · "),
           "data-ut-tone": tone,
         };
         const rowEl = domEl(
           "div",
           { className: "insp-kv", attrs: rowAttrs },
           domEl("span", { className: "ops-inline-flex" }, mkIcon(iconForResourceType(s.domain)), `${srcLabel} (${s.owner_agent || "Heimdall"})`),
-          mkStatusInline(tone, `${label} · ${dur}`, true)
+          mkStatusInline(tone, statusDisplay, true)
         );
         frag.appendChild(rowEl);
       });
@@ -305,7 +359,11 @@
         el.hidden = true;
         return;
       }
-      const deltaCount = Number(opts.deltaCount) || 0;
+      const rawDelta = Number(opts.deltaCount) || 0;
+      const ev1h = typeof opts.events1h === "number" ? opts.events1h : liveLastDataFreshness.events1h;
+      const ev24h = typeof opts.events24h === "number" ? opts.events24h : liveLastDataFreshness.events24h;
+      const isIdle = ev1h === 0 && ev24h === 0;
+      const deltaCount = isIdle ? 0 : rawDelta;
       const latestAt = opts.latestEventAt || liveLastDataFreshness.latestEventAt || "";
       const parsedMs = latestAt ? Date.parse(latestAt) : NaN;
       const ageMin = Number.isFinite(parsedMs) ? Math.max(0, Math.floor((Date.now() - parsedMs) / 60000)) : 99999;
@@ -516,13 +574,69 @@
         });
       });
 
+      const humanizeLiveResourceType = (rawType) => {
+        const s = String(rawType || "").trim().toLowerCase();
+        const seg = s.includes("/") ? s.split("/").pop() : (s.includes(".") ? s.split(".").pop() : s);
+        const exact = {
+          "interface": "네트워크 인터페이스 (NIC)",
+          "network.interface": "네트워크 인터페이스 (NIC)",
+          "networkinterfaces": "네트워크 인터페이스 (NIC)",
+          "disk": "관리 디스크",
+          "disks": "관리 디스크",
+          "compute.disk": "관리 디스크",
+          "managed-disk": "관리 디스크",
+          "subnet": "서브넷 (Subnet)",
+          "subnets": "서브넷 (Subnet)",
+          "network.subnet": "서브넷 (Subnet)",
+          "compute.vm": "가상 머신 (VM)",
+          "virtualmachines": "가상 머신 (VM)",
+          "vm": "가상 머신 (VM)",
+          "compute.vm-scale-set": "가상 머신 확장 집합 (VMSS)",
+          "vm-scale-set": "가상 머신 확장 집합 (VMSS)",
+          "virtualmachinescalesets": "가상 머신 확장 집합 (VMSS)",
+          "compute.container-app-job": "컨테이너 앱 작업",
+          "container-app-job": "컨테이너 앱 작업",
+          "compute.container-app": "컨테이너 앱",
+          "container-app": "컨테이너 앱",
+          "containerapps": "컨테이너 앱",
+          "network.load-balancer": "로드 밸런서",
+          "load-balancer": "로드 밸런서",
+          "loadbalancers": "로드 밸런서",
+          "network.public-ip": "공용 IP 주소",
+          "public-ip": "공용 IP 주소",
+          "publicipaddresses": "공용 IP 주소",
+          "network.nsg": "네트워크 보안 그룹 (NSG)",
+          "nsg": "네트워크 보안 그룹 (NSG)",
+          "networksecuritygroups": "네트워크 보안 그룹 (NSG)",
+          "network.vnet": "가상 네트워크 (VNet)",
+          "vnet": "가상 네트워크 (VNet)",
+          "virtualnetworks": "가상 네트워크 (VNet)",
+          "storage.account": "스토리지 계정",
+          "storageaccounts": "스토리지 계정",
+          "object-storage": "스토리지 계정",
+          "secret-store": "Key Vault (비밀 저장소)",
+          "keyvault": "Key Vault (비밀 저장소)",
+          "vaults": "Key Vault (비밀 저장소)",
+          "postgresql-server": "PostgreSQL 데이터베이스",
+          "postgresql": "PostgreSQL 데이터베이스",
+          "kubernetes-cluster": "AKS 클러스터",
+          "managedclusters": "AKS 클러스터",
+          "container-registry": "컨테이너 레지스트리 (ACR)",
+          "registries": "컨테이너 레지스트리 (ACR)",
+          "resource": "클라우드 리소스",
+        };
+        if (exact[s]) return exact[s];
+        if (exact[seg]) return exact[seg];
+        return hRes(rawType || "resource");
+      };
+
       (payload.realtime_resources || []).slice(0, 6).forEach((r) => {
         const rTypeLow = String(r.resource_type || "resource").toLowerCase();
         const chgLow = String(r.change_kind || "upsert").toLowerCase();
         const isObsSrc = rTypeLow === "metrics" || rTypeLow === "logs" || rTypeLow === "activity-log" || rTypeLow === "guest-logs" || rTypeLow === "cost" || String(r.resource_id || "").toLowerCase().includes("azure-monitor-metrics");
         const isDeleted = chgLow.includes("delete") || chgLow.includes("remove");
         const realtimeTileEntityKind = isObsSrc ? "observer_source" : (isDeleted ? "deleted_resource" : "azure_resource");
-        const rTypeKo = hRes(r.resource_type || "resource");
+        const rTypeKo = humanizeLiveResourceType(r.resource_type || "resource");
         const chgKo = hAct(r.change_kind || "upsert");
         const leaf = leafResourceName(r.resource_id) || shortRef(r.resource_id);
         const stableKey = r.resource_id || leaf;
@@ -584,11 +698,21 @@
         : (snap && snap.snapshot_id ? "인벤토리 스냅샷" : "-");
       const srcHealth = normalizeLiveSourceHealth(d);
       const liveIncidents = normalizeLiveIncidents(d.incidents);
+      liveActiveIncidentCount = liveIncidents.filter((inc) => {
+        const st = String(inc?.state || inc?.projected_state || inc?.lifecycle_state || inc?.status || "").toLowerCase();
+        return st !== "resolved" && st !== "closed";
+      }).length;
       const derivedLatestAt = d.latest_event_at
         || srcHealth.map((s) => s.updated_at).filter(Boolean).sort().pop()
         || liveIncidents.map((i) => i.last_updated_at || i.opened_at).filter(Boolean).sort().pop()
         || d.agents_activity?.snapshot_at
         || "";
+      const initAtMs = derivedLatestAt ? (Date.parse(derivedLatestAt) || 0) : 0;
+      if (initAtMs > liveLastSeenEventAtMs) liveLastSeenEventAtMs = initAtMs;
+      const firstSeq = Array.isArray(d.latest_audit_events) && typeof d.latest_audit_events[0]?.seq === "number"
+        ? d.latest_audit_events[0].seq
+        : 0;
+      if (firstSeq > liveLastSeenAuditSeq) liveLastSeenAuditSeq = firstSeq;
       renderLiveHeatmap(Array.isArray(d.heatmap_buckets) ? d.heatmap_buckets : [], topTarget, {
         dayBuckets: Array.isArray(d.heatmap_day_buckets) ? d.heatmap_day_buckets : [],
         anchorAt: d.server_now_utc || d.heatmap_anchor_at || "",
@@ -628,7 +752,12 @@
       replaceArray(LIVE_TILES, tiles);
       syncLiveTileFilterLabels();
       renderLiveTiles();
-      updateLiveTileSyncNotice({ deltaCount: 0, latestEventAt: derivedLatestAt });
+      updateLiveTileSyncNotice({
+        deltaCount: 0,
+        latestEventAt: derivedLatestAt,
+        events1h: d.events_last_1h,
+        events24h: d.events_last_24h,
+      });
     }
 
     function hydrateGpuPanel(d) {
@@ -896,7 +1025,9 @@
 
     function hydrateHilPanel(d) {
       const items = Array.isArray(d?.items) ? d.items : [];
-      hilTotalCountFromDb = typeof d?.total_count === "number" ? Math.max(d.total_count, items.length) : items.length;
+      hilTotalCountFromDb = typeof d?.pending_count === "number"
+        ? d.pending_count
+        : (typeof d?.total_count === "number" ? Math.max(d.total_count, items.length) : items.length);
       if (!items.length) {
         replaceArray(HIL_ITEMS, []);
         selectedHilId = "";
@@ -908,9 +1039,10 @@
         const id = it.approval_id || it.key || "hil-unknown";
         const st = String(it.status || "pending").toLowerCase();
         const isPending = st === "pending";
+        const isApproved = st === "approve" || st === "approved" || st === "approved_ready_to_execute";
         const sev = String(it.severity || "low").toLowerCase();
         const sevKo = hSev(sev);
-        const tone = !isPending ? (st === "approve" || st === "approved" ? "live" : "sec") : (sev === "critical" || sev === "high" ? "sre" : "human");
+        const tone = !isPending ? (isApproved ? "live" : "sec") : (sev === "critical" || sev === "high" ? "sre" : "human");
         const hasTtl = it.approval_context && typeof it.approval_context.ttl_seconds === "number";
         const ttlMin = hasTtl ? Math.max(1, Math.round(it.approval_context.ttl_seconds / 60)) : null;
         const reasons = (it.approval_context && Array.isArray(it.approval_context.reasons)) ? it.approval_context.reasons.join("; ") : "";
@@ -947,7 +1079,7 @@
           sub: defaultSub,
           icon: iconForResourceType(it.rule_id || it.target_resource_ref),
           tone,
-          status: isPending ? "승인 대기" : (st === "approve" || st === "approved" ? "승인 기록됨" : "거절/종결"),
+          status: isPending ? "승인 대기" : (isApproved ? "승인 기록됨" : "거절/종결"),
           urgent: sev === "critical" || sev === "high" || (ttlMin !== null && ttlMin <= 30),
           pending: isPending,
           sevRank,
@@ -1136,6 +1268,210 @@
       }
       renderCodeSecurity();
 
+      function describeVrPredictiveFinding(f) {
+        const sig = String(f.signal || "").toLowerCase();
+        const resShort = shortRef(f.resource_ref);
+        const resName = String(resShort).split("/").pop() || resShort || "대상 리소스";
+        const obs = String(f.observation || "");
+        if (sig.includes("private-endpoint")) {
+          return {
+            tierLabel: "예측 · 공용망 노출",
+            tone: "sre",
+            exposure: "exposed",
+            expLabel: "외부 노출",
+            humanTitle: `스토리지 공용망 노출 (Private Endpoint 미적용 · ${resName})`,
+            listHint: "외부 인터넷에서 스토리지 엔드포인트로 직접 접근 시도가 가능한 상태입니다.",
+            evidence: `${resName} 스토리지 계정에 Private Endpoint가 연결되지 않아 공용 네트워크 경로가 열려 있습니다. SAS 토큰 유출이나 인증 오설정 시 외부에서 바로 데이터 접근이 가능해집니다.`,
+            hops: [
+              "외부 공용 인터넷 경로 노출 (Private Endpoint 미적용)",
+              `${resName} 스토리지 공용 엔드포인트 인증·권한 경계`,
+              "저장된 운영 데이터 무단 열람·유출 또는 랜섬웨어 암호화 위험",
+            ],
+            recommendedSteps: [
+              `${resName} 스토리지에 VNet Private Endpoint를 생성하고 Private DNS 영역을 연결하세요.`,
+              "애플리케이션 접근 경로를 사설 IP로 전환한 뒤 공용 네트워크 액세스를 차단(Disabled)하세요.",
+              "설정 기준선 화면에서 기준선 준수 전환을 재확인하세요.",
+            ],
+            limitation: "공용망 노출 구성 신호이며 실제 무단 접근이 확정된 상태는 아닙니다. 사설망 전환 전 연결 서비스 영향 범위를 사전 점검하세요.",
+            nextAction: "configuration-baselines",
+            nextLabel: "설정 기준선에서 노출 기준 확인 →",
+          };
+        }
+        if (sig.includes("private-cluster")) {
+          return {
+            tierLabel: "예측 · 공용망 노출",
+            tone: "sre",
+            exposure: "exposed",
+            expLabel: "외부 노출",
+            humanTitle: `AKS API 서버 공용망 노출 (Private Cluster 미적용 · ${resName})`,
+            listHint: "Kubernetes 제어 평면 API가 공용 IP로 열려 있어 외부 정찰·무차별 대입 표적이 됩니다.",
+            evidence: `${resName} AKS 클러스터가 Private Cluster로 구성되지 않아 Kubernetes API 서버가 공용 네트워크에 노출되어 있습니다. Kubeconfig·토큰 탈취 시 외부에서 직접 클러스터 제어 명령을 실행할 위험이 있습니다.`,
+            hops: [
+              "공용 인터넷에서 AKS 제어 평면 API 엔드포인트 도달 가능",
+              `${resName} 클러스터 RBAC·인증 토큰 경계`,
+              "파드 권한 탈취·컨테이너 침투 및 클러스터 전체 장악 위험",
+            ],
+            recommendedSteps: [
+              "Private Cluster 전환 또는 API Server Authorized IP Ranges를 운영 관리망으로 제한하세요.",
+              "Entra ID 기반 Kubernetes RBAC 및 로컬 계정 비활성화 여부를 함께 점검하세요.",
+              "클러스터 접근 감사 로그가 정상 수집되는지 탐지 커버리지에서 확인하세요.",
+            ],
+            limitation: "클러스터 노출 구조 기반 사전 위험 신호입니다. 즉시 Private Cluster 재생성 시 배포 파이프라인 접근 경로를 함께 점검해야 합니다.",
+            nextAction: "configuration-baselines",
+            nextLabel: "설정 기준선에서 AKS 보안 기준 확인 →",
+          };
+        }
+        if (sig.includes("purge-protection")) {
+          return {
+            tierLabel: "예측 · 비밀 보호",
+            tone: "sre",
+            exposure: "internal",
+            expLabel: "내부망",
+            humanTitle: `Key Vault 영구 삭제 보호 미적용 (${resName})`,
+            listHint: "권한 탈취 시 암호화 키·비밀이 영구 파기되어 서비스 복구가 불가능해질 수 있습니다.",
+            evidence: `${resName} Key Vault에 영구 삭제 보호(Purge Protection)가 비활성화되어 있습니다. 공격자나 실수로 키·인증서가 영구 삭제(Purge)될 경우 복구 유예 기간 없이 즉시 소실됩니다.`,
+            hops: [
+              "Key Vault 관리 권한 탈취 또는 운영 오조작 발생",
+              `${resName}의 Purge Protection 비활성 상태 악용`,
+              "암호화 키·비밀 영구 소실 및 데이터 복구 불가(랜섬웨어 파기 위험)",
+            ],
+            recommendedSteps: [
+              `${resName} Key Vault에서 Soft Delete(90일)와 Purge Protection 활성화를 검토하세요.`,
+              "활성화 후에는 되돌릴 수 없으므로 임시 테스트용 Vault 여부를 먼저 확인하세요.",
+              "Key Vault RBAC 삭제 권한 보유자 범위를 최소 권한으로 축소하세요.",
+            ],
+            limitation: "보호 장치 미설정 사전 위험 신호입니다. Purge Protection은 한 번 켜면 해제가 불가하므로 승인 절차 후 적용합니다.",
+            nextAction: "configuration-baselines",
+            nextLabel: "설정 기준선에서 Key Vault 기준 확인 →",
+          };
+        }
+        if (sig.includes("diagnostic-settings-required")) {
+          const targetKind = sig.includes("secret-store")
+            ? "Key Vault"
+            : sig.includes("postgresql")
+            ? "PostgreSQL"
+            : sig.includes("object-storage")
+            ? "스토리지"
+            : "리소스";
+          return {
+            tierLabel: "예측 · 감사 공백",
+            tone: "human",
+            exposure: "internal",
+            expLabel: "내부망",
+            humanTitle: `${targetKind} 감사·진단 로그 미수집 (${resName})`,
+            listHint: "비정상 접근·비밀 조회·데이터 반출이 발생해도 사후 추적과 침해 탐지가 어렵습니다.",
+            evidence: `${resName} (${targetKind})에 Diagnostic Settings가 연결되지 않아 접근·감사 로그가 Log Analytics로 수집되지 않고 있습니다. 침해 사고가 발생해도 공격 시점과 유출 범위를 판별하기 어려운 보안 사각지대입니다.`,
+            hops: [
+              `${resName} (${targetKind}) 대상 비정상 조회·권한 남용 시도`,
+              "진단·감사 로그 미수집으로 실시간 탐지 규칙 미작동",
+              "침해 인지 지연 및 사고 포렌식 근거 유실 위험",
+            ],
+            recommendedSteps: [
+              `${resName}에 Diagnostic Settings를 구성해 AuditEvent·접근 로그를 중앙 Log Analytics Workspace로 전송하세요.`,
+              "탐지 커버리지 화면에서 해당 리소스의 진단 설정 상태가 '정상'으로 전환되는지 확인하세요.",
+              "민감 작업(비밀 열람, 대량 조회) 경보 규칙 연결 여부를 점검하세요.",
+            ],
+            limitation: "직접 침해가 아닌 관측·감사 사각지대 신호입니다. 미수집 상태는 0건 안전으로 간주하지 않습니다.",
+            nextAction: "detection-readiness",
+            nextLabel: "탐지 커버리지에서 로그 수집 상태 확인 →",
+          };
+        }
+        if (sig.includes("managed-identity")) {
+          return {
+            tierLabel: "예측 · 자격증명",
+            tone: "sre",
+            exposure: "internal",
+            expLabel: "내부망",
+            humanTitle: `VM Managed Identity 미할당 (${resName})`,
+            listHint: "관리형 ID가 없어 정적 비밀번호·액세스 키를 코드나 환경변수에 저장할 위험이 높습니다.",
+            evidence: `${resName} 가상 머신에 Azure Managed Identity가 할당되지 않았습니다. 관리형 ID 없이 외부 Azure 리소스에 접근할 경우 만료되지 않는 정적 자격 증명(키·비밀번호)이 VM 내부에 남아 유출 경로가 될 수 있습니다.`,
+            hops: [
+              `${resName} VM 내부 설정·환경변수에 정적 자격 증명 보관 가능성`,
+              "VM 침투 또는 디스크 스냅샷 노출 시 정적 키 탈취",
+              "연결된 스토리지·Key Vault·DB로의 측면 이동(Lateral Movement)",
+            ],
+            recommendedSteps: [
+              `${resName}에 System-assigned 또는 User-assigned Managed Identity를 할당하세요.`,
+              "VM 내부 워크로드가 정적 키 대신 Managed Identity 토큰으로 Key Vault·스토리지에 접근하도록 전환하세요.",
+              "기존 정적 액세스 키·서비스 주체 시크릿을 폐기하고 설정 기준선에서 재검증하세요.",
+            ],
+            limitation: "구성 기반 사전 경고이며 VM 내 실제 정적 키 존재 여부는 별도 코드·호스트 점검이 필요합니다.",
+            nextAction: "configuration-baselines",
+            nextLabel: "설정 기준선에서 ID 기준 확인 →",
+          };
+        }
+        if (sig.includes("high-availability")) {
+          return {
+            tierLabel: "예측 · 가용성",
+            tone: "neutral",
+            exposure: "internal",
+            expLabel: "내부망",
+            humanTitle: `PostgreSQL 고가용성(HA) 미구성 (${resName})`,
+            listHint: "단일 영역 장애나 유지보수 시 데이터베이스 중단 및 서비스 장애로 직결될 수 있습니다.",
+            evidence: `${resName} PostgreSQL 서버에 영역 중복 고가용성(Zone-Redundant HA)이 구성되어 있지 않습니다. 가용 영역 장애 또는 노드 패치 시 자동 장애 조치가 작동하지 않아 운영 서비스가 중단될 수 있습니다.`,
+            hops: [
+              "단일 가용 영역 장애 또는 계획되지 않은 노드 재시작 발생",
+              `${resName} 대기 복제본 부재로 자동 장애 조치(Failover) 불가`,
+              "연결된 운영 API 트랜잭션 실패 및 서비스 가용성 저하",
+            ],
+            recommendedSteps: [
+              `${resName}의 운영 중요도(프로덕션 vs 개발)를 확인하고 Zone-Redundant HA 활성화를 검토하세요.`,
+              "자동 백업 보존 기간과 PITR(시점 복구) 검증 이력을 점검하세요.",
+              "개발·임시 DB라면 환경 태그를 명시해 예외 정책으로 관리하세요.",
+            ],
+            limitation: "가용성·복원력 사전 위험 신호이며 보안 침해 CVE와는 구분됩니다.",
+            nextAction: "configuration-baselines",
+            nextLabel: "설정 기준선에서 DB 구성 확인 →",
+          };
+        }
+        if (sig.includes("environment-tag")) {
+          return {
+            tierLabel: "예측 · 자산 분류",
+            tone: "neutral",
+            exposure: "internal",
+            expLabel: "내부망",
+            humanTitle: `VM 환경(environment) 태그 누락 (${resName})`,
+            listHint: "운영/개발 경계가 미분류되어 프로덕션 보안 정책과 변경 잠금이 누락될 수 있습니다.",
+            evidence: `${resName} 가상 머신에 필수 'environment' 태그가 비어 있습니다. 자산이 운영(prod)인지 개발(dev)인지 자동 판별할 수 없어, 프로덕션 전용 보안 가드·백업·변경 승인 정책 적용 대상에서 누락될 위험이 있습니다.`,
+            hops: [
+              `${resName} 자산의 environment 태그 누락 (자산 분류 공백)`,
+              "프로덕션 전용 보안·감사·변경 잠금 정책 자동 매칭 누락",
+              "미관리 서버(Shadow IT)화 및 비승인 변경·노출 위험 증가",
+            ],
+            recommendedSteps: [
+              `${resName} 리소스에 정확한 environment 태그(예: prod, staging, dev)를 부여하세요.`,
+              "리소스 생성 템플릿(Terraform/IaC)에 필수 태그 정책을 추가해 재발을 방지하세요.",
+              "태그 반영 후 설정 기준선 화면에서 준수 전환을 확인하세요.",
+            ],
+            limitation: "직접적인 코드 취약점(CVE)이 아닌 자산 거버넌스·보안 경계 분류 공백 신호입니다.",
+            nextAction: "configuration-baselines",
+            nextLabel: "설정 기준선에서 태그 정책 확인 →",
+          };
+        }
+        const sigKo = hRes(f.signal || "이상 감지 신호");
+        return {
+          tierLabel: "예측 · 가설 신호",
+          tone: f.severity === "high" || f.severity === "critical" ? "sre" : "human",
+          exposure: "internal",
+          expLabel: "내부망",
+          humanTitle: `${sigKo} (${resName})`,
+          listHint: obs ? `${sigKo} 관련 구성·행위 이상 신호가 감지되어 사전 점검이 필요합니다.` : "실시간 분석기에서 사전 위험 신호가 포착되었습니다.",
+          evidence: `${resName} 대상에서 '${sigKo}' 사전 위험 신호가 관측되었습니다. 확정 취약점(CVE)으로 단정하기 전에 실제 노출 여부와 영향 범위를 읽기 전용으로 확인해야 합니다.`,
+          hops: [
+            `관측 신호 포착 (${sigKo})`,
+            `${resName} 구성·권한·접근 경계 검증 필요`,
+            "미조치 시 보안 경계 약화 또는 운영 이상 확대 가능성",
+          ],
+          recommendedSteps: [
+            `${resName}의 현재 구성과 최근 변경 이력을 읽기 전용으로 점검하세요.`,
+            "실제 외부 노출 또는 민감 자산 연결 여부를 확인한 뒤 필요한 완화 조치를 승인 절차로 진행하세요.",
+          ],
+          limitation: "상관 신호 기반 사전 가설이며 확정 취약점(CVE)이 아닙니다. 자동 변경 없이 조사와 사전 검증만 지원합니다.",
+          nextAction: "incidents",
+          nextLabel: "장애 대응 워크벤치 확인 →",
+        };
+      }
+
       const vrMapped = [];
       issues.slice(0, 24).forEach((it, idx) => {
         const sev = String(it.severity || "undetermined").toLowerCase();
@@ -1143,57 +1479,148 @@
         const isConfirmed = sev === "critical" || sev === "high" || Boolean(it.known_exploited);
         const adv = Array.isArray(it.advisory_ids) && it.advisory_ids.length ? it.advisory_ids[0] : (it.issue_id || `SEC-${idx + 1}`);
         const repoLabel = it.repo || "미확인 저장소";
-        const prods = Array.isArray(it.producers) && it.producers.length ? it.producers.join(",") : "스캐너 미기재";
-        const weakKo = hRes(it.weakness_class || it.rule_id || "vulnerable_dependency");
-        const loc = it.file_path ? (it.start_line ? `${it.file_path}:${it.start_line}` : it.file_path) : (it.package || adv);
+        const prods = Array.isArray(it.producers) && it.producers.length ? it.producers.join(", ") : "스캐너 미기재";
+        const cat = csCategoryInfo(it.rule_id, it.weakness_class, it.producers || prods);
+        const weakKo = typeof window.fdaiCodeSecurityUI?.localizeWeakness === "function"
+          ? window.fdaiCodeSecurityUI.localizeWeakness(it.weakness_class, it.rule_id)
+          : hRes(it.weakness_class || it.rule_id || "vulnerable_dependency");
+        const cleanFp = typeof normalizeCodeSecDisplayPath === "function" ? normalizeCodeSecDisplayPath(it.file_path || "") : String(it.file_path || "");
+        const loc = cleanFp ? (it.start_line ? `${cleanFp}:${it.start_line}` : cleanFp) : (it.package || adv);
+        const fileBase = cleanFp ? cleanFp.split("/").pop() : (it.package || adv);
+        const pkgName = String(it.package || it.package_name || "").trim();
+        const expRaw = String(it.reachability?.exposure_label || "");
+        const exposure = expRaw === "deployed_internet_exposed" || expRaw === "deployed_internet_waf_mitigated"
+          ? "exposed"
+          : expRaw === "not_deployed"
+          ? "not_deployed"
+          : expRaw === "deployed_internal_only"
+          ? "internal"
+          : (isConfirmed ? "exposed" : "internal");
+        const expLabel = expRaw === "deployed_internet_exposed"
+          ? "외부 노출 (인터넷)"
+          : expRaw === "deployed_internet_waf_mitigated"
+          ? "외부 노출 (WAF)"
+          : expRaw === "not_deployed"
+          ? "미배포"
+          : (exposure === "exposed" ? "외부 노출" : "내부망");
+        const rawConf = String(it.confidence || "").toLowerCase();
+        const conf = rawConf === "proven" ? "proven" : rawConf === "verified" ? "verified" : rawConf === "corroborated" ? "corroborated" : (isConfirmed ? "verified" : "corroborated");
+        const confLabel = conf === "proven"
+          ? "동적 입증 (proven)"
+          : conf === "verified"
+          ? "결정론적 검증 (verified)"
+          : "다중 스캐너 교차확인";
+        const cvssTxt = typeof it.cvss_score === "number" ? `CVSS ${it.cvss_score.toFixed(1)}` : "";
+        const fixTxt = it.fixed_version ? `권장 패치 버전: ${it.fixed_version}` : "";
+        const humanTitle = cat.kind === "dependency" && pkgName
+          ? `${pkgName} 취약 패키지 (${adv})`
+          : cat.kind === "secret"
+          ? `민감 자격 증명 노출 의심 (${fileBase})`
+          : cat.kind === "config"
+          ? `보안 설정 기준 위반 (${fileBase})`
+          : `${weakKo} (${fileBase})`;
+        const listHint = cat.kind === "dependency" && pkgName
+          ? `${pkgName}${it.installed_version ? "@" + it.installed_version : ""}에서 ${weakKo} 탐지${cvssTxt ? ` · ${cvssTxt}` : ""}${fixTxt ? ` · ${fixTxt}` : ""}`
+          : cat.kind === "secret"
+          ? `${repoLabel}의 ${loc}에서 시크릿 패턴 탐지 · 키 폐기 및 회전 점검 필요`
+          : `${repoLabel}의 ${loc}에서 ${weakKo} 탐지 · 우선순위 ${meta.prio} (${meta.label})`;
+        const impactDesc = cat.kind === "secret"
+          ? "유출된 키·토큰을 통한 외부 무단 인증 및 클라우드 리소스 권한 탈취 위험"
+          : cat.kind === "config"
+          ? "보안 기준선 위반 설정을 통한 접근 통제 우회 또는 민감 데이터 노출 위험"
+          : cat.kind === "dependency"
+          ? `취약 패키지(${pkgName || adv})의 알려진 결함 악용 시 원격 코드 실행·권한 상승 또는 서비스 마비 위험`
+          : `${weakKo} 코드 결함 악용 시 데이터 유출·인가 우회 또는 시스템 침투 위험`;
+        const recommendedSteps = cat.kind === "dependency"
+          ? [
+              pkgName && it.fixed_version
+                ? `'${pkgName}' 패키지를 ${it.fixed_version} 이상으로 상향하는 패치 PR을 준비하세요.`
+                : `'${pkgName || adv}' 의존성의 최신 보안 패치 버전을 확인하고 업그레이드 PR을 준비하세요.`,
+              `코드 보안 Diff 화면에서 ${loc}의 실제 함수 호출 도달성(Reachability)을 확인하세요.`,
+              "패치 반영 후 재스캔을 실행해 취약점 해소 및 SBOM 갱신을 검증하세요.",
+            ]
+          : cat.kind === "secret"
+          ? [
+              "노출이 의심되는 자격 증명·API 키를 즉시 폐기하고 새 키로 회전하세요.",
+              "하드코딩된 비밀 값을 제거하고 Key Vault 등 안전 저장소 참조로 교체하세요.",
+              "Git 커밋 이력 노출 범위를 점검한 뒤 재스캔으로 잔존 여부를 확인하세요.",
+            ]
+          : [
+              `코드 보안 화면에서 '${loc}' 위치의 취약 코드와 권장 패치 Diff를 검토하세요.`,
+              "입력 검증·파라미터 바인딩 또는 보안 기준선 설정을 적용한 패치 PR을 생성하세요.",
+              "사전 검증 테스트 및 재스캔 통과 후 승인 절차를 거쳐 배포하세요.",
+            ];
         vrMapped.push({
           id: adv,
           rawTargetId: it.issue_id || adv,
+          rawSignal: it.rule_id || it.weakness_class || adv,
+          rawObservation: `${prods} · ${repoLabel}/${loc}${cvssTxt ? ` · ${cvssTxt}` : ""}`,
           filterFacts: { severity: it.severity, status: it.status || it.state, scope: it.subscription || it.scope_ref },
           tier: isConfirmed ? "confirmed" : "latent",
-          tierLabel: isConfirmed ? "확정 · CVE" : "잠재 · 의존성",
+          tierLabel: it.known_exploited ? "확정 · KEV" : (isConfirmed ? `확정 · ${meta.prio}` : `잠재 · ${cat.label}`),
           tone: meta.tone,
-          title: `${weakKo} (${meta.prio})`,
-          humanTitle: `${weakKo} · ${repoLabel}`,
-          resource: `${repoLabel} / ${loc}`,
-          icon: "/azure-icons/kubernetes-services.svg",
-          exposure: isConfirmed ? "exposed" : "internal",
-          expLabel: isConfirmed ? "외부 노출" : "내부망",
-          conf: isConfirmed ? "verified" : "corroborated",
-          confLabel: `${hMode(it.confidence || "보고됨")} (실측)`,
+          knownExploited: Boolean(it.known_exploited),
+          title: humanTitle,
+          humanTitle,
+          listHint,
+          resource: `${repoLabel} · ${loc}`,
+          icon: iconForResourceType(it.lang || it.weakness_class || repoLabel, loc),
+          exposure,
+          expLabel,
+          conf,
+          confLabel,
           time: shortClock(it.observed_at),
-          hops: [`보안 스캐너(${prods})`, `저장소(${repoLabel} · ${loc})`, `취약 권고(${adv})`],
-          evidence: `${repoLabel} 저장소 '${loc}'에서 '${weakKo}' 취약점이 실측 탐지되었습니다. 우선순위 ${meta.prio} (${meta.label}) · 권장 조치 기한은 ${it.due_days != null ? it.due_days + "일" : "미정"}입니다.`,
-          limitation: "패키지 자동 업그레이드는 수행하지 않으며 패치 PR·검증 후 승인 반영합니다.",
+          hops: [
+            `${expLabel} 경로 (${repoLabel})`,
+            `${loc} · ${cat.kind === "dependency" && pkgName ? `${pkgName}${it.installed_version ? "@" + it.installed_version : ""}` : weakKo}`,
+            impactDesc,
+          ],
+          evidence: `${repoLabel} 저장소 '${loc}'에서 ${prods} 스캐너가 '${weakKo}' 취약점을 실측 탐지했습니다${cvssTxt ? ` (${cvssTxt})` : ""}. 우선순위 ${meta.prio} (${meta.label}) · ${it.known_exploited ? "CISA KEV 실제 악용 확인 항목" : "권장 조치 기한 " + (it.due_days != null ? "D-" + it.due_days : "미지정")}${fixTxt ? ` · ${fixTxt}` : ""}.`,
+          recommendedSteps,
+          verificationChecks: [
+            ["탐지 근거", `${prods} 결정론적 스캔 실측 (${adv})`],
+            ["노출 · 도달성", `${expLabel}${it.code_reachability ? ` · 코드 도달성: ${it.code_reachability}` : ""}`],
+            ["확정 수준", it.known_exploited ? "실제 악용 확인(KEV) · 즉시 패치 권고" : `${confLabel} (자동 변경 없음)`],
+          ],
+          limitation: "콘솔에서 코드·패키지를 자동 수정하지 않으며, 코드 보안 Diff 검토 및 승인 후 패치 PR로 안전하게 반영합니다.",
           agents: ["Forseti", "Var"],
           nextAction: "code-security",
-          nextLabel: "코드 보안 상세 확인 →",
+          nextLabel: "코드 보안 Diff에서 상세·패치 보기 →",
         });
       });
       findings.forEach((f, idx) => {
-        const sigKo = hRes(f.signal || "이상 감지 신호");
+        const desc = describeVrPredictiveFinding(f);
         vrMapped.push({
           id: String(f.finding_id || `FIND-${idx + 1}`).slice(0, 14),
           rawTargetId: f.resource_ref || f.finding_id || "",
+          rawSignal: f.signal || "",
+          rawObservation: f.observation || "",
           filterFacts: { severity: f.severity, status: f.status || f.state, scope: f.subscription || f.scope_ref },
           tier: "predictive",
-          tierLabel: "실시간 분석 · 신호",
-          tone: f.severity === "high" || f.severity === "critical" ? "sre" : "neutral",
-          title: `${sigKo} · ${hRes(f.resource_ref)}`,
-          humanTitle: `${sigKo} 감지`,
+          tierLabel: desc.tierLabel,
+          tone: desc.tone,
+          title: desc.humanTitle,
+          humanTitle: desc.humanTitle,
+          listHint: desc.listHint,
           resource: shortRef(f.resource_ref),
-          icon: "/azure-icons/monitor.svg",
-          exposure: "internal",
-          expLabel: "내부망",
-          conf: "corroborated",
-          confLabel: hMode(f.status || "active"),
+          icon: iconForResourceType(f.resource_ref || "", f.signal || ""),
+          exposure: desc.exposure,
+          expLabel: desc.expLabel,
+          conf: "hypothesis",
+          confLabel: "가설 · 사전 신호",
           time: shortClock(f.occurred_at || f.updated_at),
-          hops: [hActor(f.assessed_by || "Heimdall"), sigKo, `${hRes(f.resource_ref)} (${shortRef(f.resource_ref)})`],
-          evidence: f.observation || "실시간 분석기에서 관측된 이상 상관 신호입니다.",
-          limitation: "상관 신호 ≠ 확정 취약점 · 자동 변경 없이 조사 및 모의 실행만 지원합니다.",
-          agents: [f.assessed_by || "Heimdall", "Mimir"],
-          nextAction: "incidents",
-          nextLabel: "장애 대응 워크벤치 확인 →",
+          hops: desc.hops,
+          evidence: desc.evidence,
+          recommendedSteps: desc.recommendedSteps,
+          verificationChecks: [
+            ["탐지 근거", `${hActor(f.assessed_by || "Forseti")} 실시간 구성·신호 분석`],
+            ["노출 · 경계", `${desc.expLabel} (${shortRef(f.resource_ref)})`],
+            ["확정 여부", "미확정 사전 가설 (확정 CVE 통계와 분리 관리)"],
+          ],
+          limitation: desc.limitation,
+          agents: [f.assessed_by || "Forseti", "Mimir"],
+          nextAction: desc.nextAction,
+          nextLabel: desc.nextLabel,
         });
       });
       replaceArray(VR_ITEMS, vrMapped);

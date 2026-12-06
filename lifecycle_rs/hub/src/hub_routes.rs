@@ -4,9 +4,10 @@ use crate::hub_bootstrap::{
     build_bootstrap_routes_with_defaults, BootstrapDefaults,
 };
 use crate::hub_catalog::{
-    adopt_export_into_state, build_update_status_payload, compute_catalog_diff,
-    fetch_and_verify_tuf_metadata, fetch_http_get_bounded, fetch_release_hub_catalog_preview,
-    normalize_release_hub_endpoint, parse_export_releases, provision_from_release_catalog,
+    adopt_export_into_state, apply_catalog_trust_approval, build_catalog_trust_json,
+    build_update_status_payload, compute_catalog_diff, fetch_and_verify_tuf_metadata,
+    fetch_http_get_bounded, fetch_release_hub_catalog_preview, normalize_release_hub_endpoint,
+    parse_export_releases, provision_from_release_catalog, resolve_catalog_import_bytes,
 };
 use crate::hub_state::{
     canonical_json_bytes, compute_settings_digest, detect_workstation_accounts,
@@ -212,12 +213,19 @@ async fn handle_hub_public_key(State(st): State<Arc<LifecycleHubState>>) -> Resp
 
 async fn handle_setup_status(State(st): State<Arc<LifecycleHubState>>) -> Response {
     let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
+    let is_remote = st.remote_policy.is_remote_mode();
+    let accepted = guard.accepted_catalog.as_ref();
     json_resp(StatusCode::OK, &json!({
         "ready": true,
         "hub_key_id": st.hub_key_id,
+        "remote_mode": is_remote,
+        "bootstrap_setup_available": !is_remote,
         "enrolled_count": guard.installations.len(),
         "pending_count": guard.pending_enrollments.len(),
-        "catalog_configured": guard.accepted_catalog.is_some(),
+        "catalog_configured": accepted.is_some(),
+        "accepted_catalog_revision": accepted.map(|c| c.revision),
+        "accepted_catalog_expires_at": accepted.map(|c| c.expires_at.as_str()),
+        "accepted_release_count": accepted.map_or(0, |c| c.releases.len()),
         "release_hub_endpoint": guard.release_connection.endpoint,
         "storage_backend": if st.pg_ledger.is_some() { "postgres" } else { "file" },
     }))
@@ -1167,44 +1175,29 @@ async fn handle_release_hub_provision(State(st): State<Arc<LifecycleHubState>>, 
 
 async fn handle_catalog_trust_get(State(st): State<Arc<LifecycleHubState>>) -> Response {
     let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    json_resp(StatusCode::OK, &json!({
-        "configured": guard.catalog_trust.trusted_key_id.is_some(),
-        "trust": guard.catalog_trust,
-        "endpoint": guard.release_connection.endpoint,
-    }))
+    json_resp(StatusCode::OK, &build_catalog_trust_json(&guard))
 }
 
 async fn handle_catalog_trust_approve(State(st): State<Arc<LifecycleHubState>>, req: Request) -> Response {
     let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
-    let key_id = body.get("key_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let pub_b64 = body.get("public_key_b64").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    if key_id.is_empty() || pub_b64.is_empty() {
-        return err_resp(&HubError::unprocessable("trust_key_invalid"));
-    }
     let actor = st.current_actor();
     let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    guard.catalog_trust.trusted_key_id = Some(key_id.clone());
-    guard.catalog_trust.trusted_public_key_b64 = Some(pub_b64);
-    guard.catalog_trust.approved_by = Some(actor);
-    guard.catalog_trust.approved_at = Some(format_utc_rfc3339_now());
-    guard.catalog_trust.root_version = guard.catalog_trust.root_version.max(1);
-    let snap = guard.catalog_trust.clone();
-    LifecycleHubState::append_audit(&mut guard, "catalog_trust_approved", "hub", &key_id);
+    let resp = match apply_catalog_trust_approval(&mut guard, &body, &actor) { Ok(v) => v, Err(e) => return err_resp(&e) };
     if let Err(e) = st.persist(&guard) { return err_resp(&e); }
-    json_resp(StatusCode::OK, &json!({"configured": true, "trust": snap}))
+    json_resp(StatusCode::OK, &resp)
 }
 
 async fn handle_catalog_import(State(st): State<Arc<LifecycleHubState>>, req: Request) -> Response {
     let (_, body) = match read_json_limited(req, MAX_CATALOG_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
-    let raw_str = body.get("export_raw").and_then(Value::as_str).unwrap_or("");
-    let sig = body.get("signature").and_then(Value::as_str).unwrap_or("");
-    let kid = body.get("key_id").and_then(Value::as_str);
+    let (raw_bytes, sig, kid) = match resolve_catalog_import_bytes(&st, &body).await { Ok(v) => v, Err(e) => return err_resp(&e) };
     let actor = st.current_actor();
     let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    match adopt_export_into_state(&st, &mut guard, raw_str.as_bytes(), sig, kid, &actor, "manual-import") {
+    match adopt_export_into_state(&st, &mut guard, &raw_bytes, &sig, kid.as_deref(), &actor, "manual-import") {
         Ok((accepted, plans)) => {
             if let Err(e) = st.persist(&guard) { return err_resp(&e); }
-            json_resp(StatusCode::OK, &json!({"accepted": accepted, "plans": plans}))
+            let mut out = build_catalog_trust_json(&guard);
+            if let Some(obj) = out.as_object_mut() { obj.insert(String::from("accepted"), json!(accepted)); obj.insert(String::from("plans"), json!(plans)); }
+            json_resp(StatusCode::OK, &out)
         }
         Err(e) => err_resp(&e),
     }
@@ -1499,7 +1492,15 @@ pub fn build_lifecycle_hub_router_with_state(state: Arc<LifecycleHubState>) -> R
 }
 
 pub fn build_lifecycle_hub_router_with_bootstrap(defaults: BootstrapDefaults) -> Router {
-    build_lifecycle_hub_router_with_state_and_bootstrap(LifecycleHubState::open_from_env(), defaults)
+    let state = LifecycleHubState::open_from_env();
+    if !defaults.release_hub_url.trim().is_empty() {
+        if let Ok(mut guard) = state.data.write() {
+            if guard.release_connection.source == "local-default" {
+                guard.release_connection.endpoint = defaults.release_hub_url.clone();
+            }
+        }
+    }
+    build_lifecycle_hub_router_with_state_and_bootstrap(state, defaults)
 }
 
 pub fn build_lifecycle_hub_router_with_state_and_bootstrap(

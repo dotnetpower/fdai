@@ -5,10 +5,10 @@
                   <div class="ops-inc-list-top">
                     <strong style="font-size:13px">장애 인박스</strong>
                     <div class="toolbar-inline" style="gap:4px">
-                      <button type="button" class="cs-btn cs-btn-sm" id="incHandoverBtn" data-no-float-open="true">교대 핸드오버 (.md)</button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="incBriefBtn" data-no-float-open="true">브리핑</button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="incExportJsonlBtn" data-no-float-open="true">JSONL</button>
-                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="incCreateOpenBtn">+ 인시던트 생성</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="incHandoverBtn" data-no-float-open="true" data-action-surface="download">교대 핸드오버 (.md)</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="incBriefBtn" data-no-float-open="true" data-action-surface="chat">브리핑</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="incExportJsonlBtn" data-no-float-open="true" data-action-surface="download">JSONL</button>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="incCreateOpenBtn" data-action-surface="modal">+ 인시던트 생성</button>
                     </div>
                   </div>
                   <div class="search-wrap" style="width:100%">
@@ -80,9 +80,7 @@
                       <label class="ops-field">
                         <span>대상 구독</span>
                         <select class="cs-select" id="incNewSub" aria-label="장애 대상 구독 선택">
-                          <option value="prod-core-kr">prod-core-kr</option>
-                          <option value="prod-data-platform">prod-data-platform</option>
-                          <option value="sec-shared-hub">sec-shared-hub</option>
+                          <option value="">연결 구독 조회 중...</option>
                         </select>
                       </label>
                       <label class="ops-field">
@@ -102,15 +100,15 @@
                       <strong>안전 차단 안내 · 운영 제어 서비스 미연결</strong>
                       <span class="ops-muted">현재 운영 제어 서비스가 오프라인이라 공식 원장에 기록되지 않습니다. 로컬 초안으로 미리보거나 서비스 연결 후 다시 등록하세요.</span>
                       <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm" id="incCreateLocalDraftBtn">로컬 초안으로 미리보기 (원장 미기록)</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="incCreateLocalDraftBtn" data-action-surface="none">로컬 초안으로 미리보기 (원장 미기록)</button>
                       </div>
                     </div>
                   </div>
                   <div class="ops-modal-foot">
                     <span class="ops-muted">권한 경계: 장애 등록만 수행 (실제 변경 권한 없음)</span>
                     <div class="toolbar-inline">
-                      <button type="button" class="cs-btn" id="incCreateCancelBtn">취소</button>
-                      <button type="submit" class="cs-btn cs-btn-accent" id="incCreateSubmitBtn">인시던트 등록</button>
+                      <button type="button" class="cs-btn" id="incCreateCancelBtn" data-action-surface="none">취소</button>
+                      <button type="submit" class="cs-btn cs-btn-accent" id="incCreateSubmitBtn" data-action-surface="modal" data-action-risk="write">인시던트 등록</button>
                     </div>
                   </div>
                 </form>

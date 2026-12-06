@@ -1,6 +1,6 @@
 <section class="panel-view" data-panel-id="rca" data-hub-root="trace" data-panel-title="원인 분석(RCA)" data-panel-summary="시간 선행성 · 리소스 의존 관계 · 관측 근거를 대조해 검증된 원인과 관련 없는 이벤트를 명확히 분리합니다" hidden>
   <div class="stat-strip" aria-label="원인 분석 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="원인 분석 · 분석 사건 현황" data-drawer-meta="PostgreSQL 실측 조회" data-drawer-facts="상태|실측 조회 중" data-drawer-body="근거가 부족한 가설은 추측해 확정하지 않고 명시적으로 보류합니다.">
+    <button type="button" class="stat-pill" data-drawer-title="원인 분석 · 분석 사건 현황" data-drawer-meta="실시간 운영 이력 실측 조회" data-drawer-facts="상태|실측 조회 중" data-drawer-body="근거가 부족한 가설은 추측해 확정하지 않고 명시적으로 보류합니다.">
       <span class="cs-dot" style="background:var(--sig-live)"></span>
       <span class="stat-pill-k">분석 사건</span>
       <span class="stat-pill-v" id="evRcaStatDone">-</span>
@@ -41,23 +41,20 @@
           <h3 class="card-title" id="evRcaTitle">원인 분석(RCA) 불러오는 중...</h3>
           <p class="card-desc" id="evRcaSub">각 단계를 누르면 검증된 인과 근거가 아래에 표시됩니다.</p>
         </div>
-        <div class="toolbar-inline">
-          <select class="cs-select" id="evRcaCaseSelect" aria-label="원인 분석 사건 선택" style="height:32px;font-size:12.5px">
+        <div class="toolbar-inline cs-filter-row">
+          <select class="cs-select" id="evRcaCaseSelect" aria-label="원인 분석 사건 선택" style="height:34px;font-size:12.5px">
             <option value="">원인 분석 사건 불러오는 중...</option>
           </select>
           <span class="ev-copy-chip-host" id="evRcaCorrChipHost"></span>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaOpenAuditLink" data-ut-title="연계 운영 이력으로 이동" data-ut-body="이 원인 분석 사건의 추적 ID와 연결된 운영 이력 상세로 이동합니다. (읽기 전용)" data-ut-tone="auto" hidden>운영 이력 보기 →</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaOpenAuditLink" data-action-surface="sidebar" data-ut-title="연계 운영 이력으로 이동" data-ut-body="이 원인 분석 사건의 추적 ID와 연결된 운영 이력 상세로 이동합니다. (읽기 전용)" data-ut-tone="auto" hidden>운영 이력 보기</button>
           <span class="cs-badge tone-neutral" id="evRcaEvidenceCountBadge" data-ut-title="인과 근거 건수 요약" data-ut-body="현재 선택된 원인 분석 사건에 연결된 인과 단계 및 근거 인용 건수를 표시합니다." data-ut-tone="neutral"><span class="cs-dot"></span>근거 집계 중</span>
           <span class="cs-badge tone-neutral" id="evRcaCausalKindBadge" data-ut-title="헌법 제3조 · 상관관계 ≠ 인과관계" data-ut-body="인과 사슬로 검증된 가설과 동시 발생 상관 신호를 명확히 구분해 표기합니다." data-ut-tone="auto"><span class="cs-dot"></span>상관 ≠ 인과 검증</span>
           <span class="cs-badge tone-neutral" id="evRcaStatusBadge"><span class="cs-dot"></span>실측 조회 중</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaAddChecklist" data-ut-title="원인 분석 후속 조치 체크리스트 추가" data-ut-body="현재 원인 분석 사건의 후속 검증 및 조치 항목을 운영 체크리스트에 추가합니다." data-ut-tone="neutral">후속 체크리스트</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaScratchpad" data-ut-title="메모장에 RCA 스냅샷 추가" data-ut-body="현재 선택된 원인 분석 요약과 인과 판정 근거를 운영 메모장에 스냅샷으로 추가합니다." data-ut-tone="neutral">메모장 추가</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaSaveView" data-ut-title="원인 분석 보기 저장" data-ut-body="현재 선택된 RCA 필터·검색어·제외 이벤트 표시 설정을 저장된 보기로 보관합니다." data-ut-tone="neutral">보기 저장</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaCopyMd" data-ut-title="원인 분석 요약 마크다운 복사" data-ut-body="선택한 원인 분석 사건의 인과 사슬·검증 게이트·근거 요약을 마크다운으로 클립보드에 복사합니다. (읽기 전용)" data-ut-tone="neutral">요약 MD 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaCopyLink" data-ut-title="원인 분석 고유 링크 복사" data-ut-body="현재 선택된 RCA 사건과 노드로 바로 열리는 URL을 복사합니다. (읽기 전용)" data-ut-tone="neutral">링크 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaExportBrief" data-ut-title="RCA Executive Brief 마크다운 내보내기" data-ut-body="선택한 원인 분석 사건의 임원 보고용 Executive Brief(상관≠인과 판정·핵심 인과·근거 요약)를 Markdown으로 저장합니다. (읽기 전용)" data-ut-tone="neutral">Executive Brief MD</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaExportMd" data-ut-title="RCA Postmortem Markdown 내보내기" data-ut-body="선택한 원인 분석 사건의 인과 사슬·4대 검증 게이트·타임라인·다중 가설 비교·근거 인용을 Markdown 포스트모템 초안으로 로컬 저장합니다. (읽기 전용)" data-ut-tone="auto">Postmortem MD</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaToggleExcluded" aria-expanded="true" data-ut-title="원인 제외 이벤트 표시 전환" data-ut-body="동시 발생했으나 인과 경로가 없어 배제된 이벤트 영역을 접거나 펼칩니다." data-ut-tone="neutral">관련 없는 이벤트 숨기기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaAddChecklist" data-action-surface="none" data-ut-title="원인 분석 후속 조치 체크리스트 추가" data-ut-body="현재 원인 분석 사건의 후속 검증 및 조치 항목을 운영 체크리스트에 추가합니다." data-ut-tone="neutral">후속 체크리스트</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaCopyMd" data-action-surface="copy" data-ut-title="원인 분석 요약 마크다운 복사" data-ut-body="선택한 원인 분석 사건의 인과 사슬·검증 게이트·근거 요약을 마크다운으로 클립보드에 복사합니다. (읽기 전용)" data-ut-tone="neutral">요약 MD 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaCopyLink" data-action-surface="copy" data-ut-title="원인 분석 고유 링크 복사" data-ut-body="현재 선택된 RCA 사건과 노드로 바로 열리는 URL을 복사합니다. (읽기 전용)" data-ut-tone="neutral">링크 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaExportMd" data-action-surface="download" data-ut-title="RCA Postmortem Markdown 내보내기" data-ut-body="선택한 원인 분석 사건의 인과 사슬·4대 검증 게이트·타임라인·다중 가설 비교·근거 인용을 Markdown 포스트모템 초안으로 로컬 저장합니다. (읽기 전용)" data-ut-tone="auto">Postmortem MD</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaToggleExcluded" data-action-surface="none" aria-expanded="true" data-ut-title="원인 제외 이벤트 표시 전환" data-ut-body="동시 발생했으나 인과 경로가 없어 배제된 이벤트 영역을 접거나 펼칩니다." data-ut-tone="neutral">관련 없는 이벤트 숨기기</button>
         </div>
       </div>
 
@@ -112,7 +109,11 @@
       </div>
     </div>
 
-    <aside class="surface-card cs-sticky-inspector" aria-label="원인 분석 3구역 근거 바인더">
+    <aside class="surface-card cs-sticky-inspector" id="evRcaInspector" aria-label="원인 분석 3구역 근거 바인더">
+      <div class="cs-subpanel ev-rca-insp-summary" id="evRcaInspectorSummary" aria-live="polite">
+        <div class="insp-title">선택 사건 · 가설 요약</div>
+        <div class="cell-muted" style="font-size:12.5px">사건 또는 가설 행을 선택하면 상세 근거가 표시됩니다.</div>
+      </div>
       <div class="cs-subpanel">
         <div class="insp-title">1. 실측 근거 인용</div>
         <div id="evRcaCitations" style="display:grid;gap:0"></div>

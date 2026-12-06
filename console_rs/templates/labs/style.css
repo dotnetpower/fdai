@@ -868,6 +868,20 @@
       word-break: keep-all;
       font-variant-numeric: tabular-nums;
     }
+    #fdaiMain .insp-kv.insp-kv-wrap,
+    #fdaiMain .insp-kv-wrap {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 3px;
+    }
+    #fdaiMain .insp-kv-wrap > strong,
+    #fdaiMain .insp-kv-wrap > code {
+      display: block;
+      text-align: left;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: keep-all;
+    }
     #fdaiMain .card-desc,
     #fdaiMain .drawer-summary-card,
     #fdaiMain .agent-prose,
@@ -1499,7 +1513,6 @@
       gap: 7px;
       min-width: 0;
       overflow: hidden;
-      text-overflow: ellipsis;
       white-space: nowrap;
     }
     .ag-cat-dot {
@@ -2203,10 +2216,12 @@
     }
     /* Wave 3 Labs Enhancements (W3-088..096): Highlight, Column Picker, Dark Contrast & Mobile (<640px) */
     .sl-fc-search {
-      min-height: 30px;
+      height: 34px;
+      min-height: 34px;
       width: 168px;
       max-width: 100%;
       font-size: 12.5px;
+      box-sizing: border-box;
     }
     mark.sl-search-hl {
       background: var(--sig-live-soft);
@@ -2498,4 +2513,87 @@
     #fdaiMain td > .fdai-empty-elegant {
       margin: 4px 0;
       text-align: center;
+    }
+    /* Form-row vertical alignment, uniform control heights, readable conversation & comparison body rhythm */
+    #fdaiMain .sl-sim-controls {
+      align-items: flex-end;
+    }
+    #fdaiMain .sl-sim-controls .cs-select,
+    #fdaiMain .sl-sim-controls .cs-input,
+    #fdaiMain .sl-sim-run-actions .cs-btn,
+    #fdaiMain .sl-fc-filter-bar .cs-select,
+    #fdaiMain .sl-fc-filter-bar .cs-input,
+    #fdaiMain .sl-fc-filter-bar .cs-btn-sm,
+    #fdaiMain .sl-panel-toolbar .cs-select,
+    #fdaiMain .sl-panel-toolbar .cs-input,
+    #fdaiMain .sl-panel-toolbar .cs-btn-sm,
+    #fdaiMain .ag-cat-stage-tools .cs-input,
+    #fdaiMain .ag-cat-stage-tools .cs-btn-sm,
+    #slDisputeForm .cs-select,
+    #slDisputeForm .cs-input {
+      height: 34px;
+      min-height: 34px;
+      box-sizing: border-box;
+    }
+    #fdaiMain .sl-panel-toolbar,
+    #fdaiMain .sl-fc-filter-bar .toolbar-inline,
+    #fdaiMain .ag-cat-stage-tools {
+      align-items: center;
+    }
+    #fdaiMain .panel-view .card-head {
+      gap: 8px 14px;
+      margin-bottom: 10px;
+    }
+    #fdaiMain #slConvDetail {
+      gap: 14px;
+      padding: 16px 18px;
+    }
+    #fdaiMain #slConvDetail .chat-turn-user,
+    #fdaiMain #slConvDetail .chat-turn-agent {
+      display: grid;
+      gap: 6px;
+      padding: 2px 4px;
+    }
+    #fdaiMain #slConvDetail .chat-bubble-user {
+      padding: 10px 14px;
+      line-height: 1.62;
+      border-radius: var(--cs-radius-sm);
+    }
+    #fdaiMain #slConvDetail .agent-prose {
+      padding: 4px 6px;
+      line-height: 1.68;
+      background: transparent;
+      border: 0;
+    }
+    #fdaiMain #slConvDetail .agent-prose p {
+      margin: 0 0 10px;
+    }
+    #fdaiMain #slConvDetail .agent-prose p:last-child,
+    #fdaiMain #slConvDetail .agent-prose ul:last-child {
+      margin-bottom: 0;
+    }
+    #fdaiMain #slConvDetail .agent-prose strong {
+      color: var(--cs-text);
+      font-weight: 650;
+    }
+    #fdaiMain .sl-prose-list {
+      margin: 0 0 10px;
+      padding-left: 18px;
+      display: grid;
+      gap: 6px;
+      line-height: 1.62;
+    }
+    #fdaiMain .diff-split > .diff-box {
+      padding: 14px 16px;
+      gap: 10px;
+    }
+    #fdaiMain .sl-delta-cell strong,
+    #fdaiMain .sl-diff-row > strong {
+      font-weight: 650;
+    }
+    #fdaiMain #slTwinSummary,
+    #fdaiMain #slForecastSummary,
+    #fdaiMain #slAksSelectedCard {
+      padding: 12px 14px;
+      line-height: 1.62;
     }

@@ -523,6 +523,9 @@
     }
     function ensurePanelRendered(panelId) {
       if (!panelId || opsRenderedPanels.has(panelId)) return;
+      if (typeof isLiveDataMode === "function" && isLiveDataMode() && typeof hydratedPanels !== "undefined" && !hydratedPanels.has(panelId)) {
+        return;
+      }
       const fn = OPS_PANEL_RENDERERS.get(panelId);
       if (typeof fn === "function") {
         opsRenderedPanels.add(panelId);
@@ -555,13 +558,18 @@
     }
 
     function mkKv(label, value, opts = {}) {
+      const rawText = value instanceof Node ? "" : (value == null || value === "" ? "-" : String(value));
+      const fullTip = opts.fullValue ? String(opts.fullValue) : rawText;
+      const isLong = !(value instanceof Node) && (Boolean(opts.mono) || Boolean(opts.wrap) || rawText.length >= 28 || /[/:_]/.test(rawText));
+      const needsTip = !(value instanceof Node) && (Boolean(opts.fullValue) || rawText.includes("…") || rawText.length >= 28);
       const valNode = value instanceof Node
         ? value
         : domEl("strong", {
-            className: opts.mono ? "ops-mono" : "",
-            text: value == null || value === "" ? "-" : String(value),
+            className: `${opts.mono ? "ops-mono" : ""}${isLong ? (opts.mono ? " insp-kv-wrap" : "insp-kv-wrap") : ""}`,
+            attrs: needsTip ? { "data-ut-tip": fullTip } : undefined,
+            text: rawText,
           });
-      return domEl("div", { className: "insp-kv" }, domEl("span", { text: label }), valNode);
+      return domEl("div", { className: `insp-kv${isLong ? " insp-kv-wrap" : ""}` }, domEl("span", { text: label }), valNode);
     }
 
     function switchToSampleMode() {
@@ -588,13 +596,14 @@
               type: "button",
               className: "cs-btn cs-btn-sm",
               text: "Sample 모드로 체험",
-              attrs: { "data-no-float-open": "true" },
+              attrs: { "data-no-float-open": "true", "data-action-surface": "none" },
               on: { click: switchToSampleMode },
             }),
             domEl("a", {
               className: "cs-btn cs-btn-sm",
               href: "/settings/provision?view=onboarding",
-              text: "초기 설정 확인 →",
+              attrs: { "data-action-surface": "navigate" },
+              text: "초기 설정 확인",
             })
           )
         : null;
@@ -677,6 +686,24 @@
       "inventory": "인벤토리 수집기",
       "inventory-provider": "인벤토리 수집기",
       "azure-resource-health": "Azure 리소스 헬스",
+      "interface": "네트워크 인터페이스 (NIC)",
+      "network.interface": "네트워크 인터페이스 (NIC)",
+      "networkinterfaces": "네트워크 인터페이스 (NIC)",
+      "disk": "관리 디스크",
+      "disks": "관리 디스크",
+      "compute.disk": "관리 디스크",
+      "subnet": "서브넷 (Subnet)",
+      "subnets": "서브넷 (Subnet)",
+      "network.subnet": "서브넷 (Subnet)",
+      "compute.vm": "가상 머신 (VM)",
+      "compute.vm-scale-set": "가상 머신 확장 집합 (VMSS)",
+      "compute.container-app-job": "컨테이너 앱 작업",
+      "compute.container-app": "컨테이너 앱",
+      "network.load-balancer": "로드 밸런서",
+      "load-balancer": "로드 밸런서",
+      "network.public-ip": "공용 IP 주소",
+      "network.nsg": "네트워크 보안 그룹 (NSG)",
+      "network.vnet": "가상 네트워크 (VNet)",
       "kubernetes": "쿠버네티스 클러스터",
       "kubernetes.cluster.private-cluster": "비공개 AKS 클러스터",
       "private-cluster": "비공개 AKS 클러스터",
@@ -1183,9 +1210,22 @@
       return domEl(
         "div",
         { className: "drawer-kv-grid" },
-        ...valid.map(([k, v]) =>
-          domEl("div", { className: "drawer-kv-cell" }, domEl("dt", { text: k }), domEl("dd", { text: v == null || v === "" ? "-" : String(v) }))
-        )
+        ...valid.map(([k, v, fullTip]) => {
+          const textVal = v == null || v === "" ? "-" : String(v);
+          const tipVal = fullTip ? String(fullTip) : textVal;
+          const isLong = textVal.length >= 24 || /[/:_]/.test(textVal);
+          const needsTip = Boolean(fullTip) || textVal.includes("…") || textVal.length >= 24;
+          return domEl(
+            "div",
+            { className: "drawer-kv-cell" },
+            domEl("dt", { text: k }),
+            domEl("dd", {
+              className: isLong ? "insp-kv-wrap" : "",
+              attrs: needsTip ? { "data-ut-tip": tipVal } : undefined,
+              text: textVal,
+            })
+          );
+        })
       );
     }
 
@@ -1204,9 +1244,15 @@
         domEl(
           "div",
           { className: "drawer-tech-list" },
-          ...valid.map(([k, v]) =>
-            domEl("div", { className: "drawer-tech-row" }, domEl("span", { text: k }), domEl("code", { className: "cell-mono", text: String(v) }))
-          )
+          ...valid.map(([k, v]) => {
+            const fullText = String(v);
+            return domEl(
+              "div",
+              { className: "drawer-tech-row" },
+              domEl("span", { text: k }),
+              domEl("code", { className: "cell-mono insp-kv-wrap", attrs: { "data-ut-tip": fullText }, text: fullText })
+            );
+          })
         )
       );
     }
@@ -1432,24 +1478,6 @@
       return frag;
     }
 
-    function opsSaveView(scopeKey, label, params, btn = null) {
-      const payload = { scope: scopeKey, label, params: params || {}, savedAt: new Date().toISOString(), url: location.pathname + location.search };
-      try {
-        if (window.fdaiSavedViews && typeof window.fdaiSavedViews.save === "function") {
-          window.fdaiSavedViews.save(scopeKey, label, params || {});
-        } else {
-          const storeKey = "fdai-ops-saved-views";
-          const cur = JSON.parse(window.localStorage.getItem(storeKey) || "[]");
-          cur.unshift(payload);
-          window.localStorage.setItem(storeKey, JSON.stringify(cur.slice(0, 20)));
-        }
-        if (btn) flashBtnFeedback(btn, "저장됨 ✓", 1600);
-        showToast(`보기 저장 완료: ${label}`);
-      } catch (_e) {
-        window.__fdaiReportDiag?.("operations", _e);
-      }
-    }
-
     function opsSetBusy(el, busy) {
       if (!el) return;
       if (typeof window.fdaiSetBusy === "function") {
@@ -1477,7 +1505,7 @@
       const headers = Array.from(tableEl.querySelectorAll("thead th"));
       if (headers.length < 2) return;
       const details = domEl("details", { className: "cs-filter-collapse", attrs: { "data-no-float-open": "true" } });
-      details.appendChild(domEl("summary", { text: "컬럼 표시" }));
+      details.appendChild(domEl("summary", { attrs: { "data-action-surface": "menu" }, text: "컬럼 표시" }));
       const body = domEl("div", { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px;padding:6px 0" });
       headers.forEach((th, colIdx) => {
         const cb = domEl("input", { type: "checkbox" });
@@ -1572,25 +1600,6 @@
       }
     }
 
-    function opsAppendScratchpad(title, body, btn = null) {
-      const cleanBody = typeof body === "string" ? opsMaskSecrets(body) : JSON.stringify(opsMaskSecrets(body), null, 2);
-      try {
-        if (window.fdaiScratchpad && typeof window.fdaiScratchpad.appendSnapshot === "function") {
-          window.fdaiScratchpad.appendSnapshot({ domain: "operations", title, body: cleanBody, at: new Date().toISOString() });
-        } else {
-          const key = "fdai-ops-scratchpad";
-          const prev = window.localStorage.getItem(key) || "";
-          const entry = `\n### [${new Date().toISOString()}] ${title}\n${cleanBody}\n`;
-          window.localStorage.setItem(key, (prev + entry).slice(-16000));
-        }
-        if (btn) flashBtnFeedback(btn, "메모장 추가됨 ✓", 1600);
-        opsPushActivity("scratchpad_snapshot", title);
-        showToast(`메모장에 스냅샷을 추가했습니다: ${title}`);
-      } catch (_e) {
-        window.__fdaiReportDiag?.("operations", _e);
-      }
-    }
-
     function opsFormatNumber(n) {
       const num = Number(n);
       if (!Number.isFinite(num)) return String(n ?? "-");
@@ -1620,30 +1629,6 @@
           return;
         }
         window.print();
-      } catch (_e) {
-        window.__fdaiReportDiag?.("operations", _e);
-      }
-    }
-
-    function opsToggleWarRoom(btn = null) {
-      let nextOn = false;
-      try {
-        if (window.fdaiWarRoom && typeof window.fdaiWarRoom.toggle === "function") {
-          const res = window.fdaiWarRoom.toggle();
-          nextOn = typeof res === "boolean" ? res : document.getElementById("fdaiShellRoot")?.getAttribute("data-war-room") === "1";
-        } else {
-          const root = document.getElementById("fdaiShellRoot");
-          if (root) {
-            nextOn = root.getAttribute("data-war-room") !== "1";
-            if (nextOn) root.setAttribute("data-war-room", "1");
-            else root.removeAttribute("data-war-room");
-          }
-        }
-        if (btn instanceof HTMLElement) {
-          btn.classList.toggle("is-active", nextOn);
-          btn.setAttribute("aria-pressed", String(nextOn));
-        }
-        opsPushActivity("war_room", nextOn ? "on" : "off");
       } catch (_e) {
         window.__fdaiReportDiag?.("operations", _e);
       }

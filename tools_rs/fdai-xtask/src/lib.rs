@@ -370,21 +370,76 @@ fn scan_tree_for_bypasses_and_py(dir: &Path, enforce_zero_py: bool, in_xtask: bo
             }
         }
         if ns.ends_with(".rs") {
+            let owned_src;
+            let src = match cached_bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
+                Some(s) => s,
+                None => {
+                    owned_src = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+                    &owned_src
+                }
+            };
             if !in_xtask {
-                let owned_src;
-                let src = match cached_bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
-                    Some(s) => s,
-                    None => {
-                        owned_src = fs::read_to_string(&p).map_err(|e| e.to_string())?;
-                        &owned_src
-                    }
-                };
                 let spawns_proc = src.contains("Command::new") || src.contains("process::Command");
                 if spawns_proc && FORBIDDEN_INTERPRETER_TOKENS.iter().any(|tok| src.contains(tok)) {
                     return Err(format!("Zero-Python subprocess/env bypass detected in {}", p.display()));
                 }
             }
+            check_srp_and_i18n_hygiene(&p, src)?;
             *count += 1;
+        }
+    }
+    Ok(())
+}
+
+/// SRP file-size ceiling (<= 2000 lines, exempting `/generated/`) and zero hardcoded Korean
+/// inside Rust production `Err(...)` / `errors.push(...)` / `warnings.push(...)`.
+const SRP_MAX_LINES: usize = 2000;
+
+fn contains_hangul_char(s: &str) -> bool {
+    s.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+}
+
+fn check_srp_and_i18n_hygiene(path: &Path, src: &str) -> Result<(), String> {
+    let rel = path.to_string_lossy().replace('\\', "/");
+    if rel.contains("/generated/") {
+        return Ok(());
+    }
+    let line_count = src.lines().count();
+    if line_count > SRP_MAX_LINES {
+        return Err(format!(
+            "SRP 2000-line ceiling violated ({line_count} > {SRP_MAX_LINES}) in {}",
+            path.display()
+        ));
+    }
+    let low = rel.to_ascii_lowercase();
+    if low.contains("test") || low.contains("i18n") || low.contains("korean_text") || low.contains("typo_normalizer") {
+        return Ok(());
+    }
+    let mut in_test = false;
+    for (idx, line) in src.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.contains("#[cfg(test)]") {
+            in_test = true;
+        }
+        if in_test || trimmed.starts_with("//") {
+            continue;
+        }
+        if contains_hangul_char(line)
+            && (line.contains("return Err(")
+                || line.contains("Err(")
+                || line.contains("errors.push(")
+                || line.contains("warnings.push(")
+                || line.contains("map_err(")
+                || line.contains("ok_or(")
+                || line.contains("ok_or_else("))
+            && !line.contains("is_en")
+            && !line.contains("i18n::")
+        {
+            return Err(format!(
+                "Hardcoded Korean runtime error/warning (Hangul in Err/errors/warnings) at {}:{}",
+                path.display(),
+                idx + 1
+            ));
         }
     }
     Ok(())

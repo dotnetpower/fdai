@@ -7,11 +7,11 @@
           <input type="search" class="cs-input search-input" style="width:100%" id="evConvSearch" maxlength="200" autocomplete="off" spellcheck="false" value="" placeholder="대화 내용, 세션 ID, 장애 ID 검색..." aria-label="대화 이력 검색">
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-          <select class="cs-select" id="evConvMode" aria-label="일치 방식" style="height:32px;font-size:12.5px;min-width:0;width:100%">
+          <select class="cs-select" id="evConvMode" aria-label="일치 방식" style="height:34px;font-size:12.5px;min-width:0;width:100%">
             <option value="terms">일치: 전체 단어</option>
             <option value="phrase">일치: 정확한 구문</option>
           </select>
-          <select class="cs-select" id="evConvRole" aria-label="발화 역할 필터" style="height:32px;font-size:12.5px;min-width:0;width:100%">
+          <select class="cs-select" id="evConvRole" aria-label="발화 역할 필터" style="height:34px;font-size:12.5px;min-width:0;width:100%">
             <option value="all">역할: 전체</option>
             <option value="operator">운영자 포함</option>
             <option value="assistant">에이전트 포함</option>
@@ -19,7 +19,7 @@
         </div>
         <div class="ev-filter-row">
           <span id="evConvCount" role="status" aria-live="polite" aria-atomic="true">대화 이력 불러오는 중...</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="evConvClear" data-ut-title="대화 검색 조건 초기화" data-ut-body="입력한 검색어·일치 방식·역할 필터를 초기화하고 전체 대화 목록을 표시합니다." data-ut-tone="neutral">검색 지우기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvClear" data-action-surface="none" data-ut-title="대화 검색 조건 초기화" data-ut-body="입력한 검색어·일치 방식·역할 필터를 초기화하고 전체 대화 목록을 표시합니다." data-ut-tone="neutral">검색 지우기</button>
         </div>
       </div>
       <div class="wb-list-body" id="evConvList"></div>
@@ -34,13 +34,12 @@
         <div class="toolbar-inline">
           <span class="ev-sync-indicator" id="evConvSyncIndicator" aria-live="polite" hidden></span>
           <span class="cs-badge tone-neutral" id="evConvBadge"><span class="cs-dot"></span>실측 조회 중</span>
-          <a class="cs-btn cs-btn-sm" id="evConvOpenSession" href="/chat" hidden data-ut-title="원본 채팅 세션 열기" data-ut-body="선택한 대화 이력의 원본 채팅 세션(/chat/sessions/...)으로 이동합니다." data-ut-tone="auto">세션 열기 →</a>
-          <button type="button" class="cs-btn cs-btn-sm" id="evConvAddChecklist" data-ut-title="중요 대화 추적 체크리스트 추가" data-ut-body="선택한 대화 이력의 후속 추적 항목을 운영 체크리스트에 추가합니다." data-ut-tone="neutral">추적 체크리스트</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evConvSaveView" data-ut-title="대화 검색 조건 보기 저장" data-ut-body="현재 대화 검색어·일치 방식·역할 필터 조건을 저장된 보기로 보관합니다." data-ut-tone="neutral">보기 저장</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evConvExportCsv" data-ut-title="대화 검색 결과 CSV 내보내기" data-ut-body="현재 검색·필터 조건에 일치하는 대화 이력 목록을 CSV 파일로 로컬 저장합니다. (읽기 전용)" data-ut-tone="neutral">CSV 내보내기</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evConvExportJsonl" data-ut-title="대화 검색 결과 JSONL 내보내기" data-ut-body="현재 검색·필터 조건에 일치하는 대화 이력 목록을 JSONL 파일로 로컬 저장합니다. (읽기 전용)" data-ut-tone="neutral">JSONL 내보내기</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evConvCopyLink" data-ut-title="대화 이력 고유 링크 복사" data-ut-body="선택한 대화 이력으로 바로 이동하는 딥링크를 복사합니다. (읽기 전용)" data-ut-tone="neutral">링크 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evConvToggleCtx" aria-expanded="false" data-ut-title="앞뒤 문맥 대화 펼치기/접기" data-ut-body="선택된 대화의 이전·이후 턴 문맥을 함께 확인합니다. (읽기 전용)" data-ut-tone="neutral">앞뒤 문맥 펼치기</button>
+          <a class="cs-btn cs-btn-sm" id="evConvOpenSession" href="/chat" data-action-surface="navigate" hidden data-ut-title="원본 채팅 세션 열기" data-ut-body="선택한 대화 이력의 원본 채팅 세션(/chat/sessions/...)으로 이동합니다." data-ut-tone="auto">세션 열기</a>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvAddChecklist" data-action-surface="none" data-ut-title="중요 대화 추적 체크리스트 추가" data-ut-body="선택한 대화 이력의 후속 추적 항목을 운영 체크리스트에 추가합니다." data-ut-tone="neutral">추적 체크리스트</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvExportCsv" data-action-surface="download" data-ut-title="대화 검색 결과 CSV 내보내기" data-ut-body="현재 검색·필터 조건에 일치하는 대화 이력 목록을 CSV 파일로 로컬 저장합니다. (읽기 전용)" data-ut-tone="neutral">CSV 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvExportJsonl" data-action-surface="download" data-ut-title="대화 검색 결과 JSONL 내보내기" data-ut-body="현재 검색·필터 조건에 일치하는 대화 이력 목록을 JSONL 파일로 로컬 저장합니다. (읽기 전용)" data-ut-tone="neutral">JSONL 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvCopyLink" data-action-surface="copy" data-ut-title="대화 이력 고유 링크 복사" data-ut-body="선택한 대화 이력으로 바로 이동하는 딥링크를 복사합니다. (읽기 전용)" data-ut-tone="neutral">링크 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvToggleCtx" data-action-surface="none" aria-expanded="false" data-ut-title="앞뒤 문맥 대화 펼치기/접기" data-ut-body="선택된 대화의 이전·이후 턴 문맥을 함께 확인합니다. (읽기 전용)" data-ut-tone="neutral">앞뒤 문맥 펼치기</button>
         </div>
       </div>
       <div class="wb-center-body">
@@ -73,9 +72,10 @@
           </div>
         </details>
       </div>
-      <div class="insp-card">
+      <div class="insp-card" style="display:grid;gap:8px">
         <div class="insp-title">참조 근거 · 실행 기록</div>
         <div id="evConvMetaEvidence" style="display:grid;gap:6px"></div>
+        <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat" data-ut-title="AI에게 대화 근거 질문" data-ut-body="선택한 대화 이력의 세션 ID·채널·상태와 연결된 운영 근거를 AI 채팅 입력창에 자동으로 채웁니다. (읽기 전용)" data-ut-tone="auto">AI에게 대화 근거 질문하기</button>
       </div>
       <div class="insp-card">
         <div class="insp-title" id="evConvIncidentTitle">알림 전달 상태</div>

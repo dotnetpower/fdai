@@ -230,9 +230,22 @@
       "outbound_traffic": "아웃바운드 트래픽",
       "outbound traffic": "아웃바운드 트래픽",
       "network.outboundtraffic": "아웃바운드 트래픽",
-      "licenses": "라이선스",
-      "license": "라이선스",
-      "azure.licenses": "라이선스",
+      "licenses": "라이선스", "license": "라이선스", "azure.licenses": "라이선스",
+      "private dns zone link": "프라이빗 DNS 영역 링크", "private-dns-zone-link": "프라이빗 DNS 영역 링크", "privatednszonelink": "프라이빗 DNS 영역 링크",
+      "private dns zone group": "프라이빗 DNS 영역 그룹", "private-dns-zone-group": "프라이빗 DNS 영역 그룹", "privatednszonegroup": "프라이빗 DNS 영역 그룹",
+      "private dns zone": "프라이빗 DNS 영역", "private-dns-zone": "프라이빗 DNS 영역", "privatednszone": "프라이빗 DNS 영역",
+      "interface": "네트워크 인터페이스 (NIC)", "network interface": "네트워크 인터페이스 (NIC)", "network-interface": "네트워크 인터페이스 (NIC)",
+      "data collection rule": "데이터 수집 규칙 (DCR)", "data-collection-rule": "데이터 수집 규칙 (DCR)", "datacollectionrule": "데이터 수집 규칙 (DCR)",
+      "object storage": "스토리지 계정", "object-storage": "스토리지 계정", "objectstorage": "스토리지 계정",
+      "event hub": "이벤트 허브", "event-hub": "이벤트 허브", "eventhub": "이벤트 허브",
+      "application insights": "애플리케이션 인사이트", "application-insights": "애플리케이션 인사이트", "applicationinsights": "애플리케이션 인사이트",
+      "communication service": "커뮤니케이션 서비스", "communication-service": "커뮤니케이션 서비스", "communicationservice": "커뮤니케이션 서비스",
+      "container registry": "컨테이너 레지스트리 (ACR)", "container-registry": "컨테이너 레지스트리 (ACR)", "containerregistry": "컨테이너 레지스트리 (ACR)",
+      "email domain": "이메일 도메인", "email-domain": "이메일 도메인", "emaildomain": "이메일 도메인",
+      "email service": "이메일 서비스", "email-service": "이메일 서비스", "emailservice": "이메일 서비스",
+      "nat gateway": "NAT 게이트웨이", "nat-gateway": "NAT 게이트웨이", "natgateway": "NAT 게이트웨이",
+      "postgresql server": "PostgreSQL 서버", "postgresql-server": "PostgreSQL 서버", "postgres-server": "PostgreSQL 서버",
+      "static web app": "정적 웹 앱", "static-web-app": "정적 웹 앱", "staticwebapp": "정적 웹 앱",
       "billing.licenses": "라이선스",
       "accounts": "계정",
       "account": "계정",
@@ -363,23 +376,41 @@
       return s;
     }
     const LINK_TYPE_KO = {
-      "contains": "포함 관계",
-      "resource_classified_as": "유형 분류",
-      "depends_on": "의존 관계",
-      "routes_to": "트래픽 경로",
-      "private_endpoint": "비공개 연결 (PE)",
-      "reads_secret": "비밀키 접근",
-      "emits_logs": "로그 전송",
-      "linked": "연결 관계",
-      "authenticates": "인증 위임",
-      "hosts_subnet": "서브넷 호스팅",
-      "caches": "캐시 참조",
-      "publishes": "이벤트 발행",
-      "pulls_signed": "서명 이미지 참조",
-      "traffic": "트래픽 연결",
-      "advances": "진행 연결",
-      "governs": "정책 적용",
-      "protects": "보안 보호"
+      advances: "진행 연결", applies_to: "적용 대상", assigned_to: "할당 대상", attached_to: "연결 부착",
+      attests_grant: "권한 부여 증명", authorization_targets: "인가 대상", based_on: "근거 기반", baseline_used_by_drift_check: "드리프트 기준선",
+      binding_targets_rule: "규칙 바인딩", binding_validated_by: "바인딩 검증", binds_workflow_definition: "워크플로 연결", budget_implements_cost_objective: "비용 목표 구현",
+      capacity_forecast_targets_resource: "용량 예측", case_evaluates_change: "변경 검토", change_bounded_by_envelope: "영향 범위 제한", change_conflicts_with_change: "변경 충돌",
+      change_instantiates_process: "프로세스 실행", change_recovered_by_plan: "복구 계획 연결", change_resulted_in_outcome: "변경 결과", change_scheduled_in_window: "변경 창 예약",
+      change_targets_resource: "변경 대상", conducted_by: "수행 주체", configured_by: "구성 정책", considers: "검토 고려",
+      contains: "포함 관계", contains_check: "점검 포함", conversation_belongs_to: "대화 소속", cost_anomaly_derived_from: "비용 이상 근거",
+      cost_observation_targets_resource: "비용 관측", delivered_by: "전달 주체", demands_capability: "역량 요구", depends_on: "의존 관계",
+      derived_from_turn: "대화 턴 파생", derived_from_workflow: "워크플로 파생", detects: "탐지 연결", diagnostic_finding_affects_resource: "진단 탐지",
+      diagnostic_finding_derived_from: "진단 근거", diagnostic_finding_produced_by: "진단 생성", drift_check_produces_finding: "드리프트 산출", drift_check_supported_by_evidence: "드리프트 근거",
+      drift_finding_affects_resource: "드리프트 탐지", emits_to: "신호 전송", envelope_bounds_action_option: "조치 범위 제한", envelope_bounds_experiment: "실험 범위 제한",
+      envelope_protects_objective: "목표 보호", escalates: "상위 인계", evaluates: "평가 대상", evidence_refutes_hypothesis: "가설 반증",
+      evidence_supports_hypothesis: "가설 뒷받침", executed_as: "실행 형태", executes_task: "작업 실행", expects: "기대 효과",
+      follows: "후속 진행", framework_contains_control: "통제 항목 포함", framework_control_maps_objective: "통제 목표 매핑", governs_capability: "역량 거버넌스",
+      granted_by: "권한 부여 주체", has_approval: "승인 보유", has_conversation_policy: "대화 정책 적용", has_turn: "대화 턴 포함",
+      hypothesis_claims_change: "변경 원인 추정", hypothesis_claims_experiment: "실험 원인 추정", hypothesis_explains_drift_finding: "드리프트 원인", hypothesis_explains_finding: "탐지 원인 설명",
+      hypothesis_informs_expected_effect: "기대 효과 제시", hypothesis_precedes_hypothesis: "선행 원인 가설", implemented_by: "구현 주체", implemented_by_policy: "정책 구현",
+      implements_capability: "역량 구현", instantiates_workflow: "워크플로 실행", kubernetes_backed_by: "클러스터 백엔드", kubernetes_exposes_endpoints: "엔드포인트 노출",
+      kubernetes_exposes_endpoint_slice: "슬라이스 노출", kubernetes_owned_by: "컨트롤러 소유", kubernetes_scheduled_on: "노드 배치", kubernetes_selects: "파드 선택",
+      mechanism_validated_by: "메커니즘 검증", memory_of: "기억 소속", objective_bound_by: "목표 제약 연결", objective_owned_by: "목표 소유 주체",
+      observation_targets_resource: "관측 대상", outcome_evaluates_envelope: "영향 범위 평가", outcome_tests_hypothesis: "가설 결과 검증", owns: "소유",
+      owns_workflow_binding: "바인딩 소유", peered_with: "네트워크 피어링", permits_profile: "실행 프로필 허용", precedes: "선행 단계",
+      preference_of: "선호 설정 주체", produced_briefing: "브리핑 생성", produces_finding: "탐지 결과 생성", proposes: "조치 제안",
+      raises: "경보 제기", received_briefing: "브리핑 수신", recovery_addresses_hypothesis: "가설 기반 복구", recovery_realized_as_process: "복구 절차 실행",
+      recovery_targets_resource: "복구 대상", remediates: "자동 완화", reports_to: "상위 보고", requires_authorization: "인가 필요",
+      resolved_by: "해소 주체", resource_classified_as: "유형 분류", resource_class_specializes: "하위 분류", resource_of: "소속 리소스",
+      resource_type_member_of_class: "분류 소속", resulted_in: "결과 산출", routes_to: "트래픽 경로", runs_on: "실행 호스트",
+      runs_review: "검토 실행", runtime_calls: "런타임 호출", satisfies_requirement: "요구사항 충족", scoped_to: "적용 범위",
+      service_has_architecture_constraint: "아키텍처 제약", service_has_budget: "서비스 예산", service_has_cost_objective: "서비스 비용 목표", service_has_recovery_objective: "서비스 복구 목표",
+      service_has_service_objective: "서비스 수준 목표", service_owned_by: "서비스 소유", sizing_recommendation_based_on: "규모 권고 근거", sizing_recommendation_targets_resource: "적정 규모 대상",
+      subscribed_to_briefing: "브리핑 구독", summarizes: "요약 대상", supported_by: "근거 뒷받침", targets: "대상 지정",
+      triggered_by: "유발 원인", workload_depends_on: "워크로드 의존", workload_owned_by: "워크로드 소유", workload_runs_on: "워크로드 실행",
+      private_endpoint: "비공개 연결", reads_secret: "비밀키 접근", emits_logs: "로그 전송", linked: "연결 관계",
+      authenticates: "인증 위임", hosts_subnet: "서브넷 호스팅", caches: "캐시 참조", publishes: "이벤트 발행",
+      pulls_signed: "서명 이미지 참조", traffic: "트래픽 연결", governs: "정책 적용", protects: "보안 보호"
     };
     const EXTRA_MODE_KO = {
       "abstain": "근거 부족 보류",
@@ -1856,6 +1887,8 @@
     (function claimGovernanceShellHooks() {
       const ontoSearch = document.getElementById("ontoInstSearch");
       if (ontoSearch) ontoSearch.dataset.searchWired = "1";
+      const archSearch = document.getElementById("archResSearch");
+      if (archSearch) archSearch.dataset.searchWired = "1";
       const linSearch = document.getElementById("linResSearch");
       if (linSearch) linSearch.dataset.linWired = "1";
     })();
@@ -1907,13 +1940,13 @@
       snapSel("onto:instTimeline", '.panel-view[data-panel-id="ontology"] .inst-timeline');
       snapSel("onto:semantic", '.panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"] .semantic-bands');
       snapSel("onto:foot", '.panel-view[data-panel-id="ontology"] .graph-canvas-foot');
-      snapSel("onto:aside", '.panel-view[data-panel-id="ontology"] [data-onto-grid] aside.wb-col-inspector');
+      snapSel("onto:aside", "#ontoDetailInspector");
       snapSel("scope:tbody", '.panel-view[data-panel-id="scope"] table.cs-table tbody');
       snapSel("scope:policyBadge", "#scopePolicyBadge");
       snapSel("scope:subSel", "#scopeDraftSub");
       snapSel("blast:hopGroup", '.panel-view[data-panel-id="blast-radius"] [role="group"][aria-label="영향 반경 깊이"]');
       snapSel("blast:toolbarBadge", "#blastToolbarBadge");
-      snapSel("blast:tree", '.panel-view[data-panel-id="blast-radius"] .graph-tree');
+      snapSel("blast:tree", "#blastTargetListHost");
       snapSel("blast:svg", '.panel-view[data-panel-id="blast-radius"] svg.graph-canvas-svg');
       snapSel("blast:foot", "#blastCanvasFoot");
       snapSel("blast:aside", '.panel-view[data-panel-id="blast-radius"] aside.wb-col-inspector');

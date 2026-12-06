@@ -6,7 +6,7 @@
                     <p class="card-desc">브라우저 표시 환경과 계정별 응답 선호·브리핑 구독을 분리해 관리합니다.</p>
                   </div>
                   <div class="toolbar-inline">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slGeneralCopyJsonBtn" aria-label="현재 표시 환경설정 JSON 복사">설정 JSON 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slGeneralCopyJsonBtn" data-action-surface="copy" aria-label="현재 표시 환경설정 JSON 복사">설정 JSON 복사</button>
                     <span class="cs-status-inline tone-live" id="slGeneralStatusBadge"><span class="cs-dot"></span>편집 가능</span>
                   </div>
                 </div>
@@ -67,8 +67,8 @@
                   <div class="settings-row" data-sl-item-id="general:workspace-profile">
                     <div><strong>워크스페이스 환경설정 백업 · 가져오기</strong><div class="wb-item-sub">현재 브라우저 표시 환경설정 프로파일을 JSON 파일로 백업하거나 복원합니다.</div></div>
                     <div class="toolbar-inline">
-                      <button type="button" class="cs-btn cs-btn-sm" id="slGeneralExportProfileBtn" aria-label="워크스페이스 환경설정 백업 (.json)">환경설정 백업 (.json)</button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="slGeneralImportProfileBtn" aria-label="워크스페이스 환경설정 가져오기">환경설정 가져오기</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGeneralExportProfileBtn" data-action-surface="download" aria-label="워크스페이스 환경설정 백업 (.json)">환경설정 백업 (.json)</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGeneralImportProfileBtn" data-action-surface="modal" aria-label="워크스페이스 환경설정 가져오기">환경설정 가져오기</button>
                       <input type="file" id="slGeneralImportProfileFile" accept="application/json,.json" hidden aria-label="환경설정 JSON 파일 선택">
                     </div>
                   </div>
@@ -78,8 +78,8 @@
                       <div class="wb-item-sub" id="slStorageDoctorSummary" role="status" aria-live="polite">로컬 스토리지 사용량과 임시 캐시 상태를 점검합니다.</div>
                     </div>
                     <div class="toolbar-inline">
-                      <button type="button" class="cs-btn cs-btn-sm" id="slStorageDoctorScanBtn" aria-label="브라우저 스토리지 진단 실행">스토리지 진단</button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="slStorageDoctorCleanBtn" aria-label="브라우저 임시 캐시 정리">임시 캐시 정리</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slStorageDoctorScanBtn" data-action-surface="none" aria-label="브라우저 스토리지 진단 실행">스토리지 진단</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slStorageDoctorCleanBtn" data-action-surface="none" data-action-risk="write" aria-label="브라우저 임시 캐시 정리">임시 캐시 정리</button>
                     </div>
                   </div>
                   <div class="settings-row" data-sl-item-id="general:locale">
@@ -110,11 +110,11 @@
                   <div class="card-head">
                     <div class="insp-title">운영자 답변 선호 · 일일 브리핑</div>
                     <div class="toolbar-inline">
-                      <button type="button" class="cs-btn cs-btn-sm" id="slGeneralDefaultsBtn">계정 기본값 복원</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGeneralDefaultsBtn" data-action-surface="modal" data-action-risk="write">계정 기본값 복원</button>
                       <span class="sl-inline-confirm" id="slGeneralDefaultsConfirm" hidden>
                         <span>영향 범위: 계정 설정 입력값만 기본값으로 채웁니다. 서버에는 저장하지 않습니다.</span>
-                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slGeneralDefaultsYesBtn">기본값 적용 확인</button>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slGeneralDefaultsNoBtn">취소</button>
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slGeneralDefaultsYesBtn" data-action-surface="none" data-action-risk="write">기본값 적용 확인</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slGeneralDefaultsNoBtn" data-action-surface="none">취소</button>
                       </span>
                       <span class="sl-scope-meta" id="slGeneralAutoSaveState" data-sl-autosave-status aria-live="polite" data-ut-title="계정 범위 자동 저장" data-ut-body="값을 변경하면 저장 버튼 없이 계정 설정 저장소에 자동으로 저장됩니다." data-ut-tone="neutral">계정 동기화 · 자동 저장</span>
                     </div>
@@ -177,8 +177,8 @@
                     <span class="sl-readonly-pill" data-sl-readonly-pill hidden>읽기 전용 모드 · 저장 비활성화됨</span>
                   </div>
                   <div class="toolbar-inline">
-                    <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>계정 설정 저장 요청</button>
+                    <button type="button" class="cs-btn cs-btn-sm" data-sl-reset data-action-surface="none">변경 취소</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save data-action-risk="write">계정 설정 저장 요청</button>
                   </div>
                 </div>
               </div>

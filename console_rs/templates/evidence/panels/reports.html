@@ -9,7 +9,7 @@
         </div>
         <div class="ev-filter-row">
           <span id="evRepCount">보고서 불러오는 중...</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRepSearchClear" data-ut-title="보고서 검색어 초기화" data-ut-body="보고서 라이브러리 검색어 및 필터를 지우고 전체 목록을 표시합니다." data-ut-tone="neutral" hidden>검색 지우기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRepSearchClear" data-action-surface="none" data-ut-title="보고서 검색어 초기화" data-ut-body="보고서 라이브러리 검색어 및 필터를 지우고 전체 목록을 표시합니다." data-ut-tone="neutral" hidden>검색 지우기</button>
         </div>
       </div>
       <div class="wb-list-body" id="evRepList"></div>
@@ -31,7 +31,7 @@
           <p class="wb-center-sub ev-rep-hero-sub" id="evRepSub"></p>
         </div>
         <div class="ev-rep-head-toolbar">
-          <div class="ev-rep-head-controls">
+          <div class="ev-rep-head-controls cs-filter-row">
             <select class="cs-select" id="evRepWindow" aria-label="보고서 기간 선택" style="height:34px;font-size:13px">
               <option value="7d">기간: 최근 7일 (실측)</option>
               <option value="30d">기간: 최근 30일 (실측)</option>
@@ -47,24 +47,23 @@
           </div>
           <div class="ev-rep-head-actions ev-rep-export-bar" role="toolbar" aria-label="운영 보고서 프리뷰 및 내보내기 도구">
             <div class="ev-rep-action-group ev-rep-action-primary">
-              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepPdfDetailed" aria-label="상세 운영 보고서 PDF 다운로드" data-ut-title="상세 운영 보고서 PDF 다운로드" data-ut-body="상세 운영 보고서: 문제 리소스 전체 · 모니터링 자산 분포 · 관측 커버리지 · 15-에이전트 활동 · FDAI 거버넌스 원칙 증명 포함" data-ut-tone="auto">상세 PDF 다운로드</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="evRepPdf" aria-label="요약 운영 보고서 PDF 다운로드" data-ut-title="요약 운영 보고서 PDF 다운로드" data-ut-body="Executive Summary: 핵심 요약 · 4대 영역 · 시각화 차트 · 무결성 확인 코드 · 오늘 날짜 파일명" data-ut-tone="auto">요약 PDF 다운로드</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="evRepPrintPdf" aria-label="보고서 인쇄 및 PDF 저장" data-ut-title="인쇄 · PDF 저장" data-ut-body="문서 위변조 확인 코드(SHA-256)를 계산한 뒤 브라우저 인쇄 대화상자를 열어 텍스트 검색 가능한 PDF로 저장합니다. (읽기 전용)" data-ut-tone="neutral">인쇄 · PDF</button>
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepPdfDetailed" data-action-surface="download" aria-label="상세 운영 보고서 PDF 다운로드" data-ut-title="상세 운영 보고서 PDF 다운로드" data-ut-body="상세 운영 보고서: 문제 리소스 전체 · 모니터링 자산 분포 · 관측 커버리지 · 15-에이전트 활동 · FDAI 거버넌스 원칙 증명 포함" data-ut-tone="auto">상세 PDF 다운로드</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepPdf" data-action-surface="download" aria-label="요약 운영 보고서 PDF 다운로드" data-ut-title="요약 운영 보고서 PDF 다운로드" data-ut-body="Executive Summary: 핵심 요약 · 4대 영역 · 시각화 차트 · 무결성 확인 코드 · 오늘 날짜 파일명" data-ut-tone="auto">요약 PDF 다운로드</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepPrintPdf" data-action-surface="modal" aria-label="보고서 인쇄 및 PDF 저장" data-ut-title="인쇄 · PDF 저장" data-ut-body="문서 위변조 확인 코드(SHA-256)를 계산한 뒤 브라우저 인쇄 대화상자를 열어 텍스트 검색 가능한 PDF로 저장합니다. (읽기 전용)" data-ut-tone="neutral">인쇄 · PDF</button>
             </div>
             <span class="ev-rep-action-divider" aria-hidden="true"></span>
             <div class="ev-rep-action-group ev-rep-action-secondary">
-              <button type="button" class="cs-btn cs-btn-sm" id="evRepFocusToggle" aria-pressed="false" data-ut-title="집중 읽기 모드 전환" data-ut-body="좌측 보고서 목록을 접어 보고서 본문과 차트를 넓게 표시합니다." data-ut-tone="neutral">목록 접기</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="evRepShiftHandover" aria-label="교대 핸드오버 패키지 마크다운 다운로드" data-ut-title="교대 핸드오버 패키지 (.md)" data-ut-body="현재 운영 보고서·진행 장애·승인 대기·무결성 요약을 교대 인수인계용 Markdown 패키지로 즉시 저장합니다. (읽기 전용)" data-ut-tone="neutral">교대 핸드오버 (.md)</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepFocusToggle" data-action-surface="none" aria-pressed="false" data-ut-title="집중 읽기 모드 전환" data-ut-body="좌측 보고서 목록을 접어 보고서 본문과 차트를 넓게 표시합니다." data-ut-tone="neutral">목록 접기</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepShiftHandover" data-action-surface="download" aria-label="교대 핸드오버 패키지 마크다운 다운로드" data-ut-title="교대 핸드오버 패키지 (.md)" data-ut-body="현재 운영 보고서·진행 장애·승인 대기·무결성 요약을 교대 인수인계용 Markdown 패키지로 즉시 저장합니다. (읽기 전용)" data-ut-tone="neutral">교대 핸드오버 (.md)</button>
               <div class="cs-action-menu" id="evRepExportMenu">
-                <button type="button" class="cs-btn cs-btn-sm" id="evRepExportMenuBtn" aria-label="보고서 JSON · Markdown 내보내기 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evRepExportMenuPop" data-ut-title="JSON · Markdown 내보내기 및 링크 복사" data-ut-body="JSON·Markdown 파일 저장 또는 문서 확인 코드(SHA-256)·고유 링크를 복사합니다. (읽기 전용)" data-ut-tone="neutral">JSON · MD ▾</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="evRepExportMenuBtn" data-action-surface="menu" aria-label="보고서 JSON · Markdown 내보내기 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evRepExportMenuPop" data-ut-title="JSON · Markdown 내보내기 및 링크 복사" data-ut-body="JSON·Markdown 파일 저장 또는 문서 확인 코드(SHA-256)·고유 링크를 복사합니다. (읽기 전용)" data-ut-tone="neutral">JSON · MD</button>
                 <div class="cs-action-menu-pop" id="evRepExportMenuPop" role="menu" aria-label="보고서 내보내기 옵션" hidden>
-                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepJson">JSON 파일 내보내기</button>
-                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepMd">Markdown 내보내기</button>
-                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyMetaJson">보고서 메타데이터 JSON 복사</button>
-                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepScratchpad">메모장에 스냅샷 추가</button>
-                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepAddChecklist">보고서 검토 체크리스트 추가</button>
-                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyHash">문서 확인 코드(SHA-256) 복사</button>
-                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyLink">보고서 고유 링크 복사</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepJson" data-action-surface="download">JSON 파일 내보내기</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepMd" data-action-surface="download">Markdown 내보내기</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyMetaJson" data-action-surface="copy">보고서 메타데이터 JSON 복사</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepAddChecklist" data-action-surface="none">보고서 검토 체크리스트 추가</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyHash" data-action-surface="copy">문서 확인 코드(SHA-256) 복사</button>
+                  <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyLink" data-action-surface="copy">보고서 고유 링크 복사</button>
                 </div>
               </div>
             </div>
@@ -172,11 +171,11 @@
         <div class="cs-subpanel" id="evRepCrossLinks" role="region" aria-label="관련 화면 바로가기">
           <div class="insp-title">관련 화면 바로가기 · 상세 확인</div>
           <div class="ev-cross-links-row">
-            <button type="button" class="cs-btn cs-btn-sm" id="evRepToAudit" data-ut-title="운영 이력에서 자세히 보기" data-ut-body="보고서 집계 출처인 변경 불가 운영 이력 화면으로 이동합니다. (읽기 전용)" data-ut-tone="auto">운영 이력에서 확인 →</button>
-            <a class="cs-btn cs-btn-sm" href="/operations/hil-queue" data-ut-title="승인 대기함 이동" data-ut-body="보고서에 포함된 담당자 승인 대기 요청 목록으로 이동합니다." data-ut-tone="human">승인 대기함 →</a>
-            <a class="cs-btn cs-btn-sm" href="/operations/incidents" data-ut-title="장애 대응 현황 이동" data-ut-body="진행 중 및 최근 장애 대응 화면으로 이동합니다." data-ut-tone="sre">장애 대응 현황 →</a>
-            <a class="cs-btn cs-btn-sm" href="/governance/ontology" data-ut-title="자산 관계도 이동" data-ut-body="연결된 클라우드 자산과 의존성 관계도를 조회합니다. (읽기 전용)" data-ut-tone="neutral">자산 관계도 →</a>
-            <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-ut-title="AI에게 보고서 핵심 질문" data-ut-body="선택한 운영 보고서의 기간·범위·핵심 리스크 질문을 AI 채팅 입력창에 자동으로 채웁니다." data-ut-tone="auto">AI에게 보고서 핵심 질문하기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="evRepToAudit" data-action-surface="navigate" data-ut-title="운영 이력에서 자세히 보기" data-ut-body="보고서 집계 출처인 변경 불가 운영 이력 화면으로 이동합니다. (읽기 전용)" data-ut-tone="auto">운영 이력에서 확인</button>
+            <a class="cs-btn cs-btn-sm" href="/operations/hil-queue" data-action-surface="navigate" data-ut-title="승인 대기함 이동" data-ut-body="보고서에 포함된 담당자 승인 대기 요청 목록으로 이동합니다." data-ut-tone="human">승인 대기함</a>
+            <a class="cs-btn cs-btn-sm" href="/operations/incidents" data-action-surface="navigate" data-ut-title="장애 대응 현황 이동" data-ut-body="진행 중 및 최근 장애 대응 화면으로 이동합니다." data-ut-tone="sre">장애 대응 현황</a>
+            <a class="cs-btn cs-btn-sm" href="/governance/ontology" data-action-surface="navigate" data-ut-title="자산 관계도 이동" data-ut-body="연결된 클라우드 자산과 의존성 관계도를 조회합니다. (읽기 전용)" data-ut-tone="neutral">자산 관계도</a>
+            <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat" data-ut-title="AI에게 보고서 핵심 질문" data-ut-body="선택한 운영 보고서의 기간·범위·핵심 리스크 질문을 AI 채팅 입력창에 자동으로 채웁니다." data-ut-tone="auto">AI에게 보고서 핵심 질문하기</button>
           </div>
         </div>
 

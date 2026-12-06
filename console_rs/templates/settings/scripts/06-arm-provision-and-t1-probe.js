@@ -12,13 +12,46 @@
   let activeJobPollTimer = null;
   let activeJobId = null;
   let lastT1ProbeData = null;
-  let t1SortKey = "ttft";
+  let t1SortKey = "priority";
   let t1SortDir = "asc";
+
+  function formatPolicyReason(raw) {
+    const r = String(raw || "").replace(/^policy:/, "");
+    switch (r) {
+      case "primary_slo_ok":
+        return t("1순위 고정 (기준 충족)", "Primary pinned (within SLO)");
+      case "hysteresis_hold":
+        return t("대체 유지 (안정화 대기)", "Fallback held (stabilizing)");
+      case "hysteresis_recovered":
+        return t("1순위 복귀", "Recovered to primary");
+      case "http_429":
+        return t("자동 전환 (호출량 제한 429)", "Auto-switched (HTTP 429)");
+      case "passive_circuit_open":
+        return t("자동 전환 (연속 오류 차단)", "Auto-switched (circuit open)");
+      case "slo_breach":
+        return t("자동 전환 (응답시간 초과)", "Auto-switched (latency exceeded)");
+      case "probe_failure":
+        return t("자동 전환 (응답 점검 실패)", "Auto-switched (probe failed)");
+      case "priority_fallback":
+        return t("다음 순위 대체 활성", "Next priority active");
+      case "degraded_fallback":
+        return t("임시 대체 활성", "Degraded fallback");
+      case "all_candidates_unavailable":
+        return t("사용 가능 모델 없음", "No candidate available");
+      default:
+        return t("기준 우선순위 활성", "Priority active");
+    }
+  }
 
   function sortT1Candidates(list) {
     const arr = Array.isArray(list) ? list.slice() : [];
     const dir = t1SortDir === "desc" ? -1 : 1;
     arr.sort((a, b) => {
+      if (t1SortKey === "priority") {
+        const av = a.priority_rank != null ? Number(a.priority_rank) : Number.POSITIVE_INFINITY;
+        const bv = b.priority_rank != null ? Number(b.priority_rank) : Number.POSITIVE_INFINITY;
+        return (av - bv) * dir;
+      }
       if (t1SortKey === "deployment") {
         return String(a.deployment || "").localeCompare(String(b.deployment || "")) * dir;
       }
@@ -146,12 +179,71 @@
     return { ok: resp.ok, status: resp.status, data };
   }
 
-  // ---- 1. T1 Periodic Latency / TTFT Auto-Routing ----
+  // ---- 1. T1 Priority & Periodic Latency Auto-Routing ----
+  function renderT1Transitions(list) {
+    const details = document.getElementById("slT1TransitionsDetails");
+    const summary = document.getElementById("slT1TransitionsSummary");
+    const tbody = document.getElementById("slT1TransitionsTbody");
+    if (!details || !tbody) return;
+    const rows = Array.isArray(list) ? list.slice().reverse().slice(0, 10) : [];
+    if (rows.length === 0) {
+      details.hidden = true;
+      return;
+    }
+    details.hidden = false;
+    if (summary) {
+      summary.textContent = t(
+        `최근 자동 모델 전환 이력 (${rows.length}건)`,
+        `Recent auto-switch history (${rows.length})`
+      );
+    }
+    tbody.textContent = "";
+    rows.forEach((trItem) => {
+      const tr = document.createElement("tr");
+      const tdTime = document.createElement("td");
+      tdTime.className = "cell-muted";
+      tdTime.textContent = trItem.timestamp_epoch_secs ? formatTzClock(trItem.timestamp_epoch_secs * 1000) : "-";
+
+      const tdFlow = document.createElement("td");
+      tdFlow.className = "cell-strong";
+      tdFlow.textContent = `${trItem.from_deployment || "-"} → ${trItem.to_deployment || t("없음", "None")}`;
+
+      const tdReason = document.createElement("td");
+      tdReason.textContent = formatPolicyReason(trItem.reason);
+
+      const tdLat = document.createElement("td");
+      tdLat.className = "cell-num";
+      tdLat.textContent = trItem.p50_ms != null ? `${trItem.p50_ms} ms` : "-";
+
+      tr.append(tdTime, tdFlow, tdReason, tdLat);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function moveT1Priority(deployment, delta) {
+    const rawList = Array.isArray(lastT1ProbeData?.routing?.candidates)
+      ? lastT1ProbeData.routing.candidates.slice()
+      : [];
+    rawList.sort((a, b) => Number(a.priority_rank || 999) - Number(b.priority_rank || 999));
+    const order = rawList.map((c) => c.deployment).filter(Boolean);
+    const idx = order.indexOf(deployment);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= order.length) return;
+    const tmp = order[idx];
+    order[idx] = order[target];
+    order[target] = tmp;
+    saveT1ProbeConfig({ priority_order: order });
+  }
+
   function renderT1ProbeState(payload) {
-    const cfg = payload?.config || null;
+    const cfg = payload?.config || lastT1ProbeData?.config || null;
     const routing = payload?.routing || null;
+    const transitions = Array.isArray(payload?.transitions)
+      ? payload.transitions
+      : (Array.isArray(routing?.recent_transitions) ? routing.recent_transitions : []);
     const sw = document.getElementById("slT1ProbeEnabledSwitch");
     const ivSel = document.getElementById("slT1ProbeInterval");
+    const latSel = document.getElementById("slT1MaxLatencySelect");
     const chip = document.getElementById("slT1SelectedChip");
     const summaryEl = document.getElementById("slT1ProbeSummary");
     const tbody = document.getElementById("slT1LatencyTbody");
@@ -165,51 +257,111 @@
         ivSel.value = val;
       }
     }
+    if (cfg && latSel && cfg.max_total_p50_ms) {
+      const val = String(cfg.max_total_p50_ms);
+      if (Array.from(latSel.options).some((o) => o.value === val)) {
+        latSel.value = val;
+      }
+    }
 
     if (routing && routing.selected_deployment) {
       const p50Txt = routing.selected_p50_ms != null ? ` (${routing.selected_p50_ms}ms)` : "";
+      const reasonLabel = formatPolicyReason(routing.selection_reason);
+      const isPrimary = String(routing.selection_reason || "").includes("primary_slo_ok")
+        || String(routing.selection_reason || "").includes("hysteresis_recovered")
+        || routing.selection_reason === "latency";
       setStatusChip(
         chip,
-        routing.selection_reason === "latency" ? "tone-live" : "tone-neutral",
+        isPrimary ? "tone-live" : "tone-human",
         t(
-          `자동 선택: ${routing.selected_deployment}${p50Txt}`,
-          `Auto-selected: ${routing.selected_deployment}${p50Txt}`
+          `활성: ${routing.selected_deployment}${p50Txt}`,
+          `Active: ${routing.selected_deployment}${p50Txt}`
         )
       );
       if (summaryEl) {
         const ttftTxt = routing.selected_ttft_p50_ms != null ? ` · TTFT p50 ${routing.selected_ttft_p50_ms}ms` : "";
         summaryEl.textContent = t(
-          `현재 채팅 자동 선택 모델: ${routing.selected_deployment}${p50Txt}${ttftTxt} · 후보 ${(routing.candidates || []).length}개 (최근 8회 슬라이딩 윈도우)`,
-          `Active chat auto-pick: ${routing.selected_deployment}${p50Txt}${ttftTxt} · ${(routing.candidates || []).length} candidates (8-sample sliding window)`
+          `현재 활성 T1 모델: ${routing.selected_deployment}${p50Txt}${ttftTxt} · ${reasonLabel} · 배포된 후보 ${(routing.candidates || []).length}개`,
+          `Active T1 model: ${routing.selected_deployment}${p50Txt}${ttftTxt} · ${reasonLabel} · ${(routing.candidates || []).length} deployed candidates`
         );
       }
     } else if (chip) {
-      const candCnt = Number(payload?.candidate_count || 0);
+      const candCnt = Number(payload?.candidate_count || (routing?.candidates || []).length || 0);
       setStatusChip(
         chip,
-        "tone-neutral",
-        candCnt > 0
-          ? t(`후보 ${candCnt}개 · 측정 대기`, `${candCnt} candidates · Unmeasured`)
-          : t("자동 선택: 미측정", "Auto-pick: Unmeasured")
+        routing?.selection_reason === "policy:all_candidates_unavailable" ? "tone-alert" : "tone-neutral",
+        routing?.selection_reason === "policy:all_candidates_unavailable"
+          ? t("사용 가능 모델 없음", "No model available")
+          : candCnt > 0
+            ? t(`후보 ${candCnt}개 · 측정 대기`, `${candCnt} candidates · Unmeasured`)
+            : t("자동 선택: 미측정", "Auto-pick: Unmeasured")
       );
     }
 
+    renderT1Transitions(transitions);
+
+    const rawCandidates = Array.isArray(routing?.candidates) ? routing.candidates : [];
+    const maxLatMs = Number(cfg?.max_total_p50_ms || 2500);
+    const fmtDurShort = (ms) => {
+      if (ms == null) return "-";
+      const n = Number(ms);
+      if (n >= 1000) return `${(n / 1000).toFixed(2)}s`;
+      return `${Math.round(n)}ms`;
+    };
+
+    // Update refined 3-column metric strip
+    const mActiveModel = document.getElementById("slT1MetricActiveModel");
+    const mActiveReason = document.getElementById("slT1MetricActiveReason");
+    const mLatency = document.getElementById("slT1MetricLatency");
+    const mTtft = document.getElementById("slT1MetricTtft");
+    const mPool = document.getElementById("slT1MetricPool");
+    if (mActiveModel) {
+      mActiveModel.textContent = routing?.selected_deployment || t("미측정", "Unmeasured");
+    }
+    if (mActiveReason) {
+      mActiveReason.textContent = routing?.selected_deployment
+        ? formatPolicyReason(routing.selection_reason)
+        : t("측정 대기", "Awaiting probe");
+    }
+    if (mLatency) {
+      const selDur = routing?.selected_p50_ms != null ? fmtDurShort(routing.selected_p50_ms) : "-";
+      mLatency.textContent = `${selDur} / ${(maxLatMs / 1000).toFixed(1)}s`;
+    }
+    if (mTtft) {
+      if (routing?.selected_ttft_p50_ms != null && routing?.selected_p50_ms != null) {
+        const headroom = Math.max(0, Math.round((1 - Number(routing.selected_p50_ms) / maxLatMs) * 100));
+        mTtft.textContent = t(
+          `TTFT ${fmtDurShort(routing.selected_ttft_p50_ms)} · 기준 여유 ${headroom}%`,
+          `TTFT ${fmtDurShort(routing.selected_ttft_p50_ms)} · ${headroom}% headroom`
+        );
+      } else {
+        mTtft.textContent = t("TTFT 측정 대기", "TTFT unmeasured");
+      }
+    }
+    if (mPool) {
+      const healthyCnt = rawCandidates.filter(
+        (c) => c.status !== "unhealthy" && Number(c.circuit_open_remaining_secs || 0) === 0
+      ).length;
+      mPool.textContent = rawCandidates.length > 0
+        ? t(`${healthyCnt} / ${rawCandidates.length} 정상`, `${healthyCnt} / ${rawCandidates.length} healthy`)
+        : t("0개", "0");
+    }
+
     if (!tbody) return;
-    lastT1ProbeData = { config: cfg, routing };
+    lastT1ProbeData = { config: cfg, routing, transitions };
     syncModelsRoutingChips(routing);
     tbody.textContent = "";
-    const rawCandidates = Array.isArray(routing?.candidates) ? routing.candidates : [];
     const candidates = sortT1Candidates(rawCandidates);
     const fb = document.getElementById("slT1ProbeFeedback");
     if (fb) {
       if (candidates.length === 0) {
-        fb.textContent = t("열 제목을 클릭하면 T1 속도 측정 결과를 정렬할 수 있습니다.", "Click column headers to sort T1 latency results.");
+        fb.textContent = t("배포된 T1 경량 모델이 없습니다. 아래에서 경량 모델을 배포한 뒤 확인하세요.", "No deployed T1 lightweight models found.");
       } else {
-        const dirKo = t1SortDir === "asc" ? "오름차순" : "내림차순";
-        const dirEn = t1SortDir === "asc" ? "asc" : "desc";
+        const sortNamesKo = { priority: "우선순위 순", deployment: "배포명 순", ttft: "TTFT 순", total: "총 지연 순", samples: "표본 순" };
+        const sortNamesEn = { priority: "by priority", deployment: "by name", ttft: "by TTFT", total: "by total latency", samples: "by samples" };
         fb.textContent = t(
-          `T1 후보 ${candidates.length}건 · 정렬: ${t1SortKey} (${dirKo})`,
-          `${candidates.length} T1 candidates · sorted by ${t1SortKey} (${dirEn})`
+          `배포된 T1 모델 ${candidates.length}개 · ${sortNamesKo[t1SortKey] || "우선순위 순"}`,
+          `${candidates.length} deployed T1 models · ${sortNamesEn[t1SortKey] || "by priority"}`
         );
       }
     }
@@ -221,72 +373,174 @@
       td.colSpan = 6;
       td.className = "wb-item-sub";
       td.textContent = t(
-        "속도 측정 기록이 아직 없습니다. 상단의 '지금 전체 T1 속도 측정'을 눌러 배포된 nano · mini 모델의 실측 속도를 비교하세요.",
-        "No latency measurements yet. Click 'Measure All T1 Speeds Now' to benchmark deployed nano & mini models."
+        "배포된 T1 경량 모델이 없습니다. 아래 카탈로그에서 경량 모델을 배포한 뒤 '지금 속도 점검'을 실행하세요.",
+        "No deployed T1 lightweight models yet. Provision lightweight models below and run a speed check."
       );
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
     }
 
+    const createChevronSvg = (dir) => {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("width", "12");
+      svg.setAttribute("height", "12");
+      svg.setAttribute("viewBox", "0 0 12 12");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("aria-hidden", "true");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", dir === "up" ? "M3 7.5L6 4.5L9 7.5" : "M3 4.5L6 7.5L9 4.5");
+      path.setAttribute("stroke", "currentColor");
+      path.setAttribute("stroke-width", "1.5");
+      path.setAttribute("stroke-linecap", "round");
+      path.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(path);
+      return svg;
+    };
+
+    const totalCount = rawCandidates.length;
     candidates.forEach((c) => {
       const tr = document.createElement("tr");
+      if (c.selected) {
+        tr.className = "cs-table-row-active";
+      }
+      const rank = c.priority_rank != null ? Number(c.priority_rank) : null;
+
+      const tdRank = document.createElement("td");
+      const stepper = document.createElement("span");
+      stepper.className = "cs-rank-stepper";
+      const badge = document.createElement("span");
+      badge.className = `cs-rank-badge${rank === 1 ? " is-primary" : ""}`;
+      badge.textContent = rank != null ? String(rank) : "-";
+      const btnGroup = document.createElement("span");
+      btnGroup.className = "cs-rank-btns";
+
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "cs-rank-btn";
+      upBtn.disabled = !rank || rank <= 1;
+      upBtn.setAttribute("data-rank-move", "up");
+      upBtn.setAttribute("aria-label", t(`${c.deployment} 우선순위 올리기`, `Move ${c.deployment} up`));
+      upBtn.appendChild(createChevronSvg("up"));
+      upBtn.addEventListener("click", () => moveT1Priority(c.deployment, -1));
+
+      const dnBtn = document.createElement("button");
+      dnBtn.type = "button";
+      dnBtn.className = "cs-rank-btn";
+      dnBtn.disabled = !rank || rank >= totalCount;
+      dnBtn.setAttribute("data-rank-move", "down");
+      dnBtn.setAttribute("aria-label", t(`${c.deployment} 우선순위 내리기`, `Move ${c.deployment} down`));
+      dnBtn.appendChild(createChevronSvg("down"));
+      dnBtn.addEventListener("click", () => moveT1Priority(c.deployment, 1));
+
+      btnGroup.append(upBtn, dnBtn);
+      stepper.append(badge, btnGroup);
+      tdRank.appendChild(stepper);
+
       const tdDep = document.createElement("td");
-      tdDep.className = "cell-strong";
-      tdDep.textContent = c.deployment || "-";
+      const modelCell = document.createElement("div");
+      modelCell.className = "sl-t1-model-cell";
+      const modelHead = document.createElement("div");
+      modelHead.className = "sl-t1-model-head";
+      const depMain = document.createElement("span");
+      depMain.className = "sl-t1-model-name";
+      depMain.textContent = c.deployment || "-";
+      modelHead.appendChild(depMain);
+      if (c.selected) {
+        const pill = document.createElement("span");
+        pill.className = "sl-t1-active-pill";
+        pill.textContent = t("활성", "Active");
+        modelHead.appendChild(pill);
+      }
+      const depSub = document.createElement("div");
+      depSub.className = "sl-t1-model-sub";
+      depSub.textContent = `${c.family || "-"} · ${String(c.sub_class || "mini").toUpperCase()}`;
+      modelCell.append(modelHead, depSub);
+      tdDep.appendChild(modelCell);
 
-      const tdFam = document.createElement("td");
-      tdFam.className = "cell-muted";
-      tdFam.textContent = `${c.family || "-"} · ${String(c.sub_class || "mini").toUpperCase()}`;
-
-      const fmtDur = (ms) => {
-        if (typeof window.fdaiFormatDurationMs === "function") {
-          return window.fdaiFormatDurationMs(ms);
-        }
-        return `${ms} ms`;
-      };
       const tdTtft = document.createElement("td");
-      tdTtft.className = "cell-num";
-      tdTtft.textContent = c.ttft_p50_ms != null ? fmtDur(c.ttft_p50_ms) : t("미측정", "N/A");
+      tdTtft.className = "col-num";
+      tdTtft.textContent = c.ttft_p50_ms != null ? fmtDurShort(c.ttft_p50_ms) : t("미측정", "N/A");
 
       const tdTot = document.createElement("td");
-      tdTot.className = "cell-num";
-      tdTot.textContent =
-        c.total_p50_ms != null
-          ? `${fmtDur(c.total_p50_ms)} / ${fmtDur(c.total_p95_ms ?? c.total_p50_ms)}`
-          : t("미측정", "N/A");
+      tdTot.className = "col-num";
+      const meter = document.createElement("span");
+      meter.className = "cs-lat-meter";
+      const valSpan = document.createElement("span");
+      valSpan.className = "cs-lat-val";
+      if (c.total_p50_ms != null) {
+        valSpan.appendChild(document.createTextNode(fmtDurShort(c.total_p50_ms)));
+        if (c.total_p95_ms != null && Math.abs(Number(c.total_p95_ms) - Number(c.total_p50_ms)) >= 50) {
+          const p95Sub = document.createElement("span");
+          p95Sub.className = "cs-lat-sub";
+          p95Sub.textContent = ` / ${fmtDurShort(c.total_p95_ms)}`;
+          valSpan.appendChild(p95Sub);
+        }
+      } else {
+        valSpan.textContent = t("미측정", "N/A");
+      }
+      const track = document.createElement("span");
+      track.className = "cs-lat-track";
+      const fill = document.createElement("span");
+      const ratio = c.total_p50_ms != null ? Math.min(100, Math.max(6, Math.round((Number(c.total_p50_ms) / maxLatMs) * 100))) : 0;
+      const fillTone = c.total_p50_ms == null
+        ? " is-muted"
+        : Number(c.total_p50_ms) > maxLatMs
+          ? " is-over"
+          : Number(c.total_p50_ms) > maxLatMs * 0.75
+            ? " is-warn"
+            : "";
+      fill.className = `cs-lat-fill${fillTone}`;
+      fill.style.width = `${ratio}%`;
+      track.appendChild(fill);
+      meter.append(valSpan, track);
+      tdTot.appendChild(meter);
 
       const fmtNum = (n) => (typeof window.fdaiFormatNumber === "function" ? window.fdaiFormatNumber(n) : Number(n || 0).toLocaleString());
       const tdSamples = document.createElement("td");
-      tdSamples.className = "cell-num";
-      tdSamples.textContent = `${fmtNum(c.samples || 0)} / ${fmtNum(8)}`;
+      tdSamples.className = "col-num";
+      tdSamples.textContent = `${fmtNum(c.samples || 0)}/${fmtNum(8)}`;
 
       const tdStatus = document.createElement("td");
       const st = document.createElement("span");
-      if (c.selected) {
-        st.className = "cs-status-inline tone-live";
+      const circuitRem = Number(c.circuit_open_remaining_secs || 0);
+      if (circuitRem > 0) {
+        st.className = "cs-status-inline tone-alert";
         const d = document.createElement("span");
         d.className = "cs-dot";
-        st.append(d, document.createTextNode(t("자동 선택됨 (최속)", "Auto-selected (Fastest)")));
+        st.append(d, document.createTextNode(t(`일시 차단 (${circuitRem}초)`, `Blocked (${circuitRem}s)`)));
+      } else if (c.selected) {
+        const isFirst = rank === 1;
+        st.className = `cs-status-inline ${isFirst ? "tone-live" : "tone-human"}`;
+        const d = document.createElement("span");
+        d.className = "cs-dot";
+        st.append(
+          d,
+          document.createTextNode(
+            isFirst
+              ? t("1순위 고정", "Primary pinned")
+              : formatPolicyReason(routing?.selection_reason)
+          )
+        );
       } else if (c.status === "unhealthy") {
         st.className = "cs-status-inline tone-alert";
         const d = document.createElement("span");
         d.className = "cs-dot";
-        st.append(d, document.createTextNode(t(`제외됨 (${c.last_error || "오류"})`, `Excluded (${c.last_error || "error"})`)));
+        st.append(d, document.createTextNode(t(`제외 (${c.last_error || "오류"})`, `Excluded (${c.last_error || "error"})`)));
       } else if (c.status === "measured") {
         st.className = "cs-status-inline tone-neutral";
         const d = document.createElement("span");
         d.className = "cs-dot";
-        st.append(d, document.createTextNode(t("정상 대기", "Healthy standby")));
+        st.append(d, document.createTextNode(t("정상 대기", "Standby")));
       } else {
         st.className = "cs-status-inline tone-neutral";
         const d = document.createElement("span");
         d.className = "cs-dot";
-        st.append(d, document.createTextNode(c.status === "stale" ? t("오래된 표본", "Stale") : t("미측정", "Unmeasured")));
+        st.append(d, document.createTextNode(c.status === "stale" ? t("오래된 표본", "Stale") : t("대기", "Standby")));
       }
       tdStatus.appendChild(st);
 
-      tr.append(tdDep, tdFam, tdTtft, tdTot, tdSamples, tdStatus);
+      tr.append(tdRank, tdDep, tdTtft, tdTot, tdSamples, tdStatus);
       tbody.appendChild(tr);
     });
 
@@ -330,15 +584,30 @@
     }
     const res = await apiJson("/api/v4/settings/models/t1-probe", "PATCH", patch);
     if (res.ok && res.data) {
-      const sw = document.getElementById("slT1ProbeEnabledSwitch");
-      if (sw && res.data.config) {
-        sw.setAttribute("aria-checked", res.data.config.enabled ? "true" : "false");
+      if (res.data.routing) {
+        renderT1ProbeState(res.data);
+      } else {
+        const sw = document.getElementById("slT1ProbeEnabledSwitch");
+        if (sw && res.data.config) {
+          sw.setAttribute("aria-checked", res.data.config.enabled ? "true" : "false");
+        }
       }
-      showToast(
-        res.data.config?.enabled
-          ? t(`주기적 T1 속도 측정을 활성화했습니다 (${res.data.config.interval_seconds}초 주기).`, `Periodic T1 probe enabled (${res.data.config.interval_seconds}s).`)
-          : t("주기적 T1 속도 측정을 비활성화했습니다.", "Periodic T1 probe disabled.")
-      );
+      if (patch.priority_order) {
+        showToast(t("T1 모델 우선순위를 저장했습니다.", "Saved T1 model priority order."));
+      } else if (patch.max_total_p50_ms) {
+        showToast(
+          t(
+            `자동 전환 응답시간 기준을 ${(patch.max_total_p50_ms / 1000).toFixed(1)}초로 저장했습니다.`,
+            `Saved auto-switch latency threshold (${(patch.max_total_p50_ms / 1000).toFixed(1)}s).`
+          )
+        );
+      } else {
+        showToast(
+          res.data.config?.enabled
+            ? t(`주기적 T1 속도 측정을 활성화했습니다 (${res.data.config.interval_seconds}초 주기).`, `Periodic T1 probe enabled (${res.data.config.interval_seconds}s).`)
+            : t("주기적 T1 속도 측정을 비활성화했습니다.", "Periodic T1 probe disabled.")
+        );
+      }
     } else {
       showToast(res.data?.message || t("T1 프로브 설정 저장 실패", "Failed to save T1 probe config"));
     }
@@ -478,6 +747,9 @@
       } else if (m.status === "provisionable") {
         chip.className = "cs-status-inline tone-human";
         chip.append(dot, document.createTextNode(t("생성 가능", "Provisionable")));
+      } else if (m.status === "inference-expiring") {
+        chip.className = "cs-status-inline tone-neutral";
+        chip.append(dot, document.createTextNode(t("추론 만료 임박", "Inference Expiring")));
       } else if (m.status === "account-kind-mismatch") {
         chip.className = "cs-status-inline tone-neutral";
         chip.append(dot, document.createTextNode(t("AIServices 계정 필요", "Needs AIServices")));
@@ -494,6 +766,7 @@
         btn.className = "cs-btn cs-btn-sm";
         btn.textContent = t("단건 계획", "Plan");
         btn.setAttribute("data-arm-plan-family", `${m.publisher}:${m.family}`);
+        btn.setAttribute("data-action-surface", "modal");
         tdAct.appendChild(btn);
       } else {
         tdAct.className = "cell-muted";
@@ -699,7 +972,14 @@
   function bindEvents() {
     const t1Sw = document.getElementById("slT1ProbeEnabledSwitch");
     const t1Iv = document.getElementById("slT1ProbeInterval");
+    const t1LatSel = document.getElementById("slT1MaxLatencySelect");
     const t1RunBtn = document.getElementById("slT1ProbeRunNowBtn");
+
+    t1LatSel?.addEventListener("change", () => {
+      saveT1ProbeConfig({
+        max_total_p50_ms: Number(t1LatSel.value || 2500)
+      });
+    });
 
     t1Sw?.addEventListener("click", () => {
       const next = t1Sw.getAttribute("aria-checked") !== "true";

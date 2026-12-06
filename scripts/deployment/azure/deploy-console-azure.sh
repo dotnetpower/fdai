@@ -48,6 +48,9 @@ AKS_VM_SIZE=""
 AKS_SERVICE_TYPE="ClusterIP"
 K8S_NAMESPACE="fdai"
 IMAGE_TAG="latest"
+EDITION="lite-observe-alert"
+DEFAULT_LANG="en"
+STENCIL_PROFILE=""
 SKIP_BUILD=0
 DRY_RUN=0
 
@@ -141,6 +144,9 @@ while [[ $# -gt 0 ]]; do
     --aks-service-type) AKS_SERVICE_TYPE="$2"; shift 2 ;;
     --k8s-namespace) K8S_NAMESPACE="$2"; shift 2 ;;
     --image-tag) IMAGE_TAG="$2"; shift 2 ;;
+    --edition) EDITION="$2"; shift 2 ;;
+    --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
+    --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
@@ -195,6 +201,20 @@ fi
 validate_positive_int "--aks-node-count" "$AKS_NODE_COUNT"
 validate_k8s_namespace "$K8S_NAMESPACE"
 validate_safe_slug "--image-tag" "$IMAGE_TAG"
+validate_safe_slug "--edition" "$EDITION"
+case "$DEFAULT_LANG" in
+  en|ko) ;;
+  *)
+    echo "ERROR: --default-lang must be 'en' or 'ko', got '${DEFAULT_LANG}'" >&2
+    exit 2
+    ;;
+esac
+if [[ -n "$STENCIL_PROFILE" ]]; then
+  if [[ -L "$STENCIL_PROFILE" || ! -f "$STENCIL_PROFILE" ]]; then
+    echo "ERROR: --stencil-profile must be a regular file: '${STENCIL_PROFILE}'" >&2
+    exit 2
+  fi
+fi
 
 if [[ "$RUNTIME" == "aks" ]]; then
   DB_PROFILE_LABEL="$( [[ "$DATABASE_MODE" == "managed" ]] && echo "postgres-flex" || echo "postgres-aks" )"
@@ -211,6 +231,8 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "  region           : ${REGION_DISPLAY}"
   echo "  resource_group   : ${RG_DISPLAY}"
   echo "  image_tag        : ${IMAGE_TAG} (skip_build=${SKIP_BUILD})"
+  echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
+  [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
   if [[ "$RUNTIME" == "aca" ]]; then
     echo "  compute_topology : ACA Environment + ca-fdai-core (internal:8014) + ca-fdai-operator (internal:8010) + ca-fdai-console-v4 (external:5290 + Easy Auth v2)"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then

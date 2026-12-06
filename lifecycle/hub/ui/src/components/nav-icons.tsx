@@ -38,3 +38,12 @@ export function EnrollmentsIcon(): JSX.Element {
     </svg>
   );
 }
+
+export function CatalogIcon(): JSX.Element {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M12 3 L19 6.5 V12 C19 16.5 16 19.6 12 21 C8 19.6 5 16.5 5 12 V6.5 L12 3 Z" />
+      <path d="M9.5 12 L11.3 13.8 L15 10" />
+    </svg>
+  );
+}

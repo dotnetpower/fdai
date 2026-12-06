@@ -1,5 +1,6 @@
 pub mod migrated;
 pub mod hub_bootstrap;
+pub mod hub_bootstrap_exec;
 pub mod hub_catalog;
 pub mod hub_routes;
 pub mod hub_state;

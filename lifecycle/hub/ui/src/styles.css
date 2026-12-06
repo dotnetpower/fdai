@@ -1,7 +1,8 @@
 @import url("../../../../ui/calm-slate-tokens.css");
 @import url("../../../../ui/calm-slate-primitives.css");
 
-/* Lifecycle Hub operator UI composition. Read-only; see lifecycle/hub/README.md. */
+/* Lifecycle Hub operator UI composition; see lifecycle/hub/README.md. State colors, focus,
+ * content widths, and the app shell layout live in hub-shell.css, which loads after this file. */
 :root {
   --lc-bg: #fafafa;
   --lc-chrome: #ffffff;
@@ -12,6 +13,9 @@
   --lc-accent: #0f766e;
   --lc-accent-dark: #0f5f59;
   --lc-accent-tint: rgba(15, 118, 110, 0.08);
+  --lc-primary-bg: #0f766e;
+  --lc-primary-bg-hover: #0f5f59;
+  --lc-primary-text: #ffffff;
   --lc-shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
   --lc-shadow-sm: 0 1px 3px rgba(17, 24, 39, 0.04), 0 4px 12px rgba(17, 24, 39, 0.035);
   --lc-focus-ring: rgba(15, 118, 110, 0.22);
@@ -23,29 +27,38 @@
   --cs-text-soft: #4b5563;
   --cs-radius-sm: 6px;
   --cs-font: "Segoe UI Variable Text", "Segoe UI", "Noto Sans KR", "Malgun Gothic", sans-serif;
-  --cs-font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Korean faces follow the generic family so Hangul inside an identifier keeps the UI face. */
+  --cs-font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, SFMono-Regular, Menlo,
+    monospace, "Noto Sans KR", "Malgun Gothic";
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --lc-bg: #111418;
-  --lc-chrome: #181c22;
-  --lc-select-border: #2a313c;
-  --lc-row-sel: #20252d;
-  --lc-rule: #232932;
-  --lc-control-border: #363f4d;
-  --lc-accent: #2dd4bf;
-  --lc-accent-dark: #5eead4;
-  --lc-accent-tint: rgba(45, 212, 191, 0.11);
-  --lc-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
-  --lc-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
-  --lc-focus-ring: rgba(45, 212, 191, 0.28);
-  --lc-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%23a1aab6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --cs-card: #181c22;
-  --cs-shade: #20252d;
-  --cs-hairline: #2a313c;
-  --cs-text: #f1f3f5;
-  --cs-text-soft: #a1aab6;
+/* Dark tokens apply on screen only, so paper always prints the light palette. */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --lc-bg: #111418;
+    --lc-chrome: #181c22;
+    --lc-select-border: #2a313c;
+    --lc-row-sel: #20252d;
+    --lc-rule: #232932;
+    --lc-control-border: #363f4d;
+    --lc-accent: #2dd4bf;
+    --lc-accent-dark: #5eead4;
+    --lc-accent-tint: rgba(45, 212, 191, 0.11);
+    /* A calmer fill than the accent itself, so a primary button never becomes the loudest area. */
+    --lc-primary-bg: #2bb5a5;
+    --lc-primary-bg-hover: #45c7b8;
+    --lc-primary-text: #06211e;
+    --lc-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --lc-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+    --lc-focus-ring: rgba(45, 212, 191, 0.28);
+    --lc-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%23a1aab6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --cs-card: #181c22;
+    --cs-shade: #20252d;
+    --cs-hairline: #2a313c;
+    --cs-text: #f1f3f5;
+    --cs-text-soft: #a1aab6;
+  }
 }
 
 * {
@@ -86,13 +99,6 @@ select.input {
 .btn:hover:not(:disabled) {
   background: var(--cs-shade);
   border-color: var(--lc-accent);
-}
-:root[data-theme="dark"] .btn.primary {
-  color: #0b1617;
-}
-.btn:focus-visible, .input:focus-visible, .side a.it:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--lc-focus-ring);
 }
 a {
   color: var(--lc-accent);
@@ -154,7 +160,7 @@ h3 {
 }
 .side .brand-wordmark {
   font-size: 13px;
-  font-weight: 760;
+  font-weight: 600;
   letter-spacing: 0.055em;
 }
 .side .brand-separator {
@@ -165,7 +171,7 @@ h3 {
 .side .brand-product {
   color: var(--cs-text-soft);
   font-size: 12px;
-  font-weight: 560;
+  font-weight: 500;
 }
 .side .it {
   display: flex;
@@ -209,43 +215,10 @@ h3 {
 .side-section-label {
   padding: 6px 8px 4px;
   color: var(--cs-text-soft);
-  font-size: 11px;
+  font-size: var(--cs-type-label-size);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-.side-group-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 34px;
-  padding: 5px 8px;
-  margin-bottom: 4px;
-  border: 1px solid transparent;
-  border-radius: var(--cs-radius-sm);
-  background: transparent;
-  color: var(--cs-text-soft);
-  font: var(--cs-type-label-size) / 1.2 var(--cs-font);
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-.side-group-toggle:hover {
-  background: var(--cs-card);
-  border-color: var(--cs-hairline);
-  color: var(--cs-text);
-}
-.side-chevron {
-  font-size: 11px;
-  color: var(--cs-text-soft);
-}
-.side-collapsible[hidden] {
-  display: none;
-}
-.side-collapsible {
-  padding-left: 4px;
-  margin-bottom: 4px;
 }
 .quick-provision-card,
 .quick-provision-box {
@@ -442,13 +415,13 @@ h3 {
   cursor: pointer;
 }
 .btn.primary {
-  background: var(--lc-accent);
-  border-color: var(--lc-accent);
-  color: #fff;
+  background: var(--lc-primary-bg);
+  border-color: var(--lc-primary-bg);
+  color: var(--lc-primary-text);
 }
 .btn.primary:hover:not(:disabled) {
-  background: var(--lc-accent-dark);
-  border-color: var(--lc-accent-dark);
+  background: var(--lc-primary-bg-hover);
+  border-color: var(--lc-primary-bg-hover);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -526,7 +499,6 @@ h3 {
 }
 .catalog-trust dd {
   margin: 0 0 8px;
-  font-family: var(--cs-font-mono);
   overflow-wrap: anywhere;
 }
 
@@ -606,27 +578,27 @@ h3 {
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .badge-glyph {
-  font-size: 10px;
+  font-size: var(--cs-type-label-size);
 }
 .badge.ok {
-  background: var(--cs-sage-text);
-  color: white;
-  border-color: var(--cs-sage-text);
+  background: var(--lc-ok-bg);
+  color: var(--lc-ok-text);
+  border-color: var(--lc-ok-border);
 }
 .badge.warn {
-  background: color-mix(in oklab, var(--cs-terracotta) 22%, white);
-  color: var(--cs-terracotta-text);
-  border-color: color-mix(in oklab, var(--cs-terracotta) 48%, white);
+  background: var(--lc-warn-bg);
+  color: var(--lc-warn-text);
+  border-color: var(--lc-warn-border);
 }
 .badge.fail {
-  background: var(--cs-dusty-red-text);
-  color: white;
-  border-color: var(--cs-dusty-red-text);
+  background: var(--lc-fail-bg);
+  color: var(--lc-fail-text);
+  border-color: var(--lc-fail-border);
 }
 .badge.info {
-  background: color-mix(in oklab, var(--lc-accent) 18%, white);
-  color: var(--lc-accent-dark);
-  border-color: color-mix(in oklab, var(--lc-accent) 40%, white);
+  background: var(--lc-info-bg);
+  color: var(--lc-info-text);
+  border-color: var(--lc-info-border);
 }
 .badge.mute {
   color: var(--cs-text-soft);
@@ -642,8 +614,8 @@ h3 {
   font-size: var(--cs-type-compact-size);
 }
 .banner.fail {
-  background: #fbf3f3;
-  border-color: #e6caca;
+  background: var(--lc-fail-bg);
+  border-color: var(--lc-fail-border);
 }
 .installation-console {
   display: grid;
@@ -667,7 +639,7 @@ h3 {
 .installation-console-link a {
   max-width: 100%;
   overflow-wrap: anywhere;
-  font-weight: 650;
+  font-weight: 600;
 }
 .section-title-row {
   display: flex;
@@ -707,7 +679,7 @@ h3 {
   width: fit-content;
   cursor: pointer;
   color: var(--cs-text-soft);
-  font-weight: 650;
+  font-weight: 600;
 }
 .installation-technical[open] > summary {
   margin-bottom: 20px;
@@ -819,17 +791,17 @@ table.t a:hover {
   align-items: baseline;
 }
 .ic {
-  font-weight: 700;
+  font-weight: 600;
   text-align: center;
 }
 .ic.ok {
-  color: var(--cs-sage-text);
+  color: var(--lc-ok-text);
 }
 .ic.fail {
-  color: var(--cs-dusty-red-text);
+  color: var(--lc-fail-text);
 }
 .ic.warn {
-  color: var(--cs-terracotta-text);
+  color: var(--lc-warn-text);
 }
 .ic.mute {
   color: var(--cs-text-soft);
@@ -935,7 +907,7 @@ table.t a:hover {
   min-width: 620px;
 }
 .t tbody tr:hover {
-  background: var(--cs-bg);
+  background: var(--lc-row-sel);
 }
 .constraint-section {
   margin-bottom: 24px;
@@ -967,9 +939,9 @@ table.t a:hover {
 .constraint-verdict {
   font-weight: 600;
 }
-.constraint-verdict.ok { color: var(--cs-sage-text); }
-.constraint-verdict.warn { color: var(--cs-terracotta-text); }
-.constraint-verdict.fail { color: var(--cs-dusty-red-text); }
+.constraint-verdict.ok { color: var(--lc-ok-text); }
+.constraint-verdict.warn { color: var(--lc-warn-text); }
+.constraint-verdict.fail { color: var(--lc-fail-text); }
 .maintenance-window + .maintenance-window {
   margin-top: 8px;
 }
@@ -1008,10 +980,6 @@ table.t a:hover {
 @keyframes loading-pulse {
   to { opacity: 0.45; }
 }
-:where(a, button, input, summary):focus-visible {
-  outline: 2px solid var(--lc-accent-dark);
-  outline-offset: 3px;
-}
 .empty {
   padding: 32px 0;
   color: var(--cs-text-soft);
@@ -1022,9 +990,6 @@ table.t a:hover {
  * the only signal of readiness, since the content itself is already fully rendered underneath. */
 .async-ready {
   animation: async-fade-in 0.18s ease-out;
-}
-.skeleton {
-  animation: none;
 }
 @keyframes async-fade-in {
   from {
@@ -1055,7 +1020,8 @@ table.t a:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .async-ready {
+  .async-ready,
+  .skeleton {
     animation: none;
   }
   .badge {
@@ -1073,32 +1039,7 @@ table.t a:hover {
   }
 }
 @media (max-width: 760px) {
-  .app {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-  }
-  .side {
-    position: static;
-    height: auto;
-    align-content: flex-start;
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    border-right: 0;
-    border-bottom: 1px solid var(--cs-hairline);
-    padding: 12px;
-  }
-  .side .brand {
-    flex-basis: 100%;
-    padding-bottom: 8px;
-  }
-  .side .it {
-    min-height: 44px;
-  }
-  .side .it.disabled, .side-divider, .side-section-label {
-    display: none;
-  }
+  /* The compact top-bar shell for tablets and phones lives in hub-shell-compact.css. */
   .main {
     padding: 20px 16px 32px;
   }

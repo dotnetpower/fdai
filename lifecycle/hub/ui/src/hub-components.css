@@ -1,0 +1,421 @@
+/* Lifecycle Hub component layer: type scale, page header, controls, status chips, and surfaces.
+ * Loaded after hub-shell.css and before hub-responsive.css (see main.tsx). Every rule reads the
+ * shared tokens, so the light and dark themes stay in step without per-theme overrides here. */
+:root {
+  --lc-radius: 8px;
+  --lc-control-height: 34px;
+  --lc-surface-head: #f7f8fa;
+  --lc-edge-shade: rgba(17, 24, 39, 0.1);
+  --lc-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+/* Dark tokens apply on screen only, so paper always prints the light palette. */
+@media screen {
+  :root[data-theme="dark"] {
+    --lc-surface-head: #1c2128;
+    --lc-edge-shade: rgba(0, 0, 0, 0.45);
+  }
+}
+
+/* Typography: headings balance their lines, prose avoids orphans, and Korean breaks between
+ * words instead of inside them. Identifiers still wrap through .mono and .wrap-anywhere. */
+.main :is(h1, h2, h3) {
+  text-wrap: balance;
+}
+.note,
+.m-head .sub,
+.callout p,
+.empty-state p {
+  text-wrap: pretty;
+}
+.app:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* Page header: one title, one supporting line, and the page actions on the title's row. */
+.crumb {
+  margin-bottom: 6px;
+}
+.m-head {
+  gap: 12px 16px;
+  margin: 0 0 24px;
+}
+.m-head h1,
+.not-found h1 {
+  font-size: clamp(22px, 1.1vw + 12px, 28px);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+.m-head .sub {
+  max-width: var(--lc-measure);
+  margin: 6px 0 0;
+  font-size: var(--cs-type-body-size);
+  line-height: 1.55;
+}
+.m-head > :first-child:not(:only-child) {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.m-head > :not(:first-child) {
+  margin-left: auto;
+}
+/* Some screens keep their actions inside the title block; place them beside the title too. */
+.m-head > div:only-child {
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-items: start;
+}
+.m-head > div:only-child > * {
+  grid-column: 1;
+}
+.m-head > div:only-child > .acts {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  justify-content: flex-end;
+  margin-left: 0;
+}
+.panel-title {
+  line-height: var(--cs-type-panel-title-line-height);
+  letter-spacing: -0.005em;
+}
+
+/* Controls: buttons and inputs share one height, so a row of mixed controls sits on one line. */
+.btn {
+  height: var(--lc-control-height);
+  padding: 0 14px;
+  font-weight: 500;
+  box-shadow: var(--lc-shadow-xs);
+  transition: background-color 0.14s var(--lc-ease), border-color 0.14s var(--lc-ease),
+    color 0.14s var(--lc-ease);
+}
+a.btn {
+  justify-content: center;
+}
+.btn.primary,
+.btn.danger {
+  font-weight: 600;
+}
+.btn:disabled {
+  box-shadow: none;
+}
+/* Destructive confirmation: the only filled status color on a control. */
+.btn.danger {
+  background: var(--lc-fail-solid);
+  border-color: var(--lc-fail-solid);
+  color: var(--lc-on-solid);
+}
+.btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-fail-solid) 86%, black);
+  border-color: color-mix(in srgb, var(--lc-fail-solid) 86%, black);
+}
+.btn.side-theme-btn {
+  width: var(--lc-control-height);
+  min-width: var(--lc-control-height);
+}
+/* Row actions stay compact so a table of them does not outweigh its data. */
+table.t .btn {
+  height: var(--cs-control-height-compact);
+  padding: 0 10px;
+  box-shadow: none;
+}
+.input {
+  transition: border-color 0.14s var(--lc-ease);
+}
+.input:hover:not(:disabled):not(:focus-visible) {
+  border-color: var(--cs-text-soft);
+}
+.input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Status chips: every variant is a tinted surface with its own text color and a glyph, so the
+ * state never depends on a filled color block. A chip keeps its content width inside a grid. */
+.badge {
+  justify-self: start;
+  max-width: 100%;
+  padding: 1px 9px;
+  border-color: var(--cs-hairline);
+}
+
+/* Surfaces: one radius, one hairline, one level of elevation. A surface inside a panel loses
+ * its own frame so cards never nest. */
+.catalog-panel,
+.quick-provision-card,
+.quick-provision-box {
+  padding: clamp(16px, 1.6vw, 24px);
+  border-radius: var(--lc-radius);
+}
+.catalog-panel .quick-provision-box {
+  padding: 16px 0 0;
+  border: 0;
+  border-top: 1px solid var(--cs-hairline);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.callout {
+  padding: 12px 16px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--lc-radius);
+}
+.banner {
+  padding: 12px 16px;
+  border-radius: var(--lc-radius);
+}
+.kv,
+.entra-dialog {
+  border-radius: var(--lc-radius);
+}
+.entra-dialog {
+  box-shadow: var(--lc-shadow-sm);
+}
+
+/* Tables sit in one bounded surface. The edge shade appears only where more columns are hidden,
+ * which tells an operator that the table scrolls sideways on a narrow screen. */
+.table-scroll {
+  margin-bottom: 16px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--lc-radius);
+  background:
+    linear-gradient(to right, var(--cs-card) 40%, transparent) left center / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--cs-card) 40%, transparent) right center / 32px 100% no-repeat local,
+    linear-gradient(to right, var(--lc-edge-shade), transparent) left center / 12px 100% no-repeat scroll,
+    linear-gradient(to left, var(--lc-edge-shade), transparent) right center / 12px 100% no-repeat scroll,
+    var(--cs-card);
+  box-shadow: var(--lc-shadow-xs);
+  overscroll-behavior-x: contain;
+}
+.table-scroll table.t {
+  margin-bottom: 0;
+}
+.table-scroll table.t th {
+  padding: 10px 14px;
+  background: var(--lc-surface-head);
+}
+.table-scroll table.t td {
+  padding: 12px 14px;
+}
+.table-scroll table.t tbody tr:last-child td {
+  border-bottom: 0;
+}
+/* A row's identifier link breaks only when it is longer than a short name, never mid-name. */
+.table-scroll table.t td > a {
+  display: inline-block;
+  min-width: 13ch;
+}
+.t tbody tr {
+  transition: background-color 0.12s var(--lc-ease);
+}
+.catalog-panel .table-scroll {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.catalog-panel .table-scroll table.t th {
+  padding-inline: 8px;
+  background: transparent;
+}
+.catalog-panel .table-scroll table.t td {
+  padding-inline: 8px;
+}
+
+/* Filter row above a table: label and control pairs on one line. */
+.table-toolbar {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 320px) max-content minmax(0, 240px);
+  justify-content: start;
+  gap: 8px 12px;
+}
+.table-toolbar label {
+  color: var(--cs-text-soft);
+  font-weight: 500;
+}
+.table-toolbar .input {
+  width: 100%;
+}
+
+/* Sidebar: the current page is marked by one tinted row, not a tint plus an outline. */
+.side .it {
+  transition: background-color 0.14s var(--lc-ease), color 0.14s var(--lc-ease);
+}
+.side a.it:hover {
+  border-color: transparent;
+  background: var(--cs-shade);
+}
+.side .it.on,
+.side a.it.on:hover {
+  border-color: transparent;
+  background: var(--lc-accent-tint);
+}
+.side-section-label {
+  letter-spacing: 0.06em;
+}
+.side-entra {
+  border-radius: var(--lc-radius);
+}
+
+/* Description lists: a term and its value share a row. Only identifiers use the mono face, so
+ * dates, counts, and sentences read in the UI face. */
+.catalog-trust {
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 8px 20px;
+  align-items: baseline;
+  font-size: var(--cs-type-compact-size);
+}
+.catalog-trust dt {
+  font-size: inherit;
+}
+.catalog-trust dd {
+  margin: 0;
+}
+@media (max-width: 600px) {
+  .catalog-trust {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .catalog-trust dd {
+    margin-bottom: 8px;
+  }
+}
+
+/* Table captions read as a quiet label above the header row; a list inside a cell aligns with
+ * the other cells. */
+.main table caption {
+  caption-side: top;
+  padding: 0 0 8px;
+  text-align: left;
+  font-size: var(--cs-type-label-size);
+  font-weight: 600;
+  color: var(--cs-text-soft);
+}
+.table-scroll table.t caption {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--cs-hairline);
+  background: var(--lc-surface-head);
+}
+.catalog-panel .table-scroll table.t caption {
+  padding: 0 8px 8px;
+  border-bottom: 0;
+  background: transparent;
+}
+table.t td > ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Review cards and their decision form: separated items, and actions that keep a gap from the
+ * field that follows. The required phrase sits on its own lines so a digest never orphans. */
+.card .row1 {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.card > .acts {
+  margin-top: 12px;
+}
+.stack > .card + .card {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--cs-hairline);
+}
+.stack > .card + form {
+  margin-top: 24px;
+}
+/* The item under review carries an accent bar in the gutter, so the form below never leaves the
+ * operator guessing which plan it records a decision for. The bar takes no layout space. */
+.stack > .card.sel {
+  box-shadow: -9px 0 0 var(--lc-bg), -12px 0 0 var(--lc-accent);
+}
+.catalog-panel > .acts:not(:last-child) {
+  margin-bottom: 14px;
+}
+.confirmation-phrase {
+  max-width: none;
+}
+.confirmation-phrase > code {
+  display: block;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-shade);
+  color: var(--cs-text);
+  overflow-wrap: anywhere;
+}
+/* Paired fields stay inside the form measure so every control in a panel shares one right edge. */
+form.catalog-panel > .cols {
+  max-width: var(--lc-content-form);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+/* Identifier inputs keep the monospace face; the `.input` font shorthand would otherwise win. */
+.input.mono {
+  font-family: var(--cs-font-mono);
+}
+/* Table cells share a first-line baseline, so 12px monospace and 13px text sit on one line. */
+table.t td {
+  vertical-align: baseline;
+}
+.nowrap {
+  white-space: nowrap;
+}
+/* An identifier that moves to the next line as a unit and only breaks when it cannot fit. */
+.token {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
+}
+.endpoint-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+/* File input: the browser's selector button takes the UI face and the control metrics. */
+input[type="file"].input {
+  height: auto;
+  min-height: var(--lc-control-height);
+  padding: 4px;
+  line-height: 24px;
+  cursor: pointer;
+}
+input[type="file"].input::file-selector-button {
+  height: 24px;
+  margin-right: 10px;
+  padding: 0 10px;
+  border: 1px solid var(--lc-control-border);
+  border-radius: 4px;
+  background: var(--cs-shade);
+  color: var(--cs-text);
+  font: inherit;
+  font-weight: 500;
+  line-height: 22px;
+  cursor: pointer;
+}
+input[type="file"].input:hover:not(:disabled)::file-selector-button {
+  background: var(--cs-hairline);
+}
+
+/* Installation detail: modules flow into as many columns as fit. */
+.module-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .input,
+  .side .it,
+  .t tbody tr {
+    transition: none;
+  }
+}

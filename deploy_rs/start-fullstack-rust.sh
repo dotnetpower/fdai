@@ -5,6 +5,71 @@ PID_FILE="$ROOT/.fdai/rust-fullstack.pids"
 LOG_DIR="$ROOT/.fdai/logs"
 mkdir -p "$LOG_DIR"
 
+SELECTED_MODULES="${FDAI_MODULES:-all}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --modules)
+      SELECTED_MODULES="${2:-all}"
+      shift 2
+      ;;
+    --modules=*)
+      SELECTED_MODULES="${1#--modules=}"
+      shift
+      ;;
+    -h|--help)
+      echo "Usage: deploy_rs/start-fullstack-rust.sh [--modules all|core|services|hubs|console|operator|ingestion|worker|executor|knowledge|release-hub|lifecycle-hub]"
+      echo "Or set FDAI_MODULES (comma-separated, default: all)."
+      exit 0
+      ;;
+    *)
+      echo "error: unknown argument '$1'" >&2
+      exit 2
+      ;;
+  esac
+done
+
+declare -A ENABLE_SVC=(
+  [operator]=0
+  [ingestion]=0
+  [worker]=0
+  [executor]=0
+  [core]=0
+  [knowledge]=0
+  [release-hub]=0
+  [lifecycle-hub]=0
+  [console]=0
+)
+
+IFS=', ' read -r -a _MOD_TOKS <<< "$SELECTED_MODULES"
+for tok in "${_MOD_TOKS[@]}"; do
+  case "$tok" in
+    "" ) ;;
+    all)
+      for k in "${!ENABLE_SVC[@]}"; do ENABLE_SVC[$k]=1; done
+      ;;
+    services)
+      ENABLE_SVC[operator]=1; ENABLE_SVC[ingestion]=1; ENABLE_SVC[worker]=1
+      ENABLE_SVC[executor]=1; ENABLE_SVC[core]=1; ENABLE_SVC[knowledge]=1
+      ;;
+    hubs)
+      ENABLE_SVC[release-hub]=1; ENABLE_SVC[lifecycle-hub]=1
+      ;;
+    operator|operator-service) ENABLE_SVC[operator]=1 ;;
+    ingestion|document-ingestion-api) ENABLE_SVC[ingestion]=1 ;;
+    worker|document-processing-worker) ENABLE_SVC[worker]=1 ;;
+    executor|isolated-executor) ENABLE_SVC[executor]=1 ;;
+    core|core-control-plane) ENABLE_SVC[core]=1 ;;
+    knowledge|system-knowledge-service) ENABLE_SVC[knowledge]=1 ;;
+    release-hub) ENABLE_SVC[release-hub]=1 ;;
+    lifecycle-hub|hub) ENABLE_SVC[lifecycle-hub]=1 ;;
+    console|console-v4) ENABLE_SVC[console]=1 ;;
+    *)
+      echo "error: unknown service module '$tok' in FDAI_MODULES='$SELECTED_MODULES'" >&2
+      exit 2
+      ;;
+  esac
+done
+
 if [[ -f "$PID_FILE" ]]; then
   while read -r pid; do
     if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
@@ -20,17 +85,24 @@ if [[ "${FDAI_CARGO_OFFLINE:-0}" == "1" ]]; then
   CARGO_BUILD_ARGS+=(--offline)
 fi
 
-echo "[fullstack] Building all 9 Pure-Rust services (6 core + Release Hub + Lifecycle Hub + Console v4)..."
-cargo build "${CARGO_BUILD_ARGS[@]}" \
-  -p fdai-operator-service --bin fdai-operator-service \
-  -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
-  -p fdai-document-processing-worker --bin fdai-document-processing-worker \
-  -p fdai-isolated-executor --bin fdai-isolated-executor \
-  -p fdai-core-control-plane --bin fdai-core-control-plane \
-  -p fdai-system-knowledge-service --bin fdai-system-knowledge-service \
-  -p fdai-release-hub --bin fdai-release-hub \
-  -p fdai-hub --bin fdai-hub \
-  -p fdai-console-v4 --bin fdai-console-v4
+BUILD_PKGS=()
+[[ "${ENABLE_SVC[operator]}" == "1" ]] && BUILD_PKGS+=(-p fdai-operator-service --bin fdai-operator-service)
+[[ "${ENABLE_SVC[ingestion]}" == "1" ]] && BUILD_PKGS+=(-p fdai-document-ingestion-api --bin fdai-document-ingestion-api)
+[[ "${ENABLE_SVC[worker]}" == "1" ]] && BUILD_PKGS+=(-p fdai-document-processing-worker --bin fdai-document-processing-worker)
+[[ "${ENABLE_SVC[executor]}" == "1" ]] && BUILD_PKGS+=(-p fdai-isolated-executor --bin fdai-isolated-executor)
+[[ "${ENABLE_SVC[core]}" == "1" ]] && BUILD_PKGS+=(-p fdai-core-control-plane --bin fdai-core-control-plane)
+[[ "${ENABLE_SVC[knowledge]}" == "1" ]] && BUILD_PKGS+=(-p fdai-system-knowledge-service --bin fdai-system-knowledge-service)
+[[ "${ENABLE_SVC[release-hub]}" == "1" ]] && BUILD_PKGS+=(-p fdai-release-hub --bin fdai-release-hub)
+[[ "${ENABLE_SVC[lifecycle-hub]}" == "1" ]] && BUILD_PKGS+=(-p fdai-hub --bin fdai-hub)
+[[ "${ENABLE_SVC[console]}" == "1" ]] && BUILD_PKGS+=(-p fdai-console-v4 --bin fdai-console-v4)
+
+if [[ ${#BUILD_PKGS[@]} -eq 0 ]]; then
+  echo "error: no services selected by FDAI_MODULES='$SELECTED_MODULES'" >&2
+  exit 2
+fi
+
+echo "[fullstack] Building selected Pure-Rust services (modules=$SELECTED_MODULES)..."
+cargo build "${CARGO_BUILD_ARGS[@]}" "${BUILD_PKGS[@]}"
 
 # Resolve local DB / Kafka runtime env safely (honor explicit caller env; never echo secret values)
 load_env_key() {
@@ -157,19 +229,23 @@ start_bg() {
   echo "$!" >> "$PID_FILE"
 }
 
-start_bg operator-service "$BIN/fdai-operator-service" --host 127.0.0.1 --port 8010
-start_bg document-ingestion-api "$BIN/fdai-document-ingestion-api" --host 127.0.0.1 --port 8011
-start_bg document-processing-worker "$BIN/fdai-document-processing-worker" --host 127.0.0.1 --port 8012
-start_bg isolated-executor "$BIN/fdai-isolated-executor" --host 127.0.0.1 --port 8013
-start_bg core-control-plane "$BIN/fdai-core-control-plane" --host 127.0.0.1 --port 8014
-start_bg system-knowledge-service "$BIN/fdai-system-knowledge-service" --host 127.0.0.1 --port 8016
-start_bg release-hub "$BIN/fdai-release-hub" --host 127.0.0.1 --port "${FDAI_RELEASE_HUB_PORT:-8022}" --static-dir "$ROOT/lifecycle_rs/release-hub/ui/dist"
-FDAI_RELEASE_HUB_ENDPOINT="${FDAI_RELEASE_HUB_ENDPOINT:-http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}}" \
-  start_bg lifecycle-hub "$BIN/fdai-hub" --host 127.0.0.1 --port "${FDAI_LIFECYCLE_HUB_PORT:-8021}" --static-dir "$ROOT/lifecycle_rs/hub/ui/dist"
-FDAI_CONSOLE_V4_ALLOW_DB_WRITES="${FDAI_CONSOLE_V4_ALLOW_DB_WRITES:-1}" \
-FDAI_ALLOW_RUNTIME_5432_MUTATION="${FDAI_ALLOW_RUNTIME_5432_MUTATION:-1}" \
-FDAI_CONSOLE_DEV_RELOAD="${FDAI_CONSOLE_DEV_RELOAD:-1}" \
-  start_bg console-v4 "$BIN/fdai-console-v4" --host 127.0.0.1 --port "${FDAI_CONSOLE_PORT:-5290}"
+[[ "${ENABLE_SVC[operator]}" == "1" ]] && start_bg operator-service "$BIN/fdai-operator-service" --host 127.0.0.1 --port 8010
+[[ "${ENABLE_SVC[ingestion]}" == "1" ]] && start_bg document-ingestion-api "$BIN/fdai-document-ingestion-api" --host 127.0.0.1 --port 8011
+[[ "${ENABLE_SVC[worker]}" == "1" ]] && start_bg document-processing-worker "$BIN/fdai-document-processing-worker" --host 127.0.0.1 --port 8012
+[[ "${ENABLE_SVC[executor]}" == "1" ]] && start_bg isolated-executor "$BIN/fdai-isolated-executor" --host 127.0.0.1 --port 8013
+[[ "${ENABLE_SVC[core]}" == "1" ]] && start_bg core-control-plane "$BIN/fdai-core-control-plane" --host 127.0.0.1 --port 8014
+[[ "${ENABLE_SVC[knowledge]}" == "1" ]] && start_bg system-knowledge-service "$BIN/fdai-system-knowledge-service" --host 127.0.0.1 --port 8016
+[[ "${ENABLE_SVC[release-hub]}" == "1" ]] && start_bg release-hub "$BIN/fdai-release-hub" --host 127.0.0.1 --port "${FDAI_RELEASE_HUB_PORT:-8022}" --static-dir "$ROOT/lifecycle_rs/release-hub/ui/dist"
+if [[ "${ENABLE_SVC[lifecycle-hub]}" == "1" ]]; then
+  FDAI_RELEASE_HUB_ENDPOINT="${FDAI_RELEASE_HUB_ENDPOINT:-http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}}" \
+    start_bg lifecycle-hub "$BIN/fdai-hub" --host 127.0.0.1 --port "${FDAI_LIFECYCLE_HUB_PORT:-8021}" --static-dir "$ROOT/lifecycle_rs/hub/ui/dist"
+fi
+if [[ "${ENABLE_SVC[console]}" == "1" ]]; then
+  FDAI_CONSOLE_V4_ALLOW_DB_WRITES="${FDAI_CONSOLE_V4_ALLOW_DB_WRITES:-1}" \
+  FDAI_ALLOW_RUNTIME_5432_MUTATION="${FDAI_ALLOW_RUNTIME_5432_MUTATION:-1}" \
+  FDAI_CONSOLE_DEV_RELOAD="${FDAI_CONSOLE_DEV_RELOAD:-1}" \
+    start_bg console-v4 "$BIN/fdai-console-v4" --host 127.0.0.1 --port "${FDAI_CONSOLE_PORT:-5290}"
+fi
 
 wait_url() {
   local label="$1" url="$2"
@@ -184,18 +260,18 @@ wait_url() {
   return 1
 }
 
-echo "[fullstack] Verifying all 9 Pure-Rust endpoints..."
-wait_url "Operator API"               "http://127.0.0.1:8010/healthz"
-wait_url "Document Ingestion API"     "http://127.0.0.1:8011/healthz"
-wait_url "Document Processing Worker" "http://127.0.0.1:8012/healthz"
-wait_url "Isolated Executor"          "http://127.0.0.1:8013/healthz"
-wait_url "Core Control Plane"         "http://127.0.0.1:8014/healthz"
-wait_url "System Knowledge Service"   "http://127.0.0.1:8016/healthz"
-wait_url "Release Hub (Axum)"         "http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}/healthz"
-wait_url "Lifecycle Hub (Axum)"       "http://127.0.0.1:${FDAI_LIFECYCLE_HUB_PORT:-8021}/healthz"
-wait_url "Console v4 (Pure-Rust)"     "http://127.0.0.1:${FDAI_CONSOLE_PORT:-5290}/api/v4/meta"
-echo "[fullstack] ALL PURE-RUST SERVICES READY (PIDs in $PID_FILE)"
-echo "  Console Web (v4): http://127.0.0.1:${FDAI_CONSOLE_PORT:-5290}"
-echo "  Release Hub:      http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}"
-echo "  Lifecycle Hub:    http://127.0.0.1:${FDAI_LIFECYCLE_HUB_PORT:-8021}"
-echo "  Operator API:     http://127.0.0.1:8010/healthz"
+echo "[fullstack] Verifying selected Pure-Rust endpoints (modules=$SELECTED_MODULES)..."
+[[ "${ENABLE_SVC[operator]}" == "1" ]] && wait_url "Operator API"               "http://127.0.0.1:8010/healthz"
+[[ "${ENABLE_SVC[ingestion]}" == "1" ]] && wait_url "Document Ingestion API"     "http://127.0.0.1:8011/healthz"
+[[ "${ENABLE_SVC[worker]}" == "1" ]] && wait_url "Document Processing Worker" "http://127.0.0.1:8012/healthz"
+[[ "${ENABLE_SVC[executor]}" == "1" ]] && wait_url "Isolated Executor"          "http://127.0.0.1:8013/healthz"
+[[ "${ENABLE_SVC[core]}" == "1" ]] && wait_url "Core Control Plane"         "http://127.0.0.1:8014/healthz"
+[[ "${ENABLE_SVC[knowledge]}" == "1" ]] && wait_url "System Knowledge Service"   "http://127.0.0.1:8016/healthz"
+[[ "${ENABLE_SVC[release-hub]}" == "1" ]] && wait_url "Release Hub (Axum)"         "http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}/healthz"
+[[ "${ENABLE_SVC[lifecycle-hub]}" == "1" ]] && wait_url "Lifecycle Hub (Axum)"       "http://127.0.0.1:${FDAI_LIFECYCLE_HUB_PORT:-8021}/healthz"
+[[ "${ENABLE_SVC[console]}" == "1" ]] && wait_url "Console v4 (Pure-Rust)"     "http://127.0.0.1:${FDAI_CONSOLE_PORT:-5290}/api/v4/meta"
+echo "[fullstack] SELECTED PURE-RUST SERVICES READY (PIDs in $PID_FILE)"
+[[ "${ENABLE_SVC[console]}" == "1" ]] && echo "  Console Web (v4): http://127.0.0.1:${FDAI_CONSOLE_PORT:-5290}"
+[[ "${ENABLE_SVC[release-hub]}" == "1" ]] && echo "  Release Hub:      http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}"
+[[ "${ENABLE_SVC[lifecycle-hub]}" == "1" ]] && echo "  Lifecycle Hub:    http://127.0.0.1:${FDAI_LIFECYCLE_HUB_PORT:-8021}"
+[[ "${ENABLE_SVC[operator]}" == "1" ]] && echo "  Operator API:     http://127.0.0.1:8010/healthz"

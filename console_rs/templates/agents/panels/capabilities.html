@@ -8,7 +8,7 @@
         <button type="button" class="cs-subtab" data-cap-effect-tab="mutating" aria-pressed="false">변경 수반 <span id="capEffMutCnt">—</span></button>
       </div>
       <span class="cs-status-inline" id="capLiveBadge"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>확인 중</span>
-      <a class="cs-btn cs-btn-sm" href="/governance/promotion-gates" id="capPromoGatesLink" aria-label="거버넌스 승격 게이트 페이지로 이동" style="text-decoration:none">승격 게이트 →</a>
+      <a class="cs-btn cs-btn-sm" href="/governance/promotion-gates" id="capPromoGatesLink" data-action-surface="navigate" aria-label="거버넌스 승격 게이트 페이지로 이동" style="text-decoration:none">승격 게이트</a>
     </div>
   </div>
   <section class="ag-catalog-wb" aria-label="지원 기능 2단 마스터-디테일 카탈로그">
@@ -48,7 +48,7 @@
         <div class="ag-filter-row">
           <span class="cs-badge cs-badge-neutral ag-match-badge" id="capMatchBadge" role="status" aria-live="polite" hidden>일치 0건</span>
           <button type="button" class="ag-pill-btn" id="capFilterResetBtn" hidden>필터 초기화</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="capExportJsonlBtn" aria-label="지원 기능 카탈로그 JSONL 내보내기">기능 JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="capExportJsonlBtn" data-action-surface="download" aria-label="지원 기능 카탈로그 JSONL 내보내기">기능 JSONL</button>
           <div class="search-wrap">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
             <input type="search" class="cs-input search-input" id="capSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="기능명, ID, 태그 검색..." aria-label="지원 기능 검색">

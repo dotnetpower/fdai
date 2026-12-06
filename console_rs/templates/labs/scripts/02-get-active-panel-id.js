@@ -983,6 +983,22 @@
         }
       }
       if (!info) return;
+      const nodeFactsTxt = Array.isArray(info.facts)
+        ? info.facts.slice(0, 2).map(([k, v]) => `${k}: ${v}`).join(" · ")
+        : (info.badge || "관측됨");
+      syncAksInspectorSelection({
+        key: `node:${nodeKey}`,
+        title: info.title,
+        badge: info.badge || "관측됨",
+        tone: info.tone || "tone-live",
+        summary: info.body,
+        metric: nodeFactsTxt || "미측정",
+        evidence: info.meta || `토폴로지 계층 (${nodeKey}) · lab-sandbox`,
+        action: info.tone === "tone-sre" || info.tone === "tone-sec"
+          ? "격리 상태 이상 감지 · 연관 신호와 상태 전환 기록을 우선 확인하세요."
+          : "정상 기준선 유지 중 · 아키텍처 맵에서 상·하위 의존 경로를 교차 확인하세요.",
+        meta: info.meta || `노드 키: ${nodeKey}`
+      });
       openUpgradedDrawer({
         title: info.title,
         badge: info.badge || "관측됨",
@@ -998,6 +1014,48 @@
         triggerEl: triggerEl || document.querySelector(`[data-topo-node="${nodeKey}"]`)
       });
     }
+
+    let lastAksSelection = null;
+
+    function syncAksInspectorSelection(sel) {
+      if (!sel) return;
+      lastAksSelection = sel;
+      setTxt("slAksSelectedTitle", sel.title || "선택된 관측 항목");
+      setBadge(document.getElementById("slAksSelectedBadge"), sel.tone || "tone-neutral", sel.badge || "관측됨");
+      setTxt("slAksSelectedSummary", sel.summary || "");
+      setTxt("slAksSelectedMetric", sel.metric || sel.badge || "미측정");
+      setTxt("slAksSelectedEvidence", sel.evidence || sel.meta || "실측 관측 출처 확인");
+      setTxt("slAksSelectedAction", sel.action || "근거 원장과 연관 리소스 상태를 함께 확인하세요.");
+      setTxt("slAksSelectedMeta", sel.meta || "-");
+      const insp = document.getElementById("slAksInspector");
+      if (insp) {
+        insp.dataset.selectedItem = String(sel.key || sel.title || "");
+        if (!isReducedMotionActive()) Shim.border(insp);
+      }
+    }
+
+    document.getElementById("slAksAskChatBtn")?.addEventListener("click", () => {
+      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
+        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
+        return;
+      }
+      const sel = lastAksSelection;
+      const title = sel?.title || document.getElementById("slAksSelectedTitle")?.textContent?.trim() || "AKS 데모 환경";
+      const metric = sel?.metric || document.getElementById("slAksSelectedMetric")?.textContent?.trim() || "미측정";
+      const evidence = sel?.evidence || document.getElementById("slAksSelectedEvidence")?.textContent?.trim() || "";
+      const summary = sel?.summary || document.getElementById("slAksSelectedSummary")?.textContent?.trim() || "";
+      const prompt = `[실험실 · AKS 데모 환경] '${title}' [실측 지표: ${metric}${evidence ? ` · 근거: ${evidence}` : ""}] · ${summary} 원장 근거와 권장 조치를 분석해 줘. (lab-sandbox 읽기 전용)`;
+      window.fdaiOpenChatWithPrompt(prompt, {
+        autoSend: true,
+        focusContext: {
+          source_domain: "labs",
+          source_panel: "aks-commerce",
+          entity_id: sel?.key || "",
+          display_title: title,
+          raw_reason: evidence
+        }
+      });
+    });
 
     document.querySelectorAll("[data-topo-node]").forEach((node) => {
       node.addEventListener("click", () => {
@@ -1091,6 +1149,21 @@
       const label = sig.display_name || H.signalName(sig.name);
       const srcLabel = sig.display_source || H.sourceLabel(sig.source);
       const itemId = `sig:${sig.name}`;
+      syncAksInspectorSelection({
+        key: itemId,
+        title: label,
+        badge: isGap ? "미수집" : (sig.current || "관측됨"),
+        tone: isGap ? "tone-neutral" : "tone-live",
+        summary: isGap
+          ? `'${label}' 수집기가 응답하지 않아 0으로 대체하지 않고 미수집으로 표시합니다.`
+          : `'${label}' 지표의 현재 값은 ${sig.current || "미측정"}이며 기준선은 ${sig.baseline || "미측정"}입니다.`,
+        metric: `현재 ${sig.current || "미측정"} / 기준선 ${sig.baseline || "미측정"}`,
+        evidence: `출처 ${srcLabel} · 지표 키 ${sig.name || "-"}`,
+        action: isGap
+          ? "수집기 미응답 상태 · 0 대체 없이 수집 경로 복구 후 재측정을 권장합니다."
+          : "실측값과 직전 기준선 편차를 실시간 관측 화면에서 연속 추적하세요.",
+        meta: `기준선: ${sig.baseline || "미측정"} · 출처: ${srcLabel} · 키: ${sig.name || "-"}`
+      });
       openUpgradedDrawer({
         title: `${label} · 관측 신호`,
         badge: isGap ? "미수집" : "관측됨",
@@ -1127,6 +1200,22 @@
       const tone = trItem.to_state === "available" || trItem.to_state === "ready" || trItem.to_state === "running"
         ? "tone-live"
         : (trItem.to_state === "degraded" || trItem.to_state === "stopped" ? "tone-sre" : "tone-neutral");
+      const compTxt = Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정";
+      syncAksInspectorSelection({
+        key: `tr:${tid}`,
+        title: `${trItem.subject || "관측 대상"} · ${stKo}`,
+        badge: `${fromKo} → ${toKo}`,
+        tone,
+        summary: `'${trItem.subject || "관측 대상"}'의 ${stKo}가 '${fromKo}'에서 '${toKo}'로 전환되었으며 근거 완전성은 ${compTxt}입니다.`,
+        metric: `${fromKo} → ${toKo} (완전성 ${compTxt})`,
+        evidence: `${stKo} · 기록 ${H.timestamp(trItem.recorded_at)}`,
+        action: tone === "tone-sre"
+          ? "성능 저하·중단 전환 감지 · 독립 관측(Vidar)으로 복구 여부를 검증하세요."
+          : (tone === "tone-live"
+            ? "정상 가용 전환 확인 · 감사 기록과 기준선 SLO 유지를 점검하세요."
+            : "상태 전환 근거 완전성을 확인하고 누락 수집 여부를 점검하세요."),
+        meta: `완전성: ${compTxt} · 기록: ${H.timestamp(trItem.recorded_at)} · ID: ${tid}`
+      });
       openUpgradedDrawer({
         title: `${trItem.subject || "관측 대상"} · ${stKo}`,
         badge: `${fromKo} → ${toKo}`,

@@ -12,13 +12,25 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+default = ["full"]
+full = ["lang-all", "image-scan"]
+lang-all = ["analyzer-frontends/lang-all"]
+lang-python = ["analyzer-frontends/lang-python"]
+lang-typescript = ["analyzer-frontends/lang-typescript"]
+lang-java = ["analyzer-frontends/lang-java"]
+lang-csharp = ["analyzer-frontends/lang-csharp"]
+lang-go = ["analyzer-frontends/lang-go"]
+lang-cpp = ["analyzer-frontends/lang-cpp"]
+image-scan = ["dep:analyzer-image"]
+
 [dependencies]
 analyzer-edb = { path = "../analyzer-edb" }
 analyzer-datalog-ifds = { path = "../analyzer-datalog-ifds" }
-analyzer-frontends = { path = "../analyzer-frontends" }
+analyzer-frontends = { path = "../analyzer-frontends", default-features = false }
 analyzer-rules = { path = "../analyzer-rules" }
 analyzer-sca = { path = "../analyzer-sca" }
-analyzer-image = { path = "../analyzer-image" }
+analyzer-image = { path = "../analyzer-image", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 syn.workspace = true

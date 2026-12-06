@@ -135,11 +135,12 @@
           if (instTree) { clearEl(instTree); instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
           const linTree = ontoGrid.querySelector('[data-tree-mode="lineage"]');
           if (linTree) { clearEl(linTree); linTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
+          const ontoInspScope = (typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null) || ontoGrid;
           ["[data-ginsp-name]", "[data-ginsp-type]", "[data-ginsp-status]", "[data-ginsp-lineage]"].forEach((s) => {
-            const el = ontoGrid.querySelector(s);
+            const el = ontoInspScope.querySelector(s) || ontoGrid.querySelector(s);
             if (el) el.textContent = val;
           });
-          const noteEl = ontoGrid.querySelector("[data-ginsp-note]");
+          const noteEl = ontoInspScope.querySelector("[data-ginsp-note]") || ontoGrid.querySelector("[data-ginsp-note]");
           if (noteEl) noteEl.textContent = msg;
         }
         const footSpan = panel?.querySelector(".graph-canvas-foot span");
@@ -192,7 +193,7 @@
         setBadgeEl(document.getElementById("archSummaryBadge"), "neutral", isNotMeasured ? "미측정 (토폴로지 연결 대기)" : "실측 토폴로지 동기화 중...", true);
         const scopeSel = document.getElementById("archScopeSelect");
         if (scopeSel) { clearEl(scopeSel); scopeSel.appendChild(mkEl("option", { value: "all" }, isNotMeasured ? "미측정 (스코프 없음)" : "전체 실측 스코프 로딩 중...")); }
-        const tree = document.getElementById("archGraphTree");
+        const tree = document.getElementById("archTreeListHost") || document.getElementById("archGraphTree");
         if (tree) { clearEl(tree); tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
         const svg = document.getElementById("archDynamicSvg");
         if (svg) {
@@ -219,8 +220,8 @@
         if (b3) b3.textContent = `3-Hop (${val})`;
         const foot = document.getElementById("blastCanvasFoot");
         if (foot) foot.textContent = "7대 안전장치: 중지 조건 · 검증된 롤백 · 영향 반경 한도 · 드라이런 · 잠금 · 멱등키 · 2단계 감사";
-        const tree = panel.querySelector(".graph-tree");
-        if (tree) { clearEl(tree); tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
+        const listHost = panel.querySelector("#blastTargetListHost") || panel.querySelector(".graph-tree");
+        if (listHost) { clearEl(listHost); listHost.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
         const svg = panel.querySelector("svg.graph-canvas-svg");
         if (svg) {
           clearEl(svg);
@@ -451,13 +452,13 @@
       restoreSel("onto:instTimeline", '.panel-view[data-panel-id="ontology"] .inst-timeline');
       restoreSel("onto:semantic", '.panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"] .semantic-bands');
       restoreSel("onto:foot", '.panel-view[data-panel-id="ontology"] .graph-canvas-foot');
-      restoreSel("onto:aside", '.panel-view[data-panel-id="ontology"] [data-onto-grid] aside.wb-col-inspector');
+      restoreSel("onto:aside", "#ontoDetailInspector");
       restoreSel("scope:tbody", '.panel-view[data-panel-id="scope"] table.cs-table tbody');
       restoreSel("scope:policyBadge", "#scopePolicyBadge");
       restoreSel("scope:subSel", "#scopeDraftSub");
       restoreSel("blast:hopGroup", '.panel-view[data-panel-id="blast-radius"] [role="group"][aria-label="영향 반경 깊이"]');
       restoreSel("blast:toolbarBadge", "#blastToolbarBadge");
-      restoreSel("blast:tree", '.panel-view[data-panel-id="blast-radius"] .graph-tree');
+      restoreSel("blast:tree", "#blastTargetListHost");
       restoreSel("blast:svg", '.panel-view[data-panel-id="blast-radius"] svg.graph-canvas-svg');
       restoreSel("blast:foot", "#blastCanvasFoot");
       restoreSel("blast:aside", '.panel-view[data-panel-id="blast-radius"] aside.wb-col-inspector');
@@ -778,7 +779,7 @@
             const detailResp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/rules/${encodeURIComponent(search)}`);
             const curSel2 = selGetItem();
             if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel2 && curSel2 !== itemId) || !isGovernanceLiveMode()) return;
-            const dObj = detailResp?.ok ? detailResp.data?.data : null;
+            const dObj = detailResp?.ok ? (detailResp.data?.data?.rule || detailResp.data?.data) : null;
             if (dObj && (dObj.rule_id || dObj.id)) {
               const synth = {
                 id: String(dObj.rule_id || dObj.id),
@@ -951,17 +952,43 @@
       }
 
       if (pid === "architecture") {
-        if (archNodesById.has(itemId)) {
-          selectArchNode(itemId, { updateUrl: false });
-          const treeBtn = document.querySelector(`#archGraphTree [data-gnode-id="${CSS.escape(itemId)}"]`);
-          const svgNode = document.querySelector(`#archDynamicSvg [data-gnode-id="${CSS.escape(itemId)}"]`);
-          selFocusEl(treeBtn || svgNode);
+        let matchedId = typeof resolveArchTargetNodeId === "function"
+          ? resolveArchTargetNodeId(itemId, archLastPayload)
+          : (archNodesById.has(itemId) ? itemId : "");
+        if (!matchedId && isGovernanceLiveMode() && window.__archLastFetchedItem !== itemId) {
+          window.__archLastFetchedItem = itemId;
+          panelStates.delete("architecture");
+          await probeGovernanceApi("architecture", true);
+          if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId()) return;
+          matchedId = typeof resolveArchTargetNodeId === "function"
+            ? resolveArchTargetNodeId(itemId, archLastPayload)
+            : (archNodesById.has(itemId) ? itemId : "");
+        }
+        if (matchedId && archNodesById.has(matchedId)) {
+          if (allowAutoOpen) markDeepLinkAutoOpened(pid, itemId);
+          selectArchNode(matchedId, {
+            updateUrl: false,
+            openInspector: allowAutoOpen,
+            scrollCanvas: true,
+            highlightFocus: true,
+            focusContainerId: archLastPayload?.focused_container_id || ""
+          });
         }
         return;
       }
 
       if (pid === "blast-radius") {
         if (itemId.startsWith("blast-aff:")) {
+          const targetAffId = itemId.slice("blast-aff:".length);
+          const allAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
+          const matchedAff = allAff.find((a) => String(a.id || a.display_name || a.name || "") === targetAffId);
+          if (matchedAff) {
+            const mHop = Number(matchedAff.hop || 1);
+            applyBlastHopSelection(mHop);
+            if (typeof window.__govRenderBlastSvg === "function") {
+              window.__govRenderBlastSvg(mHop, targetAffId);
+            }
+          }
           let row = document.querySelector(`#tbl-blast-affected [data-blast-aff-item="${CSS.escape(itemId)}"]`);
           if (!row && typeof window.__govRenderBlastAffectedRows === "function") {
             window.__govBlastVisibleLimit = 200;
@@ -971,11 +998,21 @@
           if (row) {
             const hop = Number(row.getAttribute("data-blast-hop") || "1");
             applyBlastHopSelection(hop);
+            if (typeof window.__govRenderBlastSvg === "function") {
+              window.__govRenderBlastSvg(hop, targetAffId);
+            }
             row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === row));
+            const matchSvg = document.querySelector(`.panel-view[data-panel-id="blast-radius"] svg.graph-canvas-svg g.graph-node[data-resource-id="${CSS.escape(targetAffId)}"]`);
+            if (matchSvg) {
+              document.querySelectorAll('.panel-view[data-panel-id="blast-radius"] svg.graph-canvas-svg g.graph-node').forEach((el) => el.classList.toggle("is-selected", el === matchSvg));
+            }
             selFocusEl(row);
             if (allowAutoOpen) {
               markDeepLinkAutoOpened(pid, itemId);
               row.click();
+            } else if (typeof govRowActionMap !== "undefined" && typeof govRowActionMap.get === "function") {
+              const action = govRowActionMap.get(row);
+              if (typeof action === "function") action();
             }
           }
           return;
@@ -1375,13 +1412,16 @@
           ? `/api/v4/governance/rules?limit=${RULES_PAGE_SIZE}&offset=0&view=summary&search=${encodeURIComponent(qParam)}`
           : `/api/v4/governance/rules?limit=${RULES_PAGE_SIZE}&offset=0&view=summary`;
       } else if (panelId === "architecture") {
-        const scopeParam = archCurrentScope && archCurrentScope !== "all"
-          ? archCurrentScope
-          : (window.FdaiUrlState ? window.FdaiUrlState.getParam("scope", "all") : "all");
+        const urlScope = window.FdaiUrlState ? window.FdaiUrlState.getParam("scope", "") : "";
+        const scopeParam = urlScope || (archCurrentScope && archCurrentScope !== "all" ? archCurrentScope : "all");
         archCurrentScope = scopeParam || "all";
-        url = archCurrentScope !== "all"
-          ? `/api/v4/governance/architecture?scope=${encodeURIComponent(archCurrentScope)}`
-          : "/api/v4/governance/architecture";
+        const itemParam = selGetItem() || (window.FdaiUrlState ? window.FdaiUrlState.getParam("node", "") : "");
+        window.__archLastFetchedItem = itemParam || "";
+        const qs = new URLSearchParams();
+        if (archCurrentScope !== "all") qs.set("scope", archCurrentScope);
+        if (itemParam) qs.set("item", itemParam);
+        const qStr = qs.toString();
+        url = qStr ? `/api/v4/governance/architecture?${qStr}` : "/api/v4/governance/architecture";
       }
       if (!isLive) {
         setGovPanelInlineNotice(panelId, "clear");

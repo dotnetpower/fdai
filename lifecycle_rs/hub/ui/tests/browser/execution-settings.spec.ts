@@ -216,7 +216,7 @@ for (const failure of ["conflict", "network"] as const) {
 
 test("an open Plan prevents editing without hiding its status", async ({ page }) => {
   const harness = await openSchedule(page, { blocked: true });
-  await expect(page.getByRole("status")).toContainText("An open Plan blocks schedule changes.");
+  await expect(page.getByRole("status").filter({ hasText: "An open Plan blocks schedule changes." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Add window", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Save execution settings", exact: true })).toBeDisabled();
   expect(harness.writes).toEqual([]);

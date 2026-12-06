@@ -163,7 +163,7 @@ export function CommandsPage() {
       </div>
 
       {notice && (
-        <p class="banner" role="status" style={{ overflowWrap: "anywhere" }}>
+        <p class="banner" role="status">
           {notice}{" "}
           {targetId && (
             <Link href={installationPath(targetId)}>
@@ -173,7 +173,7 @@ export function CommandsPage() {
         </p>
       )}
       {error && (
-        <p class="banner fail" role="alert" style={{ overflowWrap: "anywhere" }}>
+        <p class="banner fail" role="alert">
           {error}
         </p>
       )}
@@ -188,7 +188,7 @@ export function CommandsPage() {
               {tr(locale, "Action", "작업 종류")}
               <select
                 class="input"
-                aria-label="Command action"
+                aria-label={tr(locale, "Command action", "명령 동작")}
                 value={mode}
                 onChange={(event) => {
                   setMode(event.currentTarget.value as CommandActionMode);
@@ -222,7 +222,7 @@ export function CommandsPage() {
               {rows.length > 0 ? (
                 <select
                   class="input"
-                  aria-label="Command installation"
+                  aria-label={tr(locale, "Command installation", "명령 대상 설치 환경")}
                   required
                   value={installationId}
                   onChange={(event) => {
@@ -242,7 +242,7 @@ export function CommandsPage() {
               ) : (
                 <input
                   class="input"
-                  aria-label="Command installation"
+                  aria-label={tr(locale, "Command installation", "명령 대상 설치 환경")}
                   required
                   value={installationId}
                   placeholder="e.g. prod-korea"
@@ -257,7 +257,7 @@ export function CommandsPage() {
               {tr(locale, "Suppression scope", "억제 범위")}
               <input
                 class="input mono"
-                aria-label="Suppression scope"
+                aria-label={tr(locale, "Suppression scope", "억제 범위")}
                 required
                 value={scope}
                 placeholder="installation, plan:upgrade, or entity:core"
@@ -272,7 +272,7 @@ export function CommandsPage() {
                 {tr(locale, "Duration (hours, mandatory expiry)", "유지 시간(시간, 만료 필수)")}
                 <input
                   class="input"
-                  aria-label="Suppression duration hours"
+                  aria-label={tr(locale, "Suppression duration hours", "억제 기간(시간)")}
                   type="number"
                   min="1"
                   max="720"
@@ -289,7 +289,7 @@ export function CommandsPage() {
                   {tr(locale, "Target autonomy ceiling", "목표 자율성 상한")}
                   <select
                     class="input"
-                    aria-label="Target autonomy ceiling"
+                    aria-label={tr(locale, "Target autonomy ceiling", "목표 자율성 상한")}
                     value={targetAutonomy}
                     onChange={(event) =>
                       setTargetAutonomy(event.currentTarget.value as "shadow" | "hil")
@@ -356,7 +356,7 @@ export function CommandsPage() {
               {tr(locale, "Reason code", "사유 코드")}
               <input
                 class="input mono"
-                aria-label="Reason code"
+                aria-label={tr(locale, "Reason code", "사유 코드")}
                 required
                 pattern="[a-z][a-z0-9_]{0,95}"
                 value={reason}
@@ -365,7 +365,7 @@ export function CommandsPage() {
             </label>
             {targetId && (
               <>
-                <p class="note">
+                <p class="note wrap-anywhere confirmation-phrase">
                   {tr(locale, "Expected confirmation:", "확인 문구:")}{" "}
                   <code class="mono">{expectedConfirmation}</code>
                 </p>
@@ -413,7 +413,7 @@ export function CommandsPage() {
       </AsyncBoundary>
 
       <div class="cols">
-        <section aria-label="Active commands">
+        <section aria-label={tr(locale, "Active commands", "활성 명령")}>
           <h2 class="panel-title">{tr(locale, "Active commands", "활성 및 최근 명령")}</h2>
           {activeCommands.length === 0 ? (
             <p class="note">
@@ -424,12 +424,12 @@ export function CommandsPage() {
               )}
             </p>
           ) : (
-            <table class="t">
+            <table class="t wrap-anywhere" aria-label={tr(locale, "Recorded lifecycle commands", "기록된 수명 주기 명령")}>
               <thead>
                 <tr>
-                  <th>{tr(locale, "Kind", "종류")}</th>
-                  <th>{tr(locale, "Scope", "범위")}</th>
-                  <th>{tr(locale, "Expires", "만료 시각")}</th>
+                  <th scope="col">{tr(locale, "Kind", "종류")}</th>
+                  <th scope="col">{tr(locale, "Scope", "범위")}</th>
+                  <th scope="col">{tr(locale, "Expires", "만료 시각")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -442,7 +442,7 @@ export function CommandsPage() {
                       <div class="soft">{cmd.reason}</div>
                     </td>
                     <td>
-                      {cmd.installation_id} · <span class="mono">{cmd.scope}</span>
+                      {cmd.installation_id} · <span class="mono token">{cmd.scope}</span>
                     </td>
                     <td>
                       {formatTimestamp(cmd.expires_at, undefined, locale)}
@@ -463,7 +463,7 @@ export function CommandsPage() {
           )}
         </section>
 
-        <section aria-label="Break-glass invariants">
+        <section aria-label={tr(locale, "Break-glass invariants", "긴급(Break-glass) 불변 조건")}>
           <h2 class="panel-title">
             {tr(locale, "Break-glass can bypass", "긴급(Break-glass) 우회 및 불변 경계")}
           </h2>

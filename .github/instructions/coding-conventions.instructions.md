@@ -1,6 +1,6 @@
 ---
 description: "Use when editing source, tests, scripts, infrastructure, policies, or catalogs. Covers safety, boundaries, testing, docs-first, and docs-after."
-applyTo: "services/**,packages/**,tests/integration/**,scripts/**,console/**,cli/**,infra/**,rule-catalog/**,policies/**"
+applyTo: "console_rs/**,crates/**,services_rs/**,lifecycle_rs/**,extensions_rs/**,tools_rs/**,tools/fdai-code-analyzer/**,services/**,packages/**,tests/integration/**,scripts/**,console/**,cli/**,infra/**,rule-catalog/**,policies/**"
 ---
 
 # Coding Conventions
@@ -183,7 +183,13 @@ Design documents govern published architecture and behavior, not contract-preser
   Local validation-queue receipts are optional and MUST NOT block another session.
 - **Edit loop**: run the smallest executable test that can falsify the current change. Do not run a
   package, subsystem, or repository suite when one test file or node id is sufficient.
-- **Parallel sessions**: prefer separate worktrees; never run bare `make test-changed` over another session's dirty or untracked paths.
+- **Default branch & parallel sessions**: work directly on `main` by default without forcibly
+  creating a separate Git worktree or task branch unless explicitly requested; never run bare
+  `make test-changed` over another session's dirty or untracked paths.
+- **Single Responsibility & file-size ceiling (SRP)**: keep source files modular and below
+  **2,000 lines**. When a module grows beyond 2,000 lines or accumulates unrelated responsibilities,
+  split it into cohesive submodules (`<module>/mod.rs` + responsibility-scoped files, or bundled
+  frontend submodules) while preserving public APIs and route contracts.
 - **Completed batch**: run the owning focused tests once. Use `make test-changed` when the tests
   do not already cover the complete change, only over task-owned isolated inputs. For committed
   work, `make test-changed DIFF=<base>..<commit>` selects missing coverage; it is not a mandatory

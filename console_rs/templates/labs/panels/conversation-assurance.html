@@ -34,13 +34,13 @@
                     <option value="review">검토 · 기권 (0)</option>
                     <option value="fail">실패 (0)</option>
                   </select>
-                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slConvActiveFilterBtn" hidden>필터 초기화</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvFailFirstBtn" aria-pressed="false">실패 우선 정렬</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvColPickerBtn" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvCsvBtn">CSV 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvJsonlBtn">JSONL 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvChecklistBtn">실패 케이스 체크리스트</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvPrintBtn">인쇄</button>
+                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slConvActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slConvFailFirstBtn" data-action-surface="none" aria-pressed="false">실패 우선 정렬</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slConvColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slConvCsvBtn" data-action-surface="download">CSV 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slConvJsonlBtn" data-action-surface="download">JSONL 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slConvChecklistBtn" data-action-surface="none">실패 케이스 체크리스트</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slConvPrintBtn" data-action-surface="none">인쇄</button>
                   <span class="cell-muted" id="slConvCount" style="font-size:12.5px">표시: 0 / 0 케이스</span>
                 </div>
               </div>
@@ -64,7 +64,7 @@
                   <p class="cs-empty-state-desc">Live 모드에서는 실제 대화 품질 평가 기록만 표시하며, 미수집 점수를 0으로 추정하지 않습니다. Sample 모드에서 15-판테온 평가 채점표 예시를 바로 체험할 수 있습니다.</p>
                 </div>
                 <div class="cs-empty-state-actions">
-                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slConvSwitchSampleBtn">Sample 모드에서 평가 채점표 체험하기</button>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slConvSwitchSampleBtn" data-action-surface="none">Sample 모드에서 평가 채점표 체험하기</button>
                 </div>
               </div>
               <div class="sl-eval-split">
@@ -81,12 +81,12 @@
                       <p class="cs-empty-state-desc">검색어 또는 판정 필터를 초기화하면 수집된 케이스를 다시 볼 수 있습니다.</p>
                     </div>
                     <div class="cs-empty-state-actions">
-                      <button type="button" class="cs-btn cs-btn-sm" id="slConvResetBtn">필터 초기화</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slConvResetBtn" data-action-surface="none">필터 초기화</button>
                     </div>
                   </div>
                   <div class="sl-table-more-bar" id="slConvMoreBar" hidden>
                     <span id="slConvMoreText"></span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slConvMoreBtn">더보기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slConvMoreBtn" data-action-surface="menu">더보기</button>
                   </div>
                 </div>
                 <aside class="insp-card cs-sticky-aside" id="slConvDetail" data-no-float-open="true">
@@ -119,7 +119,7 @@
                     <div class="drawer-tech-list" hidden>
                       <form id="slDisputeForm" novalidate style="display:grid;gap:6px">
                         <p class="sl-form-hint" role="note">운영 리소스 무영향 · 샌드박스 전용. 의견은 현재 브라우저 세션에만 추가됩니다. 서버 제출이나 평가 결과 변경은 하지 않습니다.</p>
-                        <select class="cs-select" id="slDisputeReason" aria-label="검토 의견 사유" style="height:32px;min-height:32px;font-size:12.5px">
+                        <select class="cs-select" id="slDisputeReason" aria-label="검토 의견 사유">
                           <option value="missing_evidence">근거 누락</option>
                           <option value="korean_style">한국어 표현 개선 필요</option>
                           <option value="over_abstention">과도한 보류</option>
@@ -128,17 +128,17 @@
                         <span class="sl-form-hint" id="slDisputeValidationHint" role="status" aria-live="polite">최소 2자 이상 입력하면 등록할 수 있습니다.</span>
                         <div class="card-head" style="align-items:center">
                           <span class="cell-muted" id="slDisputeCharCount" style="font-size:12px">0 / 1000자</span>
-                          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slDisputeSubmitBtn" data-ut-title="브라우저 세션에 검토 의견 추가" data-ut-body="선택한 케이스에 대한 의견을 현재 세션에만 추가합니다. 서버 제출과 운영 변경은 하지 않습니다." disabled>세션 의견 추가</button>
+                          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slDisputeSubmitBtn" data-action-surface="none" data-ut-title="브라우저 세션에 검토 의견 추가" data-ut-body="선택한 케이스에 대한 의견을 현재 세션에만 추가합니다. 서버 제출과 운영 변경은 하지 않습니다." disabled>세션 의견 추가</button>
                         </div>
                       </form>
                       <div class="sl-dispute-log" id="slDisputeList" aria-live="polite"></div>
                     </div>
                   </details>
                   <div class="sl-insp-actions">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slConvOpenDrawerBtn">상세 드로어 열기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slConvCopyLinkBtn">고유 링크 복사</button>
-                    <a class="cs-btn cs-btn-sm" id="slConvModelsLink" href="/settings/models">AI 모델 설정 →</a>
-                    <a class="cs-btn cs-btn-sm cs-btn-accent" id="slConvSearchLink" href="/evidence/conversation-search">대화 이력 보기 →</a>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slConvOpenDrawerBtn" data-action-surface="sidebar">상세 드로어 열기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slConvCopyLinkBtn" data-action-surface="copy">고유 링크 복사</button>
+                    <a class="cs-btn cs-btn-sm" id="slConvModelsLink" href="/settings/models" data-action-surface="navigate">AI 모델 설정 →</a>
+                    <a class="cs-btn cs-btn-sm cs-btn-accent" id="slConvSearchLink" href="/evidence/conversation-search" data-action-surface="navigate">대화 이력 보기 →</a>
                   </div>
                 </aside>
               </div>

@@ -534,6 +534,18 @@ pub fn distill_security_ontology() -> SecurityOntologyGraph {
         ("CWE-22", "CWE-798"),  // Path traversal -> Secret/config file disclosure
         ("CWE-310", "CWE-287"), // Weak TLS/JWT/Crypto -> Session/identity takeover
         ("CWE-502", "CWE-94"),  // Unsafe deserialization -> Arbitrary code execution
+        ("CWE-611", "CWE-918"), // XXE -> Out-of-band SSRF / internal metadata probing
+        ("CWE-611", "CWE-22"),  // XXE -> Arbitrary local file disclosure
+        ("CWE-1321", "CWE-94"), // Prototype pollution -> Gadget-based arbitrary code execution
+        ("CWE-1321", "CWE-285"), // Prototype pollution -> Role/authz property override
+        ("CWE-915", "CWE-285"), // Mass assignment -> Privilege/role escalation
+        ("CWE-79", "CWE-287"),  // Stored/Reflected XSS -> Session token hijacking
+        ("CWE-601", "CWE-287"), // Open redirect -> OAuth/OIDC authorization code theft
+        ("CWE-113", "CWE-79"),  // HTTP response splitting -> Cross-site scripting / cache poisoning
+        ("CWE-89", "CWE-798"),  // SQL injection -> Credential/secret table exfiltration
+        ("CWE-943", "CWE-287"), // NoSQL injection -> Authentication bypass
+        ("CWE-22", "CWE-94"),   // Arbitrary file write / path traversal -> Code execution
+        ("CWE-119", "CWE-94"),  // Memory corruption -> Arbitrary code execution
     ];
     for &(a, b) in enables_pairs {
         if let (Some(&ia), Some(&ib)) = (g.index.get(a), g.index.get(b)) {
@@ -543,7 +555,7 @@ pub fn distill_security_ontology() -> SecurityOntologyGraph {
 
     // 4. Automatically distill ALL 344 CWE entries from `CWE_COMPLIANCE_CATALOG` into `is_a` graph!
     let mut distilled_cwes = BTreeSet::new();
-    for entry in CWE_COMPLIANCE_CATALOG {
+    for entry in CWE_COMPLIANCE_CATALOG.iter() {
         distilled_cwes.insert(entry.cwe_id);
         // Preserve canonical Pillars and Core Weakness Classes already wired in steps 1-2 (prevents any `is_a` cycle!)
         if g.index.contains_key(entry.cwe_id) {

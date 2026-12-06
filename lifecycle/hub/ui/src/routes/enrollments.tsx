@@ -3,6 +3,7 @@ import { hubApi, HubApiError, type BindableInstallation } from "../api";
 import { effectiveSelection, isSelectable, optionLabel } from "../bindable-installations";
 import { enrollmentRequester } from "../enrollment-requester";
 import { AsyncBoundary } from "../components/async-boundary";
+import { EmptyState } from "../components/empty-state";
 import { Link } from "../components/link";
 import { formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
@@ -75,18 +76,24 @@ function EnrollmentsList() {
       <AsyncBoundary state={pending} layout="table">
         {({ enrollments }) =>
           enrollments.length === 0 ? (
-            <p class="empty">
-              {tr(locale, "No enrollment requests pending.", "대기 중인 등록 요청이 없습니다.")}
-            </p>
+            <EmptyState
+              title={tr(locale, "No enrollment requests pending.", "대기 중인 등록 요청이 없습니다.")}
+            >
+              {tr(
+                locale,
+                "A request appears here after an installation submits a signed enrollment request.",
+                "설치 환경이 서명된 등록 요청을 제출하면 이 목록에 표시됩니다.",
+              )}
+            </EmptyState>
           ) : (
-            <div class="table-scroll"><table class="t">
+            <div class="table-scroll"><table class="t" aria-label={tr(locale, "Pending enrollment requests", "대기 중인 등록 요청 목록")}>
               <thead>
                 <tr>
-                  <th>{tr(locale, "Installation", "설치 환경")}</th>
-                  <th>{tr(locale, "Requested", "요청 시각")}</th>
-                  <th>{tr(locale, "Requested by", "요청 주체")}</th>
-                  <th>{tr(locale, "Channel", "채널")}</th>
-                  <th>{tr(locale, "Entities", "엔티티 수")}</th>
+                  <th scope="col">{tr(locale, "Installation", "설치 환경")}</th>
+                  <th scope="col">{tr(locale, "Requested", "요청 시각")}</th>
+                  <th scope="col">{tr(locale, "Requested by", "요청 주체")}</th>
+                  <th scope="col">{tr(locale, "Channel", "채널")}</th>
+                  <th scope="col">{tr(locale, "Entities", "엔티티 수")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -352,12 +359,12 @@ function EnrollmentDetail({ installationId }: { installationId: string }) {
                 )}
               </span>
             </h2>
-            <div class="table-scroll"><table class="t">
+            <div class="table-scroll"><table class="t" aria-label={tr(locale, "Modules requested for enrollment", "등록 요청에 포함된 모듈")}>
               <thead>
                 <tr>
-                  <th>{tr(locale, "Name", "이름")}</th>
-                  <th>{tr(locale, "Kind", "종류")}</th>
-                  <th>{tr(locale, "Reported release", "보고된 릴리스")}</th>
+                  <th scope="col">{tr(locale, "Name", "이름")}</th>
+                  <th scope="col">{tr(locale, "Kind", "종류")}</th>
+                  <th scope="col">{tr(locale, "Reported release", "보고된 릴리스")}</th>
                 </tr>
               </thead>
               <tbody>

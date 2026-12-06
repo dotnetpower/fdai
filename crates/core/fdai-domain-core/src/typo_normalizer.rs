@@ -430,12 +430,6 @@ pub fn is_protected_identifier_token(tok: &str) -> bool {
     false
 }
 
-const KO_SUFFIXES: &[&str] = &[
-    "해주세요", "해줘요", "해줘", "알려줘", "보여줘", "인가요", "있나요", "없나요", "할까요",
-    "에서", "으로", "까지", "부터", "처럼", "보다", "하고", "이랑", "인가", "있나", "없나",
-    "할까", "일까", "은", "는", "이", "가", "을", "를", "에", "의", "로", "도", "만", "과", "와",
-];
-
 const KO_CANONICAL_TERMS: &[&str] = &[
     // Cloud / Azure infrastructure & ontology terms
     "방화벽", "네트워크", "가상네트워크", "서브넷", "피어링", "게이트웨이", "로드밸런서",
@@ -542,17 +536,39 @@ fn match_ko_canonical_jamo(stem: &str) -> Option<&'static str> {
         if dist > 0 && dist <= max_dist {
             // Similarity threshold >= 0.72 prevents false positives on short unrelated words
             let sim_pct = ((max_len.saturating_sub(dist)) * 100) / max_len.max(1);
-            if sim_pct >= 72 {
-                if best.is_none_or(|(_, bd)| dist < bd) {
-                    best = Some((cand, dist));
-                }
+            if sim_pct >= 72 && best.is_none_or(|(_, bd)| dist < bd) {
+                best = Some((cand, dist));
             }
         }
     }
     best.map(|(w, _)| w)
 }
 
+fn match_short_en_domain_typo(core: &str) -> Option<&'static str> {
+    if core.len() < 3 || core.len() > 4 {
+        return None;
+    }
+    let low = core.to_ascii_lowercase();
+    if EN_KNOWN_WORDS.contains(&low.as_str()) {
+        return None;
+    }
+    match low.as_str() {
+        "vnte" | "vent" | "vnrt" => Some("vnet"),
+        "nsgs" => Some("nsg"),
+        "csot" | "cotz" => Some("cost"),
+        "rlue" | "ruls" => Some("rule"),
+        "k8z" | "k8d" => Some("k8s"),
+        "aksz" | "akss" => Some("aks"),
+        "hils" | "hli" => Some("hil"),
+        "opas" => Some("opa"),
+        _ => None,
+    }
+}
+
 fn match_en_canonical(core: &str) -> Option<&'static str> {
+    if let Some(short_fix) = match_short_en_domain_typo(core) {
+        return Some(short_fix);
+    }
     if core.len() < 5 || core.len() > 24 || !core.bytes().all(|b| b.is_ascii_alphabetic()) {
         return None;
     }
@@ -583,7 +599,8 @@ fn match_en_canonical(core: &str) -> Option<&'static str> {
 #[must_use]
 pub fn normalize_operator_prompt_typos(prompt: &str) -> TypoNormalizationResult {
     let original = prompt.to_string();
-    let trimmed = prompt.trim();
+    let nfc_prompt = crate::korean_text::normalize_hangul_nfc(prompt);
+    let trimmed = nfc_prompt.trim();
     if trimmed.is_empty() {
         return TypoNormalizationResult {
             original,
@@ -597,9 +614,43 @@ pub fn normalize_operator_prompt_typos(prompt: &str) -> TypoNormalizationResult 
     let mut out_tokens: Vec<String> = Vec::new();
     let mut corrections: Vec<TypoCorrection> = Vec::new();
 
-    for raw_tok in prompt.split_whitespace() {
+    for raw_tok in nfc_prompt.split_whitespace() {
         let (lead, core, trail) = split_punct(raw_tok);
-        if core.is_empty() || is_protected_identifier_token(core) {
+        let peeled_id = crate::korean_text::peel_korean_particles(core);
+        // Handle slash/comma-joined mixed tokens (e.g. `방허ㅏ벽/NSG`, `aks,redsi`) without touching
+        // real paths (`/subscriptions/...`), URLs (`https://...`), glob patterns (`**/*.rego`), or protected IDs.
+        let is_compound_delimited = !core.is_empty()
+            && !core.starts_with('/')
+            && !core.contains("://")
+            && !core.contains('*')
+            && !core.contains('.')
+            && (core.contains('/') || core.contains(','))
+            && !core.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'/' | b','));
+        if is_compound_delimited {
+            let delim = if core.contains('/') { '/' } else { ',' };
+            let sub_parts: Vec<&str> = core.split(delim).collect();
+            if sub_parts.len() >= 2 && sub_parts.len() <= 4 && sub_parts.iter().all(|p| !p.is_empty()) {
+                let mut rebuilt_parts: Vec<String> = Vec::with_capacity(sub_parts.len());
+                let mut sub_changed = false;
+                for sub in sub_parts {
+                    let sub_res = normalize_operator_prompt_typos(sub);
+                    if sub_res.changed {
+                        sub_changed = true;
+                        corrections.extend(sub_res.corrections);
+                    }
+                    rebuilt_parts.push(sub_res.normalized);
+                }
+                if sub_changed {
+                    let joined = rebuilt_parts.join(&delim.to_string());
+                    out_tokens.push(format!("{lead}{joined}{trail}"));
+                    continue;
+                }
+            }
+        }
+        if core.is_empty()
+            || is_protected_identifier_token(core)
+            || (peeled_id.is_code_switched && is_protected_identifier_token(peeled_id.stem))
+        {
             out_tokens.push(raw_tok.to_string());
             continue;
         }
@@ -629,9 +680,11 @@ pub fn normalize_operator_prompt_typos(prompt: &str) -> TypoNormalizationResult 
         if has_hangul && !KO_CANONICAL_TERMS.contains(&working.as_str()) {
             let mut matched_exact_stem_with_suffix = false;
             let mut fixed_via_suffix = false;
-            for &suf in KO_SUFFIXES {
+            for &suf in crate::korean_text::COMMON_KO_SUFFIXES {
                 if let Some(stem) = working.strip_suffix(suf) {
-                    if stem.chars().count() >= 2 {
+                    if stem.chars().count() >= 2
+                        && crate::korean_text::is_particle_phonologically_valid(stem, suf)
+                    {
                         if KO_CANONICAL_TERMS.contains(&stem) {
                             matched_exact_stem_with_suffix = true;
                             break;
@@ -642,6 +695,25 @@ pub fn normalize_operator_prompt_typos(prompt: &str) -> TypoNormalizationResult 
                             fixed_via_suffix = true;
                             break;
                         }
+                    }
+                }
+            }
+            // 2-layer Korean particle peeling via korean_text SSOT (e.g. `방허ㅏ벽에서는` -> `방화벽에서는`, `리소ㅡㅅ부터는` -> `리소스부터는`)
+            if !matched_exact_stem_with_suffix && !fixed_via_suffix {
+                let peeled2 = crate::korean_text::peel_korean_particles(&working);
+                if peeled2.inner_particle.is_some() || peeled2.outer_particle.is_some() {
+                    let p_stem = peeled2.stem;
+                    if KO_CANONICAL_TERMS.contains(&p_stem) || KO_KNOWN_SAFE_WORDS.contains(&p_stem) {
+                        matched_exact_stem_with_suffix = true;
+                    } else if let Some(fixed_stem) = match_ko_canonical_jamo(p_stem) {
+                        let tail_particles = format!(
+                            "{}{}",
+                            peeled2.inner_particle.unwrap_or(""),
+                            peeled2.outer_particle.unwrap_or("")
+                        );
+                        working = format!("{fixed_stem}{tail_particles}");
+                        kind_applied = Some("hangul_jamo_fuzzy_two_layer_stem");
+                        fixed_via_suffix = true;
                     }
                 }
             }
@@ -764,6 +836,25 @@ mod tests {
         let res = normalize_operator_prompt_typos(prompt);
         assert!(!res.changed, "protected tokens must never be altered: {:?}", res.corrections);
         assert_eq!(res.normalized, prompt);
+
+        // Code-switched IDs with Korean particles and domain nouns with particle-colliding endings
+        for intact in [
+            "prod-aks-02에서 발생한 보안평가 결과를 확인해줘",
+            "rg-vm-wus2의 예산초과와 워크플로 심각도를 조회해줘",
+            "INC-1001은 비용증가와 관련이 있나?",
+        ] {
+            let r = normalize_operator_prompt_typos(intact);
+            assert!(
+                !r.changed,
+                "code-switched ID or protected domain noun must never be altered on '{intact}': {:?}",
+                r.corrections
+            );
+        }
+
+        // macOS NFD Hangul input normalizes cleanly to NFC without mangling particles
+        let nfd_prompt = "\u{1105}\u{1175}\u{1109}\u{1169}\u{1109}\u{1173}\u{1100}\u{1161} \u{110C}\u{1165}\u{11BC}\u{1109}\u{1161}\u{11BC}\u{110B}\u{1175}\u{110B}\u{1163}?";
+        let r_nfd = normalize_operator_prompt_typos(nfd_prompt);
+        assert_eq!(r_nfd.normalized, "리소스가 정상이야?");
     }
 
     #[test]
@@ -771,6 +862,16 @@ mod tests {
         // Compound word without space + broken Jamo
         let r_comp = normalize_operator_prompt_typos("방허ㅏ벽구성 되어 있나?");
         assert_eq!(r_comp.normalized, "방화벽구성 되어 있나?");
+
+        // W-08 / W-28: 2-layer Korean particles, slash/comma compound tokens, and short English domain typos
+        let r_two_layer = normalize_operator_prompt_typos("방허ㅏ벽에서는 차단되나요?");
+        assert_eq!(r_two_layer.normalized, "방화벽에서는 차단되나요?");
+        let r_slash = normalize_operator_prompt_typos("방허ㅏ벽/NSG 상태와 vnte,csot 확인");
+        assert!(r_slash.normalized.contains("방화벽/NSG"));
+        assert!(r_slash.normalized.contains("vnet,cost"));
+        // Protected path must never be split or altered
+        let r_path = normalize_operator_prompt_typos("/subscriptions/sub-01/resourceGroups/rg-fdai-dev");
+        assert!(!r_path.changed);
 
         // Particle preservation on exact and typo terms
         let r_part = normalize_operator_prompt_typos("방허ㅏ벽이 구성되어 있나?");

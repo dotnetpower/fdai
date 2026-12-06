@@ -19,27 +19,31 @@
 
   <section class="waterfall-wb" id="evTraceWb" aria-label="분산 실행 워터폴 및 단계별 판단 흐름 워크벤치">
     <div class="ev-trace-controls">
-      <div class="ev-trace-select-group">
-        <label for="evTraceSelector" class="cell-muted" style="font-size:12.5px;font-weight:600;white-space:nowrap">사건 선택</label>
+      <div class="ev-trace-select-group cs-filter-row">
+        <label for="evTraceSelector" class="cell-muted" style="font-size:12.5px;font-weight:600;white-space:nowrap;align-self:center">사건 선택</label>
         <select class="cs-select" id="evTraceSelector" aria-label="사건 추적 번호 선택">
           <option value="">추적 사건 불러오는 중...</option>
         </select>
-        <input type="text" class="cs-input" id="evTraceLookupInput" maxlength="200" placeholder="사건 추적 ID로 찾기" aria-label="사건 추적 번호 직접 조회" aria-describedby="evTraceLookupHint" style="width:170px;height:32px;font-size:12.5px">
-        <button type="button" class="cs-btn cs-btn-sm" id="evTraceLookupBtn" aria-label="입력한 사건 추적 번호 조회" data-ut-title="사건 추적 ID 직접 조회" data-ut-body="입력한 correlation_id의 워크플로 및 운영 이력 단계를 실시간 조회합니다. (읽기 전용)" data-ut-tone="auto">조회</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="evTraceLookupReset" aria-label="최근 실행 추적 목록으로 복귀" data-ut-title="최근 실행 추적 목록 복귀" data-ut-body="직접 조회를 해제하고 최근 실행 추적 사건 목록으로 돌아갑니다." data-ut-tone="neutral" hidden>최근 목록</button>
+        <input type="text" class="cs-input" id="evTraceLookupInput" maxlength="200" placeholder="사건 추적 번호로 찾기" aria-label="사건 추적 번호 직접 조회" aria-describedby="evTraceLookupHint" style="width:170px;height:34px;font-size:12.5px">
+        <button type="button" class="cs-btn cs-btn-sm" id="evTraceLookupBtn" data-action-surface="none" aria-label="입력한 사건 추적 번호 조회" data-ut-title="사건 추적 번호 직접 조회" data-ut-body="입력한 사건 추적 번호의 워크플로 및 운영 이력 단계를 실시간 조회합니다. (읽기 전용)" data-ut-tone="auto">조회</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="evTraceLookupReset" data-action-surface="none" aria-label="최근 실행 추적 목록으로 복귀" data-ut-title="최근 실행 추적 목록 복귀" data-ut-body="직접 조회를 해제하고 최근 실행 추적 사건 목록으로 돌아갑니다." data-ut-tone="neutral" hidden>최근 목록</button>
+        <div class="search-wrap" style="min-width:168px;max-width:220px">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" id="evTraceSpanSearch" maxlength="120" autocomplete="off" spellcheck="false" placeholder="단계 · 에이전트 · 상태 검색..." aria-label="실행 추적 단계 검색" style="width:100%;height:34px;font-size:12.5px">
+        </div>
       </div>
-      <div class="ev-trace-actions">
-        <button type="button" class="cs-btn cs-btn-sm" id="evTraceAddChecklist" data-ut-title="병목 스팬 조사 체크리스트 추가" data-ut-body="현재 실행 추적의 최대 지연 병목 스팬(또는 선택 단계)을 운영 체크리스트 조사 항목으로 원클릭 등록합니다." data-ut-tone="neutral">병목 체크리스트</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="evTraceFocusToggle" aria-pressed="false" data-ut-title="실행 추적 집중 모드 전환" data-ut-body="사이드 탐색을 숨기고 실행 추적 워터폴을 풀폭으로 넓혀 확인합니다." data-ut-tone="neutral">집중 모드</button>
-        <button type="button" class="ev-slow-chip" id="evTraceSlowOnly" aria-pressed="false" data-ut-title="느린 단계만 필터링" data-ut-body="단계 소요 시간이 500ms를 초과하는 병목 의심 단계만 필터링해 확인합니다." data-ut-tone="neutral">느린 단계만 (&gt;500ms)</button>
+      <div class="ev-trace-actions cs-filter-row">
+        <button type="button" class="cs-btn cs-btn-sm" id="evTraceAddChecklist" data-action-surface="none" data-ut-title="병목 스팬 조사 체크리스트 추가" data-ut-body="현재 실행 추적의 최대 지연 병목 스팬(또는 선택 단계)을 운영 체크리스트 조사 항목으로 원클릭 등록합니다." data-ut-tone="neutral">병목 체크리스트</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="evTraceFocusToggle" data-action-surface="none" aria-pressed="false" data-ut-title="실행 추적 집중 모드 전환" data-ut-body="사이드 탐색을 숨기고 실행 추적 워터폴을 풀폭으로 넓혀 확인합니다." data-ut-tone="neutral">집중 모드</button>
+        <button type="button" class="ev-slow-chip" id="evTraceSlowOnly" data-action-surface="none" aria-pressed="false" data-ut-title="느린 단계만 필터링" data-ut-body="단계 소요 시간이 500ms를 초과하는 병목 의심 단계만 필터링해 확인합니다." data-ut-tone="neutral">느린 단계만 (&gt;500ms)</button>
         <span class="cs-badge tone-neutral" id="evTraceModeBadge"><span class="cs-dot"></span>데이터 불러오는 중</span>
         <div class="cs-action-menu" id="evTraceShareMenu">
-          <button type="button" class="cs-btn cs-btn-sm" id="evTraceShareMenuBtn" aria-label="실행 추적 링크 및 ID 복사 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evTraceShareMenuPop" data-ut-title="실행 추적 링크 · ID 복사" data-ut-body="현재 선택된 실행 추적의 고유 URL 또는 correlation_id를 클립보드에 복사합니다." data-ut-tone="neutral">복사 · 공유 ▾</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evTraceShareMenuBtn" data-action-surface="menu" aria-label="실행 추적 링크 및 번호 복사 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evTraceShareMenuPop" data-ut-title="실행 추적 링크 · 번호 복사" data-ut-body="현재 선택된 실행 추적의 고유 링크 또는 사건 추적 번호를 클립보드에 복사합니다." data-ut-tone="neutral">복사 · 공유</button>
           <div class="cs-action-menu-pop" id="evTraceShareMenuPop" role="menu" aria-label="실행 추적 복사 옵션" hidden>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceCopyLink">추적 고유 링크 복사</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceCopyId">사건 추적 ID 복사</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceExportCsv">스팬 목록 CSV 내보내기</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceExportJsonl">스팬 목록 JSONL 내보내기</button>
+            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceCopyLink" data-action-surface="copy">추적 고유 링크 복사</button>
+            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceCopyId" data-action-surface="copy">사건 추적 ID 복사</button>
+            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceExportCsv" data-action-surface="download">스팬 목록 CSV 내보내기</button>
+            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceExportJsonl" data-action-surface="download">스팬 목록 JSONL 내보내기</button>
           </div>
         </div>
       </div>
@@ -89,12 +93,14 @@
       <div class="wf-pane">
         <div class="cs-subpanel">
           <div class="insp-title">선택 단계 상세 요약</div>
-          <p class="drawer-summary-card" id="evTraceSelBody"></p>
+          <div class="drawer-summary-card" id="evTraceSelBody"></div>
           <dl class="drawer-kv-grid">
             <div class="drawer-kv-cell"><dt>선택 단계</dt><dd id="evTraceSelTitle">-</dd></div>
             <div class="drawer-kv-cell"><dt>담당 주체</dt><dd id="evTraceSelActor">-</dd></div>
             <div class="drawer-kv-cell"><dt>경과 시간 · 상태</dt><dd id="evTraceSelMeta">-</dd></div>
             <div class="drawer-kv-cell"><dt>실행 모드 · 계층</dt><dd id="evTraceSelTier">-</dd></div>
+            <div class="drawer-kv-cell"><dt>대상 리소스 · 기록 시각</dt><dd id="evTraceSelTime">-</dd></div>
+            <div class="drawer-kv-cell"><dt>권장 후속 확인</dt><dd id="evTraceSelAdvice">-</dd></div>
           </dl>
           <details class="drawer-tech-details" id="evTraceSelTech">
             <summary><span>기술 상세 (원본 이벤트 키·추적 번호)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
@@ -110,7 +116,7 @@
           <div class="disc-body" style="padding:0">
             <div style="display:flex;justify-content:flex-end;padding:6px 10px;border-bottom:1px solid var(--cs-hairline-soft)">
               <div class="ev-col-picker-wrap" id="evTraceColPickerWrap">
-                <button type="button" class="cs-btn cs-btn-sm" id="evTraceColPickerBtn" aria-label="스팬 테이블 컬럼 선택" aria-haspopup="true" aria-expanded="false" aria-controls="evTraceColPickerPop" data-ut-title="스팬 테이블 컬럼 선택" data-ut-body="실행 단계 목록 표에서 표시하거나 숨길 열을 선택합니다." data-ut-tone="neutral">컬럼 ▾</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="evTraceColPickerBtn" data-action-surface="menu" aria-label="스팬 테이블 컬럼 선택" aria-haspopup="true" aria-expanded="false" aria-controls="evTraceColPickerPop" data-ut-title="스팬 테이블 컬럼 선택" data-ut-body="실행 단계 목록 표에서 표시하거나 숨길 열을 선택합니다." data-ut-tone="neutral">컬럼</button>
                 <div class="ev-col-picker-pop" id="evTraceColPickerPop" role="group" aria-label="스팬 테이블 컬럼 표시 옵션" hidden></div>
               </div>
             </div>

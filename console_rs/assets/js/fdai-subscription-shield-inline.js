@@ -13,6 +13,26 @@
 (function () {
   "use strict";
 
+  function tUi(ko, en) {
+    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
+      return window.fdaiV4I18n.t(ko, en);
+    }
+    let lang = "";
+    try {
+      const parsed = JSON.parse(localStorage.getItem("fdai-console-browser-prefs") || "{}");
+      if (parsed && (parsed.lang === "en" || parsed.lang === "ko")) lang = parsed.lang;
+    } catch (_e) { /* ignore storage restrictions */ }
+    if (!lang) {
+      lang = (window.fdaiV4Prefs && window.fdaiV4Prefs.lang) ||
+        (document.documentElement && document.documentElement.lang) || "ko";
+    }
+    return String(lang).toLowerCase().startsWith("en") ? en : ko;
+  }
+
+  function tShield(ko, en) {
+    return tUi(ko, en);
+  }
+
   const TARGET_PANELS = new Set([
     "vulnerability-risk",
     "hil-queue",
@@ -25,6 +45,7 @@
     overview: null,
     chokePoints: null,
     alerts: null,
+    hotCausal: null,
     inFlight: new Map(),
     loaded: false,
     catalogExpanded: false,
@@ -48,20 +69,25 @@
 
   function severityLabelKo(sev) {
     const s = String(sev || "").toLowerCase();
-    if (s === "critical") return "치명 (P0)";
-    if (s === "high") return "높음 (P1)";
-    if (s === "medium") return "보통 (P2)";
-    return "낮음";
+    if (s === "critical") return tUi("치명 (P0)", "Critical (P0)");
+    if (s === "high") return tUi("높음 (P1)", "High (P1)");
+    if (s === "medium") return tUi("보통 (P2)", "Medium (P2)");
+    return tUi("낮음", "Low");
   }
 
   function gradeBadge(grade) {
     const g = String(grade || "NOT_MEASURED").toUpperCase();
-    if (g === "ACTIVE_THREAT") return { tone: "tone-sec", label: "능동 위협 감지" };
-    if (g === "CRITICAL_EXPOSURE") return { tone: "tone-sec", label: "치명 노출" };
-    if (g === "ELEVATED_RISK") return { tone: "tone-human", label: "주의 필요" };
-    if (g === "HARDENED" || g === "IRONCLAD") return { tone: "tone-live", label: g === "IRONCLAD" ? "보안 기준 충족" : "강화됨" };
-    if (g === "ABSTAINED") return { tone: "tone-human", label: "증적 신선도 기권" };
-    return { tone: "tone-human", label: "미측정 (not-measured)" };
+    if (g === "ACTIVE_THREAT") return { tone: "tone-sec", label: tUi("능동 위협 감지", "Active Threat Detected") };
+    if (g === "CRITICAL_EXPOSURE") return { tone: "tone-sec", label: tUi("치명 노출", "Critical Exposure") };
+    if (g === "ELEVATED_RISK") return { tone: "tone-human", label: tUi("주의 필요", "Elevated Risk") };
+    if (g === "HARDENED" || g === "IRONCLAD") {
+      return {
+        tone: "tone-live",
+        label: g === "IRONCLAD" ? tUi("보안 기준 충족", "Security Baseline Met") : tUi("강화됨", "Hardened"),
+      };
+    }
+    if (g === "ABSTAINED") return { tone: "tone-human", label: tUi("증적 신선도 기권", "Stale Evidence Abstention") };
+    return { tone: "tone-human", label: tUi("미측정 (not-measured)", "Not measured") };
   }
 
   async function fetchJson(url, slotKey) {
@@ -274,23 +300,63 @@
         </div>`
       : "";
 
+    const hc = st.hotCausal && st.hotCausal.data ? st.hotCausal.data : st.hotCausal;
+    const hcMeasured = hc && hc.measurement_status === "measured";
+    const hcSubs = hcMeasured && Array.isArray(hc.subscriptions) ? hc.subscriptions : [];
+    const hcPreds = hcMeasured ? Number(hc.total_predictions || 0) : 0;
+    const hcConfirmed = hcMeasured ? Number(hc.total_probe_confirmed || 0) : 0;
+    const hcFalsified = hcMeasured
+      ? Number(
+          hc.total_probe_falsified ??
+            hcSubs.reduce((acc, s) => acc + Number(s.probe_falsified_count || 0), 0),
+        )
+      : 0;
+    const rawPiiFindings = hcMeasured ? Number(hc.total_pii_exfiltration_findings) : 0;
+    const hcPiiFindings = Number.isFinite(rawPiiFindings) ? rawPiiFindings : 0;
+    const rawPiiPatterns = hcMeasured ? Number(hc.pii_exfiltration_patterns_total) : 56;
+    const hcPiiPatterns = Number.isFinite(rawPiiPatterns) && rawPiiPatterns > 0 ? rawPiiPatterns : 56;
+    const hcTone =
+      hcConfirmed > 0 ? "tone-sec" : hcPiiFindings > 0 ? "tone-sec" : hcPreds > 0 ? "tone-human" : "tone-live";
+    const rawCov = hcMeasured ? Number(hc.average_predicted_coverage_pct) : NaN;
+    const hcCovText = Number.isFinite(rawCov) ? rawCov.toFixed(1) : "0.0";
+    const hotCausalHtml = hcMeasured
+      ? `<div class="fdai-choke-point-card" data-hot-causal-summary="measured">
+          <div class="fdai-shield-row">
+            <strong>${esc(tShield("HOT × 인과 미지 취약점 · 개인정보 유출 자율 예측·검증", "HOT × Causality Autonomous Unknown-Vuln & PII Exfiltration Prediction"))}</strong>
+            <span class="cs-badge ${hcTone}"><span class="cs-dot"></span>${esc(tShield(`예측 ${hcPreds}건 · 프로브 확정 ${hcConfirmed}건 · 반증 ${hcFalsified}건 · PII 유출 ${hcPiiFindings}건`, `${hcPreds} predictions · ${hcConfirmed} confirmed · ${hcFalsified} falsified · ${hcPiiFindings} PII exfil`))}</span>
+          </div>
+          <p class="fdai-shield-sub">
+            ${esc(tShield(`추적 구독 ${hc.subscription_count || hcSubs.length}개 · PII 유출 패턴 ${hcPiiPatterns}종 커버 · 읽기전용 프로브 계획 ${hc.total_probes_planned || 0}건 · Pearl Rung-2 Min-Cut 평균 예상 커버리지 ${hcCovText}% (쓰기 권한 없음 · HIL 승인 필수)`, `Tracked subscriptions ${hc.subscription_count || hcSubs.length} · ${hcPiiPatterns} PII exfil patterns covered · Read-only probes planned ${hc.total_probes_planned || 0} · Pearl Rung-2 Min-Cut avg coverage ${hcCovText}% (Read-only · HIL approval required)`))}
+          </p>
+        </div>`
+      : `<div class="fdai-choke-point-card" data-hot-causal-summary="not-measured">
+          <div class="fdai-shield-row">
+            <strong>${esc(tShield("HOT × 인과 미지 취약점 자율 예측·검증", "HOT × Causality Autonomous Unknown-Vulnerability Prediction & Verification"))}</strong>
+            <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
+          </div>
+          <p class="fdai-shield-sub">
+            ${esc(tShield("구독 텔레메트리 수집 및 읽기전용 프로브 검증 주기가 실행되면 Azure 배포 리소스의 HOT·인과 예측 및 Pearl Rung-2 최소 차단 번들이 표시됩니다.", "Once subscription telemetry collection and read-only probe verification run, HOT × Causality predictions and Pearl Rung-2 Min-Cut coverage bundles for Azure deployed resources appear here."))}
+          </p>
+        </div>`;
+
     return `
       <div class="fdai-shield-head">
         <div class="fdai-shield-title-wrap">
-          <h3 class="fdai-shield-title">구독 보안 가드 · 공격 경로 및 핵심 차단점</h3>
+          <h3 class="fdai-shield-title">${esc(tUi("구독 보안 가드 · 공격 경로 및 핵심 차단점", "Subscription Security Guard · Attack Paths & Choke Points"))}</h3>
           <span class="cs-badge ${gb.tone}"><span class="cs-dot"></span>${esc(gb.label)}</span>
-          <span class="cs-badge tone-live"><span class="cs-dot"></span>Shadow 모드 · 담당자 승인 필수</span>
+          <span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tUi("Shadow 모드 · 담당자 승인 필수", "Shadow Mode · Human Approval Required"))}</span>
         </div>
         <div class="fdai-shield-title-wrap">
           <button type="button" class="cs-btn cs-btn-sm" data-shield-action="toggle-catalog" aria-expanded="${st.catalogExpanded ? "true" : "false"}">
-            탐지 시그니처 ${esc(sigs.length || 14)}종 ${st.catalogExpanded ? "접기" : "보기"}
+            ${esc(tUi(`탐지 시그니처 ${sigs.length || 14}종 ${st.catalogExpanded ? "접기" : "보기"}`, `${st.catalogExpanded ? "Hide" : "Show"} ${sigs.length || 14} Detection Signatures`))}
           </button>
-          <button type="button" class="cs-btn cs-btn-sm" data-shield-action="refresh">새로고침</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-shield-action="refresh">${esc(tUi("새로고침", "Refresh"))}</button>
         </div>
       </div>
       <p class="fdai-shield-sub">
-        구독 내 모든 Azure 리소스(VM · AKS · Storage · Key Vault · DB · VNet/NSG · MI/RBAC · AI)의 다중-홉 침투 경로와 시간축 능동 위협을 추론해 최소 차단점과 승인 기반 조치안을 안내합니다.
+        ${esc(tUi("구독 내 모든 Azure 리소스(VM · AKS · Storage · Key Vault · DB · VNet/NSG · MI/RBAC · AI)의 다중-홉 침투 경로와 시간축 능동 위협을 추론해 최소 차단점과 승인 기반 조치안을 안내합니다.", "Infers multi-hop attack paths and temporal active threats across all Azure resources (VM, AKS, Storage, Key Vault, DB, VNet/NSG, MI/RBAC, AI) to recommend minimal choke points and approval-gated actions."))}
       </p>
+      ${hotCausalHtml}
       ${bodyHtml}
       ${catalogHtml}
     `;
@@ -315,16 +381,18 @@
   }
 
   async function refreshAll() {
-    const [cat, ov, cp, al] = await Promise.all([
+    const [cat, ov, cp, al, hc] = await Promise.all([
       st.catalog ? Promise.resolve(st.catalog) : fetchJson("/api/v4/subscription-shield/catalog", "cat"),
       fetchJson("/api/v4/subscription-shield/overview", "ov"),
       fetchJson("/api/v4/subscription-shield/choke-points", "cp"),
       fetchJson("/api/v4/subscription-shield/inbox-alerts", "al"),
+      fetchJson("/api/v4/subscription-shield/hot-causal", "hc"),
     ]);
     if (cat) st.catalog = cat;
     if (ov) st.overview = ov;
     if (cp) st.chokePoints = cp;
     if (al) st.alerts = al;
+    if (hc) st.hotCausal = hc;
     st.loaded = true;
     mountIntoVisiblePanels();
   }

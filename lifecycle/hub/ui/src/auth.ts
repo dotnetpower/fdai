@@ -27,8 +27,25 @@ export type EntraSessionStatus = {
 };
 
 let authorization: (() => Promise<string>) | undefined;
+let activeMsalClient: PublicClientApplication | null = null;
+let activeMsalOrigin: string | null = null;
 let currentEntraSession: EntraSessionStatus | null = null;
 const entraListeners = new Set<() => void>();
+
+export function isRemoteMsalSession(): boolean {
+  return activeMsalClient !== null;
+}
+
+export async function signOutEntraMsal(): Promise<void> {
+  if (!activeMsalClient) return;
+  const account = activeMsalClient.getActiveAccount() ?? activeMsalClient.getAllAccounts()[0];
+  setEntraSession(null);
+  authorization = undefined;
+  await activeMsalClient.logoutRedirect({
+    account: account ?? null,
+    postLogoutRedirectUri: activeMsalOrigin ?? window.location.origin,
+  });
+}
 
 export function getEntraSession(): EntraSessionStatus | null {
   return currentEntraSession;
@@ -156,6 +173,258 @@ async function acquireAccessToken(
   }
 }
 
+function readAuthLocale(): "en" | "ko" {
+  try {
+    const saved = localStorage.getItem("fdai-release-hub-locale");
+    if (saved === "ko" || saved === "en") return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return "en";
+}
+
+function writeAuthLocale(next: "en" | "ko"): void {
+  try {
+    localStorage.setItem("fdai-release-hub-locale", next);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function readAuthTheme(): "light" | "dark" {
+  try {
+    const saved = localStorage.getItem("fdai-hub-theme");
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return "light";
+}
+
+function applyAuthTheme(next: "light" | "dark"): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = next;
+  }
+  try {
+    localStorage.setItem("fdai-hub-theme", next);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function createMicrosoftLogoSvg(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "18");
+  svg.setAttribute("height", "18");
+  svg.setAttribute("viewBox", "0 0 21 21");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "auth-ms-icon");
+  const rects: [string, string, string][] = [
+    ["1", "1", "#f25022"],
+    ["11", "1", "#7fba00"],
+    ["1", "11", "#00a4ef"],
+    ["11", "11", "#ffb900"],
+  ];
+  for (const [x, y, fill] of rects) {
+    const r = document.createElementNS(ns, "rect");
+    r.setAttribute("x", x);
+    r.setAttribute("y", y);
+    r.setAttribute("width", "9");
+    r.setAttribute("height", "9");
+    r.setAttribute("rx", "1");
+    r.setAttribute("fill", fill);
+    svg.appendChild(r);
+  }
+  return svg;
+}
+
+function createThemeIconSvg(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.7");
+  svg.setAttribute("aria-hidden", "true");
+  const c = document.createElementNS(ns, "circle");
+  c.setAttribute("cx", "10");
+  c.setAttribute("cy", "10");
+  c.setAttribute("r", "5.5");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", "M10 4.5v11a5.5 5.5 0 000-11z");
+  p.setAttribute("fill", "currentColor");
+  svg.append(c, p);
+  return svg;
+}
+
+function renderEntraSignInScreen(
+  root: HTMLElement,
+  onSignIn: (onFailure: () => void) => void,
+): void {
+  const isLifecycle = typeof document !== "undefined" && /lifecycle/i.test(document.title);
+  const productName = isLifecycle ? "FDAI Lifecycle Hub" : "FDAI Release Hub";
+  let locale: "en" | "ko" = readAuthLocale();
+  let theme: "light" | "dark" = readAuthTheme();
+  let signingIn = false;
+  let errorMsg = "";
+
+  applyAuthTheme(theme);
+
+  const renderScreen = () => {
+    const t = (en: string, ko: string) => (locale === "ko" ? ko : en);
+    root.replaceChildren();
+    root.classList.add("auth-shell", "auth-shell-entra");
+    root.classList.remove("auth-shell-page");
+    root.setAttribute("lang", locale);
+
+    const card = document.createElement("main");
+    card.className = "auth-card-inner";
+    card.setAttribute("aria-labelledby", "auth-card-title");
+
+    // Top bar: brand lockup + language/theme controls
+    const topBar = document.createElement("div");
+    topBar.className = "auth-card-top";
+
+    const brand = document.createElement("div");
+    brand.className = "auth-brand";
+    const logoWrap = document.createElement("span");
+    logoWrap.className = "auth-logo-frame";
+    const logo = document.createElement("img");
+    logo.src = "/brand/fdai-logo.png";
+    logo.alt = "FDAI";
+    logo.width = 24;
+    logo.height = 24;
+    logoWrap.appendChild(logo);
+
+    const brandText = document.createElement("div");
+    brandText.className = "auth-brand-text";
+    const brandTitle = document.createElement("strong");
+    brandTitle.textContent = productName;
+    const brandSub = document.createElement("span");
+    brandSub.textContent = isLifecycle
+      ? t("Lifecycle Control Plane", "라이프사이클 컨트롤 플레인")
+      : t("Release Control Plane", "릴리스 컨트롤 플레인");
+    brandText.append(brandTitle, brandSub);
+    brand.append(logoWrap, brandText);
+
+    const controls = document.createElement("div");
+    controls.className = "auth-top-controls";
+
+    const langGroup = document.createElement("div");
+    langGroup.className = "auth-lang-group";
+    langGroup.setAttribute("role", "group");
+    langGroup.setAttribute("aria-label", t("Language", "언어 선택"));
+    for (const [code, label] of [["en", "EN"], ["ko", "한국어"]] as const) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = locale === code ? "auth-lang-btn is-active" : "auth-lang-btn";
+      btn.setAttribute("aria-pressed", String(locale === code));
+      btn.textContent = label;
+      btn.onclick = () => {
+        locale = code;
+        writeAuthLocale(code);
+        renderScreen();
+      };
+      langGroup.appendChild(btn);
+    }
+
+    const themeBtn = document.createElement("button");
+    themeBtn.type = "button";
+    themeBtn.className = "auth-icon-btn";
+    themeBtn.setAttribute(
+      "aria-label",
+      theme === "dark" ? t("Switch to light theme", "라이트 테마로 전환") : t("Switch to dark theme", "다크 테마로 전환"),
+    );
+    themeBtn.appendChild(createThemeIconSvg());
+    themeBtn.onclick = () => {
+      theme = theme === "dark" ? "light" : "dark";
+      applyAuthTheme(theme);
+      renderScreen();
+    };
+
+    controls.append(langGroup, themeBtn);
+    topBar.append(brand, controls);
+
+    // Status pill
+    const badgeRow = document.createElement("div");
+    badgeRow.className = "auth-badge-row";
+    const pill = document.createElement("span");
+    pill.className = "auth-status-pill";
+    const dot = document.createElement("span");
+    dot.className = "auth-status-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const pillText = document.createElement("span");
+    pillText.textContent = t("Microsoft Entra ID · Protected", "Microsoft Entra ID · 인증 보호");
+    pill.append(dot, pillText);
+    badgeRow.appendChild(pill);
+
+    // Heading & subtitle
+    const title = document.createElement("h1");
+    title.id = "auth-card-title";
+    title.className = "auth-title";
+    title.textContent = t(`Sign in to ${productName}`, `${productName} 로그인`);
+
+    const note = document.createElement("p");
+    note.className = "auth-subtitle";
+    note.textContent = t(
+      "Authenticate with an approved Microsoft Entra ID operator account to manage signed releases, Stencil profiles, and trust keys.",
+      "승인된 Microsoft Entra ID 운영자 계정으로 로그인해 서명 릴리스, Stencil 프로필, 신뢰 키를 안전하게 관리하세요.",
+    );
+
+    // Primary Entra ID CTA
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "auth-primary-btn";
+    button.disabled = signingIn;
+    button.appendChild(createMicrosoftLogoSvg());
+    const btnLabel = document.createElement("span");
+    btnLabel.textContent = signingIn
+      ? t("Redirecting to Microsoft Entra ID...", "Microsoft Entra ID로 이동 중...")
+      : t("Sign in with Microsoft Entra ID", "Microsoft Entra ID로 로그인");
+    button.appendChild(btnLabel);
+    button.onclick = () => {
+      if (signingIn) return;
+      signingIn = true;
+      errorMsg = "";
+      renderScreen();
+      onSignIn(() => {
+        signingIn = false;
+        errorMsg = t(
+          "Sign-in could not be initiated. Verify the Entra ID app registration and try again.",
+          "로그인을 시작할 수 없습니다. Entra ID 앱 등록 설정을 확인한 뒤 다시 시도해 주세요.",
+        );
+        renderScreen();
+      });
+    };
+
+    // Error alert if any
+    const errEl = document.createElement("p");
+    errEl.className = "auth-error";
+    errEl.setAttribute("role", "alert");
+    errEl.textContent = errorMsg;
+
+    // The sign-in gate only exists in the remote-development profile; say so before sign-in.
+    const trustNote = document.createElement("p");
+    trustNote.className = "auth-subtitle";
+    trustNote.textContent = t(
+      "Remote development profile. This is not a production trust root.",
+      "원격 개발 프로필입니다. 프로덕션 신뢰 루트가 아닙니다.",
+    );
+
+    card.append(topBar, badgeRow, title, note, button, trustNote);
+    if (errorMsg) card.appendChild(errEl);
+    root.appendChild(card);
+  };
+
+  renderScreen();
+}
+
 /** Access tokens stay in MSAL's session cache, never URLs, local configuration, or UI output. */
 export async function initializeAuth(root: HTMLElement): Promise<boolean> {
   const response = await fetch("/auth/config", { cache: "no-store", signal: AbortSignal.timeout(10_000) });
@@ -165,6 +434,7 @@ export async function initializeAuth(root: HTMLElement): Promise<boolean> {
     throw new Error("Invalid authentication configuration.");
   }
   if (config.profile === "local-development") {
+    root?.classList?.remove("auth-shell", "auth-shell-entra", "auth-shell-page");
     if ("entra" in config && typeof config.entra === "object" && config.entra !== null) {
       setEntraSession(config.entra as EntraSessionStatus);
     }
@@ -217,22 +487,16 @@ export async function initializeAuth(root: HTMLElement): Promise<boolean> {
   const account = result?.account ?? (accounts.length === 1 ? accounts[0] : undefined);
   const scopes = [config.scope];
   if (!account) {
-    root.replaceChildren();
-    root.classList.add("auth-shell");
-    const title = document.createElement("h1");
-    title.textContent = "FDAI Hub development validation";
-    const note = document.createElement("p");
-    note.textContent = "Sign in with the approved operator account. This is not a production trust root.";
-    const button = document.createElement("button");
-    button.textContent = "Sign in with Microsoft Entra ID";
-    button.onclick = () => {
+    renderEntraSignInScreen(root, (onFailure) => {
       void client.loginRedirect({ scopes, prompt: "select_account" }).catch(() => {
-        note.textContent = "Sign-in failed. Review the Entra registration and try again.";
+        onFailure();
       });
-    };
-    root.append(title, note, button);
+    });
     return false;
   }
+  root?.classList?.remove("auth-shell", "auth-shell-entra", "auth-shell-page");
+  activeMsalClient = client;
+  activeMsalOrigin = config.origin;
   client.setActiveAccount(account);
   const principal = (account as { username?: string; localAccountId?: string; homeAccountId?: string }).username
     || (account as { localAccountId?: string }).localAccountId

@@ -26,11 +26,14 @@ models:
     capacity_tpm: 200000
 
   t1.judge:
-    # Latency-first lightweight stack (mini & nano). The resolver and governed
-    # batch provisioner admit all region-available mini and nano families with
-    # quota so periodic TTFT/p50 probing can auto-select the fastest healthy
-    # deployment for chat while falling back to older mini families when needed.
+    # Latency-first lightweight stack (OpenAI & Microsoft lightweight families).
+    # The resolver and governed batch provisioner admit all region-available
+    # lightweight families with quota at 50% TPM while automatically excluding
+    # deprecated or inference-expiring models (e.g., MAI-Code-1.1-Flash) and
+    # gracefully skipping unavailable/unsupported deployments.
     preferences:
+      - {publisher: OpenAI, family: gpt-6-luna}
+      - {publisher: OpenAI, family: gpt-5.6-luna}
       - {publisher: OpenAI, family: gpt-5.4-mini}
       - {publisher: OpenAI, family: gpt-5.4-nano}
       - {publisher: OpenAI, family: gpt-5-mini}
@@ -38,6 +41,12 @@ models:
       - {publisher: OpenAI, family: gpt-4.1-mini}
       - {publisher: OpenAI, family: gpt-4.1-nano}
       - {publisher: OpenAI, family: gpt-4o-mini}
+      - {publisher: Microsoft, family: MAI-Thinking-1}
+      - {publisher: Microsoft, family: Phi-4}
+      - {publisher: Microsoft, family: Phi-4-mini-instruct}
+      - {publisher: Microsoft, family: Phi-4-mini-reasoning}
+      - {publisher: Microsoft, family: Phi-4-reasoning}
+      - {publisher: Microsoft, family: Phi-4-multimodal-instruct}
     sku: GlobalStandard
     capacity_tpm: 200000
 

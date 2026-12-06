@@ -1,0 +1,304 @@
+//! Stage 5: SREGym Deterministic T0 Multilayer State-Diff Collector, Transactional
+//! Remediation Planner (pre-backup + `--dry-run=server` + dependent rollout + SLO verification
+//! + automatic rollback), and Verified-Diff-to-Diagnosis Checklist Aligner.
+
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use crate::sregym_t0_planner::{is_safe_k8s_identifier, is_safe_remediation_target};
+use crate::t0_control_loop::{
+    summarize_observation_deltas, DeterministicT0ControlEngine, T0ObservationDelta,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Stage 5: Extracts normalized `T0ObservationDelta` anomalies across K8s, DB, Redis, Kafka,
+/// Consul, Calico, Node sysctl, and App Config snapshots against healthy baseline contracts.
+#[must_use]
+pub fn compute_multilayer_state_diff(snapshot: &Value) -> Vec<T0ObservationDelta> {
+    let mut deltas = Vec::new();
+
+    // 1. K8s Workloads & Endpoints
+    if let Some(workloads) = snapshot.get("workloads").and_then(Value::as_array) {
+        for w in workloads {
+            let name = w.get("name").and_then(Value::as_str).unwrap_or("unknown");
+            let desired = w.get("desired_replicas").and_then(Value::as_i64).unwrap_or(1);
+            let ready = w.get("ready_replicas").and_then(Value::as_i64).unwrap_or(desired);
+            if desired == 0 || ready < desired {
+                deltas.push(T0ObservationDelta {
+                    layer: String::from("k8s_workload"),
+                    subject: name.to_string(),
+                    expected: format!("desired>=1 && ready==desired ({desired})"),
+                    observed: format!("desired={desired}, ready={ready}"),
+                    severity_rank: if ready == 0 { 9 } else { 7 },
+                });
+            }
+        }
+    }
+
+    // 2. Redis / Valkey runtime config & eviction policy
+    if let Some(redis) = snapshot.get("redis") {
+        let policy = redis.get("maxmemory_policy").and_then(Value::as_str).unwrap_or("");
+        let maxmem = redis.get("maxmemory_bytes").and_then(Value::as_u64).unwrap_or(0);
+        let used = redis.get("used_memory_bytes").and_then(Value::as_u64).unwrap_or(0);
+        if policy.eq_ignore_ascii_case("noeviction") && maxmem > 0 && used * 10 >= maxmem * 9 {
+            deltas.push(T0ObservationDelta {
+                layer: String::from("redis"),
+                subject: String::from("redis/maxmemory"),
+                expected: String::from("used<90% maxmemory or evicting policy"),
+                observed: format!("policy={policy}, used={used}/{maxmem}"),
+                severity_rank: 9,
+            });
+        }
+    }
+
+    // 3. Database layer (PostgreSQL / MySQL / MongoDB auth, locks, sequence overflow)
+    if let Some(db) = snapshot.get("database") {
+        if db.get("auth_failed").and_then(Value::as_bool).unwrap_or(false) {
+            deltas.push(T0ObservationDelta {
+                layer: String::from("database"),
+                subject: db.get("service").and_then(Value::as_str).unwrap_or("db").to_string(),
+                expected: String::from("valid_auth_credentials"),
+                observed: String::from("authentication_failed"),
+                severity_rank: 10,
+            });
+        }
+        if db.get("pk_overflow_risk").and_then(Value::as_bool).unwrap_or(false) {
+            deltas.push(T0ObservationDelta {
+                layer: String::from("database"),
+                subject: db.get("table").and_then(Value::as_str).unwrap_or("primary_key").to_string(),
+                expected: String::from("bigint_pk_headroom"),
+                observed: String::from("int32_pk_exhaustion"),
+                severity_rank: 10,
+            });
+        }
+    }
+
+    // 4. Messaging (Kafka consumer lag) & Service Mesh / Consul / Calico drift
+    if let Some(kafka) = snapshot.get("kafka") {
+        let lag = kafka.get("max_consumer_lag").and_then(Value::as_u64).unwrap_or(0);
+        if lag >= 1_000 {
+            deltas.push(T0ObservationDelta {
+                layer: String::from("kafka"),
+                subject: kafka.get("group").and_then(Value::as_str).unwrap_or("consumer").to_string(),
+                expected: String::from("consumer_lag<1000"),
+                observed: format!("consumer_lag={lag}"),
+                severity_rank: 8,
+            });
+        }
+    }
+    if let Some(net) = snapshot.get("network") {
+        if net.get("label_or_route_drift").and_then(Value::as_bool).unwrap_or(false) {
+            deltas.push(T0ObservationDelta {
+                layer: String::from("network_cni"),
+                subject: net.get("component").and_then(Value::as_str).unwrap_or("calico/ingress").to_string(),
+                expected: String::from("route_and_selector_aligned"),
+                observed: String::from("label_or_route_drift_detected"),
+                severity_rank: 9,
+            });
+        }
+    }
+
+    // 5. Node OS / Kernel sysctl (conntrack, ephemeral ports, CFS quota throttling)
+    if let Some(node) = snapshot.get("node_kernel") {
+        let ct_used = node.get("conntrack_count").and_then(Value::as_u64).unwrap_or(0);
+        let ct_max = node.get("conntrack_max").and_then(Value::as_u64).unwrap_or(0);
+        if ct_max > 0 && ct_used * 10 >= ct_max * 9 {
+            deltas.push(T0ObservationDelta {
+                layer: String::from("node_kernel"),
+                subject: String::from("nf_conntrack"),
+                expected: String::from("conntrack_count<90%_max"),
+                observed: format!("{ct_used}/{ct_max}"),
+                severity_rank: 9,
+            });
+        }
+        let port_span = node.get("ephemeral_port_span").and_then(Value::as_u64).unwrap_or(28_000);
+        if port_span < 1_024 {
+            deltas.push(T0ObservationDelta {
+                layer: String::from("node_kernel"),
+                subject: String::from("ip_local_port_range"),
+                expected: String::from("port_span>=1024"),
+                observed: format!("port_span={port_span}"),
+                severity_rank: 9,
+            });
+        }
+    }
+
+    // 6. App feature-flag / ConfigMap drift
+    if let Some(flags) = snapshot.get("active_fault_flags").and_then(Value::as_array) {
+        for f in flags.iter().filter_map(Value::as_str) {
+            deltas.push(T0ObservationDelta {
+                layer: String::from("app_config"),
+                subject: f.to_string(),
+                expected: String::from("fault_flag=off"),
+                observed: String::from("fault_flag=on"),
+                severity_rank: 10,
+            });
+        }
+    }
+
+    deltas.sort_by_key(|a| std::cmp::Reverse(a.severity_rank));
+    deltas
+}
+
+/// Transactional T0 remediation bundle with mandatory backup, dry-run, rollout verify, and rollback.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransactionalRemediationBundle {
+    pub backup_cmd: String,
+    pub dry_run_cmd: String,
+    pub apply_cmd: String,
+    pub rollout_verify_cmds: Vec<String>,
+    pub slo_verify_cmd: String,
+    pub rollback_cmd: String,
+}
+
+/// Synthesizes a fail-closed transactional K8s remediation bundle for a validated target.
+#[must_use]
+pub fn build_transactional_remediation_plan(
+    kind: &str,
+    namespace: &str,
+    name: &str,
+    patch_json: &str,
+    dependent_deployments: &[String],
+) -> Option<TransactionalRemediationBundle> {
+    if !is_safe_remediation_target(kind, namespace, name) {
+        return None;
+    }
+    let clean_patch = patch_json.trim();
+    if clean_patch.is_empty()
+        || clean_patch.len() > 4_096
+        || clean_patch.contains('\'')
+        || clean_patch.contains('\n')
+        || serde_json::from_str::<Value>(clean_patch).is_err()
+    {
+        return None;
+    }
+    let backup_path = format!("/tmp/fdai_t0_backup_{namespace}_{name}.json");
+    let backup_cmd = format!("kubectl get {kind} {name} -n {namespace} -o json > {backup_path}");
+    let dry_run_cmd = format!(
+        "kubectl patch {kind} {name} -n {namespace} --type=json -p '{clean_patch}' --dry-run=server"
+    );
+    let apply_cmd = format!(
+        "kubectl patch {kind} {name} -n {namespace} --type=json -p '{clean_patch}'"
+    );
+    let mut rollout_verify_cmds = Vec::new();
+    for dep in dependent_deployments.iter().filter(|d| is_safe_k8s_identifier(d)).take(6) {
+        rollout_verify_cmds.push(format!(
+            "kubectl rollout restart deployment/{dep} -n {namespace} && kubectl rollout status deployment/{dep} -n {namespace} --timeout=90s"
+        ));
+    }
+    let slo_verify_cmd = format!(
+        "kubectl get pods -n {namespace} --no-headers | awk '$3!=\"Running\" && $3!=\"Completed\" {{c++}} END {{exit (c>0)}}'"
+    );
+    let rollback_cmd = format!(
+        "kubectl replace -f {backup_path} -n {namespace} || kubectl rollout undo {kind}/{name} -n {namespace}"
+    );
+    Some(TransactionalRemediationBundle {
+        backup_cmd,
+        dry_run_cmd,
+        apply_cmd,
+        rollout_verify_cmds,
+        slo_verify_cmd,
+        rollback_cmd,
+    })
+}
+
+/// Stage 5 (`MitOnly` recovery): Aligns the final diagnosis submission with the exact verified
+/// state diff that actually healed the cluster, cleanly separating root cause from downstream cascades.
+#[must_use]
+pub fn align_diagnosis_with_verified_diff(
+    root_component: &str,
+    namespace: &str,
+    verified_diff_summary: &str,
+    observed_deltas: &[T0ObservationDelta],
+    downstream_symptoms: &[String],
+) -> String {
+    let delta_block = summarize_observation_deltas(observed_deltas, 5);
+    let downstream = if downstream_symptoms.is_empty() {
+        String::from("none_isolated")
+    } else {
+        downstream_symptoms.join(", ")
+    };
+    format!(
+        "Root Cause Component: {root_component} (namespace: {namespace})\n\
+         Verified Causal Intervention Diff: {verified_diff_summary}\n\
+         Direct Multilayer Evidence:\n{delta_block}\
+         Separated Downstream Cascade Symptoms (not root cause): {downstream}"
+    )
+}
+
+/// Concrete `DeterministicT0ControlEngine` implementation for SREGym.
+pub struct SregymMultilayerT0Engine;
+
+impl DeterministicT0ControlEngine for SregymMultilayerT0Engine {
+    fn domain_id(&self) -> &'static str {
+        "sregym"
+    }
+
+    fn observe_state_deltas(&self, snapshot: &Value) -> Vec<T0ObservationDelta> {
+        compute_multilayer_state_diff(snapshot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn multilayer_state_diff_detects_all_deep_tiers_deterministically() {
+        let snap = json!({
+            "workloads": [{"name": "Deployment/cart", "desired_replicas": 1, "ready_replicas": 0}],
+            "redis": {"maxmemory_policy": "noeviction", "maxmemory_bytes": 1000, "used_memory_bytes": 950},
+            "database": {"service": "mongodb", "auth_failed": true, "pk_overflow_risk": true, "table": "orders"},
+            "kafka": {"group": "billing", "max_consumer_lag": 4200},
+            "network": {"component": "calico-rr", "label_or_route_drift": true},
+            "node_kernel": {"conntrack_count": 65000, "conntrack_max": 65536, "ephemeral_port_span": 128},
+            "active_fault_flags": ["adFailure"]
+        });
+        let eng = SregymMultilayerT0Engine;
+        let deltas = eng.observe_state_deltas(&snap);
+        assert_eq!(deltas.len(), 9);
+        assert_eq!(deltas[0].severity_rank, 10);
+        let verdict = eng.verify_closed_loop(0.4, 0.95, true, false);
+        assert!(verdict.accepted);
+        assert!(!verdict.requires_rollback);
+    }
+
+    #[test]
+    fn transactional_plan_blocks_unsafe_targets_and_emits_rollback() {
+        assert!(build_transactional_remediation_plan(
+            "namespace",
+            "kube-system",
+            "kube-system",
+            "[{\"op\":\"replace\",\"path\":\"/data/k\",\"value\":\"v\"}]",
+            &[],
+        )
+        .is_none());
+
+        let bundle = build_transactional_remediation_plan(
+            "configmap",
+            "astronomy-shop",
+            "flagd-config",
+            "[{\"op\":\"replace\",\"path\":\"/data/flag\",\"value\":\"off\"}]",
+            &[String::from("adservice")],
+        );
+        assert!(bundle.is_some());
+        if let Some(b) = bundle {
+            assert!(b.dry_run_cmd.contains("--dry-run=server"));
+            assert!(b.rollback_cmd.contains("kubectl replace"));
+            assert_eq!(b.rollout_verify_cmds.len(), 1);
+        }
+
+        let aligned = align_diagnosis_with_verified_diff(
+            "ConfigMap/flagd-config",
+            "astronomy-shop",
+            "disabled adFailure defaultVariant -> pods recovered to 1/1 Ready",
+            &[],
+            &[String::from("frontend 503 cascade")],
+        );
+        assert!(aligned.contains("Root Cause Component: ConfigMap/flagd-config"));
+        assert!(aligned.contains("Verified Causal Intervention Diff:"));
+        assert!(aligned.contains("frontend 503 cascade"));
+    }
+}

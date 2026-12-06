@@ -200,7 +200,7 @@ function PlanResults({ record }: { record: UpdateCheckRecord }) {
       ? <p class="note">{tr(locale, "No installation produced a Plan result.", "계획 결과를 생성한 설치 환경이 없습니다.")}</p>
       : <div class="table-scroll"><table class="t">
         <caption>{tr(locale, "Plan result per installation", "설치 환경별 계획 평가 결과")}</caption>
-        <thead><tr><th>{tr(locale, "Installation", "설치 환경")}</th><th>{tr(locale, "Outcome", "결과")}</th></tr></thead>
+        <thead><tr><th scope="col">{tr(locale, "Installation", "설치 환경")}</th><th scope="col">{tr(locale, "Outcome", "결과")}</th></tr></thead>
         <tbody>{record.plans.map(plan => <tr key={plan.installation_id}>
           <td>{plan.installation_id}</td>
           <td>{describePlanOutcome(plan.outcome, locale)}{plan.reason ? ` (${plan.reason})` : ""}</td>
@@ -223,11 +223,11 @@ function Events({ status }: { status: UpdateStatus }) {
       : <div class="table-scroll"><table class="t">
         <caption>{tr(locale, "Recent update events, newest first", "최근 업데이트 이벤트 (최신순)")}</caption>
         <thead><tr>
-          <th>{tr(locale, "Time", "시각")}</th>
-          <th>{tr(locale, "Action", "작업")}</th>
-          <th>{tr(locale, "Actor", "수행 주체")}</th>
-          <th>{tr(locale, "Revision", "개정 번호")}</th>
-          <th>{tr(locale, "Digest", "다이제스트")}</th>
+          <th scope="col">{tr(locale, "Time", "시각")}</th>
+          <th scope="col">{tr(locale, "Action", "작업")}</th>
+          <th scope="col">{tr(locale, "Actor", "수행 주체")}</th>
+          <th scope="col">{tr(locale, "Revision", "개정 번호")}</th>
+          <th scope="col">{tr(locale, "Digest", "다이제스트")}</th>
         </tr></thead>
         <tbody>{status.events.map(event => <tr key={`${event.recorded_at}/${event.action}/${event.sha256}`}>
           <td>{formatTimestamp(event.recorded_at, undefined, locale)}</td><td>{event.action}</td><td>{event.actor}</td>

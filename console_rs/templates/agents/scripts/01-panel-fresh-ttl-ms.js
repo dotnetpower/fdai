@@ -52,6 +52,8 @@
       selectedMaxMentions: 4,
       policyDirty: false,
       detailReqSeq: 0,
+      overviewReqSeq: 0,
+      lastError: "",
       lastPulseRefreshAt: 0,
       drawerMode: "",
       runProgressTimer: null,
@@ -60,6 +62,7 @@
       saving: false
     };
     let delibDetailAbortCtrl = null;
+    let delibOverviewAbortCtrl = null;
 
     const AGENTS = [
       {
@@ -496,7 +499,7 @@
       }
       block.querySelector(".cs-code-head")?.appendChild(createEl("button", {
         type: "button", className: "cs-btn cs-btn-sm",
-        attrs: { "aria-label": `${title} 코드 복사`, "data-ut-body": "표시된 코드만 클립보드에 복사합니다. 코드를 실행하거나 설정을 적용하지 않습니다." },
+        attrs: { "data-action-surface": "copy", "aria-label": `${title} 코드 복사`, "data-ut-body": "표시된 코드만 클립보드에 복사합니다. 코드를 실행하거나 설정을 적용하지 않습니다." },
         text: "복사",
         onClick: (ev) => { ev.stopPropagation(); copyText(src, title, ev.currentTarget); }
       }));
@@ -793,9 +796,21 @@
     function createKvGridEl(pairs) {
       const grid = createEl("div", { className: "drawer-kv-grid" });
       (pairs || []).forEach(([k, v]) => {
+        let ddEl;
+        if (v instanceof Node) {
+          ddEl = createEl("dd", { className: "insp-kv-wrap" }, v);
+        } else {
+          const text = String(v ?? "-");
+          const isLong = text.length > 20 || /[/:_-]/.test(text);
+          ddEl = createEl("dd", {
+            className: isLong ? "insp-kv-wrap" : "",
+            attrs: text.length > 16 ? { "data-ut-tip": text } : {},
+            text
+          });
+        }
         const cell = createEl("div", { className: "drawer-kv-cell" },
           createEl("dt", { text: String(k) }),
-          v instanceof Node ? createEl("dd", null, v) : createEl("dd", { text: String(v ?? "—") })
+          ddEl
         );
         grid.appendChild(cell);
       });
@@ -814,9 +829,14 @@
       );
       const list = createEl("div", { className: "drawer-tech-list" });
       validRows.forEach(([k, v]) => {
+        const text = String(v);
         list.appendChild(createEl("div", { className: "drawer-tech-row" },
           createEl("span", { text: String(k) }),
-          createEl("code", { className: "cell-mono", text: String(v) })
+          createEl("code", {
+            className: "cell-mono insp-kv-wrap",
+            attrs: text.length > 16 ? { "data-ut-tip": text } : {},
+            text
+          })
         ));
       });
       extras.forEach((node) => list.appendChild(node));

@@ -217,14 +217,14 @@ test("installation readiness, recovery timeline, configuration tab, commands, au
   ).toBeVisible();
 
   // Switch to Korean and verify localized headings, navigation, and tabs without overflow.
-  await page.getByRole("button", { name: "Switch workspace language" }).click();
+  await page.getByRole("button", { name: "한국어", exact: true }).click();
   await expect(page.getByRole("heading", { name: "업데이트 준비 상태 및 다음 단계" })).toBeVisible();
   await expect(
     page.getByLabel("Lifecycle Hub").getByRole("link", { name: "설치 환경", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "카탈로그 가져오기", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "제약 조건 및 다음 계획", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Switch workspace language" }).click();
+  await page.getByRole("button", { name: "EN", exact: true }).click();
 
   // Open Configuration tab and verify lazy load of stored revision metadata.
   await page.getByRole("button", { name: "Configuration", exact: true }).click();
@@ -241,7 +241,7 @@ test("installation readiness, recovery timeline, configuration tab, commands, au
   await page.getByLabel("Reason code", { exact: true }).fill("verified_recovery");
   await page.getByRole("button", { name: "Fill reviewed confirmation" }).click();
   await page.getByRole("button", { name: "Lift suppression" }).click();
-  await expect(page.getByRole("status")).toContainText("Active suppression lifted");
+  await expect(page.getByRole("status").filter({ hasText: "Active suppression lifted" })).toBeVisible();
   expect(writes).toEqual([
     {
       path: `/v1/installations/${installationId}/suppressions/lift`,
@@ -377,10 +377,10 @@ test("release hub workspace promotes stage with one-click confirmation and check
   await page.getByRole("button", { name: "Promote DEV -> RELEASE_CANDIDATE" }).click();
   await expect(page.getByRole("heading", { name: "Promote stage" })).toBeVisible();
   await page.getByLabel("Reason").fill("QA and canary soak verified");
-  await page.getByRole("button", { name: "Fill reviewed confirmation (1.6.0)" }).click();
+  await page.getByLabel("Type 1.6.0 to confirm").fill("1.6.0");
   await page.getByRole("button", { name: "Confirm promote stage" }).click();
 
-  await expect(page.getByRole("status")).toContainText("Catalog change recorded and read back");
+  await expect(page.getByRole("status").filter({ hasText: "Catalog change recorded and read back" })).toBeVisible();
   expect(promotions).toHaveLength(1);
   expect(promotions[0]).toMatchObject({
     revision: 1,
@@ -464,6 +464,9 @@ test("release hub stencil builder composes lite custom menu build and prepares r
                 ],
                 scheduled_job_count: 2,
                 omitted_scheduled_jobs: ["canary", "cost-collector"],
+                omitted_loops: [],
+                disabled_panel_ids: [],
+                disabled_loops: [],
                 includes_clamav_sidecar: false,
                 includes_privileged_executor: false,
                 enabled_panel_count: 5,
@@ -486,6 +489,7 @@ test("release hub stencil builder composes lite custom menu build and prepares r
           panels: [
             {
               id: "dashboard",
+              path: "/dashboard",
               group: "overview",
               label: "Overview dashboard",
               label_ko: "종합 대시보드",
@@ -497,6 +501,7 @@ test("release hub stencil builder composes lite custom menu build and prepares r
             },
             {
               id: "live",
+              path: "/live",
               group: "operations",
               label: "Live operations & resource changes",
               label_ko: "실시간 리소스 및 변경 감지",
@@ -508,6 +513,7 @@ test("release hub stencil builder composes lite custom menu build and prepares r
             },
             {
               id: "incidents",
+              path: "/incidents",
               group: "operations",
               label: "Incidents & anomaly alerts",
               label_ko: "장애 및 이상 징후 인시던트",
@@ -519,6 +525,7 @@ test("release hub stencil builder composes lite custom menu build and prepares r
             },
             {
               id: "audit",
+              path: "/audit",
               group: "evidence",
               label: "Hash-chained audit trail",
               label_ko: "해시 체인 감사 추적",
@@ -530,6 +537,7 @@ test("release hub stencil builder composes lite custom menu build and prepares r
             },
             {
               id: "settings-general",
+              path: "/settings-general",
               group: "settings",
               label: "Settings: General",
               label_ko: "설정: 일반",
@@ -600,6 +608,9 @@ test("release hub stencil builder composes lite custom menu build and prepares r
             ],
             scheduled_job_count: 2,
             omitted_scheduled_jobs: ["canary", "cost-collector"],
+            omitted_loops: [],
+            disabled_panel_ids: [],
+            disabled_loops: [],
             includes_clamav_sidecar: false,
             includes_privileged_executor: false,
             enabled_panel_count: body.requested_panel_ids.length,
@@ -649,9 +660,11 @@ test("release hub stencil builder composes lite custom menu build and prepares r
   await expect(page.getByRole("heading", { name: "Stencils & Custom Build" })).toBeVisible();
 
   // Switch to Korean and verify heading localization.
-  await page.getByLabel("Builder language").selectOption("ko");
+  // The shell owns the locale, so the builder exposes no language control of its own.
+  await expect(page.getByRole("combobox", { name: "Builder language" })).toHaveCount(0);
+  await page.getByRole("group", { name: "Language" }).getByRole("button", { name: "한국어" }).click();
   await expect(page.getByRole("heading", { name: "Stencil 및 커스텀 메뉴 빌드" })).toBeVisible();
-  await page.getByLabel("빌더 언어").selectOption("en");
+  await page.getByRole("group", { name: "화면 언어" }).getByRole("button", { name: "EN" }).click();
 
   await page.getByRole("button", { name: "Validate & compose custom build" }).click();
   await expect(
@@ -914,7 +927,7 @@ test("confirmations, bundle import, and break-glass commands verify exact digest
   await expect(page.getByText(planDigest, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Fill reviewed confirmation" }).click();
   await page.getByRole("button", { name: "Confirm replacement" }).click();
-  await expect(page.getByRole("status")).toContainText("Recorded confirmed decision");
+  await expect(page.getByRole("status").filter({ hasText: "Recorded confirmed decision" })).toBeVisible();
   expect(decisions).toHaveLength(1);
 
   for (const width of [1440, 993, 390]) {
@@ -933,7 +946,7 @@ test("confirmations, bundle import, and break-glass commands verify exact digest
   await page.getByLabel("Predecessor bundle ID").fill("bundle-0018");
   await page.getByRole("button", { name: "Fill reviewed confirmation" }).click();
   await page.getByRole("button", { name: "Verify and import bundle" }).click();
-  await expect(page.getByRole("status")).toContainText("Verified and imported bundle-0019");
+  await expect(page.getByRole("status").filter({ hasText: "Verified and imported bundle-0019" })).toBeVisible();
   expect(bundleImports).toHaveLength(1);
 
   for (const width of [1440, 993, 390]) {
@@ -952,7 +965,7 @@ test("confirmations, bundle import, and break-glass commands verify exact digest
   await page.getByLabel("Reason code", { exact: true }).fill("emergency_scale_out");
   await page.getByRole("button", { name: "Fill reviewed confirmation" }).click();
   await page.getByRole("button", { name: "Issue break-glass command" }).click();
-  await expect(page.getByRole("status")).toContainText("Issued expiring break-glass command");
+  await expect(page.getByRole("status").filter({ hasText: "Issued expiring break-glass command" })).toBeVisible();
   await expect(
     page.getByText("Reconciles to approved Git configuration on expiry"),
   ).toBeVisible();

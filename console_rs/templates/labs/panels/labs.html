@@ -7,24 +7,23 @@
                 </div>
                 <div class="toolbar-inline">
                   <span class="cs-status-inline tone-neutral" id="slLauncherCountBadge"><span class="cs-dot"></span>5개 모듈 · 실측 조회 중</span>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsFocusModeBtn" aria-pressed="false">집중 모드</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsScratchpadBtn">메모장 스냅샷</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsCopyMdBtn">마크다운 요약 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsCopySummaryJsonBtn">상태 요약 JSON 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsExportJsonlBtn">JSONL 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsChecklistBtn">체크리스트 추가</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsSaveViewBtn">보기 저장</button>
-                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slLabsBriefingBtn" data-open-chat-context>운영 브리핑 질문</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsFocusModeBtn" data-action-surface="none" aria-pressed="false">집중 모드</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsCopyMdBtn" data-action-surface="copy">마크다운 요약 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsCopySummaryJsonBtn" data-action-surface="copy">상태 요약 JSON 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsExportJsonlBtn" data-action-surface="download">JSONL 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slLabsChecklistBtn" data-action-surface="none">체크리스트 추가</button>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slLabsBriefingBtn" data-open-chat-context data-action-surface="chat">운영 브리핑 질문</button>
                 </div>
               </div>
               <nav class="sl-quick-jump-bar" id="slQuickJumpBar" aria-label="실험실 모듈 빠른 이동">
                 <span class="sl-inline-filter-label">빠른 이동</span>
-                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/aks-commerce" data-sl-nav="aks-commerce">AKS 데모 →</a>
-                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/assurance-twin" data-sl-nav="assurance-twin">변경 영향 시뮬레이션 →</a>
-                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/forecast-learning" data-sl-nav="forecast-learning">예측 모델 학습 →</a>
-                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/conversation-assurance" data-sl-nav="conversation-assurance">대화 품질 점검 →</a>
-                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/context-selection-comparisons" data-sl-nav="context-selection-comparisons">참조 정보 비교 →</a>
-                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/agent-gateway" data-sl-nav="agent-gateway">MCP · A2A 연동 →</a>
+                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/aks-commerce" data-sl-nav="aks-commerce" data-action-surface="navigate">AKS 데모 →</a>
+                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/assurance-twin" data-sl-nav="assurance-twin" data-action-surface="navigate">변경 영향 시뮬레이션 →</a>
+                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/forecast-learning" data-sl-nav="forecast-learning" data-action-surface="navigate">예측 모델 학습 →</a>
+                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/conversation-assurance" data-sl-nav="conversation-assurance" data-action-surface="navigate">대화 품질 점검 →</a>
+                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/context-selection-comparisons" data-sl-nav="context-selection-comparisons" data-action-surface="navigate">참조 정보 비교 →</a>
+                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/agent-gateway" data-sl-nav="agent-gateway" data-action-surface="navigate">MCP · A2A 연동 →</a>
+                <a class="cs-btn cs-btn-sm sl-jump-link" href="/overview/resources?env=benchmark&amp;view=list" data-action-surface="navigate" aria-label="리소스 현황에서 전체 벤치마크 및 랩 자원 조회" data-ut-tip="전체 현황 > 리소스 현황에서 벤치마크·랩 환경 자원을 모아 봅니다.">벤치마크 전체 자원 →</a>
               </nav>
               <div class="sl-launcher-grid" id="slLauncherGrid">
                 <button type="button" class="sl-launcher-card" aria-pressed="false" data-sl-nav="aks-commerce" data-ut-title="AKS 데모 환경 · 서비스 흐름과 장애 훈련" data-ut-val="미측정" data-ut-body="실측 관측 요약을 불러오는 중입니다." data-ut-meta="읽기 전용 격리 환경" data-ut-tone="neutral">
@@ -127,8 +126,8 @@
                   <button type="button" class="sl-filter-chip" data-run-filter="context-selection-comparisons" aria-pressed="false">참조 비교</button>
                 </div>
                 <div class="toolbar-inline">
-                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slRunsActiveFilterBtn" hidden>필터 초기화</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slRunsCsvBtn">CSV 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slRunsActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slRunsCsvBtn" data-action-surface="download">CSV 내보내기</button>
                   <span class="cell-muted" id="slRunsCount" style="font-size:12.5px">표시: 0 / 0 실행</span>
                 </div>
               </div>

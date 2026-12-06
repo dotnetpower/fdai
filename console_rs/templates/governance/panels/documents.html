@@ -10,7 +10,7 @@
     <!-- Left: Collections, Status Filters & Drag-and-Drop File Upload -->
     <aside class="gov-rail" aria-label="문서 컬렉션 및 업로드">
       <div class="gov-rail-group">
-        <button type="button" class="cs-btn cs-btn-accent" id="govDocNewBtn" style="width:100%;justify-content:center">+ 새 운영 문서 작성</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="govDocNewBtn" data-action-surface="modal" data-action-risk="write" style="width:100%;justify-content:center">+ 새 운영 문서 작성</button>
       </div>
       <div class="gov-rail-group">
         <div class="gov-rail-title">문서 분류</div>
@@ -38,7 +38,7 @@
           </select>
         </label>
         <input type="file" id="govDocUploadInput" accept=".pdf,.pptx,.docx,.md,.markdown,.txt" aria-label="업로드할 운영 문서 파일 선택" hidden>
-        <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadBtn" style="width:100%;justify-content:center">파일 선택 또는 드래그</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadBtn" data-action-surface="modal" data-action-risk="write" style="width:100%;justify-content:center">파일 선택 또는 드래그</button>
         <div id="govDocUploadStatus" class="cell-muted" style="font-size:12px" aria-live="polite"></div>
       </div>
     </aside>
@@ -52,7 +52,7 @@
             <h3 class="card-title" id="govDocUploadLineageTitle">파일 추출 및 문서 계통 확인</h3>
             <p class="card-desc" id="govDocUploadLineageDesc">기존 동일 문서 후보와 추출된 온톨로지 인과 항목을 확인한 뒤 원장에 편입하세요.</p>
           </div>
-          <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadCancelBtn">취소</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadCancelBtn" data-action-surface="none">취소</button>
         </div>
         <div id="govDocUploadMetaRow" class="gov-chip-wrap"></div>
         <div id="govDocUploadCandidates" class="gov-doc-lineage-list"></div>
@@ -68,8 +68,8 @@
         </div>
         <div id="govDocUploadDistillPreview" class="gov-chunk-box"></div>
         <div class="toolbar-inline" style="justify-content:flex-end;gap:8px">
-          <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadOpenInEditorBtn">블록 에디터에서 먼저 수정</button>
-          <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocUploadCommitBtn">확인 · 라이브러리에 편입</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadOpenInEditorBtn" data-action-surface="modal">블록 에디터에서 먼저 수정</button>
+          <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocUploadCommitBtn" data-action-surface="modal" data-action-risk="write">확인 · 라이브러리에 편입</button>
         </div>
       </div>
 
@@ -89,7 +89,7 @@
               <option value="arch-guides">아키텍처 기준서</option>
               <option value="handover">인수인계 문서</option>
             </select>
-            <button type="button" class="cs-btn cs-btn-sm" id="govDocEditCloseBtn">목록으로</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="govDocEditCloseBtn" data-action-surface="none">목록으로</button>
           </div>
         </div>
 
@@ -120,8 +120,8 @@
         <!-- GitHub-style Commit Footer -->
         <div class="gov-doc-commit-bar">
           <input type="text" class="cs-input" id="govDocCommitMsg" maxlength="200" placeholder="변경 사유 (GitHub 커밋 메시지 · 예: v2 HPA 인과 억제 조건 및 롤백 절차 추가)" aria-label="버전 커밋 메시지" style="flex:1;min-width:180px">
-          <button type="button" class="cs-btn cs-btn-sm" id="govDocPreviewDistillBtn">인과 증류 미리보기</button>
-          <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocCommitBtn">버전 저장 · 증류 반영</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govDocPreviewDistillBtn" data-action-surface="none">인과 증류 미리보기</button>
+          <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocCommitBtn" data-action-surface="modal" data-action-risk="write">버전 저장 · 증류 반영</button>
         </div>
         <div id="govDocEditorFeedback" class="cell-muted" style="font-size:12px" aria-live="polite"></div>
       </div>
@@ -138,7 +138,7 @@
               <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
               <input type="search" class="cs-input search-input" id="govDocSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="문서명, 태그 검색..." aria-label="문서 검색">
             </div>
-            <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-documents" data-gov-export-name="governance-documents.csv" data-ut-tip="현재 표시된 운영 문서 목록을 CSV로 내려받습니다">CSV</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-documents" data-gov-export-name="governance-documents.csv" data-action-surface="download" data-ut-tip="현재 표시된 운영 문서 목록을 CSV로 내려받습니다">CSV</button>
           </div>
         </div>
         <div id="govDocActiveFilters" class="cs-active-filters" hidden></div>
@@ -160,16 +160,16 @@
           <h3 class="card-title" id="docPrevTitle" style="margin-top:2px">azure-landing-zone-v4.pdf</h3>
         </div>
         <div class="toolbar-inline" style="gap:6px">
-          <button type="button" class="cs-btn cs-btn-sm" id="docPrevEditBtn">편집</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="docPrevCopyBtn" data-copy-text="sha256:7c2e9f4a10b8">해시 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="docPrevEditBtn" data-action-surface="modal">편집</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="docPrevCopyBtn" data-copy-text="sha256:7c2e9f4a10b8" data-action-surface="copy">해시 복사</button>
         </div>
       </div>
 
       <!-- 2-step inline confirmation for Active/Inactive Toggle & Revert -->
       <div class="toolbar-inline" style="gap:6px;flex-wrap:wrap" id="docPrevQuickActions">
-        <button type="button" class="cs-btn cs-btn-sm" id="docPrevToggleActiveBtn">비활성화</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="docPrevDistillBtn">온톨로지 재증류</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="docPrevForkBtn" hidden>복제해 편집</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="docPrevToggleActiveBtn" data-action-surface="modal" data-action-risk="write">비활성화</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="docPrevDistillBtn" data-action-surface="none">온톨로지 재증류</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="docPrevForkBtn" data-action-surface="modal" data-action-risk="write" hidden>복제해 편집</button>
       </div>
       <div id="docPrevInlineConfirm" class="adv-inline-confirm" hidden></div>
 
@@ -194,8 +194,8 @@
           <div class="insp-kv"><span>추출 방식</span><strong id="docPrevExtract">OCR + 구조화 섹션 파싱 (88청크)</strong></div>
           <div class="insp-kv"><span>권한 경계</span><strong>의미·인과 검증 전용 (실행 권한 없음)</strong></div>
           <div style="display:grid;gap:6px;margin-top:8px">
-            <a class="insp-action-item" href="/governance/ontology"><span>연결된 온톨로지 리소스 열기</span><span>→</span></a>
-            <button type="button" class="insp-action-item" data-open-chat-context><span>이 문서 근거로 AI에게 묻기</span><span>→</span></button>
+            <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>연결된 온톨로지 리소스 열기</span></a>
+            <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 문서 근거로 AI에게 묻기</span></button>
           </div>
         </div>
       </div>

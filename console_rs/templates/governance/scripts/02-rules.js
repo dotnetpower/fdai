@@ -831,12 +831,12 @@
         }
       };
       set("inspRuleId", rule.id);
-      set("inspRuleTitle", rule.titleKo || rule.title);
+      const isEn = isGovEnglishLocale();
+      set("inspRuleTitle", isEn ? (rule.titleEn || rule.title || rule.id) : (rule.titleKo || rule.title || rule.id));
       const enEl = document.getElementById("inspRuleTitleEn");
       if (enEl) {
-        const showEn = rule.titleEn && rule.titleEn !== (rule.titleKo || rule.title);
-        enEl.textContent = showEn ? rule.titleEn : "";
-        enEl.hidden = !showEn;
+        enEl.textContent = "";
+        enEl.hidden = true;
       }
       const copyBtn = document.getElementById("inspRuleCopyBtn");
       if (copyBtn) copyBtn.setAttribute("data-copy-text", rule.id);
@@ -1052,9 +1052,8 @@
       set("inspRuleTitle", dispTitle);
       const enEl = document.getElementById("inspRuleTitleEn");
       if (enEl) {
-        const subTitle = !isEn && ctrl.titleEn && ctrl.titleEn !== dispTitle ? ctrl.titleEn : "";
-        enEl.textContent = subTitle;
-        enEl.hidden = !subTitle;
+        enEl.textContent = "";
+        enEl.hidden = true;
       }
       const copyBtn = document.getElementById("inspRuleCopyBtn");
       if (copyBtn) copyBtn.setAttribute("data-copy-text", ctrl.id);
@@ -1370,14 +1369,6 @@
         });
       }
       govAttachColumnPicker("tbl-rules", "govRulesColPickerHost", "fdai:gov:cols:rules");
-      const saveRulesViewBtn = document.getElementById("govRulesSaveViewBtn");
-      if (saveRulesViewBtn && !saveRulesViewBtn.dataset.govSaveViewWired) {
-        saveRulesViewBtn.dataset.govSaveViewWired = "1";
-        saveRulesViewBtn.addEventListener("click", () => {
-          const curTitle = document.getElementById("govRulesCenterTitle")?.textContent || "운영 규칙 보기";
-          govSaveCurrentView("governance:rules", curTitle, saveRulesViewBtn);
-        });
-      }
       const rulesJsonlBtn = document.getElementById("govRulesJsonlBtn");
       if (rulesJsonlBtn && !rulesJsonlBtn.dataset.govJsonlWired) {
         rulesJsonlBtn.dataset.govJsonlWired = "1";

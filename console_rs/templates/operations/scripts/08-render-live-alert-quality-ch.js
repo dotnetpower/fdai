@@ -90,10 +90,17 @@
                 ["규칙 이름", ruleLabelKo],
                 ["관측 전달 건수", `${b.deliveries}건`],
                 ["원천 에피소드", `${b.episodes}건`],
+                ["규칙 보호 여부", b.protected ? "보호 규칙 (운영 필수)" : "조정 검토 가능"],
                 ["판정 사유", reasonKo],
               ],
-              `${ruleLabelKo} 규칙의 실측 알림 전달 및 에피소드 집계입니다.`,
-              { itemId: b.fullRule, badgeText: b.protected ? "보호 규칙" : "알림 품질", badgeTone: b.protected ? "live" : "sre", techFacts: [["원본 규칙 키", b.fullRule]] }
+              `${ruleLabelKo} 규칙에서 총 ${b.episodes}건의 원천 에피소드 중 ${b.deliveries}건의 알림이 전달되었습니다(사유: ${reasonKo}). 우측 '알림 개선 초안 만들기' 폼에서 사전 검증 모드 기준으로 임계치·억제 규칙을 안전하게 검토할 수 있습니다.`,
+              {
+                itemId: b.fullRule,
+                badgeText: b.protected ? "보호 규칙" : "알림 품질",
+                badgeTone: b.protected ? "live" : "sre",
+                techFacts: [["원본 규칙 키", b.fullRule]],
+                focusContext: { source_domain: "operations", source_panel: "alert-quality", entity_id: b.fullRule, display_title: ruleLabelKo },
+              }
             );
           }
         };
@@ -785,7 +792,9 @@
           tone,
           steps,
           rounds: `이벤트 ${pev.length}건 기록됨`,
+          queriesLabel: "현재 단계",
           queries: stepKo,
+          costLabel: "프로세스 리비전",
           cost: `리비전 ${p.revision ?? 0}`,
           candidates: pev.slice(0, 3).map((e) => [
             procEventKindKo(e.kind),

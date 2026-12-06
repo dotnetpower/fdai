@@ -23,7 +23,7 @@ const LOCKED_CORE_PANELS: [&str; 3] = ["audit", "dashboard", "settings-general"]
 const ALL_PANELS: [&str; 66] = [
     // Overview (7)
     "dashboard",
-    "dashboard-v2",
+    "resources",
     "operating-outcomes",
     "control-assurance",
     "verticals",
@@ -280,6 +280,12 @@ fn assemble_all_templates() {
 
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=templates");
+    println!("cargo:rerun-if-changed=assets/js");
+    println!("cargo:rerun-if-changed=assets/js/shell");
+    println!("cargo:rerun-if-changed=assets/js/live");
+    println!("cargo:rerun-if-changed=assets/js/chat-engine");
+    println!("cargo:rerun-if-changed=assets/js/i18n");
+    println!("cargo:rerun-if-changed=assets/js/i18n-catalog");
 
     for domain in TEMPLATE_DOMAINS {
         let entry_rel = format!("{domain}.html");

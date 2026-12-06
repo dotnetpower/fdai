@@ -980,6 +980,27 @@ impl NegativeConformanceLedger {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Monotonically merges rejection entries from a concurrent worker clone without losing any
+    /// previously recorded negative-conformance fingerprint (`AZHC-W2-01`).
+    pub fn merge_monotonic(&mut self, other: &Self) {
+        for (fp, entry) in &other.entries {
+            if self.entries.contains_key(fp) {
+                continue;
+            }
+            if self.entries.len() >= MAX_NEGATIVE_CONFORMANCE_ENTRIES {
+                if let Some(oldest_key) = self
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, v)| v.recorded_unix_ms)
+                    .map(|(k, _)| k.clone())
+                {
+                    self.entries.remove(&oldest_key);
+                }
+            }
+            self.entries.insert(fp.clone(), entry.clone());
+        }
+    }
 }
 
 #[cfg(test)]

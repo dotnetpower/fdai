@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "FDAI Lifecycle Hub operator UI - read-only installations, Plans, and enrollment approval. See lifecycle/hub/README.md.",
+  "description": "FDAI Lifecycle Hub operator UI - installations, releases and catalog, enrollment and confirmation approval, lifecycle commands, and audit. See lifecycle/hub/README.md.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

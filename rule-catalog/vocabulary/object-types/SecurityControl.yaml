@@ -1,0 +1,26 @@
+schema_version: 1.0.0
+name: SecurityControl
+version: 1.0.0
+key: control_id
+description: Tri-state defensive control predicate (WAF, NetworkPolicy, PrivateEndpoint, RBAC least privilege, dominating sanitizer) acting as a Pearl unless inhibitor.
+properties:
+  control_id:
+    type: string
+    required: true
+    description: Canonical security control identifier.
+  control_kind:
+    type: string
+    required: true
+    description: Control family (waf, network_policy, rbac_least_privilege, private_endpoint, sanitizer_barrier).
+  observed_state:
+    type: string
+    required: true
+    description: Tri-state observation (inhibit, allow, unknown) following Fail-Closed semantics on unknown.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: object-type:SecurityControl@1.0.0
+  content_hash: sha256:6d018c4257f5b2a243d6e2a4c58f940526e8bf1d5f1d7a51441806da2802c106
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+authority_class: projection_owned
+freshness_max_age_seconds: 900

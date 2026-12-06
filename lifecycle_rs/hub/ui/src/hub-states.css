@@ -1,0 +1,241 @@
+/* Lifecycle Hub state layer: hover and pressed feedback, forced-colors (high contrast), and print.
+ * Loaded last (see main.tsx) so these rules settle every interactive and media state. */
+:root {
+  --lc-primary-bg-active: #0b4a45;
+  --lc-pressed: #e7eaef;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    --lc-primary-bg-active: #63d6c8;
+    --lc-pressed: #2a313c;
+  }
+  :root[data-theme="dark"] .entra-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* Pressed: one step past hover and without the resting shadow, so a click is acknowledged. */
+.btn:active:not(:disabled) {
+  background: var(--lc-pressed);
+  border-color: var(--lc-accent-dark);
+  box-shadow: none;
+}
+.btn.primary:active:not(:disabled) {
+  background: var(--lc-primary-bg-active);
+  border-color: var(--lc-primary-bg-active);
+}
+.btn.danger:active:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-fail-solid) 72%, black);
+  border-color: color-mix(in srgb, var(--lc-fail-solid) 72%, black);
+}
+.side a.it:active {
+  background: var(--lc-pressed);
+}
+.side a.it.on:active {
+  background: color-mix(in srgb, var(--lc-accent) 20%, transparent);
+}
+
+/* Tabs, disclosure summaries, and breadcrumb links answer the pointer like every other control. */
+.tabs > button {
+  border-radius: var(--cs-radius-sm) var(--cs-radius-sm) 0 0;
+  transition: background-color 0.14s var(--lc-ease), border-color 0.14s var(--lc-ease),
+    color 0.14s var(--lc-ease);
+}
+.tabs > button:hover:not(:disabled) {
+  background: var(--cs-shade);
+  color: var(--cs-text);
+}
+.tabs > button:hover:not(:disabled):not(.on) {
+  border-bottom-color: var(--lc-control-border);
+}
+.tabs > button:active:not(:disabled) {
+  background: var(--lc-pressed);
+}
+summary {
+  cursor: pointer;
+  transition: color 0.14s var(--lc-ease);
+}
+summary:hover {
+  color: var(--lc-accent-dark);
+}
+.crumb a {
+  transition: color 0.14s var(--lc-ease);
+}
+.crumb a:hover {
+  color: var(--cs-text);
+}
+input[type="file"].input:active:not(:disabled)::file-selector-button {
+  background: var(--lc-pressed);
+}
+/* Plain text links: hover deepens the accent and a press takes the text color. Classed links
+ * (buttons, navigation, breadcrumbs) and table links keep their own feedback. */
+a:where(:not([class])):hover {
+  color: var(--lc-accent-dark);
+}
+a:where(:not([class])):active {
+  color: var(--cs-text);
+}
+table.t a:active {
+  color: var(--lc-accent-dark);
+}
+summary:active {
+  color: var(--cs-text);
+}
+.crumb a:active {
+  color: var(--lc-accent-dark);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs > button,
+  summary,
+  .crumb a {
+    transition: none;
+  }
+}
+
+/* Forced colors: fills and tints are replaced by system colors, so rank, state, and selection
+ * are restated with the system highlight pair, borders, and outlines. */
+@media (forced-colors: active) {
+  .btn.primary,
+  .btn.danger {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  .btn:hover:not(:disabled),
+  .input:hover:not(:disabled),
+  .side a.it:hover {
+    border-color: Highlight;
+  }
+  .btn:active:not(:disabled),
+  .btn.primary:hover:not(:disabled),
+  .btn.danger:hover:not(:disabled) {
+    forced-color-adjust: none;
+    background: HighlightText;
+    border-color: Highlight;
+    color: Highlight;
+  }
+  .btn:disabled,
+  .input:disabled,
+  .tabs > button:disabled {
+    opacity: 1;
+    border-color: GrayText;
+    background: Canvas;
+    color: GrayText;
+  }
+  /* Shadows are dropped in forced colors, so the item under review takes a real border. */
+  .stack > .card.sel {
+    padding-left: 12px;
+    border-left: 3px solid Highlight;
+  }
+  /* The drawn chevron keeps its theme color; the native arrow follows the system palette. */
+  select.input {
+    appearance: auto;
+    -webkit-appearance: auto;
+    padding-right: 10px;
+    background-image: none;
+  }
+  .tabs > button:not(.on) {
+    border-bottom-color: Canvas;
+  }
+  .tabs > button.on,
+  .tabs > button:hover:not(:disabled) {
+    border-bottom-color: Highlight;
+  }
+  .tabs > button.on {
+    border-bottom-width: 3px;
+  }
+  .t tbody tr:hover,
+  table.t tr.sel {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .side-dot,
+  .timeline li::before {
+    border: 2px solid CanvasText;
+    background: Canvas;
+  }
+  .side-dot.ok,
+  .timeline li:is(.ok, .fail, .warn)::before {
+    background: CanvasText;
+  }
+  .skeleton {
+    background: GrayText;
+  }
+  .entra-dialog {
+    border: 2px solid CanvasText;
+  }
+}
+
+/* Print: the record without the controls. Dark tokens are screen-only, so paper is always light;
+ * tables wrap inside the page instead of scrolling. */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  html,
+  body {
+    height: auto;
+    background: #ffffff;
+  }
+  .skip-link,
+  .side,
+  .btn,
+  .table-toolbar,
+  .quick-provision-controls,
+  .main form,
+  .tabs > button:not(.on),
+  dialog {
+    display: none !important;
+  }
+  .app {
+    display: block;
+    min-height: 0;
+  }
+  .main {
+    max-width: none;
+    padding: 0;
+  }
+  .main * {
+    box-shadow: none !important;
+  }
+  .table-scroll {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .table-scroll table,
+  .table-scroll table.t {
+    min-width: 0;
+  }
+  .table-scroll table.t :is(th, td) {
+    padding: 6px 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .table-scroll table.t td > a {
+    min-width: 0;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr,
+  li,
+  .card,
+  .kv,
+  .callout,
+  .banner,
+  .catalog-panel {
+    break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+  .skeleton {
+    animation: none;
+  }
+}

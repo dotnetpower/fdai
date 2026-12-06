@@ -20,7 +20,7 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         "agents" => "/agents".to_string(),
         "labs" => "/labs".to_string(),
         "dashboard"
-        | "dashboard-v2"
+        | "resources"
         | "operating-outcomes"
         | "control-assurance"
         | "verticals"
@@ -298,8 +298,10 @@ pub fn finalize_v4_html_with_stencil(
         "<script>window.__FDAI_V4_BOOTSTRAP__={safe_json};(function(){{try{{var p=JSON.parse(localStorage.getItem(\"fdai-console-browser-prefs\")||\"{{}}\");if(p&&(p.lang===\"en\"||p.lang===\"ko\")){{document.documentElement.lang=p.lang;document.documentElement.setAttribute(\"data-locale\",p.lang);}}}}catch(_e){{}}}})();</script>\n{deferred_scripts}{body_closing}"
     );
 
+    const HEAD_BOOT_DEDUP: &str = "<script>(function(){try{var l=new URLSearchParams(location.search||'').get('lang');if(l==='en'||l==='ko'){document.documentElement.lang=l;document.documentElement.setAttribute('data-locale',l);}}catch(_e){}if(typeof window!=='undefined'&&typeof window.fetch==='function'&&!window.__fdaiGetDedupInstalled){window.__fdaiGetDedupInstalled=true;var of=window.fetch.bind(window),inf=new Map(),rec=new Map(),TTL=6000;window.fetch=function(inp,init){var u=typeof inp==='string'?inp:(inp&&typeof inp.url==='string'?inp.url:String(inp||''));var m=String((init&&init.method)||(inp&&inp.method)||'GET').toUpperCase();var i=u.indexOf('/api/v4/'),k=i>=0?u.slice(i):'';if(m!=='GET'||!k||/\\/(stream|events|health|ping)/.test(k)||(init&&init.cache==='reload'))return of(inp,init);var c=rec.get(k);if(c&&Date.now()-c.ts<TTL)return Promise.resolve(c.r.clone());if(inf.has(k))return inf.get(k).then(function(r){return r.clone();});var sh=init?Object.assign({},init):{};delete sh.signal;var p=of(inp,sh).then(function(r){if(r&&r.ok){rec.set(k,{ts:Date.now(),r:r.clone()});if(rec.size>64){var k0=rec.keys().next().value;if(k0)rec.delete(k0);}}return r;}).finally(function(){inf.delete(k);});inf.set(k,p);return p.then(function(r){return r.clone();});};}})();</script>\n";
     let head_inject = stencil_script.unwrap_or("");
     let total_len = parts.before_head_close.len()
+        + HEAD_BOOT_DEDUP.len()
         + head_inject.len()
         + parts.between_head_and_body.len()
         + inject_body.len()
@@ -307,9 +309,11 @@ pub fn finalize_v4_html_with_stencil(
     let mut out = String::with_capacity(total_len);
     if parts.has_head_close {
         out.push_str(&parts.before_head_close);
+        out.push_str(HEAD_BOOT_DEDUP);
         out.push_str(head_inject);
         out.push_str(&parts.between_head_and_body);
     } else {
+        out.push_str(HEAD_BOOT_DEDUP);
         out.push_str(head_inject);
         out.push_str(&parts.between_head_and_body);
     }
@@ -340,6 +344,8 @@ pub fn finalize_v4_html(
 /// Normalizes operator-facing Korean UI strings across all Console v4 domains,
 /// replacing internal jargon and em-dashes with plain Korean while preserving
 /// safety/read-only semantics and machine identifiers.
+pub use fdai_domain_core::korean_text::{attach_particle, ParticlePair};
+
 #[must_use]
 pub fn plain_korean_ui_text(input: &str) -> String {
     if input.is_empty() {
@@ -434,7 +440,7 @@ pub fn html_response_with_stencil_injected(body: String) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{html_response, plain_korean_ui_text};
+    use super::{attach_particle, html_response, plain_korean_ui_text, ParticlePair};
 
     #[test]
     fn html_response_sets_baseline_security_headers() {
@@ -467,5 +473,8 @@ mod tests {
             plain_korean_ui_text("사람 승인 대기 · 웹 수집 아티팩트 · 상태 전이 · 결정론적"),
             "담당자 승인 대기 · 웹 수집 자료 · 상태 변경 이력 · 규칙 기반"
         );
+        assert_eq!(attach_particle("AKS", ParticlePair::IGa), "AKS가");
+        assert_eq!(attach_particle("VM", ParticlePair::EunNeun), "VM은");
+        assert_eq!(attach_particle("IQL", ParticlePair::EuroRo), "IQL로");
     }
 }

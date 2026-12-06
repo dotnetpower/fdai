@@ -523,7 +523,9 @@ pub fn validate_code_security_dml_sql(sql: &str) -> Result<(), String> {
         }
         let ok = collapsed.starts_with("INSERT INTO CODE_SECURITY_")
             || collapsed.starts_with("UPDATE CODE_SECURITY_")
-            || collapsed.starts_with("DELETE FROM CODE_SECURITY_");
+            || collapsed.starts_with("DELETE FROM CODE_SECURITY_")
+            || collapsed.starts_with("INSERT INTO CAUSAL_EDGE_EVIDENCE")
+            || collapsed.starts_with("INSERT INTO ONTOLOGY_FINDING");
         if !ok {
             return Err(String::from("dml_must_target_code_security_tables"));
         }
@@ -538,6 +540,19 @@ pub fn validate_code_security_dml_sql(sql: &str) -> Result<(), String> {
 #[cfg(test)]
 mod db_guard_tests {
     use super::*;
+
+    #[test]
+    fn code_security_dml_guard_allows_canonical_ontology_inserts_and_blocks_destructive_ops() {
+        assert!(validate_code_security_dml_sql(
+            "BEGIN; INSERT INTO causal_edge_evidence (subscription_id, cause_concept) VALUES ('cs', 'CWE-89'); COMMIT;"
+        ).is_ok());
+        assert!(validate_code_security_dml_sql(
+            "INSERT INTO ontology_finding (rule_id, resource_ref) VALUES ('r1', 'res1')"
+        ).is_ok());
+        assert!(validate_code_security_dml_sql("DELETE FROM ontology_finding WHERE id = '1'").is_err());
+        assert!(validate_code_security_dml_sql("UPDATE ontology_finding SET state = 'resolved'").is_err());
+        assert!(validate_code_security_dml_sql("DROP TABLE causal_edge_evidence").is_err());
+    }
 
     #[test]
     fn reject_unsafe_readonly_sql_allows_select_and_blocks_mutations() {

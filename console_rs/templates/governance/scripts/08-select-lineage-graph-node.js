@@ -818,17 +818,6 @@
             window.__govRenderScopeRows?.();
             govPushActivity({ domain: "governance", panel: "scope", action: expanded ? "expand_all" : "collapse_all" });
           });
-          document.getElementById("scopeScratchpadBtn")?.addEventListener("click", (ev) => {
-            const p = window.__govScopeLastPayload || {};
-            const rgs = Array.isArray(p.observed_resource_groups) ? p.observed_resource_groups : [];
-            const md = [
-              `- 등록 구독/스코프: ${govFormatNumber(p.monitoring?.entries?.length || p.observed_scopes?.length || 0)}개`,
-              `- 관측 허용 리소스 그룹: ${govFormatNumber(rgs.length)}개`,
-              `- 조치 허용 범위: ${govFormatNumber(p.action?.entries?.length || 0)}개`,
-              `- 미관측 경계: ${document.getElementById("scopeUnobservedBadge")?.textContent || "미측정"}`
-            ].join("\n");
-            govAppendScratchpad("관리 대상 범위 스냅샷", md, ev.currentTarget);
-          });
           document.getElementById("scopeChecklistBtn")?.addEventListener("click", (ev) => {
             const unobsTxt = document.getElementById("scopeUnobservedBadge")?.textContent || "미관측 경계 확인";
             govAddChecklistItem(
@@ -880,6 +869,53 @@
       });
     }
 
+    function normalizeArchRefPath(raw) {
+      const low = String(raw || "").trim().replace(/\/+$/, "").toLowerCase();
+      if (!low) return "";
+      const rgIdx = low.indexOf("/resource-group/");
+      if (rgIdx >= 0) return low.slice(rgIdx);
+      const rgsIdx = low.indexOf("/resourcegroups/");
+      if (rgsIdx >= 0) return `/resource-group/${low.slice(rgsIdx + "/resourcegroups/".length)}`;
+      return low;
+    }
+
+    function extractArchRgNameFromRef(raw) {
+      const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+      if (!trimmed) return "";
+      if (/^rg:/i.test(trimmed)) return trimmed.slice(3).trim();
+      const m = trimmed.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i);
+      return m && m[1] ? m[1].trim() : "";
+    }
+
+    function resolveArchTargetNodeId(rawItem, payload) {
+      const raw = String(rawItem || "").trim();
+      if (!raw || !archNodesById.size) return "";
+      if (archNodesById.has(raw)) return raw;
+      const focused = payload && typeof payload.focused_item === "string" ? payload.focused_item : "";
+      if (focused && archNodesById.has(focused)) {
+        const reqItem = payload && typeof payload.requested_item === "string" ? payload.requested_item : "";
+        if (!reqItem || reqItem.toLowerCase() === raw.toLowerCase() || normalizeArchRefPath(reqItem) === normalizeArchRefPath(raw)) {
+          return focused;
+        }
+      }
+      const rawLow = raw.toLowerCase();
+      const rawNorm = normalizeArchRefPath(raw);
+      const all = Array.from(archNodesById.values());
+      const byExactLow = all.find((n) => String(n.id || "").toLowerCase() === rawLow);
+      if (byExactLow) return byExactLow.id;
+      const byNorm = all.find((n) => normalizeArchRefPath(n.id) === rawNorm);
+      if (byNorm) return byNorm.id;
+      const byName = all.find((n) => {
+        const dn = String(n.display_name || n.name || "").toLowerCase();
+        return dn && dn === rawLow;
+      });
+      if (byName) return byName.id;
+      const rgRef = extractArchRgNameFromRef(raw) || raw;
+      const rgLow = rgRef.toLowerCase();
+      const byRg = all.find((n) => String(n.resource_group || "").toLowerCase() === rgLow || String(n.container_id || "").toLowerCase() === `rg:${rgLow}`);
+      return byRg ? byRg.id : "";
+    }
+
     function selectArchNode(nodeId, opts) {
       const updateUrl = opts && typeof opts.updateUrl === "boolean" ? opts.updateUrl : true;
       const node = archNodesById.get(nodeId);
@@ -898,12 +934,31 @@
         connectedIds.add(e.target);
       });
 
+      const highlightFocus = Boolean(opts && opts.highlightFocus);
+      const focusContainerId = String((opts && opts.focusContainerId) || "");
       const svg = document.getElementById("archDynamicSvg");
       if (svg) {
+        if (opts && opts.scrollCanvas && node.container_id && !svg.querySelector(`g.graph-node[data-gnode-id="${CSS.escape(node.id)}"]`)) {
+          archExpandedContainers.add(node.container_id);
+          if (archLastPayload) renderArchitectureDynamicSvg(archLastPayload);
+        }
+        svg.querySelectorAll("g.arch-container-box[data-arch-container-id]").forEach((cg) => {
+          const cid = cg.getAttribute("data-arch-container-id") || "";
+          const hitC = Boolean(focusContainerId && cid.toLowerCase() === focusContainerId.toLowerCase());
+          cg.classList.toggle("is-search-match", hitC);
+          const crect = cg.querySelector("rect");
+          if (crect) {
+            crect.setAttribute("stroke", hitC ? "var(--sig-live)" : "var(--cs-hairline-soft)");
+            crect.setAttribute("stroke-width", hitC ? "1.6" : "1");
+          }
+        });
+        let matchedG = null;
         svg.querySelectorAll("g.graph-node[data-gnode-id]").forEach((g) => {
           const gid = g.getAttribute("data-gnode-id") || "";
           const isSel = gid === node.id;
+          if (isSel) matchedG = g;
           g.classList.toggle("is-selected", isSel);
+          g.classList.toggle("is-search-match", isSel && highlightFocus);
           g.classList.toggle("is-connected", connectedIds.has(gid));
           const rect = g.querySelector("rect.arch-card-bg");
           if (rect) {
@@ -918,19 +973,36 @@
           eg.classList.toggle("is-connected", hit);
           eg.style.opacity = connected.length === 0 ? "0.75" : (hit ? "1" : "0.22");
         });
+        if (opts && opts.scrollCanvas && matchedG && typeof matchedG.scrollIntoView === "function") {
+          window.requestAnimationFrame(() => {
+            try { matchedG.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" }); } catch (_e) {}
+          });
+        }
       }
 
       const tree = document.getElementById("archGraphTree");
       if (tree) {
+        let activeBtn = null;
         tree.querySelectorAll(".tree-node-btn[data-gnode-id]").forEach((btn) => {
           const on = btn.getAttribute("data-gnode-id") === node.id;
+          if (on) activeBtn = btn;
           btn.classList.toggle("is-active", on);
           btn.setAttribute("aria-pressed", String(on));
         });
+        if (opts && opts.scrollCanvas && activeBtn && typeof activeBtn.scrollIntoView === "function") {
+          window.requestAnimationFrame(() => {
+            try { activeBtn.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (_e) {}
+          });
+        }
       }
 
+      const archAside = document.getElementById("archDetailInspector")
+        || panel.querySelector("aside.wb-col-inspector")
+        || document.querySelector('body > aside.wb-col-inspector[data-arch-inspector="1"]')
+        || document.querySelector("body > aside.wb-col-inspector.is-float-open");
+      const inspScope = archAside || panel;
       const setField = (sel, val) => {
-        const el = panel.querySelector(sel);
+        const el = inspScope.querySelector(sel) || panel.querySelector(sel);
         if (el) el.textContent = String(val);
       };
       const rtypeKo = hResourceType(rtype);
@@ -939,13 +1011,46 @@
       setField("[data-ginsp-status]", `${loc} · ${hMode(node.status || "observed")}`);
       setField("[data-ginsp-lineage]", `${rg} · 검증 연결 ${connected.length}건`);
       setField("[data-ginsp-note]", `${dname}(${rtypeKo})은 '${rg}' 영역에 위치하며 현재 ${connected.length}개의 리소스와 연결되어 있습니다.`);
-      const archNoteCard = panel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
+      const archNoteCard = (inspScope.querySelector("[data-ginsp-note]") || panel.querySelector("[data-ginsp-note]"))?.closest(".insp-card");
       renderInspectorTechDetails(archNoteCard, [
         ["온톨로지 ID", node.id],
         ["원본 리소스 유형", rtype],
         ["컨테이너 ID", node.container_id || rg],
         ["리비전", `Rev #${node.revision ?? 1}`]
       ], "archTechDetails");
+      const archAskBtn = inspScope.querySelector("#archAskChatBtn") || document.getElementById("archAskChatBtn");
+      if (archAskBtn) {
+        if (archAskBtn.__archAskHandler) archAskBtn.removeEventListener("click", archAskBtn.__archAskHandler);
+        archAskBtn.__archAskHandler = (ev) => {
+          ev.stopPropagation();
+          const prompt = `[거버넌스 · 시스템 구성도] '${dname}' (${rtypeKo}, 위치: ${loc}, 영역: ${rg}, 연결 ${connected.length}건)의 아키텍처 의존성과 잠재적 단일 장애점·보안 경계를 분석해 주세요.`;
+          if (typeof window.fdaiAskChatWithContext === "function") {
+            window.fdaiAskChatWithContext(prompt, {
+              domain: "governance",
+              panel: "architecture",
+              entity_id: node.id,
+              entity_name: dname,
+              resource_type: rtype
+            });
+          } else {
+            document.getElementById("fdaiChatTrigger")?.click();
+          }
+        };
+        archAskBtn.addEventListener("click", archAskBtn.__archAskHandler);
+      }
+      if (opts && opts.openInspector && archAside) {
+        if (typeof window.fdaiOpenInlineInspector === "function") {
+          window.fdaiOpenInlineInspector(archAside, opts.triggerEl || null);
+        } else {
+          const inspTrigger = panel.querySelector("[data-float-open-inspector]");
+          if (inspTrigger && !archAside.classList.contains("is-float-open")) {
+            inspTrigger.click();
+          } else {
+            archAside.classList.add("is-float-open");
+            archAside.hidden = false;
+          }
+        }
+      }
 
       const edgeListEl = document.getElementById("archInspEdges");
       if (edgeListEl) {
@@ -988,7 +1093,7 @@
     let archLastPayload = null;
 
     function renderArchitectureTree(nodes, containers, query) {
-      const tree = document.getElementById("archGraphTree");
+      const tree = document.getElementById("archTreeListHost") || document.getElementById("archGraphTree");
       if (!tree) return;
       const q = String(query || "").trim().toLowerCase();
       const filtered = q
@@ -1025,27 +1130,72 @@
           const rtype = String(n.resource_type || "Resource");
           const rtypeKo = hResourceType(rtype);
           const isSel = n.id === selectedArchNodeId;
+          const archIco = typeof window.fdaiResolveAzureIcon === "function"
+            ? window.fdaiResolveAzureIcon(rtype, dname)
+            : safeAssetPath(iconForResourceType(rtype));
           const btn = mkEl("button", {
             type: "button",
             className: `tree-node-btn${isSel ? " is-active" : ""}`,
             "aria-pressed": String(isSel),
-            "data-ut-tip": `${dname} · ${rtypeKo} (${n.location || "global"})`,
+            "aria-label": `${dname} · ${rtypeKo} (${n.resource_group || n.location || shortRefName(n.id)})`,
+            "data-ut-tip": `${dname} · ${rtypeKo} (${n.location || "global"}) · ${n.id}`,
             "data-gnode-id": n.id,
             "data-gnode-name": dname,
             "data-gnode-type": rtypeKo,
             "data-gnode-status": `${n.location || "global"} · Rev #${String(n.revision ?? 1)}`,
-            "data-gnode-lineage": n.resource_group || n.subscription || "—",
+            "data-gnode-lineage": n.resource_group || n.subscription || "-",
             "data-gnode-note": `${dname} · ${rtypeKo}`
           });
           const left = mkEl("span", { className: "tree-node-label-wrap" });
-          left.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rtype)), width: "15", height: "15", alt: "" }));
-          left.appendChild(mkEl("span", null, truncateAsciiEllipsis(dname, 22)));
+          left.appendChild(mkEl("img", { src: archIco, width: "18", height: "18", alt: "" }));
+          left.appendChild(mkEl("span", null, dname));
           btn.appendChild(left);
           btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-live)" }));
           frag.appendChild(btn);
         });
       });
       tree.appendChild(frag);
+      const archTreeSearch = document.getElementById("archTreeSearch");
+      if (archTreeSearch && typeof window.fdaiMountResourceAutocomplete === "function" && archTreeSearch.dataset.csAcMounted !== "1") {
+        window.fdaiMountResourceAutocomplete({
+          input: archTreeSearch,
+          emptyText: "일치하는 구성도 리소스가 없습니다.",
+          fetchItems: async (rawQ) => {
+            const qTxt = String(rawQ || "").trim();
+            const normQ = typeof window.fdaiNormalizeResourceSearchQuery === "function"
+              ? window.fdaiNormalizeResourceSearchQuery(qTxt).toLowerCase()
+              : qTxt.toLowerCase();
+            const qLow = qTxt.toLowerCase();
+            const allNodes = Array.from(archNodesById.values());
+            const matched = !qTxt
+              ? allNodes.slice(0, 16)
+              : allNodes.filter((n) => {
+                  const blob = `${n.display_name || ""} ${n.name || ""} ${n.resource_type || ""} ${hResourceType(n.resource_type || "Resource")} ${n.resource_group || ""} ${n.id || ""}`.toLowerCase();
+                  return blob.includes(qLow) || (normQ && blob.includes(normQ));
+                }).slice(0, 20);
+            return matched.map((n) => {
+              const nm = String(n.display_name || n.name || shortRefName(n.id));
+              const rt = String(n.resource_type || "Resource");
+              return {
+                id: String(n.id || nm),
+                name: nm,
+                rawType: rt,
+                typeLabel: hResourceType(rt),
+                resourceGroup: String(n.resource_group || ""),
+                subHint: String(n.location || "global"),
+                icon: typeof window.fdaiResolveAzureIcon === "function"
+                  ? window.fdaiResolveAzureIcon(rt, nm)
+                  : safeAssetPath(iconForResourceType(rt))
+              };
+            });
+          },
+          onSelect: (it) => {
+            if (it && it.id && archNodesById.has(it.id)) {
+              selectArchNode(it.id, { updateUrl: true, openInspector: true });
+            }
+          }
+        });
+      }
     }
 
     function renderArchitectureDynamicSvg(payload) {
@@ -1116,11 +1266,15 @@
       const boxLayer = mkSvgEl("g", { class: "arch-box-layer" });
       const edgeLayer = mkSvgEl("g", { class: "arch-edge-layer" });
       const nodeLayer = mkSvgEl("g", { class: "arch-node-layer" });
+      const containerObstacles = [];
 
       let curY = 16;
       for (let rowStart = 0; rowStart < activeContainers.length; rowStart += COLS) {
         const rowItems = activeContainers.slice(rowStart, rowStart + COLS);
         const rowVisMeta = rowItems.map((c) => {
+          if (selectedArchNodeId && c.nodes.findIndex((n) => n && n.id === selectedArchNodeId) >= MAX_COMPACT) {
+            archExpandedContainers.add(c.id);
+          }
           const expanded = archExpandedContainers.has(c.id);
           const visNodes = expanded ? c.nodes : c.nodes.slice(0, MAX_COMPACT);
           const hiddenCount = Math.max(0, c.nodes.length - visNodes.length);
@@ -1136,14 +1290,16 @@
           const cIcon = iconForContainerKind(c.kind);
           const cTitle = truncateAsciiEllipsis(c.name, Math.max(14, Math.floor((COL_W - 44) / 8)));
           const cSub = truncateAsciiEllipsis(c.subtitle || `${c.nodes.length}개 리소스`, Math.max(16, Math.floor((COL_W - 24) / 7)));
-          const bg = mkSvgEl("g", { class: "arch-container-box" });
+          const isFocusedBox = Boolean(payload.focused_container_id && String(c.id || "").toLowerCase() === String(payload.focused_container_id).toLowerCase());
+          const bg = mkSvgEl("g", { class: `arch-container-box${isFocusedBox ? " is-search-match" : ""}`, "data-arch-container-id": String(c.id || "") });
           bg.appendChild(mkSvgEl("title", null, `${c.name}${c.subtitle ? ` · ${c.subtitle}` : ""} (${c.nodes.length}개 리소스)`));
-          const rectAttrs = { x: String(x), y: String(y), width: String(COL_W), height: String(rowH), rx: "8", fill: "var(--cs-bg)", "fill-opacity": "0.72", stroke: "var(--cs-hairline-soft)", "stroke-width": "1" };
+          const rectAttrs = { x: String(x), y: String(y), width: String(COL_W), height: String(rowH), rx: "8", fill: "var(--cs-bg)", "fill-opacity": "0.72", stroke: isFocusedBox ? "var(--sig-live)" : "var(--cs-hairline-soft)", "stroke-width": isFocusedBox ? "1.6" : "1" };
           bg.appendChild(mkSvgEl("rect", rectAttrs));
           bg.appendChild(mkSvgEl("image", { href: safeAssetPath(cIcon), x: String(x + 10), y: String(y + 9), width: "16", height: "16" }));
           bg.appendChild(mkSvgEl("text", { x: String(x + 31), y: String(y + 21), "font-size": "12", "font-weight": "700", fill: "var(--cs-text)" }, cTitle));
           bg.appendChild(mkSvgEl("text", { x: String(x + 12), y: String(y + 38), "font-size": "12", fill: "var(--cs-text-soft)" }, cSub));
           boxLayer.appendChild(bg);
+          containerObstacles.push({ x, y, w: COL_W, h: BOX_HEAD_H + 4 });
 
           visNodes.forEach((n, ni) => {
             const nx = x + BOX_PAD_X;
@@ -1195,7 +1351,7 @@
               "data-arch-expand-container": c.id,
               style: "cursor:pointer"
             });
-            tg.appendChild(mkSvgEl("rect", { x: String(tx), y: String(ty), width: String(CARD_W), height: "30", rx: "6", fill: "var(--cs-card)", stroke: "var(--cs-hairline)", "stroke-dasharray": "3 2" }));
+            tg.appendChild(mkSvgEl("rect", { x: String(tx), y: String(ty), width: String(CARD_W), height: "30", rx: "6", fill: "var(--cs-card)", stroke: "var(--cs-hairline)", "stroke-opacity": "0.85" }));
             tg.appendChild(mkSvgEl("text", { x: String(tx + CARD_W / 2), y: String(ty + 19), "text-anchor": "middle", "font-size": "12", "font-weight": "600", fill: "var(--sig-live-text)" }, expanded ? `접기 (상위 ${MAX_COMPACT}개만 표시)` : `+${hiddenCount}개 더 보기 (전체 ${c.nodes.length}개)`));
             tg.addEventListener("click", (ev) => {
               ev.stopPropagation();
@@ -1204,6 +1360,7 @@
               if (archLastPayload) renderArchitectureDynamicSvg(archLastPayload);
             });
             nodeLayer.appendChild(tg);
+            containerObstacles.push({ x: tx, y: ty, w: CARD_W, h: 32 });
           }
         });
         curY += rowH + GAP_Y;
@@ -1212,7 +1369,7 @@
       const strokeForCat = (cat) => cat === "pe" ? "var(--sig-sre)" : (cat === "security" ? "var(--sig-sec)" : (cat === "peering" ? "var(--sig-auto)" : "var(--sig-live)"));
       const markerForCat = (cat) => cat === "pe" ? "arch-arr-sre" : (cat === "security" ? "arch-arr-sec" : (cat === "peering" ? "arch-arr-auto" : "arch-arr-live"));
       const placedEdgeBoxes = [];
-      const nodeBoxes = Array.from(nodePos.values());
+      const nodeBoxes = [...Array.from(nodePos.values()), ...containerObstacles];
       const boxIntersects = (ax0, ay0, ax1, ay1, bx0, by0, bx1, by1) => (
         ax0 < bx1 + 2 && ax1 > bx0 - 2 && ay0 < by1 + 2 && ay1 > by0 - 2
       );
@@ -1242,8 +1399,14 @@
         const lblW = Math.max(58, Math.round(lt.length * 8.5) + 14);
         const lblH = 18;
         const eg = mkSvgEl("g", { class: "svg-edge-group", "pointer-events": "none", "data-edge-kind": cat, "data-edge-src": e.source, "data-edge-dst": e.target });
-        const pAttrs = { d: pathD, fill: "none", stroke: strokeForCat(cat), "stroke-width": "1.25", "stroke-opacity": "0.72", "marker-end": `url(#${markerForCat(cat)})` };
-        if (cat === "peering" || cat === "security") pAttrs["stroke-dasharray"] = "4 3";
+        const pAttrs = {
+          d: pathD,
+          fill: "none",
+          stroke: strokeForCat(cat),
+          "stroke-width": cat === "security" ? "1.35" : "1.25",
+          "stroke-opacity": cat === "peering" ? "0.62" : (cat === "security" ? "0.8" : "0.72"),
+          "marker-end": `url(#${markerForCat(cat)})`
+        };
         eg.appendChild(mkSvgEl("path", pAttrs));
 
         // Collision-free edge label placement: avoid both previously placed labels AND node cards!
@@ -1274,6 +1437,7 @@
       svg.appendChild(boxLayer);
       svg.appendChild(edgeLayer);
       svg.appendChild(nodeLayer);
+      window.fdaiEnforceSvgEdgeBehindNode?.(svg);
 
       const totalH = Math.max(420, curY + 12);
       svg.setAttribute("viewBox", `0 0 ${SVG_W} ${totalH}`);
@@ -1307,7 +1471,7 @@
       const handleNodePick = (targetEl) => {
         const nid = targetEl?.getAttribute("data-gnode-id");
         if (!nid || !archNodesById.has(nid)) return;
-        selectArchNode(nid, { updateUrl: true });
+        selectArchNode(nid, { updateUrl: true, openInspector: true, triggerEl: targetEl });
       };
 
       svg?.addEventListener("click", (e) => {
@@ -1393,11 +1557,6 @@
           }
         });
       });
-      document.getElementById("archSaveViewBtn")?.addEventListener("click", (ev) => {
-        const activeList = ALL_ARCH_LAYERS.filter((k) => archActiveEdgeFilters.has(k));
-        const label = `시스템 구성도 (${archCurrentScope || "all"} · 레이어 ${activeList.length}종)`;
-        govSaveCurrentView("governance:architecture", label, ev.currentTarget);
-      });
       document.getElementById("archCopyMdBtn")?.addEventListener("click", (ev) => {
         const activeList = ALL_ARCH_LAYERS.filter((k) => archActiveEdgeFilters.has(k));
         const p = archLastPayload || {};
@@ -1431,10 +1590,194 @@
           selected_node: selNode ? { id: selNode.id, name: selNode.display_name || selNode.name, resource_type: selNode.resource_type, location: selNode.location } : null
         }, "시스템 구성도 요약 JSON", ev.currentTarget);
       });
-      document.getElementById("archResSearch")?.addEventListener("input", govDebounce((e) => {
-        const q = e.target.value || "";
-        renderArchitectureTree(archCurrentNodes, archLastContainers, q);
-      }, 220));
+      const archSearchInp = document.getElementById("archResSearch");
+      const archListbox = document.getElementById("archResListbox");
+      const archCountEl = document.getElementById("archResSearchCount");
+      if (archSearchInp && archListbox) {
+        archSearchInp.dataset.searchWired = "1";
+        const archComboHost = archSearchInp.closest(".cs-res-combo");
+        let archTreeTimer = 0;
+        let archBlurTimer = 0;
+        let archHits = [];
+        let archOptEls = [];
+        let archActiveIdx = -1;
+        let archLastPickKey = "";
+        let archLastPickAt = 0;
+
+        const closeArchList = () => {
+          archListbox.hidden = true;
+          archSearchInp.setAttribute("aria-expanded", "false");
+          archSearchInp.removeAttribute("aria-activedescendant");
+          archActiveIdx = -1;
+        };
+
+        const setArchActiveIdx = (nextIdx) => {
+          if (!archOptEls.length) {
+            archActiveIdx = -1;
+            archSearchInp.removeAttribute("aria-activedescendant");
+            return;
+          }
+          const len = archOptEls.length;
+          archActiveIdx = ((nextIdx % len) + len) % len;
+          archOptEls.forEach((btn, idx) => {
+            const on = idx === archActiveIdx;
+            btn.classList.toggle("is-active", on);
+            btn.setAttribute("aria-selected", String(on));
+          });
+          const cur = archOptEls[archActiveIdx];
+          if (cur) {
+            if (cur.id) archSearchInp.setAttribute("aria-activedescendant", cur.id);
+            cur.scrollIntoView({ block: "nearest" });
+          }
+        };
+
+        const commitArchSelection = (node) => {
+          if (!node || !node.id) return;
+          const nm = String(node.display_name || node.name || shortRefName(node.id));
+          const key = String(node.id);
+          const now = Date.now();
+          if (key === archLastPickKey && now - archLastPickAt < 260) return;
+          archLastPickKey = key;
+          archLastPickAt = now;
+          window.clearTimeout(archBlurTimer);
+          closeArchList();
+          archSearchInp.value = nm;
+          renderArchitectureTree(archCurrentNodes, archLastContainers, nm);
+          if (archNodesById.has(node.id)) {
+            selectArchNode(node.id, { updateUrl: true, openInspector: true });
+            const svg = document.getElementById("archDynamicSvg");
+            const matchedG = svg?.querySelector(`g.graph-node[data-gnode-id="${CSS.escape(node.id)}"]`);
+            if (matchedG && typeof matchedG.scrollIntoView === "function") {
+              matchedG.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+            }
+          }
+          if (archCountEl) {
+            archCountEl.hidden = false;
+            archCountEl.textContent = `포커스: ${nm}`;
+          }
+        };
+
+        const matchArchNodes = (rawQ) => {
+          const q = String(rawQ || "").trim();
+          const normQ = (q && typeof window.fdaiNormalizeResourceSearchQuery === "function")
+            ? window.fdaiNormalizeResourceSearchQuery(q).toLowerCase()
+            : q.toLowerCase();
+          const qLow = q.toLowerCase();
+          const all = Array.isArray(archCurrentNodes) ? archCurrentNodes : [];
+          if (!qLow) return all.slice(0, 16);
+          const toks = normQ.split(/\s+/).filter(Boolean);
+          return all.filter((n) => {
+            const blob = `${n.display_name || ""} ${n.name || ""} ${n.resource_type || ""} ${hResourceType(n.resource_type || "Resource")} ${n.resource_group || ""} ${n.location || ""} ${n.id || ""}`.toLowerCase();
+            return blob.includes(qLow) || (toks.length > 0 && toks.every((t) => blob.includes(t)));
+          }).slice(0, 20);
+        };
+
+        const renderArchList = (rawQ) => {
+          const qNow = String(rawQ || "").trim();
+          const hits = matchArchNodes(qNow);
+          clearEl(archListbox);
+          archHits = [];
+          archOptEls = [];
+          archActiveIdx = -1;
+          if (!hits.length) {
+            const emp = mkEl("div", { className: "cs-res-empty" }, "일치하는 구성도 리소스가 없습니다.");
+            archListbox.appendChild(emp);
+            archListbox.hidden = false;
+            archSearchInp.setAttribute("aria-expanded", "true");
+            return;
+          }
+          hits.forEach((n, idx) => {
+            const nm = String(n.display_name || n.name || shortRefName(n.id));
+            const rt = String(n.resource_type || "Resource");
+            const meta = [hResourceType(rt), n.resource_group || n.location || ""].filter(Boolean).join(" · ");
+            const icoSrc = typeof window.fdaiResolveAzureIcon === "function"
+              ? window.fdaiResolveAzureIcon(rt, nm)
+              : safeAssetPath(iconForResourceType(rt));
+            const opt = mkEl("button", {
+              id: `archResOpt-${idx}`,
+              type: "button",
+              className: `cs-res-option${idx === 0 ? " is-active" : ""}`,
+              role: "option",
+              "aria-selected": idx === 0 ? "true" : "false"
+            });
+            opt.appendChild(mkEl("img", { src: safeAssetPath(icoSrc), width: "16", height: "16", alt: "" }));
+            const txt = mkEl("span", { style: "display:grid;text-align:left;min-width:0" });
+            const nmEl = mkEl("strong");
+            govHighlightInto(nmEl, nm, qNow);
+            txt.appendChild(nmEl);
+            const subEl = mkEl("span", { className: "cell-muted", style: "font-size:12px" });
+            govHighlightInto(subEl, meta, qNow);
+            txt.appendChild(subEl);
+            opt.appendChild(txt);
+            opt.addEventListener("pointerdown", (ev) => {
+              if (ev.pointerType === "mouse" && ev.button === 0) {
+                ev.preventDefault();
+                commitArchSelection(n);
+              }
+            });
+            opt.addEventListener("click", (ev) => {
+              ev.preventDefault();
+              commitArchSelection(n);
+            });
+            opt.addEventListener("mouseenter", () => setArchActiveIdx(idx));
+            archListbox.appendChild(opt);
+            archHits.push(n);
+            archOptEls.push(opt);
+          });
+          archListbox.hidden = false;
+          archSearchInp.setAttribute("aria-expanded", "true");
+          setArchActiveIdx(0);
+        };
+
+        archSearchInp.addEventListener("input", () => {
+          const q = archSearchInp.value || "";
+          renderArchList(q);
+          window.clearTimeout(archTreeTimer);
+          archTreeTimer = window.setTimeout(() => {
+            renderArchitectureTree(archCurrentNodes, archLastContainers, q);
+          }, 60);
+        });
+        archSearchInp.addEventListener("focus", () => {
+          window.clearTimeout(archBlurTimer);
+          renderArchList(archSearchInp.value || "");
+        });
+        archSearchInp.addEventListener("blur", () => {
+          window.clearTimeout(archBlurTimer);
+          archBlurTimer = window.setTimeout(() => {
+            if (!archComboHost || !archComboHost.contains(document.activeElement)) {
+              closeArchList();
+            }
+          }, 120);
+        });
+        archSearchInp.addEventListener("keydown", (ev) => {
+          if (ev.isComposing || ev.keyCode === 229) return;
+          if (ev.key === "ArrowDown") {
+            ev.preventDefault();
+            if (archListbox.hidden) { renderArchList(archSearchInp.value || ""); return; }
+            if (archOptEls.length) setArchActiveIdx(archActiveIdx < 0 ? 0 : archActiveIdx + 1);
+          } else if (ev.key === "ArrowUp") {
+            ev.preventDefault();
+            if (archListbox.hidden) { renderArchList(archSearchInp.value || ""); return; }
+            if (archOptEls.length) setArchActiveIdx(archActiveIdx < 0 ? archOptEls.length - 1 : archActiveIdx - 1);
+          } else if (ev.key === "Enter") {
+            ev.preventDefault();
+            if (archListbox.hidden) renderArchList(archSearchInp.value || "");
+            const pick = archHits[archActiveIdx >= 0 ? archActiveIdx : 0];
+            if (pick) commitArchSelection(pick);
+          } else if (ev.key === "Escape") {
+            if (!archListbox.hidden) {
+              ev.preventDefault();
+              closeArchList();
+            }
+          }
+        });
+        document.addEventListener("click", (ev) => {
+          if (!(ev.target instanceof Element)) return;
+          if (!archComboHost || !archComboHost.contains(ev.target)) {
+            closeArchList();
+          }
+        });
+      }
     })();
 
     const SAMPLE_ARCHITECTURE_PAYLOAD = {

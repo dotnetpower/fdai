@@ -23,11 +23,17 @@
         switch (panelId) {
           case "dashboard":
             return `/api/v4/overview/dashboard?subscription=${encodeURIComponent(resState.sub)}&window=${encodeURIComponent(activeDashWindow)}`;
-          case "dashboard-v2": {
+          case "resources": {
             const p = new URLSearchParams();
             p.set("subscription", resState.sub || "all");
+            if (resState.rg && resState.rg !== "all") {
+              p.set("rg", resState.rg);
+            }
             p.set("resource_type", resState.type || "all");
             p.set("status", resState.status || "all");
+            if (resState.env && resState.env !== "all") {
+              p.set("env", resState.env);
+            }
             p.set("lens", resState.lens || "resource");
             p.set("limit", String(liveResState.limit));
             p.set("offset", String(liveResState.offset));

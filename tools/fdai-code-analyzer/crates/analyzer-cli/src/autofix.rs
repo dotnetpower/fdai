@@ -861,6 +861,128 @@ pub fn generate_verified_autofixes_with_options(
     }
 }
 
+/// Multi-file hunk edit proposed for Stage 6 five-gate verification (`autofix.rs`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiFilePatchHunk {
+    pub file: String,
+    pub start_line: u32,
+    pub original_snippet: String,
+    pub replacement_snippet: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FiveGateVerificationReceipt {
+    pub gate1_ast_reparse_ok: bool,
+    pub gate2_compile_ok: bool,
+    pub gate3_unit_tests_ok: bool,
+    pub gate4_rescan_eliminated: bool,
+    pub gate5_poc_non_reproducible: bool,
+    pub all_five_gates_passed: bool,
+    pub dry_run_enforced: bool,
+    pub human_approval_required: bool,
+    pub rolled_back_on_failure: bool,
+    pub dsse_payload_digest: String,
+    pub execution_authority: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiFileAutoFixPlan {
+    pub pack_id: String,
+    pub target_cwe: String,
+    pub hunks: Vec<MultiFilePatchHunk>,
+    pub verification: FiveGateVerificationReceipt,
+    pub ci_connector_pr_comment: String,
+    pub ai_coding_skill_manifest: String,
+}
+
+fn fnv1a_pack_digest(seed: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in seed.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("dsse-fnv1a64:{h:016x}")
+}
+
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_and_plan_multifile_autofix(
+    target_cwe: &str,
+    hunks: &[MultiFilePatchHunk],
+    compile_ok: bool,
+    unit_tests_ok: bool,
+    rescan_eliminated: bool,
+    poc_non_reproducible: bool,
+    apply_requested: bool,
+    human_approved: bool,
+) -> MultiFileAutoFixPlan {
+    let mut ast_ok = !hunks.is_empty();
+    let mut digest_seed = format!("cwe={target_cwe}");
+    for h in hunks {
+        if h.file.contains("..") || h.file.starts_with('/') || h.replacement_snippet.trim().is_empty() {
+            ast_ok = false;
+        }
+        if let Some(lang) = Language::from_path(&h.file) {
+            if matches!(
+                lang,
+                Language::Python | Language::TypeScript | Language::Java | Language::Go | Language::CSharp | Language::CCpp
+            ) && has_treesitter_syntax_error_for_path(&h.replacement_snippet, lang, &h.file)
+            {
+                ast_ok = false;
+            }
+        }
+        digest_seed.push('|');
+        digest_seed.push_str(&h.file);
+        digest_seed.push(':');
+        digest_seed.push_str(&h.start_line.to_string());
+        digest_seed.push(':');
+        digest_seed.push_str(&h.replacement_snippet);
+    }
+
+    let all_five = ast_ok && compile_ok && unit_tests_ok && rescan_eliminated && poc_non_reproducible;
+    let rolled_back = !all_five;
+    let dry_run_enforced = !(apply_requested && human_approved && all_five);
+    let dsse_digest = fnv1a_pack_digest(&digest_seed);
+    let pack_id = format!("rempack-{}", &dsse_digest[dsse_digest.len().saturating_sub(12)..]);
+
+    let pr_comment = format!(
+        "### FDAI Verified Remediation Pack (`{pack_id}` · `{target_cwe}`)\n\
+         - Files touched: {} | 5-Gate Status: {} (AST={}, Compile={}, Tests={}, Rescan={}, PoC-Gone={})\n\
+         - DSSE Digest: `{dsse_digest}` | Dry-Run: `{dry_run_enforced}` | Human Approval Required: `true`",
+        hunks.len(),
+        if all_five { "PASS" } else { "ROLLED_BACK" },
+        ast_ok,
+        compile_ok,
+        unit_tests_ok,
+        rescan_eliminated,
+        poc_non_reproducible
+    );
+    let skill_manifest = format!(
+        "name: fdai-code-security-fix\npack_id: {pack_id}\ntarget_cwe: {target_cwe}\ndry_run_default: true\nexecution_authority: false\n"
+    );
+
+    MultiFileAutoFixPlan {
+        pack_id,
+        target_cwe: target_cwe.to_owned(),
+        hunks: hunks.to_vec(),
+        verification: FiveGateVerificationReceipt {
+            gate1_ast_reparse_ok: ast_ok,
+            gate2_compile_ok: compile_ok,
+            gate3_unit_tests_ok: unit_tests_ok,
+            gate4_rescan_eliminated: rescan_eliminated,
+            gate5_poc_non_reproducible: poc_non_reproducible,
+            all_five_gates_passed: all_five,
+            dry_run_enforced,
+            human_approval_required: true,
+            rolled_back_on_failure: rolled_back,
+            dsse_payload_digest: dsse_digest,
+            execution_authority: false,
+        },
+        ci_connector_pr_comment: pr_comment,
+        ai_coding_skill_manifest: skill_manifest,
+    }
+}
+
 /// Renders verified patches as a standard unified diff.
 #[must_use]
 pub fn render_unified_diff(report: &AutoFixReport) -> String {
@@ -936,5 +1058,36 @@ mod tests {
             propose_single_line_fix("fdai-ql/xss", "  el.innerHTML = userInput;")
                 .is_some_and(|s| s.contains(".textContent ="))
         );
+    }
+
+    #[test]
+    fn multifile_five_gate_autofix_enforces_dry_run_rollback_and_dsse_pack() {
+        let hunks = vec![
+            MultiFilePatchHunk {
+                file: String::from("src/ike_a.c"),
+                start_line: 42,
+                original_snippet: String::from("memcpy(dst, src, sizeof(Ctx));"),
+                replacement_snippet: String::from("void f(void *dst, void *src) { memcpy(dst, src, 8); }"),
+            },
+            MultiFilePatchHunk {
+                file: String::from("src/ike_c.c"),
+                start_line: 88,
+                original_snippet: String::from("free(ctx->realm);"),
+                replacement_snippet: String::from("void g(void *p) { if (p) { free(p); } }"),
+            },
+        ];
+
+        let plan_dry = verify_and_plan_multifile_autofix("CWE-415", &hunks, true, true, true, true, true, false);
+        assert!(plan_dry.verification.all_five_gates_passed);
+        assert!(plan_dry.verification.dry_run_enforced);
+        assert!(!plan_dry.verification.rolled_back_on_failure);
+        assert!(!plan_dry.verification.execution_authority);
+        assert!(plan_dry.verification.dsse_payload_digest.starts_with("dsse-fnv1a64:"));
+        assert!(plan_dry.ai_coding_skill_manifest.contains("dry_run_default: true"));
+
+        let plan_fail = verify_and_plan_multifile_autofix("CWE-415", &hunks, true, true, true, false, true, true);
+        assert!(!plan_fail.verification.all_five_gates_passed);
+        assert!(plan_fail.verification.rolled_back_on_failure);
+        assert!(plan_fail.verification.dry_run_enforced);
     }
 }

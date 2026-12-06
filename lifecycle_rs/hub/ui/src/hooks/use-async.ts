@@ -12,17 +12,29 @@ export type AsyncState<T> =
 export function useAsync<T>(
   fetcher: () => Promise<T>,
   deps: readonly unknown[],
-): AsyncState<T> & { reload: () => void } {
+): AsyncState<T> & { refreshing: boolean; reload: () => void } {
   const [state, setState] = useState<AsyncState<T>>({ status: "loading", data: null, error: null });
+  const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
 
   useEffect(() => {
     let current = true;
-    setState({ status: "loading", data: null, error: null });
+    // Preserve ready content across manual reloads to avoid full-screen skeleton flicker.
+    setState((prev) => {
+      if (prev.status === "ready") {
+        setRefreshing(true);
+        return prev;
+      }
+      setRefreshing(false);
+      return { status: "loading", data: null, error: null };
+    });
     fetcher().then(
       (data) => {
-        if (current) setState({ status: "ready", data, error: null });
+        if (current) {
+          setState({ status: "ready", data, error: null });
+          setRefreshing(false);
+        }
       },
       (error: unknown) => {
         if (current) {
@@ -31,6 +43,7 @@ export function useAsync<T>(
             data: null,
             error: error instanceof Error ? error : new Error(String(error)),
           });
+          setRefreshing(false);
         }
       },
     );
@@ -41,5 +54,5 @@ export function useAsync<T>(
     // their real dependencies in `deps` instead.
   }, [...deps, revision]);
 
-  return { ...state, reload };
+  return { ...state, refreshing, reload };
 }

@@ -65,7 +65,8 @@
           if (!g || g.status === "not-measured") {
             setInlineStatus(bdg, "auto", "미측정");
             const copySpan = row.querySelector(".ov-uncollected-copy span");
-            if (copySpan && g && g.detail) copySpan.textContent = g.detail;
+            const gDetail = g ? ((window.fdaiIsEn && window.fdaiIsEn()) ? (g.detail || g.detail_ko) : (g.detail_ko || g.detail)) : "";
+            if (copySpan && gDetail) copySpan.textContent = gDetail;
             const fill = row.querySelector(".ov-meter-fill");
             if (fill) fill.style.width = "0%";
             const wrap = row.querySelector(".ov-meter-wrap");
@@ -113,17 +114,18 @@
             fill.style.width = `${Math.min(100, Math.max(2, pctVal))}%`;
             fill.style.background = g.status === "pass" ? "var(--sig-live)" : (g.status === "fail" ? "var(--sig-sec)" : "var(--sig-sre)");
           }
+          const gDetail = (window.fdaiIsEn && window.fdaiIsEn()) ? (g.detail || g.detail_ko || "") : (g.detail_ko || g.detail || "");
           const wrap = row.querySelector(".ov-meter-wrap");
           if (wrap) {
             wrap.setAttribute("aria-label", `${g.title || g.code} ${pctVal.toFixed(1)}%`);
             wrap.setAttribute("aria-valuenow", String(Math.round(pctVal)));
             wrap.setAttribute("data-ut-title", g.title || g.code || "");
             wrap.setAttribute("data-ut-val", `${pctVal.toFixed(1)}%`);
-            wrap.setAttribute("data-ut-body", `${g.detail || ""} · ${g.threshold || ""}`);
+            wrap.setAttribute("data-ut-body", `${gDetail} · ${g.threshold || ""}`);
             wrap.setAttribute("data-ut-tone", g.status === "pass" ? "live" : (g.status === "fail" ? "sec" : "sre"));
           }
           const metas = row.querySelectorAll(".ov-guard-meta span");
-          if (metas[0] && g.detail) metas[0].textContent = g.detail;
+          if (metas[0] && gDetail) metas[0].textContent = gDetail;
           if (metas[1] && g.threshold) metas[1].textContent = g.threshold;
           row.style.cursor = "pointer";
           setDrawerAttrs(row, {
@@ -134,14 +136,14 @@
             facts: ovFormatKv([
               ["평가 상태", g.status === "pass" ? "통과" : (g.status === "fail" ? "위반 감지" : "추적 중")],
               ["측정 비율", `${pctVal.toFixed(1)}%`],
-              ["관측 근거", g.detail || "실측 집계"],
+              ["관측 근거", gDetail || "실측 집계"],
               ["안전 임계치", g.threshold || "-"],
             ]),
             tech: ovFormatKv([
               ["가드 코드", g.code || ""],
               ["항목 식별자", `guard:${g.code || idx}`],
             ]),
-            body: `${g.title || "안전 가드"} 평가 결과입니다. ${g.detail || ""} (${g.threshold || ""})`,
+            body: `${g.title || "안전 가드"} 평가 결과입니다. ${gDetail} (${g.threshold || ""})`,
             itemId: `guard:${g.code || idx}`,
             href: ovBuildItemUrl("audit", `guard:${g.code || idx}`),
             hrefLabel: "운영 이력에서 근거 확인 →",
@@ -774,7 +776,7 @@
               ]),
               body: "실제 온톨로지 원장에서 관측 중인 Azure 리소스 그룹입니다. FOCUS 비용 내보내기가 연결되면 그룹별 실제 청구 금액이 자동 매핑됩니다.",
               itemId: grpItemId,
-              href: ovBuildItemUrl("dashboard-v2", grpName),
+              href: ovBuildItemUrl("resources", grpName),
               hrefLabel: "리소스 현황에서 보기 →",
             });
 
@@ -917,7 +919,13 @@
                 href: ovBuildItemUrl("settings-integrations", ""),
                 hrefLabel: "비용 수집기 연동 설정 →",
               });
-              tr.appendChild(createEl("td", "cell-strong cell-mono", String(rc.run_id || "").slice(0, 22)));
+              const fullRunId = String(rc.run_id || "");
+              const runTd = createEl("td", "cell-strong cell-mono", fullRunId.slice(0, 22));
+              if (fullRunId) {
+                runTd.title = fullRunId;
+                runTd.setAttribute("data-ut-tip", fullRunId);
+              }
+              tr.appendChild(runTd);
               tr.appendChild(createEl("td", "", `${rc.package_id || "cost-governance"} (${rc.venue || "local"})`));
               tr.appendChild(createEl("td", "cell-mono", rc.scope_label || "-"));
               tr.appendChild(createEl("td", "cell-mono", `관측 ${fmtNum(rc.observation_count)} / 권고 ${fmtNum(rc.recommendation_count)}`));
@@ -927,6 +935,7 @@
               stWrap.appendChild(createEl("span", `cs-badge ${isOk ? "tone-live" : ""}`.trim(), statusKo));
               const cpBtn = createEl("button", "fdai-copy-chip", "복사");
               cpBtn.type = "button";
+              cpBtn.setAttribute("data-action-surface", "copy");
               cpBtn.setAttribute("data-ov-copy-text", `${rc.run_id || runItemId} | ${rc.scope_label || "전체"} | ${statusKo}`);
               cpBtn.setAttribute("aria-label", `${rc.run_id || "실행 ID"} 요약 복사`);
               stWrap.appendChild(cpBtn);
@@ -1315,6 +1324,7 @@
             }));
             const llmCpBtn = createEl("button", "fdai-copy-chip", "복사");
             llmCpBtn.type = "button";
+            llmCpBtn.setAttribute("data-action-surface", "copy");
             llmCpBtn.setAttribute("data-ov-copy-text", `${mItemId} | ${fmtNum(m.invocations)}회 | ${fmtUsd(m.cost_total_usd)}`);
             llmCpBtn.setAttribute("aria-label", `${m.model_key || mItemId} 요약 복사`);
             actWrap.appendChild(llmCpBtn);

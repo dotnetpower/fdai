@@ -1,4 +1,5 @@
 pub mod chaos_resilience_bench;
+pub use fdai_leaderboard_kit::sregym_runner as driver;
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;

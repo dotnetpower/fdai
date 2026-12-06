@@ -1,0 +1,1031 @@
+//! Fail-closed Azure 2x2 Bootstrap execution engine for Lifecycle Hub (`/setup`).
+//!
+//! Responsibilities:
+//! - Build strict shell-free argv for `scripts/deployment/azure/deploy-console-azure.sh`,
+//! - Redact credential/secret patterns from bounded log tails (`<= 32 KiB`),
+//! - Parse independently verified `https://` Console URLs only from `READY` output,
+//! - Probe read-only active Azure CLI account summary (`az account show`) with short timeout,
+//! - Run bounded background execution jobs without overlapping runs.
+
+use crate::hub_bootstrap::{is_valid_azure_region, validate_bootstrap_matrix};
+use crate::hub_state::{format_unix_rfc3339, now_unix_secs, ActiveEntraSession, LifecycleHubState};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::process::Command;
+
+pub const MAX_EXEC_LOG_TAIL_BYTES: usize = 32 * 1024;
+pub const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 1800;
+const AZ_PROBE_TIMEOUT_SECS: u64 = 5;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BootstrapExecutionRecord {
+    pub job_id: String,
+    pub request_id: String,
+    pub review_id: String,
+    pub status: String,
+    pub dry_run: bool,
+    pub runtime_platform: String,
+    pub database_placement: String,
+    pub region: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub exit_code: Option<i32>,
+    pub command_preview: String,
+    pub console_url: Option<String>,
+    pub error_code: Option<String>,
+    pub log_tail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecCommandSpec {
+    pub script_path: PathBuf,
+    pub argv: Vec<String>,
+    pub dry_run: bool,
+}
+
+pub fn build_deploy_console_argv(
+    runtime_platform: &str,
+    database_placement: &str,
+    region: &str,
+    dry_run: bool,
+) -> Result<Vec<String>, &'static str> {
+    build_deploy_console_argv_with_edition(runtime_platform, database_placement, region, None, dry_run)
+}
+
+pub fn build_deploy_console_argv_with_edition(
+    runtime_platform: &str,
+    database_placement: &str,
+    region: &str,
+    edition: Option<&str>,
+    dry_run: bool,
+) -> Result<Vec<String>, &'static str> {
+    let sel = validate_bootstrap_matrix(runtime_platform, database_placement, "production", region)?;
+    if !is_valid_azure_region(&sel.region) {
+        return Err("invalid_azure_region");
+    }
+    let runtime_flag = match sel.runtime_platform.as_str() {
+        "container-apps" => "aca",
+        "aks" => "aks",
+        _ => return Err("unsupported_runtime_platform"),
+    };
+    let db_flag = match sel.database_placement.as_str() {
+        "postgres-flex" => "managed",
+        "postgres-aca" | "postgres-aks" => "self-hosted",
+        _ => return Err("unsupported_database_placement"),
+    };
+    let mut argv = vec![
+        String::from("--runtime"),
+        String::from(runtime_flag),
+        String::from("--database"),
+        String::from(db_flag),
+        String::from("--region"),
+        sel.region,
+    ];
+    if let Some(raw_ed) = edition.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_ed = crate::hub_bootstrap::validate_bootstrap_edition(raw_ed)?;
+        argv.push(String::from("--edition"));
+        argv.push(valid_ed);
+    }
+    if dry_run {
+        argv.push(String::from("--dry-run"));
+    }
+    Ok(argv)
+}
+
+pub fn resolve_deploy_script_path() -> Result<PathBuf, &'static str> {
+    if let Ok(explicit) = std::env::var("FDAI_BOOTSTRAP_DEPLOY_SCRIPT") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            return validate_script_file(&p);
+        }
+    }
+    let candidates = [
+        PathBuf::from("scripts/deployment/azure/deploy-console-azure.sh"),
+        PathBuf::from("../scripts/deployment/azure/deploy-console-azure.sh"),
+        PathBuf::from("../../scripts/deployment/azure/deploy-console-azure.sh"),
+    ];
+    for c in &candidates {
+        if let Ok(valid) = validate_script_file(c) {
+            return Ok(valid);
+        }
+    }
+    Err("deploy_script_not_found")
+}
+
+fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
+    let meta = fs::symlink_metadata(path).map_err(|_| "deploy_script_not_found")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("deploy_script_must_be_regular_file");
+    }
+    let canonical = fs::canonicalize(path).map_err(|_| "deploy_script_not_found")?;
+    Ok(canonical)
+}
+
+pub fn prepare_exec_spec(
+    runtime_platform: &str,
+    database_placement: &str,
+    region: &str,
+    live_apply_requested: bool,
+) -> Result<ExecCommandSpec, &'static str> {
+    prepare_exec_spec_with_edition(
+        runtime_platform,
+        database_placement,
+        region,
+        None,
+        live_apply_requested,
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailureClassification {
+    pub category: String,
+    pub retryable: bool,
+    pub remediation: String,
+    pub remediation_ko: String,
+}
+
+/// Classifies bootstrap deployment error logs into an actionable root-cause category.
+#[must_use]
+pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
+    let lower = log_text.to_ascii_lowercase();
+    if lower.contains("exceeded bounded wall-clock timeout") || lower.contains("executor_timeout") {
+        return FailureClassification {
+            category: String::from("executor_timeout"),
+            retryable: true,
+            remediation: String::from("Deployment exceeded bounded timeout. Inspect retained Azure resource group state and resume safely."),
+            remediation_ko: String::from("배포 제한 시간을 초과했습니다. 보존된 Azure 리소스 그룹 상태를 확인한 뒤 안전하게 재개하세요."),
+        };
+    }
+    if lower.contains("quota") || lower.contains("skunotavailable") || lower.contains("failed to provision postgresql flexible server") {
+        return FailureClassification {
+            category: String::from("quota_or_sku_unavailable"),
+            retryable: true,
+            remediation: String::from("Target Azure region lacks VM or PostgreSQL SKU quota. Switch to --database self-hosted or another region."),
+            remediation_ko: String::from("선택한 Azure 리전의 VM 또는 PostgreSQL SKU 쿼터가 부족합니다. --database self-hosted 또는 다른 리전을 선택하세요."),
+        };
+    }
+    if lower.contains("unauthorized: authentication required") || lower.contains("acrpull") || lower.contains("imagepullbackoff") {
+        return FailureClassification {
+            category: String::from("acr_pull_rbac_propagation"),
+            retryable: true,
+            remediation: String::from("ACR Pull RBAC assignment may still be propagating. Wait 30-60 seconds and retry deployment."),
+            remediation_ko: String::from("ACR Pull RBAC 권한 전파가 진행 중일 수 있습니다. 30~60초 후 다시 시도하세요."),
+        };
+    }
+    if lower.contains("authorizationfailed") || lower.contains("forbidden") || lower.contains("insufficient privileges") {
+        return FailureClassification {
+            category: String::from("rbac_denied"),
+            retryable: false,
+            remediation: String::from("Signed-in Azure identity lacks Owner/Contributor or Entra App Registration permissions on the target subscription."),
+            remediation_ko: String::from("로그인된 Azure 계정에 대상 구독의 Owner/Contributor 또는 Entra 앱 등록 권한이 부족합니다."),
+        };
+    }
+    if lower.contains("az login") || lower.contains("aadsts") || lower.contains("token has expired") {
+        return FailureClassification {
+            category: String::from("azure_auth_expired"),
+            retryable: true,
+            remediation: String::from("Azure CLI authentication expired. Re-authenticate with `az login` and refresh subscriptions."),
+            remediation_ko: String::from("Azure CLI 인증 세션이 만료되었습니다. `az login`으로 다시 로그인한 뒤 구독을 새로고침하세요."),
+        };
+    }
+    if lower.contains("password authentication failed") || lower.contains("postgresql migration failed") {
+        return FailureClassification {
+            category: String::from("database_migration_or_auth"),
+            retryable: false,
+            remediation: String::from("PostgreSQL connection or migration failed. Verify firewall rules and existing credentials without deleting persistent storage."),
+            remediation_ko: String::from("PostgreSQL 접속 또는 마이그레이션에 실패했습니다. 영구 스토리지를 삭제하지 말고 방화벽과 기존 자격증명을 점검하세요."),
+        };
+    }
+    if lower.contains("stencil-profile") || lower.contains("invalid stencil") {
+        return FailureClassification {
+            category: String::from("stencil_profile_invalid"),
+            retryable: false,
+            remediation: String::from("Stencil profile JSON failed schema validation. Validate it with `fdai-console-v4 --validate-stencil` first."),
+            remediation_ko: String::from("Stencil 프로필 JSON 검증에 실패했습니다. `fdai-console-v4 --validate-stencil`로 먼저 확인하세요."),
+        };
+    }
+    if lower.contains("429") || lower.contains("too many requests") || lower.contains("temporarily unavailable") || lower.contains("timed out") {
+        return FailureClassification {
+            category: String::from("transient_network_or_throttling"),
+            retryable: true,
+            remediation: String::from("Transient Azure API throttling or network error occurred. Safe to retry."),
+            remediation_ko: String::from("일시적인 Azure API 스로틀링 또는 네트워크 오류가 발생했습니다. 안전하게 재시도할 수 있습니다."),
+        };
+    }
+    FailureClassification {
+        category: String::from("deployment_error"),
+        retryable: false,
+        remediation: String::from("Inspect the redacted execution log tail and rollback checklist before retrying."),
+        remediation_ko: String::from("마스킹된 실행 로그와 롤백 체크리스트를 점검한 뒤 재시도하세요."),
+    }
+}
+
+/// Checks whether common local CLI dependencies are present on PATH.
+#[must_use]
+pub fn probe_local_toolchain() -> Value {
+    let tools = ["az", "jq", "openssl", "curl", "docker", "kubectl", "psql"];
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+    let mut found = serde_json::Map::new();
+    for tool in tools {
+        let present = dirs.iter().any(|d| d.join(tool).is_file());
+        found.insert(String::from(tool), Value::Bool(present));
+    }
+    Value::Object(found)
+}
+
+/// Writes an uploaded Stencil profile JSON into an isolated `0600` temp file for the deploy script.
+pub fn write_ephemeral_stencil_profile_file(
+    job_id: &str,
+    raw_json: &str,
+) -> Result<PathBuf, &'static str> {
+    if raw_json.is_empty() || raw_json.len() > 256 * 1024 {
+        return Err("stencil_profile_invalid_size");
+    }
+    let clean_job: String = job_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(32)
+        .collect();
+    let path = std::env::temp_dir().join(format!(
+        "fdai-bootstrap-stencil-{}-{}.json",
+        std::process::id(),
+        clean_job
+    ));
+    fs::write(&path, raw_json.as_bytes()).map_err(|_| "stencil_profile_tmp_write_failed")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(path)
+}
+
+pub fn prepare_exec_spec_with_edition(
+    runtime_platform: &str,
+    database_placement: &str,
+    region: &str,
+    edition: Option<&str>,
+    live_apply_requested: bool,
+) -> Result<ExecCommandSpec, &'static str> {
+    prepare_exec_spec_with_options(
+        runtime_platform,
+        database_placement,
+        region,
+        edition,
+        None,
+        None,
+        live_apply_requested,
+    )
+}
+
+pub fn prepare_exec_spec_with_options(
+    runtime_platform: &str,
+    database_placement: &str,
+    region: &str,
+    edition: Option<&str>,
+    default_lang: Option<&str>,
+    stencil_profile_path: Option<&Path>,
+    live_apply_requested: bool,
+) -> Result<ExecCommandSpec, &'static str> {
+    let live_env_enabled = std::env::var("FDAI_BOOTSTRAP_EXECUTE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let dry_run = !(live_apply_requested && live_env_enabled);
+    let mut argv = build_deploy_console_argv_with_edition(
+        runtime_platform,
+        database_placement,
+        region,
+        edition,
+        dry_run,
+    )?;
+    if let Some(raw_lang) = default_lang.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_lang = crate::hub_bootstrap::validate_bootstrap_lang(raw_lang)?;
+        argv.push(String::from("--default-lang"));
+        argv.push(valid_lang);
+    }
+    if let Some(sp) = stencil_profile_path {
+        let meta = fs::symlink_metadata(sp).map_err(|_| "stencil_profile_not_found")?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err("stencil_profile_must_be_regular_file");
+        }
+        argv.push(String::from("--stencil-profile"));
+        argv.push(sp.display().to_string());
+    }
+    let script_path = resolve_deploy_script_path()?;
+    Ok(ExecCommandSpec {
+        script_path,
+        argv,
+        dry_run,
+    })
+}
+
+fn is_sensitive_key(key_lower: &str) -> bool {
+    key_lower.contains("password")
+        || key_lower.contains("secret")
+        || key_lower.contains("token")
+        || key_lower.contains("accountkey")
+        || key_lower.contains("apikey")
+        || key_lower.contains("api_key")
+        || key_lower.contains("client_secret")
+        || key_lower.contains("clientsecret")
+        || key_lower.contains("authorization")
+}
+
+#[must_use]
+pub fn redact_log_secrets(raw: &str) -> String {
+    let mut out_lines = Vec::new();
+    for line in raw.lines() {
+        let mut sanitized = String::with_capacity(line.len());
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        let mut i = 0usize;
+        while i < tokens.len() {
+            if i > 0 {
+                sanitized.push(' ');
+            }
+            let tok = tokens[i];
+            let lower = tok.to_ascii_lowercase();
+            if lower == "bearer" && i + 1 < tokens.len() {
+                sanitized.push_str("Bearer [REDACTED]");
+                i += 2;
+                continue;
+            }
+            if lower.contains("sig=") && (lower.starts_with("http://") || lower.starts_with("https://")) {
+                if let Some(q_idx) = tok.find('?') {
+                    sanitized.push_str(&tok[..q_idx]);
+                    sanitized.push_str("?[REDACTED]");
+                } else {
+                    sanitized.push_str("[REDACTED]");
+                }
+                i += 1;
+                continue;
+            }
+            if let Some(eq_idx) = tok.find('=') {
+                let key_lower = tok[..eq_idx].to_ascii_lowercase();
+                if is_sensitive_key(&key_lower) {
+                    sanitized.push_str(&tok[..=eq_idx]);
+                    sanitized.push_str("[REDACTED]");
+                    i += 1;
+                    continue;
+                }
+            }
+            if let Some(col_idx) = tok.find(':') {
+                let key_lower = tok[..col_idx]
+                    .trim_matches(|c: char| matches!(c, '"' | '\'' | '{' | ','))
+                    .to_ascii_lowercase();
+                if is_sensitive_key(&key_lower) {
+                    if col_idx + 1 < tok.len() {
+                        sanitized.push_str(&tok[..=col_idx]);
+                        sanitized.push_str("\"[REDACTED]\"");
+                        i += 1;
+                    } else if i + 1 < tokens.len() {
+                        let next_lower = tokens[i + 1].to_ascii_lowercase();
+                        if matches!(next_lower.as_str(), "bearer" | "basic" | "token")
+                            && i + 2 < tokens.len()
+                        {
+                            sanitized.push_str(tok);
+                            sanitized.push(' ');
+                            sanitized.push_str(tokens[i + 1]);
+                            sanitized.push_str(" [REDACTED]");
+                            i += 3;
+                        } else {
+                            sanitized.push_str(tok);
+                            sanitized.push_str(" [REDACTED]");
+                            i += 2;
+                        }
+                    } else {
+                        sanitized.push_str(tok);
+                        i += 1;
+                    }
+                    continue;
+                }
+            }
+            if lower.starts_with("postgres://") || lower.starts_with("postgresql://") {
+                sanitized.push_str("postgresql://[REDACTED]");
+                i += 1;
+                continue;
+            }
+            sanitized.push_str(tok);
+            i += 1;
+        }
+        out_lines.push(sanitized);
+    }
+    let joined = out_lines.join("\n");
+    truncate_tail_utf8(&joined, MAX_EXEC_LOG_TAIL_BYTES)
+}
+
+fn truncate_tail_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut start = s.len().saturating_sub(max_bytes);
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    s[start..].to_string()
+}
+
+#[must_use]
+pub fn extract_verified_console_url(output: &str) -> Option<String> {
+    for line in output.lines().rev() {
+        if !line.contains("READY") {
+            continue;
+        }
+        for tok in line.split_whitespace() {
+            let trimmed = tok.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"' | '\''));
+            if let Some(rest) = trimmed.strip_prefix("https://") {
+                let host = rest.split('/').next().unwrap_or("");
+                let valid = !host.is_empty()
+                    && !trimmed.contains("..")
+                    && trimmed.len() <= 256
+                    && trimmed.bytes().all(|b| {
+                        b.is_ascii_alphanumeric()
+                            || matches!(b, b':' | b'/' | b'.' | b'-' | b'_' | b'[' | b']')
+                    });
+                if valid {
+                    return Some(trimmed.trim_end_matches('/').to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub async fn run_exec_spec(spec: &ExecCommandSpec, timeout_secs: u64) -> (i32, String, Option<String>) {
+    let mut cmd = Command::new(&spec.script_path);
+    cmd.args(&spec.argv)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err) => {
+            return (
+                127,
+                redact_log_secrets(&format!("failed_to_spawn_executor: {err}")),
+                Some(String::from("executor_spawn_failed")),
+            );
+        }
+    };
+
+    let dur = Duration::from_secs(timeout_secs.clamp(5, 3600));
+    match tokio::time::timeout(dur, child.wait_with_output()).await {
+        Ok(Ok(output)) => {
+            let code = output.status.code().unwrap_or(1);
+            let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
+            let err_str = String::from_utf8_lossy(&output.stderr);
+            if !err_str.is_empty() {
+                if !combined.is_empty() && !combined.ends_with('\n') {
+                    combined.push('\n');
+                }
+                combined.push_str(&err_str);
+            }
+            let sanitized = redact_log_secrets(&combined);
+            let err_code = if code == 0 {
+                None
+            } else {
+                Some(format!("executor_exit_{code}"))
+            };
+            (code, sanitized, err_code)
+        }
+        Ok(Err(err)) => (
+            1,
+            redact_log_secrets(&format!("executor_wait_failed: {err}")),
+            Some(String::from("executor_wait_failed")),
+        ),
+        Err(_) => (
+            124,
+            String::from("Bootstrap execution exceeded bounded wall-clock timeout and was terminated."),
+            Some(String::from("executor_timeout")),
+        ),
+    }
+}
+
+#[must_use]
+pub fn is_live_bootstrap_execute_enabled() -> bool {
+    std::env::var("FDAI_BOOTSTRAP_EXECUTE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+#[must_use]
+pub fn probe_workstation_azure_accounts(
+    preferred_principal: Option<&str>,
+    preferred_tenant: Option<&str>,
+) -> Vec<Value> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return Vec::new();
+    };
+    let target = PathBuf::from(home).join(".azure/azureProfile.json");
+    let Ok(meta) = fs::metadata(&target) else {
+        return Vec::new();
+    };
+    if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
+        return Vec::new();
+    }
+    let Ok(raw) = fs::read(&target) else {
+        return Vec::new();
+    };
+    let text = std::str::from_utf8(&raw)
+        .unwrap_or("")
+        .trim_start_matches('\u{feff}');
+    let Ok(doc) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let Some(subs) = doc.get("subscriptions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let pref_user = preferred_principal
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let pref_tid = preferred_tenant
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let observed = format_unix_rfc3339(now_unix_secs());
+    let mut ranked: Vec<(u8, Value)> = Vec::new();
+    for sub in subs {
+        let id = sub.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        let name = sub.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let tid = sub
+            .get("tenantId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let state = sub
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("Enabled")
+            .trim();
+        let user = sub
+            .get("user")
+            .and_then(|u| u.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let is_default = sub
+            .get("isDefault")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if id.is_empty()
+            || name.is_empty()
+            || name.to_ascii_lowercase().starts_with("n/a(")
+            || (!tid.is_empty() && id.eq_ignore_ascii_case(tid))
+        {
+            continue;
+        }
+        let user_match = pref_user
+            .as_deref()
+            .is_some_and(|p| user.eq_ignore_ascii_case(p));
+        let tid_match = pref_tid
+            .as_deref()
+            .is_some_and(|t| tid.eq_ignore_ascii_case(t));
+        let is_enabled = state.eq_ignore_ascii_case("enabled");
+        let rank = match (user_match && tid_match, user_match || tid_match, is_default, is_enabled) {
+            (true, _, true, true) => 0,
+            (true, _, _, true) => 1,
+            (_, true, true, true) => 2,
+            (_, true, _, true) => 3,
+            (_, _, true, true) => 4,
+            (_, _, _, true) => 5,
+            _ => 6,
+        };
+        ranked.push((
+            rank,
+            json!({
+                "id": id,
+                "name": name,
+                "subscription_id": id,
+                "subscription_name": name,
+                "tenant_id": tid,
+                "state": state,
+                "user": user,
+                "is_default": is_default,
+                "observed_at": observed,
+            }),
+        ));
+    }
+    ranked.sort_by_key(|(r, _)| *r);
+    ranked.into_iter().map(|(_, v)| v).collect()
+}
+
+pub async fn probe_active_azure_accounts() -> Vec<Value> {
+    probe_active_azure_accounts_with_preference(None, None).await
+}
+
+pub async fn probe_active_azure_accounts_with_preference(
+    preferred_principal: Option<&str>,
+    preferred_tenant: Option<&str>,
+) -> Vec<Value> {
+    let mut cmd = Command::new("az");
+    cmd.args([
+        "account",
+        "show",
+        "--query",
+        "{id:id,name:name,tenantId:tenantId,state:state,user:user.name}",
+        "-o",
+        "json",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .kill_on_drop(true);
+
+    if let Ok(child) = cmd.spawn() {
+        if let Ok(Ok(output)) =
+            tokio::time::timeout(Duration::from_secs(AZ_PROBE_TIMEOUT_SECS), child.wait_with_output())
+                .await
+        {
+            if output.status.success() {
+                if let Ok(val) = serde_json::from_slice::<Value>(&output.stdout) {
+                    let id = val.get("id").and_then(Value::as_str).unwrap_or("");
+                    let name = val.get("name").and_then(Value::as_str).unwrap_or("");
+                    let tid = val.get("tenantId").and_then(Value::as_str).unwrap_or("");
+                    let user = val.get("user").and_then(Value::as_str).unwrap_or("");
+                    if !id.is_empty() {
+                        let matches_pref = preferred_tenant
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .is_none_or(|t| tid.eq_ignore_ascii_case(t));
+                        if matches_pref {
+                            return vec![json!({
+                                "id": id,
+                                "name": name,
+                                "subscription_id": id,
+                                "subscription_name": name,
+                                "tenant_id": tid,
+                                "state": val.get("state").and_then(Value::as_str).unwrap_or("Enabled"),
+                                "user": user,
+                                "observed_at": format_unix_rfc3339(now_unix_secs()),
+                            })];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    probe_workstation_azure_accounts(preferred_principal, preferred_tenant)
+}
+
+#[must_use]
+pub fn build_bootstrap_telemetry(
+    entra_principal: Option<&str>,
+    entra_auth_method: Option<&str>,
+    accounts: &[Value],
+    runtime_platform: &str,
+    region: &str,
+) -> Value {
+    let account = accounts.first();
+    let account_user = account
+        .and_then(|a| a.get("user"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let operator_user = entra_principal
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(account_user);
+    let sub_enabled = account
+        .and_then(|a| a.get("state"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("enabled"));
+    json!({
+        "operator_user": operator_user,
+        "auth_method": entra_auth_method,
+        "runtime_platform": runtime_platform,
+        "region": region,
+        "execute_live_enabled": is_live_bootstrap_execute_enabled(),
+        "permissions": {
+            "verified": false,
+            "account_connected": operator_user.is_some(),
+            "subscription_role": if sub_enabled { "verified" } else { "required" },
+            "rbac_delegation": "required",
+            "entra_directory": if operator_user.is_some() { "verified" } else { "required" },
+            "policy_and_providers": "required",
+        }
+    })
+}
+
+pub fn sync_hub_entra_from_account(hub: &LifecycleHubState, account: &Value) {
+    let user = account.get("user").and_then(Value::as_str).unwrap_or("").trim();
+    let tid = account.get("tenant_id").and_then(Value::as_str).unwrap_or("").trim();
+    if user.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = hub.entra_session.write() {
+        if guard.is_none() {
+            let sub_name = account.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let display = if sub_name.is_empty() { user.to_string() } else { format!("{user} ({sub_name})") };
+            *guard = Some(ActiveEntraSession {
+                principal: user.to_string(),
+                display_name: display,
+                tenant_id: if tid.is_empty() { String::from("00000000-0000-0000-0000-000000000000") } else { tid.to_string() },
+                auth_method: String::from("entra-workstation"),
+                signed_in_at: format_unix_rfc3339(now_unix_secs()),
+            });
+        }
+    }
+}
+
+#[must_use]
+pub fn build_inspect_summary(
+    phase: &str,
+    runtime: &str,
+    db: &str,
+    region: &str,
+    account_count: usize,
+    exec: Option<&BootstrapExecutionRecord>,
+) -> String {
+    match exec {
+        Some(e) => format!(
+            "Inspected retained job {} (status={}, dry_run={}, exit={:?}) for {} + {} in {} ({} account(s)).",
+            e.job_id, e.status, e.dry_run, e.exit_code, runtime, db, region, account_count
+        ),
+        None => format!(
+            "Inspected bootstrap session (phase={phase}, target={runtime} + {db} in {region}, {account_count} account(s)). No retained execution job yet."
+        ),
+    }
+}
+
+#[must_use]
+pub fn build_rollback_plan_payload(runtime: &str, db: &str, region: &str, edition: &str) -> Value {
+    json!({
+        "schema_version": "fdai.bootstrap-rollback-plan.v1",
+        "destructive_auto_delete": false,
+        "runtime_platform": runtime,
+        "database_placement": db,
+        "region": region,
+        "edition": edition,
+        "steps": [
+            {
+                "step": 1,
+                "title": "Inspect retained Azure resource group state",
+                "title_ko": "보존된 Azure 리소스 그룹 상태 점검",
+                "command": format!("az group list --query \"[?location=='{region}' && starts_with(name, 'rg-fdai')]\" -o table"),
+            },
+            {
+                "step": 2,
+                "title": "Verify no active Terraform state lock remains",
+                "title_ko": "잔여 Terraform 상태 잠금 해제 여부 확인",
+                "command": "az storage blob list --container-name tfstate --query \"[].{name:name,lease:properties.lease.status}\" -o table",
+            },
+            {
+                "step": 3,
+                "title": "Roll back Container App / AKS revision without deleting PostgreSQL data",
+                "title_ko": "PostgreSQL 데이터를 유지한 채 이전 정상 리비전으로 안전 복구",
+                "command": if runtime == "container-apps" {
+                    "az containerapp revision list -g <rg> -n <app> -o table"
+                } else {
+                    "kubectl -n fdai rollout history deployment/fdai-console-v4"
+                },
+            },
+        ],
+    })
+}
+
+pub async fn run_az_login_interactive(
+    tenant_id: Option<&str>,
+    use_device_code: bool,
+) -> Result<String, String> {
+    let mut cmd = Command::new("az");
+    cmd.arg("login");
+    if use_device_code {
+        cmd.arg("--use-device-code");
+    }
+    if let Some(t) = tenant_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if t.len() <= 128
+            && t != "."
+            && t != ".."
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            cmd.args(["--tenant", t]);
+        }
+    }
+    cmd.args(["--only-show-errors", "-o", "none"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("failed_to_start_az_login: {e}"))?;
+    match tokio::time::timeout(Duration::from_secs(120), child.wait_with_output()).await {
+        Ok(Ok(out)) if out.status.success() => Ok(String::from("az_login_succeeded")),
+        Ok(Ok(out)) => {
+            let err_text = redact_log_secrets(&String::from_utf8_lossy(&out.stderr));
+            Err(if err_text.trim().is_empty() {
+                String::from("az_login_failed")
+            } else {
+                err_text.lines().next().unwrap_or("az_login_failed").to_string()
+            })
+        }
+        Ok(Err(e)) => Err(format!("az_login_wait_failed: {e}")),
+        Err(_) => Err(String::from("az_login_timed_out")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argv_builder_enforces_2x2_matrix_without_shell() {
+        let aca_managed =
+            build_deploy_console_argv("container-apps", "postgres-flex", "westus3", true).unwrap();
+        assert_eq!(
+            aca_managed,
+            vec![
+                "--runtime",
+                "aca",
+                "--database",
+                "managed",
+                "--region",
+                "westus3",
+                "--dry-run"
+            ]
+        );
+        let aks_self =
+            build_deploy_console_argv("aks", "postgres-aks", "koreacentral", false).unwrap();
+        assert_eq!(
+            aks_self,
+            vec![
+                "--runtime",
+                "aks",
+                "--database",
+                "self-hosted",
+                "--region",
+                "koreacentral"
+            ]
+        );
+        assert!(build_deploy_console_argv("aks", "postgres-aca", "westus3", true).is_err());
+        assert!(build_deploy_console_argv("aca", "postgres-aks", "westus3", true).is_err());
+        assert!(build_deploy_console_argv("aca", "managed", "westus3;id", true).is_err());
+    }
+
+    #[test]
+    fn redaction_and_console_url_extraction_fail_closed() {
+        let redacted = redact_log_secrets(
+            "Authorization: Bearer eyJsecret123 PGPASSWORD=supersecret AccountKey=abc123 postgresql://user:pw@host/db {\"accessToken\":\"jwt999\"} https://acct.blob.core.windows.net/c/f?sv=2022&sig=sastoken123",
+        );
+        assert!(!redacted.contains("eyJsecret123"));
+        assert!(!redacted.contains("supersecret"));
+        assert!(!redacted.contains("abc123"));
+        assert!(!redacted.contains("user:pw"));
+        assert!(!redacted.contains("jwt999"));
+        assert!(!redacted.contains("sastoken123"));
+        assert!(redacted.contains("[REDACTED]"));
+
+        assert_eq!(
+            extract_verified_console_url(
+                "[deploy-console-azure] READY (ACA, db=managed): https://console.msfdai.com (default=https://x.azurecontainerapps.io, region=westus3)"
+            )
+            .as_deref(),
+            Some("https://console.msfdai.com")
+        );
+        assert_eq!(
+            extract_verified_console_url("READY: http://insecure.example.com"),
+            None
+        );
+        assert_eq!(
+            extract_verified_console_url("INFO: https://not-ready.example.com"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn run_exec_spec_executes_bounded_script_and_sanitizes_output() {
+        let dir = std::env::temp_dir().join(format!("fdai_boot_exec_test_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("mock-deploy.sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\necho \"PGPASSWORD=leak-me\"\necho \"[deploy-console-azure] READY (ACA, db=managed): https://console.example.com (region=westus3)\"\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let spec = ExecCommandSpec {
+            script_path: script.clone(),
+            argv: vec![String::from("--dry-run")],
+            dry_run: true,
+        };
+        let (code, log, err) = run_exec_spec(&spec, 15).await;
+        assert_eq!(code, 0);
+        assert!(err.is_none());
+        assert!(!log.contains("leak-me"));
+        assert_eq!(
+            extract_verified_console_url(&log).as_deref(),
+            Some("https://console.example.com")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classify_bootstrap_failure_maps_actionable_remediation_categories() {
+        assert_eq!(
+            classify_bootstrap_failure("ERROR: SkuNotAvailable in koreacentral").category,
+            "quota_or_sku_unavailable"
+        );
+        assert_eq!(
+            classify_bootstrap_failure("UNAUTHORIZED: authentication required pulling from ACR").category,
+            "acr_pull_rbac_propagation"
+        );
+        assert_eq!(
+            classify_bootstrap_failure("AuthorizationFailed: insufficient privileges").category,
+            "rbac_denied"
+        );
+        assert_eq!(
+            classify_bootstrap_failure("FATAL: password authentication failed for user fdaiadmin").category,
+            "database_migration_or_auth"
+        );
+        assert!(classify_bootstrap_failure("HTTP 429 Too Many Requests").retryable);
+    }
+
+    #[tokio::test]
+    async fn setup_syncs_entra_session_decline_clears_request_id_and_session_route_ok() {
+        use crate::hub_routes::build_lifecycle_hub_router_with_state;
+        use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
+        use fdai_http_runtime::hyper::body::Bytes;
+        use fdai_http_runtime::hyper::Request as HyperRequest;
+        use fdai_http_runtime::hyper_util::client::legacy::Client;
+        use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+
+        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+        if let Ok(mut g) = hub.entra_session.write() {
+            *g = Some(ActiveEntraSession {
+                principal: String::from("operator@example.com"),
+                display_name: String::from("Operator"),
+                tenant_id: String::from("11111111-1111-1111-1111-111111111111"),
+                auth_method: String::from("entra-workstation"),
+                signed_in_at: String::from("2026-12-06T00:00:00Z"),
+            });
+        }
+        let app = build_lifecycle_hub_router_with_state(hub);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+        let send = |method: &'static str, path: &'static str, csrf: Option<String>, body: Option<String>| {
+            let c = client.clone();
+            async move {
+                let mut b = HyperRequest::builder().method(method).uri(format!("http://127.0.0.1:{port}{path}"));
+                if body.is_some() { b = b.header("content-type", "application/json"); }
+                if let Some(tok) = csrf { b = b.header("x-fdai-csrf", tok); }
+                let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+                let resp = c.request(req).await.unwrap();
+                let status = resp.status();
+                let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or_default())
+            }
+        };
+
+        let (st_code, st_json) = send("GET", "/setup/api/status", None, None).await;
+        assert_eq!(st_code.as_u16(), 200);
+        assert_eq!(st_json["entra_session"]["principal"], "operator@example.com");
+        assert_eq!(st_json["telemetry"]["operator_user"], "operator@example.com");
+        let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
+
+        let (sess_code, sess_json) = send("POST", "/setup/api/session", None, Some(r#"{"token":"local"}"#.to_string())).await;
+        assert_eq!(sess_code.as_u16(), 200);
+        assert_eq!(sess_json["authenticated"], true);
+
+        let (inst_code, inst_json) = send(
+            "POST", "/setup/api/actions", Some(csrf.clone()),
+            Some(r#"{"action":"install","payload":{"runtime_platform":"aks","database_placement":"postgres-flex","region":"westus3"}}"#.to_string()),
+        ).await;
+        assert_eq!(inst_code.as_u16(), 200);
+        let req_id = inst_json["request_id"].as_str().unwrap();
+        let rev_id = inst_json["review"]["id"].as_str().unwrap();
+        let digest = inst_json["review"]["digest"].as_str().unwrap();
+        let (dec_code, dec_json) = send(
+            "POST", "/setup/api/decisions", Some(csrf.clone()),
+            Some(format!(r#"{{"approved":false,"request_id":"{req_id}","review_id":"{rev_id}","digest":"{digest}","confirmation":""}}"#)),
+        ).await;
+        assert_eq!(dec_code.as_u16(), 200);
+        assert_eq!(dec_json["phase"], "idle");
+        assert!(dec_json["request_id"].is_null());
+
+        let (insp_code, insp_json) = send("POST", "/setup/api/actions", Some(csrf.clone()), Some(r#"{"action":"inspect","payload":{}}"#.to_string())).await;
+        assert_eq!(insp_code.as_u16(), 200);
+        assert!(insp_json["message"].as_str().unwrap_or("").contains("Inspected bootstrap session"));
+        let (res_code, res_json) = send("POST", "/setup/api/actions", Some(csrf), Some(r#"{"action":"resume","payload":{}}"#.to_string())).await;
+        assert_eq!(res_code.as_u16(), 200);
+        assert_eq!(res_json["phase"], "idle");
+        assert!(res_json["request_id"].is_null());
+        srv.abort();
+    }
+}

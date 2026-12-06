@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 axum = { workspace = true }
+fdai-adapter-cloud = { path = "../crates/adapters/fdai-adapter-cloud" }
 fdai-adapter-postgres = { path = "../crates/adapters/fdai-adapter-postgres" }
 fdai-contracts = { path = "../crates/contracts/fdai-contracts" }
 fdai-domain-core = { path = "../crates/core/fdai-domain-core" }

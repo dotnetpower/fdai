@@ -54,12 +54,8 @@
       <option value="prod-data-platform">구독: prod-data-platform</option>
       <option value="sec-shared-hub">구독: sec-shared-hub</option>
     </select>
-    <button type="button" class="cs-btn cs-btn-sm" id="ovWarRoomBtn" aria-pressed="false" aria-label="워룸 바 토글" data-ut-title="워룸 바 토글" data-ut-body="긴급 장애 대응용 상단 워룸 바를 켜거나 끕니다.">워룸 바</button>
-    <button type="button" class="cs-btn cs-btn-sm" id="ovShiftHandoverBtn" aria-label="교대 핸드오버 마크다운 다운로드" data-ut-title="교대 핸드오버 (.md)" data-ut-body="현재 전체 현황 지표와 메모장 스냅샷을 교대 근무 인수인계용 마크다운(.md)으로 내려받습니다.">교대 핸드오버 (.md)</button>
-    <button type="button" class="cs-btn cs-btn-sm" id="ovScratchpadBtn" aria-label="메모장에 스냅샷 추가" data-ut-title="운영자 메모장에 스냅샷 추가" data-ut-body="현재 화면의 핵심 지표와 필터 상태를 운영자 메모장에 스냅샷으로 기록합니다.">메모장 스냅샷</button>
-    <button type="button" class="cs-btn cs-btn-sm" id="ovExecBriefBtn" aria-label="Executive Brief 내보내기" data-ut-title="Executive Brief 내보내기" data-ut-body="현재 전체 현황 핵심 지표와 상태 요약을 경영진 보고용 브리프로 내보냅니다.">Executive Brief</button>
-    <button type="button" class="cs-btn cs-btn-sm" id="ovSaveViewBtn" aria-label="현재 기간 및 구독 보기 저장" data-ut-title="현재 보기 저장" data-ut-body="현재 선택된 패널·기간·구독 필터 조합을 이름으로 저장해 나중에 한 번에 복원합니다.">보기 저장</button>
-    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-ut-title="AI 어시스턴트 질문 (조회 전용)" data-ut-body="현재 화면과 선택 스코프를 문맥으로 전달해 읽기 전용 AI 채팅을 엽니다. 리소스를 직접 변경하지 않습니다.">이 화면 질문하기</button>
+    <button type="button" class="cs-btn cs-btn-sm" id="ovShiftHandoverBtn" data-action-surface="download" aria-label="교대 핸드오버 마크다운 다운로드" data-ut-title="교대 핸드오버 (.md)" data-ut-body="현재 전체 현황 지표를 교대 근무 인수인계용 마크다운(.md)으로 내려받습니다.">교대 핸드오버 (.md)</button>
+    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat" data-ut-title="AI 어시스턴트 질문 (조회 전용)" data-ut-body="현재 화면과 선택 스코프를 문맥으로 전달해 읽기 전용 AI 채팅을 엽니다. 리소스를 직접 변경하지 않습니다.">이 화면 질문하기</button>
   </div>
 </header>
 <div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
@@ -86,7 +82,7 @@
   <div class="cs-empty-state-actions">
     <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovLiveRetryBtn" aria-label="실시간 데이터 조회 다시 시도" data-ut-title="실시간 연결 재시도 (조회 전용)" data-ut-body="실시간 운영 원장 조회를 즉시 다시 요청합니다.">다시 시도</button>
     <button type="button" class="cs-btn cs-btn-sm" id="ovLiveSwitchSampleBtn" aria-label="모의 데이터 체험 모드로 전환" data-ut-title="모의(Sample) 표시 전환 (2단계 확인)" data-ut-body="실측 DB와 격리된 예시 데이터 표시로 전환할지 확인 바를 엽니다. 운영 데이터는 변경되지 않습니다.">모의(Sample) 체험 전환</button>
-    <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-ut-title="수집기 연동 설정 이동" data-ut-body="데이터 수집기 및 연동 상태를 점검할 설정 화면으로 이동합니다.">수집기 연동 설정 →</a>
+    <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-action-surface="navigate" data-ut-title="수집기 연동 설정 이동" data-ut-body="데이터 수집기 및 연동 상태를 점검할 설정 화면으로 이동합니다.">수집기 연동 설정</a>
   </div>
   <div class="adv-inline-confirm" id="ovSampleSwitchConfirm" hidden role="region" aria-label="모의 모드 전환 안전 확인">
     <div class="adv-inline-confirm-head">
@@ -107,7 +103,7 @@
 </nav>
 <div class="subtab-bar" data-subtab-group="dashboard"><div class="seg-group" role="tablist" aria-label="dashboard 하위 탭">
   <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="dashboard" data-hub-owner="dashboard" data-panel-title="대시보드">대시보드</button>
-  <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="dashboard-v2" data-hub-owner="dashboard" data-panel-title="리소스 현황">리소스 현황</button>
+  <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="resources" data-hub-owner="dashboard" data-panel-title="리소스 현황">리소스 현황</button>
 </div></div>
 <div class="subtab-bar" data-subtab-group="operating-outcomes" hidden><div class="seg-group" role="tablist" aria-label="operating-outcomes 하위 탭">
   <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="operating-outcomes" data-hub-owner="operating-outcomes" data-panel-title="운영 성과">운영 성과</button>
@@ -119,7 +115,7 @@
   <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="llm-cost" data-hub-owner="cost-governance" data-panel-title="AI 모델 비용">AI 모델 비용</button>
 </div></div>
 <!-- @include: overview/panels/dashboard.html -->
-<!-- @include: overview/panels/dashboard-v2.html -->
+<!-- @include: overview/panels/resources.html -->
 
 <!-- @include: overview/panels/operating-outcomes.html -->
 
@@ -175,8 +171,8 @@
         <dl id="fdaiDrawerFacts" class="drawer-facts"></dl>
       </div>
       <div class="drawer-foot">
-        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat" data-ut-title="이 항목 AI 질문 (조회 전용)" data-ut-body="현재 드로어에 열린 항목의 문맥을 전달해 읽기 전용 AI 채팅을 엽니다. 변경 작업은 실행하지 않습니다.">이 항목 채팅으로 질문</button>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat" data-action-surface="chat" data-ut-title="이 항목 AI 질문 (조회 전용)" data-ut-body="현재 드로어에 열린 항목의 문맥을 전달해 읽기 전용 AI 채팅을 엽니다. 변경 작업은 실행하지 않습니다.">이 항목 채팅으로 질문</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-action-surface="none" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>

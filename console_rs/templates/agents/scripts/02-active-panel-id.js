@@ -183,6 +183,7 @@
       return createEl("button", {
         type: "button",
         className: "cs-btn cs-btn-sm",
+        attrs: { "data-action-surface": "copy" },
         text: "고유 링크 복사",
         onClick: (ev) => {
           Sel.copyLink(panelId, itemId, label, ev.currentTarget);
@@ -658,6 +659,8 @@
       }
       bd.hidden = true;
       bd.removeAttribute("data-drawer-agent");
+      const askBtnClose = document.getElementById("fdaiDrawerAskChat");
+      if (askBtnClose) delete askBtnClose.dataset.askPrompt;
       if (!opts || opts.clearSelection !== false) {
         if (window.fdaiV4Selection && typeof window.fdaiV4Selection.clearSelectedItem === "function") {
           window.fdaiV4Selection.clearSelectedItem();
@@ -711,7 +714,7 @@
       if (foot) {
         let copyBtn = document.getElementById("fdaiDrawerCopyLink");
         if (!copyBtn) {
-          copyBtn = createEl("button", { type: "button", id: "fdaiDrawerCopyLink", className: "cs-btn cs-btn-sm", text: "링크 복사" });
+          copyBtn = createEl("button", { type: "button", id: "fdaiDrawerCopyLink", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "copy" }, text: "링크 복사" });
           foot.prepend(copyBtn);
         }
         copyBtn.hidden = false;
@@ -726,23 +729,17 @@
 
         let jmp = document.getElementById("fdaiDrawerJump");
         if (!jmp) {
-          jmp = createEl("a", { id: "fdaiDrawerJump", className: "cs-btn cs-btn-sm cs-btn-accent" });
+          jmp = createEl("a", { id: "fdaiDrawerJump", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-action-surface": "navigate" } });
           foot.prepend(jmp);
         }
         jmp.href = Sel.buildUrl("agent-activity", "", { agent: a.name });
-        jmp.textContent = `${a.name} 작업 이력 보기 →`;
+        jmp.textContent = `${a.name} 작업 이력 보기`;
         jmp.hidden = false;
       }
 
       const askBtn = document.getElementById("fdaiDrawerAskChat");
-      if (askBtn && askBtn.dataset.fdaiBound !== "1") {
-        askBtn.dataset.fdaiBound = "1";
-        askBtn.addEventListener("click", () => {
-          const cur = activeDrawerAgent;
-          if (!cur) return;
-          closeSafeAgentDrawer({ clearSelection: false });
-          askInChat(buildAgentChatPrompt(cur));
-        });
+      if (askBtn) {
+        askBtn.dataset.askPrompt = buildAgentChatPrompt(a);
       }
 
       bd.hidden = false;
@@ -1051,11 +1048,13 @@
 
       const btnDrawer = createEl("button", {
         type: "button", className: "insp-action-item",
+        attrs: { "data-action-surface": "sidebar" },
         onClick: () => openSafeAgentDrawer(a)
-      }, createEl("span", { text: "자세히 보기" }), createEl("span", { text: "→" }));
+      }, createEl("span", { text: "자세히 보기" }));
 
       const btnOrg = createEl("button", {
         type: "button", className: "insp-action-item",
+        attrs: { "data-action-surface": "navigate" },
         onClick: () => {
           orgState.selected = a.name;
           renderOrgInspector(a.name);
@@ -1066,10 +1065,11 @@
           jumpToTab("pantheon");
           Sel.set(a.id);
         }
-      }, createEl("span", { text: "역할 · 3개 분기 협력 구조 보기" }), createEl("span", { text: "→" }));
+      }, createEl("span", { text: "역할 · 3개 분기 협력 구조 보기" }));
 
       const btnAct = createEl("button", {
         type: "button", className: "insp-action-item",
+        attrs: { "data-action-surface": "navigate" },
         onClick: () => {
           actState.agent = a.name;
           const sel = document.getElementById("actAgentSelect");
@@ -1081,10 +1081,11 @@
           jumpToTab("agent-activity");
           Sel.set(a.id);
         }
-      }, createEl("span", { text: `${a.name} 작업 이력 전체 보기` }), createEl("span", { text: "→" }));
+      }, createEl("span", { text: `${a.name} 작업 이력 전체 보기` }));
 
       const btnHo = createEl("button", {
         type: "button", className: "insp-action-item",
+        attrs: { "data-action-surface": "navigate" },
         onClick: () => {
           hoState.target = a.name;
           const sel = document.getElementById("hoTargetSelect");
@@ -1093,26 +1094,29 @@
           jumpToTab("handover");
           Sel.set(a.id);
         }
-      }, createEl("span", { text: "담당자 · 단독 담당 위험 점검" }), createEl("span", { text: "→" }));
+      }, createEl("span", { text: "담당자 · 단독 담당 위험 점검" }));
 
       const btnAudit = createEl("a", {
         className: "insp-action-item",
+        attrs: { "data-action-surface": "navigate" },
         href: Sel.buildUrl("audit", a.id)
-      }, createEl("span", { text: "운영 이력 증적 보기" }), createEl("span", { text: "→" }));
+      }, createEl("span", { text: "운영 이력 증적 보기" }));
 
       const btnCross = ["Var", "Thor", "Forseti"].includes(a.name)
         ? createEl("a", {
             className: "insp-action-item",
+            attrs: { "data-action-surface": "navigate" },
             href: Sel.buildUrl("hil-queue", a.id)
-          }, createEl("span", { text: "승인 요청 대기열 보기" }), createEl("span", { text: "→" }))
+          }, createEl("span", { text: "승인 요청 대기열 보기" }))
         : createEl("a", {
             className: "insp-action-item",
+            attrs: { "data-action-surface": "navigate" },
             href: Sel.buildUrl("ontology", a.owns[0] || a.id)
-          }, createEl("span", { text: "온톨로지 담당 영역 보기" }), createEl("span", { text: "→" }));
+          }, createEl("span", { text: "온톨로지 담당 영역 보기" }));
 
       const copySpecBtn = createEl("button", {
         type: "button", className: "cs-btn cs-btn-sm",
-        attrs: { "aria-label": `${a.name} 스펙 JSON 복사` },
+        attrs: { "data-action-surface": "copy", "aria-label": `${a.name} 스펙 JSON 복사` },
         text: "스펙 JSON 복사",
         onClick: (ev) => {
           const specPayload = {
@@ -1130,7 +1134,7 @@
 
       const addCheckBtn = createEl("button", {
         type: "button", className: "cs-btn cs-btn-sm",
-        attrs: { "aria-label": `${a.name} 점검 항목을 운영 체크리스트에 추가` },
+        attrs: { "data-action-surface": "none", "aria-label": `${a.name} 점검 항목을 운영 체크리스트에 추가` },
         text: "체크리스트 추가",
         onClick: (ev) => {
           addAgentsChecklistItem(
@@ -1147,6 +1151,7 @@
         addCheckBtn,
         createEl("button", {
           type: "button", className: "cs-btn cs-btn-accent cs-btn-sm",
+          attrs: { "data-action-surface": "chat" },
           text: `${a.name} 질문하기`,
           onClick: () => askInChat(buildAgentChatPrompt(a))
         })
@@ -1165,8 +1170,8 @@
       if (!host) return;
       const a = AGENT_MAP[name] || AGENTS[0];
       const evTxt = typeof a.liveEventCount === "number"
-        ? `작업 이력 ${a.liveEventCount.toLocaleString()}건 →`
-        : "작업 이력 보기 →";
+        ? `작업 이력 ${a.liveEventCount.toLocaleString()}건`
+        : "작업 이력 보기";
       const left = createEl("div", { className: "ag-canvas-summary-left" },
         createEl("span", { className: "ag-avatar" }, createIconEl(a.name)),
         createEl("div", { className: "ag-canvas-summary-copy" },
@@ -1180,7 +1185,7 @@
       );
       const actions = createEl("div", { className: "ag-canvas-summary-actions" },
         createEl("button", {
-          type: "button", className: "cs-btn cs-btn-sm", text: evTxt,
+          type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "navigate" }, text: evTxt,
           onClick: () => {
             actState.agent = a.name;
             const sel = document.getElementById("actAgentSelect");
@@ -1194,7 +1199,7 @@
           }
         }),
         createEl("button", {
-          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", text: "상세 보기 →",
+          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", attrs: { "data-action-surface": "sidebar" }, text: "상세 보기",
           onClick: () => openSafeAgentDrawer(a)
         })
       );

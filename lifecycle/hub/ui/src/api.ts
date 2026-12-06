@@ -1,4 +1,4 @@
-// Typed client for the Hub's read-only and approval routes (`fdai_lifecycle_hub.api`).
+// Typed client for the Hub's read, approval, and command routes (`fdai_lifecycle_hub.api`).
 // Same origin in production (the Hub serves this UI); proxied to 8090 in dev (vite.config.ts).
 import { authenticatedFetch } from "./auth";
 
@@ -512,7 +512,25 @@ async function listBindableInstallations(): Promise<readonly BindableInstallatio
   }
 }
 
+/** `GET /v1/setup/status`: content-free Hub readiness used by the sidebar and the onboarding launchpad. */
+export interface HubSetupStatus {
+  ready: boolean;
+  hub_key_id: string;
+  remote_mode: boolean;
+  bootstrap_setup_available: boolean;
+  enrolled_count: number;
+  pending_count: number;
+  catalog_configured: boolean;
+  accepted_catalog_revision: number | null;
+  accepted_catalog_expires_at: string | null;
+  accepted_release_count: number;
+  release_hub_endpoint: string;
+  storage_backend: string;
+}
+
 export const hubApi = {
+  getSetupStatus: () =>
+    request<HubSetupStatus>("/v1/setup/status", { signal: AbortSignal.timeout(5_000) }),
   requestEnrollment,
   listBindableInstallations,
   listReleases: () =>

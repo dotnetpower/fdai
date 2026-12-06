@@ -56,7 +56,7 @@ for (const view of ["releases", "configurations"] as const) {
       });
       await page.goto(`https://hub.test${path}`);
       await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-      await expect(page.getByLabel("Lifecycle Hub").locator("a.it")).toHaveCount(1);
+      await expect(page.getByLabel("Lifecycle Hub").locator("a.it")).toHaveCount(3);
       if (state === "unavailable") {
         await expect(page.getByRole("alert")).toContainText("catalog_unavailable_review_trust_and_expiry");
         await page.getByRole("button", { name: "Try again", exact: true }).click();

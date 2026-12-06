@@ -1,6 +1,6 @@
 ---
 description: "Use when adding configuration, examples, fixtures, deployment values, tenant scope, or downstream customization. Prevents customer data and defines the fork boundary."
-applyTo: "config/**,docs/**,examples/**,mocks/**,infra/**,rule-catalog/**,services/**,packages/**,tests/integration/**,.github/**"
+applyTo: "config/**,docs/**,examples/**,mocks/**,infra/**,rule-catalog/**,console_rs/**,crates/**,services_rs/**,lifecycle_rs/**,extensions_rs/**,tools_rs/**,services/**,packages/**,tests/integration/**,.github/**"
 ---
 
 # Customer-Agnostic Scope

@@ -345,7 +345,8 @@
         const actions = mkEl("div", { className: "gov-bp-actions" });
         const detailBtn = mkEl("button", {
           type: "button",
-          className: "cs-btn cs-btn-sm"
+          className: "cs-btn cs-btn-sm",
+          "data-action-surface": "sidebar"
         }, isEn ? "Details & Isolation" : "상세 · 격리 정책 확인");
         detailBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -356,6 +357,7 @@
         const editBtn = mkEl("button", {
           type: "button",
           className: "cs-btn cs-btn-sm",
+          "data-action-surface": "navigate",
           "aria-label": isEn ? `Open ${title} draft in Workflow Builder` : `${title} 초안을 자동화 편집기에서 열기`
         }, isEn ? "Open Draft in Editor" : "편집기에서 초안 열기");
         editBtn.addEventListener("click", (ev) => {
@@ -374,6 +376,7 @@
         const copyJsonBtn = mkEl("button", {
           type: "button",
           className: "cs-btn cs-btn-sm",
+          "data-action-surface": "copy",
           "aria-label": isEn ? `Copy ${title} specification JSON` : `${title} 명세 JSON 안전 복사`
         }, isEn ? "Copy JSON" : "JSON 복사");
         copyJsonBtn.addEventListener("click", (ev) => {

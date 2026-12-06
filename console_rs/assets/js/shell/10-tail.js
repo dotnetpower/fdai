@@ -1,0 +1,1124 @@
+
+      // Keyboard wiring for Table Nav (j/k/Enter/Esc) & Two-Stroke Domain Chord (g+key)
+      document.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (isTypingTarget(e.target)) return;
+        if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return;
+        const openModal = document.querySelector(".fdai-modal-backdrop:not([hidden]), .cmd-backdrop:not([hidden])");
+        if (openModal) {
+          if (e.key === "Escape") {
+            const rbd = document.getElementById("fdaiRecentPanelsModal");
+            if (rbd && !rbd.hidden) { e.preventDefault(); rbd.hidden = true; }
+          }
+          return;
+        }
+        const key = String(e.key || "");
+        const lower = key.toLowerCase();
+        if (w8ChordArmed) {
+          const hit = CHORD_ROUTES.find((r) => r.key === lower);
+          disarmChord();
+          if (hit) {
+            e.preventDefault();
+            location.assign(hit.path);
+            return;
+          }
+        }
+        if (lower === "g" && !e.shiftKey) {
+          e.preventDefault();
+          window.fdaiQuickChord.arm();
+          return;
+        }
+        if (lower === "j" && !e.shiftKey) {
+          if (window.fdaiTableNav.step(1)) e.preventDefault();
+        } else if (lower === "k" && !e.shiftKey) {
+          if (window.fdaiTableNav.step(-1)) e.preventDefault();
+        } else if (key === "Enter" && w8ActiveTableRow && document.activeElement === w8ActiveTableRow) {
+          if (window.fdaiTableNav.activate()) e.preventDefault();
+        } else if (key === "Escape" && w8ActiveTableRow) {
+          window.fdaiTableNav.clear();
+        }
+      });
+
+      window.addEventListener("pagehide", () => {
+        disarmChord();
+        if (w8RelTimeIntervalId) { window.clearInterval(w8RelTimeIntervalId); w8RelTimeIntervalId = null; }
+        if (w8AnnounceClearId) { window.clearTimeout(w8AnnounceClearId); w8AnnounceClearId = null; }
+        if (w8ScrollProgressRaf) { window.cancelAnimationFrame(w8ScrollProgressRaf); w8ScrollProgressRaf = 0; }
+      });
+    })();
+
+    // Shared Component-First Azure Official Icon SSOT + Floating Resource Autocomplete (.cs-ac-*)
+    window.fdaiResolveAzureIcon = function fdaiResolveAzureIcon(typeStr, nameStr) {
+      const s = `${String(typeStr || "")} ${String(nameStr || "")}`.toLowerCase();
+      if (s.includes("kubernetes") || s.includes("managedcluster") || s.includes("aks") || s.includes("nodepool")) return "/azure-icons/kubernetes-services.svg";
+      if (s.includes("apim") || s.includes("api-management") || s.includes("api management") || s.includes("api 게이트웨이")) return "/azure-icons/api-management-services.svg";
+      if (s.includes("openai") || s.includes("cognitive") || s.includes("ai 모델")) return "/azure-icons/azure-openai.svg";
+      if (s.includes("postgres")) return "/azure-icons/postgresql.svg";
+      if (s.includes("cosmos")) return "/azure-icons/cosmos-db.svg";
+      if (s.includes("sql")) return "/azure-icons/sql-database.svg";
+      if (s.includes("redis")) return "/azure-icons/cache-redis.svg";
+      if (s.includes("key-vault") || s.includes("key vault") || s.includes("keyvault") || s.includes("키 볼트")) return "/azure-icons/key-vault.svg";
+      if (s.includes("container-app") || s.includes("container app") || s.includes("컨테이너 앱")) return "/azure-icons/container-apps.svg";
+      if (s.includes("container-registry") || s.includes("registry") || s.includes("acr")) return "/azure-icons/container-registry.svg";
+      if (s.includes("vm-scale-set") || s.includes("vmss") || s.includes("확장 집합")) return "/azure-icons/vm-scale-sets.svg";
+      if (s.includes("virtual-machine") || s.includes("compute.vm") || s.includes("가상 머신")) return "/azure-icons/virtual-machine.svg";
+      if (s.includes("subnet") || s.includes("서브넷")) return "/azure-icons/subnet.svg";
+      if (s.includes("virtual-network") || s.includes("vnet") || s.includes("가상 네트워크")) return "/azure-icons/virtual-network.svg";
+      if (s.includes("network-security-group") || s.includes("nsg") || s.includes("보안 그룹")) return "/azure-icons/network-security-group.svg";
+      if (s.includes("private-endpoint") || s.includes("비공개 엔드포인트")) return "/azure-icons/private-endpoint.svg";
+      if (s.includes("firewall") || s.includes("방화벽")) return "/azure-icons/firewall.svg";
+      if (s.includes("load-balancer") || s.includes("로드 밸런서")) return "/azure-icons/load-balancer.svg";
+      if (s.includes("public-ip") || s.includes("공용 ip")) return "/azure-icons/public-ip.svg";
+      if (s.includes("interface") || s.includes("nic")) return "/azure-icons/network-interface.svg";
+      if (s.includes("dns")) return "/azure-icons/dns-zones.svg";
+      if (s.includes("storage") || s.includes("disk") || s.includes("스토리지") || s.includes("디스크")) return "/azure-icons/storage-account.svg";
+      if (s.includes("service-bus") || s.includes("servicebus")) return "/azure-icons/service-bus.svg";
+      if (s.includes("event-hub") || s.includes("eventhub")) return "/azure-icons/event-hubs.svg";
+      if (s.includes("identity") || s.includes("rbac") || s.includes("role") || s.includes("관리 id") || s.includes("역할")) return "/azure-icons/managed-identity.svg";
+      if (s.includes("monitor") || s.includes("log") || s.includes("insights") || s.includes("data-collection")) return "/azure-icons/monitor.svg";
+      if (s.includes("alert") || s.includes("anomaly") || s.includes("알림")) return "/azure-icons/alerts.svg";
+      if (s.includes("resource-group") || s.includes("resourcegroup") || s.includes("리소스 그룹")) return "/azure-icons/resource-groups.svg";
+      if (s.includes("subscription") || s.includes("구독")) return "/azure-icons/subscriptions.svg";
+      return "/azure-icons/resource-graph.svg";
+    };
+
+    const KO_RESOURCE_TYPE_QUERY_MAP = [
+      ["쿠버네티스", "kubernetes"],
+      ["클러스터", "kubernetes"],
+      ["가상 머신", "vm"],
+      ["게이트웨이", "apim"],
+      ["키 볼트", "key-vault"],
+      ["스토리지", "storage"],
+      ["디스크", "disk"],
+      ["서브넷", "subnet"],
+      ["네트워크", "vnet"],
+      ["보안 그룹", "nsg"],
+      ["엔드포인트", "private-endpoint"],
+      ["컨테이너", "container"],
+      ["레지스트리", "registry"],
+      ["데이터베이스", "postgres"],
+      ["포스트그레스", "postgres"],
+      ["리소스 그룹", "resource-group"],
+      ["구독", "subscription"],
+      ["권한", "rbac"],
+      ["역할", "rbac"],
+      ["관리 id", "identity"],
+      ["로드 밸런서", "load-balancer"],
+      ["방화벽", "firewall"],
+      ["알림", "alert"],
+      ["컨테이너 앱", "containerapp"],
+      ["레지스트리", "registry"],
+      ["프라이빗 dns", "private-dns"],
+      ["애플리케이션 게이트웨이", "application-gateway"],
+      ["배스천", "bastion"],
+      ["오픈ai", "openai"],
+      ["코즈모스", "cosmos"],
+      ["레디스", "redis"],
+    ];
+
+    window.fdaiNormalizeResourceSearchQuery = function fdaiNormalizeResourceSearchQuery(raw) {
+      const q = String(raw || "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+      if (!q) return "";
+      let out = q;
+      for (const [ko, en] of KO_RESOURCE_TYPE_QUERY_MAP) {
+        const re = new RegExp(ko.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+        if (re.test(out)) out = out.replace(re, en);
+      }
+      return out.replace(/\s+/g, " ").trim();
+    };
+
+    window.fdaiResolveActiveSubscription = function fdaiResolveActiveSubscription() {
+      const gSel = document.getElementById("ovGlobalSubFilter") || document.getElementById("govGlobalSubFilter") || document.querySelector('select[aria-label="Azure 구독 필터"]');
+      if (gSel && gSel.value && gSel.value !== "all") return String(gSel.value).trim();
+      try {
+        const sp = new URLSearchParams(location.search || "");
+        const uSub = (sp.get("sub") || sp.get("subscription") || "").trim();
+        if (uSub && uSub !== "all") return uSub;
+      } catch (_e) {}
+      return "all";
+    };
+
+    window.fdaiHumanizeAzureType = function fdaiHumanizeAzureType(rawType) {
+      const s = String(rawType || "").trim().toLowerCase();
+      if (!s) return "";
+      const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
+      const pick = (ko, en) => (isEn ? en : ko);
+      if (s.includes("managedcluster") || s.includes("kubernetes") || s === "aks") return pick("Kubernetes 클러스터", "Kubernetes Cluster");
+      if (s.includes("agentpool") || s.includes("nodepool")) return pick("AKS 노드 풀", "AKS Node Pool");
+      if (s.includes("virtualmachinescaleset") || s.includes("vmss")) return pick("가상 머신 확장 집합", "VM Scale Set");
+      if (s.includes("virtualmachine") || s === "vm" || s.includes("compute.vm")) return pick("가상 머신 (VM)", "Virtual Machine");
+      if (s.includes("postgresql") || s.includes("postgres")) return "PostgreSQL";
+      if (s.includes("cosmos")) return "Cosmos DB";
+      if (s.includes("sql")) return pick("SQL 데이터베이스", "SQL Database");
+      if (s.includes("redis")) return pick("Redis 캐시", "Redis Cache");
+      if (s.includes("keyvault") || s.includes("vault")) return "Key Vault";
+      if (s.includes("containerapp")) return pick("컨테이너 앱", "Container App");
+      if (s.includes("containerinstance")) return pick("컨테이너 인스턴스", "Container Instance");
+      if (s.includes("containerregistry") || s === "acr") return pick("컨테이너 레지스트리", "Container Registry");
+      if (s.includes("frontdoor")) return "Azure Front Door";
+      if (s.includes("trafficmanager")) return "Traffic Manager";
+      if (s.includes("bastion")) return "Azure Bastion";
+      if (s.includes("functionapp") || s.includes("sites/functions")) return "Azure Functions";
+      if (s.includes("webapp") || s.includes("appservice") || s.includes("serverfarms")) return pick("App Service · 웹 앱", "App Service");
+      if (s.includes("logic")) return "Logic Apps";
+      if (s.includes("recoveryservices")) return pick("복구 서비스 볼트", "Recovery Services Vault");
+      if (s.includes("automation")) return pick("자동화 계정", "Automation Account");
+      if (s.includes("machinelearning")) return "Azure ML";
+      if (s.includes("networksecuritygroup") || s === "nsg") return pick("네트워크 보안 그룹", "Network Security Group");
+      if (s.includes("virtualnetwork") || s === "vnet") return pick("가상 네트워크", "Virtual Network");
+      if (s.includes("subnet")) return pick("서브넷", "Subnet");
+      if (s.includes("loadbalancer")) return pick("로드 밸런서", "Load Balancer");
+      if (s.includes("firewall")) return pick("방화벽", "Firewall");
+      if (s.includes("publicip")) return pick("공용 IP", "Public IP");
+      if (s.includes("networkinterface") || s === "nic") return pick("네트워크 인터페이스", "Network Interface");
+      if (s.includes("private-dns") || s.includes("privatedns")) return pick("프라이빗 DNS 영역", "Private DNS Zone");
+      if (s.includes("dns")) return pick("DNS 영역", "DNS Zone");
+      if (s.includes("application-gateway") || s.includes("applicationgateway")) return pick("애플리케이션 게이트웨이", "Application Gateway");
+      if (s.includes("nat-gateway") || s.includes("natgateway")) return pick("NAT 게이트웨이", "NAT Gateway");
+      if (s.includes("route-table") || s.includes("routetable")) return pick("라우트 테이블", "Route Table");
+      if (s.includes("privateendpoint") || s.includes("private-endpoint")) return pick("비공개 엔드포인트", "Private Endpoint");
+      if (s.includes("storageaccount") || s === "storage") return pick("스토리지 계정", "Storage Account");
+      if (s.includes("disk")) return pick("관리 디스크", "Managed Disk");
+      if (s.includes("openai") || s.includes("cognitive")) return "Azure OpenAI";
+      if (s.includes("apimanagement") || s === "apim") return "API Management";
+      if (s.includes("servicebus")) return "Service Bus";
+      if (s.includes("eventhub")) return "Event Hubs";
+      if (s.includes("identity") || s.includes("roleassignment") || s.includes("rbac")) return pick("관리 ID · 권한", "Managed Identity / RBAC");
+      if (s.includes("resourcegroup") || s.includes("resource-group")) return pick("리소스 그룹", "Resource Group");
+      if (s.includes("subscription")) return pick("Azure 구독", "Subscription");
+      if (s.includes("monitor") || s.includes("insight") || s.includes("workspace") || s === "telemetry") return pick("모니터링 · 로그", "Monitor / Logs");
+      const seg = s.split("/").pop() || s;
+      return seg.length <= 24 ? seg : `${seg.slice(0, 22)}…`;
+    };
+
+    let csAcMenuSeq = 0;
+    const activeAcRegistry = new Set();
+    let globalAcListenersWired = false;
+    function ensureGlobalAcListeners() {
+      if (globalAcListenersWired) return;
+      globalAcListenersWired = true;
+      const repositionOpen = () => {
+        activeAcRegistry.forEach((entry) => {
+          if (!entry.menu.hidden) entry.positionMenu();
+        });
+      };
+      document.addEventListener("mousedown", (ev) => {
+        activeAcRegistry.forEach((entry) => {
+          if (entry.menu.hidden) return;
+          if (ev.target === entry.input || entry.menu.contains(ev.target) || ev.target === entry.clearBtn) return;
+          entry.closeMenu();
+        });
+      });
+      window.addEventListener("resize", repositionOpen, { passive: true });
+      window.addEventListener("scroll", repositionOpen, { capture: true, passive: true });
+      window.addEventListener("fdai:panelchange", () => {
+        activeAcRegistry.forEach((entry) => entry.closeMenu());
+      });
+    }
+    window.fdaiCloseAllResourceAutocompletes = function fdaiCloseAllResourceAutocompletes() {
+      activeAcRegistry.forEach((entry) => entry.closeMenu());
+    };
+
+    window.fdaiMountResourceAutocomplete = function fdaiMountResourceAutocomplete(opts) {
+      const input = typeof opts?.input === "string" ? document.querySelector(opts.input) : opts?.input;
+      if (!(input instanceof HTMLInputElement) || input.dataset.csAcMounted === "1") return null;
+      input.dataset.csAcMounted = "1";
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-autocomplete", "list");
+      input.setAttribute("aria-expanded", "false");
+      ensureGlobalAcListeners();
+
+      const isEnAc = () => (document.documentElement.lang || "").toLowerCase().startsWith("en");
+      const tAc = (ko, en) => (isEnAc() ? en : ko);
+      const safeAcIconSrc = (raw, rawType, name) => {
+        const s = String(raw || "").trim();
+        if (s.startsWith("/") && !s.startsWith("//") && !s.includes("\\")) return s;
+        return window.fdaiResolveAzureIcon(rawType, name);
+      };
+
+      const wrap = input.parentElement;
+      if (wrap) wrap.classList.add("cs-ac-wrap");
+
+      const existingClear = wrap ? wrap.querySelector(".search-clear, .cs-ac-clear") : null;
+      let clearBtn = existingClear;
+      if (!clearBtn) {
+        clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "cs-ac-clear";
+        clearBtn.setAttribute("aria-label", tAc("검색어 지우기", "Clear search"));
+        clearBtn.setAttribute("data-ut-tip", tAc("검색어 지우기", "Clear search"));
+        clearBtn.textContent = "×";
+        clearBtn.hidden = !input.value;
+        if (wrap) wrap.appendChild(clearBtn);
+      }
+
+      csAcMenuSeq += 1;
+      const menuId = input.id ? `${input.id}Menu` : `csAcMenu-${csAcMenuSeq}`;
+      input.setAttribute("data-cs-ac-menu-id", menuId);
+      let menu = document.getElementById(menuId);
+      if (!menu) {
+        menu = document.createElement("div");
+        menu.id = menuId;
+        menu.className = "cs-ac-menu";
+        menu.setAttribute("role", "listbox");
+        menu.hidden = true;
+        document.body.appendChild(menu);
+      }
+      input.setAttribute("aria-controls", menuId);
+
+      let items = [];
+      let activeIdx = -1;
+      let userNavigated = false;
+      let timer = 0;
+      let reqSeq = 0;
+      let inputAbort = null;
+      let lastPointerDownTs = 0;
+      let suppressNextInput = false;
+
+      const positionMenu = () => {
+        if (menu.hidden) return;
+        const r = input.getBoundingClientRect();
+        const maxSafeW = Math.max(240, window.innerWidth - 16);
+        const w = Math.min(maxSafeW, Math.max(Math.min(360, maxSafeW), Math.min(460, r.width + 130)));
+        const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+        const spaceBelow = window.innerHeight - r.bottom - 12;
+        const spaceAbove = r.top - 12;
+        const estH = Math.min(380, menu.scrollHeight || 260);
+        let top = r.bottom + 6;
+        if (spaceBelow < Math.min(estH, 220) && spaceAbove > spaceBelow) {
+          top = Math.max(8, r.top - Math.min(estH, spaceAbove) - 6);
+        } else {
+          top = Math.max(8, Math.min(window.innerHeight - 120, r.bottom + 6));
+        }
+        menu.style.left = `${Math.round(left)}px`;
+        menu.style.top = `${Math.round(top)}px`;
+        menu.style.width = `${Math.round(w)}px`;
+      };
+
+      const syncActiveOption = () => {
+        const nodes = menu.querySelectorAll(".cs-ac-item");
+        let activeId = "";
+        nodes.forEach((el, i) => {
+          const on = i === activeIdx;
+          el.classList.toggle("is-active", on);
+          el.setAttribute("aria-selected", on ? "true" : "false");
+          if (on) {
+            activeId = el.id || "";
+            el.scrollIntoView({ block: "nearest" });
+          }
+        });
+        if (activeId) input.setAttribute("aria-activedescendant", activeId);
+        else input.removeAttribute("aria-activedescendant");
+      };
+
+      const closeMenu = () => {
+        menu.hidden = true;
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-activedescendant");
+        activeIdx = -1;
+        userNavigated = false;
+      };
+
+      const appendHighlighted = (parent, text, query) => {
+        const s = String(text || "");
+        const toks = String(query || "").trim().split(/\s+/).filter(Boolean).map((t) => t.toLowerCase());
+        if (!toks.length) {
+          parent.textContent = s;
+          return;
+        }
+        const low = s.toLowerCase();
+        const ranges = [];
+        toks.forEach((tok) => {
+          let p = 0;
+          let hit = low.indexOf(tok, p);
+          while (hit !== -1) {
+            ranges.push([hit, hit + tok.length]);
+            p = hit + tok.length;
+            hit = low.indexOf(tok, p);
+          }
+        });
+        if (!ranges.length) {
+          parent.textContent = s;
+          return;
+        }
+        ranges.sort((a, b) => a[0] - b[0]);
+        const merged = [ranges[0]];
+        for (let i = 1; i < ranges.length; i += 1) {
+          const prev = merged[merged.length - 1];
+          if (ranges[i][0] <= prev[1]) prev[1] = Math.max(prev[1], ranges[i][1]);
+          else merged.push(ranges[i]);
+        }
+        let cur = 0;
+        merged.forEach(([st, en]) => {
+          if (st > cur) parent.appendChild(document.createTextNode(s.slice(cur, st)));
+          const mk = document.createElement("mark");
+          mk.className = "cs-ac-mark";
+          mk.textContent = s.slice(st, en);
+          parent.appendChild(mk);
+          cur = en;
+        });
+        if (cur < s.length) parent.appendChild(document.createTextNode(s.slice(cur)));
+      };
+
+      const renderLoading = (query) => {
+        menu.replaceChildren();
+        const head = document.createElement("div");
+        head.className = "cs-ac-head";
+        const hLeft = document.createElement("span");
+        hLeft.textContent = tAc(`실측 리소스 검색 중 ("${query}")...`, `Searching live resources ("${query}")...`);
+        const hRight = document.createElement("span");
+        hRight.textContent = tAc("조회 중", "Loading");
+        head.append(hLeft, hRight);
+        const body = document.createElement("div");
+        body.className = "cs-ac-empty cs-ac-loading";
+        body.textContent = tAc("실측 리소스 디렉터리를 조회하고 있습니다...", "Querying live resource directory...");
+        menu.append(head, body);
+        menu.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        positionMenu();
+      };
+
+      const renderMenu = (list, query, heading, emptyOverride) => {
+        items = Array.isArray(list) ? list : [];
+        activeIdx = items.length ? 0 : -1;
+        userNavigated = false;
+        menu.replaceChildren();
+        menu.setAttribute("data-cs-ac-count", String(items.length));
+        const head = document.createElement("div");
+        head.className = "cs-ac-head";
+        const hLeft = document.createElement("span");
+        hLeft.textContent = heading || (query ? tAc(`검색 결과 ${items.length}건`, `${items.length} results`) : tAc(`추천 대상 ${items.length}건`, `${items.length} suggestions`));
+        const hRight = document.createElement("span");
+        hRight.textContent = tAc("↑↓ 이동 · Enter 선택", "↑↓ Move · Enter Select");
+        head.append(hLeft, hRight);
+        menu.appendChild(head);
+
+        if (!items.length) {
+          const empty = document.createElement("div");
+          empty.className = "cs-ac-empty";
+          empty.textContent = emptyOverride || opts?.emptyText || tAc("일치하는 실측 리소스가 없습니다.", "No matching live resources.");
+          menu.appendChild(empty);
+        } else {
+          items.forEach((it, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.id = `${menuId}-opt-${idx}`;
+            btn.className = `cs-ac-item${idx === 0 ? " is-active" : ""}`;
+            btn.setAttribute("role", "option");
+            btn.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+            const fullTip = [it.name, it.typeLabel, it.resourceGroup, it.subHint, it.id].filter(Boolean).join(" · ");
+            btn.setAttribute("data-ut-tip", fullTip);
+
+            const ico = document.createElement("img");
+            ico.className = "cs-ac-icon";
+            ico.loading = "lazy";
+            ico.decoding = "async";
+            ico.src = safeAcIconSrc(it.icon, it.rawType || it.typeLabel, it.name);
+            ico.alt = "";
+            ico.width = 20;
+            ico.height = 20;
+
+            const body = document.createElement("div");
+            body.className = "cs-ac-body";
+            const row1 = document.createElement("div");
+            row1.className = "cs-ac-row1";
+            const nm = document.createElement("span");
+            nm.className = "cs-ac-name";
+            appendHighlighted(nm, it.name, query);
+            row1.appendChild(nm);
+            if (it.typeLabel) {
+              const tp = document.createElement("span");
+              tp.className = "cs-ac-type";
+              tp.textContent = it.typeLabel;
+              row1.appendChild(tp);
+            }
+            const sub = document.createElement("div");
+            sub.className = "cs-ac-sub";
+            const subParts = [it.resourceGroup, it.subHint].filter(Boolean);
+            sub.textContent = subParts.join(" · ") || it.id || "";
+            body.append(row1, sub);
+            if (it.statusLabel) {
+              const safeTone = /^tone-(live|sre|sec|human|neutral|auto)$/.test(String(it.tone || ""))
+                ? String(it.tone)
+                : "tone-neutral";
+              const stBadge = document.createElement("span");
+              stBadge.className = `cs-badge cs-ac-status ${safeTone}`;
+              stBadge.textContent = String(it.statusLabel);
+              btn.append(ico, body, stBadge);
+            } else {
+              btn.append(ico, body);
+            }
+
+            const commitSelect = () => {
+              closeMenu();
+              suppressNextInput = true;
+              try {
+                if (typeof opts?.onSelect === "function") opts.onSelect(it);
+              } finally {
+                window.setTimeout(() => { suppressNextInput = false; }, 0);
+              }
+            };
+            btn.addEventListener("mouseenter", () => {
+              activeIdx = idx;
+              userNavigated = true;
+              syncActiveOption();
+            });
+            btn.addEventListener("pointerdown", (ev) => {
+              if (ev.pointerType === "mouse" && ev.button === 0) {
+                ev.preventDefault();
+                lastPointerDownTs = Date.now();
+                commitSelect();
+              }
+            });
+            btn.addEventListener("click", (ev) => {
+              if (Date.now() - lastPointerDownTs < 350) return;
+              ev.preventDefault();
+              commitSelect();
+            });
+            menu.appendChild(btn);
+          });
+        }
+        menu.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        syncActiveOption();
+        positionMenu();
+        if (typeof window.fdaiAnnounce === "function" && query) {
+          window.fdaiAnnounce(tAc(`리소스 자동완성 ${items.length}건`, `${items.length} resource suggestions`));
+        }
+      };
+
+      const runQuery = async (rawQ, immediate) => {
+        if (input.disabled || input.readOnly) return;
+        const q = String(rawQ || "").trim();
+        clearBtn.hidden = !q;
+        const seq = ++reqSeq;
+        if (typeof opts?.fetchSync === "function") {
+          const syncRes = opts.fetchSync(q);
+          if (syncRes) {
+            if (timer) { window.clearTimeout(timer); timer = 0; }
+            if (inputAbort) { try { inputAbort.abort(); } catch (_e) {} inputAbort = null; }
+            const list = Array.isArray(syncRes) ? syncRes : (Array.isArray(syncRes?.items) ? syncRes.items : []);
+            const heading = syncRes && !Array.isArray(syncRes) ? syncRes.heading : "";
+            const emptyOverride = syncRes && syncRes.notMeasured
+              ? tAc("리소스 원장이 미측정 상태입니다 (수집기 연결 확인 필요).", "Resource ledger not measured.")
+              : "";
+            renderMenu(list, q, heading, emptyOverride);
+            if (!syncRes.needsRemote) return;
+          }
+        }
+        if (typeof opts?.fetchItems !== "function") return;
+        const exec = async () => {
+          if (inputAbort) {
+            try { inputAbort.abort(); } catch (_e) {}
+          }
+          const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+          inputAbort = ctrl;
+          if (q && menu.hidden) renderLoading(q);
+          try {
+            const res = await opts.fetchItems(q, { signal: ctrl ? ctrl.signal : undefined });
+            if (seq !== reqSeq || (ctrl && ctrl.signal.aborted)) return;
+            const list = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : []);
+            const heading = res && !Array.isArray(res) ? res.heading : "";
+            const emptyOverride = res && res.notMeasured
+              ? tAc("리소스 원장이 미측정 상태입니다 (수집기 연결 확인 필요).", "Resource ledger not measured.")
+              : "";
+            renderMenu(list, q, heading, emptyOverride);
+          } catch (err) {
+            if (err && (err.name === "AbortError" || (ctrl && ctrl.signal.aborted))) return;
+            if (seq === reqSeq) renderMenu([], q, tAc("검색 조회 실패", "Search lookup failed"));
+          }
+        };
+        if (timer) window.clearTimeout(timer);
+        if (immediate || !q) await exec();
+        else timer = window.setTimeout(exec, 35);
+      };
+
+      input.addEventListener("focus", () => {
+        if (input.disabled || input.readOnly) return;
+        runQuery(input.value, true);
+      });
+      input.addEventListener("input", () => {
+        if (input.disabled || input.readOnly) return;
+        if (suppressNextInput) {
+          suppressNextInput = false;
+          clearBtn.hidden = !String(input.value || "").trim();
+          return;
+        }
+        runQuery(input.value, false);
+      });
+      input.addEventListener("blur", () => {
+        window.setTimeout(() => {
+          if (!menu.hidden && document.activeElement !== input && !menu.contains(document.activeElement)) {
+            closeMenu();
+          }
+        }, 120);
+      });
+      input.addEventListener("keydown", (ev) => {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        if (menu.hidden && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) {
+          runQuery(input.value, true);
+          return;
+        }
+        if (menu.hidden) return;
+        if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          if (!items.length) return;
+          activeIdx = (activeIdx + 1) % items.length;
+          userNavigated = true;
+          syncActiveOption();
+        } else if (ev.key === "ArrowUp") {
+          ev.preventDefault();
+          if (!items.length) return;
+          activeIdx = (activeIdx - 1 + items.length) % items.length;
+          userNavigated = true;
+          syncActiveOption();
+        } else if (ev.key === "Home") {
+          if (!items.length) return;
+          ev.preventDefault();
+          activeIdx = 0;
+          userNavigated = true;
+          syncActiveOption();
+        } else if (ev.key === "End") {
+          if (!items.length) return;
+          ev.preventDefault();
+          activeIdx = items.length - 1;
+          userNavigated = true;
+          syncActiveOption();
+        } else if (ev.key === "Enter") {
+          const allowAutoSelect = opts?.autoSelectFirstOnEnter !== false;
+          if (!userNavigated && !allowAutoSelect) {
+            closeMenu();
+            return;
+          }
+          ev.preventDefault();
+          const chosen = items[activeIdx] || items[0];
+          if (chosen) {
+            closeMenu();
+            suppressNextInput = true;
+            try {
+              if (typeof opts?.onSelect === "function") opts.onSelect(chosen);
+            } finally {
+              window.setTimeout(() => { suppressNextInput = false; }, 0);
+            }
+          }
+          return;
+        } else if (ev.key === "Tab") {
+          closeMenu();
+          return;
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeMenu();
+          return;
+        }
+      });
+
+      if (existingClear) {
+        existingClear.addEventListener("click", () => {
+          closeMenu();
+          if (typeof opts?.onClear === "function") opts.onClear();
+        });
+      } else {
+        clearBtn.addEventListener("click", () => {
+          input.value = "";
+          clearBtn.hidden = true;
+          closeMenu();
+          if (typeof opts?.onClear === "function") opts.onClear();
+          runQuery("", true);
+          input.focus();
+        });
+      }
+
+      const regEntry = { input, menu, clearBtn, closeMenu, positionMenu };
+      activeAcRegistry.add(regEntry);
+      window.addEventListener("fdai:panelchange", closeMenu);
+
+      return { close: closeMenu, refresh: () => runQuery(input.value, true) };
+    };
+
+    // Shared Live/Sample Azure Resource Autocomplete Fetcher + All-Domain Auto-Mount SSOT
+    const AC_SAMPLE_RESOURCES = [
+      { id: "prod-aks-02", name: "prod-aks-02", rawType: "Microsoft.ContainerService/managedClusters", resourceGroup: "rg-commerce-prod", subHint: "koreacentral · prod-core-kr", statusLabel: "SRE 주의", tone: "tone-sre", icon: "/azure-icons/kubernetes-services.svg" },
+      { id: "pg-orders-kr", name: "pg-orders-kr", rawType: "Microsoft.DBforPostgreSQL/flexibleServers", resourceGroup: "rg-commerce-prod", subHint: "koreacentral · prod-core-kr", statusLabel: "SRE 주의", tone: "tone-sre", icon: "/azure-icons/postgresql.svg" },
+      { id: "kv-prod-kr", name: "kv-prod-kr", rawType: "Microsoft.KeyVault/vaults", resourceGroup: "rg-sec-hub", subHint: "koreacentral · sec-shared-hub", statusLabel: "보안 이상", tone: "tone-sec", icon: "/azure-icons/key-vault.svg" },
+      { id: "app-worker-vm-01", name: "app-worker-vm-01", rawType: "Microsoft.Compute/virtualMachines", resourceGroup: "rg-compute-prod", subHint: "koreacentral · prod-core-kr", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/virtual-machine.svg" },
+      { id: "batch-runner-vm-01", name: "batch-runner-vm-01", rawType: "Microsoft.Compute/virtualMachines", resourceGroup: "rg-compute-lab", subHint: "koreacentral · env=lab", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/virtual-machine.svg" },
+      { id: "kr-central-redis", name: "kr-central-redis", rawType: "Microsoft.Cache/Redis", resourceGroup: "rg-commerce-prod", subHint: "koreacentral · prod-core-kr", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/cache-redis.svg" },
+      { id: "vnet-prod-kr", name: "vnet-prod-kr", rawType: "Microsoft.Network/virtualNetworks", resourceGroup: "rg-network-core", subHint: "koreacentral · prod-core-kr", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/virtual-network.svg" },
+      { id: "acr-prod-kr", name: "acr-prod-kr", rawType: "Microsoft.ContainerRegistry/registries", resourceGroup: "rg-platform-shared", subHint: "koreacentral · prod-core-kr", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/container-registry.svg" },
+    ];
+    const acCache = new Map();
+    const LIVE_INDEX_TTL_MS = 45000;
+    let liveResIndex = null;
+    let liveResIndexPromise = null;
+    let liveResIndexSub = "";
+
+    const mapRawAutocompleteItem = (r) => {
+      const id = String(r.id || r.name || "");
+      const name = String(r.name || id);
+      const rawType = String(r.resource_type || r.type || r.category || "");
+      const parsedRg = (id.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "";
+      const rg = String(r.rg || r.resource_group || parsedRg || "");
+      const loc = String(r.location || "");
+      const subParts = [];
+      if (loc && loc !== "global") subParts.push(loc);
+      if (r.sub && r.sub !== rg) subParts.push(String(r.sub));
+      const rawIcon = String(r.icon || "").trim();
+      const safeIcon = (rawIcon.startsWith("/") && !rawIcon.startsWith("//") && !rawIcon.includes("\\"))
+        ? rawIcon
+        : window.fdaiResolveAzureIcon(rawType, name);
+      const typeLabel = window.fdaiHumanizeAzureType(rawType);
+      const tagsObj = r.tags && typeof r.tags === "object" ? r.tags : null;
+      const tagsLow = tagsObj
+        ? Object.entries(tagsObj).map(([k, v]) => `${k}=${v}`).join(" ").toLowerCase()
+        : "";
+      const nameLow = name.toLowerCase();
+      const rgLow = rg.toLowerCase();
+      const subIdLow = String(r.subscription_id || r.sub || "").toLowerCase();
+      const typeLow = `${rawType} ${typeLabel} ${r.category || ""}`.toLowerCase();
+      const idLow = id.toLowerCase();
+      const hayLow = `${nameLow} ${idLow} ${rgLow} ${subIdLow} ${typeLow} ${loc.toLowerCase()} ${tagsLow}`;
+      return {
+        id,
+        name,
+        rawType,
+        typeLabel,
+        resourceGroup: rg,
+        subHint: subParts.join(" · "),
+        statusLabel: String(r.statusLabel || ""),
+        tone: String(r.tone || "tone-neutral"),
+        icon: safeIcon,
+        tags: tagsObj,
+        location: loc,
+        category: String(r.category || ""),
+        _nameLow: nameLow,
+        _rgLow: rgLow,
+        _subLow: subIdLow,
+        _typeLow: typeLow,
+        _tagsLow: tagsLow,
+        _idLow: idLow,
+        _hayLow: hayLow,
+        _isAzure: idLow.includes("/subscriptions/") || rawType.toLowerCase().startsWith("microsoft."),
+      };
+    };
+
+    const scoreClientEntry = (it, tokens, fullQLow) => {
+      if (!tokens.length) return it._isAzure ? 20 : 5;
+      let sc = it._isAzure ? 12 : 0;
+      for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i];
+        const ci = tok.indexOf(":");
+        if (ci > 0 && ci < tok.length - 1) {
+          const pfx = tok.slice(0, ci);
+          const val = tok.slice(ci + 1);
+          let ok = false;
+          if (pfx === "rg" || pfx === "resource-group" || pfx === "group") ok = it._rgLow.includes(val);
+          else if (pfx === "type" || pfx === "kind" || pfx === "cat" || pfx === "category") ok = it._typeLow.includes(val);
+          else if (pfx === "tag" || pfx === "tags") ok = it._tagsLow.includes(val);
+          else if (pfx === "env" || pfx === "environment") ok = it._tagsLow.includes(`env=${val}`) || it._tagsLow.includes(`environment=${val}`) || it._rgLow.includes(val) || it._nameLow.includes(val);
+          else if (pfx === "sub" || pfx === "subscription") ok = it._subLow.includes(val) || it._idLow.includes(val);
+          else if (pfx === "loc" || pfx === "region" || pfx === "location") ok = it._hayLow.includes(val);
+          else ok = it._hayLow.includes(tok);
+          if (!ok) return -1;
+          sc += 30;
+          continue;
+        }
+        if (it._nameLow === tok) sc += 100;
+        else if (it._nameLow.startsWith(tok)) sc += 80;
+        else if (it._nameLow.includes(`-${tok}`) || it._nameLow.includes(`_${tok}`) || it._nameLow.includes(`/${tok}`) || it._nameLow.includes(`.${tok}`)) sc += 60;
+        else if (it._nameLow.includes(tok)) sc += 45;
+        else if (it._rgLow.includes(tok)) sc += 32;
+        else if (it._typeLow.includes(tok)) sc += 26;
+        else if (it._tagsLow.includes(tok)) sc += 24;
+        else if (it._hayLow.includes(tok)) sc += 18;
+        else return -1;
+      }
+      if (fullQLow) {
+        if (it._nameLow === fullQLow) sc += 60;
+        else if (it._nameLow.startsWith(fullQLow)) sc += 35;
+      }
+      return sc;
+    };
+
+    window.fdaiWarmResourceIndex = function fdaiWarmResourceIndex(subscriptionOpt) {
+      const isLive = document.documentElement.dataset.fdaiDataMode !== "sample";
+      if (!isLive) return Promise.resolve(null);
+      const activeSub = subscriptionOpt || window.fdaiResolveActiveSubscription() || "all";
+      if (liveResIndex && liveResIndex.sub === activeSub && Date.now() - liveResIndex.at < LIVE_INDEX_TTL_MS) {
+        return Promise.resolve(liveResIndex);
+      }
+      if (liveResIndexPromise && liveResIndexSub === activeSub) {
+        return liveResIndexPromise;
+      }
+      liveResIndexSub = activeSub;
+      const subQ = activeSub && activeSub !== "all" ? `?subscription=${encodeURIComponent(activeSub)}` : "";
+      const p = fetch(`/api/v4/console/autocomplete-index${subQ}`, {
+        headers: { Accept: "application/json" },
+      })
+        .then((resp) => (resp.ok ? resp.json() : null))
+        .then((payload) => {
+          if (document.documentElement.dataset.fdaiDataMode === "sample") return null;
+          if (!payload) return null;
+          if (payload.measurement_state === "not-measured") {
+            liveResIndex = { sub: activeSub, at: Date.now(), truncated: false, notMeasured: true, items: [] };
+            return liveResIndex;
+          }
+          const rawArr = Array.isArray(payload.items) ? payload.items : [];
+          liveResIndex = {
+            sub: activeSub,
+            at: Date.now(),
+            truncated: Boolean(payload.truncated),
+            notMeasured: false,
+            items: rawArr.map(mapRawAutocompleteItem),
+          };
+          return liveResIndex;
+        })
+        .catch(() => null)
+        .finally(() => {
+          if (liveResIndexPromise === p) liveResIndexPromise = null;
+        });
+      liveResIndexPromise = p;
+      return p;
+    };
+
+    window.addEventListener("fdai:data-mode-change", () => {
+      acCache.clear();
+      liveResIndex = null;
+      liveResIndexPromise = null;
+      liveResIndexSub = "";
+      if (typeof window.fdaiCloseAllResourceAutocompletes === "function") {
+        window.fdaiCloseAllResourceAutocompletes();
+      }
+      if (document.documentElement.dataset.fdaiDataMode !== "sample") {
+        window.fdaiWarmResourceIndex();
+      }
+    });
+
+    window.fdaiSearchAutocompleteSync = function fdaiSearchAutocompleteSync(rawQ, opts) {
+      const sanitized = String(rawQ || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
+      const limit = Math.max(1, Math.min(30, Number(opts?.limit) || 12));
+      const isLive = document.documentElement.dataset.fdaiDataMode !== "sample";
+      const normQ = sanitized ? window.fdaiNormalizeResourceSearchQuery(sanitized).slice(0, 120) : "";
+      const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
+      const qLow = normQ.toLowerCase();
+      const toks = qLow ? qLow.split(/\s+/).filter(Boolean).slice(0, 6) : [];
+      if (!isLive) {
+        const hits = !toks.length
+          ? AC_SAMPLE_RESOURCES.slice(0, limit)
+          : AC_SAMPLE_RESOURCES.filter((r) => {
+            const hay = `${r.name} ${r.id} ${r.rawType} ${window.fdaiHumanizeAzureType(r.rawType)} ${r.resourceGroup} ${r.subHint}`.toLowerCase();
+            return toks.every((tk) => hay.includes(tk));
+          }).slice(0, limit);
+        return {
+          heading: sanitized
+            ? (isEn ? `Resource Autocomplete (${hits.length})` : `리소스 자동완성 (${hits.length}건)`)
+            : (isEn ? `Suggested Resources (${hits.length})` : `추천 리소스 (${hits.length}건)`),
+          items: hits.map((r) => ({ ...r, typeLabel: window.fdaiHumanizeAzureType(r.rawType) })),
+          notMeasured: false,
+          needsRemote: false,
+        };
+      }
+      const activeSub = opts?.subscription || window.fdaiResolveActiveSubscription() || "all";
+      if (!liveResIndex || liveResIndex.sub !== activeSub || Date.now() - liveResIndex.at > LIVE_INDEX_TTL_MS * 2) {
+        window.fdaiWarmResourceIndex(activeSub);
+        return null;
+      }
+      if (Date.now() - liveResIndex.at > LIVE_INDEX_TTL_MS) {
+        window.fdaiWarmResourceIndex(activeSub);
+      }
+      if (liveResIndex.notMeasured) {
+        return {
+          heading: isEn ? "Resource ledger not measured" : "리소스 원장 미측정",
+          items: [],
+          notMeasured: true,
+          needsRemote: false,
+        };
+      }
+      const scored = [];
+      const src = liveResIndex.items;
+      for (let i = 0; i < src.length; i += 1) {
+        const it = src[i];
+        const sc = scoreClientEntry(it, toks, qLow);
+        if (sc >= 0) scored.push([sc, i, it]);
+      }
+      scored.sort((a, b) => (b[0] - a[0]) || (a[1] - b[1]));
+      const items = scored.slice(0, limit).map((row) => row[2]);
+      return {
+        heading: sanitized
+          ? (isEn ? `Live Resources (${items.length})` : `실측 리소스 자동완성 (${items.length}건)`)
+          : (isEn ? `Suggested Resources (${items.length})` : `추천 실측 리소스 (${items.length}건)`),
+        items,
+        notMeasured: false,
+        needsRemote: liveResIndex.truncated && Boolean(sanitized),
+      };
+    };
+
+    window.fdaiFetchAutocompleteResources = async function fdaiFetchAutocompleteResources(rawQ, opts) {
+      const syncHit = window.fdaiSearchAutocompleteSync(rawQ, opts);
+      if (syncHit && !syncHit.needsRemote) {
+        return syncHit;
+      }
+      const sanitized = String(rawQ || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
+      const limit = Math.max(1, Math.min(25, Number(opts?.limit) || 12));
+      const normQ = sanitized ? window.fdaiNormalizeResourceSearchQuery(sanitized).slice(0, 120) : "";
+      const activeSub = opts?.subscription || window.fdaiResolveActiveSubscription();
+      const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
+      const cacheKey = `${activeSub}|${normQ.toLowerCase()}|${limit}`;
+      const cached = acCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < 25000) {
+        return cached.val;
+      }
+      const localCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      const extSignal = opts?.signal;
+      if (extSignal && extSignal.aborted) {
+        const abortErr = new Error("Aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      const onExtAbort = () => { if (localCtrl) try { localCtrl.abort(); } catch (_e) {} };
+      if (extSignal) extSignal.addEventListener("abort", onExtAbort, { once: true });
+      const timeoutId = localCtrl ? window.setTimeout(() => { try { localCtrl.abort(); } catch (_e) {} }, 8000) : 0;
+      try {
+        const params = [`limit=${limit}`];
+        if (activeSub && activeSub !== "all") params.push(`subscription=${encodeURIComponent(activeSub)}`);
+        if (normQ) params.push(`q=${encodeURIComponent(normQ)}`);
+        const url = `/api/v4/console/autocomplete?${params.join("&")}`;
+        const resp = await fetch(url, {
+          headers: { Accept: "application/json" },
+          signal: localCtrl ? localCtrl.signal : undefined,
+        });
+        if (!resp.ok) {
+          return { heading: isEn ? `Search error (HTTP ${resp.status})` : `리소스 검색 오류 (HTTP ${resp.status})`, items: [], notMeasured: false };
+        }
+        const payload = await resp.json();
+        if (payload && payload.measurement_state === "not-measured") {
+          return {
+            heading: isEn ? "Resource ledger not measured" : "리소스 원장 미측정",
+            items: [],
+            notMeasured: true,
+          };
+        }
+        const data = payload && (payload.data || payload);
+        const arr = Array.isArray(data?.items) ? data.items : (Array.isArray(data?.resources) ? data.resources : []);
+        const mapped = arr.slice(0, limit).map(mapRawAutocompleteItem);
+        const out = {
+          heading: sanitized
+            ? (isEn ? `Live Resources (${mapped.length})` : `실측 리소스 자동완성 (${mapped.length}건)`)
+            : (isEn ? `Suggested Resources (${mapped.length})` : `추천 실측 리소스 (${mapped.length}건)`),
+          items: mapped,
+          notMeasured: false,
+        };
+        if (acCache.size >= 48) {
+          const oldestKey = acCache.keys().next().value;
+          if (oldestKey !== undefined) acCache.delete(oldestKey);
+        }
+        acCache.set(cacheKey, { at: Date.now(), val: out });
+        return out;
+      } catch (err) {
+        if (err && err.name === "AbortError") throw err;
+        return { heading: isEn ? "Resource lookup failed" : "리소스 실측 조회 실패", items: [], notMeasured: false };
+      } finally {
+        if (timeoutId) window.clearTimeout(timeoutId);
+        if (extSignal) extSignal.removeEventListener("abort", onExtAbort);
+      }
+    };
+
+    const RESOURCE_SEARCH_SELECTORS = [
+      // Declarative opt-in for any future panel
+      '[data-resource-autocomplete="1"]',
+      // Overview
+      "#ovResSearch",
+      '[data-table-search="tbl-dashboard"]',
+      '[data-table-search="tbl-cost-eff"]',
+      "#ovOutcomeRuleSearch",
+      // Operations (search + direct resource target inputs)
+      "#incSearchInput",
+      "#incNewResource",
+      "#hilSearchInput",
+      "#liveTileSearchInput",
+      "#blSearchInput",
+      "#detSearchInput",
+      "#vrSearchInput",
+      "#procSearchInput",
+      "#bgSearchInput",
+      "#bgResourceInput",
+      // Governance (blastTargetSearch, archTreeSearch, wfStepSearch, ontoInstSearch, archResSearch have dedicated wiring)
+      "#blastAffSearch",
+      "#linResSearch",
+      "#fdaiOntologyKgSearch",
+      "#govScopeSearch",
+      "#scopeDraftRg",
+      "#govKnowledgeSearch",
+      "#govRuleSearch",
+      "#trustEventSearch",
+      // Agents
+      "#agSearchInput",
+      "#actSearchInput",
+      // Evidence
+      "#evAuditSearch",
+      "#evRcaCaseSearch",
+      // Settings (scope/RG & memory reference inputs)
+      "#slIamUserScopeCustom",
+      "#slIamReqScopeCustom",
+      "#slMemorySearch",
+    ];
+    const RG_SCOPE_INPUT_IDS = new Set(["scopeDraftRg", "slIamUserScopeCustom", "slIamReqScopeCustom"]);
+
+    window.fdaiMountAllResourceAutocompletes = function fdaiMountAllResourceAutocompletes() {
+      RESOURCE_SEARCH_SELECTORS.forEach((sel) => {
+        document.querySelectorAll(sel).forEach((el) => {
+          if (!(el instanceof HTMLInputElement)) return;
+          if (el.dataset.csAcMounted === "1" || el.dataset.searchWired === "1") return;
+          if (el.id === "fdaiOntologyKgSearch" && el.hasAttribute("list")) {
+            el.removeAttribute("list");
+          }
+          window.fdaiMountResourceAutocomplete({
+            input: el,
+            autoSelectFirstOnEnter: false,
+            fetchSync: (q) => window.fdaiSearchAutocompleteSync(q, { limit: 10 }),
+            fetchItems: (q, fetchOpts) => window.fdaiFetchAutocompleteResources(q, { limit: 10, signal: fetchOpts?.signal }),
+            onSelect: (it) => {
+              if (!it) return;
+              el.value = RG_SCOPE_INPUT_IDS.has(el.id)
+                ? (it.resourceGroup || it.name || it.id || "")
+                : (it.name || it.id || "");
+              if (el.id === "ovResSearch") {
+                const ev = new CustomEvent("fdai:jump-resource", {
+                  cancelable: true,
+                  detail: { q: it.name || "", item: it.id || "", view: "list" },
+                });
+                window.dispatchEvent(ev);
+                if (!ev.defaultPrevented) {
+                  el.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+                return;
+              }
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              el.dispatchEvent(new Event("change", { bubbles: true }));
+            },
+            onClear: () => {
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              el.dispatchEvent(new Event("change", { bubbles: true }));
+            },
+          });
+        });
+      });
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => window.fdaiMountAllResourceAutocompletes(), { once: true });
+    } else {
+      window.fdaiMountAllResourceAutocompletes();
+    }
+    window.addEventListener("fdai:panelchange", () => window.fdaiMountAllResourceAutocompletes());
+    window.setTimeout(() => window.fdaiMountAllResourceAutocompletes(), 450);
+    const scheduleIdleWarmResourceIndex = () => {
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(() => window.fdaiWarmResourceIndex(), { timeout: 600 });
+      } else {
+        window.setTimeout(() => window.fdaiWarmResourceIndex(), 180);
+      }
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", scheduleIdleWarmResourceIndex, { once: true });
+    } else {
+      scheduleIdleWarmResourceIndex();
+    }
+
+    function fdaiAutoHydrateEllipsisTitles(scopeEl) {
+      const root = scopeEl || document.body;
+      if (!root) return;
+      const cands = root.querySelectorAll(
+        "span, div, p, strong, code, a, button, td, dd, h2, h3, h4"
+      );
+      let checked = 0;
+      for (const el of cands) {
+        if (checked >= 900) break;
+        if (el.getAttribute("title") || el.getAttribute("data-ut-tip") || el.getAttribute("data-ut-title") || el.getAttribute("aria-label")) continue;
+        if (el.scrollWidth <= el.clientWidth + 1 || el.clientWidth < 16) continue;
+        const st = window.getComputedStyle(el);
+        if (st.textOverflow === "ellipsis" && (st.overflowX === "hidden" || st.overflowX === "clip")) {
+          const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+          if (txt.length >= 6 && txt.length <= 320) {
+            el.setAttribute("title", txt);
+          }
+        }
+        checked += 1;
+      }
+    }
+    window.fdaiAutoHydrateEllipsisTitles = fdaiAutoHydrateEllipsisTitles;
+    let ellipsisTimer = null;
+    const scheduleEllipsisHydrate = () => {
+      if (ellipsisTimer) window.clearTimeout(ellipsisTimer);
+      ellipsisTimer = window.setTimeout(() => fdaiAutoHydrateEllipsisTitles(document.body), 240);
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", scheduleEllipsisHydrate, { once: true });
+    } else {
+      scheduleEllipsisHydrate();
+    }
+    window.addEventListener("fdai:panelchange", scheduleEllipsisHydrate);
+    window.addEventListener("fdai:live-pulse", scheduleEllipsisHydrate);
+    window.setTimeout(() => fdaiAutoHydrateEllipsisTitles(document.body), 650);
+    if (typeof window.MutationObserver === "function") {
+      const moTarget = document.getElementById("fdaiMain") || document.body;
+      if (moTarget) {
+        const mo = new MutationObserver(() => scheduleEllipsisHydrate());
+        mo.observe(moTarget, { childList: true, subtree: true });
+      }
+    }
+
+    window.fdaiConsoleApi = {
+      version: "v4-wave8",
+      actionAffordance: window.fdaiActionAffordance,
+      savedViews: window.fdaiSavedViews,
+      notifications: window.fdaiNotifications,
+      refreshControl: window.fdaiRefreshControl,
+      fontScale: window.fdaiFontScale,
+      scratchpad: window.fdaiScratchpad,
+      focusMode: window.fdaiFocusMode,
+      workspaceProfile: window.fdaiWorkspaceProfile,
+      unsavedGuard: window.fdaiUnsavedGuard,
+      tabSync: window.fdaiTabSync,
+      shiftHandover: window.fdaiShiftHandover,
+      timezone: window.fdaiTimezone,
+      contrast: window.fdaiContrast,
+      warRoom: window.fdaiWarRoom,
+      runbookChecklist: window.fdaiRunbookChecklist,
+      storageDoctor: window.fdaiStorageDoctor,
+      clipboardHistory: window.fdaiClipboardHistory,
+      tableNav: window.fdaiTableNav,
+      quickChord: window.fdaiQuickChord,
+      relTime: window.fdaiRelTime,
+      connectionGuard: window.fdaiConnectionGuard,
+      scrollProgress: window.fdaiScrollProgress,
+      emptyState: window.fdaiEmptyState,
+      copyChip: window.fdaiCopyChip,
+      announce: window.fdaiAnnounce,
+      recentPanels: window.fdaiRecentPanels,
+      exportCsv: window.fdaiExportTableCsv,
+      exportJsonl: window.fdaiExportJsonl,
+      exportBrief: window.fdaiExportExecutiveBrief,
+      copyText: window.fdaiCopyText,
+      copyJson: window.fdaiCopyJson,
+      highlightText: window.fdaiHighlightText,
+      attachColumnPicker: window.fdaiAttachColumnPicker,
+      setBusy: window.fdaiSetBusy,
+      setTheme: window.fdaiSetTheme,
+      toggleDensity: window.fdaiToggleDensity,
+      printView: window.fdaiPrintView,
+      universalSearch: window.fdaiUniversalSearch,
+      mountResourceAutocomplete: window.fdaiMountResourceAutocomplete,
+      fetchAutocompleteResources: window.fdaiFetchAutocompleteResources,
+      humanizeAzureType: window.fdaiHumanizeAzureType,
+      format: {
+        number: window.fdaiFormatNumber,
+        percent: window.fdaiFormatPercent,
+        currency: window.fdaiFormatCurrency,
+        bytes: window.fdaiFormatBytes,
+        durationMs: window.fdaiFormatDurationMs,
+        timestamp: window.fdaiTimezone.format,
+        relativeTime: window.fdaiRelTime.format,
+      },
+    };
+  })();
+})();

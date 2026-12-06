@@ -5,6 +5,7 @@
 //! no subscription assessment has been synced yet. Never claims execution authority.
 #![deny(clippy::all)]
 
+use fdai_contracts::azure_resource_hot_causal::AzureResourceHotCausalReportContract;
 use fdai_contracts::subscription_security::{
     AttackPathSeverity, ChokePointRecommendation, SecurityAlertNotification,
     SubscriptionDefenseAssessment,
@@ -23,12 +24,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
-pub const MAX_PROJECTION_BODY_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_PROJECTION_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PROJECTED_SUBSCRIPTIONS: usize = 256;
 
 #[derive(Default)]
 struct ProjectionStore {
     assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
+    hot_causal_reports: BTreeMap<String, AzureResourceHotCausalReportContract>,
 }
 
 #[derive(Clone, Default)]
@@ -138,6 +140,32 @@ impl SubscriptionShieldProjectionState {
             .insert(assessment.subscription_id.clone(), assessment);
         Ok(())
     }
+
+    pub fn upsert_hot_causal_report(
+        &self,
+        report: AzureResourceHotCausalReportContract,
+    ) -> Result<(), &'static str> {
+        if !is_valid_sub_id(&report.subscription_id) {
+            return Err("invalid subscription_id");
+        }
+        if !report.invariants_hold() {
+            return Err("hot_causal_constitutional_invariants_violated");
+        }
+        let Ok(mut guard) = self.store.write() else {
+            return Err("projection store lock poisoned");
+        };
+        if guard.hot_causal_reports.len() >= MAX_PROJECTED_SUBSCRIPTIONS
+            && !guard.hot_causal_reports.contains_key(&report.subscription_id)
+        {
+            if let Some(oldest) = guard.hot_causal_reports.keys().next().cloned() {
+                guard.hot_causal_reports.remove(&oldest);
+            }
+        }
+        guard
+            .hot_causal_reports
+            .insert(report.subscription_id.clone(), report);
+        Ok(())
+    }
 }
 
 fn is_valid_sub_id(sub_id: &str) -> bool {
@@ -155,7 +183,12 @@ fn json_no_store(status: StatusCode, payload: Value) -> Response {
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::X_FRAME_OPTIONS, "DENY"),
             (header::REFERRER_POLICY, "no-referrer"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; frame-ancestors 'none'",
+            ),
         ],
         Json(payload),
     )
@@ -477,6 +510,167 @@ async fn handle_rule_outcomes(
     )
 }
 
+async fn handle_hot_causal_sync(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+    Json(report): Json<AzureResourceHotCausalReportContract>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_sync_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    match state.upsert_hot_causal_report(report) {
+        Ok(()) => json_no_store(
+            StatusCode::OK,
+            json!({
+                "status": "synced",
+                "read_only_projection": true,
+                "execution_authority": false,
+                "autonomy_mode": SHADOW_AUTONOMY_MODE
+            }),
+        ),
+        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+    }
+}
+
+async fn handle_hot_causal_overview(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    if guard.hot_causal_reports.is_empty() {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not-measured",
+                "reason": "no HOT x Causality Azure subscription reports synced yet",
+                "reports": [],
+                "execution_authority": false,
+                "self_reward": 0.0,
+                "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                "requires_hil_approval": true
+            }),
+        );
+    }
+    let reports: Vec<&AzureResourceHotCausalReportContract> =
+        guard.hot_causal_reports.values().collect();
+    let total_predictions: usize = reports.iter().map(|r| r.predictions.len()).sum();
+    let total_probes_planned: usize = reports.iter().map(|r| r.probe_plans.len()).sum();
+    let total_probe_confirmed: usize = reports.iter().map(|r| r.probe_confirmed_count).sum();
+    let total_probe_falsified: usize = reports.iter().map(|r| r.probe_falsified_count).sum();
+    let total_pii_exfiltration_findings: usize = reports
+        .iter()
+        .map(|r| r.pii_exfiltration_findings_count)
+        .sum();
+    let pii_exfiltration_patterns_total: usize = reports
+        .iter()
+        .map(|r| r.pii_exfiltration_patterns_total)
+        .max()
+        .unwrap_or(56);
+    let pii_exfiltration_covered_count: usize = reports
+        .iter()
+        .map(|r| r.pii_exfiltration_covered_count)
+        .max()
+        .unwrap_or(56);
+    let avg_coverage_pct = if reports.is_empty() {
+        0.0
+    } else {
+        reports
+            .iter()
+            .map(|r| r.predicted_coverage_ratio_pct)
+            .sum::<f64>()
+            / (reports.len() as f64)
+    };
+    // Hardened (`AZHC-RT-10`): return compact per-subscription summary to avoid Response Amplification DoS
+    let compact_subscriptions: Vec<Value> = reports
+        .iter()
+        .map(|r| {
+            json!({
+                "subscription_id": r.subscription_id,
+                "as_of_ms": r.as_of_ms,
+                "epistemic_empty_status": r.epistemic_empty_status,
+                "evaluated_resources_count": r.evaluated_resources_count,
+                "predictions_count": r.predictions.len(),
+                "probe_plans_count": r.probe_plans.len(),
+                "probe_confirmed_count": r.probe_confirmed_count,
+                "probe_falsified_count": r.probe_falsified_count,
+                "pii_exfiltration_findings_count": r.pii_exfiltration_findings_count,
+                "predicted_coverage_ratio_pct": r.predicted_coverage_ratio_pct,
+                "rolling_brier_ema": r.rolling_brier_ema,
+                "receipt_digest": r.receipt_digest
+            })
+        })
+        .collect();
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "measurement_status": "measured",
+            "subscription_count": reports.len(),
+            "total_predictions": total_predictions,
+            "total_probes_planned": total_probes_planned,
+            "total_probe_confirmed": total_probe_confirmed,
+            "total_probe_falsified": total_probe_falsified,
+            "total_pii_exfiltration_findings": total_pii_exfiltration_findings,
+            "pii_exfiltration_patterns_total": pii_exfiltration_patterns_total,
+            "pii_exfiltration_covered_count": pii_exfiltration_covered_count,
+            "average_predicted_coverage_pct": avg_coverage_pct,
+            "subscriptions": compact_subscriptions,
+            "execution_authority": false,
+            "self_reward": 0.0,
+            "phenomenal_consciousness_proven": false,
+            "autonomy_mode": SHADOW_AUTONOMY_MODE,
+            "requires_hil_approval": true
+        }),
+    )
+}
+
+async fn handle_hot_causal_subscription_detail(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+    Path(subscription_id): Path<String>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    if !is_valid_sub_id(&subscription_id) {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid subscription_id" }),
+        );
+    }
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    match guard.hot_causal_reports.get(&subscription_id) {
+        Some(report) => json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "measured",
+                "report": report,
+                "execution_authority": false,
+                "self_reward": 0.0
+            }),
+        ),
+        None => json_no_store(
+            StatusCode::NOT_FOUND,
+            json!({
+                "measurement_status": "not-measured",
+                "error": "hot_causal_report_not_found_for_subscription"
+            }),
+        ),
+    }
+}
+
 pub fn build_subscription_shield_projection_routes(
     state: SubscriptionShieldProjectionState,
 ) -> Router {
@@ -500,6 +694,18 @@ pub fn build_subscription_shield_projection_routes(
         .route(
             "/api/v1/operator/security/subscription-shield/rule-outcomes",
             get(handle_rule_outcomes),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/hot-causal",
+            get(handle_hot_causal_overview),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/hot-causal/{subscription_id}",
+            get(handle_hot_causal_subscription_detail),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/hot-causal/sync",
+            post(handle_hot_causal_sync),
         )
         .route(
             "/api/v1/operator/security/subscription-shield/sync",
@@ -558,6 +764,47 @@ mod tests {
             .ok_or_else(|| String::from("missing projection"))?;
         assert!(!stored.choke_points.is_empty());
         assert!(!stored.notifications.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn hot_causal_projection_rejects_tampered_invariants_and_stores_valid_report(
+    ) -> Result<(), String> {
+        let state = SubscriptionShieldProjectionState::new(Some(String::from("sync-secret")));
+        let mut bad = AzureResourceHotCausalReportContract {
+            schema_version: String::from("1.0.0"),
+            subscription_id: String::from("sub-hot-01"),
+            epistemic_empty_status: String::from("verified_empty"),
+            execution_authority: true,
+            ..Default::default()
+        };
+        assert!(state.upsert_hot_causal_report(bad.clone()).is_err());
+
+        bad.execution_authority = false;
+        bad.self_reward = 0.25;
+        assert!(state.upsert_hot_causal_report(bad.clone()).is_err());
+
+        bad.self_reward = 0.0;
+        state
+            .upsert_hot_causal_report(bad)
+            .map_err(String::from)?;
+        let guard = state
+            .store
+            .read()
+            .map_err(|_| String::from("lock failed"))?;
+        assert!(guard.hot_causal_reports.contains_key("sub-hot-01"));
+
+        let resp = json_no_store(StatusCode::OK, json!({ "ok": true }));
+        assert_eq!(
+            resp.headers().get(header::X_FRAME_OPTIONS).and_then(|v| v.to_str().ok()),
+            Some("DENY")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .and_then(|v| v.to_str().ok()),
+            Some("default-src 'none'; frame-ancestors 'none'")
+        );
         Ok(())
     }
 }

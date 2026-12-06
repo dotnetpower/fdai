@@ -95,9 +95,9 @@ export function CatalogPage() {
       )}
       <dl class="catalog-trust">
         <dt>{tr(locale, "Accepted revision floor", "수락된 최소 개정 번호")}</dt><dd>{trust.minimum_revision}</dd>
-        <dt>{tr(locale, "Accepted digest", "수락된 다이제스트")}</dt><dd style={{ overflowWrap: "anywhere" }}>{trust.accepted_sha256 ?? tr(locale, "No catalog imported", "가져온 카탈로그 없음")}</dd>
+        <dt>{tr(locale, "Accepted digest", "수락된 다이제스트")}</dt><dd class={trust.accepted_sha256 ? "mono wrap-anywhere" : "wrap-anywhere"}>{trust.accepted_sha256 ?? tr(locale, "No catalog imported", "가져온 카탈로그 없음")}</dd>
         <dt>{tr(locale, "Approved revision", "승인된 개정 번호")}</dt><dd>{trust.approved_revision}</dd>
-        <dt>{tr(locale, "Approved digest", "승인된 다이제스트")}</dt><dd style={{ overflowWrap: "anywhere" }}>{trust.approved_sha256 ?? tr(locale, "Not approved", "미승인")}</dd>
+        <dt>{tr(locale, "Approved digest", "승인된 다이제스트")}</dt><dd class={trust.approved_sha256 ? "mono wrap-anywhere" : "wrap-anywhere"}>{trust.approved_sha256 ?? tr(locale, "Not approved", "미승인")}</dd>
       </dl>
       <form class="catalog-panel" onSubmit={(event) => {
         event.preventDefault();

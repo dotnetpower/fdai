@@ -1,0 +1,1501 @@
+          <section class="cat-section" data-section="charts_graphs">
+            <div class="sec-head">
+              <div>
+                <h3>차트 &amp; 토폴로지 시각화</h3>
+                <p>산점도 + 예측 다이아몬드, 스파크 에어리어, 분포 바, 가동률 트래커 등 대시보드와 상세 화면이 공유하는 시각화 컴포넌트입니다.</p>
+              </div>
+              <span class="sec-src">overview/panels/dashboard.html · governance/panels/ontology.html · operations/panels/live.html</span>
+            </div>
+            <div class="specimen-grid-3">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>스파크 에어리어</span><span class="specimen-src">SparkAreaChart</span></div>
+                <svg viewBox="0 0 300 60" width="100%" height="60" aria-label="스파크 에어리어 프리뷰">
+                  <defs>
+                    <linearGradient id="sparkDemoGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="var(--sig-live)" stop-opacity="0.24" />
+                      <stop offset="100%" stop-color="var(--sig-live)" stop-opacity="0.02" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M4,46 L36,40 L68,44 L100,30 L132,34 L164,20 L196,26 L228,14 L260,18 L296,12 L296,56 L4,56 Z" fill="url(#sparkDemoGrad)" />
+                  <polyline points="4,46 36,40 68,44 100,30 132,34 164,20 196,26 228,14 260,18 296,12" fill="none" stroke="var(--sig-live)" stroke-width="2" />
+                </svg>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>산점도 &amp; 예측 마커</span><span class="specimen-src">ScatterChart</span></div>
+                <svg viewBox="0 0 300 60" width="100%" height="60" aria-label="산점도 및 예측 프리뷰">
+                  <line x1="8" y1="16" x2="236" y2="16" stroke="var(--cs-hairline-strong)" stroke-dasharray="3 3" />
+                  <line x1="236" y1="4" x2="236" y2="56" stroke="var(--sig-live)" stroke-width="1.4" />
+                  <circle cx="32" cy="46" r="3" fill="var(--sig-auto-top)" />
+                  <circle cx="66" cy="40" r="3" fill="var(--sig-auto-top)" />
+                  <circle cx="102" cy="44" r="3" fill="var(--sig-auto-top)" />
+                  <circle cx="136" cy="32" r="4" fill="var(--sig-sre)" />
+                  <circle cx="168" cy="26" r="4" fill="var(--sig-sec)" />
+                  <circle cx="204" cy="14" r="5" fill="var(--sig-human)" />
+                  <circle cx="270" cy="18" r="9" fill="var(--sig-sre)" fill-opacity="0.10" stroke="var(--sig-sre)" stroke-dasharray="2.5 2.5" />
+                  <polygon points="270,13 275,18 270,23 265,18" fill="var(--cs-card)" stroke="var(--sig-sre)" stroke-width="2" />
+                </svg>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>분포 바 &amp; 상태 트래커</span><span class="specimen-src">DistributionBar · Tracker</span></div>
+                <div class="dist-bar" aria-label="처리 비율 분포">
+                  <span style="width:74%;background:var(--sig-auto-top)"></span>
+                  <span style="width:12%;background:var(--sig-sre)"></span>
+                  <span style="width:9%;background:var(--sig-sec)"></span>
+                  <span style="width:5%;background:var(--sig-human)"></span>
+                </div>
+                <div class="tracker-row" aria-label="최근 14구간 상태 트래커">
+                  <span class="tracker-block"></span><span class="tracker-block"></span><span class="tracker-block"></span>
+                  <span class="tracker-block is-warn"></span><span class="tracker-block"></span><span class="tracker-block"></span>
+                  <span class="tracker-block"></span><span class="tracker-block is-err"></span><span class="tracker-block"></span>
+                  <span class="tracker-block"></span><span class="tracker-block is-warn"></span><span class="tracker-block"></span>
+                  <span class="tracker-block"></span><span class="tracker-block"></span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 7b. WebGL2 Ontology, Knowledge Graph, Live Telemetry Scatter, Blast Radius & Heatmap -->
+          <section class="cat-section" data-section="webgl_studio">
+            <div class="sec-head">
+              <div>
+                <h3>WebGL2 온톨로지 · 지식 그래프 · 실시간 관제 산점도 · 토폴로지 시각화</h3>
+                <p>실제 Pure-Rust Console v4(<code class="inline-code">/governance/ontology</code>, <code class="inline-code">/overview/dashboard</code>, <code class="inline-code">/governance/blast-radius</code>, <code class="inline-code">/operations/live</code>)에서 동작하는 WebGL2 셰이더(+ 2D 자동 폴백) 및 인터랙티브 캔버스 시각화 5종입니다.</p>
+              </div>
+              <span class="sec-src">07-hydrate-live-ontology.js · 04-ensure-panel-live-reset.js · lineage_graph_layout.rs</span>
+            </div>
+            <!-- @include: components/webgl-visuals.html -->
+          </section>
+
+          <!-- 8. Attention & Collaboration -->
+          <section class="cat-section" data-section="attention_inbox">
+            <div class="sec-head">
+              <div>
+                <h3>알림 · 주의 · 인수인계 체크리스트</h3>
+                <p>노이즈를 억제하고 운영자가 직접 확인해야 하는 인시던트·승인·감지 알림만 상단 바와 인박스로 노출합니다.</p>
+              </div>
+              <span class="sec-src">operations/panels/incidents.html · operations/panels/hil-queue.html · agents/panels/handover.html</span>
+            </div>
+            <div class="specimen-box">
+              <div class="pill-row">
+                <span class="status-pill pill-sre">인시던트 주의 · 6건</span>
+                <span class="status-pill pill-sec">보안 검토 · 8건</span>
+                <span class="status-pill pill-human">승인 대기 · 12건</span>
+                <span class="status-pill pill-live">브라우저 알림 활성</span>
+                <span class="status-pill pill-neutral">인수인계 체크리스트</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 8b. Full-Viewport 3-Tier Workbench, Collapsible Left Rail & Floating/Pinned Detail Drawer -->
+          <section class="cat-section" data-section="attention_inbox">
+            <div class="sec-head">
+              <div>
+                <h3>풀 뷰포트 3-Tier 워크벤치 · 좌측 레일 접기 · 우측 플로팅/핀 고정 드로어</h3>
+                <p>온톨로지·시스템 구성도·운영 규칙 등 고밀도 워크벤치에 <code class="inline-code">data-layout-tier="fullbleed"</code>(1줄 44px 헤더 + ? 설명 팝오버 + 100dvh 1px 헤어라인 분할), 좌측 탐색 레일 <code class="inline-code">[◀ 접기]</code>, 우측 상세 드로어 <code class="inline-code">.cs-float-drawer</code> + <code class="inline-code">[핀 고정]</code>(1520px 이상 도킹 · 1520px 미만 자동 플로팅 · AI 채팅과 우측 1슬롯 상호 배타)을 공용 셸에서 제공합니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-console-shell.js</span>
+            </div>
+            <div class="specimen-box">
+              <div class="pill-row">
+                <span class="status-pill pill-live">Tier 1 · fullbleed (100% · 12개 워크벤치)</span>
+                <span class="status-pill pill-live">Tier 2 · fullwide / fluid (max 1920px)</span>
+                <span class="status-pill pill-neutral">Tier 3 · readable (폼 내부 max 860px)</span>
+                <span class="status-pill pill-human">우측 드로어 · 플로팅 기본 / &ge;1520px 핀 고정</span>
+                <span class="status-pill pill-sre">좌측 레일 · ◀ 접기 / ▶ 탐색 패널</span>
+                <span class="status-pill pill-live">SVG 1:1 정배율 가드 · 12px &le; 폰트 &le; 16px</span>
+                <span class="status-pill pill-human" data-ut-title="초고속 툴팁 (Ultra-Fast Tooltip)" data-ut-val="0ms" data-ut-body="단일 싱글턴 GPU translate3d 레이어로 차트 크로스헤어·그래프 노드·히트맵·배지·말줄임을 즉각 표시합니다." data-ut-tone="human">초고속 툴팁 · 0ms GPU 싱글턴</span>
+                <span class="status-pill pill-live" data-ut-title="심플 내비게이션 (Mode A)" data-ut-body="기본 56px 접힘 아이콘 레일 + 본문 클릭 시 닫히는 플로팅 플라이아웃 + 상단 2줄 탭 제거 + 톱바 4요소 다이어트" data-ut-tone="live">심플 내비게이션 · 기본 56px 접힘 + A형 플라이아웃</span>
+                <span class="status-pill pill-neutral" data-ut-title="다이어그램 캔버스 UX" data-ut-body="Google Maps 방식 Ctrl+스크롤 줌 안내 레이어 + 빈 캔버스 클릭/Esc 선택 해제 + 줌 상태 드래그 팬" data-ut-tone="auto">다이어그램 UX · Ctrl+스크롤 줌 &amp; 빈 캔버스 선택 해제</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 8b. Component-First Ultra-Fast Tooltip Standard -->
+          <section class="cat-section" data-section="primitives">
+            <div class="sec-head">
+              <div>
+                <h3>초고속 툴팁 시스템 (<code class="inline-code">.cs-ut-tip</code> · <code class="inline-code">window.fdaiTip</code>)</h3>
+                <p>지연 없는 0ms 오픈, GPU <code class="inline-code">translate3d</code> 커서 추종, 뷰포트 자동 회피, 좌측/상단 컬러 액센트 바 0건, 12px 이상 타이포그래피를 강제하는 공용 컴포넌트입니다. SVG 차트 크로스헤어·Canvas 2D 지식 그래프·히트맵·워터폴·배지 용어 사전·말줄임 원문 감지를 전 화면에서 통합 지원합니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-console-shell.js</span>
+            </div>
+            <div class="specimen-grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>단축키 &amp; 아이콘 액션 툴팁</span><span class="specimen-src">data-ut-kbd</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
+                  <button type="button" class="cs-btn cs-btn-sm" data-ut-title="통합 검색" data-ut-body="리소스(아이콘 자동완성)·운영 화면·액션을 키보드로 즉시 검색합니다." data-ut-kbd="Ctrl+K" data-ut-tone="auto">검색</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-ut-title="AI 운영 어시스턴트 채팅" data-ut-body="현재 화면 근거와 연동된 우측 AI 채팅 패널을 열고 닫습니다." data-ut-kbd="Ctrl+J" data-ut-tone="human">AI 채팅 토글</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-ut-title="우측 상세 인스펙터 핀 고정" data-ut-body="1520px 이상에서는 도킹, 미만에서는 자동 플로팅으로 전환됩니다." data-ut-tone="live">핀 고정</button>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>도메인 약어 배지 자동 사전</span><span class="specimen-src">GLOSSARY</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live" tabindex="0">T0 규칙 자동</span>
+                  <span class="status-pill pill-human" tabindex="0">A3-H 승인 필수</span>
+                  <span class="status-pill pill-sre" tabindex="0">Shadow 관찰</span>
+                  <span class="status-pill pill-neutral" tabindex="0">미수집 (데이터 없음)</span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>말줄임 원문 자동 감지</span><span class="specimen-src">scrollWidth &gt; clientWidth</span></div>
+                <div class="ut-trunc-demo" style="margin-top:8px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--cs-font-mono);font-size:12.5px;color:var(--cs-text);border:1px solid var(--cs-hairline);border-radius:6px;padding:6px 9px;background:var(--cs-card-subtle);">prod-core-kr/subscriptions/aks-orders-batch-pool-east-09</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 8c. Advisor & Posture Hub Shared Primitives (Component-First) -->
+          <section class="cat-section" data-section="advisor_posture">
+            <div class="sec-head">
+              <div>
+                <h3>어드바이저 · 포스처 허브 공용 컴포넌트 (6종)</h3>
+                <p>Azure Advisor 5대 필러 커버리지 및 온톨로지·15-에이전트 기반 드릴다운 화면(<code class="inline-code">/advisor/*</code>)에 선행 등록된 공용 프리미티브입니다. 좌측·상단 컬러 레일 0건, 중립 1px 보더 + 국소 시맨틱 도트/배지, 최소 12px 타이포그래피를 준수합니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-advisor-inline.js</span>
+            </div>
+            <div class="specimen-grid">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>1. 필러 점수 링 &amp; 요약 카드</span><span class="specimen-src">.adv-pillar-card · .adv-score-ring</span></div>
+                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px;">
+                  <div class="adv-pillar-card" style="padding:12px;border:1px solid var(--cs-hairline);border-radius:8px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700;"><span>신뢰성</span><span style="font-size:12px;color:var(--cs-text-soft);font-weight:500;">Heimdall</span></div>
+                    <div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+                      <strong style="font-size:20px;color:var(--sig-live-text);">85%</strong>
+                      <span style="font-size:12px;color:var(--cs-text-soft);">활성 11건 · 106/304 리소스</span>
+                    </div>
+                  </div>
+                  <div class="adv-pillar-card" style="padding:12px;border:1px solid var(--cs-hairline);border-radius:8px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700;"><span>비용 최적화</span><span style="font-size:12px;color:var(--cs-text-soft);font-weight:500;">Njord</span></div>
+                    <div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+                      <strong style="font-size:20px;color:var(--sig-sre-text);">62%</strong>
+                      <span style="font-size:12px;color:var(--cs-text-soft);">연 $10,124 절감 · 4.16 kgCO2e</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>2. 준수 진행률 미터 (분모/분자) &amp; 배지</span><span class="specimen-src">.adv-progress · .adv-dday-pill · .adv-carbon-pill</span></div>
+                <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px;">
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <div style="flex:1;height:6px;border-radius:999px;background:var(--cs-shade);overflow:hidden;"><div style="width:68%;height:100%;background:var(--sig-live);"></div></div>
+                    <span style="font-size:12px;font-weight:600;color:var(--cs-text-soft);">68% (13/19 준수)</span>
+                  </div>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                    <span class="status-pill pill-live">+4.2%p 점수 상승</span>
+                    <span class="status-pill pill-live">4.16 kgCO2e/년 감축</span>
+                    <span class="status-pill pill-sec">은퇴 D-28 · 조치 필요</span>
+                    <span class="status-pill pill-sre">비용 영향: Medium</span>
+                  </div>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>3. 리소스 4-상태 탭 &amp; 벌크 액션 바</span><span class="specimen-src">.adv-state-tabs · .adv-bulk-bar</span></div>
+                <div style="display:flex;gap:8px;border-bottom:1px solid var(--cs-hairline);padding-bottom:6px;margin-top:8px;font-size:12px;font-weight:600;">
+                  <span style="color:var(--sig-live-text);border-bottom:2px solid var(--sig-live);padding-bottom:4px;">활성 (17)</span>
+                  <span style="color:var(--cs-text-soft);">완료 · 검증됨 (19)</span>
+                  <span style="color:var(--cs-text-soft);">연기됨 (2)</span>
+                  <span style="color:var(--cs-text-soft);">예외 처리 (1)</span>
+                </div>
+                <div style="margin-top:8px;padding:8px 10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card-subtle);display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;">
+                  <span>3개 선택됨</span>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-primary">에이전트 Review + Fix</button>
+                  <button type="button" class="cs-btn cs-btn-sm">완료 표시</button>
+                  <button type="button" class="cs-btn cs-btn-sm">연기</button>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>4. 교차 필러 트레이드오프 &amp; 7대 안전장치</span><span class="specimen-src">.adv-tradeoff-box · .adv-safeguard-grid</span></div>
+                <div style="margin-top:8px;padding:10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card-subtle);font-size:12px;line-height:1.5;">
+                  <div style="display:flex;justify-content:space-between;font-weight:700;"><span>비용 파급 요인 (Njord · Odin 중재)</span><span class="status-pill pill-sre">Medium</span></div>
+                  <div style="color:var(--cs-text-soft);margin-top:4px;">가용성 영역 멀티-AZ 배치 시 교차 존 트래픽 및 예비 인스턴스 비용 증가</div>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                    <span class="status-pill pill-live">중단 조건 ✓</span>
+                    <span class="status-pill pill-live">롤백 검증 ✓</span>
+                    <span class="status-pill pill-live">Dry-Run ✓</span>
+                    <span class="status-pill pill-human">담당자 승인 대기</span>
+                  </div>
+                </div>
+              </div>
+              <div class="specimen-box" style="grid-column:1/-1;">
+                <div class="specimen-title"><span>5. 드로어 2단 풀폭 헤더 &amp; 2단계 안전 확인 바</span><span class="specimen-src">.adv-drawer-head · .adv-inline-confirm</span></div>
+                <div class="adv-drawer-head" style="margin-top:8px;border:1px solid var(--cs-hairline);border-radius:8px;">
+                  <div class="adv-drawer-head-top">
+                    <div class="adv-drawer-badges">
+                      <span class="status-pill pill-sre">Medium</span>
+                      <span class="status-pill pill-neutral">performance · networking</span>
+                      <span class="status-pill pill-human">담당: Freyr · 위험 A2</span>
+                      <span class="status-pill pill-live">+29.6%p</span>
+                    </div>
+                    <button type="button" class="cs-btn cs-btn-sm adv-drawer-close-btn">닫기 (Esc)</button>
+                  </div>
+                  <div class="adv-drawer-title-block">
+                    <h2>가상 머신 네트워크 인터페이스(NIC) Accelerated Networking 활성화</h2>
+                    <div class="adv-drawer-sub">Enable Accelerated Networking on supported VM network interfaces · WAF PE:07 · 전체 폭을 활용해 불필요한 줄바꿈을 방지합니다.</div>
+                  </div>
+                  <div class="adv-drawer-actions">
+                    <div class="adv-drawer-actions-btns">
+                      <button type="button" class="cs-btn cs-btn-sm">Bragi에게 질문</button>
+                      <button type="button" class="cs-btn cs-btn-sm">알림 규칙 만들기</button>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-primary">사전 검증 · Fix PR 초안</button>
+                    </div>
+                    <span class="status-pill pill-neutral">읽기 전용 경계 · 즉시 리소스 변경 없음</span>
+                  </div>
+                </div>
+                <div class="adv-inline-confirm">
+                  <div class="adv-inline-confirm-head">
+                    <strong>2단계 안전 확인 · 선택 2개 리소스 14일 연기</strong>
+                    <span class="status-pill pill-neutral">Azure 리소스 미변경 · 거버넌스 상태만 기록</span>
+                  </div>
+                  <div style="color:var(--cs-text-soft);">사유: 다음 유지보수 창(ChangeWindow) 승인 반영 예정</div>
+                  <div class="adv-inline-confirm-actions">
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-primary">확인 · 기록 적용</button>
+                    <button type="button" class="cs-btn cs-btn-sm">취소</button>
+                  </div>
+                </div>
+              </div>
+              <div class="specimen-box" style="grid-column:1/-1;">
+                <div class="specimen-title"><span>6. 공용 코드 블록 · 구문 하이라이트 (채팅 · IaC · JSON · Rego · CLI 통합)</span><span class="specimen-src">.cs-code-block · .ed-hl · window.fdaiCodeHighlight</span></div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin-top:8px;">
+                  <pre class="cs-code-enhance" data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
+resource nic 'Microsoft.Network/networkInterfaces@2023-09-01' = {
+  name: 'nic-prod-vm-01'
+  properties: {
+    enableAcceleratedNetworking: true
+  }
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="json" data-code-title="실측 JSONB 근거">{
+  "resource_id": "vm-prod-01/nic-01",
+  "enableAcceleratedNetworking": false,
+  "measured_latency_ms": 14.2,
+  "downtime_class": "restart_required"
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="rego" data-code-title="OPA 정책 규칙 (Rego · # METADATA 포함)"># METADATA
+# title: Workload identity must not hold privileged subscription role
+# custom:
+#   rule_id: managed-identity.role-assignment.no-privileged-subscription-scope
+package fdai.governance.network
+import rego.v1
+default allow := false
+deny contains msg if {
+  input.nic.enableAcceleratedNetworking == false
+  msg := "WAF PE:07 violation: SR-IOV disabled"
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
+az network nic show --name nic-prod-vm-01 \
+  --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
+                </div>
+                <p class="cs-help">채팅창의 Calm Slate 구문 하이라이트(<code class="inline-code">.ed-hl</code>)를 전 도메인 공용 컴포넌트(<code class="inline-code">window.fdaiCodeHighlight</code>)로 승격했습니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 토큰을 렌더링해 DOM XSS를 원천 차단하며, 긴 <code class="inline-code"># METADATA</code> 주석 포함 Rego·YAML 자동 감지·복사 버튼·다크 모드를 일관 지원합니다.</p>
+              </div>
+              <div class="specimen-box" style="grid-column:1/-1;">
+                <div class="specimen-title"><span>7. 플로팅 인스펙터 무오버플로우 · 인라인 코드 · 중립 배지 규격</span><span class="specimen-src">.cs-badge.tone-neutral · .cs-inline-code · [data-float-inspector="panel"]</span></div>
+                <div class="insp-card" style="max-width:440px;margin-top:8px;">
+                  <details class="cs-disclosure" open>
+                    <summary><span>현재 상태 vs 권장 설정 (단일 테두리 · 줄바꿈 방어)</span></summary>
+                    <div class="disc-body" style="display:grid;gap:6px;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span style="font-size:12px;font-weight:600;color:var(--cs-text-soft);">실DB 평가 기준</span>
+                        <span class="cs-badge tone-neutral"><span class="cs-dot"></span>기준선 미평가</span>
+                      </div>
+                      <p style="margin:0;font-size:12.5px;line-height:1.55;">권한 범위 <code class="cs-inline-code">/subscriptions/&lt;id&gt;</code> 대신 <code class="cs-inline-code">remediate.right-size-role</code> 최소 권한으로 축소합니다.</p>
+                      <div class="cell-mono">교정: remediate.right-size-role · remediation/managed_identity/no_privileged_subscription_scope.tftpl</div>
+                    </div>
+                  </details>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 8b. Change Management Shared Components (Component-First Registry) -->
+          <section class="cat-section" data-section="change-management">
+            <div class="sec-head">
+              <div>
+                <h3>Change Management 공용 컴포넌트 (6종 · 8대 도메인 통합 규격)</h3>
+                <p>신규 최상위 메뉴 없이 <code class="inline-code">/operations/change-requests</code>, <code class="inline-code">/operations/change-calendar</code>, <code class="inline-code">/governance/change-policies</code> 및 기존 패널에 공유되는 중립 테두리 · 국소 시맨틱 배지 기반 컴포넌트입니다.</p>
+              </div>
+              <span class="sec-src">console_rs/src/domains/changes.rs · Component-First</span>
+            </div>
+            <div class="specimen-grid">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>1. ChangeRiskBadge</span><span class="specimen-src">Standard · Normal · Emergency · Unauthorized</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live">Standard · A2 · Auto</span>
+                  <span class="status-pill pill-human">Normal · A3 · 담당자 승인</span>
+                  <span class="status-pill pill-sre">Emergency · A3-E · Quorum 2</span>
+                  <span class="status-pill pill-sec">Unauthorized · High</span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>2. ChangeGateChecklist</span><span class="specimen-src">5대 결정론적 게이트 (Fail-Closed)</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live">Policy What-If ✓</span>
+                  <span class="status-pill pill-live">Baseline Drift ✓</span>
+                  <span class="status-pill pill-live">Blast Radius 2/5 ✓</span>
+                  <span class="status-pill pill-human">Freeze · Conflict Hold</span>
+                  <span class="status-pill pill-live">Active Incident Clear ✓</span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>3. ChangeCalendarTimeline</span><span class="specimen-src">Maintenance · Freeze · Blackout · Collision</span></div>
+                <div style="margin-top:8px;padding:10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card-subtle);font-size:12px;">
+                  <div style="display:flex;justify-content:space-between;font-weight:700;"><span>Q4 Peak Commerce Freeze</span><span class="status-pill pill-sec">Freeze · Emergency Only</span></div>
+                  <div style="color:var(--cs-text-soft);margin-top:4px;">2026-11-27 00:00Z ~ 2026-11-30 23:59Z · Scope: sub-prod/* · 충돌 0건</div>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>4. ChangeSuccessScoreMeter</span><span class="specimen-src">Norns 90일 신뢰 점수 (Policy Escape = 0)</span></div>
+                <div style="margin-top:8px;padding:10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card-subtle);font-size:12px;">
+                  <div style="display:flex;justify-content:space-between;font-weight:700;"><span>ops.rotate-tls-cert</span><span class="status-pill pill-live">96 / 100 · Enforce 적격</span></div>
+                  <div style="color:var(--cs-text-soft);margin-top:4px;">90일 24/25 성공 · 롤백 0건 · Policy Escapes 0건 (미수집 시 not-measured 표기)</div>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>5. ChangeVerificationProgress</span><span class="specimen-src">Heimdall CV · Vidar 자동 롤백</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live">Canary 25% · 5m ✓</span>
+                  <span class="status-pill pill-live">Canary 50% · 15m ✓</span>
+                  <span class="status-pill pill-sre">Rollout 100% · 30m 검증 중</span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>6. ChangeLineageStepper</span><span class="specimen-src">Saga 불변 변경 계보 · 자동 PIR</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live">1.Request</span>
+                  <span class="status-pill pill-live">2.Assess</span>
+                  <span class="status-pill pill-live">3.5-Gates</span>
+                  <span class="status-pill pill-human">4.Var Approve</span>
+                  <span class="status-pill pill-sre">5.Thor Execute</span>
+                  <span class="status-pill pill-sre">6.Heimdall CV</span>
+                  <span class="status-pill pill-live">7.Saga PIR</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 9. Live-Scanned Full Console Component Inventory -->
+          <section class="cat-section" data-section="premium-primitives">
+            <div class="sec-head">
+              <div>
+                <h3>Calm Slate 공통 프리미티브 &amp; 채팅 컴포넌트</h3>
+                <p>전 도메인(8개 도메인 · 65개 패널)이 공통으로 재사용하는 빈/미측정 콜아웃, 페이지네이션, 서브탭, 스텝퍼, 오버플로 메뉴, 그리고 Command Deck 채팅 프리미티브 5종입니다. 좌측·상단 컬러 액센트 레일을 사용하지 않습니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-chat-engine.js</span>
+            </div>
+            <div style="display:grid;gap:14px;">
+              <div class="cs-empty-state">
+                <div class="cs-empty-state-head">
+                  <h4 class="cs-empty-state-title">미측정 · 빈 상태 통합 콜아웃 (.cs-empty-state / .cs-unmeasured-callout)</h4>
+                  <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미수집 · 0 대체 금지</span>
+                </div>
+                <p class="cs-empty-state-desc">수집기가 비활성 상태이거나 결과가 0건일 때 빈 껍데기 카드 대신 사유와 다음 행동 CTA 1~2개를 조용하게 안내합니다.</p>
+                <div class="cs-empty-state-actions">
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent">연결 설정 열기 →</button>
+                  <button type="button" class="cs-btn cs-btn-sm">필터 초기화</button>
+                </div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+                <div class="cs-subtabs" role="tablist" aria-label="공통 서브탭 예시">
+                  <button type="button" class="cs-subtab is-active" aria-selected="true">전체 요약</button>
+                  <button type="button" class="cs-subtab" aria-selected="false">세부 정책</button>
+                  <button type="button" class="cs-subtab" aria-selected="false">변경 이력</button>
+                </div>
+                <div class="cs-stepper" aria-label="컴팩트 단계 스텝퍼">
+                  <span class="cs-step is-done">① 관측</span><span class="cs-step-sep">→</span>
+                  <span class="cs-step is-done">② 분석</span><span class="cs-step-sep">→</span>
+                  <span class="cs-step">③ 검증</span><span class="cs-step-sep">→</span>
+                  <span class="cs-step">④ 승인</span>
+                </div>
+              </div>
+              <div style="display:grid;gap:8px;padding:12px 14px;border:1px solid var(--cs-hairline);border-radius:10px;background:var(--cs-card);">
+                <div class="chat-turn-user" style="margin:0;">
+                  <div class="chat-bubble-user">사용자 질문: 은은한 중립 배경 채움 (.chat-bubble-user)</div>
+                </div>
+                <div class="chat-turn-agent" style="margin:0;">
+                  <div class="agent-prose" style="background:transparent;"><p>에이전트 답변 — 배경색·박스 없는 완전 투명 에디토리얼 프로즈 (.agent-prose) + 슬림 승인 초안(.chat-proposal-compact) + 고스트 액션 바(.chat-action-bar)</p></div>
+                  <div class="chat-action-bar">
+                    <button type="button" class="chat-ghost-action">복사</button>
+                    <button type="button" class="chat-ghost-action">도움됨</button>
+                    <button type="button" class="chat-ghost-action">보완 필요</button>
+                    <button type="button" class="chat-ghost-action">다시 질문</button>
+                    <button type="button" class="chat-ghost-action">기술 상세 ⌄</button>
+                  </div>
+                </div>
+              </div>
+              <div class="cs-table-pager" style="border:1px solid var(--cs-hairline);border-radius:8px;">
+                <span>표시 1–25 / 271건 (.cs-table-pager)</span>
+                <div class="cs-table-pager-controls">
+                  <button type="button" class="cs-btn cs-btn-sm" disabled title="첫 페이지입니다" data-ut-tip="첫 페이지입니다">이전</button>
+                  <span>1 / 11</span>
+                  <button type="button" class="cs-btn cs-btn-sm">다음</button>
+                </div>
+              </div>
+              <div style="display:grid;gap:10px;padding:12px 14px;border:1px solid var(--cs-hairline);border-radius:8px;background:var(--cs-card);">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+                  <strong style="font-size:13px;">전역 비동기 작업 모니터 &amp; Shimmer 진행 프리미티브 (.cs-job-pill · .cs-spinner · .cs-meter-shimmer · .cs-job-reassure)</strong>
+                  <button type="button" class="cs-job-pill" aria-label="전역 작업 진행 필 예시">
+                    <span class="cs-spinner" aria-hidden="true"></span>
+                    <span class="cs-job-pill-label">AKS 연결 · 2/5단계</span>
+                    <span class="cs-job-pill-meta">28% · 01:24</span>
+                    <span class="cs-job-pill-bar"><span class="cs-job-pill-bar-fill is-running" style="width:28%;"></span></span>
+                  </button>
+                </div>
+                <div class="ops-meter-track" role="progressbar" aria-valuenow="42" aria-valuemin="0" aria-valuemax="100" aria-label="Shimmer 진행률 바 예시">
+                  <div class="ops-meter-fill is-running" style="width:42%;"></div>
+                </div>
+                <div class="cs-job-reassure">
+                  <span class="cs-spinner" aria-hidden="true"></span>
+                  <span><strong>서버 백그라운드에서 실행 중</strong> · 페이지를 새로고침하거나 다른 메뉴로 이동해도 계속 진행됩니다 · 경과 01:24</span>
+                </div>
+              </div>
+              <div class="cs-prompt-copy" aria-label="에이전트 연동 프롬프트 복사 컴포넌트 예시">
+                <div class="cs-prompt-copy-head">
+                  <div class="cs-prompt-copy-meta">
+                    <h4 class="cs-prompt-copy-title">에이전트 개발 도구 연동 프롬프트 (.cs-prompt-copy · .cs-endpoint-pill · .cs-switch-inline)</h4>
+                    <span class="cs-badge tone-neutral"><span class="cs-dot"></span>Copilot · Claude Code · Foundry</span>
+                  </div>
+                  <div class="cs-prompt-copy-actions">
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent">프롬프트 복사</button>
+                  </div>
+                </div>
+                <div class="cs-prompt-copy-toolbar">
+                  <span class="cs-endpoint-pill">POST /mcp/v1</span>
+                  <span class="cs-endpoint-pill">GET /.well-known/agent.json</span>
+                  <span class="cs-endpoint-pill">POST /a2a/v1</span>
+                </div>
+                <pre class="cs-prompt-copy-body ed-hl" data-code-lang="prompt" data-code-title="에이전트 연동 프롬프트"># FDAI MCP + A2A 연동 구현 및 테스트 지시서
+현재 워크스페이스에 FDAI MCP(/mcp/v1) 및 A2A(/a2a/v1) 클라이언트를 연결하고,
+도구 SHA-256 검증, 읽기 전용 조회, A2A 작업 왕복 및 차단 경로 테스트를 자동 실행하세요.</pre>
+                <div class="cs-prompt-copy-foot">
+                  <span>좌측·상단 컬러 액센트 레일 없음 · 중립 테두리 · 키보드 포커스 지원</span>
+                  <span class="cell-mono">Component-First Primitive</span>
+                </div>
+              </div>
+              <div style="border:1px solid var(--cs-hairline);border-radius:8px;background:var(--cs-card);overflow:hidden;" aria-label="의사결정 워크벤치 공용 프리미티브 예시">
+                <div class="cs-workbench-header">
+                  <div class="cs-wb-head-row">
+                    <div class="cs-wb-title-col">
+                      <h4 class="cs-wb-title">의사결정 워크벤치 프리미티브 (.cs-workbench-header · .cs-fact-strip · .cs-editorial-dl · .cs-safeguard-strip)</h4>
+                      <p class="cs-wb-meta">장애 대응 · 승인 요청 공용 · 18px 제목 / 14px 본문 / 12px 보조 메타 3단 타이포그래피 · 좌측·상단 컬러 레일 없음</p>
+                    </div>
+                    <div class="cs-wb-actions">
+                      <span class="cs-badge tone-human"><span class="cs-dot"></span>승인 대기</span>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent">주 작업 실행</button>
+                    </div>
+                  </div>
+                  <div class="cs-wb-linkbar">
+                    <div class="cs-wb-links">
+                      <span class="cs-wb-link">온톨로지 영향 →</span>
+                      <span class="cs-wb-link">실행 추적 →</span>
+                      <span class="cs-wb-link">운영 이력 →</span>
+                    </div>
+                    <span class="cs-inbox-time">11:55:00</span>
+                  </div>
+                </div>
+                <div style="padding:14px 24px 18px;display:grid;gap:16px;">
+                  <div class="cs-fact-strip">
+                    <div class="cs-fact-cell"><span class="cs-fact-k">심각도</span><span class="cs-fact-v">SEV-2 · 높음</span><span class="cs-fact-sub">최근 관측 1분 전</span></div>
+                    <div class="cs-fact-cell"><span class="cs-fact-k">현재 단계</span><span class="cs-fact-v">2. 승인 검토</span><span class="cs-fact-sub">승인 중재 (Var)</span></div>
+                    <div class="cs-fact-cell"><span class="cs-fact-k">권한 경계</span><span class="cs-fact-v">조회 전용</span><span class="cs-fact-sub">변경 시 명시적 승인 필수</span></div>
+                    <div class="cs-fact-cell"><span class="cs-fact-k">안전장치</span><span class="cs-fact-v">7 / 7 통과</span><span class="cs-fact-sub">침묵 = 자동 거부</span></div>
+                  </div>
+                  <dl class="cs-editorial-dl">
+                    <div class="cs-editorial-row"><dt>무엇을</dt><dd>좌측 정렬 에디토리얼 설명 목록으로 68ch 가독 폭과 14px / 1.65 행간을 유지합니다.</dd></div>
+                    <div class="cs-editorial-row"><dt>왜</dt><dd>중첩 박스 대신 미세 구분선과 여백으로 정보 계층을 명확히 분리합니다.</dd></div>
+                  </dl>
+                  <div class="cs-safeguard-strip">
+                    <div class="cs-safeguard-head">
+                      <h5 class="cs-editorial-sec-title">7대 안전장치 검증 결과</h5>
+                      <span class="cs-badge tone-live"><span class="cs-dot"></span>7 / 7 통과</span>
+                    </div>
+                    <div class="cs-safeguard-matrix">
+                      <div class="cs-safeguard-cell"><strong>✓ 중지 조건</strong><span>정의됨</span></div>
+                      <div class="cs-safeguard-cell"><strong>✓ 롤백 검증</strong><span>사전 검증 완료</span></div>
+                      <div class="cs-safeguard-cell"><strong>✓ 대상 잠금</strong><span>논리 잠금 확보</span></div>
+                    </div>
+                  </div>
+                  <div class="cs-bluf-summary" aria-label="BLUF 핵심 결론 요약 예시">
+                    <div class="cs-bluf-main">
+                      <span class="cs-bluf-kicker"><span class="cs-dot" style="background:var(--sig-human)"></span>핵심 결론 · BLUF (.cs-bluf-summary · .cs-brief-section · .cs-fact-grid · .cs-option-grid)</span>
+                      <p class="cs-bluf-text">결론을 최상단에 1~2문장으로 제시하고, 검증된 사실 · 영향 평가 · 대안 비교 · 결정 요청을 번호 섹션으로 엄격히 분리합니다.</p>
+                    </div>
+                    <div class="cs-bluf-aside">
+                      <span class="cs-badge tone-human"><span class="cs-dot"></span>결정 필요</span>
+                      <span class="cs-bluf-deadline">미응답 시 자동 거부</span>
+                    </div>
+                  </div>
+                  <div class="cs-option-grid" aria-label="대안 비교 예시">
+                    <div class="cs-option-col">
+                      <div class="cs-option-head"><h5 class="cs-option-title">대안 A · 현 상태 유지</h5><span class="cs-badge tone-neutral"><span class="cs-dot"></span>변경 없음</span></div>
+                      <p class="cs-option-summary">변경 위험은 없지만 정책 기준 이탈 상태가 유지됩니다.</p>
+                    </div>
+                    <div class="cs-option-col is-recommended">
+                      <div class="cs-option-head"><h5 class="cs-option-title">대안 B · 제안 조치 적용</h5><span class="cs-badge tone-live"><span class="cs-dot"></span>검토 권고</span></div>
+                      <p class="cs-option-summary">사전 모의 검증 통과 후 승인 범위 내에서만 제한 적용합니다.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="cat-section" data-section="canvas-studio">
+            <div class="sec-head">
+              <div>
+                <h3>Canvas-First Graph Studio 프리미티브</h3>
+                <p>온톨로지·지식 그래프·데이터 계통·아키텍처 등 시각화 중심 화면에서 캔버스 면적을 극대화하는 단일 뷰포트 잠금(<code class="inline-code">.cs-canvas-studio</code>), 통합 탑바(<code class="inline-code">.cs-canvas-topbar</code>), 플로팅 HUD(<code class="inline-code">.cs-canvas-hud</code>), 경량 팝오버(<code class="inline-code">.cs-canvas-popover</code>) 공용 컴포넌트입니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css</span>
+            </div>
+            <div class="cs-canvas-studio" style="height:260px;border:1px solid var(--cs-hairline);border-radius:8px;">
+              <div class="cs-canvas-topbar">
+                <div class="cs-canvas-topbar-group">
+                  <div class="seg-group" role="tablist" aria-label="스튜디오 뷰 예시">
+                    <button type="button" class="seg-btn is-active" aria-selected="true">인스턴스</button>
+                    <button type="button" class="seg-btn" aria-selected="false">지식 그래프</button>
+                    <button type="button" class="seg-btn" aria-selected="false">데이터 계통</button>
+                  </div>
+                </div>
+                <div class="cs-canvas-topbar-group">
+                  <button type="button" class="cs-btn cs-btn-sm" aria-expanded="false">탐색기</button>
+                  <details class="cs-canvas-popover">
+                    <summary>필터 ▾</summary>
+                    <div class="cs-canvas-popover-panel">
+                      <label><input type="checkbox" checked> 연결 관계</label>
+                      <label><input type="checkbox" checked> 의존 관계</label>
+                    </div>
+                  </details>
+                </div>
+              </div>
+              <div class="cs-canvas-stage" style="display:grid;place-items:center;">
+                <div class="cs-canvas-hud cs-canvas-hud--tl">
+                  <div class="cs-canvas-hud-pill">탐색 경로: <strong>rg-example-dev</strong></div>
+                </div>
+                <span style="font-size:13px;color:var(--cs-text-soft);">풀블리드 시각화 캔버스 영역 (뷰포트 78%+ 점유)</span>
+                <div class="cs-canvas-hud cs-canvas-hud--bl">
+                  <div class="cs-canvas-hud-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>실측 동기화됨 · 2,219개 객체</div>
+                </div>
+                <div class="cs-canvas-hud cs-canvas-hud--br">
+                  <div class="cs-canvas-zoom-hud">
+                    <button type="button" class="cs-btn cs-btn-sm" aria-label="축소">−</button>
+                    <button type="button" class="cs-btn cs-btn-sm" aria-label="화면 맞춤">맞춤</button>
+                    <button type="button" class="cs-btn cs-btn-sm" aria-label="확대">+</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="cat-section" data-section="chat_studio">
+            <div class="sec-head">
+              <div>
+                <h3>최신 AI 대화 UI: 3-Pane Command Deck 전체 스튜디오 (/chat)</h3>
+                <p>실제 <code class="inline-code">/chat</code>에 구현된 좌측 세션 레일, Bragi 웰컴 히어로 · 실시간 원장 요약 4필 · 2×2 추천 질의 카드, 슬래시 명령 컴포저, 우측 3단 실측 자료 · 실행 패널 인스펙터입니다.</p>
+              </div>
+              <span class="sec-src">templates/chat.html · assets/js/fdai-chat-engine.js · templates/chat/style.css</span>
+            </div>
+            <!-- @include: components/chat-studio-specimens.html -->
+          </section>
+
+          <section class="cat-section" data-section="live_monitoring">
+            <div class="sec-head">
+              <div>
+                <h3>실시간 모니터링: 운영 활동 밀도 (7일 매트릭스) · 관측 소스 헬스 · 제어 루프 타일 월</h3>
+                <p>실제 <code class="inline-code">/operations/live</code>의 최근 7일(30분 · KST) 날짜·요일·시간축 5단계 Teal 운영 활동 밀도 매트릭스, Azure 아이콘 관측 소스 헬스 및 미수집 점선 카드, 실시간 제어 루프 타일 월입니다.</p>
+              </div>
+              <span class="sec-src">operations/panels/live.html · operations/style.css</span>
+            </div>
+            <!-- @include: components/live-monitoring-specimens.html -->
+          </section>
+
+          <section class="cat-section" data-section="plain_guidance_ux">
+            <div class="sec-head">
+              <div>
+                <h3>운영자 쉬운 안내 스트립 · 빠른 보기 칩 · 접이식 상세 필터 · 3단계 입력 가이드</h3>
+                <p>복잡도가 높은 화면(<code class="inline-code">/governance/rules</code>, <code class="inline-code">/agents/agent-activity</code>, <code class="inline-code">/operations/alert-quality</code>)의 인지 부하를 줄이기 위한 공용 UX 프리미티브입니다. 중립 1px 보더, 좌측·상단 컬러 레일 0건, 최소 12px 타이포그래피를 준수합니다.</p>
+              </div>
+              <span class="sec-src">assets/css/fdai-console-shared.css (.cs-guide-strip · .cs-quick-chips · .cs-filter-collapse · .cs-step-guide)</span>
+            </div>
+            <div style="display:grid;gap:12px;">
+              <div class="cs-guide-strip" role="region" aria-label="쉬운 안내 스트립 샘플">
+                <div class="cs-guide-copy">
+                  <span class="cs-badge tone-live"><span class="cs-dot"></span>3초 요약</span>
+                  <span class="cs-guide-title">지금 꼭 확인할 항목만 먼저 골라보세요</span>
+                  <span class="cs-guide-desc">복잡한 세부 필터를 펼치지 않고도 원클릭으로 핵심 보기만 추려 확인할 수 있습니다.</span>
+                </div>
+                <div class="cs-quick-chips" role="group" aria-label="빠른 보기 칩">
+                  <button type="button" class="cs-quick-chip is-active" aria-pressed="true">전체 보기</button>
+                  <button type="button" class="cs-quick-chip" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span>확인 필요</button>
+                  <button type="button" class="cs-quick-chip" aria-pressed="false">선택 제어 가능</button>
+                </div>
+              </div>
+              <details class="cs-filter-collapse">
+                <summary>상세 필터 ▾</summary>
+                <div class="cs-filter-collapse-body">
+                  <span class="cs-filter-pill">출처: 전체</span>
+                  <span class="cs-filter-pill">모드: 전체</span>
+                  <span class="cs-filter-pill">활성 상태: 전체</span>
+                </div>
+              </details>
+              <div class="cs-step-guide" style="padding:14px;border:1px solid var(--cs-hairline);border-radius:var(--cs-radius);background:var(--cs-card);">
+                <div class="cs-step-row">
+                  <div class="cs-step-head"><span class="cs-step-num">1</span><span>조정할 규칙을 선택하세요</span></div>
+                  <p class="cs-step-hint">좌측 표에서 &lsquo;제안에 반영&rsquo;을 누르거나 목록에서 규칙을 고르면 자동으로 채워집니다.</p>
+                </div>
+                <div class="cs-step-row">
+                  <div class="cs-step-head"><span class="cs-step-num">2</span><span>바꿀 기준값을 입력하세요</span></div>
+                  <p class="cs-step-hint">실제 운영 설정을 바로 바꾸지 않고 모의 실행(Shadow) 초안으로 먼저 확인합니다.</p>
+                </div>
+              </div>
+              <div class="cs-delib-chat-stream" style="max-height:300px;border:1px solid var(--cs-edge);border-radius:var(--cs-radius);">
+                <div class="cs-delib-round-sep">Round 2 · @멘션 교차 확인</div>
+                <div class="cs-delib-turn">
+                  <span class="cs-delib-avatar"><img src="/agent-icons/freyr.svg" alt="" decoding="async" loading="lazy"></span>
+                  <div class="cs-delib-bubble">
+                    <div class="cs-delib-turn-head">
+                      <span class="cs-delib-turn-speaker">Freyr</span>
+                      <span class="cs-delib-turn-meta">용량 예측 · @멘션 요청 · 10:36</span>
+                    </div>
+                    <p class="cs-delib-turn-body"><button type="button" class="cs-mention-chip">@Njord</button> 야간 저부하 노드풀 스케일인 검토를 위해 비용 영향과 예약 인스턴스 제약을 확인해 주세요.</p>
+                    <div class="cs-delib-turn-foot">
+                      <span class="cs-delib-tok-pills"><span class="cs-delib-model-pill">결정론 규칙</span><span>0 토큰</span></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="cs-delib-turn is-mention-reply">
+                  <span class="cs-delib-avatar"><img src="/agent-icons/njord.svg" alt="" decoding="async" loading="lazy"></span>
+                  <div class="cs-delib-bubble">
+                    <div class="cs-delib-turn-head">
+                      <span class="cs-delib-turn-speaker">Njord</span>
+                      <span class="cs-delib-turn-meta">비용 자문 · 답변 · 10:36</span>
+                    </div>
+                    <button type="button" class="cs-delib-reply-quote">↳ Freyr #2 · 야간 저부하 노드풀 스케일인 검토를 위해…</button>
+                    <p class="cs-delib-turn-body">과금 커넥터 미연동 상태이므로 추정 절감액을 0으로 대체하지 않고 미측정으로 보고합니다.</p>
+                    <div class="cs-delib-turn-foot">
+                      <span class="cs-delib-tok-pills"><span class="cs-delib-model-pill">gpt-5.4-mini</span><span>입력 312 · 출력 148 · 합계 460</span></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="cat-section" data-section="tables_catalog">
+            <div class="sec-head">
+              <div>
+                <h3>전 도메인 테이블 변형 (감사 스트림 · 에이전트 로스터 · 커버리지 매트릭스 · 비용 드릴다운)</h3>
+                <p>8대 도메인 66패널에서 실제 사용되는 감사 스트림 테이블, 15-에이전트 로스터/인수인계 테이블, 인라인 바 커버리지 매트릭스, Azure 아이콘 정렬 테이블 4종입니다.</p>
+              </div>
+              <span class="sec-src">evidence/audit.html · agents/agents.html · operations/detection-readiness.html · overview/cost-governance.html</span>
+            </div>
+            <!-- @include: components/tables-catalog-specimens.html -->
+          </section>
+
+          <section class="cat-section" data-section="cards_catalog">
+            <div class="sec-head">
+              <div>
+                <h3>전 도메인 카드 &amp; 워크벤치 변형 (스탯 필 · 분포 막대 · 인스펙터 · 설정 행 · 실험실 런처)</h3>
+                <p>거버넌스 상단 4열 스탯 필 스트립, 재무/도메인 분포 막대 카드, 우측 인스펙터 KV·연계 드릴다운 카드, 설정 스위치·라디오 카드·미저장 바, 실험실 런처 카드 5종입니다.</p>
+              </div>
+              <span class="sec-src">governance/ontology.html · overview/cost-governance.html · settings/settings-general.html · labs/labs.html</span>
+            </div>
+            <!-- @include: components/cards-catalog-specimens.html -->
+          </section>
+
+          <section class="cat-section" data-section="runtime_missing">
+            <div class="sec-head">
+              <div>
+                <h3>실제 콘솔웹 런타임 공용 컴포넌트 (구독 실드 · 판테온 15종 · 티커 · 감사 스트림 · API 15종)</h3>
+                <p>실제 <code class="inline-code">console_rs/</code> 전수 조사로 확인된 운영 런타임 컴포넌트(구독 보안 실드, 전역 티커, Shimmer, 운영 이력 이벤트 스트림, 관측 커버리지 스트립, 15-에이전트 판테온 SVG, 셸 공용 런타임 API 15종)를 한눈에 확인합니다.</p>
+              </div>
+              <span class="sec-src">fdai-subscription-shield-inline.js · fdai-console-live.js · assets/agent-icons/*.svg</span>
+            </div>
+            <!-- @include: components/runtime-missing-specimens.html -->
+            <!-- @include: components/code-security-workbench.html -->
+          </section>
+
+          <section class="cat-section" data-section="wave8_elegance" id="sec-wave8-elegance">
+            <div class="sec-head">
+              <div>
+                <h3>Wave 8 우아함 · 접근성 · 키보드 · 복원력 공용 프리미티브 (8종)</h3>
+                <p>8개 도메인·66개 패널이 공유하는 <code class="inline-code">fdaiConsoleApi v4-wave8</code> 공용 UI 프리미티브: 테이블 키보드 행 탐색(<code class="inline-code">j/k/Enter</code>), 2-스트로크 도메인 점프(<code class="inline-code">g+key</code>), 스마트 상대 시각(<code class="inline-code">data-fdai-reltime</code>), 오프라인/재연결 가드, 조용한 빈 상태(<code class="inline-code">.fdai-empty-elegant</code>), 원클릭 복사 칩(<code class="inline-code">.fdai-copy-chip</code>), 상단 스크롤 진행선, 스크린리더 라이브 아나운서(<code class="inline-code">fdaiAnnounce</code>)를 제공합니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-console-shell.js (v4-wave8)</span>
+            </div>
+            <div class="specimen-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>조용한 빈 상태 · 오류 복구 (.fdai-empty-elegant)</span><span class="specimen-src">실선 헤어라인 · 0 대체 금지</span></div>
+                <div class="fdai-empty-elegant" style="padding:18px;border:1px solid var(--cs-hairline);border-radius:8px;background:var(--cs-card);text-align:center;">
+                  <div style="font-size:14px;font-weight:600;color:var(--cs-text);">아직 수집되지 않은 항목</div>
+                  <p style="margin:6px 0 12px;font-size:13px;color:var(--cs-text-soft);">실측 데이터가 도착하면 자동으로 표시됩니다. 미측정 값을 0으로 대체하지 않습니다.</p>
+                  <button type="button" class="cs-btn cs-btn-sm">다시 조회</button>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>원클릭 복사 칩 · 스마트 상대 시각 (.fdai-copy-chip)</span><span class="specimen-src">tabular-nums · DOM API</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                  <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" data-copy-value="trc-9f21a4b8">추적 ID: trc-9f21a4b8 · 복사</button>
+                  <span class="status-pill pill-neutral" style="font-variant-numeric:tabular-nums;"><time data-fdai-reltime="2026-12-01T13:20:00Z">방금 전 동기화</time></span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>키보드 탐색 · 2-스트로크 도메인 점프 (g+key)</span><span class="specimen-src">tableNav · quickChord</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:12.5px;color:var(--cs-text-soft);">
+                  <span class="status-pill pill-neutral"><kbd>j</kbd>/<kbd>k</kbd> 행 이동</span>
+                  <span class="status-pill pill-neutral"><kbd>Enter</kbd> 상세 열기</span>
+                  <span class="status-pill pill-neutral"><kbd>g</kbd>+<kbd>o</kbd> 전체 현황</span>
+                  <span class="status-pill pill-neutral"><kbd>g</kbd>+<kbd>p</kbd> 운영</span>
+                  <span class="status-pill pill-neutral"><kbd>g</kbd>+<kbd>a</kbd> 에이전트</span>
+                  <span class="status-pill pill-neutral"><kbd>g</kbd>+<kbd>e</kbd> 감사·이력</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="cat-section" data-section="inventory">
+            <div class="sec-head">
+              <div>
+                <h3>실제 Pure-Rust 콘솔 컴포넌트 · 모듈 인벤토리 (<span id="invVisibleCount">198</span> / 198개)</h3>
+                <p><code class="inline-code">console_rs/assets/</code>(CSS·JS·아이콘) + <code class="inline-code">console_rs/templates/</code>(8대 도메인·66패널·WebGL 스크립트) + <code class="inline-code">console_rs/src/domains/</code>에서 실측 추출된 Pure-Rust 모듈 현황입니다. (레거시 TSX 0건)</p>
+              </div>
+              <span class="sec-src">FNV-1a64: 0x873c2f84c62cbcf4 · Zero TSX</span>
+            </div>
+            <div class="table-wrap">
+              <table class="cs-table" aria-label="컴포넌트 데이터 표">
+                <thead>
+                  <tr>
+                    <th scope="col" class="col-nowrap">파일</th>
+                    <th scope="col" class="col-nowrap">영역</th>
+                    <th scope="col" class="col-nowrap">카테고리</th>
+                    <th scope="col">Export 컴포넌트 심볼</th>
+                    <th scope="col">사용처</th>
+                    <th scope="col" class="col-num">줄 수</th>
+                  </tr>
+                </thead>
+                <tbody id="inventoryTbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <footer class="workspace-foot">
+            <span>FDAI Console Component Catalog · Neutral Canvas + Deep Amethyst &amp; Teal (#19)</span>
+            <span>Web-Standard Min Font &ge; 12px · WCAG 2.1 AA · Reduced-Motion Ready</span>
+          </footer>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- SettingsOverlay Modal Specimen (Console Web 5-Group 2-Column Parity) -->
+  <div class="modal-scrim" id="demoModalScrim" role="presentation">
+    <section class="modal-dialog" style="width:min(920px,96vw);" role="dialog" aria-modal="true" aria-labelledby="demoModalTitle">
+      <header class="modal-head">
+        <div>
+          <strong id="demoModalTitle" style="font-size:16px;">설정 (SettingsOverlay)</strong>
+          <div style="font-size:13px;color:var(--cs-text-soft);margin-top:2px;">일반, 사용자 권한, 외부 연동 및 운영 정책 설정 · 배경 화면 유지 모달</div>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-ghost" id="closeModalBtn" aria-label="설정 닫기">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </header>
+      <div class="modal-body" style="display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px;padding:16px 20px;">
+        <nav aria-label="설정 섹션" style="display:grid;gap:4px;align-content:start;border-right:1px solid var(--cs-hairline);padding-right:12px;">
+          <div style="padding:8px 10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card);font-size:13px;"><strong>일반 · 실행 환경</strong><div style="font-size:12px;color:var(--cs-text-soft);">표시, 접근성 및 브라우저 로컬 환경 설정</div></div>
+          <div style="padding:8px 10px;border-radius:6px;font-size:13px;color:var(--cs-text-soft);"><strong>AI 모델 · 운영 정책</strong><div style="font-size:12px;">T1 및 T2 모델, 프로비저닝 및 라우팅</div></div>
+          <div style="padding:8px 10px;border-radius:6px;font-size:13px;color:var(--cs-text-soft);"><strong>사용자 · 권한</strong><div style="font-size:12px;">사용자 역할, 기능 및 액세스 요청</div></div>
+          <div style="padding:8px 10px;border-radius:6px;font-size:13px;color:var(--cs-text-soft);"><strong>외부 연동</strong><div style="font-size:12px;">Teams, Slack, 이메일 및 OCR 채널</div></div>
+          <div style="padding:8px 10px;border-radius:6px;font-size:13px;color:var(--cs-text-soft);"><strong>상태 진단 · 운영 메모</strong><div style="font-size:12px;">읽기 전용 런타임 및 인증 진단</div></div>
+        </nav>
+        <div style="display:grid;gap:12px;align-content:start;">
+          <div class="cs-field">
+            <label class="cs-label" for="modalLocaleSel">표시 언어 (이 브라우저)</label>
+            <select id="modalLocaleSel" class="cs-select" aria-label="선택">
+              <option value="ko" selected>한국어 (ko)</option>
+              <option value="en">English (en)</option>
+            </select>
+          </div>
+          <p class="cs-help">좌측 레일 하단 설정(⚙️) 버튼 또는 Ctrl+, 입력 시 어느 화면에서나 5개 그룹·8개 하위 설정을 모달 오버레이로 즉시 열 수 있습니다.</p>
+        </div>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" class="cs-btn" id="cancelModalBtn">닫기</button>
+        <button type="button" class="cs-btn cs-btn-primary" id="saveModalBtn">변경 적용</button>
+      </footer>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      /* @include: components/pure-rust-inventory.js */
+      const INVENTORY = PURE_RUST_INV_RAW.map((row) => {
+        const cat = INV_CAT[row[1]] || ["primitives", "공용 프리미티브"];
+        return { file: row[0], cat: cat[0], catLabel: cat[1], lines: row[2], exports: row[3] ? row[3].split(",") : [], usageCount: row[4], routes: row[5] ? row[5].split(",") : [], area: row[6], path: row[7] };
+      });
+      const $ = (id) => document.getElementById(id);
+
+      const THEME_KEY = "fdai-overview-theme";
+      function applyTheme(theme) {
+        const next = theme === "dark" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", next);
+        try { localStorage.setItem(THEME_KEY, next); } catch (_e) { window.__fdaiReportDiag?.("components", _e); }
+      }
+      try {
+        const saved = localStorage.getItem(THEME_KEY);
+        if (saved === "dark" || saved === "light") applyTheme(saved);
+      } catch (_e) { window.__fdaiReportDiag?.("components", _e); }
+      $("themeBtn").addEventListener("click", () => {
+        const cur = document.documentElement.getAttribute("data-theme") || "light";
+        applyTheme(cur === "dark" ? "light" : "dark");
+      });
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.add("is-visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("is-visible"), 1900);
+      }
+
+      document.querySelectorAll(".data-mode button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".data-mode button").forEach((b) => b.classList.remove("is-active"));
+          btn.classList.add("is-active");
+          showToast(btn.dataset.mode === "sample" ? "Sample 프리뷰 모드 활성화" : "Live 권위 모드 활성화");
+        });
+      });
+      $("accountChipBtn").addEventListener("click", () => showToast("운영자 계정 메뉴 (Entra ID · Reader/Owner RBAC)"));
+
+      document.querySelectorAll(".swatch[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = btn.getAttribute("data-copy");
+          if (navigator.clipboard && val) navigator.clipboard.writeText(val).catch(() => {});
+          showToast(`복사됨: ${val}`);
+        });
+      });
+      $("specCopyBtn").addEventListener("click", () => {
+        const val = $("specCopyBtn").getAttribute("data-copy-text") || "";
+        if (navigator.clipboard && val) navigator.clipboard.writeText(val).catch(() => {});
+        showToast(`복사됨: ${val}`);
+      });
+
+      const specSearch = $("specSearchInput");
+      const specSearchClear = $("specSearchClear");
+      const syncClearBtn = () => { specSearchClear.style.display = specSearch.value ? "inline-flex" : "none"; };
+      specSearch.addEventListener("input", syncClearBtn);
+      specSearchClear.addEventListener("click", () => { specSearch.value = ""; syncClearBtn(); specSearch.focus(); });
+      syncClearBtn();
+
+      const specTa = $("specTextarea");
+      const syncTaCount = () => { $("specTaCount").textContent = String(specTa.value.length); };
+      specTa.addEventListener("input", syncTaCount);
+      syncTaCount();
+
+      const specSwitch = $("specSwitch");
+      specSwitch.addEventListener("click", () => {
+        const next = specSwitch.getAttribute("aria-checked") !== "true";
+        specSwitch.setAttribute("aria-checked", String(next));
+      });
+
+      // Interactive SearchableSelect combobox
+      const SS_OPTIONS = [
+        { value: "prod-orders-api", label: "prod-orders-api (AKS Deployment)", desc: "prod-core-kr · 연결 풀 포화 예측", count: 84 },
+        { value: "kv-prod-payments", label: "kv-prod-payments (Key Vault)", desc: "sec-shared-hub · 임시 접근 예외 만료 임박", count: 78 },
+        { value: "prod-aks-02", label: "prod-aks-02 (AKS Cluster)", desc: "prod-core-kr · 노드 자동 확장 정상", count: 24 },
+        { value: "kr-central-redis", label: "kr-central-redis (Azure Cache)", desc: "prod-core-kr · 지연 급증 자동 회복", count: 31 },
+        { value: "pg-orders-primary", label: "pg-orders-primary (PostgreSQL)", desc: "prod-data-platform · 커넥션 풀 안정", count: 19 },
+        { value: "apim-edge-kr", label: "apim-edge-kr (API Management)", desc: "prod-core-kr · 게이트웨이 정상", count: 14 }
+      ];
+      const ssRoot = $("ssDemoRoot");
+      const ssInput = $("ssDemoInput");
+      const ssPopup = $("ssDemoPopup");
+      const ssList = $("ssDemoList");
+      const ssCount = $("ssDemoCount");
+      const ssSelected = $("ssDemoSelected");
+      let ssCommitted = SS_OPTIONS[0];
+      let ssOpen = false;
+
+      function renderSsOptions(query) {
+        const q = String(query || "").trim().toLowerCase();
+        const matches = SS_OPTIONS.filter((o) =>
+          !q || `${o.value} ${o.label} ${o.desc}`.toLowerCase().includes(q)
+        );
+        ssCount.textContent = `${SS_OPTIONS.length}개 중 ${matches.length}개 표시`;
+        if (matches.length === 0) {
+          ssList.innerHTML = `<li style="padding:10px;color:var(--cs-text-faint);font-size:13px;">일치하는 리소스가 없습니다.</li>`;
+          return;
+        }
+        ssList.innerHTML = matches.map((o) => `
+          <li class="ss-option${o.value === ssCommitted.value ? " is-active" : ""}" role="option" data-val="${o.value}">
+            <div>
+              <span class="ss-option-title">${o.label}</span>
+              <span class="ss-option-desc">${o.desc}</span>
+            </div>
+            <span class="ss-option-count">위험도 ${o.count}</span>
+          </li>
+        `).join("");
+        ssList.querySelectorAll(".ss-option[data-val]").forEach((li) => {
+          li.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            const found = SS_OPTIONS.find((o) => o.value === li.getAttribute("data-val"));
+            if (found) {
+              ssCommitted = found;
+              ssInput.value = found.label;
+              ssSelected.textContent = found.value;
+              closeSs();
+              showToast(`선택됨: ${found.value}`);
+            }
+          });
+        });
+      }
+      function openSs(query = "") {
+        ssOpen = true;
+        ssRoot.classList.add("is-open");
+        ssPopup.classList.add("is-open");
+        ssInput.setAttribute("aria-expanded", "true");
+        renderSsOptions(query);
+      }
+      function closeSs() {
+        ssOpen = false;
+        ssRoot.classList.remove("is-open");
+        ssPopup.classList.remove("is-open");
+        ssInput.setAttribute("aria-expanded", "false");
+        ssInput.value = ssCommitted.label;
+      }
+      ssInput.addEventListener("click", () => { ssInput.select(); openSs(""); });
+      ssInput.addEventListener("input", () => openSs(ssInput.value));
+      ssInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeSs();
+        if (e.key === "ArrowDown" && !ssOpen) openSs("");
+      });
+      document.addEventListener("pointerdown", (e) => {
+        if (ssOpen && !ssRoot.contains(e.target)) closeSs();
+      });
+
+      // Command Deck interactive Chat UI
+      const deckThread = $("deckThread");
+      const deckInput = $("deckInput");
+      const slashPalette = $("deckSlashPalette");
+      const deckBusyBar = $("deckBusyBar");
+
+      function appendChatTurn(promptText) {
+        const now = new Date().toTimeString().slice(0, 5);
+        const tier = $("deckModelSelect").value === "t1" ? "T1 · 빠른 조회" : "T2 · 검증 추론";
+        const uDiv = document.createElement("div");
+        uDiv.className = "chat-msg is-user";
+        uDiv.innerHTML = `<div class="chat-bubble"></div><div class="chat-meta"><span>Operator</span><span>${now}</span></div>`;
+        uDiv.querySelector(".chat-bubble").textContent = promptText;
+        deckThread.appendChild(uDiv);
+
+        const replyText = promptText.includes("보안")
+          ? "보안 취약점 8건 중 즉시 검토가 필요한 항목은 kv-prod-payments 임시 접근 예외 만료 임박(위험도 78)과 NSG 0.0.0.0/0 포트 노출 후보 2건입니다."
+          : promptText.includes("정책 우회")
+            ? "감사 로그 해시 체인 검증 상태는 Verified이며 최근 24시간 정책 우회 건수는 0건입니다."
+            : `현재 화면 컨텍스트(대시보드 · 2,213개 리소스) 기준으로 "${promptText.slice(0, 48)}"에 대한 읽기 전용 근거를 조회했습니다.`;
+
+        const aDiv = document.createElement("div");
+        aDiv.className = "chat-msg";
+        aDiv.innerHTML = `
+          <div class="chat-bubble">
+            <strong>근거 기반 응답</strong>: ${replyText}
+            <div class="pill-row" style="margin-top:10px;">
+              <span class="status-pill pill-live">감사 Verified</span>
+              <span class="status-pill pill-neutral">${tier}</span>
+            </div>
+          </div>
+          <div class="chat-meta"><span>Bragi</span><span>${now}</span></div>`;
+        deckThread.appendChild(aDiv);
+        deckThread.scrollTop = deckThread.scrollHeight;
+      }
+
+      function submitDeckPrompt() {
+        const txt = deckInput.value.trim();
+        if (!txt) return;
+        deckInput.value = "";
+        slashPalette.classList.remove("is-open");
+        appendChatTurn(txt);
+      }
+      $("deckSendBtn").addEventListener("click", submitDeckPrompt);
+      deckInput.addEventListener("input", () => {
+        slashPalette.classList.toggle("is-open", deckInput.value.startsWith("/"));
+      });
+      deckInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitDeckPrompt(); }
+        if (e.key === "Escape") slashPalette.classList.remove("is-open");
+      });
+      slashPalette.querySelectorAll(".slash-item[data-slash]").forEach((item) => {
+        item.addEventListener("click", () => {
+          deckInput.value = item.getAttribute("data-slash") || "";
+          slashPalette.classList.remove("is-open");
+          deckInput.focus();
+        });
+      });
+      document.querySelectorAll("[data-quick-prompt]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const q = btn.getAttribute("data-quick-prompt") || "";
+          if (q === "/") {
+            deckInput.value = "/";
+            slashPalette.classList.add("is-open");
+            deckInput.focus();
+          } else {
+            appendChatTurn(q);
+          }
+        });
+      });
+      document.querySelectorAll(".deck-session-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".deck-session-item").forEach((b) => b.classList.remove("is-active"));
+          btn.classList.add("is-active");
+          $("deckTitle").textContent = `에이전트 대화 · ${btn.querySelector(".deck-session-title").textContent}`;
+        });
+      });
+      $("deckNewChatBtn").addEventListener("click", () => {
+        deckThread.innerHTML = `<div class="chat-msg"><div class="chat-bubble">새 대화를 시작했습니다. 현재 화면의 리소스·리스크·규칙에 대해 질문해 보세요.</div></div>`;
+      });
+      $("deckToggleBusyBtn").addEventListener("click", () => deckBusyBar.classList.toggle("is-hidden"));
+      $("deckSteerBtn").addEventListener("click", () => showToast("진행 중 턴에 Steer 지시 전달"));
+      $("deckQueueBtn").addEventListener("click", () => showToast("다음 턴 대기열(Queue)에 예약됨"));
+      $("deckStopBtn").addEventListener("click", () => { deckBusyBar.classList.add("is-hidden"); showToast("응답 스트림 중지됨"); });
+
+      // Modal
+      const modalScrim = $("demoModalScrim");
+      const openModal = () => modalScrim.classList.add("is-open");
+      const closeModal = () => modalScrim.classList.remove("is-open");
+      $("specOpenModalBtn").addEventListener("click", openModal);
+      $("openModalQuickBtn").addEventListener("click", openModal);
+      $("closeModalBtn").addEventListener("click", closeModal);
+      $("cancelModalBtn").addEventListener("click", closeModal);
+      $("saveModalBtn").addEventListener("click", () => { closeModal(); showToast("모달 설정이 적용되었습니다."); });
+      modalScrim.addEventListener("click", (e) => { if (e.target === modalScrim) closeModal(); });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+      // Hub tabs
+      const HUB_COPY = {
+        knowledge: "<strong>/knowledge</strong> — 거버넌스 적용 문서와 읽기 전용 저장소 지식 원본의 연결 경계를 한눈에 확인합니다.",
+        documents: "<strong>/documents</strong> — 업로드된 문서의 격리·검사·추출·인덱싱 파이프라인과 버전을 조회합니다.",
+        github: "<strong>/github</strong> — 읽기 전용 GitHub 저장소 연결과 커밋·README 출처 증적을 확인합니다.",
+        gitlab: "<strong>/gitlab</strong> — 거버넌스 범위 내 GitLab 프로젝트 지식 연결 경계를 확인합니다.",
+        "azure-devops": "<strong>/azure-devops</strong> — Azure DevOps 저장소 지식 원본의 동기화 정책과 상태를 확인합니다."
+      };
+      $("demoHubTabs").querySelectorAll("button[data-hub-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $("demoHubTabs").querySelectorAll("button").forEach((b) => b.classList.remove("is-active"));
+          btn.classList.add("is-active");
+          $("demoHubBody").innerHTML = HUB_COPY[btn.dataset.hubTab] || "";
+        });
+      });
+
+      // Demo DataTable
+      $("demoTable").querySelectorAll("tbody tr").forEach((tr) => {
+        tr.style.cursor = "pointer";
+        tr.addEventListener("click", () => {
+          $("demoTable").querySelectorAll("tbody tr").forEach((r) => r.classList.remove("row-active"));
+          tr.classList.add("row-active");
+        });
+      });
+
+      // AsyncBoundary 5-state interactive switcher
+      const STATE_HTML = {
+        ready: `<div class="state-block"><div><strong>정상 측정 데이터 수신 완료</strong><div style="font-size:13px;color:var(--cs-text-soft);margin-top:2px;">권위 소스(operator-api)에서 최신 스냅샷을 정상 렌더링했습니다.</div></div><span class="status-pill pill-live">measured</span></div>`,
+        loading: `<div class="state-block" role="status" aria-busy="true"><div class="skeleton-stack"><div class="skel-bar" style="width:42%"></div><div class="skel-bar" style="width:88%"></div><div class="skel-bar" style="width:66%"></div></div></div>`,
+        empty: `<div class="state-block"><div><strong>표시할 항목이 없습니다</strong><div style="font-size:13px;color:var(--cs-text-soft);margin-top:2px;">선택한 구독과 시간 범위에서 대기 중인 승인 항목이 0건입니다.</div></div><span class="status-pill pill-neutral">empty</span></div>`,
+        unavailable: `<div class="state-block is-unavailable"><div><strong>근거 미측정 (not-measured)</strong><div style="font-size:13px;color:var(--cs-text-soft);margin-top:2px;">원본 수집기가 아직 완료되지 않아 0으로 대체하지 않고 미측정 상태를 명시합니다.</div></div><span class="status-pill pill-neutral">unavailable</span></div>`,
+        error: `<div class="state-block is-error"><div><strong>원본 응답을 불러오지 못했습니다</strong><div style="font-size:13px;color:var(--cs-text-soft);margin-top:2px;">일시적 네트워크 오류 또는 권한 불일치가 발생했습니다.</div></div><button type="button" class="cs-btn cs-btn-sm" id="demoRetryBtn">다시 시도</button></div>`
+      };
+      function renderAsyncState(kind) {
+        $("statePreviewStage").innerHTML = STATE_HTML[kind] || STATE_HTML.ready;
+        const retry = $("demoRetryBtn");
+        if (retry) retry.addEventListener("click", () => { setAsyncState("loading"); setTimeout(() => setAsyncState("ready"), 450); });
+      }
+      function setAsyncState(kind) {
+        $("stateSwitcher").querySelectorAll("button").forEach((b) => b.classList.toggle("is-active", b.dataset.state === kind));
+        renderAsyncState(kind);
+      }
+      $("stateSwitcher").querySelectorAll("button[data-state]").forEach((btn) => {
+        btn.addEventListener("click", () => setAsyncState(btn.dataset.state));
+      });
+      renderAsyncState("ready");
+
+      function autoHydrateCatalogEllipsis() {
+        const nodes = document.querySelectorAll("span, div, p, strong, code, a, button, td, dd");
+        for (const el of nodes) {
+          if (el.getAttribute("title") || el.getAttribute("data-ut-tip") || el.getAttribute("aria-label")) continue;
+          if (el.scrollWidth <= el.clientWidth + 1 || el.clientWidth < 16) continue;
+          const st = window.getComputedStyle(el);
+          if (st.textOverflow === "ellipsis" && (st.overflowX === "hidden" || st.overflowX === "clip")) {
+            const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+            if (txt.length >= 6 && txt.length <= 320) el.setAttribute("title", txt);
+          }
+        }
+      }
+      window.setTimeout(autoHydrateCatalogEllipsis, 220);
+      window.setTimeout(autoHydrateCatalogEllipsis, 700);
+
+      // Inventory rendering + underline category tabs + live search
+      let activeCat = "all";
+      let searchQuery = "";
+      const globalSearch = $("componentSearch");
+      const clearGlobal = $("clearGlobalSearch");
+
+      function renderInventory() {
+        const q = searchQuery.trim().toLowerCase();
+        const rows = INVENTORY.filter((item) => {
+          if (activeCat !== "all" && activeCat !== "inventory" && activeCat !== "tokens" && activeCat !== "runtime_missing" && item.cat !== activeCat) return false;
+          if (!q) return true;
+          const hay = `${item.file} ${item.path} ${item.area} ${item.catLabel} ${item.exports.join(" ")} ${item.routes.join(" ")}`.toLowerCase();
+          return hay.includes(q);
+        });
+        $("invVisibleCount").textContent = String(rows.length);
+        const tbody = $("inventoryTbody");
+        tbody.replaceChildren();
+        if (rows.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.style.color = "var(--cs-text-soft)";
+          td.style.textAlign = "center";
+          td.style.padding = "20px";
+          td.textContent = "검색 조건에 일치하는 컴포넌트가 없습니다.";
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        rows.forEach((item) => {
+          const tr = document.createElement("tr");
+          const tdFile = document.createElement("td");
+          tdFile.className = "mono col-nowrap";
+          const strongFile = document.createElement("strong");
+          strongFile.textContent = item.file;
+          strongFile.title = item.path;
+          tdFile.appendChild(strongFile);
+
+          const tdArea = document.createElement("td");
+          tdArea.className = "col-nowrap";
+          const areaSpan = document.createElement("span");
+          const areaTone = item.area === "webgl" ? "pill-sre" : item.area === "assets" ? "pill-human" : item.area === "domains" ? "pill-live" : "pill-neutral";
+          areaSpan.className = "status-pill no-dot " + areaTone;
+          areaSpan.textContent = item.area;
+          tdArea.appendChild(areaSpan);
+
+          const tdCat = document.createElement("td");
+          tdCat.className = "col-nowrap";
+          const catSpan = document.createElement("span");
+          catSpan.className = "status-pill no-dot pill-neutral";
+          catSpan.textContent = item.catLabel;
+          tdCat.appendChild(catSpan);
+
+          const tdSyms = document.createElement("td");
+          if (item.exports.length > 0) {
+            item.exports.slice(0, 4).forEach((s) => {
+              const chip = document.createElement("span");
+              chip.className = "sym-chip";
+              chip.textContent = s;
+              tdSyms.appendChild(chip);
+            });
+          } else {
+            const emptyS = document.createElement("span");
+            emptyS.style.color = "var(--cs-text-faint)";
+            emptyS.style.fontSize = "12px";
+            emptyS.textContent = "Pure-Rust 모듈";
+            tdSyms.appendChild(emptyS);
+          }
+
+          const tdUsage = document.createElement("td");
+          if (item.usageCount > 0) {
+            const st = document.createElement("strong");
+            st.textContent = String(item.usageCount);
+            tdUsage.appendChild(st);
+            tdUsage.appendChild(document.createTextNode("곳 "));
+            const sp = document.createElement("span");
+            sp.className = "mono";
+            sp.style.color = "var(--cs-text-faint)";
+            sp.textContent = "(" + item.routes.join(", ") + ")";
+            tdUsage.appendChild(sp);
+          } else {
+            const sp = document.createElement("span");
+            sp.style.color = "var(--cs-text-faint)";
+            sp.textContent = "셸/공용";
+            tdUsage.appendChild(sp);
+          }
+
+          const tdLines = document.createElement("td");
+          tdLines.className = "mono col-num";
+          tdLines.textContent = item.lines + "L";
+
+          tr.append(tdFile, tdArea, tdCat, tdSyms, tdUsage, tdLines);
+          frag.appendChild(tr);
+        });
+        tbody.appendChild(frag);
+      }
+
+      function applySectionFilter() {
+        let firstShown = false;
+        document.querySelectorAll(".cat-section[data-section]").forEach((sec) => {
+          const secId = sec.getAttribute("data-section");
+          const show = activeCat === "all"
+            || secId === activeCat
+            || (secId === "inventory" && ["webgl_studio", "shell_nav", "forms_inputs", "chat_deck", "primitives", "states", "charts_graphs", "attention_inbox", "advisor_posture"].includes(activeCat));
+          sec.classList.toggle("is-hidden", !show);
+          sec.classList.toggle("is-first-visible", show && !firstShown);
+          if (show && !firstShown) firstShown = true;
+        });
+        renderInventory();
+      }
+
+      document.querySelectorAll(".cat-tabs .cat-tab[data-cat]").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          activeCat = tab.getAttribute("data-cat") || "all";
+          document.querySelectorAll(".cat-tabs .cat-tab[data-cat]").forEach((c) => {
+            const active = c === tab;
+            c.classList.toggle("is-active", active);
+            c.setAttribute("aria-selected", String(active));
+          });
+          applySectionFilter();
+        });
+      });
+
+      globalSearch.addEventListener("input", () => {
+        searchQuery = globalSearch.value || "";
+        clearGlobal.style.display = searchQuery ? "inline-flex" : "none";
+        if (searchQuery.trim() && activeCat === "tokens") {
+          activeCat = "all";
+          applySectionFilter();
+        } else {
+          renderInventory();
+        }
+      });
+      clearGlobal.addEventListener("click", () => {
+        globalSearch.value = "";
+        searchQuery = "";
+        clearGlobal.style.display = "none";
+        renderInventory();
+        globalSearch.focus();
+      });
+
+      renderInventory();
+
+      // Standalone Ultra-Fast Tooltip Engine for Component Catalog (matches fdai-console-shared.css/.js contract)
+      (function initCatalogUltraTips() {
+        const style = document.createElement("style");
+        style.textContent = `
+          .cs-ut-tip{position:fixed;top:0;left:0;z-index:9999;max-width:min(340px,calc(100vw - 20px));padding:8px 11px;border:1px solid var(--cs-hairline);border-radius:8px;background:var(--cs-card);color:var(--cs-text);font-family:var(--cs-font,inherit);font-size:12px;line-height:1.45;box-shadow:0 10px 28px rgba(15,23,30,.16),0 2px 6px rgba(15,23,30,.08);pointer-events:none;opacity:0;visibility:hidden;transform:translate3d(-9999px,-9999px,0);will-change:transform,opacity;contain:layout style paint;transition:opacity .06s ease-out}
+          :root[data-theme="dark"] .cs-ut-tip{background:#1b1d20;border-color:#32363c;box-shadow:0 12px 32px rgba(0,0,0,.48)}
+          .cs-ut-tip.is-visible{opacity:1;visibility:visible}
+          .cs-ut-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+          .cs-ut-title-wrap{display:inline-flex;align-items:center;gap:6px;min-width:0}
+          .cs-ut-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--cs-text-soft)}
+          .cs-ut-dot[data-tone="live"]{background:var(--sig-live)}
+          .cs-ut-dot[data-tone="auto"]{background:var(--sig-auto-top,#5a9a92)}
+          .cs-ut-dot[data-tone="sre"]{background:var(--sig-sre)}
+          .cs-ut-dot[data-tone="sec"]{background:var(--sig-sec)}
+          .cs-ut-dot[data-tone="human"]{background:var(--sig-human)}
+          .cs-ut-title{font-size:12.5px;font-weight:700;color:var(--cs-text)}
+          .cs-ut-val{font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--cs-text);white-space:nowrap}
+          .cs-ut-kbd{padding:1px 6px;border:1px solid var(--cs-hairline);border-radius:4px;background:var(--cs-shade);color:var(--cs-text-soft);font-family:var(--cs-font-mono,monospace);font-size:12px;font-weight:600}
+          .cs-ut-body{margin-top:3px;font-size:12px;color:var(--cs-text)}
+          .cs-ut-meta{margin-top:3px;font-size:12px;color:var(--cs-text-soft)}
+          .cs-ut-crosshair{stroke:var(--cs-text-soft);stroke-width:1;stroke-dasharray:3 3;opacity:.72;pointer-events:none}
+          .cs-ut-halo{fill:var(--cs-card);stroke:var(--sig-live);stroke-width:2.2;pointer-events:none}
+        `;
+        document.head.appendChild(style);
+        const tip = document.createElement("div");
+        tip.id = "fdaiUltraTip";
+        tip.className = "cs-ut-tip";
+        tip.setAttribute("role", "tooltip");
+        tip.setAttribute("aria-hidden", "true");
+        document.body.appendChild(tip);
+        const escT = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        let shown = false, tw = 220, th = 44;
+        const pos = (x, y) => {
+          const pad = 10, off = 14;
+          let tx = x + off, ty = y - th - off;
+          if (tx + tw + pad > window.innerWidth) tx = x - tw - off;
+          if (tx < pad) tx = pad;
+          if (ty < pad) ty = y + off + 4;
+          if (ty + th + pad > window.innerHeight) ty = Math.max(pad, y - th - off);
+          tip.style.transform = `translate3d(${Math.round(tx)}px,${Math.round(ty)}px,0)`;
+        };
+        const show = (p, pt) => {
+          if (!p || (!p.title && !p.body)) return hide();
+          const dot = p.tone ? `<span class="cs-ut-dot" data-tone="${escT(p.tone)}"></span>` : "";
+          const val = p.val ? `<span class="cs-ut-val">${escT(p.val)}</span>` : "";
+          const kbd = p.kbd ? `<kbd class="cs-ut-kbd">${escT(p.kbd)}</kbd>` : "";
+          tip.innerHTML = `<div class="cs-ut-head"><span class="cs-ut-title-wrap">${dot}<span class="cs-ut-title">${escT(p.title || "")}</span></span>${val}${kbd}</div>`
+            + (p.body ? `<div class="cs-ut-body">${escT(p.body)}</div>` : "")
+            + (p.meta ? `<div class="cs-ut-meta">${escT(p.meta)}</div>` : "");
+          if (!shown) { shown = true; tip.classList.add("is-visible"); tip.setAttribute("aria-hidden", "false"); }
+          const r = tip.getBoundingClientRect(); tw = r.width || 220; th = r.height || 44;
+          pos(pt.x, pt.y);
+        };
+        const hide = () => { if (!shown) return; shown = false; tip.classList.remove("is-visible"); tip.setAttribute("aria-hidden", "true"); };
+        window.fdaiTip = { show, move: pos, hide };
+
+        // Wire SparkArea & Scatter SVG previews
+        const NS = "http://www.w3.org/2000/svg";
+        const sparkSvg = document.querySelector('svg[aria-label="스파크 에어리어 프리뷰"], svg[aria-label="Spark area preview"]');
+        if (sparkSvg) {
+          const pts = (sparkSvg.querySelector("polyline")?.getAttribute("points") || "").trim().split(/\s+/).map((s, i) => {
+            const [x, y] = s.split(",").map(Number); return { x, y, i };
+          });
+          const ln = document.createElementNS(NS, "line"); ln.setAttribute("class", "cs-ut-crosshair"); ln.style.display = "none"; sparkSvg.appendChild(ln);
+          const hl = document.createElementNS(NS, "circle"); hl.setAttribute("class", "cs-ut-halo"); hl.setAttribute("r", "3.8"); hl.style.display = "none"; sparkSvg.appendChild(hl);
+          sparkSvg.style.cursor = "crosshair";
+          sparkSvg.addEventListener("pointermove", (e) => {
+            const r = sparkSvg.getBoundingClientRect();
+            const sx = ((e.clientX - r.left) / r.width) * 300;
+            let best = pts[0];
+            pts.forEach((p) => { if (Math.abs(p.x - sx) < Math.abs(best.x - sx)) best = p; });
+            ln.setAttribute("x1", best.x); ln.setAttribute("x2", best.x); ln.setAttribute("y1", "4"); ln.setAttribute("y2", "56"); ln.style.display = "";
+            hl.setAttribute("cx", best.x); hl.setAttribute("cy", best.y); hl.style.display = "";
+            const val = Math.round(((60 - best.y) / 60) * 100);
+            show({ title: `스파크 에어리어 · 구간 ${best.i + 1}/${pts.length}`, val: `${val}%`, tone: "live", meta: "1:1 크로스헤어 실시간 스냅" }, { x: e.clientX, y: e.clientY });
+          });
+          sparkSvg.addEventListener("pointerleave", () => { ln.style.display = "none"; hl.style.display = "none"; hide(); });
+        }
+        const scatSvg = document.querySelector('svg[aria-label="산점도 및 예측 프리뷰"], svg[aria-label="Scatter & forecast preview"]');
+        if (scatSvg) {
+          const labels = [
+            ["자동 처리 #1", "위험도 23 · 정상", "auto"],
+            ["자동 처리 #2", "위험도 33 · 정상", "auto"],
+            ["자동 처리 #3", "위험도 27 · 정상", "auto"],
+            ["SRE 주의", "위험도 47 · 임계 접근", "sre"],
+            ["보안 탐지", "위험도 57 · 정책 검증", "sec"],
+            ["사람 확인", "위험도 77 · 승인 대기", "human"],
+            ["SRE 예측 반경 (+5분)", "EWMA 포화 신뢰 구간", "sre"]
+          ];
+          scatSvg.querySelectorAll("circle").forEach((c, idx) => {
+            const m = labels[idx] || ["관측 지점", "실시간 위험도", "live"];
+            c.style.cursor = "pointer";
+            c.setAttribute("data-ut-title", m[0]);
+            c.setAttribute("data-ut-body", m[1]);
+            c.setAttribute("data-ut-tone", m[2]);
+          });
+          const poly = scatSvg.querySelector("polygon");
+          if (poly) {
+            poly.style.cursor = "pointer";
+            poly.setAttribute("data-ut-title", "SRE 포화 예측 마커 (+5분)");
+            poly.setAttribute("data-ut-body", "EWMA 추세 기반 임계치 도달 선행 예측");
+            poly.setAttribute("data-ut-tone", "sre");
+          }
+        }
+        document.querySelectorAll(".dist-bar > span").forEach((sp, i) => {
+          const names = [["자동 처리", "auto"], ["SRE 주의", "sre"], ["보안 통제", "sec"], ["담당자 승인", "human"]][i] || ["항목", "live"];
+          sp.setAttribute("data-ut-title", names[0]);
+          sp.setAttribute("data-ut-val", sp.style.width || "");
+          sp.setAttribute("data-ut-tone", names[1]);
+        });
+
+        const GLOSS = [
+          [/\bT0\b/, "T0 결정론적 규칙 계층", "LLM 호출 없이 검증된 규칙·정책으로 즉시 처리합니다.", "live"],
+          [/\bA3-H\b/, "A3-H 고위험 승인 필수 등급", "운영자의 명시적 승인 없이 절대 실행되지 않습니다.", "human"],
+          [/\bShadow\b/, "Shadow (관찰·모의 검증 모드)", "실제 인프라 변경 없이 판단만 시뮬레이션하고 감사 기록합니다.", "sre"],
+          [/미수집|데이터 없음/, "미측정 · 데이터 없음 보존 원칙", "수집되지 않은 값은 0으로 대체하지 않고 미수집으로 명시합니다.", "neutral"]
+        ];
+        const resolve = (start) => {
+          let el = start;
+          for (let d = 0; el && el !== document.body && d < 5; d++, el = el.parentElement) {
+            const t = el.getAttribute("data-ut-title") || el.getAttribute("data-ut-tip");
+            if (t) return { el, p: { title: t, val: el.getAttribute("data-ut-val") || "", body: el.getAttribute("data-ut-body") || "", meta: el.getAttribute("data-ut-meta") || "", kbd: el.getAttribute("data-ut-kbd") || "", tone: el.getAttribute("data-ut-tone") || "" } };
+            if (el.matches(".status-pill")) {
+              const tx = (el.textContent || "").trim();
+              for (const [re, tt, bd, tn] of GLOSS) if (re.test(tx)) return { el, p: { title: tt, body: bd, tone: tn } };
+            }
+            if (d === 0 && el.children.length === 0 && el.scrollWidth > el.clientWidth + 2 && (el.textContent || "").trim().length > 4) {
+              return { el, p: { title: (el.textContent || "").trim(), meta: "말줄임 전체 원문" } };
+            }
+          }
+          return null;
+        };
+        let active = null;
+        document.addEventListener("pointerover", (e) => {
+          if (!(e.target instanceof Element) || e.target.closest('svg[aria-label="스파크 에어리어 프리뷰"], svg[aria-label="Spark area preview"]')) return;
+          const r = resolve(e.target);
+          if (r) { active = r.el; show(r.p, { x: e.clientX, y: e.clientY }); }
+          else if (active) { active = null; hide(); }
+        }, true);
+        document.addEventListener("pointermove", (e) => { if (active && shown) pos(e.clientX, e.clientY); }, { passive: true });
+        document.addEventListener("pointerout", (e) => { if (active && !(e.relatedTarget instanceof Node && active.contains(e.relatedTarget))) { active = null; hide(); } }, true);
+        window.addEventListener("scroll", hide, { capture: true, passive: true });
+        window.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+      })();
+
+      // Standalone Code Block Specimen Highlighter for Component Catalog (matches window.fdaiCodeHighlight)
+      (function enhanceCatalogCodeSpecimens() {
+        const RULES = {
+          bicep: [[/\s+/y,""],[/\/\/[^\n]*/y,"com"],[/'[^'\n]*'/y,"str"],[/\b(?:resource|param|var|output|true|false)\b/y,"kw"],[/[A-Za-z_][\w-]*(?=\s*:)/y,"field"],[/[{}()=:.]/y,"punct"]],
+          json: [[/\s+/y,""],[/"(?:[^"\\\n]|\\.)*"(?=\s*:)/y,"key"],[/"(?:[^"\\\n]|\\.)*"/y,"str"],[/-?\d+(?:\.\d+)?/y,"num"],[/\b(?:true|false|null)\b/y,"bool"],[/[{}\[\]:,]/y,"punct"]],
+          rego: [[/\s+/y,""],[/#[^\n]*/y,"com"],[/"(?:[^"\\\n]|\\.)*"/y,"str"],[/\b(?:package|default|deny|allow|if|false|true)\b/y,"kw"],[/:=|==/y,"op"],[/[A-Za-z_][\w.]*/y,"field"],[/[{}\[\](),]/y,"punct"]],
+          bash: [[/\s+/y,""],[/#[^\n]*/y,"com"],[/--?[A-Za-z0-9][\w-]*/y,"op"],[/\b(?:az|kubectl|helm|curl|cargo)\b/y,"fn"],[/[\\|]/y,"punct"]]
+        };
+        document.querySelectorAll("pre.cs-code-enhance").forEach((pre) => {
+          const src = pre.textContent || "";
+          const lang = (pre.getAttribute("data-code-lang") || "code").toLowerCase();
+          const title = pre.getAttribute("data-code-title") || "";
+          const wrap = document.createElement("div");
+          wrap.className = "cs-code-block";
+          const head = document.createElement("div");
+          head.className = "cs-code-head";
+          const left = document.createElement("div");
+          left.className = "cs-code-head-left";
+          const badge = document.createElement("span");
+          badge.className = "ed-lang";
+          badge.setAttribute("data-lang", lang);
+          badge.textContent = lang.toUpperCase();
+          left.appendChild(badge);
+          if (title) {
+            const t = document.createElement("span");
+            t.className = "cs-code-title";
+            t.textContent = title;
+            left.appendChild(t);
+          }
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cs-btn cs-btn-sm cs-code-copy";
+          btn.textContent = "복사";
+          btn.addEventListener("click", async () => {
+            try { await navigator.clipboard.writeText(src); btn.textContent = "복사됨 ✓"; setTimeout(() => { btn.textContent = "복사"; }, 1200); } catch (_e) { window.__fdaiReportDiag?.("components", _e); }
+          });
+          head.append(left, btn);
+          const outPre = document.createElement("pre");
+          outPre.className = "cs-code-pre ed-hl";
+          const code = document.createElement("code");
+          const rules = RULES[lang];
+          if (!rules) {
+            code.textContent = src;
+          } else {
+            const frag = document.createDocumentFragment();
+            let pos = 0;
+            while (pos < src.length) {
+              let hit = false;
+              for (const [re, kind] of rules) {
+                re.lastIndex = pos;
+                const m = re.exec(src);
+                if (m && m[0]) {
+                  if (kind) {
+                    const sp = document.createElement("span");
+                    sp.className = "hl-" + kind;
+                    sp.textContent = m[0];
+                    frag.appendChild(sp);
+                  } else {
+                    frag.appendChild(document.createTextNode(m[0]));
+                  }
+                  pos += m[0].length;
+                  hit = true;
+                  break;
+                }
+              }
+              if (!hit) { frag.appendChild(document.createTextNode(src[pos])); pos += 1; }
+            }
+            code.appendChild(frag);
+          }
+          outPre.appendChild(code);
+          wrap.append(head, outPre);
+          pre.replaceWith(wrap);
+        });
+      })();
+    })();
+    /* @include: components/webgl-visuals.js */
+  </script>
+</body>
+</html>

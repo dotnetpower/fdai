@@ -82,6 +82,12 @@
           auditState.cat = "all";
           changed = true;
         }
+        var collapseParam = (sp.get("collapse") || "").trim();
+        var nextCollapse = collapseParam !== "0" && collapseParam.toLowerCase() !== "false";
+        if (auditState.collapseRepeats !== nextCollapse) {
+          auditState.collapseRepeats = nextCollapse;
+          changed = true;
+        }
         if (modeParam) {
           var mLow = modeParam.toLowerCase();
           var mappedMode = mLow === "shadow" ? "감시 전용"
@@ -597,17 +603,27 @@
       if (panelId === "audit") {
         var seqNum = Number(value.replace(/^#/, ""));
         var isNumericSeq = Number.isFinite(seqNum) && seqNum > 0;
+        var isResourceRefValue = !isNumericSeq && (/^scope-/i.test(value) || value.indexOf("/") !== -1);
+        var shortResName = isResourceRefValue
+          ? (value.split("/").filter(function (seg) { return !!seg.trim(); }).pop() || value)
+          : value;
+        var vl = value.toLowerCase();
+        var shortLow = shortResName.toLowerCase();
         var existing = isNumericSeq
           ? AUDIT_RECORDS.find(function (r) { return r.seq === seqNum; })
           : AUDIT_RECORDS.find(function (r) {
-              var vl = value.toLowerCase();
-              return String(r.corr || "").toLowerCase() === vl || String(r.entryHash || "").toLowerCase() === vl;
+              if (String(r.corr || "").toLowerCase() === vl || String(r.entryHash || "").toLowerCase() === vl) return true;
+              if (!isResourceRefValue) return false;
+              var tRef = String(r.targetRef || "").toLowerCase();
+              var tRaw = String(r.target || "").toLowerCase();
+              var tLbl = String(r.targetLabel || "").toLowerCase();
+              return tRef === vl || tRaw === vl || tRaw === shortLow || tLbl === shortLow || tRef.indexOf(shortLow) !== -1;
             });
         if (existing) {
           var visibleAudit = filteredAuditRecords();
           var relaxedAudit = false;
           if (!visibleAudit.some(function (r) { return r.seq === existing.seq; })) {
-            auditState.q = "";
+            auditState.q = isResourceRefValue ? shortResName : "";
             auditState.cat = "all";
             auditState.win = "all";
             auditState.agent = "all";
@@ -616,7 +632,7 @@
             auditState.status = "";
             auditState.corr = "";
             var aSet = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
-            aSet("evAuditSearch", "");
+            aSet("evAuditSearch", auditState.q);
             aSet("evAuditWindow", "all");
             aSet("evAuditMode", "all");
             aSet("evAuditAgent", "all");
@@ -624,13 +640,21 @@
             relaxedAudit = true;
           }
           auditState.selectedSeq = existing.seq;
+          if (isNumericSeq) {
+            auditState.collapseRepeats = false;
+          }
           var canAutoOpenAudit = isEvidenceDeepLinkAutoOpenAllowed("audit", rawItem || ("audit:" + existing.seq), opts);
           if (canAutoOpenAudit) {
             setAuditDrawerOpen(true, { autoDeepLink: true, itemId: rawItem || ("audit:" + existing.seq), force: !!opts.force });
             markEvidenceDeepLinkApplied("audit", rawItem || ("audit:" + existing.seq));
           }
           renderAuditList();
-          if (relaxedAudit) {
+          if (isResourceRefValue) {
+            setPanelDeepLinkNotice("audit", {
+              tone: "neutral",
+              text: "대상 리소스(" + shortResName + ")와 연결된 최신 감사 기록(#" + existing.seq + ")을 표시합니다."
+            });
+          } else if (relaxedAudit) {
             setPanelDeepLinkNotice("audit", {
               tone: "neutral",
               text: "요청한 감사 기록(#" + existing.seq + ")을 표시하기 위해 기존 필터 조건을 자동 완화했습니다."
@@ -649,7 +673,9 @@
           deepLinkFallbackTried[dlKey] = true;
           var singleUrl = isNumericSeq
             ? ("/api/v4/evidence/audit?from_seq=" + encodeURIComponent(String(seqNum)) + "&through_seq=" + encodeURIComponent(String(seqNum)) + "&limit=1")
-            : ("/api/v4/evidence/audit?correlation_id=" + encodeURIComponent(value) + "&limit=1");
+            : (isResourceRefValue
+              ? ("/api/v4/evidence/audit?q=" + encodeURIComponent(shortResName) + "&limit=25")
+              : ("/api/v4/evidence/audit?correlation_id=" + encodeURIComponent(value) + "&limit=1"));
           liveFetchJson(singleUrl, "audit-deeplink").then(function (res) {
             if (!isEvidenceLiveMode() || (res && res.aborted)) return;
             var items = res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data && Array.isArray(res.data.data.items)
@@ -658,18 +684,27 @@
             if (items.length === 0) {
               setPanelDeepLinkNotice("audit", {
                 tone: "human",
-                text: "요청한 감사 기록(" + value + ")을 현재 원장 범위에서 찾을 수 없습니다.",
+                text: isResourceRefValue
+                  ? ("대상 리소스(" + shortResName + ")와 연결된 감사 기록을 현재 원장 범위에서 찾을 수 없습니다.")
+                  : ("요청한 감사 기록(" + value + ")을 현재 원장 범위에서 찾을 수 없습니다."),
                 actionLabel: "전체 목록 보기",
                 onAction: function () { clearAndReloadPanel("audit"); }
               });
               return;
             }
-            var mapped = mapLiveAuditItem(items[0]);
+            var mappedList = items.map(mapLiveAuditItem);
+            var mapped = mappedList[0];
             pinnedDeepLinkAuditRecord = mapped;
-            if (!AUDIT_RECORDS.some(function (x) { return x.seq === mapped.seq; })) {
-              AUDIT_RECORDS.unshift(mapped);
-            }
-            if (!filteredAuditRecords().some(function (r) { return r.seq === mapped.seq; })) {
+            mappedList.forEach(function (mItem) {
+              if (!AUDIT_RECORDS.some(function (x) { return x.seq === mItem.seq; })) {
+                AUDIT_RECORDS.unshift(mItem);
+              }
+            });
+            if (isResourceRefValue) {
+              auditState.q = shortResName;
+              var qEl = document.getElementById("evAuditSearch");
+              if (qEl) qEl.value = shortResName;
+            } else if (!filteredAuditRecords().some(function (r) { return r.seq === mapped.seq; })) {
               auditState.q = "";
               auditState.cat = "all";
               auditState.win = "all";
@@ -680,12 +715,20 @@
               auditState.corr = "";
             }
             auditState.selectedSeq = mapped.seq;
+            if (isNumericSeq) {
+              auditState.collapseRepeats = false;
+            }
             var fetchedAuditKey = rawItem || ("audit:" + mapped.seq);
             if (isEvidenceDeepLinkAutoOpenAllowed("audit", fetchedAuditKey, opts)) {
               setAuditDrawerOpen(true, { autoDeepLink: true, itemId: fetchedAuditKey, force: !!opts.force });
               markEvidenceDeepLinkApplied("audit", fetchedAuditKey);
             }
-            setPanelDeepLinkNotice("audit", null);
+            setPanelDeepLinkNotice("audit", isResourceRefValue ? {
+              tone: "neutral",
+              text: "대상 리소스(" + shortResName + ")와 연결된 감사 기록 " + mappedList.length + "건을 조회했습니다.",
+              actionLabel: "전체 목록 보기",
+              onAction: function () { clearAndReloadPanel("audit"); }
+            } : null);
             renderAuditList();
             lastAppliedDeepLinkKey = dlKey;
             var insertedRow = document.querySelector('#evAuditTbody tr[data-audit-seq="' + mapped.seq + '"]');
@@ -694,7 +737,7 @@
         } else if (!isEvidenceLiveMode()) {
           setPanelDeepLinkNotice("audit", {
             tone: "human",
-            text: "요청한 감사 기록(" + value + ")을 Sample 표본 목록에서 찾을 수 없습니다.",
+            text: "요청한 감사 기록(" + (isResourceRefValue ? shortResName : value) + ")을 Sample 표본 목록에서 찾을 수 없습니다.",
             actionLabel: "기본 목록 보기",
             onAction: function () { clearAndReloadPanel("audit"); }
           });
@@ -1449,69 +1492,185 @@
       }
     }
 
-    function buildEvidenceChatContextPrompt() {
+    function buildEvidenceChatContext() {
       var panel = activeEvidencePanelId();
       if (panel === "audit") {
         var rec = AUDIT_RECORDS.find(function (r) { return r.seq === auditState.selectedSeq; }) || AUDIT_RECORDS[0];
         if (rec) {
-          return "감사 기록 #" + rec.seq + " (" + rec.title + " · 대상: " + (rec.targetLabel || rec.target || "미지정") + " · 주체: " + rec.actor + " · 상태: " + rec.status + ")의 발생 배경과 후속 확인 사항을 요약해 줘.";
+          var recTime = rec.time ? safeFormatTimezone(rec.time, "full") : "시각 미측정";
+          var recTarget = rec.targetLabel || rec.target || "미지정";
+          return {
+            prompt: "감사 기록 #" + rec.seq + " (" + rec.title + " · 대상: " + recTarget + " · 주체: " + rec.actor + " · 권한: " + rec.mode + " · 상태: " + rec.status + " · 시각: " + recTime + (rec.corr ? (" · 추적 ID: " + rec.corr) : "") + ")의 실측 원장 근거, 발생 배경, 권장 후속 조치를 요약해 줘.",
+            focusContext: {
+              source_domain: "evidence",
+              source_panel: "audit",
+              entity_kind: "audit_record",
+              entity_id: "audit:" + rec.seq,
+              display_title: rec.title,
+              raw_reason: rec.summaryNote || rec.status || ""
+            }
+          };
         }
-        return "현재 운영 이력의 최근 운영 이벤트와 무결성 상태를 요약해 줘.";
+        return {
+          prompt: "현재 운영 이력의 최근 운영 이벤트와 무결성 상태를 요약해 줘.",
+          focusContext: { source_domain: "evidence", source_panel: "audit", entity_kind: "audit_record", entity_id: "", display_title: "감사 로그", raw_reason: "" }
+        };
       }
       if (panel === "trace") {
         var tr = TRACES[traceState.id] || TRACES[Object.keys(TRACES)[0]];
         var sp = tr && tr.spans ? (tr.spans[traceState.spanIdx] || tr.spans[0]) : null;
         if (tr && sp) {
-          return "실행 추적 '" + tr.title + "'의 '" + sp.name + "' 단계(" + sp.actor + " · " + sp.status + ")가 왜 이렇게 처리됐는지 판단 근거를 설명해 줘.";
+          var spDur = typeof sp.durationMs === "number" ? safeFormatDurationMs(sp.durationMs) : (sp.latencyLabel || sp.offset || "");
+          var spWhen = (sp.recordedAt || sp.startedAt) ? safeFormatTimezone(sp.recordedAt || sp.startedAt, "full") : "";
+          return {
+            prompt: "실행 추적 '" + tr.title + "' (추적 ID: " + (traceState.id || tr.corr || "-") + " · 대상: " + hzClean(hzResourceType(tr.target || "미지정")) + ")의 '" + sp.name + "' 단계(" + sp.actor + " · " + sp.status + (spDur ? (" · " + spDur) : "") + (spWhen ? (" · " + spWhen) : "") + ")가 왜 이렇게 처리됐는지 실측 판단 근거와 권장 확인 사항을 설명해 줘.",
+            focusContext: {
+              source_domain: "evidence",
+              source_panel: "trace",
+              entity_kind: "execution_trace",
+              entity_id: traceState.id ? ("trace:" + traceState.id) : "",
+              display_title: tr.title + " · " + sp.name,
+              raw_reason: sp.body || sp.status || ""
+            }
+          };
         }
-        return "현재 실행 추적 사건의 단계별 흐름과 병목 구간을 설명해 줘.";
+        return {
+          prompt: "현재 실행 추적 사건의 단계별 흐름과 병목 구간을 설명해 줘.",
+          focusContext: { source_domain: "evidence", source_panel: "trace", entity_kind: "execution_trace", entity_id: "", display_title: "실행 추적", raw_reason: "" }
+        };
       }
       if (panel === "rca") {
         var rc = RCA_CASES[rcaState.caseId] || RCA_CASES[Object.keys(RCA_CASES)[0]];
+        var hypList = rc && Array.isArray(rc.competingHypotheses) ? rc.competingHypotheses : [];
+        var selHyp = (typeof rcaState.selectedHypIdx === "number" && hypList[rcaState.selectedHypIdx]) ? hypList[rcaState.selectedHypIdx] : null;
         var rn = rc && rc.nodes ? (rc.nodes.find(function (n) { return n.id === rcaState.selectedId; }) || rc.nodes[0]) : null;
-        if (rc && rn) {
-          return "원인 분석 '" + rc.title + "'에서 '" + rn.title + "'(" + rn.role + ")의 핵심 근거와 권장 대응 순서를 정리해 줘.";
+        var brTarget = (rc && rc.blastRadius && rc.blastRadius.targetLabel) ? rc.blastRadius.targetLabel : (rn ? rn.title : "미지정");
+        if (rc && selHyp) {
+          var hypLbl = selHyp.verdictLabel || selHyp.verdict_label || selHyp.verdict || "보류";
+          return {
+            prompt: "원인 분석 '" + rc.title + "' (사건 ID: " + (rcaState.caseId || "-") + " · 대상: " + brTarget + ")에서 선택된 가설 #" + (rcaState.selectedHypIdx + 1) + " '" + (selHyp.title || "-") + "' (판정: " + hypLbl + ")의 지지 근거와 결여·반증 사유, 권장 추가 관측 순서를 정리해 줘.",
+            focusContext: {
+              source_domain: "evidence",
+              source_panel: "rca",
+              entity_kind: "rca_hypothesis",
+              entity_id: "rca:" + (rcaState.caseId || "") + ":hyp:" + rcaState.selectedHypIdx,
+              display_title: selHyp.title || rc.title,
+              raw_reason: selHyp.missingOrRefuting || selHyp.supporting || ""
+            }
+          };
         }
-        return "현재 원인 분석(RCA) 사건의 검증된 원인과 보류 가설 차이를 설명해 줘.";
+        if (rc && rn) {
+          var rcWhen = rc.openedAt ? safeFormatTimezone(rc.openedAt, "full") : "";
+          return {
+            prompt: "원인 분석 '" + rc.title + "' (사건 ID: " + (rcaState.caseId || "-") + " · 대상: " + brTarget + (rcWhen ? (" · 시각: " + rcWhen) : "") + ")에서 '" + rn.title + "'(" + rn.role + ")의 실측 인과 근거와 권장 대응 순서를 정리해 줘.",
+            focusContext: {
+              source_domain: "evidence",
+              source_panel: "rca",
+              entity_kind: "rca_case",
+              entity_id: rcaState.caseId ? ("rca:" + rcaState.caseId) : "",
+              display_title: rc.title,
+              raw_reason: rn.detail || rc.sub || ""
+            }
+          };
+        }
+        return {
+          prompt: "현재 원인 분석(RCA) 사건의 검증된 원인과 보류 가설 차이를 설명해 줘.",
+          focusContext: { source_domain: "evidence", source_panel: "rca", entity_kind: "rca_case", entity_id: "", display_title: "원인 분석(RCA)", raw_reason: "" }
+        };
       }
       if (panel === "browser-evidence") {
         var art = ARTIFACTS.find(function (a) { return a.id === beState.selectedId; }) || ARTIFACTS[0];
         if (art) {
-          return "웹 수집 기록 '" + art.host + "' (" + art.status + " · 정책 " + art.policy + ")의 보안 검증 결과와 주의할 점을 알려 줘.";
+          var artTime = art.capturedAt ? safeFormatTimezone(art.capturedAt, "full") : "";
+          return {
+            prompt: "웹 수집 기록 '" + art.host + "' (ID: " + art.id + " · 상태: " + art.status + " · 정책: " + art.policy + (artTime ? (" · 수집 시각: " + artTime) : "") + ")의 보안 검증 결과와 주의할 점을 알려 줘.",
+            focusContext: {
+              source_domain: "evidence",
+              source_panel: "browser-evidence",
+              entity_kind: "browser_artifact",
+              entity_id: "artifact:" + art.id,
+              display_title: art.host,
+              raw_reason: art.status || ""
+            }
+          };
         }
-        return "격리 브라우저 웹 수집 보관소의 현재 보안 경계 및 3종 지문 검증 상태를 요약해 줘.";
+        return {
+          prompt: "격리 브라우저 웹 수집 보관소의 현재 보안 경계 및 3종 지문 검증 상태를 요약해 줘.",
+          focusContext: { source_domain: "evidence", source_panel: "browser-evidence", entity_kind: "browser_artifact", entity_id: "", display_title: "웹 수집 기록", raw_reason: "" }
+        };
       }
       if (panel === "conversation-search") {
         var cv = CONVERSATIONS.find(function (c) { return c.id === convState.selectedId; }) || CONVERSATIONS[0];
         if (cv) {
-          return "대화 기록 '" + cv.title + "' (" + cv.channel + " · " + cv.status + ")과 연결된 운영 근거를 요약해 줘.";
+          var cvTime = cv.time ? safeFormatTimezone(cv.time, "full") : "";
+          return {
+            prompt: "대화 기록 '" + cv.title + "' (세션 ID: " + cv.id + " · 채널: " + cv.channel + " · 상태: " + cv.status + (cvTime ? (" · 시각: " + cvTime) : "") + ")과 연결된 운영 근거 및 후속 확인 사항을 요약해 줘.",
+            focusContext: {
+              source_domain: "evidence",
+              source_panel: "conversation-search",
+              entity_kind: "conversation_record",
+              entity_id: "conv:" + cv.id,
+              display_title: cv.title,
+              raw_reason: cv.status || ""
+            }
+          };
         }
-        return "최근 운영자-에이전트 대화 전달 이력 요약과 주요 근거를 알려 줘.";
+        return {
+          prompt: "최근 운영자-에이전트 대화 전달 이력 요약과 주요 근거를 알려 줘.",
+          focusContext: { source_domain: "evidence", source_panel: "conversation-search", entity_kind: "conversation_record", entity_id: "", display_title: "대화 이력 검색", raw_reason: "" }
+        };
       }
       if (panel === "reports") {
         var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
         if (rep) {
-          return "운영 보고서 '" + rep.title + "' (" + windowLabelKo(repState.win) + " · " + hzShortSub(repState.scope) + ")의 핵심 리스크와 우선 조치 3가지를 요약해 줘.";
+          return {
+            prompt: "운영 보고서 '" + rep.title + "' (" + windowLabelKo(repState.win) + " · 범위: " + hzShortSub(repState.scope) + ")의 실측 근거 기반 핵심 리스크와 우선 조치 3가지를 요약해 줘.",
+            focusContext: {
+              source_domain: "evidence",
+              source_panel: "reports",
+              entity_kind: "operations_report",
+              entity_id: "report:" + rep.id,
+              display_title: rep.title,
+              raw_reason: rep.sub || ""
+            }
+          };
         }
       }
-      return "감사 · 이력 화면의 현재 주요 운영 이벤트와 주의가 필요한 항목을 요약해 줘.";
+      return {
+        prompt: "감사 · 이력 화면의 현재 주요 운영 이벤트와 주의가 필요한 항목을 요약해 줘.",
+        focusContext: { source_domain: "evidence", source_panel: panel, entity_kind: "evidence", entity_id: "", display_title: "감사 · 이력", raw_reason: "" }
+      };
+    }
+
+    function buildEvidenceChatContextPrompt() {
+      return buildEvidenceChatContext().prompt;
     }
 
     var _injectingChatCtx = false;
-    function injectEvidenceChatContext(clickedBtn) {
+    function injectEvidenceChatContext(clickedBtn, clickEvent) {
       if (_injectingChatCtx) return;
       _injectingChatCtx = true;
-      var promptText = evTr(buildEvidenceChatContextPrompt());
+      if (clickEvent) {
+        try {
+          clickEvent.preventDefault();
+          clickEvent.stopPropagation();
+        } catch (_e) {}
+      }
+      if (auditState && auditState.drawerOpen) {
+        setAuditDrawerOpen(false);
+      }
+      var ctx = buildEvidenceChatContext();
+      var promptText = evTr(ctx.prompt);
       if (typeof window.fdaiOpenChatWithPrompt === "function") {
         try {
-          window.fdaiOpenChatWithPrompt(promptText);
+          window.fdaiOpenChatWithPrompt(promptText, { focusContext: ctx.focusContext });
         } finally {
           _injectingChatCtx = false;
         }
         if (clickedBtn && clickedBtn.classList && clickedBtn.classList.contains("cs-btn")) {
           flashButtonFeedback(clickedBtn, "채팅 연결됨 ✓", 1400);
         }
-        showToast("현재 선택 항목 컨텍스트를 AI 채팅 입력창에 채웠습니다.");
+        showToast("현재 선택 항목 실측 컨텍스트를 AI 채팅 입력창에 채웠습니다.");
         return;
       }
       var sidebar = document.getElementById("fdaiChatSidebar");
@@ -1528,7 +1687,7 @@
         input.value = promptText;
         input.dispatchEvent(new Event("input", { bubbles: true }));
         try { input.focus(); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
-        showToast("현재 선택 항목 컨텍스트를 AI 채팅 입력창에 채웠습니다.");
+        showToast("현재 선택 항목 실측 컨텍스트를 AI 채팅 입력창에 채웠습니다.");
       }, 60);
     }
 
@@ -1702,11 +1861,14 @@
       }
       document.addEventListener("click", function (e) {
         if (!e.target || !e.target.closest) return;
-        var chatTriggerBtn = e.target.closest("[data-open-chat-context]");
+        var chatTriggerBtn = e.target.closest("section.panel-view [data-open-chat-context]");
         if (chatTriggerBtn) {
-          injectEvidenceChatContext(chatTriggerBtn);
+          injectEvidenceChatContext(chatTriggerBtn, e);
           return;
         }
+      }, true);
+      document.addEventListener("click", function (e) {
+        if (!e.target || !e.target.closest) return;
         if (e.target.closest("[data-data-mode]")) {
           lastObservedPanel = null;
           lastPulseTick = -1;

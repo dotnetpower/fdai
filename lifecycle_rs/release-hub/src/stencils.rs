@@ -75,7 +75,7 @@ struct PanelSpec {
 const PANELS: &[PanelSpec] = &[
     // 1. Overview (전체 현황 — 7 panels)
     PanelSpec { id: "dashboard", path: "/overview/dashboard", group: "overview", label: "Dashboard", label_ko: "대시보드", locked: true, workloads: &[], loops: &[], addons: &[], features: &["F01.1", "F02.1", "F03.1"] },
-    PanelSpec { id: "dashboard-v2", path: "/overview/dashboard-v2", group: "overview", label: "Resource overview", label_ko: "리소스 현황", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1", "F03.1"] },
+    PanelSpec { id: "resources", path: "/overview/resources", group: "overview", label: "Resource overview", label_ko: "리소스 현황", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1", "F03.1"] },
     PanelSpec { id: "operating-outcomes", path: "/overview/operating-outcomes", group: "overview", label: "Operating outcomes", label_ko: "운영 성과", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.2"] },
     PanelSpec { id: "control-assurance", path: "/overview/control-assurance", group: "overview", label: "Control assurance", label_ko: "안전 통제 현황", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.2", "F12.1"] },
     PanelSpec { id: "verticals", path: "/overview/verticals", group: "overview", label: "Vertical outcomes", label_ko: "영역별 성과", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.2"] },
@@ -400,7 +400,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
         "agent-activity", "agents", "alert-quality", "architecture", "audit",
         "automation-blueprints", "background-tasks", "blast-radius", "capabilities",
         "command-deck-chat", "configuration-baselines", "control-assurance",
-        "conversation-search", "dashboard", "dashboard-v2",
+        "conversation-search", "dashboard", "resources",
         "detection-readiness", "handover", "hil-queue", "incidents", "live",
         "operating-outcomes", "ontology", "pantheon", "processes", "promotion-gates",
         "rca", "reports", "rules", "scheduler-runs",
@@ -876,9 +876,28 @@ mod tests {
             ("labs", "console_rs/src/domains/labs.rs"),
             ("settings", "console_rs/src/domains/settings.rs"),
         ];
+        let read_domain_src = |rel_path: &str| -> String {
+            let single = root.join(rel_path);
+            if single.is_file() {
+                return fs::read_to_string(&single).expect(rel_path);
+            }
+            let dir = single.with_extension("");
+            let mut files: Vec<_> = fs::read_dir(&dir)
+                .unwrap_or_else(|e| panic!("{rel_path} (or dir {}): {e}", dir.display()))
+                .filter_map(|e| e.ok().map(|x| x.path()))
+                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("rs"))
+                .collect();
+            files.sort();
+            let mut combined = String::new();
+            for p in files {
+                combined.push_str(&fs::read_to_string(&p).expect("domain submodule"));
+                combined.push('\n');
+            }
+            combined
+        };
         let mut expected_pairs: Vec<(&str, String)> = Vec::new();
         for (group, rel_path) in domain_files {
-            let src = fs::read_to_string(root.join(rel_path)).expect(rel_path);
+            let src = read_domain_src(rel_path);
             for pid in extract_rust_panels_const(&src) {
                 expected_pairs.push((group, pid));
             }
@@ -889,8 +908,22 @@ mod tests {
             .collect();
         assert_eq!(actual_pairs, expected_pairs, "Release Hub PANELS must match Console v4 8 domains / 66 panels");
 
-        let shell_js = fs::read_to_string(root.join("console_rs/assets/js/fdai-console-shell.js"))
+        let shell_js_raw = fs::read_to_string(root.join("console_rs/assets/js/fdai-console-shell.js"))
             .expect("fdai-console-shell.js");
+        let mut shell_js = String::new();
+        for line in shell_js_raw.lines() {
+            let tr = line.trim();
+            if let Some(rest) = tr.strip_prefix("/* @include:") {
+                if let Some(inc) = rest.strip_suffix("*/") {
+                    let inc_path = root.join("console_rs/assets").join(inc.trim());
+                    shell_js.push_str(&fs::read_to_string(&inc_path).expect("shell include"));
+                    shell_js.push('\n');
+                    continue;
+                }
+            }
+            shell_js.push_str(line);
+            shell_js.push('\n');
+        }
         let mut shell_labels = extract_shell_js_labels(&shell_js);
         // Subtab-only panels (not duplicated in left explorer) declare their canonical Korean title in domain templates
         for tpl_rel in [

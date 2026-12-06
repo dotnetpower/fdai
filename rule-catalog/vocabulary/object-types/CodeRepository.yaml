@@ -1,0 +1,38 @@
+schema_version: 1.0.0
+name: CodeRepository
+version: 1.0.0
+key: id
+description: Registered source code repository tracked for deterministic security analysis and cloud workload provenance.
+properties:
+  id:
+    type: string
+    required: true
+    description: Canonical repository identifier.
+  display_name:
+    type: string
+    required: true
+    description: Human-readable repository name.
+  scm_provider:
+    type: string
+    required: true
+    description: Source control provider slug (github, gitlab, azure_devops, local).
+  default_branch:
+    type: string
+    required: true
+    description: Default branch name.
+  exposure_tier:
+    type: string
+    required: true
+    description: Runtime exposure classification (internet_exposed, waf_protected, internal, not_deployed).
+  last_commit_sha:
+    type: string
+    required: false
+    description: Exact Git commit SHA of the most recent analyzed revision.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: object-type:CodeRepository@1.0.0
+  content_hash: sha256:9c8f1120a5d902e235c0b6f3b0b6e8308d4214b3c0b9a6f924f50ef3e6e4c101
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+authority_class: projection_owned
+freshness_max_age_seconds: 900

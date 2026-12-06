@@ -17,25 +17,24 @@
       </div>
     </div>
     <div class="ov-ctrl-group">
-      <div class="search-wrap" style="min-width:156px;max-width:210px">
+      <div class="search-wrap" style="flex:0 1 210px;min-width:160px;max-width:220px">
         <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
         <input type="search" class="cs-input search-input" id="ovOutcomeRuleSearch" maxlength="200" placeholder="규칙명 · 리소스 검색..." aria-label="운영 성과 규칙명 또는 리소스 검색" autocomplete="off" spellcheck="false">
         <button type="button" class="search-clear" id="ovOutSearchClear" aria-label="운영 성과 검색어 지우기" hidden>×</button>
       </div>
       <button type="button" class="ov-active-filter-chip" id="ovOutResetFilterBtn" hidden data-ut-title="운영 성과 필터 초기화" data-ut-body="영역 필터와 검색어만 기본값으로 되돌립니다.">필터 초기화 ×</button>
       <span class="cs-badge tone-live" id="ovOutPeriodCompareBadge"><span class="cs-dot"></span>30일 기준 · 노이즈 억제 유지</span>
-      <button type="button" class="cs-btn cs-btn-sm" id="ovOutChecklistBtn" aria-label="목표 미달 지표 체크리스트 등록" data-ut-title="목표 미달 지표 체크리스트 등록" data-ut-body="현재 기간의 목표 미달·위반 지표를 운영 대응 체크리스트에 등록합니다.">체크리스트 등록</button>
-      <button type="button" class="cs-btn cs-btn-sm" id="ovOutHandoverSnapBtn" aria-label="운영 성과 핸드오버 스냅샷 저장" data-ut-title="핸드오버 · 메모 스냅샷 연계" data-ut-body="현재 기간 운영 성과 핵심 지표를 운영자 메모장과 교대 핸드오버 스냅샷에 추가합니다.">핸드오버 스냅샷</button>
-      <button type="button" class="cs-btn cs-btn-sm" id="ovOutPrintBtn" aria-label="운영 성과 화면 인쇄" data-ut-title="운영 성과 인쇄" data-ut-body="현재 기간 및 영역 필터 기준 운영 성과 화면을 인쇄하거나 PDF로 저장합니다.">인쇄</button>
-      <button type="button" class="cs-btn cs-btn-sm" id="ovOutCopyMdBtn" aria-label="운영 성과 마크다운 요약 복사" data-ut-title="운영 성과 마크다운 요약 복사" data-ut-body="핵심 성과 지표(탐지·핵심 알림·정밀도·자율 해결)를 보고용 마크다운 요약으로 복사합니다.">마크다운 복사</button>
-      <button type="button" class="cs-btn cs-btn-sm" id="ovOutCopyJsonBtn" aria-label="운영 성과 스냅샷 JSON 복사" data-ut-title="운영 성과 스냅샷 JSON 복사" data-ut-body="현재 기간 및 영역 필터 기준 운영 성과 요약을 마스킹된 JSON으로 복사합니다.">스냅샷 복사</button>
-      <span id="ovOutcomeEvidenceMeta" style="white-space:nowrap">표본 <strong>1,280건</strong> · 실측 운영 원장</span>
+      <span id="ovOutcomeEvidenceMeta">표본 <strong>1,280건</strong> · 실측 운영 원장</span>
       <div class="cs-action-menu">
-        <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn aria-haspopup="menu" aria-expanded="false" data-ut-title="운영 성과 추가 작업 (조회 전용)" data-ut-body="CSV 내보내기와 운영 이력·운영 규칙 화면 이동 메뉴를 엽니다.">더보기 ▾</button>
+        <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn data-action-surface="menu" aria-haspopup="menu" aria-expanded="false" data-ut-title="운영 성과 추가 작업 (조회 전용)" data-ut-body="체크리스트 등록, 인쇄, 요약 복사, CSV 내보내기 및 운영 이력·규칙 이동 메뉴를 엽니다.">더보기</button>
         <div class="cs-action-menu-pop" role="menu" hidden>
-          <button type="button" class="cs-action-menu-item" role="menuitem" data-csv-table="#ovOutcomeRuleTable" data-csv-name="fdai-operating-outcomes.csv" data-ut-title="규칙 성과 CSV 다운로드" data-ut-body="현재 기간·필터 기준 규칙 성과 표를 CSV 파일로 내려받습니다.">규칙 성과 CSV 내보내기</button>
-          <a class="cs-action-menu-item" role="menuitem" href="/evidence/audit" style="text-decoration:none">운영 이력 열기 →</a>
-          <a class="cs-action-menu-item" role="menuitem" href="/governance/rules" style="text-decoration:none">운영 규칙 설정 →</a>
+          <button type="button" class="cs-action-menu-item" role="menuitem" id="ovOutChecklistBtn" aria-label="목표 미달 지표 체크리스트 등록" data-ut-title="목표 미달 지표 체크리스트 등록" data-ut-body="현재 기간의 목표 미달·위반 지표를 운영 대응 체크리스트에 등록합니다.">체크리스트 등록</button>
+          <button type="button" class="cs-action-menu-item" role="menuitem" id="ovOutPrintBtn" aria-label="운영 성과 화면 인쇄" data-ut-title="운영 성과 인쇄" data-ut-body="현재 기간 및 영역 필터 기준 운영 성과 화면을 인쇄하거나 PDF로 저장합니다.">인쇄</button>
+          <button type="button" class="cs-action-menu-item" role="menuitem" id="ovOutCopyMdBtn" data-action-surface="copy" aria-label="운영 성과 마크다운 요약 복사" data-ut-title="운영 성과 마크다운 요약 복사" data-ut-body="핵심 성과 지표(탐지·핵심 알림·정밀도·자율 해결)를 보고용 마크다운 요약으로 복사합니다.">마크다운 복사</button>
+          <button type="button" class="cs-action-menu-item" role="menuitem" id="ovOutCopyJsonBtn" data-action-surface="copy" aria-label="운영 성과 스냅샷 JSON 복사" data-ut-title="운영 성과 스냅샷 JSON 복사" data-ut-body="현재 기간 및 영역 필터 기준 운영 성과 요약을 마스킹된 JSON으로 복사합니다.">스냅샷 복사</button>
+          <button type="button" class="cs-action-menu-item" role="menuitem" data-action-surface="download" data-csv-table="#ovOutcomeRuleTable" data-csv-name="fdai-operating-outcomes.csv" data-ut-title="규칙 성과 CSV 다운로드" data-ut-body="현재 기간·필터 기준 규칙 성과 표를 CSV 파일로 내려받습니다.">규칙 성과 CSV 내보내기</button>
+          <a class="cs-action-menu-item" role="menuitem" data-action-surface="navigate" href="/evidence/audit" style="text-decoration:none">운영 이력 열기</a>
+          <a class="cs-action-menu-item" role="menuitem" data-action-surface="navigate" href="/governance/rules" style="text-decoration:none">운영 규칙 설정</a>
         </div>
       </div>
     </div>
@@ -49,7 +48,7 @@
     <p class="cs-empty-state-desc">미측정 항목은 0으로 대체하지 않습니다. 기간·영역 필터를 초기화하거나 다시 조회해 주세요.</p>
     <div class="cs-empty-state-actions">
       <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-ov-rehydrate="operating-outcomes">다시 조회</button>
-      <a class="cs-btn cs-btn-sm" href="/evidence/audit">운영 이력 보기 →</a>
+      <a class="cs-btn cs-btn-sm" href="/evidence/audit" data-action-surface="navigate">운영 이력 보기</a>
     </div>
   </div>
 
@@ -66,12 +65,12 @@
       <div class="kpi-foot"><span id="ovOutKpiAlertSplit">긴급 4 · 승인 요청 9 · 주의 6</span></div>
     </button>
     <button type="button" class="kpi-card" id="ovOutKpiPrecCard" data-drawer-item-id="outcome:precision" data-drawer-title="핵심 알림 정밀도 (유효 대응률)" data-drawer-meta="운영 성과 · 알림 품질 검증" data-drawer-facts="유효 대응|18 / 19건 (94.7%);오탐|1건;평균 확인 시간|3분 12초;중복 억제|167건" data-drawer-body="사람에게 전송한 핵심 알림 중 실제 확인·승인·조치로 이어진 유효 비율입니다." data-drawer-href="/operations/alert-quality" data-drawer-href-label="알림 품질 상세 →">
-      <div class="kpi-head"><span class="kpi-label">3. 핵심 알림 정밀도</span><span class="ov-kpi-meta-tag">유효 대응률</span></div>
+      <div class="kpi-head"><span class="kpi-label" id="ovOutKpiPrecLabel">3. 핵심 알림 정밀도</span><span class="ov-kpi-meta-tag" id="ovOutKpiPrecTag">유효 대응률</span></div>
       <div class="kpi-main"><span class="kpi-val" id="ovOutKpiPrecision">94.7%</span></div>
       <div class="kpi-foot"><span id="ovOutKpiPrecMeta">유효 18 / 19건 · 오탐 1건</span></div>
     </button>
     <button type="button" class="kpi-card" id="ovOutKpiAutoCard" data-drawer-item-id="outcome:autonomous" data-drawer-title="자율 해결 (후속 · 권한 부여 범위)" data-drawer-meta="운영 성과 · 2단계 조치 성과" data-drawer-facts="조치 완료|64건 (승인 후 조치 + 자동 조치);감시 전용(미실행)|122건;안전 정책 위반|0건" data-drawer-body="자율 조치 권한이 부여된 규칙에 한해 실행된 건수입니다. 감시 전용 규칙은 변경 없이 탐지·알림만 수행합니다." data-drawer-href="/governance/promotion-gates" data-drawer-href-label="자동화 적용 심사 열기 →">
-      <div class="kpi-head"><span class="kpi-label">4. 자율 해결 (후속)</span><span class="ov-kpi-meta-tag" id="ovOutKpiAuthState">권한 부여 범위</span></div>
+      <div class="kpi-head"><span class="kpi-label" id="ovOutKpiAutoLabel">4. 자율 해결 (후속)</span><span class="ov-kpi-meta-tag" id="ovOutKpiAuthState">권한 부여 범위</span></div>
       <div class="kpi-main"><span class="kpi-val" id="ovOutKpiAuto">64건</span></div>
       <div class="kpi-foot"><span id="ovOutKpiAutoMeta">감시 전용 122건은 변경 미실행</span></div>
     </button>
@@ -92,7 +91,7 @@
           <div class="toolbar-inline">
             <span class="ov-icon-row" style="font-size:12px;color:var(--cs-text-soft)"><span class="cs-dot" style="background:var(--sig-auto)"></span>규칙 탐지 문제</span>
             <span class="ov-icon-row" style="font-size:12px;color:var(--cs-text-soft)"><span class="cs-dot" style="background:var(--sig-human)"></span>사람 핵심 알림</span>
-            <a class="cs-btn cs-btn-sm" href="/evidence/audit">감사 기록 보기 →</a>
+            <a class="cs-btn cs-btn-sm" href="/evidence/audit" data-action-surface="navigate">감사 기록 보기</a>
           </div>
         </div>
         <div class="chart-box">
@@ -141,7 +140,7 @@
           <span class="cs-badge tone-sre" id="ovOutTopAlertCount">5건</span>
         </div>
         <div class="ov-stack" id="ovOutcomeTopAlerts" style="gap:8px"></div>
-        <a class="insp-action-item" href="/settings/integrations?tab=delivery" style="margin-top:10px"><span>전체 알림 전송 이력 보기</span><span>→</span></a>
+        <a class="insp-action-item" href="/settings/integrations?tab=delivery" data-action-surface="navigate" style="margin-top:10px"><span>전체 알림 전송 이력 보기</span></a>
       </div>
 
       <div class="ov-inspector-card">
@@ -154,9 +153,9 @@
 
       <div class="ov-inspector-card">
         <div class="insp-title">연관 화면 바로가기</div>
-        <a class="insp-action-item" href="/governance/rules"><span>운영 규칙 · 조치 권한 설정</span><span>→</span></a>
-        <a class="insp-action-item" href="/operations/hil-queue"><span>승인 요청 큐 검토하기</span><span>→</span></a>
-        <button type="button" class="insp-action-item" data-open-chat-context data-ut-title="기간별 알림 성과 AI 질문 (조회 전용)" data-ut-body="현재 선택된 기간과 스코프의 알림 정밀도·자율 해결 성과를 AI 채팅으로 질의합니다."><span>AI에게 기간별 알림 성과 질의</span><span>→</span></button>
+        <a class="insp-action-item" href="/governance/rules" data-action-surface="navigate"><span>운영 규칙 · 조치 권한 설정</span></a>
+        <a class="insp-action-item" href="/operations/hil-queue" data-action-surface="navigate"><span>승인 요청 큐 검토하기</span></a>
+        <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat" data-ut-title="기간별 알림 성과 AI 질문 (조회 전용)" data-ut-body="현재 선택된 기간과 스코프의 알림 정밀도·자율 해결 성과를 AI 채팅으로 질의합니다."><span>AI에게 기간별 알림 성과 질의</span></button>
       </div>
     </aside>
   </div>
@@ -174,7 +173,7 @@
             <h3 class="card-title">조치 권한 부여 범위: 도입 전 기준선(Before) 대비 현재(After)</h3>
             <p class="card-desc">자율 조치 또는 승인 후 조치 권한이 활성화된 규칙에 한해 복구 속도와 반복 개입 감소 효과를 측정합니다. 감시 전용 규칙은 변경을 실행하지 않으므로 집계에서 분리합니다.</p>
           </div>
-          <a class="cs-btn cs-btn-sm" href="/governance/promotion-gates">자동화 적용 심사 (승격 검토) →</a>
+          <a class="cs-btn cs-btn-sm" href="/governance/promotion-gates" data-action-surface="navigate">자동화 적용 심사 (승격 검토)</a>
         </div>
         <div class="ov-compare-list">
           <div class="ov-compare-item">
@@ -206,7 +205,7 @@
                   <span>원가 귀속 표본이 아직 연결되지 않아 미측정으로 유지했습니다.</span>
                   <small>비용 귀속 수집기를 연결하면 이벤트당 원가가 자동 집계됩니다.</small>
                 </div>
-                <a class="cs-btn cs-btn-sm" href="/settings/integrations">원가 귀속 설정 →</a>
+                <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-action-surface="navigate">원가 귀속 설정</a>
               </div>
             </div>
           </div>

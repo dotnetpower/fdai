@@ -1,8 +1,8 @@
           <section class="panel-view" data-panel-id="configuration-baselines" data-hub-root="code-security" data-panel-title="설정 기준선" data-panel-summary="구독·리소스 설정 기준선 대비 변경 감지(Drift) 및 Before/After Diff 검토" hidden>
             <div class="ops-inline-bar">
               <div class="seg-group" role="tablist" aria-label="설정 기준 보기 전환" id="baselineModeTabs">
-                <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-bl-view="drift">변경 감지 (Drift · 3)</button>
-                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-bl-view="baseline">활성 기준선 (v2026.11)</button>
+                <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-bl-view="drift">변경 감지 (Drift)</button>
+                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-bl-view="baseline">활성 기준선</button>
                 <button type="button" role="tab" class="seg-btn" aria-selected="false" data-bl-view="review">검토 · 안전 제한</button>
               </div>
               <span class="ops-muted">조회 전용: 기준선 대비 변경 내역만 비교하며 클라우드 설정을 자동 덮어쓰지 않습니다.</span>
@@ -11,15 +11,15 @@
             <section class="ops-facet-3col" aria-label="설정 기준선 변경 목록 및 Diff 인스펙터">
               <aside class="facet-rail wb-col-rail" data-no-float-open="1" aria-label="기준선 상태 필터">
                 <div class="tree-group-lbl">판정별 필터</div>
-                <button type="button" class="tree-node-btn is-active" data-bl-filter="all" data-no-float-open="1"><span>전체 리소스</span><span class="tab-count">4</span></button>
-                <button type="button" class="tree-node-btn" data-bl-filter="sec" data-no-float-open="1"><span>기준 이탈 (보안)</span><span class="tab-count">1</span></button>
-                <button type="button" class="tree-node-btn" data-bl-filter="sre" data-no-float-open="1"><span>기준 이탈 (운영)</span><span class="tab-count">2</span></button>
-                <button type="button" class="tree-node-btn" data-bl-filter="live" data-no-float-open="1"><span>기준 일치</span><span class="tab-count">1</span></button>
+                <button type="button" class="tree-node-btn is-active" data-bl-filter="all" data-no-float-open="1"><span>전체 리소스</span><span class="tab-count">-</span></button>
+                <button type="button" class="tree-node-btn" data-bl-filter="sec" data-no-float-open="1"><span>기준 이탈 (보안)</span><span class="tab-count">-</span></button>
+                <button type="button" class="tree-node-btn" data-bl-filter="sre" data-no-float-open="1"><span>기준 이탈 (운영)</span><span class="tab-count">-</span></button>
+                <button type="button" class="tree-node-btn" data-bl-filter="live" data-no-float-open="1"><span>기준 일치</span><span class="tab-count">-</span></button>
                 <div class="insp-card" id="blMetaCard" style="margin-top:auto">
                   <div class="insp-title">기준선 메타</div>
-                  <div class="insp-kv"><span>활성 버전</span><strong class="ops-mono">v2026.11.24</strong></div>
-                  <div class="insp-kv"><span>지식 인용</span><strong>18건 확인됨</strong></div>
-                  <div class="insp-kv"><span>관측 지연</span><strong>410ms</strong></div>
+                  <div class="insp-kv"><span>활성 세대</span><strong class="ops-mono">조회 중...</strong></div>
+                  <div class="insp-kv"><span>준수 / 이탈</span><strong>조회 중...</strong></div>
+                  <div class="insp-kv"><span>최근 평가</span><strong class="ops-mono">조회 중...</strong></div>
                 </div>
               </aside>
 
@@ -37,8 +37,8 @@
                     </div>
                     <span class="cs-badge tone-neutral" id="blActiveFilterSummary" aria-live="polite">필터: 전체</span>
                     <span id="blColPickerHost"></span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="blExportCsvBtn" data-no-float-open="true">CSV 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="blExportJsonlBtn" data-no-float-open="true">JSONL 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="blExportCsvBtn" data-no-float-open="true" data-action-surface="download">CSV 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="blExportJsonlBtn" data-no-float-open="true" data-action-surface="download">JSONL 내보내기</button>
                   </div>
                 </div>
                 <div class="table-wrap">

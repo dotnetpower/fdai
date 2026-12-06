@@ -2,9 +2,17 @@ import { render } from "preact";
 import { App } from "./app";
 import "./styles.css";
 import { initializeAuth, showAuthFailure } from "../../../hub/ui/src/auth";
+import { mountLoginBackdrop } from "./login-backdrop";
 
 const root = document.getElementById("app");
 if (!root) throw new Error("Missing #app root element.");
+// Decorative only: visible solely while the auth gate owns the root, removed once it is not shown.
+const removeLoginBackdrop = mountLoginBackdrop();
 void initializeAuth(root).then((ready) => {
-  if (ready) render(<App />, root);
-}).catch(() => showAuthFailure(root));
+  if (!ready) return;
+  removeLoginBackdrop();
+  render(<App />, root);
+}).catch(() => {
+  removeLoginBackdrop();
+  showAuthFailure(root);
+});

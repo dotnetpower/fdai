@@ -1,0 +1,21 @@
+schema_version: 1.0.0
+name: attack_path_targets_resource
+version: 1.0.0
+from_type: AttackPath
+to_type: Resource
+cardinality: many_to_one
+is_causal: true
+causal_polarity: excitatory
+mechanism_kind: piecewise_saturation
+description: Terminal high-value crown-jewel cloud resource reachable along a multi-hop attack path.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:attack_path_targets_resource@1.0.0
+  content_hash: sha256:f69a15dbe08e4b3bdc6f7b3d5e182d9ebf7148a6e8a6034add019f63b19b4208
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+semantic_traits:
+- causal
+- security
+forward_role: attack_path_targets_resource
+reverse_role: inverse_attack_path_targets_resource

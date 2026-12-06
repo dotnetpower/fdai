@@ -268,12 +268,16 @@
       var corr = item.correlation_id || ("seq-" + seq);
       var rawTitle = item.title_ko || item.human_summary || "";
       var subj = ruleLabel || (targetLabel !== "대상 미지정" ? targetLabel : "운영 정책 이벤트");
+      var isRegoLoopMeasure = String(item.action_kind || "").toLowerCase().indexOf("measurement.control_loop") === 0 &&
+        (String(item.target || "").trim() === "*.rego" || String(item.target || "").trim().slice(-5).toLowerCase() === ".rego");
       var titleNeedsUpgrade = !rawTitle || looksLikeMachineKey(rawTitle) ||
         (localActionMapped && rawTitle.indexOf("운영 감사 이벤트 기록") !== -1) ||
         rawTitle.indexOf("*.rego") === 0 ||
+        isRegoLoopMeasure ||
         (isUnmappedRuleLabel && ruleLabel && rawRuleLabel && rawTitle.indexOf(rawRuleLabel) === 0);
+      var effectiveTitleSubj = isRegoLoopMeasure ? "전체 정책 규칙 (OPA Rego)" : subj;
       var title = hzClean(titleNeedsUpgrade
-        ? (subj + ": " + (remediationLabel || actionLabel))
+        ? (effectiveTitleSubj + ": " + (remediationLabel || actionLabel))
         : rawTitle);
       var rawSummary = item.summary_ko || "";
       var summaryNote = hzClean((!rawSummary || looksLikeMachineKey(rawSummary))
@@ -450,6 +454,7 @@
         kids.push(mk("button", {
           type: "button",
           className: "cs-btn cs-btn-sm cs-btn-accent",
+          "data-action-surface": "none",
           text: evTr("다시 시도"),
           onClick: onRetry
         }));
@@ -483,11 +488,25 @@
         moreBtnStart.textContent = evTr("이전 기록 " + reqLimit + "건 불러오는 중...");
       }
       if (!opts.fromPulse) setPanelBusy("audit", true);
+      function restoreLoadMoreBtn() {
+        var mb = document.getElementById("evAuditLoadMore");
+        if (mb) {
+          mb.removeAttribute("aria-busy");
+          mb.textContent = evTr("이전 기록 " + reqLimit + "건 더 보기");
+          mb.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
+        }
+      }
       liveFetchJson(url, opts.append ? "audit-append" : "audit").then(function (res) {
-        if (mySeq !== auditFetchSeq) return;
+        if (mySeq !== auditFetchSeq) {
+          if (opts.append) restoreLoadMoreBtn();
+          return;
+        }
         setPanelBusy("audit", false);
         auditLiveMeta.loading = false;
-        if ((res && res.aborted) || !isEvidenceLiveMode()) return;
+        if ((res && res.aborted) || !isEvidenceLiveMode()) {
+          if (opts.append) restoreLoadMoreBtn();
+          return;
+        }
         var moreBtn = document.getElementById("evAuditLoadMore");
         if (moreBtn) {
           moreBtn.removeAttribute("aria-busy");
@@ -1527,7 +1546,7 @@
             return {
               area: sc.area || "",
               headline: sc.headline || "-",
-              detail: sc.detail || "",
+              detail: (window.fdaiIsEn && window.fdaiIsEn()) ? (sc.detail || sc.detail_ko || "") : (sc.detail_ko || sc.detail || ""),
               scopeLabel: sc.scope_label || sc.scopeLabel || "",
               ratio: typeof sc.ratio === "number" ? sc.ratio : null,
               ratioLabel: sc.ratio_label || sc.ratioLabel || "",
@@ -1608,6 +1627,7 @@
         actions.push(mk("button", {
           type: "button",
           className: "cs-btn cs-btn-sm",
+          "data-action-surface": "none",
           text: notice.actionLabel,
           onClick: notice.onAction
         }));
@@ -1615,6 +1635,7 @@
       actions.push(mk("button", {
         type: "button",
         className: "cs-btn cs-btn-sm",
+        "data-action-surface": "none",
         "aria-label": "안내 배너 닫기",
         text: "닫기",
         onClick: function () { setPanelDeepLinkNotice(panelId, null); }

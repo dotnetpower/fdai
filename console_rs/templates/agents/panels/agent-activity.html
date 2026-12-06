@@ -36,12 +36,12 @@
         <span class="ag-live-chip-text" id="actLivePulseText">실시간 스트림</span>
         <span class="ag-live-chip-meta" id="actLivePulseMeta"></span>
       </span>
-      <button type="button" class="cs-btn cs-btn-sm" id="actManualRefreshBtn" aria-label="에이전트 작업 이력 수동 새로고침" data-ut-title="최신 에이전트 활동 원장 수동 새로고침">새로고침</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="actManualRefreshBtn" data-action-surface="none" aria-label="에이전트 작업 이력 수동 새로고침" data-ut-title="최신 에이전트 활동 원장 수동 새로고침">새로고침</button>
     </div>
     <div class="ag-filter-row delib-top-controls" id="delibTopControls" hidden>
       <span class="cs-badge tone-neutral" id="delibBudgetPill"><span class="cs-dot"></span>토큰 예산 확인 중</span>
-      <button type="button" class="cs-btn cs-btn-sm" id="delibPolicyToggleBtn" aria-expanded="false" aria-controls="delibDrawerPanel">주기 · 예산 설정</button>
-      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibRunToggleBtn" aria-expanded="false" aria-controls="delibDrawerPanel">지금 1회 토론 실행</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="delibPolicyToggleBtn" data-action-surface="sidebar" aria-expanded="false" aria-controls="delibDrawerPanel">주기 · 예산 설정</button>
+      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibRunToggleBtn" data-action-surface="sidebar" aria-expanded="false" aria-controls="delibDrawerPanel">지금 1회 토론 실행</button>
     </div>
   </div>
 
@@ -103,18 +103,18 @@
           <div class="ag-tj-eyebrow" id="actTjEyebrow">
             <span>작업 흐름</span>
             <code id="actTjCorrCode">—</code>
-            <button type="button" class="cs-btn cs-btn-sm" id="actCopyCorrBtn" aria-label="추적 ID 복사" title="추적 ID 클립보드 복사" style="min-height:28px;padding:2px 8px;font-size:12px" hidden>복사</button>
-            <a class="cs-btn cs-btn-sm" id="actTraceDirectLink" href="/evidence/trace" aria-label="실행 추적에서 추적 ID 열기" style="min-height:28px;padding:2px 8px;font-size:12px;text-decoration:none" hidden>추적 열기 →</a>
+            <button type="button" class="cs-btn cs-btn-sm" id="actCopyCorrBtn" data-action-surface="copy" aria-label="추적 ID 복사" title="추적 ID 클립보드 복사" style="min-height:28px;padding:2px 8px;font-size:12px" hidden>복사</button>
+            <a class="cs-btn cs-btn-sm" id="actTraceDirectLink" data-action-surface="navigate" href="/evidence/trace" aria-label="실행 추적에서 추적 ID 열기" style="min-height:28px;padding:2px 8px;font-size:12px;text-decoration:none" hidden>추적 열기</a>
           </div>
           <h3 id="actSwimTitle">실측 활동 이력 확인 중...</h3>
           <p class="ag-tj-hero-sub" id="actSwimSub">좌측 목록에서 작업 묶음을 선택하면 에이전트 협업 경로, 4대 지표, 흐름 맵 및 단계별 입력·출력·판정 근거를 확인할 수 있습니다.</p>
         </div>
         <div class="ag-filter-row">
           <span class="cs-badge tone-neutral" id="actSwimBadge"><span class="cs-dot"></span>미측정</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportCsvBtn" aria-label="작업 흐름 목록 CSV 내보내기">CSV 내보내기</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportJsonlBtn" aria-label="작업 흐름 목록 JSONL 내보내기">JSONL 내보내기</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="actChecklistBtn" aria-label="현재 작업을 운영 체크리스트에 추가">체크리스트 추가</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="actOpenStepDetailBtn">단계 상세 →</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportCsvBtn" data-action-surface="download" aria-label="작업 흐름 목록 CSV 내보내기">CSV 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="actTrajExportJsonlBtn" data-action-surface="download" aria-label="작업 흐름 목록 JSONL 내보내기">JSONL 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="actChecklistBtn" data-action-surface="none" aria-label="현재 작업을 운영 체크리스트에 추가">체크리스트 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="actOpenStepDetailBtn" data-action-surface="sidebar">단계 상세</button>
         </div>
       </header>
       <div class="ag-tj-occurrences" id="actTjOccurrences" hidden></div>
@@ -162,8 +162,8 @@
         <button type="button" class="ag-pill-btn" data-log-lane="audit">실행·감사</button>
         <button type="button" class="ag-pill-btn is-active" id="actIncludeScansBtn" aria-pressed="true">감시 스캔 포함 (ARM/ARG)</button>
         <span id="actLogColPickerSlot" class="ag-col-picker-slot"></span>
-        <button type="button" class="cs-btn cs-btn-sm" id="actExportCsvBtn" aria-label="실시간 작업 로그 CSV 내보내기">CSV 내보내기</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="actLogPauseBtn" aria-pressed="false">스트림 일시정지</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="actExportCsvBtn" data-action-surface="download" aria-label="실시간 작업 로그 CSV 내보내기">CSV 내보내기</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="actLogPauseBtn" data-action-surface="none" aria-pressed="false">스트림 일시정지</button>
       </div>
     </div>
     <div class="table-wrap">
@@ -235,18 +235,24 @@
         <header class="delib-detail-head">
           <div class="delib-detail-head-copy">
             <div class="delib-detail-top-row">
-              <div class="delib-detail-badges" id="delibDetailBadges"></div>
+              <div class="delib-head-title-group">
+                <h3 id="delibDetailTitle">토론 세션을 선택하거나 1회 토론을 실행하세요</h3>
+                <div class="delib-detail-badges" id="delibDetailBadges"></div>
+              </div>
               <div class="delib-head-right-tools">
                 <div class="delib-round-jumps" id="delibRoundJumps" role="group" aria-label="라운드 빠른 이동"></div>
-                <button type="button" class="cs-btn cs-btn-sm" id="delibToggleAllMsgsBtn" aria-pressed="false" aria-label="긴 토론 메시지 전체 펼치기 또는 접기">전체 펼치기</button>
-                <button type="button" class="cs-btn cs-btn-sm" id="delibCopyMdBtn" aria-label="심의 타임라인 마크다운 요약 복사">마크다운 요약 복사</button>
-                <button type="button" class="cs-btn cs-btn-sm" id="delibScratchpadBtn" aria-label="심의 요약을 메모장에 스냅샷 추가">메모장에 스냅샷 추가</button>
-                <button type="button" class="cs-btn cs-btn-sm" id="delibChecklistBtn" aria-label="심의 후속 조치를 운영 체크리스트에 추가">후속 조치 체크리스트 추가</button>
-                <button type="button" class="cs-btn cs-btn-sm" id="delibAllPromptsBtn" aria-controls="delibDrawerPanel">전체 프롬프트</button>
-                <button type="button" class="cs-btn cs-btn-sm" id="delibBriefToggleBtn" aria-expanded="true" aria-controls="delibBriefRail">요약 · 참고 자료</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibToggleAllMsgsBtn" data-action-surface="none" aria-pressed="false" aria-label="긴 토론 메시지 전체 펼치기 또는 접기">전체 펼치기</button>
+                <details class="delib-more-menu" id="delibMoreMenu">
+                  <summary class="cs-btn cs-btn-sm" data-action-surface="menu" aria-label="추가 토론 도구 더보기">⋯ 더보기</summary>
+                  <div class="delib-more-popover" role="menu">
+                    <button type="button" class="cs-btn cs-btn-sm" id="delibBriefToggleBtn" data-action-surface="sidebar" aria-expanded="true" aria-controls="delibBriefRail">요약 · 참고 자료</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="delibAllPromptsBtn" data-action-surface="modal" aria-controls="delibDrawerPanel">전체 프롬프트</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="delibCopyMdBtn" data-action-surface="copy" aria-label="심의 타임라인 마크다운 요약 복사">마크다운 요약 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="delibChecklistBtn" data-action-surface="none" aria-label="심의 후속 조치를 운영 체크리스트에 추가">후속 조치 체크리스트 추가</button>
+                  </div>
+                </details>
               </div>
             </div>
-            <h3 id="delibDetailTitle">토론 세션을 선택하거나 1회 토론을 실행하세요</h3>
             <div class="delib-detail-subrow">
               <p class="card-desc" id="delibDetailMeta">좌측 목록에서 토론을 선택하면 참여 에이전트 대화방, @멘션 교차 확인, Bragi 요약을 확인할 수 있습니다.</p>
               <div class="delib-participants-strip" id="delibParticipantsLine" role="group" aria-label="참여 에이전트 발언 강조 필터"></div>
@@ -268,16 +274,16 @@
 
         <form class="delib-intervene-bar" id="delibInterveneForm" novalidate aria-label="운영자 실시간 토론 참여 및 @멘션 질문">
           <input type="text" class="cs-input delib-intervene-input" id="delibInterveneInput" maxlength="320" placeholder="토론에 직접 참여하거나 @Njord · @Muninn · @Vidar 등으로 특정 에이전트에게 리서치 질문하세요..." aria-label="운영자 토론 참여 메시지">
-          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="delibInterveneBtn">토론 참여 · 전송</button>
+          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="delibInterveneBtn" data-action-surface="chat" data-action-risk="write">토론 참여 · 전송</button>
         </form>
 
         <footer class="delib-room-foot">
           <span class="cs-badge tone-neutral" id="delibReadOnlyChip"><span class="cs-dot"></span>읽기 전용 · 자동 실행 0건</span>
           <div class="delib-foot-actions">
-            <button type="button" class="cs-btn cs-btn-sm" id="delibScrollTopBtn">↑ 처음</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="delibScrollBottomBtn">↓ Bragi 결론</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="delibEscalateBtn" data-ut-title="현재 토론 주제를 상위 모델(Frontier/혼합 교차 검증)로 심화 재토론합니다">⬆ 상위 모델로 심화 재토론</button>
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibAskChatBtn">이 토론 이어 질문</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="delibScrollTopBtn" data-action-surface="none">↑ 처음</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="delibScrollBottomBtn" data-action-surface="none">↓ Bragi 결론</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="delibEscalateBtn" data-action-surface="none" data-action-risk="write" data-ut-title="현재 토론 주제를 상위 모델(Frontier/혼합 교차 검증)로 심화 재토론합니다">⬆ 상위 모델로 심화 재토론</button>
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibAskChatBtn" data-action-surface="chat">이 토론 이어 질문</button>
           </div>
         </footer>
       </article>
@@ -286,7 +292,7 @@
       <section class="surface-card delib-brief-rail" id="delibBriefRail" aria-label="Bragi 요약 및 참고 자료 인스펙터">
         <div class="delib-brief-head">
           <strong>Bragi 요약 · 참고 자료</strong>
-          <button type="button" class="cs-btn cs-btn-sm" id="delibBriefCloseBtn" aria-label="요약 패널 접기">접기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="delibBriefCloseBtn" data-action-surface="none" aria-label="요약 패널 접기">접기</button>
         </div>
         <div class="delib-brief-scroll">
           <div class="delib-brief-block" id="delibSummaryBox" hidden>
@@ -296,7 +302,7 @@
           <div class="delib-brief-block">
             <div class="delib-sec-head">
               <h4 class="delib-subhead">사용 모델 · 토큰 사용량</h4>
-              <button type="button" class="cs-btn cs-btn-sm" id="delibBriefPromptBtn">전체 프롬프트 →</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="delibBriefPromptBtn" data-action-surface="modal">전체 프롬프트</button>
             </div>
             <div class="delib-detail-stats" id="delibDetailStats"></div>
           </div>
@@ -345,7 +351,7 @@
           <div class="delib-prompt-inspector" id="delibPromptInspector" hidden>
             <div class="delib-prompt-toolbar">
               <div class="delib-prompt-meta" id="delibPromptMeta"></div>
-              <button type="button" class="cs-btn cs-btn-sm" id="delibCopyAllPromptsBtn">전체 프롬프트 복사</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="delibCopyAllPromptsBtn" data-action-surface="copy">전체 프롬프트 복사</button>
             </div>
             <div class="delib-prompt-list" id="delibPromptList"></div>
           </div>
@@ -379,8 +385,8 @@
             </div>
             <div class="ag-filter-row">
               <span class="delib-safety-note">읽기 전용 분석만 수행하며 Azure 리소스를 변경하지 않습니다.</span>
-              <button type="button" class="cs-btn cs-btn-sm" id="delibRunCancelBtn">취소</button>
-              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibRunConfirmBtn">확인 · 토론 시작</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="delibRunCancelBtn" data-action-surface="none">취소</button>
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibRunConfirmBtn" data-action-surface="none" data-action-risk="write">확인 · 토론 시작</button>
             </div>
           </div>
 
@@ -462,7 +468,7 @@
                   <h4>3. 실측 기반 토큰 예산 프리셋 (최소 · 권장 · 최대 · 직접 입력)</h4>
                   <p class="delib-help-note" id="delibCalibMeta">4대 토론 주기 실측 결과를 기반으로 부족하지 않으면서 비용을 통제하는 예산을 제시합니다.</p>
                 </div>
-                <button type="button" class="cs-btn cs-btn-sm" id="delibCalibrateBtn">현재 모델로 1회 실측 재산정</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibCalibrateBtn" data-action-surface="none">현재 모델로 1회 실측 재산정</button>
               </div>
               <div class="delib-preset-grid delib-preset-2col" id="delibPresetGrid" role="radiogroup" aria-label="토론 토큰 예산 프리셋">
                 <button type="button" class="delib-preset-card" data-delib-preset="minimum" aria-pressed="false">
@@ -501,7 +507,7 @@
                 </label>
                 <div class="delib-save-actions">
                   <span class="delib-save-status" id="delibPolicyStatus" role="status" aria-live="polite"></span>
-                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibSavePolicyBtn">설정 저장</button>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibSavePolicyBtn" data-action-surface="none" data-action-risk="write">설정 저장</button>
                 </div>
               </div>
               <div class="delib-policy-section delib-escalation-section">

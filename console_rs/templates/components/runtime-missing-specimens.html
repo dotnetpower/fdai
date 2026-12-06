@@ -150,6 +150,46 @@
       <div class="cat-api-chip"><code>window.fdaiV4I18n</code><span>KO / EN 런타임 번역 · 브라우저 설정 연동</span></div>
       <div class="cat-api-chip"><code>window.fdaiChatEngine</code><span>Command Deck 마크다운 · 인용 · 스트리밍 엔진</span></div>
       <div class="cat-api-chip"><code>window.fdaiAdvisor</code><span>어드바이저 · 포스처 필러/안전장치 인라인 허브</span></div>
+      <div class="cat-api-chip"><code>window.fdaiResolveAzureIcon</code><span>공식 Azure SVG 아이콘 전역 SSOT 매핑</span></div>
+      <div class="cat-api-chip"><code>window.fdaiMountResourceAutocomplete</code><span>아이콘 · 매칭 하이라이트 · 키보드 리소스 자동완성</span></div>
+      <div class="cat-api-chip"><code>window.fdaiMountAllResourceAutocompletes</code><span>전 도메인 리소스 검색창 &amp; 헤더 검색 ⌘K 통합 자동완성 SSOT</span></div>
+      <div class="cat-api-chip"><code>window.fdaiEnforceSvgEdgeBehindNode</code><span>전 화면 그래프 연결선 노드 후면 배치 보증</span></div>
+      <div class="cat-api-chip"><code>window.fdaiActionAffordance</code><span>버튼 동작 예고 8종(사이드바·모달·새 탭·다운로드·복사·이동·메뉴·채팅) 공용 SSOT</span></div>
+    </div>
+  </article>
+
+  <!-- 7. Component-First Resource Autocomplete & 3-Tier Sticky Right Inspector Specimen -->
+  <article class="cat-runtime-card is-wide">
+    <div class="cat-runtime-head">
+      <h4>7. 공식 Azure 아이콘 리소스 자동완성 (.cs-ac-menu) &amp; 우측 사이드바 3단 표준 레이아웃</h4>
+      <span class="cat-runtime-src">assets/js/shell/10-tail.js · assets/css/fdai-console-shared.css</span>
+    </div>
+    <p class="cat-webgl-sub">좌측 후보 목록을 덮어쓰지 않는 플로팅 자동완성 팝오버(20x20 공식 Azure 아이콘 · 매칭 하이라이트 · 리소스 그룹 2줄 구분 · 키보드 탐색 · 고속툴팁 연동)와 하단 스티키 푸터(.cs-float-foot)를 갖춘 우측 인스펙터 표준 컴포넌트입니다.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;">
+      <div class="cs-ac-menu" style="position:static;display:block;max-width:none;box-shadow:none;">
+        <div class="cs-ac-head"><span>자동완성 검색 결과 (예시 2건)</span><span>↑↓ 이동 · Enter 선택</span></div>
+        <div class="cs-ac-item is-active" data-ut-tip="aks-fdai-dev-wus3 · AKS 쿠버네티스 클러스터 · rg-fdai-dev-wus3">
+          <img class="cs-ac-icon" src="/azure-icons/kubernetes-services.svg" alt="" width="20" height="20"/>
+          <div class="cs-ac-body">
+            <div class="cs-ac-row1"><span class="cs-ac-name"><mark class="cs-ac-mark">aks</mark>-fdai-dev-wus3</span><span class="cs-ac-type">AKS 클러스터</span></div>
+            <div class="cs-ac-sub">rg-fdai-dev-wus3 · 연결 차수 42</div>
+          </div>
+        </div>
+        <div class="cs-ac-item" data-ut-tip="apim-fdai-dev-wus3 · API 게이트웨이 · rg-fdai-dev-wus3">
+          <img class="cs-ac-icon" src="/azure-icons/api-management-services.svg" alt="" width="20" height="20"/>
+          <div class="cs-ac-body">
+            <div class="cs-ac-row1"><span class="cs-ac-name">apim-fdai-dev-wus3</span><span class="cs-ac-type">API 게이트웨이</span></div>
+            <div class="cs-ac-sub">rg-fdai-dev-wus3 · 연결 차수 19</div>
+          </div>
+        </div>
+      </div>
+      <div style="border:1px solid var(--cs-hairline);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--cs-card);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <strong style="font-size:13px;">우측 사이드바 3단 표준 구조 &amp; 구조화 대화 본문</strong>
+          <span class="status-pill pill-live">고속툴팁 자동 연동</span>
+        </div>
+        <div style="font-size:12.5px;color:var(--cs-text-soft);line-height:1.5;">1) 상단 스티키 헤더(아이콘·제목·핀 고정/닫기) · 2) 중앙 소프트 래핑 KV &amp; 상위 8개 유형 분포(+더보기) · 3) 하단 스티키 액션 푸터(.cs-float-foot) · 4) 필터 바 수직 하단 정렬(.cs-filter-row) 및 에이전트 토론 구조화 단락/인라인 칩(.cs-delib-rich-lead / .cs-delib-entity-chip / .cs-delib-metric-pill).</div>
+      </div>
     </div>
   </article>
 </div>

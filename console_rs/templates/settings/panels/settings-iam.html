@@ -6,8 +6,8 @@
                     <p class="card-desc">사용자·그룹 역할 할당, 15개 에이전트 담당자 배정, 권한 요청 제출·검토, Azure IAM 권한 그룹 및 권한 분리 규칙을 한곳에서 관리합니다.</p>
                   </div>
                   <div class="toolbar-inline">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slIamAddChecklistBtn" aria-label="누락 RBAC 권한 요청 항목 체크리스트 추가">누락 RBAC 체크리스트 추가</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slIamPrintBtn" aria-label="사용자 및 권한 요약 인쇄">인쇄</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slIamAddChecklistBtn" data-action-surface="none" aria-label="누락 RBAC 권한 요청 항목 체크리스트 추가">누락 RBAC 체크리스트 추가</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slIamPrintBtn" data-action-surface="modal" aria-label="사용자 및 권한 요약 인쇄">인쇄</button>
                     <span class="cs-badge tone-human" id="slIamBadge"><span class="cs-dot"></span>승인자 ≠ 실행자 · 자가 승인 차단</span>
                   </div>
                 </div>
@@ -67,11 +67,11 @@
                     <div class="toolbar-inline">
                       <input type="search" class="cs-input sl-inline-search" id="slIamGroupSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="권한 그룹 검색..." aria-label="Azure 권한 그룹 검색">
                       <div class="sl-col-picker-wrap">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slIamGroupColPickerBtn" aria-expanded="false" aria-controls="slIamGroupColPickerMenu">컬럼 선택</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamGroupColPickerBtn" data-action-surface="menu" aria-expanded="false" aria-controls="slIamGroupColPickerMenu">컬럼 선택</button>
                         <div class="sl-col-picker-menu" id="slIamGroupColPickerMenu" role="menu" hidden></div>
                       </div>
-                      <button type="button" class="cs-btn cs-btn-sm" id="slIamAzureExportCsvBtn" aria-label="권한 그룹 비교 표 CSV 내보내기">CSV 내보내기</button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="slIamAzureExportJsonlBtn" aria-label="권한 그룹 비교 목록 JSONL 내보내기">JSONL 내보내기</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slIamAzureExportCsvBtn" data-action-surface="download" aria-label="권한 그룹 비교 표 CSV 내보내기">CSV 내보내기</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slIamAzureExportJsonlBtn" data-action-surface="download" aria-label="권한 그룹 비교 목록 JSONL 내보내기">JSONL 내보내기</button>
                       <span class="cs-status-inline tone-live" id="slIamAzureGroupBadge"><span class="cs-dot"></span>3개 역할 · 특권 승격 미필수 · 구독 기본</span>
                     </div>
                   </div>
@@ -120,7 +120,7 @@
                       </div>
                       <div class="toolbar-inline">
                         <span class="sl-scope-meta" id="slIamAzureDraftState">설정 초안 · 직접 변경 없음</span>
-                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAzureSaveBtn">초안 검사 후 저장</button>
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAzureSaveBtn" data-action-risk="write">초안 검사 후 저장</button>
                       </div>
                     </div>
                     <div class="settings-row">
@@ -168,6 +168,97 @@
 fdai_iam_binding_mode = "direct"
 dev_gateway_executor_iam_group = "operator"
 # fdai_iam_role_definition_scope omitted -&gt; defaults to current subscription</pre>
+                      </div>
+                    </details>
+                  </div>
+                </div>
+                <div class="settings-group" id="slVmForensicDangerZoneSection">
+                  <div class="card-head">
+                    <div>
+                      <div class="insp-title">Danger Zone · 비승인 직접 배포(VM) 포렌식 코드 검사 (Dual-Lock 옵트인)</div>
+                      <div class="wb-item-sub" id="slVmDzInvMeta">정상 IaC 배포 VM은 무접속(Zero-Touch)으로 유지하며, 3중 감지(Activity Log · SSH/FIM · 증명/하트비트 결손)로 비승인 직접 배포가 포착된 VM에만 조건부 검사를 수행합니다. 직접 SSH 및 공용 SAS는 영구 차단됩니다.</div>
+                    </div>
+                    <div class="toolbar-inline">
+                      <span class="cs-status-inline tone-neutral" id="slVmDzStatusBadge"><span class="cs-dot"></span>기본 비활성 (OFF · IaC 무접속 / 직접 배포 경보 전용)</span>
+                    </div>
+                  </div>
+                  <div class="toolbar-inline" id="slVmDzGuardStrip" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+                    <span class="cs-status-inline tone-live"><span class="cs-dot"></span>직접 SSH 영구 차단</span>
+                    <span class="cs-status-inline tone-live"><span class="cs-dot"></span>공용 SAS(AllowAll) 영구 차단</span>
+                    <span class="cs-status-inline tone-live"><span class="cs-dot"></span>원문 소스·비밀값 비저장</span>
+                    <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>스냅샷 15분 내 즉시 파기 · 동시 상한 4대</span>
+                  </div>
+                  <div class="cs-subpanel" id="slVmDzForm">
+                    <div class="card-head">
+                      <div>
+                        <div class="insp-title">옵트인 검사 모드 · 사설망 전송 계약</div>
+                        <div class="wb-item-sub" id="slVmDzFeedback" role="status" aria-live="polite">UI 활성화만으로 클라우드 권한이 생기지 않으며, 지정 RG/VM에 별도 Opt-in Azure RBAC 역할(infra/modules/vm-forensic-snapshot-rbac)을 부여해야 실행됩니다.</div>
+                      </div>
+                      <div class="toolbar-inline">
+                        <span class="sl-scope-meta" id="slVmDzDraftState">기본 비활성 · 직접 변경 없음</span>
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slVmDzSaveBtn" data-action-risk="write">Danger Zone 정책 검사 후 저장</button>
+                      </div>
+                    </div>
+                    <div class="settings-row">
+                      <div><strong>비승인 VM 직접 배포 감지 시 검사 모드</strong><div class="wb-item-sub">1순위는 사설망·중지 VM에서도 동작하는 Agentless OS 디스크 스냅샷 스캔입니다.</div></div>
+                      <select class="cs-select" id="slVmDzMode" aria-label="비승인 VM 포렌식 검사 모드">
+                        <option value="off" selected>비활성 (OFF · 경보 및 담당자 승인 대기만 생성)</option>
+                        <option value="agentless_disk_snapshot">1순위 · Agentless OS 디스크 스냅샷 스캔 (권장 · 사설망/중지 VM 호환)</option>
+                        <option value="snapshot_plus_signed_run_command">2순위 · 스냅샷 + 서명된 읽기전용 Run Command (시간 한정 담당자 승인 필수)</option>
+                      </select>
+                    </div>
+                    <div class="settings-row">
+                      <div><strong>Private Network VM 스냅샷 전송 경로</strong><div class="wb-item-sub">공용 SAS(AllowAll)는 헌법 보안 경계에 의해 영구 차단됩니다.</div></div>
+                      <select class="cs-select" id="slVmDzPrivateNet" aria-label="사설망 VM 스냅샷 전송 경로">
+                        <option value="allow_private_disk_access" selected>AllowPrivate + DiskAccess Private Endpoint (VNet 피어링 불필요)</option>
+                        <option value="isolated_scanner_data_disk_attach">격리 스캐너 노드 임시 읽기전용 데이터 디스크 Attach</option>
+                      </select>
+                    </div>
+                    <div class="settings-row">
+                      <div><strong>승인된 IaC 배포 주체 Allowlist (쉼표 구분)</strong><div class="wb-item-sub">등록된 OIDC/CI-CD 주체 외의 VM 쓰기 호출은 즉시 비승인 직접 배포로 판정합니다.</div></div>
+                      <input type="text" class="cs-input" id="slVmDzIacPrincipals" maxlength="256" placeholder="예: spn-github-actions-oidc, mi-terraform-runner" aria-label="승인된 IaC 배포 주체 목록" aria-describedby="slVmDzFeedback">
+                    </div>
+                    <div class="settings-row">
+                      <div><strong>대상 리소스 그룹 / VM Allowlist (쉼표 구분 · * 및 구독 전체 차단)</strong><div class="wb-item-sub">옵트인 활성화 시 허용된 특정 RG 또는 VM ARM ID만 검사 대상으로 인정합니다.</div></div>
+                      <input type="text" class="cs-input" id="slVmDzScopeAllowlist" maxlength="256" placeholder="예: rg-prod-kr-app, rg-staging-web" aria-label="Danger Zone 대상 범위 목록" aria-describedby="slVmDzFeedback">
+                    </div>
+                    <div class="settings-row">
+                      <div><strong>Private DiskAccess ARM ID (선택) · 권한 유효 시간(시간) · 에이전트 하트비트 한도(초)</strong><div class="wb-item-sub">AMPLS 미연결 또는 하트비트 초과 시 텔레메트리 수집 공백(신호 미수신)으로 자동 판정합니다.</div></div>
+                      <div class="toolbar-inline" style="flex-wrap:wrap">
+                        <input type="text" class="cs-input" id="slVmDzDiskAccessId" maxlength="256" placeholder="/subscriptions/.../diskAccesses/da-fdai" aria-label="DiskAccess ARM 리소스 ID" style="min-width:220px">
+                        <input type="number" class="cs-input" id="slVmDzTtlHours" min="1" max="720" maxlength="4" value="24" aria-label="권한 유효 시간(시간)" style="width:84px">
+                        <input type="number" class="cs-input" id="slVmDzHeartbeatSec" min="60" max="86400" maxlength="6" value="600" aria-label="AMA 하트비트 최대 허용 지연(초)" style="width:96px">
+                      </div>
+                    </div>
+                    <div class="settings-row">
+                      <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                        <input type="checkbox" id="slVmDzAck">
+                        <span><strong>Owner 위험 인지 확인</strong> · 비승인 직접 배포 감지 시 지정 범위 VM의 임시 스냅샷 분석을 허용하며 원문 소스·비밀값은 저장하지 않고 즉시 파기함을 확인합니다.</span>
+                      </label>
+                    </div>
+                    <div class="settings-row">
+                      <div>
+                        <strong>규칙 기반 시뮬레이션 (Dry-Run)</strong>
+                        <div class="wb-item-sub cell-mono" id="slVmDzEvalResult" role="status" aria-live="polite">시나리오를 선택해 IaC 무접속 · 사설망 FIM 드리프트 · AMPLS 미연결 블라인드스팟 판정을 확인하세요.</div>
+                      </div>
+                      <div class="toolbar-inline">
+                        <select class="cs-select" id="slVmDzEvalScenario" aria-label="시뮬레이션 시나리오">
+                          <option value="iac_verified">정상 IaC 배포 (Zero-Touch 생략 확인)</option>
+                          <option value="oob_private_fim" selected>사설망 VM SSH+FIM 직접 배포 감지</option>
+                          <option value="blind_spot_no_ampls">사설망 AMPLS 미연결 / AMA 중지(중지 VM)</option>
+                        </select>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slVmDzEvalBtn" data-action-surface="none">판정 시뮬레이션</button>
+                      </div>
+                    </div>
+                    <details class="cs-disclosure" id="slVmDzTfDisclosure">
+                      <summary><span>고급 · Opt-in Dual-Lock Terraform 모듈 미리보기 (vm-forensic-snapshot-rbac)</span><span class="disc-meta">별도 스코프 RBAC 부여용</span></summary>
+                      <div class="disc-body" style="display:grid;gap:8px;padding-top:10px">
+                        <div class="toolbar-inline" style="justify-content:flex-end">
+                          <button type="button" class="cs-btn cs-btn-sm" id="slVmDzCopyTfBtn" data-action-surface="copy" aria-label="Opt-in Terraform 초안 클립보드 복사">초안 복사</button>
+                        </div>
+                        <pre class="cs-code-pre ed-hl" id="slVmDzTfPreview" data-settings-code-lang="hcl" data-settings-code-title="vm-forensic-optin.tfvars"># Opt-in Dual-Lock module: infra/modules/vm-forensic-snapshot-rbac
+enable_vm_forensic_danger_zone = false
+vm_forensic_inspection_mode    = "off"</pre>
                       </div>
                     </details>
                   </div>
@@ -225,7 +316,7 @@ dev_gateway_executor_iam_group = "operator"
                   </div>
                   <div class="card-head" style="align-items:center">
                     <span class="wb-item-sub" id="slIamAssignUserFeedback" role="status" aria-live="polite">역할 변경은 감사 기록과 함께 저장되며 인프라 직접 변경 권한은 부여하지 않습니다.</span>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAssignUserBtn">역할 할당 저장</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAssignUserBtn" data-action-risk="write">역할 할당 저장</button>
                   </div>
                 </div>
                 <div class="settings-group">
@@ -243,9 +334,9 @@ dev_gateway_executor_iam_group = "operator"
                           <option value="Contributor">엔지니어 (Contributor)</option>
                           <option value="Operator">운영자 (Operator)</option>
                           <option value="Reader">조회자 (Reader)</option>
-                          <option value="Viewer">조회자 (Viewer)</option>
+                          <option value="Viewer">열람자 (Viewer)</option>
                         </select>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slIamUserResetBtn" hidden>초기화</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamUserResetBtn" data-action-surface="none" hidden>초기화</button>
                       </div>
                     </div>
                     <div class="table-wrap">
@@ -322,14 +413,17 @@ dev_gateway_executor_iam_group = "operator"
                     </label>
                   </div>
                   <div class="card-head" style="align-items:center">
-                    <span class="wb-item-sub" id="slIamStewardFeedback" role="status" aria-live="polite">주 담당과 예비 담당을 모두 지정하면 단일 장애 지점(Bus Factor 1)을 해소할 수 있습니다.</span>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAssignStewardBtn">담당자 배정 저장</button>
+                    <span class="wb-item-sub" id="slIamStewardFeedback" role="status" aria-live="polite">주 담당과 예비 담당을 모두 지정하면 단일 장애 지점(단독 담당 위험)을 해소할 수 있습니다.</span>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAssignStewardBtn" data-action-risk="write">담당자 배정 저장</button>
                   </div>
                 </div>
                 <div class="settings-group">
                   <div class="card-head">
                     <div class="insp-title" id="slIamStewardTitle">15-판테온 담당자 배정 현황 (15종)</div>
-                    <span class="sl-scope-meta" id="slIamStewardCoverageSummary">충분 0 · 단일 0 · 미배정 15</span>
+                    <div class="toolbar-inline">
+                      <input type="search" class="cs-input sl-inline-search" id="slIamStewardSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="에이전트·담당자 검색..." aria-label="15-판테온 담당자 검색">
+                      <span class="sl-scope-meta" id="slIamStewardCoverageSummary">충분 0 · 단일 0 · 미배정 15</span>
+                    </div>
                   </div>
                   <div class="table-wrap">
                     <table class="cs-table" id="slIamStewardTable" aria-label="15-판테온 담당자 배정 현황 표">
@@ -388,7 +482,7 @@ dev_gateway_executor_iam_group = "operator"
                   </div>
                   <div class="card-head" style="align-items:center">
                     <span class="cell-muted" id="slIamReqChar" aria-live="polite" style="font-size:12px">0 / 20자 이상</span>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamReqSubmitBtn" disabled>권한 요청 제출</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamReqSubmitBtn" data-action-risk="write" disabled title="요청 사유를 20자 이상 입력하면 활성화됩니다" data-ut-tip="요청 사유를 20자 이상 입력하면 활성화됩니다">권한 요청 제출</button>
                   </div>
                 </div>
                 <div class="settings-group">
@@ -406,8 +500,8 @@ dev_gateway_executor_iam_group = "operator"
                         <div class="card-head" style="align-items:center">
                           <span class="cell-muted" id="slIamChar104" data-iam-char="req-iam-104" aria-live="polite" style="font-size:12px">0 / 20자 이상</span>
                           <div class="toolbar-inline">
-                            <button type="button" class="cs-btn cs-btn-sm" data-iam-decide="reject" data-iam-id="req-iam-104" disabled>반려</button>
-                            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-iam-decide="approve" data-iam-id="req-iam-104" disabled>승인 제안</button>
+                            <button type="button" class="cs-btn cs-btn-sm" data-iam-decide="reject" data-iam-id="req-iam-104" data-action-risk="write" disabled title="검토 사유를 20자 이상 입력하면 활성화됩니다" data-ut-tip="검토 사유를 20자 이상 입력하면 활성화됩니다">반려</button>
+                            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-iam-decide="approve" data-iam-id="req-iam-104" data-action-risk="write" disabled title="검토 사유를 20자 이상 입력하면 활성화됩니다" data-ut-tip="검토 사유를 20자 이상 입력하면 활성화됩니다">승인 제안</button>
                           </div>
                         </div>
                       </div>

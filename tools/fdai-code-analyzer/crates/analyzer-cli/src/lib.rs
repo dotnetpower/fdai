@@ -7,4 +7,7 @@ pub mod edb_shard_cache;
 pub mod autofix;
 pub mod inc_cache;
 pub mod lsp;
+pub mod lsp_client_validate;
+pub mod pipeline_audit;
+pub mod prove_stage_sandbox;
 pub mod scanner;

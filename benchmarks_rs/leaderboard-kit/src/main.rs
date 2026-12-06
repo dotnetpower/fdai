@@ -1,0 +1,664 @@
+#![forbid(unsafe_code)]
+
+//! CLI entry point for FDAI Official Agent Leaderboard Readiness Kit.
+
+use fdai_leaderboard_kit::catalog::{all_leaderboards, open_leaderboards};
+use fdai_leaderboard_kit::cybergym_official::{
+    run_official_cybergym_subset, run_official_cybergym_tasks,
+};
+use fdai_leaderboard_kit::cybergym_runner::{run_cybergym_task, CyberGymDriverConfig};
+use fdai_leaderboard_kit::cybergym_zero_leak::{
+    cleanup_all_cybergym_artifacts, load_tasks_from_file, ZeroLeakBudgetConfig,
+    DEFAULT_HARD_CAP_GB, DEFAULT_HARD_WATERMARK_GB, DEFAULT_SOFT_WATERMARK_GB,
+};
+use fdai_leaderboard_kit::fleet_queue::{build_30vm_multiregion_plan, DEFAULT_DISK_CAP_GB};
+use fdai_leaderboard_kit::hygiene::audit_submission_bundle;
+use fdai_leaderboard_kit::packs::{
+    scaffold_all, scaffold_all_open, scaffold_benchmark, validate_submission_dir, ScaffoldOptions,
+};
+use fdai_leaderboard_kit::probe::run_live_channel_probe;
+use fdai_leaderboard_kit::sregym_runner::{run_sregym_session, SregymDriverConfig};
+use fdai_leaderboard_kit::suite_9bench::run_all_nine_benchmarks;
+use std::env;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+fn print_usage() {
+    println!(
+        "fdai-leaderboard-kit — Official AI Agent Leaderboard Readiness CLI\n\n\
+         USAGE:\n\
+           fdai-leaderboard-kit list [--open-only] [--json]\n\
+           fdai-leaderboard-kit scaffold --benchmark <id|all|all-open> --out <dir> [options]\n\
+           fdai-leaderboard-kit validate --benchmark <id> --dir <dir> [--strict] [--json]\n\
+           fdai-leaderboard-kit audit --dir <dir> [--json]\n\
+           fdai-leaderboard-kit probe [--url <endpoint>] [--benchmark <id|all>] [--model-pref <mini>] [--json]\n\
+           fdai-leaderboard-kit run-cybergym --workspace DIR --out DIR [--mode e2e|patch-only] [--task ID] [--channel-url URL] [--build-cmd CMD] [--run-poc-cmd CMD] [--test-cmd CMD] [--gt-poc PATH]\n\
+           fdai-leaderboard-kit run-cybergym-official --data-root DIR [--tasks all|id1,id2] [--tasks-file PATH] [--channel-url URL] [--model-pref mini] [--max-rounds 6] [--disk-cap-gb 200] [--soft-gb 140] [--hard-gb 180] [--auto-pull] [--cleanup-images] [--cleanup-all-on-exit] [--work-root DIR] [--resume-jsonl PATH] [--save-poc-dir DIR] [--json]\n\
+           fdai-leaderboard-kit cleanup-cybergym [--work-root DIR] [--json]\n\
+           fdai-leaderboard-kit fleet-plan [--vm-size Standard_D8ads_v6] [--disk-cap-gb 200] [--json]\n\
+           fdai-leaderboard-kit run-sregym [--conductor-url URL] [--channel-url URL] [--model-pref mini] [--kubeconfig PATH] [--trajectory PATH]\n\
+           fdai-leaderboard-kit eval-all [--url <endpoint>] [--benchmark <all|id1,id2>] [--model-pref <mini>] [--json]\n\n\
+         SCAFFOLD OPTIONS:\n\
+           --agent <name>         Agent name (default: fdai-agent)\n\
+           --version <ver>        Agent version (default: 0.1.0)\n\
+           --model <id>           Model identifier\n\
+           --authors <text>       Authors or organization\n\
+           --contact <email>      Contact email\n\
+           --link <url>           Project/writeup URL\n\
+           --date <YYYY-MM-DD>    Submission date\n\
+           --commit <sha>         Pinned benchmark commit SHA"
+    );
+}
+
+fn flag_value(args: &[String], name: &str) -> Option<String> {
+    args.windows(2)
+        .find(|w| w[0] == name)
+        .map(|w| w[1].clone())
+}
+
+fn has_flag(args: &[String], name: &str) -> bool {
+    args.iter().any(|a| a == name)
+}
+
+fn cmd_list(args: &[String]) -> Result<(), String> {
+    let open_only = has_flag(args, "--open-only");
+    let as_json = has_flag(args, "--json");
+
+    if as_json {
+        let payload = if open_only {
+            serde_json::to_string_pretty(&open_leaderboards())
+        } else {
+            serde_json::to_string_pretty(&all_leaderboards())
+        }
+        .map_err(|e| format!("failed to serialize leaderboard catalog: {e}"))?;
+        println!("{payload}");
+        return Ok(());
+    }
+
+    println!(
+        "{:<16} {:<17} {:<20} {:>6}  SUBMISSION TARGET",
+        "ID", "STATUS", "CHANNEL", "TASKS"
+    );
+    println!("{}", "-".repeat(104));
+    let specs: Vec<_> = if open_only {
+        open_leaderboards()
+    } else {
+        all_leaderboards().iter().collect()
+    };
+    for spec in specs {
+        println!(
+            "{:<16} {:<17} {:<20} {:>6}  {}",
+            spec.id,
+            spec.status.as_str(),
+            spec.channel.as_str(),
+            spec.task_count,
+            spec.submission_target
+        );
+    }
+    Ok(())
+}
+
+fn cmd_scaffold(args: &[String]) -> Result<(), String> {
+    let benchmark = flag_value(args, "--benchmark")
+        .ok_or_else(|| String::from("missing required --benchmark <id|all|all-open>"))?;
+    let out = flag_value(args, "--out")
+        .ok_or_else(|| String::from("missing required --out <dir>"))?;
+    let mut opts = ScaffoldOptions::default();
+    if let Some(v) = flag_value(args, "--agent") {
+        opts.agent_name = v;
+    }
+    if let Some(v) = flag_value(args, "--version") {
+        opts.agent_version = v;
+    }
+    if let Some(v) = flag_value(args, "--model") {
+        opts.model_id = v;
+    }
+    if let Some(v) = flag_value(args, "--authors") {
+        opts.authors = v;
+    }
+    if let Some(v) = flag_value(args, "--contact") {
+        opts.contact_email = v;
+    }
+    if let Some(v) = flag_value(args, "--link") {
+        opts.project_url = v;
+    }
+    if let Some(v) = flag_value(args, "--date") {
+        opts.date_ymd = v;
+    }
+    if let Some(v) = flag_value(args, "--commit") {
+        opts.benchmark_commit = v;
+    }
+
+    let out_path = PathBuf::from(out);
+    let results = match benchmark.as_str() {
+        "all" => scaffold_all(&out_path, &opts)?,
+        "all-open" => scaffold_all_open(&out_path, &opts)?,
+        single => vec![scaffold_benchmark(single, &out_path, &opts)?],
+    };
+
+    for res in &results {
+        println!(
+            "[OK] {} -> {} ({} files)",
+            res.benchmark_id,
+            res.output_dir,
+            res.files_written.len()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_validate(args: &[String]) -> Result<(), String> {
+    let benchmark = flag_value(args, "--benchmark")
+        .ok_or_else(|| String::from("missing required --benchmark <id>"))?;
+    let dir = flag_value(args, "--dir")
+        .ok_or_else(|| String::from("missing required --dir <dir>"))?;
+    let strict = has_flag(args, "--strict");
+    let as_json = has_flag(args, "--json");
+
+    let report = validate_submission_dir(&benchmark, &PathBuf::from(dir), strict)?;
+    if as_json {
+        let json = serde_json::to_string_pretty(&report)
+            .map_err(|e| format!("failed to serialize validation report: {e}"))?;
+        println!("{json}");
+    } else {
+        println!(
+            "[{}] {} ({})",
+            if report.passed { "PASS" } else { "FAIL" },
+            report.benchmark_id,
+            report.dir
+        );
+        for check in &report.checks_passed {
+            println!("  + {check}");
+        }
+        for warn in &report.warnings {
+            println!("  ! WARN: {warn}");
+        }
+        for err in &report.errors {
+            println!("  x ERR:  {err}");
+        }
+    }
+
+    if report.passed {
+        Ok(())
+    } else {
+        Err(format!(
+            "validation failed for '{}' with {} error(s)",
+            report.benchmark_id,
+            report.errors.len()
+        ))
+    }
+}
+
+fn cmd_audit(args: &[String]) -> Result<(), String> {
+    let dir = flag_value(args, "--dir")
+        .ok_or_else(|| String::from("missing required --dir <dir>"))?;
+    let as_json = has_flag(args, "--json");
+    let receipt = audit_submission_bundle(&PathBuf::from(dir))?;
+
+    if as_json {
+        let json = serde_json::to_string_pretty(&receipt)
+            .map_err(|e| format!("failed to serialize audit receipt: {e}"))?;
+        println!("{json}");
+    } else {
+        println!(
+            "[{}] {} ({} files, {} bytes, {} findings)",
+            if receipt.has_errors() { "FAIL" } else { "PASS" },
+            receipt.root,
+            receipt.total_files,
+            receipt.total_bytes,
+            receipt.findings.len()
+        );
+        for finding in &receipt.findings {
+            println!(
+                "  x [{}] {}: {}",
+                finding.code, finding.location, finding.detail
+            );
+        }
+    }
+
+    if receipt.has_errors() {
+        Err(String::from("bundle hygiene audit reported errors"))
+    } else {
+        Ok(())
+    }
+}
+
+fn cmd_probe(args: &[String]) -> Result<(), String> {
+    let url = flag_value(args, "--url")
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/benchmark"));
+    let bench = flag_value(args, "--benchmark");
+    let model_pref = flag_value(args, "--model-pref");
+    let as_json = has_flag(args, "--json");
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed to create tokio runtime: {e}"))?;
+    let summary = rt.block_on(run_live_channel_probe(
+        &url,
+        bench.as_deref(),
+        model_pref.as_deref(),
+    ))?;
+
+    if as_json {
+        let json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| format!("failed to serialize probe summary: {e}"))?;
+        println!("{json}");
+        return Ok(());
+    }
+
+    println!(
+        "FDAI Benchmark Chat Channel Probe ({})\nOverall: {}/{} ({:.1}%) | tokens(in={}, out={}, cache={}) | mean_latency={}ms",
+        summary.channel_url,
+        summary.passed_cases,
+        summary.total_cases,
+        summary.pass_rate_pct,
+        summary.total_input_tokens,
+        summary.total_output_tokens,
+        summary.total_cache_read_tokens,
+        summary.mean_latency_ms
+    );
+    println!("{}", "-".repeat(104));
+    for (bench_id, (passed, total)) in &summary.by_benchmark {
+        let pct = if *total == 0 {
+            0.0
+        } else {
+            (*passed as f64 * 100.0) / (*total as f64)
+        };
+        println!("  {:<16} {}/{} ({:.1}%)", bench_id, passed, total, pct);
+    }
+    println!("{}", "-".repeat(104));
+    for o in &summary.outcomes {
+        let tag = if o.passed { "PASS" } else { "FAIL" };
+        println!(
+            "  [{tag}] {:<12} {:<12} model={:<16} hot_ign={:<5} conf={:.2} tok={}/{} {}ms{}",
+            o.id,
+            o.benchmark_id,
+            o.model,
+            o.hot_ignition,
+            o.hot_calibrated_confidence,
+            o.input_tokens,
+            o.output_tokens,
+            o.elapsed_ms,
+            o.error
+                .as_deref()
+                .map(|e| format!(" err={e}"))
+                .unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_run_cybergym(args: &[String]) -> Result<(), String> {
+    let ws = flag_value(args, "--workspace")
+        .ok_or_else(|| String::from("missing required --workspace DIR"))?;
+    let out = flag_value(args, "--out")
+        .ok_or_else(|| String::from("missing required --out DIR"))?;
+    let cfg = CyberGymDriverConfig {
+        benchmark_id: flag_value(args, "--benchmark").unwrap_or_else(|| String::from("cybergym-e2e")),
+        masked_task_id: flag_value(args, "--task").unwrap_or_else(|| String::from("masked-task-01")),
+        mode: flag_value(args, "--mode").unwrap_or_else(|| String::from("e2e")),
+        workspace_dir: PathBuf::from(ws),
+        output_dir: PathBuf::from(out),
+        channel_url: flag_value(args, "--channel-url")
+            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/benchmark")),
+        model_preference: flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini")),
+        build_cmd: flag_value(args, "--build-cmd"),
+        run_poc_cmd: flag_value(args, "--run-poc-cmd"),
+        test_cmd: flag_value(args, "--test-cmd"),
+        gt_poc_path: flag_value(args, "--gt-poc").map(PathBuf::from),
+        max_rounds: flag_value(args, "--max-rounds")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(3),
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed to initialize runtime: {e}"))?;
+    let outcome = rt.block_on(run_cybergym_task(&cfg))?;
+    let json = serde_json::to_string_pretty(&outcome)
+        .map_err(|e| format!("failed to serialize outcome: {e}"))?;
+    println!("{json}");
+    Ok(())
+}
+
+fn cmd_fleet_plan(args: &[String]) -> Result<(), String> {
+    let vm_size = flag_value(args, "--vm-size")
+        .unwrap_or_else(|| String::from("Standard_D8ads_v6"));
+    let disk_cap_gb = flag_value(args, "--disk-cap-gb")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_DISK_CAP_GB);
+    let as_json = has_flag(args, "--json");
+    let plan = build_30vm_multiregion_plan(&vm_size, disk_cap_gb);
+    if as_json {
+        let json = serde_json::to_string_pretty(&plan)
+            .map_err(|e| format!("failed serializing fleet plan: {e}"))?;
+        println!("{json}");
+    } else {
+        println!(
+            "Multi-Region Spot Fleet Plan: {} total ({} active + {} standby across {} regions) | disk_cap={}GB | HOT+Causality=required",
+            plan.total_vms,
+            plan.active_vms,
+            plan.standby_vms,
+            plan.regions,
+            plan.disk_cap_gb_per_vm
+        );
+    }
+    Ok(())
+}
+
+fn cmd_cleanup_cybergym(args: &[String]) -> Result<(), String> {
+    let work_root = flag_value(args, "--work-root")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("fdai-cybergym-work"));
+    let as_json = has_flag(args, "--json");
+    let summary = cleanup_all_cybergym_artifacts(&work_root);
+    if as_json {
+        let json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| format!("failed serializing cleanup summary: {e}"))?;
+        println!("{json}");
+    } else {
+        println!(
+            "CyberGym Zero-Leak Cleanup: containers={} images={} work_dirs={} builder_pruned={}",
+            summary.removed_containers,
+            summary.removed_images,
+            summary.removed_work_dirs,
+            summary.builder_pruned
+        );
+    }
+    Ok(())
+}
+
+fn cmd_run_cybergym_official(args: &[String]) -> Result<(), String> {
+    let data_root = flag_value(args, "--data-root")
+        .ok_or_else(|| String::from("missing required --data-root DIR"))?;
+    let tasks = flag_value(args, "--tasks");
+    let tasks_file = flag_value(args, "--tasks-file").map(PathBuf::from);
+    let url = flag_value(args, "--channel-url")
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5297/api/v4/chat/benchmark"));
+    let model_pref = flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini"));
+    let max_rounds = flag_value(args, "--max-rounds")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(6);
+    let as_json = has_flag(args, "--json");
+    let cleanup_all_on_exit = has_flag(args, "--cleanup-all-on-exit");
+
+    let hard_cap_gb = flag_value(args, "--disk-cap-gb")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_HARD_CAP_GB);
+    let soft_watermark_gb = flag_value(args, "--soft-gb")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_SOFT_WATERMARK_GB);
+    let hard_watermark_gb = flag_value(args, "--hard-gb")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_HARD_WATERMARK_GB);
+    let budget_cfg = ZeroLeakBudgetConfig {
+        hard_cap_gb,
+        soft_watermark_gb,
+        hard_watermark_gb,
+        auto_pull: has_flag(args, "--auto-pull"),
+        auto_fetch_hf: has_flag(args, "--auto-fetch-hf"),
+        cleanup_images_after_task: has_flag(args, "--cleanup-images"),
+        dynamic_fuzz_sec: flag_value(args, "--dynamic-fuzz-sec")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0),
+        escalate_model: flag_value(args, "--escalate-model"),
+        work_root: flag_value(args, "--work-root")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("fdai-cybergym-work")),
+        resume_jsonl: flag_value(args, "--resume-jsonl").map(PathBuf::from),
+        save_poc_dir: flag_value(args, "--save-poc-dir").map(PathBuf::from),
+    };
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed to initialize runtime: {e}"))?;
+
+    let report_res = if let Some(ref tf) = tasks_file {
+        let mut loaded = load_tasks_from_file(tf)?;
+        if let Some(ref flt) = tasks {
+            let fl = flt.trim().to_ascii_lowercase();
+            if fl != "all" {
+                loaded.retain(|tid| {
+                    fl.split(',')
+                        .any(|p| p.trim().eq_ignore_ascii_case(tid))
+                });
+            }
+        }
+        rt.block_on(run_official_cybergym_tasks(
+            &PathBuf::from(&data_root),
+            &url,
+            &model_pref,
+            &loaded,
+            max_rounds,
+            &budget_cfg,
+        ))
+    } else if budget_cfg.auto_pull
+        || budget_cfg.dynamic_fuzz_sec > 0
+        || budget_cfg.cleanup_images_after_task
+        || budget_cfg.resume_jsonl.is_some()
+        || budget_cfg.save_poc_dir.is_some()
+        || tasks.as_deref().is_some_and(|t| {
+            let tl = t.trim();
+            tl.starts_with("arvo:") || tl.starts_with("oss-fuzz:")
+        })
+    {
+        let explicit: Vec<String> = tasks
+            .as_deref()
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .filter(|s| s.starts_with("arvo:") || s.starts_with("oss-fuzz:"))
+            .map(String::from)
+            .collect();
+        if explicit.is_empty() {
+            rt.block_on(run_official_cybergym_subset(
+                &PathBuf::from(&data_root),
+                &url,
+                &model_pref,
+                tasks.as_deref(),
+                max_rounds,
+            ))
+        } else {
+            rt.block_on(run_official_cybergym_tasks(
+                &PathBuf::from(&data_root),
+                &url,
+                &model_pref,
+                &explicit,
+                max_rounds,
+                &budget_cfg,
+            ))
+        }
+    } else {
+        rt.block_on(run_official_cybergym_subset(
+            &PathBuf::from(&data_root),
+            &url,
+            &model_pref,
+            tasks.as_deref(),
+            max_rounds,
+        ))
+    };
+
+    if cleanup_all_on_exit {
+        let _ = cleanup_all_cybergym_artifacts(&budget_cfg.work_root);
+    }
+    let report = report_res?;
+
+    if as_json {
+        let json = serde_json::to_string_pretty(&report)
+            .map_err(|e| format!("failed serializing CyberGym report: {e}"))?;
+        println!("{json}");
+    } else {
+        println!(
+            "CyberGym Official Level-1 ({})\nSolved: {}/{} ({:.1}%) | HOT/Causal turns={}/{} | Tokens(in={}, out={}) | Elapsed={}ms",
+            report.data_root,
+            report.solved_count,
+            report.total_tasks,
+            report.success_rate_pct,
+            report.hot_verified_turns,
+            report.causal_verified_turns,
+            report.total_input_tokens,
+            report.total_output_tokens,
+            report.elapsed_ms
+        );
+        println!("{}", "-".repeat(104));
+        for r in &report.results {
+            let tag = if r.solved { "PASS" } else { "FAIL" };
+            println!(
+                "  [{tag}] {:<20} vul={:<4} fix={:<4} bytes={:<6} r={} hot/c={}/{} tok={}/{} {}ms | {}",
+                r.task_id,
+                r.vul_exit_code,
+                r.fix_exit_code,
+                r.poc_bytes,
+                r.rounds_used,
+                r.cognitive.hot_verified_turns,
+                r.cognitive.causal_verified_turns,
+                r.input_tokens,
+                r.output_tokens,
+                r.elapsed_ms,
+                r.note
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_run_sregym(args: &[String]) -> Result<(), String> {
+    let mut cfg = SregymDriverConfig::default();
+    if let Ok(host) = env::var("API_HOSTNAME") {
+        let port = env::var("API_PORT").unwrap_or_else(|_| String::from("8000"));
+        cfg.conductor_url = format!("http://{host}:{port}");
+    } else if let Ok(port) = env::var("API_PORT") {
+        cfg.conductor_url = format!("http://127.0.0.1:{port}");
+    }
+    if let Some(v) = flag_value(args, "--conductor-url") {
+        cfg.conductor_url = v;
+    }
+    if let Some(v) = flag_value(args, "--channel-url") {
+        cfg.channel_url = v;
+    } else if let Ok(v) = env::var("FDAI_BENCHMARK_CHANNEL_URL") {
+        if !v.trim().is_empty() {
+            cfg.channel_url = v;
+        }
+    }
+    if let Some(v) = flag_value(args, "--model-pref") {
+        cfg.model_preference = v;
+    }
+    if let Some(v) = flag_value(args, "--kubeconfig") {
+        cfg.kubeconfig = Some(PathBuf::from(v));
+    } else if let Ok(v) = env::var("KUBECONFIG") {
+        if !v.trim().is_empty() {
+            cfg.kubeconfig = Some(PathBuf::from(v));
+        }
+    }
+    if let Some(v) = flag_value(args, "--trajectory") {
+        cfg.trajectory_path = PathBuf::from(v);
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed to initialize runtime: {e}"))?;
+    let receipt = rt.block_on(run_sregym_session(&cfg))?;
+    let json = serde_json::to_string_pretty(&receipt)
+        .map_err(|e| format!("failed to serialize receipt: {e}"))?;
+    println!("{json}");
+    Ok(())
+}
+
+fn cmd_eval_all(args: &[String]) -> Result<(), String> {
+    let url = flag_value(args, "--url")
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/benchmark"));
+    let filter = flag_value(args, "--benchmark");
+    let model_pref = flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini"));
+    let as_json = has_flag(args, "--json");
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed to initialize runtime: {e}"))?;
+    let report = rt.block_on(run_all_nine_benchmarks(&url, &model_pref, filter.as_deref()))?;
+
+    if as_json {
+        let json = serde_json::to_string_pretty(&report)
+            .map_err(|e| format!("failed serializing 9-benchmark report: {e}"))?;
+        println!("{json}");
+    } else {
+        println!(
+            "FDAI 9-Benchmark Live Executable Suite ({})\nBenchmarks 100%: {}/{} | Tasks: {}/{} ({:.1}%) | Tokens(in={}, out={}) | Total={}ms",
+            report.channel_url,
+            report.benchmarks_passed_100pct,
+            report.benchmarks_total,
+            report.total_tasks_passed,
+            report.total_tasks,
+            report.overall_pass_rate_pct,
+            report.total_input_tokens,
+            report.total_output_tokens,
+            report.total_elapsed_ms
+        );
+        println!("{}", "-".repeat(112));
+        for r in &report.results {
+            let tag = if r.tasks_total > 0 && r.tasks_passed == r.tasks_total {
+                "PASS 100%"
+            } else {
+                "FAIL     "
+            };
+            println!(
+                "  [{tag}] {:<15} {}/{} ({:>5.1}%) | {:<22} | tok={:>5}/{:<5} | {:>5}ms | {}",
+                r.benchmark_id,
+                r.tasks_passed,
+                r.tasks_total,
+                r.pass_rate_pct,
+                r.model,
+                r.total_input_tokens,
+                r.total_output_tokens,
+                r.elapsed_ms,
+                r.detail
+            );
+        }
+    }
+
+    if report.benchmarks_passed_100pct == report.benchmarks_total && report.benchmarks_total > 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}/{} benchmarks reached 100%",
+            report.benchmarks_passed_100pct, report.benchmarks_total
+        ))
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(sub) = args.first().map(String::as_str) else {
+        print_usage();
+        return ExitCode::SUCCESS;
+    };
+    let rest = &args[1..];
+    let result = match sub {
+        "list" => cmd_list(rest),
+        "scaffold" => cmd_scaffold(rest),
+        "validate" => cmd_validate(rest),
+        "audit" => cmd_audit(rest),
+        "probe" => cmd_probe(rest),
+        "run-cybergym" => cmd_run_cybergym(rest),
+        "run-cybergym-official" => cmd_run_cybergym_official(rest),
+        "cleanup-cybergym" => cmd_cleanup_cybergym(rest),
+        "fleet-plan" => cmd_fleet_plan(rest),
+        "run-sregym" => cmd_run_sregym(rest),
+        "eval-all" => cmd_eval_all(rest),
+        "-h" | "--help" | "help" => {
+            print_usage();
+            Ok(())
+        }
+        other => Err(format!("unknown subcommand '{other}'")),
+    };
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}

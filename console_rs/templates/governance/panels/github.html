@@ -19,9 +19,9 @@
       <div class="cs-connector-step"><strong>3. 커밋 SHA 증적 자동 동기화</strong><span class="cell-muted">최신 커밋 다이제스트와 신선도 근거가 자동으로 기록됩니다.</span></div>
     </div>
     <div class="toolbar-inline">
-      <a class="cs-btn cs-btn-accent" href="/settings/integrations">연동 설정 열기 →</a>
-      <button type="button" class="cs-btn" data-gov-retry-panel="github">연결 상태 다시 확인</button>
-      <button type="button" class="cs-btn" data-jump-panel="knowledge">지식 관리로 이동</button>
+      <a class="cs-btn cs-btn-accent" href="/settings/integrations" data-action-surface="navigate">연동 설정 열기</a>
+      <button type="button" class="cs-btn" data-gov-retry-panel="github" data-action-surface="none">연결 상태 다시 확인</button>
+      <button type="button" class="cs-btn" data-jump-panel="knowledge" data-action-surface="navigate">지식 관리로 이동</button>
     </div>
     <details class="drawer-tech-details">
       <summary><span>기술 상세 · 저장소 카탈로그 스키마</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
@@ -66,7 +66,7 @@
         </div>
         <div class="toolbar-inline">
           <span class="cs-badge tone-live" data-wb-detail-badge><span class="cs-dot"></span>동기화 완료</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="githubCopyShaBtn" data-copy-text="8f3a1c9d4e71b208f5a3">커밋 SHA 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="githubCopyShaBtn" data-copy-text="8f3a1c9d4e71b208f5a3" data-action-surface="copy">커밋 SHA 복사</button>
         </div>
       </div>
       <div class="wb-center-body">
@@ -77,9 +77,9 @@
         <div class="insp-card">
           <div class="insp-title">최근 인용된 런북 파일</div>
           <ul class="gov-timeline-list">
-            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/aks-oomkill.md" aria-label="runbooks/aks-oomkill.md 경로 복사">runbooks/aks-oomkill.md</button><span class="cell-muted">24h 14회 인용 · 연결: prod-aks-02 · RULE-SRE-014</span></li>
-            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/pg-pool-tuning.md" aria-label="runbooks/pg-pool-tuning.md 경로 복사">runbooks/pg-pool-tuning.md</button><span class="cell-muted">24h 9회 인용 · 연결: pg-orders-kr · RULE-SRE-022</span></li>
-            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/kv-firewall-revoke.md" aria-label="runbooks/kv-firewall-revoke.md 경로 복사">runbooks/kv-firewall-revoke.md</button><span class="cell-muted">24h 5회 인용 · 연결: kv-prod-kr · RULE-SEC-008</span></li>
+            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/aks-oomkill.md" data-action-surface="copy" aria-label="runbooks/aks-oomkill.md 경로 복사">runbooks/aks-oomkill.md</button><span class="cell-muted">24h 14회 인용 · 연결: prod-aks-02 · RULE-SRE-014</span></li>
+            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/pg-pool-tuning.md" data-action-surface="copy" aria-label="runbooks/pg-pool-tuning.md 경로 복사">runbooks/pg-pool-tuning.md</button><span class="cell-muted">24h 9회 인용 · 연결: pg-orders-kr · RULE-SRE-022</span></li>
+            <li class="gov-timeline-item"><button type="button" class="fdai-copy-chip" data-copy-value="runbooks/kv-firewall-revoke.md" data-action-surface="copy" aria-label="runbooks/kv-firewall-revoke.md 경로 복사">runbooks/kv-firewall-revoke.md</button><span class="cell-muted">24h 5회 인용 · 연결: kv-prod-kr · RULE-SEC-008</span></li>
           </ul>
         </div>
         <div class="insp-card">

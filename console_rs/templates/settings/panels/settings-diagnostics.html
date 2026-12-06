@@ -6,12 +6,11 @@
                     <p class="card-desc">핵심 6개 서비스의 실시간 응답 상태와 주요 인프라 4종 연결 상태를 조회합니다.</p>
                   </div>
                   <div class="toolbar-inline">
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slDiagRefreshBtn">지금 다시 진단 ↻</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagCopyReportJsonBtn" aria-label="6대 서비스 진단 리포트 JSON 복사">진단 리포트 JSON 복사</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagExportJsonlBtn" aria-label="6대 서비스 진단 결과 JSONL 내보내기">진단 JSONL</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagScratchpadBtn" aria-label="진단 리포트를 메모장에 추가">메모장에 스냅샷 추가</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagAddChecklistBtn" aria-label="비정상 서비스 점검 항목 체크리스트 추가">비정상 서비스 체크리스트 추가</button>
-                    <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slDiagCopyBtn">지원용 진단 요약 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slDiagRefreshBtn" data-action-surface="none">지금 다시 진단 ↻</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagCopyReportJsonBtn" data-action-surface="copy" aria-label="6대 서비스 진단 리포트 JSON 복사">진단 리포트 JSON 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagExportJsonlBtn" data-action-surface="download" aria-label="6대 서비스 진단 결과 JSONL 내보내기">진단 JSONL</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagAddChecklistBtn" data-action-surface="none" aria-label="비정상 서비스 점검 항목 체크리스트 추가">비정상 서비스 체크리스트 추가</button>
+                    <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slDiagCopyBtn" data-action-surface="copy">지원용 진단 요약 복사</button>
                   </div>
                 </div>
                 <div class="cs-empty-state fdai-empty-elegant" id="slDiagEmptyNotice" role="status" aria-live="polite" hidden>
@@ -20,7 +19,7 @@
                   </div>
                   <p class="cs-empty-state-desc" id="slDiagEmptyDesc">핵심 서비스 프로브가 아직 연결되지 않았거나 미수집 상태입니다. 미측정 값은 0ms로 대체하지 않습니다.</p>
                   <div class="cs-empty-state-actions">
-                    <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slDiagEmptyCopyBtn">진단 요약 원클릭 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slDiagEmptyCopyBtn" data-action-surface="copy">진단 요약 원클릭 복사</button>
                   </div>
                 </div>
                 <div class="wb-item-sub" id="slDiagProbeFeedback" role="status" aria-live="polite">6대 핵심 서비스 및 4종 인프라 헬스 프로브를 일괄 재측정할 수 있습니다.</div>

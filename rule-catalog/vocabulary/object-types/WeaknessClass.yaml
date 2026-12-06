@@ -1,0 +1,30 @@
+schema_version: 1.0.0
+name: WeaknessClass
+version: 1.0.0
+key: cwe_id
+description: Canonical MITRE CWE weakness class in the distilled security ontology hierarchy with inherited unless controls.
+properties:
+  cwe_id:
+    type: string
+    required: true
+    description: Canonical MITRE CWE identifier (e.g., CWE-89, CWE-918).
+  pillar:
+    type: string
+    required: true
+    description: Root MITRE CWE pillar resolved via is_a ancestry.
+  unless_control:
+    type: string
+    required: true
+    description: Inherited Pearl 3-valued unless control predicate that inhibits exploitation.
+  impact_outcome:
+    type: string
+    required: false
+    description: Primary security impact class (RemoteCodeExecution, DataExfiltration, PrivilegeEscalation).
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: object-type:WeaknessClass@1.0.0
+  content_hash: sha256:4b8f6a2035d3908021b4c082a36d72e304c69d9b3d9b583f22f6e4b806e0c104
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+authority_class: catalog_owned
+freshness_max_age_seconds: 86400

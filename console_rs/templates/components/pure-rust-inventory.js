@@ -180,7 +180,7 @@ var PURE_RUST_INV_RAW = [
   ["operations.html", "o", 453, "Panel(automation-blueprints)", 1, "/operations", "templates", "console_rs/templates/operations.html"],
   ["control-assurance.html", "c", 167, "Panel(control-assurance)", 1, "/overview/control-assurance", "templates", "console_rs/templates/overview/panels/control-assurance.html"],
   ["cost-governance.html", "c", 208, "Panel(cost-governance)", 1, "/overview/cost-governance", "templates", "console_rs/templates/overview/panels/cost-governance.html"],
-  ["dashboard-v2.html", "c", 163, "Panel(dashboard-v2)", 1, "/overview/dashboard-v2", "templates", "console_rs/templates/overview/panels/dashboard-v2.html"],
+  ["resources.html", "c", 163, "Panel(resources)", 1, "/overview/resources", "templates", "console_rs/templates/overview/panels/resources.html"],
   ["dashboard.html", "w", 261, "Panel(dashboard)", 1, "/overview/dashboard", "webgl", "console_rs/templates/overview/panels/dashboard.html"],
   ["llm-cost.html", "c", 148, "Panel(llm-cost)", 1, "/overview/llm-cost", "templates", "console_rs/templates/overview/panels/llm-cost.html"],
   ["operating-outcomes.html", "c", 196, "Panel(operating-outcomes)", 1, "/overview/operating-outcomes", "templates", "console_rs/templates/overview/panels/operating-outcomes.html"],

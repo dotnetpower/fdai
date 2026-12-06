@@ -30,6 +30,8 @@ pub enum SecurityNodeKind {
     NetworkSecurityGroup,
     SubscriptionControlPlane,
     RunnerHost,
+    ManagedDisk,
+    DiskSnapshot,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +131,9 @@ pub enum ActivitySignalKind {
     CanaryHoneytokenTouched,
     AnomalousOutboundExfiltration,
     SuspiciousPromptInjectionAttempt,
+    DiskSnapshotCreated,
+    DiskSnapshotSasExported,
+    DiskImageOrGalleryExported,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

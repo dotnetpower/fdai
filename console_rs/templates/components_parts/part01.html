@@ -1,0 +1,1639 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FDAI 운영 콘솔 · 컴포넌트 카탈로그</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg" />
+  <style>
+    /* =====================================================================
+       FDAI Console Component Catalog: Enterprise Precision Edition
+       Neutral Canvas Surface Depth + #19 Deep Amethyst & Teal
+       Web-Standard Typography Floor: >= 12px everywhere, 14px base body
+       ===================================================================== */
+    :root {
+      color-scheme: light;
+      --cs-bg: #f5f6f7;
+      --cs-rail: #ffffff;
+      --cs-surface: #ffffff;
+      --cs-card: #ffffff;
+      --cs-card-subtle: #f9fafb;
+      --cs-hairline: #e4e7ec;
+      --cs-hairline-soft: #eef0f4;
+      --cs-hairline-strong: #cdd3dc;
+      --cs-shade: #f1f3f5;
+      --cs-shade-hover: #e7eaef;
+
+      --cs-text: #111827;
+      --cs-text-soft: #4b5563;
+      --cs-text-faint: #667085;
+
+      --cs-steel: #1f5359;
+      --cs-steel-soft: rgba(15, 118, 110, 0.08);
+      --cs-focus-ring: rgba(15, 118, 110, 0.22);
+
+      /* #19 Deep Amethyst & Teal Telemetry Spectrum */
+      --sig-auto-top: #b2ccc7;
+      --sig-auto-bot: #d3e4e0;
+      --sig-sre: #c86d18;
+      --sig-sre-text: #9a4f0a;
+      --sig-sre-soft: rgba(200, 109, 24, 0.09);
+      --sig-sec: #a63446;
+      --sig-sec-text: #882233;
+      --sig-sec-soft: rgba(166, 52, 70, 0.09);
+      --sig-human: #4a2574;
+      --sig-human-text: #4a2574;
+      --sig-human-soft: rgba(74, 37, 116, 0.085);
+      --sig-live: #0f766e;
+      --sig-live-text: #0b5d56;
+      --sig-live-soft: rgba(15, 118, 110, 0.085);
+
+      --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234b5563' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      --check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.2 8.4 6.5 11.6 13 4.6'/%3E%3C/svg%3E");
+
+      --header-height: 52px;
+      --rail-width: 56px;
+      --cs-radius: 8px;
+      --cs-radius-sm: 6px;
+      --cs-radius-badge: 5px;
+      --cs-shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.03);
+      --cs-shadow-control: 0 1px 2px rgba(16, 24, 40, 0.05);
+      --cs-shadow-inset: inset 0 1px 2px rgba(16, 24, 40, 0.045);
+      --cs-shadow-popover: 0 12px 32px -4px rgba(16, 24, 40, 0.14), 0 4px 10px -2px rgba(16, 24, 40, 0.06);
+
+      --cs-font: "Segoe UI Variable Text", "Segoe UI", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      --cs-font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --cs-bg: #0f1318;
+      --cs-rail: #141920;
+      --cs-surface: #151b22;
+      --cs-card: #181f27;
+      --cs-card-subtle: #141a21;
+      --cs-hairline: #28313d;
+      --cs-hairline-soft: #202832;
+      --cs-hairline-strong: #394554;
+      --cs-shade: #202730;
+      --cs-shade-hover: #28313c;
+
+      --cs-text: #f1f3f5;
+      --cs-text-soft: #a3aebc;
+      --cs-text-faint: #84909f;
+
+      --cs-steel: #5eead4;
+      --cs-steel-soft: rgba(45, 212, 191, 0.14);
+      --cs-focus-ring: rgba(45, 212, 191, 0.28);
+
+      --sig-auto-top: #3b5957;
+      --sig-auto-bot: #243838;
+      --sig-sre: #e69545;
+      --sig-sre-text: #f4b272;
+      --sig-sre-soft: rgba(230, 149, 69, 0.14);
+      --sig-sec: #d96275;
+      --sig-sec-text: #f08e9d;
+      --sig-sec-soft: rgba(217, 98, 117, 0.15);
+      --sig-human: #a78bfa;
+      --sig-human-text: #cbbef9;
+      --sig-human-soft: rgba(167, 139, 250, 0.16);
+      --sig-live: #2dd4bf;
+      --sig-live-text: #5eead4;
+      --sig-live-soft: rgba(45, 212, 191, 0.14);
+
+      --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a3aebc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
+      --cs-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.25);
+      --cs-shadow-control: 0 1px 2px rgba(0, 0, 0, 0.3);
+      --cs-shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+      --cs-shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.56);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      font-family: var(--cs-font);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    a { color: inherit; text-decoration: none; }
+    button:focus-visible, a:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--sig-live);
+      outline-offset: 2px;
+    }
+    .inline-code, .cs-inline-code, .chat-inline-code {
+      display: inline;
+      padding: 0.08em 0.42em;
+      margin: 0 0.08em;
+      border: 1px solid var(--cs-code-inline-border, color-mix(in srgb, var(--cs-text) 12%, transparent));
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-code-inline-bg, color-mix(in srgb, var(--cs-text) 4.8%, var(--cs-card)));
+      color: var(--cs-code-inline-fg, color-mix(in srgb, var(--sig-live-text) 32%, var(--cs-text)));
+      font-family: var(--cs-font-mono);
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+      font-variant-numeric: tabular-nums;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+      overflow-wrap: anywhere;
+      vertical-align: baseline;
+    }
+
+    /* Shell & Topbar */
+    .shell { display: grid; grid-template-rows: var(--header-height) minmax(0, 1fr); height: 100dvh; overflow: hidden; }
+    .topbar {
+      height: var(--header-height);
+      background: var(--cs-surface);
+      border-bottom: 1px solid var(--cs-hairline);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 16px 0 12px; gap: 12px; z-index: 40;
+    }
+    .brand-lockup { display: inline-flex; align-items: center; gap: 9px; padding: 4px 6px; border-radius: var(--cs-radius-sm); }
+    .brand-logo { width: 22px; height: 22px; object-fit: contain; }
+    .brand-wordmark { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+    .brand-sep { width: 1px; height: 14px; background: var(--cs-hairline-strong); }
+    .brand-product { font-size: 13px; color: var(--cs-text-soft); font-weight: 500; }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .data-mode {
+      display: inline-flex; background: var(--cs-shade);
+      border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm);
+      padding: 2px; gap: 2px;
+    }
+    .data-mode button {
+      border: 0; background: transparent; padding: 3px 11px; min-height: 26px;
+      border-radius: 4px; font-size: 12px; font-weight: 600;
+      color: var(--cs-text-soft); cursor: pointer;
+    }
+    .data-mode button.is-active {
+      background: var(--cs-card); color: var(--cs-text);
+      box-shadow: var(--cs-shadow-control);
+    }
+    .topbar-icon-btn {
+      width: 32px; height: 32px;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: var(--cs-radius-sm); border: 1px solid var(--cs-hairline);
+      background: var(--cs-card); cursor: pointer; box-shadow: var(--cs-shadow-control);
+    }
+    .topbar-icon-btn:hover { background: var(--cs-shade); border-color: var(--cs-hairline-strong); }
+    .account-chip {
+      display: inline-flex; align-items: center; gap: 8px; min-height: 32px;
+      padding: 3px 11px 3px 5px; border-radius: var(--cs-radius-sm);
+      border: 1px solid var(--cs-hairline); background: var(--cs-card);
+      font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: var(--cs-shadow-control);
+    }
+    .account-chip:hover { background: var(--cs-shade); border-color: var(--cs-hairline-strong); }
+    .account-avatar {
+      width: 22px; height: 22px; border-radius: 5px;
+      background: var(--cs-steel-soft); color: var(--cs-steel);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 700;
+    }
+
+    /* Left Activity Rail */
+    .shell-body { display: grid; grid-template-columns: auto minmax(0, 1fr); min-height: 0; position: relative; }
+    .activity-bar {
+      width: var(--rail-width); background: var(--cs-rail);
+      border-right: 1px solid var(--cs-hairline);
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 10px 0; z-index: 30;
+    }
+    .rail-group { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .rail-btn {
+      width: 38px; height: 38px; border: 1px solid transparent; border-radius: 7px;
+      background: transparent; color: var(--cs-text-soft);
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .rail-btn:hover { background: var(--cs-shade); color: var(--cs-text); }
+    .rail-btn.active { background: var(--cs-steel-soft); color: var(--cs-steel); border-color: rgba(15, 118, 110, 0.24); }
+    .rail-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+    /* Workspace Canvas */
+    .workspace { overflow-y: auto; padding: 24px 32px 56px; min-width: 0; }
+    .workspace-inner { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+
+    .page-header {
+      display: flex; align-items: flex-start; justify-content: space-between;
+      gap: 16px; flex-wrap: wrap;
+    }
+    .page-header-title {
+      margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3;
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .page-header-domain { color: var(--cs-text-soft); font-weight: 600; }
+    .page-header-domain:hover { color: var(--cs-steel); }
+    .page-header-sep { color: var(--cs-text-faint); font-weight: 400; }
+    .page-header-sub { margin: 5px 0 0; color: var(--cs-text-soft); font-size: 14px; }
+    .page-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    /* Enterprise Tactile Buttons */
+    .cs-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      min-height: 36px; padding: 0 14px;
+      border-radius: var(--cs-radius-sm);
+      border: 1px solid var(--cs-hairline-strong);
+      background: var(--cs-card); color: var(--cs-text);
+      font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      box-shadow: var(--cs-shadow-control);
+      transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.08s ease;
+    }
+    .cs-btn:hover:not(:disabled) { background: var(--cs-card-subtle); border-color: var(--cs-text-faint); }
+    .cs-btn:active:not(:disabled) { transform: translateY(0.5px); }
+    .cs-btn:disabled { opacity: 0.48; cursor: not-allowed; box-shadow: none; }
+    .cs-btn-primary {
+      background: var(--sig-live); border-color: #0b5d56; color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(15, 118, 110, 0.25);
+    }
+    .cs-btn-primary:hover:not(:disabled) { background: #0c635c; border-color: #094f49; color: #ffffff; }
+    .cs-btn-steel {
+      background: var(--cs-card); border-color: rgba(15, 118, 110, 0.38); color: var(--cs-steel);
+    }
+    .cs-btn-steel:hover:not(:disabled) { background: var(--cs-steel-soft); border-color: var(--cs-steel); }
+    .cs-btn-ghost { background: transparent; border-color: transparent; color: var(--cs-text-soft); box-shadow: none; }
+    .cs-btn-ghost:hover:not(:disabled) { background: var(--cs-shade); border-color: transparent; color: var(--cs-text); }
+    .cs-btn-danger {
+      background: var(--cs-card); border-color: rgba(166, 52, 70, 0.42); color: var(--sig-sec-text);
+    }
+    .cs-btn-danger:hover:not(:disabled) { background: var(--sig-sec-soft); border-color: var(--sig-sec); }
+    .cs-btn-sm { min-height: 30px; padding: 0 10px; font-size: 12px; }
+
+    /* Enterprise Form Controls (Custom SVG Chevron, Inset Depth, Soft Focus Ring) */
+    .cs-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .cs-label { font-size: 13px; font-weight: 600; color: var(--cs-text); }
+    .cs-help { font-size: 12px; color: var(--cs-text-faint); margin: 0; line-height: 1.45; }
+    .cs-help.is-error { color: var(--sig-sec-text); font-weight: 500; }
+    .cs-input, .cs-select, .cs-textarea {
+      width: 100%; min-width: 0;
+      border-radius: var(--cs-radius-sm);
+      border: 1px solid var(--cs-hairline-strong);
+      background-color: var(--cs-card);
+      color: var(--cs-text);
+      font-size: 13.5px; line-height: 1.45;
+      box-shadow: var(--cs-shadow-inset);
+      transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+    }
+    .cs-input { min-height: 38px; padding: 7px 12px; }
+    .cs-select {
+      appearance: none; -webkit-appearance: none; -moz-appearance: none;
+      min-height: 38px;
+      padding: 0 38px 0 12px;
+      background-image: var(--select-chevron);
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      background-size: 16px 16px;
+      cursor: pointer;
+    }
+    .cs-select-compact {
+      min-height: 32px;
+      padding: 0 34px 0 10px;
+      font-size: 12.5px;
+      background-position: right 10px center;
+      background-size: 15px 15px;
+    }
+    .cs-textarea { min-height: 82px; padding: 9px 12px; resize: vertical; }
+    .cs-input:hover:not(:disabled), .cs-select:hover:not(:disabled), .cs-textarea:hover:not(:disabled) {
+      border-color: var(--cs-text-faint);
+    }
+    .cs-input:focus, .cs-select:focus, .cs-textarea:focus {
+      outline: none;
+      border-color: var(--sig-live);
+      box-shadow: 0 0 0 3px var(--cs-focus-ring);
+    }
+    .cs-input:disabled, .cs-select:disabled {
+      opacity: 0.65; cursor: not-allowed; background-color: var(--cs-shade); box-shadow: none;
+    }
+    .cs-input.is-error {
+      border-color: var(--sig-sec); background-color: var(--sig-sec-soft);
+    }
+    .cs-input.is-error:focus {
+      box-shadow: 0 0 0 3px rgba(166, 52, 70, 0.2);
+    }
+
+    /* Search Input with crisp SVG icon */
+    .cs-search-wrap { position: relative; display: flex; align-items: center; }
+    .cs-search-wrap .cs-input { padding-left: 36px; padding-right: 34px; }
+    .cs-search-icon {
+      position: absolute; left: 11px; color: var(--cs-text-faint);
+      pointer-events: none; display: inline-flex; align-items: center;
+    }
+    .cs-search-clear {
+      position: absolute; right: 7px; width: 24px; height: 24px;
+      border: 0; border-radius: 5px; background: transparent; color: var(--cs-text-faint);
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    }
+    .cs-search-clear:hover { background: var(--cs-shade); color: var(--cs-text); }
+
+    /* SearchableSelect Combobox with crisp SVG Chevron */
+    .ss-root { position: relative; }
+    .ss-input-wrap { position: relative; }
+    .ss-input-wrap .cs-input { padding-right: 38px; }
+    .ss-chevron {
+      position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+      color: var(--cs-text-soft); pointer-events: none; display: inline-flex;
+      transition: transform 0.16s ease;
+    }
+    .ss-root.is-open .ss-chevron { transform: translateY(-50%) rotate(180deg); color: var(--sig-live); }
+    .ss-popup {
+      position: absolute; left: 0; right: 0; top: calc(100% + 5px); z-index: 60;
+      background: var(--cs-card); border: 1px solid var(--cs-hairline-strong);
+      border-radius: 8px; box-shadow: var(--cs-shadow-popover);
+      display: none; flex-direction: column; overflow: hidden;
+    }
+    .ss-popup.is-open { display: flex; }
+    .ss-results-bar {
+      padding: 7px 12px; font-size: 12px; color: var(--cs-text-soft);
+      border-bottom: 1px solid var(--cs-hairline-soft); background: var(--cs-card-subtle);
+      font-weight: 500;
+    }
+    .ss-list { list-style: none; margin: 0; padding: 5px; max-height: 230px; overflow-y: auto; }
+    .ss-option {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 10px; border-radius: 6px; cursor: pointer;
+    }
+    .ss-option:hover, .ss-option.is-active { background: var(--cs-steel-soft); }
+    .ss-option-title { font-size: 13px; font-weight: 600; display: block; color: var(--cs-text); }
+    .ss-option-desc { font-size: 12px; color: var(--cs-text-soft); display: block; }
+    .ss-option-count {
+      font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-soft);
+      background: var(--cs-shade); padding: 2px 7px; border-radius: 4px; white-space: nowrap;
+    }
+
+    /* Custom Enterprise Checkboxes, Radios & Toggle Switch */
+    .choice-row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+    .choice-label {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 13px; font-weight: 500; cursor: pointer; color: var(--cs-text);
+    }
+    .choice-label input[type="checkbox"],
+    .choice-label input[type="radio"] {
+      appearance: none; -webkit-appearance: none;
+      width: 17px; height: 17px; margin: 0; flex: 0 0 auto;
+      border: 1.5px solid var(--cs-hairline-strong);
+      background: var(--cs-card); cursor: pointer;
+      display: inline-grid; place-content: center;
+      transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+    .choice-label input[type="checkbox"] { border-radius: 4px; }
+    .choice-label input[type="radio"] { border-radius: 50%; }
+    .choice-label input[type="checkbox"]:checked {
+      background-color: var(--sig-live); border-color: var(--sig-live);
+      background-image: var(--check-mark); background-repeat: no-repeat; background-position: center; background-size: 12px 12px;
+    }
+    .choice-label input[type="radio"]:checked { border-color: var(--sig-live); }
+    .choice-label input[type="radio"]:checked::after {
+      content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--sig-live);
+    }
+    .choice-label input:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
+
+    .switch-btn {
+      display: inline-flex; align-items: center; gap: 9px; border: 0; background: transparent;
+      padding: 0; cursor: pointer; font-size: 13px; font-weight: 500;
+    }
+    .switch-track {
+      width: 36px; height: 20px; border-radius: 999px;
+      background: var(--cs-hairline-strong); position: relative; transition: background-color 0.15s ease;
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+    }
+    .switch-track::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+      border-radius: 50%; background: #ffffff; transition: transform 0.15s ease;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    }
+    .switch-btn[aria-checked="true"] .switch-track { background: var(--sig-live); }
+    .switch-btn[aria-checked="true"] .switch-track::after { transform: translateX(16px); }
+
+    /* Summary KPI Grid (Restrained Executive Cards) */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    .kpi-card {
+      background: var(--cs-card); border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius); padding: 16px 18px;
+      box-shadow: var(--cs-shadow-card); display: flex; flex-direction: column; gap: 8px;
+    }
+    .kpi-label { font-size: 13px; color: var(--cs-text-soft); font-weight: 600; }
+    .kpi-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .kpi-num { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+    .kpi-unit { font-size: 13px; color: var(--cs-text-soft); margin-left: 3px; font-weight: 500; }
+    .kpi-meta { font-size: 12px; color: var(--cs-steel); font-weight: 600; white-space: nowrap; }
+    .kpi-foot {
+      font-size: 12px; color: var(--cs-text-faint);
+      display: flex; justify-content: space-between; gap: 8px; flex-wrap: nowrap;
+      padding-top: 8px; border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .kpi-foot span { white-space: nowrap; }
+
+    /* Precision Underline Category Tabs (Replaces 10 oval pills; zero vertical scrollbar) */
+    .cat-tabs {
+      display: flex; align-items: center; gap: 2px;
+      overflow-x: auto; overflow-y: hidden;
+      scrollbar-width: none;
+      box-shadow: inset 0 -1px 0 var(--cs-hairline);
+    }
+    .cat-tabs::-webkit-scrollbar { display: none; }
+    .cat-tab {
+      border: 0; background: transparent; cursor: pointer;
+      padding: 10px 13px;
+      border-bottom: 2px solid transparent;
+      color: var(--cs-text-soft); font-size: 13px; font-weight: 600;
+      white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;
+      flex: 0 0 auto;
+      transition: color 0.14s ease, border-color 0.14s ease;
+    }
+    .cat-tab:hover { color: var(--cs-text); }
+    .cat-tab.is-active { color: var(--cs-steel); border-bottom-color: var(--cs-steel); }
+    .cat-tab-count {
+      font-family: var(--cs-font-mono); font-size: 12px; font-weight: 500;
+      color: var(--cs-text-faint);
+    }
+    .cat-tab.is-active .cat-tab-count { color: var(--cs-steel); }
+
+    /* Open Sections (Eliminates Nested Double Cards) */
+    .cat-section {
+      display: flex; flex-direction: column; gap: 16px;
+      padding-top: 24px;
+      border-top: 1px solid var(--cs-hairline);
+    }
+    .cat-section.is-first-visible { padding-top: 4px; border-top: 0; }
+    .cat-section.is-hidden { display: none; }
+    .sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .sec-head h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
+    .sec-head p { margin: 4px 0 0; font-size: 13.5px; color: var(--cs-text-soft); }
+    .sec-src { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); white-space: normal; overflow-wrap: anywhere; }
+
+    /* Single-Layer Crisp Specimen Cards on Neutral Canvas */
+    .specimen-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .specimen-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .specimen-box {
+      background: var(--cs-card);
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius);
+      padding: 18px 20px;
+      box-shadow: var(--cs-shadow-card);
+      display: flex; flex-direction: column; gap: 14px; min-width: 0; overflow: hidden;
+    }
+    .specimen-title {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px;
+      font-size: 14px; font-weight: 700; letter-spacing: -0.01em;
+      padding-bottom: 10px; border-bottom: 1px solid var(--cs-hairline-soft);
+    }
+    .specimen-src { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
+
+    /* Token Swatches */
+    .swatch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+    .swatch {
+      border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius); padding: 12px 14px;
+      display: flex; align-items: center; gap: 12px; background: var(--cs-card);
+      box-shadow: var(--cs-shadow-card); cursor: pointer; text-align: left;
+      transition: border-color 0.14s ease, transform 0.08s ease;
+    }
+    .swatch:hover { border-color: var(--cs-hairline-strong); transform: translateY(-1px); }
+    .swatch-dot { width: 32px; height: 32px; border-radius: 6px; border: 1px solid rgba(15, 23, 42, 0.12); flex: 0 0 auto; }
+    .swatch-meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .swatch-name { font-size: 13px; font-weight: 650; color: var(--cs-text); }
+    .swatch-token { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); }
+
+    /* Unified Enterprise Command Deck Chat UI */
+    .deck-shell {
+      display: grid; grid-template-columns: 236px minmax(0, 1fr);
+      border: 1px solid var(--cs-hairline); border-radius: 10px;
+      background: var(--cs-card); box-shadow: var(--cs-shadow-card);
+      overflow: hidden; min-height: 440px;
+    }
+    .deck-sidebar {
+      border-right: 1px solid var(--cs-hairline); background: var(--cs-card-subtle);
+      display: flex; flex-direction: column; padding: 12px; gap: 6px;
+    }
+    .deck-session-item {
+      width: 100%; text-align: left; border: 1px solid transparent; background: transparent;
+      border-radius: 6px; padding: 9px 10px; cursor: pointer;
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .deck-session-item:hover { background: var(--cs-shade); }
+    .deck-session-item.is-active {
+      background: var(--cs-card); border-color: var(--cs-hairline);
+      box-shadow: var(--cs-shadow-control);
+    }
+    .deck-session-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--cs-text); }
+    .deck-session-meta { font-size: 12px; color: var(--cs-text-faint); }
+    .deck-main { display: flex; flex-direction: column; min-width: 0; background: var(--cs-card); }
+    .deck-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 12px 16px; border-bottom: 1px solid var(--cs-hairline);
+    }
+    .deck-readiness {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 8px 16px; border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card-subtle); font-size: 12px;
+    }
+    .deck-thread {
+      flex: 1 1 auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 16px;
+      max-height: 310px; overflow-y: auto;
+    }
+    .chat-msg { display: flex; flex-direction: column; gap: 6px; max-width: 92%; }
+    .chat-msg.is-user { align-self: flex-end; align-items: flex-end; max-width: 82%; }
+    .chat-bubble {
+      padding: 2px 0; border-radius: 0; font-size: 14px; line-height: 1.6;
+      border: 0; background: transparent; color: var(--cs-text);
+    }
+    .chat-msg.is-user .chat-bubble {
+      padding: 11px 15px; border-radius: 10px; font-size: 13.5px; line-height: 1.55;
+      background: var(--cs-shade); border: 1px solid var(--cs-hairline); color: var(--cs-text);
+    }
+    .chat-meta { font-size: 12px; color: var(--cs-text-faint); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .trace-details {
+      border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card);
+      padding: 8px 12px; font-size: 13px;
+    }
+    .trace-details summary { cursor: pointer; font-weight: 600; color: var(--cs-text-soft); }
+    .trace-steps { margin: 8px 0 2px; padding-left: 18px; color: var(--cs-text-soft); font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+    .busy-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 9px 16px; border-top: 1px solid var(--cs-hairline);
+      background: var(--cs-card-subtle); font-size: 13px;
+    }
+    .busy-bar.is-hidden { display: none; }
+
+    /* Unified Single-Frame Composer */
+    .deck-composer-wrap {
+      padding: 12px 16px 14px; border-top: 1px solid var(--cs-hairline);
+      background: var(--cs-card-subtle); position: relative;
+    }
+    .composer-frame {
+      background: var(--cs-card);
+      border: 1px solid var(--cs-hairline-strong);
+      border-radius: 8px;
+      box-shadow: var(--cs-shadow-control);
+      overflow: hidden;
+      transition: border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .composer-frame:focus-within {
+      border-color: var(--sig-live);
+      box-shadow: 0 0 0 3px var(--cs-focus-ring);
+    }
+    .composer-textarea {
+      width: 100%; border: 0; background: transparent; color: var(--cs-text);
+      padding: 11px 14px 6px; font-size: 13.5px; line-height: 1.5;
+      resize: none; min-height: 52px; outline: none;
+    }
+    .composer-toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 8px 10px 8px 12px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card-subtle);
+    }
+    .slash-palette {
+      position: absolute; left: 16px; right: 16px; bottom: calc(100% - 4px); z-index: 50;
+      background: var(--cs-card); border: 1px solid var(--cs-hairline-strong);
+      border-radius: 8px; box-shadow: var(--cs-shadow-popover);
+      list-style: none; margin: 0; padding: 5px; display: none;
+    }
+    .slash-palette.is-open { display: block; }
+    .slash-item {
+      display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px;
+      border-radius: 6px; cursor: pointer; font-size: 13px;
+    }
+    .slash-item:hover { background: var(--cs-steel-soft); }
+
+    /* Hub Tabs Preview */
+    .panel-hub-tabs {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
+      box-shadow: inset 0 -1px 0 var(--cs-hairline);
+    }
+    .panel-hub-tabs button {
+      border: 0; background: transparent; cursor: pointer; padding: 7px 0 9px;
+      border-bottom: 2px solid transparent; color: var(--cs-text-soft);
+      font-size: 13px; font-weight: 500; white-space: nowrap;
+    }
+    .panel-hub-tabs button.is-active { border-bottom-color: var(--cs-steel); color: var(--cs-text); font-weight: 700; }
+    .hub-tab-preview-body {
+      font-size: 13px; color: var(--cs-text-soft); background: var(--cs-card-subtle);
+      border: 1px solid var(--cs-hairline); border-radius: 6px; padding: 11px 14px;
+    }
+
+    /* Restrained Precision Badges (5px radius + semantic dot, >= 12px, single-line) */
+    .pill-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 9px; border-radius: var(--cs-radius-badge);
+      font-size: 12px; font-weight: 600; line-height: 1.35;
+      border: 1px solid transparent;
+      white-space: nowrap; flex-shrink: 0; word-break: keep-all;
+    }
+    .status-pill::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto;
+      background: currentColor; opacity: 0.85;
+    }
+    .status-pill.no-dot::before { display: none; }
+    .pill-live { background: var(--sig-live-soft); color: var(--sig-live-text); border-color: rgba(15, 118, 110, 0.22); }
+    .pill-sre { background: var(--sig-sre-soft); color: var(--sig-sre-text); border-color: rgba(200, 109, 24, 0.24); }
+    .pill-sec { background: var(--sig-sec-soft); color: var(--sig-sec-text); border-color: rgba(166, 52, 70, 0.24); }
+    .pill-human { background: var(--sig-human-soft); color: var(--sig-human-text); border-color: rgba(74, 37, 116, 0.24); }
+    .pill-neutral { background: var(--cs-shade); color: var(--cs-text-soft); border-color: var(--cs-hairline); }
+    .pill-neutral::before { opacity: 0.45; }
+
+    /* Real-Time Heartbeat Graph Indicator (.fdai-heartbeat-indicator) */
+    .cs-sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+    @keyframes fdaiHeartbeatSweep {
+      0% { stroke-dashoffset: 100; }
+      100% { stroke-dashoffset: 0; }
+    }
+    .hb-specimen-item {
+      display: inline-flex; flex-direction: column; align-items: center; gap: 6px;
+    }
+    .hb-specimen-cap {
+      font-size: 12px; color: var(--cs-text-soft); font-weight: 500;
+    }
+    .fdai-heartbeat-indicator {
+      appearance: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
+      width: 124px; height: 32px; padding: 0 5px;
+      border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm);
+      background: var(--cs-card); color: var(--cs-text); cursor: pointer;
+      transition: background 120ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .fdai-heartbeat-indicator:hover { background: var(--cs-shade); border-color: var(--cs-hairline-strong); }
+    .fdai-heartbeat-indicator:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
+    .fdai-heartbeat-svg { width: 114px; height: 28px; display: block; overflow: visible; pointer-events: none; }
+    .fdai-heartbeat-indicator:not(.is-connecting):not(.is-paused):not(.is-offline) .fdai-heartbeat-trace-group {
+      -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0.82) 48%, #000 100%);
+      mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0.82) 48%, #000 100%);
+    }
+    .fdai-heartbeat-baseline { stroke: var(--cs-hairline); stroke-width: 1; stroke-dasharray: 2 3; }
+    .fdai-heartbeat-trace-bg {
+      fill: none; stroke: var(--sig-live); stroke-width: 4.0; stroke-linecap: round; stroke-linejoin: round; opacity: 0.16;
+    }
+    .fdai-heartbeat-trace {
+      fill: none; stroke: var(--sig-live); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: none; stroke-dashoffset: 0; animation: none;
+    }
+    .fdai-heartbeat-head-halo { fill: var(--sig-live); opacity: 0.22; }
+    .fdai-heartbeat-head { fill: var(--sig-live); opacity: 0.98; }
+    .fdai-heartbeat-delta-dot {
+      position: absolute; top: 4px; right: 4px; width: 5px; height: 5px;
+      border-radius: 50%; background: var(--sig-live); pointer-events: none;
+    }
+    .fdai-heartbeat-glyph { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; opacity: 0; }
+    .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-trace-bg { stroke: var(--cs-text-soft); opacity: 0.24; stroke-dasharray: 3 3; }
+    .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-trace { stroke: var(--cs-text-soft); stroke-dasharray: 22 78; stroke-dashoffset: 100; opacity: 0.72; animation: fdaiHeartbeatSweep 2.4s linear infinite; }
+    .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-head { opacity: 0; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace-bg { stroke: var(--cs-text-soft); opacity: 0.22; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace { stroke: var(--cs-text-soft); stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0.48; animation: none; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-head { opacity: 0; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-glyph-pause { stroke: var(--cs-text-soft); opacity: 0.92; }
+    .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-trace-bg { stroke: var(--sig-sre); opacity: 0.24; }
+    .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-trace { stroke: var(--sig-sre); stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0.88; animation: none; }
+    .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-head { opacity: 0; }
+    .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-glyph-offline { stroke: var(--sig-sre); opacity: 0.96; }
+    @media (prefers-reduced-motion: reduce) {
+      .fdai-heartbeat-trace { animation: none !important; stroke-dasharray: none !important; stroke-dashoffset: 0 !important; }
+    }
+    /* Shared Drawer 2-Row Full-Width Header, 2-Step Safe Confirm & Code Highlighting */
+    .adv-drawer-head { padding: 14px 18px; background: var(--cs-card); display: flex; flex-direction: column; gap: 10px; }
+    .adv-drawer-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; width: 100%; }
+    .adv-drawer-badges { display: flex; flex: 1 1 auto; min-width: 0; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .adv-drawer-close-btn { flex: 0 0 auto; white-space: nowrap; }
+    .adv-drawer-title-block { width: 100%; min-width: 0; }
+    .adv-drawer-title-block h2 { margin: 0; font-size: 16px; line-height: 1.38; word-break: keep-all; }
+    .adv-drawer-sub { font-size: 12px; color: var(--cs-text-soft); margin-top: 4px; line-height: 1.45; }
+    .adv-drawer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; width: 100%; }
+    .adv-drawer-actions-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .adv-inline-confirm { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card-subtle); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+    .adv-inline-confirm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .adv-inline-confirm-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .ed-hl { --hl-ink: var(--cs-text); --hl-com: #5c6470; --hl-str: #0b7a5e; --hl-num: #a8520c; --hl-kw: #6b3fc0; --hl-op: #a02a5c; --hl-field: #1c5cb8; --hl-fn: #0c6f86; --hl-punct: #667085; color: var(--hl-ink); font-variant-ligatures: none; }
+    :root[data-theme="dark"] .ed-hl { --hl-com: #94a0b2; --hl-str: #7fdcb6; --hl-num: #f0b46a; --hl-kw: #c3a6ff; --hl-op: #ff9cbf; --hl-field: #8db9ff; --hl-fn: #72d5e6; --hl-punct: #98a2b3; }
+    .ed-hl .hl-com { color: var(--hl-com); font-style: italic; }
+    .ed-hl .hl-str, .ed-hl .hl-val { color: var(--hl-str); }
+    .ed-hl .hl-num, .ed-hl .hl-bool { color: var(--hl-num); }
+    .ed-hl .hl-kw { color: var(--hl-kw); font-weight: 600; }
+    .ed-hl .hl-op { color: var(--hl-op); }
+    .ed-hl .hl-field, .ed-hl .hl-key { color: var(--hl-field); }
+    .ed-hl .hl-fn { color: var(--hl-fn); }
+    .ed-hl .hl-punct { color: var(--hl-punct); }
+    .ed-lang { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px 0 6px; border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card); color: var(--cs-text-soft); font: 600 12px/1 var(--cs-font-mono); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+    .ed-lang::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--cs-text-faint); }
+    .ed-lang[data-lang="bicep"]::before, .ed-lang[data-lang="iql"]::before { background: #1c5cb8; }
+    .ed-lang[data-lang="json"]::before { background: #a8520c; }
+    .ed-lang[data-lang="rego"]::before { background: #6b3fc0; }
+    .ed-lang[data-lang="bash"]::before { background: #0b7a5e; }
+    .cs-code-block { border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card-subtle); overflow: hidden; min-width: 0; }
+    .cs-code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--cs-hairline); background: var(--cs-card); min-height: 32px; }
+    .cs-code-head-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+    .cs-code-title { font-size: 12px; font-weight: 600; color: var(--cs-text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cs-code-copy { flex: 0 0 auto; height: 24px; padding: 0 8px; font-size: 12px; }
+    .cs-code-pre { margin: 0; padding: 10px 12px; overflow: auto; max-height: 240px; font-family: var(--cs-font-mono); font-size: 12px; line-height: 1.62; white-space: pre; color: var(--hl-ink); background: transparent; }
+
+    /* Segmented State Switcher */
+    .seg-group {
+      display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px;
+      background: var(--cs-shade); border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm); width: fit-content;
+    }
+    .seg-btn {
+      border: 0; background: transparent; padding: 5px 12px; border-radius: 4px;
+      font-size: 12.5px; font-weight: 600; color: var(--cs-text-soft); cursor: pointer; white-space: nowrap;
+    }
+    .seg-btn:hover { color: var(--cs-text); }
+    .seg-btn.is-active { background: var(--cs-card); color: var(--cs-text); box-shadow: var(--cs-shadow-control); }
+
+    /* AsyncBoundary Interactive States */
+    .state-block {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      padding: 14px 16px; border-radius: 8px; border: 1px solid var(--cs-hairline);
+      background: var(--cs-card); box-shadow: var(--cs-shadow-card);
+    }
+    .state-block.is-error { border-color: rgba(166, 52, 70, 0.35); background: var(--sig-sec-soft); }
+    .state-block.is-unavailable { border-style: solid; background: var(--cs-card-subtle); }
+    .skeleton-stack { display: flex; flex-direction: column; gap: 9px; width: 100%; }
+    .skel-bar {
+      height: 12px; border-radius: 4px;
+      background: linear-gradient(90deg, var(--cs-shade) 25%, var(--cs-shade-hover) 50%, var(--cs-shade) 75%);
+      background-size: 200% 100%; animation: shimmer 1.4s infinite linear;
+    }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+    @media (prefers-reduced-motion: reduce) { .skel-bar { animation: none; } }
+
+    /* DataTable & Inventory Table */
+    .table-wrap {
+      width: 100%; overflow-x: auto;
+      border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius);
+      background: var(--cs-card); box-shadow: var(--cs-shadow-card);
+    }
+    table.cs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.cs-table th, table.cs-table td {
+      padding: 10px 13px; text-align: left;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      vertical-align: middle;
+    }
+    table.cs-table th {
+      background: var(--cs-card-subtle); color: var(--cs-text-soft);
+      font-size: 12px; font-weight: 700; white-space: nowrap;
+      border-bottom: 1px solid var(--cs-hairline);
+    }
+    table.cs-table tbody tr:hover { background: var(--cs-card-subtle); }
+    table.cs-table tbody tr.row-active { background: var(--cs-steel-soft); }
+    .col-nowrap { white-space: nowrap; width: 1%; }
+    .col-num { white-space: nowrap; width: 1%; text-align: right; font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--cs-font-mono); font-size: 12.5px; }
+    .sym-chip {
+      display: inline-block; margin: 2px 5px 2px 0; padding: 2px 7px;
+      border-radius: 4px; background: var(--cs-shade); border: 1px solid var(--cs-hairline);
+      font-family: var(--cs-font-mono); font-size: 12px; white-space: nowrap;
+    }
+
+    /* Tracker & Distribution Bar */
+    .tracker-row { display: flex; gap: 3px; align-items: stretch; height: 24px; }
+    .tracker-block { flex: 1 1 0; border-radius: 3px; background: var(--sig-live); opacity: 0.85; }
+    .tracker-block.is-warn { background: var(--sig-sre); }
+    .tracker-block.is-err { background: var(--sig-sec); }
+    .dist-bar { display: flex; height: 10px; border-radius: 4px; overflow: hidden; background: var(--cs-shade); }
+
+    /* Modal Dialog Specimen */
+    .modal-scrim {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48); z-index: 100;
+      display: none; align-items: center; justify-content: center; padding: 20px;
+      backdrop-filter: blur(2px);
+    }
+    .modal-scrim.is-open { display: flex; }
+    .modal-dialog {
+      width: min(560px, 100%); background: var(--cs-card); border: 1px solid var(--cs-hairline-strong);
+      border-radius: 10px; box-shadow: var(--cs-shadow-popover); overflow: hidden;
+    }
+    .modal-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+      padding: 16px 20px; border-bottom: 1px solid var(--cs-hairline);
+    }
+    .modal-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+    .modal-foot {
+      padding: 12px 20px; border-top: 1px solid var(--cs-hairline);
+      display: flex; justify-content: flex-end; gap: 8px; background: var(--cs-card-subtle);
+    }
+
+    .toast {
+      position: fixed; bottom: 20px; right: 22px; z-index: 120;
+      padding: 9px 15px; border-radius: 7px; background: var(--cs-text); color: var(--cs-surface);
+      font-size: 13px; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity 0.16s ease;
+      box-shadow: var(--cs-shadow-popover);
+    }
+    .toast.is-visible { opacity: 1; }
+
+    .workspace-foot {
+      display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      font-size: 12px; color: var(--cs-text-faint);
+      padding-top: 16px; border-top: 1px solid var(--cs-hairline);
+    }
+
+    @media (max-width: 1060px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .specimen-grid, .specimen-grid-3 { grid-template-columns: 1fr; }
+      .deck-shell { grid-template-columns: 1fr; }
+      .deck-sidebar { border-right: 0; border-bottom: 1px solid var(--cs-hairline); flex-direction: row; overflow-x: auto; }
+    }
+    @media (max-width: 680px) {
+      .workspace { padding: 16px; }
+      .kpi-grid { grid-template-columns: 1fr; }
+    }
+    .skip-link {
+      position: fixed; left: 10px; top: -64px; z-index: 1200;
+      padding: 8px 14px; border-radius: 6px;
+      background: var(--cs-steel); color: #ffffff;
+      font-size: 13px; font-weight: 700; text-decoration: none;
+      transition: top 120ms ease;
+    }
+    .skip-link:focus, .skip-link:focus-visible { top: 8px; outline: 2px solid var(--cs-focus-ring); }
+
+    /* Shared Calm Slate Primitives, Badges, Disclosures, Workbench & Canvas Studio (parity with fdai-console-shared.css & v2) */
+    .cs-btn-accent {
+      background: var(--cs-steel);
+      border-color: var(--cs-steel);
+      color: #ffffff;
+    }
+    .cs-btn-accent:hover {
+      background: var(--cs-steel-hover, var(--cs-steel));
+      border-color: var(--cs-steel-hover, var(--cs-steel));
+      color: #ffffff;
+    }
+    .cs-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      padding: 2px 8px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: 5px;
+      background: var(--cs-card);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.45;
+      color: var(--cs-text-soft);
+      overflow-wrap: anywhere;
+    }
+    .cs-dot {
+      width: 7px;
+      height: 7px;
+      flex: 0 0 auto;
+      border-radius: 50%;
+      background: var(--cs-text-faint);
+      display: inline-block;
+    }
+    .cs-badge.tone-live { color: var(--sig-live-text); border-color: var(--sig-live-line); background: var(--sig-live-soft); }
+    .cs-badge.tone-live .cs-dot { background: var(--sig-live); }
+    .cs-badge.tone-human { color: var(--sig-human-text); border-color: var(--sig-human-line); background: var(--sig-human-soft); }
+    .cs-badge.tone-human .cs-dot { background: var(--sig-human); }
+    .cs-badge.tone-sre { color: var(--sig-sre-text); border-color: var(--sig-sre-line); background: var(--sig-sre-soft); }
+    .cs-badge.tone-sre .cs-dot { background: var(--sig-sre); }
+    .cs-badge.tone-sec { color: var(--sig-sec-text); border-color: var(--sig-sec-line); background: var(--sig-sec-soft); }
+    .cs-badge.tone-sec .cs-dot { background: var(--sig-sec); }
+    .cs-badge.tone-neutral { color: var(--cs-text-soft); border-color: var(--cs-hairline); background: var(--cs-shade); }
+    .cs-inline-code {
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--cs-hairline);
+      background: var(--cs-shade);
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+    }
+    .cs-disclosure {
+      border: 1px solid var(--cs-hairline);
+      border-radius: 8px;
+      background: var(--cs-card);
+      overflow: hidden;
+    }
+    .cs-disclosure > summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--cs-text);
+      cursor: pointer;
+      list-style: none;
+    }
+    .cs-disclosure > summary::-webkit-details-marker { display: none; }
+    .cs-disclosure > summary::after { content: "▾"; font-size: 12px; color: var(--cs-text-soft); }
+    .cs-disclosure[open] > summary { border-bottom: 1px solid var(--cs-hairline-soft); }
+    .cs-disclosure > .disc-body { padding: 10px 12px; font-size: 13px; color: var(--cs-text-soft); line-height: 1.55; }
+    .cs-empty-state { display: grid; gap: 8px; padding: 16px 18px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card); }
+    .cs-empty-state-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .cs-empty-state-title, .cs-prompt-copy-title, .cs-wb-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--cs-text); overflow-wrap: anywhere; }
+    .cs-empty-state-desc { margin: 0; max-width: 76ch; font-size: 13px; color: var(--cs-text-soft); }
+    .cs-empty-state-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .cs-subtabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; box-shadow: inset 0 -1px 0 var(--cs-hairline); }
+    .cs-subtab {
+      appearance: none;
+      padding: 7px 0 9px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .cs-subtab:hover { color: var(--cs-text); }
+    .cs-subtab.is-active, .cs-subtab[aria-selected="true"] { border-bottom-color: var(--cs-steel); color: var(--cs-text); font-weight: 700; }
+    .cs-stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; font-weight: 600; }
+    .cs-step { padding: 3px 9px; border: 1px solid var(--cs-hairline); border-radius: 5px; background: var(--cs-card); color: var(--cs-text-soft); }
+    .cs-step.is-done { border-color: var(--sig-live-line); background: var(--sig-live-soft); color: var(--sig-live-text); }
+    .cs-step-sep { color: var(--cs-text-faint); }
+    .chat-turn-user { display: flex; justify-content: flex-end; }
+    .chat-bubble-user { max-width: 86%; padding: 9px 13px; border-radius: 10px; background: var(--cs-shade); color: var(--cs-text); font-size: 14px; overflow-wrap: anywhere; }
+    .chat-turn-agent { display: grid; gap: 6px; }
+    .agent-prose { font-size: 14px; line-height: 1.65; color: var(--cs-text); overflow-wrap: anywhere; }
+    .agent-prose p { margin: 0; }
+    .chat-action-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .chat-ghost-action {
+      appearance: none;
+      height: 28px;
+      padding: 0 9px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text-soft);
+      cursor: pointer;
+    }
+    .chat-ghost-action:hover { background: var(--cs-shade); color: var(--cs-text); }
+    .cs-table-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); font-size: 13px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+    .cs-table-pager-controls { display: inline-flex; align-items: center; gap: 8px; }
+    .cs-job-pill {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      max-width: 100%;
+      padding: 5px 11px;
+      border: 1px solid var(--cs-hairline-strong);
+      border-radius: 999px;
+      background: var(--cs-card);
+      color: var(--cs-text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .cs-job-pill-meta { color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+    .cs-job-pill-bar { width: 56px; height: 4px; border-radius: 999px; background: var(--cs-shade-hover, var(--cs-hairline)); overflow: hidden; display: inline-block; }
+    .cs-job-pill-bar-fill, .ops-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--sig-live); }
+    .ops-meter-track { height: 8px; border-radius: 999px; background: var(--cs-shade-hover, var(--cs-hairline)); overflow: hidden; }
+    .cs-spinner { display: inline-block; width: 14px; height: 14px; flex: 0 0 auto; border: 2px solid var(--cs-hairline-strong); border-top-color: var(--sig-live); border-radius: 50%; }
+    .cs-job-reassure { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--cs-text-soft); }
+    .cs-job-reassure .cs-spinner { margin-top: 3px; }
+    .cs-prompt-copy { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
+    .cs-prompt-copy-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+    .cs-prompt-copy-meta { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+    .cs-prompt-copy-toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cs-endpoint-pill { padding: 2px 8px; border: 1px solid var(--cs-hairline); border-radius: 5px; background: var(--cs-shade); font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text); overflow-wrap: anywhere; }
+    .cs-prompt-copy-body { margin: 0; padding: 10px 12px; border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card-subtle); overflow: auto; font-family: var(--cs-font-mono); font-size: 12px; line-height: 1.62; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--cs-text); }
+    .cs-prompt-copy-foot { display: flex; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; font-size: 12px; color: var(--cs-text-faint); }
+    .cs-workbench-header { display: grid; gap: 8px; padding: 14px 20px; border-bottom: 1px solid var(--cs-hairline); }
+    .cs-wb-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+    .cs-wb-title-col { min-width: 0; flex: 1 1 320px; }
+    .cs-wb-title { font-size: 16px; font-weight: 700; line-height: 1.4; }
+    .cs-wb-meta { margin: 3px 0 0; font-size: 12px; color: var(--cs-text-soft); }
+    .cs-wb-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .cs-wb-linkbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .cs-wb-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    .cs-wb-link { font-size: 13px; font-weight: 600; color: var(--cs-steel); }
+    .cs-inbox-time { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); }
+    .cs-fact-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 1px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-hairline); overflow: hidden; }
+    .cs-fact-cell { display: grid; gap: 2px; padding: 10px 12px; background: var(--cs-card); }
+    .cs-fact-k { font-size: 12px; color: var(--cs-text-faint); }
+    .cs-fact-v { font-size: 14px; font-weight: 700; color: var(--cs-text); }
+    .cs-fact-sub { font-size: 12px; color: var(--cs-text-soft); }
+    .cs-editorial-dl { margin: 0; display: grid; }
+    .cs-editorial-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--cs-hairline-soft); }
+    .cs-editorial-row dt { font-size: 12px; font-weight: 700; color: var(--cs-text-soft); padding-top: 2px; }
+    .cs-editorial-row dd { margin: 0; max-width: 68ch; font-size: 14px; line-height: 1.65; color: var(--cs-text); }
+    .cs-safeguard-strip { display: grid; gap: 8px; }
+    .cs-safeguard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .cs-editorial-sec-title, .cs-option-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--cs-text); }
+    .cs-safeguard-matrix { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; }
+    .cs-safeguard-cell { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--cs-hairline); border-radius: 6px; font-size: 12px; color: var(--cs-text-soft); background: var(--cs-card-subtle); }
+    .cs-safeguard-cell strong { font-size: 13px; color: var(--sig-live-text); }
+    .cs-bluf-summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card-subtle); }
+    .cs-bluf-main { display: grid; gap: 4px; flex: 1 1 300px; min-width: 0; }
+    .cs-bluf-kicker { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; font-weight: 700; color: var(--cs-text-soft); }
+    .cs-bluf-text { margin: 0; font-size: 14px; line-height: 1.65; color: var(--cs-text); }
+    .cs-bluf-aside { display: grid; gap: 4px; justify-items: start; }
+    .cs-bluf-deadline { font-size: 12px; color: var(--cs-text-soft); }
+    .cs-option-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+    .cs-option-col { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
+    .cs-option-col.is-recommended { border-color: var(--cs-steel); }
+    .cs-option-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .cs-option-summary { margin: 0; font-size: 13px; color: var(--cs-text-soft); }
+    .cs-canvas-studio { display: flex; flex-direction: column; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); overflow: hidden; }
+    .cs-canvas-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--cs-hairline); background: var(--cs-card); position: relative; z-index: 2; }
+    .cs-canvas-topbar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .cs-canvas-popover { position: relative; }
+    .cs-canvas-popover > summary { display: inline-flex; align-items: center; min-height: 30px; padding: 0 10px; border: 1px solid var(--cs-hairline-strong); border-radius: 6px; background: var(--cs-card); font-size: 12px; font-weight: 600; color: var(--cs-text); cursor: pointer; list-style: none; }
+    .cs-canvas-popover > summary::-webkit-details-marker { display: none; }
+    .cs-canvas-popover-panel { position: absolute; right: 0; top: calc(100% + 5px); z-index: 5; display: grid; gap: 8px; min-width: 168px; padding: 10px 12px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card); box-shadow: var(--cs-shadow-popover, 0 8px 24px rgba(15, 23, 42, 0.14)); font-size: 12px; }
+    .cs-canvas-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: var(--cat-stage-bg); }
+    .cs-canvas-hud { position: absolute; z-index: 2; max-width: calc(100% - 20px); }
+    .cs-canvas-hud--tl { top: 10px; left: 10px; }
+    .cs-canvas-hud--bl { bottom: 10px; left: 10px; }
+    .cs-canvas-hud--br { bottom: 10px; right: 10px; }
+    .cs-canvas-hud-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--cs-hairline); border-radius: 999px; background: var(--cs-card); font-size: 12px; color: var(--cs-text-soft); }
+    .cs-canvas-hud-pill strong { color: var(--cs-text); }
+    .cs-canvas-zoom-hud { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
+    .insp-card { padding: 12px 14px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
+    .cell-mono { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-soft); overflow-wrap: anywhere; }
+
+    /* @include: components/catalog-extra.css */
+  </style>
+</head>
+<body>
+  <a class="skip-link fdai-skip-link" href="#fdaiMain">본문으로 바로가기</a>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand-lockup" href="/overview">
+        <img class="brand-logo" src="/brand/fdai-favicon.svg" alt="" width="22" height="22" decoding="async" loading="lazy" />
+        <span class="brand-wordmark">FDAI</span>
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-product">운영 콘솔</span>
+      </a>
+
+      <div class="topbar-right">
+        <div class="data-mode" role="group" aria-label="데이터 모드">
+          <button type="button" class="is-active" data-mode="live">Live</button>
+          <button type="button" data-mode="sample">Sample</button>
+        </div>
+
+        <button type="button" class="topbar-icon-btn" id="themeBtn" data-ut-tip="라이트 / 다크 테마 전환" aria-label="테마 전환">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+
+        <button type="button" class="account-chip" id="accountChipBtn">
+          <span class="account-avatar">MC</span>
+          <span>Operator</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="shell-body">
+      <nav class="activity-bar" aria-label="기본 탐색">
+        <div class="rail-group">
+          <a class="rail-btn active" aria-current="page" href="/overview" data-ut-tip="전체 현황" aria-label="전체 현황">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21 L4 3"/><path d="M4 21 L21 21"/><rect x="7" y="12" width="3" height="7"/><rect x="12" y="8" width="3" height="11"/><rect x="17" y="14" width="3" height="5"/></svg>
+          </a>
+          <a class="rail-btn" href="/overview" data-ut-tip="운영" aria-label="운영">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 L3 14 L11 14 L11 22 L21 10 L13 10 Z"/></svg>
+          </a>
+          <a class="rail-btn" href="/overview" data-ut-tip="에이전트" aria-label="에이전트">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2"/><path d="M3 20 C3 16 6 13 9 13 C12 13 15 16 15 20"/><path d="M14 15 C17 15 19 17 19 20"/></svg>
+          </a>
+          <a class="rail-btn" href="/overview" data-ut-tip="거버넌스" aria-label="거버넌스">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 L4 6 V12 C4 17 8 20.5 12 21.5 C16 20.5 20 17 20 12 V6 Z"/><path d="M9 12 L11 14 L15 10"/></svg>
+          </a>
+          <a class="rail-btn" href="/overview" data-ut-tip="감사·증적" aria-label="감사·증적">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 A8 8 0 1 1 4.6 15.5"/><path d="M4 4 L4 9 L9 9"/><path d="M12 8 L12 12 L15 14"/></svg>
+          </a>
+        </div>
+        <div class="rail-group">
+          <button type="button" class="rail-btn" id="openModalQuickBtn" data-ut-tip="설정 모달 프리뷰" aria-label="설정 모달 프리뷰">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
+          </button>
+        </div>
+      </nav>
+
+      <main class="workspace" id="fdaiMain" tabindex="-1">
+        <div class="workspace-inner">
+          <header class="page-header">
+            <div>
+              <h1 class="page-header-title">
+                <a class="page-header-domain" href="/overview">전체 현황</a>
+                <span class="page-header-sep" aria-hidden="true">/</span>
+                <span>컴포넌트 카탈로그</span>
+              </h1>
+              <p class="page-header-sub">FDAI 콘솔 전 화면에서 실제 사용되는 입력상자, 드롭다운, 채팅 UI(Command Deck), 모달, KPI, 차트 및 디자인 토큰 표준</p>
+            </div>
+            <div class="page-actions">
+              <div class="cs-search-wrap" style="min-width:250px;">
+                <span class="cs-search-icon" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                </span>
+                <input type="search" id="componentSearch" class="cs-input" placeholder="컴포넌트, 파일명, 심볼 검색..." aria-label="컴포넌트 검색" / maxlength="200" autocomplete="off" spellcheck="false">
+                <button type="button" class="cs-search-clear" id="clearGlobalSearch" aria-label="검색 지우기" style="display:none;">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <a class="cs-btn cs-btn-steel" href="/overview">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                <span>대시보드</span>
+              </a>
+            </div>
+          </header>
+
+          <!-- Summary Metrics -->
+          <section class="kpi-grid" aria-label="컴포넌트 카탈로그 요약">
+            <div class="kpi-card">
+              <span class="kpi-label">전체 Pure-Rust UI · 도메인 모듈</span>
+              <div class="kpi-row">
+                <div><span class="kpi-num">198</span><span class="kpi-unit">개 파일</span></div>
+                <span class="kpi-meta">console_rs 실소스 스캔</span>
+              </div>
+              <div class="kpi-foot"><span>templates 134 · domains 24</span><span>assets 8 · icons 24 · webgl 8</span></div>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">WebGL2 · Canvas 시각화 엔진</span>
+              <div class="kpi-row">
+                <div><span class="kpi-num">5</span><span class="kpi-unit">종 인터랙티브</span></div>
+                <span class="kpi-meta">WebGL2 + 2D 자동 폴백</span>
+              </div>
+              <div class="kpi-foot"><span>온톨로지 계통 · 지식 그래프</span><span>관제 산점도 · Blast · 히트맵</span></div>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">채팅 UI · 셸 공용 런타임 API</span>
+              <div class="kpi-row">
+                <div><span class="kpi-num">15</span><span class="kpi-unit">개 공용 API</span></div>
+                <span class="kpi-meta">Pure-Rust + Vanilla JS</span>
+              </div>
+              <div class="kpi-foot"><span>fdai-chat-engine.js</span><span>8대 도메인 · 66패널 공유</span></div>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">디자인 토큰 · 15-판테온 에셋</span>
+              <div class="kpi-row">
+                <div><span class="kpi-num">82</span><span class="kpi-unit">개 토큰</span></div>
+                <span class="kpi-meta">최소 12px · AA 대비</span>
+              </div>
+              <div class="kpi-foot"><span>판테온 SVG 16종 · Zero TSX</span><span>Light · Dark</span></div>
+            </div>
+          </section>
+
+          <!-- Precision Underline Category Tabs -->
+          <nav class="cat-tabs" role="tablist" aria-label="컴포넌트 카테고리">
+            <button type="button" class="cat-tab is-active" data-cat="all" aria-selected="true">전체 보기</button>
+            <button type="button" class="cat-tab" data-cat="action_affordance" aria-selected="false">버튼 동작 예고 <span class="cat-tab-count">8종</span></button>
+            <button type="button" class="cat-tab" data-cat="chat_studio" aria-selected="false">최신 AI 대화 UI <span class="cat-tab-count">3-Pane</span></button>
+            <button type="button" class="cat-tab" data-cat="live_monitoring" aria-selected="false">실시간 모니터링 · 밀도 <span class="cat-tab-count">3</span></button>
+            <button type="button" class="cat-tab" data-cat="tables_catalog" aria-selected="false">테이블 변형 <span class="cat-tab-count">4</span></button>
+            <button type="button" class="cat-tab" data-cat="cards_catalog" aria-selected="false">카드 · 워크벤치 <span class="cat-tab-count">5</span></button>
+            <button type="button" class="cat-tab" data-cat="webgl_studio" aria-selected="false">WebGL2 · 온톨로지 <span class="cat-tab-count">5</span></button>
+            <button type="button" class="cat-tab" data-cat="runtime_missing" aria-selected="false">런타임 공용 · 판테온 <span class="cat-tab-count">6</span></button>
+            <button type="button" class="cat-tab" data-cat="forms_inputs" aria-selected="false">입력 · 드롭다운 · 폼</button>
+            <button type="button" class="cat-tab" data-cat="chat_deck" aria-selected="false">채팅 UI (기본)</button>
+            <button type="button" class="cat-tab" data-cat="tokens" aria-selected="false">디자인 토큰</button>
+            <button type="button" class="cat-tab" data-cat="shell_nav" aria-selected="false">셸 · 탐색</button>
+            <button type="button" class="cat-tab" data-cat="primitives" aria-selected="false">KPI · 데이터</button>
+            <button type="button" class="cat-tab" data-cat="states" aria-selected="false">상태 · 모달</button>
+            <button type="button" class="cat-tab" data-cat="charts_graphs" aria-selected="false">차트 · 그래프</button>
+            <button type="button" class="cat-tab" data-cat="attention_inbox" aria-selected="false">알림 · 협업</button>
+            <button type="button" class="cat-tab" data-cat="advisor_posture" aria-selected="false">어드바이저 · 포스처</button>
+            <button type="button" class="cat-tab" data-cat="inventory" aria-selected="false">Pure-Rust 인벤토리 <span class="cat-tab-count">198</span></button>
+          </nav>
+
+          <!-- 0. Action Affordance 8-Type Standard (Component-First Specimen) -->
+          <!-- @include: components/action-affordance-specimens.html -->
+
+          <!-- 1. Forms, Inputs, Dropdowns, Buttons -->
+          <section class="cat-section is-first-visible" data-section="forms_inputs">
+            <div class="sec-head">
+              <div>
+                <h3>입력상자 · 드롭다운 · 폼 · 버튼</h3>
+                <p>콘솔 전 화면에서 사용하는 입력 필드, 드롭다운, 검색형 콤보박스, 멀티라인, 선택 컨트롤 및 버튼 계층입니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-console-shell.js · calm-slate-primitives.css</span>
+            </div>
+            <div class="specimen-grid">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>텍스트 · 검색 · 검증 오류 · 비활성 입력상자</span><span class="specimen-src">&lt;input&gt; · 22곳</span></div>
+                <div class="cs-field">
+                  <label class="cs-label" for="specTextInput">기본 텍스트 입력 (저장소 별칭)</label>
+                  <input id="specTextInput" class="cs-input" type="text" value="prod-core-runbooks" placeholder="예: prod-core-runbooks" / aria-label="입력" maxlength="200">
+                </div>
+                <div class="cs-field">
+                  <label class="cs-label" for="specSearchInput">검색 입력상자 (SVG 아이콘 · 지우기 버튼)</label>
+                  <div class="cs-search-wrap">
+                    <span class="cs-search-icon" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                    </span>
+                    <input id="specSearchInput" class="cs-input" type="search" value="aks-node-pressure" placeholder="리소스, 규칙 ID 또는 상관관계 ID 검색" / aria-label="입력" maxlength="200" autocomplete="off" spellcheck="false">
+                    <button type="button" class="cs-search-clear" id="specSearchClear" aria-label="입력 지우기">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                  <div class="cs-field">
+                    <label class="cs-label" for="specErrInput">검증 오류 상태</label>
+                    <input id="specErrInput" class="cs-input is-error" type="text" value="Invalid_ID!" aria-invalid="true" / aria-label="입력" maxlength="200">
+                    <p class="cs-help is-error">소문자 kebab-case 형식만 허용됩니다.</p>
+                  </div>
+                  <div class="cs-field">
+                    <label class="cs-label" for="specDisInput">읽기 전용 / 비활성</label>
+                    <input id="specDisInput" class="cs-input" type="text" value="shadow (권한 고정)" disabled / aria-label="입력" maxlength="200">
+                    <p class="cs-help">승급 게이트를 통해서만 변경됩니다.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="specimen-box">
+                <div class="specimen-title"><span>드롭다운 &amp; 검색형 콤보박스</span><span class="specimen-src">&lt;select&gt; 13 · SearchableSelect 3</span></div>
+                <div class="cs-field">
+                  <label class="cs-label" for="specNativeSelect">표준 드롭다운 (커스텀 SVG 화살표 · 우측 여백 38px)</label>
+                  <select id="specNativeSelect" class="cs-select" aria-label="선택">
+                    <option value="all">전체 Azure 구독 (3)</option>
+                    <option value="prod-core-kr">prod-core-kr (프로덕션 핵심)</option>
+                    <option value="prod-data-platform">prod-data-platform (데이터 플랫폼)</option>
+                    <option value="sec-shared-hub">sec-shared-hub (보안 허브)</option>
+                  </select>
+                </div>
+                <div class="cs-field ss-root" id="ssDemoRoot">
+                  <label class="cs-label" for="ssDemoInput">검색형 드롭박스 (클릭 또는 타이핑으로 필터링)</label>
+                  <div class="ss-input-wrap">
+                    <input id="ssDemoInput" class="cs-input" type="text" role="combobox" aria-expanded="false" aria-controls="ssDemoList" value="prod-orders-api (AKS Deployment)" placeholder="리소스 이름 또는 유형 검색..." autocomplete="off" / aria-label="입력" maxlength="200">
+                    <span class="ss-chevron" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </span>
+                  </div>
+                  <div class="ss-popup" id="ssDemoPopup">
+                    <div class="ss-results-bar" id="ssDemoCount">6개 중 6개 표시</div>
+                    <ul class="ss-list" id="ssDemoList" role="listbox"></ul>
+                  </div>
+                  <p class="cs-help">확정된 값: <code class="inline-code" id="ssDemoSelected">prod-orders-api</code> · 항목 클릭 또는 Enter로 선택</p>
+                </div>
+              </div>
+
+              <div class="specimen-box">
+                <div class="specimen-title"><span>멀티라인 입력 · 커스텀 체크박스 · 라디오 · 스위치</span><span class="specimen-src">&lt;textarea&gt; 6 · check 7</span></div>
+                <div class="cs-field">
+                  <label class="cs-label" for="specTextarea">승인 사유 / 운영자 메모</label>
+                  <textarea id="specTextarea" class="cs-textarea" maxlength="240" placeholder="근거 링크와 검토 의견을 입력하세요...">prod-orders-api 연결 풀 포화 예측(82%) 확인 후 선제 자동 확장 제안 검토 완료.</textarea>
+                  <p class="cs-help"><span id="specTaCount">47</span> / 240자</p>
+                </div>
+                <div class="choice-row">
+                  <label class="choice-label"><input type="checkbox" checked /> SRE 이상 포함</label>
+                  <label class="choice-label"><input type="checkbox" checked /> 보안 취약점 포함</label>
+                  <label class="choice-label"><input type="checkbox" /> 자동 소화 숨기기</label>
+                </div>
+                <div class="choice-row">
+                  <label class="choice-label"><input type="radio" name="specScope" checked /> Shadow 관찰</label>
+                  <label class="choice-label"><input type="radio" name="specScope" /> Enforce 적용</label>
+                  <button type="button" class="switch-btn" id="specSwitch" role="switch" aria-checked="true">
+                    <span class="switch-track" aria-hidden="true"></span>
+                    <span>브라우저 알림 활성</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="specimen-box">
+                <div class="specimen-title"><span>버튼 계층 · CopyButton · 다이얼로그 호출</span><span class="specimen-src">fdai-console-shared.css · window.fdaiTip</span></div>
+                <div class="pill-row">
+                  <button type="button" class="cs-btn cs-btn-primary">기본 액션</button>
+                  <button type="button" class="cs-btn cs-btn-steel">보조 강조</button>
+                  <button type="button" class="cs-btn">표준 버튼</button>
+                  <button type="button" class="cs-btn cs-btn-ghost">고스트</button>
+                  <button type="button" class="cs-btn cs-btn-danger">철회 / 중단</button>
+                  <button type="button" class="cs-btn" disabled title="비활성 상태 예시 버튼입니다" data-ut-tip="비활성 상태 예시 버튼입니다">비활성</button>
+                </div>
+                <div class="pill-row">
+                  <button type="button" class="cs-btn cs-btn-sm" id="specCopyBtn" data-copy-text="corr-2026-1125-prod-orders-84">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    <span>상관관계 ID 복사</span>
+                  </button>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-steel" id="specOpenModalBtn">설정 모달 열기</button>
+                </div>
+                <p class="cs-help">콘솔의 모든 버튼은 읽기 전용 조회 또는 서버 RBAC 검증을 거치는 제안(Proposal) 제출만 수행합니다.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. Chat UI (Command Deck) -->
+          <section class="cat-section" data-section="chat_deck">
+            <div class="sec-head">
+              <div>
+                <h3>채팅 UI: Command Deck</h3>
+                <p><code class="inline-code">console_rs/assets/js/fdai-chat-engine.js</code> + <code class="inline-code">console_rs/templates/chat/</code>의 Pure-Rust 운영자 대화 워크스페이스입니다. 통합 컴포저, 슬래시 명령, 근거 추적 타임라인, 진행 중 턴 제어를 직접 테스트해 보세요.</p>
+              </div>
+              <span class="sec-src">fdai-chat-engine.js · templates/chat.html · templates/chat/scripts/</span>
+            </div>
+
+            <div class="deck-shell" aria-label="Command Deck 채팅 UI 인터랙티브 프리뷰">
+              <aside class="deck-sidebar" aria-label="대화 세션 목록">
+                <button type="button" class="cs-btn cs-btn-steel cs-btn-sm" id="deckNewChatBtn">+ 새 대화</button>
+                <button type="button" class="deck-session-item is-active" data-deck-session="s1">
+                  <span class="deck-session-title">prod-orders-api 지연 급증 원인</span>
+                  <span class="deck-session-meta">화면 컨텍스트 · 방금 전</span>
+                </button>
+                <button type="button" class="deck-session-item" data-deck-session="s2">
+                  <span class="deck-session-title">kv-prod-payments 임시 예외 감사</span>
+                  <span class="deck-session-meta">보안 검토 · 14분 전</span>
+                </button>
+                <button type="button" class="deck-session-item" data-deck-session="s3">
+                  <span class="deck-session-title">승인 대기 12건 우선순위 요약</span>
+                  <span class="deck-session-meta">일반 대화 · 1시간 전</span>
+                </button>
+              </aside>
+
+              <div class="deck-main">
+                <div class="deck-head">
+                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <strong id="deckTitle" style="font-size:14px;">에이전트 대화 · 대시보드 컨텍스트</strong>
+                    <span class="status-pill pill-live">화면 컨텍스트 첨부</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <select class="cs-select cs-select-compact" id="deckModelSelect" aria-label="대화 모델 티어" style="width:auto;">
+                      <option value="t1">T1 · 빠른 사실 조회</option>
+                      <option value="t2" selected>T2 · 근거 기반 심층 추론</option>
+                    </select>
+                    <button type="button" class="cs-btn cs-btn-sm" id="deckToggleBusyBtn">진행 중 턴 시뮬레이션</button>
+                  </div>
+                </div>
+
+                <div class="deck-readiness" aria-label="소스 준비 상태">
+                  <span style="color:var(--cs-text-soft);font-weight:600;">소스 준비 상태</span>
+                  <span class="status-pill pill-live">인벤토리</span>
+                  <span class="status-pill pill-live">인시던트</span>
+                  <span class="status-pill pill-live">감사 로그</span>
+                  <span class="status-pill pill-live">지식</span>
+                  <span class="status-pill pill-neutral">자동화 Shadow</span>
+                </div>
+
+                <div class="deck-thread" id="deckThread" aria-live="polite">
+                  <div class="chat-msg is-user">
+                    <div class="chat-bubble">현재 <code class="inline-code">prod-orders-api</code>의 SRE 포화 예측 근거와 권장 조치를 알려줘.</div>
+                    <div class="chat-meta"><span>Operator</span><span>15:08</span></div>
+                  </div>
+                  <div class="chat-msg">
+                    <div class="chat-bubble">
+                      <strong>검증된 근거 요약</strong>: 최근 10분간 연결 풀 대기율이 +42% 상승했고, 14일 동일 시간대 주기 대비 임계치 도달까지 약 18분이 남아 있습니다.
+                      <div class="pill-row" style="margin-top:10px;">
+                        <span class="status-pill pill-sre">metrics/prod-orders-api</span>
+                        <span class="status-pill pill-live">감사 해시 Verified</span>
+                        <span class="status-pill pill-human">제안 전용 · 실행 권한 없음</span>
+                      </div>
+                      <details class="trace-details" style="margin-top:10px;">
+                        <summary>실행 · 근거 추적 타임라인 (3단계 · 420ms)</summary>
+                        <ol class="trace-steps">
+                          <li><strong>온톨로지 조회</strong>: <code class="inline-code">prod-orders-api</code> 및 하위 Redis·PostgreSQL 의존성 확인</li>
+                          <li><strong>규칙 평가(T0)</strong>: <code class="inline-code">sre.pool-saturation-forecast</code> 규칙 일치 (신뢰도 82%)</li>
+                          <li><strong>응답 검증</strong>: 인용 근거 2건 확인, 변경 권한 미부여 상태 유지</li>
+                        </ol>
+                      </details>
+                    </div>
+                    <div class="chat-meta"><span>Bragi · T2 검증됨</span><span>15:08</span><span>인용 2건</span></div>
+                  </div>
+                </div>
+
+                <div class="busy-bar is-hidden" id="deckBusyBar">
+                  <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="status-pill pill-sre">응답 생성 중</span><span>추가 지시를 현재 턴에 반영(Steer)하거나 다음 턴으로 예약(Queue)할 수 있습니다.</span></span>
+                  <div class="pill-row">
+                    <button type="button" class="cs-btn cs-btn-sm" id="deckSteerBtn">Steer</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="deckQueueBtn">Queue</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-danger" id="deckStopBtn">중지</button>
+                  </div>
+                </div>
+
+                <div class="deck-composer-wrap">
+                  <ul class="slash-palette" id="deckSlashPalette" aria-label="슬래시 명령 목록">
+                    <li class="slash-item" data-slash="/status "><strong>/status</strong><span style="color:var(--cs-text-soft)">현재 화면 기준 운영 상태 요약</span></li>
+                    <li class="slash-item" data-slash="/incidents "><strong>/incidents</strong><span style="color:var(--cs-text-soft)">활성 SRE 인시던트 근거 조회</span></li>
+                    <li class="slash-item" data-slash="/approvals "><strong>/approvals</strong><span style="color:var(--cs-text-soft)">담당자 승인 대기 항목 검토</span></li>
+                    <li class="slash-item" data-slash="/rules "><strong>/rules</strong><span style="color:var(--cs-text-soft)">연관 거버넌스 규칙 및 정책 확인</span></li>
+                  </ul>
+                  <div class="composer-frame">
+                    <textarea id="deckInput" class="composer-textarea" rows="2" aria-label="에이전트에게 질문 입력" placeholder="질문을 입력하거나 '/' 로 슬래시 명령을 여세요..."></textarea>
+                    <div class="composer-toolbar">
+                      <div class="pill-row">
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-ghost" data-quick-prompt="/">/ 명령</button>
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-ghost" data-quick-prompt="보안 취약점 8건 중 긴급 항목만 추려줘">보안 긴급 요약</button>
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-ghost" data-quick-prompt="정책 우회 0건 감사 증적 상태를 확인해줘">정책 우회 감사</button>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <span class="cs-help">Enter 전송 · Shift+Enter 줄바꿈</span>
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="deckSendBtn">전송</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 3. Design Tokens & Palette -->
+          <section class="cat-section" data-section="tokens">
+            <div class="sec-head">
+              <div>
+                <h3>디자인 토큰 &amp; Deep Amethyst &amp; Teal 팔레트</h3>
+                <p>뉴트럴 캔버스(<code class="inline-code">#f5f6f7</code>) 위에 순백 카드(<code class="inline-code">#ffffff</code>)를 올리고, 의미 색상은 상태 데이터에만 국소 적용합니다. 클릭 시 변수명이 복사됩니다.</p>
+              </div>
+              <span class="sec-src">ui/calm-slate-tokens.css · 82개 변수</span>
+            </div>
+            <div class="swatch-grid">
+              <button type="button" class="swatch" data-copy="var(--cs-bg)"><span class="swatch-dot" style="background:var(--cs-bg)"></span><span class="swatch-meta"><span class="swatch-name">캔버스 배경</span><span class="swatch-token">--cs-bg</span></span></button>
+              <button type="button" class="swatch" data-copy="var(--cs-card)"><span class="swatch-dot" style="background:var(--cs-card)"></span><span class="swatch-meta"><span class="swatch-name">카드 표면</span><span class="swatch-token">--cs-card</span></span></button>
+              <button type="button" class="swatch" data-copy="var(--sig-auto-top)"><span class="swatch-dot" style="background:var(--sig-auto-top)"></span><span class="swatch-meta"><span class="swatch-name">자동 소화 · 바탕</span><span class="swatch-token">--sig-auto-top</span></span></button>
+              <button type="button" class="swatch" data-copy="var(--sig-sre)"><span class="swatch-dot" style="background:var(--sig-sre)"></span><span class="swatch-meta"><span class="swatch-name">SRE 이상 · 예측</span><span class="swatch-token">--sig-sre</span></span></button>
+              <button type="button" class="swatch" data-copy="var(--sig-sec)"><span class="swatch-dot" style="background:var(--sig-sec)"></span><span class="swatch-meta"><span class="swatch-name">잠재 보안 취약점</span><span class="swatch-token">--sig-sec</span></span></button>
+              <button type="button" class="swatch" data-copy="var(--sig-human)"><span class="swatch-dot" style="background:var(--sig-human)"></span><span class="swatch-meta"><span class="swatch-name">사람 알림 · 승인</span><span class="swatch-token">--sig-human</span></span></button>
+              <button type="button" class="swatch" data-copy="var(--sig-live)"><span class="swatch-dot" style="background:var(--sig-live)"></span><span class="swatch-meta"><span class="swatch-name">LIVE · 예측 구간</span><span class="swatch-token">--sig-live</span></span></button>
+              <button type="button" class="swatch" data-copy="var(--cs-steel)"><span class="swatch-dot" style="background:var(--cs-steel)"></span><span class="swatch-meta"><span class="swatch-name">선택 강조 (Steel)</span><span class="swatch-token">--cs-steel</span></span></button>
+            </div>
+          </section>
+
+          <!-- 4. Shell & Navigation -->
+          <section class="cat-section" data-section="shell_nav">
+            <div class="sec-head">
+              <div>
+                <h3>셸 &amp; 내비게이션</h3>
+                <p>5+1 도메인 Activity Rail, 인라인 브레드크럼 <code class="inline-code">PageHeader</code>, 그리고 통합 허브 화면의 <code class="inline-code">PanelHubTabs</code> 패턴입니다.</p>
+              </div>
+              <span class="sec-src">console_rs/src/shell.rs · fdai-console-shell.js · fdai-console-shared.css</span>
+            </div>
+            <div class="specimen-grid">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>허브 탭 바 (PanelHubTabs)</span><span class="specimen-src">거버넌스 / 지식·문서</span></div>
+                <div class="panel-hub-tabs" id="demoHubTabs" role="tablist" aria-label="지식·문서 허브 탭 프리뷰">
+                  <button type="button" class="is-active" data-hub-tab="knowledge">지식 개요</button>
+                  <button type="button" data-hub-tab="documents">문서</button>
+                  <button type="button" data-hub-tab="github">GitHub</button>
+                  <button type="button" data-hub-tab="gitlab">GitLab</button>
+                  <button type="button" data-hub-tab="azure-devops">Azure DevOps</button>
+                </div>
+                <div class="hub-tab-preview-body" id="demoHubBody">
+                  <strong>/knowledge</strong> — 거버넌스 적용 문서와 읽기 전용 저장소 지식 원본의 연결 경계를 한눈에 확인합니다.
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>인라인 브레드크럼 &amp; 데이터 모드</span><span class="specimen-src">fdai-console-shell.js · fdai-console-live.js</span></div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                  <div style="font-size:16px;font-weight:700;display:flex;align-items:center;gap:7px;">
+                    <span style="color:var(--cs-text-soft)">운영</span>
+                    <span style="color:var(--cs-text-faint)">/</span>
+                    <span>승인·알림 품질</span>
+                  </div>
+                  <div class="pill-row">
+                    <span class="status-pill pill-live">Live 권위 소스</span>
+                    <span class="status-pill pill-neutral">Sample 격리 모드</span>
+                  </div>
+                </div>
+                <p class="cs-help">상위 도메인 클릭 시 좌측 탐색기를 열고, Sample 모드는 명시적 전환 시에만 GET 전용 픽스처를 표시합니다.</p>
+              </div>
+              <div class="specimen-box" style="grid-column:1/-1;">
+                <div class="specimen-title"><span>실시간 심박 연결 표시기 (.fdai-heartbeat-indicator)</span><span class="specimen-src">fdai-console-shared.css · fdai-console-live.js</span></div>
+                <div class="pill-row" style="gap:18px;align-items:flex-start;">
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator" aria-label="실시간 연결됨 · 2초 전에 갱신되었습니다 · 최근 12초 SSE 0건" data-ut-title="실시간 연결됨" data-ut-val="2초 전 갱신" data-ut-body="2초 전에 갱신되었습니다 · 최근 12초 SSE 0건(연결 핑 정상) · 관측 리소스 2,213개" data-ut-meta="원장 #86641 · DB 응답 61ms · 클릭 시 일시정지/재개" data-ut-tone="live">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <g class="fdai-heartbeat-trace-group">
+                          <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 14 15 L 15.8 13.6 L 17.6 15 L 19.5 17.2 L 21.8 5.8 L 24.1 20.4 L 26 15 L 28.1 12.9 L 30.2 15 L 50.5 15 L 52.3 13.6 L 54.1 15 L 56.0 17.2 L 58.3 5.8 L 60.6 20.4 L 62.5 15 L 64.6 12.9 L 66.7 15 L 87 15 L 88.8 13.6 L 90.6 15 L 92.5 17.2 L 94.8 5.8 L 97.1 20.4 L 99 15 L 101.1 12.9 L 103.2 15 L 112 15"></path>
+                          <path class="fdai-heartbeat-trace" d="M 2 15 L 14 15 L 15.8 13.6 L 17.6 15 L 19.5 17.2 L 21.8 5.8 L 24.1 20.4 L 26 15 L 28.1 12.9 L 30.2 15 L 50.5 15 L 52.3 13.6 L 54.1 15 L 56.0 17.2 L 58.3 5.8 L 60.6 20.4 L 62.5 15 L 64.6 12.9 L 66.7 15 L 87 15 L 88.8 13.6 L 90.6 15 L 92.5 17.2 L 94.8 5.8 L 97.1 20.4 L 99 15 L 101.1 12.9 L 103.2 15 L 112 15"></path>
+                        </g>
+                        <circle class="fdai-heartbeat-head-halo" cx="112" cy="15" r="4"></circle>
+                        <circle class="fdai-heartbeat-head" cx="112" cy="15" r="2.1"></circle>
+                      </svg>
+                      <span class="cs-sr-only">실시간 연결됨 · 2초 전에 갱신되었습니다</span>
+                    </button>
+                    <span class="hb-specimen-cap">실시간 · 대기 핑</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator" aria-label="실시간 연결됨 · 방금 갱신됨 · 새 기록 +7건" data-ut-title="실시간 연결됨" data-ut-val="방금 갱신" data-ut-body="방금 갱신되었습니다 · 새 기록 +7건 · 최근 12초 SSE 12건 · 관측 리소스 2,213개" data-ut-meta="원장 #86648 · DB 응답 54ms · 클릭 시 일시정지/재개" data-ut-tone="live">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <g class="fdai-heartbeat-trace-group">
+                          <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 12 15 L 13.8 13.6 L 15.6 15 L 17.5 17.2 L 19.8 5.8 L 22.1 20.4 L 24 15 L 26.1 12.9 L 28.2 15 L 40 15 L 41.8 13.2 L 43.6 15 L 45.6 17.9 L 47.9 3.6 L 50.2 22.8 L 52.1 15 L 54.2 12.3 L 56.3 15 L 68 15 L 69.8 12.9 L 71.6 15 L 73.6 18.4 L 75.9 1.6 L 78.2 25.4 L 80.1 15 L 82.2 11.8 L 84.3 15 L 91 15 L 92.6 13.2 L 94.2 15 L 96.0 18.1 L 98.0 2.6 L 100.0 24.1 L 101.8 15 L 103.6 12.1 L 105.6 15 L 112 15"></path>
+                          <path class="fdai-heartbeat-trace" d="M 2 15 L 12 15 L 13.8 13.6 L 15.6 15 L 17.5 17.2 L 19.8 5.8 L 22.1 20.4 L 24 15 L 26.1 12.9 L 28.2 15 L 40 15 L 41.8 13.2 L 43.6 15 L 45.6 17.9 L 47.9 3.6 L 50.2 22.8 L 52.1 15 L 54.2 12.3 L 56.3 15 L 68 15 L 69.8 12.9 L 71.6 15 L 73.6 18.4 L 75.9 1.6 L 78.2 25.4 L 80.1 15 L 82.2 11.8 L 84.3 15 L 91 15 L 92.6 13.2 L 94.2 15 L 96.0 18.1 L 98.0 2.6 L 100.0 24.1 L 101.8 15 L 103.6 12.1 L 105.6 15 L 112 15"></path>
+                        </g>
+                        <circle class="fdai-heartbeat-head-halo" cx="112" cy="15" r="4"></circle>
+                        <circle class="fdai-heartbeat-head" cx="112" cy="15" r="2.1"></circle>
+                      </svg>
+                      <span class="fdai-heartbeat-delta-dot"></span>
+                      <span class="cs-sr-only">실시간 연결됨 · 새 기록 +7건</span>
+                    </button>
+                    <span class="hb-specimen-cap">실시간 · 이벤트 강도</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-connecting" aria-label="실시간 연결 확인 중" data-ut-title="실시간 연결 확인 중" data-ut-val="대기 중" data-ut-body="운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다." data-ut-meta="4초 간격 자동 갱신" data-ut-tone="neutral">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 2 15 Q 29.5 11 57 15 T 112 15"></path>
+                        <path class="fdai-heartbeat-trace" pathLength="100" d="M 2 15 Q 29.5 11 57 15 T 112 15"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 연결 확인 중</span>
+                    </button>
+                    <span class="hb-specimen-cap">연결 확인 중</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-paused" aria-pressed="true" aria-label="실시간 동기화 일시정지 · 14초 전 마지막 갱신" data-ut-title="실시간 동기화 일시정지" data-ut-val="14초 전 마지막 갱신" data-ut-body="실시간 감지가 일시정지되었습니다. 다시 클릭하면 실시간 동기화를 재개합니다." data-ut-meta="클릭 시 실시간 동기화 재개" data-ut-tone="neutral">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-trace" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-pause" d="M 53.5 10 L 53.5 20 M 60.5 10 L 60.5 20"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 동기화 일시정지</span>
+                    </button>
+                    <span class="hb-specimen-cap">일시정지</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-offline" aria-label="실시간 미연결 · 42초 전 확인" data-ut-title="실시간 미연결" data-ut-val="42초 전 확인" data-ut-body="실시간 운영 원장 연결이 응답하지 않습니다. 연결 상태를 점검하거나 다시 시도해 주세요." data-ut-meta="클릭 시 일시정지/재개" data-ut-tone="sre">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-trace" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-offline" d="M 52.5 10.5 L 61.5 19.5 M 61.5 10.5 L 52.5 19.5"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 미연결</span>
+                    </button>
+                    <span class="hb-specimen-cap">미연결</span>
+                  </div>
+                </div>
+                <p class="cs-help">상단바 실시간 연결 상태를 고정 패턴 대신 최근 12초 실측 SSE 이벤트 강도(전역 원장 펄스 + 도메인·채팅 스트림)에 비례하는 심박 진단기(ECG) P-Q-R-S-T 파형과 인광 페이드 트레일로 표시합니다. 이벤트가 없는 정상 연결 핑은 안정 심박으로, 이벤트 발생 시 강도에 비례해 진폭이 커지며, 미측정·단절 구간은 <code class="inline-code">0</code>으로 대체하지 않고 끊김(gap)으로 표시합니다.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 5. Primitives -->
+          <section class="cat-section" data-section="primitives">
+            <div class="sec-head">
+              <div>
+                <h3>핵심 KPI · 상태 배지 · 데이터 테이블</h3>
+                <p>데이터가 담긴 모든 카드는 최좁은 상세 라우트로 드릴다운하며, 미측정 상태 <code class="inline-code">not-measured</code>는 절대 0으로 대체하지 않습니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-console-shell.js · window.fdaiV4Table</span>
+            </div>
+            <div class="specimen-grid">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>상태 배지 (StatusPill) &amp; 측정 상태</span><span class="specimen-src">fdai-console-shared.css · 5px radius</span></div>
+                <div class="pill-row">
+                  <span class="status-pill pill-live">정상 · Verified</span>
+                  <span class="status-pill pill-sre">SRE 이상 · 예측</span>
+                  <span class="status-pill pill-sec">보안 취약점 · 높음</span>
+                  <span class="status-pill pill-human">담당자 승인 필요</span>
+                  <span class="status-pill pill-neutral">미측정 (not-measured)</span>
+                  <span class="status-pill pill-neutral">표본 부족 (insufficient-sample)</span>
+                  <span class="status-pill pill-neutral">미연결 (not-connected)</span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>인터랙티브 데이터 테이블 (DataTable)</span><span class="specimen-src">행 선택 지원</span></div>
+                <div class="table-wrap" style="box-shadow:none;">
+                  <table class="cs-table" id="demoTable" aria-label="컴포넌트 데이터 표">
+                    <thead>
+                      <tr><th scope="col">리소스</th><th scope="col">도메인</th><th scope="col" class="col-num">위험도</th><th scope="col" class="col-nowrap">처리 상태</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr class="row-active" data-row="1" tabindex="0"><td class="mono">prod-orders-api</td><td>SRE</td><td class="mono col-num">84</td><td class="col-nowrap"><span class="status-pill pill-sre">사전 예측</span></td></tr>
+                      <tr data-row="2" tabindex="0"><td class="mono">kv-prod-payments</td><td>보안</td><td class="mono col-num">78</td><td class="col-nowrap"><span class="status-pill pill-sec">검토 필요</span></td></tr>
+                      <tr data-row="3" tabindex="0"><td class="mono">prod-aks-02</td><td>변경 추적</td><td class="mono col-num">24</td><td class="col-nowrap"><span class="status-pill pill-live">자동 소화</span></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 6. AsyncBoundary, Modals & Disclosures -->
+          <section class="cat-section" data-section="states">
+            <div class="sec-head">
+              <div>
+                <h3>상태 경계 (AsyncBoundary) · 모달 · 접이식 상세</h3>
+                <p>첫 로딩 프레임 스켈레톤, 미측정·빈·오류 상태 분리, 설정 모달(<code class="inline-code">role="dialog"</code> 14곳) 및 접이식 상세(139곳) 패턴입니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · window.fdaiOpenSettingsOverlay · window.fdaiSkeleton</span>
+            </div>
+            <div class="seg-group" id="stateSwitcher" role="tablist" aria-label="AsyncBoundary 상태 전환">
+              <button type="button" class="seg-btn is-active" data-state="ready">Ready (정상)</button>
+              <button type="button" class="seg-btn" data-state="loading">Loading (스켈레톤)</button>
+              <button type="button" class="seg-btn" data-state="empty">Empty (항목 없음)</button>
+              <button type="button" class="seg-btn" data-state="unavailable">Unavailable (미측정)</button>
+              <button type="button" class="seg-btn" data-state="error">Error (오류 + 재시도)</button>
+            </div>
+            <div id="statePreviewStage"></div>
+            <div class="specimen-box" style="margin-top:12px;">
+              <div class="specimen-title"><span>사전 렌더링 스켈레톤 Shimmer (cs-skeleton · reduced-motion 준수)</span><span class="specimen-src">fdai-console-shared.css · fdaiSkeleton</span></div>
+              <div class="cs-skel-kpi-row" aria-label="KPI 스켈레톤 프리뷰" style="margin-bottom:10px;">
+                <div class="cs-skel-kpi-cell"><span class="cs-skeleton cs-skel-line is-short"></span><span class="cs-skeleton cs-skel-line is-med" style="height:22px;"></span></div>
+                <div class="cs-skel-kpi-cell"><span class="cs-skeleton cs-skel-line is-short"></span><span class="cs-skeleton cs-skel-line is-med" style="height:22px;"></span></div>
+                <div class="cs-skel-kpi-cell"><span class="cs-skeleton cs-skel-line is-short"></span><span class="cs-skeleton cs-skel-line is-med" style="height:22px;"></span></div>
+                <div class="cs-skel-kpi-cell"><span class="cs-skeleton cs-skel-line is-short"></span><span class="cs-skeleton cs-skel-line is-med" style="height:22px;"></span></div>
+              </div>
+              <span class="cs-skeleton cs-skel-chart" style="height:84px;" aria-label="차트 스켈레톤 프리뷰"></span>
+            </div>
+            <details class="trace-details">
+              <summary>접이식 상세 영역 (&lt;details&gt;: 콘솔 내 139곳 사용)</summary>
+              <p class="cs-help" style="margin-top:8px;">세부 감사 메타데이터, 원본 다이제스트, 규칙 평가 근거처럼 1차 요약 뒤에 두는 정보를 기본 접힘 상태로 정리합니다.</p>
+            </details>
+          </section>
+
+          <!-- 7. Charts & Visuals -->

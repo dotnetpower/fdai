@@ -43,7 +43,7 @@
           setBadgeEl(
             integBadge,
             "live",
-            `${otLabel}${Number(totalRes).toLocaleString("ko-KR")}인스턴스 · 의미 검증 전용`,
+            `${otLabel}${Number(totalRes).toLocaleString("ko-KR")}개`,
             true
           );
         }
@@ -110,6 +110,14 @@
               btn.appendChild(wrap);
               btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-live)" }));
               btn.addEventListener("click", () => {
+                instTree.querySelectorAll(".tree-node-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+                if (typeof updateOntologyInspectorForNode === "function") {
+                  updateOntologyInspectorForNode(it, {
+                    roleLabel: "선택 리소스",
+                    isCenter: true,
+                    relSummary: `${sub}${rg ? ` / ${rg}` : ""} → ${name}`
+                  });
+                }
                 if (isGovernanceLiveMode() && it.id) {
                   if (activeGovernancePanelId() === "ontology") selSetItem(it.id);
                   loadLiveOntologyExplore(it.id);
@@ -170,11 +178,11 @@
             b.appendChild(mkEl("span", { className: "cs-dot", style: `background:${dot}` }));
             linTree.appendChild(b);
           };
-          addLinBtn("inventory_observation_journal", "실측 관측 저널", "PostgreSQL 실DB 연결", "Huginn 수집 → ontology_resource", "PostgreSQL inventory_observation_journal 테이블에서 실시간 수집됩니다.", "var(--sig-live)", false);
-          addLinBtn("inventory_snapshot", "수집 스냅샷", "활성 스냅샷 검증됨", "ARG/ARM 스냅샷 → 온톨로지 프로젝션", "PostgreSQL inventory_snapshot 기반 스냅샷 정합성이 유지됩니다.", "var(--sig-live)", false);
+          addLinBtn("관측 수집 저널", "실측 관측 저널", "실측 저장소 연결", "Huginn 수집 → 온톨로지 리소스", "실시간 관측 수집 저널에서 최신 리소스 이벤트를 적재합니다.", "var(--sig-live)", false);
+          addLinBtn("인벤토리 스냅샷", "수집 스냅샷", "활성 스냅샷 검증됨", "ARG/ARM 스냅샷 → 온톨로지 반영", "활성 인벤토리 스냅샷 기준으로 리소스 정합성이 유지됩니다.", "var(--sig-live)", false);
           linTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "온톨로지 · 운영 이력"));
-          addLinBtn(`ontology_resource (${totalRes != null ? Number(totalRes).toLocaleString("ko-KR") : items.length}건)`, "온톨로지 인스턴스", "실측 동기화 완료", `ontology_resource ↔ ontology_link (${linkCnt != null ? Number(linkCnt).toLocaleString("ko-KR") : "—"}건)`, "PostgreSQL ontology_resource 및 ontology_link 실측 그래프입니다.", "var(--sig-live)", true);
-          addLinBtn("audit_log (Saga 원장)", "불변 운영 이력", "2단계 해시 체인 검증", "control_loop → Saga audit_log", "PostgreSQL audit_log 불변 운영 이력과 연결되어 있습니다.", "var(--sig-human)", false);
+          addLinBtn(`온톨로지 리소스 (${totalRes != null ? Number(totalRes).toLocaleString("ko-KR") : items.length}건)`, "온톨로지 인스턴스", "실측 동기화 완료", `리소스 ↔ 검증 관계 (${linkCnt != null ? Number(linkCnt).toLocaleString("ko-KR") : "-"}건)`, "실측 온톨로지 리소스 및 검증 관계 그래프입니다.", "var(--sig-live)", true);
+          addLinBtn("불변 감사 기록 (Saga)", "불변 운영 이력", "2단계 해시 체인 검증", "제어 루프 → 불변 감사 기록", "2단계 해시 체인이 검증된 불변 운영 이력과 연결되어 있습니다.", "var(--sig-human)", false);
         }
         bindLiveGraphTreeClicks(ontoGrid);
       }
@@ -222,8 +230,8 @@
       if (totLnk > 0) {
         liveOntologyLinkCnt = totLnk;
         const covEl = document.getElementById("ontoInstCoverage");
-        if (covEl && covEl.textContent.includes("—링크")) {
-          covEl.textContent = covEl.textContent.replace("—링크", `${totLnk.toLocaleString("ko-KR")}링크`);
+        if (covEl && /[-\u2014]링크/.test(covEl.textContent || "")) {
+          covEl.textContent = covEl.textContent.replace(/[-\u2014]링크/, `${totLnk.toLocaleString("ko-KR")}링크`);
         }
       }
       const conn = Number(st.connected_count || 0);
@@ -238,7 +246,7 @@
       setBadgeEl(
         integBadge,
         dangling === 0 && dup === 0 ? "live" : "sre",
-        `대상 유형 ${ot} · ${totRes.toLocaleString("ko-KR")}인스턴스 · 연결률 ${pct}% · 의미 검증 전용`,
+        `대상 유형 ${ot} · ${totRes.toLocaleString("ko-KR")}개 · 연결 ${pct}%`,
         true
       );
       if (integBadge) {

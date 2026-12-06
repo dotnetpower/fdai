@@ -50,12 +50,9 @@
             </div>
             <div class="page-head-actions">
               <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="opsSubFilter">
-                <option value="all">구독: 전체 Azure 구독 (3)</option>
-                <option value="prod-core-kr">구독: prod-core-kr</option>
-                <option value="prod-data-platform">구독: prod-data-platform</option>
-                <option value="sec-shared-hub">구독: sec-shared-hub</option>
+                <option value="all">구독: 전체 연결 구독</option>
               </select>
-              <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context>이 화면 질문하기</button>
+              <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
             </div>
           </header>
 
@@ -67,13 +64,13 @@
           <div class="ops-coverage-strip" id="opsLiveMeasurementBar" role="status" aria-live="polite" hidden>
             <div class="ops-coverage-items">
               <span class="cs-badge tone-neutral" id="opsLiveMeasurementBadge"><span class="cs-dot"></span>Live 관측 상태 확인 중</span>
-              <span class="ops-muted" id="opsLiveMeasurementDetail">운영 제어 서비스 실시간 연결 상태를 확인하고 있습니다. 미수집 값은 0으로 대체하지 않습니다.</span>
+              <span class="ops-muted" id="opsLiveMeasurementDetail" data-ut-tip="운영 제어 서비스 실시간 연결 상태를 확인하고 있습니다. 미수집 값은 0으로 대체하지 않습니다.">실시간 연결 확인 중 · 미수집 0 대체 금지</span>
               <span class="ops-mono ops-muted" id="opsLivePulseFeed" hidden></span>
             </div>
             <div class="toolbar-inline">
               <span class="ops-mono ops-muted" id="opsLiveMeasurementEndpoint" hidden>/api/v4/operations/live</span>
-              <button type="button" class="cs-btn cs-btn-sm" id="opsLiveRetryBtn" data-no-float-open="true" hidden>다시 시도</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="opsTrySampleBtn" data-no-float-open="true" hidden>Sample 체험</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="opsLiveRetryBtn" data-no-float-open="true" data-action-surface="none" hidden>다시 시도</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="opsTrySampleBtn" data-no-float-open="true" data-action-surface="none" hidden>Sample 체험</button>
             </div>
           </div>
 
@@ -160,10 +157,13 @@
                     <h3 class="card-title">프로세스 실행 흐름 (5단계 DAG)</h3>
                     <p class="card-desc">실행 인스턴스를 선택하면 5단계 흐름, 조사실 라운드·쿼리 예산, 계획실 후보 비교표가 동기화됩니다.</p>
                   </div>
-                  <div class="wb-filter-chips" id="procSelector" role="group" aria-label="프로세스 선택">
-                    <button type="button" class="wb-chip is-active" data-proc-id="proc-aks-01">proc-aks-01 (승인 대기)</button>
-                    <button type="button" class="wb-chip" data-proc-id="proc-pg-02">proc-pg-02 (실행 중)</button>
-                    <button type="button" class="wb-chip" data-proc-id="proc-redis-03">proc-redis-03 (검증 완료)</button>
+                  <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
+                    <div class="search-wrap" style="min-width:180px">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" id="procSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="프로세스·대상 검색..." aria-label="실행 중인 프로세스 검색">
+                      <button type="button" class="search-clear" id="procSearchClear" aria-label="검색어 지우기" hidden>×</button>
+                    </div>
+                    <div class="wb-filter-chips" id="procSelector" role="group" aria-label="프로세스 선택"></div>
                   </div>
                 </div>
                 <div class="ops-dag-strip" id="procDagStrip"></div>
@@ -184,7 +184,7 @@
                 <option value="observation-campaign">observation-campaign</option>
               </select>
               <button type="button" class="wb-chip" id="schedFailedOnlyBtn" aria-pressed="false" data-sched-failed-only="false">실패 · 지연만</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="schedExportJsonlBtn" data-no-float-open="true">JSONL 내보내기</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="schedExportJsonlBtn" data-no-float-open="true" data-action-surface="download">JSONL 내보내기</button>
               <span class="cs-badge tone-live" id="schedSourceBadge"><span class="cs-dot"></span>출처: postgres-scheduler · 저장소: 영구(Durable)</span>
               <span class="ops-muted" id="schedMetricsSummary">발행 성공률 98.4% · 중앙 완료 1.2s · p95 4.8s</span>
             </div>
@@ -237,8 +237,8 @@
         <p id="fdaiDrawerBody" class="drawer-desc"></p>
       </div>
       <div class="drawer-foot">
-        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat">이 항목 채팅으로 질문</button>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat" data-action-surface="chat">이 항목 채팅으로 질문</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-action-surface="none" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>
@@ -583,24 +583,6 @@
       }
     }
 
-    const chgSaveViewBtn = document.getElementById("chgSaveViewBtn");
-    if (chgSaveViewBtn) {
-      chgSaveViewBtn.addEventListener("click", () => {
-        const label = chgT(`변경 관리 (${chgTypeFilter})`, `Change Management (${chgTypeFilter})`);
-        if (window.fdaiSavedViews && typeof window.fdaiSavedViews.save === "function") {
-          try { window.fdaiSavedViews.save("operations:change-requests", label, { type: chgTypeFilter }); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
-        } else {
-          try {
-            const cur = JSON.parse(window.localStorage.getItem("fdai-ops-saved-views") || "[]");
-            cur.unshift({ scope: "operations:change-requests", label, params: { type: chgTypeFilter }, savedAt: new Date().toISOString() });
-            window.localStorage.setItem("fdai-ops-saved-views", JSON.stringify(cur.slice(0, 20)));
-          } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
-        }
-        const orig = chgSaveViewBtn.textContent;
-        chgSaveViewBtn.textContent = chgT("저장됨 ✓", "Saved ✓");
-        setTimeout(() => { chgSaveViewBtn.textContent = orig; }, 1600);
-      });
-    }
     const chgCopyMdBtn = document.getElementById("chgCopyMdBtn");
     if (chgCopyMdBtn) {
       chgCopyMdBtn.addEventListener("click", async () => {

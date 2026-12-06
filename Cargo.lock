@@ -599,6 +599,7 @@ name = "fdai-console-v4"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "fdai-adapter-cloud",
  "fdai-adapter-postgres",
  "fdai-contracts",
  "fdai-domain-core",
@@ -658,9 +659,11 @@ dependencies = [
  "fdai-contracts",
  "fdai-diagnostics",
  "fdai-domain-core",
+ "fdai-leaderboard-kit",
  "fdai-ports",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -785,6 +788,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fdai-leaderboard-kit"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "fdai-contracts",
+ "fdai-diagnostics",
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fdai-manager"
 version = "0.1.0"
 dependencies = [
@@ -837,9 +857,11 @@ dependencies = [
  "fdai-contracts",
  "fdai-diagnostics",
  "fdai-domain-core",
+ "fdai-leaderboard-kit",
  "fdai-ports",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

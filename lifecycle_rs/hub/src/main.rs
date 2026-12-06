@@ -1,16 +1,32 @@
 use fdai_hub::hub_bootstrap::{
-    validate_bootstrap_matrix, validate_release_hub_url, BootstrapDefaults,
+    validate_bootstrap_edition, validate_bootstrap_lang, validate_bootstrap_matrix,
+    validate_release_hub_url, BootstrapDefaults,
 };
+
+fn print_hub_help() {
+    println!(
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]",
+        env!("CARGO_PKG_VERSION")
+    );
+}
 
 #[tokio::main]
 async fn main() {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.iter().any(|a| a == "-h" || a == "--help") {
+        print_hub_help();
+        return;
+    }
+    if raw_args.iter().any(|a| a == "-V" || a == "--version") {
+        println!("fdai-hub {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let desc = fdai_hub::build_service_descriptor();
     if desc.validate().is_err() {
         std::process::exit(1);
     }
     let health = fdai_hub::probe_healthz();
     let router = fdai_hub::build_service_http_router();
-    let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|a| a == "--check" || a == "--self-test") {
         let auth_mode = fdai_http_runtime::OperatorAuthenticator::from_env()
             .map(|a| a.mode_label())
@@ -32,6 +48,8 @@ async fn main() {
     let mut mode_arg = defaults.deployment_mode.clone();
     let mut region_arg = defaults.region.clone();
     let mut release_hub_arg = defaults.release_hub_url.clone();
+    let mut edition_arg = defaults.edition.clone();
+    let mut lang_arg = defaults.default_lang.clone();
     let mut args: Vec<String> = Vec::new();
     let mut print_launch_url = is_bootstrap_start;
     let mut idx = usize::from(is_bootstrap_start);
@@ -57,11 +75,19 @@ async fn main() {
                 release_hub_arg = raw_args[idx + 1].clone();
                 idx += 2;
             }
+            "--edition" if idx + 1 < raw_args.len() => {
+                edition_arg = raw_args[idx + 1].clone();
+                idx += 2;
+            }
+            "--lang" if idx + 1 < raw_args.len() => {
+                lang_arg = raw_args[idx + 1].clone();
+                idx += 2;
+            }
             "--print-launch-url" => {
                 print_launch_url = true;
                 idx += 1;
             }
-            "--region" | "--database" | "--runtime" | "--mode" | "--release-hub" => {
+            "--region" | "--database" | "--runtime" | "--mode" | "--release-hub" | "--edition" | "--lang" => {
                 eprintln!("fdai-hub: missing value for option '{}'", raw_args[idx]);
                 std::process::exit(2);
             }
@@ -88,6 +114,20 @@ async fn main() {
         Ok(url) => defaults.release_hub_url = url,
         Err(code) => {
             eprintln!("fdai-hub: invalid --release-hub URL ({code})");
+            std::process::exit(2);
+        }
+    }
+    match validate_bootstrap_edition(&edition_arg) {
+        Ok(ed) => defaults.edition = ed,
+        Err(code) => {
+            eprintln!("fdai-hub: invalid --edition value ({code})");
+            std::process::exit(2);
+        }
+    }
+    match validate_bootstrap_lang(&lang_arg) {
+        Ok(lang) => defaults.default_lang = lang,
+        Err(code) => {
+            eprintln!("fdai-hub: invalid --lang value ({code}, expected en|ko)");
             std::process::exit(2);
         }
     }

@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import { hubApi } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
 import { Badge } from "../components/badge";
+import { EmptyState } from "../components/empty-state";
 import { Link } from "../components/link";
 import { formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
@@ -97,20 +98,26 @@ export function AuditPage() {
               </p>
             </div>
             {data.records.length === 0 ? (
-              <p class="empty">
-                {tr(locale, "No audit records match this view.", "조건에 맞는 감사 기록이 없습니다.")}
-              </p>
+              <EmptyState
+                title={tr(locale, "No audit records match this view.", "조건에 맞는 감사 기록이 없습니다.")}
+              >
+                {tr(
+                  locale,
+                  "Records are appended when an operator or an installation changes lifecycle state.",
+                  "운영자 또는 설치 환경이 수명 주기 상태를 변경하면 기록이 추가됩니다.",
+                )}
+              </EmptyState>
             ) : (
               <div class="table-scroll">
-                <table class="t">
+                <table class="t" aria-label={tr(locale, "Audit records", "감사 기록 목록")}>
                   <thead>
                     <tr>
-                      <th>{tr(locale, "Seq", "순번")}</th>
-                      <th>{tr(locale, "Recorded", "기록 시각")}</th>
-                      <th>{tr(locale, "Action", "작업")}</th>
-                      <th>{tr(locale, "Installation", "설치")}</th>
-                      <th>{tr(locale, "Subject", "대상")}</th>
-                      <th>{tr(locale, "Record hash", "레코드 해시")}</th>
+                      <th scope="col">{tr(locale, "Seq", "순번")}</th>
+                      <th scope="col">{tr(locale, "Recorded", "기록 시각")}</th>
+                      <th scope="col">{tr(locale, "Action", "작업")}</th>
+                      <th scope="col">{tr(locale, "Installation", "설치")}</th>
+                      <th scope="col">{tr(locale, "Subject", "대상")}</th>
+                      <th scope="col">{tr(locale, "Record hash", "레코드 해시")}</th>
                     </tr>
                   </thead>
                   <tbody>

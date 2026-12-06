@@ -600,7 +600,9 @@
           metaEl.textContent = `도구 ${data.enabled_tool_count ?? 0}개 · 스킬 ${data.enabled_skill_count ?? 0}개 · ${data.target_label || ""}`;
         }
         if (pinBadge && data.manifest_sha256) {
-          setBadge(pinBadge, "tone-neutral", `SHA-256 ${String(data.manifest_sha256).slice(0, 12)}...`);
+          const fullSha = String(data.manifest_sha256);
+          setBadge(pinBadge, "tone-neutral", `SHA-256 ${fullSha.slice(0, 12)}...`);
+          pinBadge.setAttribute("data-ut-tip", `Manifest SHA-256: ${fullSha}`);
         }
       } catch (err) {
         if ((err && err.name === "AbortError") || seq !== agPromptSeq) return;
@@ -678,9 +680,12 @@
 
         const tdPin = agEl("td", "ag-col-nowrap");
         if (t.sha256_pin) {
-          const pinBtn = agEl("button", "ag-pin-btn", String(t.sha256_pin).slice(0, 12));
+          const fullPin = String(t.sha256_pin);
+          const pinBtn = agEl("button", "ag-pin-btn", fullPin.slice(0, 12));
           pinBtn.type = "button";
-          pinBtn.title = `SHA-256: ${t.sha256_pin} (클릭 복사)`;
+          pinBtn.setAttribute("data-action-surface", "copy");
+          pinBtn.title = `SHA-256: ${fullPin} (클릭 복사)`;
+          pinBtn.setAttribute("data-ut-tip", `SHA-256: ${fullPin}`);
           pinBtn.setAttribute("aria-label", `${t.name} SHA-256 복사`);
           pinBtn.addEventListener("click", () => {
             agCopyText(String(t.sha256_pin), pinBtn, String(t.sha256_pin).slice(0, 12));
@@ -709,6 +714,7 @@
         });
         const schemaBtn = agEl("button", "cs-btn cs-btn-sm ag-try-btn ag-schema-copy-btn", "스키마");
         schemaBtn.type = "button";
+        schemaBtn.setAttribute("data-action-surface", "copy");
         schemaBtn.setAttribute("aria-label", `${t.name} 스키마 JSON 복사`);
         schemaBtn.addEventListener("click", () => {
           labCopyJson({
@@ -1108,7 +1114,9 @@
             const tdOut = document.createElement("td");
             tdOut.appendChild(makeBadgeSpan(tone, `${ev.outcome || ""} (${ev.reason_code || ""})`, false));
             tr.appendChild(tdOut);
-            tr.appendChild(agEl("td", "cell-mono ag-pin-chip", ev.entry_hash ? String(ev.entry_hash).slice(0, 12) : "-"));
+            const tdEntryHash = agEl("td", "cell-mono ag-pin-chip", ev.entry_hash ? String(ev.entry_hash).slice(0, 12) : "-");
+            if (ev.entry_hash) tdEntryHash.setAttribute("data-ut-tip", String(ev.entry_hash));
+            tr.appendChild(tdEntryHash);
             frag.appendChild(tr);
           });
           auditBody.replaceChildren(frag);
@@ -1166,6 +1174,8 @@
       if (data.manifest_sha256) {
         agState.manifestSha256 = String(data.manifest_sha256);
         setTxt("agManifestDigestHint", `Manifest SHA-256: ${agState.manifestSha256.slice(0, 16)}...`);
+        const hintEl = document.getElementById("agManifestDigestHint");
+        if (hintEl) hintEl.setAttribute("data-ut-tip", `Manifest SHA-256: ${agState.manifestSha256}`);
       }
 
       setTxt("agSubtabCountMcp", `${counts.enabled_mcp_tools ?? 0}/${counts.total_mcp_tools ?? 0}`);
@@ -1527,6 +1537,29 @@
       });
 
       const catTablistEl = document.getElementById("agMcpCategoryTabs");
+      const catRailSearchEl = document.getElementById("agCatRailSearch");
+      const applyCatRailFilter = () => {
+        if (!catTablistEl) return;
+        const q = (catRailSearchEl?.value || "").trim().toLowerCase();
+        catTablistEl.querySelectorAll(".ag-cat-group").forEach((grp) => {
+          let visibleCount = 0;
+          grp.querySelectorAll("[data-ag-cat]").forEach((btn) => {
+            const hay = `${btn.textContent || ""} ${btn.getAttribute("data-ag-cat") || ""}`.toLowerCase();
+            const show = !q || hay.includes(q);
+            btn.hidden = !show;
+            if (show) visibleCount += 1;
+          });
+          grp.hidden = visibleCount === 0;
+        });
+      };
+      catRailSearchEl?.addEventListener("input", applyCatRailFilter);
+      catRailSearchEl?.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && catRailSearchEl.value) {
+          ev.preventDefault();
+          catRailSearchEl.value = "";
+          applyCatRailFilter();
+        }
+      });
       catTablistEl?.addEventListener("click", (ev) => {
         const btn = ev.target instanceof Element ? ev.target.closest("[data-ag-cat]") : null;
         if (!btn) return;

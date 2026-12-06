@@ -342,20 +342,100 @@
           )
         : [mkEmptyBox(csEntT("스캐너 인벤토리 미수집", "Scanner inventory unmeasured"), csEntT("라이브 모드에서 로컬 스캐너 상태를 조회합니다.", "Available in Live mode."))];
 
+      function openCsEntRowInspector(rowEl, opts) {
+        const insp = document.getElementById("csInspectorPane");
+        if (!insp) return;
+        const tbody = rowEl?.closest("tbody");
+        if (tbody) {
+          tbody.querySelectorAll("tr").forEach((r) => {
+            const on = r === rowEl;
+            r.classList.toggle("row-active", on);
+            r.setAttribute("aria-selected", String(on));
+          });
+        }
+        const head = domEl(
+          "div",
+          { className: "card-head" },
+          domEl(
+            "div",
+            null,
+            domEl("h3", { className: "card-title", text: opts.title }),
+            opts.subtitle ? domEl("p", { className: "card-desc ops-mono insp-kv-wrap", attrs: { "data-ut-tip": opts.subtitleFull || opts.subtitle }, text: opts.subtitle }) : null
+          ),
+          opts.badgeLabel ? mkBadge(opts.badgeTone || "neutral", opts.badgeLabel, true) : null
+        );
+        const bodyNodes = [head];
+        if (opts.summary) bodyNodes.push(mkSummaryCard(opts.summary));
+        if (Array.isArray(opts.kvPairs) && opts.kvPairs.length) bodyNodes.push(mkKvGrid(opts.kvPairs));
+        if (Array.isArray(opts.extraNodes)) bodyNodes.push(...opts.extraNodes.filter(Boolean));
+        replaceInspectorBody(insp, ...bodyNodes);
+        openInlineInspectorPane(insp, rowEl, { userGesture: true });
+      }
+
       // 3. Registered Repositories Table
       const repoRows = repos.map((r) => {
         const scanBtn = domEl("button", {
           type: "button",
           className: "cs-btn cs-btn-sm",
           text: csEntT("즉시 스캔", "Scan Now"),
-          on: { click: (ev) => executeDeterministicLiveScan(r.repo_id, r.default_branch || "HEAD", ev.currentTarget) },
+          on: {
+            click: (ev) => {
+              ev.stopPropagation();
+              executeDeterministicLiveScan(r.repo_id, r.default_branch || "HEAD", ev.currentTarget);
+            },
+          },
         });
+        const openRepoDetail = (rowEl) => {
+          openCsEntRowInspector(rowEl, {
+            title: r.display_name || r.repo_id,
+            subtitle: `${r.scm_provider || "local"} · ${r.default_branch || "main"}`,
+            badgeTone: r.last_scanned_at ? "live" : "neutral",
+            badgeLabel: r.exposure_tier || "internal",
+            summary: csEntT(
+              "등록된 저장소의 최신 커밋을 읽기 전용 Pure-Rust 엔진으로 스캔하여 취약점·SBOM·커버리지 영수증을 기록합니다.",
+              "Scans the latest commit of this registered repository in read-only mode to record vulnerabilities, SBOM, and coverage receipts."
+            ),
+            kvPairs: [
+              [csEntT("저장소 ID", "Repository ID"), r.repo_id || "-"],
+              [csEntT("로컬 경로 / 원격", "Local Path / Remote"), r.local_path || r.remote_url || "-"],
+              [csEntT("최근 커밋", "Last Commit"), r.last_commit_sha || "-"],
+              [csEntT("최근 스캔 시각", "Last Scanned"), r.last_scanned_at ? shortClock(r.last_scanned_at) : csEntT("미스캔", "Never")],
+            ],
+            extraNodes: [
+              domEl(
+                "div",
+                { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px;margin-top:8px" },
+                domEl("button", {
+                  type: "button",
+                  className: "cs-btn cs-btn-sm cs-btn-accent",
+                  text: csEntT("이 저장소 즉시 스캔", "Scan Repository Now"),
+                  on: { click: (ev) => executeDeterministicLiveScan(r.repo_id, r.default_branch || "HEAD", ev.currentTarget) },
+                })
+              ),
+            ],
+          });
+        };
         return domEl(
           "tr",
-          null,
+          {
+            style: "cursor:pointer",
+            attrs: { tabindex: "0", "aria-selected": "false", "data-cs-repo-id": r.repo_id || "" },
+            on: {
+              click: (ev) => {
+                if (ev.target instanceof Element && ev.target.closest("button,a,input,select")) return;
+                openRepoDetail(ev.currentTarget);
+              },
+              keydown: (ev) => {
+                if (ev.key === "Enter" || ev.key === " ") {
+                  ev.preventDefault();
+                  openRepoDetail(ev.currentTarget);
+                }
+              },
+            },
+          },
           domEl("td", { className: "cell-strong", text: r.display_name || r.repo_id }),
           domEl("td", { text: `${r.scm_provider || "local"} · ${r.default_branch || "main"}` }),
-          domEl("td", { className: "ops-mono", text: r.last_commit_sha ? String(r.last_commit_sha).slice(0, 10) : "-" }),
+          domEl("td", { className: "ops-mono", attrs: r.last_commit_sha ? { "data-ut-tip": String(r.last_commit_sha) } : undefined, text: r.last_commit_sha ? String(r.last_commit_sha).slice(0, 10) : "-" }),
           domEl("td", null, domEl("span", { className: "cs-badge tone-neutral", text: r.exposure_tier || "internal" })),
           domEl("td", { className: "ops-mono", text: r.last_scanned_at ? shortClock(r.last_scanned_at) : csEntT("미스캔", "Never") }),
           domEl("td", null, scanBtn)
@@ -375,11 +455,42 @@
             ? `${csEntT("완전 커버리지", "Complete")}${osvSt ? ` · OSV ${osvSt}` : ""}`
             : `${csEntT("부분", "Partial")}${miss.length ? ` (${miss.length} ${csEntT("미설치", "missing")})` : ""}${osvSt ? ` · OSV ${osvSt}` : ""}`,
         });
+        const openRunDetail = (rowEl) => {
+          openCsEntRowInspector(rowEl, {
+            title: `${run.repo_id || "-"} @ ${String(run.commit_sha || "").slice(0, 8)}`,
+            subtitle: String(run.run_id || ""),
+            badgeTone: run.coverage_complete ? "live" : "sre",
+            badgeLabel: run.coverage_complete ? csEntT("완전 커버리지", "Complete") : csEntT("부분 커버리지", "Partial"),
+            summary: csEntT(
+              `커밋 Diff ${diffTxt} · 탐지 이슈 ${run.issues_count ?? 0}건 · SBOM 컴포넌트 ${run.sbom_count ?? 0}개 · 소요 시간 ${run.duration_ms ?? 0}ms.`,
+              `Commit diff ${diffTxt} · ${run.issues_count ?? 0} issues · ${run.sbom_count ?? 0} SBOM components · ${run.duration_ms ?? 0}ms.`
+            ),
+            kvPairs: [
+              ["Run ID", String(run.run_id || "-")],
+              [csEntT("저장소 · 커밋", "Repo · Commit"), `${run.repo_id || "-"} @ ${run.commit_sha || "-"}`],
+              [csEntT("커밋 Diff (+/-/=)", "Commit Diff"), diffTxt],
+              [csEntT("미설치 스캐너", "Missing Scanners"), miss.length ? miss.join(", ") : csEntT("없음 (전체 실행)", "None")],
+              ["OSV DB", osvSt || "-"],
+            ],
+          });
+        };
         return domEl(
           "tr",
-          null,
-          domEl("td", { className: "ops-mono", text: String(run.run_id || "").slice(0, 22) }),
-          domEl("td", { className: "cell-strong", text: `${run.repo_id || "-"} @ ${String(run.commit_sha || "").slice(0, 8)}` }),
+          {
+            style: "cursor:pointer",
+            attrs: { tabindex: "0", "aria-selected": "false", "data-cs-run-id": String(run.run_id || "") },
+            on: {
+              click: (ev) => openRunDetail(ev.currentTarget),
+              keydown: (ev) => {
+                if (ev.key === "Enter" || ev.key === " ") {
+                  ev.preventDefault();
+                  openRunDetail(ev.currentTarget);
+                }
+              },
+            },
+          },
+          domEl("td", { className: "ops-mono", attrs: run.run_id ? { "data-ut-tip": String(run.run_id) } : undefined, text: String(run.run_id || "").slice(0, 22) }),
+          domEl("td", { className: "cell-strong", attrs: run.commit_sha ? { "data-ut-tip": `${run.repo_id || "-"} @ ${String(run.commit_sha)}` } : undefined, text: `${run.repo_id || "-"} @ ${String(run.commit_sha || "").slice(0, 8)}` }),
           domEl("td", null, covBadge),
           domEl("td", { className: "ops-mono", text: diffTxt }),
           domEl("td", { text: `${run.issues_count ?? 0} / SBOM ${run.sbom_count ?? 0}` }),
@@ -758,10 +869,11 @@
       const compsList = Array.isArray(sbom.components) ? sbom.components : [];
       const exportBar = domEl(
         "div",
-        { className: "cs-ent-inline-form", style: "margin-bottom:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
+        { className: "cs-ent-inline-form", style: "margin-bottom:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:100%;min-width:0;box-sizing:border-box;" },
         domEl("button", {
           type: "button",
           className: "cs-btn",
+          attrs: { "data-action-surface": "download" },
           text: csEntT("CycloneDX 1.5 JSON (VEX 포함) 내보내기", "Export CycloneDX 1.5 JSON (with VEX)"),
           on: {
             click: () => {
@@ -814,70 +926,134 @@
             },
           },
         }),
-        domEl("span", { className: "cs-badge tone-live", text: "NTIA SBOM Minimum Elements" }),
-        domEl("span", { className: "cs-badge tone-live", text: "MITRE CWE 5.0 (276 CWEs · 32대 프레임워크 100% · 38 Packs)" }),
+        domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: csEntT("NTIA SBOM 최소 필수요소", "NTIA SBOM Minimum Elements") }),
+        domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: csEntT("MITRE CWE 5.0 · 276 CWE · 32 프레임워크", "MITRE CWE 5.0 · 276 CWEs · 32 Frameworks") }),
         domEl("a", {
           className: "cs-badge tone-live",
+          style: "max-width:100%;white-space:normal;box-sizing:border-box;",
           href: "/api/v4/operations/code-security/framework-scorecard",
-          target: "_blank",
-          rel: "noopener noreferrer",
-          text: "32대 프레임워크(ATT&CK v16·ATLAS·Zero-Trust·PKI·Agent Sandbox·PR MD) 스코어카드 JSON",
+          attrs: { target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          text: csEntT("32대 보안 프레임워크 스코어카드 JSON", "32 Security Frameworks Scorecard JSON"),
         }),
-        domEl("span", { className: "cs-badge tone-live", text: "CISA KEV · EPSS · 15 Ecosystems" }),
-        domEl("span", { className: "cs-badge tone-live", text: "HOT 메타인지 · Rung-2/3 인과 온톨로지" }),
+        domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: csEntT("CISA KEV · EPSS · 15 생태계", "CISA KEV · EPSS · 15 Ecosystems") }),
+        domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: csEntT("HOT 메타인지 · 인과 온톨로지", "HOT Metacognitive · Causal Ontology") }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/hot-attack-paths", target: "_blank", rel: "noopener" },
+          attrs: { href: "/api/v4/operations/code-security/hot-attack-paths", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("HOT 공격경로 · Min-Cut", "HOT Attack Paths · Min-Cut"),
         }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/hot-calibration", target: "_blank", rel: "noopener" },
+          attrs: { href: "/api/v4/operations/code-security/hot-calibration", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("HOT 캘리브레이션", "HOT Calibration"),
+        }),
+        domEl("a", {
+          className: "cs-btn cs-btn-sm",
+          attrs: { href: "/api/v4/operations/code-security/policy-gate", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          text: csEntT("정책 게이트", "Policy Gate"),
+        }),
+        domEl("a", {
+          className: "cs-btn cs-btn-sm",
+          attrs: { href: "/api/v4/operations/code-security/pipeline-readiness", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          text: csEntT("7단계 파이프라인 (108 에이전트)", "7-Stage Pipeline (108 Agents)"),
         }),
         (() => {
           const hotLiveBox = domEl("div", {
             className: "cs-inline-hot-summary",
-            attrs: { "data-hot-live-box": "1", style: "width:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--border-subtle,#2b3340);border-radius:6px;margin-top:4px;font-size:12px;" },
+            attrs: { "data-hot-live-box": "1", style: "width:100%;max-width:100%;min-width:0;min-height:62px;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--border-subtle,#2b3340);border-radius:6px;margin-top:4px;font-size:12px;" },
           },
             domEl("strong", { text: csEntT("HOT 메타인지 · 인과 공격경로 요약:", "HOT Metacognitive · Causal Paths:") }),
             domEl("span", { className: "cs-badge tone-neutral", text: csEntT("실측 불러오는 중...", "Loading live telemetry...") })
           );
-          fetch("/api/v4/operations/code-security/hot-attack-paths", { credentials: "same-origin" })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((payload) => {
+          Promise.all([
+            fetch("/api/v4/operations/code-security/hot-attack-paths", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+            fetch("/api/v4/operations/code-security/pipeline-readiness", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          ])
+            .then(([payload, pipePayload]) => {
               const d = payload && payload.data ? payload.data : null;
               if (!d || !d.calibration) return;
+              const pr = pipePayload && pipePayload.data ? pipePayload.data : null;
+              const lp = pr && pr.live_pipeline ? pr.live_pipeline : null;
               const cal = d.calibration;
+              const jointCuts = Array.isArray(d.joint_counterfactual_bundles) ? d.joint_counterfactual_bundles : [];
+              const topJoint = jointCuts.length > 0 ? jointCuts[jointCuts.length - 1] : null;
               const topCut = Array.isArray(d.min_cut_bundles) && d.min_cut_bundles.length > 0
                 ? d.min_cut_bundles[d.min_cut_bundles.length - 1]
                 : null;
+              const gate = d.policy_gate || null;
+              const dnfList = Array.isArray(d.crown_jewel_dnf_risk) ? d.crown_jewel_dnf_risk : [];
               const cjList = Array.isArray(d.crown_jewel_blast_radius) ? d.crown_jewel_blast_radius : [];
               const pathList = Array.isArray(d.attack_paths) ? d.attack_paths : [];
               const summaryRow = domEl("div", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%;" },
-                domEl("strong", { text: csEntT("HOT 메타인지 · 인과 공격경로:", "HOT Metacognitive · Causal Paths:") }),
+                domEl("strong", { text: csEntT("HOT 메타인지 · Pearl Rung-3 인과:", "HOT Metacognitive · Pearl Rung-3:") }),
                 domEl("span", { className: "cs-badge tone-live", text: `${csEntT("점화", "Ignited")} ${cal.ignited_count}/${cal.findings_evaluated}` }),
-                domEl("span", { className: "cs-badge tone-neutral", text: `ToT ${cal.tot_triggered_count}` }),
+                domEl("span", { className: "cs-badge tone-neutral", text: `ToT ${cal.tot_triggered_count} (S2:${cal.tot_resweep_executed_count || 0})` }),
+                domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("하이퍼엣지", "Hyperedges")} ${cal.hyperedges_evaluated || 0}` }),
                 domEl("span", { className: `cs-badge tone-${cal.toxic_chained_paths_count > 0 ? "danger" : "neutral"}`, text: `${csEntT("연쇄 Toxic P0", "Toxic P0 Paths")} ${cal.toxic_chained_paths_count}` }),
                 domEl("span", { className: "cs-badge tone-neutral", text: `Brier ${Number(cal.rolling_brier_ema || 0).toFixed(3)} (${cal.brier_source || "prior"})` }),
                 domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("온톨로지", "Ontology")} ${cal.ontology_nodes_indexed}N/${cal.ontology_edges_indexed}E` }),
-                topCut
-                  ? domEl("span", { className: "cs-badge tone-live", text: `Min-Cut k=${topCut.k}: -${Number(topCut.combined_risk_reduction_pct || 0).toFixed(1)}% (${topCut.total_paths_severed}/${topCut.total_paths})` })
-                  : domEl("span", { className: "cs-badge tone-neutral", text: csEntT("크라운주얼 공격경로 0건", "0 Crown-Jewel Paths") })
+                gate ? domEl("span", { className: `cs-badge tone-${gate.verdict === "block" ? "danger" : (gate.verdict === "hil_required" ? "sre" : "live")}`, text: `${csEntT("게이트", "Gate")}: ${gate.verdict}` }) : null,
+                topJoint
+                  ? domEl("span", { className: "cs-badge tone-live", text: `Joint Rung-3 k=${topJoint.k}: -${Number(topJoint.joint_reduction_pct || 0).toFixed(1)}% (Noisy-OR -${Number(topJoint.noisy_or_joint_reduction_pct || 0).toFixed(1)}%)` })
+                  : (topCut
+                      ? domEl("span", { className: "cs-badge tone-live", text: `Min-Cut k=${topCut.k}: -${Number(topCut.combined_risk_reduction_pct || 0).toFixed(1)}% (${topCut.total_paths_severed}/${topCut.total_paths})` })
+                      : domEl("span", { className: "cs-badge tone-neutral", text: csEntT("크라운주얼 공격경로 0건", "0 Crown-Jewel Paths") })),
+                cal.topology_stale
+                  ? domEl("span", { className: "cs-badge tone-sre", text: `${csEntT("토폴로지 경과", "Topology Stale")}: ${cal.topology_freshness_seconds || 0}s` })
+                  : null,
+                dnfList.length > 0
+                  ? (() => {
+                      const topAttr = Array.isArray(dnfList[0].precondition_attributions) && dnfList[0].precondition_attributions.length > 0
+                        ? dnfList[0].precondition_attributions[0]
+                        : null;
+                      const shapTxt = topAttr && typeof topAttr.exact_shapley_value === "number"
+                        ? ` · φ=${Number(topAttr.exact_shapley_value).toFixed(3)}`
+                        : "";
+                      return domEl("span", { className: "cs-badge tone-neutral", text: `DNF ${Number((dnfList[0].dnf_compromise_probability || 0) * 100).toFixed(1)}% (${dnfList[0].dominant_precondition_kind || "-"}${shapTxt})` });
+                    })()
+                  : null
               );
               const detailNodes = [summaryRow];
               if (cjList.length > 0 || pathList.length > 0) {
                 const cjChips = cjList.slice(0, 4).map((cj) =>
                   domEl("span", {
                     className: `cs-badge tone-${cj.toxic_p0_paths > 0 ? "danger" : "neutral"}`,
-                    text: `${csEntT("크라운주얼", "Crown Jewel")}: ${cj.crown_jewel_name} (${cj.total_attack_paths}경로 · 최단 ${cj.min_hop_distance}-hop · 미확정 통제 ${cj.uncertain_controls_count})`,
+                    text: `${csEntT("크라운주얼", "Crown Jewel")}: ${cj.crown_jewel_name} (${cj.total_attack_paths} ${csEntT("경로", "paths")} · ${csEntT("최단", "min")} ${cj.min_hop_distance}-hop · ${csEntT("미확정 통제", "uncertain controls")} ${cj.uncertain_controls_count})`,
                   })
                 );
                 const topAction = topCut && Array.isArray(topCut.actions) && topCut.actions.length > 0
                   ? domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("권장 절단", "Recommended Cut")}: ${topCut.actions[0]}` })
                   : null;
+                const topControlRem = Array.isArray(d.counterfactual_remediations)
+                  ? d.counterfactual_remediations.find((r) => r && r.action_kind === "enable_defensive_control")
+                  : null;
+                const ctrlChip = topControlRem
+                  ? domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("통제 활성화", "Enable Control")}: ${topControlRem.target_node} (-${Number(topControlRem.risk_reduction_pct || 0).toFixed(1)}%)` })
+                  : null;
                 detailNodes.push(
-                  domEl("div", { style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%;margin-top:4px;" }, ...cjChips, ...(topAction ? [topAction] : []))
+                  domEl("div", { style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%;margin-top:4px;" }, ...cjChips, ...(topAction ? [topAction] : []), ...(ctrlChip ? [ctrlChip] : []))
+                );
+              }
+              if (pr && lp) {
+                const abVerdict = String(lp.stage7_ab_verdict || "keep_champion");
+                const abTone = abVerdict === "promote_challenger_shadow" ? "live" : (abVerdict === "rollback_to_champion" ? "sre" : "neutral");
+                detailNodes.push(
+                  domEl(
+                    "div",
+                    { "data-pipeline-live-row": "1", style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%;margin-top:4px;" },
+                    domEl("strong", { text: csEntT("7단계 파이프라인 실측:", "7-Stage Pipeline Live:") }),
+                    domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("DB 탐지 입력", "DB Findings Fed")} ${pr.findings_hints_fed ?? 0}` }),
+                    domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("특화 에이전트", "Specialists")} ${pr.specialist_auditors_total ?? 0}` }),
+                    domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("Stage2 배정", "S2 Dispatches")} ${lp.stage2_dispatches_scheduled ?? 0}` }),
+                    domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("Stage3 토론/FP기각", "S3 Debate/FP")} ${lp.stage3_verdicts_evaluated ?? 0}/${lp.stage3_refuted_false_positives ?? 0}` }),
+                    domEl("span", { className: "cs-badge tone-neutral", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: `${csEntT("Stage4 패치클러스터", "S4 Clusters")} ${lp.stage4_output_clusters ?? 0} (-${Number(lp.stage4_compression_ratio_pct || 0).toFixed(0)}%)` }),
+                    domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: `${csEntT("Proof/Ullah", "Proof/Ullah")} ${lp.ullah_gate_passed_count ?? 0}/${lp.proof_contracts_emitted ?? 0}` }),
+                    domEl("span", { className: "cs-badge tone-neutral", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: `${csEntT("온톨로지 증류", "Ontology Distilled")} ${lp.ontology_entities_distilled ?? 0}` }),
+                    lp.multilayer_rung3_top_action
+                      ? domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: `${csEntT("Rung-3 최우선", "Rung-3 Top")}: ${lp.multilayer_rung3_top_action}` })
+                      : null,
+                    domEl("span", { className: `cs-badge tone-${abTone}`, style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: `${csEntT("Stage7 A/B", "S7 A/B")}: ${abVerdict} (ΔBrier ${Number(lp.stage7_brier_delta || 0).toFixed(3)})` })
+                  )
                 );
               }
               hotLiveBox.replaceChildren(...detailNodes);
@@ -887,17 +1063,17 @@
         })(),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/sbom/export?format=cyclonedx", target: "_blank", rel: "noopener" },
+          attrs: { href: "/api/v4/operations/code-security/sbom/export?format=cyclonedx", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("서버 CycloneDX 1.5", "Server CycloneDX 1.5"),
         }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/sbom/export?format=spdx", target: "_blank", rel: "noopener" },
+          attrs: { href: "/api/v4/operations/code-security/sbom/export?format=spdx", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("서버 SPDX 2.3", "Server SPDX 2.3"),
         }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/compliance-summary", target: "_blank", rel: "noopener" },
+          attrs: { href: "/api/v4/operations/code-security/compliance-summary", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("OWASP·CWE 컴플라이언스 JSON", "Compliance Summary JSON"),
         }),
         domEl("span", {
@@ -1089,23 +1265,134 @@
         ])
       );
 
+      function openGovRowInspector(rowEl, opts) {
+        const insp = document.getElementById("csInspectorPane");
+        if (!insp) return;
+        const tbody = rowEl?.closest("tbody");
+        if (tbody) {
+          tbody.querySelectorAll("tr").forEach((r) => {
+            const on = r === rowEl;
+            r.classList.toggle("row-active", on);
+            r.setAttribute("aria-selected", String(on));
+          });
+        }
+        const head = domEl(
+          "div",
+          { className: "card-head" },
+          domEl(
+            "div",
+            null,
+            domEl("h3", { className: "card-title", text: opts.title }),
+            opts.subtitle ? domEl("p", { className: "card-desc ops-mono insp-kv-wrap", attrs: { "data-ut-tip": opts.subtitleFull || opts.subtitle }, text: opts.subtitle }) : null
+          ),
+          opts.badgeLabel ? mkBadge(opts.badgeTone || "neutral", opts.badgeLabel, true) : null
+        );
+        const bodyNodes = [head];
+        if (opts.summary) bodyNodes.push(mkSummaryCard(opts.summary));
+        if (Array.isArray(opts.kvPairs) && opts.kvPairs.length) bodyNodes.push(mkKvGrid(opts.kvPairs));
+        if (Array.isArray(opts.extraNodes)) bodyNodes.push(...opts.extraNodes.filter(Boolean));
+        replaceInspectorBody(insp, ...bodyNodes);
+        openInlineInspectorPane(insp, rowEl, { userGesture: true });
+      }
+
       // 2. Fix Groups Card
       const fgRows = groups.slice(0, 20).map((g) => {
         const draftBtn = domEl("button", {
           type: "button",
           className: "cs-btn cs-btn-sm",
           text: csEntT("모의 수정 팩", "Dry-Run Pack"),
-          on: { click: (ev) => requestRemediationPackAction(g.group_id, "", g.issue_ids, "shadow_draft", null, ev.currentTarget) },
+          attrs: { "aria-label": `${g.group_id || g.title || "그룹"} ${csEntT("모의 수정 팩", "Dry-Run Pack")}` },
+          on: {
+            click: (ev) => {
+              ev.stopPropagation();
+              requestRemediationPackAction(g.group_id, "", g.issue_ids, "shadow_draft", null, ev.currentTarget);
+            },
+          },
         });
         const expBtn = domEl("button", {
           type: "button",
           className: "cs-btn cs-btn-sm",
+          attrs: { "data-action-surface": "none" },
           text: csEntT("외부 Export 테스트", "Test Export Gate"),
-          on: { click: (ev) => requestRemediationPackAction(g.group_id, "", g.issue_ids, "export", "github-copilot", ev.currentTarget) },
+          on: {
+            click: (ev) => {
+              ev.stopPropagation();
+              requestRemediationPackAction(g.group_id, "", g.issue_ids, "export", "github-copilot", ev.currentTarget);
+            },
+          },
         });
+        const openFgDetail = (rowEl) => {
+          const prio = String(g.highest_priority || "P2");
+          const prioTone = prio === "P0" ? "sec" : prio === "P1" ? "sre" : "neutral";
+          const issueIds = Array.isArray(g.issue_ids) ? g.issue_ids : [];
+          const inspDraftBtn = domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm cs-btn-accent",
+            text: csEntT("모의 수정 팩 생성", "Create Dry-Run Pack"),
+            on: { click: (ev) => requestRemediationPackAction(g.group_id, "", issueIds, "shadow_draft", null, ev.currentTarget) },
+          });
+          const inspExpBtn = domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            attrs: { "data-action-surface": "none" },
+            text: csEntT("외부 Export 게이트 테스트", "Test Export Gate"),
+            on: { click: (ev) => requestRemediationPackAction(g.group_id, "", issueIds, "export", "github-copilot", ev.currentTarget) },
+          });
+          const jumpBtn = issueIds.length
+            ? domEl("button", {
+                type: "button",
+                className: "cs-btn cs-btn-sm",
+                attrs: { "data-action-surface": "sidebar" },
+                text: csEntT("취약점 인박스에서 첫 이슈 보기", "View First Issue in Inbox"),
+                on: {
+                  click: () => {
+                    switchCsEntTab("issues");
+                    if (typeof selectCodeSecurityRow === "function") {
+                      selectCodeSecurityRow(issueIds[0], null, true);
+                    }
+                  },
+                },
+              })
+            : null;
+          openGovRowInspector(rowEl, {
+            title: `${g.group_id} · ${g.weakness_class || csEntT("수정 그룹", "Fix Group")}`,
+            subtitle: g.fix_site || "-",
+            badgeTone: prioTone,
+            badgeLabel: `${prio} · ${g.issue_count ?? issueIds.length}${csEntT("건", " issues")}`,
+            summary: csEntT(
+              `'${g.fix_site || "-"}' 수정 지점에서 동일 근본원인(${g.weakness_class || "-"}) 이슈 ${g.issue_count ?? issueIds.length}건을 묶어 7대 안전장치 기반 서명 수정 팩으로 처리합니다.`,
+              `Clusters ${g.issue_count ?? issueIds.length} issues sharing root cause (${g.weakness_class || "-"}) at '${g.fix_site || "-"}' into a signed 7-safeguard remediation pack.`
+            ),
+            kvPairs: [
+              [csEntT("수정 그룹 ID", "Fix Group ID"), g.group_id || "-"],
+              [csEntT("최고 우선순위", "Highest Priority"), prio],
+              [csEntT("약점 분류", "Weakness Class"), g.weakness_class || "-"],
+              [csEntT("수정 지점", "Fix Site"), g.fix_site || "-"],
+              [csEntT("포함 이슈 ID", "Included Issues"), issueIds.length ? issueIds.slice(0, 8).join(", ") + (issueIds.length > 8 ? ` (+${issueIds.length - 8})` : "") : "-", issueIds.join(", ")],
+            ],
+            extraNodes: [
+              domEl("div", { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px;margin-top:8px" }, inspDraftBtn, inspExpBtn, jumpBtn),
+            ],
+          });
+        };
         return domEl(
           "tr",
-          null,
+          {
+            style: "cursor:pointer",
+            attrs: { tabindex: "0", "aria-selected": "false", "data-cs-fg-id": g.group_id || "" },
+            on: {
+              click: (ev) => {
+                if (ev.target instanceof Element && ev.target.closest("button,a,input,select")) return;
+                openFgDetail(ev.currentTarget);
+              },
+              keydown: (ev) => {
+                if (ev.key === "Enter" || ev.key === " ") {
+                  ev.preventDefault();
+                  openFgDetail(ev.currentTarget);
+                }
+              },
+            },
+          },
           domEl("td", { className: "ops-mono cell-strong", text: g.group_id }),
           domEl("td", { text: g.highest_priority || "P2" }),
           domEl("td", null, domEl("div", { className: "cell-strong", text: g.weakness_class }), domEl("div", { className: "ops-muted ops-mono", text: g.fix_site })),
@@ -1133,18 +1420,50 @@
       );
 
       // 3. Remediation Pack Audit Receipts
-      const packRows = packs.slice(0, 15).map((p) =>
-        domEl(
+      const packRows = packs.slice(0, 15).map((p) => {
+        const openPackDetail = (rowEl) => {
+          openGovRowInspector(rowEl, {
+            title: `${p.pack_id || "-"} · ${p.group_id || "-"}`,
+            subtitle: String(p.pack_digest || "-"),
+            badgeTone: p.mode === "export_blocked" ? "sec" : "live",
+            badgeLabel: csEntPackModeLabel(p.mode),
+            summary: csEntT(
+              "서명된 수정 팩 감사 영수증입니다. 행위자·승인자 분리 및 Fail-Closed Export 게이트 판정 결과를 기록합니다.",
+              "Signed remediation pack audit receipt recording actor/approver separation and Fail-Closed Export Gate outcome."
+            ),
+            kvPairs: [
+              ["Pack ID", p.pack_id || "-"],
+              ["Group ID", p.group_id || "-"],
+              [csEntT("실행 모드", "Mode"), csEntPackModeLabel(p.mode)],
+              [csEntT("서명 다이제스트", "Pack Digest"), String(p.pack_digest || "-")],
+              [csEntT("요청자 / 승인자", "Actor / Approver"), `${p.actor_oid || "-"} / ${p.approver_oid || "-"}`],
+              [csEntT("생성 시각", "Created At"), p.created_at ? shortClock(p.created_at) : "-"],
+            ],
+          });
+        };
+        return domEl(
           "tr",
-          null,
+          {
+            style: "cursor:pointer",
+            attrs: { tabindex: "0", "aria-selected": "false", "data-cs-pack-id": p.pack_id || "" },
+            on: {
+              click: (ev) => openPackDetail(ev.currentTarget),
+              keydown: (ev) => {
+                if (ev.key === "Enter" || ev.key === " ") {
+                  ev.preventDefault();
+                  openPackDetail(ev.currentTarget);
+                }
+              },
+            },
+          },
           domEl("td", { className: "ops-mono", text: p.pack_id }),
           domEl("td", { className: "ops-mono", text: p.group_id }),
           domEl("td", null, domEl("span", { className: `cs-badge tone-${p.mode === "export_blocked" ? "danger" : "live"}`, text: csEntPackModeLabel(p.mode) })),
-          domEl("td", { className: "ops-mono", text: String(p.pack_digest || "").slice(0, 18) }),
+          domEl("td", { className: "ops-mono", attrs: p.pack_digest ? { "data-ut-tip": String(p.pack_digest) } : undefined, text: String(p.pack_digest || "").slice(0, 18) }),
           domEl("td", { text: `${p.actor_oid || "-"} / ${p.approver_oid || "-"}` }),
           domEl("td", { className: "ops-mono", text: p.created_at ? shortClock(p.created_at) : "-" })
-        )
-      );
+        );
+      });
       const packCard = domEl(
         "section",
         { className: "surface-card", style: "margin-top:12px" },
@@ -1219,14 +1538,19 @@
       const wlChipsWrap = domEl("div", { className: "cs-wl-list" });
       const mkWlChip = (wl) => {
         const icoSrc = typeof iconForResourceType === "function"
-          ? iconForResourceType(wl.rawType || wl.name)
-          : "/azure-icons/container-apps.svg";
+          ? iconForResourceType(wl.rawType || "", wl.name || "")
+          : (typeof window.fdaiResolveAzureIcon === "function"
+            ? window.fdaiResolveAzureIcon(wl.rawType || "", wl.name || "")
+            : "/azure-icons/container-apps.svg");
         return domEl(
           "a",
           {
             className: "cs-wl-chip",
             href: buildPanelItemUrl("ontology", wl.name),
-            attrs: { title: `${wl.name}${wl.rawType ? ` (${wl.rawType})` : ""}` },
+            attrs: {
+              title: `${wl.name}${wl.rawType ? ` (${wl.rawType})` : ""}`,
+              "data-ut-tip": `${wl.name}${wl.rawType ? ` (${wl.rawType})` : ""}`,
+            },
           },
           domEl("img", { className: "cs-wl-chip-icon", attrs: { src: icoSrc, alt: "" } }),
           domEl("span", { className: "cs-wl-chip-name ops-mono", text: wl.name }),
@@ -1348,7 +1672,7 @@
         className: "cs-input",
         attrs: { type: "text", placeholder: csEntT("판정 사유 입력 (5자 이상 필수)", "Rationale (>= 5 chars)"), "aria-label": "판정 사유" },
       });
-      const saveAdjBtn = domEl("button", { type: "submit", className: "cs-btn cs-btn-sm cs-btn-accent", text: csEntT("판정 저장", "Save Triage") });
+      const saveAdjBtn = domEl("button", { type: "submit", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-action-surface": "none", "data-action-risk": "write" }, text: csEntT("판정 저장", "Save Triage") });
       const packBtn = cur.fixGroupId
         ? domEl("button", {
             type: "button",

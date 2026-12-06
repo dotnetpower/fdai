@@ -1690,6 +1690,11 @@
 }
 
 /* Right Master-Detail Drawer */
+.cs-sbom-backdrop[hidden],
+.cs-sbom-drawer[hidden] {
+  display: none !important;
+}
+
 .cs-sbom-backdrop {
   position: fixed;
   inset: 0;

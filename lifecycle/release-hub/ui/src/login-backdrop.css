@@ -1,0 +1,272 @@
+/* FDAI Release Hub - sign-in gate "aurora" backdrop.
+
+   Scope: only the full-page sign-in gate. The shared auth module marks the mount root as
+   `#app.auth-shell` while it shows the gate; `login-backdrop.ts` appends the decorative layer as a
+   later sibling, so the general sibling selector below is the single switch. The authenticated
+   application never matches it.
+
+   Invariants:
+   - Decorative only: the layer is `aria-hidden`, takes no pointer events, and never affects layout.
+   - Motion is transform/opacity only (compositor friendly), with no inline styles (CSP `style-src 'self'`).
+   - `prefers-reduced-motion: reduce` renders the same composition fully static.
+   - `prefers-contrast: more` and forced colors fall back to the plain Calm-Slate surface. */
+
+.rh-login-aurora { display: none; }
+
+#app.auth-shell ~ .rh-login-aurora {
+  --rh-aurora-base: linear-gradient(165deg, #f0fbf8 0%, #f3f1fd 46%, #fdf3f8 100%);
+  --rh-aurora-teal: rgba(94, 214, 198, 0.62);
+  --rh-aurora-violet: rgba(167, 139, 250, 0.54);
+  --rh-aurora-rose: rgba(251, 164, 196, 0.46);
+  --rh-aurora-sky: rgba(125, 196, 252, 0.52);
+  --rh-aurora-veil-opacity: 0.5;
+  --rh-aurora-star: rgba(255, 255, 255, 0.95);
+  --rh-aurora-star-opacity: 0.8;
+  --rh-aurora-vignette: rgba(243, 241, 253, 0.6);
+  --rh-aurora-grain-opacity: 0.2;
+  --rh-aurora-blend: normal;
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  contain: strict;
+  background: var(--rh-aurora-base);
+}
+:root[data-theme="dark"] #app.auth-shell ~ .rh-login-aurora {
+  --rh-aurora-base: radial-gradient(120% 100% at 50% 0%, #1b2042 0%, #0f1226 52%, #080a14 100%);
+  --rh-aurora-teal: rgba(45, 212, 191, 0.42);
+  --rh-aurora-violet: rgba(139, 92, 246, 0.5);
+  --rh-aurora-rose: rgba(244, 114, 182, 0.3);
+  --rh-aurora-sky: rgba(56, 189, 248, 0.34);
+  --rh-aurora-veil-opacity: 0.42;
+  --rh-aurora-star: rgba(226, 232, 255, 0.92);
+  --rh-aurora-star-opacity: 0.9;
+  --rh-aurora-vignette: rgba(4, 5, 12, 0.62);
+  --rh-aurora-grain-opacity: 0.16;
+  --rh-aurora-blend: screen;
+}
+
+/* Soft light fields. Radial falloff stands in for a blur filter so drifting stays on the compositor. */
+.rh-login-aurora__orb {
+  position: absolute;
+  width: 64vmax;
+  height: 64vmax;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--rh-aurora-orb) 0%, transparent 100%);
+  mix-blend-mode: var(--rh-aurora-blend);
+  will-change: transform;
+}
+.rh-login-aurora__orb--teal {
+  --rh-aurora-orb: var(--rh-aurora-teal);
+  top: -22vmax;
+  left: -16vmax;
+  animation: rh-aurora-drift-a 31s ease-in-out -7s infinite alternate;
+}
+.rh-login-aurora__orb--violet {
+  --rh-aurora-orb: var(--rh-aurora-violet);
+  top: -26vmax;
+  right: -18vmax;
+  animation: rh-aurora-drift-b 37s ease-in-out -19s infinite alternate;
+}
+.rh-login-aurora__orb--rose {
+  --rh-aurora-orb: var(--rh-aurora-rose);
+  bottom: -34vmax;
+  left: 8vmax;
+  animation: rh-aurora-drift-c 43s ease-in-out -11s infinite alternate;
+}
+.rh-login-aurora__orb--sky {
+  --rh-aurora-orb: var(--rh-aurora-sky);
+  right: -14vmax;
+  bottom: -28vmax;
+  animation: rh-aurora-drift-d 29s ease-in-out -3s infinite alternate;
+}
+
+/* Slowly orbiting aurora ribbon; the radial mask hides the conic pinch point and the hard rim. */
+.rh-login-aurora__veil {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 130vmax;
+  height: 130vmax;
+  margin: -65vmax 0 0 -65vmax;
+  background: conic-gradient(
+    from 20deg,
+    transparent 0deg,
+    var(--rh-aurora-teal) 54deg,
+    transparent 112deg,
+    var(--rh-aurora-violet) 176deg,
+    transparent 238deg,
+    var(--rh-aurora-sky) 300deg,
+    transparent 360deg
+  );
+  -webkit-mask-image: radial-gradient(closest-side, transparent 8%, #000 44%, transparent 100%);
+  mask-image: radial-gradient(closest-side, transparent 8%, #000 44%, transparent 100%);
+  mix-blend-mode: var(--rh-aurora-blend);
+  opacity: var(--rh-aurora-veil-opacity);
+  will-change: transform;
+  animation: rh-aurora-orbit 96s linear infinite;
+}
+
+/* Two sparse, differently sized tiles so the twinkle never reads as a grid. */
+.rh-login-aurora__stars,
+.rh-login-aurora__stars::after {
+  position: absolute;
+  inset: 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%);
+}
+.rh-login-aurora__stars {
+  background-image:
+    radial-gradient(circle at 11% 17%, var(--rh-aurora-star) 0 1px, transparent 1.7px),
+    radial-gradient(circle at 37% 62%, var(--rh-aurora-star) 0 0.8px, transparent 1.5px),
+    radial-gradient(circle at 58% 28%, var(--rh-aurora-star) 0 1.2px, transparent 2px),
+    radial-gradient(circle at 73% 81%, var(--rh-aurora-star) 0 0.7px, transparent 1.4px),
+    radial-gradient(circle at 89% 44%, var(--rh-aurora-star) 0 1px, transparent 1.7px),
+    radial-gradient(circle at 24% 88%, var(--rh-aurora-star) 0 0.9px, transparent 1.6px);
+  background-size: 470px 410px;
+  opacity: var(--rh-aurora-star-opacity);
+  animation: rh-aurora-twinkle 7s ease-in-out infinite alternate;
+}
+.rh-login-aurora__stars::after {
+  content: "";
+  background-image:
+    radial-gradient(circle at 19% 41%, var(--rh-aurora-star) 0 0.9px, transparent 1.6px),
+    radial-gradient(circle at 46% 12%, var(--rh-aurora-star) 0 1.1px, transparent 1.9px),
+    radial-gradient(circle at 67% 57%, var(--rh-aurora-star) 0 0.7px, transparent 1.4px),
+    radial-gradient(circle at 83% 23%, var(--rh-aurora-star) 0 0.8px, transparent 1.5px),
+    radial-gradient(circle at 31% 76%, var(--rh-aurora-star) 0 1px, transparent 1.7px);
+  background-size: 690px 570px;
+  background-position: 130px 60px;
+  animation: rh-aurora-twinkle 11s ease-in-out -4s infinite alternate;
+}
+
+/* Static film grain dithers the wide gradients; the vignette settles attention on the card. */
+.rh-login-aurora__grain {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+  mix-blend-mode: soft-light;
+  opacity: var(--rh-aurora-grain-opacity);
+}
+.rh-login-aurora__vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 85% 75% at 50% 32%, transparent 38%, var(--rh-aurora-vignette) 100%);
+}
+
+/* Sign-in card: frosted surface above the backdrop. Text tokens are unchanged; the opaque
+   fallback keeps contrast where `backdrop-filter` is unsupported. */
+#app.auth-shell {
+  --rh-login-card-bg: rgba(255, 255, 255, 0.94);
+  --rh-login-card-glass: rgba(255, 255, 255, 0.76);
+  --rh-login-card-border: rgba(255, 255, 255, 0.82);
+  --rh-login-card-shadow: 0 0 0 1px rgba(17, 24, 39, 0.05), 0 28px 64px -28px rgba(49, 46, 129, 0.34), 0 2px 8px rgba(17, 24, 39, 0.05);
+  position: relative;
+  z-index: 1;
+  border-color: var(--rh-login-card-border);
+  border-radius: 14px;
+  background: var(--rh-login-card-bg);
+  box-shadow: var(--rh-login-card-shadow);
+  animation: rh-login-card-in 720ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+:root[data-theme="dark"] #app.auth-shell {
+  --rh-login-card-bg: rgba(20, 24, 33, 0.95);
+  --rh-login-card-glass: rgba(20, 24, 33, 0.74);
+  --rh-login-card-border: rgba(255, 255, 255, 0.12);
+  --rh-login-card-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 32px 72px -28px rgba(0, 0, 0, 0.7), 0 0 80px -36px rgba(139, 92, 246, 0.5);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #app.auth-shell {
+    background: var(--rh-login-card-glass);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    backdrop-filter: blur(22px) saturate(150%);
+  }
+}
+
+/* The shared gate button keeps its steel fill; the Release Hub generic `button:hover` rule would
+   otherwise replace it with a light surface under white text. */
+#app.auth-shell button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cs-steel, #3c655f) 86%, #000);
+  color: #ffffff;
+}
+#app.auth-shell button:focus-visible {
+  outline: 2px solid var(--rh-accent-text);
+  outline-offset: 3px;
+}
+
+@keyframes rh-aurora-drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(10vmax, 7vmax, 0) scale(1.16); }
+}
+@keyframes rh-aurora-drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1.08); }
+  to { transform: translate3d(-12vmax, 9vmax, 0) scale(0.92); }
+}
+@keyframes rh-aurora-drift-c {
+  from { transform: translate3d(0, 0, 0) scale(0.96); }
+  50% { transform: translate3d(9vmax, -8vmax, 0) scale(1.12); }
+  to { transform: translate3d(-7vmax, -12vmax, 0) scale(1.02); }
+}
+@keyframes rh-aurora-drift-d {
+  from { transform: translate3d(0, 0, 0) scale(1.04); }
+  50% { transform: translate3d(-10vmax, -6vmax, 0) scale(0.94); }
+  to { transform: translate3d(-4vmax, -13vmax, 0) scale(1.14); }
+}
+@keyframes rh-aurora-orbit {
+  from { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(1.08); }
+  to { transform: rotate(360deg) scale(1); }
+}
+@keyframes rh-aurora-twinkle {
+  from { opacity: calc(var(--rh-aurora-star-opacity) * 0.3); }
+  to { opacity: var(--rh-aurora-star-opacity); }
+}
+@keyframes rh-login-card-in {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 700px) {
+  #app.auth-shell ~ .rh-login-aurora { --rh-aurora-veil-opacity: 0.36; }
+  .rh-login-aurora__orb { width: 78vmax; height: 78vmax; }
+}
+
+/* Reduced motion: keep the composed still image, run nothing. The Release Hub global rule only
+   shortens durations, which would strobe an infinite animation, so animations are removed here. */
+@media (prefers-reduced-motion: reduce) {
+  #app.auth-shell,
+  .rh-login-aurora,
+  .rh-login-aurora *,
+  .rh-login-aurora *::before,
+  .rh-login-aurora *::after {
+    animation: none !important;
+    will-change: auto;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  #app.auth-shell {
+    background: var(--rh-login-card-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  #app.auth-shell ~ .rh-login-aurora { display: none; }
+  #app.auth-shell {
+    border-color: var(--cs-hairline);
+    background: var(--cs-card);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media print {
+  #app.auth-shell ~ .rh-login-aurora { display: none; }
+}

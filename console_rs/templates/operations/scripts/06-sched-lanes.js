@@ -142,7 +142,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm",
             text: "상세 JSON 복사",
-            attrs: { "data-no-float-open": "true" },
+            attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
             on: {
               click: (ev) => opsCopyJson({
                 run_id: s.rawId || s.id,
@@ -159,7 +159,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm",
             text: "체크리스트 추가",
-            attrs: { "data-no-float-open": "true" },
+            attrs: { "data-no-float-open": "true", "data-action-surface": "none" },
             on: {
               click: (ev) => opsAddChecklist(
                 `[정기작업 ${selTaskKo}] ${runTimeText} ${s.st} (${s.err})`,
@@ -171,7 +171,8 @@
           domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
-            text: "실행 실패·지연 원인 AI 질문 →",
+            attrs: { "data-action-surface": "chat" },
+            text: "실행 실패·지연 원인 AI 질문",
             on: {
               click: () => openChatWithPrompt(
                 `정기 작업 '${selTaskKo}' (${s.t} 실행, 상태: ${s.st}, 오류: ${s.err})의 실패·지연 원인과 안전한 대응 방안을 분석해 줘.`,
@@ -219,12 +220,16 @@
       { id: "bg-201", summary: "주간 유휴 디스크 비용 리포트 생성", agent: "Njord", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "18:50:00" },
     ];
     let bgFilter = "all";
+    let bgQuery = "";
     function renderBgTasks() {
       const tbody = document.getElementById("bgTaskTableBody");
       if (!tbody) return;
-      const rows = bgFilter === "failed"
-        ? BG_TASKS.filter((t) => t.tone === "sec" || /실패|오류|차단|fail|error/i.test(`${t.status || ""} ${t.step || ""}`))
-        : BG_TASKS;
+      const bq = bgQuery.trim().toLowerCase();
+      const rows = BG_TASKS.filter((t) => {
+        const fOk = bgFilter !== "failed" || (t.tone === "sec" || /실패|오류|차단|fail|error/i.test(`${t.status || ""} ${t.step || ""}`));
+        const qOk = !bq || `${t.id || ""} ${t.summary || ""} ${t.agent || ""} ${t.status || ""} ${t.step || ""}`.toLowerCase().includes(bq);
+        return fOk && qOk;
+      });
       if (!rows.length) {
         tbody.replaceChildren(
           domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: bgFilter === "failed" ? "실패·오류 상태인 백그라운드 작업이 없습니다." : "수집된 백그라운드 조사 작업이 없습니다 (0건). 우측 폼에서 조회 전용 작업을 등록할 수 있습니다." }))
@@ -267,7 +272,7 @@
               { className: "ops-mono" },
               domEl(
                 "div",
-                { className: "toolbar-inline", style: "justify-content:flex-end;gap:6px" },
+                { className: "toolbar-inline", style: "justify-content:flex-start;gap:10px" },
                 domEl("time", {
                   attrs: {
                     "data-fdai-reltime": String(t.rawTime || t.updatedAt || t.time || ""),
@@ -279,7 +284,7 @@
                   type: "button",
                   className: "cs-btn cs-btn-sm",
                   text: "JSON",
-                  attrs: { "aria-label": `${t.id} 상세 JSON 복사`, "data-no-float-open": "true" },
+                  attrs: { "aria-label": `${t.id} 상세 JSON 복사`, "data-no-float-open": "true", "data-action-surface": "copy" },
                   on: {
                     click: (ev) => {
                       ev.stopPropagation();
@@ -301,6 +306,20 @@
       });
       tbody.replaceChildren(frag);
     }
+    const bgSearch = document.getElementById("bgSearchInput");
+    const bgClear = document.getElementById("bgSearchClear");
+    const bgSearchDebounced = opsDebounce(() => renderBgTasks(), 180);
+    bgSearch?.addEventListener("input", () => {
+      bgQuery = bgSearch.value || "";
+      if (bgClear) bgClear.hidden = !bgQuery;
+      bgSearchDebounced();
+    });
+    bgClear?.addEventListener("click", () => {
+      if (bgSearch) bgSearch.value = "";
+      bgQuery = "";
+      if (bgClear) bgClear.hidden = true;
+      renderBgTasks();
+    });
     document.querySelectorAll("#bgStatusFilterChips [data-bg-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
         bgFilter = btn.getAttribute("data-bg-filter") || "all";
@@ -405,6 +424,7 @@
             domEl("td", null, domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
+              attrs: { "data-action-surface": "sidebar" },
               text: "상세",
               on: {
                 click: () => {
@@ -730,10 +750,27 @@
       bgTasks: JSON.parse(JSON.stringify(BG_TASKS)),
       continuations: JSON.parse(JSON.stringify(CONTINUATIONS)),
       onbItems: JSON.parse(JSON.stringify(ONB_ITEMS)),
-      opsSubOptions: Array.from(document.getElementById("opsSubFilter")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
-      incNewSubOptions: Array.from(document.getElementById("incNewSub")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
-      codeSecRepoOptions: Array.from(document.getElementById("codeSecRepoSelect")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
-      aqScopeOptions: Array.from(document.getElementById("aqScopeSelect")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
+      opsSubOptions: [
+        { value: "all", label: "구독: 전체 Azure 구독 (3)" },
+        { value: "prod-core-kr", label: "구독: prod-core-kr" },
+        { value: "prod-data-platform", label: "구독: prod-data-platform" },
+        { value: "sec-shared-hub", label: "구독: sec-shared-hub" },
+      ],
+      incNewSubOptions: [
+        { value: "prod-core-kr", label: "prod-core-kr" },
+        { value: "prod-data-platform", label: "prod-data-platform" },
+        { value: "sec-shared-hub", label: "sec-shared-hub" },
+      ],
+      codeSecRepoOptions: [
+        { value: "orders-api", label: "orders-api (main · 외부 노출)" },
+        { value: "infra-tf", label: "infra-tf (main · 내부)" },
+        { value: "billing-worker", label: "billing-worker (release/2.4 · 내부)" },
+        { value: "payments-gateway", label: "payments-gateway (main · 외부 노출)" },
+      ],
+      aqScopeOptions: [
+        { value: "scope:prod-core-kr", label: "scope:prod-core-kr (최근 24시간)" },
+        { value: "scope:prod-data-platform", label: "scope:prod-data-platform (최근 24시간)" },
+      ],
       aqRuleOptions: Array.from(document.getElementById("aqRuleSelect")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
       aqValueDefault: document.getElementById("aqValueInput")?.value || "180",
       schedTaskOptions: Array.from(document.getElementById("schedTaskFilter")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
@@ -742,27 +779,48 @@
         codeSecurity: document.getElementById("hubBadgeCodeSecurity")?.textContent || "4",
         hilQueue: document.getElementById("hubBadgeHilQueue")?.textContent || "3",
       },
-      liveActiveRulesLabel: document.getElementById("liveActiveRulesLabel")?.textContent || "활성 규칙",
-      liveActiveRulesCount: document.getElementById("liveActiveRulesCount")?.textContent || "48 / 52",
-      liveObservedCount: document.getElementById("liveObservedCount")?.textContent || "1,240개",
-      liveDroppedFrames: document.getElementById("liveDroppedFrames")?.textContent || "0건",
-      liveUnmeasuredNode: captureDomClone("liveUnmeasuredNotice"),
-      liveHeatmapTitle: document.getElementById("liveHeatmapTitle")?.textContent || "",
-      liveHeatmapDesc: document.getElementById("liveHeatmapDesc")?.textContent || "",
-      liveHeatmapBadgeNode: captureDomClone("liveHeatmapBadge"),
+      liveActiveRulesLabel: "활성 규칙",
+      liveActiveRulesCount: "48 / 52",
+      liveObservedCount: "1,240개",
+      liveDroppedFrames: "0건",
+      liveUnmeasuredText: "미연결 구독 1개 (0 대체 금지)",
+      liveHeatmapTitle: document.getElementById("liveHeatmapTitle")?.textContent || "운영 활동 밀도",
+      liveHeatmapDesc: document.getElementById("liveHeatmapDesc")?.textContent || "일주일(30분 단위)과 하루(5분 단위)로 활동 집중 구간을 확인합니다.",
       liveHeatmapLegendNode: captureDomClone("liveHeatmapLegend"),
-      liveSourceNode: captureDomClone("liveSourceHealthList"),
+      liveSampleSources: [
+        { icon: "/azure-icons/kubernetes-services.svg", name: "AKS 관측 수집기 (Huginn)", tone: "live", status: "정상 · 2초 전" },
+        { icon: "/azure-icons/monitor.svg", name: "Azure Monitor 메트릭 (Heimdall)", tone: "live", status: "정상 · 5초 전" },
+        { icon: "/azure-icons/key-vault.svg", name: "Key Vault 보안 감사 (Forseti)", tone: "live", status: "정상 · 11초 전" },
+        { icon: "/azure-icons/waf-policy.svg", name: "Front Door WAF 로그", tone: "sre", status: "지연 42초" },
+      ],
       liveTickerNode: captureDomClone("liveTickerList"),
       liveTickerCountLabel: document.getElementById("liveTickerCountLabel")?.textContent || "최근 확정 5건",
-      gpuCoverageNode: captureDomClone("gpuCoverageItems"),
-      codeSecWorkerNode: captureDomClone("codeSecWorkerBadge"),
+      gpuCoverageSample: {
+        summary: "수집 정상 3 / 4 노드",
+        vram: "64.2%",
+        thermal: "0건 (평균 63°C)",
+        unconnected: "미연결 1노드 (gpu-lab-west-01 · 0 대체 금지)",
+      },
+      codeSecWorkerText: "워커 정상 · 다음 정기 점검 20:00",
       csLangFacetNode: captureDomClone("csLangFacetGroup"),
-      vrCoverageNode: captureDomClone("vrCoverageItems"),
-      vrUnscannedNode: captureDomClone("vrUnscannedBox"),
-      blMetaNode: captureDomClone("blMetaCard"),
-      blBaselineTabText: document.querySelector('[data-bl-view="baseline"]')?.textContent || "활성 기준선 (v2026.11)",
-      blViewHeadingText: document.getElementById("blViewHeading")?.textContent || "설정 변경 감지 (Drift) 목록",
-      aqSuppressionNode: captureDomClone("aqSuppressionBadge"),
+      vrCoverageSample: [
+        ["sec", "확정 취약점 3건 (KEV 악용 확인 1건)"],
+        ["sre", "잠재 취약점 3건 (외부 노출 결합 2건)"],
+        ["human", "미지 취약점 예측 3건 (가설 · 확정 미합산)"],
+        ["neutral", "미스캔 이미지 2개 (데이터 없음 · 0 대체 금지)"],
+      ],
+      vrUnscannedSample: {
+        title: "미스캔 컨테이너 이미지 2개",
+        desc: "acr-prod/legacy-pdf, acr-prod/ocr-worker: 스캔 이력 없음(0건 안전으로 표시하지 않음)",
+      },
+      blMetaSample: [
+        ["활성 버전", "v2026.11.24", true],
+        ["지식 인용", "18건 확인됨", false],
+        ["관측 지연", "410ms", false],
+      ],
+      blBaselineTabText: "활성 기준선 (v2026.11)",
+      blViewHeadingText: "설정 변경 감지 (Drift) 목록",
+      aqSuppressionText: "노이즈 억제율 99.1% (1,258 / 1,270건 자동 처리)",
       aqAckNode: captureDomClone("aqAckBadge"),
       aqChartTitle: document.getElementById("aqChartTitle")?.textContent || "",
       aqChartDesc: document.getElementById("aqChartDesc")?.textContent || "",
@@ -945,14 +1003,16 @@
           replaceArray(BASELINES, []);
           selectedBlId = "";
           const heading = document.getElementById("blViewHeading");
-          if (heading) heading.textContent = "설정 기준 평가 (미측정)";
+          if (heading) heading.textContent = "설정 기준 평가 (실측 조회 중)";
+          const kpiChips = document.getElementById("blKpiChips");
+          if (kpiChips) kpiChips.replaceChildren();
           const metaCard = document.getElementById("blMetaCard");
           if (metaCard) {
             metaCard.replaceChildren(
               domEl("div", { className: "insp-title", text: "기준선 메타 (실측)" }),
-              mkKv("활성 세대", "미측정", { mono: true }),
-              mkKv("준수 / 이탈", "미측정"),
-              mkKv("최근 평가", "미측정", { mono: true })
+              mkKv("활성 세대", "조회 중...", { mono: true }),
+              mkKv("준수 / 이탈", "조회 중..."),
+              mkKv("최근 평가", "조회 중...", { mono: true })
             );
           }
           renderBaselines();
@@ -1179,8 +1239,9 @@
       [
         "live", "gpu", "incidents", "hil-queue", "code-security",
         "vulnerability-risk", "configuration-baselines", "alert-quality",
-        "detection-readiness", "workflow-apps",
-        "processes", "scheduler-runs", "background-tasks",
+        "detection-readiness", "conversation-delivery", "workflow-apps",
+        "automation-blueprints", "processes", "scheduler-runs", "background-tasks",
+        "scheduled-continuations", "provision", "onboarding",
       ].forEach((pid) => clearPanelForLive(pid, reasonMsg || "수집된 데이터 없음 (미측정)"));
     }
 
@@ -1238,38 +1299,89 @@
       if (dropEl) dropEl.textContent = SAMPLE_SNAPSHOT.liveDroppedFrames;
       updateLiveDataFreshnessBadge("", 0, 0, 0);
       updateLiveTileSyncNotice({ deltaCount: 0 });
-      restoreDomClone("liveUnmeasuredNotice", SAMPLE_SNAPSHOT.liveUnmeasuredNode);
+      liveActiveIncidentCount = null;
       const unmEl = document.getElementById("liveUnmeasuredNotice");
-      if (unmEl) unmEl.className = "cs-badge tone-neutral";
+      if (unmEl) {
+        unmEl.className = "cs-badge tone-neutral";
+        unmEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(SAMPLE_SNAPSHOT.liveUnmeasuredText));
+      }
       const hmTitle = document.getElementById("liveHeatmapTitle");
       if (hmTitle) hmTitle.textContent = SAMPLE_SNAPSHOT.liveHeatmapTitle;
       const hmDesc = document.getElementById("liveHeatmapDesc");
       if (hmDesc) hmDesc.textContent = SAMPLE_SNAPSHOT.liveHeatmapDesc;
-      restoreDomClone("liveHeatmapBadge", SAMPLE_SNAPSHOT.liveHeatmapBadgeNode);
       const hmBadge = document.getElementById("liveHeatmapBadge");
-      if (hmBadge) hmBadge.className = "cs-badge tone-live";
+      if (hmBadge) {
+        hmBadge.className = "cs-badge tone-live";
+        hmBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("Sample"));
+      }
       restoreDomClone("liveHeatmapLegend", SAMPLE_SNAPSHOT.liveHeatmapLegendNode);
-      restoreDomClone("liveSourceHealthList", SAMPLE_SNAPSHOT.liveSourceNode);
+      const srcHost = document.getElementById("liveSourceHealthList");
+      if (srcHost) {
+        srcHost.replaceChildren(
+          ...(SAMPLE_SNAPSHOT.liveSampleSources || []).map((s) =>
+            domEl(
+              "div",
+              { className: "insp-kv" },
+              domEl("span", { className: "ops-inline-flex" }, mkIcon(s.icon, "ops-ico-sm"), document.createTextNode(s.name)),
+              mkStatusInline(s.tone, s.status, true)
+            )
+          ),
+          domEl(
+            "div",
+            { className: "ops-unmeasured" },
+            domEl("div", { className: "ops-inline-flex" }, domEl("strong", { text: "staging-west-sub" }), mkBadge("neutral", "데이터 없음 (미수집)", true)),
+            domEl("span", { className: "ops-muted", text: "읽기 권한 수집기가 연결되지 않았습니다. 미수집 상태는 0으로 표시하지 않습니다." })
+          )
+        );
+      }
       restoreDomClone("liveTickerList", SAMPLE_SNAPSHOT.liveTickerNode);
       const tickLbl = document.getElementById("liveTickerCountLabel");
       if (tickLbl) tickLbl.textContent = SAMPLE_SNAPSHOT.liveTickerCountLabel;
-      restoreDomClone("gpuCoverageItems", SAMPLE_SNAPSHOT.gpuCoverageNode);
-      restoreDomClone("codeSecWorkerBadge", SAMPLE_SNAPSHOT.codeSecWorkerNode);
+      const gpuCovEl = document.getElementById("gpuCoverageItems");
+      if (gpuCovEl && SAMPLE_SNAPSHOT.gpuCoverageSample) {
+        const g = SAMPLE_SNAPSHOT.gpuCoverageSample;
+        gpuCovEl.replaceChildren(
+          mkBadge("live", g.summary, true),
+          domEl("span", { className: "ops-coverage-item" }, mkIcon("/azure-icons/vm-scale-sets.svg", "ops-ico-sm"), "평균 VRAM 점유 ", domEl("strong", { text: g.vram })),
+          domEl("span", { className: "ops-coverage-item" }, "열 스로틀링 ", domEl("strong", { text: g.thermal })),
+          mkBadge("neutral", g.unconnected, true)
+        );
+      }
       const wBadge = document.getElementById("codeSecWorkerBadge");
-      if (wBadge) wBadge.className = "cs-badge tone-live";
+      if (wBadge) {
+        wBadge.className = "cs-badge tone-live";
+        wBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(SAMPLE_SNAPSHOT.codeSecWorkerText || "워커 정상"));
+      }
       restoreDomClone("csLangFacetGroup", SAMPLE_SNAPSHOT.csLangFacetNode);
       csLang = "all";
       bindCsLangButtons();
-      restoreDomClone("vrCoverageItems", SAMPLE_SNAPSHOT.vrCoverageNode);
-      restoreDomClone("vrUnscannedBox", SAMPLE_SNAPSHOT.vrUnscannedNode);
-      restoreDomClone("blMetaCard", SAMPLE_SNAPSHOT.blMetaNode);
+      const vrCovEl = document.getElementById("vrCoverageItems");
+      if (vrCovEl && Array.isArray(SAMPLE_SNAPSHOT.vrCoverageSample)) {
+        vrCovEl.replaceChildren(...SAMPLE_SNAPSHOT.vrCoverageSample.map(([tone, lbl]) => mkBadge(tone, lbl, true)));
+      }
+      const vrUnEl = document.getElementById("vrUnscannedBox");
+      if (vrUnEl && SAMPLE_SNAPSHOT.vrUnscannedSample) {
+        vrUnEl.replaceChildren(
+          domEl("strong", { text: SAMPLE_SNAPSHOT.vrUnscannedSample.title }),
+          domEl("span", { className: "ops-muted", text: SAMPLE_SNAPSHOT.vrUnscannedSample.desc })
+        );
+      }
+      const blMetaEl = document.getElementById("blMetaCard");
+      if (blMetaEl && Array.isArray(SAMPLE_SNAPSHOT.blMetaSample)) {
+        blMetaEl.replaceChildren(
+          domEl("div", { className: "insp-title", text: "기준선 메타" }),
+          ...SAMPLE_SNAPSHOT.blMetaSample.map(([k, v, isMono]) => mkKv(k, v, { mono: Boolean(isMono) }))
+        );
+      }
       const blBaseTab = document.querySelector('[data-bl-view="baseline"]');
       if (blBaseTab) blBaseTab.textContent = SAMPLE_SNAPSHOT.blBaselineTabText;
       const blHead = document.getElementById("blViewHeading");
       if (blHead) blHead.textContent = SAMPLE_SNAPSHOT.blViewHeadingText;
-      restoreDomClone("aqSuppressionBadge", SAMPLE_SNAPSHOT.aqSuppressionNode);
       const aqSup = document.getElementById("aqSuppressionBadge");
-      if (aqSup) aqSup.className = "cs-badge tone-live";
+      if (aqSup) {
+        aqSup.className = "cs-badge tone-live";
+        aqSup.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(SAMPLE_SNAPSHOT.aqSuppressionText || "노이즈 억제율 Sample"));
+      }
       restoreDomClone("aqAckBadge", SAMPLE_SNAPSHOT.aqAckNode);
       const aqAck = document.getElementById("aqAckBadge");
       if (aqAck) aqAck.className = "cs-badge tone-neutral";

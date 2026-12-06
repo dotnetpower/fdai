@@ -61,8 +61,8 @@
       font-size: 12px;
       font-variant-numeric: tabular-nums;
       max-width: 340px;
+      min-width: 0;
       overflow: hidden;
-      text-overflow: ellipsis;
       white-space: nowrap;
     }
     .sl-header-live-chip[hidden] { display: none; }
@@ -305,7 +305,7 @@
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 10px 12px;
-      align-items: end;
+      align-items: flex-end;
     }
     .sl-iam-form-grid .sl-iam-span-full {
       grid-column: 1 / -1;
@@ -715,11 +715,42 @@
     body[data-domain="settings_labs"] #fdaiFloatDrawer .sl-url-code,
     body[data-domain="settings_labs"] #fdaiFloatDrawer .sl-scope-meta,
     body[data-domain="settings_labs"] #fdaiFloatDrawer .sl-legend-item,
-    body[data-domain="settings_labs"] #fdaiFloatDrawer .sl-count-meta {
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .sl-count-meta,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .drawer-kv-cell dd,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .drawer-tech-row code,
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-facts dd {
       min-width: 0;
       max-width: 100%;
       white-space: normal;
       overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .settings-body .insp-kv.insp-kv-wrap,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .insp-kv-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--cs-hairline);
+    }
+    .settings-body .insp-kv.insp-kv-wrap > span,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .insp-kv-wrap > span {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .settings-body .insp-kv.insp-kv-wrap > strong,
+    .settings-body .insp-kv.insp-kv-wrap > code,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .insp-kv-wrap > strong,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .insp-kv-wrap > dd,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .insp-kv-wrap > code {
+      font-size: 13px;
+      color: var(--cs-text);
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      line-height: 1.45;
+      max-width: 100%;
     }
     .sl-url-code {
       font-family: var(--cs-font-mono);
@@ -915,6 +946,51 @@
     body[data-domain="settings_labs"] .settings-body .cs-select {
       border-color: var(--cs-edge);
       box-shadow: var(--cs-ctl-shadow);
+    }
+    /* Uniform 34px control height & vertical alignment across all settings form/filter rows */
+    body[data-domain="settings_labs"] .settings-body input.cs-input:not([type="checkbox"]):not([type="radio"]),
+    body[data-domain="settings_labs"] .settings-body select.cs-select,
+    body[data-domain="settings_labs"] .settings-body .sl-inline-search {
+      height: 34px;
+      min-height: 34px;
+      line-height: 1.35;
+      box-sizing: border-box;
+    }
+    body[data-domain="settings_labs"] .settings-body .sl-filter-strip > .cs-btn.cs-btn-sm,
+    body[data-domain="settings_labs"] .settings-body .sl-iam-form-grid .cs-btn.cs-btn-sm,
+    body[data-domain="settings_labs"] .settings-body .settings-row > .toolbar-inline > .cs-btn.cs-btn-sm,
+    body[data-domain="settings_labs"] .settings-body .disc-body > .toolbar-inline > .cs-btn.cs-btn-sm {
+      min-height: 34px;
+      box-sizing: border-box;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    body[data-domain="settings_labs"] .settings-body .toolbar-inline:has(> .sl-field-stack),
+    body[data-domain="settings_labs"] .settings-body .sl-filter-strip:has(> .sl-field-stack) {
+      align-items: flex-end;
+    }
+    /* Comfortable padding & paragraph rhythm for settings guides, cards, and diagnostic disclosures */
+    body[data-domain="settings_labs"] .settings-body .card-desc,
+    body[data-domain="settings_labs"] .settings-body .wb-item-sub {
+      line-height: 1.6;
+    }
+    body[data-domain="settings_labs"] .settings-body .insp-card {
+      padding: 14px 16px;
+      line-height: 1.55;
+    }
+    body[data-domain="settings_labs"] .settings-body details.cs-disclosure > .disc-body,
+    body[data-domain="settings_labs"] .settings-body details.sl-disclosure > .disc-body {
+      padding: 12px 16px;
+      line-height: 1.6;
+    }
+    body[data-domain="settings_labs"] .settings-body .sl-email-preview {
+      padding: 12px 16px;
+      line-height: 1.6;
+    }
+    body[data-domain="settings_labs"] .settings-body .sl-venue-strip {
+      padding: 10px 14px;
+      gap: 8px 18px;
     }
     body[data-domain="settings_labs"] .settings-body .cs-badge,
     body[data-domain="settings_labs"] .sample-boundary-bar .cs-badge {
@@ -1564,6 +1640,257 @@
       .settings-nav { position: static; max-height: none; flex-direction: row; overflow-x: auto; padding: 10px; }
       .settings-nav-btn { width: auto; white-space: nowrap; flex: 0 0 auto; }
       .settings-nav-sep, .settings-nav-section-lbl { display: none; }
+    }
+    /* Slack A1/A3 bidirectional pane wrap, progressive disclosure applied bar, and live token hints */
+    #slA1SlackPane,
+    #slA1SlackPane .insp-card,
+    #slA1SlackPane .toolbar-inline,
+    #slA1SlackReadinessStrip {
+      min-width: 0;
+      max-width: 100%;
+    }
+    #slA1SlackPane .toolbar-inline,
+    #slA1SlackReadinessStrip {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    #slA1SlackReadinessStrip .sl-venue-item {
+      min-width: 0;
+      max-width: 100%;
+    }
+    #slA1SlackReadinessStrip .sl-venue-item strong {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .sl-slack-applied-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      min-width: 0;
+      max-width: 100%;
+    }
+    .sl-slack-applied-bar[hidden] { display: none; }
+    .sl-slack-applied-copy {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      min-width: 0;
+      flex: 1 1 260px;
+      font-size: 13px;
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+    }
+    .sl-slack-token-row {
+      width: 100%;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+    }
+    .sl-slack-token-actions {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+    .sl-hint-ok {
+      color: var(--sig-live);
+      font-weight: 500;
+    }
+    .sl-hint-warn {
+      color: var(--sig-sre);
+      font-weight: 500;
+    }
+    /* Refined T1 Priority Routing & Latency Panel (mirrors shared primitives during hot-reload) */
+    .cs-metric-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius, 8px); background: var(--cs-bg); overflow: hidden; margin-top: 12px; }
+    .cs-metric-cell { display: flex; flex-direction: column; gap: 3px; padding: 12px 16px; min-width: 0; }
+    .cs-metric-cell + .cs-metric-cell { border-left: 1px solid var(--cs-hairline); }
+    .cs-metric-label { font-size: 12px; font-weight: 500; color: var(--cs-text-soft); line-height: 1.35; }
+    .cs-metric-val { font-size: 15px; font-weight: 600; color: var(--cs-text); font-variant-numeric: tabular-nums; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cs-metric-meta { font-size: 12px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cs-rank-stepper { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .cs-rank-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: var(--cs-radius-pill, 999px); background: var(--cs-shade); color: var(--cs-text-soft); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
+    .cs-rank-badge.is-primary { background: color-mix(in srgb, var(--sig-live) 14%, var(--cs-card)); color: var(--sig-live-text, var(--sig-live)); }
+    .cs-rank-btns { display: inline-flex; align-items: center; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm, 6px); background: var(--cs-card); overflow: hidden; }
+    .cs-rank-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--cs-text-soft); cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+    .cs-rank-btn + .cs-rank-btn { border-left: 1px solid var(--cs-hairline); }
+    .cs-rank-btn:hover:not(:disabled) { background: var(--cs-shade); color: var(--cs-text); }
+    .cs-rank-btn:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
+    .cs-rank-btn:disabled { opacity: 0.28; cursor: default; }
+    .cs-lat-meter { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 84px; }
+    .cs-lat-val { font-size: 13px; font-weight: 500; color: var(--cs-text); font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap; }
+    .cs-lat-sub { font-size: 12px; color: var(--cs-text-soft); font-weight: 400; }
+    .cs-lat-track { width: 84px; height: 3px; border-radius: 999px; background: var(--cs-shade); overflow: hidden; }
+    .cs-lat-fill { display: block; height: 100%; border-radius: 999px; background: var(--sig-live); transition: width 180ms ease; }
+    .cs-lat-fill.is-warn { background: var(--sig-sre); }
+    .cs-lat-fill.is-over { background: var(--sig-sec); }
+    .cs-lat-fill.is-muted { background: var(--cs-text-soft); opacity: 0.35; }
+    tr.cs-table-row-active > td { background: color-mix(in srgb, var(--sig-live) 5%, var(--cs-card)); }
+    .sl-t1-policy-bar {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px 20px;
+      padding: 12px 16px;
+      margin-top: 12px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius, 8px);
+      background: var(--cs-card);
+    }
+    .sl-t1-policy-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-width: 0;
+    }
+    .sl-t1-policy-item + .sl-t1-policy-item {
+      padding-left: 20px;
+      border-left: 1px solid var(--cs-hairline);
+    }
+    .sl-t1-policy-copy {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .sl-t1-policy-copy strong {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--cs-text);
+    }
+    .sl-t1-policy-copy span {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.4;
+    }
+    .sl-t1-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      margin-top: 14px;
+      margin-bottom: 8px;
+    }
+    .sl-t1-toolbar-meta {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      font-weight: 500;
+    }
+    .sl-t1-toolbar-actions {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    #slT1LatencyTable {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    #slT1LatencyTable thead th {
+      text-align: left;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text-soft);
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--cs-hairline);
+      white-space: nowrap;
+    }
+    #slT1LatencyTable thead th.col-num,
+    #slT1LatencyTable tbody td.col-num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    #slT1LatencyTable thead th.col-num .sl-sort-btn {
+      justify-content: flex-end;
+      width: 100%;
+    }
+    #slT1LatencyTable tbody td {
+      padding: 10px 12px;
+      vertical-align: middle;
+      border-bottom: 1px solid color-mix(in srgb, var(--cs-hairline) 68%, transparent);
+    }
+    #slT1LatencyTable tbody tr:last-child td {
+      border-bottom: 0;
+    }
+    #slT1LatencyTable tbody tr:hover td {
+      background: color-mix(in srgb, var(--cs-shade) 58%, var(--cs-card));
+    }
+    #slT1LatencyTable tbody tr.cs-table-row-active:hover td {
+      background: color-mix(in srgb, var(--sig-live) 8%, var(--cs-card));
+    }
+    .sl-t1-model-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .sl-t1-model-head {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .sl-t1-model-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--cs-text);
+      font-family: var(--cs-font-mono);
+      letter-spacing: -0.01em;
+    }
+    .sl-t1-model-sub {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.3;
+    }
+    .sl-t1-active-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: var(--cs-radius-pill, 999px);
+      background: color-mix(in srgb, var(--sig-live) 14%, var(--cs-card));
+      color: var(--sig-live-text, var(--sig-live));
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .sl-t1-transitions {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--cs-hairline);
+    }
+    .sl-t1-transitions > summary {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+      cursor: pointer;
+      list-style: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .sl-t1-transitions > summary::-webkit-details-marker {
+      display: none;
+    }
+    @media (max-width: 960px) {
+      .sl-t1-policy-bar {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+      .sl-t1-policy-item + .sl-t1-policy-item {
+        padding-left: 0;
+        padding-top: 10px;
+        border-left: 0;
+        border-top: 1px solid var(--cs-hairline);
+      }
     }
     /* R089: Reduced motion across OS preference & browser toggle */
     @media (prefers-reduced-motion: reduce) {

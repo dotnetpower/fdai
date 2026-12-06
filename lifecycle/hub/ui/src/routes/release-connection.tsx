@@ -38,6 +38,9 @@ export type ReleaseProvisionReceipt = {
 };
 
 export type ReleaseCatalogPreview = {
+  /** Present when the Hub could not read the selected Release Hub; the preview is then empty. */
+  error?: string;
+  reachable?: boolean;
   endpoint: string;
   revision: number;
   mode: string;
@@ -107,8 +110,10 @@ export function ReleaseConnectionPanel(
     setPreviewError("");
     try {
       const data = await request<ReleaseCatalogPreview>("/v1/release-hub/catalog");
-      setPreview(data);
-      const firstPublished = data.releases.find((item) => item.state === "published")?.id ?? "";
+      const safeReleases = Array.isArray(data.releases) ? data.releases : [];
+      setPreview({ ...data, releases: safeReleases, release_count: Number(data.release_count ?? safeReleases.length) });
+      if (data.error) setPreviewError(`Release Hub preview unavailable (${data.error}).`);
+      const firstPublished = safeReleases.find((item) => item.state === "published")?.id ?? "";
       setSelectedReleaseId((current) => current || firstPublished);
       const firstInst = data.enrolled_installations?.[0] ?? "";
       setSelectedInstallationId((current) => current || firstInst);
@@ -126,7 +131,7 @@ export function ReleaseConnectionPanel(
       const receipt = await provisionFromReleaseHub(selectedInstallationId, selectedReleaseId);
       setProvisionReceipt(receipt);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Provisioning failed.");
+      setError(failure instanceof Error ? failure.message : tr(locale, "Plan issuance failed.", "계획 발급에 실패했습니다."));
     } finally {
       setProvisionBusy(false);
     }
@@ -181,8 +186,8 @@ export function ReleaseConnectionPanel(
     {loading && <p role="status">{tr(locale, "Loading Release Hub connection...", "Release Hub 연결을 확인하는 중...")}</p>}
     {error && <p class="banner fail" role="alert">{error}</p>}
     {connection && <>
-      <p class="note">{tr(locale, "Current endpoint", "현재 엔드포인트")}:{" "}
-        <code style={{ overflowWrap: "anywhere" }}>{connection.endpoint}</code>{" "}
+      <p class="note endpoint-row">{tr(locale, "Current endpoint", "현재 엔드포인트")}:{" "}
+        <code class="wrap-anywhere">{connection.endpoint}</code>{" "}
         ({tr(locale, "source", "설정 출처")}: {connectionSourceLabel(connection.source, locale)}){" "}
         <button class="btn" type="button" disabled={busy || loading}
           onClick={() => void load()}>{tr(locale, "Refresh connection", "연결 새로고침")}</button></p>
@@ -300,7 +305,7 @@ export function ReleaseConnectionPanel(
                 )}
               </strong>
               <div>
-                Plan: {provisionReceipt.plan_id ?? "issued"} · {provisionReceipt.stencil_id ?? "stencil"} · {Object.keys(provisionReceipt.component_digests).length} OCI images
+                {tr(locale, "Plan", "계획")}: {provisionReceipt.plan_id ?? tr(locale, "issued", "발급됨")} · {provisionReceipt.stencil_id ?? "stencil"} · {Object.keys(provisionReceipt.component_digests).length} {tr(locale, "OCI images", "OCI 이미지")}
               </div>
               <div>
                 {tr(

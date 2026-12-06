@@ -8,13 +8,12 @@
                   </div>
                   <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
                     <span class="cs-badge tone-neutral" id="chgReqStatusBadge"><span class="cs-dot"></span>미측정 대기</span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgSaveViewBtn" data-no-float-open="true">보기 저장</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgCopyMdBtn" data-no-float-open="true">요약 MD 복사</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgExportCsvBtn" data-no-float-open="true">CSV 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgExportJsonlBtn" data-no-float-open="true">JSONL 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgPrintViewBtn" data-no-float-open="true">인쇄 뷰</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgChecklistBtn" data-no-float-open="true">체크리스트 추가</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="chgDryRunBtn">5대 게이트 사전 검증 (Dry-Run) 평가</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="chgCopyMdBtn" data-no-float-open="true" data-action-surface="copy">요약 MD 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="chgExportCsvBtn" data-no-float-open="true" data-action-surface="download">CSV 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="chgExportJsonlBtn" data-no-float-open="true" data-action-surface="download">JSONL 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="chgPrintViewBtn" data-no-float-open="true" data-action-surface="none">인쇄 뷰</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="chgChecklistBtn" data-no-float-open="true" data-action-surface="none">체크리스트 추가</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="chgDryRunBtn" data-action-surface="none">5대 게이트 사전 검증 (Dry-Run) 평가</button>
                   </div>
                 </div>
                 <div class="wb-filter-chips" id="chgTypeFilterChips" role="group" aria-label="변경 유형 필터" style="margin-top:8px;">
@@ -39,15 +38,15 @@
                 <div id="chgDryRunResultBox" class="insp-card" hidden>
                   <div class="ops-tile-head" style="align-items:center;gap:8px;">
                     <div class="insp-title" style="margin:0;">최근 사전 검증 (Dry-Run) 5대 게이트 판정</div>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgDryRunCopyBtn" data-no-float-open="true">JSON 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="chgDryRunCopyBtn" data-no-float-open="true" data-action-surface="copy">JSON 복사</button>
                   </div>
                   <pre id="chgDryRunResultPre" class="cs-code-pre" data-ops-code-lang="json" style="margin:6px 0 0;"></pre>
                 </div>
                 <div style="display:grid;gap:6px;margin-top:8px;">
-                  <a class="insp-action-item" href="/operations/hil-queue"><span>승인 대기함 (Var 담당자 승인 · CAB)</span><span>→</span></a>
-                  <a class="insp-action-item" href="/governance/change-policies"><span>변경 정책 · 프리즈 · 표준 카탈로그</span><span>→</span></a>
-                  <a class="insp-action-item" href="/governance/blast-radius"><span>변경 영향 분석 (1~3홉 충돌)</span><span>→</span></a>
-                  <a class="insp-action-item" href="/evidence/audit"><span>Saga 감사 로그 · PIR 증적</span><span>→</span></a>
+                  <a class="insp-action-item" href="/operations/hil-queue" data-action-surface="navigate"><span>승인 대기함 (Var 담당자 승인 · CAB)</span></a>
+                  <a class="insp-action-item" href="/governance/change-policies" data-action-surface="navigate"><span>변경 정책 · 프리즈 · 표준 카탈로그</span></a>
+                  <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 분석 (1~3홉 충돌)</span></a>
+                  <a class="insp-action-item" href="/evidence/audit" data-action-surface="navigate"><span>Saga 감사 로그 · PIR 증적</span></a>
                 </div>
               </aside>
             </section>

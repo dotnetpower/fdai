@@ -20,7 +20,7 @@ function InstallationConfigurationPanel({ installation }: { installation: Instal
   const [locale] = useHubLocale();
   const inventory = useAsync(() => hubApi.listConfigurations(), []);
   return (
-    <section aria-label="Configuration">
+    <section aria-label={tr(locale, "Configuration", "구성")}>
       <h2 class="panel-title">
         {tr(locale, "Configuration", "구성")}
       </h2>
@@ -207,7 +207,7 @@ export function InstallationPage({ installationId }: { installationId: string })
                   </div>
                 </div>
 
-            <section class="catalog-panel" aria-label="Update readiness">
+            <section class="catalog-panel" aria-label={tr(locale, "Update readiness", "업데이트 준비 상태")}>
               <h2 class="panel-title">
                 {tr(locale, "Update readiness and next step", "업데이트 준비 상태 및 다음 단계")}{" "}
                 <Badge variant={postureVariant}>{postureLabel}</Badge>
@@ -280,7 +280,7 @@ export function InstallationPage({ installationId }: { installationId: string })
             </section>
 
             {readiness.recovery && (
-              <section class="catalog-panel" aria-label="Recovery and hold status">
+              <section class="catalog-panel" aria-label={tr(locale, "Recovery and hold status", "복구 및 보류 상태")}>
                 <h2 class="panel-title">
                   {tr(locale, "Failure, hold, and recovery timeline", "실패, 보류 및 복구 타임라인")}
                 </h2>
@@ -464,13 +464,13 @@ export function InstallationPage({ installationId }: { installationId: string })
                     {tr(locale, "Reported by the installation agent", "설치 에이전트가 보고한 항목")}
                   </span>
                 </h2>
-                <div class="table-scroll"><table class="t">
+                <div class="table-scroll"><table class="t" aria-label={tr(locale, "Entities reported by the installation agent", "설치 에이전트가 보고한 엔티티")}>
                   <thead>
                     <tr>
-                      <th>{tr(locale, "Name", "이름")}</th>
-                      <th>{tr(locale, "Kind", "종류")}</th>
-                      <th>{tr(locale, "Version", "버전")}</th>
-                      <th>{tr(locale, "State", "상태")}</th>
+                      <th scope="col">{tr(locale, "Name", "이름")}</th>
+                      <th scope="col">{tr(locale, "Kind", "종류")}</th>
+                      <th scope="col">{tr(locale, "Version", "버전")}</th>
+                      <th scope="col">{tr(locale, "State", "상태")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -502,7 +502,7 @@ export function InstallationPage({ installationId }: { installationId: string })
             )}
 
             {installation.reports.length > 0 && (
-              <section aria-label="Reports">
+              <section aria-label={tr(locale, "Reports", "보고")}>
                 <h2 class="panel-title">Reports</h2>
                 <ol class="timeline">
                   {installation.reports.map((report) => (

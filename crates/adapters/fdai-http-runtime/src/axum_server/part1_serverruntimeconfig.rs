@@ -1,0 +1,455 @@
+//! SRP submodule `part1_serverruntimeconfig` split from `axum_server`.
+
+#[allow(unused_imports)]
+use super::*;
+
+
+pub(super) const MAX_INTERVENTION_BODY_BYTES: usize = 16_384;
+pub(super) const MAX_CHAT_BODY_BYTES: usize = 131_072;
+pub(super) const MAX_QUESTION_FORM_CONCURRENCY: usize = 16;
+pub(super) const MAX_GENERAL_BODY_BYTES: usize = 1_048_576;
+pub(super) const MAX_CONCURRENT_SSE_STREAMS: usize = 128;
+
+pub(super) const DEFAULT_LOOPBACK_ORIGINS: [&str; 16] = [
+    "http://127.0.0.1:5273",
+    "http://localhost:5273",
+    "http://127.0.0.1:8010",
+    "http://localhost:8010",
+    "http://[::1]:5273",
+    "http://[::1]:8010",
+    "http://127.0.0.1:8021",
+    "http://localhost:8021",
+    "http://127.0.0.1:8022",
+    "http://localhost:8022",
+    "http://127.0.0.1:8090",
+    "http://localhost:8090",
+    "http://127.0.0.1:8091",
+    "http://localhost:8091",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+];
+
+#[derive(Clone, Debug)]
+pub struct ServerRuntimeConfig {
+    pub service_id: String,
+    pub host: String,
+    pub port: u16,
+    pub static_dir: Option<PathBuf>,
+    pub cors_allow_origins: Vec<String>,
+    pub entitlement_notice: String,
+    pub console_runtime_config_json: Option<String>,
+}
+
+impl ServerRuntimeConfig {
+    #[must_use]
+    pub fn from_env_and_args(
+        service_id: &str,
+        default_port: u16,
+        serves_console_spa: bool,
+        args: &[String],
+    ) -> Self {
+        let mut host = match service_id {
+            "release-hub" => std::env::var("FDAI_RELEASE_HUB_HOST")
+                .or_else(|_| std::env::var("HOST"))
+                .unwrap_or_else(|_| String::from("127.0.0.1")),
+            "hub" => std::env::var("FDAI_LIFECYCLE_HUB_HOST")
+                .or_else(|_| std::env::var("HOST"))
+                .unwrap_or_else(|_| String::from("127.0.0.1")),
+            _ => std::env::var("FDAI_OPERATOR_SERVICE_HOST")
+                .or_else(|_| std::env::var("HOST"))
+                .unwrap_or_else(|_| String::from("127.0.0.1")),
+        };
+        let mut port = match service_id {
+            "release-hub" => std::env::var("FDAI_RELEASE_HUB_PORT")
+                .or_else(|_| std::env::var("PORT"))
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(default_port),
+            "hub" => std::env::var("FDAI_LIFECYCLE_HUB_PORT")
+                .or_else(|_| std::env::var("PORT"))
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(default_port),
+            _ => std::env::var("FDAI_OPERATOR_SERVICE_PORT")
+                .or_else(|_| std::env::var("FDAI_E2E_OPERATOR_API_PORT"))
+                .or_else(|_| std::env::var("PORT"))
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(default_port),
+        };
+        let mut static_dir = match service_id {
+            "release-hub" => std::env::var("FDAI_RELEASE_HUB_STATIC_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from),
+            "hub" => std::env::var("FDAI_LIFECYCLE_HUB_STATIC_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from),
+            _ => std::env::var("FDAI_CONSOLE_STATIC_DIR")
+                .or_else(|_| std::env::var("FDAI_CONSOLE_DIST_DIR"))
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from),
+        };
+        let mut idx = 0_usize;
+        while idx < args.len() {
+            match args[idx].as_str() {
+                "--host" if idx + 1 < args.len() => {
+                    host.clone_from(&args[idx + 1]);
+                    idx += 2;
+                }
+                "--port" if idx + 1 < args.len() => {
+                    if let Ok(p) = args[idx + 1].parse::<u16>() {
+                        port = p;
+                    }
+                    idx += 2;
+                }
+                "--static-dir" if idx + 1 < args.len() => {
+                    static_dir = Some(PathBuf::from(&args[idx + 1]));
+                    idx += 2;
+                }
+                _ => idx += 1,
+            }
+        }
+        if static_dir.is_none() && serves_console_spa {
+            static_dir = locate_default_spa_dist(service_id);
+        }
+        let raw_cors = std::env::var("FDAI_OPERATOR_API_CORS_ALLOW_ORIGINS").unwrap_or_default();
+        let mut cors_allow_origins: Vec<String> = raw_cors
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        if cors_allow_origins.is_empty() {
+            cors_allow_origins = DEFAULT_LOOPBACK_ORIGINS.iter().map(|s| String::from(*s)).collect();
+            let self_origin = format!("http://{host}:{port}");
+            if !cors_allow_origins.contains(&self_origin) {
+                cors_allow_origins.push(self_origin);
+            }
+        }
+        let entitlement_notice = std::env::var("FDAI_ENTITLEMENT_NOTICE")
+            .ok()
+            .filter(|s| matches!(s.as_str(), "none" | "evaluation-ended" | "not-activated"))
+            .unwrap_or_else(|| String::from("not-activated"));
+        let console_runtime_config_json = std::env::var("FDAI_CONSOLE_RUNTIME_CONFIG_JSON")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        Self {
+            service_id: service_id.to_string(),
+            host,
+            port,
+            static_dir,
+            cors_allow_origins,
+            entitlement_notice,
+            console_runtime_config_json,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.cors_allow_origins.iter().any(|o| o == "*") {
+            return Err(String::from(
+                "FDAI_OPERATOR_API_CORS_ALLOW_ORIGINS MUST NOT contain a wildcard origin",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn locate_default_spa_dist(service_id: &str) -> Option<PathBuf> {
+    let rel_candidates: &[&str] = match service_id {
+        "hub" => &[
+            "lifecycle_rs/hub/ui/dist",
+            "../../lifecycle_rs/hub/ui/dist",
+            "console/dist",
+        ],
+        "release-hub" => &[
+            "lifecycle_rs/release-hub/ui/dist",
+            "../../lifecycle_rs/release-hub/ui/dist",
+            "console/dist",
+        ],
+        _ => &[
+            "console/dist",
+            "../../console/dist",
+            "../console/dist",
+            "../../../console/dist",
+        ],
+    };
+    let mut bases = vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            bases.push(exe_dir.to_path_buf());
+        }
+    }
+    for base in &bases {
+        for rel in rel_candidates {
+            let cand = base.join(rel);
+            if cand.join("index.html").is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn canonical_causal_graph_digest(g: &crate::causal_ontology::CausalGraph) -> String {
+    let mut edges: Vec<serde_json::Value> = g
+        .edges
+        .iter()
+        .map(|e| {
+            let mut inh = e.unless_inhibitors.clone();
+            inh.sort();
+            serde_json::json!({
+                "from": e.from,
+                "to": e.to,
+                "weight": format!("{:.6}", e.weight),
+                "unless": inh
+            })
+        })
+        .collect();
+    edges.sort_by_key(std::string::ToString::to_string);
+    fdai_domain_core::ontology_catalog::canonical_json_digest(&serde_json::Value::Array(edges))
+}
+
+#[derive(Clone)]
+pub(super) struct AppState {
+    pub(super) cfg: ServerRuntimeConfig,
+    pub(super) compat_router: CompatRouter,
+    pub(super) authenticator: OperatorAuthenticator,
+    pub(super) store: RuntimeStateStore,
+    pub(super) infra: crate::live_infra::LiveInfraHandle,
+    pub(super) active_sse_leases: Arc<AtomicUsize>,
+    pub(super) requests_total: Arc<AtomicUsize>,
+    pub(super) causal_inferences_total: Arc<AtomicUsize>,
+}
+
+pub(super) struct SseLeaseGuard {
+    pub(super) leases: Arc<AtomicUsize>,
+}
+
+impl Drop for SseLeaseGuard {
+    fn drop(&mut self) {
+        self.leases.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub fn build_axum_router(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    authenticator: OperatorAuthenticator,
+) -> Router {
+    let store = RuntimeStateStore::open_from_env();
+    build_axum_router_with_store(cfg, compat_router, authenticator, store)
+}
+
+pub fn build_axum_router_with_store(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    authenticator: OperatorAuthenticator,
+    store: RuntimeStateStore,
+) -> Router {
+    let infra = crate::live_infra::LiveInfraHandle::from_env();
+    build_axum_router_with_store_and_infra(cfg, compat_router, authenticator, store, infra)
+}
+
+pub fn build_axum_router_with_routes(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    authenticator: OperatorAuthenticator,
+    service_routes: Router,
+) -> Router {
+    let store = RuntimeStateStore::open_from_env();
+    let infra = crate::live_infra::LiveInfraHandle::from_env();
+    build_axum_router_with_store_infra_and_routes(
+        cfg,
+        compat_router,
+        authenticator,
+        store,
+        infra,
+        Some(service_routes),
+    )
+}
+
+pub(super) fn build_axum_router_with_store_and_infra(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    authenticator: OperatorAuthenticator,
+    store: RuntimeStateStore,
+    infra: crate::live_infra::LiveInfraHandle,
+) -> Router {
+    build_axum_router_with_store_infra_and_routes(
+        cfg,
+        compat_router,
+        authenticator,
+        store,
+        infra,
+        None,
+    )
+}
+
+pub(super) fn build_axum_router_with_store_infra_and_routes(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    authenticator: OperatorAuthenticator,
+    store: RuntimeStateStore,
+    infra: crate::live_infra::LiveInfraHandle,
+    service_routes: Option<Router>,
+) -> Router {
+    let cors_layer = build_cors_layer(&cfg.cors_allow_origins);
+    let state = AppState {
+        cfg,
+        compat_router,
+        authenticator,
+        store,
+        infra,
+        active_sse_leases: Arc::new(AtomicUsize::new(0)),
+        requests_total: Arc::new(AtomicUsize::new(0)),
+        causal_inferences_total: Arc::new(AtomicUsize::new(0)),
+    };
+    let fallback_app = Router::new()
+        .fallback(dispatch_axum_request)
+        .with_state(state);
+    if let Some(routes) = service_routes {
+        Router::new()
+            .merge(routes)
+            .fallback_service(fallback_app)
+            .layer(cors_layer)
+    } else {
+        fallback_app.layer(cors_layer)
+    }
+}
+
+pub async fn serve_axum_http_with_routes(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    service_routes: Router,
+) -> Result<u16, String> {
+    serve_axum_http_inner(cfg, compat_router, Some(service_routes)).await
+}
+
+pub(super) fn build_cors_layer(origins: &[String]) -> CorsLayer {
+    let parsed_origins: Vec<HeaderValue> = origins
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(parsed_origins))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::PATCH,
+            Method::HEAD,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            HeaderName::from_static("idempotency-key"),
+            HeaderName::from_static("if-match"),
+            HeaderName::from_static("if-none-match"),
+            HeaderName::from_static("last-event-id"),
+            HeaderName::from_static("x-correlation-id"),
+            HeaderName::from_static("x-fdai-installation-id"),
+            HeaderName::from_static("x-fdai-customer-principal"),
+            HeaderName::from_static("x-fdai-distribution-grant"),
+            HeaderName::from_static("x-fdai-installed-release-id"),
+        ])
+        .expose_headers([
+            header::ETAG,
+            HeaderName::from_static("docker-distribution-api-version"),
+            HeaderName::from_static("docker-content-digest"),
+            HeaderName::from_static("x-fdai-artifact-sha256"),
+            HeaderName::from_static("x-fdai-entitlement"),
+            HeaderName::from_static("x-fdai-expected-rows"),
+            HeaderName::from_static("x-fdai-export-key-id"),
+            HeaderName::from_static("x-fdai-export-signature"),
+            HeaderName::from_static("x-fdai-grant-scope-digest"),
+            HeaderName::from_static("x-fdai-grant-scope-signature"),
+            HeaderName::from_static("x-fdai-included-rows"),
+            HeaderName::from_static("x-fdai-local-session"),
+            HeaderName::from_static("x-fdai-recovery-only"),
+            HeaderName::from_static("x-fdai-revision"),
+        ])
+        .max_age(Duration::from_secs(600))
+}
+
+pub async fn serve_axum_http(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+) -> Result<u16, String> {
+    serve_axum_http_inner(cfg, compat_router, None).await
+}
+
+pub(super) async fn serve_axum_http_inner(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    service_routes: Option<Router>,
+) -> Result<u16, String> {
+    cfg.validate()?;
+    let authenticator = OperatorAuthenticator::from_env()?;
+    let bind_target = if cfg.host.contains(':') && !cfg.host.starts_with('[') {
+        format!("[{}]:{}", cfg.host, cfg.port)
+    } else {
+        format!("{}:{}", cfg.host, cfg.port)
+    };
+    let listener = tokio::net::TcpListener::bind(&bind_target)
+        .await
+        .map_err(|e| format!("axum bind {bind_target} failed: {e}"))?;
+    let local_addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let static_desc = cfg
+        .static_dir
+        .as_ref()
+        .map_or_else(|| String::from("none"), |p| p.display().to_string());
+    let store = RuntimeStateStore::open_from_env();
+    let infra = crate::live_infra::LiveInfraHandle::from_env();
+    if !matches!(cfg.service_id.as_str(), "hub" | "release-hub") {
+        infra.spawn_kafka_sse_bridge(store.clone());
+    }
+    println!(
+        "AXUM_LISTENING http://{local_addr} service={} auth={} routes={} static={static_desc} pg={} kafka={}",
+        cfg.service_id,
+        authenticator.mode_label(),
+        compat_router.total_method_bindings(),
+        infra.pg_configured(),
+        infra.kafka_configured()
+    );
+    let app = build_axum_router_with_store_infra_and_routes(
+        cfg,
+        compat_router,
+        authenticator,
+        store,
+        infra,
+        service_routes,
+    );
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .map_err(|e| format!("axum serve error: {e}"))?;
+    Ok(local_addr.port())
+}
+
+pub(super) async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+}

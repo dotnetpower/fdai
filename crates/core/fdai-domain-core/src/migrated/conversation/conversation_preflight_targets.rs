@@ -1,5 +1,5 @@
 pub const SUBSCRIPTION_NAME_PATTERN: &str = "[^\\W_](?:[\\w.-]{0,62}[\\w])?";
-pub const KOREAN_SUBSCRIPTION_PARTICLES: &[&str] = &["의", "은", "는", "이", "가", "을", "를", "도"];
+pub use crate::korean_text::KOREAN_SUBSCRIPTION_PARTICLES;
 pub const KOREAN_REQUEST_PREDICATE_ENDINGS: &[&str] = &["주세요", "드립니다", "습니까", "나요", "줄래"];
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]

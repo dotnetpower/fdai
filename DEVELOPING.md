@@ -50,6 +50,36 @@ first run. For offline/air-gapped workstations with a warm Cargo cache, run
 `CARGO_FLAGS="--locked --offline" make <target>` or set `FDAI_CARGO_OFFLINE=1` for
 `make rust-fullstack-up`.
 
+### Selective module builds (skip heavy vulnerability analyzer & unused crates)
+
+The root `Cargo.toml` sets `default-members` to the core runtime and Console v4 so plain
+`cargo build` / `cargo check` / `cargo test` skips heavy optional crates (`fdai-deployment-cli`,
+`benchmarks_rs/*`, `extensions_rs/*`, `lifecycle_rs/*`, and the standalone `tools/fdai-code-analyzer`
+vulnerability analyzer). Use `--workspace` (or `make check` / `make build-all`) whenever you need
+the full workspace.
+
+```bash
+# List available build module groups
+make modules
+
+# Build only what you need (space- or comma-separated groups or raw Cargo package names)
+make build-console
+make build-core
+make build MODULES="core console"
+make build MODULES="services" PROFILE=release
+make lint-fast                                  # cargo check default core + console only
+make check-modules MODULES="hubs"
+make test-modules MODULES="security"
+
+# Standalone vulnerability analyzer (`tools/fdai-code-analyzer`) with optional language/scanner features
+make build-analyzer-lite                        # skips all 6 C/C++ tree-sitter grammars + image scanner
+make build-analyzer ANALYZER_FEATURES="lang-python,lang-cpp"
+make build-analyzer                             # full analyzer (all 6 grammars + image-scan)
+
+# Build and start only selected local fullstack services
+FDAI_MODULES="operator,console" make rust-fullstack-up
+```
+
 ## 2. VS Code Profile and tasks (recommended)
 
 FDAI ships a portable Settings and Extensions profile at

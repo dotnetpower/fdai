@@ -52,14 +52,13 @@
                   </div>
                 </details>
                 <div class="sl-insp-actions" data-no-float-open="true">
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbOpenDrawerBtn">상세 드로어 열기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyMdBtn">마크다운 요약 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyJsonBtn">비교 JSON 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbScratchpadBtn">메모장 스냅샷</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbChecklistBtn">개선 과제 체크리스트</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyLinkBtn">고유 링크 복사</button>
-                  <a class="cs-btn cs-btn-sm" id="slAbModelsLink" href="/settings/models">AI 모델 설정 →</a>
-                  <a class="cs-btn cs-btn-sm cs-btn-accent" id="slAbCostLink" href="/overview/llm-cost">AI 비용 분석 보기 →</a>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAbOpenDrawerBtn" data-action-surface="sidebar">상세 드로어 열기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyMdBtn" data-action-surface="copy">마크다운 요약 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyJsonBtn" data-action-surface="copy">비교 JSON 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAbChecklistBtn" data-action-surface="none">개선 과제 체크리스트</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyLinkBtn" data-action-surface="copy">고유 링크 복사</button>
+                  <a class="cs-btn cs-btn-sm" id="slAbModelsLink" href="/settings/models" data-action-surface="navigate">AI 모델 설정 →</a>
+                  <a class="cs-btn cs-btn-sm cs-btn-accent" id="slAbCostLink" href="/overview/llm-cost" data-action-surface="navigate">AI 비용 분석 보기 →</a>
                 </div>
               </div>
               <div class="card-head" style="margin-top:4px">
@@ -76,9 +75,9 @@
                   </select>
                 </div>
                 <div class="toolbar-inline">
-                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slAbActiveFilterBtn" hidden>필터 초기화</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCsvBtn">CSV 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbJsonlBtn">JSONL 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slAbActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAbCsvBtn" data-action-surface="download">CSV 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAbJsonlBtn" data-action-surface="download">JSONL 내보내기</button>
                   <span class="cell-muted" id="slAbCount" style="font-size:12.5px">표시: 0 / 0 평가</span>
                 </div>
               </div>
@@ -95,12 +94,12 @@
                     <p class="cs-empty-state-desc">검색어 또는 결과 필터를 초기화해 전체 비교 평가 목록을 확인하세요.</p>
                   </div>
                   <div class="cs-empty-state-actions">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slAbResetBtn">필터 초기화</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slAbResetBtn" data-action-surface="none">필터 초기화</button>
                   </div>
                 </div>
                 <div class="sl-table-more-bar" id="slAbMoreBar" hidden>
                   <span id="slAbMoreText"></span>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slAbMoreBtn">더보기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slAbMoreBtn" data-action-surface="menu">더보기</button>
                 </div>
               </div>
             </section>

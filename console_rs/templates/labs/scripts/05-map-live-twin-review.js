@@ -1,7 +1,16 @@
+    function humanizeTwinPolicyTitleKo(raw) {
+      const s = String(raw || "");
+      return s
+        .replace(/compute vm environment tag required/gi, "VM 환경 태그 필수 정책")
+        .replace(/postgresql server diagnostic settings required/gi, "PostgreSQL 진단 설정 필수 정책")
+        .replace(/storage account public access disabled/gi, "스토리지 공용 접근 차단 정책")
+        .replace(/key vault purge protection required/gi, "Key Vault 영구 삭제 보호 필수 정책");
+    }
+
     function mapLiveTwinReview(rev, idx) {
       const fCount = typeof rev.finding_count === "number" ? rev.finding_count : null;
       const rawKey = rev.review_key || rev.id || `rev-${idx}`;
-      const displayRef = rev.display_ref || H.humanizeResourceTokens(H.ruleId(rawKey) || rawKey);
+      const displayRef = humanizeTwinPolicyTitleKo(rev.display_ref || H.humanizeResourceTokens(H.ruleId(rawKey) || rawKey));
       const rawResList = Array.isArray(rev.resources) ? rev.resources : [];
       const humanResList = rawResList.map((r) => ({
         ico: r.ico,
@@ -128,7 +137,8 @@
         nextMap[key] = mapped;
         const opt = document.createElement("option");
         opt.value = key;
-        opt.textContent = H.humanizeResourceTokens(rev.title || mapped.displayRef || key);
+        const baseTitle = humanizeTwinPolicyTitleKo(H.humanizeResourceTokens(rev.title || mapped.displayRef || key));
+        opt.textContent = `#${idx + 1} · ${baseTitle}`;
         if (idx === 0) opt.selected = true;
         optFrag.appendChild(opt);
 
@@ -192,9 +202,49 @@
       syncForecastFilterView();
     }
 
+    let activeForecastBinsMap = {};
+
+    function selectForecastMetricsRow(binKey, tr, opts) {
+      const entry = activeForecastBinsMap[binKey];
+      if (!entry) return;
+      document.querySelectorAll("#slForecastMetricsTable tbody tr").forEach((r) => {
+        const on = r === tr;
+        r.classList.toggle("sl-row-selected", on);
+        r.setAttribute("aria-selected", String(on));
+      });
+      const period = document.getElementById("slForecastPeriodFilter")?.value || "14d";
+      const itemKey = `metric:${entry.key}`;
+      activeForecastItemId = itemKey;
+      const sampleTxt = entry.total > 0 ? `${labFormatNumber(entry.total, 0)}건` : "미측정";
+      const passedTxt = entry.hasSample && entry.passed !== null ? `${labFormatNumber(entry.passed, 0)}건` : "미측정";
+      const summaryTxt = entry.hasSample
+        ? `${entry.label} (${entry.key}): 표본 ${sampleTxt} 중 통과 ${passedTxt} · 적중률 ${entry.rateTxt} (${entry.statusTxt} · 조회 기간 ${period})`
+        : `${entry.label} (${entry.key}): 표본 부족으로 적중률을 0%로 대체하지 않고 미측정으로 분리합니다 (조회 기간 ${period}).`;
+      setTxt("slForecastSummary", summaryTxt);
+      setTxt("slForecastTechKey", entry.key);
+      setTxt("slDebtCompleteness", entry.rateTxt);
+      setTxt("slDebtOverdue", sampleTxt);
+      setTxt("slDebtOutbox", passedTxt);
+      setTxt("slDebtLead", entry.statusTxt);
+      const fcRec = !entry.hasSample
+        ? "표본 부족(미수집) · 0% 대체 없이 추가 실측 표본 수집 후 재평가를 권장합니다."
+        : (Number(entry.bin.pass_rate_pct) >= 80
+          ? "목표 정확도(80%+) 충족 · 현행 기준선을 유지하며 주기적 드리프트를 점검하세요."
+          : "적중률 80% 미만 · 임계치 재보정 및 드리프트 점검 등록을 권장합니다.");
+      setTxt("slForecastRecommendation", fcRec);
+      syncForecastInspectorFocus(entry.label, entry.tone);
+      const insp = document.getElementById("slForecastInspector");
+      if (insp) insp.dataset.selectedItem = itemKey;
+      updateLabChatContext("예측 모델 학습", entry.label, summaryTxt);
+      if (!(opts && opts.skipUrl) && getActivePanelId() === "forecast-learning") {
+        Sel.set(itemKey, { push: false });
+      }
+    }
+
     function syncForecastFilterView() {
       const t0 = performance.now();
       const tbody = document.querySelector("#slForecastMetricsTable tbody");
+      activeForecastBinsMap = {};
       const perSel = document.getElementById("slForecastPeriodFilter");
       const modSel = document.getElementById("slForecastModelFilter");
       const searchEl = document.getElementById("slForecastMetricsSearch");
@@ -238,6 +288,10 @@
         const rateTxt = hasSample ? labFormatPercent(bin.pass_rate_pct, 1) : "미측정";
         const tone = !hasSample ? "tone-neutral" : (Number(bin.pass_rate_pct) >= 80 ? "tone-live" : "tone-sre");
         const statusTxt = !hasSample ? "미측정" : (Number(bin.pass_rate_pct) >= 80 ? "양호" : "보정 필요");
+        activeForecastBinsMap[key] = { bin, idx, key, label, total, passed, hasSample, rateTxt, tone, statusTxt };
+        tr.tabIndex = 0;
+        tr.style.cursor = "pointer";
+        tr.setAttribute("data-forecast-bin", key);
         const lblCell = makeCell(label, "cell-strong");
         if (q) labHighlightText(lblCell, q);
         tr.append(
@@ -271,6 +325,30 @@
       ev.preventDefault();
       inp.value = "";
       syncForecastFilterView();
+    });
+    delegateTableRows("slForecastMetricsTable", "data-forecast-bin", (tr, binKey) => {
+      selectForecastMetricsRow(binKey, tr);
+    });
+    document.getElementById("slForecastAskChatBtn")?.addEventListener("click", () => {
+      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
+        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
+        return;
+      }
+      const sourceLbl = document.getElementById("slForecastActiveSource")?.textContent?.trim() || "예측 모델 학습";
+      const techKey = document.getElementById("slForecastTechKey")?.textContent?.trim() || "-";
+      const summary = document.getElementById("slForecastSummary")?.textContent?.trim() || "";
+      const rec = document.getElementById("slForecastRecommendation")?.textContent?.trim() || "";
+      const prompt = `[실험실 · 예측 모델 학습] '${sourceLbl}' (키: ${techKey}) · ${summary} ${rec ? `[권장 조치: ${rec}] ` : ""}실측 정확도 근거와 보정 방안을 분석해 줘. (읽기 전용)`;
+      window.fdaiOpenChatWithPrompt(prompt, {
+        autoSend: true,
+        focusContext: {
+          source_domain: "labs",
+          source_panel: "forecast-learning",
+          entity_id: activeForecastItemId || techKey,
+          display_title: sourceLbl,
+          raw_reason: techKey
+        }
+      });
     });
     labAttachColumnPicker("slForecastMetricsTable", "slForecastMetricsColPickerBtn");
 

@@ -1,0 +1,1613 @@
+//! SRP submodule `part3_settings_iam_azure_groups_ge` split from `settings`.
+
+#[allow(unused_imports)]
+use super::*;
+
+
+pub(super) async fn api_settings_iam_azure_groups_get(State(state): State<AppState>) -> Response {
+    let saved_profile = if state.db.is_configured() {
+        repos::settings::fetch_kv_exact(&state.db, "settings:iam:azure-groups:v1")
+            .await
+            .ok()
+            .flatten()
+            .map(|(v, _)| v)
+    } else {
+        None
+    };
+    let payload = build_azure_iam_groups_payload(saved_profile);
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": "embedded-catalog",
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": "measured",
+            "measurement_state": "measured",
+            "db_writes_allowed": state.db.settings_mutations_allowed(),
+            "azure_iam_groups": payload
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct AzureIamGroupsPatchRequest {
+    pub(super) workload_group: String,
+    pub(super) binding_mode: String,
+    pub(super) custom_role_scope: String,
+    pub(super) dev_gateway_executor_group: String,
+    pub(super) environment: Option<String>,
+}
+
+pub(super) async fn api_settings_iam_azure_groups_patch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AzureIamGroupsPatchRequest>,
+) -> Response {
+    let workload_group = req.workload_group.trim().to_ascii_lowercase();
+    let binding_mode = req.binding_mode.trim().to_ascii_lowercase();
+    let custom_role_scope = req.custom_role_scope.trim().to_ascii_lowercase();
+    let devgw_group = req.dev_gateway_executor_group.trim().to_ascii_lowercase();
+    let env_name = req
+        .environment
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("dev")
+        .to_ascii_lowercase();
+
+    if !matches!(env_name.as_str(), "dev" | "staging" | "production") {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_environment",
+                "message": "environment must be dev, staging, or production"
+            }),
+        );
+    }
+
+    let Ok(catalog) = fdai_contracts::azure_iam_groups::load_embedded_azure_iam_catalog() else {
+        return settings_json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "catalog_unavailable",
+                "message": "Canonical Azure IAM permission groups catalog could not be loaded"
+            }),
+        );
+    };
+
+    let selection = fdai_contracts::azure_iam_groups::AzureIamProfileSelection {
+        workload_group: workload_group.clone(),
+        binding_mode: binding_mode.clone(),
+        custom_role_scope: custom_role_scope.clone(),
+        dev_gateway_executor_group: devgw_group.clone(),
+        pim_required: false,
+    };
+
+    if let Err(reason) = fdai_domain_core::azure_iam_catalog::validate_profile_selection(
+        &catalog, &selection, &env_name,
+    ) {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "invalid_azure_iam_profile",
+                "message": reason,
+                "validated": false,
+                "persisted": false,
+                "direct_infra_mutation_blocked": true
+            }),
+        );
+    }
+
+    let draft = json!({
+        "workload_group": workload_group,
+        "binding_mode": binding_mode,
+        "custom_role_scope": custom_role_scope,
+        "dev_gateway_executor_group": devgw_group,
+        "environment": env_name,
+        "pim_required": false,
+        "authority": "draft_only",
+        "execution_authority": false,
+        "direct_infra_mutation_blocked": true
+    });
+    let tfvars_preview = render_azure_iam_tfvars_preview(&draft);
+
+    if state.db.settings_mutations_allowed() {
+        let idem = extract_idempotency_key(&headers, "settings-iam-azure-groups");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                "settings:iam:azure-groups:v1",
+                &draft.to_string(),
+                "console-v4-operator",
+                "settings.iam.azure_groups.draft",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "validated": true,
+                        "persisted": true,
+                        "direct_infra_mutation_blocked": true,
+                        "execution_authority": false,
+                        "active_selection": draft,
+                        "tfvars_preview": tfvars_preview,
+                        "receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": "local-validator",
+            "domain": "settings",
+            "panel": "settings-iam",
+            "validated": true,
+            "persisted": false,
+            "direct_infra_mutation_blocked": true,
+            "execution_authority": false,
+            "active_selection": draft,
+            "tfvars_preview": tfvars_preview,
+            "reason": "PostgreSQL mutations disabled or offline; validated draft only (zero direct Azure mutation)."
+        }),
+    )
+}
+
+pub(super) async fn api_settings_iam(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let auth = extract_auth(&headers);
+    let (iam_up, self_up) = tokio::join!(
+        state.upstream.get_json("/iam", auth),
+        state.upstream.get_json("/iam/self", auth),
+    );
+    let saved_azure_profile = if state.db.is_configured() {
+        repos::settings::fetch_kv_exact(&state.db, "settings:iam:azure-groups:v1")
+            .await
+            .ok()
+            .flatten()
+            .map(|(v, _)| v)
+    } else {
+        None
+    };
+    let azure_iam_groups = build_azure_iam_groups_payload(saved_azure_profile);
+    let invariants = json!({
+        "approver_ne_executor": true,
+        "self_approval_blocked": true,
+        "min_review_reason_chars": 20,
+        "direct_infra_mutation_blocked": true,
+        "pim_required": false
+    });
+    if iam_up.reachable && iam_up.status == 200 {
+        let mut data = json!({
+            "iam": iam_up.payload.unwrap_or(Value::Null),
+            "self": if self_up.reachable && self_up.status == 200 { self_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+        });
+        let mut db_enriched = false;
+        if state.db.is_configured() {
+            if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+                db_enriched = enrich_json_value(&mut data, &db_data);
+            }
+        }
+        let mut resp = json!({
+            "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": "measured",
+            "measurement_state": "measured",
+            "invariants": invariants,
+            "azure_iam_groups": azure_iam_groups,
+            "data": data
+        });
+        if state.db.is_configured() {
+            if let Some(obj) = resp.as_object_mut() {
+                obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+            }
+        }
+        return settings_json_response(StatusCode::OK, resp);
+    }
+
+    if state.db.is_configured() {
+        if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+            return settings_json_response(
+                StatusCode::OK,
+                json!({
+                    "source": "postgres-direct",
+                    "domain": "settings",
+                    "panel": "settings-iam",
+                    "measurement_status": "measured",
+                    "measurement_state": "measured",
+                    "invariants": invariants,
+                    "azure_iam_groups": azure_iam_groups,
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
+                    "data": db_data
+                }),
+            );
+        }
+    }
+
+    let mut env = state.upstream.not_measured_envelope(
+        "settings",
+        "/iam",
+        "operator-service offline or unauthenticated",
+    );
+    if let Some(obj) = env.as_object_mut() {
+        obj.insert("measurement_status".to_string(), json!("not-measured"));
+        obj.insert("panel".to_string(), json!("settings-iam"));
+        obj.insert("invariants".to_string(), invariants);
+        obj.insert("azure_iam_groups".to_string(), azure_iam_groups);
+    }
+    settings_json_response(StatusCode::OK, env)
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IamDecisionRequest {
+    pub(super) request_id: String,
+    pub(super) decision: String,
+    pub(super) reason: String,
+    pub(super) actor_subject_id: Option<String>,
+    pub(super) requester_subject_id: Option<String>,
+    pub(super) target_subject_id: Option<String>,
+    pub(super) self_owned: Option<bool>,
+}
+
+pub(super) async fn api_settings_iam_decision(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IamDecisionRequest>,
+) -> Response {
+    let req_id = req.request_id.trim();
+    if req_id.is_empty() || req_id.len() > MAX_ID_LEN || has_control_chars(req_id) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_request_id",
+                "message": "request_id is required and must not contain control characters"
+            }),
+        );
+    }
+    if req.decision != "approve" && req.decision != "reject" {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_decision",
+                "message": "decision must be 'approve' or 'reject'"
+            }),
+        );
+    }
+
+    let auth = extract_auth(&headers);
+    let self_up = state.upstream.get_json("/iam/self", auth).await;
+    let verified_actor = self_up
+        .payload
+        .as_ref()
+        .and_then(|p| p.pointer("/principal/subject_id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
+    let effective_actor = verified_actor
+        .as_deref()
+        .or(req.actor_subject_id.as_deref())
+        .map(str::trim)
+        .unwrap_or("");
+    let requester = req
+        .requester_subject_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    let target = req
+        .target_subject_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+
+    if has_control_chars(effective_actor)
+        || has_control_chars(requester)
+        || has_control_chars(target)
+        || effective_actor.len() > MAX_ID_LEN
+        || requester.len() > MAX_ID_LEN
+        || target.len() > MAX_ID_LEN
+    {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_subject_id",
+                "message": "Subject identifiers must not contain control characters or exceed 128 chars"
+            }),
+        );
+    }
+
+    let is_self_action = req.self_owned == Some(true)
+        || (!effective_actor.is_empty()
+            && ((!requester.is_empty() && effective_actor.eq_ignore_ascii_case(requester))
+                || (!target.is_empty() && effective_actor.eq_ignore_ascii_case(target))));
+
+    if is_self_action {
+        return settings_json_response(
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "self_approval_blocked",
+                "message": "Approver, requester, and target identities must be distinct; self-approval is strictly prohibited",
+                "invariants": {
+                    "approver_ne_executor": true,
+                    "self_approval_blocked": true
+                }
+            }),
+        );
+    }
+
+    // Fail-closed: both actor and requester identities must be known so self-approval cannot be bypassed.
+    if effective_actor.is_empty() {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "actor_subject_id_required",
+                "message": "actor_subject_id (or authenticated /iam/self principal) is required to enforce approver != requester separation"
+            }),
+        );
+    }
+    if requester.is_empty() {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "requester_subject_id_required",
+                "message": "requester_subject_id is required to enforce approver != requester separation"
+            }),
+        );
+    }
+
+    let trimmed_reason = req.reason.trim();
+    if has_control_chars(trimmed_reason) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_reason_characters",
+                "message": "Review reason must not contain control characters"
+            }),
+        );
+    }
+    let reason_len = trimmed_reason.chars().count();
+    if !(20..=MAX_REASON_LEN).contains(&reason_len) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "reason_too_short",
+                "message": "Review reason must be between 20 and 1000 characters",
+                "min_chars": 20,
+                "max_chars": MAX_REASON_LEN,
+                "actual_chars": reason_len
+            }),
+        );
+    }
+
+    let decision_record = json!({
+        "request_id": req_id,
+        "decision": req.decision,
+        "reason": trimmed_reason,
+        "actor_subject_id": effective_actor,
+        "requester_subject_id": requester,
+        "target_subject_id": target,
+        "authority": "proposal_only",
+        "execution_authority": false,
+        "self_approval_blocked": true
+    });
+
+    let upstream_ok = self_up.reachable && self_up.status == 200;
+
+    if state.db.settings_mutations_allowed() {
+        let key_seg = sanitize_kv_segment(req_id);
+        let kv_key = format!("settings:iam:decision:{key_seg}");
+        let idem = extract_idempotency_key(&headers, "settings-iam-decision");
+        let actor_label = if effective_actor.is_empty() {
+            "console-v4-operator"
+        } else {
+            effective_actor
+        };
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &decision_record.to_string(),
+                actor_label,
+                "settings.iam.decision",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "request_id": req_id,
+                        "decision": req.decision,
+                        "authority": "proposal_only",
+                        "execution_authority": false,
+                        "self_approval_blocked": true,
+                        "provider_mutation_required": true,
+                        "persisted": true,
+                        "db_receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
+        }
+    }
+
+    let status_label = if upstream_ok || state.db.is_configured() {
+        "measured"
+    } else {
+        "not-measured"
+    };
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
+        "postgres-direct"
+    } else {
+        "console-v4-rust"
+    };
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": source_label,
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": status_label,
+            "measurement_state": status_label,
+            "request_id": req_id,
+            "decision": req.decision,
+            "authority": "proposal_only",
+            "execution_authority": false,
+            "self_approval_blocked": true,
+            "provider_mutation_required": true,
+            "persisted": false
+        }),
+    )
+}
+
+pub(super) const ASSIGNABLE_IAM_ROLES: [&str; 4] = ["Reader", "Contributor", "Approver", "Owner"];
+pub(super) const PANTHEON_AGENT_NAMES: [&str; 15] = [
+    "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Var", "Vidar", "Bragi", "Saga", "Mimir",
+    "Norns", "Muninn", "Njord", "Freyr", "Loki",
+];
+
+pub(super) fn normalize_assignable_role(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    ASSIGNABLE_IAM_ROLES
+        .iter()
+        .copied()
+        .find(|r| r.eq_ignore_ascii_case(trimmed))
+}
+
+pub(super) fn normalize_pantheon_agent(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    PANTHEON_AGENT_NAMES
+        .iter()
+        .copied()
+        .find(|a| a.eq_ignore_ascii_case(trimmed))
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IamUserAssignRequest {
+    pub(super) subject_id: String,
+    pub(super) display_name: Option<String>,
+    pub(super) principal_kind: Option<String>,
+    pub(super) role: String,
+    pub(super) scope: Option<String>,
+    pub(super) justification: String,
+    pub(super) actor_subject_id: Option<String>,
+}
+
+pub(super) async fn api_settings_iam_user_assign(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IamUserAssignRequest>,
+) -> Response {
+    let subject_id = req.subject_id.trim();
+    if subject_id.is_empty()
+        || subject_id.len() > MAX_ID_LEN
+        || has_control_chars(subject_id)
+        || subject_id.chars().any(char::is_whitespace)
+    {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_subject_id",
+                "message": "Enter a valid user or group identifier (email or object ID)."
+            }),
+        );
+    }
+    if req.role.trim().eq_ignore_ascii_case("breakglass")
+        || req.role.trim().eq_ignore_ascii_case("break-glass")
+    {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "break_glass_assignment_forbidden",
+                "message": "Break-Glass roles cannot be assigned from the Console."
+            }),
+        );
+    }
+    let Some(role) = normalize_assignable_role(&req.role) else {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "invalid_iam_role",
+                "message": "Role must be one of: Reader, Contributor, Approver, Owner."
+            }),
+        );
+    };
+    let kind = match req
+        .principal_kind
+        .as_deref()
+        .unwrap_or("user")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "user" | "person" => "user",
+        "group" => "group",
+        _ => {
+            return settings_json_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "invalid_principal_kind",
+                    "message": "Principal type must be 'user' or 'group'."
+                }),
+            );
+        }
+    };
+    let display_name = req
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(subject_id);
+    if display_name.len() > MAX_ID_LEN || has_control_chars(display_name) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_display_name",
+                "message": "Display name contains control characters or exceeds maximum length."
+            }),
+        );
+    }
+    let scope = req
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("subscription");
+    if scope.len() > MAX_ID_LEN
+        || has_control_chars(scope)
+        || scope.contains("..")
+        || scope.chars().any(char::is_whitespace)
+    {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_scope",
+                "message": "Target scope value is invalid."
+            }),
+        );
+    }
+    let justification = req.justification.trim();
+    if has_control_chars(justification) || justification.chars().count() < 10 {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "justification_too_short",
+                "message": "Role assignment reason must be at least 10 characters."
+            }),
+        );
+    }
+    if justification.chars().count() > 500 {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "justification_too_long",
+                "message": "Role assignment reason must not exceed 500 characters."
+            }),
+        );
+    }
+
+    let auth = extract_auth(&headers);
+    let self_up = state.upstream.get_json("/iam/self", auth).await;
+    let verified_actor = self_up
+        .payload
+        .as_ref()
+        .and_then(|p| p.pointer("/principal/subject_id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let effective_actor = verified_actor
+        .as_deref()
+        .or(req.actor_subject_id.as_deref())
+        .map(str::trim)
+        .unwrap_or("");
+    if !effective_actor.is_empty()
+        && effective_actor.eq_ignore_ascii_case(subject_id)
+        && role == "Owner"
+    {
+        return settings_json_response(
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "self_escalation_blocked",
+                "message": "Cannot self-assign the Owner role. Submit a permission request for another Owner to approve."
+            }),
+        );
+    }
+
+    let assigned_by = if effective_actor.is_empty() {
+        "console-v4-operator"
+    } else {
+        effective_actor
+    };
+    let record = json!({
+        "subject_id": subject_id,
+        "display_name": display_name,
+        "principal_kind": kind,
+        "role": role,
+        "scope": scope,
+        "justification": justification,
+        "assigned_by": assigned_by,
+        "authority": "console_iam_assignment",
+        "execution_authority": false,
+        "direct_infra_mutation_blocked": true
+    });
+
+    if state.db.settings_mutations_allowed() {
+        let key_seg = sanitize_kv_segment(subject_id);
+        let kv_key = format!("settings:iam:user:{key_seg}");
+        let idem = extract_idempotency_key(&headers, "settings-iam-user-assign");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &record.to_string(),
+                assigned_by,
+                "settings.iam.user_assign",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "measurement_status": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "user": record,
+                        "db_receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "validated": true,
+            "persisted": false,
+            "db_writes_allowed": state.db.settings_mutations_allowed(),
+            "user": record
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IamAccessRequestCreate {
+    pub(super) requester_subject_id: String,
+    pub(super) target_subject_id: Option<String>,
+    pub(super) requested_role: String,
+    pub(super) scope: Option<String>,
+    pub(super) reason: String,
+}
+
+pub(super) async fn api_settings_iam_request_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IamAccessRequestCreate>,
+) -> Response {
+    let requester = req.requester_subject_id.trim();
+    if requester.is_empty() || requester.len() > MAX_ID_LEN || has_control_chars(requester) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_requester_subject_id",
+                "message": "Enter requester identifier (email or account ID)."
+            }),
+        );
+    }
+    let target = req
+        .target_subject_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(requester);
+    if target.len() > MAX_ID_LEN || has_control_chars(target) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_target_subject_id",
+                "message": "Target principal identifier is invalid."
+            }),
+        );
+    }
+    if req.requested_role.trim().eq_ignore_ascii_case("breakglass")
+        || req
+            .requested_role
+            .trim()
+            .eq_ignore_ascii_case("break-glass")
+    {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "break_glass_request_forbidden",
+                "message": "Break-Glass roles cannot be requested through the Console."
+            }),
+        );
+    }
+    let Some(requested_role) = normalize_assignable_role(&req.requested_role) else {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "invalid_iam_role",
+                "message": "Requested role must be one of: Reader, Contributor, Approver, Owner."
+            }),
+        );
+    };
+    let scope = req
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("subscription");
+    if scope.len() > MAX_ID_LEN
+        || has_control_chars(scope)
+        || scope.contains("..")
+        || scope.chars().any(char::is_whitespace)
+    {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_scope",
+                "message": "Target scope value is invalid."
+            }),
+        );
+    }
+    let reason = req.reason.trim();
+    if has_control_chars(reason) || reason.chars().count() < 20 {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "review_reason_too_short",
+                "message": "Permission request reason must be at least 20 characters with specific justification."
+            }),
+        );
+    }
+    if reason.chars().count() > 500 {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "review_reason_too_long",
+                "message": "Permission request reason must not exceed 500 characters."
+            }),
+        );
+    }
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let request_id = format!("req-iam-{}", now_ms % 100_000_000);
+    let record = json!({
+        "request_id": request_id,
+        "requester_subject_id": requester,
+        "target_subject_id": target,
+        "requested_role": requested_role,
+        "scope": scope,
+        "reason": reason,
+        "status": "pending",
+        "self_approval_blocked": true,
+        "execution_authority": false
+    });
+
+    if state.db.settings_mutations_allowed() {
+        let key_seg = sanitize_kv_segment(&request_id);
+        let kv_key = format!("settings:iam:request:{key_seg}");
+        let idem = extract_idempotency_key(&headers, "settings-iam-request-create");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &record.to_string(),
+                requester,
+                "settings.iam.request_create",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "measurement_status": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "request": record,
+                        "db_receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "validated": true,
+            "persisted": false,
+            "db_writes_allowed": state.db.settings_mutations_allowed(),
+            "request": record
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IamAssignmentUpsertRequest {
+    pub(super) agent: String,
+    pub(super) duty: String,
+    pub(super) assignee_id: String,
+    pub(super) assignee_name: Option<String>,
+    pub(super) role: Option<String>,
+    pub(super) justification: String,
+    pub(super) actor_subject_id: Option<String>,
+}
+
+pub(super) async fn api_settings_iam_assignment_upsert(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IamAssignmentUpsertRequest>,
+) -> Response {
+    let Some(agent) = normalize_pantheon_agent(&req.agent) else {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "invalid_pantheon_agent",
+                "message": "Select one of the 15 canonical Pantheon agents."
+            }),
+        );
+    };
+    let duty = match req.duty.trim().to_ascii_lowercase().as_str() {
+        "primary" => "primary",
+        "backup" => "backup",
+        "escalation" => "escalation",
+        _ => {
+            return settings_json_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "error": "invalid_assignment_duty",
+                    "message": "Stewardship role must be one of: primary, backup, escalation."
+                }),
+            );
+        }
+    };
+    let assignee_id = req.assignee_id.trim();
+    if assignee_id.is_empty() || assignee_id.len() > MAX_ID_LEN || has_control_chars(assignee_id) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_assignee_id",
+                "message": "Enter steward identifier (email or account ID)."
+            }),
+        );
+    }
+    let assignee_name = req
+        .assignee_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(assignee_id);
+    if assignee_name.len() > MAX_ID_LEN || has_control_chars(assignee_name) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_assignee_name",
+                "message": "Steward display name is invalid."
+            }),
+        );
+    }
+    let role = match req.role.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match normalize_assignable_role(raw) {
+            Some(r) => r,
+            None => {
+                return settings_json_response(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({
+                        "error": "invalid_iam_role",
+                        "message": "Role must be one of: Reader, Contributor, Approver, Owner."
+                    }),
+                );
+            }
+        },
+        _ => "Approver",
+    };
+    let justification = req.justification.trim();
+    if has_control_chars(justification) || justification.chars().count() < 10 {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "justification_too_short",
+                "message": "Steward assignment reason must be at least 10 characters."
+            }),
+        );
+    }
+
+    let actor_label = req
+        .actor_subject_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !has_control_chars(s))
+        .unwrap_or("console-v4-operator");
+
+    let record = json!({
+        "agent": agent,
+        "duty": duty,
+        "assignee_id": assignee_id,
+        "assignee_name": assignee_name,
+        "role": role,
+        "justification": justification,
+        "assigned_by": actor_label,
+        "authority": "stewardship_assignment_only",
+        "execution_authority": false
+    });
+
+    if state.db.settings_mutations_allowed() {
+        let kv_key = format!(
+            "settings:iam:assignment:{}:{}",
+            agent.to_ascii_lowercase(),
+            duty
+        );
+        let idem = extract_idempotency_key(&headers, "settings-iam-assignment");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &record.to_string(),
+                actor_label,
+                "settings.iam.assignment_upsert",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "measurement_status": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "assignment": record,
+                        "db_receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "validated": true,
+            "persisted": false,
+            "db_writes_allowed": state.db.settings_mutations_allowed(),
+            "assignment": record
+        }),
+    )
+}
+
+pub(super) async fn api_settings_integrations_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let auth = extract_auth(&headers);
+    let (rt_up, inbox_up) = tokio::join!(
+        state.upstream.get_json("/runtime/settings", auth),
+        state.upstream.get_json("/notifications/inbox", auth),
+    );
+    let email_preview = json!({
+        "scripts_blocked": true,
+        "boundary": "notification_only",
+        "execution_authority": false,
+        "measurement_status": "not-measured",
+        "subject": Value::Null,
+        "text": Value::Null
+    });
+    let env_webhooks = merge_configured_webhooks(None, None);
+    let base_channels_boundary = json!({
+        "a1_approval": {
+            "channel": "microsoft-teams-bidirectional",
+            "boundary": "a1_approval_callback",
+            "configured": false,
+            "status": "not-measured",
+            "secrets_exposed": false
+        },
+        "a2_a4_notifications": env_webhooks
+    });
+
+    if rt_up.reachable && rt_up.status == 200 {
+        let mut data = json!({
+            "runtime_settings": rt_up.payload.unwrap_or(Value::Null),
+            "notifications_inbox": if inbox_up.reachable && inbox_up.status == 200 { inbox_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+        });
+        let mut channels_boundary = json!({
+            "a1_approval": {
+                "channel": "microsoft-teams-bidirectional",
+                "boundary": "a1_approval_callback",
+                "configured": false,
+                "status": "not-measured",
+                "secrets_exposed": false
+            },
+            "a2_a4_notifications": merge_configured_webhooks(None, Some(&state.workspace_root))
+        });
+        let mut resolved_email_preview = email_preview.clone();
+        let mut slack_oauth = build_slack_oauth_summary(&headers, None);
+        let mut a1_bidirectional =
+            build_a1_bidirectional_summary(&headers, None, Some(&state.workspace_root));
+        let mut db_enriched = false;
+        if state.db.is_configured() {
+            if let Some(db_data) = repos::settings::fetch_settings_integrations(&state.db).await {
+                let primary_configured = db_data
+                    .pointer("/channel_links/primary_transport_configured")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let configured_webhooks = merge_configured_webhooks(
+                    db_data.get("configured_webhooks"),
+                    Some(&state.workspace_root),
+                );
+                slack_oauth =
+                    build_slack_oauth_summary(&headers, db_data.get("slack_oauth_saved"));
+                a1_bidirectional = build_a1_bidirectional_summary(
+                    &headers,
+                    db_data.get("a1_bidirectional_saved"),
+                    Some(&state.workspace_root),
+                );
+                channels_boundary = json!({
+                    "a1_approval": {
+                        "channel": "microsoft-teams-bidirectional",
+                        "boundary": "a1_approval_callback",
+                        "configured": primary_configured,
+                        "status": "not-measured",
+                        "secrets_exposed": false
+                    },
+                    "a2_a4_notifications": configured_webhooks
+                });
+                if let Some(lp) = db_data.get("live_preview") {
+                    if lp.get("subject").and_then(Value::as_str).is_some() {
+                        resolved_email_preview = json!({
+                            "scripts_blocked": true,
+                            "boundary": "notification_only",
+                            "execution_authority": false,
+                            "measurement_status": "measured",
+                            "subject": lp.get("subject").cloned().unwrap_or(Value::Null),
+                            "scope": lp.get("scope").cloned().unwrap_or(Value::Null),
+                            "evidence": lp.get("evidence").cloned().unwrap_or(Value::Null),
+                            "text": lp.get("text").cloned().unwrap_or(Value::Null)
+                        });
+                    }
+                }
+                db_enriched = enrich_json_value(&mut data, &db_data);
+            }
+        }
+        let mut resp = json!({
+            "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+            "domain": "settings",
+            "panel": "settings-integrations",
+            "measurement_status": "measured",
+            "measurement_state": "measured",
+            "secrets_exposed": false,
+            "channels_boundary": channels_boundary,
+            "slack_oauth": slack_oauth,
+            "a1_bidirectional": a1_bidirectional,
+            "email_preview": resolved_email_preview,
+            "data": data
+        });
+        if state.db.is_configured() {
+            if let Some(obj) = resp.as_object_mut() {
+                obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
+            }
+        }
+        return settings_json_response(StatusCode::OK, resp);
+    }
+
+    if state.db.is_configured() {
+        if let Some(db_data) = repos::settings::fetch_settings_integrations(&state.db).await {
+            let primary_configured = db_data
+                .pointer("/channel_links/primary_transport_configured")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let configured_webhooks = merge_configured_webhooks(
+                db_data.get("configured_webhooks"),
+                Some(&state.workspace_root),
+            );
+            let slack_oauth =
+                build_slack_oauth_summary(&headers, db_data.get("slack_oauth_saved"));
+            let a1_bidirectional = build_a1_bidirectional_summary(
+                &headers,
+                db_data.get("a1_bidirectional_saved"),
+                Some(&state.workspace_root),
+            );
+            let db_channels_boundary = json!({
+                "a1_approval": {
+                    "channel": "microsoft-teams-bidirectional",
+                    "boundary": "a1_approval_callback",
+                    "configured": primary_configured,
+                    "status": "not-measured",
+                    "secrets_exposed": false
+                },
+                "a2_a4_notifications": configured_webhooks
+            });
+            let db_email_preview = match db_data.get("live_preview") {
+                Some(lp) if lp.get("subject").and_then(Value::as_str).is_some() => json!({
+                    "scripts_blocked": true,
+                    "boundary": "notification_only",
+                    "execution_authority": false,
+                    "measurement_status": "measured",
+                    "subject": lp.get("subject").cloned().unwrap_or(Value::Null),
+                    "scope": lp.get("scope").cloned().unwrap_or(Value::Null),
+                    "evidence": lp.get("evidence").cloned().unwrap_or(Value::Null),
+                    "text": lp.get("text").cloned().unwrap_or(Value::Null)
+                }),
+                _ => email_preview.clone(),
+            };
+            return settings_json_response(
+                StatusCode::OK,
+                json!({
+                    "source": "postgres-direct",
+                    "domain": "settings",
+                    "panel": "settings-integrations",
+                    "measurement_status": "measured",
+                    "measurement_state": "measured",
+                    "secrets_exposed": false,
+                    "channels_boundary": db_channels_boundary,
+                    "slack_oauth": slack_oauth,
+                    "a1_bidirectional": a1_bidirectional,
+                    "email_preview": db_email_preview,
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
+                    "data": db_data
+                }),
+            );
+        }
+    }
+
+    let mut env = state.upstream.not_measured_envelope(
+        "settings",
+        "/runtime/settings",
+        "operator-service offline or unauthenticated",
+    );
+    if let Some(obj) = env.as_object_mut() {
+        obj.insert("measurement_status".to_string(), json!("not-measured"));
+        obj.insert("panel".to_string(), json!("settings-integrations"));
+        obj.insert("secrets_exposed".to_string(), json!(false));
+        obj.insert("channels_boundary".to_string(), base_channels_boundary);
+        obj.insert("slack_oauth".to_string(), build_slack_oauth_summary(&headers, None));
+        obj.insert(
+            "a1_bidirectional".to_string(),
+            build_a1_bidirectional_summary(&headers, None, None),
+        );
+        obj.insert("email_preview".to_string(), email_preview);
+    }
+    settings_json_response(StatusCode::OK, env)
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IntegrationsPatchRequest {
+    pub(super) email_mode: Option<String>,
+    pub(super) custom_email: Option<String>,
+    pub(super) ocr_provider: Option<String>,
+}
+
+pub(super) async fn api_settings_integrations_patch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IntegrationsPatchRequest>,
+) -> Response {
+    let email_mode = req.email_mode.as_deref().map(str::trim);
+    let ocr_provider = req.ocr_provider.as_deref().map(str::trim);
+    if email_mode.is_none() && ocr_provider.is_none() && req.custom_email.is_none() {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "empty_integrations_patch",
+                "message": "At least one non-secret integration preference must be provided"
+            }),
+        );
+    }
+    if let Some(mode) = email_mode {
+        if mode != "login" && mode != "custom" {
+            return settings_json_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "invalid_email_mode",
+                    "message": "email_mode must be 'login' or 'custom'"
+                }),
+            );
+        }
+        if mode == "custom" {
+            let email = req.custom_email.as_deref().map(str::trim).unwrap_or("");
+            if !is_valid_email_addr(email) {
+                return settings_json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({
+                        "error": "invalid_custom_email",
+                        "message": "custom_email must be a valid email address when email_mode is 'custom'"
+                    }),
+                );
+            }
+        }
+    }
+    let normalized_ocr = if let Some(ocr) = ocr_provider {
+        match ocr {
+            "local_rust" | "local_python" => Some("local_rust"),
+            "azure_doc_intel" | "azure_document_intelligence" => Some("azure_doc_intel"),
+            _ => {
+                return settings_json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({
+                        "error": "invalid_ocr_provider",
+                        "message": "ocr_provider must be 'local_rust' or 'azure_doc_intel'"
+                    }),
+                );
+            }
+        }
+    } else {
+        None
+    };
+
+    let normalized = json!({
+        "email_mode": email_mode.unwrap_or("login"),
+        "custom_email": if email_mode == Some("custom") {
+            req.custom_email.as_deref().map(str::trim)
+        } else {
+            None
+        },
+        "ocr_provider": normalized_ocr.unwrap_or("local_rust"),
+        "secrets_exposed": false,
+        "execution_authority": false
+    });
+
+    if state.db.settings_mutations_allowed() {
+        let idem = extract_idempotency_key(&headers, "settings-integrations-patch");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                "settings:integrations:v1",
+                &normalized.to_string(),
+                "console-v4-operator",
+                "settings.integrations.patch",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-integrations",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "secrets_exposed": false,
+                        "db_receipt": receipt,
+                        "data": normalized
+                    }),
+                );
+            }
+            Err(err_code) => {
+                return settings_persistence_failure("settings-integrations", &err_code);
+            }
+        }
+    }
+
+    let status_label = if state.db.is_configured() {
+        "measured"
+    } else {
+        "not-measured"
+    };
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-integrations",
+            "measurement_status": status_label,
+            "measurement_state": status_label,
+            "validated": true,
+            "persisted": false,
+            "secrets_exposed": false,
+            "reason": if state.db.is_configured() {
+                "db_writes_disabled_readonly_mode"
+            } else {
+                "operator-service offline or unauthenticated"
+            },
+            "normalized": normalized
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IntegrationTestRequest {
+    pub(super) channel: String,
+    pub(super) webhook_url: Option<String>,
+    pub(super) boundary: Option<String>,
+}
+
+pub(super) async fn api_settings_integrations_test(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IntegrationTestRequest>,
+) -> Response {
+    let channel = req.channel.trim();
+    if channel.is_empty() || channel.len() > MAX_ID_LEN || has_control_chars(channel) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_channel",
+                "message": "channel name is required and must not contain control characters"
+            }),
+        );
+    }
+
+    if channel == "document_ocr" {
+        let probe = tokio::task::spawn_blocking(|| {
+            fdai_http_runtime::local_ocr::probe_local_rust_ocr(
+                &fdai_http_runtime::local_ocr::LocalOcrConfig::default(),
+            )
+        })
+        .await
+        .unwrap_or_default();
+        return settings_json_response(
+            StatusCode::OK,
+            json!({
+                "source": "local-rust-ocr",
+                "domain": "settings",
+                "panel": "settings-integrations",
+                "measurement_status": "measured",
+                "measurement_state": "measured",
+                "channel": "document_ocr",
+                "provider": probe.provider,
+                "engine": probe.engine,
+                "engine_version": probe.engine_version,
+                "available": probe.available,
+                "korean_enabled": probe.korean_enabled,
+                "english_enabled": probe.english_enabled,
+                "languages": probe.languages,
+                "pdf_rasterizer": probe.pdf_rasterizer,
+                "probe_latency_ms": probe.probe_latency_ms,
+                "reason": probe.reason,
+                "secrets_exposed": false,
+                "execution_authority": false,
+                "persisted": false
+            }),
+        );
+    }
+
+    let masked_url = if let Some(ref url) = req.webhook_url {
+        if !url.trim().is_empty() && !is_safe_webhook_url(url) {
+            return settings_json_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "unsafe_webhook_url",
+                    "message": "webhook_url must use HTTPS without userinfo and cannot target private, loopback, link-local, or internal addresses"
+                }),
+            );
+        }
+        Some(mask_webhook_url(url))
+    } else {
+        None
+    };
+
+    let boundary = match req.boundary.as_deref() {
+        Some("a1_approval_callback") => "a1_approval_callback",
+        _ => "notification_only",
+    };
+
+    let auth = extract_auth(&headers);
+    let rt_up = state.upstream.get_json("/runtime/settings", auth).await;
+    let upstream_ok = rt_up.reachable && rt_up.status == 200;
+    let delivery_status = if upstream_ok {
+        "verified_boundary"
+    } else {
+        "not-measured"
+    };
+
+    let masked_receipt = json!({
+        "channel": channel,
+        "boundary": boundary,
+        "url_masked": masked_url,
+        "secrets_exposed": false,
+        "ssrf_guard": "enforced",
+        "delivery_status": delivery_status
+    });
+    if state.db.settings_mutations_allowed() {
+        let seg = sanitize_kv_segment(channel);
+        let kv_key = format!("settings:integrations:test:{seg}");
+        let idem = extract_idempotency_key(&headers, "settings-integrations-test");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &masked_receipt.to_string(),
+                "console-v4-operator",
+                "settings.integrations.test",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
+                        "domain": "settings",
+                        "panel": "settings-integrations",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "channel": channel,
+                        "boundary": boundary,
+                        "url_masked": masked_url,
+                        "secrets_exposed": false,
+                        "ssrf_guard": "enforced",
+                        "delivery_status": delivery_status,
+                        "persisted": true,
+                        "db_receipt": receipt,
+                        "note": if upstream_ok {
+                            "Channel boundary validated against operator-service and masked receipt recorded in PostgreSQL without exposing secrets."
+                        } else {
+                            "Masked boundary receipt recorded in PostgreSQL; remote webhook delivery remains not-measured while operator-service is offline."
+                        }
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-integrations", &error),
+        }
+    }
+
+    let status_label = if upstream_ok || state.db.is_configured() {
+        "measured"
+    } else {
+        "not-measured"
+    };
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
+        "postgres-direct"
+    } else {
+        "console-v4-rust"
+    };
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": source_label,
+            "domain": "settings",
+            "panel": "settings-integrations",
+            "measurement_status": status_label,
+            "measurement_state": status_label,
+            "channel": channel,
+            "boundary": boundary,
+            "url_masked": masked_url,
+            "secrets_exposed": false,
+            "ssrf_guard": "enforced",
+            "delivery_status": delivery_status,
+            "persisted": false,
+            "note": if upstream_ok {
+                "Channel boundary validated against operator-service runtime configuration without exposing secrets."
+            } else {
+                "operator-service offline or unauthenticated; webhook delivery is not-measured (never fabricated as sent)."
+            }
+        }),
+    )
+}
+
+pub(super) async fn probe_service_healthz(name: &'static str, port: u16, base_url: &str) -> Value {
+    let trimmed = base_url.trim_end_matches('/');
+    let url = format!("{trimmed}/healthz");
+    let Ok(uri) = url.parse::<Uri>() else {
+        return json!({
+            "service": name,
+            "port": port,
+            "healthz_path": "/healthz",
+            "status": "not-measured",
+            "http_status": Value::Null,
+            "latency_ms": Value::Null,
+            "measurement_state": "not-measured"
+        });
+    };
+
+    let http = diagnostic_http_client();
+
+    let Ok(req) = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .header("accept", "application/json")
+        .body(Full::new(Bytes::new()))
+    else {
+        return json!({
+            "service": name,
+            "port": port,
+            "healthz_path": "/healthz",
+            "status": "not-measured",
+            "http_status": Value::Null,
+            "latency_ms": Value::Null,
+            "measurement_state": "not-measured"
+        });
+    };
+
+    let started = Instant::now();
+    let res = timeout(Duration::from_millis(300), http.request(req)).await;
+    match res {
+        Ok(Ok(resp)) => {
+            let code = resp.status().as_u16();
+            let _ = timeout(Duration::from_millis(150), resp.into_body().collect()).await;
+            let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            json!({
+                "service": name,
+                "port": port,
+                "healthz_path": "/healthz",
+                "status": if code == 200 { "healthy" } else { "degraded" },
+                "http_status": code,
+                "latency_ms": elapsed_ms,
+                "measurement_state": "measured"
+            })
+        }
+        _ => json!({
+            "service": name,
+            "port": port,
+            "healthz_path": "/healthz",
+            "status": "not-measured",
+            "http_status": Value::Null,
+            "latency_ms": Value::Null,
+            "measurement_state": "not-measured"
+        }),
+    }
+}

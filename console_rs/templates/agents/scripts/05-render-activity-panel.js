@@ -193,6 +193,9 @@
           if (typeof fetchDeliberationsOverview === "function" && !delibState.loaded && !delibState.loading) {
             fetchDeliberationsOverview(false);
           }
+        } else if (!show) {
+          const dwb = document.getElementById("delibWorkbench");
+          if (dwb) dwb.removeAttribute("aria-busy");
         }
       }
       if (phaseBarWrap) {
@@ -377,6 +380,7 @@
                   title: `${cleanTitle} (${tr.id})`
                 },
                 onClick: () => {
+                  actState.selectedLogRow = null;
                   actState.selectedCorr = tr.id;
                   if (tr.steps && tr.steps[0]) actState.selectedStepId = tr.steps[0].id;
                   actState.openSteps = null;
@@ -685,7 +689,18 @@
                   title: `${grp.title} (${grp.rawKey})`
                 },
                 onClick: () => {
+                  actState.selectedLogRow = null;
                   actState.batchRuleFilter = isActiveRule ? null : grp.key;
+                  const matchedStep = activeTraj.steps.find((st) => {
+                    const k = st.rawRuleId || st.ruleLabel || st.topic || "operation";
+                    return actState.batchRuleFilter ? k === actState.batchRuleFilter : true;
+                  });
+                  if (matchedStep) {
+                    actState.selectedStepId = matchedStep.id;
+                    if (!(actState.openSteps instanceof Set)) actState.openSteps = new Set();
+                    actState.openSteps.add(matchedStep.id);
+                    Sel.syncIfActive("agent-activity", `${activeTraj.id}::${matchedStep.id}`);
+                  }
                   renderActivityPanel();
                 }
               },
@@ -918,7 +933,16 @@
               if (s.durationMs != null) footNodes.push(createEl("span", { text: `· 처리 ${formatDurationKo(s.durationMs)}` }));
               if (s.tier) footNodes.push(createEl("code", { text: s.tier }));
 
-              const summaryEl = createEl("summary", null,
+              const summaryEl = createEl("summary", {
+                onClick: () => {
+                  actState.selectedLogRow = null;
+                  actState.selectedStepId = s.id;
+                  Sel.syncIfActive("agent-activity", `${activeTraj.id}::${s.id}`);
+                  markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", s.id);
+                  markDeepLinkSelection('[data-panel-id="agent-activity"] [data-step-card]', "data-step-card", s.id);
+                  renderPayloadInspector(s, activeTraj);
+                }
+              },
                 createEl("span", { className: "ag-tj-step-node", attrs: { "aria-hidden": "true" }, text: String(idx + 1) }),
                 createEl("span", { className: "ag-tj-step-main" },
                   createEl("span", { className: "ag-tj-step-head" },
@@ -988,18 +1012,20 @@
               const recordBar = createEl("div", { className: "ag-tj-record-bar" },
                 createEl("strong", { style: "color:var(--cs-text)", text: "감사 레코드" }),
                 s.seq != null ? createEl("span", null, document.createTextNode("순번 "), createEl("code", { text: `#${s.seq}` })) : null,
-                s.eventId ? createEl("span", null, document.createTextNode("이벤트 "), createEl("code", { text: shortRefId(s.eventId) })) : null,
-                s.hash ? createEl("span", null, document.createTextNode("해시 "), createEl("code", { text: shortRefId(s.hash) })) : null,
+                s.eventId ? createEl("span", null, document.createTextNode("이벤트 "), createEl("code", { text: shortRefId(s.eventId), attrs: { title: String(s.eventId), "data-ut-tip": String(s.eventId) } })) : null,
+                s.hash ? createEl("span", null, document.createTextNode("해시 "), createEl("code", { text: shortRefId(s.hash), attrs: { title: String(s.hash), "data-ut-tip": String(s.hash) } })) : null,
                 createEl("a", {
                   className: "cs-btn cs-btn-sm",
                   style: "margin-left:auto",
+                  attrs: { "data-action-surface": "navigate" },
                   href: Sel.buildUrl("audit", s.seq != null ? String(s.seq) : s.id),
-                  text: "운영 이력 →"
+                  text: "운영 이력"
                 }),
                 createEl("button", {
                   type: "button",
                   className: "cs-btn cs-btn-sm",
                   text: "JSON 인스펙터",
+                  attrs: { "data-action-surface": "sidebar", "aria-label": `${s.agent || "에이전트"} ${idx + 1}단계 JSON 인스펙터` },
                   onClick: (ev) => {
                     actState.selectedStepId = s.id;
                     renderPayloadInspector(s, activeTraj);
@@ -1057,12 +1083,14 @@
                 createCopyLinkBtn("agent-activity", activeTraj.id, "작업 흐름 고유 링크"),
                 createEl("a", {
                   className: "cs-btn cs-btn-sm",
+                  attrs: { "data-action-surface": "navigate" },
                   href: Sel.buildUrl("trace", activeTraj.id),
-                  text: "분산 추적(Trace) 열기 →"
+                  text: "분산 추적(Trace) 열기"
                 }),
                 createEl("button", {
                   type: "button",
                   className: "cs-btn cs-btn-sm",
+                  attrs: { "data-action-surface": "none" },
                   text: "실시간 로그에서 보기",
                   onClick: () => {
                     actState.view = "livelog";
@@ -1073,6 +1101,7 @@
                 createEl("button", {
                   type: "button",
                   className: "cs-btn cs-btn-sm cs-btn-accent",
+                  attrs: { "data-action-surface": "chat" },
                   text: "이 흐름 질문하기",
                   onClick: () => askInChat(`작업 흐름 '${cleanTitle}'(${meta.agents.join(" → ")}, ${activeTraj.steps.length}단계, 상태: ${activeTraj.status})의 판단 근거와 다음 안전 절차를 설명해 줘.`)
                 })
@@ -1178,7 +1207,7 @@
               })
             ));
           } else {
-            visibleLogs.forEach((row) => {
+            visibleLogs.forEach((row, rowIdx) => {
               const actionKo = row.headline || row.actionLabel || H.action(row.topic);
               const targetKo = row.targetLabel || "특정 리소스 미지정";
               const modeShort = row.modeShortLabel || H.modeShort(row.dur);
@@ -1196,8 +1225,25 @@
                       obsDet.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
                       Shimmer.border(obsDet, 800);
                     }
+                    actState.selectedStepId = row.id || `scan-${rowIdx}`;
+                    renderPayloadInspector(row, row.traj || { id: row.id || "observer-scan", title: actionKo, steps: [row] });
+                    openDomainInspector("actPayloadInspector", ev.currentTarget);
                     return;
                   }
+                  actState.selectedLogRow = {
+                    rowIndex: rowIdx + 1,
+                    id: row.id,
+                    seq: row.seq,
+                    time: row.time,
+                    agent: row.agent,
+                    result: row.result,
+                    headline: actionKo,
+                    topic: row.topic,
+                    target: targetKo,
+                    corrId: row.traj.id,
+                    summary: row.humanSummary || row.summary,
+                    payload: row.payload
+                  };
                   actState.selectedCorr = row.traj.id;
                   actState.selectedStepId = row.id;
                   actState.view = "swimlane";
@@ -1208,6 +1254,7 @@
                     b.setAttribute("aria-selected", String(on));
                   });
                   renderActivityPanel();
+                  renderPayloadInspector(row, row.traj);
                   Shimmer.pulse(document.querySelector("#actPaneSwimlane .ag-swim-wrap"), 900);
                   Shimmer.border(document.getElementById("actPayloadInspector"), 900);
                   openDomainInspector("actPayloadInspector", ev.currentTarget);

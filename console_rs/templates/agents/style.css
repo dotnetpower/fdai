@@ -288,6 +288,8 @@
     .ag-cnode:focus-visible { outline: none; }
     .ag-cnode .ag-node-box {
       pointer-events: all;
+      fill: var(--cs-card);
+      fill-opacity: 1;
       stroke: var(--cs-hairline);
       stroke-width: 1;
       transition: stroke 120ms ease, stroke-width 120ms ease, fill 120ms ease;
@@ -300,17 +302,36 @@
       stroke: var(--sig-live);
       stroke-width: 1.5;
       fill: var(--cs-shade);
+      fill-opacity: 1;
     }
     .ag-cnode:focus-visible .ag-node-box {
       stroke: var(--sig-live);
       stroke-width: 2;
       fill: var(--cs-shade);
+      fill-opacity: 1;
       filter: drop-shadow(0 0 4px var(--cs-focus-ring));
     }
-    .ag-cnode.is-dimmed { opacity: 0.25; }
-    .ag-cnode.is-idle-node { opacity: 0.78; }
-    .ag-cnode.is-idle-node.is-selected,
-    .ag-cnode.is-idle-node:hover { opacity: 1; }
+    .ag-cnode.is-dimmed .ag-node-box { opacity: 1; fill: var(--cs-card); fill-opacity: 1; }
+    .ag-cnode.is-dimmed text,
+    .ag-cnode.is-dimmed image,
+    .ag-cnode.is-dimmed circle { opacity: 0.32; }
+    .ag-cnode.is-idle-node .ag-node-box { opacity: 1; fill: var(--cs-card); fill-opacity: 1; }
+    .ag-cnode.is-idle-node text,
+    .ag-cnode.is-idle-node image,
+    .ag-cnode.is-idle-node circle { opacity: 0.78; }
+    .ag-cnode.is-idle-node.is-selected text,
+    .ag-cnode.is-idle-node.is-selected image,
+    .ag-cnode.is-idle-node.is-selected circle,
+    .ag-cnode.is-idle-node:hover text,
+    .ag-cnode.is-idle-node:hover image,
+    .ag-cnode.is-idle-node:hover circle { opacity: 1; }
+    .insp-kv-wrap {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      min-width: 0;
+      max-width: 100%;
+    }
     .ag-edge-line { stroke: var(--cs-hairline); stroke-width: 1.05; stroke-opacity: 0.8; transition: stroke 120ms ease, stroke-width 120ms ease, stroke-opacity 120ms ease; }
     .ag-edge-line.is-staff { stroke-dasharray: 4 3; }
     .ag-edge-line.is-collab { stroke: var(--sig-sre); stroke-width: 1.25; stroke-opacity: 0.85; stroke-dasharray: 5 3; }
@@ -1995,9 +2016,9 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
+      min-width: 0;
       white-space: nowrap;
       overflow: hidden;
-      text-overflow: ellipsis;
       cursor: pointer;
       z-index: 1;
     }
@@ -3061,27 +3082,65 @@
     }
     .delib-detail-head {
       flex: 0 0 auto;
-      padding: 12px 16px;
+      padding: 8px 16px;
       border-bottom: 1px solid var(--cs-hairline-soft);
       background: var(--cs-card);
     }
-    .delib-detail-head-copy { display: grid; gap: 6px; min-width: 0; }
+    .delib-detail-head-copy { display: grid; gap: 4px; min-width: 0; }
     .delib-detail-top-row {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       justify-content: space-between;
-      gap: 6px 10px;
+      gap: 8px 12px;
+      min-width: 0;
+    }
+    .delib-head-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
     }
     .delib-head-right-tools {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       gap: 6px;
+      flex: 0 0 auto;
+    }
+    .delib-more-menu {
+      position: relative;
+      display: inline-block;
+    }
+    .delib-more-menu > summary {
+      list-style: none;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .delib-more-menu > summary::-webkit-details-marker { display: none; }
+    .delib-more-popover {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 4px);
+      z-index: 40;
+      min-width: 210px;
+      padding: 6px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+      display: grid;
+      gap: 4px;
+    }
+    .delib-more-popover .cs-btn {
+      width: 100%;
+      justify-content: flex-start;
+      text-align: left;
     }
     .delib-round-jumps {
       display: inline-flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       gap: 4px;
     }
     .delib-round-btn {
@@ -3094,27 +3153,57 @@
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
+      white-space: nowrap;
     }
     .delib-round-btn:hover { background: var(--cs-hover-tint); color: var(--cs-text); }
-    .delib-detail-head-copy h3 { margin: 0; font-size: 15px; font-weight: 650; color: var(--cs-text); line-height: 1.35; }
+    .delib-detail-head-copy h3 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 650;
+      color: var(--cs-text);
+      line-height: 1.3;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .delib-detail-subrow {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       justify-content: space-between;
-      gap: 6px 12px;
+      gap: 8px 12px;
+      min-width: 0;
     }
-    .delib-detail-head-copy .card-desc { margin: 0; font-size: 12px; }
-    .delib-detail-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .delib-detail-badges .cs-badge { max-width: 100%; white-space: normal; line-height: 1.35; overflow-wrap: anywhere; }
+    .delib-detail-head-copy .card-desc {
+      margin: 0;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      flex: 0 1 auto;
+    }
+    .delib-detail-badges {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 5px;
+      align-items: center;
+      flex: 0 0 auto;
+    }
+    .delib-detail-badges .cs-badge { white-space: nowrap; line-height: 1.25; }
     .delib-participants-strip {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       gap: 4px;
       font-size: 12px;
       color: var(--cs-text-soft);
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex: 0 1 auto;
     }
+    .delib-participants-strip::-webkit-scrollbar { display: none; }
     .delib-part-btn {
       display: inline-flex;
       align-items: center;
@@ -3291,7 +3380,32 @@
       line-height: 1.42;
       overflow-wrap: anywhere;
     }
-    .delib-turn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+    #delibChatViewport.cs-delib-chat-stream {
+      padding: 24px 28px;
+    }
+    .delib-turn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+    #delibTurnList .cs-delib-round-sep {
+      margin: 10px 0 4px;
+      padding: 6px 12px;
+    }
+    #delibTurnList .cs-delib-bubble {
+      padding: 16px 20px;
+    }
+    .delib-body-structured {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-width: 74ch;
+      line-height: 1.7;
+      min-width: 0;
+    }
+    .delib-body-extra[hidden] { display: none; }
+    .cs-delib-entity-chip img {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 14px;
+      object-fit: contain;
+    }
     .delib-turn-mentions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .delib-room-foot {
       flex: 0 0 auto;
@@ -3404,6 +3518,8 @@
     .cs-delib-bubble {
       min-width: 0;
       max-width: 100%;
+      padding-right: 14px;
+      box-sizing: border-box;
     }
     .cs-delib-bubble .delib-turn-mentions,
     .cs-delib-bubble .delib-artifacts-row {
@@ -3527,8 +3643,8 @@
       font-size: 12px;
       white-space: nowrap;
       max-width: 100%;
+      min-width: 0;
       overflow: hidden;
-      text-overflow: ellipsis;
     }
     .delib-session-signal {
       display: inline-flex;
@@ -3659,11 +3775,23 @@
       gap: 8px;
       margin-top: 8px;
     }
+    .cs-delib-turn-body {
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      padding-right: 8px;
+      box-sizing: border-box;
+      max-width: 100%;
+    }
     .cs-delib-turn-body.is-clamped {
       display: -webkit-box;
       -webkit-line-clamp: 5;
       -webkit-box-orient: vertical;
       overflow: hidden;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      padding-right: 8px;
+      box-sizing: border-box;
+      max-width: 100%;
     }
     .cs-delib-expand-btn {
       margin-top: 6px;

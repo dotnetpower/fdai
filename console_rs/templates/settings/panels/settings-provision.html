@@ -6,9 +6,9 @@
                     <p class="card-desc">Hub 서명 이미지 · 소스 빌드(--source) · 서명 오프라인 패키지 배포 재생 근거와 초기 설정 준비 상태를 확인합니다.</p>
                   </div>
                   <div class="toolbar-inline">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slProvCopyJsonBtn" aria-label="배포 단계 요약 JSON 복사">요약 JSON 복사</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slProvExportJsonlBtn" aria-label="배포·초기설정 체크리스트 JSONL 내보내기">JSONL 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slProvPrintBtn" aria-label="배포 및 초기 설정 현황 인쇄">인쇄</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slProvCopyJsonBtn" data-action-surface="copy" aria-label="배포 단계 요약 JSON 복사">요약 JSON 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slProvExportJsonlBtn" data-action-surface="download" aria-label="배포·초기설정 체크리스트 JSONL 내보내기">JSONL 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slProvPrintBtn" data-action-surface="modal" aria-label="배포 및 초기 설정 현황 인쇄">인쇄</button>
                     <div class="seg-group" role="tablist" aria-label="배포 · 초기 설정 하위 보기" id="slProvSectionTabs">
                       <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-prov-section="provision">배포 관리</button>
                       <button type="button" role="tab" class="seg-btn" aria-selected="false" data-prov-section="onboarding">초기 설정 체크리스트</button>
@@ -19,7 +19,7 @@
                 <div data-prov-section-panel="provision">
                   <div class="sl-venue-strip" id="slProvCoverageStrip" role="status" aria-live="polite">
                     <div class="sl-venue-item"><span>배포 근거 스트림</span><strong id="slProvStreamState">미측정</strong></div>
-                    <div class="sl-venue-item"><span>실행 ID</span><strong class="cell-mono" id="slProvRunId">-</strong><button type="button" class="fdai-copy-chip" id="slProvRunIdCopyBtn" data-copy-target="slProvRunId" aria-label="실행 ID 복사">복사</button></div>
+                    <div class="sl-venue-item"><span>실행 ID</span><strong class="cell-mono" id="slProvRunId">-</strong>                    <button type="button" class="fdai-copy-chip" id="slProvRunIdCopyBtn" data-copy-target="slProvRunId" data-action-surface="copy" aria-label="실행 ID 복사">복사</button></div>
                     <div class="sl-venue-item"><span>전체 진행률</span><strong id="slProvProgressSummary">미측정</strong></div>
                     <div class="sl-venue-item"><span>실행 경계</span><strong>조회 전용 · 재생 근거</strong></div>
                   </div>
@@ -82,7 +82,7 @@
                           </div>
                           <div class="toolbar-inline">
                             <span class="cs-badge tone-neutral" id="slPrivAksStatusBadge"><span class="cs-dot"></span>확인 중</span>
-                            <button type="button" class="cs-btn cs-btn-sm" id="slPrivAksRefreshBtn">새로고침</button>
+                            <button type="button" class="cs-btn cs-btn-sm" id="slPrivAksRefreshBtn" data-action-surface="none">새로고침</button>
                           </div>
                         </div>
                         <div id="slPrivAksClusterList" class="sl-prov-cluster-list"></div>
@@ -107,9 +107,9 @@
                           <p class="card-desc">각 항목의 준비 완료 여부를 점검할 수 있습니다. 미구성 항목은 해당 설정 화면으로 바로 이동합니다.</p>
                         </div>
                         <div class="toolbar-inline">
-                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbSendChecklistBtn" aria-label="미완료 초기 설정 항목을 운영 체크리스트로 일괄 전송">미완료 체크리스트 일괄 전송</button>
-                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbCopyMdBtn" aria-label="초기 설정 체크리스트 마크다운 요약 복사">마크다운 요약 복사</button>
-                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbIncompleteToggleBtn" aria-pressed="false">미완료만 보기</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbSendChecklistBtn" data-action-surface="none" aria-label="미완료 초기 설정 항목을 운영 체크리스트로 일괄 전송">미완료 체크리스트 일괄 전송</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbCopyMdBtn" data-action-surface="copy" aria-label="초기 설정 체크리스트 마크다운 요약 복사">마크다운 요약 복사</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slOnbIncompleteToggleBtn" data-action-surface="none" aria-pressed="false">미완료만 보기</button>
                           <span class="cs-badge tone-neutral" id="slOnbStatusBadge"><span class="cs-dot"></span>미측정</span>
                         </div>
                       </div>
@@ -128,15 +128,15 @@
                           </div>
                         </div>
                         <div class="insp-kv"><span>완료율</span><strong class="cell-mono" id="slOnbPercentText">미측정</strong></div>
-                        <div class="insp-kv"><span>확인된 리소스</span><strong class="cell-mono" id="slOnbPresentRes">미측정</strong></div>
-                        <div class="insp-kv"><span>누락 리소스</span><strong class="cell-mono" id="slOnbMissingRes">미측정</strong></div>
-                        <div class="insp-kv"><span>누락 RBAC 역할</span><strong class="cell-mono" id="slOnbMissingRole">미측정</strong></div>
+                        <div class="insp-kv insp-kv-wrap"><span>확인된 리소스</span><strong class="cell-mono" id="slOnbPresentRes">미측정</strong></div>
+                        <div class="insp-kv insp-kv-wrap"><span>누락 리소스</span><strong class="cell-mono" id="slOnbMissingRes">미측정</strong></div>
+                        <div class="insp-kv insp-kv-wrap"><span>누락 RBAC 역할</span><strong class="cell-mono" id="slOnbMissingRole">미측정</strong></div>
                         <div class="sl-onb-tuple-card" id="slOnbMissingTupleCard"></div>
                         <div class="sl-quick-links">
-                          <a class="sl-quick-link" href="/settings/iam"><span>IAM 접근 권한 요청 열기</span><span>→</span></a>
-                          <a class="sl-quick-link" href="/settings/environment"><span>실행 환경 · 수집기 보기</span><span>→</span></a>
-                          <button type="button" class="sl-quick-link" id="slOnbJumpProvisionBtn"><span>배포 관리에서 리소스 확인</span><span>→</span></button>
-                          <button type="button" class="sl-quick-link" data-open-chat-context><span>초기 설정 점검 AI 질문</span><span>→</span></button>
+                          <a class="sl-quick-link" href="/settings/iam" data-action-surface="navigate"><span>IAM 접근 권한 요청 열기</span></a>
+                          <a class="sl-quick-link" href="/settings/environment" data-action-surface="navigate"><span>실행 환경 · 수집기 보기</span></a>
+                          <button type="button" class="sl-quick-link" id="slOnbJumpProvisionBtn" data-action-surface="navigate"><span>배포 관리에서 리소스 확인</span></button>
+                          <button type="button" class="sl-quick-link" id="slOnbAskChatBtn" data-action-surface="chat"><span>초기 설정 점검 AI 질문</span></button>
                         </div>
                       </div>
                     </div>

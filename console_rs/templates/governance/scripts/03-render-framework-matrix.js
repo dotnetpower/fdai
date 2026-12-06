@@ -792,8 +792,10 @@
       const nextScope = e.target.value || "all";
       archCurrentScope = nextScope;
       selectedArchNodeId = null;
+      window.__archLastDeepLinkedKey = "";
+      window.__archLastFetchedItem = "";
       if (window.FdaiUrlState && activeGovernancePanelId() === "architecture") {
-        window.FdaiUrlState.set({ scope: nextScope === "all" ? null : nextScope, node: null }, { push: true });
+        window.FdaiUrlState.set({ scope: nextScope === "all" ? null : nextScope, node: null, item: null }, { push: true });
       }
       panelStates.delete("architecture");
       await probeGovernanceApi("architecture", true);
@@ -810,9 +812,12 @@
         b.classList.toggle("is-active", on);
         b.setAttribute("aria-pressed", on ? "true" : "false");
       });
+      if (typeof window.__govRenderBlastSvg === "function") {
+        window.__govRenderBlastSvg(hop);
+      }
       panel.querySelectorAll("[data-hop-ring]").forEach((el) => {
         const r = Number(el.getAttribute("data-hop-ring") || "1");
-        el.style.opacity = r <= hop ? "1" : "0.18";
+        el.style.opacity = r <= hop ? "1" : "0.26";
       });
       let shown = 0;
       document.querySelectorAll("#tbl-blast-affected tbody tr").forEach((tr) => {
@@ -840,7 +845,10 @@
           ? `표시 ${shown}개 · ${hop}-Hop 누적 ${cumCount.toLocaleString("ko-KR")}개`
           : `표시 ${shown}개 리소스`));
       }
-      const statusEl = panel.querySelector("[data-ginsp-status]");
+      const blastInspScope = document.getElementById("blastDetailInspector")
+        || document.querySelector('body > aside.wb-col-inspector[data-blast-inspector="1"]')
+        || panel;
+      const statusEl = blastInspScope.querySelector("[data-ginsp-status]");
       if (statusEl && lastBlastPayload) {
         statusEl.textContent = `선택 ${hop}-Hop (누적 ${cumCount.toLocaleString("ko-KR")}개) · 1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3}`;
       }
@@ -903,11 +911,12 @@
           foot.textContent = labelMap[v] || labelMap.instance;
         }
         if (v === "semantic" && ontoGrid) {
-          const nEl = ontoGrid.querySelector("[data-ginsp-name]");
-          const tEl = ontoGrid.querySelector("[data-ginsp-type]");
-          const sEl = ontoGrid.querySelector("[data-ginsp-status]");
+          const inspScope = (typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null) || ontoGrid;
+          const nEl = inspScope.querySelector("[data-ginsp-name]");
+          const tEl = inspScope.querySelector("[data-ginsp-type]");
+          const sEl = inspScope.querySelector("[data-ginsp-status]");
           if (nEl) nEl.textContent = "시맨틱 온톨로지 4계층 맵";
-          if (tEl) tEl.textContent = "Semantic Domain Map (운영 원장 실측)";
+          if (tEl) tEl.textContent = "시맨틱 도메인 맵 (운영 원장 실측)";
           if (sEl) sEl.textContent = "의미 검증 전용 · 권한 부여 없음";
         }
         if (isGovernanceLiveMode() && typeof ensureOntologyTabHydrated === "function") {

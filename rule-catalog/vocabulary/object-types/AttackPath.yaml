@@ -1,0 +1,38 @@
+schema_version: 1.0.0
+name: AttackPath
+version: 1.0.0
+key: path_id
+description: Multi-hop Code-to-Cloud exploit path with N-ary conjunctive precondition hyperedge and Pearl Rung-3 counterfactual ITE.
+properties:
+  path_id:
+    type: string
+    required: true
+    description: Deterministic SHA-256 attack-path identifier.
+  finding_id:
+    type: string
+    required: true
+    description: Anchored vulnerability finding identifier.
+  crown_jewel_target:
+    type: string
+    required: true
+    description: Terminal high-value data or secret resource reached by the path.
+  effective_exposure_score:
+    type: number
+    required: true
+    description: Fail-closed exposure score in [0.0, 1.0].
+  escalated_to_toxic_p0:
+    type: boolean
+    required: true
+    description: True when uninhibited multi-hop reachability escalates the finding to Toxic P0.
+  anchor_quality:
+    type: string
+    required: false
+    description: Explicit anchoring lineage (explicit_digest, explicit_workload, explicit_repo_binding).
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: object-type:AttackPath@1.0.0
+  content_hash: sha256:7e129d536806c3b354e7f3b5d690a51637f9c02e602e8b62552917eb3913c107
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+authority_class: projection_owned
+freshness_max_age_seconds: 900

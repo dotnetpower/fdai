@@ -43,6 +43,29 @@ pub struct CompoundAttackChain {
     /// Ordered sequence of CWEs along this attack chain (`[entry, ..., terminal]`).
     #[serde(default)]
     pub chain_cwes: Vec<String>,
+    /// Distinguishes instance-level coupled chains (`"instance_verified_chain"`) from
+    /// cross-file taxonomy co-occurrence (`"taxonomy_cooccurrence_hypothesis"`).
+    #[serde(default)]
+    pub chain_evidence_grade: String,
+    /// True when entry and escalation findings share file, module directory, or verified causal steps.
+    #[serde(default)]
+    pub structural_coupling_verified: bool,
+}
+
+fn findings_structurally_coupled(a: &AnalyzerFinding, b: &AnalyzerFinding) -> bool {
+    if a.file == b.file && !a.file.is_empty() {
+        return true;
+    }
+    let dir_a = a.file.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let dir_b = b.file.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    if !dir_a.is_empty() && dir_a == dir_b {
+        return true;
+    }
+    let files_a: BTreeSet<&str> = a.steps.iter().map(|s| s.file.as_str()).collect();
+    if b.steps.iter().any(|s| files_a.contains(s.file.as_str())) {
+        return true;
+    }
+    !a.chokepoint_id.is_empty() && a.chokepoint_id == b.chokepoint_id
 }
 
 /// Lateral prevention gap abduced via `is_a × unless` across sibling findings in the same Pillar.
@@ -166,9 +189,22 @@ pub fn synthesize_ontology_security_projection(
                 let impact_t = ont.resolve_impact_outcome(cwe_term);
                 let cut = ont.resolve_inherited_unless(cwe_entry);
                 let hop_count = u8::try_from(seq_pos.len().saturating_sub(1)).unwrap_or(2);
-                let risk = if hop_count >= 3 { 10.0 } else { 9.9 };
                 let fa = &findings[entry_idx];
                 let fb = &findings[term_idx];
+                let coupled = seq_pos.windows(2).all(|w| {
+                    findings_structurally_coupled(&findings[cwe_reprs[w[0]].1], &findings[cwe_reprs[w[1]].1])
+                });
+                let both_causal = seq_pos.iter().all(|&p| {
+                    findings[cwe_reprs[p].1].causal_scm.verdict
+                        == crate::causal_scm::CausalVerdict::VerifiedCausal
+                });
+                let (grade, risk) = if coupled && both_causal {
+                    ("instance_verified_chain", if hop_count >= 3 { 9.9 } else { 9.6 })
+                } else if coupled || both_causal {
+                    ("structural_causal_candidate", if hop_count >= 3 { 8.4 } else { 8.0 })
+                } else {
+                    ("taxonomy_cooccurrence_hypothesis", 6.2)
+                };
                 let cid = format!(
                     "chain:{}",
                     &sha256_hex(format!("{key}|{}|{}", fa.finding_id, fb.finding_id).as_bytes())[..12]
@@ -191,6 +227,8 @@ pub fn synthesize_ontology_security_projection(
                     ontology_relation_path: rel_path,
                     hop_count,
                     chain_cwes: cwes_seq,
+                    chain_evidence_grade: grade.to_owned(),
+                    structural_coupling_verified: coupled,
                 });
                 for &p in &seq_pos {
                     if let Some(idxs) = all_indices_by_cwe.get(&cwe_reprs[p].0) {
@@ -226,7 +264,17 @@ pub fn synthesize_ontology_security_projection(
             let asset_b = ont.resolve_target_asset(cwe_b);
             let impact_b = ont.resolve_impact_outcome(cwe_b);
             let cut = ont.resolve_inherited_unless(cwe_a);
-            let (chain_name, risk_score) = classify_compound_chain(ont, cwe_a, cwe_b);
+            let (chain_name, base_risk) = classify_compound_chain(ont, cwe_a, cwe_b);
+            let coupled = findings_structurally_coupled(fa, fb);
+            let both_causal = fa.causal_scm.verdict == crate::causal_scm::CausalVerdict::VerifiedCausal
+                && fb.causal_scm.verdict == crate::causal_scm::CausalVerdict::VerifiedCausal;
+            let (grade, risk_score) = if coupled && both_causal {
+                ("instance_verified_chain", base_risk)
+            } else if coupled || both_causal {
+                ("structural_causal_candidate", (base_risk - 1.2).max(5.0))
+            } else {
+                ("taxonomy_cooccurrence_hypothesis", (base_risk - 3.0).max(4.5))
+            };
             let cid = format!(
                 "chain:{}",
                 &sha256_hex(format!("{cwe_a}->{cwe_b}|{}|{}", fa.finding_id, fb.finding_id).as_bytes())[..12]
@@ -245,6 +293,8 @@ pub fn synthesize_ontology_security_projection(
                 ontology_relation_path: format!("{cwe_a} --enables--> {cwe_b} --causes--> {impact_b} ({asset_b})"),
                 hop_count: 1,
                 chain_cwes: vec![cwe_a.clone(), cwe_b.clone()],
+                chain_evidence_grade: grade.to_owned(),
+                structural_coupling_verified: coupled,
             });
             member_indices.insert(*idx_a);
             member_indices.insert(*idx_b);
