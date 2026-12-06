@@ -151,6 +151,9 @@ mod chat_session_endpoints;
 mod chat_autonomous_tools;
 
 
+#[path = "../chat_benchmark_pool.rs"]
+mod chat_benchmark_pool;
+
 #[path = "../chat_benchmark.rs"]
 mod chat_benchmark;
 

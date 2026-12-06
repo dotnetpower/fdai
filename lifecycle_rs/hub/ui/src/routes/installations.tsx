@@ -205,7 +205,7 @@ export function InstallationsPage() {
             type="button"
             class="btn"
             onClick={handleRefreshAll}
-            disabled={installations.status === "loading"}
+            disabled={installations.status === "loading" || installations.refreshing}
           >
             {tr(locale, "Refresh", "새로 고침")}
           </button>

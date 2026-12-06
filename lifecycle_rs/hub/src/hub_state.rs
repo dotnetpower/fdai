@@ -1202,23 +1202,46 @@ pub fn detect_workstation_accounts() -> Vec<Value> {
     let text = std::str::from_utf8(&raw).unwrap_or("").trim_start_matches('\u{feff}');
     let Ok(doc) = serde_json::from_str::<Value>(text) else { return Vec::new(); };
     let Some(subs) = doc.get("subscriptions").and_then(Value::as_array) else { return Vec::new(); };
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut out = Vec::new();
+    let mut grouped: BTreeMap<String, (bool, bool, String, String, String)> = BTreeMap::new();
     for sub in subs {
         let name = sub.get("user").and_then(|u| u.get("name")).and_then(Value::as_str).unwrap_or("").trim();
         let tid = sub.get("tenantId").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
         if name.is_empty() || tid.len() != 36 { continue; }
+        let sub_id = sub.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        let sub_name = sub.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let is_placeholder = sub_name.to_ascii_lowercase().starts_with("n/a(")
+            || (!sub_id.is_empty() && sub_id.eq_ignore_ascii_case(&tid));
+        let has_real_sub = !is_placeholder && !sub_id.is_empty() && !sub_name.is_empty();
+        let is_default = has_real_sub && sub.get("isDefault").and_then(Value::as_bool).unwrap_or(false);
+        let lbl = sub
+            .get("tenantDisplayName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.to_ascii_lowercase().starts_with("n/a("))
+            .or_else(|| if has_real_sub { Some(sub_name) } else { None })
+            .unwrap_or("Microsoft Entra Tenant")
+            .to_string();
         let key = format!("{}|{}", name.to_ascii_lowercase(), tid);
-        if seen.insert(key) {
-            let lbl = sub.get("tenantDisplayName").or_else(|| sub.get("name")).and_then(Value::as_str).unwrap_or("Microsoft Entra Tenant");
-            out.push(json!({
-                "principal": name,
-                "tenant_id": tid,
-                "tenant_label": lbl,
-                "is_default": sub.get("isDefault").and_then(Value::as_bool).unwrap_or(false),
-            }));
-        }
+        grouped
+            .entry(key)
+            .and_modify(|e| {
+                if is_default { e.0 = true; }
+                if has_real_sub && !e.1 { e.1 = true; e.4 = lbl.clone(); }
+                else if is_default && !lbl.is_empty() { e.4 = lbl.clone(); }
+            })
+            .or_insert_with(|| (is_default, has_real_sub, name.to_string(), tid, lbl));
     }
-    out.sort_by_key(|v| !v.get("is_default").and_then(Value::as_bool).unwrap_or(false));
-    out
+    let mut items: Vec<_> = grouped.into_values().collect();
+    items.sort_by(|a, b| (!a.0, !a.1, &a.2).cmp(&(!b.0, !b.1, &b.2)));
+    items
+        .into_iter()
+        .map(|(is_default, _has_real, principal, tenant_id, tenant_label)| {
+            json!({
+                "principal": principal,
+                "tenant_id": tenant_id,
+                "tenant_label": tenant_label,
+                "is_default": is_default,
+            })
+        })
+        .collect()
 }

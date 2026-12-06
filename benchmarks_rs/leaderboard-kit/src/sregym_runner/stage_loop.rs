@@ -241,6 +241,18 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
         } else if stage == "mitigation" {
             let mut auto_out = String::new();
             let mut auto_count = 0_usize;
+            if let Some(ref top_root) = topo_top_root {
+                let target_name = top_root.rsplit('/').next().unwrap_or(top_root.as_str());
+                if let Some(tx_guard) = crate::sregym_diff_remediator::summarize_transactional_preflight(
+                    "deployment",
+                    &app.namespace,
+                    target_name,
+                    "[{\"op\":\"test\",\"path\":\"/metadata/name\",\"value\":\"preflight\"}]",
+                    &[],
+                ) {
+                    evidence.push(tx_guard);
+                }
+            }
             for intent in &step0_t0.auto_intents {
                 mutation_count += 1;
                 auto_count += 1;
@@ -1155,11 +1167,12 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                     &topo_downstream_mediators,
                     None,
                 );
+                let extracted_deltas = crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(&primary_audit_text);
                 let diff_aligned = crate::sregym_diff_remediator::align_diagnosis_with_verified_diff(
                     top_root,
                     &app.namespace,
                     &prior_mitigation,
-                    &[],
+                    &extracted_deltas,
                     &topo_downstream_mediators,
                 );
                 // Keep the agent's full verified diagnosis first (preserving D1 dual-attribution)

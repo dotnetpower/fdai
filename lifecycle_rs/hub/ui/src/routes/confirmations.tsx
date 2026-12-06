@@ -79,7 +79,7 @@ export function ConfirmationsPage() {
             )}
           </div>
         </div>
-        <button type="button" class="btn" onClick={confirmations.reload}>
+        <button type="button" class="btn" disabled={confirmations.status === "loading" || confirmations.refreshing} onClick={confirmations.reload}>
           {tr(locale, "Refresh", "새로 고침")}
         </button>
       </div>

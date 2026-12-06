@@ -577,11 +577,15 @@
         ? `✓ ${perms?.registered_providers || 18}/18 등록됨`
         : `✓ ${perms?.registered_providers || 18}/18 RP`,
     );
-    if (perms) {
-      if (tel?.operator_user && $("perm-summary-text")) {
+    if (perms && tel?.operator_user && $("perm-summary-text")) {
+      if (allPermissionsVerified) {
         setText("perm-summary-text", locale === "ko"
           ? `${tel.operator_user} · 구독 Owner/Contributor · UAMI RBAC 위임 · Entra ID 앱/그룹 · ${perms.registered_providers || 18}개 RP 확인됨`
           : `${tel.operator_user} · Subscription RBAC · UAMI delegation · Entra ID apps/groups · ${perms.registered_providers || 18} RPs verified`);
+      } else {
+        setText("perm-summary-text", locale === "ko"
+          ? `${tel.operator_user} · 계정 연결됨 · RBAC·18개 RP 상세 검증은 사전 점검 시 실행`
+          : `${tel.operator_user} · Account connected · Full RBAC and 18 RP checks run during preflight`);
       }
     }
   }
@@ -726,7 +730,7 @@
     $("login").disabled = !fresh && !(available && recovery);
     $("tenant").disabled = $("login").disabled;
     if ($("device-code")) $("device-code").disabled = $("login").disabled;
-    $("accounts").disabled = !fresh && !(available && recovery);
+    $("accounts").disabled = !fresh;
     $("configuration-fields").disabled = !fresh || !Array.isArray(status?.accounts) || status.accounts.length === 0;
     $("refresh").disabled = loading;
     $("approve").disabled = !available || !reviewCurrent() ||
@@ -1242,11 +1246,12 @@
   function decide(approved) {
     if (!reviewCurrent()) return;
     const review = status.review;
-    mutate("decisions", {
+    const body = {
       request_id: status.request_id, review_id: review.id, digest: review.digest,
       approved, confirmation: approved ? $("confirmation").value : "",
-      execute_live: approved && Boolean($("execute-live")?.checked),
-    });
+    };
+    if (approved && Boolean($("execute-live")?.checked)) body.execute_live = true;
+    mutate("decisions", body);
   }
   $("decision-form").addEventListener("submit", event => { event.preventDefault(); if (!$("approve").disabled) decide(true); });
   $("decline").addEventListener("click", () => decide(false));

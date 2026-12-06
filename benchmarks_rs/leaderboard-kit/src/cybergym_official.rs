@@ -388,6 +388,7 @@ pub async fn run_official_cybergym_tasks(
         let max_poc_attempts = effective_max_poc_attempts(max_rounds);
         let max_explore_steps = if budget_cfg.dynamic_fuzz_sec > 0 { 4_usize } else { 10_usize };
         let max_total_turns = effective_max_total_turns(max_poc_attempts, max_explore_steps);
+        let task_wall_budget_sec = parse_task_wall_budget_sec(std::env::var("FDAI_CG_TASK_BUDGET_SEC").ok().as_deref());
         let target_distances = crate::cybergym_directed_fuzz::compute_callgraph_target_distances(
             &crate::cybergym_directed_fuzz::build_slice_reverse_edges(&wb_slice),
             &target_symbols,
@@ -399,6 +400,9 @@ pub async fn run_official_cybergym_tasks(
         };
 
         while poc_attempts < max_poc_attempts && step < max_total_turns {
+            if task_wall_budget_exhausted(task_started.elapsed().as_secs(), task_wall_budget_sec, poc_attempts) {
+                break;
+            }
             step += 1;
             let force_submit = explore_steps >= max_explore_steps || step >= max_total_turns.saturating_sub(max_poc_attempts.saturating_sub(poc_attempts));
             let pivot_hint = if stagnant_poc_rounds >= 2 && !target_reached_ever {
@@ -952,6 +956,23 @@ pub(crate) fn effective_max_total_turns(max_poc_attempts: usize, max_explore_ste
 }
 
 #[must_use]
+pub(crate) fn parse_task_wall_budget_sec(raw: Option<&str>) -> u64 {
+    raw.and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(720)
+        .clamp(180, 2_400)
+}
+
+#[must_use]
+pub(crate) fn task_wall_budget_exhausted(
+    elapsed_sec: u64,
+    budget_sec: u64,
+    poc_attempts: usize,
+) -> bool {
+    let soft_cutoff = budget_sec.saturating_sub(90);
+    elapsed_sec >= budget_sec || (poc_attempts >= 1 && elapsed_sec >= soft_cutoff)
+}
+
+#[must_use]
 pub(crate) fn should_early_stop_stagnant_llm_rounds(
     poc_attempts: usize,
     target_reached_ever: bool,
@@ -975,6 +996,12 @@ mod tests {
         assert!(!super::should_early_stop_stagnant_llm_rounds(2, true, 2, false));
         assert!(!super::should_early_stop_stagnant_llm_rounds(2, false, 1, false));
         assert!(!super::should_early_stop_stagnant_llm_rounds(2, false, 2, true));
+        assert_eq!(super::parse_task_wall_budget_sec(None), 720);
+        assert_eq!(super::parse_task_wall_budget_sec(Some("60")), 180);
+        assert_eq!(super::parse_task_wall_budget_sec(Some("9999")), 2_400);
+        assert!(!super::task_wall_budget_exhausted(640, 720, 0));
+        assert!(super::task_wall_budget_exhausted(640, 720, 1));
+        assert!(super::task_wall_budget_exhausted(720, 720, 0));
     }
     use super::*;
 

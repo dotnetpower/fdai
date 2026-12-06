@@ -289,6 +289,7 @@ struct BootstrapSessionState {
     console_url: Option<String>,
     deployment_ready: bool,
     accounts: Vec<Value>,
+    synced_from_entra: bool,
     message: String,
     runtime_platform: String,
     database_placement: String,
@@ -356,6 +357,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         console_url: None,
         deployment_ready: false,
         accounts: Vec::new(),
+        synced_from_entra: false,
         message: String::from("Select runtime (AKS or ACA) and same-region PostgreSQL placement (Managed or Self-hosted) to review an exact deployment plan."),
         runtime_platform: defaults.runtime_platform,
         database_placement: defaults.database_placement,
@@ -529,11 +531,15 @@ async fn read_setup_json(req: Request) -> Result<(HeaderMap, Map<String, Value>)
 }
 
 fn sync_accounts_with_hub_entra(s: &mut BootstrapSessionState, hub: &LifecycleHubState) {
-    let Some(sess) = hub.entra_session.read().ok().and_then(|g| g.clone()) else { return; };
+    let active = hub.entra_session.read().ok().and_then(|g| g.clone());
+    let Some(sess) = active else {
+        if s.synced_from_entra { s.accounts.clear(); s.synced_from_entra = false; }
+        return;
+    };
     let matches_user = s.accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).is_some_and(|u| u.eq_ignore_ascii_case(&sess.principal));
     if s.accounts.is_empty() || !matches_user {
-        let probed = probe_workstation_azure_accounts(Some(&sess.principal), Some(&sess.tenant_id));
-        if !probed.is_empty() { s.accounts = probed; }
+        s.accounts = probe_workstation_azure_accounts(Some(&sess.principal), Some(&sess.tenant_id));
+        s.synced_from_entra = true;
     }
 }
 
@@ -673,7 +679,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             let ctx_bg = Arc::clone(&ctx);
             let tenant_bg = req_tenant.clone();
             let handle = tokio::spawn(async move {
-                let res = run_az_login_interactive(tenant_bg.as_deref(), use_dc).await;
+                let ctx_dc = Arc::clone(&ctx_bg);
+                let res = run_az_login_interactive(tenant_bg.as_deref(), use_dc, move |dc_msg| {
+                    if let Ok(mut s) = ctx_dc.session.write() { s.message = dc_msg.clone(); s.push_log("info", "login", &dc_msg); }
+                }).await;
                 let refreshed = probe_active_azure_accounts_with_preference(None, tenant_bg.as_deref()).await;
                 if let Some(first) = refreshed.first() { sync_hub_entra_from_account(&ctx_bg.hub, first); }
                 if let Ok(mut s) = ctx_bg.session.write() {
@@ -1193,12 +1202,10 @@ async fn handle_setup_api_preflight(
     {
         return json_resp(status, &json!({"error": code}));
     }
-    let Ok(guard) = ctx.session.read() else {
-        return json_resp(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &json!({"error": "bootstrap_state_unavailable"}),
-        );
+    let Ok(mut guard) = ctx.session.write() else {
+        return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
     };
+    sync_accounts_with_hub_entra(&mut guard, &ctx.hub);
     let matrix_ok = validate_bootstrap_matrix(
         &guard.runtime_platform,
         &guard.database_placement,

@@ -1,6 +1,6 @@
 {
   "algorithm": "sha256",
-  "file_count": 4808,
+  "file_count": 4809,
   "files": {
     ".github/instructions/agent-pantheon.instructions.md": "8313db353cd6aa5c1e57bba5e259d1a48ace7da67a15646e8e3c51cf80860921",
     ".github/instructions/agent-stewardship.instructions.md": "6d34f24fe8879f3edac388d5e7fd9ab138563ca386a5c401f72d8fc3c1698624",
@@ -103,7 +103,7 @@
     "console_rs/src/domains/agents/tests.rs": "5d463bf4f418ffcc5ce300931c3dd4b0afc46191c54920c3ec0b8f2011f552a9",
     "console_rs/src/domains/changes.rs": "5f019d87144630d174275385e76c3ca5243cf95af27d764121adf5ad1ddb945f",
     "console_rs/src/domains/chat/chat_vuln_causality_context.rs": "d79ea817625e9c46406a20c89d873131d250ae83c8501e0be3eaee44a460a41a",
-    "console_rs/src/domains/chat/mod.rs": "e873034825c876f6d0d56497d385b2c86bf57a65d5753c945eb740ddd31fa59a",
+    "console_rs/src/domains/chat/mod.rs": "5c865bb1890d5e49e3739fe6ce75b172df227ba8d249ebf663ca7ccb53611b4d",
     "console_rs/src/domains/chat/part1_answerverificationmetrics.rs": "11c06469c36d003bdf8de9a8ae76e6499a7292ea43bbbabb9e8032989b0e71ac",
     "console_rs/src/domains/chat/part2_chat_stream.rs": "d5dcbb49880f199d2dac16161671c9986675704bfc4f08ee467fa348790a9808",
     "console_rs/src/domains/chat/part3_resourcefamilyspec.rs": "81b1ca112d813f8bdb9a47d15b8bc090da487f8aa35da9ef6dff62977a5fc7fc",
@@ -114,7 +114,8 @@
     "console_rs/src/domains/chat/part8_db_grounded_reply.rs": "f8b9d886e7de900e1eeb748a06744afe521e7879eb6926d3366eb446ac158c72",
     "console_rs/src/domains/chat/part9_db_pantheon_discussion.rs": "ac2bc648db8116597d2a87994e1146542a675602b878c98e3048b6c1920fa59a",
     "console_rs/src/domains/chat_autonomous_tools.rs": "adfb89a757979050fc681935668cb368c3edac3d5c68e28500078e8d30888e62",
-    "console_rs/src/domains/chat_benchmark.rs": "5b2db07066d8757fa02826d359d0afa7c57d6d4fc5acd63aa4e9ff1f6b73687d",
+    "console_rs/src/domains/chat_benchmark.rs": "8ed708de21f83864e08cc69f4d4872fa71940c9903f275e2431b8eff40c7c494",
+    "console_rs/src/domains/chat_benchmark_pool.rs": "dd77206fb98dcb18d0bb27f6fa1b3c2a16a8cd266d57f1ad6ff20642f308091a",
     "console_rs/src/domains/chat_self_knowledge.rs": "fa67a2f2f7376b38a4ffb1fd2de84832178eaab20eec0977194d7143365425d9",
     "console_rs/src/domains/chat_session_endpoints.rs": "307ed06f8d2e89c762665c380257ec62978c32aa1d768121873633234ad7ac5d",
     "console_rs/src/domains/chat_support_and_actions.rs": "7eec809eda55738af69d590b81dc726cfcd0a77ee0cb58041d0c7f21ffa1e214",
@@ -4811,7 +4812,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "3a09f9a32db59bc5d2f5784499c1c2ebb1fd599a75e24062d2adc2c6b924becd",
     "tools_rs/fdai-xtask/src/ops.rs": "789c8b4e480757a21439b045f9f2ff0bfb309e5e1049223f244ca67de7597e3b"
   },
-  "generated_at": "2026-12-06T21:52:57Z",
+  "generated_at": "2026-12-06T22:30:59Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

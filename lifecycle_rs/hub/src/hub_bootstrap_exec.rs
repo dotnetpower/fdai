@@ -588,6 +588,10 @@ pub fn probe_workstation_azure_accounts(
         let tid_match = pref_tid
             .as_deref()
             .is_some_and(|t| tid.eq_ignore_ascii_case(t));
+        // When an explicit Entra principal or tenant is active, never bind a different principal's subscription.
+        if (pref_user.is_some() || pref_tid.is_some()) && !user_match && !tid_match {
+            continue;
+        }
         let is_enabled = state.eq_ignore_ascii_case("enabled");
         let rank = match (user_match && tid_match, user_match || tid_match, is_default, is_enabled) {
             (true, _, true, true) => 0,
@@ -791,10 +795,36 @@ pub fn build_rollback_plan_payload(runtime: &str, db: &str, region: &str, editio
     })
 }
 
-pub async fn run_az_login_interactive(
+#[must_use]
+pub fn parse_device_code_prompt(line: &str) -> Option<String> {
+    let url_start = line.find("https://microsoft.com/devicelogin")?;
+    let url = line[url_start..]
+        .split_whitespace()
+        .next()
+        .unwrap_or("https://microsoft.com/devicelogin")
+        .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')'));
+    let after_code = line.split("enter the code ").nth(1)?;
+    let code = after_code
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    if (6..=16).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Some(format!("Device code sign-in: open {url} and enter code {code} to authenticate."))
+    } else {
+        None
+    }
+}
+
+pub async fn run_az_login_interactive<F>(
     tenant_id: Option<&str>,
     use_device_code: bool,
-) -> Result<String, String> {
+    mut on_device_code: F,
+) -> Result<String, String>
+where
+    F: FnMut(String) + Send,
+{
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
     let mut cmd = Command::new("az");
     cmd.arg("login");
     if use_device_code {
@@ -810,23 +840,39 @@ pub async fn run_az_login_interactive(
             cmd.args(["--tenant", t]);
         }
     }
-    cmd.args(["--only-show-errors", "-o", "none"])
+    cmd.args(["-o", "none"])
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed_to_start_az_login: {e}"))?;
-    match tokio::time::timeout(Duration::from_secs(120), child.wait_with_output()).await {
-        Ok(Ok(out)) if out.status.success() => Ok(String::from("az_login_succeeded")),
-        Ok(Ok(out)) => {
-            let err_text = redact_log_secrets(&String::from_utf8_lossy(&out.stderr));
-            Err(if err_text.trim().is_empty() {
-                String::from("az_login_failed")
-            } else {
-                err_text.lines().next().unwrap_or("az_login_failed").to_string()
-            })
+    let mut err_lines = Vec::new();
+    let stderr_opt = child.stderr.take();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    if let Some(stderr) = stderr_opt {
+        let mut reader = BufReader::new(stderr).lines();
+        loop {
+            match tokio::time::timeout_at(deadline, reader.next_line()).await {
+                Ok(Ok(Some(line))) => {
+                    if let Some(prompt) = parse_device_code_prompt(&line) {
+                        on_device_code(prompt);
+                    }
+                    if err_lines.len() < 16 {
+                        err_lines.push(redact_log_secrets(&line));
+                    }
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(_)) | Err(_) => break,
+            }
+        }
+    }
+    match tokio::time::timeout_at(deadline, child.wait()).await {
+        Ok(Ok(st)) if st.success() => Ok(String::from("az_login_succeeded")),
+        Ok(Ok(_)) => {
+            let first = err_lines.into_iter().find(|l| !l.trim().is_empty()).unwrap_or_else(|| String::from("az_login_failed"));
+            Err(first)
         }
         Ok(Err(e)) => Err(format!("az_login_wait_failed: {e}")),
         Err(_) => Err(String::from("az_login_timed_out")),
@@ -1026,6 +1072,19 @@ mod tests {
         assert_eq!(res_code.as_u16(), 200);
         assert_eq!(res_json["phase"], "idle");
         assert!(res_json["request_id"].is_null());
+
+        // Logout clears synced /setup operator state cleanly
+        let (lo_code, _) = send("POST", "/auth/entra/logout", None, None).await;
+        assert_eq!(lo_code.as_u16(), 200);
+        let (_, st_after_lo) = send("GET", "/setup/api/status", None, None).await;
+        assert!(st_after_lo["entra_session"].is_null());
+        assert!(st_after_lo["accounts"].as_array().is_some_and(Vec::is_empty));
+
+        // Device-code prompt extraction parses Azure CLI stderr cleanly
+        assert_eq!(
+            parse_device_code_prompt("To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code AB12CD34 to authenticate.").as_deref(),
+            Some("Device code sign-in: open https://microsoft.com/devicelogin and enter code AB12CD34 to authenticate.")
+        );
         srv.abort();
     }
 }
