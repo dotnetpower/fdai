@@ -16,21 +16,21 @@
           <option value="aks-scale">템플릿: AKS 노드 풀 예측 확장 (A2)</option>
           <option value="kv-revoke">템플릿: Key Vault 임시 예외 회수 (A3)</option>
         </select>
-        <button type="button" class="cs-btn cs-btn-sm" id="wfOpenInspectorBtn" data-ut-title="단계 편집기 · 메타 · 7대 안전장치" data-ut-body="우측 단계 편집기 및 7대 안전장치 정적 검증 패널을 엽니다.">단계 편집기</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="wfDryRunBtn" data-ut-title="7대 안전장치 정적 검증 · 비실행" data-ut-body="Shadow 잠금·트리거·정책 가드·자가승인 금지·ActionType·anti_scope·독립 검증 7개 항목을 결정론적으로 검증합니다. 실제 리소스 변경이나 Azure Dry-Run은 실행하지 않습니다.">7대 안전장치 정적 검증</button>
-        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="wfSaveDraftBtn" data-ut-title="Shadow 초안 저장" data-ut-body="편집 중인 워크플로를 관찰 전용(Shadow) 초안으로 PostgreSQL 감사 기록에 저장합니다 (실행 권한 부여 없음).">초안 저장 (Shadow)</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="wfOpenInspectorBtn" data-action-surface="sidebar" data-ut-title="단계 편집기 · 메타 · 7대 안전장치" data-ut-body="우측 단계 편집기 및 7대 안전장치 정적 검증 패널을 엽니다.">단계 편집기</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="wfDryRunBtn" data-action-surface="none" data-ut-title="7대 안전장치 정적 검증 · 비실행" data-ut-body="Shadow 잠금·트리거·정책 가드·자가승인 금지·조치 유형·금지 범위·독립 검증 7개 항목을 결정론적으로 검증합니다. 실제 리소스 변경이나 모의 실행은 수행하지 않습니다.">7대 안전장치 정적 검증</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="wfSaveDraftBtn" data-action-surface="modal" data-action-risk="write" data-ut-title="Shadow 초안 저장" data-ut-body="편집 중인 워크플로를 관찰 전용(Shadow) 초안으로 PostgreSQL 감사 기록에 저장합니다 (실행 권한 부여 없음).">초안 저장 (Shadow)</button>
         <details class="gov-filter-popover">
-          <summary>도구 ▾</summary>
+          <summary data-action-surface="menu">도구</summary>
           <div class="gov-filter-popover-menu">
-            <button type="button" class="cs-btn cs-btn-sm" id="wfNewDraftBtn" data-ut-title="새 Shadow 초안" data-ut-body="새 관찰 전용(Shadow) 워크플로 초안을 시작합니다.">새 초안 만들기</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="wfDeleteDraftBtn" hidden>저장된 초안 삭제</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-yaml-toggle>YAML 원문 보기</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="wfCopyYamlBtn">YAML 복사</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="wfCopyJsonBtn" aria-label="워크플로 명세 JSON 안전 복사">명세 JSON 복사</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="wfExportJsonlBtn" aria-label="워크플로 단계 카탈로그 JSONL 내보내기">단계 JSONL</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="wfChecklistBtn" aria-label="현재 워크플로 초안 검토 항목을 운영 체크리스트에 추가">초안 체크리스트 추가</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="wfPrGuideBtn" data-ut-title="검토 안내 · 조회 전용" data-ut-body="채팅에 PR 검토 절차를 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.">검토 PR 절차 안내</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context>AI 편집 보조</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfNewDraftBtn" data-action-surface="modal" data-action-risk="write" data-ut-title="새 Shadow 초안" data-ut-body="새 관찰 전용(Shadow) 워크플로 초안을 시작합니다.">새 초안 만들기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfDeleteDraftBtn" data-action-surface="modal" data-action-risk="write" hidden>저장된 초안 삭제</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-yaml-toggle data-action-surface="none">YAML 원문 보기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfCopyYamlBtn" data-action-surface="copy">YAML 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfCopyJsonBtn" data-action-surface="copy" aria-label="워크플로 명세 JSON 안전 복사">명세 JSON 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfExportJsonlBtn" data-action-surface="download" aria-label="워크플로 단계 카탈로그 JSONL 내보내기">단계 JSONL</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfChecklistBtn" data-action-surface="none" aria-label="현재 워크플로 초안 검토 항목을 운영 체크리스트에 추가">초안 체크리스트 추가</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfPrGuideBtn" data-action-surface="chat" data-ut-title="검토 안내 · 조회 전용" data-ut-body="채팅에 PR 검토 절차를 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.">검토 PR 절차 안내</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat">AI 편집 보조</button>
           </div>
         </details>
       </div>
@@ -39,7 +39,13 @@
     <div data-yaml-preview hidden id="wfYamlPreview" style="padding:12px 16px;border-bottom:1px solid var(--cs-hairline);background:var(--cs-bg);font-family:var(--cs-font-mono);font-size:12px;white-space:pre;overflow-x:auto">name: draft-pg-pool-advisory
 default_mode: shadow</div>
     <div class="graph-grid">
-      <aside class="graph-tree" aria-label="단계 추가 및 워크플로 순서">
+      <aside class="graph-tree" id="wfStepGraphTree" aria-label="단계 추가 및 워크플로 순서">
+        <div class="gov-tree-search-wrap">
+          <div class="search-wrap" style="width:100%">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" id="wfStepSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="워크플로 단계 검색..." aria-label="워크플로 단계 빠른 검색">
+          </div>
+        </div>
         <div class="tree-group-lbl">단계 추가</div>
         <div class="wf-add-palette">
           <button type="button" class="cs-btn cs-btn-sm" data-wf-add-kind="gate">+ Forseti 가드</button>
@@ -67,9 +73,9 @@ default_mode: shadow</div>
           </div>
           <div class="cs-canvas-hud cs-canvas-hud--br">
             <div class="cs-canvas-zoom-hud">
-              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="out" aria-label="워크플로 캔버스 축소">−</button>
-              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="reset" aria-label="워크플로 캔버스 화면 맞춤">맞춤</button>
-              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="in" aria-label="워크플로 캔버스 확대">+</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="out" data-action-surface="none" aria-label="워크플로 캔버스 축소">−</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="reset" data-action-surface="none" aria-label="워크플로 캔버스 화면 맞춤">맞춤</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="in" data-action-surface="none" aria-label="워크플로 캔버스 확대">+</button>
             </div>
           </div>
         </div>
@@ -94,7 +100,7 @@ default_mode: shadow</div>
               <label class="wf-field"><span class="wf-field-lbl">최소 정확도</span><input type="number" class="cs-input" id="wfMetaAccuracyInput" min="0.90" max="1.00" step="0.01" maxlength="8" value="0.98" aria-label="최소 정확도"></label>
             </div>
             <label class="wf-field"><span class="wf-field-lbl">설명</span><input type="text" class="cs-input" id="wfMetaDescInput" maxlength="200" value="" aria-label="워크플로 설명"></label>
-            <label class="wf-field"><span class="wf-field-lbl">중지 조건 · 금지 범위 (anti_scope)</span><textarea class="cs-input" id="wfMetaAntiScopeInput" rows="2" style="height:auto;padding:6px 8px" aria-label="중지 조건 및 금지 범위"></textarea></label>
+            <label class="wf-field"><span class="wf-field-lbl">중지 조건 · 금지 범위</span><textarea class="cs-input" id="wfMetaAntiScopeInput" rows="2" style="height:auto;padding:6px 8px" aria-label="중지 조건 및 금지 범위"></textarea></label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
               <label class="wf-field"><span class="wf-field-lbl">최소 Shadow (일)</span><input type="number" class="cs-input" id="wfMetaShadowDaysInput" min="14" max="365" maxlength="4" value="21" aria-label="최소 모의 실행 일수"></label>
               <label class="wf-field"><span class="wf-field-lbl">최소 표본 (건)</span><input type="number" class="cs-input" id="wfMetaMinSamplesInput" min="20" max="1000" maxlength="6" value="40" aria-label="최소 표본 건수"></label>
@@ -107,11 +113,11 @@ default_mode: shadow</div>
         </div>
         <div class="insp-card">
           <div class="insp-title">연관 이동 · 공유</div>
-          <a class="insp-action-item" href="/governance/promotion-gates"><span>자동화 적용 심사 열기</span><span>→</span></a>
-          <a class="insp-action-item" href="/operations/hil-queue"><span>승인 대기열 확인</span><span>→</span></a>
-          <a class="insp-action-item" href="/evidence/audit"><span>운영 이력 증적 보기</span><span>→</span></a>
-          <button type="button" class="insp-action-item" data-gov-copy-deeplink><span>현재 워크플로 링크 복사</span><span>↗</span></button>
-          <button type="button" class="insp-action-item" data-open-chat-context><span>이 단계 AI 채팅에 묻기</span><span>→</span></button>
+          <a class="insp-action-item" href="/governance/promotion-gates" data-action-surface="navigate"><span>자동화 적용 심사 열기</span></a>
+          <a class="insp-action-item" href="/operations/hil-queue" data-action-surface="navigate"><span>승인 대기열 확인</span></a>
+          <a class="insp-action-item" href="/evidence/audit" data-action-surface="navigate"><span>운영 이력 증적 보기</span></a>
+          <button type="button" class="insp-action-item" data-gov-copy-deeplink data-action-surface="copy"><span>현재 워크플로 링크 복사</span></button>
+          <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 단계 AI 채팅에 묻기</span></button>
         </div>
       </aside>
     </div>

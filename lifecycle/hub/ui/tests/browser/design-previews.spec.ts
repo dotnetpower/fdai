@@ -215,7 +215,7 @@ test("release Edition: six operating areas stay interactive and sample-only", as
   await builder.locator("summary").first().click();
   await expect(builder).toHaveAttribute("open", "");
   await page.getByRole("button", { name: /Full Enterprise/ }).click();
-  await expect(page.getByText("60개 · 운영 화면 기준")).toBeVisible();
+  await expect(page.getByText("65개 · 운영 화면 기준")).toBeVisible();
   await page.getByRole("checkbox", { name: "Isolated executor" }).uncheck();
   await expect(page.getByText("4개 · 미선택 4개")).toBeVisible();
   await page.getByText("대표 메뉴 선택 보기").click();

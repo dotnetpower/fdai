@@ -149,8 +149,8 @@
           if (st.userPinnedArchive && st.archiveAnchorMs) {
             tip.textContent = `마지막 기록 구간(${formatClockHms(st.archiveAnchorMs)} 기준 · ${st.archiveRecordCount.toLocaleString()}건) 고정 보기 · 우측 [실시간 NOW 복귀 ▶]로 실시간 흐름 재개`;
           } else if (st.dbPoints.length > 0 || st.pulsePoints.length > 0) {
-            const pulseNote = st.pulsePoints.length > 0 ? ` · 실시간 SSE 핑 ${st.pulsePoints.length}건` : "";
-            tip.textContent = `WebGL 실시간 관제 흐름 · ${winKo} 실측 이벤트 ${st.dbPoints.length.toLocaleString()}건${pulseNote} · Ctrl+스크롤로 초·0.1초 단위 세분화 확대 · 점 클릭 시 상세 근거 열림`;
+            const pulseNote = st.pulsePoints.length > 0 ? ` · 실시간 연결 신호 ${st.pulsePoints.length}건` : "";
+            tip.textContent = `실시간 관제 흐름 · ${winKo} 실측 이벤트 ${st.dbPoints.length.toLocaleString()}건${pulseNote} · Ctrl+스크롤로 초·0.1초 단위 세분화 확대 · 점 클릭 시 상세 근거 열림`;
           } else {
             tip.textContent = st.emptyReason || `최근 ${winKo} 신규 이벤트가 없어 실시간 감시를 유지 중입니다.`;
           }
@@ -718,10 +718,10 @@
             severity_band: 0,
             recorded_at: isoAt,
             recorded_epoch_ms: ep,
-            actor: "실시간 SSE 관제",
+            actor: "실시간 관제",
             action_kind: "sse.live_pulse",
-            target: hasTick ? `SSE 틱 #${tickNum}` : "실시간 관제 핑",
-            resource_name: "실시간 관제 핑 (실측 SSE)",
+            target: hasTick ? `실시간 신호 #${tickNum}` : "실시간 연결 신호",
+            resource_name: "실시간 연결 상태 확인",
             resource_type: "telemetry.stream",
             reason: `${seqTxt} · ${deltaTxt}`,
             mode: "shadow",
@@ -730,11 +730,11 @@
             deep_link_item: payload.audit_latest_seq != null ? `audit:${payload.audit_latest_seq}` : pulseId,
           };
           const ev = buildScatterEventView(rawObj, "auto");
-          ev.title = "실시간 관제 핑 (실측 SSE)";
-          ev.resDisplay = hasTick ? `실시간 관제 핑 (실측 SSE · 틱 #${tickNum})` : "실시간 관제 핑 (실측 SSE)";
-          ev.actionLine = "실시간 관제 핑 (실측 SSE)";
+          ev.title = "실시간 연결 상태 확인";
+          ev.resDisplay = hasTick ? `실시간 연결 상태 확인 (#${tickNum})` : "실시간 연결 상태 확인";
+          ev.actionLine = "실시간 연결 상태 확인";
           ev.causeLine = `${seqTxt} · ${deltaTxt}`;
-          ev.drawerBody = `실제 SSE(/api/v4/live/pulse) 실측 하트비트 수신 기록입니다. ${seqTxt}, ${deltaTxt}.`;
+          ev.drawerBody = `실시간 관제 스트림에서 수신한 정상 연결 신호 기록입니다. ${seqTxt}, ${deltaTxt}.`;
 
           st.pulsePoints.push({
             raw: rawObj,

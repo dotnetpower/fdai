@@ -295,7 +295,10 @@ impl CausalGraph {
                         inhibited_edges += 1;
                     }
                     UnlessVerdict::Unknown => {
+                        // Fail-Closed: unobserved controls NEVER suppress causal propagation!
                         uncertain_edges += 1;
+                        let parent_v = vals.get(&e.from).copied().unwrap_or(0.0);
+                        sum += e.weight * parent_v;
                     }
                 }
             }
@@ -338,7 +341,9 @@ impl CausalGraph {
             let obs_v = observed.get(node).copied().unwrap_or(0.0);
             let mut structural = self.intercepts.get(node).copied().unwrap_or(0.0);
             for e in self.edges.iter().filter(|e| &e.to == node) {
-                if evaluate_unless_inhibition(e, active_inhibitors) == UnlessVerdict::Allow {
+                // Fail-Closed consistency with `do_intervention`: both `Allow` and `Unknown` propagate;
+                // ONLY proven `UnlessVerdict::Inhibit` blocks the structural edge.
+                if evaluate_unless_inhibition(e, active_inhibitors) != UnlessVerdict::Inhibit {
                     let pv = observed.get(&e.from).copied().unwrap_or(0.0);
                     structural += e.weight * pv;
                 }
@@ -367,6 +372,182 @@ impl CausalGraph {
             abducted_exogenous: abducted,
             severed_incoming_edges: inter.severed_incoming_edges,
             uncertain_edges: inter.uncertain_edges,
+        })
+    }
+
+    /// Simultaneous multi-target Pearl Rung-3 Abduction-Action-Prediction (`do(S = val_s)` for all
+    /// `(s, val_s)` in `interventions`): severs all incoming edges to every intervened node in `S`
+    /// simultaneously, preserves Fail-Closed `UnlessVerdict::Unknown` propagation, and computes the
+    /// exact joint counterfactual outcome and joint Individual Treatment Effect (ITE).
+    pub fn evaluate_joint_counterfactual(
+        &self,
+        observed: &BTreeMap<String, f64>,
+        interventions: &BTreeMap<String, f64>,
+        outcome: &str,
+        active_inhibitors: &BTreeMap<String, Option<bool>>,
+    ) -> Result<CounterfactualReceipt, &'static str> {
+        if interventions.is_empty() {
+            return Err("joint counterfactual requires at least one intervention");
+        }
+        if interventions.values().any(|v| !v.is_finite())
+            || observed.values().any(|v| !v.is_finite())
+        {
+            return Err("non-finite observed or intervention value rejected");
+        }
+        if !self.nodes.contains(outcome) {
+            return Err("outcome node not present in causal graph");
+        }
+        for target in interventions.keys() {
+            if !self.nodes.contains(target) {
+                return Err("target node not present in causal graph");
+            }
+        }
+        let order = self.topological_order()?;
+        let mut abducted: BTreeMap<String, f64> = BTreeMap::new();
+        for node in &order {
+            let obs_v = observed.get(node).copied().unwrap_or(0.0);
+            let mut structural = self.intercepts.get(node).copied().unwrap_or(0.0);
+            for e in self.edges.iter().filter(|e| &e.to == node) {
+                if evaluate_unless_inhibition(e, active_inhibitors) != UnlessVerdict::Inhibit {
+                    let pv = observed.get(&e.from).copied().unwrap_or(0.0);
+                    structural += e.weight * pv;
+                }
+            }
+            abducted.insert(node.clone(), obs_v - structural);
+        }
+        let mut mutilated = Self {
+            nodes: self.nodes.clone(),
+            edges: Vec::with_capacity(self.edges.len()),
+            intercepts: self.intercepts.clone(),
+        };
+        let mut severed = 0_usize;
+        for e in &self.edges {
+            if interventions.contains_key(&e.to) {
+                severed += 1;
+            } else {
+                mutilated.edges.push(e.clone());
+            }
+        }
+        let m_order = mutilated.topological_order()?;
+        let mut vals: BTreeMap<String, f64> = BTreeMap::new();
+        let mut uncertain_edges = 0_usize;
+        for node in m_order {
+            if let Some(&do_v) = interventions.get(&node) {
+                vals.insert(node, do_v);
+                continue;
+            }
+            let base = mutilated.intercepts.get(&node).copied().unwrap_or(0.0)
+                + abducted.get(&node).copied().unwrap_or(0.0);
+            let mut sum = base;
+            for e in mutilated.edges.iter().filter(|e| e.to == node) {
+                match evaluate_unless_inhibition(e, active_inhibitors) {
+                    UnlessVerdict::Allow => {
+                        sum += e.weight * vals.get(&e.from).copied().unwrap_or(0.0);
+                    }
+                    UnlessVerdict::Inhibit => {}
+                    UnlessVerdict::Unknown => {
+                        uncertain_edges += 1;
+                        sum += e.weight * vals.get(&e.from).copied().unwrap_or(0.0);
+                    }
+                }
+            }
+            if !sum.is_finite() {
+                return Err("numeric overflow during joint counterfactual propagation");
+            }
+            vals.insert(node, sum);
+        }
+        let factual_outcome = observed.get(outcome).copied().unwrap_or(0.0);
+        let cf_outcome = vals.get(outcome).copied().unwrap_or(factual_outcome);
+        let label = interventions.keys().cloned().collect::<Vec<_>>().join("+");
+        Ok(CounterfactualReceipt {
+            treatment: label,
+            outcome: outcome.to_string(),
+            factual_outcome,
+            counterfactual_outcome: cf_outcome,
+            individual_treatment_effect: cf_outcome - factual_outcome,
+            abducted_exogenous: abducted,
+            severed_incoming_edges: severed,
+            uncertain_edges,
+        })
+    }
+
+    /// Pearl Rung-3 Abduction-Action-Prediction for defensive control activation
+    /// (`do(inhibitor = Some(true))` for every key in `activate_inhibitors`):
+    /// abducts exogenous noise `U` under `current_inhibitors` (Fail-Closed on `Unknown`),
+    /// activates the specified defensive inhibitors, and propagates forward to compute exact
+    /// counterfactual risk reduction from enabling controls (e.g., WAF / NetworkPolicy).
+    pub fn evaluate_control_activation_counterfactual(
+        &self,
+        observed: &BTreeMap<String, f64>,
+        activate_inhibitors: &[String],
+        outcome: &str,
+        current_inhibitors: &BTreeMap<String, Option<bool>>,
+    ) -> Result<CounterfactualReceipt, &'static str> {
+        if activate_inhibitors.is_empty() {
+            return Err("control activation counterfactual requires at least one inhibitor");
+        }
+        if observed.values().any(|v| !v.is_finite()) {
+            return Err("non-finite observed value rejected");
+        }
+        if !self.nodes.contains(outcome) {
+            return Err("outcome node not present in causal graph");
+        }
+        let order = self.topological_order()?;
+        let mut abducted: BTreeMap<String, f64> = BTreeMap::new();
+        for node in &order {
+            let obs_v = observed.get(node).copied().unwrap_or(0.0);
+            let mut predicted = self.intercepts.get(node).copied().unwrap_or(0.0);
+            for e in self.edges.iter().filter(|e| e.to == *node) {
+                if !matches!(
+                    evaluate_unless_inhibition(e, current_inhibitors),
+                    UnlessVerdict::Inhibit
+                ) {
+                    predicted += e.weight * observed.get(&e.from).copied().unwrap_or(0.0);
+                }
+            }
+            abducted.insert(node.clone(), obs_v - predicted);
+        }
+        let mut intervened_inhibitors = current_inhibitors.clone();
+        for inh in activate_inhibitors {
+            intervened_inhibitors.insert(inh.clone(), Some(true));
+        }
+        let mut vals: BTreeMap<String, f64> = BTreeMap::new();
+        let mut inhibited_edges = 0_usize;
+        let mut uncertain_edges = 0_usize;
+        for node in &order {
+            let base = self.intercepts.get(node).copied().unwrap_or(0.0)
+                + abducted.get(node).copied().unwrap_or(0.0);
+            let mut sum = base;
+            for e in self.edges.iter().filter(|e| e.to == *node) {
+                match evaluate_unless_inhibition(e, &intervened_inhibitors) {
+                    UnlessVerdict::Allow => {
+                        sum += e.weight * vals.get(&e.from).copied().unwrap_or(0.0);
+                    }
+                    UnlessVerdict::Inhibit => {
+                        inhibited_edges += 1;
+                    }
+                    UnlessVerdict::Unknown => {
+                        uncertain_edges += 1;
+                        sum += e.weight * vals.get(&e.from).copied().unwrap_or(0.0);
+                    }
+                }
+            }
+            if !sum.is_finite() {
+                return Err("numeric overflow during control activation counterfactual");
+            }
+            vals.insert(node.clone(), sum);
+        }
+        let factual_outcome = observed.get(outcome).copied().unwrap_or(0.0);
+        let cf_outcome = vals.get(outcome).copied().unwrap_or(factual_outcome);
+        Ok(CounterfactualReceipt {
+            treatment: format!("enable({})", activate_inhibitors.join("+")),
+            outcome: outcome.to_string(),
+            factual_outcome,
+            counterfactual_outcome: cf_outcome,
+            individual_treatment_effect: cf_outcome - factual_outcome,
+            abducted_exogenous: abducted,
+            severed_incoming_edges: inhibited_edges,
+            uncertain_edges,
         })
     }
 }
@@ -695,7 +876,14 @@ pub fn simulate_time_unrolled_feedback(
                         acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
                     }
                     UnlessVerdict::Inhibit => step_inhibited += 1,
-                    UnlessVerdict::Unknown => step_uncertain += 1,
+                    UnlessVerdict::Unknown => {
+                        // Fail-Closed: unobserved guard never suppresses causal propagation.
+                        step_uncertain += 1;
+                        let lag = e.lag_steps.clamp(1, 8);
+                        let src_idx = history.len().saturating_sub(lag);
+                        let pv = history[src_idx].get(&e.from).copied().unwrap_or(0.0);
+                        acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
+                    }
                 }
             }
             if !has_incoming {

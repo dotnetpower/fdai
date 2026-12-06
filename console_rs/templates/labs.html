@@ -49,8 +49,8 @@
             </div>
             <div class="page-head-actions">
               <span class="cs-badge tone-neutral" id="slLiveStatusBadge" data-ut-title="실험실 실시간 측정 상태" data-ut-body="실측 관측 원장 응답에 따라 연결 상태 또는 미측정을 정직하게 표시합니다 (0 대체 금지)." data-ut-tone="neutral"><span class="cs-dot"></span>실측 상태 점검 중...</span>
-              <button type="button" class="cs-btn cs-btn-sm" id="slLabsRefreshBtn" data-ut-title="실험실 데이터 다시 불러오기" data-ut-body="현재 열린 실험 화면의 최신 실측 기록을 다시 불러옵니다." data-ut-tone="auto">새로고침 ↻</button>
-              <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context>이 화면 질문하기</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="slLabsRefreshBtn" data-action-surface="none" data-ut-title="실험실 데이터 다시 불러오기" data-ut-body="현재 열린 실험 화면의 최신 실측 기록을 다시 불러옵니다." data-ut-tone="auto">새로고침 ↻</button>
+              <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
             </div>
           </header>
           <p class="sl-form-hint" role="note">운영 리소스 무영향 · 샌드박스 전용. Live는 기록 조회만, Sample 모의훈련은 브라우저 화면 변경만 수행합니다.</p>
@@ -65,8 +65,8 @@
             <span id="slLivePulseText">실시간 관측 연결 중 · KST 동기화 대기</span>
             <time class="cell-mono cell-muted sl-probe-reltime" id="slLastProbeTime" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">최종 프로브 대기</time>
             <span class="cell-mono cell-muted" id="slLivePulseMeta" style="margin-left:auto;font-size:12px">lab-sandbox · 운영 변이 0건</span>
-            <button type="button" class="cs-btn cs-btn-sm" id="slLiveProbeRetryBtn" hidden>다시 시도</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="slLiveSyncNowBtn" hidden>지금 동기화</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="slLiveProbeRetryBtn" data-action-surface="none" hidden>다시 시도</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="slLiveSyncNowBtn" data-action-surface="none" hidden>지금 동기화</button>
           </div>
 
           <div class="sl-error-banner" id="slApiErrorBanner" role="alert" hidden>
@@ -75,8 +75,8 @@
               <span id="slApiErrorDesc">로컬 관측 저장소 연결을 확인한 뒤 다시 시도하거나, Sample 모드에서 예시 데이터를 체험할 수 있습니다.</span>
             </div>
             <div class="toolbar-inline">
-              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slApiRetryBtn">다시 시도</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="slApiSampleBtn">Sample 모드로 체험</button>
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slApiRetryBtn" data-action-surface="none">다시 시도</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="slApiSampleBtn" data-action-surface="none">Sample 모드로 체험</button>
             </div>
           </div>
 
@@ -143,8 +143,8 @@
         <p id="fdaiDrawerBody" class="drawer-desc"></p>
       </div>
       <div class="drawer-foot">
-        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat">이 항목 채팅으로 질문</button>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat" data-action-surface="chat">이 항목 채팅으로 질문</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-action-surface="none" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>

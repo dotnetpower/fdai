@@ -87,16 +87,19 @@ pub fn asset_text(rel_asset_path: &str, embedded: &'static str) -> Cow<'static, 
     let Ok(canonical_root) = fs::canonicalize(&assets_root) else {
         return Cow::Borrowed(embedded);
     };
-    let candidate = assets_root.join(clean_rel);
+    let candidate = assets_root.join(&clean_rel);
     let Ok(canonical_file) = fs::canonicalize(&candidate) else {
         return Cow::Borrowed(embedded);
     };
     if !canonical_file.starts_with(&canonical_root) {
         return Cow::Borrowed(embedded);
     }
-    match fs::read_to_string(canonical_file) {
+    match assemble_from_dir(&assets_root, &clean_rel.to_string_lossy(), MAX_INCLUDE_DEPTH) {
         Ok(text) => Cow::Owned(text),
-        Err(_) => Cow::Borrowed(embedded),
+        Err(_) => match fs::read_to_string(canonical_file) {
+            Ok(text) => Cow::Owned(text),
+            Err(_) => Cow::Borrowed(embedded),
+        },
     }
 }
 
@@ -294,6 +297,56 @@ mod tests {
         match domain_html("components_v2") {
             Cow::Borrowed(html) => assert_eq!(html, v2),
             Cow::Owned(html) => assert_eq!(html, v2),
+        }
+    }
+
+    #[test]
+    fn embedded_js_assets_match_manifest_assembly() {
+        let assets_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let pairs: [(&str, &str); 5] = [
+            ("js/fdai-console-shell.js", crate::assets::SHARED_SHELL_JS),
+            ("js/fdai-console-live.js", crate::assets::LIVE_CLIENT_JS),
+            ("js/fdai-console-i18n-catalog.js", crate::assets::I18N_CATALOG_JS),
+            ("js/fdai-console-i18n.js", crate::assets::I18N_JS),
+            ("js/fdai-chat-engine.js", crate::assets::CHAT_ENGINE_JS),
+        ];
+        for (rel, embedded) in pairs {
+            let expanded = assemble_from_dir(&assets_root, rel, MAX_INCLUDE_DEPTH)
+                .expect("JS manifest expansion should succeed");
+            // Strip the single leading manifest comment line from expanded before comparing.
+            let body = expanded
+                .split_once('\n')
+                .map_or(expanded.as_str(), |(_, rest)| rest);
+            assert_eq!(body.len(), embedded.len(), "byte length mismatch for {rel}");
+            assert_eq!(body, embedded, "assembled content mismatch for {rel}");
+        }
+    }
+
+    #[test]
+    fn all_ten_embedded_templates_have_balanced_script_tags_and_no_unresolved_include_directives() {
+        for domain in [
+            "overview",
+            "operations",
+            "agents",
+            "governance",
+            "evidence",
+            "settings",
+            "labs",
+            "chat",
+            "components",
+            "components_v2",
+        ] {
+            let html = embedded_domain_html(domain);
+            assert!(
+                !html.contains("<!-- @include:") && !html.contains("/* @include:"),
+                "unresolved @include directive in assembled template {domain}"
+            );
+            let open_scripts = html.matches("<script").count();
+            let close_scripts = html.matches("</script>").count();
+            assert_eq!(
+                open_scripts, close_scripts,
+                "unbalanced <script> tags in {domain}: open={open_scripts}, close={close_scripts}"
+            );
         }
     }
 }

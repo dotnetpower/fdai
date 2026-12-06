@@ -12,6 +12,8 @@ async function localSource(page: Page, options: {
     const path = new URL(request.url()).pathname;
     if (request.method() !== "GET") writes.push(path);
     if (path === "/auth/config") return route.fulfill({ json: { profile: "local-development" } });
+    // The sidebar reads content-free Hub readiness on every screen; it is not a catalog read.
+    if (path === "/v1/setup/status") return route.fulfill({ status: 404, json: { error: "not_found" } });
     if (path.startsWith("/v1/")) reads.push(path);
     if (path === "/v1/release-hub/connection") return route.fulfill(options.settingsFail
       ? { status: 503, json: { error: "release_hub_settings_unavailable" } }
@@ -55,7 +57,7 @@ for (const path of ["/updates", "/available-releases"]) {
       await expect.poll(() => reads.filter(path => path === "/v1/release-hub/catalog").length).toBe(2);
       expect(writes).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.getByRole("button", { name: "Switch workspace language" }).click();
+      await page.getByRole("button", { name: "한국어", exact: true }).click();
       await expect(page.getByText("신뢰된 카탈로그가 구성되지 않았습니다", { exact: true })).toBeVisible();
       await expect(
         page.getByRole("heading", {

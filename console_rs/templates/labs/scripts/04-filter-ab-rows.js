@@ -126,19 +126,6 @@
       );
     });
 
-    document.getElementById("slAbScratchpadBtn")?.addEventListener("click", (ev) => {
-      const titleTxt = document.getElementById("slAbTitle")?.textContent?.trim() || "참조 정보 비교";
-      const badgeTxt = document.getElementById("slAbBadge")?.textContent?.trim() || "미측정";
-      const accTxt = document.getElementById("slAbKpiAcc")?.textContent?.trim() || "미측정";
-      const tokTxt = document.getElementById("slAbKpiTok")?.textContent?.trim() || "미측정";
-      const missTxt = document.getElementById("slAbKpiMiss")?.textContent?.trim() || "미측정";
-      labAppendScratchpadSnapshot(
-        `참조 정보 비교 · ${titleTxt}`,
-        `판정: ${badgeTxt} | 정확도: ${accTxt} | 토큰: ${tokTxt} | 누락: ${missTxt}`,
-        ev.currentTarget
-      );
-    });
-
     let activeAbRunsMap = {};
     let activeAbRunId = null;
 
@@ -1107,6 +1094,30 @@
       if (wasSelected || window.innerWidth < 1100) openAbDetailDrawer(rid, tr);
     });
 
+    document.getElementById("slTwinAskChatBtn")?.addEventListener("click", () => {
+      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
+        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
+        return;
+      }
+      const d = activeTwinPrKey ? activeTwinPrMap[activeTwinPrKey] : null;
+      const title = d ? (d.displayRef || d.reviewKey || activeTwinPrKey) : (document.getElementById("slTwinRawKey")?.textContent?.trim() || "사전 검증 리뷰");
+      const verdict = document.getElementById("slTwinKvVerdict")?.textContent?.trim() || "미측정";
+      const fresh = document.getElementById("slTwinFresh")?.textContent?.trim() || "미측정";
+      const withheld = document.getElementById("slTwinWithheld")?.textContent?.trim() || "-";
+      const rec = document.getElementById("slTwinRecommendation")?.textContent?.trim() || "";
+      const prompt = `[실험실 · 변경 영향 시뮬레이션] '${title}' [판정: ${verdict} · 신선도: ${fresh} · 보류 근거: ${withheld}] · ${rec} 실측 원장 근거와 정책 규칙 위반 여부를 분석해 줘. (운영 변이 없음 · 읽기 전용)`;
+      window.fdaiOpenChatWithPrompt(prompt, {
+        autoSend: true,
+        focusContext: {
+          source_domain: "labs",
+          source_panel: "assurance-twin",
+          entity_id: activeTwinPrKey || "",
+          display_title: title,
+          raw_reason: verdict
+        }
+      });
+    });
+
     document.getElementById("slTwinOpenDrawerBtn")?.addEventListener("click", (ev) => {
       openTwinDetailDrawer(activeTwinPrKey, ev.currentTarget);
     });
@@ -1245,17 +1256,6 @@
       labToggleFocusMode(ev.currentTarget);
     });
 
-    document.getElementById("slLabsScratchpadBtn")?.addEventListener("click", (ev) => {
-      const statusTxt = document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정";
-      const resTxt = document.getElementById("slIsoResCount")?.textContent?.trim() || "미측정";
-      const batchTxt = document.getElementById("slIsoBatchCount")?.textContent?.trim() || "미측정";
-      labAppendScratchpadSnapshot(
-        "실험실 개요 상태 스냅샷",
-        `모드: ${isLabLiveMode() ? "Live" : "Sample"} | 상태: ${statusTxt} | 관측 리소스: ${resTxt} | 전환 배치: ${batchTxt} | 운영 변이 0건`,
-        ev.currentTarget
-      );
-    });
-
     document.getElementById("slLabsCopyMdBtn")?.addEventListener("click", (ev) => {
       const cards = Array.from(document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]"));
       const lines = [
@@ -1294,8 +1294,27 @@
 
     document.getElementById("slLabsBriefingBtn")?.addEventListener("click", () => {
       const statusTxt = document.getElementById("slLauncherCountBadge")?.textContent?.trim() || "미측정";
-      updateLabChatContext("실험실 개요", "전체 격리 실험실 브리핑", `${statusTxt} · lab-sandbox · 운영 변이 0건`);
+      const resCnt = document.getElementById("slIsoResCount")?.textContent?.trim() || "미측정";
+      const batchCnt = document.getElementById("slIsoBatchCount")?.textContent?.trim() || "미측정";
+      const ruleCnt = document.getElementById("slIsoRuleCount")?.textContent?.trim() || "미측정";
+      const summary = `${statusTxt} · 관측 리소스 ${resCnt} · 전환 배치 ${batchCnt} · 등록 정책 규칙 ${ruleCnt} · lab-sandbox · 운영 변이 0건`;
+      updateLabChatContext("실험실 개요", "전체 격리 실험실 브리핑", summary);
       labPushActivity("labs-briefing", statusTxt, "labs");
+      if (typeof window.fdaiOpenChatWithPrompt === "function") {
+        window.fdaiOpenChatWithPrompt(
+          `[실험실 개요 · 운영 브리핑] 현재 격리 실험실 상태(${summary})를 요약하고 우선 확인해야 할 모듈과 권장 조치를 브리핑해 줘. (운영 변이 없음 · 읽기 전용)`,
+          {
+            autoSend: true,
+            focusContext: {
+              source_domain: "labs",
+              source_panel: "labs",
+              entity_id: "labs-overview",
+              display_title: "전체 격리 실험실 브리핑",
+              raw_reason: statusTxt
+            }
+          }
+        );
+      }
     });
 
     document.getElementById("slLabsChecklistBtn")?.addEventListener("click", (ev) => {
@@ -1306,10 +1325,6 @@
         ev.currentTarget,
         "labs"
       );
-    });
-
-    document.getElementById("slLabsSaveViewBtn")?.addEventListener("click", (ev) => {
-      labSaveCurrentView(ev.currentTarget);
     });
 
     document.getElementById("slLabsCopySummaryJsonBtn")?.addEventListener("click", (ev) => {

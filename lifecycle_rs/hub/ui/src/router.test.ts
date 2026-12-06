@@ -20,6 +20,7 @@ describe("parseRoute", () => {
   test("read-only inventory and operator command/audit routes resolve cleanly", () => {
     expect(parseRoute("/available-releases")).toEqual({ kind: "releases" });
     expect(parseRoute("/configuration-packages")).toEqual({ kind: "configurations" });
+    expect(parseRoute("/configurations")).toEqual({ kind: "configurations" });
     expect(parseRoute("/catalog")).toEqual({ kind: "catalog" });
     expect(parseRoute(confirmationsPath())).toEqual({ kind: "confirmations" });
     expect(parseRoute(bundleImportPath())).toEqual({ kind: "bundle-import" });

@@ -6,9 +6,8 @@
                     <p class="card-desc">헌법 불변식은 잠금 보호되며, 일반 한도는 자동 저장되고 고영향 정책 변경 시 인라인 위험 확인 후 저장됩니다.</p>
                   </div>
                   <div class="toolbar-inline">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slRuntimeCopyMdBtn" aria-label="운영 정책 마크다운 요약 복사">정책 요약 복사</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slRuntimeScratchpadBtn" aria-label="운영 정책 요약을 메모장에 추가">메모장에 스냅샷 추가</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slRuntimeAddChecklistBtn" aria-label="안전 정책 검토 항목 체크리스트 추가">정책 검토 체크리스트 추가</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slRuntimeCopyMdBtn" data-action-surface="copy" aria-label="운영 정책 마크다운 요약 복사">정책 요약 복사</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slRuntimeAddChecklistBtn" data-action-surface="none" aria-label="안전 정책 검토 항목 체크리스트 추가">정책 검토 체크리스트 추가</button>
                     <span class="sl-scope-meta" id="slRuntimeAutoSaveState" data-sl-autosave-status aria-live="polite">일반 항목 자동 저장</span>
                     <span class="cs-badge tone-human" id="slRuntimeRevBadge"><span class="cs-dot"></span>rev #42 · 정책 우회 0건</span>
                   </div>
@@ -72,7 +71,7 @@
                     <summary><span>고급 · 리소스 가용성 탐지 정책 (JSON)</span><span class="disc-meta" id="slJsonStatus">JSON 구문 유효 · 정적 안전 규칙 검증 통과</span></summary>
                     <div class="disc-body" style="display:grid;gap:8px;padding-top:10px">
                       <div class="toolbar-inline" style="justify-content:flex-end">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slFormatJsonBtn">JSON 정렬</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slFormatJsonBtn" data-action-surface="none">JSON 정렬</button>
                       </div>
                       <textarea class="sl-textarea" id="slRuntimeJson" aria-label="리소스 가용성 탐지 정책 JSON" aria-describedby="slJsonStatus" data-sl-control data-initial-value='{"enabled": true, "window_sec": 120, "max_blast_radius": 3}'>{"enabled": true, "window_sec": 120, "max_blast_radius": 3}</textarea>
                       <div id="slRuntimeJsonPreview" aria-label="정책 JSON 읽기 전용 미리보기"></div>
@@ -99,8 +98,8 @@
                     <span class="sl-readonly-pill" data-sl-readonly-pill hidden>읽기 전용 모드 · 저장 비활성화됨</span>
                   </div>
                   <div class="toolbar-inline">
-                    <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>정책 리비전 저장 요청</button>
+                    <button type="button" class="cs-btn cs-btn-sm" data-sl-reset data-action-surface="none">변경 취소</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save data-action-risk="write">정책 리비전 저장 요청</button>
                   </div>
                 </div>
               </div>

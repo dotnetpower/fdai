@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: component_packaged_in_image
+version: 1.0.0
+from_type: SoftwareComponent
+to_type: ContainerImage
+cardinality: many_to_many
+description: Software component packaged into an immutable container image layer.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:component_packaged_in_image@1.0.0
+  content_hash: sha256:9034bf758a28e5d5760915d7f8b2c738591be2408240ad84774b390d5b35e202
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+semantic_traits:
+- supply_chain
+forward_role: component_packaged_in_image
+reverse_role: inverse_component_packaged_in_image

@@ -1,11 +1,17 @@
 locals {
   deployments = {
     for deployment in var.deployments : deployment.name => merge(deployment, {
-      model_format = {
-        Anthropic = "Anthropic"
-        Cohere    = "Cohere"
-        MistralAI = "Mistral AI"
-      }[deployment.publisher]
+      model_format = lookup({
+        Anthropic    = "Anthropic"
+        Cohere       = "Cohere"
+        MistralAI    = "Mistral AI"
+        Microsoft    = "Microsoft"
+        "OpenAI-OSS" = "OpenAI-OSS"
+        OpenAI       = "OpenAI"
+        DeepSeek     = "DeepSeek"
+        Meta         = "Meta"
+        xAI          = "xAI"
+      }, deployment.publisher, deployment.publisher)
       capacity_units = max(1, floor(deployment.capacity_tpm / 1000))
     })
   }

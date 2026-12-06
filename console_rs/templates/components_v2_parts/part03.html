@@ -1,0 +1,1580 @@
+  <script>
+    (function () {
+      "use strict";
+      /* FDAI Component Studio v2 runtime.
+         Invariants: no frame loop (zero idle frame callbacks), one-shot timers only,
+         text is written with textContent / createElement (never markup strings),
+         sequenced demo steps are flushed when the tab is hidden or motion is reduced. */
+      var doc = document;
+      var root = doc.documentElement;
+      var SVG_NS = "http://www.w3.org/2000/svg";
+
+      function $(id) { return doc.getElementById(id); }
+      function $$(sel, ctx) { return Array.prototype.slice.call((ctx || doc).querySelectorAll(sel)); }
+      function on(node, type, fn, opts) { if (node) node.addEventListener(type, fn, opts || false); }
+      function setText(node, text) { if (node) node.textContent = text; }
+      function norm(value) { return String(value == null ? "" : value).toLowerCase(); }
+      function clearNode(node) { while (node && node.firstChild) node.removeChild(node.firstChild); }
+      function el(tag, props, kids) {
+        var node = doc.createElement(tag);
+        if (props) {
+          Object.keys(props).forEach(function (key) {
+            var value = props[key];
+            if (value === null || value === undefined || value === false) return;
+            if (key === "class") node.className = value;
+            else if (key === "text") node.textContent = value;
+            else node.setAttribute(key, value === true ? "" : String(value));
+          });
+        }
+        if (kids !== null && kids !== undefined && kids !== false) {
+          (Array.isArray(kids) ? kids : [kids]).forEach(function (kid) {
+            if (kid === null || kid === undefined || kid === false) return;
+            node.appendChild(typeof kid === "string" ? doc.createTextNode(kid) : kid);
+          });
+        }
+        return node;
+      }
+      function pill(tone, text) { return el("span", { class: "status-pill pill-" + tone, text: text }); }
+      function pressOnly(buttons, active) {
+        buttons.forEach(function (btn) { btn.setAttribute("aria-pressed", String(btn === active)); });
+      }
+
+      /* ---- Motion gates: reduced motion, background tab ---- */
+      var mqReduce = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+      function motionOff() { return Boolean(mqReduce && mqReduce.matches) || doc.hidden || root.hasAttribute("data-fx-paused"); }
+      var stepTimers = [];
+      function step(fn, ms, group) {
+        if (motionOff()) { fn(); return; }
+        var rec = { fn: fn, id: 0, group: group || "" };
+        rec.id = window.setTimeout(function () {
+          var at = stepTimers.indexOf(rec);
+          if (at !== -1) stepTimers.splice(at, 1);
+          fn();
+        }, ms);
+        stepTimers.push(rec);
+      }
+      function cancelSteps(group) {
+        stepTimers = stepTimers.filter(function (rec) {
+          if (rec.group !== group) return true;
+          window.clearTimeout(rec.id);
+          return false;
+        });
+      }
+      function flushSteps() {
+        var pending = stepTimers;
+        stepTimers = [];
+        pending.forEach(function (rec) { window.clearTimeout(rec.id); });
+        pending.forEach(function (rec) { rec.fn(); });
+      }
+      function syncFxPause() {
+        if (doc.hidden) { root.setAttribute("data-fx-paused", ""); flushSteps(); }
+        else root.removeAttribute("data-fx-paused");
+      }
+      on(doc, "visibilitychange", syncFxPause);
+      syncFxPause();
+      if (mqReduce) {
+        var onReduce = function () { if (mqReduce.matches) flushSteps(); };
+        if (mqReduce.addEventListener) mqReduce.addEventListener("change", onReduce);
+        else if (mqReduce.addListener) mqReduce.addListener(onReduce);
+      }
+
+      /* ---- Toast + clipboard ---- */
+      var toastHost = $("v2Toasts");
+      function toast(title, detail, tone) {
+        if (!toastHost) return;
+        var node = el("div", { class: "v2-toast", "data-tone": tone || "live" }, [
+          el("span", { class: "cs-dot", "aria-hidden": "true" }),
+          el("strong", { text: title }),
+          detail ? el("code", { text: detail }) : null
+        ]);
+        toastHost.appendChild(node);
+        while (toastHost.children.length > 3) toastHost.removeChild(toastHost.firstChild);
+        window.setTimeout(function () {
+          node.classList.add("is-leaving");
+          window.setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 220);
+        }, 2400);
+      }
+      function legacyCopy(text) {
+        var prev = doc.activeElement;
+        var ta = el("textarea", { class: "cs-sr-only", readonly: true, "aria-hidden": "true", tabindex: "-1" });
+        ta.value = text;
+        doc.body.appendChild(ta);
+        ta.select();
+        var ok = false;
+        try { ok = doc.execCommand("copy"); } catch (_e) { ok = false; }
+        doc.body.removeChild(ta);
+        if (prev && typeof prev.focus === "function") prev.focus();
+        return ok;
+      }
+      function copyText(text, label) {
+        var value = String(text == null ? "" : text);
+        if (!value) return;
+        var done = function (ok) {
+          if (ok) toast(label || "복사됨", value.length > 96 ? value.slice(0, 96) + "..." : value, "live");
+          else toast("복사하지 못했습니다", "브라우저 권한을 확인하거나 직접 선택해 복사하세요.", "sec");
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+          navigator.clipboard.writeText(value).then(function () { done(true); }, function () { done(legacyCopy(value)); });
+        } else {
+          done(legacyCopy(value));
+        }
+      }
+      function playFx(btn) {
+        var target = doc.querySelector(btn.getAttribute("data-play"));
+        if (!target) return;
+        if (motionOff()) { toast("모션을 재생하지 않았습니다", "모션 줄이기 설정을 따릅니다.", "human"); return; }
+        target.classList.remove("is-playing");
+        void target.offsetWidth;
+        target.classList.add("is-playing");
+        var ms = parseInt(btn.getAttribute("data-play-ms"), 10) || 2600;
+        window.setTimeout(function () { target.classList.remove("is-playing"); }, ms);
+      }
+      on(doc, "click", function (ev) {
+        var t = ev.target instanceof Element ? ev.target : null;
+        if (!t) return;
+        var hit = t.closest("[data-copy]");
+        if (hit) { copyText(hit.getAttribute("data-copy")); return; }
+        hit = t.closest("[data-copy-from]");
+        if (hit) {
+          var src = $(hit.getAttribute("data-copy-from"));
+          if (src) copyText(src.textContent, "스니펫 복사됨");
+          return;
+        }
+        hit = t.closest("[data-copy-link]");
+        if (hit) { copyText(location.origin + location.pathname + hit.getAttribute("data-copy-link"), "섹션 링크 복사됨"); return; }
+        hit = t.closest("[data-demo-toast]");
+        if (hit) { toast(hit.getAttribute("data-demo-toast"), "", "human"); return; }
+        hit = t.closest("[data-play]");
+        if (hit) { playFx(hit); return; }
+        hit = t.closest("[data-open-modal]");
+        if (hit) openModal(hit);
+      });
+
+      /* ---- Theme + density ---- */
+      var THEME_KEY = "fdai-overview-theme";
+      var DENSITY_KEY = "fdai-components-v2-density";
+      var themeBtn = $("v2ThemeBtn");
+      function refreshTokenHex() {
+        var cs = window.getComputedStyle(root);
+        $$(".v2-swatch[data-token]").forEach(function (sw) {
+          var hex = cs.getPropertyValue(sw.getAttribute("data-token")).trim();
+          sw.setAttribute("data-hex-value", hex);
+          setText(sw.querySelector("[data-hex]"), hex ? hex.toUpperCase() : "");
+        });
+      }
+      function applyTheme(theme, persist) {
+        var next = theme === "dark" ? "dark" : "light";
+        root.setAttribute("data-theme", next);
+        if (themeBtn) themeBtn.setAttribute("aria-pressed", String(next === "dark"));
+        if (persist) { try { localStorage.setItem(THEME_KEY, next); } catch (_e) { /* storage unavailable */ } }
+        refreshTokenHex();
+      }
+      on(themeBtn, "click", function () {
+        var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        applyTheme(next, true);
+        toast(next === "dark" ? "다크 테마" : "라이트 테마", "", "live");
+      });
+      applyTheme(root.getAttribute("data-theme"), false);
+      var densityBtns = $$("[data-density-set]");
+      function applyDensity(value, persist) {
+        var next = value === "compact" ? "compact" : "comfortable";
+        root.setAttribute("data-density", next);
+        densityBtns.forEach(function (btn) { btn.setAttribute("aria-pressed", String(btn.getAttribute("data-density-set") === next)); });
+        if (persist) { try { localStorage.setItem(DENSITY_KEY, next); } catch (_e) { /* storage unavailable */ } }
+      }
+      densityBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          applyDensity(btn.getAttribute("data-density-set"), true);
+          toast(btn.getAttribute("data-density-set") === "compact" ? "Compact 밀도" : "Comfortable 밀도", "", "live");
+        });
+      });
+      applyDensity(root.getAttribute("data-density"), false);
+
+      /* ---- Specimen card tools: selector copy + markup copy ---- */
+      $$(".v2-card[data-sel]").forEach(function (card) {
+        var meta = card.querySelector(".v2-card-meta");
+        if (!meta) return;
+        var sel = card.getAttribute("data-sel");
+        meta.appendChild(el("button", { type: "button", class: "v2-tool", "data-copy": sel, "aria-label": "선택자 복사: " + sel, "data-ut-title": "선택자 · 심볼 복사", "data-ut-body": sel, text: "선택자" }));
+        var markupBtn = el("button", { type: "button", class: "v2-tool", "aria-label": "표본 마크업 복사", "data-ut-title": "표본 마크업 복사", "data-ut-body": "이 표본의 HTML 스니펫을 클립보드에 복사합니다.", text: "마크업" });
+        on(markupBtn, "click", function () {
+          var stage = card.querySelector(".v2-stage");
+          if (stage) copyText(stage.innerHTML.replace(/^\s+|\s+$/g, ""), "마크업 복사됨");
+        });
+        meta.appendChild(markupBtn);
+      });
+
+      /* ---- Tabs helper (roving tabindex, arrow keys) ---- */
+      function wireTabs(list, onSelect) {
+        if (!list) return;
+        var tabs = $$('[role="tab"]', list);
+        function select(tab, focus) {
+          tabs.forEach(function (other) {
+            var active = other === tab;
+            other.setAttribute("aria-selected", String(active));
+            other.tabIndex = active ? 0 : -1;
+          });
+          if (focus) tab.focus();
+          if (onSelect) onSelect(tab);
+        }
+        tabs.forEach(function (tab, index) {
+          on(tab, "click", function () { select(tab, false); });
+          on(tab, "keydown", function (ev) {
+            var delta = (ev.key === "ArrowRight" || ev.key === "ArrowDown") ? 1 : (ev.key === "ArrowLeft" || ev.key === "ArrowUp") ? -1 : 0;
+            if (!delta && ev.key !== "Home" && ev.key !== "End") return;
+            ev.preventDefault();
+            var next = ev.key === "Home" ? 0 : ev.key === "End" ? tabs.length - 1 : (index + delta + tabs.length) % tabs.length;
+            select(tabs[next], true);
+          });
+        });
+      }
+
+      /* ---- Global search, category chips, TOC ScrollSpy ---- */
+      var state = { q: "", cat: "all" };
+      var INV_CATS = ["webgl_studio", "shell_nav", "forms_inputs", "chat_deck", "primitives", "states", "charts_graphs", "attention_inbox", "advisor_posture", "operations_ops", "agents_icons", "settings_labs"];
+      var sections = $$(".v2-sec");
+      var chips = $$("#v2Chips .v2-chip");
+      var searchInput = $("v2Search");
+      var searchBox = $("v2SearchBox");
+      var searchClear = $("v2SearchClear");
+      var statusEl = $("v2SearchStatus");
+      var noResult = $("v2NoResult");
+      var tocLinks = $$(".v2-toc-link");
+      var tocByHash = {};
+      tocLinks.forEach(function (link) { tocByHash[link.getAttribute("href")] = link; });
+
+      function applyFilters() {
+        var q = norm(state.q).trim();
+        var shownSecs = 0;
+        var shownUnits = 0;
+        var invCount = 0;
+        sections.forEach(function (sec) {
+          var cats = (sec.getAttribute("data-cat") || "").split(/\s+/);
+          var isInv = sec.id === "sec-inventory";
+          var catOk = state.cat === "all" || cats.indexOf(state.cat) !== -1 || (isInv && INV_CATS.indexOf(state.cat) !== -1);
+          var show = catOk;
+          var units = $$(".v2-card, [data-unit]", sec);
+          if (catOk && isInv) {
+            invCount = renderInventory();
+            show = !q || invCount > 0;
+          } else if (catOk && q) {
+            var head = sec.querySelector(".v2-sec-head");
+            var headHit = norm(head ? head.textContent : "").indexOf(q) !== -1;
+            var hits = 0;
+            units.forEach(function (unit) {
+              var hay = norm(unit.textContent + " " + (unit.getAttribute("data-kw") || "") + " " + (unit.getAttribute("data-sel") || "") + " " + (unit.getAttribute("data-token") || ""));
+              var hit = headHit || hay.indexOf(q) !== -1;
+              unit.hidden = !hit;
+              if (hit) hits += 1;
+            });
+            show = headHit || hits > 0;
+            if (show) shownUnits += hits;
+          } else {
+            units.forEach(function (unit) { unit.hidden = false; });
+          }
+          sec.hidden = !show;
+          if (show) shownSecs += 1;
+          var link = tocByHash["#" + sec.id];
+          if (link && link.parentNode) link.parentNode.hidden = !show;
+        });
+        setText($("v2TocCount"), shownSecs + " / " + sections.length + " 영역");
+        if (noResult) noResult.hidden = shownSecs > 0;
+        var msg;
+        if (!q && state.cat === "all") msg = sections.length + "개 영역 전체 표시 중";
+        else if (!q) msg = shownSecs + "개 영역 표시 중 (카테고리 필터 적용)";
+        else msg = "\"" + state.q.trim() + "\" 검색: 영역 " + shownSecs + "개 · 표본 " + shownUnits + "개 · 인벤토리 " + invCount + "개 일치";
+        setText(statusEl, msg);
+      }
+      function setCategory(cat) {
+        state.cat = cat || "all";
+        chips.forEach(function (chip) { chip.setAttribute("aria-pressed", String(chip.getAttribute("data-cat") === state.cat)); });
+        applyFilters();
+      }
+      function setQuery(value) {
+        state.q = value || "";
+        if (searchInput && searchInput.value !== state.q) searchInput.value = state.q;
+        if (searchClear) searchClear.hidden = !state.q;
+        if (searchBox) searchBox.classList.toggle("has-value", Boolean(state.q));
+        applyFilters();
+      }
+      function resetFilters() {
+        state.cat = "all";
+        chips.forEach(function (chip) { chip.setAttribute("aria-pressed", String(chip.getAttribute("data-cat") === "all")); });
+        setQuery("");
+      }
+      function focusSearch() {
+        if (!searchInput) return;
+        searchInput.focus();
+        searchInput.select();
+      }
+      chips.forEach(function (chip) {
+        on(chip, "click", function () {
+          setCategory(chip.getAttribute("data-cat"));
+          var bar = $("v2Chips");
+          if (bar && bar.getBoundingClientRect().top < 0) bar.scrollIntoView({ block: "start" });
+        });
+      });
+      on(searchInput, "input", function () { setQuery(searchInput.value); });
+      on(searchClear, "click", function () { setQuery(""); focusSearch(); });
+      on($("v2ResetFilters"), "click", function () { resetFilters(); focusSearch(); });
+      on(doc, "click", function (ev) {
+        var link = ev.target instanceof Element ? ev.target.closest('a[href^="#sec-"]') : null;
+        if (!link) return;
+        var target = $(link.getAttribute("href").slice(1));
+        if (target && target.hidden) resetFilters();
+      }, true);
+
+      var spyActive = "";
+      function setActiveToc(id) {
+        if (spyActive === id) return;
+        spyActive = id;
+        tocLinks.forEach(function (link) {
+          if (link.getAttribute("href") === "#" + id) link.setAttribute("aria-current", "true");
+          else link.removeAttribute("aria-current");
+        });
+        var link = tocByHash["#" + id];
+        var side = $("v2Side");
+        if (!link || !side) return;
+        var lr = link.getBoundingClientRect();
+        var sr = side.getBoundingClientRect();
+        if (lr.top < sr.top + 8) side.scrollTop -= sr.top + 8 - lr.top;
+        else if (lr.bottom > sr.bottom - 8) side.scrollTop += lr.bottom - sr.bottom + 8;
+        if (lr.left < sr.left + 8) side.scrollLeft -= sr.left + 8 - lr.left;
+        else if (lr.right > sr.right - 8) side.scrollLeft += lr.right - sr.right + 8;
+      }
+      if ("IntersectionObserver" in window) {
+        var spyVisible = {};
+        var spy = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) { spyVisible[entry.target.id] = entry.isIntersecting; });
+          for (var i = 0; i < sections.length; i += 1) {
+            if (spyVisible[sections[i].id] && !sections[i].hidden) { setActiveToc(sections[i].id); return; }
+          }
+        }, { rootMargin: "-112px 0px -55% 0px", threshold: 0 });
+        sections.forEach(function (sec) { spy.observe(sec); });
+      } else if (sections.length) {
+        setActiveToc(sections[0].id);
+      }
+
+      /* ---- Forms: search clear, live validation, counter, switch ---- */
+      var specSearch = $("specSearchInput");
+      var specSearchClear = $("specSearchClear");
+      function syncSpecClear() { if (specSearch && specSearchClear) specSearchClear.hidden = !specSearch.value; }
+      on(specSearch, "input", syncSpecClear);
+      on(specSearchClear, "click", function () { specSearch.value = ""; syncSpecClear(); specSearch.focus(); });
+      syncSpecClear();
+      var specErr = $("specErrInput");
+      var specErrHelp = $("specErrHelp");
+      on(specErr, "input", function () {
+        var ok = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(specErr.value);
+        specErr.classList.toggle("is-error", !ok);
+        specErr.setAttribute("aria-invalid", String(!ok));
+        if (specErrHelp) {
+          specErrHelp.className = "cs-help " + (ok ? "is-ok" : "is-error");
+          setText(specErrHelp, ok ? "형식이 올바릅니다." : "소문자 kebab-case 형식만 허용됩니다.");
+        }
+      });
+      var specTa = $("specTextarea");
+      function syncTaCount() { if (specTa) setText($("specTaCount"), String(specTa.value.length)); }
+      on(specTa, "input", syncTaCount);
+      syncTaCount();
+      var specSwitch = $("specSwitch");
+      on(specSwitch, "click", function () {
+        specSwitch.setAttribute("aria-checked", String(specSwitch.getAttribute("aria-checked") !== "true"));
+      });
+
+      /* ---- Searchable combobox (SearchableSelect) ---- */
+      var SS_OPTIONS = [
+        { value: "prod-orders-api", label: "prod-orders-api (AKS Deployment)", desc: "prod-core-kr · 연결 풀 포화 예측", count: 84 },
+        { value: "kv-prod-payments", label: "kv-prod-payments (Key Vault)", desc: "sec-shared-hub · 임시 접근 예외 만료 임박", count: 78 },
+        { value: "prod-aks-02", label: "prod-aks-02 (AKS Cluster)", desc: "prod-core-kr · 노드 자동 확장 정상", count: 24 },
+        { value: "kr-central-redis", label: "kr-central-redis (Azure Cache)", desc: "prod-core-kr · 지연 급증 자동 회복", count: 31 },
+        { value: "pg-orders-primary", label: "pg-orders-primary (PostgreSQL)", desc: "prod-data-platform · 커넥션 풀 안정", count: 19 },
+        { value: "apim-edge-kr", label: "apim-edge-kr (API Management)", desc: "prod-core-kr · 게이트웨이 정상", count: 14 }
+      ];
+      var ssRoot = $("ssDemoRoot");
+      var ssInput = $("ssDemoInput");
+      var ssPopup = $("ssDemoPopup");
+      var ssList = $("ssDemoList");
+      var ssCommitted = SS_OPTIONS[0];
+      var ssOpen = false;
+      var ssCursor = 0;
+      var ssMatches = SS_OPTIONS.slice();
+      function commitSs(option) {
+        ssCommitted = option;
+        setText($("ssDemoSelected"), option.value);
+        closeSs();
+        toast("선택됨", option.value, "live");
+      }
+      function renderSs(query) {
+        if (!ssList) return;
+        var q = norm(query).trim();
+        ssMatches = SS_OPTIONS.filter(function (o) { return !q || norm(o.value + " " + o.label + " " + o.desc).indexOf(q) !== -1; });
+        if (ssCursor >= ssMatches.length) ssCursor = Math.max(0, ssMatches.length - 1);
+        setText($("ssDemoCount"), SS_OPTIONS.length + "개 중 " + ssMatches.length + "개 표시");
+        clearNode(ssList);
+        ssInput.removeAttribute("aria-activedescendant");
+        if (!ssMatches.length) {
+          ssList.appendChild(el("li", { class: "ss-empty", role: "presentation", text: "일치하는 리소스가 없습니다." }));
+          return;
+        }
+        ssMatches.forEach(function (o, index) {
+          var li = el("li", { class: "ss-option" + (index === ssCursor ? " is-cursor" : ""), role: "option", id: "ssDemoOpt" + index, "aria-selected": String(o.value === ssCommitted.value) }, [
+            el("div", null, [el("span", { class: "ss-option-title", text: o.label }), el("span", { class: "ss-option-desc", text: o.desc })]),
+            el("span", { class: "ss-option-count", text: "위험도 " + o.count })
+          ]);
+          on(li, "mousedown", function (ev) { ev.preventDefault(); commitSs(o); });
+          ssList.appendChild(li);
+          if (index === ssCursor) ssInput.setAttribute("aria-activedescendant", li.id);
+        });
+      }
+      function openSs(query) {
+        if (!ssRoot) return;
+        ssOpen = true;
+        ssRoot.classList.add("is-open");
+        ssPopup.classList.add("is-open");
+        ssInput.setAttribute("aria-expanded", "true");
+        renderSs(query);
+      }
+      function closeSs() {
+        if (!ssRoot) return;
+        ssOpen = false;
+        ssRoot.classList.remove("is-open");
+        ssPopup.classList.remove("is-open");
+        ssInput.setAttribute("aria-expanded", "false");
+        ssInput.removeAttribute("aria-activedescendant");
+        ssInput.value = ssCommitted.label;
+      }
+      on(ssInput, "click", function () { ssInput.select(); ssCursor = 0; openSs(""); });
+      on(ssInput, "input", function () { ssCursor = 0; openSs(ssInput.value); });
+      on(ssInput, "keydown", function (ev) {
+        if (ev.isComposing) return;
+        if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          ev.preventDefault();
+          if (!ssOpen) { ssCursor = 0; openSs(""); return; }
+          if (!ssMatches.length) return;
+          ssCursor = (ssCursor + (ev.key === "ArrowDown" ? 1 : -1) + ssMatches.length) % ssMatches.length;
+          renderSs(ssInput.value === ssCommitted.label ? "" : ssInput.value);
+        } else if (ev.key === "Enter") {
+          if (ssOpen && ssMatches[ssCursor]) { ev.preventDefault(); commitSs(ssMatches[ssCursor]); }
+        } else if (ev.key === "Escape") {
+          if (ssOpen) { ev.stopPropagation(); closeSs(); }
+        } else if (ev.key === "Tab") {
+          if (ssOpen) closeSs();
+        }
+      });
+      on(doc, "pointerdown", function (ev) {
+        if (ssOpen && ssRoot && ev.target instanceof Node && !ssRoot.contains(ev.target)) closeSs();
+      });
+
+      /* ---- Shared code block + syntax highlight (DOM text nodes only) ---- */
+      var HL_RULES = {
+        bicep: [[/\s+/y, ""], [/\/\/[^\n]*/y, "com"], [/'[^'\n]*'/y, "str"], [/\b(?:resource|param|var|output|true|false)\b/y, "kw"], [/[A-Za-z_][\w-]*(?=\s*:)/y, "field"], [/[{}()=:.]/y, "punct"]],
+        json: [[/\s+/y, ""], [/"[^"\n]*"(?=\s*:)/y, "key"], [/"[^"\n]*"/y, "str"], [/-?\d+(?:\.\d+)?/y, "num"], [/\b(?:true|false|null)\b/y, "bool"], [/[{}\[\]:,]/y, "punct"]],
+        rego: [[/\s+/y, ""], [/#[^\n]*/y, "com"], [/"[^"\n]*"/y, "str"], [/\b(?:package|import|default|deny|allow|contains|if|false|true)\b/y, "kw"], [/:=|==/y, "op"], [/[A-Za-z_][\w.]*/y, "field"], [/[{}\[\](),]/y, "punct"]],
+        bash: [[/\s+/y, ""], [/#[^\n]*/y, "com"], [/--?[A-Za-z0-9][\w-]*/y, "op"], [/\b(?:az|kubectl|helm|curl|cargo)\b/y, "fn"], [/[\\|]/y, "punct"]],
+        iql: [[/\s+/y, ""], [/(?:#|\/\/|--)[^\n]*/y, "com"], [/'[^'\n]*'|"[^"\n]*"/y, "str"], [/\b(?:where|and|or|not|in|project|sort|by|limit|expand|as|summarize|count|take|join|on)\b/y, "kw"], [/\b(?:asc|desc)\b/y, "dir"], [/\b(?:true|false|null)\b/y, "bool"], [/[A-Za-z_][\w.]*/y, "field"], [/\d+(?:\.\d+)?/y, "num"], [/\|/y, "pipe"], [/==|!=|>=|<=|=~|!~|>|<|=/y, "op"], [/[(),*]/y, "punct"]],
+        prompt: [[/\s+/y, ""], [/#[^\n]*/y, "head"], [/\/[A-Za-z][\w.-]*(?:\/[\w.-]+)*/y, "field"], [/[A-Z]+-\d+/y, "num"]]
+      };
+      function paintCode(codeEl, src, lang) {
+        var rules = HL_RULES[lang];
+        var text = String(src == null ? "" : src);
+        clearNode(codeEl);
+        if (!rules) { codeEl.textContent = text; return; }
+        var frag = doc.createDocumentFragment();
+        var pos = 0;
+        var plain = "";
+        while (pos < text.length) {
+          var matched = false;
+          for (var r = 0; r < rules.length; r += 1) {
+            var re = rules[r][0];
+            re.lastIndex = pos;
+            var m = re.exec(text);
+            if (m && m[0]) {
+              if (rules[r][1]) {
+                if (plain) { frag.appendChild(doc.createTextNode(plain)); plain = ""; }
+                frag.appendChild(el("span", { class: "hl-" + rules[r][1], text: m[0] }));
+              } else {
+                plain += m[0];
+              }
+              pos += m[0].length;
+              matched = true;
+              break;
+            }
+          }
+          if (!matched) { plain += text.charAt(pos); pos += 1; }
+        }
+        if (plain) frag.appendChild(doc.createTextNode(plain));
+        codeEl.appendChild(frag);
+      }
+      function buildCodeBlock(lang, title, src) {
+        var code = el("code");
+        paintCode(code, src, lang);
+        var copyBtn = el("button", { type: "button", class: "v2-tool", "aria-label": (title || lang) + " 복사", text: "복사" });
+        on(copyBtn, "click", function () { copyText(src, "스니펫 복사됨"); });
+        return el("div", { class: "cs-code-block" }, [
+          el("div", { class: "cs-code-head" }, [
+            el("div", { class: "cs-code-head-left" }, [
+              el("span", { class: "ed-lang", "data-lang": lang, text: lang.toUpperCase() }),
+              title ? el("span", { class: "cs-code-title", text: title }) : null
+            ]),
+            copyBtn
+          ]),
+          el("pre", { class: "cs-code-pre ed-hl", tabindex: "0" }, code)
+        ]);
+      }
+      $$("pre.cs-code-enhance").forEach(function (pre) {
+        var block = buildCodeBlock((pre.getAttribute("data-code-lang") || "code").toLowerCase(), pre.getAttribute("data-code-title") || "", pre.textContent || "");
+        if (pre.parentNode) pre.parentNode.replaceChild(block, pre);
+      });
+      var promptBody = $("demoPromptBody");
+      if (promptBody) paintCode(promptBody, promptBody.textContent || "", "prompt");
+
+      /* ---- Command Deck mini preview: canned example replay, not a live model call ---- */
+      var deckThread = $("deckThread");
+      var deckInput = $("deckInput");
+      var slashPalette = $("deckSlashPalette");
+      var deckBusyBar = $("deckBusyBar");
+      var deckBusyBtn = $("deckToggleBusyBtn");
+      var deckRibbon = $("deckRibbon");
+      var deckRibbonTrack = $("deckRibbonTrack");
+      var DECK_TOTAL_MS = 420;
+      var DECK_STEPS = [
+        { name: "연결 자산 조회", kind: "IQL", start: 0, dur: 96, out: "12건", ref: ["연결 자산", "Resource 12건", "live"] },
+        { name: "자산 관계 조회", kind: "IQL", start: 96, dur: 75, out: "5건", ref: ["자산 관계", "depends_on 5건", "live"] },
+        { name: "운영 규칙 평가", kind: "T0", start: 171, dur: 32, out: "1건 일치", ref: ["운영 규칙", "sre.pool-saturation-forecast", "sre"] },
+        { name: "모델 호출 · 응답 작성", kind: "T2", start: 203, dur: 185, out: "응답 작성", ref: null },
+        { name: "응답 확인 · 출처 대조", kind: "확인", start: 388, dur: 32, out: "출처 3건", ref: ["운영 이력", "#86641 해시 확인", "human"] }
+      ];
+      var DECK_IQL = [
+        "// 읽기 전용 온톨로지 조회 (예시)",
+        "Resource",
+        "| where kind == \"Service\" and name == \"prod-orders-api\"",
+        "| expand depends_on as dep",
+        "| where dep.kind in (\"RedisCache\", \"PostgreSQL\")",
+        "| project name, dep.name, dep.pool_wait_ratio, dep.observed_at",
+        "| sort by dep.pool_wait_ratio desc",
+        "| limit 5"
+      ].join("\n");
+      var DECK_SESSIONS = {
+        s1: {
+          title: "prod-orders-api 지연 급증 원인",
+          ask: "현재 prod-orders-api의 SRE 포화 예측 출처와 권장 조치를 알려줘.",
+          answer: "최근 10분간 연결 풀 대기율이 +42% 상승했고, 14일 동일 시간대 주기 대비 임계치 도달까지 약 18분이 남아 있습니다. 권장 조치는 연결 풀 상한 조정 제안이며, 실행은 담당자 승인 뒤에만 진행됩니다.",
+          sources: [["sre", "metrics/prod-orders-api"], ["live", "운영 이력 해시 Verified"], ["human", "제안 전용 · 실행 권한 없음"]]
+        },
+        s2: {
+          title: "kv-prod-payments 임시 예외 감사",
+          ask: "kv-prod-payments 임시 접근 예외가 언제 만료되는지 확인해줘.",
+          answer: "임시 접근 예외 1건이 만료 임박 상태(위험도 78)로 기록되어 있습니다. 연장 여부는 보안 담당자 승인 항목이며, 이 대화는 조회만 수행했습니다.",
+          sources: [["sec", "policy/kv-prod-payments"], ["live", "운영 이력 해시 Verified"]]
+        },
+        s3: {
+          title: "승인 대기 12건 우선순위 요약",
+          ask: "승인 대기 12건을 우선순위대로 요약해줘.",
+          answer: "승인 대기 12건 중 SRE 사전 예측 2건, 보안 검토 3건이 먼저 확인할 항목입니다. 나머지 7건은 표준 변경으로 분류됩니다.",
+          sources: [["human", "approvals/queue"], ["neutral", "예시 데이터"]]
+        }
+      };
+      var deckFinish = null;
+
+      function nowHM() {
+        var d = new Date();
+        return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+      }
+      function tierLabel() {
+        var sel = $("deckModelSelect");
+        return sel && sel.value === "t1" ? "T1 · 빠른 조회" : "T2 · 출처 확인";
+      }
+      function svgNode(tag, attrs) {
+        var node = doc.createElementNS(SVG_NS, tag);
+        Object.keys(attrs || {}).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+        return node;
+      }
+      function caretIcon() {
+        var svg = svgNode("svg", { width: "12", height: "12", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2.4", "stroke-linecap": "round", "stroke-linejoin": "round" });
+        svg.appendChild(svgNode("path", { d: "m9 6 6 6-6 6" }));
+        return el("span", { class: "v2-caret", "aria-hidden": "true" }, svg);
+      }
+      function deckScroll() { if (deckThread) deckThread.scrollTop = deckThread.scrollHeight; }
+      function userMsg(text) {
+        return el("div", { class: "deck-msg is-user" }, [
+          el("div", { class: "deck-bubble", text: text }),
+          el("div", { class: "deck-meta" }, [el("span", { text: "Operator" }), el("span", { text: nowHM() })])
+        ]);
+      }
+      function agentMsg(text, sources) {
+        var list = sources || [];
+        return el("div", { class: "deck-msg" }, [
+          el("div", { class: "deck-bubble" }, [
+            el("span", { class: "deck-kicker", text: "확인 자료 요약" }),
+            text,
+            list.length ? el("div", { class: "deck-sources" }, [
+              el("span", { class: "deck-sources-label", text: "출처 · 참고 자료 " + list.length + "건" }),
+              el("div", { class: "pill-row" }, list.map(function (s) { return pill(s[0], s[1]); }))
+            ]) : null
+          ]),
+          el("div", { class: "deck-meta" }, [el("span", { text: "Bragi · " + tierLabel() }), el("span", { text: nowHM() }), el("span", { text: "예시 응답" })])
+        ]);
+      }
+      function setRowState(rec, value) {
+        rec.row.setAttribute("data-state", value);
+        setText(rec.ms, value === "done" ? rec.step.dur + "ms" : value === "running" ? "진행 중" : "대기");
+      }
+      function buildRunRecord(open) {
+        var summaryText = el("span", { text: "단계 진행 준비 중" });
+        var rows = DECK_STEPS.map(function (s) {
+          var bar = el("span", { class: "wf-bar" });
+          bar.style.left = (s.start / DECK_TOTAL_MS * 100) + "%";
+          bar.style.width = (s.dur / DECK_TOTAL_MS * 100) + "%";
+          var ms = el("span", { class: "wf-ms", text: "대기" });
+          var row = el("div", {
+            class: "wf-row", "data-kind": s.kind, "data-state": "waiting", tabindex: "0",
+            "data-ut-title": s.name, "data-ut-val": s.dur + "ms",
+            "data-ut-body": "시작 +" + s.start + "ms · 결과 " + s.out,
+            "data-ut-meta": "기록된 소요의 " + Math.round(s.dur / DECK_TOTAL_MS * 100) + "%"
+          }, [
+            el("span", { class: "wf-name" }, [el("span", { class: "wf-kind", text: s.kind }), s.name]),
+            el("span", { class: "wf-track" }, bar),
+            ms
+          ]);
+          return { row: row, ms: ms, step: s };
+        });
+        var node = el("details", { class: "run-record", open: open ? true : null }, [
+          el("summary", null, [caretIcon(), el("span", { class: "run-record-name", text: "Run record" }), summaryText, el("span", { class: "status-pill pill-neutral no-dot", text: "예시 재생" })]),
+          el("div", { class: "run-record-body" }, [
+            el("div", { class: "wf", role: "group", "aria-label": "Run record 워터폴" }, rows.map(function (r) { return r.row; })),
+            buildCodeBlock("iql", "온톨로지 조회문 (IQL · 읽기 전용)", DECK_IQL)
+          ])
+        ]);
+        return { node: node, rows: rows, summary: summaryText };
+      }
+      function setRibbon(stateName, label, count) {
+        if (deckRibbon) deckRibbon.setAttribute("data-state", stateName);
+        setText($("deckRibbonLabel"), label);
+        setText($("deckRibbonCount"), "조회 " + count + "건");
+      }
+      function addRef(ref) {
+        if (!ref || !deckRibbonTrack) return;
+        deckRibbonTrack.appendChild(el("span", { class: "deck-ref", role: "listitem" }, [
+          el("span", { class: "cs-ut-dot", "data-tone": ref[2], "aria-hidden": "true" }),
+          el("b", { text: ref[0] }),
+          el("code", { text: ref[1] })
+        ]));
+        deckRibbonTrack.scrollLeft = deckRibbonTrack.scrollWidth;
+      }
+      function playTurn(ask, answerText, sources) {
+        if (!deckThread) return;
+        if (deckFinish) deckFinish("complete");
+        deckThread.appendChild(userMsg(ask));
+        var rr = buildRunRecord(true);
+        deckThread.appendChild(rr.node);
+        clearNode(deckRibbonTrack);
+        var refs = 0;
+        var doneCount = 0;
+        var finished = false;
+        setRibbon("live", "참조 중인 내용", 0);
+        function finish(mode) {
+          if (finished) return;
+          finished = true;
+          deckFinish = null;
+          cancelSteps("deck");
+          if (mode === "complete") {
+            rr.rows.forEach(function (rec) {
+              if (rec.step.ref && rec.row.getAttribute("data-state") === "waiting") { refs += 1; addRef(rec.step.ref); }
+              setRowState(rec, "done");
+            });
+            setText(rr.summary, rr.rows.length + "단계 기록됨 · " + DECK_TOTAL_MS + "ms");
+            setRibbon("done", "참조한 내용", refs);
+            deckThread.appendChild(agentMsg(answerText, sources));
+          } else if (mode === "stopped") {
+            rr.rows.forEach(function (rec) { if (rec.row.getAttribute("data-state") === "running") setRowState(rec, "waiting"); });
+            setText(rr.summary, "중단됨 · 기록된 단계 " + doneCount + "개");
+            setRibbon("stopped", "참조한 내용 (응답 미완료)", refs);
+            deckThread.appendChild(el("div", { class: "deck-msg" }, el("div", { class: "deck-meta", text: "응답이 중단되었습니다. 기록된 단계까지만 표시합니다." })));
+          }
+          deckScroll();
+        }
+        function advance(index) {
+          if (finished) return;
+          if (index > 0) { setRowState(rr.rows[index - 1], "done"); doneCount = index; }
+          if (index >= rr.rows.length) { finish("complete"); return; }
+          var rec = rr.rows[index];
+          setRowState(rec, "running");
+          if (rec.step.ref) { refs += 1; addRef(rec.step.ref); setRibbon("live", "참조 중인 내용", refs); }
+          setText(rr.summary, rr.rows.length + "단계 중 " + index + "단계 완료");
+          deckScroll();
+          step(function () { advance(index + 1); }, 380, "deck");
+        }
+        deckFinish = finish;
+        advance(0);
+      }
+      function renderSession(id) {
+        var session = DECK_SESSIONS[id];
+        if (!session || !deckThread) return;
+        if (deckFinish) deckFinish("silent");
+        clearNode(deckThread);
+        clearNode(deckRibbonTrack);
+        setText($("deckTitle"), "에이전트 대화 · " + session.title);
+        deckThread.appendChild(userMsg(session.ask));
+        var rr = buildRunRecord(id === "s1");
+        var refs = 0;
+        rr.rows.forEach(function (rec) {
+          setRowState(rec, "done");
+          if (rec.step.ref) { refs += 1; addRef(rec.step.ref); }
+        });
+        setText(rr.summary, rr.rows.length + "단계 기록됨 · " + DECK_TOTAL_MS + "ms");
+        deckThread.appendChild(rr.node);
+        deckThread.appendChild(agentMsg(session.answer, session.sources));
+        setRibbon("done", "참조한 내용", refs);
+        deckThread.scrollTop = 0;
+      }
+      function replyFor(prompt) {
+        if (prompt.indexOf("보안") !== -1) return "보안 취약점 8건 중 즉시 검토가 필요한 항목은 kv-prod-payments 임시 접근 예외 만료 임박(위험도 78)과 NSG 0.0.0.0/0 포트 노출 후보 2건입니다.";
+        if (prompt.indexOf("정책 우회") !== -1) return "운영 이력 해시 체인 검증 상태는 Verified이며 최근 24시간 정책 우회 건수는 0건으로 기록되어 있습니다.";
+        return "현재 화면 컨텍스트(대시보드 · 2,213개 리소스) 기준으로 \"" + prompt.slice(0, 48) + "\"에 대한 읽기 전용 확인 자료를 조회했습니다.";
+      }
+      function submitDeckPrompt(text) {
+        var prompt = String(text == null ? (deckInput ? deckInput.value : "") : text).trim();
+        if (!prompt) return;
+        if (deckInput && text == null) deckInput.value = "";
+        if (slashPalette) slashPalette.classList.remove("is-open");
+        playTurn(prompt, replyFor(prompt), [["live", "운영 이력 Verified"], ["neutral", tierLabel()], ["human", "제안 전용 · 실행 권한 없음"]]);
+      }
+      on($("deckSendBtn"), "click", function () { submitDeckPrompt(null); });
+      on(deckInput, "input", function () {
+        if (slashPalette) slashPalette.classList.toggle("is-open", deckInput.value.charAt(0) === "/" && deckInput.value.indexOf(" ") === -1);
+      });
+      on(deckInput, "keydown", function (ev) {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); submitDeckPrompt(null); }
+        if (ev.key === "Escape" && slashPalette && slashPalette.classList.contains("is-open")) { ev.stopPropagation(); slashPalette.classList.remove("is-open"); }
+      });
+      $$(".slash-item[data-slash]", slashPalette || doc).forEach(function (item) {
+        on(item, "click", function () {
+          deckInput.value = item.getAttribute("data-slash") || "";
+          slashPalette.classList.remove("is-open");
+          deckInput.focus();
+        });
+      });
+      $$("[data-quick-prompt]").forEach(function (btn) {
+        on(btn, "click", function () {
+          var q = btn.getAttribute("data-quick-prompt") || "";
+          if (q === "/") {
+            deckInput.value = "/";
+            slashPalette.classList.add("is-open");
+            deckInput.focus();
+          } else {
+            submitDeckPrompt(q);
+          }
+        });
+      });
+      var deckSessions = $$(".deck-session");
+      deckSessions.forEach(function (btn) {
+        on(btn, "click", function () {
+          deckSessions.forEach(function (other) {
+            if (other === btn) other.setAttribute("aria-current", "true");
+            else other.removeAttribute("aria-current");
+          });
+          renderSession(btn.getAttribute("data-deck-session"));
+        });
+      });
+      on($("deckNewChatBtn"), "click", function () {
+        if (deckFinish) deckFinish("silent");
+        deckSessions.forEach(function (other) { other.removeAttribute("aria-current"); });
+        clearNode(deckThread);
+        clearNode(deckRibbonTrack);
+        setRibbon("idle", "참조한 내용", 0);
+        setText($("deckTitle"), "에이전트 대화 · 새 대화");
+        deckThread.appendChild(el("div", { class: "deck-msg" }, el("div", { class: "deck-bubble", text: "새 대화를 시작했습니다. 현재 화면의 리소스·리스크·규칙에 대해 질문해 보세요." })));
+        if (deckInput) deckInput.focus();
+      });
+      function setBusy(show) {
+        if (deckBusyBar) deckBusyBar.hidden = !show;
+        if (deckBusyBtn) deckBusyBtn.setAttribute("aria-pressed", String(show));
+      }
+      on(deckBusyBtn, "click", function () { setBusy(deckBusyBar ? deckBusyBar.hidden : false); });
+      on($("deckSteerBtn"), "click", function () { toast("진행 중 턴에 Steer 지시 전달", "예시 동작", "human"); });
+      on($("deckQueueBtn"), "click", function () { toast("다음 턴 대기열(Queue)에 예약됨", "예시 동작", "human"); });
+      on($("deckStopBtn"), "click", function () {
+        if (deckFinish) deckFinish("stopped");
+        setBusy(false);
+        toast("응답 스트림 중지됨", "예시 동작", "human");
+      });
+      renderSession("s1");
+
+      /* ---- Tokens: live swatch copy ---- */
+      var tokFormat = "var";
+      var tokBtns = $$("[data-token-format]");
+      tokBtns.forEach(function (btn) {
+        on(btn, "click", function () { tokFormat = btn.getAttribute("data-token-format"); pressOnly(tokBtns, btn); });
+      });
+      $$(".v2-swatch[data-token]").forEach(function (sw) {
+        on(sw, "click", function () {
+          var name = sw.getAttribute("data-token");
+          var hex = (sw.getAttribute("data-hex-value") || "").toUpperCase();
+          copyText(tokFormat === "name" ? name : tokFormat === "hex" ? hex : "var(" + name + ")", "토큰 복사됨");
+        });
+      });
+
+      /* ---- Shell specimens ---- */
+      var HUB_COPY = {
+        knowledge: ["/knowledge", "거버넌스 적용 문서와 읽기 전용 저장소 지식 원본의 연결 경계를 한눈에 확인합니다."],
+        documents: ["/documents", "업로드된 문서의 격리·검사·추출·인덱싱 파이프라인과 버전을 조회합니다."],
+        github: ["/github", "읽기 전용 GitHub 저장소 연결과 커밋·README 출처 증적을 확인합니다."],
+        gitlab: ["/gitlab", "거버넌스 범위 내 GitLab 프로젝트 지식 연결 경계를 확인합니다."],
+        "azure-devops": ["/azure-devops", "Azure DevOps 저장소 지식 원본의 동기화 정책과 상태를 확인합니다."]
+      };
+      wireTabs($("demoHubTabs"), function (tab) {
+        var copy = HUB_COPY[tab.getAttribute("data-hub-tab")];
+        if (!copy) return;
+        setText($("demoHubPath"), copy[0]);
+        setText($("demoHubText"), copy[1]);
+      });
+      var modeBtns = $$("[data-mode-demo]");
+      modeBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          pressOnly(modeBtns, btn);
+          toast(btn.getAttribute("data-mode-demo") === "sample" ? "Sample 프리뷰 모드 표본" : "Live 권위 모드 표본", "컨트롤 표본이며 실제 데이터 모드는 바뀌지 않습니다.", "human");
+        });
+      });
+      var railBtns = $$("#demoRail .rail-btn[aria-pressed]");
+      railBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          pressOnly(railBtns, btn);
+          setText($("demoRailReadout"), "현재 도메인: " + (btn.getAttribute("aria-label") || ""));
+        });
+      });
+      $$(".fdai-heartbeat-indicator[data-hb]").forEach(function (btn) {
+        on(btn, "click", function () {
+          if (btn.classList.contains("is-connecting") && !motionOff()) {
+            btn.classList.remove("is-playing");
+            void btn.offsetWidth;
+            btn.classList.add("is-playing");
+            window.setTimeout(function () { btn.classList.remove("is-playing"); }, 3400);
+          }
+          toast("심박 표시기 표본", btn.getAttribute("data-hb") + " (정적 표본)", "human");
+        });
+      });
+
+      /* ---- Data table: row select + sort ---- */
+      var demoTable = $("demoTable");
+      if (demoTable) {
+        var tableBody = demoTable.tBodies[0];
+        var tableRows = function () { return $$("tr", tableBody); };
+        var selectRow = function (row) {
+          tableRows().forEach(function (other) { other.setAttribute("aria-selected", String(other === row)); });
+          setText($("demoTableReadout"), row.getAttribute("data-name") || "");
+        };
+        tableRows().forEach(function (row) {
+          on(row, "click", function () { selectRow(row); });
+          on(row, "keydown", function (ev) {
+            if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); selectRow(row); }
+          });
+        });
+        var sortBtn = $("demoTableSort");
+        var sortDesc = true;
+        on(sortBtn, "click", function () {
+          sortDesc = !sortDesc;
+          tableRows().sort(function (a, b) {
+            var d = Number(a.getAttribute("data-risk")) - Number(b.getAttribute("data-risk"));
+            return sortDesc ? -d : d;
+          }).forEach(function (row) { tableBody.appendChild(row); });
+          if (sortBtn.parentNode) sortBtn.parentNode.setAttribute("aria-sort", sortDesc ? "descending" : "ascending");
+          setText(sortBtn.querySelector("i"), sortDesc ? "\u2193" : "\u2191");
+        });
+      }
+
+      /* ---- AsyncBoundary 5-state switcher ---- */
+      var STATE_COPY = {
+        ready: { cls: "", title: "정상 측정 데이터 수신 완료", sub: "권위 소스(operator-api)에서 최신 스냅샷을 정상 렌더링했습니다.", pill: ["live", "measured"] },
+        empty: { cls: "", title: "표시할 항목이 없습니다", sub: "선택한 구독과 시간 범위에서 대기 중인 승인 항목이 0건입니다.", pill: ["neutral", "empty"] },
+        unavailable: { cls: " is-unavailable", title: "미측정 (not-measured)", sub: "원본 수집기가 아직 완료되지 않아 0으로 대체하지 않고 미측정 상태를 명시합니다.", pill: ["neutral", "unavailable"] },
+        error: { cls: " is-error", title: "원본 응답을 불러오지 못했습니다", sub: "일시적 네트워크 오류 또는 권한 불일치가 발생했습니다.", pill: null }
+      };
+      var stateBtns = $$("#stateSwitcher [data-state]");
+      function setAsyncState(kind) {
+        var stage = $("statePreviewStage");
+        if (!stage) return;
+        cancelSteps("async");
+        stateBtns.forEach(function (btn) { btn.setAttribute("aria-pressed", String(btn.getAttribute("data-state") === kind)); });
+        clearNode(stage);
+        if (kind === "loading") {
+          var bars = ["42%", "88%", "66%"].map(function (w) {
+            var bar = el("div", { class: "skel-bar" });
+            bar.style.width = w;
+            return bar;
+          });
+          stage.appendChild(el("div", { class: "state-block is-playing", role: "status", "aria-busy": "true", "aria-label": "불러오는 중" }, el("div", { class: "skeleton-stack", "aria-hidden": "true" }, bars)));
+          return;
+        }
+        var copy = STATE_COPY[kind] || STATE_COPY.ready;
+        var tail;
+        if (kind === "error") {
+          tail = el("button", { type: "button", class: "cs-btn cs-btn-sm", text: "다시 시도" });
+          on(tail, "click", function () {
+            setAsyncState("loading");
+            step(function () { setAsyncState("ready"); }, 900, "async");
+          });
+        } else {
+          tail = pill(copy.pill[0], copy.pill[1]);
+        }
+        stage.appendChild(el("div", { class: "state-block" + copy.cls }, [
+          el("div", null, [el("strong", { text: copy.title }), el("span", { class: "state-sub", text: copy.sub })]),
+          tail
+        ]));
+      }
+      stateBtns.forEach(function (btn) { on(btn, "click", function () { setAsyncState(btn.getAttribute("data-state")); }); });
+      setAsyncState("ready");
+
+      /* ---- Charts: spark crosshair, distribution legend, tracker, topology ---- */
+      var SPARK = { a: [23, 33, 27, 50, 43, 67, 57, 77, 70, 80], b: [62, 55, 60, 41, 48, 36, 44, 30, 38, 26] };
+      var sparkSvg = $("sparkSvg");
+      var sparkKey = "a";
+      var sparkIdx = -1;
+      function sparkPoint(i) {
+        var values = SPARK[sparkKey];
+        return { x: 6 + i * (288 / (values.length - 1)), y: 88 - values[i] * 0.8, v: values[i], n: values.length };
+      }
+      function drawSpark() {
+        if (!sparkSvg) return;
+        var pts = SPARK[sparkKey].map(function (_v, i) { return sparkPoint(i); });
+        var line = pts.map(function (p) { return p.x.toFixed(1) + "," + p.y.toFixed(1); }).join(" ");
+        $("sparkLine").setAttribute("points", line);
+        $("sparkArea").setAttribute("d", "M" + pts.map(function (p) { return p.x.toFixed(1) + "," + p.y.toFixed(1); }).join(" L") + " L" + pts[pts.length - 1].x.toFixed(1) + ",92 L" + pts[0].x.toFixed(1) + ",92 Z");
+      }
+      function showSpark(i) {
+        var cross = $("sparkCross");
+        var halo = $("sparkHalo");
+        if (i < 0) {
+          sparkIdx = -1;
+          if (cross) cross.setAttribute("visibility", "hidden");
+          if (halo) halo.hidden = true;
+          return null;
+        }
+        sparkIdx = i;
+        var p = sparkPoint(i);
+        if (cross) { cross.setAttribute("x1", p.x); cross.setAttribute("x2", p.x); cross.setAttribute("visibility", "visible"); }
+        if (halo) { halo.hidden = false; halo.style.left = (p.x / 300 * 100) + "%"; halo.style.top = p.y + "px"; }
+        setText($("sparkReadout"), "구간 " + (i + 1) + " / " + p.n + " · " + p.v + "% (예시 데이터)");
+        return p;
+      }
+      if (sparkSvg) {
+        drawSpark();
+        on(sparkSvg, "pointermove", function (ev) {
+          var rect = sparkSvg.getBoundingClientRect();
+          if (!rect.width) return;
+          var sx = (ev.clientX - rect.left) / rect.width * 300;
+          var n = SPARK[sparkKey].length;
+          var i = Math.max(0, Math.min(n - 1, Math.round((sx - 6) / (288 / (n - 1)))));
+          var p = showSpark(i);
+          if (p) tipShow({ title: "스파크 에어리어 · 구간 " + (i + 1) + "/" + p.n, val: p.v + "%", tone: "live", meta: "1:1 크로스헤어 스냅 · 예시 데이터" }, { x: ev.clientX, y: ev.clientY });
+        });
+        on(sparkSvg, "pointerleave", function () { showSpark(-1); tipHide(); });
+        on(sparkSvg, "blur", function () { showSpark(-1); });
+        on(sparkSvg, "keydown", function (ev) {
+          var n = SPARK[sparkKey].length;
+          if (ev.key === "ArrowRight") { ev.preventDefault(); showSpark(Math.min(n - 1, sparkIdx + 1)); }
+          else if (ev.key === "ArrowLeft") { ev.preventDefault(); showSpark(Math.max(0, sparkIdx < 0 ? 0 : sparkIdx - 1)); }
+          else if (ev.key === "Home") { ev.preventDefault(); showSpark(0); }
+          else if (ev.key === "End") { ev.preventDefault(); showSpark(n - 1); }
+        });
+        var sparkBtns = $$("[data-spark]");
+        sparkBtns.forEach(function (btn) {
+          on(btn, "click", function () {
+            sparkKey = btn.getAttribute("data-spark") === "b" ? "b" : "a";
+            pressOnly(sparkBtns, btn);
+            drawSpark();
+            showSpark(-1);
+            setText($("sparkReadout"), "시리즈 " + sparkKey.toUpperCase() + " 표시 중 · 포인터 또는 방향키로 값을 읽습니다.");
+          });
+        });
+      }
+      $$("#demoDistLegend .dist-key").forEach(function (key) {
+        on(key, "click", function () {
+          var active = key.getAttribute("aria-pressed") !== "true";
+          key.setAttribute("aria-pressed", String(active));
+          var seg = doc.querySelector('#demoDist [data-seg="' + key.getAttribute("data-seg") + '"]');
+          if (seg) seg.style.flexGrow = active ? seg.getAttribute("data-val") : "0";
+        });
+      });
+      var tracker = $("demoTracker");
+      if (tracker) {
+        var TRACK_LABEL = ["정상", "주의", "오류"];
+        var TRACK_TONE = ["live", "sre", "sec"];
+        var TRACK_CLS = ["", " is-warn", " is-err"];
+        (tracker.getAttribute("data-pattern") || "").split("").forEach(function (ch, i) {
+          var k = parseInt(ch, 10) || 0;
+          var block = el("button", { type: "button", class: "tracker-block" + TRACK_CLS[k], "aria-label": "구간 " + (i + 1) + " " + TRACK_LABEL[k], "data-ut-title": "구간 " + (i + 1) + " / 14", "data-ut-val": TRACK_LABEL[k], "data-ut-tone": TRACK_TONE[k] });
+          on(block, "click", function () { setText($("demoTrackerReadout"), "구간 " + (i + 1) + ": " + TRACK_LABEL[k] + " (예시 데이터)"); });
+          tracker.appendChild(block);
+        });
+      }
+      var topo = $("demoTopo");
+      var topoNodes = topo ? $$(".v2-node", topo) : [];
+      var topoEdges = topo ? $$("line[data-edge]", topo) : [];
+      var TOPO_IDLE = "노드를 누르면 연결된 관계가 강조됩니다. 빈 영역을 누르거나 Esc로 선택을 해제합니다.";
+      function selectTopo(id) {
+        var near = [];
+        topoEdges.forEach(function (edge) {
+          var ends = (edge.getAttribute("data-edge") || "").split(" ");
+          var hot = Boolean(id) && ends.indexOf(id) !== -1;
+          edge.classList.toggle("is-hot", hot);
+          if (hot) near.push(ends[0] === id ? ends[1] : ends[0]);
+        });
+        var names = [];
+        var picked = "";
+        topoNodes.forEach(function (node) {
+          var nid = node.getAttribute("data-node");
+          node.setAttribute("aria-pressed", String(nid === id));
+          node.classList.toggle("is-near", near.indexOf(nid) !== -1);
+          if (nid === id) picked = node.textContent;
+          if (near.indexOf(nid) !== -1) names.push(node.textContent);
+        });
+        setText($("demoTopoReadout"), id ? picked + " · 연결 " + names.length + "개: " + names.join(", ") : TOPO_IDLE);
+      }
+      topoNodes.forEach(function (node) {
+        on(node, "click", function (ev) {
+          ev.stopPropagation();
+          selectTopo(node.getAttribute("aria-pressed") === "true" ? "" : node.getAttribute("data-node"));
+        });
+      });
+      on(topo, "click", function () { selectTopo(""); });
+
+      /* ---- Inbox, checklist, workbench schematic ---- */
+      var inboxBtns = $$("[data-inbox-read]");
+      inboxBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          var read = btn.getAttribute("aria-pressed") !== "true";
+          btn.setAttribute("aria-pressed", String(read));
+          setText(btn, read ? "읽음 처리됨" : "읽음");
+          if (btn.parentNode) btn.parentNode.classList.toggle("is-read", read);
+          var unread = inboxBtns.filter(function (b) { return b.getAttribute("aria-pressed") !== "true"; }).length;
+          setText($("demoInboxReadout"), "읽지 않음 " + unread + "건");
+        });
+      });
+      var checkBoxes = $$('#demoChecklist input[type="checkbox"]');
+      function syncChecklist() {
+        var done = checkBoxes.filter(function (box) { return box.checked; }).length;
+        var bar = $("demoChecklistBar");
+        if (bar) {
+          bar.setAttribute("aria-valuenow", String(done));
+          if (bar.firstElementChild) bar.firstElementChild.style.width = (checkBoxes.length ? done / checkBoxes.length * 100 : 0) + "%";
+        }
+        setText($("demoChecklistReadout"), checkBoxes.length + "개 중 " + done + "개 완료");
+      }
+      checkBoxes.forEach(function (box) { on(box, "change", syncChecklist); });
+      var wb = $("wbDemo");
+      var wbState = { rail: false, pin: false, drawer: true };
+      function syncWb() {
+        if (!wb) return;
+        wb.classList.toggle("is-rail-collapsed", wbState.rail);
+        wb.classList.toggle("is-pinned", wbState.pin);
+        wb.classList.toggle("is-drawer-closed", !wbState.drawer);
+        var railBtn = $("wbRailBtn");
+        var pinBtn = $("wbPinBtn");
+        var drawerBtn = $("wbDrawerBtn");
+        if (railBtn) { railBtn.setAttribute("aria-pressed", String(wbState.rail)); setText(railBtn, wbState.rail ? "\u25b6 탐색 패널" : "\u25c0 접기"); }
+        if (pinBtn) { pinBtn.setAttribute("aria-pressed", String(wbState.pin)); setText(pinBtn, wbState.pin ? "핀 해제" : "핀 고정"); }
+        if (drawerBtn) { drawerBtn.setAttribute("aria-pressed", String(wbState.drawer)); setText(drawerBtn, wbState.drawer ? "드로어 열림" : "드로어 닫힘"); drawerBtn.disabled = wbState.pin; }
+        setText($("wbReadout"), "레일 " + (wbState.rail ? "접힘" : "펼침") + " · 드로어 " + (wbState.pin ? "핀 고정(도킹)" : wbState.drawer ? "플로팅" : "닫힘"));
+      }
+      on($("wbRailBtn"), "click", function () { wbState.rail = !wbState.rail; syncWb(); });
+      on($("wbPinBtn"), "click", function () { wbState.pin = !wbState.pin; if (wbState.pin) wbState.drawer = true; syncWb(); });
+      on($("wbDrawerBtn"), "click", function () { wbState.drawer = !wbState.drawer; syncWb(); });
+
+      /* ---- Advisor, change management, Calm Slate, canvas studio ---- */
+      wireTabs($("advStateTabs"), function (tab) { setText($("advTabReadout"), "표시 중: " + tab.getAttribute("data-adv-tab")); });
+      var advOk = $("advConfirmOk");
+      var ADV_TITLE = "2단계 안전 확인 · 선택 2개 리소스 14일 연기";
+      var ADV_TEXT = "사유: 다음 유지보수 창(ChangeWindow) 승인 반영 예정";
+      on(advOk, "click", function () {
+        setText($("advConfirmTitle"), "확인 단계 완료 (표본) · 실제로는 기록되지 않았습니다");
+        setText($("advConfirmText"), "콘솔에서는 이 확인을 거친 뒤에만 거버넌스 상태가 기록됩니다. 취소를 누르면 처음 상태로 돌아갑니다.");
+        advOk.disabled = true;
+      });
+      on($("advConfirmCancel"), "click", function () {
+        setText($("advConfirmTitle"), ADV_TITLE);
+        setText($("advConfirmText"), ADV_TEXT);
+        if (advOk) advOk.disabled = false;
+      });
+      var cmSteps = $$("#cmStepper .cm-step");
+      cmSteps.forEach(function (btn) {
+        on(btn, "click", function () {
+          cmSteps.forEach(function (other) {
+            if (other === btn) other.setAttribute("aria-current", "step");
+            else other.removeAttribute("aria-current");
+          });
+          setText($("cmStepReadout"), "현재 단계: " + btn.getAttribute("data-cm-step"));
+        });
+      });
+      wireTabs($("demoSubtabs"), null);
+      var feedbackBtns = $$("#demoChatActions [data-feedback]");
+      feedbackBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          var active = btn.getAttribute("aria-pressed") !== "true";
+          feedbackBtns.forEach(function (other) { other.setAttribute("aria-pressed", String(active && other === btn)); });
+        });
+      });
+      var pager = $("demoPager");
+      var pagerPage = 1;
+      function syncPager() {
+        var total = 271;
+        var size = 25;
+        var pages = Math.ceil(total / size);
+        setText($("demoPagerRange"), "표시 " + ((pagerPage - 1) * size + 1) + "\u2013" + Math.min(total, pagerPage * size) + " / " + total + "건 (.cs-table-pager)");
+        setText($("demoPagerPage"), pagerPage + " / " + pages);
+        var prev = $("demoPagerPrev");
+        var next = $("demoPagerNext");
+        if (prev) prev.disabled = pagerPage <= 1;
+        if (next) next.disabled = pagerPage >= pages;
+      }
+      if (pager) {
+        on($("demoPagerPrev"), "click", function () { pagerPage = Math.max(1, pagerPage - 1); syncPager(); });
+        on($("demoPagerNext"), "click", function () { pagerPage = Math.min(11, pagerPage + 1); syncPager(); });
+      }
+      var optionBtns = $$("#demoOptions .cs-option-col");
+      optionBtns.forEach(function (btn) { on(btn, "click", function () { pressOnly(optionBtns, btn); }); });
+      var canvasViews = $$("[data-canvas-view]");
+      canvasViews.forEach(function (btn) {
+        on(btn, "click", function () { pressOnly(canvasViews, btn); setText($("demoCanvasViewLabel"), btn.getAttribute("data-canvas-view")); });
+      });
+      var canvasExplorer = $("demoCanvasExplorer");
+      on(canvasExplorer, "click", function () {
+        var open = canvasExplorer.getAttribute("aria-expanded") !== "true";
+        canvasExplorer.setAttribute("aria-expanded", String(open));
+        toast(open ? "탐색기 열림 (표본)" : "탐색기 닫힘 (표본)", "", "human");
+      });
+      var canvasStage = $("demoCanvasStage");
+      $$("[data-canvas-filter]").forEach(function (box) {
+        on(box, "change", function () {
+          if (canvasStage) canvasStage.classList.toggle("hide-" + box.getAttribute("data-canvas-filter"), !box.checked);
+        });
+      });
+      var canvasFilter = $("demoCanvasFilter");
+      on(doc, "pointerdown", function (ev) {
+        if (canvasFilter && canvasFilter.open && ev.target instanceof Node && !canvasFilter.contains(ev.target)) canvasFilter.open = false;
+      });
+      var ZOOMS = [50, 75, 100, 125, 150, 200];
+      var zoomAt = 2;
+      $$("[data-canvas-zoom]").forEach(function (btn) {
+        on(btn, "click", function () {
+          var dir = parseInt(btn.getAttribute("data-canvas-zoom"), 10) || 0;
+          zoomAt = dir === 0 ? 2 : Math.max(0, Math.min(ZOOMS.length - 1, zoomAt + dir));
+          var world = $("demoCanvasWorld");
+          if (world) world.style.setProperty("--zoom", String(ZOOMS[zoomAt] / 100));
+          setText($("demoCanvasZoom"), ZOOMS[zoomAt] + "%");
+        });
+      });
+
+      /* ---- Ultra-fast tooltip (.cs-ut-tip): one singleton layer, DOM-built, moved inside pointer events ---- */
+      var tipNode = el("div", { id: "v2UltraTip", class: "cs-ut-tip", role: "tooltip", "aria-hidden": "true" });
+      doc.body.appendChild(tipNode);
+      var tipShown = false;
+      var tipActive = null;
+      var tipSig = "";
+      var tipW = 220;
+      var tipH = 44;
+      var GLOSS = {
+        t0: ["T0 결정론적 규칙 계층", "LLM 호출 없이 검증된 규칙·정책으로 즉시 처리합니다.", "live"],
+        a3h: ["A3-H 고위험 승인 필수 등급", "운영자의 명시적 승인 없이 절대 실행되지 않습니다.", "human"],
+        shadow: ["Shadow (관찰·모의 검증 모드)", "실제 인프라 변경 없이 판단만 시뮬레이션하고 감사 기록합니다.", "sre"],
+        unmeasured: ["미측정 · 데이터 없음 보존 원칙", "수집되지 않은 값은 0으로 대체하지 않고 미수집으로 명시합니다.", "neutral"]
+      };
+      function tipMove(x, y) {
+        var pad = 10;
+        var off = 14;
+        var tx = x + off;
+        var ty = y - tipH - off;
+        if (tx + tipW + pad > window.innerWidth) tx = x - tipW - off;
+        if (tx < pad) tx = pad;
+        if (ty < pad) ty = y + off + 4;
+        if (ty + tipH + pad > window.innerHeight) ty = Math.max(pad, y - tipH - off);
+        tipNode.style.transform = "translate3d(" + Math.round(tx) + "px," + Math.round(ty) + "px,0)";
+      }
+      function tipHide() {
+        if (!tipShown) return;
+        tipShown = false;
+        tipActive = null;
+        tipSig = "";
+        tipNode.classList.remove("is-visible");
+        tipNode.setAttribute("aria-hidden", "true");
+        tipNode.style.transform = "translate3d(-9999px,-9999px,0)";
+      }
+      function tipShow(p, pt) {
+        if (!p || (!p.title && !p.body)) { tipHide(); return; }
+        var sig = [p.title, p.val, p.body, p.meta, p.kbd, p.tone].join("|");
+        if (sig !== tipSig) {
+          tipSig = sig;
+          clearNode(tipNode);
+          tipNode.appendChild(el("div", { class: "cs-ut-head" }, [
+            el("span", { class: "cs-ut-title-wrap" }, [
+              p.tone ? el("span", { class: "cs-ut-dot", "data-tone": p.tone }) : null,
+              el("span", { class: "cs-ut-title", text: p.title || "" })
+            ]),
+            p.val ? el("span", { class: "cs-ut-val", text: p.val }) : null,
+            p.kbd ? el("kbd", { text: p.kbd }) : null
+          ]));
+          if (p.body) tipNode.appendChild(el("div", { class: "cs-ut-body", text: p.body }));
+          if (p.meta) tipNode.appendChild(el("div", { class: "cs-ut-meta", text: p.meta }));
+          var rect = tipNode.getBoundingClientRect();
+          tipW = rect.width || 220;
+          tipH = rect.height || 44;
+        }
+        if (!tipShown) {
+          tipShown = true;
+          tipNode.classList.add("is-visible");
+          tipNode.setAttribute("aria-hidden", "false");
+        }
+        tipMove(pt.x, pt.y);
+      }
+      function tipResolve(start) {
+        var node = start;
+        for (var depth = 0; node && node !== doc.body && depth < 5; depth += 1) {
+          var title = node.getAttribute("data-ut-title") || node.getAttribute("data-ut-tip");
+          if (title) {
+            return { node: node, p: {
+              title: title,
+              val: node.getAttribute("data-ut-val") || "",
+              body: node.getAttribute("data-ut-body") || "",
+              meta: node.getAttribute("data-ut-meta") || "",
+              kbd: node.getAttribute("data-ut-kbd") || "",
+              tone: node.getAttribute("data-ut-tone") || ""
+            } };
+          }
+          var gloss = GLOSS[node.getAttribute("data-gloss") || ""];
+          if (gloss) return { node: node, p: { title: gloss[0], body: gloss[1], tone: gloss[2] } };
+          if (depth === 0 && node.children.length === 0 && node.scrollWidth > node.clientWidth + 2) {
+            var full = (node.textContent || "").trim();
+            if (full.length > 4) return { node: node, p: { title: full, meta: "말줄임 전체 원문" } };
+          }
+          node = node.parentElement;
+        }
+        return null;
+      }
+      on(doc, "pointerover", function (ev) {
+        if (!(ev.target instanceof Element)) return;
+        if (sparkSvg && sparkSvg.contains(ev.target)) return;
+        var hit = tipResolve(ev.target);
+        if (hit) { tipActive = hit.node; tipShow(hit.p, { x: ev.clientX, y: ev.clientY }); }
+        else if (tipActive) tipHide();
+      }, true);
+      on(doc, "pointermove", function (ev) { if (tipActive && tipShown) tipMove(ev.clientX, ev.clientY); }, { passive: true });
+      on(doc, "pointerout", function (ev) {
+        if (tipActive && !(ev.relatedTarget instanceof Node && tipActive.contains(ev.relatedTarget))) tipHide();
+      }, true);
+      on(doc, "focusin", function (ev) {
+        var target = ev.target;
+        if (!(target instanceof Element)) return;
+        var keyboard = true;
+        try { keyboard = target.matches(":focus-visible"); } catch (_e) { keyboard = true; }
+        if (!keyboard) return;
+        var hit = tipResolve(target);
+        if (!hit || hit.node !== target) return;
+        var rect = target.getBoundingClientRect();
+        tipActive = hit.node;
+        tipShow(hit.p, { x: rect.left + Math.min(rect.width, 48) / 2, y: rect.top });
+      });
+      on(doc, "focusout", function () { if (tipActive) tipHide(); });
+      on(window, "scroll", tipHide, { capture: true, passive: true });
+      if (!window.fdaiTip) window.fdaiTip = { show: tipShow, move: tipMove, hide: tipHide, refresh: function () {} };
+
+      /* ---- Settings modal specimen: focus trap, Esc, scrim, focus return ---- */
+      var modalScrim = $("demoModalScrim");
+      var modalDialog = $("demoModal");
+      var modalOpen = false;
+      var modalReturn = null;
+      function openModal(trigger) {
+        if (!modalScrim || !modalDialog || modalOpen) return;
+        modalOpen = true;
+        modalReturn = trigger || doc.activeElement;
+        modalScrim.classList.add("is-open");
+        doc.body.style.overflow = "hidden";
+        modalDialog.focus();
+      }
+      function closeModal() {
+        if (!modalOpen) return;
+        modalOpen = false;
+        modalScrim.classList.remove("is-open");
+        doc.body.style.overflow = "";
+        if (modalReturn && typeof modalReturn.focus === "function") modalReturn.focus();
+        modalReturn = null;
+      }
+      on($("closeModalBtn"), "click", closeModal);
+      on($("cancelModalBtn"), "click", closeModal);
+      on($("saveModalBtn"), "click", function () {
+        closeModal();
+        toast("표본 모달을 닫았습니다", "실제 설정은 저장되지 않습니다.", "human");
+      });
+      on(modalScrim, "click", function (ev) { if (ev.target === modalScrim) closeModal(); });
+      on(modalDialog, "keydown", function (ev) {
+        if (ev.key !== "Tab") return;
+        var items = $$('button, select, input, textarea, a[href], [tabindex]', modalDialog).filter(function (node) {
+          return !node.disabled && node.tabIndex >= 0 && node.getClientRects().length > 0;
+        });
+        if (!items.length) { ev.preventDefault(); return; }
+        var first = items[0];
+        var last = items[items.length - 1];
+        if (ev.shiftKey && (doc.activeElement === first || doc.activeElement === modalDialog)) { ev.preventDefault(); last.focus(); }
+        else if (!ev.shiftKey && doc.activeElement === last) { ev.preventDefault(); first.focus(); }
+      });
+      wireTabs($("demoModalNav"), function (tab) { setText($("demoModalPaneTitle"), tab.getAttribute("data-modal-group")); });
+
+      /* ---- Pure-Rust Console v4 Component & Module Inventory (198 modules, zero legacy TSX) ---- */
+      /* @include: components/pure-rust-inventory.js */
+      var INVENTORY = PURE_RUST_INV_RAW.map(function (row) {
+        var cat = INV_CAT[row[1]] || ["primitives", "공용 프리미티브"];
+        return {
+          file: row[0], area: row[6], cat: cat[0], catLabel: cat[1], lines: row[2],
+          exports: row[3] ? row[3].split(",") : [], types: 0, usage: row[4],
+          routes: row[5] ? row[5].split(",") : [],
+          path: row[7]
+        };
+      });
+      var invState = { area: "all", sort: "file", dir: 1 };
+      var INV_SORT_LABEL = { file: "파일명", area: "영역", cat: "카테고리", usage: "사용처", lines: "줄 수" };
+      function invKey(item) {
+        if (invState.sort === "usage") return item.usage;
+        if (invState.sort === "lines") return item.lines;
+        if (invState.sort === "area") return item.area;
+        if (invState.sort === "cat") return item.catLabel;
+        return item.file;
+      }
+      function renderInventory() {
+        var tbody = $("inventoryTbody");
+        if (!tbody) return 0;
+        var q = norm(state.q).trim();
+        var rows = INVENTORY.filter(function (item) {
+          if (invState.area !== "all" && item.area !== invState.area) return false;
+          if (INV_CATS.indexOf(state.cat) !== -1 && item.cat !== state.cat) return false;
+          if (!q) return true;
+          return norm(item.file + " " + item.path + " " + item.area + " " + item.catLabel + " " + item.exports.join(" ") + " " + item.routes.join(" ")).indexOf(q) !== -1;
+        });
+        rows.sort(function (a, b) {
+          var av = invKey(a);
+          var bv = invKey(b);
+          var d = typeof av === "number" ? av - bv : String(av).localeCompare(String(bv));
+          if (d === 0) d = a.path.localeCompare(b.path);
+          return d * invState.dir;
+        });
+        clearNode(tbody);
+        if (!rows.length) {
+          tbody.appendChild(el("tr", null, el("td", { colspan: "6", text: "검색 조건에 일치하는 컴포넌트가 없습니다." })));
+        } else {
+          var frag = doc.createDocumentFragment();
+          rows.forEach(function (item) {
+            var syms = item.exports.length
+              ? item.exports.map(function (name) { return el("span", { class: "sym-chip", text: name }); })
+              : [el("span", { class: "cell-mono", text: "내부/기본 Export" })];
+            if (item.types > 0) syms.push(el("span", { class: "cell-mono", text: "타입 " + item.types }));
+            var usage = item.usage > 0
+              ? [el("strong", { text: String(item.usage) }), "곳 ", el("span", { class: "cell-mono", text: "(" + item.routes.join(", ") + (item.usage > item.routes.length ? ", ..." : "") + ")" })]
+              : [el("span", { class: "cell-mono", text: "셸/공용" })];
+            frag.appendChild(el("tr", null, [
+              el("td", { class: "col-nowrap" }, el("button", { type: "button", class: "v2-src-chip", "data-copy": item.path, "data-ut-title": item.file, "data-ut-body": item.path, "data-ut-meta": "클릭하면 경로 복사", text: item.file })),
+              el("td", { class: "col-nowrap" }, el("span", { class: "status-pill no-dot " + (item.area === "webgl" ? "pill-sre" : item.area === "assets" ? "pill-human" : item.area === "domains" ? "pill-live" : "pill-neutral"), text: item.area })),
+              el("td", { class: "col-nowrap" }, el("span", { class: "status-pill no-dot pill-neutral", text: item.catLabel })),
+              el("td", null, syms),
+              el("td", null, usage),
+              el("td", { class: "mono col-num", text: item.lines + "L" })
+            ]));
+          });
+          tbody.appendChild(frag);
+        }
+        setText($("invVisibleCount"), String(rows.length));
+        setText($("invReadout"), INVENTORY.length + "개 중 " + rows.length + "개 표시 · " + INV_SORT_LABEL[invState.sort] + (invState.dir > 0 ? " 오름차순" : " 내림차순"));
+        return rows.length;
+      }
+      var invSortBtns = $$("[data-inv-sort]");
+      invSortBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          var key = btn.getAttribute("data-inv-sort");
+          if (invState.sort === key) invState.dir = -invState.dir;
+          else { invState.sort = key; invState.dir = (key === "usage" || key === "lines") ? -1 : 1; }
+          invSortBtns.forEach(function (other) {
+            var active = other === btn;
+            setText(other.querySelector("i"), active ? (invState.dir > 0 ? "\u2191" : "\u2193") : "");
+            if (other.parentNode) {
+              if (active) other.parentNode.setAttribute("aria-sort", invState.dir > 0 ? "ascending" : "descending");
+              else other.parentNode.removeAttribute("aria-sort");
+            }
+          });
+          renderInventory();
+        });
+      });
+      var invAreaBtns = $$("[data-inv-area]");
+      invAreaBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          invState.area = btn.getAttribute("data-inv-area") || "all";
+          pressOnly(invAreaBtns, btn);
+          applyFilters();
+        });
+      });
+
+      /* ---- Keyboard: "/" or Ctrl/Cmd+K focuses search, Esc unwinds ---- */
+      on(doc, "keydown", function (ev) {
+        var target = ev.target instanceof Element ? ev.target : null;
+        var editable = Boolean(target && target.closest("input, textarea, select, [contenteditable='true']"));
+        if ((ev.key === "k" || ev.key === "K") && (ev.metaKey || ev.ctrlKey) && !ev.altKey) {
+          ev.preventDefault();
+          if (modalOpen) closeModal();
+          focusSearch();
+          return;
+        }
+        if (ev.key === "/" && !editable && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !modalOpen) {
+          ev.preventDefault();
+          focusSearch();
+          return;
+        }
+        if (ev.key !== "Escape") return;
+        if (modalOpen) { closeModal(); return; }
+        tipHide();
+        if (target === searchInput) {
+          if (state.q) setQuery("");
+          else searchInput.blur();
+          return;
+        }
+        if (canvasFilter && canvasFilter.open) { canvasFilter.open = false; return; }
+        selectTopo("");
+      });
+
+      /* ---- 23. Control Plane v3 layout primitives ---- */
+      /* Specimen 1: the viewport is a labelled specimen state, so the preview stays inside its card. */
+      var cp3Shell = $("cp3Shell");
+      var cp3VpBtns = $$("[data-cp3-vp]");
+      var CP3_VP = {
+        desktop: "Desktop 1440: 슬림 상단바 + 확장 레일 + 4열 KPI + 산점도 · 우측 2열 Bento + 도킹 상세 패널",
+        tablet: "Tablet 993: 오버레이 레일 + 2×2 KPI + 산점도 아래 2열 보조 카드 + 슬라이드오버 드로어",
+        mobile: "Mobile 390: 컴팩트 헤더 + 1열 KPI + 산점도 + 하단 5-버튼 독 + 바텀시트"
+      };
+      function cp3SetVp(vp) {
+        if (!cp3Shell) return;
+        cp3Shell.setAttribute("data-vp", vp);
+        cp3VpBtns.forEach(function (btn) { btn.setAttribute("aria-pressed", String(btn.getAttribute("data-cp3-vp") === vp)); });
+        setText($("cp3ShellReadout"), CP3_VP[vp] || "");
+      }
+      cp3VpBtns.forEach(function (btn) { on(btn, "click", function () { cp3SetVp(btn.getAttribute("data-cp3-vp")); }); });
+      on($("cp3RailBtn"), "click", function () {
+        var open = cp3Shell.getAttribute("data-rail") !== "open";
+        cp3Shell.setAttribute("data-rail", open ? "open" : "closed");
+        this.setAttribute("aria-pressed", String(open));
+      });
+      var cp3DockBtns = $$("#cp3Dock button");
+      cp3DockBtns.forEach(function (btn) {
+        on(btn, "click", function () { pressOnly(cp3DockBtns, btn); setText($("cp3DockReadout"), "하단 독 선택: " + btn.textContent); });
+      });
+
+      /* Specimen 2: the column count follows the container width, not the device label. */
+      var cp3KpiBox = $("cp3KpiBox");
+      var cp3WidthBtns = $$("[data-cp3-w]");
+      cp3WidthBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          if (cp3KpiBox) cp3KpiBox.style.maxWidth = btn.getAttribute("data-cp3-w");
+          pressOnly(cp3WidthBtns, btn);
+          setText($("cp3KpiReadout"), "컨테이너 폭 " + btn.getAttribute("data-cp3-w") + " 기준으로 열 수가 정해집니다");
+        });
+      });
+
+      /* Specimen 3: quorum and safeguards gate the approval. Nothing is executed. */
+      var cp3Appr = { count: 1, need: 2, dry: true };
+      function cp3SyncAppr() {
+        var ok = cp3Appr.dry;
+        var done = cp3Appr.count >= cp3Appr.need;
+        var dryRow = $("cp3GuardDry");
+        var approveBtn = $("cp3ApproveBtn");
+        setText($("cp3Quorum"), cp3Appr.count + " / " + cp3Appr.need);
+        setText($("cp3GuardCount"), (ok ? 7 : 6) + " / 7");
+        if (dryRow) {
+          dryRow.setAttribute("data-st", ok ? "ok" : "fail");
+          setText(dryRow.querySelector("em"), ok ? "확인됨" : "미충족");
+        }
+        if (approveBtn) approveBtn.disabled = !ok || done;
+        setText($("cp3ApprMsg"), !ok ? "안전장치가 7 / 7이 아니면 승인할 수 없습니다." : (done ? "정족수를 충족했습니다. 실행은 Thor만 수행하며 이 표본은 실행하지 않습니다." : "2인 정족수가 필요합니다. 침묵은 승인이 아니며 기한이 지나면 반려로 기록합니다."));
+      }
+      on($("cp3ApproveBtn"), "click", function () { cp3Appr.count = Math.min(cp3Appr.need, cp3Appr.count + 1); cp3SyncAppr(); });
+      on($("cp3DryBtn"), "click", function () {
+        cp3Appr.dry = !cp3Appr.dry;
+        this.setAttribute("aria-pressed", String(!cp3Appr.dry));
+        cp3SyncAppr();
+      });
+      on($("cp3ApprReset"), "click", function () {
+        cp3Appr.count = 1;
+        cp3Appr.dry = true;
+        var dryBtn = $("cp3DryBtn");
+        if (dryBtn) dryBtn.setAttribute("aria-pressed", "false");
+        cp3SyncAppr();
+      });
+      cp3SyncAppr();
+
+      /* Specimen 4: one inspector, three placements. */
+      var cp3Insp = $("cp3InspDemo");
+      var cp3ModeBtns = $$("[data-cp3-mode]");
+      cp3ModeBtns.forEach(function (btn) {
+        on(btn, "click", function () {
+          if (cp3Insp) cp3Insp.setAttribute("data-mode", btn.getAttribute("data-cp3-mode"));
+          pressOnly(cp3ModeBtns, btn);
+          setText($("cp3InspReadout"), btn.getAttribute("data-cp3-note"));
+        });
+      });
+      on($("cp3InspToggle"), "click", function () {
+        var open = cp3Insp.getAttribute("data-open") !== "true";
+        cp3Insp.setAttribute("data-open", String(open));
+        this.setAttribute("aria-pressed", String(open));
+      });
+
+      /* Specimen 6: scatter-first telemetry preview. View tabs, the zoom step, and the brush change only this specimen. */
+      var cp3TpTabs = $$("[data-cp3-tp]");
+      var cp3TpViews = $$("[data-cp3-tp-view]");
+      cp3TpTabs.forEach(function (btn) {
+        on(btn, "click", function () {
+          var mode = btn.getAttribute("data-cp3-tp");
+          cp3TpTabs.forEach(function (tab) { tab.setAttribute("aria-selected", String(tab === btn)); });
+          cp3TpViews.forEach(function (view) { view.hidden = view.getAttribute("data-cp3-tp-view") !== mode; });
+          setText($("cp3TpReadout"), btn.getAttribute("data-cp3-note"));
+        });
+      });
+      var CP3_ZOOMS = [1, 1.5, 2, 3, 4];
+      var cp3ZoomIdx = 0;
+      function cp3SyncZoom() {
+        var zoom = CP3_ZOOMS[cp3ZoomIdx];
+        var brush = $("cp3TpBrush");
+        var layer = $("cp3TpLayer");
+        var zoomOut = $("cp3TpZoomOut");
+        var zoomIn = $("cp3TpZoomIn");
+        setText($("cp3TpZoom"), zoom.toFixed(1) + "×");
+        /* The window is anchored to the newest edge, so NOW and the forecast band stay in view while zooming. */
+        if (layer) layer.style.width = (zoom * 100) + "%";
+        if (brush) { brush.style.width = (100 / zoom) + "%"; brush.style.left = (100 - 100 / zoom) + "%"; }
+        if (zoomOut) zoomOut.disabled = cp3ZoomIdx === 0;
+        if (zoomIn) zoomIn.disabled = cp3ZoomIdx === CP3_ZOOMS.length - 1;
+      }
+      on($("cp3TpZoomIn"), "click", function () { cp3ZoomIdx = Math.min(CP3_ZOOMS.length - 1, cp3ZoomIdx + 1); cp3SyncZoom(); });
+      on($("cp3TpZoomOut"), "click", function () { cp3ZoomIdx = Math.max(0, cp3ZoomIdx - 1); cp3SyncZoom(); });
+      cp3SyncZoom();
+      $$("[data-cp3-pt]").forEach(function (pt) {
+        function cp3ShowPoint() { setText($("cp3TpTip"), pt.getAttribute("data-cp3-pt")); }
+        on(pt, "pointerenter", cp3ShowPoint);
+        on(pt, "focus", cp3ShowPoint);
+        on(pt, "click", cp3ShowPoint);
+      });
+
+      /* Specimen 5: the 16 icon files of set v2.1.0 (calm slate duotone), drawn unchanged on a fixed light and a fixed dark surface. */
+      var CP3_ICONS = ["pantheon", "odin", "forseti", "huginn", "heimdall", "njord", "freyr", "loki", "thor", "var", "vidar", "bragi", "mimir", "muninn", "saga", "norns"];
+      $$("[data-cp3-icons]").forEach(function (host) {
+        CP3_ICONS.forEach(function (name) {
+          host.appendChild(el("li", null, [
+            el("img", { src: "/agent-icons/" + name + ".svg", alt: "", width: "32", height: "32", loading: "lazy", decoding: "async" }),
+            el("span", { text: name })
+          ]));
+        });
+      });
+
+      /* ---- Initial sync ---- */
+      syncChecklist();
+      syncWb();
+      syncPager();
+      applyFilters();
+    })();
+    /* @include: components/webgl-visuals.js */
+  </script>
+</body>
+</html>

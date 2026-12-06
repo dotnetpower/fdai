@@ -56,7 +56,7 @@
       <option value="sec-shared-hub">구독: sec-shared-hub</option>
     </select>
     
-    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context>이 화면 질문하기</button>
+    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
   </div>
 </header>
 <div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
@@ -125,10 +125,10 @@
       <div class="cs-connector-step"><strong>3. 커밋 증적 · 신선도 관측</strong><span class="cell-muted">최초 커밋 해시와 동기화 시각(<time data-fdai-reltime="">미관측</time>)이 자동 기록됩니다.</span></div>
     </div>
     <div class="toolbar-inline">
-      <a class="cs-btn cs-btn-accent" href="/settings/integrations">연동 설정 열기 →</a>
-      <button type="button" class="cs-btn" data-gov-retry-panel="gitlab">연결 상태 다시 확인</button>
-      <button type="button" class="cs-btn" data-jump-panel="knowledge">지식 관리로 이동</button>
-      <button type="button" class="fdai-copy-chip" data-copy-value="/settings/integrations?provider=gitlab" aria-label="GitLab 연동 설정 경로 복사">/settings/integrations?provider=gitlab</button>
+      <a class="cs-btn cs-btn-accent" href="/settings/integrations" data-action-surface="navigate">연동 설정 열기</a>
+      <button type="button" class="cs-btn" data-gov-retry-panel="gitlab" data-action-surface="none">연결 상태 다시 확인</button>
+      <button type="button" class="cs-btn" data-jump-panel="knowledge" data-action-surface="navigate">지식 관리로 이동</button>
+      <button type="button" class="fdai-copy-chip" data-copy-value="/settings/integrations?provider=gitlab" data-action-surface="copy" aria-label="GitLab 연동 설정 경로 복사">/settings/integrations?provider=gitlab</button>
     </div>
   </section>
 </section>
@@ -150,10 +150,10 @@
       <div class="cs-connector-step"><strong>3. Wiki · 배포 이력 관측</strong><span class="cell-muted">최초 동기화 다이제스트와 신선도 기록(<time data-fdai-reltime="">미관측</time>)이 자동 추적됩니다.</span></div>
     </div>
     <div class="toolbar-inline">
-      <a class="cs-btn cs-btn-accent" href="/settings/integrations">연동 설정 열기 →</a>
-      <button type="button" class="cs-btn" data-gov-retry-panel="azure-devops">연결 상태 다시 확인</button>
-      <button type="button" class="cs-btn" data-jump-panel="knowledge">지식 관리로 이동</button>
-      <button type="button" class="fdai-copy-chip" data-copy-value="/settings/integrations?provider=azure-devops" aria-label="Azure DevOps 연동 설정 경로 복사">/settings/integrations?provider=azure-devops</button>
+      <a class="cs-btn cs-btn-accent" href="/settings/integrations" data-action-surface="navigate">연동 설정 열기</a>
+      <button type="button" class="cs-btn" data-gov-retry-panel="azure-devops" data-action-surface="none">연결 상태 다시 확인</button>
+      <button type="button" class="cs-btn" data-jump-panel="knowledge" data-action-surface="navigate">지식 관리로 이동</button>
+      <button type="button" class="fdai-copy-chip" data-copy-value="/settings/integrations?provider=azure-devops" data-action-surface="copy" aria-label="Azure DevOps 연동 설정 경로 복사">/settings/integrations?provider=azure-devops</button>
     </div>
   </section>
 </section>
@@ -184,8 +184,8 @@
         <p id="fdaiDrawerBody" class="drawer-desc"></p>
       </div>
       <div class="drawer-foot">
-        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat">이 항목 채팅으로 질문</button>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat" data-action-surface="chat">이 항목 채팅으로 질문</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-action-surface="none" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>

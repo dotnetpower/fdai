@@ -55,17 +55,21 @@
         scopeSel.value = archCurrentScope;
       }
 
-      // 2. Determine selectedArchNodeId WITHOUT resetting user's active selection on live-pulse
       const urlNode = selGetItem() || (window.FdaiUrlState ? window.FdaiUrlState.getParam("node", "") : "");
-      if (selectedArchNodeId && archNodesById.has(selectedArchNodeId)) {
-        // Keep current selection across live-pulse refresh!
-      } else if (urlNode && archNodesById.has(urlNode)) {
-        selectedArchNodeId = urlNode;
-      } else if (nodes.length > 0) {
-        selectedArchNodeId = nodes[0].id;
-      } else {
-        selectedArchNodeId = null;
+      const urlView = window.FdaiUrlState ? window.FdaiUrlState.getParam("view", "") : "";
+      if (typeof switchArchViewMode === "function") {
+        if (urlView === "netpath") switchArchViewMode("netpath", false);
+        else if (urlView === "topology" || urlView === "topo") switchArchViewMode("topo", false);
       }
+      const resolvedUrlId = urlNode && typeof resolveArchTargetNodeId === "function"
+        ? resolveArchTargetNodeId(urlNode, payload)
+        : (urlNode && archNodesById.has(urlNode) ? urlNode : "");
+      const deepLinkKey = urlNode ? `${payload.active_scope || "all"}|${urlNode}` : "";
+      const isFreshDeepLink = Boolean(!isSample && resolvedUrlId && deepLinkKey && activeGovernancePanelId() === "architecture" && window.__archLastDeepLinkedKey !== deepLinkKey);
+      if (isFreshDeepLink) selectedArchNodeId = resolvedUrlId;
+      else if (selectedArchNodeId && archNodesById.has(selectedArchNodeId)) { /* preserve live-pulse selection */ }
+      else if (resolvedUrlId) selectedArchNodeId = resolvedUrlId;
+      else selectedArchNodeId = nodes.length > 0 ? nodes[0].id : null;
 
       // 3. Render dynamic SVG & real resource tree (skip rebuild if unchanged to prevent pulse jitter)
       if (!skipSvgRebuild) {
@@ -73,7 +77,7 @@
         const prevScrollL = scrollEl ? scrollEl.scrollLeft : 0;
         const prevScrollT = scrollEl ? scrollEl.scrollTop : 0;
         renderArchitectureDynamicSvg(payload);
-        if (scrollEl) { scrollEl.scrollLeft = prevScrollL; scrollEl.scrollTop = prevScrollT; }
+        if (scrollEl && !isFreshDeepLink) { scrollEl.scrollLeft = prevScrollL; scrollEl.scrollTop = prevScrollT; }
         const searchQ = document.getElementById("archResSearch")?.value || "";
         renderArchitectureTree(nodes, containers, searchQ);
       }
@@ -88,8 +92,17 @@
         const prevDst = dstSel.value && archNodesById.has(dstSel.value) ? dstSel.value : (urlDst && archNodesById.has(urlDst) ? urlDst : (edges[0]?.target || (nodes[1] ? nodes[1].id : nodes[0].id)));
         const populateSel = (selEl) => {
           clearEl(selEl);
+          const lblFreq = new Map();
           nodes.forEach((n) => {
-            selEl.appendChild(mkEl("option", { value: String(n.id || "") }, `${truncateAsciiEllipsis(n.display_name || n.name, 30)} · ${hResourceType(n.resource_type)}`));
+            const base = `${truncateAsciiEllipsis(n.display_name || n.name, 30)} · ${hResourceType(n.resource_type)}`;
+            lblFreq.set(base, (lblFreq.get(base) || 0) + 1);
+          });
+          nodes.forEach((n, idx) => {
+            const base = `${truncateAsciiEllipsis(n.display_name || n.name, 30)} · ${hResourceType(n.resource_type)}`;
+            const text = (lblFreq.get(base) || 0) > 1
+              ? `${base} [${truncateAsciiEllipsis(n.resource_group || shortRefName(n.id) || `#${idx + 1}`, 18)}]`
+              : base;
+            selEl.appendChild(mkEl("option", { value: String(n.id || "") }, text));
           });
         };
         populateSel(srcSel);
@@ -99,9 +112,9 @@
         updateArchPath(false);
       }
 
-      // 5. Sync inspector to preserved selectedArchNodeId
       if (selectedArchNodeId && archNodesById.has(selectedArchNodeId)) {
-        selectArchNode(selectedArchNodeId, { updateUrl: false });
+        if (isFreshDeepLink) window.__archLastDeepLinkedKey = deepLinkKey;
+        selectArchNode(selectedArchNodeId, { updateUrl: false, openInspector: isFreshDeepLink, scrollCanvas: isFreshDeepLink, highlightFocus: Boolean(resolvedUrlId), focusContainerId: payload.focused_container_id || "" });
       }
     }
 
@@ -136,147 +149,667 @@
       if (b2) b2.textContent = `2단계 간접 영향 (${h2.toLocaleString("ko-KR")})`;
       if (b3) b3.textContent = `3단계 전체 영향 (${total.toLocaleString("ko-KR")})`;
 
-      const tree = panel.querySelector(".graph-tree");
-      const cands = Array.isArray(payload.candidates) ? payload.candidates : [];
-      if (tree) {
-        clearEl(tree);
-        if (!cands.length) {
-          tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "시뮬레이션 후보 없음"));
-        } else {
-          tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, `시뮬레이션 대상 (실DB 상위 연결 ${cands.length}건)`));
-          const candHost = mkEl("div", { className: "tree-group-items" });
-          const initialCandCap = 8;
-          let candExpanded = false;
-          const renderCandList = () => {
-            clearEl(candHost);
-            const visibleCands = candExpanded || cands.length <= initialCandCap ? cands : cands.slice(0, initialCandCap);
-            visibleCands.forEach((c) => {
-              const nm = String(c.name || shortRefName(c.id));
-              const displayNm = /^ME-MngEnv|^scope-[0-9a-f]{10,}|^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(nm) ? hShortSub(nm) : nm;
-              const isSel = c.id === payload.target_id || nm === targetName;
-              const btn = mkEl("button", {
-                type: "button",
-                className: `tree-node-btn${isSel ? " is-active" : ""}`,
-                "aria-pressed": String(isSel),
-                "data-ut-tip": `${nm} · ${hResourceType(c.resource_type || "Resource")} · 연결 차수 ${c.degree ?? 0}`,
-                "data-blast-target-id": String(c.id || ""),
-                "data-gnode-name": displayNm,
-                "data-gnode-type": hResourceType(c.resource_type || "Resource"),
-                "data-gnode-status": `연결 차수 ${c.degree ?? 0}`,
-                "data-gnode-lineage": `${displayNm} 중심 1~3단계 탐색`,
-                "data-gnode-note": `${displayNm} (${hResourceType(c.resource_type || "Resource")}) · 실측 연결 차수 ${c.degree ?? 0}`
-              });
-              btn.appendChild(mkEl("span", null, truncateAsciiEllipsis(displayNm, 22)));
-              btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-sre)" }));
-              btn.addEventListener("click", async (e) => {
-                e.stopPropagation();
-                if (!isGovernanceLiveMode()) return;
-                const tid = btn.getAttribute("data-blast-target-id");
-                if (tid && activeGovernancePanelId() === "blast-radius") selSetItem(tid);
-                tree.querySelectorAll("[data-blast-target-id]").forEach((b) => {
-                  const on = b === btn;
-                  b.classList.toggle("is-active", on);
-                  b.setAttribute("aria-pressed", String(on));
-                });
-                if (!tid) return;
-                const seq = ++blastTargetSeq;
-                const resp = await govFetchAbortable("blast:target", `/api/v4/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
-                if (seq !== blastTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
-                if (resp && resp.ok && resp.data && resp.data.data) {
-                  hydrateLiveBlastRadius(resp.data.data);
-                }
-              });
-              candHost.appendChild(btn);
-            });
-            if (cands.length > initialCandCap) {
-              const moreBtn = mkEl("button", {
-                type: "button",
-                className: "tree-node-btn",
-                style: "justify-content:center;color:var(--cs-text-soft);font-size:12px"
-              }, candExpanded ? "접기" : `+${cands.length - initialCandCap}건 더보기`);
-              moreBtn.addEventListener("click", () => {
-                candExpanded = !candExpanded;
-                renderCandList();
-              });
-              candHost.appendChild(moreBtn);
-            }
-          };
-          renderCandList();
-          tree.appendChild(candHost);
+      const runBlastTargetSimulation = async (tid) => {
+        if (!tid || !isGovernanceLiveMode()) return;
+        if (activeGovernancePanelId() === "blast-radius") selSetItem(tid);
+        const seq = ++blastTargetSeq;
+        const resp = await govFetchAbortable("blast:target", `/api/v4/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
+        if (seq !== blastTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
+        if (resp && resp.ok && resp.data && resp.data.data) {
+          hydrateLiveBlastRadius(resp.data.data);
         }
+      };
+      window.__govRunBlastTargetSimulation = runBlastTargetSimulation;
+
+      const tree = panel.querySelector(".graph-tree");
+      const listHost = document.getElementById("blastTargetListHost") || tree;
+      const cands = Array.isArray(payload.candidates) ? payload.candidates : [];
+      window.__govBlastLastCandidates = cands;
+      window.__govBlastLastTargetId = String(payload.target_id || "");
+      window.__govBlastLastTargetName = targetName;
+
+      const resolveBlastIcon = (rt, nm) => (
+        typeof window.fdaiResolveAzureIcon === "function"
+          ? window.fdaiResolveAzureIcon(rt, nm)
+          : safeAssetPath(iconForResourceType(rt))
+      );
+
+      const renderBlastTargetItems = (items) => {
+        if (!listHost) return;
+        clearEl(listHost);
+        listHost.appendChild(mkEl("div", { className: "tree-group-lbl" }, `시뮬레이션 대상 (실DB 상위 연결 ${items.length}건)`));
+        if (!items.length) {
+          listHost.appendChild(mkEl("div", { className: "cell-muted", style: "padding:8px 6px;font-size:12px" }, "시뮬레이션 후보 없음"));
+          return;
+        }
+        const candHost = mkEl("div", { className: "tree-group-items" });
+        const initialCap = 8;
+        let candExpanded = false;
+        const paintRows = () => {
+          clearEl(candHost);
+          const visible = candExpanded || items.length <= initialCap ? items : items.slice(0, initialCap);
+          visible.forEach((c) => {
+            const rawId = String(c.id || "");
+            const nm = String(c.display_name || c.name || shortRefName(rawId));
+            const displayNm = /^ME-MngEnv|^scope-[0-9a-f]{10,}|^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(nm) ? hShortSub(nm) : nm;
+            const rtRaw = String(c.resource_type || c.object_type || "Resource");
+            const rtKo = hResourceType(rtRaw);
+            const rgHint = String(c.resource_group || (rawId.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "");
+            const isSel = rawId === window.__govBlastLastTargetId || nm === window.__govBlastLastTargetName;
+            const subHint = `${rtKo}${c.degree != null ? ` · 연결 ${c.degree}` : (rgHint ? ` · ${rgHint}` : "")}`;
+            const fullTip = [nm, rtKo, rgHint, c.degree != null ? `연결 차수 ${c.degree}` : "", rawId].filter(Boolean).join(" · ");
+            const btn = mkEl("button", {
+              type: "button",
+              className: `tree-node-btn${isSel ? " is-active" : ""}`,
+              "aria-pressed": String(isSel),
+              "data-ut-tip": fullTip,
+              "data-blast-target-id": rawId,
+              "data-gnode-name": displayNm,
+              "data-gnode-type": rtKo,
+              "data-gnode-status": c.degree != null ? `연결 차수 ${c.degree}` : "실측 리소스",
+              "data-gnode-lineage": `${displayNm} 중심 1~3단계 탐색`,
+              "data-gnode-note": `${displayNm} (${rtKo}) 중심 변경 영향 시뮬레이션`
+            });
+            const rowWrap = mkEl("span", { className: "blast-tree-item-row" });
+            rowWrap.appendChild(mkEl("img", { className: "blast-tree-item-ico", src: resolveBlastIcon(rtRaw, nm), width: "18", height: "18", alt: "" }));
+            const bodyWrap = mkEl("span", { className: "blast-tree-item-body" });
+            bodyWrap.appendChild(mkEl("span", { className: "blast-tree-item-name", title: nm, "data-ut-tip": fullTip }, displayNm));
+            bodyWrap.appendChild(mkEl("span", { className: "blast-tree-item-sub", title: subHint, "data-ut-tip": fullTip }, subHint));
+            rowWrap.appendChild(bodyWrap);
+            btn.appendChild(rowWrap);
+            btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-sre);flex:0 0 auto" }));
+            btn.addEventListener("click", async (e) => {
+              e.stopPropagation();
+              if (!isGovernanceLiveMode()) return;
+              const tid = btn.getAttribute("data-blast-target-id");
+              listHost.querySelectorAll("[data-blast-target-id]").forEach((b) => {
+                const on = b === btn;
+                b.classList.toggle("is-active", on);
+                b.setAttribute("aria-pressed", String(on));
+              });
+              await runBlastTargetSimulation(tid);
+            });
+            candHost.appendChild(btn);
+          });
+          if (items.length > initialCap) {
+            const moreBtn = mkEl("button", {
+              type: "button",
+              className: "tree-node-btn",
+              style: "justify-content:center;color:var(--cs-text-soft);font-size:12px"
+            }, candExpanded ? "접기" : `+${items.length - initialCap}건 더보기`);
+            moreBtn.addEventListener("click", () => {
+              candExpanded = !candExpanded;
+              paintRows();
+            });
+            candHost.appendChild(moreBtn);
+          }
+        };
+        paintRows();
+        listHost.appendChild(candHost);
+      };
+      window.__govRenderBlastTargetItems = renderBlastTargetItems;
+      renderBlastTargetItems(cands);
+
+      const targetSearchInp = document.getElementById("blastTargetSearch");
+      const targetSearchMeta = document.getElementById("blastTargetSearchMeta");
+      if (targetSearchMeta) targetSearchMeta.hidden = true;
+      if (targetSearchInp && typeof window.fdaiMountResourceAutocomplete === "function" && targetSearchInp.dataset.csAcMounted !== "1") {
+        const toAcItem = (c) => {
+          const rawId = String(c.id || "");
+          const nm = String(c.display_name || c.name || shortRefName(rawId));
+          const rtRaw = String(c.resource_type || c.object_type || "Resource");
+          const rg = String(c.resource_group || (rawId.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "");
+          const subRaw = String(c.subscription || (rawId.match(/^(scope-[^/]+)/i) || [])[1] || (rawId.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "");
+          const subHint = [subRaw ? hShortSub(subRaw) : "", c.degree != null ? `연결 ${c.degree}` : ""].filter(Boolean).join(" · ");
+          return {
+            id: rawId,
+            name: nm,
+            rawType: rtRaw,
+            typeLabel: hResourceType(rtRaw),
+            resourceGroup: rg,
+            subHint,
+            icon: resolveBlastIcon(rtRaw, nm),
+            degree: c.degree ?? null
+          };
+        };
+        const isBlastResourceItem = (it) => {
+          const ot = String(it?.object_type || "").trim().toLowerCase();
+          const rt = String(it?.rawType || it?.resource_type || "").trim().toLowerCase();
+          return ot !== "resourcetype" && rt !== "resourcetype";
+        };
+        window.fdaiMountResourceAutocomplete({
+          input: targetSearchInp,
+          emptyText: "일치하는 실측 리소스가 없습니다.",
+          fetchSync: (q) => {
+            const trimmed = String(q || "").trim();
+            const baseCands = Array.isArray(window.__govBlastLastCandidates) ? window.__govBlastLastCandidates : [];
+            if (!trimmed) return { items: baseCands.map(toAcItem), notMeasured: false, needsRemote: false };
+            if (!isGovernanceLiveMode()) {
+              const qLow = trimmed.toLowerCase();
+              return { items: baseCands.filter((c) => `${c.name || ""} ${c.id || ""} ${c.resource_type || ""} ${hResourceType(c.resource_type || "Resource")}`.toLowerCase().includes(qLow)).map(toAcItem), notMeasured: false, needsRemote: false };
+            }
+            if (typeof window.fdaiSearchAutocompleteSync !== "function") return null;
+            const syncRes = window.fdaiSearchAutocompleteSync(trimmed, { limit: 16 });
+            if (!syncRes) return null;
+            const items = syncRes.notMeasured ? [] : (Array.isArray(syncRes.items) ? syncRes.items : []).filter(isBlastResourceItem).map((it) => toAcItem({ id: it.id, name: it.name, display_name: it.name, resource_type: it.rawType || it.resource_type || "Resource", resource_group: it.resourceGroup || "", subscription: it.subHint || "" }));
+            return { heading: syncRes.heading, items, notMeasured: Boolean(syncRes.notMeasured), needsRemote: Boolean(syncRes.needsRemote) };
+          },
+          fetchItems: async (q) => {
+            const trimmed = String(q || "").trim();
+            const baseCands = Array.isArray(window.__govBlastLastCandidates) ? window.__govBlastLastCandidates : [];
+            if (!trimmed) {
+              return baseCands.map(toAcItem);
+            }
+            const normQ = typeof window.fdaiNormalizeResourceSearchQuery === "function"
+              ? window.fdaiNormalizeResourceSearchQuery(trimmed)
+              : trimmed;
+            if (!isGovernanceLiveMode()) {
+              const qLow = trimmed.toLowerCase();
+              return baseCands
+                .filter((c) => `${c.name || ""} ${c.id || ""} ${c.resource_type || ""} ${hResourceType(c.resource_type || "Resource")}`.toLowerCase().includes(qLow))
+                .map(toAcItem);
+            }
+            const res = await govFetchAbortable(
+              "blast:target-search",
+              `/api/v4/governance/ontology/instances?search=${encodeURIComponent(normQ)}&limit=16`
+            );
+            const apiItems = Array.isArray(res?.data?.data?.items) ? res.data.data.items : [];
+            return apiItems.filter(isBlastResourceItem).map(toAcItem);
+          },
+          onSelect: async (it) => {
+            if (it && it.id) await runBlastTargetSimulation(it.id);
+          },
+          onClear: () => {
+            if (targetSearchMeta) targetSearchMeta.hidden = true;
+          }
+        });
       }
 
-      const affected = Array.isArray(payload.affected_resources) ? payload.affected_resources : [];
+      const getBlastInspectorAside = () => document.getElementById("blastDetailInspector")
+        || panel.querySelector("aside.wb-col-inspector")
+        || document.querySelector('body > aside.wb-col-inspector[data-blast-inspector="1"]')
+        || document.querySelector("body > aside.wb-col-inspector.is-float-open");
+      const openBlastInspector = (triggerEl) => {
+        const aside = getBlastInspectorAside();
+        if (!aside) return;
+        if (typeof window.fdaiOpenInlineInspector === "function") {
+          window.fdaiOpenInlineInspector(aside, triggerEl || null);
+        } else {
+          const inspTrigger = panel.querySelector("[data-float-open-inspector]");
+          if (inspTrigger && !aside.classList.contains("is-float-open")) {
+            inspTrigger.click();
+          } else {
+            aside.classList.add("is-float-open");
+            aside.hidden = false;
+          }
+        }
+      };
+      const parseBlastScopeFromId = (idStr, fallbackLoc) => {
+        const raw = String(idStr || "");
+        const rg = (raw.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "";
+        const subRaw = (raw.match(/^(scope-[^/]+)/i) || [])[1] || (raw.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "";
+        const sub = subRaw ? hShortSub(subRaw) : "";
+        const parts = [];
+        if (rg) parts.push(rg);
+        if (sub) parts.push(sub);
+        if (!parts.length && fallbackLoc) parts.push(String(fallbackLoc));
+        return parts.length ? parts.join(" · ") : "실측 온톨로지 범위";
+      };
+
+      const rawBreakdown = Array.isArray(payload.type_breakdown) ? payload.type_breakdown : [];
+      const SAFEGUARD_ITEMS = [
+        "1. 중지 조건 · 이상 지표 임계 초과 시 자동 중단",
+        "2. 검증된 롤백 · 사전 테스트된 원복 절차 확인",
+        "3. 영향 반경 한도 · 1~3홉 파급 상한 검증",
+        "4. 드라이런 · 실행 전 모의 검증 필수",
+        "5. 논리적 대상 잠금 · 동시 변경 충돌 차단",
+        "6. 안정적 멱등키 · 중복 실행 방지 보장",
+        "7. 2단계 감사 기록 · 조회 전용 시뮬레이션(실행 권한 없음)"
+      ];
+
+      const setBlastInspectorFields = (info) => {
+        const inspScope = getBlastInspectorAside() || panel;
+        const setF = (sel, v, tip) => {
+          const el = inspScope.querySelector(sel) || panel.querySelector(sel);
+          if (el && v != null) {
+            el.textContent = String(v);
+            if (tip) {
+              el.setAttribute("data-ut-tip", tip);
+              el.setAttribute("title", tip);
+            }
+          }
+        };
+        const scopeText = info.scopeLabel || parseBlastScopeFromId(info.resId || payload.target_id, payload.target_location);
+        const fullDetailTip = [info.name, info.type, scopeText, info.resId || payload.target_id].filter(Boolean).join(" · ");
+        setF("[data-ginsp-name]", info.name, fullDetailTip);
+        setF("[data-ginsp-type]", info.type, fullDetailTip);
+        setF("[data-ginsp-status]", info.status, fullDetailTip);
+        setF("[data-ginsp-lineage]", info.lineage, fullDetailTip);
+        setF("[data-ginsp-note]", info.note);
+        setF("#blastInspScope", scopeText, fullDetailTip);
+        setF("#blastInspObsState", info.obsState || "실측 확인됨 · 조회 전용 시뮬레이션");
+
+        const hopBox = inspScope.querySelector("#blastInspHopBadges") || document.getElementById("blastInspHopBadges");
+        if (hopBox) {
+          clearEl(hopBox);
+          [
+            { label: `1-Hop ${h1.toLocaleString("ko-KR")}건`, dot: "var(--sig-sre)" },
+            { label: `2-Hop ${h2.toLocaleString("ko-KR")}건`, dot: "var(--sig-auto)" },
+            { label: `3-Hop ${h3.toLocaleString("ko-KR")}건`, dot: "var(--cs-text-soft)" }
+          ].forEach((b) => {
+            const chip = mkEl("span", { className: "blast-insp-chip" });
+            chip.appendChild(mkEl("span", { className: "cs-dot", style: `background:${b.dot}` }));
+            chip.appendChild(document.createTextNode(b.label));
+            hopBox.appendChild(chip);
+          });
+        }
+        const brkBox = inspScope.querySelector("#blastInspTypeBreakdown") || document.getElementById("blastInspTypeBreakdown");
+        if (brkBox) {
+          const agg = new Map();
+          const curAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
+          if (rawBreakdown.length) {
+            rawBreakdown.forEach((b) => {
+              const rawRt = String(b.resource_type || "Resource");
+              const k = hResourceType(rawRt);
+              const prev = agg.get(k) || { cnt: 0, rawRt };
+              agg.set(k, { cnt: prev.cnt + Number(b.count || 0), rawRt: prev.rawRt || rawRt });
+            });
+          } else {
+            curAff.forEach((a) => {
+              const rawRt = String(a.resource_type || "Resource");
+              const k = hResourceType(rawRt);
+              const prev = agg.get(k) || { cnt: 0, rawRt };
+              agg.set(k, { cnt: prev.cnt + 1, rawRt: prev.rawRt || rawRt });
+            });
+          }
+          const allTypes = Array.from(agg.entries()).sort((a, b) => b[1].cnt - a[1].cnt);
+          let brkExpanded = false;
+          const TOP_TYPES_CAP = 8;
+          const renderTypeChips = () => {
+            clearEl(brkBox);
+            if (!allTypes.length) {
+              brkBox.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, "영향 유형 분포 미측정"));
+              return;
+            }
+            const maxShown = brkExpanded ? allTypes.length : Math.min(allTypes.length, TOP_TYPES_CAP);
+            for (let idx = 0; idx < maxShown; idx += 1) {
+              const [lbl, meta] = allTypes[idx];
+              const chipTip = `${lbl} (${meta.rawRt}) · ${meta.cnt.toLocaleString("ko-KR")}건`;
+              const chip = mkEl("span", { className: "blast-insp-chip", title: chipTip, "data-ut-tip": chipTip });
+              chip.appendChild(mkEl("img", { className: "blast-insp-chip-ico", src: resolveBlastIcon(meta.rawRt, lbl), width: "16", height: "16", alt: "" }));
+              chip.appendChild(document.createTextNode(`${lbl} ${meta.cnt.toLocaleString("ko-KR")}`));
+              brkBox.appendChild(chip);
+            }
+            if (allTypes.length > TOP_TYPES_CAP) {
+              const restCnt = allTypes.length - TOP_TYPES_CAP;
+              const tBtn = mkEl("button", { type: "button", className: "blast-insp-toggle-btn" }, brkExpanded ? "유형 접기" : `+${restCnt}개 유형 더보기`);
+              tBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                brkExpanded = !brkExpanded;
+                renderTypeChips();
+              });
+              brkBox.appendChild(tBtn);
+            }
+          };
+          renderTypeChips();
+        }
+
+        const relBox = inspScope.querySelector("#blastInspRelatedList") || document.getElementById("blastInspRelatedList");
+        if (relBox) {
+          clearEl(relBox);
+          const curAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
+          const focusHop = Number(info.hop || 1);
+          const selfId = String(info.resId || "");
+          const sameHop = curAff.filter((a) => Number(a.hop || 1) === focusHop && String(a.id || "") !== selfId);
+          const relPool = sameHop.length ? sameHop : curAff.filter((a) => String(a.id || "") !== selfId);
+          const relLimit = 5;
+          if (!relPool.length) {
+            relBox.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, "연관 실측 리소스가 없습니다."));
+          } else {
+            for (let i = 0; i < relPool.length && i < relLimit; i += 1) {
+              const rel = relPool[i];
+              const rId = String(rel.id || "");
+              const rNm = String(rel.display_name || rel.name || shortRefName(rId));
+              const rHp = Number(rel.hop || 1);
+              const rRtRaw = String(rel.resource_type || "Resource");
+              const rRtKo = hResourceType(rRtRaw);
+              const rLtKo = hLinkType(rel.link_type || "linked");
+              const rScope = parseBlastScopeFromId(rId, payload.target_location);
+              const rTip = [rNm, rRtKo, `${rHp}-Hop (${rLtKo})`, rScope, rId].filter(Boolean).join(" · ");
+              const rBtn = mkEl("button", { type: "button", className: "blast-insp-rel-btn", title: rTip, "data-ut-tip": rTip });
+              const rLeft = mkEl("span", { className: "blast-tree-item-row" });
+              rLeft.appendChild(mkEl("img", { className: "blast-insp-chip-ico", src: resolveBlastIcon(rRtRaw, rNm), width: "16", height: "16", alt: "" }));
+              rLeft.appendChild(mkEl("span", { className: "blast-insp-rel-name", "data-ut-tip": rTip }, rNm));
+              rBtn.appendChild(rLeft);
+              rBtn.appendChild(mkEl("span", { className: "cell-muted", style: "flex-shrink:0" }, `${rHp}-Hop · ${rLtKo} →`));
+              rBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                applyBlastHopSelection(rHp);
+                if (typeof window.__govRenderBlastSvg === "function") window.__govRenderBlastSvg(rHp, rId);
+                setBlastInspectorFields({
+                  resId: rId,
+                  resimTargetId: rId,
+                  hop: rHp,
+                  name: rNm,
+                  type: `${rHp}단계 파급 · ${rRtKo}`,
+                  status: `${rHp}-Hop · ${rc} · ${rLtKo}`,
+                  lineage: `${targetName} → ${rNm}`,
+                  scopeLabel: rScope,
+                  obsState: "실측 확인됨 · 조회 전용 시뮬레이션",
+                  note: `조회 전용 시뮬레이션입니다. '${targetName}' 변경 시 '${rLtKo}' 관계를 통해 ${rHp}단계 범위에서 영향을 받는 ${rRtKo} 리소스입니다.`,
+                  techRows: [
+                    ["원본 리소스 ID", rId],
+                    ["원본 리소스 유형", rRtRaw],
+                    ["원본 관계 키", String(rel.link_type || "linked")]
+                  ]
+                });
+                if (activeGovernancePanelId() === "blast-radius") selSetItem(`blast-aff:${rId}`);
+              });
+              relBox.appendChild(rBtn);
+            }
+            if (relPool.length > relLimit) {
+              const moreNote = mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `외 ${(relPool.length - relLimit).toLocaleString("ko-KR")}건 · 하단 영향 목록에서 전체 확인`);
+              relBox.appendChild(moreNote);
+            }
+          }
+        }
+
+        const sgBox = inspScope.querySelector("#blastInspSafeguardList") || document.getElementById("blastInspSafeguardList");
+        if (sgBox && !sgBox.childElementCount) {
+          SAFEGUARD_ITEMS.forEach((txt) => {
+            const row = mkEl("div", { className: "blast-insp-safeguard-item" });
+            row.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-live)" }));
+            row.appendChild(mkEl("span", null, txt));
+            sgBox.appendChild(row);
+          });
+        }
+
+        const resimBtn = inspScope.querySelector("#blastResimTargetBtn") || document.getElementById("blastResimTargetBtn");
+        if (resimBtn) {
+          const canResim = Boolean(info.resimTargetId && info.resimTargetId !== payload.target_id);
+          resimBtn.hidden = !canResim;
+          if (resimBtn.__blastResimHandler) resimBtn.removeEventListener("click", resimBtn.__blastResimHandler);
+          if (canResim) {
+            resimBtn.__blastResimHandler = (ev) => {
+              ev.stopPropagation();
+              runBlastTargetSimulation(info.resimTargetId);
+            };
+            resimBtn.addEventListener("click", resimBtn.__blastResimHandler);
+          }
+        }
+        const askBtn = inspScope.querySelector("#blastAskChatBtn") || document.getElementById("blastAskChatBtn");
+        if (askBtn) {
+          if (askBtn.__blastAskHandler) askBtn.removeEventListener("click", askBtn.__blastAskHandler);
+          askBtn.__blastAskHandler = (ev) => {
+            ev.stopPropagation();
+            const prompt = `[거버넌스 · 변경 영향 분석] '${info.name}' (${info.type}, ${info.status}, 경로: ${info.lineage}) 변경 시 실제 파급 리소스(1-Hop ${h1}건, 2-Hop ${h2}건, 3-Hop ${h3}건)와 7대 안전장치 사전 점검 항목을 분석해 주세요.`;
+            const focusContext = {
+              domain: "governance",
+              panel: "blast-radius",
+              entity_id: info.resId || payload.target_id || targetName,
+              entity_name: info.name,
+              target_name: targetName,
+              risk_class: rc,
+              hop_1: h1,
+              hop_2: h2,
+              hop_3: h3
+            };
+            if (typeof window.fdaiAskChatWithContext === "function") {
+              window.fdaiAskChatWithContext(prompt, focusContext);
+            } else {
+              document.getElementById("fdaiChatTrigger")?.click();
+            }
+          };
+          askBtn.addEventListener("click", askBtn.__blastAskHandler);
+        }
+        const ontoLink = inspScope.querySelector("#blastOntoLink") || document.getElementById("blastOntoLink");
+        if (ontoLink && (info.resId || payload.target_id)) {
+          ontoLink.setAttribute("href", selBuildUrl("ontology", info.resId || payload.target_id));
+        }
+        const archLinkEl = inspScope.querySelector("#blastArchLink") || document.getElementById("blastArchLink");
+        if (archLinkEl && (info.resId || payload.target_id)) {
+          archLinkEl.setAttribute("href", selBuildUrl("architecture", info.resId || payload.target_id));
+        }
+
+        if (Array.isArray(info.techRows) && info.techRows.length) {
+          const noteCard = (inspScope.querySelector("[data-ginsp-note]") || panel.querySelector("[data-ginsp-note]"))?.closest(".insp-card");
+          renderInspectorTechDetails(noteCard, info.techRows, "blastTechDetails");
+        }
+        shimmerBorder(inspScope.querySelector(".insp-card"), 900);
+      };
+      window.__govOpenBlastInspector = openBlastInspector;
+      window.__govSetBlastInspectorFields = setBlastInspectorFields;
+
+      const rawAffected = Array.isArray(payload.affected_resources) ? payload.affected_resources : [];
+      const affected = rawAffected.filter((a) => {
+        const ot = String(a?.object_type || "").trim().toLowerCase();
+        const rt = String(a?.resource_type || "").trim().toLowerCase();
+        const lt = String(a?.link_type || "").trim().toLowerCase();
+        return ot !== "resourcetype" && rt !== "resourcetype" && lt !== "resource_classified_as";
+      });
       const svg = panel.querySelector("svg.graph-canvas-svg");
-      if (svg) {
+      const hop1All = affected.filter((a) => Number(a.hop || 1) === 1);
+      const hop2All = affected.filter((a) => Number(a.hop || 1) === 2);
+      const hop3All = affected.filter((a) => Number(a.hop || 1) >= 3);
+
+      const renderBlastConcentricSvg = (selectedHop, selectedResId) => {
+        if (!svg) return;
+        const curHop = [1, 2, 3].includes(Number(selectedHop)) ? Number(selectedHop) : 1;
         clearEl(svg);
-        svg.setAttribute("viewBox", "0 0 760 340");
+        svg.setAttribute("viewBox", "0 0 960 460");
         svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-        svg.appendChild(mkSvgEl("circle", { cx: "380", cy: "170", r: "148", fill: "var(--cs-shade)", "fill-opacity": "0.24", stroke: "var(--cs-hairline)", "stroke-dasharray": "5 4", "data-hop-ring": "2" }));
-        svg.appendChild(mkSvgEl("circle", { cx: "380", cy: "170", r: "92", fill: "var(--sig-sre)", "fill-opacity": "0.045", stroke: "var(--sig-sre)", "stroke-opacity": "0.55", "stroke-dasharray": "4 3", "data-hop-ring": "1" }));
-        svg.appendChild(mkSvgEl("text", { x: "380", y: "34", "text-anchor": "middle", "font-size": "12", fill: "var(--cs-text-soft)", "data-hop-ring": "2" }, `○ 2단계 간접 영향 (${h2.toLocaleString("ko-KR")}개)`));
-        svg.appendChild(mkSvgEl("text", { x: "380", y: "90", "text-anchor": "middle", "font-size": "12", "font-weight": "600", fill: "var(--sig-sre-text)", "data-hop-ring": "1" }, `● 1단계 직접 영향 (${h1.toLocaleString("ko-KR")}개)`));
 
-        const hop1List = affected.filter((a) => Number(a.hop || 1) === 1).slice(0, 2);
-        const hop2List = affected.filter((a) => Number(a.hop || 1) >= 2).slice(0, 2);
-        const slotDefs = [
-          { aff: hop1List[0], hop: 1, x: 86, y: 92, lx: 210, ly: 118, stroke: "var(--sig-sre)", dash: null },
-          { aff: hop1List[1], hop: 1, x: 510, y: 92, lx: 550, ly: 118, stroke: "var(--sig-sre)", dash: null },
-          { aff: hop2List[0], hop: 2, x: 86, y: 206, lx: 210, ly: 232, stroke: "var(--sig-auto)", dash: "4 3" },
-          { aff: hop2List[1], hop: 2, x: 510, y: 206, lx: 550, ly: 232, stroke: "var(--sig-auto)", dash: "4 3" }
-        ];
-        slotDefs.forEach((sl) => {
-          if (!sl.aff) return;
-          const nm = String(sl.aff.display_name || sl.aff.name || shortRefName(sl.aff.id));
-          const rt = String(sl.aff.resource_type || "Resource");
-          const hp = Number(sl.aff.hop || sl.hop);
-          const eg = mkSvgEl("g", { class: "svg-edge-group", "data-hop-ring": String(sl.hop), "data-edge-src": targetName, "data-edge-dst": `${nm} (${hp}-Hop)` });
-          eg.appendChild(mkSvgEl("line", { x1: "380", y1: "170", x2: String(sl.lx), y2: String(sl.ly), stroke: sl.stroke, "stroke-width": "1.2", "stroke-opacity": "0.78", "stroke-dasharray": sl.dash }));
-          svg.appendChild(eg);
+        const ringsLayer = mkSvgEl("g", { class: "cs-graph-layer-rings" });
+        const edgesLayer = mkSvgEl("g", { class: "cs-graph-layer-edges" });
+        const nodesLayer = mkSvgEl("g", { class: "cs-graph-layer-nodes" });
 
+        // Solid concentric rings (zero stroke-dasharray, Calm Slate opacity gradation)
+        ringsLayer.appendChild(mkSvgEl("circle", {
+          cx: "480", cy: "230", r: "212",
+          fill: "var(--cs-shade)", "fill-opacity": curHop >= 3 ? "0.18" : "0.08",
+          stroke: "var(--cs-hairline)", "stroke-width": curHop >= 3 ? "1.3" : "1",
+          "stroke-opacity": curHop >= 3 ? "0.95" : "0.35",
+          "data-hop-ring": "3"
+        }));
+        ringsLayer.appendChild(mkSvgEl("circle", {
+          cx: "480", cy: "230", r: "148",
+          fill: "var(--sig-auto)", "fill-opacity": curHop >= 2 ? "0.04" : "0.015",
+          stroke: "var(--sig-auto)", "stroke-width": curHop >= 2 ? "1.25" : "1",
+          "stroke-opacity": curHop >= 2 ? "0.55" : "0.22",
+          "data-hop-ring": "2"
+        }));
+        ringsLayer.appendChild(mkSvgEl("circle", {
+          cx: "480", cy: "230", r: "86",
+          fill: "var(--sig-sre)", "fill-opacity": "0.055",
+          stroke: "var(--sig-sre)", "stroke-width": "1.35", "stroke-opacity": "0.62",
+          "data-hop-ring": "1"
+        }));
+        ringsLayer.appendChild(mkSvgEl("text", { x: "480", y: "32", "text-anchor": "middle", "font-size": "12", "font-weight": curHop >= 3 ? "600" : "500", fill: "var(--cs-text-soft)", "data-hop-ring": "3" }, `3단계 확장 영향 (${h3.toLocaleString("ko-KR")}개)`));
+        ringsLayer.appendChild(mkSvgEl("text", { x: "480", y: "96", "text-anchor": "middle", "font-size": "12", "font-weight": curHop >= 2 ? "600" : "500", fill: curHop >= 2 ? "var(--cs-text)" : "var(--cs-text-soft)", "data-hop-ring": "2" }, `2단계 간접 영향 (${h2.toLocaleString("ko-KR")}개)`));
+        ringsLayer.appendChild(mkSvgEl("text", { x: "480", y: "158", "text-anchor": "middle", "font-size": "12", "font-weight": "600", fill: "var(--sig-sre-text)", "data-hop-ring": "1" }, `1단계 직접 영향 (${h1.toLocaleString("ko-KR")}개)`));
+
+        // Non-overlapping 4-column radial card coordinates (172x48 cards around 394..566 center)
+        const slotSets = {
+          1: [
+            { hop: 1, x: 196, y: 66 },  { hop: 1, x: 592, y: 66 },
+            { hop: 1, x: 196, y: 134 }, { hop: 1, x: 592, y: 134 },
+            { hop: 1, x: 196, y: 278 }, { hop: 1, x: 592, y: 278 },
+            { hop: 1, x: 196, y: 346 }, { hop: 1, x: 592, y: 346 },
+            { hop: 2, x: 10,  y: 134 }, { hop: 2, x: 778, y: 134 },
+            { hop: 3, x: 10,  y: 278 }, { hop: 3, x: 778, y: 278 }
+          ],
+          2: [
+            { hop: 1, x: 196, y: 134 }, { hop: 1, x: 592, y: 134 },
+            { hop: 1, x: 196, y: 278 }, { hop: 1, x: 592, y: 278 },
+            { hop: 2, x: 196, y: 66 },  { hop: 2, x: 592, y: 66 },
+            { hop: 2, x: 196, y: 346 }, { hop: 2, x: 592, y: 346 },
+            { hop: 2, x: 10,  y: 134 }, { hop: 2, x: 778, y: 134 },
+            { hop: 3, x: 10,  y: 278 }, { hop: 3, x: 778, y: 278 }
+          ],
+          3: [
+            { hop: 1, x: 196, y: 134 }, { hop: 1, x: 592, y: 134 },
+            { hop: 1, x: 196, y: 278 }, { hop: 1, x: 592, y: 278 },
+            { hop: 2, x: 196, y: 66 },  { hop: 2, x: 592, y: 66 },
+            { hop: 2, x: 196, y: 346 }, { hop: 2, x: 592, y: 346 },
+            { hop: 3, x: 10,  y: 134 }, { hop: 3, x: 778, y: 134 },
+            { hop: 3, x: 10,  y: 278 }, { hop: 3, x: 778, y: 278 }
+          ]
+        };
+        const hopCursor = { 1: 0, 2: 0, 3: 0 };
+        const hopPools = { 1: hop1All, 2: hop2All, 3: hop3All };
+        const placedByHop = { 1: 0, 2: 0, 3: 0 };
+        const activeSlots = slotSets[curHop] || slotSets[1];
+
+        activeSlots.forEach((sl) => {
+          const pool = hopPools[sl.hop] || [];
+          const idx = hopCursor[sl.hop];
+          const aff = pool[idx];
+          if (!aff) return;
+          hopCursor[sl.hop] = idx + 1;
+          placedByHop[sl.hop] += 1;
+
+          const nm = String(aff.display_name || aff.name || shortRefName(aff.id));
+          const rt = String(aff.resource_type || "Resource");
+          const rtKo = hResourceType(rt);
+          const ltKo = hLinkType(aff.link_type || "linked");
+          const hp = Number(aff.hop || sl.hop);
+          const resId = String(aff.id || nm);
+          const affKey = `blast-aff:${resId}`;
+          const isLeft = sl.x < 480;
+          const ex = isLeft ? sl.x + 172 : sl.x;
+          const ey = sl.y + 24;
+          const edgeStroke = hp === 1 ? "var(--sig-sre)" : (hp === 2 ? "var(--sig-auto)" : "var(--cs-text-soft)");
+          const edgeOpacity = hp === 1 ? "0.78" : (hp === 2 ? "0.52" : "0.38");
+          const ctrlX = isLeft ? Math.round((480 + ex) / 2) : Math.round((480 + ex) / 2);
+
+          const eg = mkSvgEl("g", { class: "svg-edge-group", "pointer-events": "none", "data-hop-ring": String(hp), "data-edge-src": targetName, "data-edge-dst": `${nm} (${hp}-Hop)` });
+          eg.appendChild(mkSvgEl("path", {
+            d: `M480 230 Q${ctrlX} ${ey} ${ex} ${ey}`,
+            fill: "none",
+            stroke: edgeStroke,
+            "stroke-width": hp === 1 ? "1.3" : "1.1",
+            "stroke-opacity": edgeOpacity
+          }));
+          edgesLayer.appendChild(eg);
+
+          const isSelected = Boolean(selectedResId && selectedResId === resId);
           const ng = mkSvgEl("g", {
-            class: "graph-node",
+            class: `graph-node${isSelected ? " is-selected" : ""}`,
             tabindex: "0",
             role: "button",
             style: "cursor:pointer",
             "aria-label": `${nm} · ${hp}-Hop 파급`,
-            "data-ut-tip": `${nm} · ${hResourceType(rt)} · ${hp}-Hop (${hLinkType(sl.aff.link_type || "linked")})`,
-            "data-resource-id": String(sl.aff.id || nm),
-            "data-hop-ring": String(sl.hop),
-            "data-gnode-name": `${nm} (${hp}-Hop)`,
-            "data-gnode-type": hResourceType(rt),
-            "data-gnode-status": hLinkType(sl.aff.link_type || "linked"),
+            "data-ut-tip": `${nm} · ${rtKo} · ${hp}-Hop (${ltKo}) · ${resId}`,
+            "data-resource-id": resId,
+            "data-hop-ring": String(hp),
+            "data-gnode-name": nm,
+            "data-gnode-type": `${hp}단계 파급 · ${rtKo}`,
+            "data-gnode-status": ltKo,
             "data-gnode-lineage": `${targetName} → ${nm}`,
-            "data-gnode-note": `${hp}-Hop 파급 리소스(${hResourceType(rt)})로 '${hLinkType(sl.aff.link_type || "linked")}' 관계로 연결되어 있습니다.`
+            "data-gnode-note": `조회 전용 시뮬레이션입니다. '${targetName}' 변경 시 '${ltKo}' 관계를 통해 ${hp}단계 범위에서 영향을 받는 ${rtKo} 리소스이며, 7대 안전장치 및 사전 승인 검증 대상입니다.`
           });
-          ng.appendChild(mkSvgEl("title", null, `${nm} · ${hResourceType(rt)} · ${hp}-Hop`));
-          ng.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: String(sl.x), y: String(sl.y), width: "164", height: "52", rx: "5", fill: "transparent", "pointer-events": "all" }));
-          ng.appendChild(mkSvgEl("rect", { x: String(sl.x), y: String(sl.y), width: "164", height: "52", rx: "5", fill: "var(--cs-card)", stroke: "var(--cs-hairline)", "stroke-width": "1" }));
-          ng.appendChild(mkSvgEl("image", { href: safeAssetPath(iconForResourceType(rt)), x: String(sl.x + 10), y: String(sl.y + 13), width: "26", height: "26" }));
-          ng.appendChild(mkSvgEl("text", { x: String(sl.x + 42), y: String(sl.y + 25), "font-size": "12", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(nm, 15)));
-          ng.appendChild(mkSvgEl("text", { x: String(sl.x + 42), y: String(sl.y + 43), "font-size": "12", fill: sl.hop === 1 ? "var(--sig-sre-text)" : "var(--cs-text-soft)" }, truncateAsciiEllipsis(`${hp}-Hop · ${hLinkType(sl.aff.link_type || "linked")}`, 17)));
-          ng.addEventListener("click", () => {
-            svg.querySelectorAll("g.graph-node").forEach((el) => el.classList.toggle("is-selected", el === ng));
-            const setF = (sel, v) => { const el = panel.querySelector(sel); if (el) el.textContent = String(v); };
-            setF("[data-ginsp-name]", nm);
-            setF("[data-ginsp-type]", `${hp}단계 파급 · ${hResourceType(rt)}`);
-            setF("[data-ginsp-status]", hLinkType(sl.aff.link_type || "linked"));
-            setF("[data-ginsp-lineage]", `${targetName} → ${nm}`);
-            setF("[data-ginsp-note]", `'${targetName}' 변경 시 '${hLinkType(sl.aff.link_type || "linked")}' 관계를 통해 ${hp}단계 범위에서 영향을 받는 ${hResourceType(rt)} 리소스입니다.`);
-            const affKey = `blast-aff:${sl.aff.id || nm}`;
-            selSetItem(affKey);
-            // 3-way sync: highlight matching row in bottom #tbl-blast-affected table (R067)
+          ng.appendChild(mkSvgEl("title", null, `${nm} · ${rtKo} · ${hp}-Hop (${ltKo})`));
+          ng.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: String(sl.x), y: String(sl.y), width: "172", height: "48", rx: "6", fill: "transparent", "pointer-events": "all" }));
+          ng.appendChild(mkSvgEl("rect", { x: String(sl.x), y: String(sl.y), width: "172", height: "48", rx: "6", fill: "var(--cs-surface, var(--cs-card))", stroke: isSelected ? "var(--sig-live)" : "var(--cs-hairline)", "stroke-width": isSelected ? "2" : "1" }));
+          ng.appendChild(mkSvgEl("circle", { cx: String(sl.x + 160), cy: String(sl.y + 11), r: "3", fill: edgeStroke }));
+          ng.appendChild(mkSvgEl("image", { href: resolveBlastIcon(rt, nm), x: String(sl.x + 10), y: String(sl.y + 12), width: "24", height: "24" }));
+          ng.appendChild(mkSvgEl("text", { x: String(sl.x + 40), y: String(sl.y + 22), "font-size": "12", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(nm, 15)));
+          ng.appendChild(mkSvgEl("text", { x: String(sl.x + 40), y: String(sl.y + 39), "font-size": "12", fill: hp === 1 ? "var(--sig-sre-text)" : "var(--cs-text-soft)" }, truncateAsciiEllipsis(`${hp}-Hop · ${ltKo}`, 17)));
+
+          const activateNode = (ev) => {
+            ev?.stopPropagation?.();
+            const nowHop = Number(panel.getAttribute("data-active-hop") || curHop);
+            if (hp > nowHop) {
+              applyBlastHopSelection(hp);
+              if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "blast-radius") {
+                window.FdaiUrlState.set({ hop: hp === 1 ? null : String(hp) }, { push: true });
+              }
+              renderBlastConcentricSvg(hp, resId);
+            } else {
+              svg.querySelectorAll("g.graph-node").forEach((el) => el.classList.toggle("is-selected", el === ng));
+            }
+            setBlastInspectorFields({
+              resId,
+              resimTargetId: resId,
+              hop: hp,
+              name: nm,
+              type: `${hp}단계 파급 · ${rtKo}`,
+              status: `${hp}-Hop · ${rc} · ${ltKo}`,
+              lineage: `${targetName} → ${nm}`,
+              scopeLabel: parseBlastScopeFromId(resId, payload.target_location),
+              obsState: "실측 확인됨 · 조회 전용 시뮬레이션",
+              note: `조회 전용 시뮬레이션입니다. '${targetName}' 변경 시 '${ltKo}' 관계를 통해 ${hp}단계 범위에서 영향을 받는 ${rtKo} 리소스입니다. 변경 전 7대 안전장치와 담당자 승인이 필수입니다.`,
+              techRows: [
+                ["원본 리소스 ID", resId],
+                ["원본 리소스 유형", rt],
+                ["원본 관계 키", aff.link_type || "linked"]
+              ]
+            });
+            openBlastInspector(ng);
+            if (activeGovernancePanelId() === "blast-radius") selSetItem(affKey);
             const tblRow = document.querySelector(`#tbl-blast-affected tbody tr[data-blast-aff-item="${CSS.escape(affKey)}"]`);
             if (tblRow) {
               tblRow.closest("tbody")?.querySelectorAll("tr").forEach((r) => r.classList.toggle("is-selected", r === tblRow));
             }
-            shimmerBorder(panel.querySelector("aside.wb-col-inspector .insp-card"), 900);
+          };
+          ng.addEventListener("click", activateNode);
+          ng.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              activateNode(ev);
+            }
           });
-          svg.appendChild(ng);
+          nodesLayer.appendChild(ng);
         });
 
+        // Remaining count "+N개 더 보기" pills synced to bottom #tbl-blast-affected table
+        const remCounts = [
+          { hop: 1, rem: Math.max(0, h1 - placedByHop[1]), cx: 220 },
+          { hop: 2, rem: Math.max(0, h2 - placedByHop[2]), cx: 480 },
+          { hop: 3, rem: Math.max(0, h3 - placedByHop[3]), cx: 740 }
+        ].filter((x) => x.rem > 0);
+        remCounts.forEach((rcItem) => {
+          const pillW = 166;
+          const px = rcItem.cx - pillW / 2;
+          const py = 414;
+          const pg = mkSvgEl("g", {
+            class: "blast-more-pill",
+            tabindex: "0",
+            role: "button",
+            style: "cursor:pointer",
+            "data-hop-ring": String(rcItem.hop),
+            "aria-label": `${rcItem.hop}-Hop 잔여 영향 리소스 ${rcItem.rem}개 목록으로 이동`
+          });
+          pg.appendChild(mkSvgEl("rect", {
+            x: String(px), y: String(py), width: String(pillW), height: "26", rx: "13",
+            fill: "var(--cs-surface, var(--cs-card))", stroke: "var(--cs-hairline)", "stroke-width": "1"
+          }));
+          pg.appendChild(mkSvgEl("text", {
+            x: String(rcItem.cx), y: String(py + 17), "text-anchor": "middle",
+            "font-size": "12", "font-weight": "600", fill: "var(--cs-text-soft)"
+          }, `${rcItem.hop}-Hop +${rcItem.rem.toLocaleString("ko-KR")}개 더 보기`));
+          const jumpToTable = (ev) => {
+            ev?.stopPropagation?.();
+            applyBlastHopSelection(rcItem.hop);
+            const hf = document.getElementById("blastAffHopFilter");
+            if (hf) hf.value = String(rcItem.hop);
+            window.__govBlastVisibleLimit = 40;
+            if (typeof window.__govRenderBlastAffectedRows === "function") window.__govRenderBlastAffectedRows();
+            document.getElementById("tbl-blast-affected")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          };
+          pg.addEventListener("click", jumpToTable);
+          pg.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              jumpToTable(ev);
+            }
+          });
+          nodesLayer.appendChild(pg);
+        });
+
+        const centerSelected = !selectedResId || selectedResId === String(payload.target_id || targetName);
         const cg = mkSvgEl("g", {
-          class: "graph-node is-selected",
+          class: `graph-node${centerSelected ? " is-selected" : ""}`,
           tabindex: "0",
           role: "button",
           style: "cursor:pointer",
@@ -286,23 +819,53 @@
           "data-gnode-name": targetName,
           "data-gnode-type": `변경 중심 대상 (${targetTypeKo})`,
           "data-gnode-status": `1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3} · ${rc}`,
-          "data-gnode-lineage": `${targetName} 기준 1~3홉 실측`,
-          "data-gnode-note": `${targetTypeKo} '${targetName}' 변경 시 1~3홉 파급 영향 분석 대상입니다.`
+          "data-gnode-lineage": `${targetName} 기준 1~3홉 실측 (${total.toLocaleString("ko-KR")}개)`,
+          "data-gnode-note": `조회 전용 시뮬레이션입니다. ${targetTypeKo} '${targetName}' 변경 전 7대 안전장치(중지 조건·검증된 롤백·영향 반경 한도·드라이런·잠금·멱등키·2단계 감사) 및 담당자 승인 검증이 필수입니다.`
         });
         cg.appendChild(mkSvgEl("title", null, `${targetName} · ${targetTypeKo} (${rc})`));
-        cg.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: "296", y: "138", width: "168", height: "64", rx: "5", fill: "transparent", "pointer-events": "all" }));
-        cg.appendChild(mkSvgEl("rect", { x: "296", y: "138", width: "168", height: "64", rx: "5", fill: "var(--cs-card)", stroke: "var(--sig-live)", "stroke-width": "1.5" }));
-        cg.appendChild(mkSvgEl("circle", { cx: "452", cy: "150", r: "3.5", fill: "var(--sig-human)" }));
-        cg.appendChild(mkSvgEl("image", { href: safeAssetPath(iconForResourceType(targetType)), x: "306", y: "154", width: "30", height: "30" }));
-        cg.appendChild(mkSvgEl("text", { x: "344", y: "166", "font-size": "12.5", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(targetName, 16)));
-        cg.appendChild(mkSvgEl("text", { x: "344", y: "186", "font-size": "12", fill: "var(--sig-human-text)" }, `${rc} · 영향 ${total.toLocaleString("ko-KR")}건`));
-        cg.addEventListener("click", (ev) => {
-          ev.stopPropagation();
+        cg.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: "394", y: "198", width: "172", height: "64", rx: "6", fill: "transparent", "pointer-events": "all" }));
+        cg.appendChild(mkSvgEl("rect", { x: "394", y: "198", width: "172", height: "64", rx: "6", fill: "var(--cs-surface, var(--cs-card))", stroke: "var(--sig-live)", "stroke-width": centerSelected ? "2" : "1.5" }));
+        cg.appendChild(mkSvgEl("circle", { cx: "554", cy: "210", r: "3.5", fill: "var(--sig-human)" }));
+        cg.appendChild(mkSvgEl("image", { href: resolveBlastIcon(targetType, targetName), x: "404", y: "214", width: "30", height: "30" }));
+        cg.appendChild(mkSvgEl("text", { x: "442", y: "226", "font-size": "12.5", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(targetName, 15)));
+        cg.appendChild(mkSvgEl("text", { x: "442", y: "246", "font-size": "12", fill: "var(--sig-human-text)" }, `${rc} · 영향 ${total.toLocaleString("ko-KR")}건`));
+        const activateCenter = (ev) => {
+          ev?.stopPropagation?.();
           svg.querySelectorAll("g.graph-node").forEach((el) => el.classList.toggle("is-selected", el === cg));
+          setBlastInspectorFields({
+            resId: payload.target_id || targetName,
+            resimTargetId: null,
+            hop: curHop,
+            name: targetName,
+            type: `${rc} · ${targetTypeKo}`,
+            status: `선택 ${curHop}-Hop · ${rc} · 1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3}`,
+            lineage: `${targetName} 기준 총 ${total.toLocaleString("ko-KR")}개 실제 리소스 연결`,
+            scopeLabel: parseBlastScopeFromId(payload.target_id, payload.target_location),
+            obsState: "변경 중심 대상 · 조회 전용 시뮬레이션",
+            note: `조회 전용 시뮬레이션입니다. ${targetName}(${targetTypeKo}) 변경 전 7대 안전장치와 담당자 승인 대기열 검증이 필수입니다.`,
+            techRows: [
+              ["원본 대상 ID", payload.target_id || targetName],
+              ["원본 리소스 유형", targetType],
+              ["위험 등급", rc]
+            ]
+          });
+          openBlastInspector(cg);
           if (activeGovernancePanelId() === "blast-radius" && payload.target_id) selSetItem(payload.target_id);
+        };
+        cg.addEventListener("click", activateCenter);
+        cg.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            activateCenter(ev);
+          }
         });
-        svg.appendChild(cg);
-      }
+        nodesLayer.appendChild(cg);
+        svg.append(ringsLayer, edgesLayer, nodesLayer);
+        window.fdaiEnforceSvgEdgeBehindNode?.(panel);
+      };
+      window.__govRenderBlastSvg = renderBlastConcentricSvg;
+      const initialActiveHop = Number(panel.getAttribute("data-active-hop") || panel.querySelector("[data-hop-btn].is-active")?.getAttribute("data-hop-btn") || "1");
+      renderBlastConcentricSvg(initialActiveHop, null);
 
       const tbody = document.querySelector("#tbl-blast-affected tbody");
       const activeHopBtn = panel.querySelector("[data-hop-btn].is-active");
@@ -386,29 +949,29 @@
             tr.appendChild(mkEl("td", { className: "cell-muted" }, `${rtKo} · ${ltKo}`));
             const openRowInspector = () => {
               tbody.querySelectorAll("tr").forEach((r) => r.classList.toggle("is-selected", r === tr));
-              // 3-way sync: highlight matching SVG node when clicking bottom affected row (R067)
               const matchSvg = panel.querySelector(`svg.graph-canvas-svg g.graph-node[data-resource-id="${CSS.escape(String(aff.id || nm))}"]`);
               if (matchSvg) {
                 panel.querySelectorAll("svg.graph-canvas-svg g.graph-node").forEach((el) => el.classList.toggle("is-selected", el === matchSvg));
               }
-              const setF = (sel, v) => { const el = panel.querySelector(sel); if (el) el.textContent = String(v); };
-              setF("[data-ginsp-name]", nm);
-              setF("[data-ginsp-type]", `${hp}-Hop 파급 · ${rtKo}`);
-              setF("[data-ginsp-status]", ltKo);
-              setF("[data-ginsp-lineage]", `${targetName} → ${nm}`);
-              setF("[data-ginsp-note]", `'${targetName}' 변경 시 '${ltKo}' 관계를 통해 ${hp}-Hop 범위에서 영향을 받는 ${rtKo} 리소스입니다.`);
-              const noteCard = panel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
-              renderInspectorTechDetails(noteCard, [
-                ["원본 리소스 ID", aff.id || "—"],
-                ["원본 리소스 유형", rt],
-                ["원본 관계 키", aff.link_type || "linked"]
-              ], "blastTechDetails");
+              setBlastInspectorFields({
+                resId: String(aff.id || nm),
+                resimTargetId: String(aff.id || ""),
+                hop: hp,
+                name: nm,
+                type: `${hp}-Hop 파급 · ${rtKo}`,
+                status: `${hp}-Hop · ${rc} · ${ltKo}`,
+                lineage: `${targetName} → ${nm}`,
+                scopeLabel: parseBlastScopeFromId(aff.id, payload.target_location),
+                obsState: "실측 확인됨 · 조회 전용 시뮬레이션",
+                note: `조회 전용 시뮬레이션입니다. '${targetName}' 변경 시 '${ltKo}' 관계를 통해 ${hp}-Hop 범위에서 영향을 받는 ${rtKo} 리소스입니다. 변경 전 7대 안전장치와 담당자 승인이 필수입니다.`,
+                techRows: [
+                  ["원본 리소스 ID", aff.id || "—"],
+                  ["원본 리소스 유형", rt],
+                  ["원본 관계 키", aff.link_type || "linked"]
+                ]
+              });
               if (activeGovernancePanelId() === "blast-radius") selSetItem(affKey);
-              const inspTrigger = panel.querySelector("[data-float-open-inspector]");
-              if (inspTrigger && !document.querySelector('[data-panel-id="blast-radius"] [data-float-inspector="panel"].is-float-open')) {
-                inspTrigger.click();
-              }
-              shimmerBorder(panel.querySelector("aside.wb-col-inspector .insp-card"), 900);
+              openBlastInspector(tr);
             };
             govRowActionMap.set(tr, openRowInspector);
             frag.appendChild(tr);
@@ -505,18 +1068,6 @@
             ev.currentTarget
           );
         });
-        document.getElementById("blastScratchpadBtn")?.addEventListener("click", (ev) => {
-          const allAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
-          const curHop = Number(panel.getAttribute("data-active-hop") || 1);
-          const inHop = allAff.filter((a) => Number(a.hop || 1) <= curHop);
-          const md = [
-            `- 시뮬레이션 대상: ${window.__govBlastTargetName || "미선택"}`,
-            `- 선택 반경: ${curHop}-Hop (표시 ${govFormatNumber(inHop.length)}건 / 전체 ${govFormatNumber(allAff.length)}건)`,
-            `- 상태 배지: ${document.getElementById("blastToolbarBadge")?.textContent || "-"}`,
-            ...inHop.slice(0, 12).map((a) => `  - [${a.hop || 1}-Hop] ${a.display_name || a.name || a.id} (${hLinkType(a.link_type || "linked")})`)
-          ].join("\n");
-          govAppendScratchpad(`변경 영향 분석 · ${window.__govBlastTargetName || "대상"}`, md, ev.currentTarget);
-        });
         document.getElementById("blastCopyJsonBtn")?.addEventListener("click", (ev) => {
           const allAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
           const curHop = Number(panel.getAttribute("data-active-hop") || 1);
@@ -565,22 +1116,28 @@
         });
       }
 
-      const setField = (sel, val) => { const el = panel.querySelector(sel); if (el) el.textContent = String(val); };
       const blastAnalyzedAt = hTimestamp(payload.evaluated_at || payload.updated_at || Date.now());
       const blastFoot = document.getElementById("blastCanvasFoot");
       if (blastFoot) {
         blastFoot.textContent = `7대 안전장치 적용 · 분석 기준 시각: ${blastAnalyzedAt}`;
       }
-      setField("[data-ginsp-name]", targetName);
-      setField("[data-ginsp-type]", `${rc} · ${targetTypeKo}`);
-      setField("[data-ginsp-lineage]", `총 ${total.toLocaleString("ko-KR")}개 연결 리소스 실측`);
-      setField("[data-ginsp-note]", `${targetName}(${targetTypeKo}) 변경 전 7대 안전장치(중지 조건·검증된 롤백·영향 반경·드라이런·잠금·멱등키·2단계 감사)와 담당자 승인 대기열 검증이 필수입니다.`);
-      const blastNoteCard = panel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
-      renderInspectorTechDetails(blastNoteCard, [
-        ["원본 대상 ID", payload.target_id || targetName],
-        ["원본 리소스 유형", targetType],
-        ["위험 등급", rc]
-      ], "blastTechDetails");
+      setBlastInspectorFields({
+        resId: payload.target_id || targetName,
+        resimTargetId: null,
+        hop: activeHop,
+        name: targetName,
+        type: `${rc} · ${targetTypeKo}`,
+        status: `선택 ${activeHop}-Hop · ${rc} · 1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3}`,
+        lineage: `${targetName} 기준 총 ${total.toLocaleString("ko-KR")}개 실제 리소스 연결`,
+        scopeLabel: parseBlastScopeFromId(payload.target_id, payload.target_location),
+        obsState: "변경 중심 대상 · 조회 전용 시뮬레이션",
+        note: `조회 전용 시뮬레이션입니다. ${targetName}(${targetTypeKo}) 변경 전 7대 안전장치와 담당자 승인 대기열 검증이 필수입니다.`,
+        techRows: [
+          ["원본 대상 ID", payload.target_id || targetName],
+          ["원본 리소스 유형", targetType],
+          ["위험 등급", rc]
+        ]
+      });
       const archLink = panel.querySelector('a[href*="/governance/architecture"]');
       if (archLink && payload.target_id) archLink.setAttribute("href", selBuildUrl("architecture", payload.target_id));
       const hilLink = panel.querySelector('a[href="/operations/hil-queue"] span');
@@ -692,7 +1249,7 @@
             verdictBar.appendChild(mkStatusInline("sre", `◐ 전체 ${rows.length}건 관찰 기간·표본 미달로 안전하게 관찰 전용 유지 중 · 정책 위반 ${escCnt}건`));
             const rightAct = mkEl("span", { style: "display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap" });
             rightAct.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `기준 ${syncTs}`));
-            rightAct.appendChild(mkEl("a", { className: "cs-btn cs-btn-sm", href: "/operations/hil-queue" }, "승인 큐에서 표본 검토 →"));
+            rightAct.appendChild(mkEl("a", { className: "cs-btn cs-btn-sm", href: "/operations/hil-queue", "data-action-surface": "navigate" }, "승인 큐에서 표본 검토"));
             verdictBar.appendChild(rightAct);
             verdictBar.hidden = false;
           }

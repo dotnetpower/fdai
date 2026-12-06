@@ -2,7 +2,7 @@
 
 (() => {
   const en = {
-    skip: "Skip to setup", local: "Local setup", language: "Language", eyebrow: "INSTALLATION",
+    skip: "Skip to setup", backToHub: "← Installations", local: "Local setup", language: "Language", eyebrow: "INSTALLATION",
     title: "Set up FDAI in Azure",
     intro: "Connect Azure, choose AKS or ACA, and deploy FDAI Console with reviewed launcher defaults.",
     standalone: "This local Hub starts without an FDAI Runtime or PostgreSQL.",
@@ -49,7 +49,7 @@
     approve: "Approve this exact plan", decline: "Decline", recovery: "Inspect before resuming",
     recoveryHelp: "The job is not verified ready. Inspect retained state and explicitly resume after resolving the blocker. To change the target or region, reset setup, stop Bootstrap, and restart with reviewed launcher options. Requests are never automatically replayed.",
     inspect: "Inspect retained state", resume: "Resume explicitly", reset: "Reset setup", readyTitle: "Installation verified ready",
-    readyHelp: "The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.",
+    readyHelp: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC — open FDAI Console anytime via the verified HTTPS destination below.",
     openConsole: "Open FDAI Console",
     copyConsoleUrl: "Copy Console URL",
     copiedConsoleUrl: "Copied!",
@@ -72,6 +72,34 @@
     auth: "Setup authentication failed. Reopen setup from the Hub launcher to establish a local session.",
     invalid: "The Hub returned an invalid status. No action is available until a valid status is received.",
     requestFailed: "The Hub rejected the request. Refresh status and inspect the reported problem.",
+    railEdition: "Edition / Stencil",
+    editionLabel: "Console Edition / Stencil profile",
+    editionLite: "Lite — Observe & Alert (Free, watermark-free)",
+    editionStandard: "Standard SRE (Signed entitlement or Trial watermark)",
+    editionEnterprise: "Full Enterprise (All 8 domains, signed entitlement)",
+    editionRoleSre: "Role: SRE Agent",
+    editionRoleChange: "Role: Change Management",
+    editionRoleSecurity: "Role: Security Watch",
+    editionRoleFinops: "Role: FinOps & Cost",
+    editionLiteHint: "Lite runs freely without a trial or watermark when all enabled panels stay inside the Lite allowlist.",
+    editionSignedHint: "Non-Lite editions require an upstream Ed25519 entitlement signature; otherwise Console shows the Trial watermark.",
+    stencilFileLabel: "Optional Stencil profile JSON (<= 256 KiB):",
+    preflightTitle: "Preflight checklist",
+    preflightRefresh: "Re-check",
+    diagnosticsTitle: "Live diagnostics & rollback guard",
+    logAll: "All",
+    logWarn: "Warn",
+    logError: "Error",
+    copyDiagnostics: "Copy diagnostic JSON",
+    copiedDiagnostics: "Copied!",
+    rollbackGuide: "Rollback checklist",
+    abortRun: "Safe abort",
+    rollbackPlanTitle: "Non-destructive rollback checklist",
+    failureDiagTitle: "Failure root-cause diagnosis",
+    executeLiveLabel: "Apply live Azure changes (server FDAI_BOOTSTRAP_EXECUTE enabled; leave unchecked for dry-run)",
+    abortPrompt: "Type ABORT to safely interrupt the bootstrap session:",
+    abortConfirmBtn: "Confirm abort",
+    abortCancelBtn: "Cancel",
     tooLarge: "The request exceeds 16 KiB. Shorten the supplied input.",
     invalidKey: "Provide only a public PEM key, no larger than 4 KiB. Private keys and credentials are not accepted.",
     invalidCost: "Enter a positive whole-number monthly cost ceiling in USD.",
@@ -82,6 +110,7 @@
     permRequired: "Account & required permissions", permVerified: "✓ Account & required permissions verified",
     permSummaryDefault: "Subscription Owner/Contributor, UAMI RBAC delegation, Entra ID apps/groups, and 18 Azure resource providers",
     showPermDetails: "Permission details ⌄", hidePermDetails: "Hide details ⌃",
+    showRailSummary: "Show summary details", hideRailSummary: "Hide summary details",
     permSubTitle: "Subscription provisioning",
     permSubDesc: "Create ops/app resource groups, VNet, Bastion, AKS/ACA, PostgreSQL, and Key Vault (Owner or Contributor)",
     permUamiTitle: "Managed Identity RBAC delegation",
@@ -113,11 +142,39 @@
     showConfigForm: "Show settings ⌄", hideConfigForm: "Hide settings ⌃",
   };
   const ko = {
-    skip: "설정으로 이동", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
+    skip: "설정으로 이동", backToHub: "← 설치 환경", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
     title: "Azure에 FDAI 설치",
     intro: "Azure를 연결하고 AKS 또는 ACA를 선택한 다음, 검토된 시작 기본값으로 FDAI Console을 배포하세요.",
     standalone: "이 로컬 Hub는 FDAI Runtime이나 PostgreSQL 없이 시작됩니다.",
     stepConnect: "Azure 연결", stepTarget: "설치 대상 선택", stepReview: "계획 검토 및 실행", stepReady: "설치 완료",
+    railEdition: "에디션 / Stencil",
+    editionLabel: "Console 에디션 · Stencil 프로필",
+    editionLite: "경량(Lite) — 관측·알림 (무료 · 무워터마크)",
+    editionStandard: "표준 SRE (서명된 Entitlement 또는 트라이얼 워터마크)",
+    editionEnterprise: "풀 엔터프라이즈 (전체 8도메인 · 서명 필요)",
+    editionRoleSre: "역할 템플릿: SRE 에이전트",
+    editionRoleChange: "역할 템플릿: 변경 관리",
+    editionRoleSecurity: "역할 템플릿: 보안 감시",
+    editionRoleFinops: "역할 템플릿: FinOps · 비용",
+    editionLiteHint: "경량 에디션은 허용된 경량 패널 범위 내에서 트라이얼이나 워터마크 없이 무료로 동작합니다.",
+    editionSignedHint: "비경량 에디션은 업스트림 Ed25519 서명이 필요하며, 미서명 시 우측 하단 트라이얼 워터마크가 표시됩니다.",
+    stencilFileLabel: "선택 Stencil 프로필 JSON (최대 256 KiB):",
+    preflightTitle: "사전 점검(Preflight) 체크리스트",
+    preflightRefresh: "다시 점검",
+    diagnosticsTitle: "실시간 진단 로그 및 롤백 가드",
+    logAll: "전체",
+    logWarn: "경고",
+    logError: "오류",
+    copyDiagnostics: "진단 JSON 복사",
+    copiedDiagnostics: "복사됨!",
+    rollbackGuide: "롤백 체크리스트",
+    abortRun: "안전 중단",
+    rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트",
+    failureDiagTitle: "실패 원인 진단 및 복구 가이드",
+    executeLiveLabel: "실제 Azure 배포 적용 (서버 FDAI_BOOTSTRAP_EXECUTE 활성 시; 미체크 시 드라이런)",
+    abortPrompt: "진행 중인 부트스트랩을 안전하게 중단하려면 정확히 ABORT 를 입력하세요:",
+    abortConfirmBtn: "중단 확인",
+    abortCancelBtn: "취소",
     status: "설치 상태", refresh: "상태 새로 고침", connecting: "연결 중",
     initializing: "인증된 로컬 설정 세션을 여는 중입니다...", request: "요청", action: "작업",
     errorCode: "오류 코드", account: "Azure 연결",
@@ -158,7 +215,7 @@
     approve: "이 계획만 승인", decline: "거절", recovery: "재개 또는 다시 설정",
     recoveryHelp: "작업이 중단되었거나 준비 완료가 검증되지 않았습니다. 차단 원인을 해결한 뒤 저장된 상태를 점검하고 명시적으로 재개하세요. 대상이나 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 중지한 다음 검토된 시작 옵션으로 다시 실행하세요.",
     inspect: "저장된 상태 점검", resume: "작업 재개", reset: "설정 초기화 (다시 선택)", readyTitle: "설치 준비 완료 검증됨",
-    readyHelp: "백엔드에서 배포 준비 완료를 보고했습니다. 아래의 검증된 HTTPS 주소로만 Console을 여세요.",
+    readyHelp: "FDAI Console이 Azure에서 24시간 상시 실행 중입니다. 이제 이 로컬 창을 닫거나 PC를 꺼도 정상 동작하며, 아래의 검증된 HTTPS 주소로 언제든 Console에 접속하세요.",
     openConsole: "FDAI Console 열기",
     copyConsoleUrl: "콘솔 주소 복사",
     copiedConsoleUrl: "복사됨!",
@@ -189,6 +246,7 @@
     permRequired: "로그인 계정 및 필요 권한", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
     permSummaryDefault: "구독 Owner/Contributor · UAMI RBAC 위임 · Entra ID 앱/그룹 · 18개 Azure 리소스 공급자",
     showPermDetails: "권한 상세 보기 ⌄", hidePermDetails: "상세 접기 ⌃",
+    showRailSummary: "요약 상세 보기", hideRailSummary: "요약 상세 접기",
     permSubTitle: "구독 리소스 프로비저닝 권한",
     permSubDesc: "운영/앱 리소스 그룹, VNet, Bastion, AKS/ACA, PostgreSQL, Key Vault 생성 (Owner 또는 Contributor)",
     permUamiTitle: "Managed Identity RBAC 위임 권한",
@@ -220,16 +278,32 @@
     showConfigForm: "설정 상세 보기 ⌄", hideConfigForm: "설정 상세 접기 ⌃",
   };
   const $ = id => document.getElementById(id);
+  const HUB_LOCALE_KEY = "fdai-lifecycle-hub-locale";
+  const SETUP_LOCALE_KEY = "fdai_setup_locale";
+  const HUB_THEME_KEY = "fdai-hub-theme";
   let savedLocale = "";
-  try { savedLocale = localStorage.getItem("fdai_setup_locale") || ""; } catch { savedLocale = ""; }
-  let locale = (savedLocale === "ko" || savedLocale === "en")
-    ? savedLocale
-    : (navigator.language.toLowerCase().startsWith("ko") ? "ko" : "en");
+  try {
+    savedLocale = localStorage.getItem(HUB_LOCALE_KEY) || localStorage.getItem(SETUP_LOCALE_KEY) || "";
+  } catch { savedLocale = ""; }
+  let userPickedLocale = savedLocale === "ko" || savedLocale === "en";
+  let locale = userPickedLocale ? savedLocale : "en";
+  const applySharedTheme = next => {
+    const dark = next === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (dark) document.body.dataset.theme = "dark";
+    else delete document.body.dataset.theme;
+  };
+  try {
+    const savedTheme = localStorage.getItem(HUB_THEME_KEY);
+    if (savedTheme === "dark" || savedTheme === "light") applySharedTheme(savedTheme);
+  } catch { /* ignore */ }
   let status = null, csrf = "", connected = false, pending = false, loading = false;
   let authenticating = false, sessionVersion = 0, statusTask = null;
   let timer = null, observedAt = null, reviewKey = "", accountKey = "", noticeKey = "", noticeDetail = "";
   const text = key => (locale === "ko" && ko[key]) || en[key] || en.requestFailed;
   const koMessages = {
+    "Select runtime (AKS or ACA) and same-region PostgreSQL placement (Managed or Self-hosted) to review an exact deployment plan.": "런타임(AKS 또는 ACA)과 동일 리전 PostgreSQL 배치(관리형 또는 자체 호스팅)를 선택하면 정확한 배포 계획을 검토할 수 있습니다.",
+    "Lifecycle Hub local bootstrap session initialized.": "Lifecycle Hub 로컬 부트스트랩 세션을 초기화했습니다.",
     "Sign in to Azure to begin first installation.": "1단계에서 'Azure 로그인' 또는 '구독 목록 조회'를 눌러 시작하세요.",
     "Signed in. Review the active subscription and choose AKS or ACA.": "Azure 연결이 완료되었습니다. 현재 구독을 검토하고 AKS 또는 ACA를 선택하세요.",
     "Active Azure subscription refreshed.": "현재 Azure 기본 구독을 새로 고쳤습니다.",
@@ -450,13 +524,17 @@
     }
     const opPill = $("operator-pill");
     if (opPill) {
-      const user = tel?.operator_user || "";
+      const user = tel?.operator_user || status?.entra_session?.principal || account?.user || "";
       opPill.hidden = !user;
       if (user) {
         setText("operator-user", user);
         const initials = user.slice(0, 2).toUpperCase();
         setText("operator-avatar", initials);
       }
+    }
+    const liveRow = $("execute-live-row");
+    if (liveRow) {
+      liveRow.hidden = !(tel && tel.execute_live_enabled === true);
     }
     const perms = tel?.permissions || null;
     const permissionState = (id, verified, label = text("permStateVerified")) => {
@@ -640,14 +718,15 @@
       Number.isFinite(Date.parse(status.review.expires_at)) && Date.parse(status.review.expires_at) > Date.now();
   }
   function controls() {
-    const available = connected && !pending && !loading && !authenticating;
+    const available = connected && !pending && !authenticating;
     const active = status?.phase === "working" || status?.phase === "review";
     const fresh = available && !active && !status?.request_id;
-    const recovery = ["failed", "blocked", "interrupted"].includes(status?.phase);
+    const recovery = ["failed", "blocked", "interrupted", "unverified"].includes(status?.phase);
+    const abortable = ["working", "review", "unverified", "failed", "blocked"].includes(status?.phase);
     $("login").disabled = !fresh && !(available && recovery);
     $("tenant").disabled = $("login").disabled;
     if ($("device-code")) $("device-code").disabled = $("login").disabled;
-    $("accounts").disabled = !fresh;
+    $("accounts").disabled = !fresh && !(available && recovery);
     $("configuration-fields").disabled = !fresh || !Array.isArray(status?.accounts) || status.accounts.length === 0;
     $("refresh").disabled = loading;
     $("approve").disabled = !available || !reviewCurrent() ||
@@ -657,6 +736,7 @@
     $("inspect").disabled = !available || active;
     if ($("reset")) $("reset").disabled = !available || active || status?.phase === "ready";
     if ($("fill-confirmation")) $("fill-confirmation").disabled = !available || !reviewCurrent();
+    if ($("abort-bootstrap")) $("abort-bootstrap").disabled = !available || !abortable;
   }
   let configFormExpanded = false;
   function updateStepper(phase) {
@@ -672,7 +752,11 @@
     ];
     states.forEach((st, idx) => {
       const node = $(`step-${idx + 1}`);
-      if (node) node.dataset.state = st;
+      if (node) {
+        node.dataset.state = st;
+        if (st === "active") node.setAttribute("aria-current", "step");
+        else node.removeAttribute("aria-current");
+      }
     });
     const compactMode = phase === "ready" || phase === "review" ||
       (phase === "working" && ["install", "resume"].includes(status?.action));
@@ -732,7 +816,7 @@
     }
     if (review) $("expired").hidden = Boolean(reviewCurrent());
     reviewKey = nextKey;
-    const recovery = ["failed", "blocked", "interrupted"].includes(phase);
+    const recovery = ["failed", "blocked", "interrupted", "unverified"].includes(phase);
     const ready = connected && phase === "ready" && status.deployment_ready === true;
     $("ready-section").hidden = !ready;
     $("next-section").hidden = Boolean(review) || recovery || ready;
@@ -749,10 +833,27 @@
     $("console-unavailable").hidden = Boolean(url);
     controls();
     renderTelemetryAndArch();
+    updateEditionHint();
+    const diagCard = $("failure-diagnosis-card");
+    const diag = status?.last_failure_diagnosis;
+    if (diagCard) {
+      if (diag && typeof diag === "object" && diag.category) {
+        diagCard.hidden = false;
+        if ($("failure-diag-badge")) {
+          $("failure-diag-badge").textContent = `${diag.category}${diag.retryable ? (locale === "ko" ? " · 재시도 가능" : " · retryable") : ""}`;
+        }
+        if ($("failure-diag-text")) {
+          $("failure-diag-text").textContent = (locale === "ko" && diag.remediation_ko) ? diag.remediation_ko : (diag.remediation || "");
+        }
+      } else {
+        diagCard.hidden = true;
+      }
+    }
+    refreshPreflightAndLogs();
   }
   function validStatus(value) {
     const nullableString = item => item === null || typeof item === "string";
-    if (!value || !["idle", "working", "review", "ready", "blocked", "failed", "interrupted"].includes(value.phase) ||
+    if (!value || !["idle", "working", "review", "ready", "unverified", "blocked", "failed", "interrupted"].includes(value.phase) ||
       typeof value.csrf_token !== "string" || !value.csrf_token ||
       !nullableString(value.request_id) || !nullableString(value.action) || !nullableString(value.error_code) ||
       !nullableString(value.console_url) || typeof value.message !== "string" ||
@@ -792,24 +893,27 @@
   function schedule() {
     clearTimeout(timer);
     const syntheticHidden = Object.prototype.hasOwnProperty.call(document, "hidden") && document.hidden;
-    const keepPolling = !syntheticHidden && (
-      !document.hidden || status?.phase === "working" || status?.phase === "review"
-    );
-    if (keepPolling && !pending && !authenticating) {
-      timer = setTimeout(loadStatus, status?.phase === "working" ? 1500 : 2000);
+    const needsPoll = status?.phase === "working" || status?.phase === "review";
+    if (!syntheticHidden && needsPoll && !pending && !authenticating) {
+      timer = setTimeout(() => loadStatus(false), status?.phase === "working" ? 1500 : 5000);
     }
   }
-  function loadStatus() {
+  function loadStatus(isManual = false) {
     if (pending || authenticating) return Promise.resolve();
     if (statusTask) return statusTask;
     const version = sessionVersion;
     statusTask = (async () => {
-      loading = true; controls();
+      if (isManual) { loading = true; $("refresh").disabled = true; }
       try {
         const data = await request("status");
         if (version !== sessionVersion) return;
         if (!validStatus(data)) throw new Error(text("invalid"));
         status = data; csrf = data.csrf_token; connected = true; observedAt = new Date();
+        const serverLang = data?.guided_profile?.default_lang;
+        if (!userPickedLocale && (serverLang === "en" || serverLang === "ko") && locale !== serverLang) {
+          locale = serverLang;
+          localize();
+        }
         render();
       } catch (error) {
         if (version !== sessionVersion) return;
@@ -828,21 +932,226 @@
     if (pending || !connected) return;
     pending = true; clearTimeout(timer); notice(""); controls();
     const statusSec = document.querySelector(".status-section");
-    if (statusSec && typeof statusSec.scrollIntoView === "function") {
-      statusSec.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (statusSec && typeof statusSec.getBoundingClientRect === "function") {
+      const rect = statusSec.getBoundingClientRect();
+      if (rect.top < 0 || rect.top > window.innerHeight * 0.6) {
+        statusSec.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
     try { await request(path, body); }
     catch (error) { notice("uncertain", error instanceof TypeError || error.name === "TimeoutError" ? text("uncertain") : error.message); }
-    finally { pending = false; await loadStatus(); controls(); }
+    finally { pending = false; await loadStatus(false); controls(); }
   }
   const action = (name, payload = {}) => mutate("actions", { action: name, payload });
+  let loadedStencilProfileJson = null;
+  let lastPreflight = null;
+  let lastLogs = [];
+  let lastPfLogQueryKey = "";
+  let lastPfRenderKey = "";
+  let lastLogRenderText = "";
+
+  async function refreshPreflightAndLogs(force = false) {
+    if (!connected) return;
+    const lvl = $("log-level-filter")?.value || "all";
+    const queryKey = JSON.stringify([
+      status?.phase, status?.log_count, status?.accounts?.length || 0,
+      status?.guided_profile?.region, status?.guided_profile?.runtime_platform,
+      status?.guided_profile?.database_placement, status?.guided_profile?.edition, lvl, locale,
+    ]);
+    if (!force && queryKey === lastPfLogQueryKey) return;
+    lastPfLogQueryKey = queryKey;
+    try {
+      const pf = await request("preflight");
+      lastPreflight = pf;
+      const pfKey = JSON.stringify([locale, pf.toolchain, pf.checks]);
+      if (pfKey !== lastPfRenderKey) {
+        lastPfRenderKey = pfKey;
+        const tcWrap = $("toolchain-chips");
+        if (tcWrap && pf.toolchain && typeof pf.toolchain === "object") {
+          tcWrap.replaceChildren(...Object.entries(pf.toolchain).map(([tool, present]) => {
+            const chip = document.createElement("span");
+            chip.className = "tool-chip";
+            const dot = document.createElement("span");
+            dot.className = "pf-dot";
+            dot.dataset.status = present ? "pass" : "warn";
+            dot.setAttribute("aria-hidden", "true");
+            const lbl = document.createElement("span");
+            lbl.textContent = tool;
+            chip.append(dot, lbl);
+            return chip;
+          }));
+        }
+        const list = $("preflight-list");
+        if (list && Array.isArray(pf.checks)) {
+          list.replaceChildren(...pf.checks.map(chk => {
+            const li = document.createElement("li");
+            li.className = "preflight-item";
+            const dot = document.createElement("span");
+            dot.className = "pf-dot";
+            dot.dataset.status = chk.status || "warn";
+            dot.setAttribute("aria-hidden", "true");
+            const body = document.createElement("div");
+            const title = document.createElement("strong");
+            title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
+            const detail = document.createElement("div");
+            detail.className = "muted";
+            detail.textContent = chk.detail || "";
+            body.append(title, detail);
+            li.append(dot, body);
+            return li;
+          }));
+        }
+      }
+    } catch { /* ignore transient preflight errors */ }
+    try {
+      const data = await request(`logs?level=${encodeURIComponent(lvl)}`);
+      lastLogs = Array.isArray(data.entries) ? data.entries : [];
+      const nextText = lastLogs
+        .map(e => `[${e.timestamp}] [${String(e.level || "info").toUpperCase()}] [${e.stage}] ${e.message}`)
+        .join("\n") || "(no diagnostic logs yet)";
+      const stream = $("bootstrap-log-stream");
+      if (stream && nextText !== lastLogRenderText) {
+        lastLogRenderText = nextText;
+        stream.textContent = nextText;
+      }
+    } catch { /* ignore transient log errors */ }
+  }
+
+  function updateEditionHint() {
+    const ed = $("edition-select")?.value || status?.guided_profile?.edition || "lite-observe-alert";
+    if ($("rail-edition-val")) $("rail-edition-val").textContent = ed;
+    if ($("edition-entitlement-note")) {
+      const key = ed === "lite-observe-alert" ? "editionLiteHint" : "editionSignedHint";
+      $("edition-entitlement-note").dataset.i18n = key;
+      $("edition-entitlement-note").textContent = text(key);
+    }
+  }
+
+  if ($("edition-select")) {
+    $("edition-select").addEventListener("change", () => {
+      updateEditionHint();
+    });
+  }
+  if ($("stencil-profile-file")) {
+    $("stencil-profile-file").addEventListener("change", async (ev) => {
+      const file = ev.target?.files?.[0];
+      const stEl = $("stencil-file-status");
+      if (!file) { loadedStencilProfileJson = null; if (stEl) stEl.textContent = ""; return; }
+      if (file.size > 262144) {
+        loadedStencilProfileJson = null;
+        if (stEl) stEl.textContent = "File exceeds 256 KiB limit";
+        return;
+      }
+      try {
+        const raw = await file.text();
+        const parsed = JSON.parse(raw);
+        const sid = parsed?.stencil_id || parsed?.stencil?.stencil_id || parsed?.profile?.stencil_id || "";
+        loadedStencilProfileJson = raw;
+        if (stEl) stEl.textContent = sid ? `Loaded: ${sid}` : "Loaded JSON";
+      } catch {
+        loadedStencilProfileJson = null;
+        if (stEl) stEl.textContent = "Invalid JSON";
+      }
+    });
+  }
+  if ($("refresh-preflight")) {
+    $("refresh-preflight").addEventListener("click", () => { refreshPreflightAndLogs(true); });
+  }
+  if ($("log-level-filter")) {
+    $("log-level-filter").addEventListener("change", () => { refreshPreflightAndLogs(true); });
+  }
+  if ($("copy-diagnostics")) {
+    $("copy-diagnostics").addEventListener("click", async () => {
+      if (!navigator.clipboard) return;
+      const bundle = {
+        exported_at: new Date().toISOString(),
+        phase: status?.phase || "unknown",
+        guided_profile: status?.guided_profile || null,
+        preflight: lastPreflight,
+        logs: lastLogs.slice(-100),
+      };
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2));
+        $("copy-diagnostics").textContent = text("copiedDiagnostics");
+        setTimeout(() => { $("copy-diagnostics").textContent = text("copyDiagnostics"); }, 1800);
+      } catch { /* ignore */ }
+    });
+  }
+  if ($("show-rollback-plan")) {
+    $("show-rollback-plan").addEventListener("click", async () => {
+      const drawer = $("rollback-plan-drawer");
+      if (!drawer) return;
+      if (!drawer.hidden) { drawer.hidden = true; return; }
+      try {
+        const plan = await request("rollback-plan");
+        const ol = $("rollback-steps");
+        if (ol && Array.isArray(plan.steps)) {
+          ol.replaceChildren(...plan.steps.map(s => {
+            const li = document.createElement("li");
+            const strong = document.createElement("strong");
+            strong.textContent = (locale === "ko" && s.title_ko) ? s.title_ko : s.title;
+            const code = document.createElement("code");
+            code.textContent = s.command;
+            li.append(strong, code);
+            return li;
+          }));
+        }
+        drawer.hidden = false;
+      } catch (err) {
+        notice("requestFailed", err instanceof Error ? err.message : "");
+      }
+    });
+  }
+  const closeAbortPanel = () => {
+    if ($("abort-confirm-panel")) $("abort-confirm-panel").hidden = true;
+    if ($("abort-confirm-input")) $("abort-confirm-input").value = "";
+    if ($("abort-confirm-submit")) $("abort-confirm-submit").disabled = true;
+  };
+  if ($("abort-bootstrap")) {
+    $("abort-bootstrap").addEventListener("click", () => {
+      const panel = $("abort-confirm-panel");
+      if (!panel) return;
+      if (!panel.hidden) { closeAbortPanel(); return; }
+      panel.hidden = false;
+      if ($("abort-confirm-input")) { $("abort-confirm-input").value = ""; $("abort-confirm-input").focus(); }
+      if ($("abort-confirm-submit")) $("abort-confirm-submit").disabled = true;
+    });
+  }
+  if ($("abort-confirm-input")) {
+    $("abort-confirm-input").addEventListener("input", () => {
+      if ($("abort-confirm-submit")) $("abort-confirm-submit").disabled = $("abort-confirm-input").value.trim() !== "ABORT";
+    });
+  }
+  if ($("abort-confirm-cancel")) {
+    $("abort-confirm-cancel").addEventListener("click", closeAbortPanel);
+  }
+  if ($("abort-confirm-submit")) {
+    $("abort-confirm-submit").addEventListener("click", async () => {
+      if ($("abort-confirm-input")?.value.trim() !== "ABORT") return;
+      closeAbortPanel();
+      await mutate("abort", { confirmation: "ABORT" });
+      refreshPreflightAndLogs(true);
+    });
+  }
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      if ($("rollback-plan-drawer")) $("rollback-plan-drawer").hidden = true;
+      if ($("perm-drawer")) $("perm-drawer").hidden = true;
+      closeAbortPanel();
+    }
+  });
+
   $("install-form").addEventListener("submit", event => {
     event.preventDefault();
     const runtimePlatform = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
     const dbMode = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
+    const edition = $("edition-select")?.value || "lite-observe-alert";
     const subscriptionId = status?.accounts?.[0]?.id;
     if (typeof subscriptionId !== "string") return notice("signInFirst");
-    const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId };
+    const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId, edition, default_lang: locale };
+    if (loadedStencilProfileJson) {
+      payload.stencil_profile_json = loadedStencilProfileJson;
+    }
     if (dbMode === "self-hosted") {
       payload.database_placement = runtimePlatform === "container-apps" ? "postgres-aca" : "postgres-aks";
     }
@@ -882,11 +1191,26 @@
       $("toggle-perm-btn").textContent = text(key);
     });
   }
+  // Compact layouts show the rail summary as a one-line strip of values; the toggle expands it to
+  // the labelled list. The wide layout always shows the full list and does not render the toggle.
+  if ($("rail-summary-toggle") && $("rail-summary")) {
+    $("rail-summary-toggle").addEventListener("click", () => {
+      const toggle = $("rail-summary-toggle");
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(open));
+      $("rail-summary").dataset.expanded = String(open);
+      const key = open ? "hideRailSummary" : "showRailSummary";
+      toggle.dataset.i18nAriaLabel = key;
+      toggle.setAttribute("aria-label", text(key));
+    });
+  }
   if ($("theme-toggle")) {
     $("theme-toggle").addEventListener("click", () => {
-      const isDark = document.body.dataset.theme === "dark";
-      if (isDark) delete document.body.dataset.theme;
-      else document.body.dataset.theme = "dark";
+      const next = document.documentElement.dataset.theme === "dark" || document.body.dataset.theme === "dark"
+        ? "light"
+        : "dark";
+      applySharedTheme(next);
+      try { localStorage.setItem(HUB_THEME_KEY, next); } catch { /* ignore */ }
     });
   }
   document.querySelectorAll('input[name="runtime-platform"]').forEach(node => {
@@ -921,6 +1245,7 @@
     mutate("decisions", {
       request_id: status.request_id, review_id: review.id, digest: review.digest,
       approved, confirmation: approved ? $("confirmation").value : "",
+      execute_live: approved && Boolean($("execute-live")?.checked),
     });
   }
   $("decision-form").addEventListener("submit", event => { event.preventDefault(); if (!$("approve").disabled) decide(true); });
@@ -948,19 +1273,21 @@
   for (const name of ["accounts", "resume", "inspect", "reset"]) {
     if ($(name)) $(name).addEventListener("click", () => action(name));
   }
-  $("refresh").addEventListener("click", () => { notice(""); loadStatus(); });
+  $("refresh").addEventListener("click", () => { notice(""); loadStatus(true); });
   const refreshIfStale = () => {
     const syntheticHidden = Object.prototype.hasOwnProperty.call(document, "hidden") && document.hidden;
-    if (!syntheticHidden && !pending && !loading && !authenticating && (!observedAt || Date.now() - observedAt.getTime() > 1500)) {
-      loadStatus();
+    if (!syntheticHidden && !pending && !loading && !authenticating && (!observedAt || Date.now() - observedAt.getTime() > 5000)) {
+      loadStatus(false);
     }
   };
   window.addEventListener("focus", refreshIfStale);
-  document.addEventListener("pointerenter", refreshIfStale);
-  document.addEventListener("mousemove", refreshIfStale);
   $("locale").addEventListener("change", () => {
     locale = $("locale").value === "ko" ? "ko" : "en";
-    try { localStorage.setItem("fdai_setup_locale", locale); } catch { /* ignore */ }
+    userPickedLocale = true;
+    try {
+      localStorage.setItem(HUB_LOCALE_KEY, locale);
+      localStorage.setItem(SETUP_LOCALE_KEY, locale);
+    } catch { /* ignore */ }
     localize();
   });
   document.addEventListener("visibilitychange", () => { clearTimeout(timer); if (!document.hidden) loadStatus(); });

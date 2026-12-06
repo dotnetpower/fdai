@@ -35,10 +35,8 @@
           <option value="domain">도메인 전문 (3)</option>
         </select>
         <button type="button" class="ag-pill-btn" id="agFilterResetBtn" hidden>필터 해제 ×</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agSaveViewBtn" aria-label="현재 에이전트 필터 보기 저장">보기 저장</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" aria-label="편대 현황 JSONL 내보내기">편대 JSONL</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agBriefingBtn" aria-label="편대 현황 브리핑 채팅으로 열기">편대 브리핑</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agScratchpadBtn" aria-label="편대 요약을 메모장에 스냅샷 추가">메모장에 스냅샷 추가</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" data-action-surface="download" aria-label="편대 현황 JSONL 내보내기">편대 JSONL</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agBriefingBtn" data-action-surface="chat" aria-label="편대 현황 브리핑 채팅으로 열기">편대 브리핑</button>
         <span id="agTableColPickerSlot" class="ag-col-picker-slot"></span>
         <div class="ag-live-chip-wrap" id="agLiveChipWrap">
           <button type="button" class="ag-live-chip" id="agLivePulseBanner" role="status" aria-live="polite" aria-pressed="false" data-ut-title="클릭 시 실시간 스트림 연결/일시정지 · 호버 시 최근 3건 브리핑">
@@ -51,7 +49,7 @@
               <span id="agLiveBoundaryBadge">실시간 판테온 동기화</span>
               <span style="display:inline-flex;align-items:center;gap:6px">
                 <span id="agSseToggleBtn" style="font-size:12px;color:var(--cs-text-soft)">클릭 시 연결 전환</span>
-                <button type="button" class="cs-btn cs-btn-sm" id="agManualRefreshBtn" aria-label="에이전트 현황 수동 새로고침" style="min-height:28px;padding:2px 8px;font-size:12px">새로고침</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="agManualRefreshBtn" data-action-surface="none" aria-label="에이전트 현황 수동 새로고침" style="min-height:28px;padding:2px 8px;font-size:12px">새로고침</button>
               </span>
             </div>
             <div class="ag-live-pop-list" id="agLivePopoverList"></div>
@@ -73,7 +71,7 @@
       </div>
       <div class="ag-obs-right">
         <div class="ag-obs-spark" id="agObsSpark" aria-label="최근 감시 스캔 추이"></div>
-        <button type="button" class="cs-btn cs-btn-sm" id="agObsOpenLiveLogBtn">실시간 스캔 로그 →</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agObsOpenLiveLogBtn" data-action-surface="navigate">실시간 스캔 로그</button>
       </div>
     </div>
 

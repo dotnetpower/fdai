@@ -1,7 +1,7 @@
 /* FDAI Console v4 - Overview Domain i18n Catalog & Pattern Rules (ko -> en)
  *
  * Registered via window.fdaiV4I18n.registerCatalog / registerRules (with load-order-safe queues).
- * Covers all 7 overview panels: dashboard, dashboard-v2, operating-outcomes,
+ * Covers all 7 overview panels: dashboard, resources, operating-outcomes,
  * control-assurance, verticals, cost-governance, llm-cost, plus Rust API labels & drawers.
  */
 (function () {
@@ -72,6 +72,16 @@
     "operating-outcomes 하위 탭": "Operating Outcomes sub-tabs",
     "cost-governance 하위 탭": "Cost Governance sub-tabs",
     "Azure 구독 필터": "Azure subscription filter",
+    "컴퓨트 · VM": "Compute · VM",
+    "환경: 전체": "Environment: All",
+    "운영 (prod)": "Production (prod)",
+    "랩 · 샌드박스 (lab)": "Lab · Sandbox",
+    "태그 · 토폴로지": "Tags · Topology",
+    "토폴로지 →": "Topology →",
+    "관측 범위 확인 →": "Check observation scope →",
+    "이름·RG·태그·type:vm": "Name, RG, tag, type:vm",
+    "Azure 태그": "Azure Tags",
+    "리소스 그룹: 전체": "Resource Group: All",
 
     // Rust API & repos/overview.rs labels
     "정상 활성": "Healthy Active",
@@ -200,8 +210,10 @@
     "감사 로그에서 보기 →": "View in Audit Log →",
     "실측 스트림 연결됨": "Live stream connected",
     "신규 이상 없음 (정상 관측 유지)": "No new anomalies (normal observation maintained)",
-    "실시간 SSE 관제": "Live SSE Telemetry",
-    "실시간 관제 핑 (실측 SSE)": "Live Telemetry Ping (Live SSE)",
+    "실시간 관제": "Live Telemetry",
+    "실시간 연결 상태 확인": "Live Connection Status Check",
+    "실시간 SSE 관제": "Live Telemetry",
+    "실시간 관제 핑 (실측 SSE)": "Live Connection Status Check",
     "표본 관측 이벤트": "Sample Observation Event",
     "표본 리소스": "Sample Resource",
     "관측 중인 Azure 리소스 이벤트 추이": "Observed Azure Resource Event Trend",
@@ -275,8 +287,9 @@
     "4. 서빙 상태": "4. Serving State",
     "5. 가용성": "5. Availability",
     "6. 관측 신선도": "6. Observation Freshness",
-    "관측 근거 및 다음 행동": "Observation Evidence & Next Actions",
-    "IQL 조회식 · 6축 원장 JSON": "IQL Query · 6-Axis Ledger JSON",
+    "확인 결과 및 다음 행동": "Verification Results & Next Actions",
+    "조회식 · 6축 기록 상세": "Query · 6-Axis Record Details",
+    "IQL 조회식 · 6축 원장 JSON": "Query · 6-Axis Record Details",
     "상세 드로어": "Detail Drawer",
     "온톨로지 관계도에서 보기 →": "View in Ontology Graph →",
     "관련 장애 · 승인 화면 열기 →": "Open Related Incident / Approval →",
@@ -307,11 +320,12 @@
       "Inspects the 6-axis recorded state and observation evidence of the selected resource.",
     "온톨로지 관계도 열기 →": "Open Ontology Graph →",
     "상세 드로어 열기 (조회 전용)": "Open Detail Drawer (Read-only)",
-    "선택한 리소스의 6축 상태, 원장 JSON, 연관 화면 링크를 상세 드로어에서 확인합니다.":
-      "Opens the detail drawer with 6-axis state, ledger JSON, and related links for the selected resource.",
-    "고유 딥링크 복사 (조회 전용)": "Copy Deep Link (Read-only)",
-    "선택한 리소스로 바로 이동할 수 있는 ?item= 공유 링크를 클립보드에 복사합니다.":
-      "Copies a shareable ?item= link pointing directly to the selected resource.",
+    "선택한 리소스의 6축 상태, 기록 상세, 연관 화면 링크를 상세 드로어에서 확인합니다.":
+      "Opens the detail drawer with 6-axis state, record details, and related links for the selected resource.",
+    "공유 링크 복사 (조회 전용)": "Copy Share Link (Read-only)",
+    "선택한 리소스로 바로 이동할 수 있는 공유 링크를 클립보드에 복사합니다.":
+      "Copies a shareable link pointing directly to the selected resource.",
+    "운영 데이터 저장소 연결을 확인할 수 없습니다": "Unable to verify operations data store connection",
     "온톨로지 관계도 이동": "Go to Ontology Graph",
     "선택한 리소스를 중심으로 연결된 의존성 그래프 화면을 엽니다.":
       "Opens the dependency graph centered on the selected resource.",

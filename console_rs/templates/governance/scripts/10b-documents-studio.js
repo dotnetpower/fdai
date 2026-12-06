@@ -179,8 +179,8 @@
       box.appendChild(mkEl("strong", { style: "font-size:12.5px" }, title));
       box.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, desc));
       const row = mkEl("div", { className: "toolbar-inline", style: "gap:6px;margin-top:4px" });
-      const okBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-accent cs-btn-sm" }, confirmLabel);
-      const cancelBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, docT("취소", "Cancel"));
+      const okBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", "data-action-surface": "none", "data-action-risk": "write" }, confirmLabel);
+      const cancelBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-action-surface": "none" }, docT("취소", "Cancel"));
       const dismiss = () => {
         box.hidden = true;
         clearEl(box);
@@ -317,7 +317,7 @@
         ));
         top.appendChild(left);
         if (!isCurrent && doc.origin === "user") {
-          const revBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, docT(`v${v.version} 복원`, `Revert to v${v.version}`));
+          const revBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-action-surface": "modal", "data-action-risk": "write" }, docT(`v${v.version} 복원`, `Revert to v${v.version}`));
           revBtn.addEventListener("click", () => {
             docShowInlineConfirm(
               docT(`v${v.version} 버전으로 복원 확인`, `Confirm Revert to v${v.version}`),

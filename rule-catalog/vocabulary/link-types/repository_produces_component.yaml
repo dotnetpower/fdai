@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: repository_produces_component
+version: 1.0.0
+from_type: CodeRepository
+to_type: SoftwareComponent
+cardinality: many_to_many
+description: Source repository builds or declares a software component in its lockfile/SBOM.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:repository_produces_component@1.0.0
+  content_hash: sha256:8f23ae647917d4c465f804c6e7a1b627480ad13f713f9c73663a28fc4a24d201
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+semantic_traits:
+- supply_chain
+forward_role: repository_produces_component
+reverse_role: inverse_repository_produces_component

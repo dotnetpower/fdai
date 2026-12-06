@@ -202,6 +202,10 @@
         recBranch ? `${recBranch.label || recBranch.branch_id} (${recBranch.predicted_outcome} ${recBranch.outcome_unit || ""})` : "보류 (불확실·비수렴)"
       );
       setTxt("slSimCompDigest", report.comparison_digest ? `${String(report.comparison_digest).slice(0, 18)}…` : "-");
+      const simDigestEl = document.getElementById("slSimCompDigest");
+      if (simDigestEl && report.comparison_digest) {
+        simDigestEl.setAttribute("data-ut-tip", String(report.comparison_digest));
+      }
       setBadge(
         document.getElementById("slSimFidelityBadge"),
         report.ontology_grounding === "measured_postgres_ontology" ? "tone-sre" : "tone-neutral",
@@ -209,12 +213,10 @@
       );
 
       const copyJsonBtn = document.getElementById("slSimCopyJsonBtn");
-      const scratchBtn = document.getElementById("slSimScratchpadBtn");
       const checklistBtn = document.getElementById("slSimChecklistBtn");
       const copyBtn = document.getElementById("slSimCopyProposalBtn");
       const chatBtn = document.getElementById("slSimAskChatBtn");
       if (copyJsonBtn) copyJsonBtn.disabled = branches.length === 0;
-      if (scratchBtn) scratchBtn.disabled = branches.length === 0;
       if (checklistBtn) checklistBtn.disabled = branches.length === 0;
       if (copyBtn) copyBtn.disabled = branches.length === 0;
       if (chatBtn) chatBtn.disabled = branches.length === 0;
@@ -249,6 +251,7 @@
             const tdStatus = document.createElement("td");
             tdStatus.appendChild(makeInlineStatusSpan(tone, stLabel));
             const tdHash = makeCell(b.scenario_digest ? `${String(b.scenario_digest).slice(0, 12)}…` : "-", "cell-mono");
+            if (b.scenario_digest) tdHash.setAttribute("data-ut-tip", String(b.scenario_digest));
             tr.append(tdName, tdDo, tdPred, tdConv, tdCost, tdStatus, tdHash);
             frag.appendChild(tr);
           });
@@ -494,17 +497,6 @@
         ? `${lastSimReport.target?.label || lastSimReport.target?.id || "대상"} · ${lastSimReport.scenario_kind || "-"} · 주의/실패 분기 ${risky.length}건 검토`
         : `${lastSimReport.target?.label || lastSimReport.target?.id || "대상"} · ${lastSimReport.scenario_kind || "-"} · 추천 분기 ${lastSimReport.recommended_branch_id || "-"} 승인 전 점검`;
       labAddChecklistItem("[사전 검증] 시뮬레이션 실패·검토 분기 점검", detail, ev.currentTarget, "assurance-twin");
-    });
-
-    document.getElementById("slSimScratchpadBtn")?.addEventListener("click", (ev) => {
-      if (!lastSimReport) return;
-      const rec = (lastSimReport.branches || []).find((b) => b.branch_id === lastSimReport.recommended_branch_id);
-      const recTxt = rec ? `${rec.label || rec.branch_id} (${rec.predicted_outcome ?? "-"} ${rec.outcome_unit || ""})` : "보류";
-      labAppendScratchpadSnapshot(
-        `변경 영향 시뮬레이션 · ${lastSimReport.target?.label || lastSimReport.target?.id || "대상"}`,
-        `시나리오: ${lastSimReport.scenario_kind || "-"} | 추천 분기: ${recTxt} | 다이제스트: ${String(lastSimReport.comparison_digest || "-").slice(0, 16)} | 운영 변이 0건`,
-        ev.currentTarget
-      );
     });
 
     window.addEventListener("pagehide", () => {

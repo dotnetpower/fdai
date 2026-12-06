@@ -7,8 +7,7 @@
                   </div>
                   <div class="toolbar-inline">
                     <span class="sl-scope-meta">조회 전용</span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slEnvScratchpadBtn" aria-label="실행 환경 스냅샷을 메모장에 추가">메모장에 스냅샷 추가</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slEnvRefreshBtn">상태 다시 확인 ↻</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slEnvRefreshBtn" data-action-surface="none">상태 다시 확인 ↻</button>
                   </div>
                 </div>
                 <div class="sl-venue-strip" id="slEnvVenueStrip" role="status" aria-live="polite">
@@ -29,11 +28,11 @@
                   <aside class="insp-card cs-sticky-aside sl-env-lifecycle-wide" id="slEnvLifecycleCard">
                     <div class="insp-title">설치 버전 · 런타임 수명주기</div>
                     <div id="slEnvLifecycleBody" class="sl-env-lifecycle-grid">
-                    <div class="insp-kv"><span>현재 릴리스</span><strong>v1.5.1 (정식 배포)</strong></div>
-                    <div class="insp-kv"><span>런타임 스택</span><strong>네이티브 Rust 엔진 (Python 미사용)</strong></div>
-                    <div class="insp-kv"><span>관리 주체</span><strong>라이프사이클 허브 (배포 셀 7f3a)</strong></div>
-                    <div class="insp-kv"><span>원격 DB 격리</span><strong>로컬 5432 전용</strong></div>
-                    <div class="insp-kv"><span>예정 업그레이드</span><strong>없음 (최신 유지)</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>현재 릴리스</span><strong>v1.5.1 (정식 배포)</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>런타임 스택</span><strong>네이티브 Rust 엔진 (Python 미사용)</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>관리 주체</span><strong>라이프사이클 허브 (배포 셀 7f3a)</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>원격 DB 격리</span><strong>로컬 5432 전용</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>예정 업그레이드</span><strong>없음 (최신 유지)</strong></div>
                     <div class="insp-title">최근 전환 이력</div>
                     <div class="insp-kv"><span>10-12 · 1.4.3 → 1.5.1</span><span class="cs-status-inline tone-live"><span class="cs-dot"></span>성공</span></div>
                     <div class="insp-kv"><span>10-03 · 정책 41 → 42</span><span class="cs-status-inline tone-live"><span class="cs-dot"></span>성공</span></div>
@@ -53,14 +52,14 @@
                           <option value="live">정상 (2건)</option>
                           <option value="unmeasured">미수집 (1건)</option>
                         </select>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slCollectorToolbarResetBtn" aria-label="수집기 필터 초기화">초기화</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slCollectorToolbarResetBtn" data-action-surface="none" aria-label="수집기 필터 초기화">초기화</button>
                         <div class="sl-col-picker-wrap">
-                          <button type="button" class="cs-btn cs-btn-sm" id="slCollectorColPickerBtn" aria-expanded="false" aria-controls="slCollectorColPickerMenu">컬럼 선택</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slCollectorColPickerBtn" data-action-surface="menu" aria-expanded="false" aria-controls="slCollectorColPickerMenu">컬럼 선택</button>
                           <div class="sl-col-picker-menu" id="slCollectorColPickerMenu" role="menu" hidden></div>
                         </div>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slCollectorExportCsvBtn" aria-label="수집기 목록 CSV 내보내기">CSV 내보내기</button>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slCollectorExportJsonlBtn" aria-label="수집기 상태 목록 JSONL 내보내기">JSONL 내보내기</button>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slEnvAddChecklistBtn" aria-label="미수집 수집기 복구 항목 체크리스트 추가">복구 체크리스트 추가</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slCollectorExportCsvBtn" data-action-surface="download" aria-label="수집기 목록 CSV 내보내기">CSV 내보내기</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slCollectorExportJsonlBtn" data-action-surface="download" aria-label="수집기 상태 목록 JSONL 내보내기">JSONL 내보내기</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slEnvAddChecklistBtn" data-action-surface="none" aria-label="미수집 수집기 복구 항목 체크리스트 추가">복구 체크리스트 추가</button>
                       </div>
                     </div>
                     <div id="slCollectorList" class="sl-collector-grid">
@@ -98,14 +97,14 @@
                             <div>• 스토리지 계정 FOCUS 내보내기 경로 미연결 (<code class="cell-mono">billing_export_container_unconfigured</code>)</div>
                             <div>• 구독 범위 비용 읽기 권한 미확인 (<code class="cell-mono">cost_management_reader_missing</code>)</div>
                             <div class="toolbar-inline" style="margin-top:6px">
-                              <button type="button" class="cs-btn cs-btn-sm" data-sl-copy-reason>차단 사유 복사</button>
+                              <button type="button" class="cs-btn cs-btn-sm" data-sl-copy-reason data-action-surface="copy">차단 사유 복사</button>
                             </div>
                           </div>
                         </details>
                       </div>
                     </div>
                     <div class="sl-collector-more-wrap" id="slCollectorMoreWrap" hidden>
-                      <button type="button" class="cs-btn cs-btn-sm" id="slCollectorMoreBtn">나머지 수집기 더 보기</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slCollectorMoreBtn" data-action-surface="menu">나머지 수집기 더 보기</button>
                     </div>
                     <div id="slCollectorEmpty" class="cs-empty-state" hidden>
                       <div class="cs-empty-state-head">
@@ -113,7 +112,7 @@
                       </div>
                       <p class="cs-empty-state-desc">검색어 또는 상태 필터 조건을 초기화하면 전체 수집기 및 기동 점검 항목을 다시 확인할 수 있습니다.</p>
                       <div class="cs-empty-state-actions">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slCollectorResetBtn">필터 초기화</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slCollectorResetBtn" data-action-surface="none">필터 초기화</button>
                       </div>
                     </div>
                   </div>

@@ -364,15 +364,15 @@
       clearEl(listEl);
       (validation.checks || []).forEach((chk) => {
         const row = mkEl("div", { className: "wf-safeguard-row" });
-        const left = mkEl("span", { style: "display:inline-flex;align-items:center;gap:6px;font-weight:600" });
-        left.appendChild(mkEl("span", { className: "cs-dot", style: `background:${chk.passed ? "var(--sig-live)" : "var(--sig-sec)"}` }));
+        const left = mkEl("span", { style: "display:inline-flex;align-items:flex-start;gap:6px;font-weight:600;min-width:0;line-height:1.35" });
+        left.appendChild(mkEl("span", { className: "cs-dot", style: `flex:0 0 auto;margin-top:4px;background:${chk.passed ? "var(--sig-live)" : "var(--sig-sec)"}` }));
         const titleTxt = isEn ? String(chk.title_en || chk.title_ko || chk.id || "") : String(chk.title_ko || chk.id || "");
         const detailTxt = isEn
           ? String(chk.detail_en || chk.detail_ko || (chk.passed ? "Pass" : "Needs attention"))
           : String(chk.detail_ko || (chk.passed ? "통과" : "보완 필요"));
         left.appendChild(document.createTextNode(titleTxt));
         row.appendChild(left);
-        row.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px;text-align:right" }, detailTxt));
+        row.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px;text-align:left;padding-left:14px;line-height:1.35;white-space:normal;overflow-wrap:anywhere" }, detailTxt));
         listEl.appendChild(row);
       });
     }
@@ -435,6 +435,8 @@
       defs.appendChild(m);
       svg.appendChild(defs);
 
+      const edgesLayer = mkSvgEl("g", { class: "cs-graph-layer-edges" });
+      const nodesLayer = mkSvgEl("g", { class: "cs-graph-layer-nodes" });
       const y = 72;
       allNodes.forEach((nd, i) => {
         const x = padX + i * (cardW + gapX);
@@ -449,7 +451,7 @@
             "stroke-opacity": "0.82",
             "marker-end": "url(#wf-dag-arr)"
           }));
-          svg.appendChild(eg);
+          edgesLayer.appendChild(eg);
         }
 
         const meta = WF_STEP_KIND_META[nd.kind] || WF_STEP_KIND_META.gate;
@@ -474,14 +476,14 @@
           width: String(cardW),
           height: String(cardH),
           rx: "4",
-          fill: "var(--cs-card)",
+          fill: "var(--cs-surface, var(--cs-card))",
           stroke: isSel ? "var(--sig-live)" : "var(--cs-hairline)",
           "stroke-width": isSel ? "1.8" : "1"
         }));
         g.appendChild(mkSvgEl("circle", { cx: String(x + cardW - 14), cy: String(y + 16), r: "4.5", fill: hasIssue ? "var(--sig-sec)" : meta.dot }));
         g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 22), "font-size": "12", "font-weight": "600", fill: hasIssue ? "var(--sig-sec-text)" : meta.color }, `${nd.agent} · ${hasIssue ? wfStudioT("확인 필요", "Check") : nd.meta}`));
         g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 48), "font-size": "13", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(nd.title, 26)));
-        g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 72), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(hasIssue ? issues[0] : (nd.sub || "—"), 30)));
+        g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 72), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(hasIssue ? issues[0] : (nd.sub || "-"), 30)));
         const onPick = (ev) => {
           ev?.stopPropagation?.();
           wfStudioState.selectedIdx = nd.idx;
@@ -498,11 +500,58 @@
             onPick(ev);
           }
         });
-        svg.appendChild(g);
+        nodesLayer.appendChild(g);
       });
+      svg.append(edgesLayer, nodesLayer);
+      window.fdaiEnforceSvgEdgeBehindNode?.(svg);
     }
 
     function renderWorkflowStepTree() {
+      const wfSearch = document.getElementById("wfStepSearch");
+      if (wfSearch && typeof window.fdaiMountResourceAutocomplete === "function" && wfSearch.dataset.csAcMounted !== "1") {
+        window.fdaiMountResourceAutocomplete({
+          input: wfSearch,
+          emptyText: "일치하는 워크플로 단계가 없습니다.",
+          fetchItems: async (rawQ) => {
+            const qLow = String(rawQ || "").trim().toLowerCase();
+            const isEn = wfStudioIsEn();
+            const allSteps = [
+              {
+                id: "-1",
+                name: wfStudioT("1. 트리거", "1. Trigger"),
+                rawType: "automation",
+                typeLabel: "Heimdall",
+                resourceGroup: String(wfStudioState.trigger?.kind || "signal"),
+                subHint: String(wfStudioState.trigger?.signal_type || "signal"),
+                icon: typeof window.fdaiResolveAzureIcon === "function" ? window.fdaiResolveAzureIcon("automation", "trigger") : "/azure-icons/monitor.svg"
+              },
+              ...(wfStudioState.steps || []).map((st, idx) => {
+                const meta = WF_STEP_KIND_META[st.kind] || WF_STEP_KIND_META.gate;
+                const agent = st.kind === "gate" ? "Forseti" : (st.kind === "approval" ? "Var" : (st.kind === "action" ? "Thor" : "Vidar·Saga"));
+                const ref = st.gate_ref || st.action_type_ref || st.verify_ref || st.approval_role || st.id || "";
+                return {
+                  id: String(idx),
+                  name: `${idx + 2}. ${st.title || st.id || (isEn ? meta.labelEn : meta.labelKo)}`,
+                  rawType: st.kind || "gate",
+                  typeLabel: `${agent} · ${meta.badge}`,
+                  resourceGroup: String(st.id || ""),
+                  subHint: String(ref),
+                  icon: typeof window.fdaiResolveAzureIcon === "function" ? window.fdaiResolveAzureIcon(st.kind || "policy", st.title || "") : "/azure-icons/policy.svg"
+                };
+              })
+            ];
+            return !qLow
+              ? allSteps
+              : allSteps.filter((s) => `${s.name} ${s.typeLabel} ${s.resourceGroup} ${s.subHint}`.toLowerCase().includes(qLow));
+          },
+          onSelect: (it) => {
+            if (!it) return;
+            wfStudioState.selectedIdx = Number(it.id);
+            syncWorkflowStudioUi(true);
+            openWorkflowInspectorPanel(wfSearch);
+          }
+        });
+      }
       const tree = document.getElementById("wfStepTreeList");
       if (!tree) return;
       clearEl(tree);

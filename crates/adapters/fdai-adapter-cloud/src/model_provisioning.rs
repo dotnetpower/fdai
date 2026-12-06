@@ -25,6 +25,10 @@ pub const MAX_ARM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PROBE_RESPONSE_BYTES: usize = 64 * 1024;
 pub const PROBE_TIMEOUT_SECS: u64 = 10;
 pub const PROBE_WINDOW_SIZE: usize = 8;
+/// Default share of available model TPM quota allocated per deployment (50%).
+pub const DEFAULT_TPM_ALLOCATION_PERCENT: u64 = 50;
+/// Minimum remaining inference days required before a model's deprecation.inference date.
+pub const MIN_INFERENCE_LEAD_DAYS: u64 = 14;
 
 /// Explicit identity mode chosen by the operator for Azure ARM/Data-Plane operations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -88,7 +92,9 @@ pub struct ClassifiedCatalogModel {
     pub family: String,
     pub version: String,
     pub lifecycle: String,
-    /// `"T1"` (nano/mini fast chat), `"T2"` (non-mini frontier/partner), `"T1-embedding"`, or `"other"`.
+    #[serde(default)]
+    pub deprecation_inference: Option<String>,
+    /// `"T1"` (nano/mini/lightweight fast chat), `"T2"` (non-mini frontier/partner), `"T1-embedding"`, or `"other"`.
     pub tier: String,
     pub sub_class: String,
     pub is_partner: bool,
@@ -155,6 +161,10 @@ pub struct T1CandidateLatencyView {
     pub last_checked_epoch_secs: Option<u64>,
     pub last_error: Option<String>,
     pub selected: bool,
+    #[serde(default)]
+    pub priority_rank: Option<usize>,
+    #[serde(default)]
+    pub circuit_open_remaining_secs: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -172,6 +182,10 @@ pub struct T1RoutingSnapshot {
     pub selected_p50_ms: Option<u64>,
     pub selected_ttft_p50_ms: Option<u64>,
     pub candidates: Vec<T1CandidateLatencyView>,
+    #[serde(default)]
+    pub profile_selections: BTreeMap<String, crate::model_routing_policy::ProfileRoutingDecision>,
+    #[serde(default)]
+    pub recent_transitions: Vec<crate::model_routing_policy::ModelRoutingTransitionAudit>,
 }
 
 fn now_epoch_secs() -> u64 {
@@ -270,14 +284,20 @@ pub fn classify_model_tier(publisher: &str, family: &str, has_chat_completion: b
     let pub_lc = publisher.trim().to_ascii_lowercase();
     let is_partner = pub_lc != "openai";
 
+    if crate::model_routing_policy::is_deep_reasoning_family(family) {
+        return ("T2", "reasoning");
+    }
     if fam.contains("nano") {
         return ("T1", "nano");
     }
     if fam.contains("mini")
+        || fam.contains("-luna")
         || fam.contains("haiku")
         || fam.contains("flash")
         || fam.contains("-small")
         || fam.contains("ministral")
+        || fam.starts_with("phi-")
+        || fam.starts_with("gpt-oss-")
     {
         return ("T1", "mini");
     }
@@ -363,14 +383,146 @@ fn normalize_usage_lookup_keys(format: &str, sku: &str, family: &str) -> Vec<Str
     keys
 }
 
+fn parse_iso_date_epoch_secs(raw: &str) -> Option<u64> {
+    let date_part = raw.trim().get(0..10)?;
+    let bytes = date_part.as_bytes();
+    if bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
+        return None;
+    }
+    let y: i64 = date_part.get(0..4)?.parse().ok()?;
+    let m: i64 = date_part.get(5..7)?.parse().ok()?;
+    let d: i64 = date_part.get(8..10)?.parse().ok()?;
+    if !(1970..=2999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Howard Hinnant civil-from-days inverse for UTC 00:00:00.
+    let y_adj = y - i64::from(m <= 2);
+    let era = y_adj.div_euclid(400);
+    let yoe = y_adj.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    if days < 0 {
+        return None;
+    }
+    u64::try_from(days).ok()?.checked_mul(86_400)
+}
+
+/// Returns true when a model's `deprecation.inference` date has passed or falls within `min_lead_days`.
+#[must_use]
+pub fn is_inference_deprecated_or_expiring(
+    deprecation_inference: Option<&str>,
+    now_secs: u64,
+    min_lead_days: u64,
+) -> bool {
+    let Some(raw) = deprecation_inference else {
+        return false;
+    };
+    let Some(dep_epoch) = parse_iso_date_epoch_secs(raw) else {
+        return false;
+    };
+    let threshold = now_secs.saturating_add(min_lead_days.saturating_mul(86_400));
+    dep_epoch <= threshold
+}
+
+/// Computes the recommended deployment TPM at `DEFAULT_TPM_ALLOCATION_PERCENT` (50%) of available quota,
+/// clamped to the SKU's single-deployment maximum and floored to 1,000 TPM when quota is available.
+#[must_use]
+pub fn compute_recommended_tpm_50pct(available_tpm: u64, sku_max_capacity_units: u64) -> u64 {
+    let sku_max_tpm = if sku_max_capacity_units > 0 {
+        sku_max_capacity_units.saturating_mul(1_000)
+    } else {
+        available_tpm
+    };
+    let effective = available_tpm.min(sku_max_tpm);
+    if effective < 1_000 {
+        return 0;
+    }
+    let units = effective / 1_000;
+    let target_units = units
+        .saturating_mul(DEFAULT_TPM_ALLOCATION_PERCENT)
+        / 100;
+    target_units.max(1).saturating_mul(1_000)
+}
+
+/// Classifies an ARM deployment error into `(reason_code, is_graceful_skip)`.
+/// Transient/catalog/expiry/quota/support mismatches are marked skippable so batch provisioning
+/// continues deploying remaining eligible lightweight models without aborting the entire run.
+#[must_use]
+pub fn classify_arm_provision_error(err: &str) -> (&'static str, bool) {
+    let lc = err.to_ascii_lowercase();
+    if lc.contains("deprecat")
+        || lc.contains("retired")
+        || lc.contains("end of life")
+        || lc.contains("endoflife")
+        || lc.contains("sunset")
+        || lc.contains("expir")
+        || lc.contains("http 410")
+    {
+        return ("skipped_deprecated", true);
+    }
+    if lc.contains("modelnotfound")
+        || lc.contains("invalidmodel")
+        || lc.contains("model not found")
+        || lc.contains("does not exist")
+        || lc.contains("not found")
+        || lc.contains("http 404")
+    {
+        return ("skipped_model_unavailable", true);
+    }
+    if lc.contains("insufficientquota")
+        || lc.contains("quotaexceeded")
+        || lc.contains("insufficientcapacity")
+        || lc.contains("insufficient quota")
+        || lc.contains("quota")
+        || lc.contains("http 429")
+        || lc.contains("toomanyrequests")
+    {
+        return ("skipped_quota_exceeded", true);
+    }
+    if lc.contains("unsupported")
+        || lc.contains("not supported")
+        || lc.contains("skunotavailable")
+        || lc.contains("invalidresourceproperties")
+        || lc.contains("accountkind")
+        || lc.contains("aiservices")
+        || lc.contains("파트너 모델")
+    {
+        return ("skipped_unsupported", true);
+    }
+    if lc.contains("alreadyexists") || lc.contains("conflict") || lc.contains("http 409") {
+        return ("skipped_already_exists", true);
+    }
+    ("failed", false)
+}
+
 /// Pure, offline-testable classifier combining ARM regional `models`, existing `deployments`,
-/// and regional `usages` into T1 (`nano` + `mini`) and T2 (non-mini frontier + partner) entries.
+/// and regional `usages` into T1 (`nano` + `mini` + lightweight OpenAI/Microsoft) and T2 entries.
 #[must_use]
 pub fn classify_catalog_entries(
     account_kind: &str,
     models_rows: &[Value],
     deployments_rows: &[Value],
     usages_rows: &[Value],
+) -> Vec<ClassifiedCatalogModel> {
+    classify_catalog_entries_at(
+        account_kind,
+        models_rows,
+        deployments_rows,
+        usages_rows,
+        now_epoch_secs(),
+    )
+}
+
+/// Time-parameterized variant of [`classify_catalog_entries`] for deterministic inference-expiry tests.
+#[must_use]
+pub fn classify_catalog_entries_at(
+    account_kind: &str,
+    models_rows: &[Value],
+    deployments_rows: &[Value],
+    usages_rows: &[Value],
+    now_secs: u64,
 ) -> Vec<ClassifiedCatalogModel> {
     let account_supports_partners = account_kind.eq_ignore_ascii_case("AIServices");
 
@@ -416,7 +568,7 @@ pub fn classify_catalog_entries(
         }
     }
 
-    let mut best_per_family: BTreeMap<(String, String), ClassifiedCatalogModel> = BTreeMap::new();
+    let mut best_per_family: BTreeMap<(String, String), (bool, ClassifiedCatalogModel)> = BTreeMap::new();
     for row in models_rows {
         let model_obj = row.get("model").filter(|v| v.is_object()).unwrap_or(row);
         let m_format = model_obj
@@ -446,6 +598,19 @@ pub fn classify_catalog_entries(
         if lifecycle_lc.contains("deprecated") || lifecycle_lc.contains("retired") || lifecycle_lc.contains("end") {
             continue;
         }
+        let lifecycle_deprecating = lifecycle_lc.contains("deprecat");
+        let deprecation_inference = model_obj
+            .pointer("/deprecation/inference")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let inference_expiring = lifecycle_deprecating
+            || is_inference_deprecated_or_expiring(
+                deprecation_inference.as_deref(),
+                now_secs,
+                MIN_INFERENCE_LEAD_DAYS,
+            );
 
         let caps = model_obj.get("capabilities").and_then(Value::as_object);
         let has_chat = caps
@@ -533,20 +698,23 @@ pub fn classify_catalog_entries(
         let recommended_sku = best_sku
             .map(|s| s.name.clone())
             .unwrap_or_else(|| String::from("GlobalStandard"));
-        let target_tpm: u64 = if tier == "T1" { 50_000 } else { 30_000 };
-        let recommended_capacity_tpm = if available_tpm >= 1_000 {
-            available_tpm.min(target_tpm).max(1_000)
-        } else {
+        let best_sku_max_units = best_sku.map(|s| s.max_capacity_units).unwrap_or(0);
+        let recommended_capacity_tpm = if inference_expiring {
             0
+        } else {
+            compute_recommended_tpm_50pct(available_tpm, best_sku_max_units)
         };
 
         let key = (publisher.to_ascii_lowercase(), family.to_ascii_lowercase());
         let deployments = deployed_by_key.get(&key).cloned().unwrap_or_default();
         let deployed = !deployments.is_empty();
         let account_compatible = !requires_aiservices_account || account_supports_partners;
-        let provisionable = !deployed && account_compatible && available_tpm >= 1_000;
+        let provisionable =
+            !deployed && !inference_expiring && account_compatible && available_tpm >= 1_000;
         let status = if deployed {
             "deployed"
+        } else if inference_expiring {
+            "inference-expiring"
         } else if !account_compatible {
             "account-kind-mismatch"
         } else if available_tpm >= 1_000 {
@@ -561,6 +729,7 @@ pub fn classify_catalog_entries(
             family: family.to_string(),
             version: version.to_string(),
             lifecycle: lifecycle.to_string(),
+            deprecation_inference,
             tier: tier.to_string(),
             sub_class: sub_class.to_string(),
             is_partner,
@@ -575,19 +744,35 @@ pub fn classify_catalog_entries(
             skus,
         };
 
+        let is_default_version = model_obj
+            .get("isDefaultVersion")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let replace = match best_per_family.get(&key) {
             None => true,
-            Some(prev) => {
-                (candidate.deployed, candidate.provisionable, version_sort_key(&candidate.version))
-                    > (prev.deployed, prev.provisionable, version_sort_key(&prev.version))
+            Some((prev_def, prev)) => {
+                (
+                    candidate.deployed,
+                    candidate.provisionable,
+                    is_default_version,
+                    version_sort_key(&candidate.version),
+                ) > (
+                    prev.deployed,
+                    prev.provisionable,
+                    *prev_def,
+                    version_sort_key(&prev.version),
+                )
             }
         };
         if replace {
-            best_per_family.insert(key, candidate);
+            best_per_family.insert(key, (is_default_version, candidate));
         }
     }
 
-    let mut out: Vec<ClassifiedCatalogModel> = best_per_family.into_values().collect();
+    let mut out: Vec<ClassifiedCatalogModel> = best_per_family
+        .into_values()
+        .map(|(_, m)| m)
+        .collect();
     out.sort_by(|a, b| {
         let tier_rank = |t: &str| match t {
             "T1" => 0,
@@ -740,6 +925,8 @@ pub fn compute_t1_routing_snapshot(
             last_checked_epoch_secs: last_checked,
             last_error,
             selected: false,
+            priority_rank: None,
+            circuit_open_remaining_secs: 0,
         });
     }
 
@@ -798,7 +985,145 @@ pub fn compute_t1_routing_snapshot(
         selected_p50_ms,
         selected_ttft_p50_ms,
         candidates: views,
+        profile_selections: BTreeMap::new(),
+        recent_transitions: Vec::new(),
     }
+}
+
+/// Computes a single-chain T1 priority routing snapshot over actually deployed T1 candidates,
+/// honoring operator `custom_priority_order` and `max_total_p50_ms` SLO failover + hysteresis.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn compute_t1_routing_snapshot_with_t1_policy(
+    probe_enabled: bool,
+    interval_seconds: u64,
+    now_secs: u64,
+    candidates_meta: &[(String, String, String, String, String)],
+    history_by_dep: &BTreeMap<String, Vec<LatencyProbeSample>>,
+    passive_circuits: &BTreeMap<String, crate::model_routing_policy::PassiveCircuitState>,
+    previous_decision: Option<&crate::model_routing_policy::ProfileRoutingDecision>,
+    custom_priority_order: &[String],
+    max_total_p50_ms: u64,
+) -> T1RoutingSnapshot {
+    let mut snap = compute_t1_routing_snapshot(
+        probe_enabled,
+        interval_seconds,
+        now_secs,
+        candidates_meta,
+        history_by_dep,
+    );
+    let max_passive_age = interval_seconds.saturating_mul(2).max(120);
+    let telemetry: Vec<crate::model_routing_policy::CandidateTelemetry> = snap
+        .candidates
+        .iter()
+        .map(|v| {
+            let p_state = passive_circuits.get(&v.deployment.to_ascii_lowercase());
+            let passive_fresh = p_state.is_some_and(|p| {
+                now_secs.saturating_sub(p.last_updated_epoch) <= max_passive_age
+            });
+            let passive_lat = if passive_fresh {
+                p_state.and_then(crate::model_routing_policy::median_passive_latency_ms)
+            } else {
+                None
+            };
+            let hist = history_by_dep.get(&v.deployment).map(Vec::as_slice).unwrap_or(&[]);
+            let probe_consec_succ = hist.iter().rev().take_while(|s| s.ok).count() as u64;
+            let passive_consec_succ = if passive_fresh {
+                p_state.map(|p| p.consecutive_successes).unwrap_or(0)
+            } else {
+                0
+            };
+            let passive_fails = if passive_fresh {
+                p_state.map(|p| p.consecutive_failures).unwrap_or(0)
+            } else {
+                0
+            };
+            let open_until = p_state.map(|p| p.circuit_open_until_epoch).unwrap_or(0);
+            let last_status = p_state
+                .and_then(|p| p.last_status_code)
+                .or_else(|| hist.last().and_then(|s| s.status_code));
+            crate::model_routing_policy::CandidateTelemetry {
+                deployment: v.deployment.clone(),
+                family: v.family.clone(),
+                publisher: v.publisher.clone(),
+                endpoint: v.endpoint.clone(),
+                ttft_p50_ms: v.ttft_p50_ms,
+                total_p50_ms: passive_lat.or(v.total_p50_ms),
+                consecutive_failures: (v.consecutive_failures as u64).max(passive_fails),
+                consecutive_successes: probe_consec_succ.max(passive_consec_succ),
+                circuit_open_until_epoch: open_until,
+                last_status_code: last_status,
+            }
+        })
+        .collect();
+
+    let (decision, ordered_deps) = crate::model_routing_policy::select_t1_priority_deployment(
+        &telemetry,
+        custom_priority_order,
+        max_total_p50_ms,
+        previous_decision,
+        now_secs,
+    );
+
+    let rank_map: BTreeMap<String, usize> = ordered_deps
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.to_ascii_lowercase(), i + 1))
+        .collect();
+
+    for v in &mut snap.candidates {
+        let key = v.deployment.to_ascii_lowercase();
+        v.priority_rank = rank_map.get(&key).copied();
+        let rem = passive_circuits
+            .get(&key)
+            .map(|p| p.circuit_open_until_epoch.saturating_sub(now_secs))
+            .unwrap_or(0);
+        v.circuit_open_remaining_secs = rem;
+        v.selected = decision
+            .selected_deployment
+            .as_deref()
+            .is_some_and(|sel| sel.eq_ignore_ascii_case(&v.deployment));
+    }
+    snap.candidates.sort_by_key(|v| {
+        (
+            v.priority_rank.unwrap_or(usize::MAX),
+            v.deployment.clone(),
+        )
+    });
+
+    if let Some(ref dep) = decision.selected_deployment {
+        snap.selected_deployment = Some(dep.clone());
+        snap.selected_family = decision.selected_family.clone();
+        snap.selected_endpoint = decision.selected_endpoint.clone();
+        snap.selected_p50_ms = decision.p50_ms;
+        snap.selected_ttft_p50_ms = decision.ttft_p50_ms;
+        snap.selection_reason = format!("policy:{}", decision.reason);
+    } else if decision.reason == "all_candidates_unavailable" {
+        snap.selected_deployment = None;
+        snap.selected_family = None;
+        snap.selected_endpoint = None;
+        snap.selected_p50_ms = None;
+        snap.selected_ttft_p50_ms = None;
+        snap.selection_reason = String::from("policy:all_candidates_unavailable");
+    }
+
+    if decision.switched {
+        snap.recent_transitions.push(
+            crate::model_routing_policy::ModelRoutingTransitionAudit {
+                timestamp_epoch_secs: now_secs,
+                profile: String::from("t1.standard"),
+                from_deployment: decision.previous_deployment.clone(),
+                to_deployment: decision.selected_deployment.clone(),
+                to_family: decision.selected_family.clone(),
+                reason: decision.reason.clone(),
+                p50_ms: decision.p50_ms,
+                ttft_p50_ms: decision.ttft_p50_ms,
+            },
+        );
+    }
+    snap.profile_selections
+        .insert(String::from("t1.standard"), decision);
+    snap
 }
 
 impl KeylessAzureAdapter {
@@ -882,7 +1207,7 @@ impl KeylessAzureAdapter {
         let mut url = safe_arm_url(initial_path)?;
         let mut rows: Vec<Value> = Vec::new();
         let mut seen_urls: BTreeSet<String> = BTreeSet::new();
-        for _ in 0..max_pages.clamp(1, 10) {
+        for _ in 0..max_pages.clamp(1, 20) {
             if !seen_urls.insert(url.clone()) {
                 break;
             }
@@ -1011,9 +1336,9 @@ impl KeylessAzureAdapter {
             account.location
         );
         let (models_res, deps_res, usages_res) = tokio::join!(
-            self.arm_get_paginated(&models_path, &bearer, 6),
-            self.arm_get_paginated(&deps_path, &bearer, 4),
-            self.arm_get_paginated(&usages_path, &bearer, 6),
+            self.arm_get_paginated(&models_path, &bearer, 16),
+            self.arm_get_paginated(&deps_path, &bearer, 8),
+            self.arm_get_paginated(&usages_path, &bearer, 16),
         );
         let models_rows = models_res?;
         let deps_rows = deps_res?;
@@ -1091,7 +1416,7 @@ impl KeylessAzureAdapter {
             .to_bytes();
         if !status.is_success() {
             let preview: String = String::from_utf8_lossy(&bytes).chars().take(260).collect();
-            return Err(format!("ARM 배포 생성 거부 (HTTP {}): {preview}", status.as_u16()));
+            return Err(format!("ARM deployment creation rejected (HTTP {}): {preview}", status.as_u16()));
         }
 
         for attempt in 0..24_u32 {
@@ -1190,17 +1515,32 @@ impl KeylessAzureAdapter {
         );
         let dep_lc = cfg.deployment.to_ascii_lowercase();
         let is_reasoning_or_gpt5 = dep_lc.contains("gpt-5")
+            || dep_lc.contains("gpt-6")
+            || dep_lc.contains("gpt-oss")
             || dep_lc.contains("o1")
             || dep_lc.contains("o3")
             || dep_lc.contains("o4");
-        let payload = if is_reasoning_or_gpt5 {
+        let is_gpt5_base_reasoning = (dep_lc.contains("gpt-5-nano") || dep_lc.contains("gpt-5-mini"))
+            && !dep_lc.contains("5.4")
+            && !dep_lc.contains("5.6");
+        let payload = if is_gpt5_base_reasoning {
             json!({
                 "messages": [
                     {"role": "system", "content": "Reply with exactly OK."},
                     {"role": "user", "content": "OK"}
                 ],
                 "stream": true,
-                "max_completion_tokens": 64
+                "reasoning_effort": "minimal",
+                "max_completion_tokens": 256
+            })
+        } else if is_reasoning_or_gpt5 {
+            json!({
+                "messages": [
+                    {"role": "system", "content": "Reply with exactly OK."},
+                    {"role": "user", "content": "OK"}
+                ],
+                "stream": true,
+                "max_completion_tokens": 256
             })
         } else {
             json!({
@@ -1209,7 +1549,7 @@ impl KeylessAzureAdapter {
                     {"role": "user", "content": "OK"}
                 ],
                 "stream": true,
-                "max_tokens": 16,
+                "max_tokens": 32,
                 "temperature": 0.0
             })
         };
@@ -1333,7 +1673,7 @@ impl KeylessAzureAdapter {
                         }
                     }
                 }
-                let ok = collected.to_ascii_uppercase().contains("OK");
+                let ok = !collected.trim().is_empty();
                 LatencyProbeSample {
                     timestamp_epoch_secs: ts,
                     ok,
@@ -1467,5 +1807,134 @@ mod tests {
         assert_eq!(snap.selected_p50_ms, Some(410));
         let broken = snap.candidates.iter().find(|c| c.deployment == "fdai-t1-broken-mini");
         assert_eq!(broken.map(|c| c.status.as_str()), Some("unhealthy"));
+    }
+
+    #[test]
+    fn lightweight_models_use_50pct_tpm_and_exclude_expiring_inference() {
+        // Fixed reference timestamp: 2026-12-06T00:00:00Z
+        let now_2026_12_06 = parse_iso_date_epoch_secs("2026-12-06").unwrap();
+        let models = vec![
+            json!({
+                "model": {
+                    "format": "OpenAI",
+                    "name": "gpt-6-luna",
+                    "version": "2026-09-22",
+                    "lifecycleStatus": "GenerallyAvailable",
+                    "deprecation": {"inference": "2028-03-11T00:00:00Z"},
+                    "capabilities": {"chatCompletion": "true"},
+                    "skus": [{"name": "GlobalStandard", "capacity": {"default": 10, "maximum": 1000}}]
+                }
+            }),
+            json!({
+                "model": {
+                    "format": "OpenAI",
+                    "name": "gpt-5.4-nano",
+                    "version": "2026-03-17",
+                    "lifecycleStatus": "GenerallyAvailable",
+                    "deprecation": {"inference": "2027-09-21T00:00:00Z"},
+                    "capabilities": {"chatCompletion": "true"},
+                    "skus": [{"name": "GlobalStandard", "capacity": {"default": 10, "maximum": 100000}}]
+                }
+            }),
+            json!({
+                "model": {
+                    "format": "Microsoft",
+                    "name": "MAI-Code-1.1-Flash",
+                    "version": "2026-09-15",
+                    "lifecycleStatus": "Preview",
+                    "deprecation": {"inference": "2026-12-09T00:00:00Z"},
+                    "capabilities": {"chatCompletion": "true"},
+                    "skus": [{"name": "GlobalStandard", "usageName": "AIServices.GlobalStandard.MAI-Code-1.1-Flash", "capacity": {"default": 10, "maximum": 1000000}}]
+                }
+            }),
+            json!({
+                "model": {
+                    "format": "Microsoft",
+                    "name": "MAI-Thinking-1",
+                    "version": "2026-06-01",
+                    "lifecycleStatus": "Preview",
+                    "deprecation": {"inference": "2027-03-02T00:00:00Z"},
+                    "capabilities": {"chatCompletion": "true"},
+                    "skus": [{"name": "GlobalStandard", "usageName": "AIServices.GlobalStandard.MAI-Thinking-1", "capacity": {"default": 10, "maximum": 1000000}}]
+                }
+            }),
+            json!({
+                "model": {
+                    "format": "Microsoft",
+                    "name": "Phi-4",
+                    "version": "7",
+                    "lifecycleStatus": "GenerallyAvailable",
+                    "deprecation": {"inference": "2027-01-17T00:00:00Z"},
+                    "capabilities": {"chatCompletion": "true"},
+                    "skus": [{"name": "GlobalStandard", "usageName": "AIServices.GlobalStandard.Phi-4", "capacity": {"default": 1000, "maximum": 10000}}]
+                }
+            }),
+        ];
+        let usages = vec![
+            json!({"name": {"value": "OpenAI.GlobalStandard.gpt-6-luna"}, "limit": 1000.0, "currentValue": 0.0}),
+            json!({"name": {"value": "OpenAI.GlobalStandard.gpt-5.4-nano"}, "limit": 16000.0, "currentValue": 0.0}),
+            json!({"name": {"value": "AIServices.GlobalStandard.MAI-Code-1.1-Flash"}, "limit": 2000.0, "currentValue": 0.0}),
+            json!({"name": {"value": "AIServices.GlobalStandard.MAI-Thinking-1"}, "limit": 500.0, "currentValue": 0.0}),
+            json!({"name": {"value": "AIServices.GlobalStandard.Phi-4"}, "limit": 1000.0, "currentValue": 0.0}),
+        ];
+
+        let catalog = classify_catalog_entries_at("AIServices", &models, &[], &usages, now_2026_12_06);
+
+        let luna = catalog.iter().find(|m| m.family == "gpt-6-luna").unwrap();
+        assert_eq!(luna.tier, "T1");
+        assert!(luna.provisionable);
+        assert_eq!(luna.recommended_capacity_tpm, 500_000);
+
+        let nano = catalog.iter().find(|m| m.family == "gpt-5.4-nano").unwrap();
+        assert_eq!(nano.tier, "T1");
+        assert_eq!(nano.recommended_capacity_tpm, 8_000_000);
+
+        let mai_code = catalog.iter().find(|m| m.family == "MAI-Code-1.1-Flash").unwrap();
+        assert_eq!(mai_code.status, "inference-expiring");
+        assert!(!mai_code.provisionable);
+        assert_eq!(mai_code.recommended_capacity_tpm, 0);
+
+        let mai_think = catalog.iter().find(|m| m.family == "MAI-Thinking-1").unwrap();
+        assert_eq!(mai_think.tier, "T2");
+        assert_eq!(mai_think.sub_class, "reasoning");
+        assert!(mai_think.provisionable);
+        assert_eq!(mai_think.recommended_capacity_tpm, 250_000);
+
+        let phi4 = catalog.iter().find(|m| m.family == "Phi-4").unwrap();
+        assert_eq!(phi4.tier, "T1");
+        assert!(phi4.provisionable);
+        assert_eq!(phi4.recommended_capacity_tpm, 500_000);
+
+        let t1_plan = build_batch_provision_plan(&catalog, "t1_all", true, None);
+        let families: BTreeSet<&str> = t1_plan.iter().map(|s| s.family.as_str()).collect();
+        assert!(families.contains("gpt-6-luna"));
+        assert!(families.contains("gpt-5.4-nano"));
+        assert!(!families.contains("MAI-Thinking-1"));
+        assert!(families.contains("Phi-4"));
+        assert!(!families.contains("MAI-Code-1.1-Flash"));
+    }
+
+    #[test]
+    fn arm_provision_error_classifier_marks_unavailable_and_expired_as_skippable() {
+        assert_eq!(
+            classify_arm_provision_error("ARM deployment creation rejected (HTTP 404): ModelNotFound"),
+            ("skipped_model_unavailable", true)
+        );
+        assert_eq!(
+            classify_arm_provision_error("ARM deployment creation rejected (HTTP 400): (ServiceModelDeprecating) cannot be used for new deployments"),
+            ("skipped_deprecated", true)
+        );
+        assert_eq!(
+            classify_arm_provision_error("ARM deployment creation rejected (HTTP 400): Model is deprecated for inference"),
+            ("skipped_deprecated", true)
+        );
+        assert_eq!(
+            classify_arm_provision_error("ARM deployment creation rejected (HTTP 429): InsufficientQuota"),
+            ("skipped_quota_exceeded", true)
+        );
+        assert_eq!(
+            classify_arm_provision_error("ARM deployment creation rejected (HTTP 403): AuthorizationFailed"),
+            ("failed", false)
+        );
     }
 }

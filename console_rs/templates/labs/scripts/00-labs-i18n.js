@@ -33,6 +33,7 @@
       "대화 품질 점검": "Conversation Assurance",
       "참조 정보 비교": "Context Selection Comparisons",
       "MCP · A2A 에이전트 연동": "MCP · A2A Agent Integration",
+      "벤치마크 전체 자원 →": "All Benchmark Resources →",
       "측정 기준: 수집되지 않은 값은 0으로 추정하지 않음 · 격리 범위: lab-sandbox · 운영 변이 0건": "Measurement policy: never substitute 0 for uncollected values · Isolation: lab-sandbox · 0 production mutations",
       "도메인: 개발 전용 실험실 (7개 격리 검증 도구)": "Domain: Developer Labs (7 isolated verification tools)",
 

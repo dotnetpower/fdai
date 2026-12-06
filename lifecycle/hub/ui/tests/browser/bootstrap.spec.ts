@@ -1,8 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const assets = resolve("lifecycle/hub/src/fdai_lifecycle_hub/setup_ui");
+// The setup wizard assets are located from this file, not from the working directory, so the
+// suite runs the same from the repository root and from the UI directory. This spec sits five
+// levels below the repository root in both UI trees (`<tree>/hub/ui/tests/browser`), and the
+// served assets live only under `lifecycle_rs`.
+const assets = fileURLToPath(
+  new URL("../../../../../lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui/", import.meta.url),
+);
 const origin = "https://setup.test";
 const account = { id: "00000000-0000-0000-0000-000000000001", name: "Test subscription", tenant_id: "test-tenant" };
 const guidedProfile = {
@@ -23,6 +30,11 @@ const exactReview = () => ({
   details: ["Create only the resources in the retained plan.", "<img src=x onerror=alert(1)>"],
   confirmation_required: "APPLY exact plan", expires_at: "2099-01-01T00:00:00Z",
 });
+
+// The wizard has two radiogroups (runtime platform and database hosting); scope
+// runtime assertions to the runtime group so database labels cannot match.
+const runtimePlatform = (page: Page) =>
+  page.locator('[role="radiogroup"][data-i18n-aria-label="runtimePlatformAria"]');
 
 async function fixture(page: Page, initial: Record<string, unknown> = idle()) {
   let state = initial;
@@ -45,6 +57,17 @@ async function fixture(page: Page, initial: Record<string, unknown> = idle()) {
     if (url.pathname === "/setup/api/status") {
       if (statusFails) return route.abort("connectionfailed");
       return route.fulfill({ json: state });
+    }
+    // Read-only diagnostics the wizard reads beside status: preflight checklist and bounded logs.
+    if (url.pathname === "/setup/api/preflight") {
+      if (statusFails) return route.abort("connectionfailed");
+      return route.fulfill({
+        json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] },
+      });
+    }
+    if (url.pathname === "/setup/api/logs") {
+      if (statusFails) return route.abort("connectionfailed");
+      return route.fulfill({ json: { entries: [] } });
     }
     const file = url.pathname === "/setup" || url.pathname === "/setup/" ? "index.html" : url.pathname.split("/").pop();
     expect(["index.html", "setup.css", "setup.js"]).toContain(file);
@@ -109,7 +132,7 @@ test("same-document launcher navigation exchanges a new fragment and strips deni
   expect(app.posts.map(item => item.path)).toEqual(["/setup/api/session", "/setup/api/session"]);
 });
 
-test("guided installation sends only the selected runtime and preserves it on failure", async ({ page }) => {
+test("guided installation sends the selected runtime with its edition and language and preserves it on failure", async ({ page }) => {
   const app = await fixture(page);
   await app.open();
   await page.locator("#card-runtime-aca").click();
@@ -119,11 +142,14 @@ test("guided installation sends only the selected runtime and preserves it on fa
   expect(app.posts).toHaveLength(1);
   expect(app.posts[0].body).toEqual({
     action: "install",
-    payload: { runtime_platform: "container-apps", subscription_id: account.id },
+    payload: {
+      runtime_platform: "container-apps", subscription_id: account.id,
+      edition: "lite-observe-alert", default_lang: "en",
+    },
   });
   await app.refresh();
   expect(app.posts).toHaveLength(1);
-  await expect(page.getByRole("radio", { name: /ACA/ })).toBeChecked();
+  await expect(runtimePlatform(page).getByRole("radio", { name: /ACA/ })).toBeChecked();
 });
 
 test("launcher defaults are read-only and trust material is absent from the browser", async ({ page }) => {
@@ -141,15 +167,18 @@ test("launcher defaults are read-only and trust material is absent from the brow
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({
     action: "install",
-    payload: { runtime_platform: "aks", subscription_id: account.id },
+    payload: {
+      runtime_platform: "aks", subscription_id: account.id,
+      edition: "lite-observe-alert", default_lang: "en",
+    },
   });
 });
 
 test("runtime cards expose keyboard focus and arrow-key selection", async ({ page }) => {
   const app = await fixture(page);
   await app.open();
-  const aks = page.getByRole("radio", { name: /AKS/ });
-  const aca = page.getByRole("radio", { name: /ACA/ });
+  const aks = runtimePlatform(page).getByRole("radio", { name: /AKS/ });
+  const aca = runtimePlatform(page).getByRole("radio", { name: /ACA/ });
   await aks.focus();
   await expect(page.locator("#card-runtime-aks")).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("ArrowRight");
@@ -282,7 +311,7 @@ test("safe API errors are explicit inert text and never retried", async ({ page 
   await expect(page.locator("#notice strong")).toHaveCount(0);
   await page.locator("#locale").selectOption("ko");
   await expect(page.getByRole("alert")).toContainText("Exact approval required.");
-  await expect(page.locator(".segmented-cards")).toHaveAttribute("aria-label", "배포 런타임 플랫폼");
+  await expect(runtimePlatform(page)).toHaveAttribute("aria-label", "배포 런타임 플랫폼");
   await expect(page.locator("#guided-summary")).toHaveAttribute("aria-label", "읽기 전용 배포 대상");
   expect(app.posts).toHaveLength(1);
 });
@@ -414,6 +443,127 @@ test("minimal wizard displays operator permissions, read-only defaults, runtime 
   await expect.poll(() => app.posts.length).toBeGreaterThanOrEqual(1);
   expect(app.posts.at(-1)?.body).toEqual({
     action: "install",
-    payload: { runtime_platform: "container-apps", subscription_id: account.id },
+    payload: {
+      runtime_platform: "container-apps", subscription_id: account.id,
+      edition: "lite-observe-alert", default_lang: "en",
+    },
   });
+});
+
+test("shared Hub locale and theme carry into the wizard and back, with Korean status sentences", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    localStorage.setItem("fdai-lifecycle-hub-locale", "ko");
+    localStorage.setItem("fdai-hub-theme", "dark");
+  });
+  const app = await fixture(page, { ...idle(), message: "Sign in to Azure to begin first installation." });
+  await app.open();
+  await expect(page.locator("html")).toHaveAttribute("lang", "ko");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("#locale")).toHaveValue("ko");
+  await expect(page.locator("#message")).toContainText("1단계에서");
+  await expect(page.locator("#message")).not.toContainText("Sign in to Azure");
+  await expect(page.locator("a.back-hub-link")).toHaveAttribute("href", "/installations");
+  await expect(page.locator("a.back-hub-link")).toContainText("설치 환경");
+
+  await page.locator("#theme-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.locator("#locale").selectOption("en");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator("#message")).toHaveText("Sign in to Azure to begin first installation.");
+  expect(await page.evaluate(() => [
+    localStorage.getItem("fdai-lifecycle-hub-locale"),
+    localStorage.getItem("fdai-hub-theme"),
+  ])).toEqual(["en", "light"]);
+  expect(app.posts).toHaveLength(0);
+});
+
+test("compact widths fold the step rail into a summary strip under a sticky masthead", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const app = await fixture(page, idle());
+  await app.open();
+  const toggle = page.locator("#rail-summary-toggle");
+  const read = () => page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const doc = document.documentElement;
+    return {
+      position: getComputedStyle(document.querySelector(".masthead")!).position,
+      mastheadTop: box(".masthead").top, mastheadHeight: box(".masthead").height,
+      headingTop: box("main h1").top, railHeight: box(".step-rail").height,
+      railPosition: getComputedStyle(document.querySelector(".step-rail-inner")!).position,
+      termWidth: box("#rail-summary dt").width,
+      stepTops: [...document.querySelectorAll("#stepper .step-item")].map(item => Math.round(item.getBoundingClientRect().top)),
+      stepHeights: [...document.querySelectorAll("#stepper .step-item")].map(item => item.getBoundingClientRect().height),
+      overflow: doc.scrollWidth - doc.clientWidth,
+    };
+  });
+
+  // Phone: one masthead row, one row of steps, and the summary as a single strip of values.
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAttribute("aria-controls", "rail-summary");
+  await expect(toggle).toHaveAccessibleName("Show summary details");
+  const phone = await read();
+  expect(phone.position).toBe("sticky");
+  expect(phone.mastheadHeight).toBeLessThanOrEqual(64);
+  expect(phone.headingTop).toBeLessThanOrEqual(130);
+  expect(phone.railHeight).toBeLessThanOrEqual(140);
+  expect(phone.termWidth).toBeLessThanOrEqual(1);
+  expect(new Set(phone.stepTops).size).toBe(1);
+  for (const height of phone.stepHeights) expect(height).toBeGreaterThanOrEqual(44);
+  expect(phone.overflow).toBeLessThanOrEqual(0);
+  const toggleBox = (await toggle.boundingBox())!;
+  expect(toggleBox.width).toBeGreaterThanOrEqual(44);
+  expect(toggleBox.height).toBeGreaterThanOrEqual(44);
+  await expect(page.locator("#rail-runtime-val")).toBeVisible();
+  // Inline disclosure controls and links on the first step keep the touch height too.
+  const shortControls = await page.evaluate(() => [...document.querySelectorAll("button, summary, select, a")]
+    .filter(node => {
+      const box = node.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.height < 44 && getComputedStyle(node).visibility !== "hidden";
+    })
+    .map(node => `${node.tagName.toLowerCase()}#${node.id}:${Math.round(node.getBoundingClientRect().height)}`));
+  expect(shortControls).toEqual([]);
+
+  // Expanding shows the labelled list, and the control follows the page language.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveAccessibleName("Hide summary details");
+  await expect(page.locator("#rail-summary")).toHaveAttribute("data-expanded", "true");
+  const expanded = await read();
+  expect(expanded.termWidth).toBeGreaterThan(1);
+  expect(expanded.overflow).toBeLessThanOrEqual(0);
+  await page.locator("#locale").selectOption("ko");
+  await expect(toggle).toHaveAccessibleName("요약 상세 접기");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAccessibleName("요약 상세 보기");
+  await page.locator("#locale").selectOption("en");
+
+  // The masthead stays at the top while the form scrolls under it.
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect((await read()).mastheadTop).toBe(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+
+  // Tablet: the same strip, with every step label on one row.
+  await page.setViewportSize({ width: 900, height: 800 });
+  const tablet = await read();
+  expect(tablet.mastheadHeight).toBeLessThanOrEqual(64);
+  expect(tablet.headingTop).toBeLessThanOrEqual(150);
+  expect(new Set(tablet.stepTops).size).toBe(1);
+  expect(tablet.overflow).toBeLessThanOrEqual(0);
+  await expect(toggle).toBeVisible();
+  await expect(page.locator("#stepper .step-item").last().locator("span").last()).toBeVisible();
+
+  // Desktop: the rail is a sticky column with the full labelled summary and no toggle.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(toggle).toBeHidden();
+  const desktop = await read();
+  expect(desktop.railPosition).toBe("sticky");
+  expect(desktop.termWidth).toBeGreaterThan(1);
+  expect(new Set(desktop.stepTops).size).toBe(4);
+  expect(desktop.overflow).toBeLessThanOrEqual(0);
+  expect(app.posts).toHaveLength(0);
 });

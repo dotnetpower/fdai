@@ -181,7 +181,7 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* Resource Map (dashboard-v2) */
+    /* Resource Map (resources) */
     .ov-stat-filter-strip {
       display: flex;
       flex-wrap: wrap;
@@ -227,6 +227,10 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 8px;
+    }
+    .ov-res-filters .search-wrap {
+      flex: 1 1 200px;
+      min-width: 185px;
     }
     .ov-res-band {
       border: 1px solid var(--cs-hairline);
@@ -351,8 +355,7 @@
     .ov-vert-grid:has(.is-selected) [data-vert-key]:not(.is-selected):hover {
       opacity: 1;
     }
-    .ov-res-chip.is-selected,
-    .ov-hex-tile.is-selected {
+    .ov-res-chip.is-selected {
       box-shadow: 0 0 0 1.5px var(--cs-text-soft);
     }
     /* WebGL Post-it Particle Telemetry Flow Stage */
@@ -720,36 +723,85 @@
     }
     .ov-hex-wall {
       display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      padding: 6px 2px;
+      justify-content: center;
+      align-items: center;
+      padding: 18px 12px 24px;
+      overflow-x: auto;
+    }
+    .ov-hex-stage {
+      position: relative;
+      flex: 0 0 auto;
     }
     .ov-hex-tile {
+      position: absolute;
       display: inline-flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 4px;
-      width: 96px;
-      min-height: 82px;
-      padding: 8px 6px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: 10px;
-      background: var(--cs-card);
+      width: 104px;
+      height: 120px;
+      padding: 18px 8px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
       color: var(--cs-text);
       font-family: var(--cs-font);
       font-size: 12px;
       cursor: pointer;
+      isolation: isolate;
+      transition: transform 0.14s ease, filter 0.14s ease;
+      --hex-border: var(--cs-hairline);
+      --hex-bg: var(--cs-card);
+    }
+    .ov-hex-tile::before,
+    .ov-hex-tile::after {
+      content: "";
+      position: absolute;
+      clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+      pointer-events: none;
+    }
+    .ov-hex-tile::before {
+      inset: 0;
+      background: var(--hex-border);
+      z-index: -2;
+    }
+    .ov-hex-tile::after {
+      inset: 1.5px;
+      background: var(--hex-bg);
+      z-index: -1;
+    }
+    .ov-hex-tile > * {
+      position: relative;
+      z-index: 1;
+    }
+    .ov-hex-tile[data-hex-tone="sre"] {
+      --hex-border: color-mix(in srgb, var(--sig-sre) 62%, var(--cs-hairline));
+    }
+    .ov-hex-tile[data-hex-tone="sec"] {
+      --hex-border: color-mix(in srgb, var(--sig-sec) 65%, var(--cs-hairline));
+    }
+    .ov-hex-tile[data-hex-tone="human"] {
+      --hex-border: color-mix(in srgb, var(--sig-human) 60%, var(--cs-hairline));
     }
     .ov-hex-tile:hover {
-      background: var(--cs-shade);
+      --hex-border: var(--cs-text-soft);
+      --hex-bg: var(--cs-shade);
+      transform: translateY(-2px);
+      z-index: 2;
     }
     .ov-hex-tile.is-selected {
-      background: var(--cs-shade);
-      border-color: var(--sig-live);
+      --hex-border: var(--sig-live);
+      --hex-bg: var(--cs-shade);
+      z-index: 3;
+    }
+    .ov-hex-tile.is-selected::after {
+      inset: 2.5px;
     }
     .ov-hex-tile.is-uncollected {
-      border: 1px solid var(--cs-hairline);
+      --hex-border: var(--cs-hairline);
+    }
+    .ov-hex-tile.is-uncollected::after {
       background: repeating-linear-gradient(
         -45deg,
         var(--cs-card),
@@ -760,15 +812,53 @@
     }
     .ov-hex-tile:focus-visible {
       outline: none;
-      box-shadow: 0 0 0 3px var(--cs-focus-ring);
+      filter: drop-shadow(0 0 0 2px var(--cs-focus-ring));
+      z-index: 4;
     }
     .ov-hex-tile-name {
       max-width: 84px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
+      text-align: center;
+    }
+    .ov-hex-tile-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--cs-text-soft);
+    }
+    .ov-res-control-strip {
+      display: grid;
+      gap: 8px;
+    }
+    .ov-res-lens-row,
+    .ov-res-type-row {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .ov-res-sel-badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      flex-shrink: 0;
+    }
+    @media (max-width: 640px) {
+      .ov-hex-tile {
+        width: 86px;
+        height: 100px;
+        padding: 14px 6px;
+      }
+      .ov-hex-tile-name {
+        max-width: 66px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ov-hex-tile {
+        transition: none;
+      }
     }
     .ov-inspector-card {
       border: 1px solid var(--cs-hairline);
@@ -1494,10 +1584,9 @@
       overscroll-behavior: contain;
     }
     #ovBottomTickerPopover {
-      max-height: min(280px, calc(100dvh - 140px));
+      max-height: none;
       max-width: calc(100vw - 32px);
-      overflow-y: auto;
-      overscroll-behavior: contain;
+      overflow: visible;
     }
     #fdaiDrawerPanel .adv-drawer-title-block .drawer-title {
       margin: 0;
@@ -1523,23 +1612,32 @@
 
     /* R084 / R085: Dark mode (:root[data-theme="dark"]) surface, contrast & SVG clarity */
     :root[data-theme="dark"] .ov-res-chip,
-    :root[data-theme="dark"] .ov-hex-tile,
     :root[data-theme="dark"] .ov-guard-row,
     :root[data-theme="dark"] .ov-dr-action {
       background: var(--cs-card);
       border-color: var(--cs-hairline);
     }
+    :root[data-theme="dark"] .ov-hex-tile {
+      --hex-bg: var(--cs-card);
+      --hex-border: var(--cs-hairline);
+    }
     :root[data-theme="dark"] .ov-res-chip:hover,
-    :root[data-theme="dark"] .ov-hex-tile:hover,
     :root[data-theme="dark"] .ov-guard-row[data-drawer-title]:hover,
     :root[data-theme="dark"] .ov-dr-action:hover {
       background: var(--cs-shade);
       border-color: var(--cs-text-soft);
     }
-    :root[data-theme="dark"] .ov-res-chip.is-selected,
-    :root[data-theme="dark"] .ov-hex-tile.is-selected {
+    :root[data-theme="dark"] .ov-hex-tile:hover {
+      --hex-bg: var(--cs-shade);
+      --hex-border: var(--cs-text-soft);
+    }
+    :root[data-theme="dark"] .ov-res-chip.is-selected {
       box-shadow: 0 0 0 1.5px var(--cs-text);
       border-color: var(--cs-text);
+    }
+    :root[data-theme="dark"] .ov-hex-tile.is-selected {
+      --hex-bg: var(--cs-shade);
+      --hex-border: var(--sig-live);
     }
     :root[data-theme="dark"] .ov-active-filter-chip {
       background: var(--cs-shade);
@@ -1737,12 +1835,15 @@
 
     /* 3. Left rule outcomes table: calm header, hairline hover, borderless badges, ghost detail button */
     .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
       font-size: 12px;
       font-weight: 600;
       letter-spacing: 0.01em;
       color: var(--cs-text-soft);
       border-bottom: 1px solid var(--cs-edge);
-      background: transparent;
+      background: var(--cs-surface-subtle, var(--cs-shade, #f6f8fa));
     }
     .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody tr {
       transition: background-color 0.14s ease;
@@ -1883,21 +1984,21 @@
 
     /* =====================================================================
        Overview Remaining 5 Panels Editorial Refinement
-       (dashboard-v2, control-assurance, verticals, cost-governance, llm-cost)
+       (resources, control-assurance, verticals, cost-governance, llm-cost)
        Strictly scoped via :is(...) - dashboard & operating-outcomes untouched.
        Tokens: --cs-edge, --cs-card-lift, --cs-hover-tint, --cs-radius (4px),
        --cs-radius-sm (3px), --cs-radius-badge (3px), --sig-*-soft.
        Zero colored left/top rails, font-size >= 12px, light/dark safe.
        ===================================================================== */
     /* 1. Outer cards, control bars, inspector cards, banners & disclosures */
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.surface-card, .ov-evidence-bar, .ov-inspector-card, .ov-banner, .cs-disclosure, .ov-vertical-card) {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.surface-card, .ov-evidence-bar, .ov-inspector-card, .ov-banner, .cs-disclosure, .ov-vertical-card) {
       border-color: var(--cs-edge);
       border-radius: var(--cs-radius);
       box-shadow: var(--cs-card-lift);
     }
 
     /* 2. Remove nested double boxes -> hairline rows with hover tint (keep .is-unmeasured solid hairline 3px) */
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.surface-card, .ov-inspector-card, .cs-disclosure) .cs-subpanel {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.surface-card, .ov-inspector-card, .cs-disclosure) .cs-subpanel {
       border: 0;
       border-top: 1px solid var(--cs-hairline-soft);
       border-radius: 0;
@@ -1906,11 +2007,11 @@
       padding-left: 0;
       padding-right: 0;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-guard-list {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-guard-list {
       gap: 0;
       border-top: 1px solid var(--cs-hairline-soft);
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-guard-row, .insp-action-item, .ov-funnel li) {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-guard-row, .insp-action-item, .ov-funnel li) {
       border: 0;
       border-bottom: 1px solid var(--cs-hairline-soft);
       border-radius: 0;
@@ -1918,24 +2019,24 @@
       box-shadow: none;
       transition: background-color 0.14s ease;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-guard-row, .insp-action-item, .ov-funnel li):hover {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-guard-row, .insp-action-item, .ov-funnel li):hover {
       background: var(--cs-hover-tint);
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-uncollected-box {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-uncollected-box {
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
       background: transparent;
       box-shadow: none;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .is-unmeasured {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .is-unmeasured {
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter-strip {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter-strip {
       border-bottom: 1px solid var(--cs-hairline-soft);
       padding-bottom: 6px;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter {
       border: 1px solid transparent;
       border-radius: var(--cs-radius-sm);
       background: transparent;
@@ -1944,56 +2045,60 @@
       font-variant-numeric: tabular-nums;
       transition: background-color 0.14s ease, border-color 0.14s ease;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter:hover,
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter[aria-pressed="true"] {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter:hover,
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter[aria-pressed="true"] {
       border-color: var(--cs-edge);
       background: var(--cs-hover-tint);
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-fin-metric, .kanban-card) {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-fin-metric, .kanban-card) {
       border-color: var(--cs-edge);
       border-radius: var(--cs-radius-sm);
       background: transparent;
       box-shadow: none;
       font-variant-numeric: tabular-nums;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .kanban-card:hover {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .kanban-card:hover {
       background: var(--cs-hover-tint);
     }
 
-    /* 3. Crisp angular geometry (4px/3px/2px; eliminate 999px pills & >4px corners) */
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-active-filter-chip, .ov-res-chip, .ov-hex-tile, .ov-kpi-meta-tag) {
+    /* 3. Crisp angular geometry (4px/3px/2px; eliminate 999px pills & >4px corners; preserve true hex tiles) */
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-active-filter-chip, .ov-res-chip, .ov-kpi-meta-tag) {
       border-radius: var(--cs-radius-sm);
       border-color: var(--cs-edge);
       font-size: 12px;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-active-filter-chip {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-active-filter-chip {
       background: var(--cs-hover-tint);
       color: var(--cs-text-soft);
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-active-filter-chip:hover {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-active-filter-chip:hover {
       border-color: var(--cs-hairline);
       color: var(--cs-text);
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-bar-rail, .ov-bar-fill, .ov-meter-wrap, .ov-meter-fill, .bar-track, .bar-track > span) {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-bar-rail, .ov-bar-fill, .ov-meter-wrap, .ov-meter-fill, .bar-track, .bar-track > span) {
       border-radius: 2px;
     }
 
     /* 4. Table & inspector noise reduction: borderless badges, ghost buttons, tabular KV */
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table thead th {
+    .panel-view:is([data-panel-id="dashboard"], [data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table thead th,
+    table#tbl-ov-resources thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
       font-size: 12px;
       font-weight: 600;
       letter-spacing: 0.01em;
       color: var(--cs-text-soft);
       border-bottom: 1px solid var(--cs-edge);
-      background: transparent;
+      background: var(--cs-surface-subtle, var(--cs-shade, #f6f8fa));
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody tr {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody tr {
       transition: background-color 0.14s ease;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody tr:hover {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody tr:hover {
       background: var(--cs-hover-tint);
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.cs-table tbody td, .card-head, .ov-guard-head) .cs-badge {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.cs-table tbody td, .card-head, .ov-guard-head) .cs-badge {
       border-color: transparent;
       background: transparent;
       padding: 1px 0;
@@ -2001,19 +2106,19 @@
       font-size: 12px;
       font-variant-numeric: tabular-nums;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody td .cs-btn-sm {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody td .cs-btn-sm {
       border-color: transparent;
       background: transparent;
       color: var(--cs-text-soft);
       box-shadow: none;
       font-size: 12px;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.cs-table tbody tr:hover td .cs-btn-sm, .cs-table tbody td .cs-btn-sm:hover, .cs-table tbody td .cs-btn-sm:focus-visible) {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.cs-table tbody tr:hover td .cs-btn-sm, .cs-table tbody td .cs-btn-sm:hover, .cs-table tbody td .cs-btn-sm:focus-visible) {
       border-color: var(--cs-edge);
       background: var(--cs-card);
       color: var(--cs-text);
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .insp-kv {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .insp-kv {
       padding: 7px 0;
       border-bottom: 1px solid var(--cs-hairline-soft);
       font-variant-numeric: tabular-nums;
@@ -2037,7 +2142,7 @@
       padding: 5px 8px;
       gap: 4px;
     }
-    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .insp-kv:last-child {
+    .panel-view:is([data-panel-id="resources"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .insp-kv:last-child {
       border-bottom: 0;
     }
 
@@ -2048,9 +2153,11 @@
     :root[data-theme="dark"] .ov-vertical-card {
       border-color: var(--cs-hairline);
     }
-    :root[data-theme="dark"] .cs-table thead th {
+    :root[data-theme="dark"] .cs-table thead th,
+    :root[data-theme="dark"] table#tbl-ov-resources thead th {
       color: var(--cs-text);
       border-bottom-color: var(--cs-hairline);
+      background: var(--cs-surface-subtle, var(--cs-shade, #1f2732));
     }
     :root[data-theme="dark"] .cs-table tbody td {
       border-bottom-color: var(--cs-hairline-soft);
@@ -2208,7 +2315,7 @@
     .ov-drawer-boundary-note,
     .ov-dr-note {
       margin: 0;
-      font-size: 11.5px;
+      font-size: 12px;
       line-height: 1.5;
       color: var(--cs-text-soft);
     }
@@ -2272,3 +2379,91 @@
       .ov-dr-skeleton .cs-skeleton { animation: none; }
     }
     /* </ov-drawer-blocks> */
+
+    /* Accessible hit-target minimums for overview table row actions and domain bars */
+    .panel-view tbody tr.adv-click-row td button.adv-rec-btn {
+      min-height: 24px;
+      padding-block: 3px;
+    }
+    .panel-view[data-panel-id="dashboard"] .domain-bars .domain-bar-row {
+      min-height: 24px;
+    }
+
+    /* Filter/toolbar row vertical alignment & uniform control heights (FORM_ROW_VERTICAL_MISALIGN) */
+    .panel-view .ov-res-filters,
+    .panel-view .ov-ctrl-bar-split,
+    .panel-view .ov-ctrl-group,
+    .panel-view .card-head > .toolbar-inline {
+      align-items: flex-end;
+    }
+    .panel-view :is(.ov-res-filters, .ov-ctrl-bar-split, .ov-ctrl-group, .card-head > .toolbar-inline) > :is(.cs-select, .cs-input, .cs-btn-sm, .ov-active-filter-chip),
+    .panel-view :is(.ov-res-filters, .ov-ctrl-bar-split, .ov-ctrl-group, .card-head > .toolbar-inline) .search-wrap,
+    .panel-view :is(.ov-res-filters, .ov-ctrl-bar-split, .ov-ctrl-group, .card-head > .toolbar-inline) .search-wrap .search-input,
+    .panel-view :is(.ov-res-filters, .ov-ctrl-bar-split, .ov-ctrl-group, .card-head > .toolbar-inline) > .seg-group {
+      height: 34px;
+      min-height: 34px;
+      box-sizing: border-box;
+    }
+    .panel-view :is(.ov-res-filters, .ov-ctrl-bar-split, .ov-ctrl-group, .card-head > .toolbar-inline) > .seg-group {
+      display: inline-flex;
+      align-items: stretch;
+    }
+    .panel-view :is(.ov-res-filters, .ov-ctrl-bar-split, .ov-ctrl-group, .card-head > .toolbar-inline) > .seg-group .seg-btn {
+      height: 100%;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    /* Long-form readability, paragraph spacing & visual hierarchy for overview cards & drawer */
+    .panel-view .card-head {
+      gap: 6px 12px;
+    }
+    .panel-view .card-desc,
+    .panel-view .insp-summary,
+    .panel-view .ov-dr-note {
+      line-height: 1.62;
+      max-width: 72ch;
+    }
+    #fdaiDrawerPanel .drawer-body {
+      padding-inline: 18px;
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+    #fdaiDrawerPanel .drawer-body p,
+    #fdaiDrawerPanel .drawer-desc {
+      margin: 0 0 8px;
+      line-height: 1.64;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+    }
+    #fdaiDrawerPanel .drawer-body p:last-child,
+    #fdaiDrawerPanel .drawer-desc:last-child {
+      margin-bottom: 0;
+    }
+    #fdaiDrawerPanel .ov-dr-section {
+      padding: 14px 16px;
+      gap: 10px;
+    }
+
+    /* Operating-outcomes top bar overflow & overlap guard */
+    .panel-view[data-panel-id="operating-outcomes"] .ov-ctrl-bar-split {
+      align-items: center;
+      row-gap: 8px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-ctrl-group {
+      align-items: center;
+      flex-wrap: wrap;
+      max-width: 100%;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .search-wrap .search-input {
+      min-width: 0;
+      width: 100%;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeEvidenceMeta {
+      min-width: 0;
+      white-space: normal;
+      line-height: 1.4;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }

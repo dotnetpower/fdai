@@ -214,10 +214,10 @@ pub fn sha256_hex(data: &[u8]) -> String {
     }
     buf.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in buf.chunks_exact(64) {
+    for chunk in buf.as_chunks::<64>().0 {
         let mut w = [0_u32; 64];
-        for (idx, word) in chunk.chunks_exact(4).take(16).enumerate() {
-            w[idx] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (idx, word) in chunk.as_chunks::<4>().0.iter().take(16).enumerate() {
+            w[idx] = u32::from_be_bytes(*word);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);

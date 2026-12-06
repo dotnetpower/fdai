@@ -177,4 +177,58 @@
       </div>
     </article>
   </div>
+
+  <!-- 6. Priority Stepper, KPI Metric Strip & Micro Latency Meter Table -->
+  <article class="cat-webgl-card">
+    <div class="cat-webgl-head">
+      <div class="cat-webgl-title-col">
+        <h4 class="cat-webgl-title">6. 우선순위 순서 제어 &amp; 지연 게이지 테이블 (.cs-metric-strip · .cs-rank-stepper · .cs-lat-meter)</h4>
+        <p class="cat-webgl-sub">3열 요약 스트립, SVG 셰브론 순서 스텝퍼, 기준선 대비 3px 마이크로 응답시간 게이지, 좌측/상단 컬러 레일 없는 미세 활성 행 틴트를 조합한 운영 표 패턴입니다.</p>
+      </div>
+      <span class="cat-runtime-src">settings/panels/settings-models.html · fdai-console-shared.css</span>
+    </div>
+    <div class="cs-metric-strip" style="margin-bottom:12px">
+      <div class="cs-metric-cell">
+        <span class="cs-metric-label">현재 활성 모델</span>
+        <span class="cs-metric-val">fdai-t1-gpt-6-luna</span>
+        <span class="cs-metric-meta">1순위 고정 · 기준 충족</span>
+      </div>
+      <div class="cs-metric-cell">
+        <span class="cs-metric-label">실측 지연 · 전환 기준</span>
+        <span class="cs-metric-val">1.12s / 2.5s</span>
+        <span class="cs-metric-meta">TTFT 1.04s · 여유 55%</span>
+      </div>
+      <div class="cs-metric-cell">
+        <span class="cs-metric-label">배포된 T1 풀</span>
+        <span class="cs-metric-val">12 / 12 정상</span>
+        <span class="cs-metric-meta">T2 심층 추론 자동 분리</span>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="cs-table" aria-label="우선순위 및 지연 게이지 테이블 표본">
+        <thead>
+          <tr>
+            <th scope="col" class="col-nowrap">우선순위</th>
+            <th scope="col">모델 · 배포</th>
+            <th scope="col" class="col-num">총 지연 (p50)</th>
+            <th scope="col" class="col-nowrap">상태</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="cs-table-row-active">
+            <td class="col-nowrap"><span class="cs-rank-stepper"><span class="cs-rank-badge is-primary">1</span><span class="cs-rank-btns"><button type="button" class="cs-rank-btn" disabled aria-label="위로 이동"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 7.5L6 4.5L9 7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="cs-rank-btn" aria-label="아래로 이동"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span></span></td>
+            <td><strong>fdai-t1-gpt-6-luna</strong><div class="wb-item-sub">gpt-6-luna · MINI</div></td>
+            <td class="col-num"><span class="cs-lat-meter"><span class="cs-lat-val">1.12s</span><span class="cs-lat-track"><span class="cs-lat-fill" style="width:45%"></span></span></span></td>
+            <td class="col-nowrap"><span class="cs-status-inline tone-live"><span class="cs-dot"></span>1순위 활성</span></td>
+          </tr>
+          <tr>
+            <td class="col-nowrap"><span class="cs-rank-stepper"><span class="cs-rank-badge">2</span><span class="cs-rank-btns"><button type="button" class="cs-rank-btn" aria-label="위로 이동"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 7.5L6 4.5L9 7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="cs-rank-btn" disabled aria-label="아래로 이동"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span></span></td>
+            <td><strong>fdai-t1-gpt-5.6-luna</strong><div class="wb-item-sub">gpt-5.6-luna · MINI</div></td>
+            <td class="col-num"><span class="cs-lat-meter"><span class="cs-lat-val">567ms</span><span class="cs-lat-track"><span class="cs-lat-fill" style="width:23%"></span></span></span></td>
+            <td class="col-nowrap"><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>정상 대기</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </article>
 </div>

@@ -37,7 +37,11 @@
           else if (pid === "settings-models") await hydrateModelsPanel();
           else if (pid === "settings-runtime") await hydrateRuntimePanel();
           else if (pid === "settings-iam") {
-            await Promise.allSettled([hydrateIamPanel(), hydrateAzureIamGroups()]);
+            const iamJobs = [hydrateIamPanel(), hydrateAzureIamGroups()];
+            if (window.fdaiSettingsVmForensic?.hydrate) {
+              iamJobs.push(window.fdaiSettingsVmForensic.hydrate({ signal: ctrl.signal }));
+            }
+            await Promise.allSettled(iamJobs);
           }
           else if (pid === "settings-integrations") {
             const jobs = [hydrateIntegrationsPanel()];
@@ -145,7 +149,12 @@
       const clockWithAge = age ? `${lastLiveClockStr} · ${age}` : lastLiveClockStr;
       const lat = typeof lastLivePulsePayload.db_latency_ms === "number" ? `${lastLivePulsePayload.db_latency_ms}ms` : "미측정";
       const topPulse = document.getElementById("slLivePulseSummary");
-      if (topPulse) topPulse.textContent = age ? `실시간 연결됨 · DB 응답 ${lat} · ${age}` : `실시간 연결됨 · DB 응답 ${lat}`;
+      if (topPulse) {
+        const pulseText = age ? `실시간 연결됨 · DB 응답 ${lat} · ${age}` : `실시간 연결됨 · DB 응답 ${lat}`;
+        topPulse.textContent = pulseText;
+        topPulse.setAttribute("data-ut-tip", pulseText);
+        document.getElementById("slHeaderLiveChip")?.setAttribute("data-ut-tip", pulseText);
+      }
       const envChecked = document.getElementById("slEnvCheckedAt");
       if (envChecked && lastLiveClockStr) envChecked.textContent = clockWithAge;
       const diagTs = document.getElementById("slDiagTimestamp");
@@ -244,7 +253,12 @@
         : "실시간 미연결";
 
       const topPulse = document.getElementById("slLivePulseSummary");
-      if (topPulse) topPulse.textContent = measured ? `${pulseLine} · 방금 전` : pulseLine;
+      if (topPulse) {
+        const pulseText = measured ? `${pulseLine} · 방금 전` : pulseLine;
+        topPulse.textContent = pulseText;
+        topPulse.setAttribute("data-ut-tip", pulseText);
+        document.getElementById("slHeaderLiveChip")?.setAttribute("data-ut-tip", pulseText);
+      }
 
       const envPulse = document.getElementById("slEnvLivePulse");
       if (envPulse) envPulse.textContent = pulseLine;

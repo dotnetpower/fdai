@@ -66,7 +66,7 @@
       white-space: nowrap;
       min-width: 0;
     }
-    #opsLiveMeasurementBar #opsLiveMeasurementDetail { flex: 0 1 360px; }
+    #opsLiveMeasurementBar #opsLiveMeasurementDetail { flex: 0 1 auto; }
     #opsLiveMeasurementBar #opsLivePulseFeed { flex: 1 1 200px; }
     #opsLiveMeasurementBar #opsLiveMeasurementEndpoint {
       max-width: 210px;
@@ -221,10 +221,20 @@
     .ops-inspector .insp-kv,
     .wb-col-inspector .insp-kv,
     .insp-card .insp-kv,
-    .cs-disclosure .insp-kv {
+    .cs-disclosure .insp-kv,
+    .insp-kv.insp-kv-wrap {
       flex-wrap: wrap;
       min-width: 0;
       overflow-wrap: anywhere;
+    }
+    .insp-kv-wrap,
+    .drawer-kv-cell dd.insp-kv-wrap,
+    .drawer-tech-row code.insp-kv-wrap {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      min-width: 0;
+      max-width: 100%;
     }
     .ops-inspector .cs-prio-pill,
     .ops-inspector .cs-cvss-chip,
@@ -1023,7 +1033,7 @@
     }
     .ops-tl-item {
       display: grid;
-      grid-template-columns: 94px 18px minmax(0, 1fr);
+      grid-template-columns: minmax(96px, 128px) 18px minmax(0, 1fr);
       gap: 0 10px;
       align-items: stretch;
     }
@@ -1033,6 +1043,8 @@
       display: grid;
       align-content: start;
       gap: 2px;
+      min-width: 0;
+      overflow: hidden;
     }
     .ops-tl-time strong {
       font-family: var(--cs-font-mono);
@@ -1040,12 +1052,17 @@
       font-variant-numeric: tabular-nums;
       color: var(--cs-text);
       font-weight: 600;
-      white-space: nowrap;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.35;
     }
     .ops-tl-time span {
       font-family: var(--cs-font-mono);
       font-size: 12px;
       color: var(--cs-text-soft);
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.35;
     }
     .ops-tl-rail {
       position: relative;
@@ -1092,31 +1109,31 @@
     }
     .ops-tl-row-head {
       display: flex;
-      flex-wrap: nowrap;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 4px 8px;
       min-width: 0;
     }
     .ops-tl-actor {
       display: inline-flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 4px 6px;
       font-size: 12.5px;
       font-weight: 600;
       color: var(--cs-text);
+      flex: 1 1 auto;
       min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
     .ops-tl-cat {
       font-size: 12px;
       font-weight: 600;
       color: var(--cs-text-soft);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
     .ops-tl-link-btn {
       border: 0;
@@ -1136,6 +1153,8 @@
       font-weight: 700;
       color: var(--cs-text);
       line-height: 1.45;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .ops-tl-detail {
       margin: 0;
@@ -2151,13 +2170,75 @@
     .panel-view .cs-filter-collapse-body {
       border-radius: var(--cs-radius-sm);
     }
+    .panel-view .cs-filter-collapse {
+      margin: 0 0 8px;
+    }
+    .panel-view .cs-filter-collapse > summary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text-soft);
+      background: var(--cs-card);
+      border: 1px solid var(--cs-hairline);
+      cursor: pointer;
+      list-style: none;
+      user-select: none;
+    }
+    .panel-view .cs-filter-collapse > summary::-webkit-details-marker { display: none; }
+    .panel-view .cs-filter-collapse > summary:hover {
+      color: var(--cs-text);
+      border-color: var(--cs-edge);
+      background: var(--cs-hover-tint);
+    }
     .panel-view .cs-filter-collapse-body {
-      border-color: var(--cs-hairline-soft);
-      background: transparent;
-      padding: 8px 0 4px;
-      border-left: 0;
-      border-right: 0;
-      border-bottom: 0;
+      border: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card);
+      padding: 10px 12px;
+      margin-top: 6px;
+    }
+    .panel-view .cs-filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 8px 10px;
+      font-size: 12px;
+    }
+    .panel-view .cs-filter-field {
+      display: grid;
+      gap: 4px;
+      flex: 0 1 168px;
+      min-width: 136px;
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .panel-view .cs-filter-field.is-scope {
+      flex: 0 1 220px;
+      min-width: 164px;
+    }
+    .panel-view .cs-filter-row .cs-select,
+    .panel-view .cs-filter-row .cs-input,
+    .panel-view .cs-filter-row .cs-filter-reset-btn {
+      height: 34px;
+      min-height: 34px;
+      box-sizing: border-box;
+      font-size: 12.5px;
+    }
+    .panel-view .cs-filter-row .cs-filter-reset-btn {
+      margin-left: auto;
+      align-self: flex-end;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .panel-view .ops-inline-bar .cs-select,
+    .panel-view .ops-inline-bar .cs-input,
+    .panel-view .ops-inline-bar .cs-btn {
+      min-height: 34px;
+      box-sizing: border-box;
     }
 
     /* Wave 2 W2-041: Compact density optimization for operations tables & inbox rows (>= 12px) */
@@ -2263,17 +2344,6 @@
       background: color-mix(in srgb, var(--sig-sec) 24%, transparent);
       color: var(--cs-text);
       font-weight: 600;
-    }
-
-    /* Wave 7 W7-041: War-room sticky header & inbox column offset alignment */
-    .console-app[data-war-room="1"] .wb-3pane[data-ops-wb] > .wb-col-list {
-      top: 52px;
-      max-height: calc(100vh - 196px);
-    }
-    .console-app[data-war-room="1"] .ops-coverage-strip {
-      position: sticky;
-      top: 44px;
-      z-index: 6;
     }
 
     /* Wave 8 W8-050: Unified 7-hub summary strip spacing rhythm & tabular-nums */

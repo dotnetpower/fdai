@@ -1,28 +1,278 @@
+/* Unconfigured fallback card & shared sign-in card shell */
 .auth-shell {
-  max-width: 640px;
+  max-width: 600px;
   margin: 12vh auto;
   padding: 32px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: var(--cs-radius-sm);
-  background: var(--cs-card);
+  border: 1px solid var(--rh-hairline, var(--cs-hairline, #e4e7ec));
+  border-radius: 14px;
+  background: var(--rh-surface, var(--cs-card, #ffffff));
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
 }
 .auth-shell h1 {
-  font-size: var(--cs-type-page-title-size);
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 .auth-shell p {
-  margin: 16px 0 24px;
-  color: var(--cs-text-soft);
+  margin: 14px 0 20px;
+  color: var(--rh-text-soft, var(--cs-text-soft, #4b5563));
+  line-height: 1.55;
 }
-.auth-shell button {
-  min-height: 44px;
-  padding: 10px 16px;
+
+/* Center the sign-in card vertically & horizontally across all viewport sizes */
+body:has(> #app.auth-shell) {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+/* Executive Calm-Slate Microsoft Entra ID Sign-in Surface (Zero colored accent rails)
+   Integrates seamlessly with Release Hub's `#app.auth-shell ~ .rh-login-aurora` frosted backdrop. */
+.auth-shell.auth-shell-entra {
+  width: 100%;
+  max-width: 448px;
+  margin: 0;
+  padding: 28px;
+  color: var(--rh-text, #111827);
+  word-break: keep-all;
+}
+
+.auth-card-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.auth-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--rh-hairline-soft, #eef0f3);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.auth-logo-frame {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  border: 1px solid var(--rh-hairline, #e4e7ec);
+  background: var(--rh-surface-subtle, #f4f5f7);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.auth-logo-frame img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.auth-brand-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.auth-brand-text strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--rh-text, #111827);
+  line-height: 1.25;
+}
+
+.auth-brand-text span {
+  font-size: 12px;
+  color: var(--rh-text-muted, #6b7280);
+  line-height: 1.3;
+}
+
+.auth-top-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.auth-lang-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--rh-hairline, #e4e7ec);
+  background: var(--rh-bg, #fafafa);
+}
+
+.auth-lang-btn {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--cs-radius-sm);
-  background: var(--cs-steel, #3c655f);
-  color: white;
-  font: inherit;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--rh-text-soft, #4b5563);
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
 }
-@media (max-width: 700px) {
-  .auth-shell { margin: 24px 16px; padding: 24px; }
+
+#app.auth-shell .auth-lang-btn:hover:not(:disabled),
+.auth-lang-btn:hover {
+  background: var(--rh-surface-subtle, #f4f5f7);
+  color: var(--rh-text, #111827);
+}
+
+.auth-lang-btn.is-active {
+  background: var(--rh-surface, #ffffff);
+  color: var(--rh-text, #111827);
+  border: 1px solid var(--rh-hairline, #e4e7ec);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.auth-icon-btn {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--rh-hairline, #e4e7ec);
+  background: var(--rh-surface, #ffffff);
+  color: var(--rh-text-soft, #4b5563);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+#app.auth-shell .auth-icon-btn:hover:not(:disabled),
+.auth-icon-btn:hover {
+  background: var(--rh-surface-subtle, #f4f5f7);
+  color: var(--rh-text, #111827);
+}
+
+.auth-badge-row {
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.auth-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--rh-ok-border, #b7dfd9);
+  background: var(--rh-ok-bg, #eef8f6);
+  color: var(--rh-accent-text, #0f5f59);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.auth-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rh-accent, #0f766e);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rh-accent, #0f766e) 18%, transparent);
+}
+
+.auth-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  line-height: 1.28;
+  color: var(--rh-text, #111827);
+}
+
+.auth-subtitle {
+  margin: -6px 0 4px;
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: var(--rh-text-soft, #4b5563);
+  max-width: none;
+}
+
+.auth-primary-btn {
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 18px;
+  border-radius: 8px;
+  border: 1px solid var(--rh-accent, #0f766e);
+  background: var(--rh-accent, #0f766e);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 118, 110, 0.22);
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+
+#app.auth-shell .auth-primary-btn:hover:not(:disabled),
+.auth-primary-btn:hover:not(:disabled) {
+  background: var(--rh-accent-hover, #0d645d);
+  border-color: var(--rh-accent-hover, #0d645d);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(15, 118, 110, 0.24);
+}
+
+.auth-primary-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.auth-primary-btn:disabled {
+  opacity: 0.72;
+  cursor: progress;
+}
+
+:root[data-theme="dark"] .auth-primary-btn,
+:root[data-theme="dark"] #app.auth-shell .auth-primary-btn:hover:not(:disabled) {
+  color: #091716;
+}
+
+.auth-ms-icon {
+  flex: none;
+}
+
+.auth-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--rh-danger-border, #f1c0c8);
+  background: var(--rh-danger-bg, #fdf2f4);
+  color: var(--rh-danger-text, #882233);
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+
+@media (max-width: 520px) {
+  .auth-shell.auth-shell-entra {
+    margin: 0;
+    padding: 22px 18px;
+  }
+  .auth-card-top {
+    flex-wrap: wrap;
+  }
+  .auth-shell {
+    margin: 0;
+    padding: 24px;
+  }
 }

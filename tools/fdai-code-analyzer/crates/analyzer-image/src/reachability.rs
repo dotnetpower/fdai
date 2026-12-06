@@ -323,3 +323,161 @@ pub fn evaluate_image_package_reachability(
     }
     (ImageReachabilityStatus::InstalledUnused, Vec::new())
 }
+
+/// Supply Chain Reaction (IEEE 2025/26): Function/symbol-level CVE reachability classification
+/// separating actively invoked vulnerable symbols from loaded-but-unused library symbols.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageSymbolReachabilityStatus {
+    SymbolReachable,
+    PackageLoadedSymbolUnused,
+    InstalledUnused,
+}
+
+fn contains_symbol_boundary(haystack: &str, symbol: &str) -> bool {
+    let sym = symbol.trim();
+    if sym.is_empty() || sym.len() > haystack.len() {
+        return false;
+    }
+    let hb = haystack.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = haystack[start..].find(sym) {
+        let abs = start + pos;
+        let before_ok =
+            abs == 0 || !(hb[abs - 1].is_ascii_alphanumeric() || hb[abs - 1] == b'_');
+        let end = abs + sym.len();
+        let after_ok = end == hb.len() || !(hb[end].is_ascii_alphanumeric() || hb[end] == b'_');
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+/// Evaluates whether a specific vulnerable symbol within a container image package is genuinely
+/// referenced by reachable in-image code (eliminating unreachable CVE noise).
+#[must_use]
+pub fn evaluate_image_cve_symbol_reachability(
+    pkg: &ExtractedImagePackage,
+    vulnerable_symbol: &str,
+    index: &ImageReachabilityIndex,
+    inv: &ExtractedImageInventory,
+) -> (ImageSymbolReachabilityStatus, Vec<String>) {
+    let (pkg_status, mut proof) = evaluate_image_package_reachability(pkg, index);
+    if pkg_status == ImageReachabilityStatus::InstalledUnused {
+        return (ImageSymbolReachabilityStatus::InstalledUnused, Vec::new());
+    }
+    let sym = vulnerable_symbol.trim();
+    if sym.is_empty() {
+        return (ImageSymbolReachabilityStatus::PackageLoadedSymbolUnused, proof);
+    }
+    for (path, mf) in &inv.merged_files {
+        let low = path.to_ascii_lowercase();
+        let is_code_file = low.ends_with(".py")
+            || low.ends_with(".js")
+            || low.ends_with(".ts")
+            || low.ends_with(".mjs")
+            || low.ends_with(".cjs")
+            || low.ends_with(".rb")
+            || low.ends_with(".php")
+            || low.ends_with(".go")
+            || low.ends_with(".rs")
+            || low.ends_with(".java")
+            || low.ends_with(".cs");
+        if !is_code_file
+            || low.contains("node_modules/")
+            || low.contains("site-packages/")
+            || mf.data.is_empty()
+            || mf.data.len() > 256 * 1024
+        {
+            continue;
+        }
+        if let Ok(txt) = std::str::from_utf8(&mf.data) {
+            if contains_symbol_boundary(txt, sym) {
+                proof.push(format!("symbol:{sym}@{path}"));
+                return (ImageSymbolReachabilityStatus::SymbolReachable, proof);
+            }
+        }
+    }
+    (ImageSymbolReachabilityStatus::PackageLoadedSymbolUnused, proof)
+}
+
+#[cfg(test)]
+mod symbol_reachability_tests {
+    use super::*;
+    use crate::extractors::MergedFile;
+    use analyzer_sca::lockfiles::parse_requirements_txt;
+
+    fn sample_pkg(name: &str) -> ExtractedImagePackage {
+        let dep = parse_requirements_txt("requirements.txt", &format!("{name}==1.0.0\n"))
+            .into_iter()
+            .next()
+            .expect("parsed dependency");
+        ExtractedImagePackage {
+            dep,
+            layer_index: 0,
+            layer_digest: String::from("sha256:test"),
+            layer_created_by: String::from("pip install"),
+            source_tier: String::from("app"),
+            owned_files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn supply_chain_symbol_reachability_distinguishes_invoked_symbol_from_loaded_unused_and_boundary_collision() {
+        let pkg = sample_pkg("pyyaml");
+        let mut idx = ImageReachabilityIndex::default();
+        idx.code_reachable_packages.insert(String::from("pyyaml"));
+
+        let mut inv = ExtractedImageInventory::default();
+        inv.merged_files.insert(
+            String::from("app/main.py"),
+            MergedFile {
+                path: String::from("app/main.py"),
+                layer_index: 0,
+                layer_digest: String::from("sha256:app"),
+                layer_created_by: String::from("COPY app /app"),
+                entry_type: 0,
+                link_target: String::new(),
+                data: b"import yaml\nmy_unsafe_load_helper = 1\nyaml.safe_load(doc)\n".to_vec(),
+            },
+        );
+        let (unused_st, _) =
+            evaluate_image_cve_symbol_reachability(&pkg, "unsafe_load", &idx, &inv);
+        assert_eq!(
+            unused_st,
+            ImageSymbolReachabilityStatus::PackageLoadedSymbolUnused
+        );
+
+        let (used_st, proof) =
+            evaluate_image_cve_symbol_reachability(&pkg, "safe_load", &idx, &inv);
+        assert_eq!(used_st, ImageSymbolReachabilityStatus::SymbolReachable);
+        assert!(proof.iter().any(|p| p.contains("symbol:safe_load@app/main.py")));
+
+        // Hardening W4-H1: non-code docs mentioning the symbol must NEVER cause false SymbolReachable
+        inv.merged_files.insert(
+            String::from("app/README.md"),
+            MergedFile {
+                path: String::from("app/README.md"),
+                layer_index: 0,
+                layer_digest: String::from("sha256:doc"),
+                layer_created_by: String::from("COPY README.md /app"),
+                entry_type: 0,
+                link_target: String::new(),
+                data: b"Do not call unsafe_load on untrusted YAML.\n".to_vec(),
+            },
+        );
+        let (doc_ignored_st, _) =
+            evaluate_image_cve_symbol_reachability(&pkg, "unsafe_load", &idx, &inv);
+        assert_eq!(
+            doc_ignored_st,
+            ImageSymbolReachabilityStatus::PackageLoadedSymbolUnused
+        );
+
+        let dormant_pkg = sample_pkg("dormant_lib");
+        let (dormant_st, _) =
+            evaluate_image_cve_symbol_reachability(&dormant_pkg, "safe_load", &idx, &inv);
+        assert_eq!(dormant_st, ImageSymbolReachabilityStatus::InstalledUnused);
+    }
+}

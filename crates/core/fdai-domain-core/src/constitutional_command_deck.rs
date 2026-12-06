@@ -548,7 +548,7 @@ pub fn run_causal_and_twin_analysis(
     let baseline_clean_state =
         overlap_count == 0 && failed_pe_count == 0 && unprotected_subnet_count == 0;
     let severity_signal = if baseline_clean_state {
-        0.05
+        0.0
     } else {
         ((overlap_count as f64) * 0.04
             + (failed_pe_count as f64) * 0.09
@@ -558,15 +558,25 @@ pub fn run_causal_and_twin_analysis(
     };
 
     let mut observed = BTreeMap::new();
-    observed.insert(String::from("change_velocity"), 0.40);
+    // Avoid injecting a synthetic non-zero change_velocity when zero network anomalies were observed (W-27).
+    let observed_velocity = if baseline_clean_state { 0.0 } else { 0.40 };
+    observed.insert(String::from("change_velocity"), observed_velocity);
     observed.insert(treatment_node.to_string(), severity_signal);
     observed.insert(
         String::from("routing_instability"),
-        (0.08 + 0.78 * severity_signal).clamp(0.0, 1.0),
+        if baseline_clean_state {
+            0.0
+        } else {
+            (0.08 + 0.78 * severity_signal).clamp(0.0, 1.0)
+        },
     );
     observed.insert(
         outcome_node.to_string(),
-        (0.05 + 0.20 * 0.40 + 0.84 * (0.08 + 0.78 * severity_signal)).clamp(0.0, 1.0),
+        if baseline_clean_state {
+            0.0
+        } else {
+            (0.05 + 0.20 * observed_velocity + 0.84 * (0.08 + 0.78 * severity_signal)).clamp(0.0, 1.0)
+        },
     );
 
     let mut inhibitors = BTreeMap::new();

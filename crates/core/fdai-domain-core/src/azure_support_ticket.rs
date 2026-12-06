@@ -437,7 +437,7 @@ pub fn match_best_problem_classification<'a>(
         if dl.contains("general") || dl.contains("connectivity") || dl.contains("availability") {
             score += 1;
         }
-        if best.is_none() || score > best.unwrap().1 {
+        if best.is_none_or(|(_, best_score)| score > best_score) {
             best = Some((pc, score));
         }
     }
@@ -568,7 +568,7 @@ pub fn build_azure_support_ticket_draft(input: &AzureSupportDraftInput) -> Azure
              - 위 관측 결과의 정확한 원인 및 서비스 영향 여부 확인\n\
              - 운영 환경에 안전하게 적용할 수 있는 공식 단계별 조치 절차 및 사전 체크리스트 안내{extra_bullet}",
             if clean_res.is_empty() {
-                "(구독 내 관련 리소스 — 포털에서 선택 예정)"
+                "(구독 내 관련 리소스 - 포털에서 선택 예정)"
             } else {
                 &clean_res
             },

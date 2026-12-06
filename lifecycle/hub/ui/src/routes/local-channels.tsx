@@ -153,9 +153,9 @@ export function LocalChannelsPanel({ acceptedDigest }: { acceptedDigest: string 
         )}</p>}
         <label>{tr(locale, "Curation reason", "구성 사유")} <input class="input" required minLength={3} maxLength={500}
           value={reason} onInput={event => setReason(event.currentTarget.value)} /></label>
-        <label>{locale === "ko"
+        <label><span>{locale === "ko"
           ? <><span class="mono">{target}</span> 확인 문구를 입력하세요</>
-          : <>Type <span class="mono">{target}</span> to confirm</>}
+          : <>Type <span class="mono">{target}</span> to confirm</>}</span>
           <input class="input" required autoComplete="off" value={confirmation}
             onInput={event => setConfirmation(event.currentTarget.value)} /></label>
         <button class="btn primary" type="submit"

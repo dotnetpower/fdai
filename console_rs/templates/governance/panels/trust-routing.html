@@ -64,11 +64,11 @@
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
             <input type="search" class="cs-input search-input" id="trustEventSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="대상 · 판정 근거 검색..." aria-label="티어 라우팅 이력 검색">
           </div>
-          <button type="button" class="cs-btn cs-btn-sm" id="trustCopyMdBtn" aria-label="T0/T1/T2 라우팅 스냅샷 마크다운 요약 복사">마크다운 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="trustChecklistBtn" aria-label="T2 급증 점검 항목을 운영 체크리스트에 추가">T2 점검 체크리스트</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="trustExportJsonlBtn" aria-label="라우팅 스냅샷 JSONL 내보내기">JSONL</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="trustMetricsCsvBtn" aria-label="T0/T1/T2 라우팅 지표 CSV 내보내기" data-ut-tip="T0/T1/T2 비율 및 도메인별 라우팅 지표를 CSV로 내려받습니다">지표 CSV</button>
-          <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-trust-routing" data-gov-export-name="governance-trust-routing.csv" aria-label="티어 라우팅 이력 CSV 내보내기" data-ut-tip="현재 필터된 신뢰 라우팅 이력을 CSV로 내려받습니다">CSV</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustCopyMdBtn" data-action-surface="copy" aria-label="T0/T1/T2 라우팅 스냅샷 마크다운 요약 복사">마크다운 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustChecklistBtn" data-action-surface="none" aria-label="T2 급증 점검 항목을 운영 체크리스트에 추가">T2 점검 체크리스트</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustExportJsonlBtn" data-action-surface="download" aria-label="라우팅 스냅샷 JSONL 내보내기">JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="trustMetricsCsvBtn" data-action-surface="download" aria-label="T0/T1/T2 라우팅 지표 CSV 내보내기" data-ut-tip="T0/T1/T2 비율 및 도메인별 라우팅 지표를 CSV로 내려받습니다">지표 CSV</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-trust-routing" data-gov-export-name="governance-trust-routing.csv" data-action-surface="download" aria-label="티어 라우팅 이력 CSV 내보내기" data-ut-tip="현재 필터된 신뢰 라우팅 이력을 CSV로 내려받습니다">CSV</button>
         </div>
       </div>
       <div id="trustActiveFilters" class="cs-active-filters" hidden></div>
@@ -102,9 +102,9 @@
       </div>
       <div class="insp-card">
         <div class="insp-title">다음 행동</div>
-        <a class="insp-action-item" href="/governance/rules"><span>T0 운영 규칙 카탈로그 보기</span><span>→</span></a>
-        <a class="insp-action-item" href="/governance/promotion-gates"><span>규칙 · 자동화 승격 심사 보기</span><span>→</span></a>
-        <button type="button" class="insp-action-item" id="trustAskAbstainBtn" data-open-chat-context><span>T2 보류 4건 원인 질의</span><span>→</span></button>
+        <a class="insp-action-item" href="/governance/rules" data-action-surface="navigate"><span>T0 운영 규칙 카탈로그 보기</span></a>
+        <a class="insp-action-item" href="/governance/promotion-gates" data-action-surface="navigate"><span>규칙 · 자동화 승격 심사 보기</span></a>
+        <button type="button" class="insp-action-item" id="trustAskAbstainBtn" data-open-chat-context data-action-surface="chat"><span>T2 보류 4건 원인 질의</span></button>
       </div>
     </aside>
   </section>

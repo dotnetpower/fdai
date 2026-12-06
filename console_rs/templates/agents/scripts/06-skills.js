@@ -350,12 +350,12 @@
         : "없음";
 
       const copyShaBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyShaBtn", text: "검증 해시 복사",
+        type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyShaBtn", attrs: { "data-action-surface": "copy" }, text: "검증 해시 복사",
         onClick: (ev) => copyText(sk.sha256, "도구 검증 해시", ev.currentTarget)
       });
       const copySkillJsonBtn = createEl("button", {
         type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyJsonBtn",
-        attrs: { "aria-label": `${sk.id} 스키마 및 권한 요약 JSON 복사` },
+        attrs: { "data-action-surface": "copy", "aria-label": `${sk.id} 스키마 및 권한 요약 JSON 복사` },
         text: "스키마 · 권한 JSON 복사",
         onClick: (ev) => {
           const payload = {
@@ -377,7 +377,7 @@
         ["게시자 · 버전", `${sk.publisher} · v${sk.version}`],
         ["필수 도구 키", (sk.requiredTools || []).join(", ") || "—"],
         ["누락/조건 키", (sk.missingTools || []).join(", ") || "없음"],
-        ["검증 해시", `${String(sk.sha256 || "").slice(0, 20)}...`]
+        ["검증 해시", String(sk.sha256 || "")]
       ];
       const techDetails = createTechDetailsEl(techRows, [
         createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px" },
@@ -417,30 +417,16 @@
           createEl("div", { className: "insp-title", text: "연계 메뉴 · 공유" }),
           createEl("a", {
             className: "insp-action-item",
+            attrs: { "data-action-surface": "navigate" },
             href: Sel.buildUrl(sk.kind === "workflow" ? "workflow-builder" : "promotion-gates", sk.id)
           },
-            createEl("span", { text: sk.kind === "workflow" ? "워크플로 편집기에서 보기" : "자동화 승격 심사 보기" }),
-            createEl("span", { text: "→" })
+            createEl("span", { text: sk.kind === "workflow" ? "워크플로 편집기에서 보기" : "자동화 승격 심사 보기" })
           ),
           createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-top:6px" },
             copySkillJsonBtn,
             createEl("button", {
               type: "button", className: "cs-btn cs-btn-sm",
-              attrs: { "aria-label": `${sk.id} 스냅샷을 메모장에 추가` },
-              text: "메모장에 스냅샷 추가",
-              onClick: (ev) => {
-                const body = [
-                  `- 도구 ID: \`${sk.id}\` (v${sk.version})`,
-                  `- 위험등급: ${inferSkillRiskTier(sk)}`,
-                  `- 허용 에이전트: ${(sk.allowedAgents || []).join(", ") || "—"}`,
-                  `- 요약: ${sk.summary || "—"}`
-                ].join("\n");
-                appendAgentsScratchpad(`도구 스냅샷: ${sk.displayTitle || sk.id}`, body, ev.currentTarget);
-              }
-            }),
-            createEl("button", {
-              type: "button", className: "cs-btn cs-btn-sm",
-              attrs: { "aria-label": `${sk.id} 고위험 점검 체크리스트 추가` },
+              attrs: { "data-action-surface": "none", "aria-label": `${sk.id} 고위험 점검 체크리스트 추가` },
               text: "고위험 점검 체크리스트 추가",
               onClick: (ev) => {
                 addAgentsChecklistItem(
@@ -890,18 +876,16 @@
         techDetails,
         createEl("div", { className: "insp-card" },
           createEl("div", { className: "insp-title", text: "연계 메뉴 · 공유" }),
-          createEl("a", { className: "insp-action-item", href: `/governance/promotion-gates?item=${encodeURIComponent(cap.id)}` },
-            createEl("span", { text: "자동화 승격 심사 보기" }),
-            createEl("span", { text: "→" })
+          createEl("a", { className: "insp-action-item", attrs: { "data-action-surface": "navigate" }, href: `/governance/promotion-gates?item=${encodeURIComponent(cap.id)}` },
+            createEl("span", { text: "자동화 승격 심사 보기" })
           ),
-          createEl("a", { className: "insp-action-item", href: Sel.buildUrl("settings-iam", cap.requiredRole) },
-            createEl("span", { text: "IAM 역할 · 접근 권한 확인" }),
-            createEl("span", { text: "→" })
+          createEl("a", { className: "insp-action-item", attrs: { "data-action-surface": "navigate" }, href: Sel.buildUrl("settings-iam", cap.requiredRole) },
+            createEl("span", { text: "IAM 역할 · 접근 권한 확인" })
           ),
           createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
             createEl("button", {
               type: "button", className: "cs-btn cs-btn-sm",
-              attrs: { "aria-label": `${cap.name} 요약 마크다운 복사` },
+              attrs: { "data-action-surface": "copy", "aria-label": `${cap.name} 요약 마크다운 복사` },
               text: "기능 요약 마크다운 복사",
               onClick: (ev) => {
                 const md = [
@@ -1472,7 +1456,7 @@
       const bootDelibId = (window.__FDAI_V4_BOOTSTRAP__
         && ((window.__FDAI_V4_BOOTSTRAP__.extra && window.__FDAI_V4_BOOTSTRAP__.extra.deliberationSessionId)
           || window.__FDAI_V4_BOOTSTRAP__.deliberationSessionId)) || "";
-      const rawDelib = (pathDelibId || bootDelibId || searchParams.get("delib") || searchParams.get("session") || "").trim();
+      const rawDelib = (pathDelibId || bootDelibId || searchParams.get("delib") || searchParams.get("session_id") || searchParams.get("session") || "").trim();
       const isDelibPath = typeof isDelibPathLocation === "function" && isDelibPathLocation();
       const rawDtab = (searchParams.get("dtab") || "").trim().toLowerCase();
       const rawCad = (searchParams.get("cad") || "").trim().toLowerCase();

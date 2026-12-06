@@ -166,7 +166,7 @@ impl PrivateAksJobRegistry {
         if let Some(existing) = guard.get(&spec.cluster_ref) {
             if existing.status == "running" || existing.status == "cancelling" {
                 return Err(format!(
-                    "클러스터 '{}'에 대한 작업({})이 이미 실행 중입니다. 완료 또는 중지 후 다시 시도해 주세요.",
+                    "Cluster '{}' already has a running job ({}). Wait for completion or stop it before retrying.",
                     spec.cluster_name, existing.job_id
                 ));
             }
@@ -186,45 +186,45 @@ impl PrivateAksJobRegistry {
             ExecutionStepState {
                 id: String::from("azure_preflight"),
                 order: 1,
-                title: String::from("1단계 · Azure 로그인 · 구독 · 클러스터 실시간 상태 확인"),
+                title: String::from("Step 1 · Verify Azure Login, Subscription & Live Cluster Status"),
                 status: StepStatus::Pending,
-                summary: String::from("대기 중"),
+                summary: String::from("Pending"),
                 detail_log: String::new(),
                 duration_ms: None,
             },
             ExecutionStepState {
                 id: String::from("cluster_start"),
                 order: 2,
-                title: String::from("2단계 · AKS 클러스터 실행 상태 확보"),
+                title: String::from("Step 2 · Ensure AKS Cluster Running State"),
                 status: StepStatus::Pending,
-                summary: String::from("대기 중"),
+                summary: String::from("Pending"),
                 detail_log: String::new(),
                 duration_ms: None,
             },
             ExecutionStepState {
                 id: String::from("supporting_infra"),
                 order: 3,
-                title: String::from("3단계 · 연결용 Azure 지원 리소스 검증 · 준비 (Terraform)"),
+                title: String::from("Step 3 · Validate & Prepare Supporting Azure Resources (Terraform)"),
                 status: StepStatus::Pending,
-                summary: String::from("대기 중"),
+                summary: String::from("Pending"),
                 detail_log: String::new(),
                 duration_ms: None,
             },
             ExecutionStepState {
                 id: String::from("observer_deploy"),
                 order: 4,
-                title: String::from("4단계 · 비공개 AKS 클러스터 관측기 배포"),
+                title: String::from("Step 4 · Deploy Observer to Private AKS Cluster"),
                 status: StepStatus::Pending,
-                summary: String::from("대기 중"),
+                summary: String::from("Pending"),
                 detail_log: String::new(),
                 duration_ms: None,
             },
             ExecutionStepState {
                 id: String::from("effect_verification"),
                 order: 5,
-                title: String::from("5단계 · 독립 효과 검증 (관측기 Pod 준비 확인)"),
+                title: String::from("Step 5 · Independent Effect Verification (Observer Pod Readiness)"),
                 status: StepStatus::Pending,
-                summary: String::from("대기 중"),
+                summary: String::from("Pending"),
                 detail_log: String::new(),
                 duration_ms: None,
             },
@@ -257,7 +257,7 @@ impl PrivateAksJobRegistry {
             finished_unix_s: None,
             live_power_state: None,
             resolved_observer_image: Some(spec.plan.final_spec.image.clone()),
-            verification_summary: String::from("FDAI 실행기가 작업을 시작했습니다."),
+            verification_summary: String::from("FDAI executor started the job."),
             preflight_notes: Vec::new(),
             next_commands: Vec::new(),
             steps,
@@ -388,21 +388,21 @@ pub fn diagnose_pod_failure_ko(pods_json_text: &str, events_text: &str) -> Optio
     if combined.contains("imagepullbackoff") || combined.contains("errimagepull") {
         if combined.contains("401 unauthorized") || combined.contains("unauthorized") {
             return Some(String::from(
-                "이미지 인증 실패(ImagePullBackOff · 401 Unauthorized): AKS 클러스터에 ACR Pull 권한(AcrPull)이 없거나 이미지가 레지스트리에 존재하지 않습니다.",
+                "Image authentication failure (ImagePullBackOff · 401 Unauthorized): AKS cluster lacks AcrPull permission or image does not exist in ACR.",
             ));
         }
         if combined.contains("manifest unknown") || combined.contains("not found") {
             return Some(String::from(
-                "이미지를 찾을 수 없음(ImagePullBackOff): 지정된 sha256 다이제스트가 ACR에 푸시되어 있는지 확인해 주세요.",
+                "Image not found (ImagePullBackOff): verify that the specified sha256 digest is pushed to ACR.",
             ));
         }
         return Some(String::from(
-            "컨테이너 이미지 다운로드 실패(ImagePullBackOff): ACR 네트워크 접근 정책 또는 이미지 주소를 확인해 주세요.",
+            "Container image pull failed (ImagePullBackOff): verify ACR network access policy and image URI.",
         ));
     }
     if combined.contains("crashloopbackoff") {
         return Some(String::from(
-            "관측기 컨테이너 시작 오류(CrashLoopBackOff): 아래 실행 로그에서 컨테이너 종료 원인을 확인해 주세요.",
+            "Observer container startup failure (CrashLoopBackOff): inspect container exit reason in execution logs below.",
         ));
     }
     if combined.contains("unschedulable")
@@ -411,12 +411,12 @@ pub fn diagnose_pod_failure_ko(pods_json_text: &str, events_text: &str) -> Optio
         || combined.contains("untolerated taint")
     {
         return Some(String::from(
-            "노드 배치 불가(Unschedulable): 클러스터에 배치 가능한 작업 노드 풀 여유 자원 또는 Taint/Toleration 설정을 확인해 주세요.",
+            "Pod Unschedulable: check node pool capacity or taint/toleration settings.",
         ));
     }
     if pod_phases.iter().any(|p| p.eq_ignore_ascii_case("pending")) {
         return Some(String::from(
-            "Pod가 아직 시작 대기(Pending) 중입니다. 잠시 후 다시 확인하거나 실행 로그의 이벤트를 확인해 주세요.",
+            "Pod is still Pending. Check again shortly or inspect pod events in the execution log.",
         ));
     }
     None
@@ -436,19 +436,19 @@ pub fn is_safe_cli_token(val: &str) -> bool {
 
 fn validate_job_spec(spec: &PrivateAksJobSpec) -> Result<(), String> {
     if !is_safe_cli_token(&spec.cluster_ref) {
-        return Err(String::from("유효하지 않은 cluster_ref 형식입니다."));
+        return Err(String::from("Invalid cluster_ref format."));
     }
     if !is_safe_cli_token(&spec.cluster_name) {
-        return Err(String::from("유효하지 않은 AKS 클러스터 이름 형식입니다."));
+        return Err(String::from("Invalid AKS cluster name format."));
     }
     if !is_safe_cli_token(&spec.resource_group) {
-        return Err(String::from("유효하지 않은 리소스 그룹 이름 형식입니다."));
+        return Err(String::from("Invalid resource group name format."));
     }
     if !is_safe_cli_token(&spec.subscription_id) {
-        return Err(String::from("유효하지 않은 구독 ID 형식입니다."));
+        return Err(String::from("Invalid subscription ID format."));
     }
     if !is_safe_cli_token(&spec.observer_namespace) || !is_safe_cli_token(&spec.observer_name) {
-        return Err(String::from("유효하지 않은 관측기 네임스페이스/이름 형식입니다."));
+        return Err(String::from("Invalid observer namespace or name format."));
     }
     Ok(())
 }
@@ -517,13 +517,13 @@ async fn run_cmd(
                 duration_ms,
             })
         }
-        Ok(Err(err)) => Err(format!("'{program}' 실행 실패: {err}")),
+        Ok(Err(err)) => Err(format!("Failed to execute '{program}': {err}")),
         Err(_) => {
             let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
             Ok(CmdOutcome {
                 exit_code: -1,
                 stdout: String::new(),
-                stderr: format!("'{program}' 실행 시간이 제한({}초)을 초과했습니다.", limit.as_secs()),
+                stderr: format!("'{program}' timed out after {}s.", limit.as_secs()),
                 timed_out: true,
                 duration_ms,
             })
@@ -534,12 +534,12 @@ async fn run_cmd(
 /// Parse `az aks command invoke -o json` response and verify BOTH outer CLI status and inner `exitCode`.
 pub fn parse_aks_command_invoke_result(stdout: &str) -> Result<(i32, String), String> {
     let val: Value = serde_json::from_str(stdout)
-        .map_err(|e| format!("az aks command invoke JSON 파싱 실패: {e}"))?;
+        .map_err(|e| format!("Failed to parse az aks command invoke JSON: {e}"))?;
     let inner_code = val
         .get("exitCode")
         .and_then(Value::as_i64)
         .and_then(|v| i32::try_from(v).ok())
-        .ok_or_else(|| String::from("az aks command invoke 응답에 exitCode가 없습니다."))?;
+        .ok_or_else(|| String::from("Missing exitCode in az aks command invoke response."))?;
     let logs = val
         .get("logs")
         .and_then(Value::as_str)
@@ -551,7 +551,7 @@ pub fn parse_aks_command_invoke_result(stdout: &str) -> Result<(i32, String), St
 /// Independently verify Deployment readiness from `kubectl get deployment -o json`.
 pub fn evaluate_observer_deployment_readiness(deploy_json_text: &str) -> Result<(u64, u64, String), String> {
     let val: Value = serde_json::from_str(deploy_json_text)
-        .map_err(|e| format!("Deployment 상태 JSON 파싱 실패: {e}"))?;
+        .map_err(|e| format!("Failed to parse Deployment status JSON: {e}"))?;
     let desired = val
         .pointer("/spec/replicas")
         .and_then(Value::as_u64)
@@ -564,7 +564,7 @@ pub fn evaluate_observer_deployment_readiness(deploy_json_text: &str) -> Result<
         .pointer("/status/availableReplicas")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let summary = format!("Deployment 상태: ready {ready}/{desired}, available {available}/{desired}");
+    let summary = format!("Deployment status: ready {ready}/{desired}, available {available}/{desired}");
     Ok((ready, desired, summary))
 }
 
@@ -619,12 +619,12 @@ async fn finish_cancelled(
         for s in job.steps.iter_mut().skip(from_idx) {
             if matches!(s.status, StepStatus::Pending | StepStatus::Running) {
                 s.status = StepStatus::Cancelled;
-                s.summary = String::from("사용자 요청으로 중지됨");
+                s.summary = String::from("Stopped by operator request");
             }
         }
         job.status = String::from("cancelled");
         job.finished_unix_s = Some(now_unix_s());
-        job.verification_summary = String::from("관리자 요청으로 실행이 중지되었습니다.");
+        job.verification_summary = String::from("Execution stopped by operator request.");
     }) {
         persist_job(db, &rec).await;
     }
@@ -649,7 +649,7 @@ async fn run_pipeline(
         &cref,
         0,
         StepStatus::Running,
-        "로그인된 Azure 계정과 대상 클러스터 실시간 상태를 확인하는 중...",
+        "Checking signed-in Azure account and live target cluster status...",
         "",
         None,
         10,
@@ -663,7 +663,7 @@ async fn run_pipeline(
             if let Some(rec) = registry.update(&cref, |job| {
                 if let Some(s) = job.steps.get_mut(0) {
                     s.status = StepStatus::Failed;
-                    s.summary = String::from("Azure CLI(az)를 실행할 수 없습니다.");
+                    s.summary = String::from("Unable to execute Azure CLI (az).");
                     s.detail_log = redact_sensitive_output(&err);
                 }
                 job.status = String::from("failed");
@@ -677,7 +677,7 @@ async fn run_pipeline(
     };
     if acct_out.exit_code != 0 || acct_out.timed_out {
         let msg = format!(
-            "Azure 로그인이 필요하거나 만료되었습니다 (exit={}). 터미널에서 `az login` 후 다시 시도해 주세요.",
+            "Azure CLI login required or expired (exit={}). Run `az login` in terminal and retry.",
             acct_out.exit_code
         );
         if let Some(rec) = registry.update(&cref, |job| {
@@ -727,7 +727,7 @@ async fn run_pipeline(
             if let Some(rec) = registry.update(&cref, |job| {
                 if let Some(s) = job.steps.get_mut(0) {
                     s.status = StepStatus::Failed;
-                    s.summary = String::from("대상 AKS 클러스터 조회 실패");
+                    s.summary = String::from("Failed to query target AKS cluster");
                     s.detail_log = redact_sensitive_output(&err);
                 }
                 job.status = String::from("failed");
@@ -742,7 +742,7 @@ async fn run_pipeline(
 
     if aks_out.exit_code != 0 || aks_out.timed_out {
         let msg = format!(
-            "Azure에서 클러스터 '{}' 조회에 실패했습니다 (exit={}). 권한 또는 구독 범위를 확인해 주세요.",
+            "Failed to query cluster '{}' in Azure (exit={}). Verify permissions and subscription scope.",
             spec.cluster_name, aks_out.exit_code
         );
         if let Some(rec) = registry.update(&cref, |job| {
@@ -941,7 +941,7 @@ async fn run_pipeline(
 
     if spec.apply_changes && is_placeholder_observer_image(&resolved_image) {
         let msg = format!(
-            "관측기 컨테이너 이미지가 아직 ACR에 푸시되지 않아 배포를 안전하게 중단했습니다 ({resolved_image}). deploy_rs/Dockerfile.aks-observer로 이미지를 빌드·푸시한 뒤 다시 실행해 주세요."
+            "Safely aborted deployment: observer container image is not yet pushed to ACR ({resolved_image}). Build and push deploy_rs/Dockerfile.aks-observer, then retry."
         );
         if let Some(rec) = registry.update(&cref, |job| {
             job.live_power_state = Some(live_power.clone());
@@ -977,9 +977,9 @@ async fn run_pipeline(
         0,
         StepStatus::Completed,
         format!(
-            "Azure 계정({logged_user}) 확인 · 클러스터 실시간 상태: {live_power} ({live_prov}){}",
+            "Verified Azure account ({logged_user}) · Live cluster status: {live_power} ({live_prov}){}",
             if !is_placeholder_observer_image(&resolved_image) {
-                " · ACR 이미지 검증 완료"
+                " · ACR image verified"
             } else {
                 ""
             }
@@ -1015,7 +1015,7 @@ async fn run_pipeline(
             &cref,
             1,
             StepStatus::Completed,
-            "클러스터가 이미 실행 중(Running)입니다.",
+            "Cluster is already Running.",
             "powerState=Running",
             Some(0),
             40,
@@ -1029,7 +1029,7 @@ async fn run_pipeline(
                 &cref,
                 1,
                 StepStatus::Skipped,
-                "검증 전용(Dry-Run) 모드여서 중지된 클러스터 시작을 건너뛰었습니다.",
+                "Dry-Run mode: skipped starting stopped cluster.",
                 "apply_changes=false; powerState=Stopped",
                 Some(0),
                 40,
@@ -1038,7 +1038,7 @@ async fn run_pipeline(
             }
         } else if !spec.auto_start_stopped_cluster {
             let msg = format!(
-                "클러스터 '{}'가 중지(Stopped) 상태입니다. '중지된 클러스터 자동 시작' 옵션을 체크한 뒤 다시 실행해 주세요.",
+                "Cluster '{}' is Stopped. Enable 'Auto-start stopped cluster' and retry.",
                 spec.cluster_name
             );
             if let Some(rec) = registry.update(&cref, |job| {
@@ -1059,7 +1059,7 @@ async fn run_pipeline(
                 &cref,
                 1,
                 StepStatus::Running,
-                "중지된 AKS 클러스터를 시작하는 중입니다 (보통 2~5분 소요)...",
+                "Starting stopped AKS cluster (typically 2-5 minutes)...",
                 "",
                 None,
                 28,
@@ -1090,7 +1090,7 @@ async fn run_pipeline(
                     if let Some(rec) = registry.update(&cref, |job| {
                         if let Some(s) = job.steps.get_mut(1) {
                             s.status = StepStatus::Failed;
-                            s.summary = String::from("AKS 클러스터 시작 명령 실행 실패");
+                            s.summary = String::from("Failed to run AKS cluster start command");
                             s.detail_log = redact_sensitive_output(&err);
                         }
                         job.status = String::from("failed");
@@ -1104,7 +1104,7 @@ async fn run_pipeline(
             };
             if start_out.exit_code != 0 || start_out.timed_out {
                 let msg = format!(
-                    "AKS 클러스터 '{}' 시작에 실패했습니다 (exit={}).",
+                    "Failed to start AKS cluster '{}' (exit={}).",
                     spec.cluster_name, start_out.exit_code
                 );
                 if let Some(rec) = registry.update(&cref, |job| {
@@ -1127,7 +1127,7 @@ async fn run_pipeline(
                 &cref,
                 1,
                 StepStatus::Completed,
-                "AKS 클러스터가 정상적으로 시작(Running)되었습니다.",
+                "AKS cluster started successfully (Running).",
                 format!("az aks start succeeded in {}ms", start_out.duration_ms),
                 Some(start_out.duration_ms),
                 40,
@@ -1140,7 +1140,7 @@ async fn run_pipeline(
         &cref,
         1,
         StepStatus::NeedsAttention,
-        format!("클러스터 현재 상태가 '{live_power}'입니다. 다음 단계로 계속 점검합니다."),
+        format!("Cluster current state is '{live_power}'. Continuing verification."),
         format!("powerState={live_power}"),
         Some(0),
         40,
@@ -1163,7 +1163,7 @@ async fn run_pipeline(
             &cref,
             2,
             StepStatus::Skipped,
-            "추가 생성할 Azure 지원 리소스가 없어 건너뛰었습니다.",
+            "No additional supporting Azure resources required; skipped.",
             "",
             Some(0),
             60,
@@ -1177,7 +1177,7 @@ async fn run_pipeline(
             2,
             StepStatus::Running,
             format!(
-                "지원 리소스 {}개 Terraform 구성을 검증하는 중...",
+                "Validating Terraform configuration for {} supporting resource(s)...",
                 spec.plan.supporting_resources.len()
             ),
             "",
@@ -1203,7 +1203,7 @@ async fn run_pipeline(
                     &cref,
                     2,
                     StepStatus::NeedsAttention,
-                    "Terraform 실행기를 찾지 못해 지원 리소스 자동 검증을 건너뛰었습니다.",
+                    "Terraform CLI not found; skipped automated supporting-resource validation.",
                     err,
                     None,
                     60,
@@ -1219,7 +1219,7 @@ async fn run_pipeline(
                     2,
                     StepStatus::NeedsAttention,
                     format!(
-                        "Terraform 초기화가 완료되지 않았습니다 (exit={}). 번들 경로에서 네트워크/프로바이더 설정을 확인해 주세요.",
+                        "Terraform init did not complete (exit={}). Check network and provider configuration in the bundle path.",
                         init_res.exit_code
                     ),
                     format!("{}\n{}", init_res.stdout, init_res.stderr),
@@ -1264,7 +1264,7 @@ async fn run_pipeline(
                                                 &cref,
                                                 2,
                                                 StepStatus::Completed,
-                                                "지원 Azure 리소스 Terraform 적용이 완료되었습니다.",
+                                                "Terraform apply for supporting Azure resources completed.",
                                                 ar.stdout,
                                                 Some(init_res.duration_ms + val_res.duration_ms + pr.duration_ms + ar.duration_ms),
                                                 60,
@@ -1273,7 +1273,7 @@ async fn run_pipeline(
                                             }
                                         }
                                         Ok(ar) => {
-                                            let msg = format!("Terraform apply 실패 (exit={})", ar.exit_code);
+                                            let msg = format!("Terraform apply failed (exit={})", ar.exit_code);
                                             if let Some(rec) = registry.update(&cref, |job| {
                                                 if let Some(s) = job.steps.get_mut(2) {
                                                     s.status = StepStatus::Failed;
@@ -1304,7 +1304,7 @@ async fn run_pipeline(
                                         &cref,
                                         2,
                                         StepStatus::NeedsAttention,
-                                        "Terraform 문법 검증은 통과했지만 실행 계획(plan)에 추가 환경 변수 바인딩이 필요합니다.",
+                                        "Terraform syntax validation passed, but plan requires additional environment variable bindings.",
                                         format!("{}\n{}", pr.stdout, pr.stderr),
                                         Some(init_res.duration_ms + val_res.duration_ms + pr.duration_ms),
                                         60,
@@ -1323,13 +1323,13 @@ async fn run_pipeline(
                             tf_needs_binding = !spec.plan.pending_binding_fields.is_empty() || !tfvars_exists;
                             let note = if !spec.plan.pending_binding_fields.is_empty() {
                                 format!(
-                                    "Terraform 구문 검증 통과 · 환경 바인딩 입력 대기 ({})",
+                                    "Terraform syntax valid · Awaiting environment variable bindings ({})",
                                     spec.plan.pending_binding_fields.join(", ")
                                 )
                             } else if !spec.apply_changes {
-                                String::from("Terraform 구문 검증 통과 (검증 전용 모드)")
+                                String::from("Terraform syntax validation passed (Dry-Run mode)")
                             } else {
-                                String::from("Terraform 구문 검증 통과 · 지원 리소스 변수 파일(terraform.tfvars) 확인 필요")
+                                String::from("Terraform syntax valid · Check supporting-resource variables file (terraform.tfvars)")
                             };
                             if let Some(rec) = step_set(
                                 &registry,
@@ -1356,7 +1356,7 @@ async fn run_pipeline(
                             &cref,
                             2,
                             StepStatus::NeedsAttention,
-                            format!("Terraform validate 경고 (exit={})", val_res.exit_code),
+                            format!("Terraform validate warning (exit={})", val_res.exit_code),
                             format!("{}\n{}", val_res.stdout, val_res.stderr),
                             Some(init_res.duration_ms + val_res.duration_ms),
                             60,
@@ -1389,7 +1389,7 @@ async fn run_pipeline(
             &cref,
             3,
             StepStatus::Skipped,
-            "검증 전용(Dry-Run) 모드여서 클러스터 실제 적용을 건너뛰었습니다.",
+            "Dry-Run mode: skipped live cluster manifest apply.",
             format!("bundle={}/observer_manifests.yaml", spec.bundle_dir.display()),
             Some(0),
             85,
@@ -1401,7 +1401,7 @@ async fn run_pipeline(
             &cref,
             4,
             StepStatus::Skipped,
-            "검증 전용 완료 · '실제 Azure/AKS 적용'을 켜고 실행하면 배포 및 Pod 준비 검증까지 자동 수행됩니다.",
+            "Dry-Run complete · Enable 'Apply to live Azure/AKS' to deploy and verify observer Pod readiness automatically.",
             "",
             Some(0),
             100,
@@ -1411,7 +1411,7 @@ async fn run_pipeline(
         if let Some(rec) = registry.update(&cref, |job| {
             job.status = String::from("completed_dry_run");
             job.finished_unix_s = Some(now_unix_s());
-            job.verification_summary = String::from("사전 점검 및 번들 검증이 완료되었습니다 (실제 변경 없음).");
+            job.verification_summary = String::from("Preflight and bundle validation completed (no live mutations).");
         }) {
             persist_job(&db, &rec).await;
         }
@@ -1420,7 +1420,7 @@ async fn run_pipeline(
 
     if run_cmd_disabled {
         let msg = String::from(
-            "대상 클러스터에서 Azure Run Command가 비활성화(disableRunCommand=true)되어 있습니다. 사내 VNet 배포 러너 또는 GitOps 채널로 번들을 적용해 주세요.",
+            "Azure Run Command is disabled (disableRunCommand=true) on the target cluster. Apply the bundle via internal VNet runner or GitOps.",
         );
         if let Some(rec) = registry.update(&cref, |job| {
             if let Some(s) = job.steps.get_mut(3) {
@@ -1429,7 +1429,7 @@ async fn run_pipeline(
             }
             if let Some(s) = job.steps.get_mut(4) {
                 s.status = StepStatus::Skipped;
-                s.summary = String::from("관측기 배포 완료 후 검증 가능");
+                s.summary = String::from("Verification available after observer deployment");
             }
             job.status = String::from("needs_attention");
             job.progress_pct = 100;
@@ -1446,7 +1446,7 @@ async fn run_pipeline(
         &cref,
         3,
         StepStatus::Running,
-        "비공개 AKS 클러스터 내부에 관측기 매니페스트를 적용하는 중입니다...",
+        "Applying observer manifest inside private AKS cluster...",
         "",
         None,
         72,
@@ -1485,7 +1485,7 @@ async fn run_pipeline(
             if let Some(rec) = registry.update(&cref, |job| {
                 if let Some(s) = job.steps.get_mut(3) {
                     s.status = StepStatus::Failed;
-                    s.summary = String::from("비공개 클러스터 배포 명령 실행 실패");
+                    s.summary = String::from("Failed to execute private cluster deployment command");
                     s.detail_log = redact_sensitive_output(&err);
                 }
                 job.status = String::from("failed");
@@ -1500,7 +1500,7 @@ async fn run_pipeline(
 
     if deploy_out.exit_code != 0 || deploy_out.timed_out {
         let msg = format!(
-            "클러스터 관측기 배포 명령이 실패했습니다 (exit={}).",
+            "Cluster observer deployment command failed (exit={}).",
             deploy_out.exit_code
         );
         if let Some(rec) = registry.update(&cref, |job| {
@@ -1526,7 +1526,7 @@ async fn run_pipeline(
                 &cref,
                 3,
                 StepStatus::Completed,
-                "관측기 매니페스트 적용(kubectl apply)이 완료되었습니다.",
+                "Observer manifest applied (kubectl apply completed).",
                 logs,
                 Some(deploy_out.duration_ms),
                 82,
@@ -1536,7 +1536,7 @@ async fn run_pipeline(
         }
         Ok((inner_code, logs)) => {
             let msg = format!(
-                "클러스터 내부 kubectl apply가 오류로 종료되었습니다 (inner_exit={inner_code})."
+                "In-cluster kubectl apply exited with error (inner_exit={inner_code})."
             );
             if let Some(rec) = registry.update(&cref, |job| {
                 if let Some(s) = job.steps.get_mut(3) {
@@ -1588,7 +1588,7 @@ async fn run_pipeline(
         &cref,
         4,
         StepStatus::Running,
-        "독립 조회로 관측기 Deployment와 Pod 준비 상태를 확인하는 중입니다...",
+        "Running independent verification of observer Deployment and Pod readiness...",
         "",
         None,
         88,
@@ -1604,7 +1604,7 @@ async fn run_pipeline(
 
     let mut ready_replicas: u64 = 0;
     let mut desired_replicas: u64 = 1;
-    let mut last_deploy_summary = String::from("Deployment 상태를 확인하는 중...");
+    let mut last_deploy_summary = String::from("Checking Deployment status...");
     let mut last_deploy_logs = String::new();
     let mut verify_error: Option<String> = None;
 
@@ -1644,7 +1644,7 @@ async fn run_pipeline(
 
         if vo.exit_code != 0 || vo.timed_out {
             verify_error = Some(format!(
-                "독립 효과 검증 호출 실패 (exit={}): {}",
+                "Independent effect verification command failed (exit={}): {}",
                 vo.exit_code,
                 vo.stderr.trim()
             ));
@@ -1671,7 +1671,7 @@ async fn run_pipeline(
             }
             Ok((code, logs)) => {
                 last_deploy_logs = logs;
-                verify_error = Some(format!("독립 검증 kubectl 조회 실패 (inner_exit={code})"));
+                verify_error = Some(format!("Independent verification kubectl query failed (inner_exit={code})"));
                 break;
             }
             Err(err) => {
@@ -1688,7 +1688,7 @@ async fn run_pipeline(
                 4,
                 StepStatus::Running,
                 format!(
-                    "관측기 Pod 기동 및 Readiness Probe 통과 대기 중 ({attempt}/6회 확인 · 현재 ready {ready_replicas}/{desired_replicas})..."
+                    "Waiting for observer Pod startup and Readiness Probe ({attempt}/6 checks · ready {ready_replicas}/{desired_replicas})..."
                 ),
                 "",
                 None,
@@ -1743,17 +1743,17 @@ async fn run_pipeline(
         };
         let final_summary = if tf_needs_binding {
             format!(
-                "관측기 Pod 정상 기동 확인 완료 (ready {ready_replicas}/{desired_replicas}) · 참고: 3단계 지원 Azure 네트워크 리소스(Terraform) 환경 변수 바인딩이 선택적으로 남아 있습니다."
+                "Observer Pod readiness verified (ready {ready_replicas}/{desired_replicas}) · Note: Step 3 supporting Azure network Terraform bindings remain optional."
             )
         } else {
             format!(
-                "모든 배포 및 독립 효과 검증 완료 (ready {ready_replicas}/{desired_replicas} · 관측기 정상 실행 중)"
+                "Deployment and independent effect verification complete (ready {ready_replicas}/{desired_replicas} · observer running)"
             )
         };
         if let Some(rec) = registry.update(&cref, |job| {
             if let Some(s) = job.steps.get_mut(4) {
                 s.status = StepStatus::Completed;
-                s.summary = format!("{last_deploy_summary} · 관측기 Pod 정상 동작 확인");
+                s.summary = format!("{last_deploy_summary} · Observer Pod verified healthy");
                 s.detail_log = redact_sensitive_output(&evidence_logs);
                 s.duration_ms = Some(total_verify_ms);
             }
@@ -1819,7 +1819,7 @@ async fn run_pipeline(
             err
         } else {
             format!(
-                "관측기 배포는 적용되었으나 Pod가 아직 준비되지 않았습니다 ({ready_replicas}/{desired_replicas}). 실행 로그의 이벤트를 확인해 주세요."
+                "Observer manifest applied, but Pod is not yet ready ({ready_replicas}/{desired_replicas}). Inspect events in the execution log."
             )
         };
 

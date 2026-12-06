@@ -6,7 +6,7 @@
                 <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정 소스 2개 (0 대체 금지)</span>
               </div>
               <div class="toolbar-inline">
-                <button type="button" class="cs-btn cs-btn-sm" id="detResetFilter">필터 초기화</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="detResetFilter" data-action-surface="none">필터 초기화</button>
               </div>
             </div>
 
@@ -16,6 +16,13 @@
                   <div>
                     <h3 class="card-title">리소스 유형 × 신호 원천 탐지 매트릭스</h3>
                     <p class="card-desc">셀을 클릭하면 해당 리소스·신호 원천의 공백 원인과 복구 수명주기가 우측에 필터링됩니다.</p>
+                  </div>
+                  <div class="toolbar-inline">
+                    <div class="search-wrap" style="min-width:190px">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" id="detSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·신호 검색..." aria-label="탐지 커버리지 항목 검색">
+                      <button type="button" class="search-clear" id="detSearchClear" aria-label="검색어 지우기" hidden>×</button>
+                    </div>
                   </div>
                 </div>
                 <div class="table-wrap">

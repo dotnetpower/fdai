@@ -28,12 +28,11 @@
           <option value="excluded">조회 전용 (조치 제외)</option>
         </select>
         <button type="button" class="cs-quick-chip" id="scopeUnobservedChip" aria-pressed="false" aria-label="미관측 또는 조회 전용 범위만 빠르게 필터링">미관측 · 조회전용만</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="scopeToggleAllBtn" aria-expanded="false" aria-label="관리 대상 범위 전체 펼치기 또는 접기">전체 펼치기</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="scopeScratchpadBtn" aria-label="관측 범위 요약을 메모장에 스냅샷으로 추가">메모장에 스냅샷 추가</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="scopeChecklistBtn" aria-label="미관측 구독 온보딩 점검 항목을 운영 체크리스트에 추가">온보딩 체크리스트</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="scopeCopySummaryBtn" aria-label="관측 범위 요약 JSON 안전 복사">범위 요약 복사</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="scopeExportJsonlBtn" aria-label="관리 대상 범위 리소스 목록 JSONL 내보내기">JSONL</button>
-        <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-scope" data-gov-export-name="governance-scope.csv" aria-label="관리 대상 범위 CSV 내보내기" data-ut-tip="관리 대상 범위 목록을 CSV로 내려받습니다">CSV</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeToggleAllBtn" data-action-surface="none" aria-expanded="false" aria-label="관리 대상 범위 전체 펼치기 또는 접기">전체 펼치기</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeChecklistBtn" data-action-surface="none" aria-label="미관측 구독 온보딩 점검 항목을 운영 체크리스트에 추가">온보딩 체크리스트</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeCopySummaryBtn" data-action-surface="copy" aria-label="관측 범위 요약 JSON 안전 복사">범위 요약 복사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="scopeExportJsonlBtn" data-action-surface="download" aria-label="관리 대상 범위 리소스 목록 JSONL 내보내기">JSONL</button>
+        <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-scope" data-gov-export-name="governance-scope.csv" data-action-surface="download" aria-label="관리 대상 범위 CSV 내보내기" data-ut-tip="관리 대상 범위 목록을 CSV로 내려받습니다">CSV</button>
       </div>
       <div id="scopeFilterLiveStatus" class="cell-muted" role="status" aria-live="polite" style="font-size:12px" hidden></div>
       <div id="scopeActiveFilters" class="cs-active-filters" hidden></div>
@@ -82,7 +81,7 @@
       <div id="scopeTablePager" class="cs-table-pager" hidden></div>
       <div class="gov-note-bar">
         <span>실행자 경계: 허가되지 않은 리소스 그룹 대상 명령은 실행 전 정책 검증 가드에서 즉시 거부됩니다.</span>
-        <a class="cs-btn cs-btn-sm" href="/governance/architecture">구성도에서 확인 →</a>
+        <a class="cs-btn cs-btn-sm" href="/governance/architecture" data-action-surface="navigate">구성도에서 확인</a>
       </div>
     </div>
 
@@ -120,15 +119,15 @@
           </label>
         </div>
         <div class="toolbar-inline" style="margin-top:10px">
-          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="scopeDraftAddBtn">+ 초안에 추가</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="scopeDraftClearBtn" data-ut-title="로컬 초안 변경 · 확인 필요" data-ut-body="현재 화면에서 작성한 범위 초안만 삭제합니다. 운영 관리 범위나 저장된 정책은 변경하지 않습니다.">로컬 초안 초기화</button>
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="scopeDraftAddBtn" data-action-surface="none">+ 초안에 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="scopeDraftClearBtn" data-action-surface="modal" data-action-risk="write" data-ut-title="로컬 초안 변경 · 확인 필요" data-ut-body="현재 화면에서 작성한 범위 초안만 삭제합니다. 운영 관리 범위나 저장된 정책은 변경하지 않습니다.">로컬 초안 초기화</button>
         </div>
         <div id="scopeDraftFeedback" role="status" aria-live="polite" style="font-size:12.5px;color:var(--cs-text-soft);margin-top:6px" hidden></div>
       </div>
       <div class="insp-card">
         <div class="card-head" style="margin:0 0 8px">
           <div class="insp-title" style="margin:0">관리 범위 초안 (<span id="scopeDraftCount">1</span>건)</div>
-          <button type="button" class="cs-btn cs-btn-sm" id="scopeDraftCopyBtn" data-copy-text="">JSON 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="scopeDraftCopyBtn" data-copy-text="" data-action-surface="copy">JSON 복사</button>
         </div>
         <ul class="gov-timeline-list" id="scopeDraftPreviewList">
           <li class="gov-timeline-item"><strong>조치 축 · 포함</strong><span class="cell-muted">구독/리소스 그룹 초안 항목이 여기에 표시됩니다.</span></li>

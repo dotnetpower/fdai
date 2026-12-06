@@ -1120,10 +1120,24 @@
       if (!el) return;
       if (val == null) {
         el.textContent = "-";
+        el.removeAttribute("data-ut-tip");
         return;
       }
+      const rawStr = String(val);
       const preserveRaw = el.tagName === "CODE" || Boolean(el.closest(".drawer-tech-details"));
-      el.textContent = preserveRaw ? String(val) : humanizeDisplayText(val);
+      const rendered = preserveRaw ? rawStr : humanizeDisplayText(val);
+      el.textContent = rendered;
+      if (
+        rawStr &&
+        rawStr !== "-" &&
+        (el.closest(".insp-card, .drawer-tech-details, .drawer-kv-grid, .drawer-summary-card") ||
+          rendered.includes("…") ||
+          rendered.includes("..."))
+      ) {
+        el.setAttribute("data-ut-tip", rawStr);
+      } else {
+        el.removeAttribute("data-ut-tip");
+      }
     }
 
     function isNeutralDiffLine(line) {
@@ -1764,6 +1778,7 @@
           if (!block) {
             code.className = "cell-mono";
             code.textContent = src;
+            if (src && src !== "-") code.setAttribute("data-ut-tip", src);
           }
           row.append(sp, code);
           frag.appendChild(row);
@@ -1820,7 +1835,9 @@
             const dt = document.createElement("dt");
             dt.textContent = String(k);
             const dd = document.createElement("dd");
-            dd.textContent = v == null || v === "" ? "-" : String(v);
+            const valStr = v == null || v === "" ? "-" : String(v);
+            dd.textContent = valStr;
+            if (valStr !== "-") dd.setAttribute("data-ut-tip", valStr);
             cell.append(dt, dd);
             grid.appendChild(cell);
           });
@@ -1857,6 +1874,7 @@
           copyBtn.type = "button";
           copyBtn.id = "fdaiDrawerCopyLink";
           copyBtn.className = "cs-btn cs-btn-sm";
+          copyBtn.setAttribute("data-action-surface", "copy");
           copyBtn.textContent = "링크 복사";
           copyBtn.addEventListener("click", () => {
             copyItemDeepLink(getActivePanelId(), labDrawerItemId || Sel.get());
@@ -1870,6 +1888,7 @@
           jmp = document.createElement("a");
           jmp.id = "fdaiDrawerJump";
           jmp.className = "cs-btn cs-btn-sm cs-btn-accent";
+          jmp.setAttribute("data-action-surface", "navigate");
           foot.prepend(jmp);
         }
         const safeHref = safeNavHref(cfg.href);
@@ -1880,6 +1899,15 @@
         } else {
           jmp.hidden = true;
         }
+      }
+
+      const askBtn = document.getElementById("fdaiDrawerAskChat");
+      if (askBtn) {
+        const panelTitle = document.getElementById("activePanelTitle")?.textContent?.trim() || "실험실";
+        const factSummary = Array.isArray(cfg.primaryFacts)
+          ? cfg.primaryFacts.slice(0, 4).map(([k, v]) => `${k}: ${v}`).join(" · ")
+          : "";
+        askBtn.dataset.askPrompt = `[실험실 · ${panelTitle}] '${cfg.title || labDrawerItemId || "선택 항목"}'${cfg.meta ? ` (${cfg.meta})` : ""}${factSummary ? ` [관측 수치: ${factSummary}]` : ""} · ${cfg.summary || ""} 실측 원장 근거와 권장 조치를 분석해 줘. (운영 리소스 무영향 · 샌드박스 읽기 전용)`;
       }
 
       bd.hidden = false;
@@ -1910,17 +1938,9 @@
     }
     document.getElementById("fdaiDrawerClose")?.addEventListener("click", closeLabDrawerCleanup);
     document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", closeLabDrawerCleanup);
-    document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", (ev) => {
-      ev.stopImmediatePropagation();
-      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
-        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
-        return;
-      }
-      const title = document.getElementById("fdaiDrawerTitle")?.textContent || "실험실 항목";
-      const summary = document.getElementById("fdaiDrawerBody")?.textContent || "";
-      const prompt = `${title}에 대해 설명해 주세요.\n${summary}\n운영 리소스 무영향 · 샌드박스 전용. 변경 실행이 아닌 근거 설명만 요청합니다.`;
-      closeLabDrawerCleanup();
-      window.fdaiOpenChatWithPrompt(prompt);
+    document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", () => {
+      labDrawerItemId = null;
+      labDrawerTrigger = null;
     });
     document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (ev) => {
       if (ev.target === ev.currentTarget) closeLabDrawerCleanup();

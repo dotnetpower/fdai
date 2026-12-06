@@ -304,7 +304,7 @@
         }
         const fallbackPaths = {
           dashboard: "/overview/dashboard",
-          "dashboard-v2": "/overview/dashboard-v2",
+          "resources": "/overview/resources",
           "operating-outcomes": "/overview/operating-outcomes",
           "control-assurance": "/overview/control-assurance",
           verticals: "/overview/verticals",
@@ -370,6 +370,7 @@
       const liveHydratedPanels = new Set();
       const dismissedOverviewDeepLinks = new Set();
       let currentHydrationFromPulse = false;
+      let pendingJumpResource = null;
 
       function isOverviewChatActive() {
         if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
@@ -406,29 +407,59 @@
         if (liveMode && !fromHydration && !liveHydratedPanels.has(activePanel)) {
           return false;
         }
+        const jumpIntent = pendingJumpResource && (Date.now() - pendingJumpResource.ts < 15000)
+          ? pendingJumpResource
+          : null;
+        const explicitJump = activePanel === "resources" && (
+          Boolean(opts && opts.fromJump)
+          || Boolean(jumpIntent && (
+            !jumpIntent.id
+            || jumpIntent.id === targetId
+            || jumpIntent.id.toLowerCase() === targetId.toLowerCase()
+          ))
+        );
+        const keepPending = Boolean(opts && opts.keepPending);
         const dedupKey = `${activePanel}::${targetId}::${liveMode ? "live" : "sample"}`;
-        if (lastAppliedDeepLinkKey === dedupKey) return true;
+        if (!explicitJump && lastAppliedDeepLinkKey === dedupKey) return true;
 
-        const suppressOverlay = isOverviewChatActive()
+        if (explicitJump) {
+          dismissedOverviewDeepLinks.delete(`${activePanel}::${targetId}`);
+        }
+        const suppressOverlay = !explicitJump && (
+          isOverviewChatActive()
           || dismissedOverviewDeepLinks.has(`${activePanel}::${targetId}`)
           || (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
-            && window.fdaiIsDeepLinkInspectorSuppressed(activePanel, targetId));
+            && window.fdaiIsDeepLinkInspectorSuppressed(activePanel, targetId))
+        );
 
-        if (activePanel === "dashboard-v2") {
+        if (activePanel === "resources") {
           const list = activeResourceList();
           const lowTarget = targetId.toLowerCase();
-          const matched = list.find((r) =>
-            r.id === targetId
-            || r.name === targetId
-            || String(r.id || "").toLowerCase() === lowTarget
-            || String(r.name || "").toLowerCase() === lowTarget
-          );
+          const trimmedTarget = targetId.replace(/^\/+/, "").toLowerCase();
+          const lowJumpQ = jumpIntent && jumpIntent.query ? jumpIntent.query.toLowerCase() : "";
+          let matched = list.find((r) => {
+            const rid = String(r.id || "");
+            const rname = String(r.name || "");
+            return rid === targetId
+              || rname === targetId
+              || rid.toLowerCase() === lowTarget
+              || rname.toLowerCase() === lowTarget
+              || rid.replace(/^\/+/, "").toLowerCase() === trimmedTarget;
+          });
+          if (!matched && explicitJump && lowJumpQ) {
+            matched = list.find((r) => String(r.name || "").toLowerCase() === lowJumpQ)
+              || (list.length === 1 ? list[0] : null);
+          }
           if (!matched) {
+            if (fromHydration && explicitJump && !keepPending) pendingJumpResource = null;
             return false;
           }
           const grpKey = matched.sub || matched.rg || "default";
           resBandOpenState.set(grpKey, true);
           resBandLimitState.set(grpKey, Number.MAX_SAFE_INTEGER);
+          if (explicitJump && matched.id && matched.id !== targetId && typeof ovSetSelectedItem === "function") {
+            ovSetSelectedItem(matched.id, false);
+          }
           updateResourceInspector(matched, false);
           renderResourceViews();
           const bandEl = document.querySelector(`#ovResourceWorkbench details[data-res-band="${CSS.escape ? CSS.escape(grpKey) : grpKey}"]`);
@@ -436,14 +467,24 @@
           const el = Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select], #ovResourceWorkbench [data-res-row-id]"))
             .find((n) => (n.getAttribute("data-res-select") || n.getAttribute("data-res-row-id")) === matched.id);
           if (!suppressOverlay) {
-            if (el && window.fdaiV4Selection?.focusItemElement) {
-              window.fdaiV4Selection.focusItemElement(el);
+            if (el) {
+              if (window.fdaiV4Selection?.focusItemElement) {
+                window.fdaiV4Selection.focusItemElement(el);
+              } else if (typeof el.scrollIntoView === "function") {
+                el.scrollIntoView({ block: "nearest" });
+              }
             }
             if (typeof openResourceInspectorFloat === "function") {
-              openResourceInspectorFloat(el, { auto: true, source: "deeplink" });
+              openResourceInspectorFloat(
+                el,
+                explicitJump
+                  ? { userGesture: true, source: "jump-resource" }
+                  : { auto: true, source: "deeplink" }
+              );
             }
           }
-          lastAppliedDeepLinkKey = dedupKey;
+          if (explicitJump && !keepPending) pendingJumpResource = null;
+          lastAppliedDeepLinkKey = `${activePanel}::${matched.id || targetId}::${liveMode ? "live" : "sample"}`;
           return true;
         }
 
@@ -503,6 +544,8 @@
       function makeDrawerButton(label, opts) {
         const btn = createEl("button", "cs-btn cs-btn-sm", label || "상세");
         btn.type = "button";
+        btn.setAttribute("data-action-surface", "sidebar");
+        if (opts && opts.title) btn.setAttribute("aria-label", `${opts.title} ${label || "상세"}`);
         setDrawerAttrs(btn, Object.assign({ title: "상세 보기", hrefLabel: "관련 화면 열기 →" }, opts || {}));
         return btn;
       }
@@ -641,7 +684,8 @@
               hidden: "true",
             });
             ln.style.display = "none";
-            svgEl.appendChild(ln);
+            if (svgEl.firstChild) svgEl.insertBefore(ln, svgEl.firstChild);
+            else svgEl.appendChild(ln);
           }
           return ln;
         };
@@ -763,7 +807,7 @@
 
       function captureFullSampleSnapshot() {
         const dashSec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
-        const resSec = document.querySelector('.panel-view[data-panel-id="dashboard-v2"]');
+        const resSec = document.querySelector('.panel-view[data-panel-id="resources"]');
         const outSec = document.querySelector('.panel-view[data-panel-id="operating-outcomes"]');
         const ctrlSec = document.querySelector('.panel-view[data-panel-id="control-assurance"]');
         const vertSec = document.querySelector('.panel-view[data-panel-id="verticals"]');
@@ -805,6 +849,12 @@
           } : null,
           outcomes: outSec ? {
             evidenceMetaNodes: cloneChildNodes(document.getElementById("ovOutcomeEvidenceMeta")),
+            compareBadgeClass: document.getElementById("ovOutPeriodCompareBadge")?.className || "cs-badge tone-live",
+            compareBadgeNodes: cloneChildNodes(document.getElementById("ovOutPeriodCompareBadge")),
+            precLabel: document.getElementById("ovOutKpiPrecLabel")?.textContent || "3. 핵심 알림 정밀도",
+            precTag: document.getElementById("ovOutKpiPrecTag")?.textContent || "유효 대응률",
+            autoLabel: document.getElementById("ovOutKpiAutoLabel")?.textContent || "4. 자율 해결 (후속)",
+            authState: document.getElementById("ovOutKpiAuthState")?.textContent || "권한 부여 범위",
             kpiCards: ["ovOutKpiDetectCard", "ovOutKpiAlertCard", "ovOutKpiPrecCard", "ovOutKpiAutoCard"].map((id) => ({
               id,
               attrs: captureAttrs(document.getElementById(id), DRAWER_ATTR_KEYS),
@@ -979,8 +1029,8 @@
           });
         }
 
-        // 2. Resources (dashboard-v2)
-        const resSec = document.querySelector('.panel-view[data-panel-id="dashboard-v2"]');
+        // 2. Resources (resources)
+        const resSec = document.querySelector('.panel-view[data-panel-id="resources"]');
         if (resSec && SAMPLE_SNAPSHOT.resources) {
           const s = SAMPLE_SNAPSHOT.resources;
           s.statCounts.forEach(([k, val]) => {
@@ -994,7 +1044,7 @@
           updateResourceInspector(initResList[0] || RESOURCES[0]);
           renderResourceViews();
           updateResViewChrome();
-          applyDeepLinkSelection("dashboard-v2");
+          applyDeepLinkSelection("resources");
         }
 
         // 3. Operating outcomes
@@ -1002,6 +1052,13 @@
         if (outSec && SAMPLE_SNAPSHOT.outcomes) {
           const s = SAMPLE_SNAPSHOT.outcomes;
           restoreChildNodes(document.getElementById("ovOutcomeEvidenceMeta"), s.evidenceMetaNodes);
+          const cmpBdg = document.getElementById("ovOutPeriodCompareBadge");
+          if (cmpBdg) { cmpBdg.className = s.compareBadgeClass; restoreChildNodes(cmpBdg, s.compareBadgeNodes); }
+          const setSampleTxt = (id, txt) => { const el = document.getElementById(id); if (el && txt != null) el.textContent = txt; };
+          setSampleTxt("ovOutKpiPrecLabel", s.precLabel);
+          setSampleTxt("ovOutKpiPrecTag", s.precTag);
+          setSampleTxt("ovOutKpiAutoLabel", s.autoLabel);
+          setSampleTxt("ovOutKpiAuthState", s.authState);
           s.kpiCards.forEach((snap) => restoreAttrs(document.getElementById(snap.id), snap.attrs));
           restoreChildNodes(outSec.querySelector("aside .ov-inspector-card:nth-child(2)"), s.channelCardNodes);
           restoreChildNodes(outSec.querySelector("#ovOutcomeAutoTier .ov-compare-list"), s.compareListNodes);
@@ -1175,8 +1232,8 @@
             tr.appendChild(td);
             tbody.replaceChildren(tr);
           }
-        } else if (panelId === "dashboard-v2") {
-          const sec = document.querySelector('.panel-view[data-panel-id="dashboard-v2"]');
+        } else if (panelId === "resources") {
+          const sec = document.querySelector('.panel-view[data-panel-id="resources"]');
           if (!sec) return;
           liveResState.active = false;
           liveResState.items = [];
@@ -1409,7 +1466,7 @@
 
       const OVERVIEW_PANELS = [
         "dashboard",
-        "dashboard-v2",
+        "resources",
         "operating-outcomes",
         "control-assurance",
         "verticals",

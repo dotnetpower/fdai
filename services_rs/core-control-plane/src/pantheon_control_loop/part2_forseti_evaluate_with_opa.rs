@@ -1,0 +1,652 @@
+//! SRP submodule `part2_forseti_evaluate_with_opa` split from `pantheon_control_loop`.
+
+#[allow(unused_imports)]
+use super::*;
+
+
+pub(super) async fn forseti_evaluate_with_opa(
+    dsn: &str,
+    opa_bin_opt: Option<&Path>,
+    policies_dir: &Path,
+    filter_ids: Option<&BTreeSet<String>>,
+    now_iso: &str,
+) -> Result<ForsetiEvalReport, String> {
+    let opa_bin = opa_bin_opt.ok_or_else(|| String::from("opa_binary_unavailable_abstain"))?;
+    if !policies_dir.is_dir() {
+        return Err(String::from("policies_dir_missing_abstain"));
+    }
+
+    let started = Instant::now();
+    let pg_cfg = PgConnectionConfig::from_dsn(dsn).map_err(|e| format!("invalid dsn: {e}"))?;
+    let mut client = PgWireClient::connect(&pg_cfg)
+        .await
+        .map_err(|e| format!("pg connect failed: {e}"))?;
+
+    // 1. Load operator rule activation overrides (never mutates .rego policy files).
+    let mut disabled_overrides: BTreeSet<String> = BTreeSet::new();
+    let mut enabled_overrides: BTreeSet<String> = BTreeSet::new();
+    let act_sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(RULE_ACTIVATIONS_KV_KEY)
+    );
+    if let Ok(act_res) = client.simple_query(&act_sql).await {
+        if let Some(raw) = act_res
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.as_deref())
+        {
+            if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+                if let Some(map) = parsed.get("activations").and_then(Value::as_object) {
+                    for (rid, rec) in map {
+                        if let Some(en) = rec.get("enabled").and_then(Value::as_bool) {
+                            if en {
+                                enabled_overrides.insert(rid.clone());
+                            } else {
+                                disabled_overrides.insert(rid.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Load Rego-backed rules from `operator-projection:workflow:rule.list` (cached by heap version).
+    let raw_rego_rules = load_rego_rules_cached(&mut client).await?;
+
+    let mut rules_by_type: BTreeMap<String, Vec<RuleMeta>> = BTreeMap::new();
+    let mut active_rules_count = 0usize;
+    for row in raw_rego_rules.iter() {
+        let mandatory = matches!(
+            row.severity.to_ascii_lowercase().as_str(),
+            "critical" | "high" | "sev1" | "sev2" | "p0" | "p1"
+        );
+        let enabled = if mandatory {
+            true
+        } else if disabled_overrides.contains(&row.id) {
+            false
+        } else {
+            row.origin == "active" || enabled_overrides.contains(&row.id)
+        };
+        if enabled {
+            active_rules_count += 1;
+        }
+        rules_by_type
+            .entry(row.resource_type.clone())
+            .or_default()
+            .push(RuleMeta {
+                rule_id: row.id.clone(),
+                pkg_key: row.pkg_key.clone(),
+                severity: normalize_severity(&row.severity),
+                category: row.category.clone(),
+                title: row.title.clone(),
+                enabled,
+            });
+    }
+
+    // 3. Load live `ontology_resource` rows whose `type` has at least one active Rego rule.
+    // Push down incremental `filter_ids` via indexed `AND id IN (...)` to avoid scanning 2000 rows.
+    let res_sql = if let Some(fids) = filter_ids.filter(|s| !s.is_empty() && s.len() <= 500) {
+        let quoted_ids: Vec<String> = fids.iter().map(|id| pg_quote_literal(id)).collect();
+        format!(
+            "SELECT id, properties::text FROM ontology_resource \
+             WHERE object_type = 'Resource' AND id IN ({}) \
+             ORDER BY updated_at DESC LIMIT 2000",
+            quoted_ids.join(", ")
+        )
+    } else {
+        String::from(
+            "SELECT id, properties::text FROM ontology_resource \
+             WHERE object_type = 'Resource' \
+             ORDER BY updated_at DESC LIMIT 2000",
+        )
+    };
+    let res_rows = client
+        .simple_query(&res_sql)
+        .await
+        .map_err(|e| format!("load ontology_resource failed: {e}"))?;
+
+    let mut candidates: Vec<ProjectedRegoInput> = Vec::new();
+    for row in &res_rows.rows {
+        let id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
+        let raw_props = row.get(1).and_then(|v| v.as_deref()).unwrap_or("{}");
+        if id.is_empty() {
+            continue;
+        }
+        if let Some(fids) = filter_ids {
+            if !fids.contains(id) {
+                continue;
+            }
+        }
+        let Ok(envelope) = serde_json::from_str::<Value>(raw_props) else {
+            continue;
+        };
+        let Some(proj) = project_resource_for_rego(id, &envelope) else {
+            continue;
+        };
+        if rules_by_type
+            .get(&proj.resource_type)
+            .is_some_and(|rs| rs.iter().any(|r| r.enabled))
+        {
+            candidates.push(proj);
+        }
+    }
+
+    // 4. Evaluate ALL candidate resources in bounded chunks of 120 via real OPA (`opa eval`).
+    let mut opa_results: Vec<Value> = Vec::with_capacity(candidates.len());
+    for chunk in candidates.chunks(120) {
+        let mut res_chunk = run_opa_batch_eval(opa_bin, policies_dir, chunk).await?;
+        opa_results.append(&mut res_chunk);
+    }
+
+    // 5. Interpret OPA Policy-as-Code verdicts with Evidence-Governed Abstention.
+    let mut current_open: Vec<(RuleMeta, &ProjectedRegoInput, String)> = Vec::new();
+    let mut compliant_checks = 0usize;
+    let mut abstained_checks = 0usize;
+    let mut verdict_events: Vec<VerdictEvent> = Vec::new();
+
+    for (proj, eval_val) in candidates.iter().zip(opa_results.iter()) {
+        let Some(rules) = rules_by_type.get(&proj.resource_type) else {
+            continue;
+        };
+        let mut resource_violated = false;
+        let mut resource_compliant = 0usize;
+        for rule in rules {
+            if !rule.enabled {
+                continue;
+            }
+            if let Some(req_prop) = required_observed_prop_for_rule(&rule.rule_id) {
+                if !proj.observed_props.contains(req_prop) {
+                    abstained_checks += 1;
+                    continue;
+                }
+            }
+            let pkg_obj = eval_val
+                .get(&rule.pkg_key.0)
+                .and_then(|d| d.get(&rule.pkg_key.1));
+            let denied = pkg_obj
+                .and_then(|o| o.get("deny"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if denied {
+                resource_violated = true;
+                let reason = pkg_obj
+                    .and_then(|o| o.get("deny_reason"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("policy_violation")
+                    .to_string();
+                current_open.push((rule.clone(), proj, reason));
+            } else {
+                compliant_checks += 1;
+                resource_compliant += 1;
+            }
+        }
+        if !resource_violated && resource_compliant > 0 && filter_ids.is_some() {
+            verdict_events.push(VerdictEvent {
+                action_kind: String::from("control_loop.compliant"),
+                tier: String::from("t0"),
+                gate_route: String::from("compliant"),
+                rule_id: String::new(),
+                severity: String::from("low"),
+                resource_ref: proj.resource_ref.clone(),
+                resource_name: proj.resource_name.clone(),
+                resource_type: proj.resource_type.clone(),
+                reason: format!("opa_t0_compliant:{resource_compliant}_rules_passed"),
+                observation: format!(
+                    "{} ({}) 대상 T0 OPA/Rego {}개 규칙 준수 확인",
+                    proj.resource_name, proj.resource_type, resource_compliant
+                ),
+            });
+        }
+    }
+
+    current_open.sort_by(|a, b| {
+        severity_rank(&a.0.severity)
+            .cmp(&severity_rank(&b.0.severity))
+            .then_with(|| a.0.rule_id.cmp(&b.0.rule_id))
+            .then_with(|| a.1.resource_ref.cmp(&b.1.resource_ref))
+    });
+
+    // 6. Reconcile `ontology_finding` & emit `object.verdict` ONLY for transitions (new/resolved).
+    let existing_sql = "SELECT id::text, rule_id, resource_ref FROM ontology_finding \
+                        WHERE state = 'open' \
+                          AND details->>'evaluator' IN ('fdai.pantheon.forseti.t0_opa', 'fdai.delivery.rule_evaluator')";
+    let mut existing_open: BTreeMap<(String, String), String> = BTreeMap::new();
+    if let Ok(erows) = client.simple_query(existing_sql).await {
+        for r in &erows.rows {
+            let fid = r.first().and_then(|v| v.as_deref()).unwrap_or("").to_string();
+            let rid = r.get(1).and_then(|v| v.as_deref()).unwrap_or("").to_string();
+            let rref = r.get(2).and_then(|v| v.as_deref()).unwrap_or("").to_string();
+            if !fid.is_empty() && !rid.is_empty() && !rref.is_empty() {
+                existing_open.insert((rid, rref), fid);
+            }
+        }
+    }
+
+    let mut current_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut newly_opened = 0usize;
+    let mut newly_resolved = 0usize;
+
+    for (rule, proj, reason) in &current_open {
+        let pair = (rule.rule_id.clone(), proj.resource_ref.clone());
+        current_pairs.insert(pair.clone());
+        let observation = format!("{} - {} ({})", rule.title, proj.resource_name, reason);
+        if !existing_open.contains_key(&pair) {
+            newly_opened += 1;
+            let details = json!({
+                "evaluator": PANTHEON_EVALUATOR_IDENTITY,
+                "policy_engine": "opa-rego",
+                "reason": reason,
+                "observation": observation,
+                "resource_name": proj.resource_name,
+                "resource_type": proj.resource_type,
+                "category": rule.category,
+                "execution_authority": false,
+            });
+            let ins_sql = format!(
+                "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) \
+                 VALUES ({}, {}, {}, 'open', {}::jsonb, {}::timestamptz)",
+                pg_quote_literal(&rule.rule_id),
+                pg_quote_literal(&proj.resource_ref),
+                pg_quote_literal(&rule.severity),
+                pg_quote_literal(&details.to_string()),
+                pg_quote_literal(now_iso),
+            );
+            let _ = client.simple_query(&ins_sql).await;
+            verdict_events.push(VerdictEvent {
+                action_kind: String::from("control_loop.t0_evaluate"),
+                tier: String::from("t0"),
+                gate_route: String::from("hil"),
+                rule_id: rule.rule_id.clone(),
+                severity: rule.severity.clone(),
+                resource_ref: proj.resource_ref.clone(),
+                resource_name: proj.resource_name.clone(),
+                resource_type: proj.resource_type.clone(),
+                reason: reason.clone(),
+                observation,
+            });
+        }
+    }
+
+    // Resolve findings that are no longer violated (scoped to filter_ids when incremental).
+    for (pair, fid) in &existing_open {
+        if let Some(fids) = filter_ids {
+            if !fids.contains(&pair.1) {
+                continue;
+            }
+        }
+        if !current_pairs.contains(pair) {
+            newly_resolved += 1;
+            let upd_sql = format!(
+                "UPDATE ontology_finding SET state = 'resolved', resolved_at = {}::timestamptz WHERE id = {}::uuid",
+                pg_quote_literal(now_iso),
+                pg_quote_literal(fid),
+            );
+            let _ = client.simple_query(&upd_sql).await;
+            verdict_events.push(VerdictEvent {
+                action_kind: String::from("control_loop.compliant"),
+                tier: String::from("t0"),
+                gate_route: String::from("compliant"),
+                rule_id: pair.0.clone(),
+                severity: String::from("low"),
+                resource_ref: pair.1.clone(),
+                resource_name: pair.1.rsplit('/').next().unwrap_or(&pair.1).to_string(),
+                resource_type: String::from("resource"),
+                reason: format!("resolved:{}", pair.0),
+                observation: format!("규칙 '{}' 위반 해소 확인 (OPA/Rego T0 검증)", pair.0),
+            });
+        }
+    }
+
+    // If this was a full reconcile with existing open findings and zero transitions, emit up to
+    // 3 representative top-severity T0 OPA verdicts so Saga's live ledger reflects the active
+    // OPA evaluation pass (Saga deduplicates by resource_ref+verdict_sig so repeated cycles
+    // never duplicate rows).
+    if verdict_events.is_empty() && !current_open.is_empty() {
+        for (rule, proj, reason) in current_open.iter().take(3) {
+            verdict_events.push(VerdictEvent {
+                action_kind: String::from("control_loop.t0_evaluate"),
+                tier: String::from("t0"),
+                gate_route: String::from("hil"),
+                rule_id: rule.rule_id.clone(),
+                severity: rule.severity.clone(),
+                resource_ref: proj.resource_ref.clone(),
+                resource_name: proj.resource_name.clone(),
+                resource_type: proj.resource_type.clone(),
+                reason: reason.clone(),
+                observation: format!("{} - {} ({})", rule.title, proj.resource_name, reason),
+            });
+        }
+    }
+
+    // 7. Reconcile top bounded findings into `state_kv('runtime:analyzer-finding-current:rule:*')`
+    //    and update `observation-campaign:source:rules` health (full reconcile only for cleanup).
+    if filter_ids.is_none() {
+        let mut desired_kv: BTreeSet<String> = BTreeSet::new();
+        for (rule, proj, reason) in current_open.iter().take(MAX_STATE_KV_FINDINGS) {
+            let key_hash = &sha256_hex(format!("{}|{}", rule.rule_id, proj.resource_ref).as_bytes())[..16];
+            let kv_key = format!("runtime:analyzer-finding-current:rule:{key_hash}");
+            desired_kv.insert(kv_key.clone());
+            let finding_id = sha256_hex(format!("opa-t0|{}|{}", rule.rule_id, proj.resource_ref).as_bytes());
+            let obs_digest = format!(
+                "sha256:{}",
+                sha256_hex(format!("{}|{}|{}", rule.rule_id, proj.resource_ref, reason).as_bytes())
+            );
+            let kv_val = json!({
+                "schema_version": "1.0.0",
+                "finding_id": finding_id,
+                "assessed_by": "Forseti",
+                "rule_id": rule.rule_id,
+                "signal": rule.rule_id,
+                "severity": rule.severity,
+                "status": "active",
+                "current_state": "degraded",
+                "resource_kind": proj.resource_type,
+                "resource_ref": proj.resource_ref,
+                "observation": format!("{} - {} ({})", rule.title, proj.resource_name, reason),
+                "observation_key": format!("{}:{}", proj.resource_ref, rule.rule_id),
+                "observation_digest": obs_digest,
+                "evidence_state": "complete",
+                "evidence_complete": true,
+                "evidence_gaps": [],
+                "evidence_refs": [format!("ontology_resource:{}", proj.resource_ref)],
+                "cause_claim_supported": false,
+                "execution_authority": false,
+                "publication": "published",
+                "recovery_closed": false,
+                "revision": 1,
+                "first_seen_at": now_iso,
+                "occurred_at": now_iso,
+                "recorded_at": now_iso,
+                "notification_changed_at": now_iso,
+                "notification_reason": "opened",
+                "notification_version": 1,
+                "source": PANTHEON_EVALUATOR_IDENTITY,
+            });
+            let _ = upsert_state_kv(&mut client, &kv_key, &kv_val).await;
+        }
+        if let Ok(existing_kv) = client
+            .simple_query(
+                "SELECT key FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:rule:%' LIMIT 200",
+            )
+            .await
+        {
+            for row in &existing_kv.rows {
+                if let Some(k) = row.first().and_then(|v| v.as_deref()) {
+                    if !desired_kv.contains(k) {
+                        let del_sql = format!("DELETE FROM state_kv WHERE key = {}", pg_quote_literal(k));
+                        let _ = client.simple_query(&del_sql).await;
+                    }
+                }
+            }
+        }
+    }
+
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let health_val = json!({
+        "source_id": "rules",
+        "domain": "rules",
+        "status": "healthy",
+        "coverage": "ready",
+        "freshness": "fresh",
+        "owner_agent": "Forseti",
+        "policy_engine": "opa-rego",
+        "duration_ms": duration_ms,
+        "active_rules_loaded": active_rules_count,
+        "resources_scanned": candidates.len(),
+        "open_findings": current_open.len(),
+        "compliant_checks": compliant_checks,
+        "abstained_checks": abstained_checks,
+        "reason_codes": [],
+        "observed_at": now_iso,
+    });
+    let _ = upsert_state_kv(&mut client, "observation-campaign:source:rules", &health_val).await;
+    let _ = client.terminate().await;
+
+    Ok(ForsetiEvalReport {
+        resources_evaluated: candidates.len(),
+        open_findings: current_open.len(),
+        newly_opened,
+        newly_resolved,
+        compliant_checks,
+        abstained_checks,
+        verdict_events,
+    })
+}
+
+/// Saga single-writer append-only `audit_log` writer preserving cryptographic hash chain integrity.
+pub(super) async fn saga_append_audit_entry(dsn: &str, env: &PantheonEnvelope) -> Result<(i64, String), String> {
+    let pg_cfg = PgConnectionConfig::from_dsn(dsn).map_err(|e| format!("invalid dsn: {e}"))?;
+    let mut client = PgWireClient::connect(&pg_cfg)
+        .await
+        .map_err(|e| format!("pg connect failed: {e}"))?;
+
+    let action_kind = env
+        .payload
+        .get("action_kind")
+        .and_then(Value::as_str)
+        .unwrap_or("control_loop.t0_evaluate");
+    let actor = env
+        .payload
+        .get("actor")
+        .and_then(Value::as_str)
+        .unwrap_or("fdai.pantheon.forseti");
+    let mode = "shadow";
+    let mut entry = env.payload.clone();
+    if let Some(obj) = entry.as_object_mut() {
+        obj.insert(String::from("event_id"), Value::String(env.event_id.clone()));
+        obj.insert(
+            String::from("correlation_id"),
+            Value::String(env.correlation_id.clone()),
+        );
+        obj.insert(
+            String::from("idempotency_key"),
+            Value::String(env.idempotency_key.clone()),
+        );
+        obj.insert(String::from("action_kind"), Value::String(action_kind.to_string()));
+        obj.insert(String::from("actor"), Value::String(actor.to_string()));
+        obj.insert(String::from("mode"), Value::String(String::from(mode)));
+        obj.insert(String::from("recorded_at"), Value::String(env.emitted_at.clone()));
+        obj.insert(String::from("audit_writer"), Value::String(String::from("Saga")));
+    }
+    let entry_json = serde_json::to_string(&entry).map_err(|e| format!("entry json: {e}"))?;
+
+    client.simple_query("BEGIN").await.map_err(|e| e.to_string())?;
+    let tx_res: Result<(i64, String), String> = async {
+        client
+            .simple_query(&format!(
+                "SELECT pg_advisory_xact_lock({SAGA_AUDIT_ADVISORY_LOCK_KEY})"
+            ))
+            .await
+            .map_err(|e| format!("advisory lock failed: {e}"))?;
+
+        let prev_res = client
+            .simple_query("SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1")
+            .await
+            .map_err(|e| format!("read head hash failed: {e}"))?;
+        let previous_hash = prev_res
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.as_deref())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("0000000000000000000000000000000000000000000000000000000000000000")
+            .to_string();
+
+        let hash_preimage = format!(
+            "{previous_hash}|{}|{}|{actor}|{action_kind}|{mode}|{entry_json}",
+            env.event_id, env.correlation_id
+        );
+        let entry_hash = sha256_hex(hash_preimage.as_bytes());
+
+        let ins_sql = format!(
+            "INSERT INTO audit_log \
+             (event_id, correlation_id, actor, action_kind, mode, entry, previous_hash, entry_hash, created_at) \
+             VALUES ({}::uuid, {}, {}, {}, {}, {}::jsonb, {}, {}, NOW()) \
+             RETURNING seq",
+            pg_quote_literal(&env.event_id),
+            pg_quote_literal(&env.correlation_id),
+            pg_quote_literal(actor),
+            pg_quote_literal(action_kind),
+            pg_quote_literal(mode),
+            pg_quote_literal(&entry_json),
+            pg_quote_literal(&previous_hash),
+            pg_quote_literal(&entry_hash),
+        );
+        let ins_res = client
+            .simple_query(&ins_sql)
+            .await
+            .map_err(|e| format!("audit_log insert failed: {e}"))?;
+        let seq = ins_res
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.as_deref())
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        Ok((seq, entry_hash))
+    }
+    .await;
+
+    match tx_res {
+        Ok(pair) => {
+            client.simple_query("COMMIT").await.map_err(|e| e.to_string())?;
+            let _ = client.terminate().await;
+            Ok(pair)
+        }
+        Err(err) => {
+            let _ = client.simple_query("ROLLBACK").await;
+            let _ = client.terminate().await;
+            Err(err)
+        }
+    }
+}
+
+pub(super) async fn upsert_state_kv(client: &mut PgWireClient, key: &str, value: &Value) -> Result<(), String> {
+    let key_lit = pg_quote_literal(key);
+    let val_lit = pg_quote_literal(&value.to_string());
+    client
+        .simple_query(&format!(
+            "INSERT INTO state_kv (key, value, updated_at) VALUES ({key_lit}, {val_lit}::jsonb, NOW()) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+        ))
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("state_kv upsert failed: {e}"))
+}
+
+pub(super) fn normalize_severity(sev: &str) -> String {
+    match sev.trim().to_ascii_lowercase().as_str() {
+        "critical" | "sev1" | "p0" => String::from("critical"),
+        "high" | "sev2" | "p1" => String::from("high"),
+        "low" | "info" | "sev4" | "p3" => String::from("low"),
+        _ => String::from("medium"),
+    }
+}
+
+pub(super) fn severity_rank(sev: &str) -> u8 {
+    match sev {
+        "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        _ => 3,
+    }
+}
+
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+    let d = digest(&SHA256, bytes);
+    let mut out = String::with_capacity(64);
+    for b in d.as_ref() {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+pub(super) fn deterministic_uuid_v4(seed: &str) -> String {
+    let h = sha256_hex(seed.as_bytes());
+    format!(
+        "{}-{}-4{}-a{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[13..16],
+        &h[17..20],
+        &h[20..32]
+    )
+}
+
+pub(super) fn current_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Evaluate Forseti's T0/T1 verdict through the Zero-I/O HOT subtractive risk gate.
+/// Strictly subtractive: may only downgrade `auto -> hil -> abstain`, never upgrades or grants authority.
+#[must_use]
+pub fn evaluate_forseti_verdict_hot(
+    rule_id: &str,
+    resource_ref: &str,
+    base_gate_route: &str,
+    observed_fields: usize,
+    domain_brier_ema: f64,
+    h2_seq: u64,
+) -> (
+    String,
+    fdai_domain_core::higher_order_monitor::HotBindingContract,
+    fdai_domain_core::higher_order_monitor::HotRiskGateAdjustmentContract,
+) {
+    use fdai_domain_core::higher_order_monitor::{
+        apply_hot_subtractive_risk_gate, bind_higher_order_thought, compute_recurrent_convergence,
+        evaluate_pre_reasoning_meta, DEFAULT_IGNITION_THRESHOLD,
+    };
+    use fdai_domain_core::GateVerdict;
+
+    let base_verdict = match base_gate_route.trim().to_ascii_lowercase().as_str() {
+        "auto" | "allow" | "auto_approve" => GateVerdict::Auto,
+        "deny" | "block" => GateVerdict::Deny,
+        "abstain" | "unmeasured" => GateVerdict::Abstain,
+        _ => GateVerdict::Hil,
+    };
+    let s1_id = format!("s1-forseti-{}-{}", rule_id.trim(), h2_seq);
+    let pre = evaluate_pre_reasoning_meta(
+        &s1_id,
+        usize::from(!resource_ref.trim().is_empty()),
+        1,
+        observed_fields.min(4),
+        2,
+        domain_brier_ema,
+        1,
+    );
+    let claimed_conf = if observed_fields >= 2 { 0.85 } else { 0.70 };
+    let verify_rate = if observed_fields >= 2 { 0.95 } else { 0.45 };
+    let conv = compute_recurrent_convergence(
+        usize::from(pre.recommended_sweeps),
+        claimed_conf,
+        Some(verify_rate),
+        usize::from(pre.tot_active),
+        false,
+    );
+    let binding = bind_higher_order_thought(
+        &pre,
+        claimed_conf,
+        conv,
+        DEFAULT_IGNITION_THRESHOLD,
+        domain_brier_ema,
+        h2_seq,
+    );
+    let (adjusted, adj_contract) =
+        apply_hot_subtractive_risk_gate(base_verdict, claimed_conf, &binding, domain_brier_ema, false);
+    let route_out = if adj_contract.downgraded {
+        match adjusted {
+            GateVerdict::Auto => String::from("auto"),
+            GateVerdict::Hil => String::from("hil"),
+            GateVerdict::Abstain => String::from("abstain"),
+            GateVerdict::Deny => String::from("deny"),
+        }
+    } else {
+        base_gate_route.to_string()
+    };
+    (route_out, binding, adj_contract)
+}

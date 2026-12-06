@@ -176,6 +176,7 @@
               bT1.type = "button";
               bT1.className = "cs-btn cs-btn-sm";
               bT1.setAttribute("data-model-bind-t1", depStr);
+              bT1.setAttribute("data-action-risk", "write");
               bT1.textContent = "T1 적용";
               actTools.appendChild(bT1);
             } else if (cap.tier === "T2") {
@@ -184,11 +185,13 @@
               bP.type = "button";
               bP.className = "cs-btn cs-btn-sm";
               bP.setAttribute("data-model-bind-t2p", spec);
+              bP.setAttribute("data-action-risk", "write");
               bP.textContent = "T2 주";
               const bS = document.createElement("button");
               bS.type = "button";
               bS.className = "cs-btn cs-btn-sm";
               bS.setAttribute("data-model-bind-t2s", spec);
+              bS.setAttribute("data-action-risk", "write");
               bS.textContent = "T2 검증";
               actTools.append(bP, bS);
             }
@@ -197,6 +200,8 @@
               bDel.type = "button";
               bDel.className = "cs-btn cs-btn-sm";
               bDel.setAttribute("data-model-del", String(cap.deployment_id));
+              bDel.setAttribute("data-action-surface", "modal");
+              bDel.setAttribute("data-action-risk", "write");
               bDel.textContent = "삭제";
               actTools.appendChild(bDel);
             }
@@ -221,11 +226,11 @@
                 ? ` 최근 누적 ${u.calls}회 호출되었으며 총 비용은 $${u.total_cost_usd}입니다.`
                 : " 아직 기록된 호출 이력이 없습니다."),
               facts: [
-                ["공급자 · 계층", `${cap.publisher || "미측정"} · ${tierKo}`],
-                ["할당량 (SKU)", `${cap.sku || "-"} · ${tpmTxt}`],
+                ["공급자 · 계층", `${cap.publisher || "공급자 확인 대기"} · ${tierKo}`],
+                ["할당량 (SKU)", `${cap.sku || "기본 할당"} · ${tpmTxt}`],
                 ["실측 호출 · 비용", usageTxt],
                 ["선택 방식", cap.selection_mode === "pinned" ? "고정 바인딩" : String(cap.selection_mode || "자동")],
-                ["최근 사용 시각", u?.last_used ? slHumanize.ts(u.last_used) : "기록 없음"]
+                ["최근 사용 시각", u?.last_used ? slHumanize.ts(u.last_used) : "호출 이력 대기 중 (실측 0회)"]
               ],
               techFacts: [
                 ["원본 기능 키", capKey],
@@ -449,7 +454,7 @@
             tr.append(tdActor, tdRole, tdEv, tdSt);
             frag.appendChild(tr);
 
-            const lastSeenKo = a.last_seen ? slHumanize.ts(a.last_seen) : "미수집";
+            const lastSeenKo = a.last_seen ? slHumanize.ts(a.last_seen) : "활동 시각 기록 대기 중";
             slItemRegistry.set(itemId, {
               itemId,
               title: actorKo,
@@ -535,10 +540,10 @@
             badgeTone: tone,
             body: `${ag} 에이전트의 주 담당·예비 담당·에스컬레이션 경로입니다. 담당자 배정은 책임·알림 라우팅이며 인프라 실행 권한을 부여하지 않습니다.`,
             facts: [
-              ["주 담당 (Primary)", fmtDutyCell(st.primary)],
-              ["예비 담당 (Backup)", fmtDutyCell(st.backup)],
-              ["에스컬레이션", fmtDutyCell(st.escalation)],
-              ["커버리지 상태", lbl]
+              ["주 담당 (Primary)", st.primary?.assignee_id ? fmtDutyCell(st.primary) : "미배정 (상단 배정 폼에서 지정 가능)"],
+              ["예비 담당 (Backup)", st.backup?.assignee_id ? fmtDutyCell(st.backup) : "미배정 (예비 담당 추가 권장)"],
+              ["에스컬레이션", st.escalation?.assignee_id ? fmtDutyCell(st.escalation) : "미배정 (기본 Owner 에스컬레이션 적용)"],
+              ["커버리지 상태", cov === "unassigned" ? "미배정 · 담당자 지정 대기" : lbl]
             ],
             techFacts: [
               ["에이전트 키", ag],
@@ -644,6 +649,7 @@
               rejBtn.className = "cs-btn cs-btn-sm";
               rejBtn.setAttribute("data-iam-decide", "reject");
               rejBtn.setAttribute("data-iam-id", reqId);
+              rejBtn.setAttribute("data-action-risk", "write");
               rejBtn.disabled = true;
               rejBtn.textContent = "반려";
               const appBtn = document.createElement("button");
@@ -651,6 +657,7 @@
               appBtn.className = "cs-btn cs-btn-sm cs-btn-accent";
               appBtn.setAttribute("data-iam-decide", "approve");
               appBtn.setAttribute("data-iam-id", reqId);
+              appBtn.setAttribute("data-action-risk", "write");
               appBtn.disabled = true;
               appBtn.textContent = "승인 제안";
               tools.append(rejBtn, appBtn);
@@ -769,9 +776,21 @@
         ? res.data.channels_boundary.a2_a4_notifications
         : [];
       const whProbeBox = document.getElementById("slWebhookProbeBox");
+      if (res.data.slack_oauth && typeof window.__fdaiRenderSlackOauthState === "function") {
+        window.__fdaiRenderSlackOauthState(res.data.slack_oauth);
+      }
+      if (res.data.a1_bidirectional && typeof window.__fdaiRenderA1BidirectionalState === "function") {
+        window.__fdaiRenderA1BidirectionalState(res.data.a1_bidirectional);
+      }
+      if (typeof window.__fdaiSyncWebhookQuickConnectBanner === "function") {
+        window.__fdaiSyncWebhookQuickConnectBanner(webhooks.length);
+      }
       if (whList) {
         if (webhooks.length > 0) {
-          if (whProbeBox) whProbeBox.hidden = true;
+          if (whProbeBox) {
+            whProbeBox.hidden = false;
+            whProbeBox.open = false;
+          }
           const frag = document.createDocumentFragment();
           webhooks.forEach((wh, idx) => {
             const whId = String(wh.id || `webhook-${idx + 1}`);
@@ -791,6 +810,17 @@
             code.setAttribute("data-masked", maskedUrl);
             code.textContent = maskedUrl;
             left.appendChild(strong);
+            if (wh.env_var_name) {
+              const metaSub = document.createElement("div");
+              metaSub.className = "wb-item-sub";
+              const srcLabel = wh.source === "env"
+                ? "환경변수 자동 감지"
+                : (wh.source === "local_fdai_env"
+                  ? "로컬 .fdai 구성 자동 감지"
+                  : (wh.source === "slack_oauth" ? "Slack OAuth 연결됨" : "마스킹 메타데이터 등록"));
+              metaSub.textContent = `${srcLabel} · 바인딩 키: ${String(wh.env_var_name)}`;
+              left.appendChild(metaSub);
+            }
             left.appendChild(code);
 
             const tools = document.createElement("div");
@@ -800,8 +830,18 @@
             testBtn.className = "cs-btn cs-btn-sm";
             testBtn.setAttribute("data-sl-webhook-test", whId);
             testBtn.setAttribute("data-sl-url-target", codeId);
+            testBtn.setAttribute("data-action-surface", "none");
             testBtn.textContent = "경계 점검";
             tools.appendChild(testBtn);
+            if (wh.source === "console_masked_registry" || wh.source === "slack_oauth") {
+              const delBtn = document.createElement("button");
+              delBtn.type = "button";
+              delBtn.className = "cs-btn cs-btn-sm";
+              delBtn.setAttribute("data-sl-webhook-delete", whId);
+              delBtn.setAttribute("data-action-risk", "write");
+              delBtn.textContent = "연결 해제";
+              tools.appendChild(delBtn);
+            }
             row.appendChild(left);
             row.appendChild(tools);
             frag.appendChild(row);
@@ -814,10 +854,13 @@
               body: "단방향 운영 경보 및 요약 알림만 발송하는 웹훅 채널입니다. A1 승인 권한을 부여하지 않으며 비밀 URL은 항상 마스킹됩니다.",
               facts: [
                 ["신뢰 경계", "A2/A4 단방향 알림 전용"],
+                ["등록 출처", wh.source === "env" ? "환경변수 자동 감지" : (wh.source === "local_fdai_env" ? "로컬 .fdai 구성 자동 감지" : (wh.source === "slack_oauth" ? "테넌트 Slack OAuth" : "콘솔 마스킹 등록"))],
+                ["바인딩 환경변수", String(wh.env_var_name || "FDAI_SLACK_OPS_WEBHOOK_URL")],
                 ["시크릿 보호", "URL 마스킹 · 콘솔 미노출"]
               ],
               techFacts: [
                 ["웹훅 식별자", whId],
+                ["공급자", String(wh.provider || "webhook")],
                 ["경계 코드", String(wh.boundary || "notification_only")],
                 ["마스킹 URL", maskedUrl]
               ]
@@ -825,11 +868,14 @@
           });
           whList.replaceChildren(frag);
         } else {
-          if (whProbeBox) whProbeBox.hidden = false;
+          if (whProbeBox) {
+            whProbeBox.hidden = false;
+            whProbeBox.open = true;
+          }
           whList.replaceChildren(
             createEmptyNoticeBox(
               "구성된 A2/A4 알림 웹훅 채널 없음",
-              "PostgreSQL에 등록된 Teams/Slack 웹훅 채널이 없습니다 (미연결 · 예제 URL을 표시하지 않습니다)."
+              "상단의 [1. Slack 앱 1-Click 생성 (Manifest)] → [2. Slack으로 연결 (OAuth)] 또는 아래 웹훅 즉시 등록으로 첫 알림 채널을 연결하세요."
             )
           );
         }
@@ -1119,11 +1165,14 @@
             extBtn.type = "button";
             extBtn.className = "cs-btn cs-btn-sm";
             extBtn.setAttribute("data-mem-extend", "");
+            extBtn.setAttribute("data-action-risk", "write");
             extBtn.textContent = "+14일 연장";
             const delAsk = document.createElement("button");
             delAsk.type = "button";
             delAsk.className = "cs-btn cs-btn-sm";
             delAsk.setAttribute("data-mem-del-ask", "");
+            delAsk.setAttribute("data-action-surface", "modal");
+            delAsk.setAttribute("data-action-risk", "write");
             delAsk.textContent = "삭제";
             const conf = document.createElement("span");
             conf.className = "sl-inline-confirm";
@@ -1133,11 +1182,13 @@
             yesBtn.type = "button";
             yesBtn.className = "cs-btn cs-btn-sm cs-btn-accent";
             yesBtn.setAttribute("data-mem-del-yes", "");
+            yesBtn.setAttribute("data-action-risk", "write");
             yesBtn.textContent = "삭제 확인";
             const noBtn = document.createElement("button");
             noBtn.type = "button";
             noBtn.className = "cs-btn cs-btn-sm";
             noBtn.setAttribute("data-mem-del-no", "");
+            noBtn.setAttribute("data-action-surface", "none");
             noBtn.textContent = "취소";
             conf.appendChild(yesBtn);
             conf.appendChild(noBtn);
@@ -1160,7 +1211,7 @@
                 ["적용 범위", scopeKo],
                 ["만료 기한", expiryLabel],
                 ["생성 시각", slHumanize.ts(it.created_at)],
-                ["실행 권한", "없음 (참조 전용)"]
+                ["실행 권한", "참조 전용 (실행·승인 권한 미부여)"]
               ],
               techFacts: [
                 ["메모 식별자", memId],

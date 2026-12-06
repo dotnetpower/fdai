@@ -52,7 +52,7 @@
             case "dashboard":
               applyLiveDashboard(data);
               break;
-            case "dashboard-v2":
+            case "resources":
               applyLiveResources(data);
               break;
             case "operating-outcomes":
@@ -269,8 +269,8 @@
           const errHeadline = isTimeout
             ? "실시간 운영 기록 조회 시간이 초과되었습니다 (12초)"
             : isServerErr
-              ? `운영 API 일시 오류 (HTTP ${res.status})`
-              : "상위 API 또는 DB 연결을 확인할 수 없습니다";
+              ? `운영 서비스 응답 일시 오류 (${res.status})`
+              : "운영 데이터 저장소 연결을 확인할 수 없습니다";
           const errDesc = isTimeout
             ? "응답 지연으로 요청을 안전하게 중단했습니다. 예제나 0으로 대체하지 않고 미측정 상태로 유지합니다."
             : "연결이 복구될 때까지 미측정 상태를 정직하게 표시합니다. [다시 시도]하거나 모의(Sample) 모드로 화면을 먼저 둘러볼 수 있습니다.";
@@ -326,7 +326,7 @@
           tsSpan.setAttribute("data-ov-ts-prefix", prefix);
           tsSpan.textContent = `${prefix}${fmtNow}`;
         };
-        if (panelId === "dashboard-v2") stampPanelTs("ovResViewBadge", "· ");
+        if (panelId === "resources") stampPanelTs("ovResViewBadge", "· ");
         else if (panelId === "control-assurance") stampPanelTs("ovCtrlGuardMeta", "· 평가 ");
         else if (panelId === "cost-governance") stampPanelTs("ovCostSourceMeta", " · 집계 ");
         else if (panelId === "llm-cost") stampPanelTs("ovLlmWindowText", " · 집계 ");
@@ -511,7 +511,7 @@
           }
           const firstRow = sec.querySelector("#tbl-dashboard tbody tr:not(.empty-row)");
           if (firstRow && isDataChange) ovShimmer.bg(firstRow, 1100);
-        } else if (activeId === "dashboard-v2") {
+        } else if (activeId === "resources") {
           ovShimmer.border(document.getElementById("ovResStatStrip"), 1100);
           ovShimmer.pulse(document.getElementById("ovResViewBadge"), 1050);
           ovShimmer.border(document.getElementById("ovResInspector"), 1100);
@@ -1005,7 +1005,7 @@
               return;
             }
           }
-          if (activePanel === "dashboard-v2" && (resState.query || liveResState.offset > 0)) {
+          if (activePanel === "resources" && (resState.query || liveResState.offset > 0)) {
             return;
           }
           lastAutoRefreshAt = now;
@@ -1206,8 +1206,10 @@
         const grid = createEl("div", "ov-dr-stat-grid");
         stats.forEach(([label, val]) => {
           const box = createEl("div", "ov-dr-stat");
-          const valEl = createEl("strong", "ov-dr-stat-val", val || "-");
+          const valText = val || "-";
+          const valEl = createEl("strong", "ov-dr-stat-val", valText);
           valEl.title = val || "";
+          if (val) valEl.setAttribute("data-ut-tip", String(val));
           box.append(createEl("span", "ov-dr-stat-label", label), valEl);
           grid.appendChild(box);
         });
@@ -1226,12 +1228,15 @@
           left.appendChild(ico);
         }
         const copy = createEl("div", "ov-dr-item-copy");
-        const ttl = createEl("span", "ov-dr-item-title", opts.title || "항목");
+        const ttlText = opts.title || "항목";
+        const ttl = createEl("span", "ov-dr-item-title", ttlText);
         ttl.title = opts.title || "";
+        if (opts.title) ttl.setAttribute("data-ut-tip", String(opts.title));
         copy.appendChild(ttl);
         if (opts.sub) {
           const sub = createEl("span", "ov-dr-item-sub", opts.sub);
           sub.title = opts.sub;
+          sub.setAttribute("data-ut-tip", String(opts.sub));
           copy.appendChild(sub);
         }
         left.appendChild(copy);
@@ -1329,13 +1334,13 @@
         const node = createEl(act.onClick ? "button" : "a", className);
         if (act.onClick) {
           node.type = "button";
+          node.setAttribute("data-action-surface", "none");
           node.addEventListener("click", act.onClick);
         } else {
           node.href = act.href;
+          node.setAttribute("data-action-surface", "navigate");
         }
-        const arrow = createEl("span", "ov-dr-action-arrow", "→");
-        arrow.setAttribute("aria-hidden", "true");
-        node.append(createEl("span", "ov-dr-action-label", act.label), arrow);
+        node.append(createEl("span", "ov-dr-action-label", act.label));
         return node;
       }
 

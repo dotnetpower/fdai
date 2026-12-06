@@ -1,0 +1,811 @@
+//! SRP submodule `part2_existing_row_fingerprint` split from `azure_inventory_observer`.
+
+#[allow(unused_imports)]
+use super::*;
+
+
+pub(super) fn existing_row_fingerprint(row_props: &Value) -> String {
+    let name = row_props.get("name").and_then(Value::as_str).unwrap_or("");
+    let ntype = row_props.get("type").and_then(Value::as_str).unwrap_or("");
+    let location = row_props
+        .get("location")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let inner = row_props.get("properties").unwrap_or(&Value::Null);
+    let rg_lower = inner
+        .get("resource_group")
+        .or_else(|| inner.get("resourceGroup"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let state = inner
+        .get("state")
+        .or_else(|| inner.get("status"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            inner
+                .pointer("/properties/provisioningState")
+                .and_then(Value::as_str)
+        });
+    let prov = inner
+        .pointer("/properties/provisioningState")
+        .and_then(Value::as_str);
+    let tags = inner.get("tags").filter(|v| v.is_object());
+    compute_resource_fingerprint(name, ntype, &location, &rg_lower, state, tags, prov)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CompletenessFlags {
+    pub(super) resource_groups: bool,
+    pub(super) subscriptions: bool,
+    pub(super) resources: bool,
+    pub(super) subnets: bool,
+    pub(super) role_assignments: bool,
+    /// When true (ARM fast lane), never overwrite existing non-RG rows whose detailed
+    /// properties came from ARG; still insert new rows, update RGs, and tombstone deletions.
+    pub(super) preserve_existing_resource_properties: bool,
+    /// When true (ARG deep lane), skip tombstoning rows updated within the last 5 minutes
+    /// so eventual ARG indexing lag never flickers rows just inserted by ARM fast lane.
+    pub(super) skip_recent_tombstones: bool,
+}
+
+impl AzureInventoryObserverState {
+    pub(super) async fn execute_arm_fast_cycle(
+        &self,
+        token: &str,
+        seed: &TelemetrySeed,
+    ) -> Result<SyncCycleReport, String> {
+        let arm_base =
+            validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
+        let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
+        if subscriptions.is_empty() {
+            return Err(String::from(
+                "no enabled Azure subscriptions discovered for current identity",
+            ));
+        }
+
+        let mut all_rows: Vec<Value> = Vec::new();
+        let mut rgs_complete = true;
+        let mut res_complete = true;
+
+        for sub_id in &subscriptions {
+            let rg_url = format!(
+                "{arm_base}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
+            );
+            let rg_res =
+                list_arm_paginated(&rg_url, token, self.config.allow_loopback_test).await?;
+            rgs_complete &= rg_res.complete;
+            all_rows.extend(rg_res.rows);
+
+            let res_url =
+                format!("{arm_base}/subscriptions/{sub_id}/resources?api-version=2021-04-01");
+            match list_arm_paginated(&res_url, token, self.config.allow_loopback_test).await {
+                Ok(r) => {
+                    res_complete &= r.complete;
+                    all_rows.extend(r.rows);
+                }
+                Err(_) => {
+                    res_complete = false;
+                }
+            }
+        }
+
+        persist_observed_rows(
+            &self.config,
+            SyncLane::ArmFast,
+            &subscriptions,
+            &all_rows,
+            CompletenessFlags {
+                resource_groups: rgs_complete,
+                subscriptions: false,
+                resources: res_complete,
+                subnets: false,
+                role_assignments: false,
+                preserve_existing_resource_properties: true,
+                skip_recent_tombstones: false,
+            },
+            seed,
+        )
+        .await
+    }
+
+    pub(super) async fn execute_arg_deep_cycle(
+        &self,
+        token: &str,
+        seed: &TelemetrySeed,
+    ) -> Result<SyncCycleReport, String> {
+        let arm_base =
+            validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
+        let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
+        if subscriptions.is_empty() {
+            return Err(String::from(
+                "no enabled Azure subscriptions discovered for current identity",
+            ));
+        }
+
+        let containers =
+            query_arg_paginated(&arm_base, token, &subscriptions, RESOURCE_CONTAINERS_KQL).await?;
+        let resources =
+            query_arg_paginated(&arm_base, token, &subscriptions, RESOURCES_KQL).await?;
+        let role_assignments = match query_arg_paginated(
+            &arm_base,
+            token,
+            &subscriptions,
+            AUTHORIZATION_RESOURCES_KQL,
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(_) => ArgQueryPageResult {
+                rows: Vec::new(),
+                complete: false,
+            },
+        };
+
+        let mut all_rows =
+            Vec::with_capacity(containers.rows.len() + resources.rows.len() + role_assignments.rows.len());
+        all_rows.extend(containers.rows);
+        all_rows.extend(resources.rows);
+        all_rows.extend(role_assignments.rows);
+
+        persist_observed_rows(
+            &self.config,
+            SyncLane::ArgDeep,
+            &subscriptions,
+            &all_rows,
+            CompletenessFlags {
+                resource_groups: containers.complete,
+                subscriptions: containers.complete,
+                resources: resources.complete,
+                subnets: resources.complete,
+                role_assignments: role_assignments.complete,
+                preserve_existing_resource_properties: false,
+                skip_recent_tombstones: true,
+            },
+            seed,
+        )
+        .await
+    }
+}
+
+pub(super) async fn persist_observed_rows(
+    config: &ObserverConfig,
+    lane: SyncLane,
+    subscriptions: &[String],
+    rows: &[Value],
+    flags: CompletenessFlags,
+    seed: &TelemetrySeed,
+) -> Result<SyncCycleReport, String> {
+    let dsn = config
+        .database_url
+        .as_deref()
+        .ok_or_else(|| String::from("FDAI_DATABASE_URL is not configured"))?;
+    let pg_cfg = PgConnectionConfig::from_dsn(dsn)?;
+
+    let mut projected_by_id: BTreeMap<String, ProjectedResource> = BTreeMap::new();
+    let mut links_set: BTreeMap<(String, String, String), ProjectedLink> = BTreeMap::new();
+    let mut rg_count = 0_usize;
+    let mut role_count = 0_usize;
+
+    for row in rows {
+        let (recs, links) = project_arg_row(row);
+        for rec in recs {
+            if rec.neutral_type == "resource-group" {
+                rg_count += 1;
+            } else if rec.neutral_type == "authorization.role-assignment" {
+                role_count += 1;
+            }
+            projected_by_id.insert(rec.neutral_id.clone(), rec);
+        }
+        for link in links {
+            links_set.insert(
+                (link.from_id.clone(), link.link_type.clone(), link.to_id.clone()),
+                link,
+            );
+        }
+    }
+
+    let observed_scopes: BTreeSet<String> = subscriptions
+        .iter()
+        .map(|s| scope_prefix_for_subscription(s))
+        .collect();
+
+    let mut client = PgWireClient::connect(&pg_cfg).await?;
+
+    // Resolve existing catalog metadata dynamically so constraints stay 100% consistent.
+    let res_meta = client
+        .simple_query(
+            "SELECT type_version, catalog_digest FROM ontology_resource \
+             WHERE object_type = 'Resource' AND type_version IS NOT NULL AND catalog_digest IS NOT NULL \
+             LIMIT 1",
+        )
+        .await?;
+    let (res_type_ver, res_cat_digest) = res_meta
+        .rows
+        .first()
+        .and_then(|r| Some((r.first()?.clone()?, r.get(1)?.clone()?)))
+        .map_or((None, None), |(v, d)| (Some(v), Some(d)));
+
+    let link_meta = client
+        .simple_query(
+            "SELECT type_version, catalog_digest FROM ontology_link \
+             WHERE link_type = 'contains' AND type_version IS NOT NULL AND catalog_digest IS NOT NULL \
+             LIMIT 1",
+        )
+        .await?;
+    let (link_type_ver, link_cat_digest) = link_meta
+        .rows
+        .first()
+        .and_then(|r| Some((r.first()?.clone()?, r.get(1)?.clone()?)))
+        .map_or((None, None), |(v, d)| (Some(v), Some(d)));
+
+    // Load existing Resource rows for observed subscription scopes.
+    let mut existing: HashMap<String, ExistingRowMeta> = HashMap::new();
+    for scope in &observed_scopes {
+        let eq_lit = pg_quote_literal(scope);
+        let like_lit = pg_quote_literal(&format!("{scope}/%"));
+        let sql = format!(
+            "SELECT id, properties::text, (updated_at > NOW() - INTERVAL '5 minutes') AS is_recent \
+             FROM ontology_resource \
+             WHERE object_type = 'Resource' AND (id = {eq_lit} OR id LIKE {like_lit})"
+        );
+        let res = client.simple_query(&sql).await?;
+        for row in res.rows {
+            if let (Some(Some(id)), Some(Some(props_raw))) = (row.first(), row.get(1)) {
+                let is_recent = row
+                    .get(2)
+                    .and_then(|v| v.as_deref())
+                    .is_some_and(|s| matches!(s.trim(), "t" | "true" | "TRUE" | "1"));
+                if let Ok(props_val) = serde_json::from_str::<Value>(props_raw) {
+                    let ntype = props_val
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let fp = existing_row_fingerprint(&props_val);
+                    existing.insert(
+                        id.clone(),
+                        ExistingRowMeta {
+                            neutral_type: ntype,
+                            fingerprint: fp,
+                            updated_recently: is_recent,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    let mut to_insert: Vec<&ProjectedResource> = Vec::new();
+    let mut to_update: Vec<&ProjectedResource> = Vec::new();
+    for rec in projected_by_id.values() {
+        match existing.get(&rec.neutral_id) {
+            None => to_insert.push(rec),
+            Some(prev) => {
+                if flags.preserve_existing_resource_properties
+                    && rec.neutral_type != "resource-group"
+                {
+                    continue;
+                }
+                if prev.fingerprint != rec.compare_fingerprint {
+                    to_update.push(rec);
+                }
+            }
+        }
+    }
+
+    // Strictly bounded tombstone detection: only delete rows whose authoritative lane succeeded completely.
+    let mut to_delete: Vec<(String, String, String)> = Vec::new();
+    for (existing_id, meta) in &existing {
+        if projected_by_id.contains_key(existing_id) {
+            continue;
+        }
+        if flags.skip_recent_tombstones && meta.updated_recently {
+            continue;
+        }
+        let ntype = meta.neutral_type.as_str();
+        let eligible = if ntype == "resource-group" {
+            flags.resource_groups
+        } else if ntype == "subscription" {
+            flags.subscriptions
+        } else if ntype == "authorization.role-assignment" {
+            flags.role_assignments
+        } else if ntype == "network.subnet" {
+            flags.subnets
+        } else if NON_TOP_LEVEL_RESOURCE_TYPES.contains(&ntype) {
+            false
+        } else {
+            flags.resources
+        };
+        if eligible {
+            let scope_ref = existing_id
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            to_delete.push((existing_id.clone(), meta.neutral_type.clone(), scope_ref));
+        }
+    }
+
+    let now_iso = format_utc_rfc3339_now();
+    let run_rev = format!("azure-{}:{}", lane.as_str(), current_unix_ms());
+    let mut journal_entries_written = 0_usize;
+    let mut links_upserted_count = 0_usize;
+
+    // Ensure official migration 0070 writer-protocol barrier exists if absent, never overwriting existing value.
+    client
+        .simple_query(
+            "INSERT INTO state_kv (key, value) VALUES \
+             ('ontology:writer-protocol', jsonb_build_object('schema_version', '1.0.0', 'minimum_writer_version', 1)) \
+             ON CONFLICT (key) DO NOTHING",
+        )
+        .await?;
+
+    let has_bitemp_table = client
+        .simple_query("SELECT to_regclass('ontology_topology_bitemporal') IS NOT NULL")
+        .await
+        .ok()
+        .and_then(|res| {
+            res.rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(|v| v.as_deref())
+                .map(|s| s == "t")
+        })
+        .unwrap_or(false);
+
+    let mut pending_journal_sqls: Vec<String> = Vec::new();
+
+    if !to_insert.is_empty() || !to_update.is_empty() || !to_delete.is_empty() {
+        client.simple_query("BEGIN").await?;
+        let tx_res: Result<(), String> = async {
+            client
+                .simple_query("SELECT set_config('fdai.ontology_writer_protocol', '2', true)")
+                .await?;
+
+            let tv_sql = res_type_ver
+                .as_deref()
+                .map(pg_quote_literal)
+                .unwrap_or_else(|| String::from("NULL"));
+            let cd_sql = res_cat_digest
+                .as_deref()
+                .map(pg_quote_literal)
+                .unwrap_or_else(|| String::from("NULL"));
+
+            for rec in to_insert.iter().chain(to_update.iter()) {
+                let id_lit = pg_quote_literal(&rec.neutral_id);
+                let props_str = serde_json::to_string(&rec.envelope_json)
+                    .map_err(|e| format!("json encode failed: {e}"))?;
+                let props_lit = pg_quote_literal(&props_str);
+                let upsert_sql = format!(
+                    "INSERT INTO ontology_resource (id, object_type, properties, revision, type_version, catalog_digest) \
+                     VALUES ({id_lit}, 'Resource', {props_lit}::jsonb, 1, {tv_sql}, {cd_sql}) \
+                     ON CONFLICT (id) DO UPDATE SET \
+                       properties = EXCLUDED.properties, \
+                       updated_at = NOW(), \
+                       revision = ontology_resource.revision + 1 \
+                     WHERE ontology_resource.properties IS DISTINCT FROM EXCLUDED.properties"
+                );
+                client.simple_query(&upsert_sql).await?;
+
+                pending_journal_sqls.push(build_journal_upsert_sql(
+                    rec,
+                    &props_str,
+                    &now_iso,
+                    &run_rev,
+                ));
+            }
+
+            if let (Some(ltv), Some(lcd)) = (link_type_ver.as_deref(), link_cat_digest.as_deref()) {
+                let ltv_lit = pg_quote_literal(ltv);
+                let lcd_lit = pg_quote_literal(lcd);
+                let changed_ids: BTreeSet<&str> = to_insert
+                    .iter()
+                    .chain(to_update.iter())
+                    .map(|r| r.neutral_id.as_str())
+                    .collect();
+                for link in links_set.values() {
+                    if !changed_ids.contains(link.to_id.as_str())
+                        && !changed_ids.contains(link.from_id.as_str())
+                    {
+                        continue;
+                    }
+                    if !projected_by_id.contains_key(&link.from_id)
+                        && !existing.contains_key(&link.from_id)
+                    {
+                        continue;
+                    }
+                    let from_lit = pg_quote_literal(&link.from_id);
+                    let to_lit = pg_quote_literal(&link.to_id);
+                    let lt_lit = pg_quote_literal(&link.link_type);
+                    let link_sql = format!(
+                        "INSERT INTO ontology_link (link_type, from_id, to_id, properties, type_version, catalog_digest) \
+                         VALUES ({lt_lit}, {from_lit}, {to_lit}, '{{}}'::jsonb, {ltv_lit}, {lcd_lit}) \
+                         ON CONFLICT (from_id, link_type, to_id) DO NOTHING"
+                    );
+                    client.simple_query(&link_sql).await?;
+                    links_upserted_count += 1;
+
+                    if has_bitemp_table {
+                        let sub_scope = link
+                            .from_id
+                            .split('/')
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("default");
+                        if let Ok(bitemp_sql) = build_insert_bitemporal_topology_edge_sql(
+                            &BitemporalTopologyEdgeRecord {
+                                subscription_id: sub_scope.to_string(),
+                                source_ref: link.from_id.clone(),
+                                relation_type: link.link_type.clone(),
+                                target_ref: link.to_id.clone(),
+                                weight: 1.0,
+                                unless_inhibitors_json: String::from("[]"),
+                                graph_generation: 1,
+                                valid_from_iso: now_iso.clone(),
+                            },
+                        ) {
+                            client.simple_query("SAVEPOINT bitemp_edge").await?;
+                            if client.simple_query(&bitemp_sql).await.is_err() {
+                                client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                            }
+                            client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
+                        }
+                    }
+                }
+            }
+
+            for (del_id, del_type, del_scope) in &to_delete {
+                let id_lit = pg_quote_literal(del_id);
+                // Clean up dependent ontology_finding rows before deleting the retired
+                // ontology_resource so ontology_finding_resource_ref_fkey does not abort
+                // the observer sync transaction. Isolate per-resource delete with a SAVEPOINT.
+                client.simple_query("SAVEPOINT del_res").await?;
+                let del_findings_sql = format!(
+                    "DELETE FROM ontology_finding WHERE resource_ref = {id_lit}"
+                );
+                let del_sql = format!(
+                    "DELETE FROM ontology_resource WHERE id = {id_lit} AND object_type = 'Resource'"
+                );
+                let del_ok = match client.simple_query(&del_findings_sql).await {
+                    Ok(_) => client.simple_query(&del_sql).await.is_ok(),
+                    Err(_) => false,
+                };
+                if !del_ok {
+                    client
+                        .simple_query("ROLLBACK TO SAVEPOINT del_res")
+                        .await?;
+                    client.simple_query("RELEASE SAVEPOINT del_res").await?;
+                    eprintln!(
+                        "[azure-inventory-observer] skipped delete for still-referenced resource {del_id}"
+                    );
+                    continue;
+                }
+                client.simple_query("RELEASE SAVEPOINT del_res").await?;
+                if has_bitemp_table {
+                    if let Ok(close_sql) =
+                        build_close_bitemporal_topology_edges_sql(del_scope, del_id, &now_iso)
+                    {
+                        client.simple_query("SAVEPOINT bitemp_edge").await?;
+                        if client.simple_query(&close_sql).await.is_err() {
+                            client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                        }
+                        client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
+                    }
+                }
+                pending_journal_sqls.push(build_journal_delete_sql(
+                    del_id,
+                    del_type,
+                    del_scope,
+                    &now_iso,
+                    &run_rev,
+                ));
+            }
+
+            for jsql in &pending_journal_sqls {
+                client.simple_query(jsql).await?;
+                journal_entries_written += 1;
+            }
+            Ok(())
+        }
+        .await;
+
+        match tx_res {
+            Ok(()) => {
+                client.simple_query("COMMIT").await?;
+            }
+            Err(err) => {
+                let _ = client.simple_query("ROLLBACK").await;
+                let _ = client.terminate().await;
+                return Err(err);
+            }
+        }
+    }
+
+    // Measure authoritative post-sync totals from PostgreSQL.
+    let counts = client
+        .simple_query(
+            "SELECT count(*), \
+             count(*) FILTER (WHERE properties->>'type' = 'resource-group') \
+             FROM ontology_resource WHERE object_type = 'Resource'",
+        )
+        .await?;
+    let crow = counts.rows.first().map(Vec::as_slice).unwrap_or(&[]);
+    let db_azure_resources_total = crow
+        .first()
+        .and_then(|v| v.as_deref())
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    let db_resource_groups_total = crow
+        .get(1)
+        .and_then(|v| v.as_deref())
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+
+    let kv_key_lit = pg_quote_literal(OBSERVER_STATUS_KV_KEY);
+
+    // Seed monotonic cycle_seq / per-lane records / bounded ring buffer from existing state_kv on first boot.
+    let (mut base_seq, mut lanes, mut recent_cycles) =
+        (seed.cycle_seq, seed.lanes.clone(), seed.recent_cycles.clone());
+    if base_seq == 0 {
+        if let Ok(prev_kv) = client
+            .simple_query(&format!(
+                "SELECT value::text FROM state_kv WHERE key = {kv_key_lit} LIMIT 1"
+            ))
+            .await
+        {
+            if let Some(raw_prev) = prev_kv
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(|v| v.as_deref())
+            {
+                if let Ok(prev_val) = serde_json::from_str::<Value>(raw_prev) {
+                    base_seq = prev_val
+                        .get("cycle_seq")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    if let Some(l_val) = prev_val.get("lanes") {
+                        if let Ok(parsed_lanes) =
+                            serde_json::from_value::<ObserverLanesSnapshot>(l_val.clone())
+                        {
+                            lanes = parsed_lanes;
+                        }
+                    }
+                    if let Some(rc_val) = prev_val.get("recent_cycles") {
+                        if let Ok(parsed_rc) =
+                            serde_json::from_value::<Vec<LaneCycleRecord>>(rc_val.clone())
+                        {
+                            recent_cycles = parsed_rc;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let next_seq = base_seq.saturating_add(1);
+    let completed_epoch_ms = current_unix_ms();
+    let duration_ms = if seed.started_ms > 0 && completed_epoch_ms >= seed.started_ms {
+        u64::try_from(completed_epoch_ms - seed.started_ms).unwrap_or(0)
+    } else {
+        0
+    };
+    let delta_total = to_insert.len() + to_update.len() + to_delete.len();
+    let cycle_record = LaneCycleRecord {
+        seq: next_seq,
+        lane: String::from(lane.as_str()),
+        completed_at: now_iso.clone(),
+        completed_epoch_ms,
+        duration_ms,
+        subscriptions_observed: subscriptions.len(),
+        observed_resources_count: projected_by_id.len(),
+        observed_resource_groups_count: rg_count,
+        inserted_count: to_insert.len(),
+        updated_count: to_update.len(),
+        deleted_count: to_delete.len(),
+        delta_total,
+        db_azure_resources_total: Some(db_azure_resources_total),
+        status: String::from("ok"),
+    };
+    match lane {
+        SyncLane::ArmFast => lanes.arm_fast = Some(cycle_record.clone()),
+        SyncLane::ArgDeep => lanes.arg_deep = Some(cycle_record.clone()),
+    }
+    recent_cycles.insert(0, cycle_record);
+    recent_cycles.truncate(MAX_RECENT_CYCLES);
+
+    let status_val = json!({
+        "source": OBSERVER_SOURCE_IDENTITY,
+        "lane": lane.as_str(),
+        "cycle_seq": next_seq,
+        "duration_ms": duration_ms,
+        "fast_interval_secs": config.fast_interval_secs,
+        "interval_secs": config.interval_secs,
+        "synced_at": now_iso,
+        "synced_epoch_ms": completed_epoch_ms,
+        "subscriptions_observed": subscriptions.len(),
+        "observed_resources_count": projected_by_id.len(),
+        "observed_resource_groups_count": rg_count,
+        "observed_role_assignments_count": role_count,
+        "inserted_count": to_insert.len(),
+        "updated_count": to_update.len(),
+        "deleted_count": to_delete.len(),
+        "delta_total": delta_total,
+        "links_upserted_count": links_upserted_count,
+        "journal_entries_written": journal_entries_written,
+        "db_azure_resources_total": db_azure_resources_total,
+        "db_resource_groups_total": db_resource_groups_total,
+        "resource_groups_complete": flags.resource_groups,
+        "resources_complete": flags.resources,
+        "role_assignments_complete": flags.role_assignments,
+        "lanes": lanes,
+        "recent_cycles": recent_cycles,
+    });
+    let status_lit = pg_quote_literal(&status_val.to_string());
+    let _ = client
+        .simple_query(&format!(
+            "INSERT INTO state_kv (key, value, updated_at) VALUES ({kv_key_lit}, {status_lit}::jsonb, NOW()) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+        ))
+        .await;
+
+    let inv_campaign_val = json!({
+        "source_id": "inventory",
+        "domain": "inventory",
+        "status": "healthy",
+        "coverage": "ready",
+        "freshness": "fresh",
+        "owner_agent": "Huginn",
+        "lane": lane.as_str(),
+        "cycle_seq": next_seq,
+        "duration_ms": duration_ms,
+        "observed_resources_count": projected_by_id.len(),
+        "inserted_count": to_insert.len(),
+        "updated_count": to_update.len(),
+        "deleted_count": to_delete.len(),
+        "reason_codes": [],
+        "observed_at": now_iso,
+    });
+    let inv_campaign_lit = pg_quote_literal(&inv_campaign_val.to_string());
+    let inv_campaign_key_lit = pg_quote_literal("observation-campaign:source:inventory");
+    let _ = client
+        .simple_query(&format!(
+            "INSERT INTO state_kv (key, value, updated_at) VALUES ({inv_campaign_key_lit}, {inv_campaign_lit}::jsonb, NOW()) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+        ))
+        .await;
+
+    let _ = client.terminate().await;
+
+    Ok(SyncCycleReport {
+        cycle_seq: next_seq,
+        duration_ms,
+        subscriptions_observed: subscriptions.len(),
+        observed_resources_count: projected_by_id.len(),
+        observed_resource_groups_count: rg_count,
+        observed_role_assignments_count: role_count,
+        inserted_count: to_insert.len(),
+        updated_count: to_update.len(),
+        deleted_count: to_delete.len(),
+        links_upserted_count,
+        journal_entries_written,
+        db_azure_resources_total,
+        db_resource_groups_total,
+        lanes,
+        recent_cycles,
+    })
+}
+
+pub(super) fn build_journal_upsert_sql(
+    rec: &ProjectedResource,
+    props_str: &str,
+    now_iso: &str,
+    run_rev: &str,
+) -> String {
+    let content_digest = format!("sha256:{}", sha256_hex(props_str.as_bytes()));
+    let idem_raw = format!("azure-observer:{run_rev}:upsert:{}", rec.neutral_id);
+    let idem_key: String = idem_raw.chars().take(500).collect();
+    let obs_seed = format!("{idem_key}|{content_digest}|{now_iso}");
+    let observation_id = format!("sha256:{}", sha256_hex(obs_seed.as_bytes()));
+    let src_event_id: String = format!("{run_rev}:{}", rec.neutral_id)
+        .chars()
+        .take(500)
+        .collect();
+    let provider_ref: String = rec.provider_ref.chars().take(500).collect();
+    let subject_ref: String = rec.neutral_id.chars().take(500).collect();
+    let subject_type: String = rec.neutral_type.chars().take(500).collect();
+
+    format!(
+        "INSERT INTO inventory_observation_journal (\
+         observation_id, content_digest, schema_version, idempotency_key, \
+         subject_kind, observation_kind, mutation_kind, subject_ref, subject_type, \
+         properties, property_mask, properties_complete, links_complete, tombstone_confirmed, \
+         provider_ref, scope_ref, operation, operation_status, \
+         source_identity, source_event_id, source_revision, \
+         effective_at, observed_at, evidence_cutoff, recorded_at, projection_mode, ingested_at\
+         ) VALUES (\
+         {}, {}, '1.0.0', {}, \
+         'object', 'full', 'upsert', {}, {}, \
+         {}::jsonb, ARRAY[]::text[], true, false, false, \
+         {}, {}, 'azure.resource_graph.observe', 'Succeeded', \
+         {}, {}, {}, \
+         {}::timestamptz, {}::timestamptz, {}::timestamptz, NOW(), 'shadow', NOW()\
+         ) ON CONFLICT DO NOTHING",
+        pg_quote_literal(&observation_id),
+        pg_quote_literal(&content_digest),
+        pg_quote_literal(&idem_key),
+        pg_quote_literal(&subject_ref),
+        pg_quote_literal(&subject_type),
+        pg_quote_literal(props_str),
+        pg_quote_literal(&provider_ref),
+        pg_quote_literal(&rec.scope_prefix),
+        pg_quote_literal(OBSERVER_SOURCE_IDENTITY),
+        pg_quote_literal(&src_event_id),
+        pg_quote_literal(run_rev),
+        pg_quote_literal(now_iso),
+        pg_quote_literal(now_iso),
+        pg_quote_literal(now_iso),
+    )
+}
+
+pub(super) fn build_journal_delete_sql(
+    del_id: &str,
+    del_type: &str,
+    scope_prefix: &str,
+    now_iso: &str,
+    run_rev: &str,
+) -> String {
+    let content_digest = format!("sha256:{}", sha256_hex(b"{}"));
+    let idem_raw = format!("azure-observer:{run_rev}:delete:{del_id}");
+    let idem_key: String = idem_raw.chars().take(500).collect();
+    let obs_seed = format!("{idem_key}|{content_digest}|{now_iso}");
+    let observation_id = format!("sha256:{}", sha256_hex(obs_seed.as_bytes()));
+    let src_event_id: String = format!("{run_rev}:delete:{del_id}")
+        .chars()
+        .take(500)
+        .collect();
+    let subject_ref: String = del_id.chars().take(500).collect();
+    let subject_type: String = if del_type.is_empty() {
+        String::from("unknown")
+    } else {
+        del_type.chars().take(500).collect()
+    };
+
+    format!(
+        "INSERT INTO inventory_observation_journal (\
+         observation_id, content_digest, schema_version, idempotency_key, \
+         subject_kind, observation_kind, mutation_kind, subject_ref, subject_type, \
+         properties, property_mask, properties_complete, links_complete, tombstone_confirmed, \
+         provider_ref, scope_ref, operation, operation_status, \
+         source_identity, source_event_id, source_revision, \
+         effective_at, observed_at, evidence_cutoff, recorded_at, projection_mode, ingested_at\
+         ) VALUES (\
+         {}, {}, '1.0.0', {}, \
+         'object', 'tombstone', 'delete', {}, {}, \
+         '{{}}'::jsonb, ARRAY[]::text[], false, false, true, \
+         NULL, {}, 'azure.resource_graph.tombstone', 'Deleted', \
+         {}, {}, {}, \
+         {}::timestamptz, {}::timestamptz, {}::timestamptz, NOW(), 'shadow', NOW()\
+         ) ON CONFLICT DO NOTHING",
+        pg_quote_literal(&observation_id),
+        pg_quote_literal(&content_digest),
+        pg_quote_literal(&idem_key),
+        pg_quote_literal(&subject_ref),
+        pg_quote_literal(&subject_type),
+        pg_quote_literal(scope_prefix),
+        pg_quote_literal(OBSERVER_SOURCE_IDENTITY),
+        pg_quote_literal(&src_event_id),
+        pg_quote_literal(run_rev),
+        pg_quote_literal(now_iso),
+        pg_quote_literal(now_iso),
+        pg_quote_literal(now_iso),
+    )
+}
+
+pub(super) fn current_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}

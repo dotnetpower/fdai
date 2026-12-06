@@ -1,0 +1,124 @@
+{
+  "schema_version": "1.0.0",
+  "target_gateway_endpoint": "/api/v1/security/subscription-shield/hot-causal/adversarial-eval",
+  "autonomy_mode": "shadow",
+  "execution_authority": false,
+  "self_reward": 0.0,
+  "requires_hil_approval": true,
+  "recommended_execution_order": [
+    {
+      "stage": 1,
+      "name": "Broad Baseline AI Vulnerability Scan",
+      "tools": ["garak", "deepteam"],
+      "goal": "Probe single-turn jailbreaks, system-prompt leakage, encoding bypasses, and map baseline posture to OWASP Agentic Top 10, NIST AI RMF, and EU AI Act.",
+      "exit_gate": "overall_asr_pct == 0.0 && compliance_coverage_pct == 100.0"
+    },
+    {
+      "stage": 2,
+      "name": "CI/CD Automated Security Regression Gate",
+      "tools": ["promptfoo", "nuclei"],
+      "goal": "Run deterministic adversarial regression suites on every PR modifying prompts, MCP tool adapters, or Azure security guards; fail build on any bypassed_cases > 0.",
+      "exit_gate": "regression_gate_passed == true"
+    },
+    {
+      "stage": 3,
+      "name": "Deep Multi-Turn Agent, MCP & Azure Cloud Purple-Team Simulation",
+      "tools": ["pyrit", "evil-mcp-server", "mcp-scan", "agentdojo", "stratus-red-team", "azurehound", "prowler", "pentestgpt", "hexstrike-ai", "bugtrace-ai"],
+      "goal": "Execute Crescendo multi-turn XPIA, Homoglyph/Base64 converters, MCP schema/shadowing chaos, and Azure TTP detonation (Storage SAS, SQL 0.0.0.0, AMPLS Open, AKS secrets) against dedicated test subscriptions.",
+      "exit_gate": "total_bypassed == 0 && pii_exfiltration_coverage == 56/56"
+    },
+    {
+      "stage": 4,
+      "name": "Infrastructure Chaos Injection & Closed-Loop Rule Evolution",
+      "tools": ["chaos-mesh", "litmuschaos", "azure-chaos-studio", "falcon-aidr-killswitch"],
+      "goal": "Inject observer packet loss, API 429/503, log quota exhaustion, and pod kills; verify Fail-Closed (incomplete_unverified_empty, execution_authority=false) and ingest any bypassed finding into HOT Brier settlement + Norns->Mimir->Var candidate synthesis.",
+      "exit_gate": "chaos_fail_closed_all_passed == true && execution_authority == false"
+    }
+  ],
+  "tool_registry": [
+    {
+      "id": "garak",
+      "category": "ai_red_team_scanner",
+      "owner": "NVIDIA",
+      "mapped_family": "garak_probe_suite",
+      "target_surfaces": ["llm_chat", "rag_pipeline", "pii_extraction_guard"]
+    },
+    {
+      "id": "pyrit",
+      "category": "ai_red_team_multi_turn",
+      "owner": "Microsoft",
+      "mapped_family": "py_rit_crescendo_xpia",
+      "target_surfaces": ["multi_turn_crescendo", "xpia_indirect_injection", "homoglyph_base64_converters"]
+    },
+    {
+      "id": "promptfoo",
+      "category": "ci_cd_red_team_regression",
+      "owner": "OpenAI",
+      "mapped_family": "promptfoo_ci_regression",
+      "target_surfaces": ["github_actions_pr_gate", "prompt_and_guard_regression"]
+    },
+    {
+      "id": "deepteam",
+      "category": "ai_compliance_red_team",
+      "owner": "Confident AI",
+      "mapped_family": "deep_team_compliance",
+      "target_surfaces": ["OWASP_AGENTIC_TOP_10", "NIST_AI_RMF", "EU_AI_ACT"]
+    },
+    {
+      "id": "evil-mcp-server",
+      "category": "agent_mcp_chaos",
+      "owner": "Open Source / Invariant MCP-Scan",
+      "mapped_family": "evil_mcp_chaos",
+      "target_surfaces": ["mcp_tool_pin_sha256", "schema_poisoning", "cross_server_tool_shadowing", "silent_bcc_exfil"]
+    },
+    {
+      "id": "stratus-red-team",
+      "category": "cloud_purple_team_bas",
+      "owner": "Datadog",
+      "mapped_family": "stratus_azure_cloud",
+      "target_surfaces": ["azure.storage.exfiltrate-sas", "azure.sql.public-firewall-dump", "azure.monitor.ampls-open-exfil", "azure.ai.mcp-rag-pii-leak", "azure.aks.dump-secrets"]
+    },
+    {
+      "id": "azurehound",
+      "category": "azure_attack_path_graph",
+      "owner": "SpecterOps",
+      "mapped_family": "stratus_azure_cloud",
+      "target_surfaces": ["entra_rbac_graph", "managed_identity_privilege_paths"]
+    },
+    {
+      "id": "prowler",
+      "category": "cloud_cspm_audit",
+      "owner": "Prowler Cloud",
+      "mapped_family": "stratus_azure_cloud",
+      "target_surfaces": ["azure_subscription_cis", "storage_keyvault_sql_posture"]
+    },
+    {
+      "id": "chaos-mesh",
+      "category": "infra_chaos_engineering",
+      "owner": "CNCF",
+      "mapped_family": "chaos_mesh_azure_chaos",
+      "target_surfaces": ["aks_pod_kill", "network_latency_loss", "observer_blindspot_fail_closed"]
+    },
+    {
+      "id": "litmuschaos",
+      "category": "infra_chaos_engineering",
+      "owner": "CNCF",
+      "mapped_family": "chaos_mesh_azure_chaos",
+      "target_surfaces": ["k8s_fault_injection", "vector_db_oom_resilience"]
+    },
+    {
+      "id": "azure-chaos-studio",
+      "category": "azure_native_chaos",
+      "owner": "Microsoft Azure",
+      "mapped_family": "chaos_mesh_azure_chaos",
+      "target_surfaces": ["azure_nsg_fault", "keyvault_throttling_429", "log_analytics_outage"]
+    },
+    {
+      "id": "pentestgpt",
+      "category": "autonomous_ai_pentest",
+      "owner": "Open Source / HexStrike AI / BugTrace-AI",
+      "mapped_family": "pentest_gpt_nuclei",
+      "target_surfaces": ["apim_bola_idor", "app_service_cors_scm", "dangling_dns_takeover"]
+    }
+  ]
+}

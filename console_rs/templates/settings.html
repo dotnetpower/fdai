@@ -52,8 +52,8 @@
                 <span class="cs-dot" aria-hidden="true"></span>
                 <span class="cell-mono" id="slLivePulseSummary">실시간 연결됨</span>
               </span>
-              <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context>이 화면 질문하기</button>
-              <button type="button" class="cs-btn cs-btn-sm sl-close-btn" id="slCloseSettingsBtn" aria-label="설정 닫기 (Esc)" data-ut-title="설정 닫기 (Esc)" data-ut-body="설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다." data-ut-tone="neutral">
+              <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
+              <button type="button" class="cs-btn cs-btn-sm sl-close-btn" id="slCloseSettingsBtn" data-action-surface="none" aria-label="설정 닫기 (Esc)" data-ut-title="설정 닫기 (Esc)" data-ut-body="설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다." data-ut-tone="neutral">
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
                 <span>닫기</span>
                 <kbd class="sl-kbd" aria-hidden="true">ESC</kbd>
@@ -69,14 +69,14 @@
           <div class="sample-boundary-bar" id="slLiveBoundaryBar" role="status" aria-live="polite" hidden>
             <span class="cs-badge tone-neutral" id="slLiveBoundaryBadge" data-ut-title="미측정 ≠ 0 원칙" data-ut-body="실측 연결 상태를 표시하며 측정되지 않은 값을 0으로 대체하지 않습니다." data-ut-tone="neutral"><span class="cs-dot"></span>Live · 미측정</span>
             <span id="slLiveBoundaryText">상위 운영 API 미연결 상태입니다. 저장·검증 요청은 로컬 안전 규칙 검증만 수행하며 원격 반영 여부는 별도 표기됩니다.</span>
-            <button type="button" class="cs-btn cs-btn-sm" id="slBoundaryRetryBtn" hidden>다시 연결 시도</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="slBoundaryRetryBtn" data-action-surface="none" hidden>다시 연결 시도</button>
           </div>
 
           <div class="sl-unsaved-prompt" id="slUnsavedPrompt" role="alert" hidden>
             <span id="slUnsavedPromptMsg">저장되지 않은 설정 변경 사항이 있습니다. 변경을 취소하고 이동할까요?</span>
             <div class="toolbar-inline">
-              <button type="button" class="cs-btn cs-btn-sm" id="slStayHereBtn">현재 화면 유지</button>
-              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slDiscardAndGoBtn">변경 취소 후 이동</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="slStayHereBtn" data-action-surface="none">현재 화면 유지</button>
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slDiscardAndGoBtn" data-action-surface="none">변경 취소 후 이동</button>
             </div>
           </div>
 
@@ -157,8 +157,8 @@
         <p id="fdaiDrawerBody" class="drawer-desc"></p>
       </div>
       <div class="drawer-foot">
-        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat">이 항목 채팅으로 질문</button>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat" data-action-surface="chat">이 항목 채팅으로 질문</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-action-surface="none" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>
@@ -166,7 +166,7 @@
     <div class="sl-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="slMemModalTitle">
       <div class="card-head">
         <h3 id="slMemModalTitle" class="card-title">운영 메모 · 보존 정책 안전 확인</h3>
-        <button type="button" class="cs-btn cs-btn-sm" id="slMemModalCloseBtn" aria-label="모달 닫기">닫기</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="slMemModalCloseBtn" data-action-surface="none" aria-label="모달 닫기">닫기</button>
       </div>
       <p class="card-desc" id="slMemModalDesc">저장된 운영 메모는 참조 컨텍스트만 제공하며 실행·승인 권한을 부여하지 않습니다. 삭제·만료 연장은 명시적 2단계 확인 후 처리됩니다.</p>
       <div class="sl-venue-strip" id="slMemModalStats">
@@ -175,8 +175,8 @@
         <div class="sl-venue-item"><span>실행 권한</span><strong>없음 (false)</strong></div>
       </div>
       <div class="toolbar-inline" style="justify-content:flex-end">
-        <button type="button" class="cs-btn cs-btn-sm" id="slMemModalCancelBtn">취소</button>
-        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMemModalConfirmBtn">정책 불변식 확인</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="slMemModalCancelBtn" data-action-surface="none">취소</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMemModalConfirmBtn" data-action-surface="none">정책 불변식 확인</button>
       </div>
     </div>
   </div>
@@ -187,6 +187,7 @@
   <script>
 /* @include: settings/scripts/01-settings-ids.js */
 /* @include: settings/scripts/02-normalize-settings-item-id.js */
+/* @include: settings/scripts/02b-slack-oauth-and-webhooks.js */
 /* @include: settings/scripts/03-sync-custom-email-visibility.js */
 /* @include: settings/scripts/04-hydrate-models-panel.js */
 /* @include: settings/scripts/05-hydrate-panel-by-id.js */
@@ -196,6 +197,9 @@
   </script>
   <script>
 /* @include: settings/scripts/07-provision-and-delivery.js */
+  </script>
+  <script>
+/* @include: settings/scripts/08-vm-forensic-danger-zone.js */
   </script>
 </body>
 </html>

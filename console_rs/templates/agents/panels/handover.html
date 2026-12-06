@@ -2,8 +2,8 @@
   <div class="stat-strip" aria-label="담당자 · 인수인계 핵심 요약">
     <span class="stat-pill" style="cursor:default"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">담당자 배정</span><span class="stat-pill-v" id="hoStatAssigned">미측정</span></span>
     <button type="button" class="stat-pill" id="hoQuickBusFactor" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">단독 담당 위험</span><span class="stat-pill-v" id="hoStatRisk">미측정</span></button>
-    <button type="button" class="cs-btn cs-btn-sm" id="hoShiftPkgBtn" aria-label="교대 인수인계 패키지 마크다운 다운로드">교대 인수인계 패키지 (.md)</button>
-    <button type="button" class="cs-btn cs-btn-sm" id="hoBulkChecklistBtn" aria-label="미배정 담당자 항목을 운영 체크리스트에 일괄 추가">미배정 일괄 체크리스트 추가</button>
+    <button type="button" class="cs-btn cs-btn-sm" id="hoShiftPkgBtn" data-action-surface="download" aria-label="교대 인수인계 패키지 마크다운 다운로드">교대 인수인계 패키지 (.md)</button>
+    <button type="button" class="cs-btn cs-btn-sm" id="hoBulkChecklistBtn" data-action-surface="none" aria-label="미배정 담당자 항목을 운영 체크리스트에 일괄 추가">미배정 일괄 체크리스트 추가</button>
     <span class="cs-status-inline" id="hoFilterSummary" role="status" style="margin-left:auto"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>담당자 현황 확인 중</span>
   </div>
   <div class="ag-ho-diff-bar" id="hoDirtyBar" hidden>
@@ -12,8 +12,8 @@
       <span style="font-size:12px;color:var(--cs-text-soft)">이 브라우저에 임시 저장되며 실제 실행 권한을 변경하지 않습니다.</span>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-      <button type="button" class="cs-btn cs-btn-sm" id="hoCopyYamlBtn">변경안 복사</button>
-      <button type="button" class="cs-btn cs-btn-sm" id="hoResetAllBtn">전체 되돌리기</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="hoCopyYamlBtn" data-action-surface="copy">변경안 복사</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="hoResetAllBtn" data-action-surface="none">전체 되돌리기</button>
     </div>
     <details class="drawer-tech-details" id="hoYamlDetails" style="width:100%">
       <summary><span>담당자 변경안 미리보기</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
@@ -43,15 +43,15 @@
             <option value="proposal">변경 제안 대기 있음</option>
           </select>
           <button type="button" class="ag-pill-btn" id="hoFilterResetBtn" hidden>필터 해제 ×</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="hoCopyEscBtn" aria-label="에스컬레이션 요약 클립보드 복사">에스컬레이션 요약 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="hoExportCsvBtn" aria-label="담당자 매핑 CSV 내보내기">CSV 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="hoCopyEscBtn" data-action-surface="copy" aria-label="에스컬레이션 요약 클립보드 복사">에스컬레이션 요약 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="hoExportCsvBtn" data-action-surface="download" aria-label="담당자 매핑 CSV 내보내기">CSV 내보내기</button>
         </div>
       </div>
 
       <div class="ag-inline-edit-box" id="hoEditBox" hidden>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
           <strong id="hoEditTitle" style="font-size:13.5px">담당자 인라인 수정 미리보기</strong>
-          <button type="button" class="cs-btn cs-btn-sm" id="hoEditCancel">닫기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="hoEditCancel" data-action-surface="none">닫기</button>
         </div>
         <div class="ag-edit-invariant-note" id="hoEditInvariantNote" role="note">책임 연결 전용 · 변경 사항은 직접 적용되지 않고 거버넌스 변경 제안 미리보기로 기록됩니다.</div>
         <div class="ag-inline-edit-fields">
@@ -75,7 +75,7 @@
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <p class="ag-form-error" id="hoEditError" role="alert" hidden></p>
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-left:auto">
-            <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="hoEditApply" data-ut-body="이 브라우저의 미리보기만 저장합니다. 서버의 담당자 매핑이나 실행 권한은 변경하지 않습니다.">미리보기 저장</button>
+            <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="hoEditApply" data-action-surface="none" data-action-risk="write" data-ut-body="이 브라우저의 미리보기만 저장합니다. 서버의 담당자 매핑이나 실행 권한은 변경하지 않습니다.">미리보기 저장</button>
           </div>
         </div>
       </div>
@@ -115,8 +115,8 @@
           <span id="hoProgressMeta">실측 프로젝션 확인 중</span>
           <span style="display:inline-flex;align-items:center;gap:6px">
             <button type="button" class="ag-pill-btn" id="hoIncompleteOnlyBtn" aria-pressed="false" aria-label="미완료 체크리스트 항목만 보기" style="min-height:28px;padding:2px 8px;font-size:12px">미완료만 보기</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="hoCopyMdBtn" aria-label="인수인계 마크다운 요약 복사" style="min-height:28px;padding:2px 8px;font-size:12px">마크다운 요약 복사</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="hoPrintBtn" aria-label="인수인계 체크리스트 인쇄" style="min-height:28px;padding:2px 8px;font-size:12px">인쇄</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="hoCopyMdBtn" data-action-surface="copy" aria-label="인수인계 마크다운 요약 복사" style="min-height:28px;padding:2px 8px;font-size:12px">마크다운 요약 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="hoPrintBtn" data-action-surface="modal" aria-label="인수인계 체크리스트 인쇄" style="min-height:28px;padding:2px 8px;font-size:12px">인쇄</button>
             <strong id="hoProgressPct">—</strong>
           </span>
         </div>
@@ -129,7 +129,7 @@
       </label>
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">
         <span id="hoLastSaved" style="font-size:12px;color:var(--cs-text-soft)">마지막 기록: 미측정</span>
-        <button type="button" class="cs-btn cs-btn-accent" id="hoSaveBtn" data-ut-body="교대 확인을 이 브라우저에만 저장합니다. 담당자 권한이나 서버 운영 이력은 변경하지 않습니다.">브라우저에 확인 기록</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="hoSaveBtn" data-action-surface="none" data-action-risk="write" data-ut-body="교대 확인을 이 브라우저에만 저장합니다. 담당자 권한이나 서버 운영 이력은 변경하지 않습니다.">브라우저에 확인 기록</button>
       </div>
     </aside>
   </section>

@@ -1,0 +1,341 @@
+/* Lifecycle Hub three-menu shell and guided onboarding layer: pending badge, runtime identity
+ * card, EN/KO segmented control, the Updates & Catalog section navigation, the fleet summary,
+ * and the empty-fleet launchpad. Loaded after hub-responsive.css and before hub-states.css
+ * (see main.tsx), so it reuses the shell tokens, breakpoints, and the shared focus outline. */
+.app[lang="ko"] {
+  word-break: keep-all;
+}
+
+/* Sidebar additions */
+.side-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--lc-primary-bg);
+  color: var(--lc-primary-text);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1;
+}
+.side-mode-card {
+  display: grid;
+  gap: 2px;
+  margin: 0 4px 8px;
+  padding: 8px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-shade);
+  font-size: var(--cs-type-label-size);
+}
+.side-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.side-mode-meta {
+  color: var(--cs-text-soft);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-dot.mute {
+  background: var(--lc-control-border);
+}
+
+/* EN/KO segmented control: both choices stay visible and the active one is pressed. */
+.lc-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--lc-control-border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-shade);
+}
+.lc-seg-btn {
+  min-width: 36px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cs-text-soft);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.lc-seg-btn:hover {
+  color: var(--cs-text);
+}
+.lc-seg-btn.is-active {
+  background: var(--cs-card);
+  color: var(--cs-text);
+  box-shadow: var(--lc-shadow-xs);
+}
+
+a.btn {
+  justify-content: center;
+}
+a.btn.primary,
+a.btn.primary:hover {
+  color: var(--lc-primary-text);
+}
+
+/* Updates & Catalog section navigation */
+.lc-subnav {
+  display: flex;
+  gap: 4px 20px;
+  margin: 0 0 20px;
+  border-bottom: 1px solid var(--cs-hairline);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.lc-subnav a {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  min-height: 38px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--cs-text-soft);
+  font-size: var(--cs-type-compact-size);
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.lc-subnav a:hover {
+  color: var(--cs-text);
+}
+.lc-subnav a[aria-current="page"] {
+  border-bottom-color: var(--lc-accent);
+  color: var(--lc-info-text);
+  font-weight: 650;
+}
+
+/* Fleet summary */
+.lc-fleet-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.lc-summary-cell {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+}
+.lc-summary-label {
+  color: var(--cs-text-soft);
+  font-size: var(--cs-type-label-size);
+}
+.lc-summary-value {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.lc-evaluated {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+/* Guided onboarding launchpad */
+.lc-onboarding {
+  display: grid;
+  gap: 18px;
+  max-width: 1120px;
+}
+.lc-pending-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--lc-warn-border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--lc-warn-bg);
+}
+.lc-pending-banner .note {
+  margin: 4px 0 0;
+}
+.lc-readiness-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--lc-radius);
+  background: var(--cs-card);
+}
+.lc-readiness-item {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+.lc-readiness-item + .lc-readiness-item {
+  border-left: 1px solid var(--cs-hairline);
+}
+.lc-readiness-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lc-readiness-title {
+  color: var(--cs-text-soft);
+  font-size: var(--cs-type-label-size);
+  font-weight: 600;
+}
+.lc-readiness-val {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.lc-readiness-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-width: 0;
+  font-size: var(--cs-type-label-size);
+}
+.lc-text-link {
+  color: var(--lc-info-text);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.lc-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.lc-action-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--lc-radius);
+  background: var(--cs-card);
+  box-shadow: var(--lc-shadow-sm);
+}
+.lc-action-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lc-action-card h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.lc-action-desc {
+  margin: 0;
+  max-width: var(--lc-measure);
+  color: var(--cs-text-soft);
+}
+.lc-boundary-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--lc-control-border);
+  background: var(--cs-shade);
+  color: var(--cs-text-soft);
+  font-size: var(--cs-type-label-size);
+}
+.lc-step-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--cs-text-soft);
+}
+.lc-action-cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.lc-cli-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-shade);
+}
+.lc-cli-box code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.lc-onboarding-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  color: var(--cs-text-soft);
+  font-size: var(--cs-type-compact-size);
+}
+.lc-onboarding-foot a {
+  color: var(--lc-info-text);
+  text-underline-offset: 3px;
+}
+
+/* Section links take the 44px touch height with the other page controls, from the compact-shell
+ * width down (see the touch-target step in hub-responsive.css). */
+@media screen and (max-width: 1024px) {
+  .lc-subnav a {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 760px) {
+  .lc-segmented {
+    padding: 0;
+  }
+  .lc-seg-btn {
+    min-width: 48px;
+    height: 44px;
+  }
+  .lc-action-card {
+    padding: 16px;
+  }
+  .lc-cli-box {
+    flex-wrap: wrap;
+  }
+}
+
+@media (forced-colors: active) {
+  .lc-seg-btn.is-active {
+    outline: 1px solid Highlight;
+  }
+  .lc-subnav a[aria-current="page"] {
+    border-bottom-color: Highlight;
+  }
+  .side-count-badge {
+    border: 1px solid CanvasText;
+  }
+}
+
+@media print {
+  .lc-subnav {
+    display: none;
+  }
+}

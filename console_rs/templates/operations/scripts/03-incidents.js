@@ -564,16 +564,16 @@
             { className: "cs-wb-actions" },
             domEl("span", { className: `cs-badge tone-${safeTone(cur.tone)}` }, domEl("span", { className: "cs-dot" }), String(cur.status ?? "")),
             cur.linkedHil
-              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true" }, text: `연결 승인(${cur.linkedHil}) →` })
+              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결 승인(${cur.linkedHil})` })
               : null,
             domEl("button", {
               type: "button",
               className: cur.linkedHil ? "cs-btn cs-btn-sm" : "cs-btn cs-btn-sm cs-btn-accent",
               id: "incQuickInterveneToggle",
-              attrs: { "aria-expanded": String(incInterveneOpen), "data-no-float-open": "true" },
+              attrs: { "aria-expanded": String(incInterveneOpen), "data-no-float-open": "true", "data-action-surface": "menu" },
               text: incInterveneOpen ? "개입 입력 접기" : "+ 개입 메모",
             }),
-            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incOpenInspectorBtn", text: "AI 요약 · 기술 상세" })
+            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incOpenInspectorBtn", attrs: { "data-action-surface": "sidebar" }, text: "AI 요약 · 기술 상세" })
           )
         ),
         domEl(
@@ -582,16 +582,16 @@
           domEl(
             "div",
             { className: "cs-wb-links" },
-            domEl("a", { className: "cs-wb-link", href: incOntologyUrl, text: "온톨로지 영향 →" }),
-            domEl("a", { className: "cs-wb-link", href: incTraceQuickUrl, text: "실행 추적 →" }),
-            domEl("a", { className: "cs-wb-link", href: incRcaQuickUrl, text: "원인 분석 →" }),
-            domEl("a", { className: "cs-wb-link", href: incAuditQuickUrl, text: "운영 이력 →" })
+            domEl("a", { className: "cs-wb-link", href: incOntologyUrl, attrs: { "data-action-surface": "navigate" }, text: "온톨로지 영향" }),
+            domEl("a", { className: "cs-wb-link", href: incTraceQuickUrl, attrs: { "data-action-surface": "navigate" }, text: "실행 추적" }),
+            domEl("a", { className: "cs-wb-link", href: incRcaQuickUrl, attrs: { "data-action-surface": "navigate" }, text: "원인 분석" }),
+            domEl("a", { className: "cs-wb-link", href: incAuditQuickUrl, attrs: { "data-action-surface": "navigate" }, text: "운영 이력" })
           ),
           domEl(
             "div",
             { className: "cs-wb-links" },
-            domEl("button", { type: "button", className: "cs-wb-link", id: "incCopyBriefBtn", attrs: { "data-no-float-open": "true" }, text: isResolved ? "사후 보고서 복사" : "1분 상황 보고서 복사" }),
-            domEl("button", { type: "button", className: "cs-wb-link", id: "incQuickCopyLink", attrs: { "data-no-float-open": "true" }, text: "링크 복사" })
+            domEl("button", { type: "button", className: "cs-wb-link", id: "incCopyBriefBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: isResolved ? "사후 보고서 복사" : "1분 상황 보고서 복사" }),
+            domEl("button", { type: "button", className: "cs-wb-link", id: "incQuickCopyLink", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: "링크 복사" })
           )
         )
       );
@@ -617,7 +617,7 @@
             style: "flex:1 1 200px",
             attrs: { maxlength: "2000", placeholder: "개입 사유 5자 이상 (우측 타임라인에 즉시 기록)...", "aria-label": "개입 사유" },
           }),
-          domEl("button", { type: "button", className: "cs-btn cs-btn-accent", id: "incInterveneBtn", attrs: { "data-no-float-open": "true" }, text: "운영 개입 메모 기록 (변경 없음)" })
+          domEl("button", { type: "button", className: "cs-btn cs-btn-accent", id: "incInterveneBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "modal", "data-action-risk": "write" }, text: "운영 개입 메모 기록 (변경 없음)" })
         )
       );
       incInterveneSection.hidden = !incInterveneOpen;
@@ -702,7 +702,7 @@
                     domEl("span", { text: ev.actor }),
                     domEl("span", { className: "ops-tl-cat", text: `· ${ev.catLabel || "기록"}` })
                   ),
-                  domEl("button", { type: "button", className: "ops-tl-link-btn", attrs: { "data-tl-open": String(idx) }, text: "근거 상세 →" })
+                  domEl("button", { type: "button", className: "ops-tl-link-btn", attrs: { "data-tl-open": String(idx), "data-action-surface": "sidebar" }, text: "근거 상세" })
                 ),
                 domEl("div", { className: "ops-tl-title", text: ev.title }),
                 domEl("p", { className: "ops-tl-detail", text: ev.detail }),
@@ -1033,15 +1033,15 @@
         );
       }
       incActionChildren.push(
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("ontology", cur.rawResource || cur.id) }, domEl("span", { text: "온톨로지 영향 보기" }), domEl("span", { text: "→" })),
-        domEl("a", { className: "insp-action-item", href: incTraceUrl }, domEl("span", { text: "실행 추적 (Trace) 열기" }), domEl("span", { text: "→" })),
-        domEl("a", { className: "insp-action-item", href: incRcaUrl }, domEl("span", { text: "원인 분석 (RCA) 열기" }), domEl("span", { text: "→" })),
-        domEl("a", { className: "insp-action-item", href: incAuditUrl }, domEl("span", { text: "운영 이력 (Audit) 열기" }), domEl("span", { text: "→" })),
+        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("ontology", cur.rawResource || cur.id), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "온톨로지 영향 보기" })),
+        domEl("a", { className: "insp-action-item", href: incTraceUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "실행 추적 (Trace) 열기" })),
+        domEl("a", { className: "insp-action-item", href: incRcaUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "원인 분석 (RCA) 열기" })),
+        domEl("a", { className: "insp-action-item", href: incAuditUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "운영 이력 (Audit) 열기" })),
         domEl("button", {
           type: "button",
           className: "cs-btn cs-btn-sm",
           text: "장애 근거 JSON 복사",
-          attrs: { "data-no-float-open": "true" },
+          attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
           on: {
             click: (ev) => opsCopyJson({
               id: cur.id,
@@ -1057,19 +1057,6 @@
               recommended_action: cur.recommendedAction || "",
               trace_url: incTraceUrl,
             }, "장애 근거 JSON", ev.currentTarget),
-          },
-        }),
-        domEl("button", {
-          type: "button",
-          className: "cs-btn cs-btn-sm",
-          text: "메모장에 스냅샷 추가",
-          attrs: { "data-no-float-open": "true" },
-          on: {
-            click: (ev) => opsAppendScratchpad(
-              `장애 ${cur.id} · ${cur.title}`,
-              `심각도: ${cur.severity || "-"} | 상태: ${cur.status || "-"} | 리소스: ${cur.rawResource || cur.resource || cur.sub || "-"}\n요약: ${cur.aiSummary || ""}\n권장 조치: ${cur.recommendedAction || ""}`,
-              ev.currentTarget
-            ),
           },
         }),
         domEl("button", {
@@ -1101,7 +1088,8 @@
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm cs-btn-accent",
-              text: "AI 채팅으로 이어서 질문 →",
+              attrs: { "data-action-surface": "chat" },
+              text: "AI 채팅으로 이어서 질문",
               on: {
                 click: () => openChatWithPrompt(
                   `${cur.id} (${cur.title}) 장애의 원인 근거와 권장 대응 절차를 요약해 줘.`,
@@ -1118,6 +1106,7 @@
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
+              attrs: { "data-action-surface": "copy" },
               text: "링크 복사",
               on: {
                 click: () => {

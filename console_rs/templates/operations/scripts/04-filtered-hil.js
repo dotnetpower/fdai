@@ -45,9 +45,7 @@
       });
       if (!isLiveDataMode() || hydratedPanels.has("hil-queue")) {
         setHubBadge("hubBadgeHilQueue", String(pendingCnt), `승인 대기 ${pendingCnt}건`);
-        if (window.fdaiWarRoom && typeof window.fdaiWarRoom.updateCounts === "function") {
-          try { window.fdaiWarRoom.updateCounts({ pendingApprovals: pendingCnt, urgentApprovals: urgentCnt }); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
-        }
+
         if (urgentCnt > 0) {
           opsNotify(
             `hil-urgent:${urgentCnt}`,
@@ -420,14 +418,14 @@
               domEl("img", { className: "ops-ico", src: safeIcon(cur.icon, "/azure-icons/monitor.svg"), alt: "" }),
               domEl("span", { text: hilHeading })
             ),
-            domEl("p", { className: "cs-wb-meta" }, `${ruleTextClean} · ${hSub(cur.sub)} · `, domEl("span", { className: "ops-mono", text: hilShortId }))
+            domEl("p", { className: "cs-wb-meta" }, `${ruleTextClean} · ${hSub(cur.sub)} · `, domEl("span", { className: "ops-mono insp-kv-wrap", attrs: { "data-ut-tip": String(cur.id || hilShortId) }, text: hilShortId }))
           ),
           domEl(
             "div",
             { className: "cs-wb-actions" },
             domEl("span", { className: `cs-badge tone-${safeTone(stTone)}` }, domEl("span", { className: "cs-dot" }), stLabel),
-            !isClosed ? domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: "#hilDecisionSection", attrs: { "data-no-float-open": "true" }, text: "결정으로 이동 ↓" }) : null,
-            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "hilOpenInspectorBtn", text: "AI 요약 · 기술 상세" })
+            !isClosed ? domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: "#hilDecisionSection", attrs: { "data-no-float-open": "true", "data-action-surface": "none" }, text: "결정으로 이동 ↓" }) : null,
+            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "hilOpenInspectorBtn", attrs: { "data-action-surface": "sidebar" }, text: "AI 요약 · 기술 상세" })
           )
         ),
         domEl(
@@ -436,15 +434,15 @@
           domEl(
             "div",
             { className: "cs-wb-links" },
-            domEl("a", { className: "cs-wb-link", href: hilOntoUrl, text: "온톨로지 영향 →" }),
-            domEl("a", { className: "cs-wb-link", href: hilTraceUrl, text: "실행 추적 →" }),
-            domEl("a", { className: "cs-wb-link", href: hilAuditUrl, text: "운영 이력 →" })
+            domEl("a", { className: "cs-wb-link", href: hilOntoUrl, attrs: { "data-action-surface": "navigate" }, text: "온톨로지 영향" }),
+            domEl("a", { className: "cs-wb-link", href: hilTraceUrl, attrs: { "data-action-surface": "navigate" }, text: "실행 추적" }),
+            domEl("a", { className: "cs-wb-link", href: hilAuditUrl, attrs: { "data-action-surface": "navigate" }, text: "운영 이력" })
           ),
           domEl(
             "div",
             { className: "cs-wb-links" },
-            domEl("button", { type: "button", className: "cs-wb-link", id: "hilCopyBriefBtn", attrs: { "data-no-float-open": "true" }, text: "결정 보고서 복사" }),
-            domEl("button", { type: "button", className: "cs-wb-link", id: "hilQuickCopyLink", attrs: { "data-no-float-open": "true" }, text: "링크 복사" })
+            domEl("button", { type: "button", className: "cs-wb-link", id: "hilCopyBriefBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: "결정 보고서 복사" }),
+            domEl("button", { type: "button", className: "cs-wb-link", id: "hilQuickCopyLink", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: "링크 복사" })
           )
         )
       );
@@ -489,7 +487,7 @@
                 ? `결정 기록 완료 (${dec.kind === "approve" ? "승인" : "거절"}): "${dec.reason}"`
                 : "이미 처리 완료되어 변경 불가 운영 이력에 봉인된 항목입니다. 추가 변경이나 재요청은 신규 승인 절차로 진행합니다.",
             }),
-            domEl("div", { className: "cs-wb-links" }, domEl("a", { className: "cs-wb-link", href: hilAuditUrl, text: "운영 이력에서 봉인 기록 확인 →" }))
+            domEl("div", { className: "cs-wb-links" }, domEl("a", { className: "cs-wb-link", href: hilAuditUrl, attrs: { "data-action-surface": "navigate" }, text: "운영 이력에서 봉인 기록 확인" }))
           ),
           domEl(
             "details",
@@ -501,9 +499,9 @@
       } else {
         const previewNoteEl = domEl("div", { className: "ops-hil-preview-note", id: "hilDecisionPreview" });
         previewNoteEl.hidden = true;
-        const approveBtnEl = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", id: "hilApproveBtn", text: "승인 결정 기록 (운영 이력 저장)" });
+        const approveBtnEl = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", id: "hilApproveBtn", attrs: { "data-action-surface": "modal", "data-action-risk": "write" }, text: "승인 결정 기록 (운영 이력 저장)" });
         approveBtnEl.disabled = true;
-        const rejectBtnEl = domEl("button", { type: "button", className: "cs-btn", id: "hilRejectBtn", text: "거절 결정 기록 (실행 차단)" });
+        const rejectBtnEl = domEl("button", { type: "button", className: "cs-btn", id: "hilRejectBtn", attrs: { "data-action-surface": "modal", "data-action-risk": "write" }, text: "거절 결정 기록 (실행 차단)" });
         rejectBtnEl.disabled = true;
         hilMainSections.push(
           ...buildProblemAndOptionsNodes(),
@@ -656,7 +654,6 @@
             }
             hilDecisions[cur.id] = { kind, reason };
             opsPushActivity("hil_decision", `${cur.id} ${kind === "approve" ? "승인" : "거절"}`);
-            opsAppendScratchpad(`승인 결정 ${cur.id}`, `결정: ${kind === "approve" ? "승인" : "거절"} | 대상: ${cur.rawTarget || cur.targetHuman || cur.title} | 사유: ${reason}`);
             showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 운영 이력에 기록되었습니다.`);
             renderHilQueue();
             opsPanelFetchedAt.delete("hil-queue");
@@ -702,7 +699,8 @@
           domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
-            text: "AI 채팅으로 영향 검토 →",
+            attrs: { "data-action-surface": "chat" },
+            text: "AI 채팅으로 영향 검토",
             on: {
               click: () => openChatWithPrompt(
                 `${hilHeading} 승인 요청(${hilShortId})의 영향 범위와 안전장치 검증 상태를 설명해 줘.`,
@@ -720,6 +718,7 @@
           domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
+            attrs: { "data-action-surface": "copy" },
             text: "링크 복사",
             on: {
               click: () => {
@@ -764,6 +763,7 @@
         text: label,
         attrs: {
           "data-copy-value": rawVal,
+          "data-ut-tip": rawVal,
           "data-no-float-open": "true",
           "aria-label": `${kindLabel} 복사: ${rawVal}`,
         },
@@ -921,10 +921,10 @@
         inspEl.replaceChildren(...nodes.filter(Boolean));
       }
     }
-    function openInlineInspectorPane(inspEl, triggerEl) {
+    function openInlineInspectorPane(inspEl, triggerEl, opts) {
       if (!inspEl) return;
       if (typeof window.fdaiOpenInlineInspector === "function") {
-        window.fdaiOpenInlineInspector(inspEl, triggerEl || null);
+        window.fdaiOpenInlineInspector(inspEl, triggerEl || null, opts);
       }
     }
     function normalizeCsPriority(sev) {
@@ -1236,6 +1236,7 @@
         ? domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm cs-hero-copy-btn",
+            attrs: { "data-action-surface": "copy" },
             text: "경로 복사",
             on: {
               click: (ev) => {
@@ -1263,8 +1264,11 @@
           "div",
           { className: "cs-hero-meta" },
           domEl("span", {
-            className: "ops-mono cs-hero-path",
-            attrs: { title: cleanLocLabel },
+            className: "ops-mono cs-hero-path insp-kv-wrap",
+            attrs: {
+              title: rawLocLabel,
+              "data-ut-tip": `${cur.repo}${cur.commitSha ? ` @ ${cur.commitSha}` : ""} · ${rawLocLabel}`,
+            },
             text: `${cur.repo}${shortCommit ? ` @ ${shortCommit}` : ""} · ${cleanLocLabel}`,
           }),
           copyPathBtn
@@ -1395,7 +1399,7 @@
                   domEl("a", {
                     className: "cs-advisory-link",
                     href: lk.href,
-                    attrs: { target: "_blank", rel: "noopener noreferrer" },
+                    attrs: { target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
                     text: lk.label,
                   })
                 )
@@ -1412,8 +1416,8 @@
         "div",
         { className: "insp-card" },
         domEl("div", { className: "insp-title", text: "연계 화면 · 분석 질의 (조회 전용 경계)" }),
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("vulnerability-risk", advPrimary) }, domEl("span", { text: "취약점 · 위험 예측에서 영향 경로 보기" }), domEl("span", { text: "→" })),
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("hil-queue", cur.repo) }, domEl("span", { text: "승인 요청 대기열에서 관련 변경 확인" }), domEl("span", { text: "→" })),
+        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("vulnerability-risk", advPrimary), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "취약점 · 위험 예측에서 영향 경로 보기" })),
+        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("hil-queue", cur.repo), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "승인 요청 대기열에서 관련 변경 확인" })),
         domEl(
           "div",
           { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
@@ -1421,7 +1425,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm",
             text: "근거 JSON 복사",
-            attrs: { "data-no-float-open": "true" },
+            attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
             on: {
               click: (ev) => opsCopyJson({
                 id: cur.id,
@@ -1469,19 +1473,6 @@
                 },
               })
             : null,
-          domEl("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm",
-            text: "메모장에 스냅샷 추가",
-            attrs: { "data-no-float-open": "true" },
-            on: {
-              click: (ev) => opsAppendScratchpad(
-                `코드 보안 ${cur.id} · ${cleanTitle}`,
-                `심각도: ${cur.sev} (${cur.prio}) | 위치: ${cleanLocLabel} | 규칙: ${cur.ruleId || cur.weaknessClass || "-"}`,
-                ev.currentTarget
-              ),
-            },
-          }),
           (cur.sev === "critical" || cur.sev === "high")
             ? domEl("button", {
                 type: "button",
@@ -1500,7 +1491,8 @@
           domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
-            text: "AI에게 이 취약점 패치·영향 질문 →",
+            attrs: { "data-action-surface": "chat" },
+            text: "AI에게 이 취약점 패치·영향 질문",
             on: { click: openAiReview },
           })
         )
@@ -1553,14 +1545,15 @@
       }
     }
     function selectCodeSecurityRow(itemId, triggerEl, openDrawer) {
-      const hit = csVisibleRows.find((r) => r.id === itemId);
+      const key = String(itemId || "");
+      const hit = csVisibleRows.find((r) => String(r.id) === key) || CS_ISSUES.find((r) => String(r.id) === key);
       if (!hit) return;
       selectedCsId = hit.id;
       const tbody = document.getElementById("csTableBody");
       const insp = document.getElementById("csInspectorPane");
       if (tbody) {
         tbody.querySelectorAll("tr[data-cs-id]").forEach((row) => {
-          const on = row.getAttribute("data-cs-id") === hit.id;
+          const on = row.getAttribute("data-cs-id") === String(hit.id);
           row.classList.toggle("row-active", on);
           row.setAttribute("aria-selected", String(on));
         });
@@ -1569,7 +1562,11 @@
       clearDeepLinkNotFound("code-security");
       reflectSelectedItemUrl(hit.id);
       if (openDrawer && insp) {
-        openInlineInspectorPane(insp, triggerEl || tbody?.querySelector(`tr[data-cs-id="${CSS.escape(hit.id)}"]`));
+        openInlineInspectorPane(
+          insp,
+          triggerEl || tbody?.querySelector(`tr[data-cs-id="${CSS.escape(String(hit.id))}"]`),
+          { userGesture: true }
+        );
       }
     }
     let csPage = 1;
@@ -1752,14 +1749,6 @@
       renderCodeSecurity();
       window.fdaiAnnounce?.("코드 보안 필터를 초기화했습니다.");
       showToast("코드 보안 필터를 초기화했습니다.");
-    });
-    document.getElementById("csSaveViewBtn")?.addEventListener("click", (ev) => {
-      opsSaveView(
-        "operations:code-security",
-        `코드 보안 (${csSev}/${csLang}${csQuery ? `/${csQuery}` : ""})`,
-        { sev: csSev, lang: csLang, q: csQuery },
-        ev.currentTarget
-      );
     });
     document.getElementById("csExportCsvBtn")?.addEventListener("click", (ev) => {
       const tbl = document.getElementById("csTable");

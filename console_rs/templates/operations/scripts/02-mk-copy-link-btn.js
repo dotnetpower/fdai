@@ -2,6 +2,7 @@
       return domEl("button", {
         type: "button",
         className: "cs-btn cs-btn-sm",
+        attrs: { "data-action-surface": "copy" },
         text: "링크 복사",
         on: {
           click: (ev) => {
@@ -55,10 +56,11 @@
           domEl(
             "div",
             { className: "toolbar-inline" },
-            domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: buildPanelItemUrl("audit", missingId), text: "운영 이력에서 찾기 →" }),
+            domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: buildPanelItemUrl("audit", missingId), attrs: { "data-action-surface": "navigate" }, text: "운영 이력에서 찾기" }),
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
+              attrs: { "data-action-surface": "none" },
               text: "선택 해제",
               on: { click: () => { clearSelectedItemUrl(); clearDeepLinkNotFound(panelId); } },
             })
@@ -102,8 +104,8 @@
       const bar = domEl("div", { className: "adv-inline-confirm", attrs: { role: "group", "aria-label": "작업 요청 최종 확인", "data-no-float-open": "true" } });
       const title = domEl("strong", { text: `대상 확인: ${target}` });
       const description = domEl("p", { className: "ops-muted", text: `${impact}${reason ? ` 사유: ${reason}` : ""}${isLiveDataMode() ? "" : " Sample 시연이며 실제 원장·리소스는 변경하지 않습니다."}` });
-      const proceed = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", text: "확인 후 요청" });
-      const cancel = domEl("button", { type: "button", className: "cs-btn", text: "취소" });
+      const proceed = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", attrs: { "data-action-surface": "modal", "data-action-risk": "write" }, text: "확인 후 요청" });
+      const cancel = domEl("button", { type: "button", className: "cs-btn", attrs: { "data-action-surface": "none" }, text: "취소" });
       setOpsActionHint(proceed, "write", impact);
       const actions = domEl("div", { className: "adv-inline-confirm-actions" }, proceed, cancel);
       bar.append(domEl("div", { className: "adv-inline-confirm-head" }, title, actions), description);
@@ -212,6 +214,16 @@
         ? opts.footerLinks
         : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", itemId || undefined) }];
 
+      const resolvedAskPrompt = opts.askChatPrompt || `${title} 항목의 실측 상태·원인 근거와 권장 조치를 쉽게 설명해 줘.`;
+      const resolvedFocusContext = opts.focusContext && typeof opts.focusContext === "object"
+        ? opts.focusContext
+        : {
+            source_domain: "operations",
+            source_panel: typeof activePanelId === "function" ? activePanelId() : "",
+            entity_id: itemId,
+            display_title: title,
+            raw_reason: opts.rawReason || meta || "",
+          };
       if (typeof window.fdaiOpenFloatingDrawer === "function") {
         window.fdaiOpenFloatingDrawer({
           title,
@@ -223,9 +235,9 @@
           techFacts,
           itemId: itemId || undefined,
           footerLinks,
-          focusContext: opts.focusContext || undefined,
+          focusContext: resolvedFocusContext,
           rawReason: opts.rawReason || "",
-          askChatPrompt: opts.askChatPrompt || `${title} 항목의 현재 상태와 권장 조치를 쉽게 설명해 줘.`,
+          askChatPrompt: resolvedAskPrompt,
         });
         return;
       }
@@ -234,6 +246,7 @@
       const m = document.getElementById("fdaiDrawerMeta");
       const b = document.getElementById("fdaiDrawerBody");
       const f = document.getElementById("fdaiDrawerFacts");
+      const askBtn = document.getElementById("fdaiDrawerAskChat");
       if (t) t.textContent = title;
       if (m) m.textContent = meta;
       if (b) {
@@ -247,6 +260,9 @@
         const tech = mkTechDetails(techFacts);
         if (tech) nodes.push(tech);
         f.replaceChildren(...nodes);
+      }
+      if (askBtn) {
+        askBtn.dataset.askPrompt = resolvedAskPrompt;
       }
       if (bd) bd.hidden = false;
       document.getElementById("fdaiDrawerClose")?.focus();
@@ -267,10 +283,6 @@
         if (bd && !bd.hidden) closeLegacyDrawer();
         if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer();
       }
-    });
-    document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", () => {
-      closeLegacyDrawer();
-      openChatWithPrompt(`${document.getElementById("fdaiDrawerTitle")?.textContent || "선택 항목"}의 현재 상태와 권장 조치를 설명해 줘.`);
     });
 
     /* ---------------- 1. LIVE: GitHub-Style Fine-Grained Heatmap (48 cols × 10px) ---------------- */
@@ -456,11 +468,11 @@
       let nowReadout = null;
       for (let r = 0; r < rowCount; r += 1) {
         const rowStartSlotMs = nowSlotStartMs - ((rowCount - 1 - r) * colCount + (colCount - 1)) * stepMs;
-        const rowEndSlotMs = rowStartSlotMs + (colCount - 1) * stepMs;
+        const rowMidSlotMs = rowStartSlotMs + Math.floor(colCount / 2) * stepMs;
         const isLastRow = r === rowCount - 1;
         const rowLbl = range === "day"
           ? fmtClock(rowStartSlotMs)
-          : (isLastRow ? "오늘" : fmtDayDow(rowEndSlotMs));
+          : (isLastRow ? "오늘" : fmtDayDow(rowMidSlotMs));
         frag.appendChild(domEl("span", {
           className: `ops-hm-row-lbl${isLastRow ? " is-today-lbl" : ""}`,
           text: rowLbl,
@@ -689,8 +701,12 @@
       const healthEl = document.getElementById("liveHealthSummary");
       if (healthEl) {
         const scoped = LIVE_TILES.filter((item) => matchesSub(item.sub));
-        const errCnt = scoped.filter((item) => safeTone(item.tone) === "sec").length;
+        const activeIncTiles = scoped.filter((item) => String(item.id || "").startsWith("inc:") && item.tone !== "live").length;
+        const criticalOtherTiles = scoped.filter((item) => !String(item.id || "").startsWith("inc:") && safeTone(item.tone) === "sec").length;
+        const dbActiveInc = isLiveDataMode() && typeof liveActiveIncidentCount === "number" ? liveActiveIncidentCount : 0;
+        const errCnt = Math.max(dbActiveInc, activeIncTiles) + criticalOtherTiles;
         const warnCnt = scoped.filter((item) => {
+          if (String(item.id || "").startsWith("inc:")) return false;
           const t = safeTone(item.tone);
           return t === "sre" || t === "human";
         }).length;
@@ -925,19 +941,8 @@
         renderLiveTiles();
       }
     });
-    document.getElementById("liveSaveViewBtn")?.addEventListener("click", (ev) => {
-      opsSaveView(
-        "operations:live",
-        `실시간 모니터링 (${liveFilter}/${liveHealthFilter}${liveTileQuery ? `/${liveTileQuery}` : ""})`,
-        { filter: liveFilter, health: liveHealthFilter, q: liveTileQuery, sub: currentSub },
-        ev.currentTarget
-      );
-    });
     document.getElementById("liveFocusModeBtn")?.addEventListener("click", (ev) => {
       opsToggleFocusMode(ev.currentTarget);
-    });
-    document.getElementById("liveWarRoomBtn")?.addEventListener("click", (ev) => {
-      opsToggleWarRoom(ev.currentTarget);
     });
     const savedLiveView = loadOpsViewPref("liveTileView", "flow");
     if (savedLiveView === "queue") {
@@ -1070,7 +1075,8 @@
               domEl("div", { className: "ops-muted", text: `${n.model} · ${hostLabel}` }),
               mkEmptyBox(
                 n.isStopped ? "VM 중지됨 (실시간 지표 미측정 · 0 대체 금지)" : "데이터 없음 (미수집 · 0 대체 금지)",
-                n.disconnectedNotice || "dcgm-exporter 연결 대기 중입니다. 우측에서 수집기 연결 가이드를 확인하세요."
+                n.disconnectedNotice || "dcgm-exporter 연결 대기 중입니다. 우측에서 수집기 연결 가이드를 확인하세요.",
+                [domEl("span", { className: "ops-muted", text: "선택 시 우측 상세 패널에서 연결 가이드를 확인합니다." })]
               )
             )
           );
@@ -1194,14 +1200,22 @@
             type: "button",
             className: "cs-btn cs-btn-accent",
             id: "gpuConnectGuideBtn",
+            attrs: { "data-action-surface": "sidebar" },
             text: "수집기(dcgm-exporter) 연결 가이드 열기",
             on: {
               click: () => {
                 openDetailDrawer(
                   "dcgm-exporter 수집기 연결 가이드",
                   `대상 노드: ${cur.id} · 조회 전용 안내`,
-                  [["1단계", "클러스터에 dcgm-exporter DaemonSet 배포"], ["2단계", "Prometheus / Azure Monitor 스크래핑 연결"], ["3단계", "초기 설정 화면에서 읽기 전용 프로브 재확인"]],
-                  "수집기 연결이 완료되면 60초 이내에 VRAM·온도·전력 지표가 자동 표시됩니다."
+                  [
+                    ["대상 GPU 노드", cur.displayName || cur.id],
+                    ["현재 관측 상태", "미연결 (0 대체 금지)"],
+                    ["1단계", "클러스터에 dcgm-exporter DaemonSet 배포"],
+                    ["2단계", "Prometheus / Azure Monitor 스크래핑 연결"],
+                    ["3단계", "초기 설정 화면에서 읽기 전용 프로브 재확인"],
+                  ],
+                  `대상 노드(${cur.displayName || cur.id})의 GPU 메트릭 수집기가 아직 연결되지 않아 미측정 상태를 유지하고 있습니다. 수집기 연결이 완료되면 60초 이내에 VRAM·온도·전력 지표가 자동 반영됩니다.`,
+                  { itemId: cur.id, badgeText: "수집기 가이드", badgeTone: "neutral" }
                 );
               },
             },
@@ -1209,7 +1223,8 @@
           domEl("button", {
             type: "button",
             className: "cs-btn",
-            text: "초기 설정 체크리스트로 이동 →",
+            attrs: { "data-action-surface": "navigate" },
+            text: "초기 설정 체크리스트로 이동",
             on: {
               click: () => {
                 location.href = "/settings/provision?view=onboarding";
@@ -1222,7 +1237,8 @@
           domEl("button", {
             type: "button",
             className: "cs-btn",
-            text: "이 GPU 노드 추세 AI 질문하기 →",
+            attrs: { "data-action-surface": "chat" },
+            text: "이 GPU 노드 추세 AI 질문하기",
             on: {
               click: () => openChatWithPrompt(
                 `${selectedGpuId} GPU 노드의 실측 추세와 이상 징후를 설명해 줘.`,

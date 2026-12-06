@@ -30,6 +30,8 @@ async function assets(page: Page, directory: string) {
       endpoint: "https://release.example.com", configured_endpoint: null, revision: 0,
       source: "deployment", editable: false, requires_migration: false,
     } });
+    // The sidebar reads content-free Hub readiness on every screen; it is not a business API.
+    if (path === "/v1/setup/status") return route.fulfill({ status: 404, json: { error: "not_found" } });
     if (path.startsWith("/v1/") || path === "/auth/config") {
       throw new Error(`Unexpected API request: ${path}`);
     }
@@ -149,7 +151,7 @@ for (const width of [1440, 993, 390]) {
     await page.locator(".local-channels").screenshot({ path: info.outputPath(`local-channel-${width}.png`) });
     await page.getByLabel("Installation ID").fill("synthetic-installation");
     await page.getByRole("button", { name: "Compute Plan" }).click();
-    await expect(page.getByRole("status")).toContainText("issued");
+    await expect(page.getByRole("status").filter({ hasText: "issued" })).toBeVisible();
     await page.getByRole("button", { name: "Import approved catalog" }).click();
     await expect(page.getByRole("alert")).toContainText("Request rejected");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

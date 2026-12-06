@@ -26,8 +26,8 @@
     </div>
     <p class="cs-empty-state-desc">현재 검색 조건과 일치하는 영역이 없거나 실측 원장이 아직 수집되지 않았습니다. 검색어를 초기화하거나 수집기 연동 상태를 확인하세요.</p>
     <div class="cs-empty-state-actions">
-      <a class="cs-btn cs-btn-sm" href="/settings/integrations">수집기 연동 확인 →</a>
-      <a class="cs-btn cs-btn-sm" href="/evidence/audit">감사 기록 보기 →</a>
+      <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-action-surface="navigate">수집기 연동 확인</a>
+      <a class="cs-btn cs-btn-sm" href="/evidence/audit" data-action-surface="navigate">감사 기록 보기</a>
     </div>
   </div>
 
@@ -88,11 +88,11 @@
             <button type="button" class="search-clear" aria-label="검색어 지우기" data-clear-search="tbl-ov-verticals" hidden>×</button>
           </div>
           <span class="ov-kpi-meta-tag" id="ovVertSelectedBadge">선택: 복원력</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="ovVertChecklistBtn" aria-label="영역 리스크 체크리스트 등록" data-ut-title="영역 리스크 체크리스트 · 워룸 연계" data-ut-body="선택된 운영 영역의 미해결 리스크 요약을 대응 체크리스트에 추가합니다.">체크리스트 추가</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="ovVertCopyMdBtn" aria-label="영역별 비교 마크다운 요약 복사" data-ut-title="영역별 비교 마크다운 요약 복사" data-ut-body="복원력·변경 안전·비용 거버넌스 3축 비교 표를 보고용 마크다운으로 복사합니다.">마크다운 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="ovVertCopyJsonBtn" aria-label="선택 영역 상세 JSON 복사" data-ut-title="선택 영역 상세 JSON 복사" data-ut-body="현재 선택된 운영 영역의 세부 성과 지표를 안전한 JSON으로 복사하고 활동 로그에 기록합니다.">JSON 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" data-csv-table="#tbl-ov-verticals" data-csv-name="fdai-verticals-comparison.csv">CSV</button>
-          <a class="cs-btn cs-btn-sm" id="ovVertDetailLink" href="/operations/incidents">장애 대응 열기 →</a>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovVertChecklistBtn" aria-label="영역 리스크 체크리스트 등록" data-ut-title="영역 리스크 체크리스트" data-ut-body="선택된 운영 영역의 미해결 리스크 요약을 대응 체크리스트에 추가합니다.">체크리스트 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovVertCopyMdBtn" data-action-surface="copy" aria-label="영역별 비교 마크다운 요약 복사" data-ut-title="영역별 비교 마크다운 요약 복사" data-ut-body="복원력·변경 안전·비용 거버넌스 3축 비교 표를 보고용 마크다운으로 복사합니다.">마크다운 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovVertCopyJsonBtn" data-action-surface="copy" aria-label="선택 영역 상세 JSON 복사" data-ut-title="선택 영역 상세 JSON 복사" data-ut-body="현재 선택된 운영 영역의 세부 성과 지표를 안전한 JSON으로 복사하고 활동 로그에 기록합니다.">JSON 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="download" data-csv-table="#tbl-ov-verticals" data-csv-name="fdai-verticals-comparison.csv">CSV</button>
+          <a class="cs-btn cs-btn-sm" id="ovVertDetailLink" href="/operations/incidents" data-action-surface="navigate">장애 대응 열기</a>
         </div>
       </div>
 
@@ -124,7 +124,7 @@
               <td class="cell-mono">74.6%</td>
               <td><span class="cs-badge tone-sre">2건</span></td>
               <td class="cell-muted">해당 없음</td>
-              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="복원력 (Resilience) 성과 상세" data-drawer-meta="30일 실측 · 출처: SRE 인시던트 및 카오스 피드" data-drawer-facts="관측 이벤트|480건;자동 해결|358건 (74.6%);평균 복구(MTTR)|5m 40s;카오스 검증|8 / 8 통과" data-drawer-body="prod-aks-02 CPU 포화 예측 및 pg-orders-kr 연결 풀 주의 2건이 추적 중입니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 열기 →">상세</button></td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-drawer-title="복원력 (Resilience) 성과 상세" data-drawer-meta="30일 실측 · 출처: SRE 인시던트 및 카오스 피드" data-drawer-facts="관측 이벤트|480건;자동 해결|358건 (74.6%);평균 복구(MTTR)|5m 40s;카오스 검증|8 / 8 통과" data-drawer-body="prod-aks-02 CPU 포화 예측 및 pg-orders-kr 연결 풀 주의 2건이 추적 중입니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 열기 →">상세</button></td>
             </tr>
             <tr>
               <td class="cell-strong">변경 안전 (Change Safety)</td>
@@ -133,7 +133,7 @@
               <td class="cell-mono">72.9%</td>
               <td><span class="cs-badge tone-human">1건</span></td>
               <td class="cell-muted">해당 없음</td>
-              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-item-id="vertical:change-safety" data-drawer-title="변경 안전 (Change Safety) 성과 상세" data-drawer-meta="30일 실측 · 출처: 정책 심사 및 배포 게이트" data-drawer-facts="관측 이벤트|510건;자동 해결|372건 (72.9%);변경 실패율|0.8%;정책 위반|0건" data-drawer-body="고위험 A3 변경은 모두 담당자 승인과 사전 모의검증을 통과했습니다." data-drawer-href="/governance/promotion-gates" data-drawer-href-label="자동화 적용 심사 열기 →">영역 상세</button></td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-drawer-item-id="vertical:change-safety" data-drawer-title="변경 안전 (Change Safety) 성과 상세" data-drawer-meta="30일 실측 · 출처: 정책 심사 및 배포 게이트" data-drawer-facts="관측 이벤트|510건;자동 해결|372건 (72.9%);변경 실패율|0.8%;정책 위반|0건" data-drawer-body="고위험 A3 변경은 모두 담당자 승인과 사전 모의검증을 통과했습니다." data-drawer-href="/governance/promotion-gates" data-drawer-href-label="자동화 적용 심사 열기 →">영역 상세</button></td>
             </tr>
             <tr>
               <td class="cell-strong">비용 거버넌스 (FinOps)</td>
@@ -142,7 +142,7 @@
               <td class="cell-mono">74.0%</td>
               <td><span class="cs-badge tone-live">0건</span></td>
               <td class="cell-mono">$4,820 ($2,140)</td>
-              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-item-id="vertical:cost-governance" data-drawer-title="비용 거버넌스 (FinOps) 성과 상세" data-drawer-meta="30일 실측 · 출처: 비용 관측·정산 프로젝션" data-drawer-facts="관측 이벤트|254건;절감 후보|$4,820/월 (유휴 11개);청구 검증 절감|$2,140/월 (6건);예산 초과|0건" data-drawer-body="유휴 AKS 노드 및 미연결 디스크 11건의 절감 후보가 승인 검토 대기 중입니다." data-drawer-href="/overview/cost-governance" data-drawer-href-label="비용 거버넌스로 이동 →">영역 상세</button></td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-drawer-item-id="vertical:cost-governance" data-drawer-title="비용 거버넌스 (FinOps) 성과 상세" data-drawer-meta="30일 실측 · 출처: 비용 관측·정산 프로젝션" data-drawer-facts="관측 이벤트|254건;절감 후보|$4,820/월 (유휴 11개);청구 검증 절감|$2,140/월 (6건);예산 초과|0건" data-drawer-body="유휴 AKS 노드 및 미연결 디스크 11건의 절감 후보가 승인 검토 대기 중입니다." data-drawer-href="/overview/cost-governance" data-drawer-href-label="비용 거버넌스로 이동 →">영역 상세</button></td>
             </tr>
             <tr>
               <td class="cell-muted">미귀속 (별도 분리)</td>
@@ -151,7 +151,7 @@
               <td class="cell-mono">11.1%</td>
               <td><span class="cs-badge">분류 대기</span></td>
               <td class="cell-muted">- (미측정)</td>
-              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-item-id="vertical:unattributed" data-drawer-title="미귀속 이벤트 36건" data-drawer-meta="영역 귀속 미완료" data-drawer-facts="건수|36건 (전체 2.8%);원인|태그·서비스 매핑 누락;조치|온톨로지 태그 보강 필요" data-drawer-body="특정 운영 영역으로 귀속되지 않은 이벤트는 기존 영역 수치에 임의로 합산하지 않고 별도 추적합니다." data-drawer-href="/governance/ontology" data-drawer-href-label="온톨로지에서 확인 →">영역 상세</button></td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-drawer-item-id="vertical:unattributed" data-drawer-title="미귀속 이벤트 36건" data-drawer-meta="영역 귀속 미완료" data-drawer-facts="건수|36건 (전체 2.8%);원인|태그·서비스 매핑 누락;조치|온톨로지 태그 보강 필요" data-drawer-body="특정 운영 영역으로 귀속되지 않은 이벤트는 기존 영역 수치에 임의로 합산하지 않고 별도 추적합니다." data-drawer-href="/governance/ontology" data-drawer-href-label="온톨로지에서 확인 →">영역 상세</button></td>
             </tr>
             <tr class="empty-row" data-empty-row="tbl-ov-verticals" hidden><td colspan="7">검색 조건과 일치하는 운영 영역이 없습니다.</td></tr>
           </tbody>
@@ -169,8 +169,8 @@
       <div class="ov-inspector-card">
         <div class="insp-title">근거 경계 안내</div>
         <p class="insp-summary">비용 영역의 월간 절감 후보(추정)는 청구 원장과 대조된 검증 절감액과 분리해 표기합니다. 관측이 0건인 영역은 0%가 아닌 미측정으로 표시합니다.</p>
-        <button type="button" class="insp-action-item" data-jump-panel="cost-governance"><span>비용 거버넌스 상세 분석</span><span>→</span></button>
-        <button type="button" class="insp-action-item" data-open-chat-context><span>AI에게 영역 비교 질의</span><span>→</span></button>
+        <button type="button" class="insp-action-item" data-jump-panel="cost-governance" data-action-surface="navigate"><span>비용 거버넌스 상세 분석</span></button>
+        <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>AI에게 영역 비교 질의</span></button>
       </div>
     </aside>
   </div>

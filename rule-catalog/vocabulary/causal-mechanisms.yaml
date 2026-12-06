@@ -129,3 +129,40 @@ mechanisms:
     refutation_reads:
       - healthy_upstream_service_degradation_window
       - isolated_workload_local_fault_window
+  - id: code_vulnerability_enables_crown_jewel_exposure
+    required_evidence:
+      - formal_ifds_or_scm_dataflow_proof
+      - explicit_image_digest_or_workload_anchor
+      - tri_state_unless_control_observation
+      - confounder_check
+      - reverse_direction_check
+    refutation_reads:
+      - verified_dominating_sanitizer_barrier
+      - proven_waf_or_private_endpoint_inhibition
+  - id: vulnerable_dependency_reachability_enables_exploitation
+    required_evidence:
+      - purl_sbom_component_lineage
+      - callgraph_or_elf_symbol_reachability
+      - explicit_workload_deployment_anchor
+      - confounder_check
+    refutation_reads:
+      - unreachable_dead_dependency_proof
+      - vex_not_affected_attestation
+  - id: missing_control_inhibitor_enables_lateral_escalation
+    required_evidence:
+      - bitemporal_topology_as_of_edge
+      - tri_state_guard_probe_receipt
+      - hyperedge_conjunctive_preconditions
+      - confounder_check
+    refutation_reads:
+      - active_network_policy_and_rbac_abac_enforcement
+      - isolated_identity_least_privilege_check
+  - id: control_hardening_reduces_attack_path_risk
+    required_evidence:
+      - pearl_rung3_abduction_action_prediction_receipt
+      - two_phase_preregistration_ticket
+      - independent_post_rescan_settlement
+      - reverse_direction_check
+    refutation_reads:
+      - unimproved_post_rescan_attack_path_count
+      - alternative_unsevered_attack_path_present

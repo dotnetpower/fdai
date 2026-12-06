@@ -1,0 +1,57 @@
+//! Keyless Live Azure Inventory Observer (`Heimdall` -> PostgreSQL `ontology_resource`).
+//!
+//! Strictly read-only Azure Resource Graph collector that observes subscriptions,
+//! resource groups (`ResourceContainers`), ARM resources (`Resources`, including nested
+//! VNet subnets), and RBAC role assignments (`AuthorizationResources`) using
+//! `fdai_http_runtime::KeylessAzureAdapter` (Managed Identity / Workload Identity / Azure CLI).
+//!
+//! Projects records into CSP-neutral IDs (`scope-<sha256[:16]>/resource-group/...`) and
+//! canonical `resource-types.yaml` types, then persists deltas atomically to PostgreSQL
+//! (`ontology_resource`, `ontology_link`, `inventory_observation_journal`, `state_kv`)
+//! under `fdai.ontology_writer_protocol = '2'`.
+#![deny(clippy::all)]
+
+
+use fdai_http_runtime::axum::{
+    extract::State,
+    http::{header, HeaderValue, StatusCode},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse,
+    },
+    routing::{get, post},
+    Json, Router,
+};
+use futures_util::stream;
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
+use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
+use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
+use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
+    build_close_bitemporal_topology_edges_sql, build_insert_bitemporal_topology_edge_sql,
+    BitemporalTopologyEdgeRecord,
+};
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::ring::digest::{digest, SHA256};
+use fdai_http_runtime::serde::{Deserialize, Serialize};
+use fdai_http_runtime::serde_json::{self, json, Value};
+use fdai_http_runtime::{format_utc_rfc3339_now, KeylessAzureAdapter};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::convert::Infallible;
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::{broadcast, RwLock};
+
+mod part1_resourcetyperule;
+#[allow(unused_imports)]
+pub use part1_resourcetyperule::{AZURE_ARM_BASE_URL, AZURE_ARM_RESOURCE_SCOPE, OBSERVER_SOURCE_IDENTITY, OBSERVER_STATUS_KV_KEY, DEFAULT_FAST_OBSERVE_INTERVAL_SECS, DEFAULT_SYNC_INTERVAL_SECS, RESOURCE_CHANGES_DELTA_KQL, LaneCycleRecord, ObserverLanesSnapshot, InventoryObserverSnapshot, InventoryStreamEvent, ObserverConfig, SyncLane, AzureInventoryObserverState, build_inventory_observer_routes, compute_inventory_observer_hot_health, validate_arm_base_url, scope_prefix_for_subscription, to_neutral_id, parent_neutral_id, resolve_neutral_resource_type, ProjectedResource, ProjectedLink, project_arg_row};
+#[allow(unused_imports)]
+use part1_resourcetyperule::{MIN_FAST_OBSERVE_INTERVAL_SECS, MAX_FAST_OBSERVE_INTERVAL_SECS, MIN_SYNC_INTERVAL_SECS, MAX_SYNC_INTERVAL_SECS, ARG_PAGE_SIZE, ARG_MAX_PAGES, ARM_LIST_MAX_PAGES, TOKEN_CACHE_TTL, SSE_BROADCAST_CAPACITY, MAX_RECENT_CYCLES, MAX_ARM_RESPONSE_BYTES, ARM_REQUEST_TIMEOUT, MAX_PROPS_BYTES, RESOURCE_TYPES_YAML, RESOURCE_CONTAINERS_KQL, RESOURCES_KQL, AUTHORIZATION_RESOURCES_KQL, NON_TOP_LEVEL_RESOURCE_TYPES, ResourceTypeRule, ARM_TYPE_CATALOG, arm_type_catalog, parse_inline_yaml_list, parse_resource_types_yaml, CachedArmToken, SubscriptionsCache, SyncFlightGuard, handle_observer_status, handle_observer_sync, handle_observer_stream, sha256_hex, extract_subscription_from_arm_id, extract_resource_group_from_arm_id, extract_observed_state, MAX_HIDDEN_LINKS_PER_RESOURCE, MAX_HINT_STR_LEN, sanitize_bounded_hint_str, extract_unverified_telemetry_hints, truncate_inner_props, compute_resource_fingerprint, TelemetrySeed, SyncCycleReport, ArgQueryPageResult, send_arm_json, discover_enabled_subscriptions, query_arg_paginated, ExistingRowMeta, validate_arm_next_link, list_arm_paginated};
+mod part2_existing_row_fingerprint;
+#[allow(unused_imports)]
+use part2_existing_row_fingerprint::{existing_row_fingerprint, CompletenessFlags, persist_observed_rows, build_journal_upsert_sql, build_journal_delete_sql, current_unix_ms};
+
+#[cfg(test)]
+mod tests;

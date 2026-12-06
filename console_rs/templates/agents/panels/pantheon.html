@@ -16,9 +16,9 @@
           </div>
           <span class="cs-status-inline" id="orgInvariantBadge" data-ut-title="PANTHEON_SPECS 공식 38종 단일 소유 불변식"><span class="cs-dot" style="background:var(--sig-live)"></span>승인(Var) ≠ 실행(Thor) · 38종 전담</span>
           <span id="orgColPickerSlot" class="ag-col-picker-slot"></span>
-          <button type="button" class="cs-btn cs-btn-sm" id="orgExportCsvBtn" aria-label="15개 에이전트 역할 매트릭스 CSV 내보내기">역할 매트릭스 CSV</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="orgExportJsonlBtn" aria-label="15개 에이전트 책임 매트릭스 JSONL 내보내기">책임 매트릭스 JSONL</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="orgFocusModeBtn" aria-pressed="false" aria-label="15개 에이전트 뷰 집중 모드 전환">집중 모드</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="orgExportCsvBtn" data-action-surface="download" aria-label="15개 에이전트 역할 매트릭스 CSV 내보내기">역할 매트릭스 CSV</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="orgExportJsonlBtn" data-action-surface="download" aria-label="15개 에이전트 책임 매트릭스 JSONL 내보내기">책임 매트릭스 JSONL</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="orgFocusModeBtn" data-action-surface="none" aria-pressed="false" aria-label="15개 에이전트 뷰 집중 모드 전환">집중 모드</button>
         </div>
       </div>
       <div class="ag-org-svg-wrap">
@@ -46,7 +46,7 @@
           </g>
 
           <!-- Branch Headers -->
-          <rect x="808" y="132" width="368" height="40" rx="4" fill="var(--cs-shade)" stroke="var(--cs-hairline)" stroke-dasharray="4 3"/>
+          <rect x="808" y="132" width="368" height="40" rx="4" fill="var(--cs-shade)" fill-opacity="1" stroke="var(--cs-hairline)"/>
           <text x="992" y="157" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--cs-text-soft)">Odin 직속 스태프 (4)</text>
 
           <!-- Root: Odin (Calm Slate neutral hairline + localized status dot) -->

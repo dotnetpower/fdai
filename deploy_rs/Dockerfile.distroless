@@ -15,7 +15,11 @@ COPY config ./config
 COPY policies ./policies
 COPY docs/roadmap ./docs/roadmap
 COPY migrations ./migrations
-RUN cargo build --release --workspace --locked
+RUN cargo build --release --locked \
+    -p fdai-operator-service --bin fdai-operator-service \
+    -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
+    -p fdai-core-control-plane --bin fdai-core-control-plane \
+    -p fdai-console-v4 --bin fdai-console-v4
 
 FROM gcr.io/distroless/cc-debian12:nonroot
 WORKDIR /app

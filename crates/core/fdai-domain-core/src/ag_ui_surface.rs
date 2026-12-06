@@ -99,7 +99,6 @@ impl AgUiSurface {
 }
 
 /// Validate a renderer-to-agent AG-UI action name against the strict read-only whitelist.
-#[must_use]
 pub fn validate_ag_ui_action(action_id: &str) -> Result<&'static str, &'static str> {
     let clean = action_id.trim();
     for allowed in ALLOWED_AG_UI_ACTIONS {
@@ -199,9 +198,11 @@ fn classify_node_kind(id: &str) -> &'static str {
         "nat"
     } else if low.contains("/pod/") {
         "pod"
-    } else if low.contains("/workload/") || low.contains("/ns/") {
-        "aks"
-    } else if low.contains("managedclusters") || low.contains("aks") {
+    } else if low.contains("/workload/")
+        || low.contains("/ns/")
+        || low.contains("managedclusters")
+        || low.contains("aks")
+    {
         "aks"
     } else if low.contains("virtualmachinescalesets") || low.contains("vmss") {
         "vmss"
@@ -335,7 +336,7 @@ fn format_with_commas(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (idx, ch) in s.chars().enumerate() {
-        if idx > 0 && (s.len() - idx) % 3 == 0 {
+        if idx > 0 && (s.len() - idx).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -790,7 +791,7 @@ pub fn build_cidr_overlap_map_surface(
                 ol,
                 ow,
                 cnt,
-                format!("{} – {}", u32_to_ipv4(ov_start_u), u32_to_ipv4(ov_end_u)),
+                format!("{} - {}", u32_to_ipv4(ov_start_u), u32_to_ipv4(ov_end_u)),
             )
         } else {
             (0.0, 0.0, 0, String::new())
@@ -821,12 +822,12 @@ pub fn build_cidr_overlap_map_surface(
         tracks.push(json!({
             "vnet_a": sanitize_text(&ov.vnet_a, 64),
             "cidr_a": sanitize_text(&ov.cidr_a, 32),
-            "a_range": format!("{} – {}", u32_to_ipv4(a_start), u32_to_ipv4(a_end)),
+            "a_range": format!("{} - {}", u32_to_ipv4(a_start), u32_to_ipv4(a_end)),
             "a_ip_count": a_ips,
             "a_ip_count_fmt": format_with_commas(a_ips),
             "vnet_b": sanitize_text(&ov.vnet_b, 64),
             "cidr_b": sanitize_text(&ov.cidr_b, 32),
-            "b_range": format!("{} – {}", u32_to_ipv4(b_start), u32_to_ipv4(b_end)),
+            "b_range": format!("{} - {}", u32_to_ipv4(b_start), u32_to_ipv4(b_end)),
             "b_ip_count": b_ips,
             "b_ip_count_fmt": format_with_commas(b_ips),
             "relation": rel_clean,
@@ -1271,7 +1272,7 @@ mod tests {
         assert_eq!(track["relation"], "contains");
         assert_eq!(track["relation_ko"], "A가 B 포함");
         assert_eq!(track["overlap_ip_count"], 256);
-        assert_eq!(track["overlap_range"], "10.0.1.0 – 10.0.1.255");
+        assert_eq!(track["overlap_range"], "10.0.1.0 - 10.0.1.255");
 
         // Extreme IPv4 CIDR bounds (/0 full internet & /32 single host) must never overflow
         let extreme_ov = vec![CidrOverlapFinding {

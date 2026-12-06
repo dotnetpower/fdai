@@ -36,4 +36,5 @@ and the distinction between local evidence and authoritative pushed-SHA CI.
   finding.
 - Do not touch untracked or WIP files while verifying.
 - Do not validate one session by selecting unrelated files from a shared dirty
-   worktree. Prefer a separate Git worktree for concurrent sessions.
+   checkout. Work directly on `main` by default without forcibly creating a
+   separate Git worktree unless explicitly requested.

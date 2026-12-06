@@ -100,6 +100,7 @@
           errWrap.appendChild(el("span", "", "데이터 소스 상태를 조회하지 못했습니다."));
           const retryCtxBtn = el("button", "cs-btn cs-btn-sm", "다시 시도");
           retryCtxBtn.type = "button";
+          retryCtxBtn.setAttribute("data-action-surface", "none");
           retryCtxBtn.addEventListener("click", () => refreshHealthAndContext(true));
           errWrap.appendChild(retryCtxBtn);
           frag.appendChild(errWrap);
@@ -204,41 +205,6 @@
         showMicroToast("링크를 복사하지 못했습니다. 주소창에서 직접 복사해 주세요");
       }
     }
-
-    // W3-077: Save current chat view via `fdaiSavedViews` (with safe localStorage fallback)
-    function saveCurrentChatView() {
-      const title = String(stageTitleEl?.textContent || chatT("운영 대화", "Operations chat")).trim();
-      const scope = String(scopeLabelEl?.textContent || chatT("전체 관측 범위", "Full observation scope")).trim();
-      const viewEntry = {
-        id: "chat-view-" + Date.now(),
-        domain: "chat",
-        panelId: "command-deck-chat",
-        title: title + " · " + scope,
-        url: window.location.pathname + window.location.search + window.location.hash,
-        sessionId: state.activeSessionId || "active",
-        scope: state.selectedNode || "active-scope",
-        savedAt: new Date().toISOString(),
-      };
-      try {
-        if (window.fdaiSavedViews && typeof window.fdaiSavedViews.save === "function") {
-          window.fdaiSavedViews.save(viewEntry);
-        } else if (window.fdaiSavedViews && typeof window.fdaiSavedViews.add === "function") {
-          window.fdaiSavedViews.add(viewEntry);
-        } else {
-          const key = "fdai-saved-views-v1";
-          const existing = JSON.parse(window.localStorage.getItem(key) || "[]");
-          const next = Array.isArray(existing) ? [viewEntry, ...existing.filter((x) => x && x.url !== viewEntry.url)].slice(0, 30) : [viewEntry];
-          window.localStorage.setItem(key, JSON.stringify(next));
-        }
-        recordChatActivity("save_view", viewEntry.title);
-        showMicroToast(chatT("현재 대화 보기를 저장했습니다", "Saved current chat view"));
-      } catch (_e) {
-        window.__fdaiReportDiag?.("chat", _e);
-        showMicroToast(chatT("보기를 저장하지 못했습니다", "Could not save view"));
-      }
-    }
-
-    document.getElementById("cdSaveViewBtn")?.addEventListener("click", saveCurrentChatView);
 
     // W3-076: In-thread message search with safe DOM highlight (`fdaiHighlightText` / TreeWalker) + prev/next navigation
     const threadSearchToggleEl = document.getElementById("cdThreadSearchToggleBtn");
@@ -446,34 +412,7 @@
       }
     });
 
-    // W7-078 & W7-079: On-call War Room (`fdaiWarRoom.toggle`) & Clipboard History (`fdaiClipboardHistory.openModal`)
-    const warRoomBtnEl = document.getElementById("cdWarRoomBtn");
-    const syncWarRoomButtonState = () => {
-      const appEl = document.getElementById("fdaiShellRoot");
-      const active = appEl?.getAttribute("data-war-room") === "1";
-      warRoomBtnEl?.setAttribute("aria-pressed", String(Boolean(active)));
-      warRoomBtnEl?.classList.toggle("is-active", Boolean(active));
-    };
-    warRoomBtnEl?.addEventListener("click", () => {
-      try {
-        if (window.fdaiWarRoom && typeof window.fdaiWarRoom.toggle === "function") {
-          window.fdaiWarRoom.toggle();
-        } else {
-          const appEl = document.getElementById("fdaiShellRoot");
-          if (appEl) {
-            if (appEl.getAttribute("data-war-room") === "1") appEl.removeAttribute("data-war-room");
-            else appEl.setAttribute("data-war-room", "1");
-          }
-        }
-        syncWarRoomButtonState();
-        const isNowOn = document.getElementById("fdaiShellRoot")?.getAttribute("data-war-room") === "1";
-        recordChatActivity("toggle_war_room", isNowOn ? "on" : "off");
-        showMicroToast(isNowOn ? chatT("온콜 워룸 모드를 켰습니다", "On-call War Room enabled") : chatT("온콜 워룸 모드를 껐습니다", "On-call War Room disabled"));
-      } catch (_e) {
-        window.__fdaiReportDiag?.("chat", _e);
-      }
-    });
-
+    // W7-079: Clipboard History (`fdaiClipboardHistory.openModal`)
     document.getElementById("cdClipboardHistoryBtn")?.addEventListener("click", () => {
       try {
         if (window.fdaiClipboardHistory && typeof window.fdaiClipboardHistory.openModal === "function") {
@@ -695,6 +634,7 @@
     }
 
     const resetChatScopeToAll = () => {
+      state.focusContext = null;
       setChatScope("active-scope", "", true);
       refreshHealthAndContext();
       showMicroToast("조회 범위를 전체 관측 범위로 재설정했습니다");
@@ -876,15 +816,64 @@
         else if (fromHistory) tierSelectEl.value = "auto";
       }
 
-      // 5. Inbound external prompt handoff (?prompt= or ?q=)
+      // 5. Inbound external prompt & focusContext handoff (?prompt=, ?q=, ?focus_*, sessionStorage)
       if (!fromHistory) {
+        let inboundFocus = null;
+        try {
+          const rawStoredFocus =
+            window.sessionStorage.getItem("fdai:chat:focus_context") ||
+            window.sessionStorage.getItem("fdai.chat.focusContext");
+          if (rawStoredFocus) {
+            const parsedFocus = JSON.parse(rawStoredFocus);
+            if (parsedFocus && typeof parsedFocus === "object" && !Array.isArray(parsedFocus)) {
+              inboundFocus = parsedFocus;
+            }
+            window.sessionStorage.removeItem("fdai:chat:focus_context");
+            window.sessionStorage.removeItem("fdai.chat.focusContext");
+          }
+        } catch (_e) {
+          window.__fdaiReportDiag?.("chat", _e);
+        }
+        const urlFocusKind = (sp.get("focus_kind") || sp.get("entity_kind") || "").trim();
+        const urlFocusId = (sp.get("focus_id") || sp.get("entity_id") || "").trim();
+        const urlFocusTitle = (sp.get("focus_title") || sp.get("display_title") || "").trim();
+        const urlFocusReason = (sp.get("focus_reason") || sp.get("raw_reason") || "").trim();
+        const urlFocusDomain = (sp.get("focus_domain") || sp.get("source_domain") || "").trim();
+        const urlFocusPanel = (sp.get("focus_panel") || sp.get("source_panel") || "").trim();
+        const urlFocusSeqRaw = Number(sp.get("focus_audit_seq") || sp.get("audit_seq") || "");
+        if (urlFocusKind || urlFocusId || urlFocusTitle || urlFocusReason) {
+          inboundFocus = {
+            source_domain: urlFocusDomain || (inboundFocus?.source_domain || ""),
+            source_panel: urlFocusPanel || (inboundFocus?.source_panel || ""),
+            entity_kind: urlFocusKind || (inboundFocus?.entity_kind || ""),
+            entity_id: urlFocusId || (inboundFocus?.entity_id || ""),
+            audit_seq: Number.isFinite(urlFocusSeqRaw) && urlFocusSeqRaw > 0 ? urlFocusSeqRaw : (inboundFocus?.audit_seq || undefined),
+            event_type: (sp.get("focus_event") || sp.get("event_type") || inboundFocus?.event_type || "").trim(),
+            actor: (sp.get("focus_actor") || sp.get("actor") || inboundFocus?.actor || "").trim(),
+            display_title: urlFocusTitle || (inboundFocus?.display_title || ""),
+            observed_at: (sp.get("focus_observed_at") || sp.get("observed_at") || inboundFocus?.observed_at || "").trim(),
+            raw_reason: urlFocusReason || (inboundFocus?.raw_reason || ""),
+          };
+        }
+        if (inboundFocus) {
+          state.focusContext = inboundFocus;
+        }
         const inboundPrompt = (sp.get("prompt") || sp.get("q") || "").trim();
         if (inboundPrompt && inputEl) {
           inputEl.value = inboundPrompt;
           autoGrowTextarea();
           syncSendButtonEmptyState();
-          if (inboundContextBarEl && inboundContextTextEl && inboundContextBarEl.hidden) {
-            inboundContextTextEl.textContent = "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.";
+          if (inboundContextBarEl && inboundContextTextEl) {
+            const focusLabel = String(state.focusContext?.display_title || state.focusContext?.entity_id || "").trim();
+            inboundContextTextEl.textContent = focusLabel
+              ? chatT(
+                  `외부 화면 포커스(${focusLabel})와 질문이 입력창에 준비되었습니다.`,
+                  `Focus context (${focusLabel}) and prompt are ready in the input box.`,
+                )
+              : chatT(
+                  "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.",
+                  "The prompt handed off from another view is ready in the input box.",
+                );
             inboundContextBarEl.hidden = false;
           }
         }

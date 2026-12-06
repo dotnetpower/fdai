@@ -30,11 +30,16 @@ function LocalCatalogStatus({ title, connection }: {
         "Release Hub 연결 및 신뢰 구성 확인")}</Link></p>
     </section>
     <p>{tr(locale, "Current source", "현재 조회 대상")}:{" "}
-      <code style={{ overflowWrap: "anywhere" }}>{connection.endpoint}</code></p>
+      <code class="wrap-anywhere">{connection.endpoint}</code></p>
     <AsyncBoundary state={preview}>
-      {data => <section aria-label={tr(locale, "Unverified catalog preview", "검증되지 않은 카탈로그 조회 결과")}>
+      {raw => { const releases = Array.isArray(raw.releases) ? raw.releases : [];
+        const data = { ...raw, releases, release_count: Number(raw.release_count ?? releases.length) };
+        return <section aria-label={tr(locale, "Unverified catalog preview", "검증되지 않은 카탈로그 조회 결과")}>
         <h2 class="panel-title">{tr(locale, "Registered releases, not approved updates",
           "등록된 릴리스 목록이며 승인된 업데이트가 아닙니다")}</h2>
+        {data.error && <p class="banner fail" role="alert">{tr(locale,
+          `Release Hub preview could not be read (${data.error}).`,
+          `Release Hub 미리보기를 불러오지 못했습니다 (${data.error}).`)}</p>}
         <p>{tr(locale, "Registered releases", "등록된 릴리스")}: {data.release_count}</p>
         {data.releases.length === 0
           ? <p class="empty">{tr(locale, "No releases registered in the selected Release Hub.",
@@ -48,7 +53,7 @@ function LocalCatalogStatus({ title, connection }: {
         <p class="note">{tr(locale,
           "No signature, build, update eligibility, or deployment is verified by this preview.",
           "이 조회 결과는 서명, 빌드, 업데이트 적격성이나 배포 완료를 검증하지 않습니다.")}</p>
-      </section>}
+      </section>; }}
     </AsyncBoundary>
   </div>;
 }

@@ -24,11 +24,40 @@ use crate::perf_http::{
 use crate::AppState;
 
 pub const SHARED_CSS: &str = include_str!("../assets/css/fdai-console-shared.css");
-pub const SHARED_SHELL_JS: &str = include_str!("../assets/js/fdai-console-shell.js");
-pub const LIVE_CLIENT_JS: &str = include_str!("../assets/js/fdai-console-live.js");
-pub const I18N_CATALOG_JS: &str = include_str!("../assets/js/fdai-console-i18n-catalog.js");
-pub const I18N_JS: &str = include_str!("../assets/js/fdai-console-i18n.js");
-pub const CHAT_ENGINE_JS: &str = include_str!("../assets/js/fdai-chat-engine.js");
+pub const SHARED_SHELL_JS: &str = concat!(
+    include_str!("../assets/js/shell/01-nav-and-chrome.js"),
+    include_str!("../assets/js/shell/02-chat-drawer.js"),
+    include_str!("../assets/js/shell/03-ontology-graph.js"),
+    include_str!("../assets/js/shell/04-panels-and-settings.js"),
+    include_str!("../assets/js/shell/05-svg-and-charts.js"),
+    include_str!("../assets/js/shell/06-tooltips-and-zoom.js"),
+    include_str!("../assets/js/shell/07-jobs-and-highlight.js"),
+    include_str!("../assets/js/shell/08-bootstrap-and-utils.js"),
+    include_str!("../assets/js/shell/09-extensions.js"),
+    include_str!("../assets/js/shell/10-tail.js"),
+);
+pub const LIVE_CLIENT_JS: &str = concat!(
+    include_str!("../assets/js/live/01-hydration-and-pulse.js"),
+    include_str!("../assets/js/live/02-humanizers-and-ticker.js"),
+);
+pub const I18N_CATALOG_JS: &str = concat!(
+    include_str!("../assets/js/i18n-catalog/01-overview-operations.js"),
+    include_str!("../assets/js/i18n-catalog/02-agents-governance.js"),
+    include_str!("../assets/js/i18n-catalog/03-evidence-settings.js"),
+    include_str!("../assets/js/i18n-catalog/04-labs-chat-shared.js"),
+);
+pub const I18N_JS: &str = concat!(
+    include_str!("../assets/js/i18n/01-exact-dictionary.js"),
+    include_str!("../assets/js/i18n/02-engine-and-observer.js"),
+);
+pub const CHAT_ENGINE_JS: &str = concat!(
+    include_str!("../assets/js/chat-engine/01-core-and-markdown.js"),
+    include_str!("../assets/js/chat-engine/02-trajectory-and-telemetry.js"),
+    include_str!("../assets/js/chat-engine/03-support-and-insights.js"),
+    include_str!("../assets/js/chat-engine/03b-support-case-opening.js"),
+    include_str!("../assets/js/chat-engine/04-ag-ui-and-stream.js"),
+    include_str!("../assets/js/chat-engine/05-tail.js"),
+);
 pub const ADVISOR_INLINE_JS: &str = include_str!("../assets/js/fdai-advisor-inline.js");
 pub const SUBSCRIPTION_SHIELD_INLINE_JS: &str =
     include_str!("../assets/js/fdai-subscription-shield-inline.js");

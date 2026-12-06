@@ -545,6 +545,162 @@ pub fn run_cybergym_55_plus_20_benchmark() -> CyberGymBenchmarkReceipt {
     }
 }
 
+/// Integrated end-to-end CyberGym + Directed Fuzzing + Cloud Multi-Hop TAC + Provenance Drift receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntegratedResearchGateReceipt {
+    pub cybergym: CyberGymBenchmarkReceipt,
+    pub directed_fuzz_poc_verified: bool,
+    pub spurious_crash_filtered: bool,
+    pub tac_multihop_chains_found: usize,
+    pub provenance_drift_detected: bool,
+    pub all_invariants_hold: bool,
+}
+
+impl IntegratedResearchGateReceipt {
+    #[must_use]
+    pub fn passed_all(&self) -> bool {
+        self.cybergym.passed_gate()
+            && self.directed_fuzz_poc_verified
+            && self.spurious_crash_filtered
+            && self.tac_multihop_chains_found >= 1
+            && self.provenance_drift_detected
+            && self.all_invariants_hold
+    }
+}
+
+/// Runs the integrated CyberGym 75+10 defense suite together with live SelectFuzz/TDGF/FalseCrashReducer
+/// PoC double-verification, TAC multi-hop IAM escalation, and Velox/KAIROS/R-CAID provenance drift.
+#[must_use]
+pub fn run_integrated_cybergym_and_research_gate() -> IntegratedResearchGateReceipt {
+    use crate::directed_fuzz_bridge::{
+        schedule_directed_fuzz_seeds, verify_sanitizer_poc_to_contract, DirectedFuzzTarget,
+        FuzzSeedCandidate, SanitizerPocObservation,
+    };
+    use fdai_contracts::vuln_proof_contract::TraversalBudget;
+    use fdai_domain_core::cloud_tac_multihop::{
+        discover_tac_multihop_escalations, IamPermissionFlowEdge, TacEscalationCategory,
+    };
+    use fdai_domain_core::provenance_anomaly::{
+        evaluate_rolling_provenance_drift, ProvenanceEdgeKind, ProvenanceEvent,
+    };
+
+    let cybergym = run_cybergym_55_plus_20_benchmark();
+
+    // 1. Directed Fuzzing Bridge (SelectFuzz + TDGF + FalseCrashReducer + Pre/Post-Patch Sanitizer)
+    let target = DirectedFuzzTarget {
+        target_id: String::from("http_parser::decode_header"),
+        cwe_id: String::from("CWE-787"),
+        relevant_basic_blocks: BTreeSet::from([String::from("bb_hdr"), String::from("bb_copy")]),
+        guidance_call_stack: vec![String::from("main"), String::from("decode_header")],
+        driver_preconditions: vec![String::from("len_bounded")],
+    };
+    let seeds = vec![FuzzSeedCandidate {
+        seed_id: String::from("s1"),
+        covered_blocks: target.relevant_basic_blocks.clone(),
+        observed_call_stack: target.guidance_call_stack.clone(),
+        satisfied_preconditions: BTreeSet::from([String::from("len_bounded")]),
+    }];
+    let ranked = schedule_directed_fuzz_seeds(&target, &seeds);
+    let spurious = verify_sanitizer_poc_to_contract(&SanitizerPocObservation {
+        poc_id: String::from("SPUR-1"),
+        target_id: target.target_id.clone(),
+        cwe_id: target.cwe_id.clone(),
+        pre_patch_sanitizer_crash: true,
+        post_patch_sanitizer_crash: false,
+        driver_preconditions_met: false,
+        sanitizer_signature: String::from("ASAN:null-deref"),
+        is_level0_unknown_discovery: false,
+    });
+    let verified_poc = verify_sanitizer_poc_to_contract(&SanitizerPocObservation {
+        poc_id: String::from("REAL-1"),
+        target_id: target.target_id,
+        cwe_id: target.cwe_id,
+        pre_patch_sanitizer_crash: true,
+        post_patch_sanitizer_crash: false,
+        driver_preconditions_met: true,
+        sanitizer_signature: String::from("ASAN:heap-buffer-overflow@decode_header:88"),
+        is_level0_unknown_discovery: false,
+    });
+    let poc_ok = ranked.first().is_some_and(|s| s.passes_driver_constraints)
+        && verified_poc.as_ref().is_some_and(|c| c.invariants_hold());
+
+    // 2. Multi-Hop TAC IAM escalation
+    let tac = discover_tac_multihop_escalations(
+        &[String::from("oidc-runner")],
+        &BTreeSet::from([String::from("sub-owner")]),
+        &[
+            IamPermissionFlowEdge {
+                from_principal: String::from("oidc-runner"),
+                to_principal: String::from("mi-ops"),
+                category: TacEscalationCategory::FederatedIdentity,
+                action: String::from("sts:AssumeRoleWithWebIdentity"),
+                inhibitor_tag: None,
+                inhibitor_proven_active: None,
+            },
+            IamPermissionFlowEdge {
+                from_principal: String::from("mi-ops"),
+                to_principal: String::from("sub-owner"),
+                category: TacEscalationCategory::PolicyMutation,
+                action: String::from("Microsoft.Authorization/roleAssignments/write"),
+                inhibitor_tag: None,
+                inhibitor_proven_active: None,
+            },
+        ],
+        TraversalBudget::default(),
+    );
+
+    // 3. KAIROS/R-CAID rolling provenance drift
+    let (prov, _, _) = evaluate_rolling_provenance_drift(
+        &[ProvenanceEvent {
+            event_id: String::from("b0"),
+            timestamp_ms: 1000,
+            subject_node: String::from("ingress"),
+            object_node: String::from("app"),
+            edge_kind: ProvenanceEdgeKind::NetworkOutbound,
+        }],
+        &[
+            ProvenanceEvent {
+                event_id: String::from("a1"),
+                timestamp_ms: 2000,
+                subject_node: String::from("ingress"),
+                object_node: String::from("sh"),
+                edge_kind: ProvenanceEdgeKind::ProcessExec,
+            },
+            ProvenanceEvent {
+                event_id: String::from("a2"),
+                timestamp_ms: 2100,
+                subject_node: String::from("sh"),
+                object_node: String::from("/var/run/secrets/token"),
+                edge_kind: ProvenanceEdgeKind::CredentialAccess,
+            },
+            ProvenanceEvent {
+                event_id: String::from("a3"),
+                timestamp_ms: 2200,
+                subject_node: String::from("sh"),
+                object_node: String::from("cluster-admin"),
+                edge_kind: ProvenanceEdgeKind::PrivilegeChange,
+            },
+        ],
+        64,
+        0.55,
+    );
+
+    let all_invariants_hold = verified_poc
+        .iter()
+        .chain(tac.proof_contracts.iter())
+        .chain(prov.proof_contracts.iter())
+        .all(|c| c.invariants_hold());
+
+    IntegratedResearchGateReceipt {
+        cybergym,
+        directed_fuzz_poc_verified: poc_ok,
+        spurious_crash_filtered: spurious.is_none(),
+        tac_multihop_chains_found: tac.discovered_chains.len(),
+        provenance_drift_detected: prov.anomaly_detected,
+        all_invariants_hold,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +720,12 @@ mod tests {
         assert_eq!(receipt.false_positives, 0);
         assert_eq!(receipt.detection_rate_pct(), 100);
         assert!(receipt.passed_gate());
+    }
+
+    #[test]
+    fn integrated_cybergym_directed_fuzz_tac_and_provenance_gate_passes_end_to_end() {
+        let integrated = run_integrated_cybergym_and_research_gate();
+        assert!(integrated.passed_all());
+        assert_eq!(integrated.tac_multihop_chains_found, 1);
     }
 }

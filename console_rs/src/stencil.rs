@@ -416,6 +416,15 @@ pub fn resolve_route_target(raw_path: &str) -> Option<RouteStencilTarget> {
         });
     }
 
+    if path.starts_with("/overview/resources/resource/")
+        || path.starts_with("/overview/dashboard-v2/resource/")
+        || path.starts_with("/resource/")
+    {
+        return Some(RouteStencilTarget::PanelPage {
+            panel_id: String::from("resources"),
+        });
+    }
+
     if let Some(suffix) = path.strip_prefix("/settings/") {
         let candidate = format!("settings-{suffix}");
         if domains::settings::panel_ids().contains(&candidate.as_str()) {
@@ -470,7 +479,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
         "overview" => {
             let panel = match seg {
                 "dashboard" => Some("dashboard"),
-                "resources" => Some("dashboard-v2"),
+                "resources" => Some("resources"),
                 "outcomes" => Some("operating-outcomes"),
                 "control-assurance" => Some("control-assurance"),
                 "verticals" => Some("verticals"),
@@ -715,6 +724,28 @@ mod tests {
             Some(RouteStencilTarget::ApiEndpoint {
                 domain: "chat",
                 panel_id: Some("command-deck-chat")
+            })
+        );
+        assert_eq!(
+            resolve_route_target(
+                "/overview/resources/resource/scope-ddcc51d93c16973d/resource-group/rg-fdai-sre-lab-wus3/providers/microsoft.containerservice/managedclusters/aks-store-demo"
+            ),
+            Some(RouteStencilTarget::PanelPage {
+                panel_id: String::from("resources")
+            })
+        );
+        assert_eq!(
+            resolve_route_target(
+                "/overview/dashboard-v2/resource/scope-ddcc51d93c16973d/resource-group/rg-fdai-sre-lab-wus3/providers/microsoft.containerservice/managedclusters/aks-store-demo"
+            ),
+            Some(RouteStencilTarget::PanelPage {
+                panel_id: String::from("resources")
+            })
+        );
+        assert_eq!(
+            resolve_route_target("/resource/scope-ddcc51d93c16973d/resource-group/rg-demo"),
+            Some(RouteStencilTarget::PanelPage {
+                panel_id: String::from("resources")
             })
         );
     }

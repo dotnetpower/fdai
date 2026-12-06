@@ -1,0 +1,21 @@
+schema_version: 1.0.0
+name: security_control_inhibits_attack_path
+version: 1.0.0
+from_type: SecurityControl
+to_type: AttackPath
+cardinality: many_to_many
+is_causal: true
+causal_polarity: inhibitory
+mechanism_kind: threshold_breaker
+description: Verified active security control inhibits an attack path under Pearl 3-valued unless semantics.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:security_control_inhibits_attack_path@1.0.0
+  content_hash: sha256:e58904cadf7d3a2acb5e6a2c4d071c8dae603795d795f239cc908e52a08a3207
+  license: MIT
+  retrieved_at: '2026-12-06T00:00:00Z'
+semantic_traits:
+- causal
+- security
+forward_role: security_control_inhibits_attack_path
+reverse_role: inverse_security_control_inhibits_attack_path

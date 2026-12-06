@@ -1,10 +1,11 @@
 pub mod migrated;
 pub mod model_provisioning;
+pub mod model_routing_policy;
 // Pure-Rust 100% Keyless Azure Managed Identity (AKS Workload Identity OIDC / IMDS / Azure CLI) & Azure OpenAI SSE Adapter.
 // Prohibits static `api-key` credentials and hardcoded model names; enforces bounded HTTP response body caps & Single-Flight token refresh.
 use fdai_ports::KeylessCloudPort;
 use http_body_util::{BodyExt as _, Full, Limited};
-use hyper::{body::Bytes, Method, Request};
+use hyper::{body::Bytes, Method, Request, StatusCode};
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use model_provisioning::AzureAuthMode;
@@ -35,6 +36,15 @@ impl AzureOpenAiConfig {
     /// `LLM_RESOLVED_MODELS_PATH` / `resolved-models-local.json` (zero hardcoded model fallback).
     #[must_use]
     pub fn from_env() -> Option<Self> {
+        Self::from_env_for_profile("t1.standard")
+    }
+
+    /// Resolves endpoint & deployment for a specific task profile (`t1.fast`, `t1.standard`,
+    /// `t1.precise`, `t2.reasoning`), checking `profile_auto_selected[profile]` first before
+    /// falling back to `narrator_auto_selected` and explicit env vars.
+    #[must_use]
+    pub fn from_env_for_profile(profile: &str) -> Option<Self> {
+        let profile_key = model_routing_policy::ModelTaskProfile::parse(profile).as_str();
         let env_endpoint = std::env::var("AZURE_OPENAI_ENDPOINT")
             .ok()
             .map(|s| s.trim().to_string())
@@ -70,10 +80,15 @@ impl AzureOpenAiConfig {
             if let Some(mpath) = manifest_candidate {
                 if let Ok(raw) = std::fs::read_to_string(&mpath) {
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
-                        if let Some(auto_sel) = parsed
-                            .get("narrator_auto_selected")
-                            .filter(|v| v.is_object())
-                        {
+                        let profile_sel = parsed
+                            .get("profile_auto_selected")
+                            .and_then(|m| m.get(profile_key))
+                            .filter(|v| v.is_object());
+                        if let Some(auto_sel) = profile_sel.or_else(|| {
+                            parsed
+                                .get("narrator_auto_selected")
+                                .filter(|v| v.is_object())
+                        }) {
                             let dep = auto_sel
                                 .get("deployment")
                                 .and_then(serde_json::Value::as_str)
@@ -204,6 +219,178 @@ pub struct ChatCompletionResult {
     pub cached_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
+}
+
+/// Process-wide prompt-cache telemetry counters across all `KeylessAzureAdapter` LLM calls.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PromptCacheRuntimeStats {
+    pub requests: u64,
+    pub cache_hits: u64,
+    pub prompt_tokens_total: u64,
+    pub cached_tokens_total: u64,
+    pub cache_key_fallback_strips: u64,
+    pub hit_rate_pct: Option<f64>,
+}
+
+static CLOUD_PC_REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CLOUD_PC_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CLOUD_PC_PROMPT_TOKENS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CLOUD_PC_CACHED_TOKENS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CLOUD_PC_FALLBACK_STRIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+static UNSUPPORTED_CACHE_KEY_DEPLOYMENTS: std::sync::OnceLock<std::sync::RwLock<std::collections::BTreeSet<String>>> =
+    std::sync::OnceLock::new();
+
+fn unsupported_cache_key_store() -> &'static std::sync::RwLock<std::collections::BTreeSet<String>> {
+    UNSUPPORTED_CACHE_KEY_DEPLOYMENTS.get_or_init(|| std::sync::RwLock::new(std::collections::BTreeSet::new()))
+}
+
+fn deployment_supports_prompt_cache_key(deployment: &str) -> bool {
+    let key = deployment.trim().to_ascii_lowercase();
+    unsupported_cache_key_store()
+        .read()
+        .map(|s| !s.contains(&key))
+        .unwrap_or(true)
+}
+
+fn mark_deployment_prompt_cache_key_unsupported(deployment: &str) {
+    let key = deployment.trim().to_ascii_lowercase();
+    if let Ok(mut s) = unsupported_cache_key_store().write() {
+        s.insert(key);
+    }
+    CLOUD_PC_FALLBACK_STRIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn record_cloud_prompt_cache_usage(prompt_tokens: Option<u64>, cached_tokens: Option<u64>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    CLOUD_PC_REQUESTS.fetch_add(1, Relaxed);
+    if let Some(p) = prompt_tokens {
+        CLOUD_PC_PROMPT_TOKENS.fetch_add(p, Relaxed);
+    }
+    if let Some(c) = cached_tokens {
+        CLOUD_PC_CACHED_TOKENS.fetch_add(c, Relaxed);
+        if c > 0 {
+            CLOUD_PC_HITS.fetch_add(1, Relaxed);
+        }
+    }
+}
+
+/// Returns live in-process prompt-cache telemetry across all `KeylessAzureAdapter` LLM invocations.
+#[must_use]
+pub fn prompt_cache_runtime_stats() -> PromptCacheRuntimeStats {
+    use std::sync::atomic::Ordering::Relaxed;
+    let requests = CLOUD_PC_REQUESTS.load(Relaxed);
+    let cache_hits = CLOUD_PC_HITS.load(Relaxed);
+    let prompt_tokens_total = CLOUD_PC_PROMPT_TOKENS.load(Relaxed);
+    let cached_tokens_total = CLOUD_PC_CACHED_TOKENS.load(Relaxed);
+    let cache_key_fallback_strips = CLOUD_PC_FALLBACK_STRIPS.load(Relaxed);
+    let hit_rate_pct = if prompt_tokens_total > 0 {
+        Some(((cached_tokens_total as f64 / prompt_tokens_total as f64) * 1000.0).round() / 10.0)
+    } else {
+        None
+    };
+    PromptCacheRuntimeStats {
+        requests,
+        cache_hits,
+        prompt_tokens_total,
+        cached_tokens_total,
+        cache_key_fallback_strips,
+        hit_rate_pct,
+    }
+}
+
+/// Deterministic FNV-1a 64-bit `prompt_cache_key` (<= 64 ASCII chars) so all calls sharing
+/// the same `(namespace, deployment, stable_prefix)` route to the same Azure OpenAI cache replica.
+#[must_use]
+pub fn derive_prompt_cache_key(namespace: &str, deployment: &str, stable_prefix: &str) -> String {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mut h = FNV_OFFSET;
+    for chunk in [namespace.trim(), "|", deployment.trim(), "|", stable_prefix] {
+        for b in chunk.as_bytes() {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(FNV_PRIME);
+        }
+    }
+    let ns_clean: String = namespace
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect();
+    let ns_part = if ns_clean.is_empty() { "agent" } else { ns_clean.as_str() };
+    format!("fdai:{ns_part}:{h:016x}")
+}
+
+/// Extract provider-reported cached input tokens across Azure OpenAI Chat Completions,
+/// OpenAI Responses API, and Anthropic/Foundry usage envelopes.
+#[must_use]
+pub fn extract_cached_tokens_from_usage(v: &serde_json::Value) -> Option<u64> {
+    v.pointer("/usage/prompt_tokens_details/cached_tokens")
+        .and_then(serde_json::Value::as_u64)
+        .or_else(|| {
+            v.pointer("/usage/input_tokens_details/cached_tokens")
+                .and_then(serde_json::Value::as_u64)
+        })
+        .or_else(|| {
+            v.pointer("/usage/cache_read_input_tokens")
+                .and_then(serde_json::Value::as_u64)
+        })
+}
+
+/// Deterministically sort OpenAI `tools` definitions by tool name so tool order never busts
+/// Azure OpenAI / OpenAI prefix caching.
+pub fn canonicalize_tools_for_cache(payload: &mut serde_json::Value) {
+    if let Some(tools) = payload.get_mut("tools").and_then(serde_json::Value::as_array_mut) {
+        fn name_of(t: &serde_json::Value) -> &str {
+            t.pointer("/function/name")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| t.get("name").and_then(serde_json::Value::as_str))
+                .unwrap_or("")
+        }
+        tools.sort_by(|a, b| name_of(a).cmp(name_of(b)));
+    }
+}
+
+/// Recursively canonicalize a `serde_json::Value` with sorted object keys (`BTreeMap`) so
+/// serialized prompt evidence is 100% byte-identical regardless of upstream insertion order
+/// or Cargo `serde_json/preserve_order` feature unification.
+#[must_use]
+pub fn to_canonical_sorted_json(v: &serde_json::Value) -> String {
+    fn sort_val(val: &serde_json::Value) -> serde_json::Value {
+        match val {
+            serde_json::Value::Object(map) => {
+                let mut entries: Vec<(&String, serde_json::Value)> = map
+                    .iter()
+                    .map(|(k, child)| (k, sort_val(child)))
+                    .collect();
+                entries.sort_by(|a, b| a.0.cmp(b.0));
+                let mut out = serde_json::Map::with_capacity(entries.len());
+                for (k, child) in entries {
+                    out.insert(k.clone(), child);
+                }
+                serde_json::Value::Object(out)
+            }
+            serde_json::Value::Array(arr) => {
+                serde_json::Value::Array(arr.iter().map(sort_val).collect())
+            }
+            other => other.clone(),
+        }
+    }
+    serde_json::to_string(&sort_val(v)).unwrap_or_else(|_| String::from("{}"))
+}
+
+fn is_prompt_cache_key_rejection(status: u16, body_text: &str) -> bool {
+    if status != 400 {
+        return false;
+    }
+    let low = body_text.to_ascii_lowercase();
+    low.contains("prompt_cache_key")
+        && (low.contains("unrecognized")
+            || low.contains("unknown")
+            || low.contains("unsupported")
+            || low.contains("extra inputs")
+            || low.contains("not permitted")
+            || low.contains("invalid"))
 }
 
 type SharedHttpsClient =
@@ -368,6 +555,7 @@ impl KeylessAzureAdapter {
             user_prompt,
             json_mode,
             None,
+            None,
         )
         .await
     }
@@ -390,6 +578,7 @@ impl KeylessAzureAdapter {
             user_prompt,
             json_mode,
             Some(max_tokens_override.clamp(128, 2048)),
+            None,
         )
         .await
     }
@@ -411,10 +600,61 @@ impl KeylessAzureAdapter {
             user_prompt,
             json_mode,
             None,
+            None,
         )
         .await
     }
 
+    /// Cache-preserving multi-turn variant with optional `prompt_cache_key` for Azure OpenAI
+    /// prefix-cache affinity across concurrent benchmark workers.
+    pub async fn complete_chat_with_history_usage_and_cache_key(
+        &self,
+        cfg: &AzureOpenAiConfig,
+        system_prompt: &str,
+        history: &[ChatHistoryMessage],
+        user_prompt: &str,
+        json_mode: bool,
+        prompt_cache_key: Option<&str>,
+    ) -> Result<ChatCompletionResult, String> {
+        self.complete_chat_with_history_and_usage_capped(
+            cfg,
+            system_prompt,
+            history,
+            user_prompt,
+            json_mode,
+            None,
+            prompt_cache_key,
+        )
+        .await
+    }
+
+    /// Cache-preserving multi-turn variant with optional `prompt_cache_key` and caller-bounded
+    /// `max_tokens_override` for Azure OpenAI prefix-cache affinity across Pantheon deliberations
+    /// and multi-turn agent workflows.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn complete_chat_with_history_usage_capped_and_cache_key(
+        &self,
+        cfg: &AzureOpenAiConfig,
+        system_prompt: &str,
+        history: &[ChatHistoryMessage],
+        user_prompt: &str,
+        json_mode: bool,
+        max_tokens_override: Option<u32>,
+        prompt_cache_key: Option<&str>,
+    ) -> Result<ChatCompletionResult, String> {
+        self.complete_chat_with_history_and_usage_capped(
+            cfg,
+            system_prompt,
+            history,
+            user_prompt,
+            json_mode,
+            max_tokens_override,
+            prompt_cache_key,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn complete_chat_with_history_and_usage_capped(
         &self,
         cfg: &AzureOpenAiConfig,
@@ -423,6 +663,7 @@ impl KeylessAzureAdapter {
         user_prompt: &str,
         json_mode: bool,
         max_tokens_override: Option<u32>,
+        prompt_cache_key: Option<&str>,
     ) -> Result<ChatCompletionResult, String> {
         let ep = cfg.endpoint.trim_end_matches('/');
         let ep_safe = ep.starts_with("https://")
@@ -445,37 +686,66 @@ impl KeylessAzureAdapter {
         );
         let dep_lc = cfg.deployment.to_ascii_lowercase();
         let omit_temp = dep_lc.contains("gpt-5")
+            || dep_lc.contains("gpt-6")
+            || dep_lc.contains("gpt-oss")
             || dep_lc.contains("o1")
             || dep_lc.contains("o3")
-            || dep_lc.contains("o4");
-        const MAX_ADAPTER_HISTORY_CHARS: usize = 10_000;
-        let default_cap: u32 = if json_mode { 512 } else { 2048 };
+            || dep_lc.contains("o4")
+            || dep_lc.starts_with("t2.")
+            || dep_lc.contains("reasoner")
+            || dep_lc.contains("council");
+        // Derive a deterministic prompt_cache_key automatically when caller omits one so every
+        // FDAI agent & chat path benefits from Azure OpenAI prefix-cache replica affinity.
+        let effective_cache_key: Option<String> = prompt_cache_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(64).collect())
+            .or_else(|| {
+                if system_prompt.trim().is_empty() {
+                    None
+                } else {
+                    Some(derive_prompt_cache_key("sys", &cfg.deployment, system_prompt))
+                }
+            });
+        // Always preserve front-prefix history order (append-only) so turn N+1 reuses 100% of
+        // turns 0..N in Azure OpenAI prompt cache without sliding-window prefix shifts.
+        let (max_hist_chars, max_hist_turns) = if prompt_cache_key.is_some() {
+            (64_000_usize, 34_usize)
+        } else {
+            (28_000_usize, 24_usize)
+        };
+        let default_cap: u32 = if omit_temp {
+            2048
+        } else if json_mode {
+            1024
+        } else {
+            2048
+        };
         let token_cap: u32 = max_tokens_override
-            .map(|v| v.clamp(128, 2048))
+            .map(|v| v.clamp(128, 4096))
             .unwrap_or(default_cap);
-        let mut messages: Vec<serde_json::Value> = Vec::with_capacity(history.len().min(12) + 2);
+        let mut messages: Vec<serde_json::Value> = Vec::with_capacity(history.len().min(max_hist_turns) + 2);
         messages.push(serde_json::json!({"role": "system", "content": system_prompt}));
-        // Keep newest turns first within MAX_ADAPTER_HISTORY_CHARS budget
         let mut selected_hist: Vec<(&'static str, String)> = Vec::new();
         let mut hist_chars: usize = 0;
-        for msg in history.iter().rev().take(12) {
+        for (idx, msg) in history.iter().take(max_hist_turns).enumerate() {
             let role = match msg.role.trim().to_ascii_lowercase().as_str() {
                 "assistant" => "assistant",
                 "user" => "user",
                 _ => continue,
             };
-            let content: String = msg.content.trim().chars().take(1800).collect();
+            let per_msg_cap = if idx == 0 { 32_000 } else { 3_000 };
+            let content: String = msg.content.trim().chars().take(per_msg_cap).collect();
             if content.is_empty() {
                 continue;
             }
             let clen = content.chars().count();
-            if hist_chars.saturating_add(clen) > MAX_ADAPTER_HISTORY_CHARS {
+            if hist_chars.saturating_add(clen) > max_hist_chars {
                 break;
             }
             hist_chars = hist_chars.saturating_add(clen);
             selected_hist.push((role, content));
         }
-        selected_hist.reverse();
         for (role, content) in selected_hist {
             messages.push(serde_json::json!({"role": role, "content": content}));
         }
@@ -484,7 +754,13 @@ impl KeylessAzureAdapter {
             "messages": messages,
             "stream": false
         });
+        let sent_cache_key = effective_cache_key
+            .as_deref()
+            .filter(|_| deployment_supports_prompt_cache_key(&cfg.deployment));
         if let Some(obj) = payload.as_object_mut() {
+            if let Some(ck) = sent_cache_key {
+                obj.insert(String::from("prompt_cache_key"), serde_json::json!(ck));
+            }
             if omit_temp {
                 obj.insert(String::from("max_completion_tokens"), serde_json::json!(token_cap));
             } else {
@@ -501,32 +777,93 @@ impl KeylessAzureAdapter {
                 );
             }
         }
-        let req = Request::builder()
-            .method(Method::POST)
-            .uri(&url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .header("Content-Type", "application/json")
-            .body(Full::new(Bytes::from(payload.to_string())))
-            .map_err(|e| e.to_string())?;
-        let resp = tokio::time::timeout(Duration::from_secs(30), self.http_client.request(req))
-            .await
-            .map_err(|_| String::from("Azure OpenAI request timed out"))?
-            .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;
-        let status = resp.status();
-        let body = Limited::new(resp.into_body(), MAX_HTTP_RESPONSE_BYTES)
-            .collect()
-            .await
-            .map_err(|_| String::from("Azure OpenAI response body exceeded 4 MiB cap"))?
-            .to_bytes();
-        let text = String::from_utf8_lossy(&body);
+        let req_timeout_s = if omit_temp { 60 } else { 30 };
+        let send_once = |body_str: String| {
+            let url = url.clone();
+            let bearer = bearer.clone();
+            let http = self.http_client.clone();
+            async move {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri(&url)
+                    .header("Authorization", format!("Bearer {bearer}"))
+                    .header("Content-Type", "application/json")
+                    .body(Full::new(Bytes::from(body_str)))
+                    .map_err(|e| e.to_string())?;
+                let resp = tokio::time::timeout(Duration::from_secs(req_timeout_s), http.request(req))
+                    .await
+                    .map_err(|_| String::from("Azure OpenAI request timed out"))?
+                    .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;
+                let status = resp.status();
+                let retry_after_ms = resp
+                    .headers()
+                    .get("retry-after-ms")
+                    .or_else(|| resp.headers().get("x-ms-retry-after-ms"))
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .or_else(|| {
+                        resp.headers()
+                            .get("retry-after")
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|s| s.trim().parse::<u64>().ok())
+                            .map(|sec| sec.saturating_mul(1000))
+                    });
+                let body = Limited::new(resp.into_body(), MAX_HTTP_RESPONSE_BYTES)
+                    .collect()
+                    .await
+                    .map_err(|_| String::from("Azure OpenAI response body exceeded 4 MiB cap"))?
+                    .to_bytes();
+                Ok::<(StatusCode, String, Option<u64>), String>((
+                    status,
+                    String::from_utf8_lossy(&body).into_owned(),
+                    retry_after_ms,
+                ))
+            }
+        };
+        let req_started = std::time::Instant::now();
+        let (mut status, mut text, mut retry_after_ms) = match send_once(payload.to_string()).await {
+            Ok(v) => v,
+            Err(e) => {
+                let now_s = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                model_routing_policy::record_passive_outcome(&cfg.deployment, 0, None, now_s);
+                return Err(e);
+            }
+        };
+        if sent_cache_key.is_some() && is_prompt_cache_key_rejection(status.as_u16(), &text) {
+            mark_deployment_prompt_cache_key_unsupported(&cfg.deployment);
+            if let Some(obj) = payload.as_object_mut() {
+                obj.remove("prompt_cache_key");
+            }
+            let retried = send_once(payload.to_string()).await?;
+            status = retried.0;
+            text = retried.1;
+            retry_after_ms = retried.2;
+        }
+        let elapsed_ms = req_started.elapsed().as_millis() as u64;
+        let now_s = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        model_routing_policy::record_passive_outcome(
+            &cfg.deployment,
+            status.as_u16(),
+            Some(elapsed_ms),
+            now_s,
+        );
         if !status.is_success() {
             let preview: String = text
                 .chars()
                 .take(220)
                 .collect::<String>()
                 .replace("Bearer ", "Bearer [REDACTED] ");
+            let ra_tag = retry_after_ms
+                .map(|ms| format!(" [retry-after-ms={ms}]"))
+                .unwrap_or_default();
             return Err(format!(
-                "Azure OpenAI returned HTTP {}: {preview}",
+                "Azure OpenAI returned HTTP {}{ra_tag}: {preview}",
                 status.as_u16()
             ));
         }
@@ -553,9 +890,8 @@ impl KeylessAzureAdapter {
         let completion_tokens = v
             .pointer("/usage/completion_tokens")
             .and_then(serde_json::Value::as_u64);
-        let cached_tokens = v
-            .pointer("/usage/prompt_tokens_details/cached_tokens")
-            .and_then(serde_json::Value::as_u64);
+        let cached_tokens = extract_cached_tokens_from_usage(&v);
+        record_cloud_prompt_cache_usage(prompt_tokens, cached_tokens);
         let reasoning_tokens = v
             .pointer("/usage/completion_tokens_details/reasoning_tokens")
             .and_then(serde_json::Value::as_u64);
@@ -575,6 +911,131 @@ impl KeylessAzureAdapter {
             reasoning_tokens,
             total_tokens,
         })
+    }
+
+    /// Keyless OpenAI-compatible Chat Completions passthrough for benchmark harnesses
+    /// (supports `tools`, `tool_choice`, `response_format`, and multi-turn messages while
+    /// normalizing GPT-5 / o-series parameters like `temperature` and `max_completion_tokens`).
+    pub async fn complete_raw_openai_chat_json(
+        &self,
+        cfg: &AzureOpenAiConfig,
+        mut payload: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let ep = cfg.endpoint.trim_end_matches('/');
+        let ep_safe = ep.starts_with("https://")
+            || ep.starts_with("http://127.0.0.1")
+            || ep.starts_with("http://[::1]");
+        if !ep_safe {
+            return Err(String::from(
+                "Azure OpenAI endpoint must use HTTPS (loopback HTTP allowed for tests only)",
+            ));
+        }
+        let bearer = self
+            .acquire_bearer_token(
+                "https://cognitiveservices.azure.com",
+                cfg.token_endpoint_override.as_deref(),
+            )
+            .await?;
+        let url = format!(
+            "{ep}/openai/deployments/{}/chat/completions?api-version={}",
+            cfg.deployment, cfg.api_version
+        );
+        let dep_lc = cfg.deployment.to_ascii_lowercase();
+        let is_reasoning_or_gpt5 = dep_lc.contains("gpt-5")
+            || dep_lc.contains("gpt-6")
+            || dep_lc.contains("gpt-oss")
+            || dep_lc.contains("o1")
+            || dep_lc.contains("o3")
+            || dep_lc.contains("o4")
+            || dep_lc.starts_with("t2.")
+            || dep_lc.contains("reasoner")
+            || dep_lc.contains("council");
+        canonicalize_tools_for_cache(&mut payload);
+        let mut injected_cache_key = false;
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(String::from("stream"), serde_json::json!(false));
+            if deployment_supports_prompt_cache_key(&cfg.deployment) {
+                if !obj.contains_key("prompt_cache_key") {
+                    let sys_seed = obj
+                        .get("messages")
+                        .and_then(serde_json::Value::as_array)
+                        .and_then(|arr| arr.first())
+                        .and_then(|m| m.get("content"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    if !sys_seed.trim().is_empty() {
+                        let ck = derive_prompt_cache_key("raw", &cfg.deployment, sys_seed);
+                        obj.insert(String::from("prompt_cache_key"), serde_json::json!(ck));
+                        injected_cache_key = true;
+                    }
+                } else {
+                    injected_cache_key = true;
+                }
+            } else {
+                obj.remove("prompt_cache_key");
+            }
+            if is_reasoning_or_gpt5 {
+                obj.remove("temperature");
+                obj.remove("top_p");
+                if let Some(mt) = obj.remove("max_tokens") {
+                    if !obj.contains_key("max_completion_tokens") {
+                        obj.insert(String::from("max_completion_tokens"), mt);
+                    }
+                }
+            }
+        }
+        let send_raw = |body_str: String| {
+            let url = url.clone();
+            let bearer = bearer.clone();
+            let http = self.http_client.clone();
+            async move {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri(&url)
+                    .header("Authorization", format!("Bearer {bearer}"))
+                    .header("Content-Type", "application/json")
+                    .body(Full::new(Bytes::from(body_str)))
+                    .map_err(|e| e.to_string())?;
+                let resp = tokio::time::timeout(Duration::from_secs(90), http.request(req))
+                    .await
+                    .map_err(|_| String::from("Azure OpenAI request timed out"))?
+                    .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;
+                let status = resp.status();
+                let body = Limited::new(resp.into_body(), MAX_HTTP_RESPONSE_BYTES)
+                    .collect()
+                    .await
+                    .map_err(|_| String::from("Azure OpenAI response body exceeded 4 MiB cap"))?
+                    .to_bytes();
+                Ok::<(StatusCode, String), String>((status, String::from_utf8_lossy(&body).into_owned()))
+            }
+        };
+        let (mut status, mut text) = send_raw(payload.to_string()).await?;
+        if injected_cache_key && is_prompt_cache_key_rejection(status.as_u16(), &text) {
+            mark_deployment_prompt_cache_key_unsupported(&cfg.deployment);
+            if let Some(obj) = payload.as_object_mut() {
+                obj.remove("prompt_cache_key");
+            }
+            let retried = send_raw(payload.to_string()).await?;
+            status = retried.0;
+            text = retried.1;
+        }
+        if !status.is_success() {
+            let preview: String = text
+                .chars()
+                .take(260)
+                .collect::<String>()
+                .replace("Bearer ", "Bearer [REDACTED] ");
+            return Err(format!(
+                "Azure OpenAI returned HTTP {}: {preview}",
+                status.as_u16()
+            ));
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("Azure OpenAI invalid JSON response: {e}"))?;
+        let pt = parsed.pointer("/usage/prompt_tokens").and_then(serde_json::Value::as_u64);
+        let ct = extract_cached_tokens_from_usage(&parsed);
+        record_cloud_prompt_cache_usage(pt, ct);
+        Ok(parsed)
     }
 
     pub async fn stream_chat_completions_with_system(
@@ -602,45 +1063,96 @@ impl KeylessAzureAdapter {
         );
         let dep_lc = cfg.deployment.to_ascii_lowercase();
         let omit_temp = dep_lc.contains("gpt-5")
+            || dep_lc.contains("gpt-6")
+            || dep_lc.contains("gpt-oss")
             || dep_lc.contains("o1")
             || dep_lc.contains("o3")
             || dep_lc.contains("o4");
-        let payload = if omit_temp {
-            serde_json::json!({
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                "stream": true
-            })
-        } else {
-            serde_json::json!({
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                "stream": true,
-                "temperature": 0.2
-            })
+        let mut payload = serde_json::json!({
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ],
+            "stream": true,
+            "stream_options": { "include_usage": true }
+        });
+        let sent_ck = !system_prompt.trim().is_empty() && deployment_supports_prompt_cache_key(&cfg.deployment);
+        if let Some(obj) = payload.as_object_mut() {
+            if !omit_temp {
+                obj.insert(String::from("temperature"), serde_json::json!(0.2));
+            }
+            if sent_ck {
+                obj.insert(
+                    String::from("prompt_cache_key"),
+                    serde_json::json!(derive_prompt_cache_key("stream", &cfg.deployment, system_prompt)),
+                );
+            }
+        }
+        let send_stream = |body_str: String| {
+            let url = url.clone();
+            let bearer = bearer.clone();
+            let http = self.http_client.clone();
+            async move {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri(&url)
+                    .header("Authorization", format!("Bearer {bearer}"))
+                    .header("Content-Type", "application/json")
+                    .body(Full::new(Bytes::from(body_str)))
+                    .map_err(|e| e.to_string())?;
+                let resp = tokio::time::timeout(Duration::from_secs(30), http.request(req))
+                    .await
+                    .map_err(|_| String::from("Azure OpenAI request timed out"))?
+                    .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;
+                let status = resp.status();
+                let body = Limited::new(resp.into_body(), MAX_HTTP_RESPONSE_BYTES)
+                    .collect()
+                    .await
+                    .map_err(|_| String::from("Azure OpenAI response body exceeded 4 MiB cap"))?
+                    .to_bytes();
+                Ok::<(StatusCode, String), String>((status, String::from_utf8_lossy(&body).into_owned()))
+            }
         };
-        let req = Request::builder()
-            .method(Method::POST)
-            .uri(&url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .header("Content-Type", "application/json")
-            .body(Full::new(Bytes::from(payload.to_string())))
-            .map_err(|e| e.to_string())?;
-        let resp = tokio::time::timeout(Duration::from_secs(30), self.http_client.request(req))
-            .await
-            .map_err(|_| String::from("Azure OpenAI request timed out"))?
-            .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;
-        let status = resp.status();
-        let body = Limited::new(resp.into_body(), MAX_HTTP_RESPONSE_BYTES)
-            .collect()
-            .await
-            .map_err(|_| String::from("Azure OpenAI response body exceeded 4 MiB cap"))?
-            .to_bytes();
-        let text = String::from_utf8_lossy(&body);
+        let stream_started = std::time::Instant::now();
+        let (mut status, mut text) = match send_stream(payload.to_string()).await {
+            Ok(v) => v,
+            Err(e) => {
+                let now_s = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                model_routing_policy::record_passive_outcome(&cfg.deployment, 0, None, now_s);
+                return Err(e);
+            }
+        };
+        if sent_ck && is_prompt_cache_key_rejection(status.as_u16(), &text) {
+            mark_deployment_prompt_cache_key_unsupported(&cfg.deployment);
+            if let Some(obj) = payload.as_object_mut() {
+                obj.remove("prompt_cache_key");
+            }
+            let retried = send_stream(payload.to_string()).await?;
+            status = retried.0;
+            text = retried.1;
+        }
+        if status.as_u16() == 400 && text.to_ascii_lowercase().contains("stream_options") {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.remove("stream_options");
+            }
+            let retried = send_stream(payload.to_string()).await?;
+            status = retried.0;
+            text = retried.1;
+        }
+        let stream_elapsed_ms = stream_started.elapsed().as_millis() as u64;
+        let stream_now_s = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        model_routing_policy::record_passive_outcome(
+            &cfg.deployment,
+            status.as_u16(),
+            Some(stream_elapsed_ms),
+            stream_now_s,
+        );
         if !status.is_success() {
             let preview: String = text.chars().take(220).collect();
             return Err(format!("Azure OpenAI returned HTTP {}: {preview}", status.as_u16()));
@@ -654,6 +1166,13 @@ impl KeylessAzureAdapter {
                     continue;
                 }
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(d) {
+                    if v.get("usage").is_some() {
+                        let pt = v.pointer("/usage/prompt_tokens").and_then(serde_json::Value::as_u64);
+                        let ct = extract_cached_tokens_from_usage(&v);
+                        if pt.is_some() || ct.is_some() {
+                            record_cloud_prompt_cache_usage(pt, ct);
+                        }
+                    }
                     if let Some(delta) = v
                         .pointer("/choices/0/delta/content")
                         .and_then(serde_json::Value::as_str)
@@ -972,5 +1491,102 @@ mod tests {
 
         let err = verify_startup_standing_roles(&["FDAI Operator v1", "Contributor"]);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn prompt_cache_helpers_and_canonical_json_are_deterministic() {
+        let k1 = derive_prompt_cache_key("bragi", "gpt-5-mini", "static charter");
+        let k2 = derive_prompt_cache_key("bragi", "gpt-5-mini", "static charter");
+        let k3 = derive_prompt_cache_key("bragi", "gpt-5-mini", "different charter");
+        assert_eq!(k1, k2);
+        assert_ne!(k1, k3);
+        assert!(k1.len() <= 64 && k1.starts_with("fdai:bragi:"));
+
+        // Multi-provider cached_tokens extraction
+        assert_eq!(
+            extract_cached_tokens_from_usage(&serde_json::json!({
+                "usage": { "prompt_tokens_details": { "cached_tokens": 1280 } }
+            })),
+            Some(1280)
+        );
+        assert_eq!(
+            extract_cached_tokens_from_usage(&serde_json::json!({
+                "usage": { "input_tokens_details": { "cached_tokens": 2048 } }
+            })),
+            Some(2048)
+        );
+        assert_eq!(
+            extract_cached_tokens_from_usage(&serde_json::json!({
+                "usage": { "cache_read_input_tokens": 3072 }
+            })),
+            Some(3072)
+        );
+
+        // Deterministic tool sorting
+        let mut p = serde_json::json!({
+            "tools": [
+                {"type": "function", "function": {"name": "z_tool"}},
+                {"type": "function", "function": {"name": "a_tool"}},
+                {"type": "function", "function": {"name": "m_tool"}}
+            ]
+        });
+        canonicalize_tools_for_cache(&mut p);
+        let names: Vec<&str> = p["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.pointer("/function/name").and_then(serde_json::Value::as_str))
+            .collect();
+        assert_eq!(names, vec!["a_tool", "m_tool", "z_tool"]);
+
+        // Canonical sorted JSON across different insertion orders
+        let v1 = serde_json::json!({"z": 1, "a": {"y": 2, "b": 3}});
+        let v2 = serde_json::json!({"a": {"b": 3, "y": 2}, "z": 1});
+        assert_eq!(to_canonical_sorted_json(&v1), to_canonical_sorted_json(&v2));
+    }
+
+    #[tokio::test]
+    async fn prompt_cache_key_400_rejection_auto_strips_and_retries_cleanly() -> Result<(), String> {
+        let adapter = KeylessAzureAdapter::try_new(None).map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let srv = tokio::spawn(async move {
+            let mut chat_calls = 0usize;
+            for _ in 0..3 {
+                if let Ok((mut s, _)) = listener.accept().await {
+                    let mut buf = [0_u8; 8192];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req_s = String::from_utf8_lossy(&buf[..n]);
+                    let resp = if req_s.starts_with("GET /token") {
+                        let body = r#"{"access_token":"tok-cache-test","expires_on":"9999999999"}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else {
+                        chat_calls += 1;
+                        if chat_calls == 1 && req_s.contains("prompt_cache_key") {
+                            let body = r#"{"error":{"message":"Unrecognized request argument supplied: prompt_cache_key"}}"#;
+                            format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        } else {
+                            let body = r#"{"model":"legacy-dep","choices":[{"message":{"content":"{\"ok\":true}"}}],"usage":{"prompt_tokens":1500,"completion_tokens":12,"prompt_tokens_details":{"cached_tokens":1024}}}"#;
+                            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        }
+                    };
+                    let _ = s.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+        let cfg = AzureOpenAiConfig {
+            endpoint: format!("http://127.0.0.1:{port}"),
+            deployment: String::from("legacy-no-cache-key-test-dep"),
+            api_version: String::from("2024-10-21"),
+            token_endpoint_override: Some(format!("http://127.0.0.1:{port}/token")),
+        };
+        let res = adapter
+            .complete_chat_with_usage(&cfg, "static system prompt", "hello", true)
+            .await?;
+        assert_eq!(res.cached_tokens, Some(1024));
+        assert_eq!(res.prompt_tokens, Some(1500));
+        assert!(!deployment_supports_prompt_cache_key("legacy-no-cache-key-test-dep"));
+        let _ = srv.await;
+        Ok(())
     }
 }

@@ -12,6 +12,7 @@
   <a class="skip-link" href="#main" data-i18n="skip">Skip to setup</a>
   <header class="masthead">
     <div class="brand-wrap">
+      <a href="/installations" class="back-hub-link" data-i18n="backToHub">← Installations</a>
       <span class="brand-dot" aria-hidden="true">F</span>
       <strong class="brand">FDAI Lifecycle Hub</strong>
       <span class="brand-sep" aria-hidden="true">/</span>
@@ -24,7 +25,7 @@
         <span id="operator-avatar" class="account-avatar" aria-hidden="true">AZ</span>
       </div>
       <button id="theme-toggle" type="button" class="quiet" data-i18n="themeToggle">Dark / Light</button>
-      <label class="locale-label" for="locale"><span data-i18n="language">Language</span>
+      <label class="locale-label" for="locale"><span class="locale-text" data-i18n="language">Language</span>
         <select id="locale"><option value="en">English</option><option value="ko">한국어</option></select>
       </label>
     </div>
@@ -44,18 +45,24 @@
     <p id="notice" role="alert" hidden></p>
     <div class="wizard-layout">
       <aside class="step-rail">
+        <div class="step-rail-inner">
         <ol id="stepper" class="stepper" aria-label="Setup steps">
           <li id="step-1" class="step-item" data-state="active"><span class="step-badge">1</span><span data-i18n="stepConnect">Connect Azure</span></li>
           <li id="step-2" class="step-item" data-state="pending"><span class="step-badge">2</span><span data-i18n="stepTarget">Choose target</span></li>
           <li id="step-3" class="step-item" data-state="pending"><span class="step-badge">3</span><span data-i18n="stepReview">Review &amp; apply</span></li>
           <li id="step-4" class="step-item" data-state="pending"><span class="step-badge">4</span><span data-i18n="stepReady">Ready</span></li>
         </ol>
+        <div class="rail-summary-strip">
+        <button id="rail-summary-toggle" type="button" class="link-btn rail-summary-toggle" aria-expanded="false" aria-controls="rail-summary" aria-label="Show summary details" data-i18n-aria-label="showRailSummary"></button>
         <dl id="rail-summary" class="rail-summary">
           <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">AKS</dd></div>
           <div><dt data-i18n="railSubscription">Subscription</dt><dd id="rail-subscription-val">Not connected</dd></div>
           <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val">westus3</dd></div>
+          <div><dt data-i18n="railEdition">Edition / Stencil</dt><dd id="rail-edition-val">lite-observe-alert</dd></div>
           <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
         </dl>
+        </div>
+        </div>
       </aside>
       <div class="step-pane">
         <section class="status-section" aria-labelledby="status-heading">
@@ -200,6 +207,24 @@
                     </label>
                   </div>
                 </div>
+                <div class="field">
+                  <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition / Stencil profile</label>
+                  <select id="edition-select" name="edition">
+                    <option value="lite-observe-alert" data-i18n="editionLite">Lite — Observe &amp; Alert (Free, watermark-free)</option>
+                    <option value="standard-sre" data-i18n="editionStandard">Standard SRE (Signed entitlement or Trial watermark)</option>
+                    <option value="full-enterprise" data-i18n="editionEnterprise">Full Enterprise (All 8 domains, signed entitlement)</option>
+                    <option value="role-sre-agent" data-i18n="editionRoleSre">Role: SRE Agent</option>
+                    <option value="role-change-management" data-i18n="editionRoleChange">Role: Change Management</option>
+                    <option value="role-security-watch" data-i18n="editionRoleSecurity">Role: Security Watch</option>
+                    <option value="role-finops-cost" data-i18n="editionRoleFinops">Role: FinOps &amp; Cost</option>
+                  </select>
+                  <p id="edition-entitlement-note" class="hint" data-i18n="editionLiteHint">Lite runs freely without a trial or watermark when all enabled panels stay inside the Lite allowlist.</p>
+                  <div class="stencil-upload-row">
+                    <label for="stencil-profile-file" class="muted" data-i18n="stencilFileLabel">Optional Stencil profile JSON (&lt;= 256 KiB):</label>
+                    <input id="stencil-profile-file" type="file" accept="application/json,.json">
+                    <span id="stencil-file-status" class="muted"></span>
+                  </div>
+                </div>
                 <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
                   <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
                   <div><dt data-i18n="region">Azure region</dt><dd id="guided-region">westus3</dd></div>
@@ -239,6 +264,10 @@
                   <p id="confirmation-required" class="exact-value"></p>
                   <input id="confirmation" autocomplete="off" spellcheck="false" aria-describedby="confirmation-required">
                 </div>
+                <label id="execute-live-row" class="checkbox-option execute-live-option" hidden>
+                  <input id="execute-live" type="checkbox">
+                  <span data-i18n="executeLiveLabel">Apply live Azure changes (server FDAI_BOOTSTRAP_EXECUTE enabled; leave unchecked for dry-run)</span>
+                </label>
                 <p id="expired" class="warning" hidden data-i18n="expired">This review has expired or its expiry cannot be verified. Refresh status and request a current plan before approving.</p>
                 <div class="button-row">
                   <button id="approve" type="submit" disabled data-i18n="approve">Approve this exact plan</button>
@@ -283,6 +312,49 @@
                 <li data-i18n="nextVerify">Open Console only after authoritative readiness verification.</li>
               </ol>
               <p class="muted" data-i18n="disconnect">You can reconnect to observe the same job. Closing this page does not cancel it or submit another installation.</p>
+            </section>
+            <section id="preflight-section" class="preflight-card" aria-labelledby="preflight-heading">
+              <div class="section-heading">
+                <h2 id="preflight-heading" data-i18n="preflightTitle">Preflight checklist</h2>
+                <button id="refresh-preflight" type="button" class="quiet" data-i18n="preflightRefresh">Re-check</button>
+              </div>
+              <div id="toolchain-chips" class="toolchain-chips" aria-label="Local CLI toolchain"></div>
+              <ul id="preflight-list" class="preflight-list" aria-live="polite"></ul>
+            </section>
+            <section id="failure-diagnosis-card" class="preflight-card" aria-labelledby="failure-diag-heading" hidden>
+              <div class="section-heading">
+                <h2 id="failure-diag-heading" data-i18n="failureDiagTitle">Failure root-cause diagnosis</h2>
+                <span id="failure-diag-badge" class="badge"></span>
+              </div>
+              <p id="failure-diag-text" class="muted"></p>
+            </section>
+            <section id="diagnostics-section" class="diagnostics-card" aria-labelledby="diagnostics-heading">
+              <div class="section-heading">
+                <h2 id="diagnostics-heading" data-i18n="diagnosticsTitle">Live diagnostics &amp; rollback guard</h2>
+                <div class="diag-toolbar">
+                  <select id="log-level-filter" aria-label="Log level filter">
+                    <option value="all" data-i18n="logAll">All</option>
+                    <option value="warn" data-i18n="logWarn">Warn</option>
+                    <option value="error" data-i18n="logError">Error</option>
+                  </select>
+                  <button id="copy-diagnostics" type="button" class="quiet" data-i18n="copyDiagnostics">Copy diagnostic JSON</button>
+                  <button id="show-rollback-plan" type="button" class="quiet" data-i18n="rollbackGuide">Rollback checklist</button>
+                  <button id="abort-bootstrap" type="button" class="quiet" data-i18n="abortRun">Safe abort</button>
+                </div>
+              </div>
+              <pre id="bootstrap-log-stream" class="log-stream" role="log" aria-live="polite"></pre>
+              <div id="abort-confirm-panel" class="rollback-drawer abort-confirm-panel" hidden>
+                <label for="abort-confirm-input" data-i18n="abortPrompt">Type ABORT to safely interrupt the bootstrap session:</label>
+                <div class="abort-confirm-row">
+                  <input id="abort-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="ABORT">
+                  <button id="abort-confirm-submit" type="button" class="secondary" disabled data-i18n="abortConfirmBtn">Confirm abort</button>
+                  <button id="abort-confirm-cancel" type="button" class="quiet" data-i18n="abortCancelBtn">Cancel</button>
+                </div>
+              </div>
+              <div id="rollback-plan-drawer" class="rollback-drawer" hidden>
+                <strong data-i18n="rollbackPlanTitle">Non-destructive rollback checklist</strong>
+                <ol id="rollback-steps" class="rollback-steps"></ol>
+              </div>
             </section>
             <section class="scope-notes" aria-labelledby="scope-heading">
               <h3 id="scope-heading" data-i18n="scope">Installation scope</h3>

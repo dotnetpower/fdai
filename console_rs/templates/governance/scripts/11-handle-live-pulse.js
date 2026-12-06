@@ -483,6 +483,15 @@
       if (pid === "rules") selectedTitle = document.getElementById("inspRuleTitle")?.textContent?.trim() || "";
       else if (pid === "documents") selectedTitle = document.getElementById("docPrevTitle")?.textContent?.trim() || "";
       else if (pid === "promotion-gates") selectedTitle = document.getElementById("promoDetailName")?.textContent?.trim() || "";
+      else if (pid === "blast-radius") selectedTitle = (document.getElementById("blastDetailInspector") || panel)?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";
+      else if (pid === "architecture") selectedTitle = (document.getElementById("archDetailInspector") || panel)?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";
+      else if (pid === "ontology") {
+        const activeOntoAside = document.querySelector('body > aside.wb-col-inspector.is-float-open')
+          || document.getElementById("ontoDetailInspector")
+          || document.getElementById("ontoKgDetailInspector")
+          || panel;
+        selectedTitle = activeOntoAside?.querySelector("[data-ginsp-name], #ontoKgInspName")?.textContent?.trim() || "";
+      }
       else selectedTitle = panel?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";
       const subVal = document.querySelector("select[data-sub-filter]")?.value || "all";
       return {
@@ -643,15 +652,29 @@
           searchInput.dispatchEvent(new Event("input", { bubbles: true }));
         }
         if (pid === "architecture") {
-          const desiredScope = params.scope || "all";
+          const desiredScope = params.scope || "";
           const targetNode = selItem || params.node || "";
-          if (desiredScope !== archCurrentScope) {
+          const resolvedArchId = targetNode && typeof resolveArchTargetNodeId === "function"
+            ? resolveArchTargetNodeId(targetNode, archLastPayload)
+            : (targetNode && archNodesById.has(targetNode) ? targetNode : "");
+          if (desiredScope && desiredScope !== archCurrentScope) {
             archCurrentScope = desiredScope;
-            selectedArchNodeId = targetNode || null;
+            selectedArchNodeId = resolvedArchId || null;
             panelStates.delete("architecture");
             if (isGovernanceLiveMode()) probeGovernanceApi("architecture", true);
-          } else if (targetNode && archNodesById.has(targetNode) && targetNode !== selectedArchNodeId) {
-            selectArchNode(targetNode, { updateUrl: false });
+          } else if (targetNode && !resolvedArchId && isGovernanceLiveMode() && window.__archLastFetchedItem !== targetNode) {
+            window.__archLastFetchedItem = targetNode;
+            selectedArchNodeId = null;
+            panelStates.delete("architecture");
+            probeGovernanceApi("architecture", true);
+          } else if (resolvedArchId && resolvedArchId !== selectedArchNodeId) {
+            selectArchNode(resolvedArchId, {
+              updateUrl: false,
+              openInspector: true,
+              scrollCanvas: true,
+              highlightFocus: true,
+              focusContainerId: archLastPayload?.focused_container_id || ""
+            });
           }
           if (params.view === "netpath") {
             switchArchViewMode("netpath", false);

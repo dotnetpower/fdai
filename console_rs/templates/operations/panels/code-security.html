@@ -3,15 +3,12 @@
               <img class="ops-ico" src="/azure-icons/container-registry.svg" alt="" loading="lazy" decoding="async">
               <strong style="font-size:13px">저장소 스캔 요청</strong>
               <select class="cs-select" id="codeSecRepoSelect" aria-label="대상 저장소">
-                <option value="orders-api">orders-api (main · 외부 노출)</option>
-                <option value="infra-tf">infra-tf (main · 내부)</option>
-                <option value="billing-worker">billing-worker (release/2.4 · 내부)</option>
-                <option value="payments-gateway">payments-gateway (main · 외부 노출)</option>
+                <option value="">저장소 조회 중...</option>
               </select>
               <input type="text" class="cs-input" id="codeSecRefInput" maxlength="200" placeholder="브랜치 또는 커밋 SHA (기본: HEAD)" aria-label="스캔 대상 참조">
-              <button type="button" class="cs-btn cs-btn-accent" id="csRunLiveScanBtn" data-no-float-open="true" data-ut-title="결정론적 읽기 전용 Pure-Rust 통합 스캔" data-ut-body="등록된 로컬 저장소의 현재 HEAD 커밋을 단일 0-CVE Pure-Rust 엔진(fdai-code-analyzer Deep SAST · fdai-sca Reachable SCA/OSV/CycloneDX SBOM · Secrets · IaC)으로 읽기 전용 스캔하고 커버리지 영수증과 온톨로지 도달성을 PostgreSQL에 기록합니다.">즉시 스캔 실행</button>
-              <button type="submit" class="cs-btn" data-ut-title="스캔 요청 초안 검토" data-ut-body="채팅 입력창에 스캔 요청 초안을 준비합니다. 스캔 큐 등록이나 저장소 변경은 수행하지 않습니다.">스캔 요청 초안 채팅 검토</button>
-              <span class="cs-badge tone-live" id="codeSecWorkerBadge"><span class="cs-dot"></span>워커 정상 · 다음 정기 점검 20:00</span>
+              <button type="button" class="cs-btn cs-btn-accent" id="csRunLiveScanBtn" data-no-float-open="true" data-action-surface="none" data-ut-title="결정론적 읽기 전용 Pure-Rust 통합 스캔" data-ut-body="등록된 로컬 저장소의 현재 HEAD 커밋을 단일 0-CVE Pure-Rust 엔진(fdai-code-analyzer Deep SAST · fdai-sca Reachable SCA/OSV/CycloneDX SBOM · Secrets · IaC)으로 읽기 전용 스캔하고 커버리지 영수증과 온톨로지 도달성을 PostgreSQL에 기록합니다.">즉시 스캔 실행</button>
+              <button type="submit" class="cs-btn" data-action-surface="chat" data-ut-title="스캔 요청 초안 검토" data-ut-body="채팅 입력창에 스캔 요청 초안을 준비합니다. 스캔 큐 등록이나 저장소 변경은 수행하지 않습니다.">스캔 요청 초안 채팅 검토</button>
+              <span class="cs-badge tone-neutral" id="codeSecWorkerBadge"><span class="cs-dot"></span>스캔 상태 조회 중...</span>
             </form>
 
             <div class="cs-ent-bar" id="csEntToolbar" data-no-float-open="1">
@@ -61,10 +58,9 @@
                       <input type="search" class="cs-input search-input" id="csSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="CVE, CWE, 파일 경로 검색 (/)" aria-label="취약점 검색">
                       <button type="button" class="search-clear" id="csSearchClear" aria-label="검색어 지우기" hidden>×</button>
                     </div>
-                    <button type="button" class="cs-btn cs-btn-sm" id="csResetFiltersBtn" data-no-float-open="true" hidden>필터 초기화</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="csSaveViewBtn" data-no-float-open="true">보기 저장</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="csExportCsvBtn" data-no-float-open="true">CSV 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="csExportJsonlBtn" data-no-float-open="true">JSONL 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="csResetFiltersBtn" data-no-float-open="true" data-action-surface="none" hidden>필터 초기화</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="csExportCsvBtn" data-no-float-open="true" data-action-surface="download">CSV 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="csExportJsonlBtn" data-no-float-open="true" data-action-surface="download">JSONL 내보내기</button>
                   </div>
                 </div>
                 <div class="table-wrap">

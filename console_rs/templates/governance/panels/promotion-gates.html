@@ -1,6 +1,6 @@
 <section class="panel-view" data-panel-id="promotion-gates" data-hub-root="blast-radius" data-panel-title="자동화 적용 심사" data-panel-summary="모의 검증(Shadow) → 자동 적용(Enforce) 4대 증거 체크리스트 심사, 즉시 회수(Recall) · 강등 제어 및 감사 이력" hidden>
   <div class="stat-strip" aria-label="자동화 적용 심사 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 승격 준비 완료" data-drawer-meta="도메인: governance · 상태: 4대 증거 100% 충족" data-drawer-facts="항목|승격 준비 완료;현재 값|8 / 12;상태|4대 증거 100% 충족;설명|심사 대기;보조|Ready" data-drawer-body="모의 검증(Shadow) 4대 요건을 모두 충족하여 승격 PR 제출이 가능한 ActionType 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">승격 준비 완료</span><span class="stat-pill-v">8 / 12</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 승격 준비 완료" data-drawer-meta="도메인: governance · 상태: 4대 증거 100% 충족" data-drawer-facts="항목|승격 준비 완료;현재 값|8 / 12;상태|4대 증거 100% 충족;설명|심사 대기;보조|Ready" data-drawer-body="모의 검증(Shadow) 4대 요건을 모두 충족하여 승격 PR 제출이 가능한 자동화 조치 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">승격 준비 완료</span><span class="stat-pill-v">8 / 12</span></button>
     <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 차단된 게이트" data-drawer-meta="도메인: governance · 상태: 표본·정확도 미달" data-drawer-facts="항목|차단된 게이트;현재 값|3건;상태|표본·정확도 미달;설명|추가 Shadow 관찰;보조|Blocked" data-drawer-body="최소 표본 또는 정확도 요건을 채우지 못해 모의 검증(Shadow)에 유지된 항목입니다."><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">차단된 게이트</span><span class="stat-pill-v">3건</span></button>
     <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 정책 위반" data-drawer-meta="도메인: governance · 상태: 절대 불변식" data-drawer-facts="항목|정책 위반;현재 값|0건;상태|절대 불변식;설명|전 게이트 통과;보조|검증됨" data-drawer-body="정책 위반이 1건이라도 발생하면 승격이 즉시 차단되고 모의 검증으로 자동 강등됩니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">정책 위반</span><span class="stat-pill-v">0건</span></button>
     <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 즉시 회수(Recall) 활성" data-drawer-meta="도메인: governance · 상태: 회수 우선 규칙" data-drawer-facts="항목|즉시 회수(Recall);현재 값|1건;상태|강등 보호 중;설명|Override보다 Recall 우선;보조|보호됨" data-drawer-body="즉시 회수(Recall)는 예외 승인(Override)보다 항상 우선 적용되어 위험 자동화를 즉시 중단합니다."><span class="cs-dot" style="background:var(--sig-sec)"></span><span class="stat-pill-k">즉시 회수(Recall)</span><span class="stat-pill-v">1건</span></button>
@@ -25,12 +25,12 @@
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
           <input type="search" class="cs-input search-input" id="govPromoSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="조치명 · 차단 사유 검색..." aria-label="승격 후보 검색">
         </div>
-        <button type="button" class="cs-btn cs-btn-sm" id="govPromoResetBtn" aria-label="승격 심사 상태 및 검색 필터 초기화">필터 초기화</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoExportJsonlBtn" aria-label="승격 심사 후보 목록 JSONL 내보내기">JSONL</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoCopyMdBtn" aria-label="게이트 심사 요약 마크다운 복사">마크다운 복사</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoCopySummaryBtn" aria-label="선택된 게이트 심사 요약 JSON 안전 복사">심사 요약 복사</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoChecklistBtn" aria-label="심사 보류 항목을 운영 체크리스트에 추가">체크리스트 추가</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoPrintBtn" data-gov-print-view="자동화 적용 심사" aria-label="자동화 적용 심사 기준 인쇄">인쇄</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="govPromoResetBtn" data-action-surface="none" aria-label="승격 심사 상태 및 검색 필터 초기화">필터 초기화</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoExportJsonlBtn" data-action-surface="download" aria-label="승격 심사 후보 목록 JSONL 내보내기">JSONL</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoCopyMdBtn" data-action-surface="copy" aria-label="게이트 심사 요약 마크다운 복사">마크다운 복사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoCopySummaryBtn" data-action-surface="copy" aria-label="선택된 게이트 심사 요약 JSON 안전 복사">심사 요약 복사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoChecklistBtn" data-action-surface="none" aria-label="심사 보류 항목을 운영 체크리스트에 추가">체크리스트 추가</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoPrintBtn" data-gov-print-view="자동화 적용 심사" data-action-surface="none" aria-label="자동화 적용 심사 기준 인쇄">인쇄</button>
         <span class="cs-status-inline" id="govPromoResultMeta"><span class="cs-dot" style="background:var(--sig-live)"></span><span>승격 후보 로드 중</span></span>
       </div>
       <div id="govPromoActiveFilters" class="cs-active-filters" hidden></div>
@@ -98,8 +98,8 @@
         <div class="insp-title">즉시 회수(Recall) · 강등 제어 (우선 가드)</div>
         <p class="insp-summary" id="promoRecallNote">이상 징후나 회귀가 감지되면 즉시 회수(Recall) 제안으로 Enforce 상태를 중단하고 모의 검증(Shadow)으로 강등합니다. 회수는 모든 예외 승인보다 우선합니다.</p>
         <div class="toolbar-inline" style="margin-top:8px">
-          <button type="button" class="cs-btn cs-btn-sm" id="promoRecallBtn" data-ut-title="회수 요청 초안 · 실행 없음" data-ut-body="회수 영향과 대상을 검토한 뒤 채팅 입력에 요청 초안을 준비합니다. 이 콘솔에는 회수 실행 API가 연결되어 있지 않으며, 실제 강등이나 감사 기록을 생성하지 않습니다.">회수(Recall) 요청 초안 검토</button>
-          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="promoPrBtn" data-ut-title="승격 검토 안내 · 조회 전용" data-ut-body="선택 항목의 근거와 승격 절차를 채팅 초안으로 전달합니다. PR 생성, 승인, Enforce 승격은 실행하지 않습니다.">승격 검토 PR 안내</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="promoRecallBtn" data-action-surface="chat" data-action-risk="write" data-ut-title="회수 요청 초안 · 실행 없음" data-ut-body="회수 영향과 대상을 검토한 뒤 채팅 입력에 요청 초안을 준비합니다. 이 콘솔에는 회수 실행 API가 연결되어 있지 않으며, 실제 강등이나 감사 기록을 생성하지 않습니다.">회수(Recall) 요청 초안 검토</button>
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="promoPrBtn" data-action-surface="chat" data-action-risk="write" data-ut-title="승격 검토 안내 · 조회 전용" data-ut-body="선택 항목의 근거와 승격 절차를 채팅 초안으로 전달합니다. PR 생성, 승인, Enforce 승격은 실행하지 않습니다.">승격 검토 PR 안내</button>
         </div>
         <div id="promoActionFeedback" role="status" style="font-size:12.5px;color:var(--sig-live-text);margin-top:6px" hidden></div>
       </div>
@@ -114,10 +114,10 @@
       </div>
       <div class="insp-card">
         <div class="insp-title">연관 이동 · 공유</div>
-        <a class="insp-action-item" href="/evidence/audit"><span>운영 이력 증적 보기</span><span>→</span></a>
-        <a class="insp-action-item" href="/operations/hil-queue"><span>승인 대기열 확인</span><span>→</span></a>
-        <a class="insp-action-item" href="/governance/workflow-builder"><span>자동화 편집기에서 보기</span><span>→</span></a>
-        <button type="button" class="insp-action-item" data-gov-copy-deeplink><span>현재 심사 항목 링크 복사</span><span>↗</span></button>
+        <a class="insp-action-item" href="/evidence/audit" data-action-surface="navigate"><span>운영 이력 증적 보기</span></a>
+        <a class="insp-action-item" href="/operations/hil-queue" data-action-surface="navigate"><span>승인 대기열 확인</span></a>
+        <a class="insp-action-item" href="/governance/workflow-builder" data-action-surface="navigate"><span>자동화 편집기에서 보기</span></a>
+        <button type="button" class="insp-action-item" data-gov-copy-deeplink data-action-surface="copy"><span>현재 심사 항목 링크 복사</span></button>
       </div>
     </aside>
   </section>

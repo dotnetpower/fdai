@@ -13,7 +13,7 @@
           <h3 class="card-title">통합 지식 원본 현황 (4종 · 카드 클릭 시 해당 탭 이동)</h3>
           <p class="card-desc">연결된 저장소와 문서는 리비전·다이제스트를 보존하며, 미연결 커넥터는 0으로 대체하지 않고 설정 필요 상태로 분리합니다.</p>
         </div>
-        <a class="cs-btn cs-btn-sm" href="/settings/integrations">외부 연동 설정 →</a>
+        <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-action-surface="navigate">외부 연동 설정</a>
       </div>
       <div class="gov-source-grid">
         <button type="button" class="gov-source-card" data-jump-panel="documents">
@@ -92,9 +92,9 @@
       </div>
       <div class="insp-card">
         <div class="insp-title">빠른 이동</div>
-        <button type="button" class="insp-action-item" data-jump-panel="documents"><span>운영 문서 3단 미리보기 열기</span><span>→</span></button>
-        <button type="button" class="insp-action-item" data-jump-panel="github"><span>GitHub 동기화 저장소 보기</span><span>→</span></button>
-        <button type="button" class="insp-action-item" data-open-chat-context><span>색인 런북 기반 AI 질의</span><span>→</span></button>
+        <button type="button" class="insp-action-item" data-jump-panel="documents" data-action-surface="navigate"><span>운영 문서 3단 미리보기 열기</span></button>
+        <button type="button" class="insp-action-item" data-jump-panel="github" data-action-surface="navigate"><span>GitHub 동기화 저장소 보기</span></button>
+        <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>색인 런북 기반 AI 질의</span></button>
       </div>
     </aside>
   </section>

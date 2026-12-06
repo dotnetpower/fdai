@@ -1,0 +1,170 @@
+/* Lifecycle Hub visual layer: fluid type, two tiers of surface depth, grids that follow the
+ * width of their own container, and quiet feedback on hover and press. Loaded after
+ * hub-shell-compact.css and before hub-states.css (see main.tsx), so the state layer still owns
+ * pressed, forced-colors, and print behavior.
+ *
+ * Surface tiers: a raised surface (hairline plus a soft two-part shadow) holds primary content;
+ * an inset surface (shade fill, no shadow) holds supporting notes inside it. Review cards
+ * (.card) stay flat because their selection state is carried by a shadow. */
+:root {
+  --lc-shadow-raised: 0 1px 2px rgba(17, 24, 39, 0.04), 0 6px 16px -6px rgba(17, 24, 39, 0.08);
+  --lc-shadow-raised-hover: 0 1px 2px rgba(17, 24, 39, 0.05), 0 12px 24px -10px rgba(17, 24, 39, 0.14);
+  --lc-gap: clamp(12px, 1.4vw, 20px);
+  --lc-card-pad: clamp(16px, 1.8vw, 24px);
+  --lc-type-card-title: clamp(16px, 0.4vw + 13.5px, 18px);
+  --lc-type-figure: clamp(18px, 0.7vw + 13px, 22px);
+}
+@media screen {
+  :root[data-theme="dark"] {
+    --lc-shadow-raised: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 20px -10px rgba(0, 0, 0, 0.55);
+    --lc-shadow-raised-hover: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 14px 28px -12px rgba(0, 0, 0, 0.7);
+  }
+}
+
+/* Fluid type: headings and figures scale with the viewport between fixed bounds. */
+.lc-action-card h2 {
+  font-size: var(--lc-type-card-title);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.lc-summary-value {
+  font-size: var(--lc-type-figure);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+.lc-readiness-val {
+  font-size: clamp(15px, 0.2vw + 14px, 16px);
+}
+.lc-action-desc,
+.lc-step-list {
+  line-height: 1.6;
+}
+
+/* Raised surfaces */
+.lc-readiness-strip,
+.lc-action-card,
+.lc-summary-cell,
+.table-scroll,
+.catalog-panel {
+  box-shadow: var(--lc-shadow-raised);
+}
+.lc-summary-cell {
+  padding: 14px 16px;
+  border-radius: var(--lc-radius);
+}
+.lc-action-card {
+  gap: 12px;
+  padding: var(--lc-card-pad);
+}
+.lc-readiness-item {
+  padding: 16px clamp(14px, 1.6vw, 20px);
+}
+
+/* Inset surfaces */
+.lc-boundary-note {
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--cs-radius-sm);
+}
+.lc-cli-box {
+  padding: 6px 6px 6px 12px;
+}
+
+/* Grids follow their container, not the viewport, so two cards stay side by side on a tablet
+ * and stack only when the column itself is narrow. */
+.lc-onboarding {
+  gap: var(--lc-gap);
+  container: lc-launchpad / inline-size;
+}
+.lc-action-grid,
+.lc-fleet-summary {
+  gap: var(--lc-gap);
+}
+.lc-fleet-summary {
+  margin-bottom: var(--lc-gap);
+}
+@container lc-launchpad (max-width: 640px) {
+  .lc-readiness-strip,
+  .lc-action-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lc-readiness-item + .lc-readiness-item {
+    border-top: 1px solid var(--cs-hairline);
+    border-left: 0;
+  }
+}
+/* Without container queries the same stacking follows the viewport. */
+@supports not (container-type: inline-size) {
+  @media (max-width: 700px) {
+    .lc-readiness-strip,
+    .lc-action-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .lc-readiness-item + .lc-readiness-item {
+      border-top: 1px solid var(--cs-hairline);
+      border-left: 0;
+    }
+  }
+}
+@media (max-width: 760px) {
+  .lc-fleet-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 340px) {
+  .lc-fleet-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Feedback: color and depth change over one short curve; nothing moves. */
+.side .it,
+.lc-subnav a,
+.lc-seg-btn,
+.lc-text-link,
+.lc-onboarding-foot a {
+  transition: background-color 0.14s var(--lc-ease), border-color 0.14s var(--lc-ease),
+    color 0.14s var(--lc-ease), box-shadow 0.14s var(--lc-ease);
+}
+.lc-action-card {
+  transition: border-color 0.18s var(--lc-ease), box-shadow 0.18s var(--lc-ease);
+}
+.lc-action-card:is(:hover, :focus-within) {
+  border-color: var(--lc-control-border);
+  box-shadow: var(--lc-shadow-raised-hover);
+}
+.lc-subnav a:hover:not([aria-current="page"]) {
+  border-bottom-color: var(--lc-control-border);
+}
+.lc-subnav a:active {
+  color: var(--lc-accent-dark);
+}
+.lc-seg-btn:active:not(.is-active) {
+  background: var(--lc-pressed);
+}
+.lc-text-link:hover,
+.lc-onboarding-foot a:hover {
+  color: var(--lc-accent-dark);
+}
+.lc-text-link:active,
+.lc-onboarding-foot a:active {
+  color: var(--cs-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side .it,
+  .lc-subnav a,
+  .lc-seg-btn,
+  .lc-text-link,
+  .lc-onboarding-foot a,
+  .lc-action-card {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .lc-action-card:is(:hover, :focus-within) {
+    border-color: Highlight;
+  }
+}

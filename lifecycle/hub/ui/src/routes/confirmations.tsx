@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { hubApi, HubApiError, type DestructiveConfirmationItem } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
+import { EmptyState } from "../components/empty-state";
 import { Link } from "../components/link";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
@@ -101,12 +102,12 @@ export function ConfirmationsPage() {
       </div>
 
       {notice && (
-        <p class="banner" role="status" style={{ overflowWrap: "anywhere" }}>
+        <p class="banner" role="status">
           {notice}
         </p>
       )}
       {error && (
-        <p class="banner fail" role="alert" style={{ overflowWrap: "anywhere" }}>
+        <p class="banner fail" role="alert">
           {error}
         </p>
       )}
@@ -115,13 +116,19 @@ export function ConfirmationsPage() {
         {({ confirmations: items }) => {
           if (items.length === 0) {
             return (
-              <p class="empty">
-                {tr(
+              <EmptyState
+                title={tr(
                   locale,
                   "No destructive resource replacements, deletions, or uninstalls are awaiting confirmation.",
                   "현재 확인 대기 중인 리소스 교체, 삭제 또는 제거 항목이 없습니다.",
                 )}
-              </p>
+              >
+                {tr(
+                  locale,
+                  "A plan that replaces, deletes, or uninstalls resources waits here until an operator confirms it.",
+                  "리소스를 교체, 삭제 또는 제거하는 계획은 운영자가 확인할 때까지 이 화면에서 대기합니다.",
+                )}
+              </EmptyState>
             );
           }
           const activeItem =
@@ -181,7 +188,7 @@ export function ConfirmationsPage() {
                         {item.plan_id}
                       </Link>{" "}
                       · {tr(locale, "plan digest", "계획 다이제스트")}{" "}
-                      <span class="mono" style={{ overflowWrap: "anywhere" }}>
+                      <span class="mono wrap-anywhere">
                         {item.exact_plan_digest}
                       </span>
                     </div>
@@ -231,7 +238,7 @@ export function ConfirmationsPage() {
                           {item.dry_run_succeeded ? "✓" : "✕"}
                         </span>
                         <span>{tr(locale, "Dry run succeeded", "드라이런 성공")}</span>
-                        <span class="soft" style={{ overflowWrap: "anywhere" }}>
+                        <span class="soft wrap-anywhere">
                           {item.affected_addresses.join(", ")}
                         </span>
                       </li>
@@ -270,7 +277,7 @@ export function ConfirmationsPage() {
                     {tr(locale, "Decision", "결정 종류")}
                     <select
                       class="input"
-                      aria-label="Confirmation decision"
+                      aria-label={tr(locale, "Confirmation decision", "확인 결정")}
                       value={decision}
                       onChange={(event) => {
                         setDecision(event.currentTarget.value as "confirm" | "hold");
@@ -293,14 +300,14 @@ export function ConfirmationsPage() {
                     {tr(locale, "Reason code", "사유 코드")}
                     <input
                       class="input mono"
-                      aria-label="Confirmation reason code"
+                      aria-label={tr(locale, "Confirmation reason code", "확인 사유 코드")}
                       required
                       pattern="[a-z][a-z0-9_]{0,95}"
                       value={reason}
                       onInput={(event) => setReason(event.currentTarget.value)}
                     />
                   </label>
-                  <p class="note" style={{ overflowWrap: "anywhere" }}>
+                  <p class="note wrap-anywhere confirmation-phrase">
                     {tr(locale, "Expected confirmation:", "필수 확인 문구:")}{" "}
                     <code class="mono">{expectedPhrase}</code>
                   </p>
@@ -318,7 +325,7 @@ export function ConfirmationsPage() {
                     {tr(locale, "Exact confirmation", "정확한 확인 문구")}
                     <input
                       class="input mono"
-                      aria-label="Exact confirmation phrase"
+                      aria-label={tr(locale, "Exact confirmation phrase", "정확한 확인 문구")}
                       required
                       autoComplete="off"
                       value={confirmationText}

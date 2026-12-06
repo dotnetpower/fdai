@@ -1,6 +1,6 @@
 ---
 description: "Use when changing the console, Operator API, local launch, runtime topology, deployment, or layer boundaries. Covers app shape and local/deployed parity."
-applyTo: ".vscode/**,console/**,services/operator-service/src/fdai_operator_service/**,services/core-control-plane/src/fdai/runtime/**,infra/**,azure.yaml"
+applyTo: ".vscode/**,console_rs/**,console/**,services_rs/operator-service/**,services_rs/core-control-plane/**,crates/adapters/fdai-http-runtime/**,services/operator-service/src/fdai_operator_service/**,services/core-control-plane/src/fdai/runtime/**,infra/**,azure.yaml"
 ---
 
 # App Shape

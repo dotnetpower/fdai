@@ -1482,4 +1482,176 @@
       });
     });
   });
+
+  /* =========================================================================
+   * 8. Action Affordance 8-Type Catalog Specimen Interactions
+   * ========================================================================= */
+  var affSec = doc.getElementById("sec-action-affordance");
+  if (affSec) {
+    if (window.fdaiActionAffordance && typeof window.fdaiActionAffordance.enhance === "function") {
+      window.fdaiActionAffordance.enhance(affSec);
+    }
+    var affStatus = doc.getElementById("catAffStatusText");
+    var setAffStatus = function (msg) {
+      if (affStatus) affStatus.textContent = msg;
+    };
+
+    var drawerBackdrop = doc.getElementById("catAffDemoDrawerBackdrop");
+    var drawerTitle = doc.getElementById("catAffDemoDrawerTitle");
+    var lastDrawerTrigger = null;
+    var closeAffDrawer = function () {
+      if (!drawerBackdrop || drawerBackdrop.hidden) return;
+      drawerBackdrop.hidden = true;
+      if (lastDrawerTrigger && typeof lastDrawerTrigger.focus === "function") lastDrawerTrigger.focus();
+    };
+    var openAffSidebarPreview = function (title, trigger) {
+      setAffStatus("우측 사이드바 열기(sidebar) 표본 실행: '" + title + "' 상세 드로어를 표시했습니다.");
+      if (drawerBackdrop) {
+        lastDrawerTrigger = trigger || null;
+        if (drawerTitle) drawerTitle.textContent = title + " · 우측 사이드바 표본";
+        drawerBackdrop.hidden = false;
+        var closeBtn = doc.getElementById("catAffDemoDrawerCloseBtn");
+        if (closeBtn) closeBtn.focus();
+      }
+    };
+    ["catAffDemoDrawerCloseBtn", "catAffDemoDrawerDoneBtn"].forEach(function (id) {
+      var b = doc.getElementById(id);
+      if (b) b.addEventListener("click", closeAffDrawer);
+    });
+    if (drawerBackdrop) {
+      drawerBackdrop.addEventListener("click", function (ev) {
+        if (ev.target === drawerBackdrop) closeAffDrawer();
+      });
+      doc.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && !drawerBackdrop.hidden) closeAffDrawer();
+      });
+    }
+    ["catAffDemoSidebarBtn", "catAffDemoSidebarAccentBtn"].forEach(function (id) {
+      var b = doc.getElementById(id);
+      if (b) b.addEventListener("click", function () { openAffSidebarPreview(b.textContent.trim(), b); });
+    });
+
+    var modalBackdrop = doc.getElementById("catAffDemoModalBackdrop");
+    var modalTitle = doc.getElementById("catAffDemoModalTitle");
+    var modalBody = doc.getElementById("catAffDemoModalBody");
+    var lastModalTrigger = null;
+    var openAffModal = function (trigger, heading, desc) {
+      if (!modalBackdrop) return;
+      lastModalTrigger = trigger || null;
+      if (modalTitle) modalTitle.textContent = heading;
+      if (modalBody) {
+        var p = doc.createElement("p");
+        p.style.margin = "0";
+        p.textContent = desc;
+        modalBody.replaceChildren(p);
+      }
+      modalBackdrop.hidden = false;
+      setAffStatus("모달 창 열기(modal) 표본 실행: '" + heading + "' 다이얼로그를 열었습니다.");
+      var closeBtn = doc.getElementById("catAffDemoModalCloseBtn");
+      if (closeBtn) closeBtn.focus();
+    };
+    var closeAffModal = function () {
+      if (!modalBackdrop || modalBackdrop.hidden) return;
+      modalBackdrop.hidden = true;
+      if (lastModalTrigger && typeof lastModalTrigger.focus === "function") lastModalTrigger.focus();
+    };
+    [
+      ["catAffDemoModalBtn", "전체 프롬프트 보기 (모달 A안)", "data-action-surface=\"modal\" 표본입니다. 조회 전용 중앙 팝업으로 본문을 확인하고 Esc 또는 닫기 버튼으로 복귀합니다."],
+      ["catAffDemoModalWriteBtn", "새 인시던트 등록 (쓰기 확인 모달)", "data-action-surface=\"modal\" + data-action-risk=\"write\" 표본입니다. 좌측 확인 점과 툴팁으로 원장 기록 전 확인 단계가 있음을 사전 예고합니다."],
+      ["catAffCompareModalA", "모달 기호 A안 · 창 팝업형", "사이드바 분할([ |▌ ])과 시각적 대칭을 이루고 외부 새 탭(↗) 화살표와 충돌하지 않는 창 팝업형 모달 기호입니다."],
+      ["catAffCompareModalB", "모달 기호 B안 · 확대 팝업형", "전체 보기·확대 의미를 강조하는 대각선 확대형(⤢) 모달 기호 비교안입니다."],
+      ["catAffAfterModalBtn", "전체 프롬프트 보기 (After 툴바 표본)", "복합 툴바에서 '단계 상세(사이드바)' 및 '추적 열기(화면 이동)'와 명확히 구분되는 모달 열기 표본입니다."]
+    ].forEach(function (spec) {
+      var b = doc.getElementById(spec[0]);
+      if (b) b.addEventListener("click", function () { openAffModal(b, spec[1], spec[2]); });
+    });
+    ["catAffDemoModalCloseBtn", "catAffDemoModalCancelBtn", "catAffDemoModalOkBtn"].forEach(function (id) {
+      var b = doc.getElementById(id);
+      if (b) b.addEventListener("click", function () {
+        if (id === "catAffDemoModalOkBtn") setAffStatus("모달 확인 버튼 클릭됨 (표본 데모이므로 실제 원장은 변경하지 않습니다).");
+        closeAffModal();
+      });
+    });
+    if (modalBackdrop) {
+      modalBackdrop.addEventListener("click", function (ev) {
+        if (ev.target === modalBackdrop) closeAffModal();
+      });
+      doc.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && !modalBackdrop.hidden) closeAffModal();
+      });
+    }
+
+    var bindCopyDemo = function (id, payload) {
+      var b = doc.getElementById(id);
+      if (!b) return;
+      b.addEventListener("click", function () {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(payload).catch(function () {});
+        }
+        if (window.fdaiActionAffordance && typeof window.fdaiActionAffordance.setCopied === "function") {
+          window.fdaiActionAffordance.setCopied(b, true);
+          window.setTimeout(function () { window.fdaiActionAffordance.setCopied(b, false); }, 1600);
+        }
+        setAffStatus("클립보드 복사(copy) 표본 실행: 좌측 기호가 1.6초 동안 체크(✓)로 전환됩니다.");
+      });
+    };
+    bindCopyDemo("catAffDemoCopyBtn", "publicNetworkAccess: Disabled");
+    bindCopyDemo("catAffDemoCopyLinkBtn", window.location.origin + "/components#sec-action-affordance");
+    bindCopyDemo("catAffAfterCopyBtn", "fdai-action-affordance-sample");
+
+    var menuBtn = doc.getElementById("catAffDemoMenuBtn");
+    var menuPop = doc.getElementById("catAffDemoPopover");
+    if (menuBtn && menuPop) {
+      var closeMenuPop = function () {
+        menuPop.hidden = true;
+        menuBtn.setAttribute("aria-expanded", "false");
+      };
+      menuBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var nextOpen = menuPop.hidden;
+        menuPop.hidden = !nextOpen;
+        menuBtn.setAttribute("aria-expanded", String(nextOpen));
+        setAffStatus(nextOpen ? "드롭다운 메뉴(menu) 펼침: 우측 셰브론이 180도 회전했습니다." : "드롭다운 메뉴를 접었습니다.");
+      });
+      menuPop.querySelectorAll("[data-cat-aff-menu-item]").forEach(function (mi) {
+        mi.addEventListener("click", function () {
+          var lbl = mi.getAttribute("data-cat-aff-menu-item") || "메뉴 항목";
+          closeMenuPop();
+          if (lbl.indexOf("인스펙터") !== -1) openAffSidebarPreview("메뉴에서 연 상세 인스펙터");
+          else setAffStatus("드롭다운 메뉴 항목 선택: '" + lbl + "' (메뉴 내부 항목도 동일한 동작 기호를 상속합니다).");
+        });
+      });
+      doc.addEventListener("click", function (ev) {
+        if (!menuPop.hidden && !menuPop.contains(ev.target) && ev.target !== menuBtn) closeMenuPop();
+      });
+    }
+    var filtMenuBtn = doc.getElementById("catAffDemoFilterMenuBtn");
+    if (filtMenuBtn) {
+      filtMenuBtn.addEventListener("click", function () {
+        var next = filtMenuBtn.getAttribute("aria-expanded") !== "true";
+        filtMenuBtn.setAttribute("aria-expanded", String(next));
+        setAffStatus(next ? "세부 필터 펼침 상태(aria-expanded=true): 셰브론 180도 회전 확인." : "세부 필터 접힘 상태(aria-expanded=false).");
+      });
+    }
+
+    ["catAffDemoDlCsvBtn", "catAffDemoDlPdfBtn"].forEach(function (id) {
+      var b = doc.getElementById(id);
+      if (b) b.addEventListener("click", function () {
+        setAffStatus("파일 다운로드(download) 표본 클릭: '" + b.textContent.trim() + "' (표본 데모에서는 실제 파일을 내려받지 않고 동작만 확인합니다).");
+      });
+    });
+    ["catAffDemoChatBtn", "catAffDemoBriefBtn"].forEach(function (id) {
+      var b = doc.getElementById(id);
+      if (b) b.addEventListener("click", function () {
+        setAffStatus("채팅 패널 열기(chat) 표본 클릭: '" + b.textContent.trim() + "' 현재 항목 맥락을 담아 채팅 패널로 인계합니다.");
+      });
+    });
+    affSec.querySelectorAll("[data-cat-aff-ping]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var kind = b.getAttribute("data-cat-aff-ping") || "";
+        if (b.getAttribute("data-action-surface") === "sidebar") openAffSidebarPreview(b.textContent.trim());
+        else setAffStatus("표본 클릭 확인: " + kind);
+      });
+    });
+  }
 })();

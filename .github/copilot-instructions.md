@@ -125,8 +125,9 @@ unknown, no-op, denial, rollback, or human-review outcome with an audit record.
    or repeated approval. This includes Azure create, update, and delete operations; destructive or
    irreversible tests; Chaos; and ActionType or Workflow promotion, demotion, and rollback. The
    authorization ends on target, source, scope, effect, or plan drift and grants no authority outside
-   the exact dedicated test scope. Use a task branch or isolated worktree
-   for each active outcome. Only superseded PR runs may be cancelled. A release or deployment
+   the exact dedicated test scope. Work directly on `main` by default; do not forcibly create a Git
+   worktree or task branch unless explicitly requested (for example, isolated PR delivery or
+   explicit multi-branch separation). Only superseded PR runs may be cancelled. A release or deployment
    candidate does not wait on CI; unrelated reviewed changes need not wait for any optional
    workflow on an earlier `main` revision. A session waiting on external evidence is blocked or idle, not
    active WIP. Report local implementation, publication, and deployment completion separately.

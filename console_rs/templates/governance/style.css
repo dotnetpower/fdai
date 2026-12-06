@@ -732,14 +732,30 @@
     }
     .panel-view[data-panel-id="rules"] .gov-rules-wb,
     .panel-view[data-panel-id="documents"] .gov-doc-3pane,
-    .panel-view[data-panel-id="blast-radius"] > .graph-wb,
-    .panel-view[data-panel-id="blast-radius"] .graph-grid {
+    .panel-view[data-panel-id="blast-radius"] > .graph-wb {
       flex: 0 0 auto !important;
       height: auto !important;
       overflow: visible !important;
       align-items: start !important;
       position: relative;
       z-index: 1;
+    }
+    .panel-view[data-panel-id="blast-radius"] .graph-grid,
+    .panel-view[data-panel-id="blast-radius"] .graph-grid[data-float-grid="2col"]:not([data-left-rail-collapsed="true"]) {
+      flex: 0 0 auto !important;
+      height: auto !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      overflow: visible !important;
+      align-items: stretch !important;
+      grid-template-columns: 240px minmax(0, 1fr) !important;
+      position: relative;
+      z-index: 1;
+    }
+    @media (max-width: 899px) {
+      .panel-view[data-panel-id="blast-radius"] .graph-grid {
+        grid-template-columns: minmax(0, 1fr) !important;
+      }
     }
     .panel-view[data-panel-id="ontology"] > .graph-wb {
       flex: 1 1 auto !important;
@@ -753,22 +769,39 @@
       border-right: 0 !important;
       border-bottom: 0 !important;
     }
-    /* Canvas-First Ontology Studio: single-row 44px topbar + collapsible rails + 80%+ canvas area */
+    /* Canvas-First Ontology Studio: responsive topbar without tab wrapping or badge clipping */
     .panel-view[data-panel-id="ontology"] .graph-toolbar {
       flex-direction: row !important;
-      flex-wrap: nowrap !important;
+      flex-wrap: wrap !important;
       align-items: center !important;
       justify-content: space-between !important;
       min-height: 44px !important;
-      height: 44px !important;
-      padding: 4px 14px !important;
-      gap: 10px !important;
+      height: auto !important;
+      padding: 6px 14px !important;
+      gap: 6px 10px !important;
+      flex: 0 0 auto !important;
+      overflow-x: visible !important;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-toolbar .seg-group {
+      flex-wrap: nowrap !important;
+      flex: 0 1 auto;
+      max-width: 100%;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-toolbar .seg-group::-webkit-scrollbar {
+      display: none;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-toolbar .seg-btn {
+      white-space: nowrap !important;
       flex: 0 0 auto !important;
     }
     .panel-view[data-panel-id="ontology"] .graph-toolbar > .toolbar-inline,
     .panel-view[data-panel-id="ontology"] .graph-toolbar > .cs-canvas-topbar-group {
       width: auto !important;
-      flex-wrap: nowrap !important;
+      flex-wrap: wrap !important;
+      min-width: 0;
+      max-width: 100%;
     }
     .panel-view[data-panel-id="ontology"] .graph-grid {
       flex: 1 1 auto !important;
@@ -851,6 +884,21 @@
       -webkit-backdrop-filter: blur(6px);
       border-bottom: 1px solid var(--cs-hairline-soft);
     }
+    .panel-view[data-panel-id="ontology"] .onto-inst-fallback-notice {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 14px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--cs-text-soft);
+      background: var(--cs-shade);
+      border-bottom: 1px solid var(--cs-hairline-soft);
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-fallback-notice[hidden] {
+      display: none !important;
+    }
     .panel-view[data-panel-id="ontology"] .onto-inst-bc-pill {
       border: 0 !important;
       border-radius: 0 !important;
@@ -859,14 +907,32 @@
       padding: 4px 14px !important;
       border-bottom: 1px solid var(--cs-hairline-soft) !important;
       width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-bc-pill strong {
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .panel-view[data-panel-id="ontology"] .inst-3zone-head {
       background: transparent !important;
       border-bottom: 0 !important;
       font-size: 12px;
+      align-items: center;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
     }
-    .panel-view[data-panel-id="ontology"] .inst-3zone-head span {
-      padding: 3px 10px !important;
+    .panel-view[data-panel-id="ontology"] .inst-3zone-head > span {
+      padding: 4px 10px !important;
+      min-width: 0;
+    }
+    .panel-view[data-panel-id="ontology"] .inst-3zone-head > span.is-center {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: center;
     }
     .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame > .svg-graph-scroll {
       position: relative !important;
@@ -883,7 +949,7 @@
       min-height: 0;
       width: 100%;
       overflow: auto;
-      padding: 12px 16px 60px;
+      padding: 12px 16px 88px;
       box-sizing: border-box;
     }
     .panel-view[data-panel-id="ontology"] .onto-inst-studio-pane > .inst-timeline {
@@ -1076,13 +1142,38 @@
       padding: 0 !important;
       overflow: hidden !important;
     }
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"] {
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"][hidden] {
+      display: none !important;
+    }
     .panel-view[data-panel-id="ontology"] .onto-semantic-scroll-inner {
       flex: 1 1 auto;
       min-height: 0;
       width: 100%;
       overflow: auto;
-      padding: 14px 16px 60px;
+      padding: 14px 16px 18px;
       box-sizing: border-box;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-semantic-footer {
+      flex: 0 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card, #ffffff);
+      position: relative;
+      z-index: 2;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-semantic-footer .cs-canvas-hud {
+      position: static !important;
+      inset: auto !important;
+      max-width: none !important;
     }
     /* Unified HUD & Full-Canvas Zoom Hint positioning across ALL 5 Ontology tabs */
     .panel-view[data-panel-id="ontology"] .cs-canvas-hud--bl {
@@ -1116,16 +1207,33 @@
     }
     .panel-view[data-panel-id="rules"] .gov-rules-wb > *:not([data-float-inspector="panel"]):not(.is-float-open),
     .panel-view[data-panel-id="documents"] .gov-doc-3pane > *:not([data-float-inspector="panel"]):not(.is-float-open),
-    .panel-view[data-panel-id="blast-radius"] .graph-tree,
-    .panel-view[data-panel-id="blast-radius"] .wb-col-inspector:not([data-float-inspector="panel"]):not(.is-float-open),
-    .panel-view[data-panel-id="blast-radius"] .graph-canvas-wrap {
+    .panel-view[data-panel-id="blast-radius"] .graph-tree {
+      max-height: none !important;
+      height: 100% !important;
+      min-height: 100% !important;
+      align-self: stretch !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      padding-bottom: 12px;
+      border-right: 1px solid var(--cs-hairline);
+    }
+    .panel-view[data-panel-id="blast-radius"] .wb-col-inspector:not([data-float-inspector="panel"]):not(.is-float-open) {
       max-height: none !important;
       overflow: visible !important;
       padding-bottom: 12px;
     }
+    .panel-view[data-panel-id="blast-radius"] .graph-canvas-wrap {
+      max-height: none !important;
+      min-width: 0 !important;
+      width: 100% !important;
+      align-self: stretch !important;
+      display: flex !important;
+      flex-direction: column !important;
+      overflow: visible !important;
+      padding-bottom: 0 !important;
+    }
     @media (max-width: 1199px) {
       .panel-view[data-panel-id="architecture"] .graph-tree,
-      .panel-view[data-panel-id="blast-radius"] .graph-tree,
       .panel-view[data-panel-id="workflow-builder"] .graph-tree {
         max-height: 280px !important;
         overflow-y: auto !important;
@@ -1372,11 +1480,201 @@
     }
     .panel-view[data-panel-id="blast-radius"] .graph-canvas-stage {
       position: relative;
+      flex: 1 1 auto !important;
+      width: 100% !important;
+      min-width: 0 !important;
+      display: flex !important;
       align-items: center !important;
       justify-content: center !important;
-      padding: 12px 16px 42px;
-      min-height: 360px;
+      padding: 12px 16px 46px;
+      min-height: 440px;
       overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="blast-radius"] svg.graph-canvas-svg {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      max-height: 520px !important;
+      display: block;
+    }
+    .main-canvas .panel-view[data-panel-id="blast-radius"] .graph-canvas-foot {
+      display: flex !important;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 9px 14px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card, #ffffff);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="blast-radius"] svg g.graph-node:focus,
+    .panel-view[data-panel-id="blast-radius"] svg g.graph-node:focus-visible,
+    .panel-view[data-panel-id="blast-radius"] svg g.blast-more-pill:focus,
+    .panel-view[data-panel-id="blast-radius"] svg g.blast-more-pill:focus-visible {
+      outline: none !important;
+    }
+    .panel-view[data-panel-id="blast-radius"] svg g.graph-node:focus-visible > rect:not(.node-hit-area),
+    .panel-view[data-panel-id="blast-radius"] svg g.graph-node.is-selected > rect:not(.node-hit-area),
+    .panel-view[data-panel-id="blast-radius"] svg g.blast-more-pill:focus-visible > rect {
+      stroke: var(--sig-live) !important;
+      stroke-width: 2 !important;
+    }
+    .panel-view[data-panel-id="blast-radius"] .blast-tree-search-wrap,
+    .panel-view .gov-tree-search-wrap {
+      padding: 0 0 8px;
+      margin-bottom: 6px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      display: grid;
+      gap: 4px;
+    }
+    .panel-view[data-panel-id="blast-radius"] .blast-tree-search-wrap .cs-input,
+    .panel-view .gov-tree-search-wrap .cs-input {
+      min-width: 0;
+      width: 100%;
+      height: 32px;
+      min-height: 32px;
+      font-size: 12px;
+      box-sizing: border-box;
+    }
+    .panel-view[data-panel-id="blast-radius"] .blast-tree-item-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .panel-view[data-panel-id="blast-radius"] .blast-tree-item-ico {
+      flex: 0 0 18px;
+      width: 18px;
+      height: 18px;
+      display: block;
+    }
+    .panel-view[data-panel-id="blast-radius"] .blast-tree-item-name {
+      display: block;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .blast-insp-chip-ico {
+      flex: 0 0 16px;
+      width: 16px;
+      height: 16px;
+      display: block;
+    }
+    body[data-domain="governance"] .blast-insp-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      color: var(--sig-live-text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    body[data-domain="governance"] .blast-insp-rel-name {
+      min-width: 0;
+      flex: 1 1 auto;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body[data-domain="governance"] .blast-insp-sticky-foot {
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      gap: 6px;
+      position: relative;
+      z-index: 3;
+      margin-top: 8px;
+      background: var(--cs-card);
+      padding-top: 10px;
+      border-top: 1px solid var(--cs-hairline);
+    }
+    body[data-domain="governance"] .blast-insp-sticky-foot > .cs-btn {
+      width: fit-content;
+      max-width: 100%;
+      align-self: flex-start;
+      justify-content: center;
+    }
+    .panel-view[data-panel-id="blast-radius"] .blast-tree-search-meta {
+      font-size: 12px;
+      line-height: 1.3;
+    }
+    .panel-view[data-panel-id="blast-radius"] .blast-tree-item-body {
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+      text-align: left;
+    }
+    .panel-view[data-panel-id="blast-radius"] .blast-tree-item-sub {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body[data-domain="governance"] .blast-insp-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    body[data-domain="governance"] .blast-insp-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      font-size: 12px;
+      line-height: 1.3;
+    }
+    body[data-domain="governance"] .blast-insp-rel-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    body[data-domain="governance"] .blast-insp-rel-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      color: var(--cs-text);
+      font-size: 12px;
+      cursor: pointer;
+      text-align: left;
+    }
+    body[data-domain="governance"] .blast-insp-rel-btn:hover {
+      background: var(--cs-hover-tint);
+    }
+    body[data-domain="governance"] .blast-insp-safeguard-list {
+      display: grid;
+      gap: 4px;
+      margin-top: 8px;
+    }
+    body[data-domain="governance"] .blast-insp-safeguard-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      font-size: 12px;
+      line-height: 1.35;
+      color: var(--cs-text-soft);
+    }
+    body[data-domain="governance"] .blast-insp-safeguard-item > .cs-dot {
+      flex: 0 0 auto;
+      margin-top: 5px;
     }
     .gov-blast-list {
       margin: 16px 16px 24px;
@@ -2355,7 +2653,10 @@
       letter-spacing: 0.01em;
       color: var(--cs-text-soft);
       border-bottom: 1px solid var(--cs-edge);
-      background: transparent;
+      background: var(--cs-card, #ffffff);
+      position: sticky;
+      top: 0;
+      z-index: 4;
     }
     body[data-domain="governance"] .panel-view .cs-table tbody tr {
       transition: background-color 0.14s ease;
@@ -2524,9 +2825,9 @@
       border: 1px solid transparent;
       border-radius: 4px;
       cursor: pointer;
+      min-width: 0;
       white-space: nowrap;
       overflow: hidden;
-      text-overflow: ellipsis;
       text-align: center;
       transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
     }
@@ -2634,9 +2935,9 @@
       font-weight: 500;
       color: var(--cs-text-soft);
       line-height: 1.3;
+      min-width: 0;
       white-space: nowrap;
       overflow: hidden;
-      text-overflow: ellipsis;
     }
     body[data-domain="governance"] .onto-insp-gov-label .cs-dot {
       width: 6px;
@@ -2862,38 +3163,60 @@
       flex-direction: column;
       gap: 4px;
     }
-    .panel-view[data-panel-id="workflow-builder"] .wf-step-form {
+    body[data-domain="governance"] .wf-step-form {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
       margin-top: 8px;
+      min-width: 0;
     }
-    .panel-view[data-panel-id="workflow-builder"] .wf-field {
+    body[data-domain="governance"] .wf-field {
       display: flex;
       flex-direction: column;
       gap: 4px;
       font-size: 12px;
+      min-width: 0;
+      width: 100%;
     }
-    .panel-view[data-panel-id="workflow-builder"] .wf-field-lbl {
+    body[data-domain="governance"] .wf-field-lbl {
+      display: block;
       color: var(--cs-text-soft);
       font-weight: 600;
       font-size: 12px;
+      line-height: 1.35;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
-    .panel-view[data-panel-id="workflow-builder"] .wf-safeguard-list {
+    body[data-domain="governance"] .wf-field > .cs-input,
+    body[data-domain="governance"] .wf-field > .cs-select,
+    body[data-domain="governance"] .wf-field > textarea.cs-input {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+    }
+    body[data-domain="governance"] .wf-safeguard-list {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 6px;
+      min-width: 0;
     }
-    .panel-view[data-panel-id="workflow-builder"] .wf-safeguard-row {
+    body[data-domain="governance"] .wf-safeguard-row {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 5px 0;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 3px;
+      padding: 6px 0;
       border-bottom: 1px solid var(--cs-hairline-soft);
       font-size: 12px;
+      min-width: 0;
     }
-    .panel-view[data-panel-id="workflow-builder"] .wf-safeguard-row:last-child {
+    body[data-domain="governance"] .wf-safeguard-row > span {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.35;
+      min-width: 0;
+    }
+    body[data-domain="governance"] .wf-safeguard-row:last-child {
       border-bottom: 0;
     }
     body[data-domain="governance"] .panel-view[data-panel-id="architecture"] #archScopeSelect {
@@ -2954,6 +3277,7 @@
       gap: 7px;
       height: 30px;
       padding: 0 11px;
+      max-width: 400px;
       border-radius: var(--cs-radius-sm);
       border: 1px solid var(--cs-edge);
       background: var(--cs-bg);
@@ -2962,6 +3286,14 @@
       font-weight: 550;
       white-space: nowrap;
       transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    body[data-domain="governance"] #govTopShieldText {
+      display: block;
+      min-width: 0;
+      max-width: 320px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     body[data-domain="governance"] .gov-top-shield-pill:hover,
     body[data-domain="governance"] .gov-top-shield-pill.is-active {
@@ -3669,4 +4001,77 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
+    }
+    /* Sentinel 4-Axis Quality Polish: Uniform Filter/Toolbar Row Alignment, Compact Headers, Long-Form Readability */
+    body[data-domain="governance"] .panel-view .gov-facet-primary,
+    body[data-domain="governance"] .panel-view .cs-filter-collapse-body,
+    body[data-domain="governance"] .panel-view[data-panel-id="rules"] .toolbar-inline,
+    body[data-domain="governance"] .panel-view[data-panel-id="knowledge"] .toolbar-inline,
+    body[data-domain="governance"] .panel-view[data-panel-id="documents"] .toolbar-inline,
+    body[data-domain="governance"] .panel-view[data-panel-id="promotion-gates"] .toolbar-inline,
+    body[data-domain="governance"] .panel-view[data-panel-id="blast-radius"] .gov-blast-list .toolbar-inline {
+      align-items: flex-end !important;
+    }
+    body[data-domain="governance"] .panel-view .gov-facet-primary .cs-input,
+    body[data-domain="governance"] .panel-view .gov-facet-primary .cs-select,
+    body[data-domain="governance"] .panel-view .gov-facet-primary .cs-btn,
+    body[data-domain="governance"] .panel-view .gov-facet-primary .cs-btn-sm,
+    body[data-domain="governance"] .panel-view .cs-filter-collapse-body .cs-select,
+    body[data-domain="governance"] .panel-view[data-panel-id="knowledge"] .toolbar-inline .cs-input,
+    body[data-domain="governance"] .panel-view[data-panel-id="knowledge"] .toolbar-inline .cs-select,
+    body[data-domain="governance"] .panel-view[data-panel-id="knowledge"] .toolbar-inline .cs-btn-sm,
+    body[data-domain="governance"] .panel-view[data-panel-id="documents"] .toolbar-inline .cs-input,
+    body[data-domain="governance"] .panel-view[data-panel-id="documents"] .toolbar-inline .cs-select,
+    body[data-domain="governance"] .panel-view[data-panel-id="documents"] .toolbar-inline .cs-btn-sm,
+    body[data-domain="governance"] .panel-view[data-panel-id="promotion-gates"] .toolbar-inline .cs-input,
+    body[data-domain="governance"] .panel-view[data-panel-id="promotion-gates"] .toolbar-inline .cs-select,
+    body[data-domain="governance"] .panel-view[data-panel-id="promotion-gates"] .toolbar-inline .cs-btn-sm,
+    body[data-domain="governance"] .panel-view[data-panel-id="blast-radius"] .gov-blast-list .toolbar-inline .cs-input,
+    body[data-domain="governance"] .panel-view[data-panel-id="blast-radius"] .gov-blast-list .toolbar-inline .cs-select,
+    body[data-domain="governance"] .panel-view[data-panel-id="blast-radius"] .gov-blast-list .toolbar-inline .cs-btn-sm,
+    body[data-domain="governance"] .panel-view[data-panel-id="blast-radius"] .gov-blast-list .toolbar-inline .cs-quick-chip {
+      height: 34px !important;
+      min-height: 34px !important;
+      box-sizing: border-box !important;
+      display: inline-flex;
+      align-items: center;
+    }
+    body[data-domain="governance"] .wf-step-form > div[style*="grid-template-columns"] {
+      align-items: end;
+    }
+    body[data-domain="governance"] .panel-view .gov-note-bar {
+      padding: 7px 12px;
+    }
+    body[data-domain="governance"] .insp-card .insp-summary,
+    body[data-domain="governance"] .gov-inspector .insp-summary {
+      padding: 4px 2px;
+      line-height: 1.65;
+      max-width: 68ch;
+      white-space: pre-line;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    body[data-domain="governance"] .gov-chunk-box {
+      padding: 12px 14px;
+      line-height: 1.65;
+      display: grid;
+      gap: 6px;
+      max-width: 68ch;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+    }
+    body[data-domain="governance"] .gov-chunk-para {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--cs-text);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    body[data-domain="governance"] .gov-chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
     }

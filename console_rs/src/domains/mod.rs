@@ -100,7 +100,9 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
     // Backwards-compatible permanent redirects for panels migrated out of /operations
     // (operations 20 -> 7 hub consolidation: provision/onboarding/delivery -> settings,
     // automation-blueprints -> governance, scheduled-continuations -> workflow-apps).
-    let migrated_redirects: [(&'static str, &'static str); 9] = [
+    let migrated_redirects: [(&'static str, &'static str); 11] = [
+        ("/overview/dashboard-v2", "/overview/resources"),
+        ("/dashboard-v2", "/overview/resources"),
         ("/operations/provision", "/settings/provision"),
         ("/provision", "/settings/provision"),
         ("/operations/onboarding", "/settings/provision?view=onboarding"),

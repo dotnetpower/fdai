@@ -38,6 +38,9 @@ export type ReleaseProvisionReceipt = {
 };
 
 export type ReleaseCatalogPreview = {
+  /** Present when the Hub could not read the selected Release Hub; the preview is then empty. */
+  error?: string;
+  reachable?: boolean;
   endpoint: string;
   revision: number;
   mode: string;
@@ -96,6 +99,7 @@ export function ReleaseConnectionPanel(
   const [previewError, setPreviewError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [saved, setSaved] = useState(false);
   const [selectedReleaseId, setSelectedReleaseId] = useState("");
   const [selectedInstallationId, setSelectedInstallationId] = useState("");
@@ -103,17 +107,23 @@ export function ReleaseConnectionPanel(
   const [provisionReceipt, setProvisionReceipt] = useState<ReleaseProvisionReceipt | null>(null);
 
   async function loadPreview() {
-    setPreview(null);
+    setPreviewLoading(true);
     setPreviewError("");
     try {
-      const data = await request<ReleaseCatalogPreview>("/v1/release-hub/catalog");
-      setPreview(data);
-      const firstPublished = data.releases.find((item) => item.state === "published")?.id ?? "";
+      const data = await request<ReleaseCatalogPreview>("/v1/release-hub/catalog", {
+        signal: AbortSignal.timeout(4_000),
+      });
+      const safeReleases = Array.isArray(data.releases) ? data.releases : [];
+      setPreview({ ...data, releases: safeReleases, release_count: Number(data.release_count ?? safeReleases.length) });
+      if (data.error) setPreviewError(`Release Hub preview unavailable (${data.error}).`);
+      const firstPublished = safeReleases.find((item) => item.state === "published")?.id ?? "";
       setSelectedReleaseId((current) => current || firstPublished);
       const firstInst = data.enrolled_installations?.[0] ?? "";
       setSelectedInstallationId((current) => current || firstInst);
     } catch (failure) {
       setPreviewError(failure instanceof Error ? failure.message : "Catalog read failed.");
+    } finally {
+      setPreviewLoading(false);
     }
   }
 
@@ -126,7 +136,7 @@ export function ReleaseConnectionPanel(
       const receipt = await provisionFromReleaseHub(selectedInstallationId, selectedReleaseId);
       setProvisionReceipt(receipt);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Provisioning failed.");
+      setError(failure instanceof Error ? failure.message : tr(locale, "Plan issuance failed.", "계획 발급에 실패했습니다."));
     } finally {
       setProvisionBusy(false);
     }
@@ -135,15 +145,17 @@ export function ReleaseConnectionPanel(
   async function load() {
     setLoading(true);
     setError("");
+    let shouldPreview = false;
     try {
       const state = await request<ReleaseConnection>("/v1/release-hub/connection");
       setConnection(state);
       setEndpoint(state.endpoint);
       onConnection(state);
-      if (!hasCatalogTrustSource(state)) await loadPreview();
+      shouldPreview = !hasCatalogTrustSource(state);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Connection settings read failed.");
     } finally { setLoading(false); }
+    if (shouldPreview) void loadPreview();
   }
 
   useEffect(() => { void load(); }, []);
@@ -176,13 +188,13 @@ export function ReleaseConnectionPanel(
       {tr(locale, "Release Hub connection", "Release Hub 연결")}
     </h2>
     <p class="note">{tr(locale,
-      "Without a configured endpoint, this Hub reads the local Release Hub at http://127.0.0.1:8091. Previewing registrations does not verify builds or approve catalog trust.",
-      "엔드포인트를 설정하지 않으면 로컬 Release Hub(http://127.0.0.1:8091)를 조회합니다. 등록 목록 조회는 빌드 검증이나 카탈로그 신뢰 승인이 아닙니다.")}</p>
+      "Without a configured endpoint, this Hub reads the local Release Hub at http://127.0.0.1:8022. Previewing registrations does not verify builds or approve catalog trust.",
+      "엔드포인트를 설정하지 않으면 로컬 Release Hub(http://127.0.0.1:8022)를 조회합니다. 등록 목록 조회는 빌드 검증이나 카탈로그 신뢰 승인이 아닙니다.")}</p>
     {loading && <p role="status">{tr(locale, "Loading Release Hub connection...", "Release Hub 연결을 확인하는 중...")}</p>}
     {error && <p class="banner fail" role="alert">{error}</p>}
     {connection && <>
-      <p class="note">{tr(locale, "Current endpoint", "현재 엔드포인트")}:{" "}
-        <code style={{ overflowWrap: "anywhere" }}>{connection.endpoint}</code>{" "}
+      <p class="note endpoint-row">{tr(locale, "Current endpoint", "현재 엔드포인트")}:{" "}
+        <code class="wrap-anywhere">{connection.endpoint}</code>{" "}
         ({tr(locale, "source", "설정 출처")}: {connectionSourceLabel(connection.source, locale)}){" "}
         <button class="btn" type="button" disabled={busy || loading}
           onClick={() => void load()}>{tr(locale, "Refresh connection", "연결 새로고침")}</button></p>
@@ -221,6 +233,7 @@ export function ReleaseConnectionPanel(
     {saved && <p role="status">{tr(locale,
       "Connection settings saved. Catalog trust is unchanged.",
       "연결 설정을 저장했습니다. 카탈로그 신뢰 설정은 변경하지 않았습니다.")}</p>}
+    {previewLoading && <p class="note" role="status">{tr(locale, "Refreshing Release Hub catalog preview...", "Release Hub 카탈로그 미리보기를 조회하는 중...")}</p>}
     {previewError && <p class="banner fail" role="alert">
       {tr(locale, "Release Hub catalog unavailable", "Release Hub 카탈로그를 조회할 수 없습니다")}: {previewError}
     </p>}
@@ -300,7 +313,7 @@ export function ReleaseConnectionPanel(
                 )}
               </strong>
               <div>
-                Plan: {provisionReceipt.plan_id ?? "issued"} · {provisionReceipt.stencil_id ?? "stencil"} · {Object.keys(provisionReceipt.component_digests).length} OCI images
+                {tr(locale, "Plan", "계획")}: {provisionReceipt.plan_id ?? tr(locale, "issued", "발급됨")} · {provisionReceipt.stencil_id ?? "stencil"} · {Object.keys(provisionReceipt.component_digests).length} {tr(locale, "OCI images", "OCI 이미지")}
               </div>
               <div>
                 {tr(

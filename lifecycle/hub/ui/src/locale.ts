@@ -17,6 +17,11 @@ function readInitialLocale(): HubLocale {
 }
 
 let currentLocale: HubLocale = readInitialLocale();
+// Announce a restored language on first paint: the static document ships lang="en", and the
+// saved choice may come from a previous visit or from the /setup wizard's shared key.
+if (typeof document !== "undefined") {
+  document.documentElement.lang = currentLocale;
+}
 const listeners = new Set<() => void>();
 
 export function getHubLocale(): HubLocale {

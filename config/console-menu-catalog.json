@@ -1,0 +1,1383 @@
+{
+  "schema_version": "fdai.console-menu-catalog.v1",
+  "locked_panels": [
+    "audit",
+    "dashboard",
+    "settings-general"
+  ],
+  "panel_aliases": {
+    "conversation-delivery": "settings-integrations",
+    "scheduled-continuations": "workflow-apps",
+    "provision": "settings-provision",
+    "onboarding": "settings-provision",
+    "dashboard-v2": "resources"
+  },
+  "deprecated_panels": [],
+  "domains": [
+    {
+      "id": "overview",
+      "route": "/overview",
+      "default_panel": "dashboard",
+      "label": "Overview",
+      "label_ko": "전체 현황"
+    },
+    {
+      "id": "operations",
+      "route": "/operations",
+      "default_panel": "live",
+      "label": "Operations",
+      "label_ko": "운영"
+    },
+    {
+      "id": "agents",
+      "route": "/agents",
+      "default_panel": "agents",
+      "label": "Agents",
+      "label_ko": "에이전트"
+    },
+    {
+      "id": "governance",
+      "route": "/governance",
+      "default_panel": "rules",
+      "label": "Governance & Knowledge",
+      "label_ko": "거버넌스 · 지식"
+    },
+    {
+      "id": "evidence",
+      "route": "/evidence",
+      "default_panel": "audit",
+      "label": "Evidence",
+      "label_ko": "감사 · 이력"
+    },
+    {
+      "id": "chat",
+      "route": "/chat",
+      "default_panel": "command-deck-chat",
+      "label": "AI Chat",
+      "label_ko": "AI 채팅"
+    },
+    {
+      "id": "labs",
+      "route": "/labs",
+      "default_panel": "labs",
+      "label": "Labs",
+      "label_ko": "실험실"
+    },
+    {
+      "id": "settings",
+      "route": "/settings",
+      "default_panel": "settings-general",
+      "label": "Settings",
+      "label_ko": "설정"
+    }
+  ],
+  "panels": [
+    {
+      "id": "dashboard",
+      "path": "/overview/dashboard",
+      "group": "overview",
+      "label": "Dashboard",
+      "label_ko": "대시보드",
+      "locked": true,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.1",
+        "F02.1",
+        "F03.1"
+      ]
+    },
+    {
+      "id": "resources",
+      "path": "/overview/resources",
+      "group": "overview",
+      "label": "Resource overview",
+      "label_ko": "리소스 현황",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "inventory-reconciliation"
+      ],
+      "addons": [],
+      "features": [
+        "F02.1",
+        "F03.1"
+      ]
+    },
+    {
+      "id": "operating-outcomes",
+      "path": "/overview/operating-outcomes",
+      "group": "overview",
+      "label": "Operating outcomes",
+      "label_ko": "운영 성과",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F03.2"
+      ]
+    },
+    {
+      "id": "control-assurance",
+      "path": "/overview/control-assurance",
+      "group": "overview",
+      "label": "Control assurance",
+      "label_ko": "안전 통제 현황",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F03.2",
+        "F12.1"
+      ]
+    },
+    {
+      "id": "verticals",
+      "path": "/overview/verticals",
+      "group": "overview",
+      "label": "Vertical outcomes",
+      "label_ko": "영역별 성과",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F03.2"
+      ]
+    },
+    {
+      "id": "cost-governance",
+      "path": "/overview/cost-governance",
+      "group": "overview",
+      "label": "Cost governance",
+      "label_ko": "비용 거버넌스",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [
+        "cost-governance"
+      ],
+      "addons": [],
+      "features": [
+        "F09.1",
+        "F09.2"
+      ]
+    },
+    {
+      "id": "llm-cost",
+      "path": "/overview/llm-cost",
+      "group": "overview",
+      "label": "AI model cost",
+      "label_ko": "AI 모델 비용",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F09.1"
+      ]
+    },
+    {
+      "id": "live",
+      "path": "/operations/live",
+      "group": "operations",
+      "label": "Live monitoring",
+      "label_ko": "실시간 모니터링",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "inventory-reconciliation"
+      ],
+      "addons": [],
+      "features": [
+        "F02.1",
+        "F03.1"
+      ]
+    },
+    {
+      "id": "gpu",
+      "path": "/operations/gpu",
+      "group": "operations",
+      "label": "GPU status",
+      "label_ko": "GPU 현황",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F03.3"
+      ]
+    },
+    {
+      "id": "incidents",
+      "path": "/operations/incidents",
+      "group": "operations",
+      "label": "Incident response",
+      "label_ko": "장애 대응",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "anomaly-analyzer",
+        "notification-dispatch"
+      ],
+      "addons": [],
+      "features": [
+        "F04.1",
+        "F08.1"
+      ]
+    },
+    {
+      "id": "code-security",
+      "path": "/operations/code-security",
+      "group": "operations",
+      "label": "Code security",
+      "label_ko": "보안 · 취약점",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [
+        "code-security"
+      ],
+      "addons": [],
+      "features": [
+        "F14.1"
+      ]
+    },
+    {
+      "id": "vulnerability-risk",
+      "path": "/operations/vulnerability-risk",
+      "group": "operations",
+      "label": "Vulnerability & risk forecast",
+      "label_ko": "취약점 · 위험 예측",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [
+        "code-security"
+      ],
+      "addons": [],
+      "features": [
+        "F14.1"
+      ],
+      "requires_panels": [
+        "code-security"
+      ]
+    },
+    {
+      "id": "configuration-baselines",
+      "path": "/operations/configuration-baselines",
+      "group": "operations",
+      "label": "Configuration baselines",
+      "label_ko": "설정 기준선",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "inventory-reconciliation"
+      ],
+      "addons": [],
+      "features": [
+        "F02.1",
+        "F02.3"
+      ]
+    },
+    {
+      "id": "hil-queue",
+      "path": "/operations/hil-queue",
+      "group": "operations",
+      "label": "Approval requests (HIL)",
+      "label_ko": "승인 요청",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [
+        "isolated-executor"
+      ],
+      "loops": [
+        "remediation-execution"
+      ],
+      "addons": [
+        "enterprise-identity-governance",
+        "governed-execution"
+      ],
+      "features": [
+        "F06.1",
+        "F07.1"
+      ]
+    },
+    {
+      "id": "alert-quality",
+      "path": "/operations/alert-quality",
+      "group": "operations",
+      "label": "Alert quality",
+      "label_ko": "알림 · 탐지 품질",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "anomaly-analyzer",
+        "notification-dispatch"
+      ],
+      "addons": [],
+      "features": [
+        "F04.2",
+        "F08.1"
+      ]
+    },
+    {
+      "id": "detection-readiness",
+      "path": "/operations/detection-readiness",
+      "group": "operations",
+      "label": "Detection coverage",
+      "label_ko": "탐지 커버리지",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "anomaly-analyzer",
+        "inventory-reconciliation"
+      ],
+      "addons": [],
+      "features": [
+        "F03.1",
+        "F04.1"
+      ]
+    },
+    {
+      "id": "workflow-apps",
+      "path": "/operations/workflow-apps",
+      "group": "operations",
+      "label": "Automation execution",
+      "label_ko": "자동화 실행",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [
+        "isolated-executor"
+      ],
+      "loops": [
+        "remediation-execution"
+      ],
+      "addons": [],
+      "features": [
+        "F07.2"
+      ]
+    },
+    {
+      "id": "processes",
+      "path": "/operations/processes",
+      "group": "operations",
+      "label": "Running processes",
+      "label_ko": "실행 중인 작업",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [
+        "isolated-executor"
+      ],
+      "loops": [
+        "remediation-execution"
+      ],
+      "addons": [],
+      "features": [
+        "F07.1"
+      ]
+    },
+    {
+      "id": "scheduler-runs",
+      "path": "/operations/scheduler-runs",
+      "group": "operations",
+      "label": "Scheduled run history",
+      "label_ko": "정기 작업 이력",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F03.1"
+      ]
+    },
+    {
+      "id": "background-tasks",
+      "path": "/operations/background-tasks",
+      "group": "operations",
+      "label": "Background tasks",
+      "label_ko": "백그라운드 작업",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F03.1"
+      ]
+    },
+    {
+      "id": "change-requests",
+      "path": "/operations/change-requests",
+      "group": "operations",
+      "label": "Change requests",
+      "label_ko": "변경 관리",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [
+        "isolated-executor"
+      ],
+      "loops": [
+        "remediation-execution"
+      ],
+      "addons": [],
+      "features": [
+        "F06.1",
+        "F07.1"
+      ],
+      "requires_panels": [
+        "change-policies"
+      ]
+    },
+    {
+      "id": "change-calendar",
+      "path": "/operations/change-calendar",
+      "group": "operations",
+      "label": "Change calendar & freeze",
+      "label_ko": "변경 캘린더 · 프리즈",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F06.1"
+      ]
+    },
+    {
+      "id": "agents",
+      "path": "/agents",
+      "group": "agents",
+      "label": "Agent fleet",
+      "label_ko": "에이전트 현황",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.1"
+      ]
+    },
+    {
+      "id": "pantheon",
+      "path": "/agents/pantheon",
+      "group": "agents",
+      "label": "Roles & ownership",
+      "label_ko": "역할 · 담당 영역",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.1"
+      ]
+    },
+    {
+      "id": "handover",
+      "path": "/agents/handover",
+      "group": "agents",
+      "label": "Stewards & handover",
+      "label_ko": "담당자 · 인수인계",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.3"
+      ]
+    },
+    {
+      "id": "agent-activity",
+      "path": "/agents/agent-activity",
+      "group": "agents",
+      "label": "Agent activity log",
+      "label_ko": "에이전트 작업 이력",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F03.1"
+      ]
+    },
+    {
+      "id": "skills",
+      "path": "/agents/skills",
+      "group": "agents",
+      "label": "Agent tools (Skills)",
+      "label_ko": "에이전트 도구(스킬)",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F07.1"
+      ]
+    },
+    {
+      "id": "capabilities",
+      "path": "/agents/capabilities",
+      "group": "agents",
+      "label": "Supported capabilities",
+      "label_ko": "지원 기능 목록",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F07.1"
+      ]
+    },
+    {
+      "id": "rules",
+      "path": "/governance/rules",
+      "group": "governance",
+      "label": "Operating rules",
+      "label_ko": "운영 규칙",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "anomaly-analyzer"
+      ],
+      "addons": [],
+      "features": [
+        "F04.1"
+      ]
+    },
+    {
+      "id": "trust-routing",
+      "path": "/governance/trust-routing",
+      "group": "governance",
+      "label": "Auto & AI routing ratio",
+      "label_ko": "자동 · AI 처리 비율",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F05.1"
+      ]
+    },
+    {
+      "id": "ontology",
+      "path": "/governance/ontology",
+      "group": "governance",
+      "label": "Ontology",
+      "label_ko": "온톨로지",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [
+        "inventory-reconciliation"
+      ],
+      "addons": [],
+      "features": [
+        "F02.2"
+      ]
+    },
+    {
+      "id": "scope",
+      "path": "/governance/scope",
+      "group": "governance",
+      "label": "Managed scope",
+      "label_ko": "관리 대상 범위",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.1"
+      ]
+    },
+    {
+      "id": "architecture",
+      "path": "/governance/architecture",
+      "group": "governance",
+      "label": "System architecture",
+      "label_ko": "시스템 구성도",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [
+        "inventory-reconciliation"
+      ],
+      "addons": [],
+      "features": [
+        "F02.2"
+      ]
+    },
+    {
+      "id": "blast-radius",
+      "path": "/governance/blast-radius",
+      "group": "governance",
+      "label": "Change impact analysis",
+      "label_ko": "변경 영향 분석",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [
+        "inventory-reconciliation"
+      ],
+      "addons": [],
+      "features": [
+        "F06.1"
+      ]
+    },
+    {
+      "id": "promotion-gates",
+      "path": "/governance/promotion-gates",
+      "group": "governance",
+      "label": "Automation promotion gates",
+      "label_ko": "자동화 적용 심사",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F06.2"
+      ]
+    },
+    {
+      "id": "change-policies",
+      "path": "/governance/change-policies",
+      "group": "governance",
+      "label": "Change policies & catalog",
+      "label_ko": "변경 정책 · 표준 카탈로그",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F06.1",
+        "F06.2"
+      ]
+    },
+    {
+      "id": "workflow-builder",
+      "path": "/governance/workflow-builder",
+      "group": "governance",
+      "label": "Automation builder",
+      "label_ko": "자동화 편집기",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [
+        "isolated-executor"
+      ],
+      "loops": [
+        "remediation-execution"
+      ],
+      "addons": [],
+      "features": [
+        "F07.2"
+      ]
+    },
+    {
+      "id": "automation-blueprints",
+      "path": "/governance/automation-blueprints",
+      "group": "governance",
+      "label": "Automation blueprints",
+      "label_ko": "자동화 템플릿",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [
+        "isolated-executor"
+      ],
+      "loops": [
+        "remediation-execution"
+      ],
+      "addons": [],
+      "features": [
+        "F07.2"
+      ]
+    },
+    {
+      "id": "knowledge",
+      "path": "/governance/knowledge",
+      "group": "governance",
+      "label": "Knowledge management",
+      "label_ko": "지식 관리",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [
+        "document-ingestion-api",
+        "document-processing-worker"
+      ],
+      "loops": [
+        "document-ingestion"
+      ],
+      "addons": [],
+      "features": [
+        "F11.1"
+      ]
+    },
+    {
+      "id": "github",
+      "path": "/governance/github",
+      "group": "governance",
+      "label": "GitHub integration",
+      "label_ko": "GitHub 연동",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [
+        "document-ingestion-api",
+        "document-processing-worker"
+      ],
+      "loops": [
+        "document-ingestion"
+      ],
+      "addons": [],
+      "features": [
+        "F11.1"
+      ]
+    },
+    {
+      "id": "gitlab",
+      "path": "/governance/gitlab",
+      "group": "governance",
+      "label": "GitLab integration",
+      "label_ko": "GitLab 연동",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [
+        "document-ingestion-api",
+        "document-processing-worker"
+      ],
+      "loops": [
+        "document-ingestion"
+      ],
+      "addons": [],
+      "features": [
+        "F11.1"
+      ]
+    },
+    {
+      "id": "azure-devops",
+      "path": "/governance/azure-devops",
+      "group": "governance",
+      "label": "Azure DevOps integration",
+      "label_ko": "Azure DevOps 연동",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [
+        "document-ingestion-api",
+        "document-processing-worker"
+      ],
+      "loops": [
+        "document-ingestion"
+      ],
+      "addons": [],
+      "features": [
+        "F11.1"
+      ]
+    },
+    {
+      "id": "documents",
+      "path": "/governance/documents",
+      "group": "governance",
+      "label": "Operating documents",
+      "label_ko": "운영 문서",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [
+        "document-ingestion-api",
+        "document-processing-worker"
+      ],
+      "loops": [
+        "document-ingestion"
+      ],
+      "addons": [],
+      "features": [
+        "F11.1"
+      ]
+    },
+    {
+      "id": "audit",
+      "path": "/evidence/audit",
+      "group": "evidence",
+      "label": "Audit log",
+      "label_ko": "감사 로그",
+      "locked": true,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "saga-audit"
+      ],
+      "addons": [],
+      "features": [
+        "F10.1"
+      ]
+    },
+    {
+      "id": "trace",
+      "path": "/evidence/trace",
+      "group": "evidence",
+      "label": "Execution trace",
+      "label_ko": "실행 추적",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "anomaly-analyzer"
+      ],
+      "addons": [],
+      "features": [
+        "F04.1",
+        "F10.1"
+      ]
+    },
+    {
+      "id": "rca",
+      "path": "/evidence/rca",
+      "group": "evidence",
+      "label": "Root cause analysis (RCA)",
+      "label_ko": "원인 분석(RCA)",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [
+        "anomaly-analyzer"
+      ],
+      "addons": [],
+      "features": [
+        "F04.3"
+      ]
+    },
+    {
+      "id": "browser-evidence",
+      "path": "/evidence/browser-evidence",
+      "group": "evidence",
+      "label": "Browser evidence",
+      "label_ko": "웹 수집 기록",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F10.2"
+      ]
+    },
+    {
+      "id": "conversation-search",
+      "path": "/evidence/conversation-search",
+      "group": "evidence",
+      "label": "Conversation search",
+      "label_ko": "대화 이력 검색",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F08.2"
+      ]
+    },
+    {
+      "id": "reports",
+      "path": "/evidence/reports",
+      "group": "evidence",
+      "label": "Operational reports",
+      "label_ko": "운영 보고서",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F10.3"
+      ]
+    },
+    {
+      "id": "command-deck-chat",
+      "path": "/chat",
+      "group": "chat",
+      "label": "AI Chat (Command Deck)",
+      "label_ko": "AI 채팅",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F08.2"
+      ]
+    },
+    {
+      "id": "labs",
+      "path": "/labs",
+      "group": "labs",
+      "label": "Labs overview",
+      "label_ko": "실험실 개요",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": []
+    },
+    {
+      "id": "aks-commerce",
+      "path": "/labs/aks-commerce",
+      "group": "labs",
+      "label": "AKS commerce demo",
+      "label_ko": "AKS 데모 환경",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [
+        "cost-governance"
+      ],
+      "addons": [],
+      "features": [
+        "F09.2"
+      ]
+    },
+    {
+      "id": "assurance-twin",
+      "path": "/labs/assurance-twin",
+      "group": "labs",
+      "label": "Assurance twin simulation",
+      "label_ko": "사전 검증 시뮬레이션",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [
+        "assurance-twin"
+      ],
+      "addons": [],
+      "features": [
+        "F12.3"
+      ]
+    },
+    {
+      "id": "forecast-learning",
+      "path": "/labs/forecast-learning",
+      "group": "labs",
+      "label": "Forecast model learning",
+      "label_ko": "예측 모델 학습",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F03.4",
+        "F13.1"
+      ]
+    },
+    {
+      "id": "conversation-assurance",
+      "path": "/labs/conversation-assurance",
+      "group": "labs",
+      "label": "Conversation quality check",
+      "label_ko": "대화 품질 점검",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F08.3"
+      ]
+    },
+    {
+      "id": "context-selection-comparisons",
+      "path": "/labs/context-selection-comparisons",
+      "group": "labs",
+      "label": "Context comparison",
+      "label_ko": "참조 정보 비교",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F08.3"
+      ]
+    },
+    {
+      "id": "agent-gateway",
+      "path": "/labs/agent-gateway",
+      "group": "labs",
+      "label": "MCP & A2A agent gateway",
+      "label_ko": "MCP · A2A 에이전트 연동",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F08.3"
+      ]
+    },
+    {
+      "id": "settings-general",
+      "path": "/settings/general",
+      "group": "settings",
+      "label": "General",
+      "label_ko": "일반",
+      "locked": true,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.1"
+      ]
+    },
+    {
+      "id": "settings-environment",
+      "path": "/settings/environment",
+      "group": "settings",
+      "label": "Environment & collectors",
+      "label_ko": "실행 환경 · 수집기",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.1",
+        "F15.1"
+      ]
+    },
+    {
+      "id": "settings-provision",
+      "path": "/settings/provision",
+      "group": "settings",
+      "label": "Deployment & onboarding",
+      "label_ko": "배포 · 초기 설정",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.1",
+        "F15.1"
+      ]
+    },
+    {
+      "id": "settings-models",
+      "path": "/settings/models",
+      "group": "settings",
+      "label": "AI models",
+      "label_ko": "AI 모델",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F05.1"
+      ]
+    },
+    {
+      "id": "settings-runtime",
+      "path": "/settings/runtime",
+      "group": "settings",
+      "label": "Runtime policies",
+      "label_ko": "운영 정책",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [
+        "enterprise-identity-governance",
+        "policy-administration"
+      ],
+      "features": [
+        "F01.2"
+      ]
+    },
+    {
+      "id": "settings-iam",
+      "path": "/settings/iam",
+      "group": "settings",
+      "label": "Users & permissions",
+      "label_ko": "사용자 · 권한",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [
+        "enterprise-identity-governance"
+      ],
+      "features": [
+        "F01.3"
+      ]
+    },
+    {
+      "id": "settings-integrations",
+      "path": "/settings/integrations",
+      "group": "settings",
+      "label": "External integrations",
+      "label_ko": "외부 연동",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "notification-dispatch"
+      ],
+      "addons": [],
+      "features": [
+        "F08.1"
+      ]
+    },
+    {
+      "id": "settings-diagnostics",
+      "path": "/settings/diagnostics",
+      "group": "settings",
+      "label": "System diagnostics",
+      "label_ko": "시스템 상태 진단",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F15.2"
+      ]
+    },
+    {
+      "id": "settings-memory",
+      "path": "/settings/memory",
+      "group": "settings",
+      "label": "Saved operator memory",
+      "label_ko": "저장된 운영 메모",
+      "locked": false,
+      "edition_tier": "standard",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F13.1"
+      ]
+    }
+  ],
+  "edition_templates": [
+    {
+      "id": "role-sre-agent",
+      "category": "role",
+      "title": "Role Template: SRE Agent & Incident Triage",
+      "title_ko": "역할 템플릿: SRE 에이전트 · 장애 대응 전용",
+      "description": "Focused SRE Agent edition with 15-agent pantheon, live monitoring, incidents, RCA, trace, ontology, and AI Chat without Change Management, FinOps, or Labs.",
+      "description_ko": "15-에이전트 판테온, 실시간 모니터링, 장애 대응, RCA, 온톨로지, AI 채팅에만 집중한 SRE 에이전트 전용 템플릿입니다. 커스텀 편집으로 원하는 메뉴를 자유롭게 가감할 수 있습니다.",
+      "topology_profile": "standard-sre",
+      "workloads": [
+        "core-control-plane",
+        "operator-service"
+      ],
+      "jobs": [
+        "analyzer",
+        "inventory"
+      ],
+      "loops": [
+        "anomaly-analyzer",
+        "inventory-reconciliation",
+        "notification-dispatch",
+        "saga-audit"
+      ],
+      "addons": [
+        "notifications",
+        "read-only-console"
+      ],
+      "panels": [
+        "dashboard",
+        "resources",
+        "operating-outcomes",
+        "live",
+        "incidents",
+        "alert-quality",
+        "detection-readiness",
+        "configuration-baselines",
+        "settings-integrations",
+        "agents",
+        "pantheon",
+        "agent-activity",
+        "skills",
+        "capabilities",
+        "rules",
+        "ontology",
+        "architecture",
+        "scope",
+        "audit",
+        "trace",
+        "rca",
+        "command-deck-chat",
+        "settings-general",
+        "settings-environment",
+        "settings-models",
+        "settings-diagnostics"
+      ]
+    },
+    {
+      "id": "role-change-management",
+      "category": "role",
+      "title": "Role Template: Change Management & Governed Approvals",
+      "title_ko": "역할 템플릿: 변경 관리 · 승인 통제 전용",
+      "description": "Dedicated Change Management edition with Change Requests, Freeze Calendar, Change Policies, HIL Approval Queue, Blast Radius, Promotion Gates, and immutable Audit.",
+      "description_ko": "변경 요청, 변경 캘린더·프리즈, 변경 정책, HIL 승인 요청, 변경 영향 분석, 자동화 심사, 감사 로그에 특화된 변경 관리 전용 템플릿입니다.",
+      "topology_profile": "standard-sre",
+      "workloads": [
+        "core-control-plane",
+        "isolated-executor",
+        "operator-service"
+      ],
+      "jobs": [
+        "analyzer",
+        "inventory"
+      ],
+      "loops": [
+        "anomaly-analyzer",
+        "inventory-reconciliation",
+        "notification-dispatch",
+        "remediation-execution",
+        "saga-audit"
+      ],
+      "addons": [
+        "enterprise-identity-governance",
+        "governed-execution",
+        "notifications",
+        "read-only-console"
+      ],
+      "panels": [
+        "dashboard",
+        "resources",
+        "configuration-baselines",
+        "hil-queue",
+        "change-requests",
+        "change-calendar",
+        "rules",
+        "blast-radius",
+        "promotion-gates",
+        "change-policies",
+        "scope",
+        "audit",
+        "trace",
+        "reports",
+        "settings-general",
+        "settings-environment",
+        "settings-iam",
+        "settings-integrations"
+      ]
+    },
+    {
+      "id": "role-security-watch",
+      "category": "role",
+      "title": "Role Template: Security & Vulnerability Watch",
+      "title_ko": "역할 템플릿: 보안 · 취약점 감시 전용",
+      "description": "Lightweight security monitoring edition with Code Security, Vulnerability & Risk Forecast, Subscription Shield, Baselines, Rules, and Audit without executor or ingestion overhead.",
+      "description_ko": "코드 보안, 취약점·위험 예측, 구독 보안 쉴드, 설정 기준 관리, 운영 규칙, 감사·보고서로 구성된 보안 취약점 감시 전용 템플릿입니다.",
+      "topology_profile": "standard-sre",
+      "workloads": [
+        "core-control-plane",
+        "operator-service"
+      ],
+      "jobs": [
+        "analyzer",
+        "inventory"
+      ],
+      "loops": [
+        "anomaly-analyzer",
+        "code-security",
+        "inventory-reconciliation",
+        "notification-dispatch",
+        "saga-audit"
+      ],
+      "addons": [
+        "notifications",
+        "read-only-console"
+      ],
+      "panels": [
+        "dashboard",
+        "resources",
+        "code-security",
+        "vulnerability-risk",
+        "configuration-baselines",
+        "alert-quality",
+        "rules",
+        "scope",
+        "blast-radius",
+        "audit",
+        "trace",
+        "reports",
+        "settings-general",
+        "settings-environment",
+        "settings-integrations",
+        "settings-diagnostics"
+      ]
+    },
+    {
+      "id": "role-finops-cost",
+      "category": "role",
+      "title": "Role Template: Cost Governance & FinOps",
+      "title_ko": "역할 템플릿: 비용 거버넌스 · FinOps 전용",
+      "description": "Cost optimization and AI spend visibility edition featuring Cost Governance, AI Model Cost, Vertical Outcomes, Advisor recommendations, and Reports.",
+      "description_ko": "클라우드 비용 거버넌스, AI 모델 비용, 영역별 성과, 권장사항·보고서에 집중한 FinOps 전용 템플릿입니다.",
+      "topology_profile": "standard-sre",
+      "workloads": [
+        "core-control-plane",
+        "operator-service"
+      ],
+      "jobs": [
+        "analyzer",
+        "cost-collector",
+        "inventory"
+      ],
+      "loops": [
+        "anomaly-analyzer",
+        "cost-governance",
+        "inventory-reconciliation",
+        "notification-dispatch",
+        "saga-audit"
+      ],
+      "addons": [
+        "notifications",
+        "read-only-console"
+      ],
+      "panels": [
+        "dashboard",
+        "resources",
+        "operating-outcomes",
+        "verticals",
+        "cost-governance",
+        "llm-cost",
+        "rules",
+        "scope",
+        "audit",
+        "reports",
+        "settings-general",
+        "settings-environment",
+        "settings-integrations"
+      ]
+    }
+  ]
+}

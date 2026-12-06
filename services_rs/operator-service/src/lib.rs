@@ -1,4 +1,5 @@
 pub mod migrated;
+pub mod slack_bidirectional_gateway;
 pub mod sse_guard;
 pub mod strangler_oracle;
 pub mod subscription_shield_projection;
@@ -23,6 +24,8 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     let shield_projection =
         subscription_shield_projection::SubscriptionShieldProjectionState::from_env();
+    let slack_state = slack_bidirectional_gateway::SlackBidirectionalState::from_env();
+    slack_bidirectional_gateway::spawn_slack_socket_mode_worker(slack_state.clone());
     fdai_http_runtime::axum::Router::new()
         .route(
             "/migrated/routes",
@@ -43,6 +46,9 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
             subscription_shield_projection::build_subscription_shield_projection_routes(
                 shield_projection,
             ),
+        )
+        .merge(
+            slack_bidirectional_gateway::build_slack_bidirectional_routes(slack_state),
         )
 }
 

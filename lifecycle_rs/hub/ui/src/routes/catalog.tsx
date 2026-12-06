@@ -42,12 +42,13 @@ export function CatalogPage() {
       });
       if (result.outcome) setOutcome(result.outcome);
       else setTrust(result);
-    } catch {
+    } catch (failure) {
+      const detail = failure instanceof Error && failure.message ? ` (${failure.message})` : "";
       setError(
         tr(
           locale,
-          "Request rejected. Review the approved pin, expiry, revision, and installation constraints.",
-          "요청이 거부되었습니다. 승인된 고정값, 만료 시각, 개정 번호 및 설치 제약 조건을 확인하세요.",
+          `Request rejected${detail}. Review the approved pin, expiry, revision, and installation constraints.`,
+          `요청이 거부되었습니다${detail}. 승인된 고정값, 만료 시각, 개정 번호 및 설치 제약 조건을 확인하세요.`,
         ),
       );
     } finally { setBusy(false); }
@@ -95,9 +96,9 @@ export function CatalogPage() {
       )}
       <dl class="catalog-trust">
         <dt>{tr(locale, "Accepted revision floor", "수락된 최소 개정 번호")}</dt><dd>{trust.minimum_revision}</dd>
-        <dt>{tr(locale, "Accepted digest", "수락된 다이제스트")}</dt><dd style={{ overflowWrap: "anywhere" }}>{trust.accepted_sha256 ?? tr(locale, "No catalog imported", "가져온 카탈로그 없음")}</dd>
+        <dt>{tr(locale, "Accepted digest", "수락된 다이제스트")}</dt><dd class={trust.accepted_sha256 ? "mono wrap-anywhere" : "wrap-anywhere"}>{trust.accepted_sha256 ?? tr(locale, "No catalog imported", "가져온 카탈로그 없음")}</dd>
         <dt>{tr(locale, "Approved revision", "승인된 개정 번호")}</dt><dd>{trust.approved_revision}</dd>
-        <dt>{tr(locale, "Approved digest", "승인된 다이제스트")}</dt><dd style={{ overflowWrap: "anywhere" }}>{trust.approved_sha256 ?? tr(locale, "Not approved", "미승인")}</dd>
+        <dt>{tr(locale, "Approved digest", "승인된 다이제스트")}</dt><dd class={trust.approved_sha256 ? "mono wrap-anywhere" : "wrap-anywhere"}>{trust.approved_sha256 ?? tr(locale, "Not approved", "미승인")}</dd>
       </dl>
       <form class="catalog-panel" onSubmit={(event) => {
         event.preventDefault();

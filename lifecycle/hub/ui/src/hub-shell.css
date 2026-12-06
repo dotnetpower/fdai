@@ -1,0 +1,230 @@
+/* Lifecycle Hub shell layer: state color tokens, focus treatment, content widths, the sidebar
+ * layout, and the shared empty and not-found states. Loaded after styles.css (see main.tsx)
+ * so these rules settle the cascade for every operator screen. */
+:root {
+  /* State colors come in pairs so a tinted surface and its text stay legible in both themes. */
+  --lc-on-solid: #ffffff;
+  --lc-ok-text: #3f5a3b;
+  --lc-ok-bg: #eef4ec;
+  --lc-ok-border: #c3d6bf;
+  --lc-warn-text: #7a4a2c;
+  --lc-warn-bg: #fbf0e8;
+  --lc-warn-border: #e6c3aa;
+  --lc-fail-solid: #8d4949;
+  --lc-fail-text: #863f3f;
+  --lc-fail-bg: #fbf3f3;
+  --lc-fail-border: #e6caca;
+  --lc-info-text: #0f5f59;
+  --lc-info-bg: #e7f3f1;
+  --lc-info-border: #a8d2cc;
+  --lc-focus: #0f5f59;
+  /* Content widths: prose, forms, and panels. Tables keep the full main column. */
+  --lc-content-read: 760px;
+  --lc-content-form: 640px;
+  --lc-content-wide: 1040px;
+  --lc-measure: 72ch;
+}
+/* Dark tokens apply on screen only, so paper always prints the light palette. */
+@media screen {
+  :root[data-theme="dark"] {
+    --cs-bg: #111418;
+    --lc-ok-text: #a8d5a2;
+    --lc-ok-bg: #1c2a1e;
+    --lc-ok-border: #37533a;
+    --lc-warn-text: #f0b995;
+    --lc-warn-bg: #33241a;
+    --lc-warn-border: #6b4630;
+    --lc-fail-solid: #8a3f3f;
+    --lc-fail-text: #f0a8a8;
+    --lc-fail-bg: #331d1d;
+    --lc-fail-border: #6b3535;
+    --lc-info-text: #7ee8d9;
+    --lc-info-bg: #12302d;
+    --lc-info-border: #1f5a53;
+    --lc-focus: #5eead4;
+  }
+}
+
+/* One focus indicator for every interactive element: a solid 2px outline that never depends on
+ * a translucent ring, so it stays visible on tinted rows, cards, and both themes. */
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--lc-focus);
+  outline-offset: 2px;
+}
+/* The main region takes focus only from the skip link; it is a landing point, not a control. */
+.main:focus,
+.main:focus-visible {
+  outline: none;
+}
+
+/* Skip link: first tab stop, visible only while focused. */
+.skip-link {
+  position: absolute;
+  top: -64px;
+  left: 8px;
+  z-index: 30;
+  padding: 8px 12px;
+  border: 1px solid var(--lc-control-border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  color: var(--cs-text);
+  font-size: var(--cs-type-compact-size);
+  font-weight: 600;
+  text-decoration: none;
+}
+.skip-link:focus {
+  top: 8px;
+}
+
+/* Sidebar: navigation groups on top, account and workspace settings pinned below. */
+.side {
+  display: flex;
+  flex-direction: column;
+}
+.side-nav {
+  min-width: 0;
+}
+.side-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.side .it {
+  min-height: 36px;
+  margin-bottom: 2px;
+}
+.side .it-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.side-foot {
+  margin-top: auto;
+  padding-top: 12px;
+}
+.side-foot::before {
+  content: "";
+  display: block;
+  height: 1px;
+  margin: 0 8px 12px;
+  background: var(--cs-hairline);
+}
+
+/* Link styled as a button (for example, the not-found screen's way back). */
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+/* Status surfaces */
+.banner {
+  color: var(--cs-text);
+  overflow-wrap: anywhere;
+}
+.banner.ok {
+  background: var(--lc-ok-bg);
+  border-color: var(--lc-ok-border);
+}
+.banner.warn {
+  background: var(--lc-warn-bg);
+  border-color: var(--lc-warn-border);
+}
+.banner.info {
+  background: var(--lc-info-bg);
+  border-color: var(--lc-info-border);
+}
+
+/* Empty and not-found states: say what is missing, why, and what to do next. */
+.empty {
+  max-width: var(--lc-content-wide);
+  margin: 0 0 16px;
+  padding: 20px 16px;
+  border: 1px dashed var(--lc-control-border);
+  border-radius: 8px;
+}
+.empty-state {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.empty-state .empty-title {
+  color: var(--cs-text);
+  font-size: var(--cs-type-body-size);
+  font-weight: 600;
+}
+.empty-state p {
+  margin: 0;
+  max-width: var(--lc-measure);
+}
+.empty-state .acts {
+  margin-top: 6px;
+}
+.not-found {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  max-width: var(--lc-content-read);
+  padding: 32px 0;
+}
+.not-found h1 {
+  font-size: var(--cs-type-page-title-size);
+  line-height: var(--cs-type-page-title-line-height);
+}
+.not-found .note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Content widths and reading measure */
+.catalog-page,
+.execution-settings {
+  max-width: var(--lc-content-wide);
+}
+.note,
+.callout p {
+  max-width: var(--lc-measure);
+}
+.catalog-panel :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  max-width: var(--lc-content-form);
+}
+
+/* Numbers that operators compare line by line keep a fixed digit width. */
+.t td,
+.kv .v,
+.badge {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Small layout helpers that replace one-off inline styles. */
+.acts-gap-sm {
+  margin-top: 8px;
+}
+.acts-gap-md {
+  margin-top: 12px;
+}
+.acts-end {
+  justify-content: flex-end;
+}
+.wrap-anywhere {
+  overflow-wrap: anywhere;
+}
+.stack-xs {
+  margin-top: 4px;
+}
+
+@media (max-width: 760px) {
+  .not-found {
+    padding: 16px 0;
+  }
+}
+
+@media (forced-colors: active) {
+  :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline-color: Highlight;
+  }
+  .side .it.on,
+  .badge,
+  .banner {
+    border-color: CanvasText;
+  }
+}

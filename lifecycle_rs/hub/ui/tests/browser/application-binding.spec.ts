@@ -102,7 +102,7 @@ test("binding is lazy, keyboard-accessible, confirmed and does not dispatch a de
     await geometry(page);
   }
   await page.getByRole("button", { name: "Bind application", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Application bound.");
+  await expect(page.getByRole("status").filter({ hasText: "Application bound." })).toBeVisible();
   expect(harness.writes).toHaveLength(1);
   expect(harness.writes[0]).toMatchObject({
     product, expected_settings_digest: digest, reason_code: "operator_application_binding",

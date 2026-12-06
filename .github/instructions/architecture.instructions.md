@@ -1,6 +1,6 @@
 ---
 description: "Use when changing the control loop, agents, contracts, ontology, rules, policies, risk decisions, or autonomous action behavior."
-applyTo: "services/core-control-plane/src/fdai/core/**,services/core-control-plane/src/fdai/agents/**,services/core-control-plane/src/fdai/shared/contracts/**,services/core-control-plane/src/fdai/shared/ontology/**,packages/service-contracts/**,rule-catalog/**,policies/**"
+applyTo: "crates/**,services_rs/**,services/core-control-plane/src/fdai/core/**,services/core-control-plane/src/fdai/agents/**,services/core-control-plane/src/fdai/shared/contracts/**,services/core-control-plane/src/fdai/shared/ontology/**,packages/service-contracts/**,rule-catalog/**,policies/**"
 ---
 
 # Architecture

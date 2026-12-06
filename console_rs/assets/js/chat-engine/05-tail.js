@@ -1,0 +1,562 @@
+  function buildAgentHead(badgeEl) {
+    return el("div", { className: "chat-turn-meta ed-meta" }, [
+      el("span", { className: "chat-agent-id ed-agent" }, [
+        el("span", { className: "ed-avatar" }, el("img", { src: "/agent-icons/bragi.svg", alt: "", width: "16", height: "16" })),
+        el("strong", null, "Bragi"),
+      ]),
+      badgeEl,
+    ]);
+  }
+
+  /* Render a persisted turn (session reload / switching). Stored turns never animate in. */
+  function renderStoredTurn(container, turn, opts) {
+    if (!container || !turn) return;
+    const o = opts || {};
+    const timeLabel = localClockShort(turn.recorded_at || Date.now());
+    container.appendChild(
+      buildUserTurn(String(turn.user_message || ""), timeLabel, turn.attachments || null, false)
+    );
+
+    const steps = Array.isArray(turn.trajectory) ? turn.trajectory : [];
+    const citations = Array.isArray(turn.citations) ? turn.citations : null;
+    const measurement = turn.measurement_status || "not-measured";
+    const traj = createTrajectoryWidget();
+    const refs = createReferenceRail({ live: false });
+    if (steps.length) {
+      traj.setAll(steps, true);
+      refs.ingestAll(steps);
+    } else {
+      traj.el.hidden = true;
+    }
+    refs.setCitationList(citations);
+
+    const proseWrap = el("div", { className: "agent-prose chat-md ed-prose" });
+    const evidenceWrap = el("div", { className: "ed-evidence", "data-sse-evidence": "" });
+    const linker = createEvidenceLinker(proseWrap, evidenceWrap);
+    const highlightCite = (num) => {
+      linker.select(num, "chip");
+      if (typeof o.onCitationClick === "function") o.onCitationClick(num);
+    };
+    renderMarkdownToNode(proseWrap, turn.assistant_answer || "", { streaming: false, onCitationClick: highlightCite });
+    evidenceWrap.replaceChildren(
+      buildEvidenceFragment(
+        {
+          measurement_state: measurement,
+          citations: citations || [],
+          proposal_draft: turn.proposal_draft || null,
+          followups: turn.followups || [],
+        },
+        { selectedNode: turn.selected_node, onQuickAsk: o.onQuickAsk }
+      )
+    );
+    linker.setVerification(turn.verification);
+    linker.setData(citations || [], measurement);
+
+    const flow = createStageFlow({
+      live: false,
+      targets: {
+        gather: () => refs.el,
+        judge: () => traj.el,
+        respond: () => proseWrap,
+        verify: () => evidenceWrap.querySelector("[data-citations-box]"),
+      },
+    });
+    const storedAnswer = String(turn.assistant_answer || "");
+    flow.setSteps(steps);
+    flow.setRespond(storedAnswer.trim() ? "done" : "unknown", storedAnswer.trim() ? storedAnswer.length : null);
+    flow.setVerify({
+      measurement,
+      citations: citations ? citations.length : null,
+      guard: turn.policy_guard || "",
+    });
+    traj.setFlow(flow.el);
+
+    const isMeasured = measurement === "measured";
+    const isConv = turn.source === "console-v4-conversation";
+    const srcLabel = isConv
+      ? "일반 대화"
+      : turn.source === "postgres-direct"
+      ? "로컬 DB 실측"
+      : isMeasured
+      ? "운영 서비스 실측"
+      : "미측정 · 조회 전용";
+    const badgeTone = isConv ? "tone-neutral" : isMeasured ? "tone-live" : "tone-human";
+    const turnIdx = Number.isFinite(Number(turn.turn_index)) ? Number(turn.turn_index) : 0;
+    const actionUi = buildTurnActionBar({
+      answer: turn.assistant_answer || "",
+      userText: turn.user_message || "",
+      reqId: turn.request_id || "stored-turn",
+      sessionId: turn.session_id || o.sessionId || "active",
+      turnIndex: turnIdx,
+      source: turn.source || "console-v4-rust",
+      measurement,
+      policyGuard: turn.policy_guard || "read_only_enforced",
+      model: publicText(turn.model),
+      usage: turn.usage || null,
+      modelCalls: Array.isArray(turn.model_calls) ? turn.model_calls : [],
+      timeLabel: turn.recorded_at_kst || `${timeLabel} KST`,
+      onQuickAsk: o.onQuickAsk,
+    });
+
+    const storedInsightCard = turn.session_insight ? buildSessionInsightCard(turn.session_insight) : null;
+    const storedConstCard = turn.constitutional ? buildConstitutionalCard(turn.constitutional) : null;
+    const remainingSurfaces = Array.isArray(turn.surfaces)
+      ? mountInlineSurfaceAnchors(proseWrap, turn.surfaces, { onQuickAsk: o.onQuickAsk })
+      : [];
+    const storedSurfaceDock = remainingSurfaces.length
+      ? renderAgUiSurfaceDock(remainingSurfaces, { onQuickAsk: o.onQuickAsk })
+      : null;
+    container.appendChild(
+      el("div", { id: `turn-${turnIdx}`, className: "chat-turn-agent ed-turn", "data-sse-turn": "1", "data-fx-done": "true" }, [
+        buildAgentHead(makeBadge(badgeTone, srcLabel, true)),
+        refs.el,
+        proseWrap,
+        storedSurfaceDock,
+        evidenceWrap,
+        storedInsightCard,
+        storedConstCard,
+        traj.el,
+        el("div", { className: "sse-turn-foot ed-foot" }, [actionUi.bar, actionUi.techPanel]),
+      ])
+    );
+    focusHashedTurnIfPresent(container);
+  }
+
+  /* 7. Primary Unified Streaming Turn Executor (POST /api/v4/chat/stream) */
+  async function streamTurn(params) {
+    const p = params || {};
+    const rawText = String(p.message || "").trim();
+    if (!rawText) return { ok: false, reason: "empty" };
+    const text = rawText.length > MAX_PROMPT_CHARS ? rawText.slice(0, MAX_PROMPT_CHARS) : rawText;
+
+    const transcriptEl = p.transcriptEl || document.getElementById("chatTranscriptInner");
+    const scrollerEl = p.scrollerEl || document.getElementById("chatTranscript");
+    if (!transcriptEl) return { ok: false, reason: "missing_transcript" };
+
+    // Remove welcome/empty placeholder when the first real message is sent
+    transcriptEl.querySelectorAll("[data-chat-welcome], [data-chat-empty-state]").forEach((n) => n.remove());
+
+    const animateIn = !preferReducedMotion() && !document.hidden;
+    const userTurn = buildUserTurn(text, localClockShort(Date.now()), p.attachments, animateIn);
+    transcriptEl.appendChild(userTurn);
+
+    const badgeEl = makeBadge("tone-sre", "온톨로지 · 자료 조회 중…", true, { "data-sse-state-badge": "" });
+    const trajWidget = createTrajectoryWidget({ live: true });
+    const refsRail = createReferenceRail({ live: true });
+    const proseWrap = el("div", { className: "agent-prose chat-md ed-prose", "data-sse-prose": "" });
+    const skeletonEl = createAnswerSkeleton();
+    proseWrap.appendChild(skeletonEl);
+
+    const surfaceSlot = el("div", { className: "ed-surface-slot", "data-sse-surfaces": "", hidden: true });
+    const evidenceEl = el("div", { className: "ed-evidence", "data-sse-evidence": "", hidden: true });
+    const insightSlot = el("div", { className: "ed-insight-slot", hidden: true });
+    const constitutionalSlot = el("div", { className: "ed-constitutional-slot", hidden: true });
+    const footEl = el("div", { className: "sse-turn-foot ed-foot", "data-sse-foot": "", hidden: true });
+    const flowUi = createStageFlow({
+      live: true,
+      targets: {
+        gather: () => refsRail.el,
+        judge: () => trajWidget.el,
+        respond: () => proseWrap,
+        verify: () => (evidenceEl.hidden ? null : evidenceEl.querySelector("[data-citations-box]")),
+      },
+    });
+    trajWidget.setFlow(flowUi.el);
+    const linker = createEvidenceLinker(proseWrap, evidenceEl);
+    let lastCitations = null;
+
+    const agentTurn = el(
+      "div",
+      {
+        className: `chat-turn-agent ed-turn${animateIn ? " is-entering" : ""}`,
+        "data-sse-turn": "1",
+        "data-live": "true",
+        "aria-busy": "true",
+      },
+      [buildAgentHead(badgeEl), refsRail.el, proseWrap, surfaceSlot, evidenceEl, insightSlot, constitutionalSlot, trajWidget.el, footEl]
+    );
+    transcriptEl.appendChild(agentTurn);
+    if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
+
+    /* Every looping affordance (caret, skeleton, running glyph) is scoped to data-live, so a
+       settled turn holds zero running animations whatever status its recorded steps carry. */
+    const endLive = () => {
+      agentTurn.removeAttribute("data-live");
+      agentTurn.removeAttribute("aria-busy");
+      window.setTimeout(() => {
+        if (!agentTurn.hasAttribute("data-live")) {
+          agentTurn.classList.remove("is-entering");
+          agentTurn.setAttribute("data-fx-done", "true");
+        }
+        if (userTurn) {
+          userTurn.classList.remove("is-entering");
+          userTurn.setAttribute("data-fx-done", "true");
+        }
+      }, 650);
+    };
+
+    const highlightCitation = (num) => {
+      linker.select(num, "chip");
+      if (typeof p.onCitationClick === "function") p.onCitationClick(num);
+    };
+
+    const streamBuf = createSmoothStreamBuffer(proseWrap, scrollerEl, highlightCitation);
+    const reqBody = {
+      message: text,
+      session_id: p.sessionId || "active",
+      mode: p.mode || "operator",
+      tier: p.tier || "auto",
+      context: p.context || "AI 채팅",
+      selected_node: p.selectedNode || "active-scope",
+      busy_mode: p.busyMode || "queue",
+      attachments: Array.isArray(p.attachments) ? p.attachments : [],
+      include_visuals: p.includeVisuals !== undefined ? !!p.includeVisuals : readVisualsEnabled(),
+      ...(p.focusContext && typeof p.focusContext === "object" ? { focus_context: p.focusContext } : {}),
+    };
+
+    let lastMeta = {};
+    let lastMeasurement = "not-measured";
+    let lastRequestId = "";
+    let lastPolicyGuard = "read_only_enforced";
+    let resolvedSessionId = reqBody.session_id;
+    let firstDeltaSeen = false;
+    let pendingDonePayload = null;
+    let lastSurfaces = null;
+    let serverError = null;
+
+    const dropSkeleton = () => {
+      if (firstDeltaSeen) return;
+      firstDeltaSeen = true;
+      skeletonEl.remove();
+    };
+
+    if (p.signal && typeof p.signal.addEventListener === "function") {
+      p.signal.addEventListener(
+        "abort",
+        () => {
+          streamBuf.abort();
+        },
+        { once: true },
+      );
+    }
+
+    const finalizeTurnUi = (payload) => {
+      if (!payload) return;
+      trajWidget.complete();
+      refsRail.settle("complete");
+
+      const finalAns = String(payload.answer || streamBuf.getText());
+      const ms = payload.measurement_status || payload.measurement_state || lastMeasurement;
+      const guard = String(payload.policy_guard || lastPolicyGuard);
+      const reqId = String(payload.request_id || lastRequestId || "");
+      const srcName = String(payload.source || "console-v4-rust");
+      if (payload.session_id) resolvedSessionId = String(payload.session_id);
+      const isMeasured = ms === "measured";
+      const isBlocked = guard === "read_only_mutation_blocked";
+      const isPgDirect = srcName === "postgres-direct";
+      const topic = String(payload.topic || lastMeta.topic || "");
+      const isConversational =
+        srcName === "console-v4-conversation" || topic === "chitchat" || topic === "general_chat";
+
+      if (isBlocked) {
+        setBadge(badgeEl, "tone-sec", "직접 변경 차단 · 조회 전용", true);
+      } else if (isConversational && !isMeasured) {
+        setBadge(badgeEl, "tone-neutral", "일반 대화", true);
+      } else if (isMeasured && isPgDirect) {
+        setBadge(badgeEl, "tone-live", "로컬 DB 실측", true);
+      } else if (isMeasured) {
+        setBadge(badgeEl, "tone-live", "운영 서비스 실측", true);
+      } else {
+        setBadge(badgeEl, "tone-human", "미측정 · 조회 전용", true);
+      }
+
+      if (evidenceEl.childElementCount > 0) {
+        evidenceEl.hidden = false;
+        evidenceEl.classList.add("ed-reveal");
+      }
+
+      const turnIdx = Number.isFinite(Number(payload.turn_index)) ? Number(payload.turn_index) : 0;
+      agentTurn.id = `turn-${turnIdx}`;
+      const actionUi = buildTurnActionBar({
+        answer: finalAns,
+        userText: text,
+        reqId: reqId || "req-chat",
+        sessionId: resolvedSessionId,
+        turnIndex: turnIdx,
+        source: srcName,
+        measurement: ms,
+        policyGuard: guard,
+        verificationStatus: payload.verification && payload.verification.status ? String(payload.verification.status) : ms,
+        model: publicText(payload.model),
+        usage: payload.usage || null,
+        modelCalls: Array.isArray(payload.model_calls) ? payload.model_calls : [],
+        onQuickAsk: p.onQuickAsk,
+      });
+
+      footEl.replaceChildren(actionUi.bar, actionUi.techPanel);
+      footEl.hidden = false;
+      footEl.classList.add("ed-reveal");
+
+      linker.setVerification(payload.verification);
+      linker.setData(lastCitations || [], ms);
+      flowUi.setSteps(trajWidget.getSteps());
+      flowUi.setRespond("done", finalAns.length);
+      flowUi.setVerify({ measurement: ms, citations: lastCitations ? lastCitations.length : null, guard });
+      flowUi.settle("complete");
+
+      if (typeof p.onEvent === "function") p.onEvent("done", payload);
+      window.fdaiTip?.enhance?.(agentTurn);
+      if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
+    };
+
+    const handleEvent = (evName, payload) => {
+      if (!payload || typeof payload !== "object") return;
+      if (evName === "meta") {
+        lastMeta = payload;
+        lastMeasurement = payload.measurement_status || payload.measurement_state || "not-measured";
+        lastRequestId = String(payload.request_id || "");
+        lastPolicyGuard = String(payload.policy_guard || "read_only_enforced");
+        if (payload.session_id) resolvedSessionId = String(payload.session_id);
+        if (typeof p.onEvent === "function") p.onEvent("meta", payload);
+      } else if (evName === "trajectory") {
+        trajWidget.upsertStep(payload);
+        refsRail.ingestStep(payload);
+        flowUi.setSteps(trajWidget.getSteps());
+        if (payload.phase === "prompt_assembly") {
+          setBadge(badgeEl, "tone-sre", "자료 정리 · 답변 작성 중…", true);
+        } else if (payload.phase === "generation" && normalizeStatus(payload.status) === "running") {
+          setBadge(badgeEl, "tone-sre", "Bragi 답변 작성 중…", true);
+          if (Number(payload.total) === 2) {
+            refsRail.settle("complete");
+          }
+        }
+        if (typeof p.onEvent === "function") p.onEvent("trajectory", payload);
+      } else if (evName === "step" || evName === "status") {
+        /* Progress label recorded by the server; shown verbatim while the turn is streaming. */
+        const label = softenCopy(publicText(payload.label) || publicText(payload.message) || publicText(payload.text));
+        if (label) refsRail.setActivity(label);
+        if (typeof p.onEvent === "function") p.onEvent(evName, payload);
+      } else if (evName === "delta") {
+        if (!firstDeltaSeen) {
+          dropSkeleton();
+          setBadge(badgeEl, "tone-live", "답변 스트리밍 중…", true);
+          flowUi.setRespond("running", null);
+        }
+        streamBuf.push(payload.text || "");
+        if (typeof p.onEvent === "function") p.onEvent("delta", payload);
+      } else if (evName === "evidence") {
+        if (Array.isArray(payload.trajectory) && payload.trajectory.length) {
+          trajWidget.setAll(payload.trajectory, true);
+          refsRail.ingestAll(payload.trajectory);
+        }
+        lastCitations = Array.isArray(payload.citations) ? payload.citations : null;
+        refsRail.setCitationList(lastCitations);
+        evidenceEl.replaceChildren(
+          buildEvidenceFragment(payload, {
+            selectedNode: reqBody.selected_node,
+            onQuickAsk: p.onQuickAsk,
+          })
+        );
+        linker.setData(lastCitations || [], payload.measurement_state || payload.measurement_status || lastMeasurement);
+        flowUi.setSteps(trajWidget.getSteps());
+        if (typeof p.onEvent === "function") p.onEvent("evidence", payload);
+        window.fdaiTip?.enhance?.(evidenceEl);
+      } else if (evName === "surfaces") {
+        const list = Array.isArray(payload.surfaces) ? payload.surfaces : [];
+        lastSurfaces = list;
+        const remaining = mountInlineSurfaceAnchors(proseWrap, list, { onQuickAsk: p.onQuickAsk });
+        const dock = renderAgUiSurfaceDock(remaining, { onQuickAsk: p.onQuickAsk });
+        if (dock) {
+          surfaceSlot.replaceChildren(dock);
+          surfaceSlot.hidden = false;
+        }
+        if (typeof p.onEvent === "function") p.onEvent("surfaces", payload);
+      } else if (evName === "insight") {
+        const card = buildSessionInsightCard(payload);
+        if (card) {
+          insightSlot.replaceChildren(card);
+          insightSlot.hidden = false;
+        }
+        if (typeof p.onEvent === "function") p.onEvent("insight", payload);
+      } else if (evName === "constitutional") {
+        const cCard = buildConstitutionalCard(payload);
+        if (cCard) {
+          constitutionalSlot.replaceChildren(cCard);
+          constitutionalSlot.hidden = false;
+        }
+        if (typeof p.onEvent === "function") p.onEvent("constitutional", payload);
+      } else if (evName === "done") {
+        dropSkeleton();
+        pendingDonePayload = payload;
+      } else if (evName === "error") {
+        /* Server-reported failure: the turn settles as failed and never as answered. */
+        serverError =
+          publicText(payload.message) || publicText(payload.error) || publicText(payload.detail) || "error";
+        if (typeof p.onEvent === "function") p.onEvent("error", payload);
+      }
+    };
+
+    try {
+      const resp = await fetch("/api/v4/chat/stream", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify(reqBody),
+        signal: p.signal,
+      });
+      if (!resp.ok || !resp.body) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+
+      const processFrame = (frame) => {
+        let evName = "message";
+        const dataLines = [];
+        for (const rawLine of frame.split(/\r?\n/)) {
+          if (rawLine.startsWith("event:")) evName = rawLine.slice(6).trim();
+          else if (rawLine.startsWith("data:")) dataLines.push(rawLine.slice(5).trimStart());
+        }
+        if (dataLines.length) {
+          try {
+            const parsedEv = JSON.parse(dataLines.join("\n"));
+            if (window.fdaiV4Live && typeof window.fdaiV4Live.recordSseSignal === "function") {
+              const evLow = String(evName || "").toLowerCase();
+              const isChunk = evLow === "token" || evLow === "delta" || evLow === "chunk";
+              window.fdaiV4Live.recordSseSignal({
+                weight: isChunk ? 0.35 : 1.2,
+                count: 1,
+                isPing: true,
+                source: "/api/v4/chat/stream",
+                kind: evLow || "chat",
+              });
+            }
+            handleEvent(evName, parsedEv);
+          } catch (_e) {
+            // Ignore keepalive comments and malformed frames
+          }
+        }
+        if (serverError !== null && !pendingDonePayload) {
+          const failure = new Error("SSE error event");
+          failure.name = "StreamError";
+          failure.publicMessage = serverError;
+          throw failure;
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.length > MAX_SSE_BUFFER_CHARS) {
+          throw new Error("SSE buffer limit exceeded");
+        }
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() || "";
+        for (const frame of frames) {
+          processFrame(frame);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const frame of buffer.split(/\r?\n\r?\n/)) {
+          if (frame.trim()) processFrame(frame);
+        }
+      }
+      dropSkeleton();
+      const finalAns = String((pendingDonePayload && pendingDonePayload.answer) || streamBuf.getText());
+      const doneVerification = pendingDonePayload && pendingDonePayload.verification && typeof pendingDonePayload.verification === "object"
+        ? pendingDonePayload.verification
+        : null;
+      const forceReplace = Boolean(
+        doneVerification &&
+        (doneVerification.answer_replaced === true ||
+          doneVerification.status === "fail_closed_verified_evidence" ||
+          doneVerification.status === "v_claim_retried_passed")
+      );
+      await streamBuf.finish(finalAns, { forceReplace });
+      if (Array.isArray(lastSurfaces) && lastSurfaces.length > 0) {
+        const remainingAfterFinish = mountInlineSurfaceAnchors(proseWrap, lastSurfaces, { onQuickAsk: p.onQuickAsk });
+        const dockAfterFinish = renderAgUiSurfaceDock(remainingAfterFinish, { onQuickAsk: p.onQuickAsk });
+        if (dockAfterFinish) {
+          surfaceSlot.replaceChildren(dockAfterFinish);
+          surfaceSlot.hidden = false;
+        } else {
+          surfaceSlot.replaceChildren();
+          surfaceSlot.hidden = true;
+        }
+      }
+      if (pendingDonePayload) {
+        finalizeTurnUi(pendingDonePayload);
+      } else {
+        trajWidget.complete();
+        refsRail.settle("complete");
+        if (evidenceEl.childElementCount > 0) evidenceEl.hidden = false;
+        linker.refresh();
+        flowUi.setRespond("done", streamBuf.getText().length);
+        flowUi.setVerify({
+          measurement: lastMeasurement,
+          citations: lastCitations ? lastCitations.length : null,
+          guard: "",
+        });
+        flowUi.settle("complete");
+      }
+      return {
+        ok: true,
+        sessionId: resolvedSessionId,
+        answer: streamBuf.getText(),
+        trajectory: trajWidget.getSteps(),
+        meta: lastMeta,
+      };
+    } catch (err) {
+      skeletonEl.remove();
+      const interrupted = err && err.name === "AbortError" ? "aborted" : "failed";
+      trajWidget.settle(interrupted);
+      refsRail.settle(interrupted);
+      flowUi.settle(interrupted);
+      if (evidenceEl.childElementCount > 0) evidenceEl.hidden = false;
+      linker.refresh();
+      if (interrupted === "aborted") {
+        setBadge(badgeEl, "tone-neutral", tUi("중단됨", "Aborted"), true);
+        streamBuf.abort(tUi("응답 생성이 사용자 요청으로 중단되었습니다.", "Response generation was cancelled by the user."));
+        return { ok: false, aborted: true, sessionId: resolvedSessionId };
+      }
+      badgeEl.setAttribute("role", "alert");
+      setBadge(badgeEl, "tone-sec", tUi("응답 연결 오류 · 미측정", "Connection error · Not measured"), true);
+      const reported = err && typeof err.publicMessage === "string" ? err.publicMessage : "";
+      streamBuf.abort(
+        reported && reported !== "error"
+          ? tUi(`응답 생성 중 오류가 보고되었습니다: ${reported}`, `An error occurred while generating the response: ${reported}`)
+          : tUi("실시간 응답 채널에 연결하지 못했습니다. 미측정 상태를 유지합니다.", "Could not connect to the live response stream. Keeping not-measured status.")
+      );
+      return { ok: false, error: String(err), sessionId: resolvedSessionId };
+    } finally {
+      endLive();
+      if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
+    }
+  }
+
+  window.fdaiChatEngine = {
+    el,
+    makeBadge,
+    setBadge,
+    safeInternalHref,
+    safeAssetSrc,
+    buildDeepLink,
+    localClockShort,
+    copyWithFeedback,
+    renderMarkdownToNode,
+    createAnswerSkeleton,
+    createTrajectoryWidget,
+    createReferenceRail,
+    createStageFlow,
+    createEvidenceLinker,
+    normalizeStatus,
+    buildEvidenceFragment,
+    renderStoredTurn,
+    streamTurn,
+  };
+})();

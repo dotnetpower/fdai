@@ -1,18 +1,32 @@
 # Convenience targets (100% Pure-Rust workspace & local dev stack):
 #   `dev-*`            - local dev stack (pgvector + Redpanda + ClamAV), see `infra/local/`.
+#   `build*`           - selective module builds (`make modules`, `make build MODULES="core console"`).
 #   `console-v4-up`    - Pure-Rust FDAI Console v4 web server on 127.0.0.1:5290.
 #   `release-hub-up`   - Pure-Rust FDAI Release Hub server + UI on 127.0.0.1:8022.
 #   `lifecycle-hub-up` - Pure-Rust FDAI Lifecycle Hub server + UI on 127.0.0.1:8021.
-#   `rust-fullstack-*` - all 9 Pure-Rust Axum services + Hubs + Console v4, see `deploy_rs/`.
+#   `rust-fullstack-*` - Pure-Rust Axum services + Hubs + Console v4 (supports `FDAI_MODULES=...`).
 #   `lint`, `format`, `test`, `gates`, `xtask`, `check` - Pure-Rust validation entry points.
 #
 # Fresh clones default to `--locked` so Cargo downloads exact Cargo.lock dependencies once.
 # For air-gapped/offline runs, override with `CARGO_FLAGS="--locked --offline"`.
 
 CARGO_FLAGS ?= --locked
+MODULES ?= default
+PROFILE ?= debug
+ANALYZER_FEATURES ?= full
+
+ifeq ($(PROFILE),release)
+BUILD_PROFILE_FLAG := --release
+else
+BUILD_PROFILE_FLAG :=
+endif
 
 .PHONY: dev-up dev-down dev-logs dev-nuke help rust-fullstack-up rust-fullstack-down \
+	modules build build-core build-console build-services build-hubs build-security \
+	build-benchmarks build-tools build-analyzer build-analyzer-lite build-all \
+	check-modules lint-fast test-modules \
 	console-v4-up release-hub-up lifecycle-hub-up lint format test xtask check-migrations gates check \
+	leaderboard-list leaderboard-scaffold leaderboard-validate leaderboard-probe leaderboard-eval-all \
 	pre-commit-install hooks-install azd-up genesis-up
 
 help: ## show this help
@@ -52,6 +66,55 @@ genesis-up: ## explain the retired Terraform-stream prototype and canonical fdai
 	@scripts/deployment/azure/genesis-up.sh
 
 # ---------------------------------------------------------------------------
+# Selective Pure-Rust module builds (skip heavy analyzer / unused crates)
+# ---------------------------------------------------------------------------
+
+modules: ## list available selective build module groups
+	@bash scripts/build/build-modules.sh --list
+
+build: ## build only selected modules (e.g. make build MODULES="core console" PROFILE=release)
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) --analyzer-features "$(ANALYZER_FEATURES)" $(MODULES)
+
+check-modules: ## cargo check only selected modules (e.g. make check-modules MODULES="console")
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode check $(BUILD_PROFILE_FLAG) --analyzer-features "$(ANALYZER_FEATURES)" $(MODULES)
+
+lint-fast: ## fast cargo check on default core + console modules (skips analyzer/benchmarks/CLI)
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode check $(BUILD_PROFILE_FLAG) default
+
+test-modules: ## cargo test only selected modules (e.g. make test-modules MODULES="core")
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode test $(BUILD_PROFILE_FLAG) --analyzer-features "$(ANALYZER_FEATURES)" $(MODULES)
+
+build-core: ## build core runtime crates + control-plane + operator-service
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) core
+
+build-console: ## build only Pure-Rust Console v4 (fdai-console-v4)
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) console
+
+build-services: ## build all 6 services_rs microservices
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) services
+
+build-hubs: ## build Release Hub, Lifecycle Hub, Agent, and Manager
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) hubs
+
+build-security: ## build root security/code-assurance crates (without standalone analyzer)
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) security
+
+build-benchmarks: ## build leaderboard-kit, cybergym, sregym, and evaluation-sdk
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) benchmarks
+
+build-tools: ## build fdai-deployment-cli and fdai-xtask
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) tools
+
+build-analyzer: ## build standalone vulnerability analyzer (override ANALYZER_FEATURES="lang-python,lang-cpp")
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) --analyzer-features "$(ANALYZER_FEATURES)" analyzer
+
+build-analyzer-lite: ## build standalone vulnerability analyzer without C/C++ tree-sitter grammars or image scanner
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) --analyzer-features minimal analyzer
+
+build-all: ## build the full root Cargo workspace (--workspace)
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) all
+
+# ---------------------------------------------------------------------------
 # Pure-Rust workspace quality & verification gates (zero Python dependency)
 # ---------------------------------------------------------------------------
 
@@ -74,6 +137,23 @@ gates: xtask check-migrations ## run all Pure-Rust architectural, Zero-Python, h
 	cargo run $(CARGO_FLAGS) -p fdai-xtask -- check-hygiene
 
 check: lint gates test ## run full local Pure-Rust workspace verification
+
+leaderboard-list: ## list all official AI agent benchmark leaderboards and submission channels
+	cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- list
+
+leaderboard-scaffold: ## generate official submission packs for all 9 benchmarks into .fdai/leaderboards
+	cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- scaffold --benchmark all --out .fdai/leaderboards
+
+leaderboard-validate: ## validate all generated official submission packs in .fdai/leaderboards
+	@for id in cybergym cybergym-e2e exploitgym sregym itbench sec-bench cve-bench cyberbingym terminal-bench; do \
+		cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- validate --benchmark "$$id" --dir ".fdai/leaderboards/$$id" || exit 1; \
+	done
+
+leaderboard-probe: ## run live 10-case mini-model + HOT + causal probe against /api/v4/chat/benchmark
+	cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- probe --url http://127.0.0.1:5290/api/v4/chat/benchmark --model-pref mini
+
+leaderboard-eval-all: ## run live executable 9-benchmark evaluation suite (all 9 benchmarks) against /api/v4/chat/benchmark
+	cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- eval-all --url http://127.0.0.1:5290/api/v4/chat/benchmark --model-pref mini
 
 pre-commit-install: hooks-install ## backwards-compatible alias for hooks-install
 	@echo "pre-commit-install is configured through the tracked .githooks/pre-commit hook."

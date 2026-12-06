@@ -42,7 +42,7 @@ for (const outcome of ["pending", "stale", "network"] as const) {
     });
     await submit.click();
     if (outcome === "pending") {
-      await expect(page.getByRole("status")).toContainText("Request submitted as pending");
+      await expect(page.getByRole("status").filter({ hasText: "Request submitted as pending" })).toBeVisible();
       await expect(submit).toBeDisabled();
     } else {
       await expect(page.getByRole("alert")).toContainText(
@@ -121,7 +121,7 @@ test("bound installations are chosen from a dropdown with status and no typed ID
   installations = bindableInstallations.map(item =>
     item.installation_id === "delta-new" ? { ...item, status: "pending" } : item);
   await page.getByRole("button", { name: "Submit request", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Request submitted as pending");
+  await expect(page.getByRole("status").filter({ hasText: "Request submitted as pending" })).toBeVisible();
   expect(api.writes).toEqual([{
     path: "/v1/enrollments/delta-new/requests", body: { signed_payload: "e30=", proof: "cHJvb2Y=" },
   }]);
@@ -161,7 +161,7 @@ for (const [label, response] of [
     await input.fill("nginx-dev");
     await page.getByLabel("Signed request JSON", { exact: true }).setInputFiles(signedFile);
     await page.getByRole("button", { name: "Submit request", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Request submitted as pending");
+    await expect(page.getByRole("status").filter({ hasText: "Request submitted as pending" })).toBeVisible();
     expect(api.writes.map(write => write.path)).toEqual(["/v1/enrollments/nginx-dev/requests"]);
   });
 }

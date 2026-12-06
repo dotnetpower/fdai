@@ -121,6 +121,11 @@
         nodes.forEach((n) => { if (n && n.id) byId.set(n.id, n); });
         const rootObj = d.root && typeof d.root === "object" ? d.root : null;
         const rootKey = rootObj && rootObj.id ? String(rootObj.id) : String(d.root || rootId || "");
+        if (nodes.length === 0 && !rootObj && rootId && !ontoAutoRecenterTried.has(rootId)) {
+          ontoAutoRecenterTried.add(rootId);
+          loadLiveOntologyExplore("");
+          return;
+        }
         const rawCenter = (rootKey && byId.get(rootKey))
           || rootObj
           || (rootId && liveOntologyItems.find((x) => x.id === rootId))
@@ -147,6 +152,30 @@
             loadLiveOntologyExplore(fallbackWorkload.id);
             return;
           }
+        }
+        const overlayTop = instPane?.querySelector(".onto-inst-overlay-top");
+        let fbNotice = document.getElementById("ontoInstFallbackNotice");
+        if (d.root_not_found && d.requested_root && overlayTop) {
+          if (!fbNotice) {
+            fbNotice = mkEl("div", { id: "ontoInstFallbackNotice", className: "onto-inst-fallback-notice", role: "status" });
+            overlayTop.insertBefore(fbNotice, overlayTop.firstChild);
+          }
+          clearEl(fbNotice);
+          const isEn = isGovEnglishLocale();
+          const reqShort = shortRefName(String(d.requested_root));
+          const resolvedNm = String(center.display_name || center.name || shortRefName(center.id));
+          const isAnc = d.root_selection_reason === "resolved_to_ancestor";
+          fbNotice.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-auto);flex:0 0 auto" }));
+          fbNotice.appendChild(mkEl(
+            "span",
+            { style: "min-width:0;overflow-wrap:anywhere" },
+            isEn
+              ? `Requested resource (${reqShort}) is no longer in the active ontology ledger; showing relationships for ${isAnc ? "parent resource group" : "connected workload hub"} (${resolvedNm}).`
+              : `요청한 리소스(${reqShort})가 현재 활성 온톨로지 원장에 없어(종료·만료된 리소스) ${isAnc ? "상위 리소스 그룹" : "연결된 핵심 워크로드"}(${resolvedNm})의 관계도를 표시합니다.`
+          ));
+          fbNotice.hidden = false;
+        } else if (fbNotice) {
+          fbNotice.hidden = true;
         }
         syncOntoInstHubSelector(d.suggested_hubs, center);
         const incoming = [];
@@ -239,18 +268,22 @@
         Agent: "판테온 에이전트",
         ReviewCase: "검토 케이스",
         ReviewCheck: "검토 점검",
-        Scope: "관리 범위 (Scope)",
-        Subscription: "Azure 구독",
+        Scope: "관리 범위",
+        Subscription: "클라우드 구독",
         ResourceGroup: "리소스 그룹",
-        Vulnerability: "보안 취약점 (CVE)",
-        Finding: "탐지 결과 (Finding)",
+        Vulnerability: "보안 취약점",
+        Finding: "탐지 결과",
         Evidence: "감사 증거",
         AuditRecord: "운영 이력 레코드",
-        SLO: "서비스 수준 목표 (SLO)",
+        SLO: "서비스 수준 목표",
         CostItem: "비용 항목",
         CapacityForecast: "용량 예측",
+        CapacityGraduationRecommendation: "용량 승격 권고",
         Change: "변경 작업",
+        CostAnomaly: "비용 이상 징후",
         CostObservation: "비용 관측",
+        ConfigurationDriftCheck: "구성 드리프트 점검",
+        ConfigurationDriftEvidence: "구성 드리프트 근거",
         ConfigurationDriftFinding: "구성 드리프트 탐지",
         ConfigurationDrift: "구성 드리프트",
         DiagnosticFinding: "진단 탐지 결과",
@@ -258,20 +291,39 @@
         Observation: "관측 기록",
         ObservedOutcome: "관측된 실행 결과",
         Process: "운영 프로세스",
-        Principal: "보안 주체 (Principal)",
+        Principal: "보안 주체",
         Workload: "운영 워크로드",
+        BusinessCapability: "비즈니스 역량",
         BusinessService: "비즈니스 서비스",
         Ownership: "소유권 · 책임 매핑",
         Conversation: "운영 대화 세션",
+        ConversationPolicy: "대화 정책",
+        Environment: "운영 환경",
+        EquivalenceValidationReceipt: "동등성 검증 영수증",
+        ExecutionProfile: "실행 프로필",
+        ExpectedEffect: "예상 효과",
+        Experiment: "검증 실험",
+        Forecast: "운영 예측",
+        HandoffEscalation: "인계 · 에스컬레이션",
+        Issue: "운영 이슈",
+        Pattern: "운영 패턴",
+        ProspectiveLineage: "예상 데이터 계통",
+        ProviderPermissionSet: "공급자 권한 집합",
+        PythonTask: "분석 태스크",
+        RecoveryObjective: "복구 목표",
+        SizingRecommendation: "적정 규모 권고",
+        Turn: "대화 턴",
+        UserMemoryFact: "운영 기억 항목",
+        UserPreference: "운영자 선호 설정",
         ImpactEnvelope: "영향 반경 범위",
-        ServiceObjective: "서비스 목표 (SLO)",
+        ServiceObjective: "서비스 수준 목표",
         CostObjective: "비용 목표",
         Budget: "예산 한도",
         Decision: "운영 의사결정",
         DecisionCase: "의사결정 케이스",
         EvidenceArtifact: "감사 증거 아티팩트",
         EvidenceConflict: "증거 충돌 기록",
-        CausalHypothesis: "원인 가설 (RCA)",
+        CausalHypothesis: "원인 가설",
         RecoveryPlan: "복구 계획",
         ChangeWindow: "변경 허용 창",
         ChangeSummary: "변경 요약",
@@ -290,6 +342,7 @@
         PostTurnReview: "응답 사후 검토",
         AuthorizationOutcome: "인가 판정 결과",
         AuthorizationRequest: "인가 요청",
+        AuthorizationRequirement: "인가 요구사항",
         AuthorizationPolicy: "인가 정책",
         AuthorizationPolicyAssignment: "인가 정책 할당",
         AuthorizationDecision: "인가 결정",
@@ -305,7 +358,7 @@
         BenchmarkValidation: "벤치마크 검증",
         RuleObjectiveBinding: "규칙-목표 매핑",
         PythonTaskRun: "분석 태스크 실행",
-        VmTaskRun: "VM 작업 실행",
+        VmTaskRun: "가상 머신 작업 실행",
         ScopeDraft: "관리 범위 초안",
         SecurityAdvisory: "보안 권고"
       };
@@ -550,7 +603,7 @@
         const cy = Math.round((egoH - ch) / 2);
         const cMidY = cy + Math.round(ch / 2);
         svg.appendChild(mkSvgEl("text", { x: "30", y: "28", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)" }, `◀ 유입 대상 유형 (${egoIn.length}건)`));
-        svg.appendChild(mkSvgEl("text", { x: "560", y: "28", "text-anchor": "middle", "font-size": "12", "font-weight": "700", fill: "var(--sig-live-text)" }, `선택 중심 포커스 (1-Hop) · 이웃 클릭 시 중심 이동 · 중심 클릭 시 상세`));
+        svg.appendChild(mkSvgEl("text", { x: "560", y: "28", "text-anchor": "middle", "font-size": "12", "font-weight": "700", fill: "var(--sig-live-text)" }, `선택 중심 포커스 (1단계) · 이웃 클릭 시 중심 이동 · 중심 클릭 시 상세`));
         svg.appendChild(mkSvgEl("text", { x: "830", y: "28", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)" }, `유출 대상 유형 (${egoOut.length}건) ▶`));
 
         const inY0 = Math.max(48, Math.round((egoH - (egoIn.length * 74 - 14)) / 2));
@@ -603,23 +656,65 @@
           g.appendChild(mkSvgEl("image", { href: safeAssetPath(iconForSchemaType(nid)), x: String(x + 12), y: String(y + Math.round((h - icoSz) / 2)), width: String(icoSz), height: String(icoSz) }));
           const tx = x + 12 + icoSz + 10;
           g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + (isCenter ? 36 : 24)), "font-size": isCenter ? "14" : "12.5", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(koName, isCenter ? 19 : 16)));
-          g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + (isCenter ? 58 : 44)), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(isCenter ? `${cl.label} · ${deg}개 연결` : `${hLinkType(relTxt)} · ${nid}`, isCenter ? 24 : 20)));
+          g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + (isCenter ? 58 : 44)), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(isCenter ? `${cl.label} · ${deg}개 연결` : hLinkType(relTxt), isCenter ? 24 : 20)));
           if (isCenter) {
             g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + 82), "font-size": "12", "font-weight": "600", fill: "var(--sig-live-text)" }, `유입 ${egoIn.length}건 · 유출 ${egoOut.length}건 · 클릭 시 상세`));
           }
           const onEgoPick = (ev) => {
             ev?.stopPropagation?.();
+            const getKgAside = () => document.getElementById("ontoKgDetailInspector")
+              || document.querySelector('body > aside.wb-col-inspector[data-kg-inspector="1"]')
+              || document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-pane="knowledge"] [data-float-inspector="panel"], .panel-view[data-panel-id="ontology"] [data-graph-view-pane="knowledge"] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
             const openKgAside = () => {
-              const kgAside = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-pane="knowledge"] [data-float-inspector="panel"], .panel-view[data-panel-id="ontology"] [data-graph-view-pane="knowledge"] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
+              const kgAside = getKgAside();
               if (kgAside && typeof window.fdaiOpenInlineInspector === "function") window.fdaiOpenInlineInspector(kgAside, g);
+              else if (kgAside) { kgAside.classList.add("is-float-open"); kgAside.hidden = false; }
+            };
+            const updateKgFields = (titleTxt, kindTxt, commTxt, degTxt, techExtra) => {
+              const kgAside = getKgAside() || document;
+              const setId = (elId, val) => {
+                const el = kgAside.querySelector(`#${elId}`) || document.getElementById(elId);
+                if (el) el.textContent = String(val);
+              };
+              setId("ontoKgInspName", titleTxt);
+              setId("ontoKgInspKind", kindTxt);
+              setId("ontoKgInspComm", commTxt);
+              setId("ontoKgInspDeg", degTxt);
+              const kgCard = (kgAside.querySelector("#ontoKgInspName") || document.getElementById("ontoKgInspName"))?.closest(".insp-card");
+              renderInspectorTechDetails(kgCard, techExtra, "ontoKgTechDetails");
             };
             if (isCenter) {
+              updateKgFields(
+                `${koName} · 중심 개념`,
+                cl.label,
+                `중심 포커스 · 유입 ${egoIn.length}건 · 유출 ${egoOut.length}건`,
+                `직접 연결 ${deg}개 (유입 ${egoIn.length} · 유출 ${egoOut.length})`,
+                [
+                  ["원본 ObjectType", nid],
+                  ["클러스터 도메인", cl.label],
+                  ["직접 관계 집계", `유입 ${egoIn.length}건 · 유출 ${egoOut.length}건`],
+                  ["설명", String((pos.get(nid)?.node || {}).description || "표준 운영 온톨로지 중심 개념")]
+                ]
+              );
               openKgAside();
               return;
             }
+            const relKo = hLinkType(relTxt);
             liveKgSelectedId = nid;
             if (activeGovernancePanelId() === "ontology") selSetItem(`kg:${nid}`);
             renderLiveOntologyKnowledgeGraph(graphData);
+            updateKgFields(
+              `${koName} (${relKo})`,
+              `${cl.label} · ${relKo}`,
+              `선택 경로: ${relKo} → ${koName}`,
+              `${deg}개 연결 · '${relKo}' 관계 탐색`,
+              [
+                ["원본 ObjectType", nid],
+                ["선택 관계", `${relKo} (${relTxt})`],
+                ["클러스터 도메인", cl.label],
+                ["설명", String((pos.get(nid)?.node || {}).description || "표준 운영 온톨로지 객체 정의")]
+              ]
+            );
             openKgAside();
           };
           g.addEventListener("click", onEgoPick);
@@ -735,7 +830,7 @@
       const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
       setT("ontoKgInspName", humanizeSchemaTypeKo(selId));
       setT("ontoKgInspKind", selCl.label);
-      setT("ontoKgInspComm", `표준 스키마 · ${graphData.object_type_count ?? rawNodes.length}개 ObjectType`);
+      setT("ontoKgInspComm", `표준 스키마 · ${graphData.object_type_count ?? rawNodes.length}개 개념 유형`);
       setT("ontoKgInspDeg", `${degMap.get(liveKgSelectedId) || 0}개 연결`);
       const kgCard = document.getElementById("ontoKgInspName")?.closest(".insp-card");
       renderInspectorTechDetails(kgCard, [
@@ -785,6 +880,7 @@
           true
         );
       }
+      window.fdaiEnforceSvgEdgeBehindNode?.(svg);
     }
 
     function renderLiveOntologySchemaSvg(graphData) {
@@ -848,10 +944,10 @@
         });
         leftBar.appendChild(backBtn);
       }
-      const selEl = mkEl("select", { className: "cs-select", id: "ontoSchemaTypeSel", "aria-label": "중심 ObjectType 선택", style: "height:32px;min-width:240px;font-size:12.5px" });
+      const selEl = mkEl("select", { className: "cs-select", id: "ontoSchemaTypeSel", "aria-label": "중심 개념 유형 선택", style: "height:32px;min-width:240px;font-size:12.5px" });
       allIds.forEach((id) => {
         const deg = (inByNode.get(id)?.length || 0) + (outByNode.get(id)?.length || 0);
-        const opt = mkEl("option", { value: id }, `${humanizeSchemaTypeKo(id)} · ${id} (${deg}개 관계)`);
+        const opt = mkEl("option", { value: id, title: id }, `${humanizeSchemaTypeKo(id)} (${deg}개 관계)`);
         if (id === liveSchemaCenterId) opt.selected = true;
         selEl.appendChild(opt);
       });
@@ -877,10 +973,34 @@
         });
         quickBar.appendChild(qBtn);
       });
-      const openSchemaInspBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "ontoSchemaOpenInspBtn" }, "선택 유형 상세");
+      const openSchemaInspBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "ontoSchemaOpenInspBtn", "data-action-surface": "sidebar" }, "선택 유형 상세");
+      const syncSchemaTypeToInspector = (typeId, relLabel) => {
+        const tNode = nodesById.get(typeId) || { id: typeId };
+        const tCl = classifySchemaCluster(typeId);
+        const tKo = humanizeSchemaTypeKo(typeId);
+        const inCnt = inByNode.get(typeId)?.length || 0;
+        const outCnt = outByNode.get(typeId)?.length || 0;
+        if (typeof syncOntologyInspectorSummary === "function") {
+          syncOntologyInspectorSummary({
+            name: `${tKo} (${typeId})`,
+            type: tCl.label,
+            status: `버전 v${tNode.version || "1.0.0"} · 유입 ${inCnt} / 유출 ${outCnt}`,
+            lineage: relLabel ? `${hLinkType(relLabel)} → ${tKo} (${typeId})` : `${tKo} (${typeId}) 중심 1단계 관계`,
+            note: String(tNode.description || `${tKo} (${typeId}) 표준 온톨로지 개념 유형입니다. 유입 ${inCnt}건 · 유출 ${outCnt}건의 허용 관계가 정의되어 있습니다.`),
+            kvRows: [
+              ["개념 유형", tKo],
+              ["표준 식별자", typeId],
+              ["소속 도메인", tCl.label],
+              ["직접 관계", `유입 ${inCnt}건 · 유출 ${outCnt}건`]
+            ]
+          });
+        }
+      };
       openSchemaInspBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        const aside = document.querySelector('.panel-view[data-panel-id="ontology"] [data-onto-grid] [data-float-inspector="panel"], .panel-view[data-panel-id="ontology"] [data-onto-grid] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
+        syncSchemaTypeToInspector(liveSchemaCenterId, "");
+        const aside = (typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null)
+          || document.querySelector('.panel-view[data-panel-id="ontology"] [data-onto-grid] [data-float-inspector="panel"], .panel-view[data-panel-id="ontology"] [data-onto-grid] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
         if (aside && typeof window.fdaiOpenInlineInspector === "function") {
           window.fdaiOpenInlineInspector(aside, openSchemaInspBtn);
         }
@@ -947,10 +1067,11 @@
           "aria-label": `${koTitle} (${id})`,
           "data-ut-tip": `${koTitle} (${id}) · ${cl.label} · 유입 ${inByNode.get(id)?.length || 0} / 유출 ${outByNode.get(id)?.length || 0}`,
           "data-schema-type": id,
-          "data-gnode-name": koTitle,
+          "data-gnode-name": `${koTitle} (${id})`,
           "data-gnode-type": cl.label,
           "data-gnode-status": `버전 v${node.version || "1.0.0"} · 유입 ${inByNode.get(id)?.length || 0} / 유출 ${outByNode.get(id)?.length || 0}`,
-          "data-gnode-note": String(node.description || `${koTitle}(${id}) 표준 온톨로지 객체 타입입니다.`)
+          "data-gnode-lineage": relLabel ? `${hLinkType(relLabel)} → ${koTitle} (${id})` : `${koTitle} (${id}) 중심 1단계 관계`,
+          "data-gnode-note": String(node.description || `${koTitle} (${id}) 표준 온톨로지 개념 유형입니다.`)
         };
         if (!isCenter) schAttrs["data-no-float-open"] = "1";
         const g = mkSvgEl("g", schAttrs);
@@ -966,61 +1087,97 @@
         if (isCenter) {
           const koDescMap = {
             Resource: "거버넌스·관측·변경 영향의 핵심 대상 클라우드 리소스",
-            ResourceType: "Azure 및 클라우드 공급자 표준 리소스 유형 분류",
-            Rule: "결정론적 T0 탐지 및 기준선 평가 운영 규칙",
+            ResourceType: "클라우드 공급자 표준 리소스 유형 분류",
+            Rule: "결정론적 탐지 및 기준선 평가 운영 규칙",
             ActionType: "승격 게이트와 7대 안전장치가 적용되는 자율 조치 유형",
-            FrameworkControl: "MCSB·CAF·WARA·MSRC 등 표준 통제 기준 항목",
+            FrameworkControl: "보안·신뢰성·클라우드 도입 표준 통제 기준 항목",
             Incident: "관측 이상·영향 범위·원인 분석을 연결하는 장애 사건",
-            PromotionGate: "Shadow→Enforce 승격 심사와 즉시 회수(Recall) 관문"
+            PromotionGate: "모의 검증에서 자동 적용으로 전환하는 승격 심사 및 즉시 회수 관문"
           };
           const descKo = koDescMap[id] || `${koTitle} · ${cl.label} 핵심 온톨로지 객체`;
           g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 82), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(descKo, 36)));
           const instStr = id === "Resource" ? `실측 인스턴스 ${Number(liveOntologyTotalRes || graphData.instance_count || 0).toLocaleString("ko-KR")}개` : `유입 ${incoming.length} · 유출 ${outgoing.length} · v${node.version || "1.0.0"}`;
           g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 106), "font-size": "12", "font-weight": "600", fill: "var(--sig-live-text)" }, instStr));
         }
-        if (!isCenter) {
-          const onPivot = (ev) => {
-            ev?.stopPropagation?.();
+        const onPickCard = (ev) => {
+          ev?.stopPropagation?.();
+          if (!isCenter) {
             liveSchemaHistory.push(liveSchemaCenterId);
             liveSchemaCenterId = id;
             renderLiveOntologySchemaSvg(graphData);
-            const aside = document.querySelector('.panel-view[data-panel-id="ontology"] [data-onto-grid] [data-float-inspector="panel"], .panel-view[data-panel-id="ontology"] [data-onto-grid] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
-            if (aside && typeof window.fdaiOpenInlineInspector === "function") window.fdaiOpenInlineInspector(aside, g);
-          };
-          g.addEventListener("click", onPivot);
-          g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onPivot(ev); } });
-        }
-        svg.appendChild(g);
+          }
+          syncSchemaTypeToInspector(id, relLabel);
+          const aside = (typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null)
+            || document.querySelector('.panel-view[data-panel-id="ontology"] [data-onto-grid] [data-float-inspector="panel"], .panel-view[data-panel-id="ontology"] [data-onto-grid] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
+          if (aside && typeof window.fdaiOpenInlineInspector === "function") {
+            window.fdaiOpenInlineInspector(aside, isCenter ? g : null);
+          }
+        };
+        g.addEventListener("click", onPickCard);
+        g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onPickCard(ev); } });
+        nodesLayer.appendChild(g);
       };
+
+      const edgesLayer = mkSvgEl("g", { class: "cs-graph-layer-edges" });
+      const nodesLayer = mkSvgEl("g", { class: "cs-graph-layer-nodes" });
 
       incoming.forEach((it, i) => {
         const y = inStartY + i * 76;
         const ny = y + 32;
-        svg.appendChild(mkSvgEl("path", { d: `M296 ${ny} C346 ${ny}, 364 ${cMidY}, ${cx - 8} ${cMidY}`, fill: "none", stroke: "var(--sig-live)", "stroke-width": "1.5", "stroke-opacity": "0.8", "marker-end": "url(#sch-arr-live)", "pointer-events": "none" }));
+        const eg = mkSvgEl("g", { class: "svg-edge-group", "pointer-events": "none" });
+        eg.appendChild(mkSvgEl("path", { d: `M296 ${ny} C346 ${ny}, 364 ${cMidY}, ${cx - 8} ${cMidY}`, fill: "none", stroke: "var(--sig-live)", "stroke-width": "1.5", "stroke-opacity": "0.8", "marker-end": "url(#sch-arr-live)" }));
         const mx = 354, my = Math.round((ny + cMidY) / 2);
-        svg.appendChild(mkSvgEl("rect", { x: String(mx - 54), y: String(my - 10), width: "108", height: "20", rx: "4", class: "svg-edge-lbl-bg", "pointer-events": "none" }));
-        svg.appendChild(mkSvgEl("text", { x: String(mx), y: String(my + 4), "text-anchor": "middle", class: "svg-edge-lbl-txt", "pointer-events": "none" }, truncateAsciiEllipsis(hLinkType(it.rel), 13)));
+        eg.appendChild(mkSvgEl("rect", { x: String(mx - 54), y: String(my - 10), width: "108", height: "20", rx: "4", class: "svg-edge-lbl-bg" }));
+        eg.appendChild(mkSvgEl("text", { x: String(mx), y: String(my + 4), "text-anchor": "middle", class: "svg-edge-lbl-txt" }, truncateAsciiEllipsis(hLinkType(it.rel), 13)));
+        edgesLayer.appendChild(eg);
         drawSchemaCard(it.id, 28, y, 268, 64, it.rel, false);
       });
       if (!incoming.length) {
-        svg.appendChild(mkSvgEl("text", { x: "160", y: String(cMidY), "text-anchor": "middle", "font-size": "12.5", fill: "var(--cs-text-soft)" }, "유입 스키마 관계 없음"));
+        nodesLayer.appendChild(mkSvgEl("text", { x: "160", y: String(cMidY), "text-anchor": "middle", "font-size": "12.5", fill: "var(--cs-text-soft)" }, "유입 스키마 관계 없음"));
       }
 
       outgoing.forEach((it, i) => {
         const y = outStartY + i * 76;
         const ny = y + 32;
-        svg.appendChild(mkSvgEl("path", { d: `M${cx + cw} ${cMidY} C754 ${cMidY}, 772 ${ny}, 816 ${ny}`, fill: "none", stroke: "var(--sig-live)", "stroke-width": "1.5", "stroke-opacity": "0.8", "marker-end": "url(#sch-arr-live)", "pointer-events": "none" }));
+        const eg = mkSvgEl("g", { class: "svg-edge-group", "pointer-events": "none" });
+        eg.appendChild(mkSvgEl("path", { d: `M${cx + cw} ${cMidY} C754 ${cMidY}, 772 ${ny}, 816 ${ny}`, fill: "none", stroke: "var(--sig-live)", "stroke-width": "1.5", "stroke-opacity": "0.8", "marker-end": "url(#sch-arr-live)" }));
         const mx = 762, my = Math.round((ny + cMidY) / 2);
-        svg.appendChild(mkSvgEl("rect", { x: String(mx - 54), y: String(my - 10), width: "108", height: "20", rx: "4", class: "svg-edge-lbl-bg", "pointer-events": "none" }));
-        svg.appendChild(mkSvgEl("text", { x: String(mx), y: String(my + 4), "text-anchor": "middle", class: "svg-edge-lbl-txt", "pointer-events": "none" }, truncateAsciiEllipsis(hLinkType(it.rel), 13)));
+        eg.appendChild(mkSvgEl("rect", { x: String(mx - 54), y: String(my - 10), width: "108", height: "20", rx: "4", class: "svg-edge-lbl-bg" }));
+        eg.appendChild(mkSvgEl("text", { x: String(mx), y: String(my + 4), "text-anchor": "middle", class: "svg-edge-lbl-txt" }, truncateAsciiEllipsis(hLinkType(it.rel), 13)));
+        edgesLayer.appendChild(eg);
         drawSchemaCard(it.id, 824, y, 268, 64, it.rel, false);
       });
       if (!outgoing.length) {
-        svg.appendChild(mkSvgEl("text", { x: "958", y: String(cMidY), "text-anchor": "middle", "font-size": "12.5", fill: "var(--cs-text-soft)" }, "유출 스키마 관계 없음"));
+        nodesLayer.appendChild(mkSvgEl("text", { x: "958", y: String(cMidY), "text-anchor": "middle", "font-size": "12.5", fill: "var(--cs-text-soft)" }, "유출 스키마 관계 없음"));
       }
 
       drawSchemaCard(liveSchemaCenterId, cx, cy, cw, ch, "", true);
+      svg.append(edgesLayer, nodesLayer);
+      window.fdaiEnforceSvgEdgeBehindNode?.(svg);
+      syncSchemaTypeToInspector(liveSchemaCenterId, "");
     }
+
+    (function wirePortaledOntologyGraphSelectBridge() {
+      const ontoWb = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-wb]');
+      if (!ontoWb || ontoWb.dataset.ontoPortalSelectWired === "1") return;
+      ontoWb.dataset.ontoPortalSelectWired = "1";
+      ontoWb.addEventListener("fdai:graph-node-select", (ev) => {
+        const el = ev?.detail?.element;
+        if (!(el instanceof Element)) return;
+        const nm = el.getAttribute("data-gnode-name");
+        if (!nm || typeof syncOntologyInspectorSummary !== "function") return;
+        const aside = typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null;
+        if (!aside || ontoWb.contains(aside)) return;
+        syncOntologyInspectorSummary({
+          name: nm,
+          type: el.getAttribute("data-gnode-type") || "온톨로지 항목",
+          status: el.getAttribute("data-gnode-status") || "관측됨",
+          lineage: el.getAttribute("data-gnode-lineage") || nm,
+          note: el.getAttribute("data-gnode-note") || `${nm} 온톨로지 항목입니다.`,
+          clearSecondaryTabs: false
+        });
+      });
+    })();
 
     function renderLiveOntologySemanticTriples(graphData) {
       const semPane = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"] .semantic-bands');
@@ -1065,24 +1222,54 @@
           const sId = String(e?.source || e?.from_type || e?.from_id || "");
           const tId = String(e?.target || e?.to_type || e?.to_id || "");
           const rId = String(e?.link_type || e?.name || e?.kind || "관계");
+          const sKo = humanizeSchemaTypeKo(sId);
+          const rKo = hLinkType(rId);
+          const tKo = humanizeSchemaTypeKo(tId);
+          const tripleTitle = `${sKo} · ${rKo} → ${tKo}`;
           const card = mkEl("button", {
             type: "button",
             className: "gov-sec-card gov-rule-row",
             "data-no-float-open": "1",
+            "data-gnode-name": tripleTitle,
+            "data-gnode-type": `시맨틱 관계 · ${rKo}`,
+            "data-gnode-status": `${sKo} → ${tKo}`,
+            "data-gnode-lineage": `${sId} ── ${rId} ──▶ ${tId}`,
+            "data-gnode-note": String(e?.description || `${sKo} 개념이 '${rKo}' 관계를 통해 ${tKo} 개념과 연결됩니다.`),
             style: "text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px"
           });
           const sSpan = mkEl("span", { style: "display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:12.5px;color:var(--cs-text)" });
           sSpan.appendChild(mkEl("img", { src: safeAssetPath(iconForSchemaType(sId)), width: "16", height: "16", alt: "" }));
-          sSpan.appendChild(document.createTextNode(truncateAsciiEllipsis(humanizeSchemaTypeKo(sId), 14)));
-          const rBadge = mkEl("span", { className: "cs-badge tone-neutral", style: "flex-shrink:0" }, `${truncateAsciiEllipsis(hLinkType(rId), 10)} →`);
-          const tSpan = mkEl("span", { style: "font-weight:600;font-size:12.5px;color:var(--sig-live-text)" }, truncateAsciiEllipsis(humanizeSchemaTypeKo(tId), 14));
+          sSpan.appendChild(document.createTextNode(truncateAsciiEllipsis(sKo, 14)));
+          const rBadge = mkEl("span", { className: "cs-badge tone-neutral", style: "flex-shrink:0" }, `${truncateAsciiEllipsis(rKo, 10)} →`);
+          const tSpan = mkEl("span", { style: "font-weight:600;font-size:12.5px;color:var(--sig-live-text)" }, truncateAsciiEllipsis(tKo, 14));
           card.appendChild(sSpan);
           card.appendChild(rBadge);
           card.appendChild(tSpan);
-          card.addEventListener("click", () => {
+          card.addEventListener("click", (ev) => {
+            ev?.stopPropagation?.();
+            list.querySelectorAll(".gov-rule-row").forEach((b) => b.classList.toggle("is-active", b === card));
             liveSchemaCenterId = sId || "Resource";
             document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-btn="schema"]')?.click();
             renderLiveOntologySchemaSvg(graphData);
+            if (typeof syncOntologyInspectorSummary === "function") {
+              syncOntologyInspectorSummary({
+                name: `${sKo} (${sId}) · ${rKo} → ${tKo}`,
+                type: `시맨틱 관계 · ${rKo}`,
+                status: `${sKo} → ${tKo}`,
+                lineage: `${sKo} (${sId}) → ${rKo} → ${tKo} (${tId})`,
+                note: String(e?.description || `${sKo} (${sId}) 개념이 '${rKo}' 관계를 통해 ${tKo} (${tId}) 개념과 연결됩니다.`),
+                kvRows: [
+                  ["주어 개념", `${sKo} (${sId})`],
+                  ["관계 유형", `${rKo} (${rId})`],
+                  ["목적어 개념", `${tKo} (${tId})`]
+                ]
+              });
+            }
+            const aside = (typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null)
+              || document.querySelector('.panel-view[data-panel-id="ontology"] [data-onto-grid] [data-float-inspector="panel"], .panel-view[data-panel-id="ontology"] [data-onto-grid] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
+            if (aside && typeof window.fdaiOpenInlineInspector === "function") {
+              window.fdaiOpenInlineInspector(aside, card);
+            }
           });
           list.appendChild(card);
         });
@@ -1325,24 +1512,101 @@
       const resetBtn = document.getElementById("ontoInstResetRoot");
       const countEl = document.getElementById("ontoInstSearchCount");
       if (inp && listbox) {
+        const comboHost = inp.closest(".cs-res-combo");
         let searchTimer = 0;
+        let blurTimer = 0;
+        let currentItems = [];
+        let optionEls = [];
+        let activeIdx = -1;
+        let lastPickKey = "";
+        let lastPickAt = 0;
+
+        const closeListbox = () => {
+          listbox.hidden = true;
+          inp.setAttribute("aria-expanded", "false");
+          inp.removeAttribute("aria-activedescendant");
+          activeIdx = -1;
+        };
+
+        const setActiveIdx = (nextIdx) => {
+          if (!optionEls.length) {
+            activeIdx = -1;
+            inp.removeAttribute("aria-activedescendant");
+            return;
+          }
+          const len = optionEls.length;
+          activeIdx = ((nextIdx % len) + len) % len;
+          optionEls.forEach((btn, idx) => {
+            const on = idx === activeIdx;
+            btn.classList.toggle("is-active", on);
+            btn.setAttribute("aria-selected", String(on));
+          });
+          const curBtn = optionEls[activeIdx];
+          if (curBtn) {
+            if (curBtn.id) inp.setAttribute("aria-activedescendant", curBtn.id);
+            curBtn.scrollIntoView({ block: "nearest" });
+          }
+        };
+
+        const commitSelection = (it) => {
+          if (!it) return;
+          const nm = String(it.display_name || it.name || shortRefName(it.id));
+          const key = String(it.id || nm);
+          const now = Date.now();
+          if (key === lastPickKey && now - lastPickAt < 260) return;
+          lastPickKey = key;
+          lastPickAt = now;
+          window.clearTimeout(searchTimer);
+          window.clearTimeout(blurTimer);
+          closeListbox();
+          inp.value = nm;
+          if (resetBtn) resetBtn.hidden = false;
+          if (isGovernanceLiveMode()) {
+            if (activeGovernancePanelId() === "ontology" && it.id) selSetItem(it.id);
+            loadLiveOntologyExplore(it.id);
+          } else {
+            const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+            const match = panel?.querySelector(`[data-graph-view-pane="instance"] g.graph-node[data-gnode-name="${CSS.escape(nm)}"]`);
+            if (match) match.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          }
+        };
+
+        const mapSyncItem = (it) => ({
+          id: String(it.id || ""),
+          name: String(it.name || shortRefName(it.id)),
+          display_name: String(it.name || shortRefName(it.id)),
+          resource_type: String(it.rawType || it.resource_type || it.typeLabel || "Resource"),
+          subscription: String(it.subHint || it.resourceGroup || ""),
+          resource_group: String(it.resourceGroup || ""),
+          location: String(it.location || "")
+        });
+
         const renderResults = (list, showAll) => {
           clearEl(listbox);
-          if (!list.length) {
-            listbox.hidden = true;
-            inp.setAttribute("aria-expanded", "false");
+          currentItems = [];
+          optionEls = [];
+          activeIdx = -1;
+          if (!Array.isArray(list) || !list.length) {
+            closeListbox();
             return;
           }
           const pageSize = 16;
           const visibleList = showAll || list.length <= pageSize ? list : list.slice(0, pageSize);
-          visibleList.forEach((it) => {
+          const qNow = (inp.value || "").trim();
+          visibleList.forEach((it, idx) => {
             const nm = String(it.display_name || it.name || shortRefName(it.id));
             const rt = String(it.resource_type || it.object_type || "Resource");
-            const sub = String(it.subscription || "");
-            const opt = mkEl("button", { type: "button", className: "cs-res-option", role: "option" });
+            const sub = String(it.subscription || it.resource_group || "");
+            const optId = `ontoInstOpt-${idx}`;
+            const opt = mkEl("button", {
+              id: optId,
+              type: "button",
+              className: `cs-res-option${idx === 0 ? " is-active" : ""}`,
+              role: "option",
+              "aria-selected": idx === 0 ? "true" : "false"
+            });
             opt.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rt)), width: "16", height: "16", alt: "" }));
             const txt = mkEl("span", { style: "display:grid;text-align:left;min-width:0" });
-            const qNow = (inp.value || "").trim();
             const nmEl = mkEl("strong");
             govHighlightInto(nmEl, nm, qNow);
             txt.appendChild(nmEl);
@@ -1350,21 +1614,20 @@
             govHighlightInto(subEl, `${hResourceType(rt)}${sub ? ` · ${sub}` : ""}`, qNow);
             txt.appendChild(subEl);
             opt.appendChild(txt);
-            opt.addEventListener("click", () => {
-              listbox.hidden = true;
-              inp.setAttribute("aria-expanded", "false");
-              inp.value = nm;
-              if (resetBtn) resetBtn.hidden = false;
-              if (isGovernanceLiveMode()) {
-                if (activeGovernancePanelId() === "ontology" && it.id) selSetItem(it.id);
-                loadLiveOntologyExplore(it.id);
-              } else {
-                const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-                const match = panel?.querySelector(`[data-graph-view-pane="instance"] g.graph-node[data-gnode-name="${CSS.escape(nm)}"]`);
-                if (match) match.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            opt.addEventListener("pointerdown", (ev) => {
+              if (ev.pointerType === "mouse" && ev.button === 0) {
+                ev.preventDefault();
+                commitSelection(it);
               }
             });
+            opt.addEventListener("click", (ev) => {
+              ev.preventDefault();
+              commitSelection(it);
+            });
+            opt.addEventListener("mouseenter", () => setActiveIdx(idx));
             listbox.appendChild(opt);
+            currentItems.push(it);
+            optionEls.push(opt);
           });
           if (!showAll && list.length > pageSize) {
             const moreBtn = mkEl("button", {
@@ -1372,18 +1635,26 @@
               className: "cs-res-option",
               style: "justify-content:center;color:var(--cs-text-soft);font-size:12px"
             }, `+${list.length - pageSize}건 더보기 (전체 ${list.length}건)`);
+            moreBtn.addEventListener("pointerdown", (ev) => {
+              if (ev.pointerType === "mouse" && ev.button === 0) ev.preventDefault();
+            });
             moreBtn.addEventListener("click", () => renderResults(list, true));
             listbox.appendChild(moreBtn);
           }
           listbox.hidden = false;
           inp.setAttribute("aria-expanded", "true");
+          setActiveIdx(0);
         };
-        inp.addEventListener("input", () => {
-          const q = (inp.value || "").trim();
+
+        const runSearch = (rawQ, opts) => {
+          const q = String(rawQ || "").trim();
+          const immediateRemote = Boolean(opts?.immediateRemote);
+          const selectFirstOnRemote = Boolean(opts?.selectFirstOnRemote);
           window.clearTimeout(searchTimer);
           if (!q) {
-            listbox.hidden = true;
-            inp.setAttribute("aria-expanded", "false");
+            currentItems = [];
+            optionEls = [];
+            closeListbox();
             if (countEl) countEl.hidden = true;
             return;
           }
@@ -1400,7 +1671,22 @@
             renderResults(hits);
             return;
           }
-          searchTimer = window.setTimeout(async () => {
+          let needRemote = true;
+          if (typeof window.fdaiSearchAutocompleteSync === "function") {
+            const syncRes = window.fdaiSearchAutocompleteSync(q, { limit: 20 });
+            if (syncRes) {
+              const syncItems = syncRes.notMeasured
+                ? []
+                : (Array.isArray(syncRes.items) ? syncRes.items.map(mapSyncItem) : []);
+              if (countEl) { countEl.textContent = `실DB 검색 ${syncItems.length}건`; countEl.hidden = false; }
+              renderResults(syncItems);
+              if (!syncRes.needsRemote) {
+                needRemote = false;
+              }
+            }
+          }
+          if (!needRemote) return;
+          const fetchRemote = async () => {
             if (!isGovernanceLiveMode()) return;
             const seq = ++ontoSearchSeq;
             const res = await govFetchAbortable("onto:search", `/api/v4/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`);
@@ -1408,7 +1694,68 @@
             const found = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.items) ? res.data.data.items : [];
             if (countEl) { countEl.textContent = `실DB 검색 ${found.length}건`; countEl.hidden = false; }
             renderResults(found);
-          }, 220);
+            if (selectFirstOnRemote && found.length) {
+              commitSelection(found[0]);
+            }
+          };
+          if (immediateRemote) {
+            fetchRemote();
+          } else {
+            searchTimer = window.setTimeout(fetchRemote, 60);
+          }
+        };
+
+        inp.addEventListener("input", () => runSearch(inp.value));
+        inp.addEventListener("focus", () => {
+          window.clearTimeout(blurTimer);
+          const q = (inp.value || "").trim();
+          if (!q) return;
+          if (currentItems.length && listbox.hidden) {
+            renderResults(currentItems);
+          } else {
+            runSearch(q);
+          }
+        });
+        inp.addEventListener("blur", () => {
+          window.clearTimeout(blurTimer);
+          blurTimer = window.setTimeout(() => {
+            if (!comboHost || !comboHost.contains(document.activeElement)) {
+              closeListbox();
+            }
+          }, 120);
+        });
+        inp.addEventListener("keydown", (ev) => {
+          if (ev.isComposing || ev.keyCode === 229) return;
+          if (ev.key === "ArrowDown") {
+            ev.preventDefault();
+            if (listbox.hidden && (inp.value || "").trim()) {
+              runSearch(inp.value);
+              return;
+            }
+            if (optionEls.length) setActiveIdx(activeIdx < 0 ? 0 : activeIdx + 1);
+          } else if (ev.key === "ArrowUp") {
+            ev.preventDefault();
+            if (listbox.hidden && (inp.value || "").trim()) {
+              runSearch(inp.value);
+              return;
+            }
+            if (optionEls.length) setActiveIdx(activeIdx < 0 ? optionEls.length - 1 : activeIdx - 1);
+          } else if (ev.key === "Enter") {
+            const q = (inp.value || "").trim();
+            if (!q) return;
+            ev.preventDefault();
+            const pick = currentItems[activeIdx >= 0 ? activeIdx : 0];
+            if (pick) {
+              commitSelection(pick);
+            } else {
+              runSearch(q, { immediateRemote: true, selectFirstOnRemote: true });
+            }
+          } else if (ev.key === "Escape") {
+            if (!listbox.hidden) {
+              ev.preventDefault();
+              closeListbox();
+            }
+          }
         });
         const backBtn = document.getElementById("ontoInstBackCenter");
         backBtn?.addEventListener("click", () => {
@@ -1422,7 +1769,9 @@
         });
         resetBtn?.addEventListener("click", () => {
           inp.value = "";
-          listbox.hidden = true;
+          currentItems = [];
+          optionEls = [];
+          closeListbox();
           resetBtn.hidden = true;
           if (backBtn) backBtn.hidden = true;
           window.__ontoCenterHist = [];
@@ -1433,9 +1782,8 @@
         });
         document.addEventListener("click", (ev) => {
           if (!(ev.target instanceof Element)) return;
-          if (!ev.target.closest(".cs-res-combo")) {
-            listbox.hidden = true;
-            inp.setAttribute("aria-expanded", "false");
+          if (!comboHost || !comboHost.contains(ev.target)) {
+            closeListbox();
           }
         });
       }

@@ -43,7 +43,13 @@
         (doc.chunks || []).forEach((c) => {
           const box = mkEl("div", { className: "gov-chunk-box" });
           box.appendChild(mkEl("span", { className: "gov-chunk-loc" }, c.loc));
-          box.appendChild(document.createTextNode(String(c.text || "")));
+          const rawTxt = String(c.text || "").trim();
+          const paras = rawTxt.split(/\n{2,}|(?<=[.!?다요]\s)(?=.{80,})/).map((p) => p.trim()).filter(Boolean);
+          if (paras.length) {
+            paras.forEach((p) => box.appendChild(mkEl("p", { className: "gov-chunk-para" }, p)));
+          } else {
+            box.appendChild(mkEl("p", { className: "gov-chunk-para" }, rawTxt));
+          }
           chunksEl.appendChild(box);
         });
       }
@@ -418,8 +424,14 @@
       panelEl.querySelectorAll(".graph-tree .tree-node-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           panelEl.querySelectorAll(".graph-tree .tree-node-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+          const isOntoScope = panelEl.getAttribute("data-panel-id") === "ontology"
+            || panelEl.hasAttribute("data-onto-grid")
+            || Boolean(panelEl.closest && panelEl.closest('[data-panel-id="ontology"]'));
+          const inspScope = (isOntoScope && typeof getOntologyInspectorAside === "function"
+            ? getOntologyInspectorAside()
+            : null) || panelEl;
           const setField = (sel, attr) => {
-            const el = panelEl.querySelector(sel);
+            const el = inspScope.querySelector(sel) || panelEl.querySelector(sel);
             const v = btn.getAttribute(attr);
             if (el && v) el.textContent = v;
           };
@@ -564,7 +576,7 @@
           history: [
             {
               title: mandatory ? "Critical/High 필수 활성화 자동 적용" : (enabled ? "DB 활성 규칙 로드" : "DB 비활성 규칙 로드"),
-              meta: String(raw.activation_reason || "PostgreSQL state_kv 동기화")
+              meta: String(raw.activation_reason || "운영 원장 실시간 동기화")
             }
           ],
           citations: [],
@@ -843,20 +855,20 @@
 
       const metaMap = {
         "fw-mcsb": {
-          title: `보안 벤치마크 (MCSB · 실DB ${c.mcsb ?? 0}건)`,
-          desc: `PostgreSQL state_kv (operator-projection:workflow:mcsb-assessment.list · ${d.framework_version || "v1"}) 실측 통제항목`
+          title: `보안 벤치마크 (MCSB · 실측 ${c.mcsb ?? 0}건)`,
+          desc: `MCSB 공식 보안 벤치마크 (${d.framework_version || "v1"}) 실측 통제항목`
         },
         "fw-caf": {
-          title: `클라우드 도입 프레임워크 (CAF · 실DB ${c.caf ?? 0}건)`,
-          desc: `PostgreSQL state_kv (operator-projection:workflow:caf.list · ${d.framework_version || "v1"}) 실측 통제항목`
+          title: `클라우드 도입 프레임워크 (CAF · 실측 ${c.caf ?? 0}건)`,
+          desc: `CAF 클라우드 도입 기준 (${d.framework_version || "v1"}) 실측 통제항목`
         },
         "fw-wara": {
-          title: `신뢰성 평가 (WARA · 실DB ${c.wara ?? 0}건)`,
-          desc: `PostgreSQL state_kv (operator-projection:workflow:wara.list) 실측 복원력 권고안`
+          title: `신뢰성 평가 (WARA · 실측 ${c.wara ?? 0}건)`,
+          desc: `WARA 신뢰성·복원력 아키텍처 실측 권고안`
         },
         "fw-waf": {
-          title: `권장 모범 사례 (WAF · 운영 원장 ${c.waf ?? 0}건)`,
-          desc: `PostgreSQL state_kv (operator-projection:workflow:best-practice.list · ${d.framework_version || "v1"}) 실측 기준`
+          title: `권장 모범 사례 (WAF · 실측 ${c.waf ?? 0}건)`,
+          desc: `WAF 아키텍처 모범 사례 (${d.framework_version || "v1"}) 실측 기준`
         },
         "fw-msrc": {
           title: `보안 권고 (MSRC CSAF 긴급 · ${Number(c.msrc ?? 0).toLocaleString("ko-KR")}건)`,
@@ -1064,10 +1076,13 @@
       set("inspRuleTitle", item.title || "—");
       const titleEnEl = document.getElementById("inspRuleTitleEn");
       if (titleEnEl) {
-        if (item.subtitle) {
-          titleEnEl.textContent = item.subtitle;
+        const rawSub = String(item.subtitle || "").trim();
+        const hideEnglishInKo = !isGovEnglishLocale() && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(rawSub) && !/[가-힣]/.test(rawSub);
+        if (rawSub && !hideEnglishInKo) {
+          titleEnEl.textContent = rawSub;
           titleEnEl.hidden = false;
         } else {
+          titleEnEl.textContent = "";
           titleEnEl.hidden = true;
         }
       }
@@ -1096,7 +1111,10 @@
       if (srcRow && srcLink) {
         if (item.sourceUrl && /^https?:\/\//i.test(item.sourceUrl)) {
           srcLink.setAttribute("href", item.sourceUrl);
-          srcLink.textContent = item.sourceLabel || "공식 권고/출처 열기 ↗";
+          srcLink.setAttribute("data-action-surface", "external");
+          delete srcLink.dataset.csActDecorated;
+          srcLink.textContent = String(item.sourceLabel || "공식 권고/출처 열기").replace(/\s*[↗→]+$/g, "");
+          window.fdaiActionAffordance?.enhance(srcRow);
           srcRow.hidden = false;
         } else {
           srcRow.hidden = true;

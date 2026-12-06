@@ -10,8 +10,13 @@
 //!   `"auto"` narrator chat directly to the fastest healthy T1 (`nano` or `mini`) deployment.
 
 use fdai_http_runtime::model_provisioning::{
-    compute_t1_routing_snapshot, ArmDeploymentSpec, AzureAuthMode, CognitiveAccountInfo,
-    LatencyProbeSample, T1RoutingSnapshot, PROBE_WINDOW_SIZE,
+    classify_arm_provision_error, compute_t1_routing_snapshot_with_t1_policy, ArmDeploymentSpec,
+    AzureAuthMode, CognitiveAccountInfo, LatencyProbeSample, T1RoutingSnapshot, PROBE_WINDOW_SIZE,
+};
+use fdai_http_runtime::model_routing_policy::{
+    is_deep_reasoning_family, snapshot_passive_circuits, ModelRoutingTransitionAudit,
+    DEFAULT_T1_MAX_TOTAL_P50_MS, MAX_T1_MAX_TOTAL_P50_MS, MAX_TRANSITION_HISTORY,
+    MIN_T1_MAX_TOTAL_P50_MS,
 };
 use fdai_http_runtime::{AzureOpenAiConfig, KeylessAzureAdapter};
 use serde::{Deserialize, Serialize};
@@ -29,6 +34,7 @@ use crate::db::{cell_str, DbHandle};
 
 pub const EXECUTOR_IDENTITY: &str = "fdai-model-provision-executor";
 pub const T1_ROUTING_STATE_KEY: &str = "conversation:t1-mini-routing:v1";
+pub const MODEL_ROUTING_TRANSITIONS_KEY: &str = "conversation:model-routing-transitions:v1";
 pub const T1_PROBE_CONFIG_KEY: &str = "settings:models:t1_probe_config";
 pub const T1_PROBE_HISTORY_KEY: &str = "settings:models:t1_probe_history";
 
@@ -80,6 +86,8 @@ pub struct ModelProvisionJobRecord {
     pub finished_at_epoch_secs: Option<u64>,
     pub total_count: usize,
     pub succeeded_count: usize,
+    #[serde(default)]
+    pub skipped_count: usize,
     pub failed_count: usize,
     pub items: Vec<ModelProvisionItemResult>,
     pub summary: String,
@@ -161,11 +169,19 @@ impl ModelProvisionJobRegistry {
     }
 }
 
+fn default_max_total_p50_ms() -> u64 {
+    DEFAULT_T1_MAX_TOTAL_P50_MS
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct T1ProbeConfig {
     pub enabled: bool,
     pub interval_seconds: u64,
     pub auth_mode: String,
+    #[serde(default = "default_max_total_p50_ms")]
+    pub max_total_p50_ms: u64,
+    #[serde(default)]
+    pub priority_order: Vec<String>,
     pub updated_at_epoch_secs: u64,
 }
 
@@ -183,6 +199,8 @@ impl Default for T1ProbeConfig {
             enabled: env_enabled,
             interval_seconds: env_interval,
             auth_mode: String::from("auto"),
+            max_total_p50_ms: DEFAULT_T1_MAX_TOTAL_P50_MS,
+            priority_order: Vec::new(),
             updated_at_epoch_secs: 0,
         }
     }
@@ -256,6 +274,18 @@ pub async fn load_t1_probe_config(db: &DbHandle) -> T1ProbeConfig {
         if let Some(am) = v.get("auth_mode").and_then(Value::as_str) {
             cfg.auth_mode = AzureAuthMode::parse(am).as_str().to_string();
         }
+        if let Some(ms) = v.get("max_total_p50_ms").and_then(Value::as_u64) {
+            cfg.max_total_p50_ms = ms.clamp(MIN_T1_MAX_TOTAL_P50_MS, MAX_T1_MAX_TOTAL_P50_MS);
+        }
+        if let Some(arr) = v.get("priority_order").and_then(Value::as_array) {
+            cfg.priority_order = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .take(32)
+                .collect();
+        }
         if let Some(ts) = v.get("updated_at_epoch_secs").and_then(Value::as_u64) {
             cfg.updated_at_epoch_secs = ts;
         }
@@ -293,6 +323,61 @@ pub async fn load_latest_t1_routing_snapshot(db: &DbHandle) -> Option<T1RoutingS
     let snap = serde_json::from_value::<T1RoutingSnapshot>(v).ok()?;
     *routing_cache().write().await = Some(snap.clone());
     Some(snap)
+}
+
+pub async fn load_recent_routing_transitions(db: &DbHandle) -> Vec<ModelRoutingTransitionAudit> {
+    read_state_kv_json(db, MODEL_ROUTING_TRANSITIONS_KEY)
+        .await
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+/// Recomputes the T1 routing snapshot from currently deployed candidates, persisted probe history,
+/// live passive circuits, and operator priority/threshold settings without firing live probes.
+pub async fn recompute_t1_routing_snapshot(
+    workspace_root: &Path,
+    db: &DbHandle,
+    cfg: &T1ProbeConfig,
+    persist_and_sync: bool,
+    reset_hysteresis: bool,
+) -> T1RoutingSnapshot {
+    let candidates = collect_t1_probe_candidates(workspace_root, db).await;
+    let history: BTreeMap<String, Vec<LatencyProbeSample>> = read_state_kv_json(db, T1_PROBE_HISTORY_KEY)
+        .await
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let prev_dec = if reset_hysteresis {
+        None
+    } else {
+        load_latest_t1_routing_snapshot(db)
+            .await
+            .and_then(|s| s.profile_selections.get("t1.standard").cloned())
+    };
+    let passive_circuits = snapshot_passive_circuits();
+    let now = now_epoch_secs();
+    let snap = compute_t1_routing_snapshot_with_t1_policy(
+        cfg.enabled,
+        cfg.interval_seconds,
+        now,
+        &candidates,
+        &history,
+        &passive_circuits,
+        prev_dec.as_ref(),
+        &cfg.priority_order,
+        cfg.max_total_p50_ms,
+    );
+    *routing_cache().write().await = Some(snap.clone());
+    if persist_and_sync {
+        if db.is_configured() && db.settings_mutations_allowed() {
+            if let Ok(snap_val) = serde_json::to_value(&snap) {
+                let _ = upsert_kv_audited(db, T1_ROUTING_STATE_KEY, &snap_val, "settings.models.t1_routing").await;
+            }
+        }
+        if is_narrator_auto_mode(db).await {
+            sync_auto_selected_narrator_to_manifest(workspace_root, &snap);
+        }
+    }
+    snap
 }
 
 /// Collects all verifiable T1 (`nano` + `mini`) candidate deployments from `resolved-models-local.json`
@@ -345,6 +430,9 @@ pub async fn collect_t1_probe_candidates(
                         .and_then(Value::as_str)
                         .unwrap_or(dep)
                         .to_string();
+                    if is_deep_reasoning_family(&fam) {
+                        continue;
+                    }
                     let pub_name = item
                         .get("publisher")
                         .and_then(Value::as_str)
@@ -378,12 +466,14 @@ pub async fn collect_t1_probe_candidates(
                         .and_then(Value::as_str)
                         .unwrap_or(dep)
                         .to_string();
-                    let sub_class = if fam.to_ascii_lowercase().contains("nano") {
-                        String::from("nano")
-                    } else {
-                        String::from("mini")
-                    };
-                    out.push((dep.to_string(), fam, String::from("OpenAI"), ep, sub_class));
+                    if !is_deep_reasoning_family(&fam) {
+                        let sub_class = if fam.to_ascii_lowercase().contains("nano") {
+                            String::from("nano")
+                        } else {
+                            String::from("mini")
+                        };
+                        out.push((dep.to_string(), fam, String::from("OpenAI"), ep, sub_class));
+                    }
                 }
             }
         }
@@ -403,7 +493,10 @@ pub async fn collect_t1_probe_candidates(
                 }
                 let tier = v.get("tier").and_then(Value::as_str).unwrap_or("");
                 let fam = v.get("family").and_then(Value::as_str).unwrap_or("");
-                if tier != "T1" || fam.to_ascii_lowercase().contains("embedding") {
+                if tier != "T1"
+                    || fam.to_ascii_lowercase().contains("embedding")
+                    || is_deep_reasoning_family(fam)
+                {
                     continue;
                 }
                 let dep = v
@@ -479,6 +572,33 @@ fn sync_auto_selected_narrator_to_manifest(workspace_root: &Path, snap: &T1Routi
                 "updated_at_epoch_secs": snap.updated_at_epoch_secs
             }),
         );
+    }
+    if !snap.profile_selections.is_empty() {
+        let mut profiles_map = serde_json::Map::new();
+        for (prof, dec) in &snap.profile_selections {
+            if let (Some(dep), Some(ep)) = (&dec.selected_deployment, &dec.selected_endpoint) {
+                profiles_map.insert(
+                    prof.clone(),
+                    json!({
+                        "deployment": dep,
+                        "family": dec.selected_family,
+                        "publisher": dec.selected_publisher,
+                        "endpoint": ep,
+                        "priority_rank": dec.priority_rank,
+                        "selection_reason": dec.reason,
+                        "p50_ms": dec.p50_ms,
+                        "ttft_p50_ms": dec.ttft_p50_ms,
+                        "last_switch_epoch_secs": dec.last_switch_epoch_secs,
+                        "updated_at_epoch_secs": snap.updated_at_epoch_secs
+                    }),
+                );
+            }
+        }
+        if !profiles_map.is_empty() {
+            obj.insert(String::from("profile_auto_selected"), Value::Object(profiles_map));
+        }
+    }
+    if obj.contains_key("narrator_auto_selected") || obj.contains_key("profile_auto_selected") {
         let _ = atomic_write_json_0600(&manifest_path, &parsed);
     }
 }
@@ -599,7 +719,7 @@ pub async fn run_t1_probe_cycle_once(
         if let Some(existing) = load_latest_t1_routing_snapshot(db).await {
             return Ok(existing);
         }
-        return Err(String::from("T1 지연 프로브가 이미 실행 중입니다."));
+        return Err(String::from("T1 latency probe is already running."));
     }
     struct Guard;
     impl Drop for Guard {
@@ -650,12 +770,20 @@ pub async fn run_t1_probe_cycle_once(
     }
 
     let now = now_epoch_secs();
-    let snap = compute_t1_routing_snapshot(
+    let prev_dec = load_latest_t1_routing_snapshot(db)
+        .await
+        .and_then(|s| s.profile_selections.get("t1.standard").cloned());
+    let passive_circuits = snapshot_passive_circuits();
+    let snap = compute_t1_routing_snapshot_with_t1_policy(
         true,
         cfg.interval_seconds,
         now,
         &candidates,
         &history,
+        &passive_circuits,
+        prev_dec.as_ref(),
+        &cfg.priority_order,
+        cfg.max_total_p50_ms,
     );
 
     *routing_cache().write().await = Some(snap.clone());
@@ -667,9 +795,33 @@ pub async fn run_t1_probe_cycle_once(
         if let Ok(snap_val) = serde_json::to_value(&snap) {
             let _ = upsert_kv_audited(db, T1_ROUTING_STATE_KEY, &snap_val, "settings.models.t1_routing").await;
         }
+        if !snap.recent_transitions.is_empty() {
+            let mut log: Vec<ModelRoutingTransitionAudit> =
+                read_state_kv_json(db, MODEL_ROUTING_TRANSITIONS_KEY)
+                    .await
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+            log.extend(snap.recent_transitions.iter().cloned());
+            if log.len() > MAX_TRANSITION_HISTORY {
+                let drop_n = log.len() - MAX_TRANSITION_HISTORY;
+                log.drain(0..drop_n);
+            }
+            if let Ok(log_val) = serde_json::to_value(&log) {
+                let _ = upsert_kv_audited(
+                    db,
+                    MODEL_ROUTING_TRANSITIONS_KEY,
+                    &log_val,
+                    "settings.models.routing_transitions",
+                )
+                .await;
+            }
+        }
     }
 
-    if is_narrator_auto_mode(db).await && snap.selection_reason == "latency" {
+    let should_sync_manifest = snap.selection_reason == "latency"
+        || snap.selection_reason.starts_with("policy:")
+        || !snap.profile_selections.is_empty();
+    if is_narrator_auto_mode(db).await && should_sync_manifest {
         sync_auto_selected_narrator_to_manifest(workspace_root, &snap);
     }
 
@@ -711,12 +863,12 @@ pub async fn start_governed_provision_job(
     approved_by: String,
 ) -> Result<ModelProvisionJobRecord, String> {
     if specs.is_empty() {
-        return Err(String::from("생성할 모델 배포 대상이 없습니다."));
+        return Err(String::from("No model deployment targets specified."));
     }
     let approver = approved_by.trim();
     if approver.is_empty() || approver.eq_ignore_ascii_case(EXECUTOR_IDENTITY) {
         return Err(String::from(
-            "승인자(approved_by)는 실행기(fdai-model-provision-executor)와 분리된 유효한 운영자 식별자여야 합니다.",
+            "Approver (approved_by) must be a valid operator identity distinct from the executor (fdai-model-provision-executor).",
         ));
     }
     let job_id = format!("model-prov-{}", now_epoch_secs());
@@ -757,6 +909,7 @@ pub async fn start_governed_provision_job(
         finished_at_epoch_secs: None,
         total_count: specs.len(),
         succeeded_count: 0,
+        skipped_count: 0,
         failed_count: 0,
         items: initial_items,
         summary: format!("{}개 모델 배포 프로비저닝 시작", specs.len()),
@@ -820,8 +973,11 @@ pub async fn start_governed_provision_job(
                 .await
             {
                 Ok(_arm_val) => {
-                    // Independent post-deploy inference verification ("OK" probe)
-                    let probe_sample = if !account.endpoint.is_empty() && !spec.is_partner {
+                    // Independent post-deploy inference verification ("OK" probe) for OpenAI & T1 lightweight models
+                    let probe_eligible = !account.endpoint.is_empty()
+                        && (!spec.is_partner
+                            || (spec.tier == "T1" && !is_deep_reasoning_family(&spec.family)));
+                    let probe_sample = if probe_eligible {
                         let az_cfg = AzureOpenAiConfig {
                             endpoint: account.endpoint.clone(),
                             deployment: spec.deployment_name.clone(),
@@ -901,12 +1057,22 @@ pub async fn start_governed_provision_job(
                     }
                 }
                 Err(err) => {
-                    if let Some(item) = current.items.get_mut(idx) {
-                        item.status = String::from("failed");
-                        item.provisioning_state = Some(String::from("Failed"));
-                        item.message = err;
+                    let (reason_code, is_skip) = classify_arm_provision_error(&err);
+                    if is_skip {
+                        if let Some(item) = current.items.get_mut(idx) {
+                            item.status = String::from("skipped");
+                            item.provisioning_state = Some(reason_code.to_string());
+                            item.message = format!("예외 건너뜀({reason_code}): {err}");
+                        }
+                        current.skipped_count += 1;
+                    } else {
+                        if let Some(item) = current.items.get_mut(idx) {
+                            item.status = String::from("failed");
+                            item.provisioning_state = Some(String::from("Failed"));
+                            item.message = err;
+                        }
+                        current.failed_count += 1;
                     }
-                    current.failed_count += 1;
                 }
             }
             reg_bg.upsert_job(current.clone());
@@ -919,16 +1085,20 @@ pub async fn start_governed_provision_job(
         current.finished_at_epoch_secs = Some(now_epoch_secs());
         current.status = if cancel_flag.load(Ordering::SeqCst) {
             String::from("cancelled")
-        } else if current.failed_count == 0 {
+        } else if current.failed_count == 0 && current.skipped_count == 0 {
             String::from("completed")
+        } else if current.failed_count == 0 && current.succeeded_count > 0 {
+            String::from("completed_with_skips")
         } else if current.succeeded_count > 0 {
             String::from("partial_success")
+        } else if current.failed_count == 0 && current.skipped_count > 0 {
+            String::from("skipped")
         } else {
             String::from("failed")
         };
         current.summary = format!(
-            "완료: 성공 {}건 · 실패 {}건 (전체 {}건)",
-            current.succeeded_count, current.failed_count, current.total_count
+            "완료: 성공 {}건 · 건너뜀 {}건 · 실패 {}건 (전체 {}건)",
+            current.succeeded_count, current.skipped_count, current.failed_count, current.total_count
         );
 
         reg_bg.upsert_job(current.clone());
@@ -952,4 +1122,117 @@ pub async fn start_governed_provision_job(
     });
 
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fdai_http_runtime::model_routing_policy::PassiveCircuitState;
+
+    #[test]
+    fn policy_routing_pins_primary_fails_over_on_429_and_syncs_profile_manifest() {
+        let now = 50_000_u64;
+        let meta = vec![
+            (
+                "fdai-t1-gpt-6-luna".to_string(),
+                "gpt-6-luna".to_string(),
+                "OpenAI".to_string(),
+                "https://ep.openai.azure.com".to_string(),
+                "mini".to_string(),
+            ),
+            (
+                "fdai-t1-gpt-5.6-luna".to_string(),
+                "gpt-5.6-luna".to_string(),
+                "OpenAI".to_string(),
+                "https://ep.openai.azure.com".to_string(),
+                "mini".to_string(),
+            ),
+            (
+                "fdai-t1-gpt-4.1-nano".to_string(),
+                "gpt-4.1-nano".to_string(),
+                "OpenAI".to_string(),
+                "https://ep.openai.azure.com".to_string(),
+                "nano".to_string(),
+            ),
+        ];
+        let mut hist = BTreeMap::new();
+        for (dep, tot, ttft) in [
+            ("fdai-t1-gpt-6-luna", 1420_u64, 1100_u64),
+            ("fdai-t1-gpt-5.6-luna", 1150_u64, 900_u64),
+            ("fdai-t1-gpt-4.1-nano", 940_u64, 750_u64),
+        ] {
+            hist.insert(
+                dep.to_string(),
+                vec![LatencyProbeSample {
+                    timestamp_epoch_secs: now - 10,
+                    ok: true,
+                    total_ms: Some(tot),
+                    ttft_ms: Some(ttft),
+                    status_code: Some(200),
+                    error: None,
+                }],
+            );
+        }
+
+        // Healthy initial cycle: default T1 priority picks gpt-6-luna; custom order overrides to gpt-5.6-luna.
+        let snap1 = compute_t1_routing_snapshot_with_t1_policy(
+            true,
+            300,
+            now,
+            &meta,
+            &hist,
+            &BTreeMap::new(),
+            None,
+            &[],
+            2500,
+        );
+        assert_eq!(snap1.selected_deployment.as_deref(), Some("fdai-t1-gpt-6-luna"));
+        assert_eq!(snap1.candidates.first().and_then(|c| c.priority_rank), Some(1));
+
+        // Passive 429 trips gpt-6-luna -> immediate failover to gpt-5.6-luna with transition audit.
+        let mut passive = BTreeMap::new();
+        passive.insert(
+            "fdai-t1-gpt-6-luna".to_string(),
+            PassiveCircuitState {
+                circuit_open_until_epoch: now + 120,
+                last_status_code: Some(429),
+                consecutive_failures: 1,
+                consecutive_successes: 0,
+                last_updated_epoch: now,
+                recent_total_ms: vec![],
+            },
+        );
+        let prev_dec = snap1.profile_selections.get("t1.standard");
+        let snap2 = compute_t1_routing_snapshot_with_t1_policy(
+            true,
+            300,
+            now + 5,
+            &meta,
+            &hist,
+            &passive,
+            prev_dec,
+            &[],
+            2500,
+        );
+        assert_eq!(snap2.selected_deployment.as_deref(), Some("fdai-t1-gpt-5.6-luna"));
+        assert_eq!(snap2.selection_reason, "policy:http_429");
+        assert!(snap2
+            .recent_transitions
+            .iter()
+            .any(|t| t.profile == "t1.standard" && t.reason == "http_429"));
+
+        // Verify manifest sync persists narrator_auto_selected atomically.
+        let tmp_dir = std::env::temp_dir().join(format!("fdai-routing-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let manifest = tmp_dir.join("resolved-models-local.json");
+        let _ = std::fs::write(&manifest, "{}");
+        sync_auto_selected_narrator_to_manifest(&tmp_dir, &snap2);
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+        assert_eq!(
+            written.pointer("/narrator_auto_selected/deployment").and_then(Value::as_str),
+            Some("fdai-t1-gpt-5.6-luna")
+        );
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
 }

@@ -9,6 +9,9 @@ members = [
     "crates/analyzer-image",
     "crates/analyzer-cli",
 ]
+default-members = [
+    "crates/analyzer-cli",
+]
 
 [workspace.package]
 version = "0.1.0"

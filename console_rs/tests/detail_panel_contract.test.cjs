@@ -8,7 +8,14 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+const read = (rel) => {
+  const raw = fs.readFileSync(path.join(ROOT, rel), "utf8");
+  const baseDir = rel.startsWith("templates/") ? "templates" : "assets";
+  return raw.replace(/\/\*\s*@include:\s*([^\s*]+)\s*\*\//g, (_m, inc) => {
+    const target = path.join(ROOT, baseDir, inc);
+    return fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
+  });
+};
 const SHELL = read("assets/js/fdai-console-shell.js");
 const SHARED_CSS = read("assets/css/fdai-console-shared.css");
 const OV_HTML = read("templates/overview.html");
@@ -649,4 +656,33 @@ test("sidebar and next-action touch targets, focus ring and type roles", () => {
   const sizes = Array.from(zone.matchAll(/font-size:\s*([0-9.]+)px/g), (m) => Number(m[1]));
   assert.ok(sizes.length > 0 && sizes.every((n) => n >= 12), "nothing below 12px");
   assert.match(zone, /@media \(prefers-reduced-motion: reduce\) \{[^}]*animation: none !important;\s*transition: none !important;/);
+});
+
+test("overview resources URL helpers produce Azure Portal-style slash paths without %2F", () => {
+  const kitSrc = between(SHELL, "// <fdai-resource-url-kit>", "// </fdai-resource-url-kit>");
+  const kit = vm.runInNewContext(
+    `${kitSrc}\n;({ OVERVIEW_RESOURCES_PREFIX, isCleanResourceItemId, encodeCleanResourcePath, extractCleanResourceItemFromPath })`,
+    {},
+  );
+  const sampleId =
+    "scope-ddcc51d93c16973d/resource-group/rg-fdai-sre-lab-wus3/providers/microsoft.containerservice/managedclusters/aks-store-demo";
+
+  assert.equal(kit.isCleanResourceItemId(sampleId), true);
+  assert.equal(kit.isCleanResourceItemId("/subscriptions/635f8861/resourceGroups/rg-demo"), true);
+  assert.equal(kit.isCleanResourceItemId("aks-01"), false, "flat IDs without slashes keep query param");
+  assert.equal(kit.isCleanResourceItemId("scope-1/../etc/passwd"), false, "traversal rejected");
+  assert.equal(kit.isCleanResourceItemId("scope-1//empty"), false, "empty segment rejected");
+  assert.equal(kit.isCleanResourceItemId("scope-1/bad?q=1"), false, "query smuggling rejected");
+
+  const cleanPath = kit.encodeCleanResourcePath(sampleId);
+  assert.equal(cleanPath, `/overview/resources/resource/${sampleId}`);
+  assert.ok(!cleanPath.includes("%2F") && !cleanPath.includes("%2f"), "slashes stay literal");
+  assert.equal(kit.extractCleanResourceItemFromPath(cleanPath), sampleId, "round-trips cleanly");
+  assert.equal(kit.extractCleanResourceItemFromPath(`/overview/dashboard-v2/resource/${sampleId}`), sampleId, "legacy path decodes");
+  assert.equal(kit.extractCleanResourceItemFromPath(`/resource/${sampleId}`), sampleId, "short alias decodes");
+
+  const withSpace = "scope-1/resource-group/rg demo/aks 01";
+  const encodedSpace = kit.encodeCleanResourcePath(withSpace);
+  assert.equal(encodedSpace, "/overview/resources/resource/scope-1/resource-group/rg%20demo/aks%2001");
+  assert.equal(kit.extractCleanResourceItemFromPath(encodedSpace), withSpace);
 });

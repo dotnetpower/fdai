@@ -608,13 +608,16 @@
       activityMeasured: false,
       heatmapMeasured: false,
       liveHeatmap: null,
-      liveHeatmapTz: null
+      liveHeatmapTz: null,
+      selectedLogRow: null
     };
 
     function renderPayloadInspector(step, traj) {
       const inspEl = document.getElementById("actPayloadInspector");
       if (!inspEl) return;
+      const logRow = actState.selectedLogRow;
       if (!step || !traj) {
+        inspEl.removeAttribute("data-inspected-item");
         const msg = isLiveModeNow() && !actState.activityMeasured
           ? "수집된 에이전트 작업 이력 데이터가 없습니다 (미측정)."
           : "스윔레인에서 단계를 선택하면 처리 요약과 기술 상세를 표시합니다.";
@@ -624,32 +627,59 @@
         return;
       }
 
-      const stepItemId = `${traj.id}::${step.id}`;
-      const actionKo = step.actionLabel || H.action(step.topic);
-      const targetKo = step.targetLabel || "특정 리소스 미지정";
+      const activeLogRow = (logRow && logRow.corrId === traj.id && logRow.id === step.id) ? logRow : null;
+      const stepItemId = activeLogRow
+        ? `log-${activeLogRow.rowIndex}::${traj.id}::${step.id}`
+        : `${traj.id}::${step.id}`;
+      inspEl.setAttribute("data-inspected-item", stepItemId);
+      const actionKo = (activeLogRow && activeLogRow.headline) || step.actionLabel || H.action(step.topic);
+      const targetKo = (activeLogRow && activeLogRow.target) || step.targetLabel || "특정 리소스 미지정";
       const modeKo = step.modeShortLabel || H.modeShort(step.dur);
       const ruleKo = step.ruleLabel || "기록 없음";
       const remedKo = step.remediationLabel || actionKo;
       const sevKo = step.severityLabel || "미기록";
-      const summarySentence = step.humanSummary || step.summary || `${step.agent}에서 '${actionKo}' 작업을 처리했습니다.`;
+      const summarySentence = (activeLogRow && activeLogRow.summary) || step.humanSummary || step.summary || `${step.agent}에서 '${actionKo}' 작업을 처리했습니다.`;
+      const effSeq = activeLogRow && activeLogRow.seq != null ? activeLogRow.seq : step.seq;
+      const effTime = (activeLogRow && activeLogRow.time) || step.time;
+      const fullRefText = effSeq != null ? `${traj.id} · #${effSeq}` : `${traj.id} · ${step.id}`;
+      const refBadge = createEl("span", {
+        className: "insp-kv-wrap",
+        attrs: { "data-ut-tip": fullRefText },
+        text: fullRefText
+      });
+      const headTitle = activeLogRow
+        ? `실시간 로그 #${activeLogRow.rowIndex} · ${step.agent} · ${step.result}`
+        : `${step.agent} · ${step.result}`;
+      const kvRows = activeLogRow
+        ? [
+            ["선택 로그 행", `#${activeLogRow.rowIndex}${effSeq != null ? ` (시퀀스 #${effSeq})` : ""}`],
+            ["이벤트 제목", actionKo],
+            ["상관 작업 ID", refBadge],
+            ["대상 리소스", targetKo],
+            ["발동 규칙", ruleKo],
+            ["실행 모드", modeKo],
+            ["발생 시각", effTime]
+          ]
+        : [
+            ["상관 작업 ID", refBadge],
+            ["대상 리소스", targetKo],
+            ["발동 규칙", ruleKo],
+            ["수행 · 제안 조치", remedKo],
+            ["실제 심각도", sevKo],
+            ["실행 모드", modeKo],
+            ["발생 시각", effTime]
+          ];
 
       const cardHead = createEl("div", { className: "insp-card" },
         createEl("div", { className: "ag-insp-head" },
           createEl("span", { className: "ag-avatar" }, createIconEl(step.agent)),
           createEl("div", null,
-            createEl("h4", { text: `${step.agent} · ${step.result}` }),
-            createEl("p", { text: `${step.headline || actionKo} · ${step.time}` })
+            createEl("h4", { text: headTitle }),
+            createEl("p", { text: `${step.headline || actionKo} · ${effTime}` })
           )
         ),
         createSummaryCallout(summarySentence),
-        createKvGridEl([
-          ["대상 리소스", targetKo],
-          ["발동 규칙", ruleKo],
-          ["수행 · 제안 조치", remedKo],
-          ["실제 심각도", sevKo],
-          ["실행 모드", modeKo],
-          ["발생 시각", step.time]
-        ])
+        createKvGridEl(kvRows)
       );
 
       const techRows = [
@@ -666,7 +696,7 @@
       if (step.elapsedLabel) techRows.push(["상대 경과", step.elapsedLabel]);
 
       const copyHashBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm", id: "actCopyHashBtn", text: "감사 해시 복사",
+        type: "button", className: "cs-btn cs-btn-sm", id: "actCopyHashBtn", attrs: { "data-action-surface": "copy" }, text: "감사 해시 복사",
         onClick: (ev) => copyText(step.hash, "감사 해시", ev.currentTarget)
       });
       const techDetails = createTechDetailsEl(techRows, [
@@ -679,38 +709,38 @@
 
       const agentProfileLink = createEl("a", {
         className: "insp-action-item",
+        attrs: { "data-action-surface": "navigate" },
         href: Sel.buildUrl("agents", safeAgentSlug(step.agent))
       },
-        createEl("span", { text: `${step.agent} 에이전트 현황 보기` }),
-        createEl("span", { text: "→" })
+        createEl("span", { text: `${step.agent} 에이전트 현황 보기` })
       );
       const traceLink = createEl("a", {
         className: "insp-action-item",
+        attrs: { "data-action-surface": "navigate" },
         href: Sel.buildUrl("trace", traj.id)
       },
-        createEl("span", { text: "분산 추적(Trace)에서 열기" }),
-        createEl("span", { text: "→" })
+        createEl("span", { text: "분산 추적(Trace)에서 열기" })
       );
       const auditLink = createEl("a", {
         className: "insp-action-item",
+        attrs: { "data-action-surface": "navigate" },
         href: Sel.buildUrl("audit", step.seq != null ? String(step.seq) : step.id)
       },
-        createEl("span", { text: "운영 이력(Audit)에서 열기" }),
-        createEl("span", { text: "→" })
+        createEl("span", { text: "운영 이력(Audit)에서 열기" })
       );
       const hilLink = (step.agent === "Var" || String(step.topic || "").includes("hil") || String(step.topic || "").includes("approval"))
         ? createEl("a", {
             className: "insp-action-item",
+            attrs: { "data-action-surface": "navigate" },
             href: Sel.buildUrl("hil-queue", traj.id)
           },
-            createEl("span", { text: "승인 요청 대기열에서 보기" }),
-            createEl("span", { text: "→" })
+            createEl("span", { text: "승인 요청 대기열에서 보기" })
           )
         : null;
       const actionRow = createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
         createCopyLinkBtn("agent-activity", stepItemId, "작업 단계 고유 링크"),
         createEl("button", {
-          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", id: "actAskStepBtn", text: "근거 질문하기",
+          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", id: "actAskStepBtn", attrs: { "data-action-surface": "chat" }, text: "근거 질문하기",
           onClick: () => askInChat(`${step.agent} 에이전트의 '${actionKo}'(${step.targetLabel || step.target || "대상 미지정"}) 판단 근거와 다음 안전 절차를 설명해 줘.`)
         })
       );

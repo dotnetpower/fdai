@@ -24,11 +24,11 @@
                       <option value="all">전체 모델 · 구간</option>
                     </select>
                     <input type="search" class="cs-input sl-fc-search" id="slForecastMetricsSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="지표 · 모델 검색..." aria-label="학습 지표 모델 및 구간 검색">
-                    <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slForecastFilterResetBtn" hidden>필터 초기화</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsColPickerBtn" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsCsvBtn">CSV 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsJsonlBtn">JSONL 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastChecklistBtn">드리프트 점검 등록</button>
+                    <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slForecastFilterResetBtn" data-action-surface="none" hidden>필터 초기화</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsCsvBtn" data-action-surface="download">CSV 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsJsonlBtn" data-action-surface="download">JSONL 내보내기</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastChecklistBtn" data-action-surface="none">드리프트 점검 등록</button>
                   </div>
                   <div class="toolbar-inline">
                     <span class="cell-mono cell-muted ag-meta-chip" id="slForecastLatencyChip">처리 지연: 미측정</span>
@@ -93,6 +93,7 @@
                   <div class="drawer-kv-cell"><dt id="slDebtLabel3">초기 상태 한정</dt><dd id="slDebtOutbox">미측정</dd></div>
                   <div class="drawer-kv-cell"><dt id="slDebtLabel5">벤치마크 검증</dt><dd id="slDebtLead">미측정</dd></div>
                 </dl>
+                <div class="insp-kv insp-kv-wrap"><span>권장 조치</span><strong id="slForecastRecommendation">구간을 선택하면 보정·수집 권장 조치를 표시합니다.</strong></div>
                 <details class="drawer-tech-details">
                   <summary><span>기술 상세 (저장소 · 부채 · 원본 키)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
                   <div class="drawer-tech-list" hidden>
@@ -103,9 +104,10 @@
                   </div>
                 </details>
                 <div class="sl-insp-actions">
-                  <button type="button" class="cs-btn cs-btn-sm" id="slForecastCopyLinkBtn">고유 링크 복사</button>
-                  <a class="cs-btn cs-btn-sm" id="slForecastOntLink" href="/governance/ontology">온톨로지 보기 →</a>
-                  <a class="cs-btn cs-btn-sm cs-btn-accent" id="slForecastLiveLink" href="/operations/live">실시간 관측 보기 →</a>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slForecastAskChatBtn" data-action-surface="chat">이 항목 채팅으로 질문</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slForecastCopyLinkBtn" data-action-surface="copy">고유 링크 복사</button>
+                  <a class="cs-btn cs-btn-sm" id="slForecastOntLink" href="/governance/ontology" data-action-surface="navigate">온톨로지 보기 →</a>
+                  <a class="cs-btn cs-btn-sm cs-btn-accent" id="slForecastLiveLink" href="/operations/live" data-action-surface="navigate">실시간 관측 보기 →</a>
                 </div>
               </aside>
             </section>

@@ -71,9 +71,9 @@ function TrustedReleasesPage() {
             <div class="table-scroll"><table class="t">
               <caption>{tr(locale, `Image digests for ${release.release_id}`, `${release.release_id} 이미지 다이제스트`)}</caption>
               <thead><tr>
-                <th>{tr(locale, "Section", "영역")}</th>
-                <th>{tr(locale, "Component", "컴포넌트")}</th>
-                <th>{tr(locale, "Image digest", "이미지 다이제스트")}</th>
+                <th scope="col">{tr(locale, "Section", "영역")}</th>
+                <th scope="col">{tr(locale, "Component", "컴포넌트")}</th>
+                <th scope="col">{tr(locale, "Image digest", "이미지 다이제스트")}</th>
               </tr></thead>
               <tbody>{release.images.map(image => <tr key={`${image.section}/${image.component}`}>
                 <td>{image.section}</td><td>{image.component}</td>
@@ -121,16 +121,16 @@ export function ConfigurationsPage() {
         : <div class="table-scroll"><table class="t">
           <caption>{tr(locale, "Stored configuration revision metadata", "저장된 구성 개정 메타데이터")}</caption>
           <thead><tr>
-            <th>{tr(locale, "Digest", "다이제스트")}</th>
-            <th>{tr(locale, "Stored at", "저장 시각")}</th>
-            <th>{tr(locale, "Schema keys", "스키마 키 수")}</th>
-            <th>{tr(locale, "Override blocks", "재정의 블록 수")}</th>
-            <th>{tr(locale, "Referenced by", "참조 설치 환경")}</th>
-            <th>{tr(locale, "Package signature", "패키지 서명")}</th>
+            <th scope="col">{tr(locale, "Digest", "다이제스트")}</th>
+            <th scope="col">{tr(locale, "Stored at", "저장 시각")}</th>
+            <th scope="col">{tr(locale, "Schema keys", "스키마 키 수")}</th>
+            <th scope="col">{tr(locale, "Override blocks", "재정의 블록 수")}</th>
+            <th scope="col">{tr(locale, "Referenced by", "참조 설치 환경")}</th>
+            <th scope="col">{tr(locale, "Package signature", "패키지 서명")}</th>
           </tr></thead>
           <tbody>{configurations.map(configuration => <tr key={configuration.digest}>
             <td class="mono inventory-value">{configuration.digest}</td>
-            <td>{formatTimestamp(configuration.imported_at, undefined, locale)}</td>
+            <td class="nowrap">{formatTimestamp(configuration.imported_at, undefined, locale)}</td>
             <td>{configuration.schema_key_count}</td><td>{configuration.override_count}</td>
             <td>{configuration.installation_ids.length === 0 ? tr(locale, "No current references", "현재 참조 없음")
               : <ul>{configuration.installation_ids.map(id => <li key={id}>

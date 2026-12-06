@@ -30,7 +30,8 @@ make hooks-install               # enable the shared tracked git hooks (core.hoo
 `cargo run --offline -p fdai-xtask -- pre-commit` to enforce Zero-Python, Hexagonal Core, SQL
 migration, and hygiene gates before each commit.
 
-Use a task branch or isolated worktree for each active outcome. The tracked
+Work directly on `main` by default without forcibly creating a Git worktree or
+task branch unless explicitly requested (for example, an isolated pull request). The tracked
 `pre-push` hook checks the negotiated remote base, merge-conflict markers,
 framework-surface integrity, and Pure-Rust workspace gates against
 the committed content. Do not bypass hooks; correct the owning failure instead.

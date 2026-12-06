@@ -1,3 +1,29 @@
+      function syncDrawerAskChatPrompt(triggerEl, panelId, itemId, detailSummary) {
+        const askBtn = document.getElementById("fdaiDrawerAskChat");
+        if (!askBtn) return;
+        const panelEl = triggerEl ? triggerEl.closest(".panel-view[data-panel-id]") : null;
+        const panelTitle = panelEl?.getAttribute("data-panel-title") || panelId || "전체 현황";
+        const title = (triggerEl?.getAttribute("data-drawer-title") || document.getElementById("fdaiDrawerTitle")?.textContent || "선택 항목").trim();
+        const meta = (triggerEl?.getAttribute("data-drawer-meta") || document.getElementById("fdaiDrawerMeta")?.textContent || "").trim();
+        const scopeLabel = resState.sub && resState.sub !== "all"
+          ? `구독 ${ovHumanize.shortSub(resState.sub)}`
+          : "전체 구독";
+        const modeLabel = isLiveModeActive() ? "실시간 기록" : "모의 표본";
+        const rawFacts = (triggerEl?.getAttribute("data-drawer-facts") || "").trim();
+        const factSnippet = detailSummary
+          ? detailSummary.trim()
+          : rawFacts
+              .split(";")
+              .map((pair) => pair.trim())
+              .filter(Boolean)
+              .slice(0, 4)
+              .map((pair) => pair.replace("|", ": "))
+              .join(" · ");
+        const hint = factSnippet ? ` [핵심 근거: ${factSnippet}]` : "";
+        const idTag = itemId ? ` (ID: ${itemId})` : "";
+        askBtn.dataset.askPrompt = `[전체 현황 · ${panelTitle} · ${scopeLabel} · ${modeLabel}] '${title}'${idTag}${meta ? ` (${meta})` : ""}${hint} 항목의 실측 원장 근거, 영향 범위, 우선 점검할 다음 조치를 요약해 줘.`;
+      }
+
       async function enhanceDashboardDrawer(triggerEl) {
         if (!triggerEl) return;
         lastDrawerTriggerEl = triggerEl;
@@ -15,7 +41,8 @@
         const signal = drawerRichAbort ? drawerRichAbort.signal : undefined;
 
         const itemId = (triggerEl.getAttribute("data-drawer-item-id") || "").trim();
-        if (itemId && (panelId === "dashboard" || panelId === "dashboard-v2")
+        syncDrawerAskChatPrompt(triggerEl, panelId, itemId, "");
+        if (itemId && (panelId === "dashboard" || panelId === "resources")
           && window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
           window.FdaiUrlState.set({ item: itemId }, { push: false });
         }
@@ -42,12 +69,12 @@
           /* The fixed safeguard pills repeated on every item; one quiet boundary line replaces them. */
           const toneNote = tone === "sec" ? " · 보안 우선 검토" : tone === "sre" ? " · 안정성 주의" : "";
           rich.appendChild(drBoundaryNote(
-            `조회 전용 · 미측정 값은 0으로 대체하지 않습니다${itemId ? " · 고유 URL(?item=)로 복원됩니다" : ""}${toneNote}`
+            `조회 전용 · 미측정 값은 0으로 대체하지 않습니다${itemId ? " · 공유 링크로 현재 항목을 바로 복원할 수 있습니다" : ""}${toneNote}`
           ));
 
           const journeyActs = [];
           /* The trigger's own link (rawHref) is the footer jump; drActionsSection promotes it to the primary action. */
-          if (panelId === "dashboard-v2" && itemId) {
+          if (panelId === "resources" && itemId) {
             journeyActs.push({ label: "온톨로지 관계도에서 의존성 확인", href: ovBuildItemUrl("ontology", itemId) });
             journeyActs.push({ label: "감사 기록에서 리소스 이력 조회", href: ovBuildItemUrl("audit", itemId) });
           } else if (panelId === "operating-outcomes") {
@@ -144,6 +171,27 @@
         }
 
         if (!isLive) {
+          if (itemId && itemId.startsWith("kpi:")) {
+            const rawFacts = (triggerEl.getAttribute("data-drawer-facts") || "")
+              .split(";")
+              .map((p) => p.split("|").map((s) => s.trim()))
+              .filter((p) => p.length >= 2 && p[0]);
+            const sSample = drSection("핵심 관측 지표 (모의 표본)", "Sample");
+            if (rawFacts.length) {
+              sSample.appendChild(drStatGrid(rawFacts.slice(0, 4)));
+            }
+            rich.appendChild(sSample);
+            rich.appendChild(drBoundaryNote("모의 시연 표본 기준 요약입니다. 실시간 운영 원장을 확인하려면 상단에서 Live 모드로 전환하세요."));
+            const sampleActs = itemId === "kpi:resources"
+              ? [{ label: "리소스 현황에서 6축 상태 확인", href: "/overview/resources" }, { label: "환경 · 수집기 연동 점검", href: "/settings/environment" }]
+              : itemId === "kpi:risks"
+                ? [{ label: "장애 대응 화면에서 인시던트 확인", href: "/operations/incidents" }, { label: "코드 보안 취약점 점검", href: "/operations/code-security" }]
+                : itemId === "kpi:human"
+                  ? [{ label: "승인 대기열에서 변경 요청 검토", href: "/operations/hil-queue" }, { label: "자동화 승격 심사 확인", href: "/governance/promotion-gates" }]
+                  : [{ label: "6대 결정론적 안전 가드 확인", href: "/overview/control-assurance" }, { label: "운영 이력 원장 확인", href: "/evidence/audit" }];
+            rich.appendChild(drActionsSection(sampleActs));
+            mountRichDrawerSlot(rich, false);
+          }
           return;
         }
         if (!liveDashData) {
@@ -174,19 +222,50 @@
         // A-1: Observed Azure Resources KPI
         if (itemId === "kpi:resources") {
           const cov = typeof d.coverage_pct === "number" ? d.coverage_pct : 0;
+          const failedCnt = Number(d.failed_resources || 0);
+          const stoppedCnt = Number(d.stopped_resources || 0);
+          const unobsCnt = Number(d.unobserved_resources || 0);
+          const failedSamples = Array.isArray(d.failed_resource_samples) ? d.failed_resource_samples : [];
+          syncDrawerAskChatPrompt(
+            triggerEl,
+            panelId,
+            itemId,
+            `관측 커버리지 ${cov.toFixed(1)}% · 전체 온톨로지 ${fmtNum(d.observed_resources)}개 · Azure 실리소스 ${fmtNum(d.azure_resources)}개 · 실패 ${fmtNum(failedCnt)}건 · 중지 ${fmtNum(stoppedCnt)}건 · 미수집 ${fmtNum(unobsCnt)}건`
+          );
           const unobsPct = Math.max(0, 100 - cov);
           const sCov = drSection("관측 커버리지 분포", `${cov.toFixed(1)}%`);
           sCov.appendChild(drBar([
-            { pct: cov, color: "var(--sig-live)", label: `정상 관측 ${cov.toFixed(1)}%` },
+            { pct: cov, color: "var(--sig-live)", label: `수집 완료 ${cov.toFixed(1)}%` },
             { pct: unobsPct, color: "var(--sig-auto)", label: `상태 미수집 ${unobsPct.toFixed(1)}%` },
           ]));
           sCov.appendChild(drStatGrid([
             ["전체 온톨로지", `${fmtNum(d.observed_resources)}개`],
             ["Azure 실리소스", `${fmtNum(d.azure_resources)}개`],
             ["온톨로지 관계 링크", `${fmtNum(d.ontology_links_total)}개`],
-            ["상태 미수집 · 실패", `미수집 ${fmtNum(d.unobserved_resources)} · 실패 ${fmtNum(d.failed_resources)}`],
+            ["실패 · 중지 · 미수집", `실패 ${fmtNum(failedCnt)}건 · 중지 ${fmtNum(stoppedCnt)}건 · 미수집 ${fmtNum(unobsCnt)}건`],
           ]));
           rich.appendChild(sCov);
+
+          if (failedCnt > 0 || failedSamples.length > 0) {
+            const sFail = drSection("프로비저닝 실패 리소스 (실측)", `${fmtNum(failedCnt || failedSamples.length)}건`);
+            const fList = createEl("div", "ov-dr-list");
+            failedSamples.slice(0, 6).forEach((fr) => {
+              const rgSuffix = fr.resource_group ? ` (${fr.resource_group})` : "";
+              fList.appendChild(drItemLink({
+                icon: "/azure-icons/monitor.svg",
+                title: `${fr.name || fr.id}${rgSuffix}`,
+                sub: `${ovHumanize.resourceType(fr.resource_type || "")} · 상태: ${fr.provisioning_state || "failed"}`,
+                badge: "실패",
+                tone: "sre",
+                href: ovBuildItemUrl("resources", fr.id || "", { status: "failed" }),
+              }));
+            });
+            if (!failedSamples.length) {
+              fList.appendChild(createEl("div", "ov-dr-loading", `실패 상태 리소스 ${fmtNum(failedCnt)}건이 감지되었습니다.`));
+            }
+            sFail.appendChild(fList);
+            rich.appendChild(sFail);
+          }
 
           if (scopes.length) {
             const sTop = drSection("리소스 밀집 상위 그룹", `상위 ${Math.min(4, scopes.length)}개`);
@@ -200,53 +279,73 @@
                 sub: `Azure 리소스 중 ${share}% 차지 · 클릭 시 리소스 맵 필터`,
                 badge: `${fmtNum(sc.count)}개`,
                 tone: "live",
-                href: ovBuildItemUrl("dashboard-v2", "", { sub: sc.id }),
+                href: ovBuildItemUrl("resources", "", { sub: sc.id }),
               }));
             });
             sTop.appendChild(list);
             rich.appendChild(sTop);
           }
 
-          const sUnobs = drSection("상태 미수집 우선 복구 대상 (Top 3)", "실측 조회");
+          const sUnobs = drSection("상태 미수집 우선 복구 대상 (Top 3)", unobsCnt > 0 ? "실측 조회" : "0건");
           const unobsList = createEl("div", "ov-dr-list");
-          unobsList.appendChild(drLoading("상태 미수집 리소스 상위 항목을 불러오는 중"));
+          if (unobsCnt > 0) {
+            unobsList.appendChild(drLoading("상태 미수집 리소스 상위 항목을 불러오는 중"));
+          } else {
+            unobsList.appendChild(createEl("div", "ov-dr-loading", "현재 상태 미수집 리소스가 없습니다 (Azure 리소스 속성 100% 수집 완료)."));
+          }
           sUnobs.appendChild(unobsList);
           rich.appendChild(sUnobs);
 
-          rich.appendChild(drActionsSection([
-            { label: `상태 미수집 ${fmtNum(d.unobserved_resources)}개 리소스만 필터링해 원인 확인`, href: "/overview/dashboard-v2?status=uncollected" },
-            { label: "진단 로그 · 수집기 연동 상태 점검", href: "/settings/environment" },
-          ]));
+          const resActs = [];
+          if (failedCnt > 0) {
+            resActs.push({ label: `실패 ${fmtNum(failedCnt)}건 바로 보기`, href: "/overview/resources?status=failed" });
+          }
+          if (stoppedCnt > 0) {
+            resActs.push({ label: `중지 · 비활성 ${fmtNum(stoppedCnt)}건 보기`, href: "/overview/resources?status=stopped" });
+          }
+          if (unobsCnt > 0) {
+            resActs.push({ label: `상태 미수집 ${fmtNum(unobsCnt)}개 리소스만 필터링해 원인 확인`, href: "/overview/resources?status=uncollected" });
+          }
+          resActs.push({ label: "진단 로그 · 수집기 연동 상태 점검", href: "/settings/environment" });
+          rich.appendChild(drActionsSection(resActs));
           mountRichDrawerSlot(rich, false);
 
-          const unobsData = await fetchDrawerLazyJson("/api/v4/overview/resources?status=uncollected&limit=3", signal);
-          if (reqId !== drawerRichReqSeq) return;
-          const unobsItems = unobsData && (
-            Array.isArray(unobsData.items) && unobsData.items.length
-              ? unobsData.items
-              : (Array.isArray(unobsData.resources) ? unobsData.resources : [])
-          );
-          if (Array.isArray(unobsItems) && unobsItems.length) {
-            const frag = document.createDocumentFragment();
-            unobsItems.slice(0, 3).forEach((r) => {
-              frag.appendChild(drItemLink({
-                icon: r.icon || "/azure-icons/monitor.svg",
-                title: r.name || r.id,
-                sub: `${ovHumanize.resourceType(r.resource_type || r.type)} · ${r.rg || r.resource_group || r.sub || "스코프 미지정"}`,
-                badge: "상태 미수집",
-                tone: "neutral",
-                href: ovBuildItemUrl("dashboard-v2", r.id, { status: "uncollected" }),
-              }));
-            });
-            unobsList.replaceChildren(frag);
-          } else {
-            unobsList.replaceChildren(createEl("div", "ov-dr-loading", "현재 상태 미수집 리소스가 없거나 조회할 수 없습니다."));
+          if (unobsCnt > 0) {
+            const unobsData = await fetchDrawerLazyJson("/api/v4/overview/resources?status=uncollected&limit=3", signal);
+            if (reqId !== drawerRichReqSeq) return;
+            const unobsItems = unobsData && (
+              Array.isArray(unobsData.items) && unobsData.items.length
+                ? unobsData.items
+                : (Array.isArray(unobsData.resources) ? unobsData.resources : [])
+            );
+            if (Array.isArray(unobsItems) && unobsItems.length) {
+              const frag = document.createDocumentFragment();
+              unobsItems.slice(0, 3).forEach((r) => {
+                frag.appendChild(drItemLink({
+                  icon: r.icon || "/azure-icons/monitor.svg",
+                  title: r.name || r.id,
+                  sub: `${ovHumanize.resourceType(r.resource_type || r.type)} · ${r.rg || r.resource_group || r.sub || "스코프 미지정"}`,
+                  badge: "상태 미수집",
+                  tone: "neutral",
+                  href: ovBuildItemUrl("resources", r.id, { status: "uncollected" }),
+                }));
+              });
+              unobsList.replaceChildren(frag);
+            } else {
+              unobsList.replaceChildren(createEl("div", "ov-dr-loading", "현재 상태 미수집 리소스가 없거나 조회할 수 없습니다."));
+            }
           }
           return;
         }
 
         // A-2: Detected Risks KPI
         if (itemId === "kpi:risks") {
+          syncDrawerAskChatPrompt(
+            triggerEl,
+            panelId,
+            itemId,
+            `진행 인시던트 ${fmtNum(sig.active_incidents)}건(누적 ${fmtNum(sig.total_incidents)}건) · 코드 보안 이슈 ${fmtNum(sig.code_security_issues)}건 · 분석기 감지 ${fmtNum(analyzerEff)}건 · 정책 위반 ${fmtNum(posture.policy_escape_count)}건`
+          );
           const sStat = drSection("리스크 유형별 현황", "실측 통합");
           sStat.appendChild(drStatGrid([
             ["진행 중 인시던트", `${fmtNum(sig.active_incidents)}건 (누적 ${fmtNum(sig.total_incidents)}건)`],
@@ -328,6 +427,12 @@
         // A-3 & C-1: Human Approval Needed KPI / Signal Chip
         if (itemId === "kpi:human" || itemId === "signal:hil") {
           const autoN = Number(byOut.auto || 0);
+          syncDrawerAskChatPrompt(
+            triggerEl,
+            panelId,
+            itemId,
+            `승인 대기 ${fmtNum(hilPendingEff)}건 · 누적 요청 ${fmtNum(sig.hil_requested_total)}건 · 시간 만료 ${fmtNum(sig.hil_timeout_total)}건 · 자동 준수 ${autoN.toLocaleString()}건`
+          );
           const apprN = Number(byOut.approval || 0);
           const defN = Number(byOut.deferred || 0);
           const sumN = Math.max(1, autoN + apprN + defN);
@@ -409,6 +514,13 @@
         // A-4: Governance Maintenance KPI
         if (itemId === "kpi:governance") {
           const shPct = typeof posture.shadow_share === "number" ? posture.shadow_share * 100 : 100;
+          const enPctPrompt = typeof posture.enforce_share === "number" ? posture.enforce_share * 100 : 0;
+          syncDrawerAskChatPrompt(
+            triggerEl,
+            panelId,
+            itemId,
+            `관찰 ${shPct.toFixed(1)}% · 실행 ${enPctPrompt.toFixed(1)}% · 정책 위반 ${fmtNum(posture.policy_escape_count)}건 · 활성 규칙 ${fmtNum(d.active_rules_count)}개 · 감사 기록 ${fmtNum(posture.event_count)}건`
+          );
           const enPct = typeof posture.enforce_share === "number" ? posture.enforce_share * 100 : 0;
           const t0Cnt = typeof byTier.T0 === "number" ? byTier.T0 : (typeof byTier.t0 === "number" ? byTier.t0 : 0);
           const t1Cnt = typeof byTier.T1 === "number" ? byTier.T1 : (typeof byTier.t1 === "number" ? byTier.t1 : 0);
@@ -553,7 +665,7 @@
               acts.push({ label: "승인 대기열에서 변경 diff 확인 후 승인 · 반려", href: ovBuildItemUrl("hil-queue", pt.approval_id) });
             }
             if (pt.resource_name) {
-              acts.push({ label: `${pt.resource_name} 6축 리소스 상태 확인`, href: ovBuildItemUrl("dashboard-v2", pt.resource_name) });
+              acts.push({ label: `${pt.resource_name} 6축 리소스 상태 확인`, href: ovBuildItemUrl("resources", pt.resource_name) });
             }
             if (pt.correlation_id) {
               acts.push({ label: "같은 추적 흐름(Trace)에서 전후 판단 과정 보기", href: ovBuildItemUrl("trace", pt.correlation_id) });
@@ -612,7 +724,7 @@
           rich.appendChild(sFind);
 
           rich.appendChild(drActionsSection([
-            { label: `${matchedObs.target || "리소스"} 6축 기록 상태 확인`, href: ovBuildItemUrl("dashboard-v2", matchedObs.target || itemId) },
+            { label: `${matchedObs.target || "리소스"} 6축 기록 상태 확인`, href: ovBuildItemUrl("resources", matchedObs.target || itemId) },
             { label: "온톨로지 관계도에서 영향 받는 워크로드 보기", href: ovBuildItemUrl("ontology", matchedObs.id || itemId) },
             { label: "운영 이력에서 분석기 감지 영수증 확인", href: ovBuildItemUrl("audit", matchedObs.id || itemId) },
           ]));
@@ -640,10 +752,10 @@
         if (!aside) return;
         const curItem = ovGetSelectedItem();
         if (curItem && typeof markOverviewDeepLinkDismissed === "function") {
-          markOverviewDeepLinkDismissed("dashboard-v2", curItem);
+          markOverviewDeepLinkDismissed("resources", curItem);
         }
         window.requestAnimationFrame(() => {
-          if (!aside.classList.contains("is-float-open") && resolveActivePanelId() === "dashboard-v2") {
+          if (!aside.classList.contains("is-float-open") && resolveActivePanelId() === "resources") {
             if (lastResTriggerEl && typeof lastResTriggerEl.focus === "function" && document.contains(lastResTriggerEl)) {
               lastResTriggerEl.focus();
             }
@@ -686,7 +798,7 @@
         const modeLabel = isLiveModeActive() ? "실시간 기록" : "모의 표본";
         const selItem = ovGetSelectedItem();
 
-        if (panelId === "dashboard-v2") {
+        if (panelId === "resources") {
           const rName = document.getElementById("ovInspName")?.textContent?.trim();
           const rBadge = document.getElementById("ovInspBadge")?.textContent?.trim();
           const rAxisOp = document.getElementById("ovInspAxisOp")?.textContent?.trim();
@@ -720,7 +832,7 @@
       function openOverviewChat(promptText) {
         const clean = String(promptText || "").trim();
         if (typeof window.fdaiOpenChatWithPrompt === "function") {
-          window.fdaiOpenChatWithPrompt(clean);
+          window.fdaiOpenChatWithPrompt(clean, { autoSend: false });
           return;
         }
         window.setTimeout(() => {
@@ -733,23 +845,57 @@
         }, 60);
       }
 
+      const OV_ELLIPSIS_TIP_SELECTOR = [
+        ".adv-rail-qw-title",
+        ".ov-dr-stat-val",
+        ".ov-dr-item-title",
+        ".ov-dr-item-sub",
+        ".ov-res-chip-name",
+        ".ov-res-chip-meta",
+        ".ov-hex-tile-name",
+        ".ov-res-band > summary.ov-res-band-head .ov-icon-row > span:not(.ov-res-band-chev)",
+        ".decision-ticker .ticker-text",
+        "#tbl-dashboard td.cell-strong .ov-icon-row > span",
+        "#ovInspName",
+        "#ovInspType",
+      ].join(", ");
+
+      function syncOverviewEllipsisTooltips(rootEl) {
+        const host = rootEl instanceof Element ? rootEl : document;
+        host.querySelectorAll(OV_ELLIPSIS_TIP_SELECTOR).forEach((el) => {
+          if (!(el instanceof HTMLElement)) return;
+          if (el.hasAttribute("data-ut-tip")) return;
+          const fullText = (el.getAttribute("title") || el.textContent || "").replace(/\s+/g, " ").trim();
+          if (!fullText) return;
+          el.setAttribute("data-ut-tip", fullText);
+        });
+      }
+
+      if (typeof MutationObserver === "function") {
+        let ovTipRaf = 0;
+        const scheduleTipSync = () => {
+          if (ovTipRaf) return;
+          ovTipRaf = window.requestAnimationFrame(() => {
+            ovTipRaf = 0;
+            syncOverviewEllipsisTooltips(document.getElementById("ovDashRightRail") || document);
+            syncOverviewEllipsisTooltips(document.getElementById("fdaiDrawerBackdrop") || document);
+            syncOverviewEllipsisTooltips(document.getElementById("ovResInspector") || document);
+          });
+        };
+        const ovTipObserver = new MutationObserver(scheduleTipSync);
+        ["ovDashRightRail", "fdaiDrawerBackdrop", "ovResInspector"].forEach((id) => {
+          const target = document.getElementById(id);
+          if (target) ovTipObserver.observe(target, { childList: true, subtree: true, characterData: true });
+        });
+        syncOverviewEllipsisTooltips(document);
+      }
+
       document.addEventListener("click", (ev) => {
         if (!(ev.target instanceof Element)) return;
         const chatBtn = ev.target.closest("[data-open-chat-context]");
         if (!chatBtn) return;
         ev.preventDefault();
         openOverviewChat(buildOverviewChatContextPrompt(chatBtn));
-      });
-
-      document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const title = document.getElementById("fdaiDrawerTitle")?.textContent?.trim() || "선택 항목";
-        const meta = document.getElementById("fdaiDrawerMeta")?.textContent?.trim() || "";
-        const panelId = resolveActivePanelId();
-        const prompt = `[전체 현황 · ${panelId}] '${title}'${meta ? ` (${meta})` : ""} 항목의 실측 원장 근거와 권장 다음 점검 사항을 요약해 줘.`;
-        document.getElementById("fdaiDrawerClose")?.click();
-        openOverviewChat(prompt);
       });
 
       document.getElementById("ovLiveRefreshBtn")?.addEventListener("click", async (ev) => {
@@ -1003,7 +1149,7 @@
           const p = resolveActivePanelId();
           if (isLiveModeActive()) {
             if (p === "dashboard" && liveDashData) applyLiveDashboard(liveDashData);
-            else if (p === "dashboard-v2" && liveResState.active) renderResourceViews();
+            else if (p === "resources" && liveResState.active) renderResourceViews();
             else if (p === "operating-outcomes" && liveOutData) applyLiveOutcomes(liveOutData);
             else if (p === "llm-cost" && liveLlmData) applyLiveLlmCost(liveLlmData);
           } else {
@@ -1087,7 +1233,7 @@
         }
 
         // 2. Dashboard-v2 (Resource Status): ?view=, ?lens= (status/sub/type/q/page handled in syncResFiltersFromUrl)
-        if (activePanel === "dashboard-v2") {
+        if (activePanel === "resources") {
           const rawView = (sp.get("view") || "").trim();
           const nextView = ["cluster", "hex", "list"].includes(rawView) ? rawView : (resetMissing ? "cluster" : null);
           if (nextView && resState.view !== nextView) {

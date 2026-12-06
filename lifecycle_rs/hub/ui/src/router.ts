@@ -1,5 +1,6 @@
-// A small path-based router for four screens. No history library: the Hub UI is intentionally
-// tiny, and Preact's built-in state plus `history.pushState` cover it without extra dependencies.
+// A small path-based router for the operator screens listed in `Route`. No history library: the
+// Hub UI is intentionally small, and Preact's built-in state plus `history.pushState` cover it
+// without extra dependencies. `navigation.ts` names each screen and holds the sidebar model.
 
 export type Route =
   | { kind: "installations" }
@@ -23,7 +24,7 @@ export function parseRoute(pathname: string): Route {
   if (segments.length === 1 && segments[0] === "catalog") return { kind: "catalog" };
   if (segments.length === 1 && segments[0] === "updates") return { kind: "updates" };
   if (segments.length === 1 && segments[0] === "available-releases") return { kind: "releases" };
-  if (segments.length === 1 && segments[0] === "configuration-packages") return { kind: "configurations" };
+  if (segments.length === 1 && (segments[0] === "configuration-packages" || segments[0] === "configurations")) return { kind: "configurations" };
   if (segments.length === 1 && segments[0] === "confirmations") return { kind: "confirmations" };
   if (segments.length === 1 && segments[0] === "bundle-import") return { kind: "bundle-import" };
   if (segments.length === 1 && segments[0] === "commands") return { kind: "commands" };

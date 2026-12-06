@@ -1818,6 +1818,26 @@
         if (!shown) scheduleWebhookAutoRemask();
         return;
       }
+      const delBtn = ev.target?.closest?.("[data-sl-webhook-delete]");
+      if (delBtn) {
+        runWithSubmitLock(delBtn, async () => {
+          const whId = delBtn.getAttribute("data-sl-webhook-delete") || "";
+          if (!whId) return;
+          if (!isLiveMode()) {
+            delBtn.closest(".settings-row")?.remove();
+            toast(`Sample 모드: ${whId} 알림 채널 연결을 해제했습니다.`);
+            return;
+          }
+          const delRes = await callSettingsApi("/api/v4/settings/integrations/webhooks/delete", "POST", { id: whId });
+          if (!delRes.ok) {
+            toast(`채널 연결 해제 실패 (${delRes.status || "연결 오류"})`);
+            return;
+          }
+          toast(delRes.data?.persisted ? `${whId} 채널 연결을 해제했습니다.` : `${whId} 연결 해제 검증 완료 (읽기 전용 보호 모드)`);
+          if (typeof hydrateIntegrationsPanel === "function") await hydrateIntegrationsPanel();
+        });
+        return;
+      }
       const testBtn = ev.target?.closest?.("[data-sl-webhook-test]");
       if (!testBtn) return;
       runWithSubmitLock(testBtn, async () => {

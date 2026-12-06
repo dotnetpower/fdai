@@ -28,9 +28,29 @@
     function normalizeOpsFilter(value, kind) {
       const token = String(value || "").trim().toLowerCase().replace(/^scope:/, "");
       const aliases = kind === "severity"
-        ? { "sev-1": "critical", "sev-2": "high", "sev-3": "medium", "sev-4": "low", clear: "low", "치명": "critical", "높음": "high", "보통": "medium" }
+        ? { "sev-1": "critical", "sev-2": "high", "sev-3": "medium", "sev-4": "low", clear: "low", "치명": "critical", "높음": "high", "보통": "medium", "낮음": "low" }
         : kind === "status"
-          ? { closed: "resolved", "해결됨": "resolved", "조사 중": "in_progress", "대응 중": "in_progress", "조사·대응 중": "in_progress", "승인 대기": "pending", approve: "approved", "승인 기록됨": "approved", "거절/종결": "rejected", "기준 이탈": "violated", "기준 일치": "compliant" }
+          ? {
+              active: "open",
+              in_progress: "open",
+              "조사 중": "open",
+              "진행 중": "open",
+              "대응 중": "open",
+              "조사·대응 중": "open",
+              "미해결": "open",
+              closed: "resolved",
+              "해결됨": "resolved",
+              "해결 완료": "resolved",
+              "승인 대기": "pending",
+              "조치 대기": "pending",
+              approve: "approved",
+              "승인 기록됨": "approved",
+              "거절/종결": "rejected",
+              muted: "suppressed",
+              "억제됨": "suppressed",
+              "기준 이탈": "violated",
+              "기준 일치": "compliant",
+            }
           : {};
       return aliases[token] || token;
     }
@@ -86,6 +106,23 @@
       renderOpsQueryPanel(panelId);
     }
 
+    const OPS_FILTER_SELECT_OPTIONS = {
+      severity: [
+        ["", "전체 심각도"],
+        ["critical", "치명 (Critical)"],
+        ["high", "높음 (High)"],
+        ["medium", "보통 (Medium)"],
+        ["low", "낮음 (Low)"],
+      ],
+      status: [
+        ["", "전체 상태"],
+        ["open", "진행 중 / 미해결"],
+        ["pending", "조치 대기"],
+        ["resolved", "해결 완료"],
+        ["suppressed", "억제됨"],
+      ],
+    };
+
     function syncOpsFilterControls(panelId) {
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       if (!panel) return;
@@ -93,31 +130,65 @@
       const activeExtraCount = ["severity", "status", "scope"].filter((k) => Boolean((filters[k] || "").trim())).length;
       const activeAllFilterCount = ["severity", "status", "scope", "q"].filter((k) => Boolean((filters[k] || "").trim())).length;
       const isInboxWorkbench = panelId === "incidents" || panelId === "hil-queue";
-      const isCollapsedDetails = panelId === "alert-quality";
+      const isCollapsedDetails = !isInboxWorkbench;
+      const collapseActiveCount = panelId === "alert-quality" ? activeAllFilterCount : activeExtraCount;
       let bar = panel.querySelector("[data-ops-query-filters]");
       if (!bar) {
-        bar = domEl("div", { className: isInboxWorkbench ? "cs-inbox-filter-body" : (isCollapsedDetails ? "cs-filter-collapse-body" : "ops-inline-bar"), style: isInboxWorkbench ? "font-size:12px" : "flex-wrap:wrap;font-size:12px",
-          attrs: { "data-ops-query-filters": "", role: "group", "aria-label": "목록 URL 필터" } });
-        const nativeSearchId = { incidents: "incSearchInput", "hil-queue": "hilSearchInput",
-          "code-security": "csSearchInput", "vulnerability-risk": "vrSearchInput" }[panelId];
+        bar = domEl("div", {
+          className: isInboxWorkbench ? "cs-inbox-filter-body cs-filter-row" : "cs-filter-collapse-body cs-filter-row",
+          attrs: { "data-ops-query-filters": "", role: "group", "aria-label": "세부 목록 필터" },
+        });
+        const nativeSearchId = {
+          incidents: "incSearchInput",
+          "hil-queue": "hilSearchInput",
+          "code-security": "csSearchInput",
+          "vulnerability-risk": "vrSearchInput",
+          "configuration-baselines": "blSearchInput",
+        }[panelId];
         for (const [key, label] of [["severity", "심각도"], ["status", "상태"], ["scope", "범위"], ["q", "검색"]]) {
-          const input = key === "q" && nativeSearchId ? document.getElementById(nativeSearchId)
-            : domEl("input", { type: "search", className: "cs-input", style: "width:100%;min-width:0;font-size:12px",
-              attrs: { "aria-label": `${label} 필터`, placeholder: "전체" } });
-          if (!input) continue;
-          input.setAttribute("data-ops-query-key", key);
-          input.addEventListener("input", () => writeOpsQueryFilters(panelId, { [key]: input.value.trim() }));
+          let control = null;
+          if (key === "q" && nativeSearchId) {
+            control = document.getElementById(nativeSearchId);
+          } else if (OPS_FILTER_SELECT_OPTIONS[key]) {
+            control = domEl(
+              "select",
+              { className: "cs-select", attrs: { "aria-label": `${label} 필터` } },
+              ...OPS_FILTER_SELECT_OPTIONS[key].map(([val, txt]) => domEl("option", { attrs: { value: val }, text: txt }))
+            );
+          } else {
+            control = domEl("input", {
+              type: "search",
+              className: "cs-input",
+              attrs: {
+                maxlength: key === "scope" ? "120" : "160",
+                "aria-label": `${label} 필터`,
+                placeholder: key === "scope" ? "구독·리소스 범위..." : "키워드 검색...",
+              },
+            });
+          }
+          if (!control) continue;
+          control.setAttribute("data-ops-query-key", key);
+          const evName = control.tagName === "SELECT" ? "change" : "input";
+          control.addEventListener(evName, () => writeOpsQueryFilters(panelId, { [key]: String(control.value || "").trim() }));
           if (!(key === "q" && nativeSearchId)) {
-            bar.appendChild(domEl("label", { style: "flex:1 1 120px;min-width:0;display:grid;gap:3px;color:var(--cs-text-soft)" }, document.createTextNode(label), input));
+            const fieldCls = key === "scope" ? "cs-filter-field is-scope" : "cs-filter-field";
+            bar.appendChild(domEl("label", { className: fieldCls }, domEl("span", { text: label }), control));
           }
         }
-        bar.appendChild(domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "URL 필터 초기화",
-          on: { click: () => writeOpsQueryFilters(panelId, { severity: "", status: "", scope: "", q: "" }) } }));
-        const clearSearchId = { incidents: "incSearchClear", "hil-queue": "hilSearchClear" }[panelId];
+        const resetBtn = domEl("button", {
+          type: "button",
+          className: "cs-btn cs-btn-sm cs-filter-reset-btn",
+          text: "필터 초기화",
+          attrs: { "data-ops-filter-reset": "", "data-no-float-open": "true", "data-action-surface": "none" },
+          on: { click: () => writeOpsQueryFilters(panelId, { severity: "", status: "", scope: "", q: "" }) },
+        });
+        resetBtn.hidden = activeAllFilterCount === 0;
+        bar.appendChild(resetBtn);
+        const clearSearchId = { incidents: "incSearchClear", "hil-queue": "hilSearchClear", "code-security": "csSearchClear", "vulnerability-risk": "vrSearchClear", "configuration-baselines": "blSearchClear" }[panelId];
         if (clearSearchId) document.getElementById(clearSearchId)?.addEventListener("click", () => writeOpsQueryFilters(panelId, { q: "" }));
-        const resetId = { "code-security": "csResetFiltersBtn", "vulnerability-risk": "vrResetFiltersBtn" }[panelId];
+        const resetId = { "code-security": "csResetFiltersBtn", "vulnerability-risk": "vrResetFiltersBtn", "configuration-baselines": "blResetFiltersBtn" }[panelId];
         if (resetId) document.getElementById(resetId)?.addEventListener("click", () => writeOpsQueryFilters(panelId, { severity: "", status: "", scope: "", q: "" }));
-        bar.appendChild(domEl("span", { attrs: { "data-ops-filter-notice": "", role: "status" } }));
+        bar.appendChild(domEl("span", { className: "ops-muted", attrs: { "data-ops-filter-notice": "", role: "status" } }));
         const host = panel.querySelector(".wb-list-head") || panel;
         if (isInboxWorkbench) {
           bar.hidden = activeExtraCount === 0;
@@ -126,7 +197,7 @@
           const toggleBtn = domEl("button", {
             type: "button",
             className: "cs-inbox-filter-toggle",
-            attrs: { "aria-expanded": String(activeExtraCount > 0), "data-ops-filter-fold-btn": "", "data-no-float-open": "true" },
+            attrs: { "aria-expanded": String(activeExtraCount > 0), "data-ops-filter-fold-btn": "", "data-no-float-open": "true", "data-action-surface": "menu" },
             on: {
               click: () => {
                 bar.hidden = !bar.hidden;
@@ -138,23 +209,30 @@
           }, toggleLabel, toggleChevron);
           const foldWrap = domEl("div", { className: "cs-inbox-filter-fold" }, toggleBtn, bar);
           host.appendChild(foldWrap);
-        } else if (isCollapsedDetails) {
-          const summaryEl = domEl("summary", { attrs: { "data-ops-filter-collapse-summary": "" }, text: activeAllFilterCount > 0 ? `상세 필터 (${activeAllFilterCount}개 적용) ▾` : "상세 필터 ▾" });
-          const detailsEl = domEl("details", { className: "cs-filter-collapse", attrs: { "data-ops-filter-collapse": "" } }, summaryEl, bar);
-          detailsEl.open = activeAllFilterCount > 0;
-          const collapseHost = document.getElementById("aqFilterCollapseHost") || host;
-          collapseHost.replaceChildren(detailsEl);
         } else {
-          host.prepend(bar);
+          const summaryEl = domEl("summary", {
+            attrs: { "data-ops-filter-collapse-summary": "", "data-no-float-open": "true" },
+            text: collapseActiveCount > 0 ? `세부 필터 (${collapseActiveCount}개 적용) ▾` : "세부 필터 ▾",
+          });
+          const detailsEl = domEl("details", { className: "cs-filter-collapse", attrs: { "data-ops-filter-collapse": "" } }, summaryEl, bar);
+          detailsEl.open = collapseActiveCount > 0;
+          const aqHost = panelId === "alert-quality" ? document.getElementById("aqFilterCollapseHost") : null;
+          if (aqHost) {
+            aqHost.replaceChildren(detailsEl);
+          } else {
+            host.prepend(detailsEl);
+          }
         }
       }
+      const resetBtn = bar.querySelector("[data-ops-filter-reset]");
+      if (resetBtn) resetBtn.hidden = activeAllFilterCount === 0;
       if (isCollapsedDetails) {
         const detailsEl = panel.querySelector("[data-ops-filter-collapse]");
         const summaryEl = panel.querySelector("[data-ops-filter-collapse-summary]");
         if (summaryEl) {
-          summaryEl.textContent = activeAllFilterCount > 0 ? `상세 필터 (${activeAllFilterCount}개 적용) ▾` : "상세 필터 ▾";
+          summaryEl.textContent = collapseActiveCount > 0 ? `세부 필터 (${collapseActiveCount}개 적용) ▾` : "세부 필터 ▾";
         }
-        if (detailsEl && activeAllFilterCount > 0 && !detailsEl.open) {
+        if (detailsEl && collapseActiveCount > 0 && !detailsEl.open) {
           detailsEl.open = true;
         }
       }
@@ -172,7 +250,12 @@
         }
       }
       panel.querySelectorAll("[data-ops-query-key]").forEach((input) => {
-        input.value = filters[input.getAttribute("data-ops-query-key")] || "";
+        const k = input.getAttribute("data-ops-query-key");
+        const val = filters[k] || "";
+        if (input.tagName === "SELECT" && val && !Array.from(input.options).some((opt) => opt.value === val)) {
+          input.appendChild(domEl("option", { attrs: { value: val }, text: val }));
+        }
+        input.value = val;
       });
       if (panelId === "incidents") incQuery = filters.q || "";
       if (panelId === "hil-queue") hilQuery = filters.q || "";
@@ -228,7 +311,7 @@
         opsQueryFilters.set(panelId, {});
         syncOpsFilterControls(panelId);
         const notice = document.querySelector(`[data-panel-id="${panelId}"] [data-ops-filter-notice]`);
-        if (notice) notice.textContent = "딥링크 대상을 표시하기 위해 목록 필터를 완화했습니다. 원래 URL 조건은 유지됩니다.";
+        if (notice) notice.textContent = "선택 대상을 표시하기 위해 세부 필터를 완화했습니다. 원래 필터 조건은 유지됩니다.";
       }
       if (!matchesSub(hit.sub)) {
         currentSub = "all";
@@ -615,7 +698,7 @@
       badge.setAttribute("data-measurement-state", stateLabel);
     }
 
-    function updateLiveMeasurementBar(stateLabel, endpoint, detailText, tone, sourceLabel, panelId) {
+    function updateLiveMeasurementBar(stateLabel, endpoint, detailText, tone, sourceLabel, panelId, fullTip) {
       const bar = document.getElementById("opsLiveMeasurementBar");
       const badge = document.getElementById("opsLiveMeasurementBadge");
       const detail = document.getElementById("opsLiveMeasurementDetail");
@@ -646,7 +729,10 @@
                 : "Live 미측정 (0 대체 금지)";
         badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(label));
       }
-      if (detail) detail.textContent = detailText;
+      if (detail) {
+        detail.textContent = detailText;
+        detail.setAttribute("data-ut-tip", fullTip || detailText || "");
+      }
       if (ep) {
         ep.textContent = endpoint;
         ep.hidden = true;
@@ -674,9 +760,25 @@
 
     function applyLiveStreamFrameToTiles(payload) {
       const defaultSub = liveKnownSubs[0] || "미지정";
+      const liveIncidents = normalizeLiveIncidents(payload.incidents);
+      liveActiveIncidentCount = liveIncidents.filter((inc) => {
+        const st = String(inc?.state || inc?.projected_state || inc?.lifecycle_state || inc?.status || "").toLowerCase();
+        return st !== "resolved" && st !== "closed";
+      }).length;
+      const incomingAtMs = payload.latest_event_at ? (Date.parse(payload.latest_event_at) || 0) : 0;
+      const incomingSeq = typeof payload.latest_audit_seq === "number" ? payload.latest_audit_seq : 0;
+      const ev1h = typeof payload.events_last_1h === "number" ? payload.events_last_1h : 0;
+      const ev24h = typeof payload.events_last_24h === "number" ? payload.events_last_24h : 0;
+      const hasNewerEvent = (incomingAtMs > 0 && incomingAtMs > liveLastSeenEventAtMs)
+        || (incomingSeq > 0 && incomingSeq > liveLastSeenAuditSeq);
+      const genuineDelta = liveSseFirstFrameApplied && !(ev1h === 0 && ev24h === 0) && hasNewerEvent;
+      if (incomingAtMs > liveLastSeenEventAtMs) liveLastSeenEventAtMs = incomingAtMs;
+      if (incomingSeq > liveLastSeenAuditSeq) liveLastSeenAuditSeq = incomingSeq;
+      liveSseFirstFrameApplied = true;
+
       const nextTiles = buildLiveTilesFromPayload(payload, defaultSub);
       if (!nextTiles.length) {
-        updateLiveTileSyncNotice({ deltaCount: 0, latestEventAt: payload.latest_event_at });
+        updateLiveTileSyncNotice({ deltaCount: 0, latestEventAt: payload.latest_event_at, events1h: ev1h, events24h: ev24h });
         return;
       }
 
@@ -696,7 +798,7 @@
           LIVE_TILES[idx]?.id !== nt.id
         ) {
           structuralChange = true;
-          if (hadExisting) changedIds.push(nt.id);
+          if (hadExisting && genuineDelta) changedIds.push(nt.id);
         }
       });
 
@@ -705,12 +807,19 @@
         syncLiveTileFilterLabels();
         renderLiveTiles();
         /* Shimmer ONLY genuinely changed or newly arrived tiles (zero fake rotation shimmer!) */
-        changedIds.slice(0, 6).forEach((id) => {
-          const el = document.querySelector(`#liveTileWall [data-tile-id="${CSS.escape(id)}"]`);
-          if (el) shimmerPulse(el, 1400);
-        });
+        if (genuineDelta) {
+          changedIds.slice(0, 6).forEach((id) => {
+            const el = document.querySelector(`#liveTileWall [data-tile-id="${CSS.escape(id)}"]`);
+            if (el) shimmerPulse(el, 1400);
+          });
+        }
       }
-      updateLiveTileSyncNotice({ deltaCount: changedIds.length, latestEventAt: payload.latest_event_at });
+      updateLiveTileSyncNotice({
+        deltaCount: genuineDelta ? changedIds.length : 0,
+        latestEventAt: payload.latest_event_at,
+        events1h: ev1h,
+        events24h: ev24h,
+      });
     }
 
     function startLiveSse() {
@@ -742,6 +851,7 @@
         liveAgeTimer = setInterval(tickLiveRelativeAges, 1000);
       }
       lastLiveSseFrameSig = "";
+      liveSseFirstFrameApplied = false;
       const handleFrame = (payload) => {
         if (!isLiveDataMode() || !payload || typeof payload !== "object") return;
         if (document.hidden || activePanelId() !== "live") return;
@@ -978,11 +1088,14 @@
           }
           if (st === "measured") {
             const msg = src === "postgres-direct"
-              ? "실측 운영 데이터베이스 직접 조회 완료. 미수집 값은 0으로 대체하지 않습니다."
-              : "권위 관측 데이터 연결됨.";
+              ? "실측 DB 조회 완료 · 미수집 0 대체 금지"
+              : "권위 관측 데이터 연결됨";
+            const msgTip = src === "postgres-direct"
+              ? "실측 운영 데이터베이스 직접 조회 완료. 미수집 값은 0으로 대체하지 않고 미측정으로 구분 표시합니다."
+              : "권위 관측 데이터 소스에 정상 연결되었습니다.";
             hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
             if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
-            updateLiveMeasurementBar("measured", url, msg, "live", src, panelId);
+            updateLiveMeasurementBar("measured", url, msg, "live", src, panelId, msgTip);
           } else if (st === "partial") {
             hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
             if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
@@ -990,13 +1103,16 @@
             const okSrc = sh.filter((x) => /ok|healthy|ready|measured|정상|완료/i.test(String(x?.status || x?.state || ""))).length;
             const unmSrc = Math.max(0, sh.length - okSrc);
             const partialMsg = sh.length
+              ? `부분 관측 · 연결 ${okSrc} · 미수집 ${unmSrc}`
+              : "일부 수집기 연결 · 미수집 0 대체 금지";
+            const partialTip = sh.length
               ? `부분 관측 범위: 연결 소스 ${okSrc}개 · 지연/미수집 ${unmSrc}개 (미수집 소스는 0으로 대체하지 않습니다).`
-              : "일부 수집기만 연결됨: 미수집 소스는 0으로 대체하지 않습니다.";
-            updateLiveMeasurementBar("partial", url, partialMsg, "sre", src, panelId);
+              : "일부 수집기만 연결되어 있으며 미수집 소스는 0으로 대체하지 않습니다.";
+            updateLiveMeasurementBar("partial", url, partialMsg, "sre", src, panelId, partialTip);
           } else {
             hydratedPanels.delete(panelId);
             clearPanelForLive(panelId, "운영 제어 서비스 및 DB 미연결: 미측정 (0 대체 금지)");
-            updateLiveMeasurementBar("not-measured", url, "운영 제어 서비스 및 DB 미연결: 미측정 항목을 0으로 대체하지 않습니다.", "neutral", src, panelId);
+            updateLiveMeasurementBar("not-measured", url, "DB 미연결 · 미측정 경계 유지", "neutral", src, panelId, "운영 제어 서비스 및 DB가 미연결 상태이며 미측정 항목을 0으로 대체하지 않습니다.");
           }
         } else {
           hydratedPanels.delete(panelId);
@@ -1067,10 +1183,10 @@
       if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer();
       const nextPanelId = ev && ev.detail && ev.detail.panelId ? ev.detail.panelId : activePanelId();
       applyOpsUrlFilters(nextPanelId);
-      ensurePanelRendered(nextPanelId);
       if (isLiveDataMode() && !hydratedPanels.has(nextPanelId)) {
-        clearPanelForLive(nextPanelId, "실측 데이터 조회 중");
+        clearPanelForLive(nextPanelId, "실측 데이터 조회 중...");
       } else {
+        ensurePanelRendered(nextPanelId);
         renderOpsQueryPanel(nextPanelId);
         const deepItem = getUrlSelectedItem();
         if (deepItem) applyDeepLinkSelection(nextPanelId, deepItem);
@@ -1284,49 +1400,88 @@
     }
 
     let opsDrawerDismissedAt = 0;
-    function buildActiveOpsChatContextPrompt() {
+    function buildActiveOpsChatContext(chatBtn) {
       const pid = activePanelId();
       const titleEl = document.getElementById("activePanelTitle");
       const panelTitle = titleEl ? titleEl.textContent.trim() : pid;
+      const explicitPrompt = chatBtn instanceof HTMLElement ? String(chatBtn.dataset.askPrompt || "").trim() : "";
+      const baseCtx = { source_domain: "operations", source_panel: pid, display_title: panelTitle };
       if (pid === "incidents" && selectedIncId) {
         const it = INCIDENTS.find((x) => x.id === selectedIncId);
-        if (it) return `[장애 대응 · ${it.id}] ${it.title} (${it.sevCode} · ${it.status})의 원인 근거와 권장 대응 절차를 설명해 줘.`;
+        if (it) return {
+          prompt: explicitPrompt || `[장애 대응 · ${it.id}] ${it.title} (${it.sevCode} · ${it.status})의 원인 근거와 권장 대응 절차를 설명해 줘.`,
+          focusContext: { ...baseCtx, entity_id: it.id, display_title: it.title },
+        };
       }
       if (pid === "hil-queue" && selectedHilId) {
         const it = HIL_ITEMS.find((x) => x.id === selectedHilId);
-        if (it) return `[승인 요청 · ${it.id.slice(0, 12)}] ${it.humanTitle || it.title} (${it.action})의 안전장치 검증 상태와 승인 시 영향을 요약해 줘.`;
+        if (it) return {
+          prompt: explicitPrompt || `[승인 요청 · ${it.id.slice(0, 12)}] ${it.humanTitle || it.title} (${it.action})의 안전장치 검증 상태와 승인 시 영향을 요약해 줘.`,
+          focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.title },
+        };
       }
       if (pid === "code-security" && selectedCsId) {
         const it = CS_ISSUES.find((x) => x.id === selectedCsId);
-        if (it) return `[코드 보안 · ${it.id}] ${it.humanTitle || it.title} (${it.sevLabel} · ${it.prio}, ${it.filePath || it.path})의 실제 영향과 패치 방법을 알려줘.`;
+        if (it) return {
+          prompt: explicitPrompt || `[코드 보안 · ${it.id}] ${it.humanTitle || it.title} (${it.sevLabel} · ${it.prio}, ${it.filePath || it.path})의 실제 영향과 패치 방법을 알려줘.`,
+          focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.title },
+        };
       }
       if (pid === "vulnerability-risk" && selectedVrId) {
         const it = VR_ITEMS.find((x) => x.id === selectedVrId);
-        if (it) return `[취약점·위험 예측 · ${it.id}] ${it.humanTitle || it.title} (${it.tierLabel})의 공격 경로와 완화 조치를 분석해 줘.`;
+        if (it) return {
+          prompt: explicitPrompt || `[취약점·위험 예측 · ${it.id}] ${it.humanTitle || it.title} (${it.tierLabel})의 공격 경로와 완화 조치를 분석해 줘.`,
+          focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.title },
+        };
       }
       if (pid === "configuration-baselines" && selectedBlId) {
         const it = BASELINES.find((x) => x.id === selectedBlId);
-        if (it) return `[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`;
+        if (it) return {
+          prompt: explicitPrompt || `[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`,
+          focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.id },
+        };
+      }
+      if (pid === "detection-readiness" && Array.isArray(DET_ROWS) && DET_ROWS[detSel?.row ?? 0]) {
+        const it = DET_ROWS[detSel.row] || DET_ROWS[0];
+        return {
+          prompt: explicitPrompt || `[탐지 커버리지 · ${it.type}] (${detSel?.col || "메트릭"}) 항목의 평가율(${typeof it.pct === "number" ? `${it.pct}%` : (it.count || "미측정")})과 공백 보완 방안을 설명해 줘.`,
+          focusContext: { ...baseCtx, entity_id: it.rawId || it.type, display_title: `${it.type} · ${detSel?.col || "메트릭"}` },
+        };
       }
       if (pid === "gpu" && selectedGpuId) {
         const it = GPU_NODES.find((x) => x.id === selectedGpuId);
-        if (it) return `[GPU 현황 · ${it.displayName || it.id}] ${it.model} (${it.status})의 현재 메모리·온도 추세와 점검 포인트를 요약해 줘.`;
+        if (it) return {
+          prompt: explicitPrompt || `[GPU 현황 · ${it.displayName || it.id}] ${it.model} (${it.status})의 현재 메모리·온도 추세와 점검 포인트를 요약해 줘.`,
+          focusContext: { ...baseCtx, entity_id: it.id, display_title: it.displayName || it.id },
+        };
       }
       if (pid === "processes" && selectedProcId && PROCESSES[selectedProcId]) {
         const it = PROCESSES[selectedProcId];
-        return `[실행 중인 작업 · ${selectedProcId}] ${it.humanTitle || it.title}의 현재 게이트 상태와 다음 단계를 설명해 줘.`;
+        return {
+          prompt: explicitPrompt || `[실행 중인 작업 · ${selectedProcId}] ${it.humanTitle || it.title}의 현재 게이트 상태와 다음 단계를 설명해 줘.`,
+          focusContext: { ...baseCtx, entity_id: selectedProcId, display_title: it.humanTitle || it.title },
+        };
       }
       if (pid === "scheduler-runs" && selectedSched?.slot) {
-        return `[정기 작업 이력 · ${selectedSched.humanTask || selectedSched.task}] ${selectedSched.slot.t} 실행 (${selectedSched.slot.st}) 결과를 요약해 줘.`;
+        return {
+          prompt: explicitPrompt || `[정기 작업 이력 · ${selectedSched.humanTask || selectedSched.task}] ${selectedSched.slot.t} 실행 (${selectedSched.slot.st}) 결과를 요약해 줘.`,
+          focusContext: { ...baseCtx, entity_id: selectedSched.slot.rawId || selectedSched.slot.id || selectedSched.task, display_title: selectedSched.humanTask || selectedSched.task },
+        };
       }
-      return `[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`;
+      return {
+        prompt: explicitPrompt || `[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`,
+        focusContext: baseCtx,
+      };
+    }
+    function buildActiveOpsChatContextPrompt(chatBtn) {
+      return buildActiveOpsChatContext(chatBtn).prompt;
     }
     document.addEventListener("click", (ev) => {
       if (!(ev.target instanceof Element)) return;
       const chatBtn = ev.target.closest("[data-open-chat-context]");
       if (!chatBtn) return;
-      const prompt = buildActiveOpsChatContextPrompt();
-      openChatWithPrompt(prompt);
+      const { focusContext } = buildActiveOpsChatContext(chatBtn);
+      openChatWithPrompt(buildActiveOpsChatContextPrompt(chatBtn), focusContext);
     });
 
     window.addEventListener("fdai:selectionchange", (ev) => {
@@ -1361,10 +1516,10 @@
     registerPanelRenderer("scheduler-runs", renderScheduler);
     registerPanelRenderer("background-tasks", renderBgTasks);
 
-    /* Immediately clear ONLY the active panel before first paint in Live mode (lazy hydration for remaining 17 panels) */
+    /* Immediately purge all sample datasets and render neutral loading state in Live mode before first paint */
     applyOpsUrlFilters(activePanelId());
     if (isLiveDataMode()) {
-      clearPanelForLive(activePanelId(), "초기 Live 데이터 조회 중");
+      clearAllPanelsForLive("실측 데이터 조회 중...");
     } else {
       ensurePanelRendered(activePanelId());
     }
@@ -1391,16 +1546,17 @@
     document.getElementById("opsSubFilter")?.addEventListener("change", (e) => {
       currentSub = e.currentTarget.value || "all";
       const curPanel = activePanelId();
+      const canRender = (pid) => opsRenderedPanels.has(pid) && (!isLiveDataMode() || hydratedPanels.has(pid));
       ensurePanelRendered(curPanel);
-      if (opsRenderedPanels.has("live")) renderLiveTiles();
-      if (opsRenderedPanels.has("gpu")) renderGpu();
-      if (opsRenderedPanels.has("incidents")) renderIncidents();
-      if (opsRenderedPanels.has("hil-queue")) renderHilQueue();
-      if (opsRenderedPanels.has("code-security")) renderCodeSecurity();
-      if (opsRenderedPanels.has("vulnerability-risk")) renderVulnRisk();
-      if (opsRenderedPanels.has("configuration-baselines")) renderBaselines();
-      if (opsRenderedPanels.has("conversation-delivery")) renderDelivery();
-      if (opsRenderedPanels.has("automation-blueprints")) renderBlueprints();
+      if (canRender("live")) renderLiveTiles();
+      if (canRender("gpu")) renderGpu();
+      if (canRender("incidents")) renderIncidents();
+      if (canRender("hil-queue")) renderHilQueue();
+      if (canRender("code-security")) renderCodeSecurity();
+      if (canRender("vulnerability-risk")) renderVulnRisk();
+      if (canRender("configuration-baselines")) renderBaselines();
+      if (canRender("conversation-delivery")) renderDelivery();
+      if (canRender("automation-blueprints")) renderBlueprints();
       const subCnt = Math.max(0, (e.currentTarget.options?.length || 1) - 1);
       showToast(currentSub === "all" ? `전체 Azure 구독(${subCnt}개)으로 필터를 복원했습니다.` : `구독 필터 적용: ${hSub(currentSub)}`);
     });

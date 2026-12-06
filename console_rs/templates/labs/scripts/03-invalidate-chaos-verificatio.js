@@ -368,6 +368,14 @@
       setTxt("slTwinRev", d.rev);
       setTxt("slTwinFresh", d.fresh);
       setTxt("slTwinWithheld", d.withheld);
+      const twinRec = d.verdictCls === "tone-sec"
+        ? "차단 판정 · 위반 정책 규칙과 변경 diff를 수정한 뒤 사전 검증을 재실행하세요."
+        : (d.verdictCls === "tone-sre"
+          ? "검토 필요 · 영향 리소스와 보류 근거를 확인한 뒤 승인 여부를 판단하세요."
+          : (d.verdictCls === "tone-neutral"
+            ? "근거 미수집 · 누락된 수집기 근거를 확보하기 전까지 자동 승인을 보류하세요."
+            : "정책 기준 충족 · 감사 기록과 소스 리비전 확인 후 다음 단계로 진행 가능합니다."));
+      setTxt("slTwinRecommendation", twinRec);
       const auditLink = document.getElementById("slTwinAuditLink");
       if (auditLink) {
         const refVal = d.corr && d.corr !== "-" && !d.corr.includes("unmeasured") ? d.corr : "";
@@ -570,6 +578,12 @@
       if (calReadout) calReadout.textContent = p.tip || "";
       setTxt("slForecastSummary", p.tip || "선택한 보정 구간 정보입니다.");
       setTxt("slForecastTechKey", p.rawKey || itemKey);
+      setTxt(
+        "slForecastRecommendation",
+        p.unmeasured
+          ? "표본 부족(미수집) · 0% 대체 없이 추가 실측 표본을 확보한 뒤 재검증하세요."
+          : "검증 곡선 적중률을 기준 대각선과 비교해 편차가 크면 드리프트 점검을 등록하세요."
+      );
       syncForecastInspectorFocus("검증 곡선 선택", p.unmeasured ? "tone-neutral" : "tone-live");
       updateLabChatContext("예측 모델 학습", p.utTitle || itemKey, p.tip || "");
       const liveLink = document.getElementById("slForecastLiveLink");
@@ -603,6 +617,11 @@
         return;
       }
 
+      const edgeLayer = document.createElementNS(SVG_NS, "g");
+      edgeLayer.setAttribute("class", "sl-cal-edges");
+      const nodeLayer = document.createElementNS(SVG_NS, "g");
+      nodeLayer.setAttribute("class", "sl-cal-nodes");
+
       const solidPts = points.filter((p) => !p.unmeasured);
       if (solidPts.length >= 2) {
         const poly = document.createElementNS(SVG_NS, "polyline");
@@ -612,7 +631,7 @@
         poly.setAttribute("stroke-linecap", "round");
         poly.setAttribute("stroke-linejoin", "round");
         poly.setAttribute("points", solidPts.map((p) => `${p.cx},${p.cy}`).join(" "));
-        frag.appendChild(poly);
+        edgeLayer.appendChild(poly);
       }
 
       if (dashedTail) {
@@ -624,7 +643,7 @@
         line.setAttribute("stroke", "var(--cs-text-soft)");
         line.setAttribute("stroke-width", "1.8");
         line.setAttribute("stroke-dasharray", "3 3");
-        frag.appendChild(line);
+        edgeLayer.appendChild(line);
       }
 
       points.forEach((p, idx) => {
@@ -642,6 +661,8 @@
           c.setAttribute("stroke-dasharray", "2 2");
         } else {
           c.setAttribute("fill", p.fill || "var(--sig-live)");
+          c.setAttribute("stroke", "var(--cs-card)");
+          c.setAttribute("stroke-width", "1.6");
         }
         c.setAttribute("tabindex", "0");
         c.setAttribute("data-ut-title", p.utTitle || "예측 확률 보정 곡선");
@@ -678,8 +699,9 @@
         c.addEventListener("blur", () => {
           if (window.fdaiTip && typeof window.fdaiTip.hide === "function") window.fdaiTip.hide();
         });
-        frag.appendChild(c);
+        nodeLayer.appendChild(c);
       });
+      frag.append(edgeLayer, nodeLayer);
 
       if (isLabLiveMode() && solidPts.length > 0) {
         const latest = solidPts[solidPts.length - 1];
@@ -688,7 +710,7 @@
         liveRing.setAttribute("cx", String(latest.cx));
         liveRing.setAttribute("cy", String(latest.cy));
         liveRing.setAttribute("r", "8");
-        frag.appendChild(liveRing);
+        nodeLayer.appendChild(liveRing);
       }
 
       moveCalCrosshair(null);
@@ -1245,6 +1267,58 @@
 
     let activeConvCasesMap = {};
 
+    function renderReadableConvProse(container, rawText) {
+      if (!container) return;
+      const text = String(rawText || "").trim();
+      if (!text) {
+        const p = document.createElement("p");
+        p.textContent = "미측정 (수집된 데이터 없음)";
+        container.replaceChildren(p);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      const blocks = text.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+      const appendRichLine = (parent, lineStr) => {
+        const m = lineStr.match(/^([^:\n]{2,28}:)\s+(.+)$/);
+        if (m) {
+          const st = document.createElement("strong");
+          st.textContent = m[1];
+          parent.append(st, document.createTextNode(` ${m[2]}`));
+        } else {
+          parent.textContent = lineStr;
+        }
+      };
+      blocks.forEach((block) => {
+        const lines = block.split(/\n/).map((l) => l.trim()).filter(Boolean);
+        const isList = lines.length > 1 && lines.every((l) => /^([-•*]|\d+\.)\s+/.test(l));
+        if (isList) {
+          const ul = document.createElement("ul");
+          ul.className = "sl-prose-list";
+          lines.forEach((l) => {
+            const li = document.createElement("li");
+            appendRichLine(li, l.replace(/^([-•*]|\d+\.)\s+/, ""));
+            ul.appendChild(li);
+          });
+          frag.appendChild(ul);
+          return;
+        }
+        const joined = lines.join(" ");
+        if (joined.length > 140) {
+          const sentences = joined.split(/(?<=[.!?])\s+/).filter(Boolean);
+          for (let i = 0; i < sentences.length; i += 2) {
+            const p = document.createElement("p");
+            appendRichLine(p, sentences.slice(i, i + 2).join(" "));
+            frag.appendChild(p);
+          }
+        } else {
+          const p = document.createElement("p");
+          appendRichLine(p, joined);
+          frag.appendChild(p);
+        }
+      });
+      container.replaceChildren(frag);
+    }
+
     function clearConvDetail(reasonMsg) {
       activeConvId = null;
       setTxt("slConvDetailId", "선택된 케이스 없음");
@@ -1287,9 +1361,7 @@
       setTxt("slConvAgentLbl", d.agent);
       const ans = document.getElementById("slConvAnswer");
       if (ans) {
-        const p = document.createElement("p");
-        p.textContent = d.a;
-        ans.replaceChildren(p);
+        renderReadableConvProse(ans, d.a);
       }
       setRubricRows(d.rubricLabels, d.r);
       renderTechList(document.getElementById("slConvTechList"), d.techDetails || [["케이스 ID", cid], ["담당 에이전트", d.agentName || "-"]]);

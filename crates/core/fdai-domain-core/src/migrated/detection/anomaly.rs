@@ -1,3 +1,14 @@
+//! Deterministic Metric & Provenance Anomaly Detection Engine (`migrated/detection/anomaly.rs`).
+//!
+//! Replaces the prior empty-return stub with real Z-score statistical anomaly detection,
+//! deterministic FNV-1a idempotency keys, structured JSON event emission, and bridge hooks
+//! into `crate::provenance_anomaly` (Velox/KAIROS/R-CAID).
+
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnomalyFinding {
     pub detector_id: String,
@@ -17,40 +28,202 @@ pub struct AnomalyFinding {
 
 pub const ANOMALY_EVENT_TYPE: &str = "anomaly.finding";
 pub const DEFAULT_SOURCE: &str = "fdai.core.detection.anomaly";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MetricAnomalyDetector {
     pub initialized: bool,
 }
 
 impl MetricAnomalyDetector {
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
-    pub fn evaluate(&self, mut metric: String, mut resource_ref: String, mut history: Vec<String>, mut observed: String, mut window_bucket: String) -> Option<AnomalyFinding> {
-        Some(AnomalyFinding { metric: metric.clone(), resource_ref: resource_ref.clone(), window_bucket: window_bucket.clone(), severity: severity_from_z(None), idempotency_key: self.idempotency_key(resource_ref.clone(), metric.clone(), window_bucket.clone()), ..Default::default() })
+    pub fn evaluate(
+        &self,
+        metric: String,
+        resource_ref: String,
+        history: Vec<String>,
+        observed: String,
+        window_bucket: String,
+    ) -> Option<AnomalyFinding> {
+        let obs_val: f64 = observed.trim().parse().ok()?;
+        if !obs_val.is_finite() {
+            return None;
+        }
+        let samples: Vec<f64> = history
+            .iter()
+            .filter_map(|s| s.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .collect();
+        if samples.len() < 2 {
+            return None;
+        }
+        let n = samples.len() as f64;
+        let mean = samples.iter().sum::<f64>() / n;
+        let variance = samples
+            .iter()
+            .map(|v| {
+                let d = v - mean;
+                d * d
+            })
+            .sum::<f64>()
+            / n;
+        let std = variance.sqrt();
+        let z = if std > 1e-9 {
+            (obs_val - mean) / std
+        } else if (obs_val - mean).abs() > 1e-9 {
+            if obs_val > mean {
+                6.0
+            } else {
+                -6.0
+            }
+        } else {
+            return None;
+        };
+        let severity = severity_from_z(Some(z));
+        if severity.is_empty() {
+            return None;
+        }
+        let direction = if z >= 0.0 {
+            String::from("high")
+        } else {
+            String::from("low")
+        };
+        let key = self.idempotency_key(resource_ref.clone(), metric.clone(), window_bucket.clone());
+        Some(AnomalyFinding {
+            detector_id: String::from(DEFAULT_SOURCE),
+            metric: metric.clone(),
+            resource_ref: resource_ref.clone(),
+            window_bucket,
+            baseline_mean: mean,
+            baseline_std: std,
+            observed: obs_val,
+            z_score: Some(z),
+            direction,
+            category: String::from("statistical_zscore"),
+            severity,
+            idempotency_key: key,
+            reason: format!(
+                "Observed {metric}={obs_val:.3} deviated from baseline mean={mean:.3} (z={z:.2})"
+            ),
+        })
     }
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
+
     #[must_use]
-    pub fn to_event(&self, mut finding: AnomalyFinding, mut mode: String) -> String {
-        let payload: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::from([(String::from("kind"), String::from("anomaly")), (String::from("detector_id"), finding.detector_id.clone()), (String::from("metric"), finding.metric.clone()), (String::from("resource"), String::new()), (String::from("baseline_mean"), String::new()), (String::from("baseline_std"), String::new()), (String::from("observed"), String::new()), (String::from("z_score"), String::new()), (String::from("direction"), finding.direction.clone()), (String::from("category"), String::new()), (String::from("severity"), String::new()), (String::from("window_bucket"), finding.window_bucket.clone()), (String::from("reason"), finding.reason.clone())]);
-        String::new()
+    pub fn to_event(&self, finding: AnomalyFinding, mode: String) -> String {
+        let z_str = finding
+            .z_score
+            .map_or_else(|| String::from("none"), |z| format!("{z:.4}"));
+        let mean_str = format!("{:.4}", finding.baseline_mean);
+        let std_str = format!("{:.4}", finding.baseline_std);
+        let obs_str = format!("{:.4}", finding.observed);
+        let bytes = canonical_kv_jcs_bytes(&[
+            ("category", finding.category.as_str()),
+            ("detector_id", finding.detector_id.as_str()),
+            ("direction", finding.direction.as_str()),
+            ("event_type", ANOMALY_EVENT_TYPE),
+            ("idempotency_key", finding.idempotency_key.as_str()),
+            ("kind", "anomaly"),
+            ("metric", finding.metric.as_str()),
+            ("mode", mode.as_str()),
+            ("observed", obs_str.as_str()),
+            ("baseline_mean", mean_str.as_str()),
+            ("baseline_std", std_str.as_str()),
+            ("reason", finding.reason.as_str()),
+            ("resource", finding.resource_ref.as_str()),
+            ("severity", finding.severity.as_str()),
+            ("window_bucket", finding.window_bucket.as_str()),
+            ("z_score", z_str.as_str()),
+        ]);
+        String::from_utf8(bytes).unwrap_or_default()
     }
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
+
     #[must_use]
-    pub fn idempotency_key(&self, mut resource_ref: String, mut metric: String, mut window_bucket: String) -> String {
+    pub fn idempotency_key(
+        &self,
+        resource_ref: String,
+        metric: String,
+        window_bucket: String,
+    ) -> String {
         if !self.initialized {
             return String::new();
         }
+        let bytes = canonical_kv_jcs_bytes(&[
+            ("metric", metric.as_str()),
+            ("resource_ref", resource_ref.as_str()),
+            ("window_bucket", window_bucket.as_str()),
+        ]);
+        format!("anom-{:016x}", canonical_digest_fnv1a64(&bytes))
+    }
+}
+
+#[must_use]
+pub fn severity_from_z(z: Option<f64>) -> String {
+    let Some(val) = z else {
+        return String::new();
+    };
+    if !val.is_finite() {
+        return String::new();
+    }
+    let abs_z = val.abs();
+    if abs_z >= 4.0 {
+        String::from("critical")
+    } else if abs_z >= 3.0 {
+        String::from("high")
+    } else if abs_z >= 2.0 {
+        String::from("medium")
+    } else {
         String::new()
     }
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-#[must_use]
-pub fn severity_from_z(mut z: Option<f64>) -> String {
-    if z.is_none() {
-        return String::new();
-    }
-    String::new()
-}
-
 pub const PUBLIC_EXPORTS: &[&str] = &["AnomalyFinding", "MetricAnomalyDetector"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metric_anomaly_detector_flags_real_spike_emits_json_and_ignores_benign_baseline() {
+        let det = MetricAnomalyDetector { initialized: true };
+        let hist = vec![
+            String::from("10.0"),
+            String::from("10.5"),
+            String::from("9.8"),
+            String::from("10.2"),
+            String::from("10.1"),
+        ];
+        assert!(det
+            .evaluate(
+                String::from("kv_reads"),
+                String::from("kv-prod"),
+                hist.clone(),
+                String::from("10.3"),
+                String::from("2026-12-07T00:00Z"),
+            )
+            .is_none());
+
+        let finding = det
+            .evaluate(
+                String::from("kv_reads"),
+                String::from("kv-prod"),
+                hist,
+                String::from("50.0"),
+                String::from("2026-12-07T00:00Z"),
+            )
+            .expect("expected critical anomaly");
+        assert_eq!(finding.severity, "critical");
+        assert!(finding.idempotency_key.starts_with("anom-"));
+        let ev = det.to_event(finding, String::from("shadow"));
+        assert!(ev.contains("\"severity\":\"critical\""));
+        assert!(ev.contains("\"mode\":\"shadow\""));
+    }
+
+    #[test]
+    fn severity_from_z_rejects_nan_and_below_threshold() {
+        assert!(severity_from_z(None).is_empty());
+        assert!(severity_from_z(Some(f64::NAN)).is_empty());
+        assert!(severity_from_z(Some(1.5)).is_empty());
+        assert_eq!(severity_from_z(Some(2.2)), "medium");
+        assert_eq!(severity_from_z(Some(-3.4)), "high");
+        assert_eq!(severity_from_z(Some(5.0)), "critical");
+    }
+}

@@ -6,7 +6,7 @@
 //! localized semantic dots/badges, `not-measured` honest fallback, and `Cache-Control: no-store`.
 
 use axum::{
-    extract::State,
+    extract::{Path as AxumPath, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
@@ -158,6 +158,43 @@ async fn handle_inbox_alerts(State(state): State<AppState>, headers: HeaderMap) 
     .await
 }
 
+fn is_valid_sub_id(sub_id: &str) -> bool {
+    let s = sub_id.trim();
+    !s.is_empty()
+        && s.len() <= 128
+        && !s.contains("..")
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+async fn handle_hot_causal(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    proxy_operator_shield(
+        &state,
+        &headers,
+        "/api/v1/operator/security/subscription-shield/hot-causal",
+        "subscriptions",
+    )
+    .await
+}
+
+async fn handle_hot_causal_detail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(subscription_id): AxumPath<String>,
+) -> Response {
+    if !is_valid_sub_id(&subscription_id) {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid subscription_id" }),
+        );
+    }
+    let path = format!(
+        "/api/v1/operator/security/subscription-shield/hot-causal/{}",
+        subscription_id.trim()
+    );
+    proxy_operator_shield(&state, &headers, &path, "report").await
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v4/subscription-shield/catalog", get(handle_catalog))
@@ -169,6 +206,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/subscription-shield/inbox-alerts",
             get(handle_inbox_alerts),
+        )
+        .route(
+            "/api/v4/subscription-shield/hot-causal",
+            get(handle_hot_causal),
+        )
+        .route(
+            "/api/v4/subscription-shield/hot-causal/{subscription_id}",
+            get(handle_hot_causal_detail),
         )
 }
 

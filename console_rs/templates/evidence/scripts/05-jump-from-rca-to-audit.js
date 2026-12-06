@@ -20,6 +20,65 @@
         jumpToTab("audit");
       }
 
+      var inspSumHost = document.getElementById("evRcaInspectorSummary");
+      if (inspSumHost) {
+        var hListInsp = Array.isArray(c.competingHypotheses) ? c.competingHypotheses : [];
+        var pickedHyp = (typeof rcaState.selectedHypIdx === "number" && hListInsp[rcaState.selectedHypIdx])
+          ? hListInsp[rcaState.selectedHypIdx]
+          : null;
+        var rootNodeInsp = (c.nodes && c.nodes[0]) ? c.nodes[0] : null;
+        var brInsp = c.blastRadius || null;
+        var tlInsp = Array.isArray(c.timeline) ? c.timeline : [];
+        var tlSummaryTxt = tlInsp.length > 0
+          ? ((tlInsp[0].offset || "T0") + " · " + (tlInsp[0].title || "-") + (tlInsp.length > 1 ? (" 외 " + (tlInsp.length - 1) + "건") : ""))
+          : (c.openedAt ? safeFormatTimezone(c.openedAt, "full") : "타임라인 미측정");
+        var blastSummaryTxt = brInsp
+          ? ((brInsp.targetLabel || "대상 미지정") + " · " + (typeof brInsp.directAffectedCount === "number" ? (fmtNum(brInsp.directAffectedCount) + "개 리소스") : "영향 미확정"))
+          : "영향 범위 미측정";
+        var summaryNodes = [
+          mk("div", { className: "ev-rca-insp-head" }, [
+            mk("span", { className: "insp-title", text: pickedHyp ? ("선택 가설 #" + (rcaState.selectedHypIdx + 1)) : "선택 사건 요약" }),
+            mk("span", { className: "cell-mono", style: { fontSize: "12px", color: "var(--cs-text-soft)" }, text: pickKey })
+          ]),
+          mk("div", { className: "ev-rca-insp-title", text: pickedHyp ? (pickedHyp.title || c.title) : (c.title || pickKey) }),
+          mk("div", { className: "ev-rca-insp-meta" }, [
+            makeStatusInlineEl(
+              pickedHyp ? (pickedHyp.verdict === "adopted" ? "live" : (pickedHyp.verdict === "refuted" ? "neutral" : "human")) : (c.badgeTone || "neutral"),
+              pickedHyp ? (pickedHyp.verdictLabel || pickedHyp.verdict_label || (pickedHyp.verdict === "adopted" ? "채택" : (pickedHyp.verdict === "refuted" ? "반증 기각" : "보류"))) : (c.badgeLabel || "확인 중")
+            )
+          ]),
+          mk("dl", { className: "drawer-kv-grid ev-rca-insp-kv" }, [
+            mk("div", { className: "drawer-kv-cell insp-kv" }, [
+              mk("dt", { text: pickedHyp ? "지지 근거" : "근본 원인 · 요약" }),
+              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp ? (pickedHyp.supporting || "-") : ((rootNodeInsp && rootNodeInsp.detail) || c.sub || "-"), text: pickedHyp ? (pickedHyp.supporting || "-") : ((rootNodeInsp && rootNodeInsp.detail) || c.sub || "-") })
+            ]),
+            pickedHyp ? mk("div", { className: "drawer-kv-cell insp-kv" }, [
+              mk("dt", { text: "결여 · 반증 사유" }),
+              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "-", text: pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "-" })
+            ]) : null,
+            mk("div", { className: "drawer-kv-cell insp-kv" }, [
+              mk("dt", { text: "타임라인 (T0)" }),
+              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": tlSummaryTxt, text: tlSummaryTxt })
+            ]),
+            mk("div", { className: "drawer-kv-cell insp-kv" }, [
+              mk("dt", { text: "영향 범위" }),
+              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": blastSummaryTxt, text: blastSummaryTxt })
+            ]),
+            mk("div", { className: "drawer-kv-cell insp-kv" }, [
+              mk("dt", { text: "기록 시각" }),
+              mk("dd", { className: "insp-kv-wrap", text: c.openedAt ? safeFormatTimezone(c.openedAt, "full") : "시각 미측정" })
+            ]),
+            mk("div", { className: "drawer-kv-cell insp-kv" }, [
+              mk("dt", { text: "권장 후속 조치" }),
+              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp ? (pickedHyp.verdict === "adopted" ? "채택된 인과 근거와 연관 운영 이력을 교차 확인한 뒤 승인 흐름으로 대응하세요." : "근거 부족/반증 가설이므로 자동 조치 없이 아래 추가 관측 항목을 먼저 확인하세요.") : (c.actionNote || "읽기 전용 원인 분석입니다. 상태 변경은 담당자 승인 흐름을 거칩니다."), text: pickedHyp ? (pickedHyp.verdict === "adopted" ? "채택된 인과 근거와 연관 운영 이력을 교차 확인한 뒤 승인 흐름으로 대응하세요." : "근거 부족/반증 가설이므로 자동 조치 없이 아래 추가 관측 항목을 먼저 확인하세요.") : (c.actionNote || "읽기 전용 원인 분석입니다. 상태 변경은 담당자 승인 흐름을 거칩니다.") })
+            ])
+          ].filter(Boolean))
+        ];
+        inspSumHost.replaceChildren.apply(inspSumHost, summaryNodes);
+        inspSumHost.setAttribute("data-rca-active-case", pickKey);
+        inspSumHost.setAttribute("data-rca-active-hyp", pickedHyp ? String(rcaState.selectedHypIdx) : "case");
+      }
+
       var citeHost = document.getElementById("evRcaCitations");
       var citeItems = Array.isArray(c.citations) ? c.citations : [];
       if (citeItems.length === 0) {
@@ -45,10 +104,10 @@
                 mk("span", { text: tagTxt }),
                 mk("span", { text: tsTxt })
               ]),
-              mk("div", { className: "ev-rca-cite-title", text: ci.title || ci.label || "근거 항목" })
+              mk("div", { className: "ev-rca-cite-title insp-kv-wrap", "data-ut-tip": ci.title || ci.label || "근거 항목", text: ci.title || ci.label || "근거 항목" })
             ];
             if (ci.summary) {
-              cardChildren.push(mk("div", { className: "ev-rca-cite-sub", text: ci.summary }));
+              cardChildren.push(mk("div", { className: "ev-rca-cite-sub insp-kv-wrap", "data-ut-tip": ci.summary, text: ci.summary }));
             }
             return mk("a", {
               className: "ev-rca-cite-card",
@@ -116,20 +175,20 @@
         actHost,
         effectiveRcaActions.map(function (ac) {
           if (ac.href) {
-            return mk("a", { className: "insp-action-item", href: safeInternalHref(ac.href) }, [
-              mk("span", { text: ac.label }),
-              mk("span", { text: "→" })
+            return mk("a", { className: "insp-action-item", "data-action-surface": "navigate", href: safeInternalHref(ac.href) }, [
+              mk("span", { text: ac.label })
             ]);
           }
           if (ac.chat) {
-            return mk("button", { type: "button", className: "insp-action-item", "data-open-chat-context": "" }, [
-              mk("span", { text: ac.label }),
-              mk("span", { text: "→" })
+            return mk("button", { type: "button", className: "insp-action-item", "data-open-chat-context": "", "data-action-surface": "chat" }, [
+              mk("span", { text: ac.label })
             ]);
           }
+          var actSurface = (ac.tab === "audit" && (ac.auditSeq || ac.audit_seq)) ? "sidebar" : "navigate";
           return mk("button", {
             type: "button",
             className: "insp-action-item",
+            "data-action-surface": actSurface,
             "data-rca-act-tab": ac.tab,
             onClick: function () {
               if (ac.tab === "audit") {
@@ -144,8 +203,7 @@
               }
             }
           }, [
-            mk("span", { text: ac.label }),
-            mk("span", { text: "→" })
+            mk("span", { text: ac.label })
           ]);
         })
       );
@@ -170,6 +228,7 @@
     document.getElementById("evRcaCaseSelect").addEventListener("change", function (e) {
       rcaState.caseId = e.target.value;
       rcaState.selectedId = "root";
+      rcaState.selectedHypIdx = null;
       if (rcaState.caseId) {
         setUrlSelectedItem("rca:" + rcaState.caseId);
         syncEvidenceUrlParams({ node: null });
@@ -206,8 +265,6 @@
     document.getElementById("evRcaCopyLink").addEventListener("click", function () {
       copyPanelItemLink("rca", rcaState.caseId ? ("rca:" + rcaState.caseId) : "", "원인 분석", this);
     });
-    var rcaSaveViewBtn = document.getElementById("evRcaSaveView");
-    var rcaScratchpadBtn = document.getElementById("evRcaScratchpad");
     var rcaAddChecklistBtn = document.getElementById("evRcaAddChecklist");
     if (rcaAddChecklistBtn) {
       rcaAddChecklistBtn.addEventListener("click", function () {
@@ -222,32 +279,6 @@
           { panel: "rca", case_id: rcaState.caseId, correlation_id: c.corr || null },
           this
         );
-      });
-    }
-    if (rcaScratchpadBtn) {
-      rcaScratchpadBtn.addEventListener("click", function () {
-        var c = RCA_CASES[rcaState.caseId];
-        if (!c) { showToast("추가할 원인 분석 사건이 없습니다."); return; }
-        safeAppendScratchpad(
-          "RCA · " + (c.title || rcaState.caseId),
-          buildRcaMarkdownSummary(c),
-          { panel: "rca", case_id: rcaState.caseId, correlation_id: c.corr || null },
-          this
-        );
-      });
-    }
-    if (rcaSaveViewBtn) {
-      rcaSaveViewBtn.addEventListener("click", function () {
-        var parts = ["원인 분석(RCA)"];
-        if (rcaState.filter && rcaState.filter !== "all") parts.push(rcaState.filter);
-        if ((rcaState.q || "").trim()) parts.push("\"" + rcaState.q.trim().slice(0, 24) + "\"");
-        if (rcaState.caseId) parts.push(rcaState.caseId);
-        safeSaveView("rca", parts.join(" · "), {
-          q: rcaState.q,
-          filter: rcaState.filter,
-          excluded: rcaState.showExcluded ? "1" : "0",
-          caseId: rcaState.caseId
-        }, this);
       });
     }
     function mdTableCell(val) {
@@ -313,48 +344,6 @@
         if (!c) { showToast("복사할 원인 분석 사건이 없습니다."); return; }
         safeCopyText(buildRcaMarkdownSummary(c), "원인 분석 요약 마크다운을 클립보드에 복사했습니다.", this);
         safePushActivity({ panel: "rca", action: "rca.copy_markdown", title: c.title || rcaState.caseId });
-      });
-    }
-    var rcaExportBriefBtn = document.getElementById("evRcaExportBrief");
-    if (rcaExportBriefBtn) {
-      rcaExportBriefBtn.addEventListener("click", function () {
-        var c = RCA_CASES[rcaState.caseId];
-        if (!c) { showToast("내보낼 원인 분석 사건이 없습니다."); return; }
-        var boundary = currentExportBoundaryMeta();
-        var causalDistinction = c.statusRaw === "grounded"
-          ? "인과 가설 검증됨 (헌법 제3조: 상관≠인과 충족)"
-          : (c.caseKind === "hypothesis" ? "정책 가설 · 인과 검증 중" : "상관 신호 관측 · 인과 미확정(보류)");
-        var briefMd = [
-          "# Executive Brief: " + evTr(c.title || rcaState.caseId),
-          "- **Case ID**: " + rcaState.caseId,
-          "- **Correlation ID**: " + (c.corr || "-"),
-          "- **Causal Classification (Art. 3)**: " + evTr(causalDistinction),
-          "- **Evidence Citations**: " + (Array.isArray(c.citations) ? c.citations.length : 0) + " · **Excluded Correlation Signals**: " + (Array.isArray(c.excluded) ? c.excluded.length : 0),
-          "- **Data Mode**: " + boundary.export_mode + " · **Exported (KST)**: " + hzKstTimestamp(boundary.exported_at),
-          "",
-          "## Executive Summary",
-          evTr(c.sub || ""),
-          "",
-          buildRcaMarkdownSummary(c)
-        ].join("\n");
-        var safeCase = String(rcaState.caseId || "rca").replace(/[^A-Za-z0-9._-]/g, "-");
-        safeExportExecutiveBrief(
-          {
-            domain: "evidence",
-            panel: "rca",
-            title: c.title || rcaState.caseId,
-            case_id: rcaState.caseId,
-            correlation_id: c.corr || null,
-            causal_classification: causalDistinction,
-            summary: c.sub || "",
-            markdown: briefMd
-          },
-          briefMd,
-          "rca-executive-brief-" + safeCase + ".md",
-          "RCA Executive Brief 마크다운을 내보냈습니다.",
-          this
-        );
-        safePushActivity({ panel: "rca", action: "rca.export_executive_brief", title: c.title || rcaState.caseId });
       });
     }
 
@@ -477,6 +466,7 @@
           type: "button",
           className: "cs-btn cs-btn-sm",
           id: "evBeEmptyReset",
+          "data-action-surface": "none",
           text: "필터 초기화",
           onClick: resetBrowserFilters
         }));
@@ -498,6 +488,7 @@
           actions.push(mk("button", {
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
+            "data-action-surface": "none",
             text: "필터 초기화",
             onClick: resetBrowserFilters
           }));
@@ -506,12 +497,14 @@
           actions.push(mk("button", {
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
+            "data-action-surface": "none",
             text: "다시 시도",
             onClick: function () { hydrateEvidencePanel("browser-evidence"); }
           }));
           actions.push(mk("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
+            "data-action-surface": "none",
             text: "Sample 체험 보기",
             onClick: switchToSamplePreview
           }));
@@ -519,6 +512,7 @@
           actions.push(mk("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
+            "data-action-surface": "none",
             text: "Sample 체험 보기",
             onClick: switchToSamplePreview
           }));
@@ -749,7 +743,12 @@
       }
 
       document.getElementById("evBePreviewDesc").textContent = item.previewDesc;
-      document.getElementById("evBeArtifactHash").textContent = item.hash;
+      var beHashEl = document.getElementById("evBeArtifactHash");
+      if (beHashEl) {
+        beHashEl.classList.add("insp-kv-wrap");
+        beHashEl.setAttribute("data-ut-tip", item.hash || "");
+        beHashEl.textContent = item.hash;
+      }
       document.getElementById("evBeRedirect").replaceChildren(
         mk("span", null, ["출발: ", mk("strong", { text: item.host })]),
         mk("span", { text: "→" }),
@@ -988,9 +987,9 @@
         hasFence = true;
         var before = raw.slice(lastIdx, match.index).trim();
         if (before) {
-          var pBefore = mk("p");
-          appendHighlightedText(pBefore, before, query, mode);
-          container.appendChild(pBefore);
+          var beforeHost = mk("div");
+          renderRichProseInto(beforeHost, before, query, mode);
+          container.appendChild(beforeHost);
         }
         var langHint = (match[1] || "").trim();
         var codeSrc = match[2].replace(/\n$/, "");
@@ -1006,9 +1005,9 @@
       }
       var tail = raw.slice(lastIdx).trim();
       if (!hasFence || tail) {
-        var pTail = mk("p");
-        appendHighlightedText(pTail, hasFence ? tail : raw, query, mode);
-        container.appendChild(pTail);
+        var tailHost = mk("div");
+        renderRichProseInto(tailHost, hasFence ? tail : raw, query, mode);
+        container.appendChild(tailHost);
       }
     }
 
@@ -1180,7 +1179,7 @@
             var titleSpan = mk("span");
             appendHighlightedText(titleSpan, c.title, convState.q, convState.mode);
             var distinctTag = c.distinctChip || ("전달 #" + (idx + 1));
-            var dateClock = c.time ? (hzLocalDate(c.time).slice(5) + " " + hzLocalClock(c.time)) : c.shortTime;
+            var dateClock = c.time ? safeFormatTimezone(c.time, "full") : c.shortTime;
             return mk("button", {
               type: "button",
               className: "wb-item" + (on ? " is-active is-selected fdai-row-focused" : ""),
@@ -1279,7 +1278,12 @@
         item.refs.map(function (r) { return mk("span", { className: "ev-ref-chip", text: r }); })
       );
 
-      document.getElementById("evConvMetaId").textContent = item.id;
+      var convIdEl = document.getElementById("evConvMetaId");
+      if (convIdEl) {
+        convIdEl.classList.add("insp-kv-wrap");
+        convIdEl.setAttribute("data-ut-tip", item.id || "");
+        convIdEl.textContent = item.id;
+      }
       var metaSumEl = document.getElementById("evConvMetaSummary");
       if (metaSumEl) metaSumEl.textContent = item.status || "전달 완료";
       document.getElementById("evConvMetaChannel").textContent = item.channel;
@@ -1316,10 +1320,10 @@
           mk("a", {
             className: "insp-action-item",
             id: "evConvToChatSession",
+            "data-action-surface": "navigate",
             href: openSessHref
           }, [
-            mk("span", { text: "원본 채팅 세션 바로 열기" }),
-            mk("span", { text: "→" })
+            mk("span", { text: "원본 채팅 세션 바로 열기" })
           ])
         );
       }
@@ -1327,6 +1331,7 @@
         mk("a", {
           className: "insp-action-item",
           id: "evConvToTrace",
+          "data-action-surface": "navigate",
           href: buildPanelItemUrl("trace", item.corr ? ("trace:" + item.corr) : ""),
           onClick: function (ev) {
             ev.preventDefault();
@@ -1345,12 +1350,12 @@
             }
           }
         }, [
-          mk("span", { text: "연관 실행 추적 열기" }),
-          mk("span", { text: "→" })
+          mk("span", { text: "연관 실행 추적 열기" })
         ]),
         mk("a", {
           className: "insp-action-item",
           id: "evConvToAudit",
+          "data-action-surface": "navigate",
           href: item.corr ? buildPanelItemUrl("audit", "", { corr: item.corr }) : buildPanelItemUrl("audit", ""),
           onClick: function (ev) {
             ev.preventDefault();
@@ -1370,8 +1375,7 @@
             }
           }
         }, [
-          mk("span", { text: "관련 운영 이력 보기" }),
-          mk("span", { text: "→" })
+          mk("span", { text: "관련 운영 이력 보기" })
         ])
       );
       document.getElementById("evConvMetaEvidence").replaceChildren.apply(
@@ -1393,9 +1397,8 @@
       ];
       if (hasLinkedIncident) {
         incCardNodes.push(
-          mk("a", { className: "insp-action-item", href: buildPanelItemUrl("incidents", item.incident.id || "") }, [
-            mk("span", { text: "장애 대응 화면 열기" }),
-            mk("span", { text: "→" })
+          mk("a", { className: "insp-action-item", "data-action-surface": "navigate", href: buildPanelItemUrl("incidents", item.incident.id || "") }, [
+            mk("span", { text: "장애 대응 화면 열기" })
           ])
         );
       }
@@ -1467,7 +1470,6 @@
       var item = CONVERSATIONS.find(function (c) { return c.id === convState.selectedId; }) || CONVERSATIONS[0];
       copyPanelItemLink("conversation-search", item ? ("conv:" + item.id) : "", "대화 이력", this);
     });
-    var convSaveViewBtn = document.getElementById("evConvSaveView");
     var convAddChecklistBtn = document.getElementById("evConvAddChecklist");
     if (convAddChecklistBtn) {
       convAddChecklistBtn.addEventListener("click", function () {
@@ -1479,20 +1481,6 @@
           { panel: "conversation-search", conversation_id: item.id, correlation_id: item.corr || null },
           this
         );
-      });
-    }
-    if (convSaveViewBtn) {
-      convSaveViewBtn.addEventListener("click", function () {
-        var parts = ["대화 이력"];
-        if ((convState.q || "").trim()) parts.push("\"" + convState.q.trim().slice(0, 24) + "\"");
-        if (convState.role !== "all") parts.push(convState.role);
-        if (convState.mode !== "terms") parts.push(convState.mode);
-        safeSaveView("conversation-search", parts.join(" · "), {
-          q: convState.q,
-          mode: convState.mode,
-          role: convState.role,
-          ctx: convState.showCtx ? "1" : "0"
-        }, this);
       });
     }
     var convExportCsvBtn = document.getElementById("evConvExportCsv");

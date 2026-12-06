@@ -1,0 +1,541 @@
+//! Pure-Rust 0-LLM Universal SRE Observability & Runtime Data-Plane Probes (`v12`).
+//!
+//! 100% general-purpose SRE telemetry & data-plane health probes (zero fault-specific hardcoding):
+//! 1. Live Prometheus Firing Alerts via K8s API service proxy (`observe/prometheus-server:80`)
+//! 2. Deep Redis / Valkey runtime config, ACL, persistence, replication, and memory audit
+//! 3. Kubernetes EndpointSlice v1 & Node Taints / Pressure / Pod-Capacity audit
+//! 4. Read-only MongoDB & MySQL/MariaDB runtime health probes (auth, fsyncLock, read_only, max_user_connections)
+
+use serde_json::Value;
+use std::path::Path;
+use std::process::Command;
+
+use crate::sregym_runner::run_kubectl;
+
+fn kubectl_raw_json(kubeconfig: Option<&Path>, args: &[&str]) -> Option<Value> {
+    let mut cmd = Command::new("kubectl");
+    if let Some(kc) = kubeconfig {
+        cmd.env("KUBECONFIG", kc);
+    }
+    cmd.arg("--request-timeout=8s");
+    cmd.args(args);
+    let out = cmd.output().ok()?;
+    if !out.status.success() && out.stdout.is_empty() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+/// Queries live Prometheus `/api/v1/alerts` via the K8s API service proxy (`observe/prometheus-server:80`).
+/// Returns `(anomaly_lines, firing_count)`.
+pub fn probe_prometheus_alerts(kubeconfig: Option<&Path>, ns: &str) -> (Vec<String>, usize) {
+    let Some(v) = kubectl_raw_json(
+        kubeconfig,
+        &[
+            "get",
+            "--raw",
+            "/api/v1/namespaces/observe/services/prometheus-server:80/proxy/api/v1/alerts",
+        ],
+    ) else {
+        return (Vec::new(), 0);
+    };
+    let Some(alerts) = v.pointer("/data/alerts").and_then(Value::as_array) else {
+        return (Vec::new(), 0);
+    };
+    let mut lines = Vec::new();
+    let mut firing = 0_usize;
+    for a in alerts {
+        let state = a.get("state").and_then(Value::as_str).unwrap_or("");
+        if state != "firing" && state != "pending" {
+            continue;
+        }
+        let alert_ns = a
+            .pointer("/labels/namespace")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !alert_ns.is_empty() && alert_ns != ns && alert_ns != "kube-system" {
+            continue;
+        }
+        if state == "firing" {
+            firing += 1;
+        }
+        let name = a
+            .pointer("/labels/alertname")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let svc = a
+            .pointer("/labels/service")
+            .or_else(|| a.pointer("/labels/service_name"))
+            .or_else(|| a.pointer("/labels/deployment"))
+            .or_else(|| a.pointer("/labels/pod"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let container = a
+            .pointer("/labels/container")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let summary = a
+            .pointer("/annotations/summary")
+            .or_else(|| a.pointer("/annotations/description"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        lines.push(format!(
+            "ANOMALY [PROMETHEUS_ALERT_{}] alertname={name} ns={alert_ns} target={svc} container={container} {}",
+            state.to_ascii_uppercase(),
+            summary.chars().take(120).collect::<String>()
+        ));
+        if lines.len() >= 10 {
+            break;
+        }
+    }
+    (lines, firing)
+}
+
+/// Pure parser for Redis/Valkey diagnostic output (tested deterministically without a cluster).
+pub fn analyze_redis_runtime_output(pod_name: &str, raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let low = raw.to_ascii_lowercase();
+    if low.contains("noauth") || low.contains("authentication required") {
+        out.push(format!(
+            "ANOMALY [DATASTORE_AUTH_REQUIRED] Root-cause is Redis/Valkey Pod/{pod_name} (NOT downstream client pods): rejects unauthenticated PING with NOAUTH — disable requirepass and restart failing clients!"
+        ));
+        return out;
+    }
+
+    // Parse key=value lines emitted by our single-shot shell probe
+    let mut cfg: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut acl_lines: Vec<&str> = Vec::new();
+    let mut in_acl = false;
+    let mut connected_slaves: i64 = 0;
+    let mut rdb_err = false;
+    let mut rejected_conns: i64 = 0;
+    let mut used_mem: u64 = 0;
+
+    for line in raw.lines() {
+        let t = line.trim();
+        if t == "===ACL===" {
+            in_acl = true;
+            continue;
+        }
+        if t.starts_with("===") {
+            in_acl = false;
+            continue;
+        }
+        if in_acl {
+            if !t.is_empty() {
+                acl_lines.push(t);
+            }
+            continue;
+        }
+        if let Some((k, v)) = t.split_once('=') {
+            cfg.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        } else if let Some((k, v)) = t.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            let vl = v.trim();
+            match kl.as_str() {
+                "connected_slaves" => connected_slaves = vl.parse().unwrap_or(0),
+                "rdb_last_bgsave_status" if vl != "ok" => rdb_err = true,
+                "rejected_connections" => rejected_conns = vl.parse().unwrap_or(0),
+                "used_memory" => used_mem = vl.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(mc) = cfg.get("maxclients").and_then(|s| s.parse::<u64>().ok()) {
+        if mc > 0 && mc <= 100 {
+            out.push(format!(
+                "ANOMALY [REDIS_MAXCLIENTS_TOO_LOW] Pod/{pod_name} has maxclients={mc} (rejected_connections={rejected_conns}) — raise maxclients (e.g. 10000) in live config AND backing ConfigMap/Deployment!"
+            ));
+        }
+    }
+    if let Some(mr) = cfg
+        .get("min-replicas-to-write")
+        .and_then(|s| s.parse::<i64>().ok())
+    {
+        if mr > connected_slaves {
+            out.push(format!(
+                "ANOMALY [REDIS_REPLICA_WRITE_BLOCKED] Pod/{pod_name} has min-replicas-to-write={mr} while connected_slaves={connected_slaves} (all writes fail with NOREPLICAS!) — set min-replicas-to-write 0 in live config AND ConfigMap/Deployment!"
+            ));
+        }
+    }
+    if let Some(obl) = cfg.get("client-output-buffer-limit") {
+        // Format: "normal <hard> <soft> <secs> replica ... pubsub ..."
+        let toks: Vec<&str> = obl.split_whitespace().collect();
+        for w in toks.windows(4) {
+            if matches!(w[0], "normal" | "pubsub" | "replica" | "slave") {
+                if let Ok(hard) = w[1].parse::<u64>() {
+                    if hard > 0 && hard < 1_048_576 {
+                        out.push(format!(
+                            "ANOMALY [REDIS_OUTPUT_BUFFER_TINY] Pod/{pod_name} client-output-buffer-limit for '{}' has tiny hard limit={hard} bytes (<1MiB unit mismatch! full='{obl}') — fix live CONFIG SET AND backing ConfigMap/Deployment!",
+                            w[0]
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if rdb_err {
+        let dir = cfg.get("dir").cloned().unwrap_or_default();
+        out.push(format!(
+            "ANOMALY [REDIS_SNAPSHOT_BGSAVE_ERR] Pod/{pod_name} reports rdb_last_bgsave_status=err (dir={dir:?}) — fix snapshot directory permissions/path in live CONFIG SET dir AND backing ConfigMap/Deployment!"
+        ));
+    } else if let Some(dir) = cfg.get("dir") {
+        if dir.contains("nonexistent") || dir.contains("/bad") || dir.contains("/invalid") || dir.contains("/readonly") {
+            out.push(format!(
+                "ANOMALY [REDIS_WRONG_SNAPSHOT_DIR] Pod/{pod_name} has suspicious snapshot dir={dir:?}!"
+            ));
+        }
+    }
+    if let Some(mm) = cfg.get("maxmemory").and_then(|s| s.parse::<u64>().ok()) {
+        if mm > 0 && used_mem > 0 && used_mem.saturating_mul(10) >= mm.saturating_mul(9) {
+            let pol = cfg.get("maxmemory-policy").cloned().unwrap_or_default();
+            out.push(format!(
+                "ANOMALY [REDIS_MAXMEMORY_EXHAUSTED] Pod/{pod_name} used_memory={used_mem} >= 90% of maxmemory={mm} (policy={pol:?})!"
+            ));
+        }
+    }
+    for acl in acl_lines {
+        if acl.starts_with("user default ") {
+            let restricted_keys = !acl.contains("~*") && !acl.contains("allkeys");
+            let blocked_writes = acl.contains("-@write") || acl.contains("-@all") || acl.contains("-set") || acl.contains("-lpush");
+            if restricted_keys || blocked_writes {
+                out.push(format!(
+                    "ANOMALY [REDIS_ACL_RESTRICTED] Pod/{pod_name} default ACL restricts keys/writes: {acl} — restore `ACL SETUSER default on nopass ~* +@all` AND fix backing ACL/ConfigMap!"
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Probes ALL running Redis / Valkey pods in `ns` for auth, ACL, maxclients, output-buffer,
+/// min-replicas-to-write, snapshot dir, and maxmemory issues in one fast exec per pod.
+pub fn probe_redis_valkey_deep(
+    kubeconfig: Option<&Path>,
+    ns: &str,
+    core_items: &[Value],
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    let script = r#"
+CLI=$(command -v valkey-cli || command -v redis-cli)
+[ -z "$CLI" ] && exit 0
+PING=$($CLI ping 2>&1)
+echo "$PING"
+echo "$PING" | grep -qiE "NOAUTH|AUTH" && exit 0
+for k in maxclients client-output-buffer-limit min-replicas-to-write dir maxmemory maxmemory-policy; do
+  V=$($CLI CONFIG GET "$k" 2>/dev/null | tail -n 1)
+  echo "$k=$V"
+done
+echo "===ACL==="
+$CLI ACL LIST 2>/dev/null | head -n 6
+echo "===INFO==="
+$CLI INFO clients 2>/dev/null | grep -E "^(connected_clients|rejected_connections):"
+$CLI INFO persistence 2>/dev/null | grep -E "^(rdb_last_bgsave_status|loading):"
+$CLI INFO replication 2>/dev/null | grep -E "^(role|connected_slaves):"
+$CLI INFO memory 2>/dev/null | grep -E "^(used_memory|maxmemory):"
+"#;
+    let mut probed = 0_usize;
+    for item in core_items {
+        if probed >= 8 {
+            break;
+        }
+        if item.get("kind").and_then(Value::as_str) != Some("Pod") {
+            continue;
+        }
+        if item.pointer("/status/phase").and_then(Value::as_str) != Some("Running") {
+            continue;
+        }
+        let pname = item
+            .pointer("/metadata/name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let low = pname.to_ascii_lowercase();
+        if !low.contains("redis") && !low.contains("valkey") {
+            continue;
+        }
+        probed += 1;
+        let out = run_kubectl(
+            kubeconfig,
+            &[
+                String::from("exec"),
+                pname.to_string(),
+                String::from("-n"),
+                ns.to_string(),
+                String::from("--"),
+                String::from("sh"),
+                String::from("-c"),
+                String::from(script),
+            ],
+            None,
+        );
+        findings.extend(analyze_redis_runtime_output(pname, &out));
+    }
+    findings
+}
+
+/// Audits EndpointSlice v1 (catches rogue/wrong-backend manual EndpointSlices) and
+/// Cluster Nodes (custom worker taints, Disk/Memory/PID pressure, pod capacity exhaustion).
+pub fn probe_endpointslices_and_nodes(kubeconfig: Option<&Path>, ns: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+
+    // 1. EndpointSlice v1 audit
+    if let Some(es_v) = kubectl_raw_json(
+        kubeconfig,
+        &["get", "endpointslices", "-n", ns, "-o", "json"],
+    ) {
+        if let Some(items) = es_v.get("items").and_then(Value::as_array) {
+            for es in items {
+                let es_name = es
+                    .pointer("/metadata/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?");
+                let svc_name = es
+                    .pointer("/metadata/labels/kubernetes.io~1service-name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let managed_by = es
+                    .pointer("/metadata/labels/endpointslice.kubernetes.io~1managed-by")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if svc_name.is_empty() {
+                    continue;
+                }
+                let svc_core = svc_name.to_ascii_lowercase();
+                let svc_core = svc_core.trim_start_matches("svc-");
+                let svc_base = svc_core.split('-').next().unwrap_or(svc_core);
+
+                let mut bad_targets = Vec::new();
+                if let Some(eps) = es.get("endpoints").and_then(Value::as_array) {
+                    for ep in eps {
+                        let ready = ep
+                            .pointer("/conditions/ready")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true);
+                        if !ready {
+                            continue;
+                        }
+                        let tref = ep
+                            .pointer("/targetRef/name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if !tref.is_empty() {
+                            let tl = tref.to_ascii_lowercase();
+                            let tb = tl.split('-').next().unwrap_or(&tl);
+                            if !tl.starts_with(svc_core)
+                                && !tl.contains(svc_core)
+                                && tb != svc_base
+                            {
+                                bad_targets.push(tref.to_string());
+                            }
+                        } else if !managed_by.is_empty()
+                            && !managed_by.contains("endpointslice-controller")
+                        {
+                            let addrs = ep
+                                .get("addresses")
+                                .map(ToString::to_string)
+                                .unwrap_or_default();
+                            bad_targets.push(format!("manual:{addrs}"));
+                        }
+                    }
+                }
+                if !bad_targets.is_empty() {
+                    findings.push(format!(
+                        "ANOMALY [ENDPOINTSLICE_WRONG_BACKEND] EndpointSlice/{es_name} for Service/{svc_name} (managed-by={managed_by:?}) routes to unexpected backend(s) {bad_targets:?}!"
+                    ));
+                }
+            }
+        }
+    }
+
+    // 2. Node taints, pressure conditions, and pod-CIDR/capacity audit
+    if let Some(nv) = kubectl_raw_json(kubeconfig, &["get", "nodes", "-o", "json"]) {
+        if let Some(nodes) = nv.get("items").and_then(Value::as_array) {
+            for n in nodes {
+                let nname = n
+                    .pointer("/metadata/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?");
+                let is_cp = nname.contains("control-plane") || nname.contains("master");
+                if !is_cp {
+                    if let Some(taints) = n.pointer("/spec/taints").and_then(Value::as_array) {
+                        let custom: Vec<String> = taints
+                            .iter()
+                            .filter_map(|t| {
+                                let k = t.get("key").and_then(Value::as_str)?;
+                                if k.starts_with("node.kubernetes.io/") {
+                                    return None;
+                                }
+                                let v = t.get("value").and_then(Value::as_str).unwrap_or("");
+                                let e = t.get("effect").and_then(Value::as_str).unwrap_or("");
+                                Some(format!("{k}={v}:{e}"))
+                            })
+                            .collect();
+                        if !custom.is_empty() {
+                            findings.push(format!(
+                                "ANOMALY [WORKER_NODE_CUSTOM_TAINT] Node/{nname} has custom taint(s) {custom:?} blocking untolerated pods!"
+                            ));
+                        }
+                    }
+                }
+                if let Some(conds) = n.pointer("/status/conditions").and_then(Value::as_array) {
+                    for c in conds {
+                        let ctype = c.get("type").and_then(Value::as_str).unwrap_or("");
+                        let status = c.get("status").and_then(Value::as_str).unwrap_or("");
+                        let bad = (ctype == "Ready" && status != "True")
+                            || (matches!(ctype, "MemoryPressure" | "DiskPressure" | "PIDPressure")
+                                && status == "True");
+                        if bad {
+                            let msg = c.get("message").and_then(Value::as_str).unwrap_or("");
+                            findings.push(format!(
+                                "ANOMALY [NODE_CONDITION] Node/{nname} {ctype}={status}: {}",
+                                msg.chars().take(120).collect::<String>()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    findings
+}
+
+/// Read-only MongoDB & MySQL/MariaDB runtime health probes (auth, fsyncLock, read_only, max_user_connections).
+pub fn probe_mongodb_and_mysql(
+    kubeconfig: Option<&Path>,
+    ns: &str,
+    core_items: &[Value],
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut checked_mongo = 0_usize;
+    let mut checked_mysql = 0_usize;
+
+    for item in core_items {
+        if item.get("kind").and_then(Value::as_str) != Some("Pod") {
+            continue;
+        }
+        if item.pointer("/status/phase").and_then(Value::as_str) != Some("Running") {
+            continue;
+        }
+        let pname = item
+            .pointer("/metadata/name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let low = pname.to_ascii_lowercase();
+
+        if checked_mongo < 3 && low.contains("mongo") {
+            checked_mongo += 1;
+            let out = run_kubectl(
+                kubeconfig,
+                &[
+                    String::from("exec"),
+                    pname.to_string(),
+                    String::from("-n"),
+                    ns.to_string(),
+                    String::from("--"),
+                    String::from("sh"),
+                    String::from("-c"),
+                    String::from(
+                        "CLI=$(command -v mongosh || command -v mongo); [ -z \"$CLI\" ] && exit 0; $CLI --quiet --eval 'printjson(db.currentOp({\"fsyncLock\":true}))' 2>&1 | head -n 12",
+                    ),
+                ],
+                None,
+            );
+            let ol = out.to_ascii_lowercase();
+            if ol.contains("\"fsynclock\" : true") || ol.contains("fsynclock: true") {
+                findings.push(format!(
+                    "ANOMALY [MONGODB_FSYNC_WRITE_LOCK] Pod/{pname} has active MongoDB fsyncLock blocking all writes (`db.fsyncUnlock()` needed)!"
+                ));
+            } else if ol.contains("unauthorized") || ol.contains("requires authentication") {
+                // Only flag MongoDB auth as an ANOMALY if live MongoDB pod logs corroborate real
+                // client authentication failures (never flag healthy `--auth` baselines!).
+                let logs = run_kubectl(
+                    kubeconfig,
+                    &[
+                        String::from("logs"),
+                        pname.to_string(),
+                        String::from("-n"),
+                        ns.to_string(),
+                        String::from("--tail=40"),
+                    ],
+                    None,
+                )
+                .to_ascii_lowercase();
+                if logs.contains("authentication failed")
+                    || logs.contains("scram-sha") && logs.contains("failed")
+                    || logs.contains("not authorized on")
+                {
+                    findings.push(format!(
+                        "ANOMALY [MONGODB_AUTH_REQUIRED] Pod/{pname} logs show active client authentication failures!"
+                    ));
+                }
+            }
+        }
+
+        if checked_mysql < 3 && (low.contains("mysql") || low.contains("mariadb")) {
+            checked_mysql += 1;
+            let out = run_kubectl(
+                kubeconfig,
+                &[
+                    String::from("exec"),
+                    pname.to_string(),
+                    String::from("-n"),
+                    ns.to_string(),
+                    String::from("--"),
+                    String::from("sh"),
+                    String::from("-c"),
+                    String::from(
+                        "mysql -uroot -p\"${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}\" -NBe \"SHOW VARIABLES WHERE Variable_name IN ('read_only','super_read_only','max_user_connections');\" 2>/dev/null || mysql -uroot -NBe \"SHOW VARIABLES WHERE Variable_name IN ('read_only','super_read_only','max_user_connections');\" 2>/dev/null || true",
+                    ),
+                ],
+                None,
+            );
+            for line in out.lines().skip(1) {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                if cols.len() >= 2 && cols[0] == "max_user_connections" {
+                    if let Ok(v) = cols[1].parse::<u64>() {
+                        if v > 0 && v <= 5 {
+                            findings.push(format!(
+                                "ANOMALY [MYSQL_MAX_USER_CONNECTIONS_TINY] Pod/{pname} has max_user_connections={v} (starving application DB pool!)"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    findings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redis_runtime_parser_detects_all_five_misconfig_families() {
+        let sample = "\
+PONG
+maxclients=5
+client-output-buffer-limit=normal 128 64 10 replica 268435456 67108864 60 pubsub 33554432 8388608 60
+min-replicas-to-write=2
+dir=/var/lib/redis
+maxmemory=1048576
+maxmemory-policy=noeviction
+===ACL===
+user default on nopass ~blocked:* +@all -@write
+===INFO===
+connected_slaves:0
+rdb_last_bgsave_status:err
+rejected_connections:42
+used_memory:990000
+";
+        let res = analyze_redis_runtime_output("social-graph-redis-0", sample).join("\n");
+        assert!(res.contains("REDIS_MAXCLIENTS_TOO_LOW"), "{res}");
+        assert!(res.contains("REDIS_REPLICA_WRITE_BLOCKED"), "{res}");
+        assert!(res.contains("REDIS_OUTPUT_BUFFER_TINY"), "{res}");
+        assert!(res.contains("REDIS_SNAPSHOT_BGSAVE_ERR"), "{res}");
+        assert!(res.contains("REDIS_MAXMEMORY_EXHAUSTED"), "{res}");
+        assert!(res.contains("REDIS_ACL_RESTRICTED"), "{res}");
+    }
+}

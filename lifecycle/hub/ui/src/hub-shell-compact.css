@@ -1,0 +1,286 @@
+/* Lifecycle Hub compact shell: at 1024px and below the sidebar becomes a sticky top bar that
+ * keeps only the brand and the three destinations in view. Account, runtime identity, language,
+ * and theme move into one disclosure panel behind the settings toggle, so the first screen
+ * belongs to the page content. Loaded after hub-launchpad.css and before hub-elevate.css (see
+ * main.tsx).
+ *
+ * Width steps: above 1024px the full sidebar (the toggle is not rendered); 761-1024px one row
+ * (brand, destinations, toggle); 760px and below two rows (brand and toggle, then destinations). */
+:root {
+  --lc-bar-height: 60px;
+  --lc-shadow-pop: 0 2px 6px rgba(17, 24, 39, 0.05), 0 16px 36px -12px rgba(17, 24, 39, 0.2);
+}
+@media screen {
+  :root[data-theme="dark"] {
+    --lc-shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.32), 0 18px 40px -12px rgba(0, 0, 0, 0.62);
+  }
+}
+
+.side-controls-toggle {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  /* A focused or linked element never hides under the sticky bar. */
+  html {
+    scroll-padding-top: calc(var(--lc-bar-height) + 16px);
+  }
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .side {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px 12px;
+    height: auto;
+    min-height: var(--lc-bar-height);
+    padding: 4px var(--lc-page-x);
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--cs-hairline);
+  }
+  .side .brand {
+    flex: none;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  /* Destinations: one row of pills. The row scrolls inside the bar on a very narrow screen, so
+   * the page itself never scrolls sideways. The padding keeps the focus outline unclipped. */
+  .side-nav {
+    flex: 1 1 auto;
+    padding: 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .side-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .side-section-label {
+    display: none;
+  }
+  .side-list {
+    display: flex;
+    gap: 4px;
+  }
+  .side-list > li {
+    flex: none;
+  }
+  .side .it {
+    min-height: 44px;
+    margin-bottom: 0;
+    padding: 0 14px;
+    gap: 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .side .it-label {
+    overflow-wrap: normal;
+  }
+  .side .it .side-count-badge {
+    margin-left: 2px;
+  }
+
+  /* Settings toggle: the one control that stands in for the sidebar footer. */
+  .btn.side-controls-toggle {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+    white-space: nowrap;
+  }
+  .side-controls-toggle svg {
+    flex: none;
+    color: var(--cs-text-soft);
+  }
+  .side-controls-toggle[aria-expanded="true"] {
+    border-color: var(--lc-accent);
+    background: var(--lc-accent-tint);
+    color: var(--lc-accent-dark);
+  }
+  .side-controls-toggle[aria-expanded="true"] svg {
+    color: currentColor;
+  }
+
+  .skip-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  /* Settings panel: the sidebar footer, shown under the bar only while the toggle is expanded. */
+  .side-foot {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    right: var(--lc-page-x);
+    z-index: 1;
+    width: min(360px, calc(100% - 2 * var(--lc-page-x)));
+    max-height: calc(100vh - var(--lc-bar-height) - 64px);
+    margin: 0;
+    padding: 12px;
+    overflow-y: auto;
+    border: 1px solid var(--cs-hairline);
+    border-radius: var(--lc-radius);
+    background: var(--cs-card);
+    box-shadow: var(--lc-shadow-pop);
+  }
+  .side[data-controls="open"] .side-foot {
+    display: grid;
+    gap: 0;
+  }
+  .side-foot::before {
+    display: none;
+  }
+  /* One surface: the identity, sign-in, and preference groups are separated by hairlines, not
+   * drawn as cards inside the panel. */
+  .side-foot .side-mode-card,
+  .side-foot .side-entra {
+    margin: 0;
+    padding: 4px 4px 12px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    font-size: var(--cs-type-compact-size);
+  }
+  .side-foot .side-entra {
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--cs-hairline);
+  }
+  .side-foot .side-mode-meta {
+    font-size: var(--cs-type-label-size);
+  }
+  .side-foot .side-entra-actions .btn {
+    height: auto;
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: var(--cs-type-compact-size);
+    line-height: 1.3;
+    white-space: normal;
+  }
+  .side-foot .side-locale {
+    padding: 12px 0 0 4px;
+    border-top: 1px solid var(--cs-hairline);
+    font-size: var(--cs-type-compact-size);
+  }
+  .side-foot .side-locale-actions {
+    gap: 8px;
+  }
+  .side-foot .lc-segmented {
+    padding: 0;
+  }
+  .side-foot .lc-seg-btn {
+    min-width: 56px;
+    height: 44px;
+  }
+  .side-foot .btn.side-theme-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  /* Translucent bar: only where the backdrop can be blurred, so text under it never shows
+   * through sharp. The fallback is the opaque chrome color. */
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .side {
+      background: color-mix(in srgb, var(--lc-chrome) 82%, transparent);
+      -webkit-backdrop-filter: saturate(160%) blur(14px);
+      backdrop-filter: saturate(160%) blur(14px);
+    }
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --lc-bar-height: 103px;
+  }
+  .side {
+    flex-wrap: wrap;
+    gap: 0 8px;
+    padding-block: 4px 2px;
+  }
+  .side .brand {
+    flex: 1 1 auto;
+    order: 1;
+    min-width: 0;
+  }
+  .btn.side-controls-toggle {
+    order: 2;
+  }
+  .side-nav {
+    flex: 1 0 100%;
+    order: 3;
+    margin-inline: -4px;
+  }
+  .side .it {
+    padding: 0 12px;
+  }
+  .side .it > svg {
+    display: none;
+  }
+  .side-foot {
+    top: calc(100% + 6px);
+  }
+}
+
+@media (max-width: 480px) {
+  .side .it {
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  .side-controls-label {
+    display: none;
+  }
+  .btn.side-controls-toggle {
+    padding: 0;
+  }
+}
+
+@media (max-width: 1024px) and (prefers-reduced-transparency: reduce) {
+  .side {
+    background: var(--lc-chrome);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (max-width: 1024px) and (forced-colors: active) {
+  .side {
+    background: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .side-foot {
+    border: 2px solid CanvasText;
+    box-shadow: none;
+  }
+  .side-controls-toggle[aria-expanded="true"] {
+    border-color: Highlight;
+  }
+}
+
+/* Text fields match the 44px touch height of the compact controls at every compact-shell width. */
+@media screen and (max-width: 1024px) {
+  main .input {
+    min-height: 44px;
+  }
+  /* The file field outranks the rule above, so it takes the touch height explicitly. */
+  main input[type="file"].input {
+    min-height: 44px;
+    padding-block: 9px;
+  }
+}

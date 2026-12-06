@@ -1,0 +1,21 @@
+[package]
+name = "fdai-leaderboard-kit"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust official agent benchmark leaderboard registry, scaffold generator, and integrity validator."
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
+fdai-diagnostics = { path = "../../crates/contracts/fdai-diagnostics" }
+flate2 = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

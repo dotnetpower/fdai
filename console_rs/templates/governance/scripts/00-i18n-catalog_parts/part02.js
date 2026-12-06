@@ -1,0 +1,456 @@
+    // ── /governance/rules Cognitive Load UX Simplification & Plain Operator Resource Labels ──
+    "3초 안내": "Quick Guide",
+    "운영 규칙 빠른 안내": "Operating Rules Quick Guide",
+    "긴급·높음 규칙은 자동 보호되며, 보통·낮음 규칙만 스위치로 켜고 끌 수 있습니다.":
+      "Critical & High rules are protected automatically; only Medium & Low rules can be toggled.",
+    "빠른 보기 필터": "Quick View Filters",
+    "전체 보기": "Show All",
+    "필수 보호 규칙": "Mandatory Protected",
+    "보안 핵심": "Core Security",
+    "선택 제어 가능": "Toggleable Rules",
+    "선택 제어 가능 (보통·낮음)": "Toggleable (Medium · Low)",
+    "상세 필터 ▾": "More Filters ▾",
+    "상세 보기": "Details",
+    "전체 리소스": "All Resources",
+    "역할 할당 (RBAC)": "Role Assignments (RBAC)",
+    "아웃바운드 트래픽": "Outbound Traffic",
+    "라이선스": "Licenses",
+    "계정": "Accounts",
+
+    // ── /governance/automation-blueprints (Workflow Builder Subtab) ──
+    "자동화 템플릿": "Automation Blueprints",
+    "자동화 템플릿 카탈로그": "Automation Blueprint Catalog",
+    "반복 운영 패턴에서 도출된 자동화 템플릿 · 승격 후보 카탈로그, 격리 프로필 및 추정 비용 확인":
+      "Review automation blueprint candidates derived from recurring operational patterns, isolation profiles, and estimated costs.",
+    "반복 운영 패턴에서 도출된 승격 후보 템플릿의 적용 범위, 격리 프로필, 허용 도구 및 추정 비용을 확인합니다.":
+      "Inspect target scopes, isolation profiles, allowed tools, and estimated costs for promotion candidate templates.",
+    "모의 실행 (Shadow) 기본 경계": "Shadow-Only Default Boundary",
+    "· 모든 신규 자동화 템플릿은 격리 프로필 검증과 담당자 승인 전까지 실제 리소스를 변경하지 않습니다":
+      "· New automation templates never mutate live resources before isolation verification and human approval.",
+    "자동화 편집기에서 열기": "Open in Workflow Builder",
+    "자동화 실행 보드 보기 →": "Open Execution Board →",
+    "템플릿 ID, 제목, 적용 범위, 허용 도구 검색": "Search blueprint ID, title, scope, allowed tools",
+    "상태: 전체": "Status: All",
+    "승격 완료": "Promoted",
+    "초안 · 모의 실행": "Draft · Shadow",
+    "상세 · 격리 정책 확인": "Details & Isolation",
+    "편집기에서 열기": "Open in Editor",
+    "편집기에서 초안 열기": "Open Draft in Editor",
+    "격리 프로필": "Isolation Profile",
+    "허용 도구": "Allowed Tools",
+    "추정 비용": "Estimated Cost",
+    "승격 심사 확인 →": "Open Promotion Gates →",
+    "자동화 실행 보드 →": "Open Execution Board →",
+    "도메인: 거버넌스 (15개 메뉴)": "Domain: Governance (15 Menus)",
+    "필터 초기화": "Reset Filters",
+    "선택 노드 딥링크 복사": "Copy Selected Node Deep Link",
+    "고영향 리소스만": "High-Impact Only",
+    "7대 안전장치 충족 요약": "7 Safeguards Summary",
+    "7대 안전장치 필수": "7 Safeguards Required",
+    "중지 조건": "Stop Condition",
+    "검증 롤백": "Tested Rollback",
+    "영향 한도": "Blast-Radius Limit",
+    "사전 드라이런": "Dry-Run",
+    "대상 잠금": "Target Lock",
+    "멱등키": "Idempotency Key",
+    "2단계 감사": "Two-Phase Audit",
+    "모드: 전체": "Mode: All",
+    "미관측 경계 확인 중": "Checking Unobserved Scope",
+    "미관측 범위 없음 · 관측 검증됨": "No Unobserved Scope · Verified",
+    "미관측 경계 · 미측정": "Unobserved Scope · Not Measured",
+
+    // ── Wave 2 Enterprise Suite (W2-054..064) ──
+    "정책 JSON 복사": "Copy Policy JSON",
+    "JSON 복사": "Copy JSON",
+    "명세 JSON 복사": "Copy Spec JSON",
+    "JSON 복사됨 ✓": "JSON Copied ✓",
+    "기간: 최근 24시간": "Period: Last 24h",
+    "기간: 최근 7일": "Period: Last 7d",
+    "기간: 최근 30일": "Period: Last 30d",
+    "지표 CSV": "Metrics CSV",
+    "이웃 관계 CSV 내보내기": "Export Neighbors CSV",
+    "노드 상세 JSON 복사": "Copy Node Details JSON",
+    "미관측 · 조회전용만": "Unobserved / Read-Only Only",
+    "범위 요약 복사": "Copy Scope Summary",
+    "요약 JSON 복사": "Copy Summary JSON",
+    "영향도 JSON 복사": "Copy Blast Radius JSON",
+    "심사 요약 복사": "Copy Gate Summary",
+    "정책 요약 복사": "Copy Policy Summary",
+
+    // ── Wave 3 Enterprise Suite (W3-054..064) ──
+    "보기 저장": "Save View",
+    "보기 저장됨 ✓": "View Saved ✓",
+    "현재 노드 보기 저장": "Save Current Node View",
+    "컬럼 ▾": "Columns ▾",
+    "마크다운 복사": "Copy Markdown",
+    "마크다운 복사됨 ✓": "Markdown Copied ✓",
+    "전체 펼치기": "Expand All",
+    "전체 접기": "Collapse All",
+
+    // ── Wave 4 Enterprise Suite (W4-054..064) ──
+    "요약 브리핑": "Summary Brief",
+    "노드·관계 JSONL 내보내기": "Export Node & Relations JSONL",
+    "현재 뷰 브리핑 복사": "Copy Current View Brief",
+    "마크다운 요약": "Markdown Summary",
+    "단계 JSONL": "Steps JSONL",
+    "JSONL ✓": "JSONL ✓",
+
+    // ── Wave 5 Enterprise Suite (W5-054..064) ──
+    "인쇄": "Print",
+    "집중 모드": "Focus Mode",
+    "집중 모드 종료": "Exit Focus Mode",
+    "메모장에 스냅샷 추가": "Append Snapshot to Scratchpad",
+    "메모장 추가됨 ✓": "Added to Scratchpad ✓",
+
+    // ── Wave 6 Enterprise Suite (W6-054..064) ──
+    "수정 · 검증 시각": "Last Verified / Updated",
+    "분석 기준 시각": "Analysis Timestamp",
+    "시간대 전환": "Switch Timezone",
+    "고대비 모드": "High Contrast Mode",
+
+    // ── Wave 7 Enterprise Suite (W7-054..064) ──
+    "체크리스트 추가": "Add to Checklist",
+    "체크리스트 추가됨 ✓": "Added to Checklist ✓",
+    "T2 점검 체크리스트": "Add T2 Check",
+    "이상 점검 체크리스트 추가": "Add Anomaly Check to Checklist",
+    "온보딩 체크리스트": "Add Onboarding Check",
+    "경고 노드 체크리스트 추가": "Add Warning Node to Checklist",
+    "검토 체크리스트 추가": "Add Review Check",
+    "초안 체크리스트 추가": "Add Draft Check",
+  };
+
+  const GOVERNANCE_RULES = [
+    // ── Rust API dynamic format strings ──
+    [/^RBAC 역할 할당 · (.+)$/, (_, id) => `RBAC Role Assignment · ${id}`],
+    [/^검토 점검 · (.+?) \((.+)\)$/, (_, id, st) => `Review Check · ${id} (${tr(st)})`],
+    [/^검토 케이스 · (.+?) \((.+)\)$/, (_, id, st) => `Review Case · ${id} (${tr(st)})`],
+    [/^벤치마크 검증 · (.+)$/, (_, id) => `Benchmark Validation · ${id}`],
+
+    // ── Common counters & units ──
+    [/^(\d[\d,]*)건$/, (_, n) => `${n} items`],
+    [/^(\d[\d,]*)개$/, (_, n) => `${n}`],
+    [/^(\d[\d,]*)건 색인$/, (_, n) => `${n} indexed`],
+    [/^(\d[\d,]*)개 저장소$/, (_, n) => `${n} repositories`],
+    [/^(\d[\d,]*)개 리소스$/, (_, n) => `${n} resources`],
+    [/^(\d[\d,]*)개 연결$/, (_, n) => `${n} links`],
+    [/^(\d[\d,]*)개 개념$/, (_, n) => `${n} concepts`],
+    [/^(\d[\d,]*)개 그룹$/, (_, n) => `${n} groups`],
+    [/^(\d[\d,]*)개 표준 타입$/, (_, n) => `${n} standard types`],
+    [/^(\d[\d,]*)개 항목$/, (_, n) => `${n} items`],
+    [/^하위 메뉴 (\d+)개$/, (_, n) => `${n} submenus`],
+    [/^기준 (\d[\d,]*)건 표시$/, (_, n) => `Showing ${n} controls`],
+    [/^기준 (\d[\d,]*)건$/, (_, n) => `${n} controls`],
+    [/^규칙 (\d[\d,]*)건 연계$/, (_, n) => `${n} linked rules`],
+    [/^표시 (\d[\d,]*)개 리소스$/, (_, n) => `Showing ${n} resources`],
+    [/^(\d[\d,]*)청크$/, (_, n) => `${n} chunks`],
+    [/^(\d[\d,]*)파일$/, (_, n) => `${n} files`],
+    [/^24h 인용 (\d[\d,]*)회$/, (_, n) => `${n} citations (24h)`],
+    [/^24h (\d[\d,]*)회 인용$/, (_, n) => `${n} citations (24h)`],
+    [/^인용 (\d[\d,]*)회$/, (_, n) => `${n} citations`],
+    [/^싱크 힌트 (\d[\d,]*)개$/, (_, n) => `${n} sink hints`],
+    [/^선택지 (\d[\d,]*)개$/, (_, n) => `${n} choices`],
+    [/^(\d[\d,]*)단계$/, (_, n) => `${n} stages`],
+    [/^(\d+)초 검증$/, (_, n) => `${n}s verified`],
+    [/^(\d+)일$/, (_, n) => `${n}d`],
+
+    // ── Rules catalog & evaluation dynamic headers/badges ──
+    [/^탐지 규칙 카탈로그 · 전체 규칙 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · All Rules (${n})`],
+    [/^탐지 규칙 카탈로그 · 활성 카탈로그 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Active Catalog (${n})`],
+    [/^탐지 규칙 카탈로그 · 수집 코퍼스 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Collected Corpus (${n})`],
+    [/^탐지 규칙 카탈로그 · 보안 규칙 전용 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Security Rules (${n})`],
+    [/^탐지 규칙 카탈로그 · 구독 보안 가드 \(([\d,]+)건 · 절대 잠금 (\d+)종\)$/, (_, n, m) => `Detection Rule Catalog · Subscription Security Guard (${n} · ${m} Hard-Locked)`],
+    [/^표시 ([\d,]+) \/ (.+?) ([\d,]+)건$/, (_, a, src, b) => `Showing ${a} / ${tr(src)} ${b}`],
+    [/^필수 잠금 ([\d,]+) · 선택 활성 ([\d,]+) · 비활성 ([\d,]+)$/, (_, m, e, d) => `Mandatory ${m} · Optional Active ${e} · Disabled ${d}`],
+    [/^위반 ([\d,]+)건 · 준수 ([\d,]+)건 · 보류 ([\d,]+)건$/, (_, v, c, a) => `Violated ${v} · Compliant ${c} · Abstained ${a}`],
+    [/^실DB 위반 ([\d,]+)건 · 준수 ([\d,]+)건$/, (_, v, c) => `Live DB Violated ${v} · Compliant ${c}`],
+    [/^실DB 준수 ([\d,]+)건 · 위반 0건$/, (_, c) => `Live DB Compliant ${c} · 0 Violated`],
+    [/^실DB 보류 ([\d,]+)건$/, (_, a) => `Live DB Abstained ${a}`],
+    [/^실DB 기준선 평가 집계 \(([\d,]+)건\)$/, (_, n) => `Live DB Baseline Evaluation (${n})`],
+    [/^위반 ([\d,]+)$/, (_, n) => `Violated ${n}`],
+    [/^준수 ([\d,]+)$/, (_, n) => `Compliant ${n}`],
+    [/^보류 ([\d,]+)$/, (_, n) => `Abstained ${n}`],
+    [/^\+(\d+)건 더 보기 \(남은 ([\d,]+)건\)$/, (_, step, rem) => `Load +${step} more (${rem} remaining)`],
+    [/^에이전트 인터뷰 \(([\d,]+)건 미식별\)$/, (_, n) => `Agent Interview (${n} unidentified)`],
+    [/^자동 관측 · 개선 필요 \(([\d,]+)건\)$/, (_, n) => `Automated · Needs Action (${n})`],
+    [/^자동 관측 · 준수 \(([\d,]+)건\)$/, (_, n) => `Automated · Compliant (${n})`],
+    [/^구독 미사용 \((.+)\)$/, (_, svc) => `Unused in Subscription (${svc})`],
+    [/^기준 등록 \((.+)\)$/, (_, mode) => `Registered (${tr(mode)})`],
+    [/^(.+) 필수 활성화 잠금$/, (_, id) => `${id} mandatory activation lock`],
+    [/^(.+) 활성화 토글$/, (_, id) => `Toggle ${id} activation`],
+    [/^필수 활성화 \(🔒 (Critical|High) 잠금 · 비활성화 불가\)$/, (_, sev) => `Mandatory Active (🔒 ${sev} Lock · Cannot Disable)`],
+    [/^활성화됨 \(ON · (.+?) · 관리자 토글 가능\)$/, (_, mode) => `Enabled (ON · ${tr(mode)} · Admin Toggleable)`],
+    [/^PostgreSQL 원장에 저장되었습니다 \(선택 (\d+)건 · 실행 권한 부여 없음\)\.$/, (_, n) => `Saved to PostgreSQL ledger (${n} selected · no execution authority granted).`],
+    [/^스냅샷 신선도 주의 \(마지막 동기화 약 (\d+)분 전\)$/, (_, m) => `Snapshot freshness warning (last synced ~${m}m ago)`],
+    [/^기술 상세 \((\d+)개 항목\)$/, (_, n) => `Technical Details (${n} items)`],
+    [/^검토 표본 부족 \((\d+)\/(\d+)건\)$/, (_, a, b) => `Insufficient review samples (${a}/${b})`],
+    [/^관찰 기간 미달 \(([\d.]+)\/(\d+)일\)$/, (_, a, b) => `Observation window unmet (${a}/${b}d)`],
+    [/^관리 구독 \((.+)\)$/, (_, id) => `Managed Subscription (${id})`],
+    [/^구독 (.+)$/, (_, id) => `Subscription ${id}`],
+    [/^구독 범위 · (.+)$/, (_, id) => `Subscription Scope · ${id}`],
+    [/^자동 교정 · (.+)$/, (_, name) => `Auto-Remediation · ${name}`],
+    [/^거버넌스 조치 · (.+)$/, (_, name) => `Governance Action · ${name}`],
+    [/^(.+) 필수 정책 검증$/, (_, res) => `${tr(res)} Required Policy Check`],
+    [/^(.+) 기준$/, (_, res) => `${tr(res)} Standard`],
+
+    // ── Filter chips & inspector labels ──
+    [/^검색: (.+)$/, (_, v) => `Search: ${v}`],
+    [/^도메인: (.+)$/, (_, v) => `Domain: ${tr(v)}`],
+    [/^분류: (.+)$/, (_, v) => `Category: ${tr(v)}`],
+    [/^심각도: (.+)$/, (_, v) => `Severity: ${tr(v)}`],
+    [/^모드: (.+)$/, (_, v) => `Mode: ${tr(v)}`],
+    [/^출처: (.+)$/, (_, v) => `Source: ${tr(v)}`],
+    [/^활성: (.+)$/, (_, v) => `Active: ${tr(v)}`],
+    [/^방식\/상태: (.+)$/, (_, v) => `Method/Status: ${tr(v)}`],
+    [/^속성: (.+)$/, (_, v) => `Properties: ${v}`],
+    [/^신호:\s*(.+)$/, (_, v) => `Signals: ${tr(v)}`],
+    [/^교정: (.+)$/, (_, v) => `Remediation: ${v}`],
+    [/^질문: (.+)$/, (_, v) => `Question: ${v}`],
+    [/^연결: (.+)$/, (_, v) => `Linked: ${v}`],
+    [/^평가: (.+) \/ 영역: (.+)$/, (_, fw, dom) => `Assessment: ${fw} / Domain: ${tr(dom)}`],
+    [/^현재 FDAI 상태: (.+)$/, (_, st) => `Current FDAI Status: ${tr(st)}`],
+    [/^통합 방식: (.+) · 라이선스: (.+)$/, (_, integ, lic) => `Integration: ${integ} · License: ${tr(lic)}`],
+    [/^약점 계통: (.+) · 이종 모델 정족수 quorum=(\d+)$/, (_, wc, q) => `Weakness Class: ${wc} · Heterogeneous Quorum=${q}`],
+    [/^현재 Live DB 미지 가설 건수: ([\d,]+)건\. 확정 취약점 지표와 분리 보관됩니다\.$/, (_, n) => `Current Live DB unknown hypotheses: ${n}. Stored separately from confirmed vulnerability metrics.`],
+    [/^발견된 가설\(hypothesis\)을 결정론적 검증\(verified\) 이후 격리 샌드박스에서 재현 입증\(proven\)하는 실행 하네스 (\d+)종입니다\.$/, (_, n) => `${n} execution harnesses that reproduce and prove verified hypotheses inside isolated sandboxes.`],
+
+    // ── Blast Radius & Ontology dynamic labels ──
+    [/^(\d+)-Hop 이내 표시$/, (_, h) => `Within ${h}-Hop`],
+    [/^(\d+)-Hop 이내 표시 · 실측 누적 ([\d,]+)개$/, (_, h, n) => `Within ${h}-Hop · ${n} cumulative live`],
+    [/^선택 (\d+)-Hop \(누적 ([\d,]+)개\) · 1-Hop ([\d,]+) · 2-Hop ([\d,]+) · 3-Hop ([\d,]+)$/, (_, h, c, h1, h2, h3) => `Selected ${h}-Hop (${c} cumulative) · 1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3}`],
+    [/^(\d+)-Hop \((직접|간접|전체) ([\d,]+)\)$/, (_, h, kind, n) => {
+      const k = kind === "직접" ? "Direct" : kind === "간접" ? "Indirect" : "Total";
+      return `${h}-Hop (${k} ${n})`;
+    }],
+    [/^(\d+)-Hop (직접|간접) 영향 \(([\d,]+)개\)$/, (_, h, kind, n) => `${h}-Hop ${kind === "직접" ? "Direct" : "Indirect"} Impact (${n})`],
+    [/^C(\d+) 커뮤니티$/, (_, n) => `Community C${n}`],
+    [/^인스턴스 ([\d,]+)개$/, (_, n) => `${n} instances`],
+    [/^검증된 관계 ([\d,]+)$/, (_, n) => `${n} verified links`],
+    [/^활성 ([\d,]+)건 · (.+)$/, (_, n, rest) => `${n} active · ${rest}`],
+    [/^속성 (\d+) · (.+)$/, (_, n, rest) => `${n} properties · ${tr(rest)}`],
+    [/^ObjectType \(속성 (\d+)\)$/, (_, n) => `ObjectType (${n} properties)`],
+    [/^내부 포함 (\d+) · 유입 (\d+) · 유출 (\d+)$/, (_, a, b, c) => `Contained ${a} · Incoming ${b} · Outgoing ${c}`],
+    [/^시간별 상태 · 감사 타임라인 \(기준 시각: (.+)\)$/, (_, ts) => `State & Audit Timeline (As of ${ts})`],
+    [/^연결된 GitHub 저장소 \((\d+)\)$/, (_, n) => `Connected GitHub Repositories (${n})`],
+    [/^OCR \+ 구조화 섹션 파싱 \((\d+)청크\)$/, (_, n) => `OCR + Structured Section Parsing (${n} chunks)`],
+
+    // ── Trust Routing dynamic percentages/counts ──
+    [/^T0 · T1 · T2 통합 처리 비율 \(최근 24시간 · 총 ([\d,]+)건\)$/, (_, n) => `Unified T0 · T1 · T2 Resolution Ratio (Last 24h · ${n} total)`],
+    [/^비-AI 결정론 비율 ([\d.]+%)$/, (_, p) => `Non-AI Deterministic Ratio ${p}`],
+    [/^T0 규칙 즉시 ([\d.]+%)$/, (_, p) => `T0 Instant Rules ${p}`],
+    [/^T1 정책·온톨로지 ([\d.]+%)$/, (_, p) => `T1 Policy & Ontology ${p}`],
+    [/^T2 잔여 모호성 AI ([\d.]+%)$/, (_, p) => `T2 Residual Ambiguity AI ${p}`],
+    [/^\(([\d,]+)건 · (\d+ms) · (\$0)\)$/, (_, n, ms, cost) => `(${n} · ${ms} · ${cost})`],
+    [/^\(([\d,]+)건 · (\d+ms)\)$/, (_, n, ms) => `(${n} · ${ms})`],
+    [/^\(([\d,]+)건 · 검증 필수\)$/, (_, n) => `(${n} · Verifier Required)`],
+    [/^([\d,]+)건 \(전체 ([\d.]+%)\)$/, (_, n, p) => `${n} (${p} of total)`],
+    [/^SRE 복원력 · 장애 감지 \(([\d,]+)건\)$/, (_, n) => `SRE Resilience · Incident Detection (${n})`],
+    [/^보안 · 접근 정책 점검 \(([\d,]+)건\)$/, (_, n) => `Security · Access Policy Checks (${n})`],
+    [/^비용 거버넌스 · 유휴 탐지 \(([\d,]+)건\)$/, (_, n) => `Cost Governance · Idle Detection (${n})`],
+    [/^변경 안전 · 배포 영향 검증 \(([\d,]+)건\)$/, (_, n) => `Change Safety · Deployment Impact (${n})`],
+
+    // ── Promotion gates & Workflow builder dynamic strings ──
+    [/^(.+) · 4대 증거 체크리스트$/, (_, name) => `${name} · 4-Gate Evidence Checklist`],
+    [/^(.+) · 회수 요청 초안 검토$/, (_, name) => `${name} · Review Recall Request Draft`],
+    [/^1\. 트리거 \((.+)\)$/, (_, n) => `1. Trigger (${tr(n)})`],
+    [/^2\. Forseti 가드 \((.+)\)$/, (_, n) => `2. Forseti Guard (${tr(n)})`],
+    [/^2\. 정책·위험 가드 \((.+)\)$/, (_, n) => `2. Policy & Risk Guard (${tr(n)})`],
+    [/^4\. 실행 \((.+)\)$/, (_, n) => `4. Execution (${tr(n)})`],
+    [/^범위 초안은 최대 (\d+)건까지 추가할 수 있습니다\.$/, (_, n) => `Up to ${n} scope draft entries can be added.`],
+    [/^PostgreSQL 실DB 원장 정합성 확인: 전체 (\d+)개 프레임워크 실측 합계 ([\d,]+)건 \((.+)\)$/, (_, fwCnt, tot, detail) =>
+      `Live PostgreSQL ledger verified: ${tot} controls across ${fwCnt} frameworks (${detail})`],
+    [/^자동 관측 (\d+) · 반자동 (\d+) · 조직\/수동 (\d+) \| 인터뷰 완료 (\d+) · 미식별\(인터뷰 필요\) (\d+)(?: · 미사용 서비스 (\d+))?$/, (_, a, s, m, iv, req, unused) =>
+      `Automated ${a} · Semi-Automated ${s} · Manual ${m} | Interviewed ${iv} · Interview Required ${req}${unused ? ` · Unused Services ${unused}` : ""}`],
+
+    // ── Additional dynamic HTML & JS patterns ──
+    [/^런북 ([\d,]+)건$/, (_, n) => `${n} runbooks`],
+    [/^IaC 기준선 ([\d,]+)건$/, (_, n) => `${n} IaC baselines`],
+    [/^보안 문서 ([\d,]+)건$/, (_, n) => `${n} security docs`],
+    [/^예외 ([\d,]+)건$/, (_, n) => `${n} exemptions`],
+    [/^릴리스 (v[\d.]+)$/, (_, v) => `Release ${v}`],
+    [/^(\d+→\d+) 확장 초안$/, (_, r) => `Scale-Out Draft ${r}`],
+    [/^정책 위반 (\d+)$/, (_, n) => `${n} policy violations`],
+    [/^풀 ([\d.]+%)$/, (_, p) => `Pool ${p}`],
+    [/^적중 ([\d.]+%)$/, (_, p) => `Hit ${p}`],
+    [/^지연 (\d+s|\d+초|\d+ms)$/, (_, d) => `Lag ${d.replace("초", "s")}`],
+    [/^(\d{2}:\d{2}) 배포 (.+)$/, (_, tm, rev) => `${tm} Deploy ${rev}`],
+    [/^(\d{2}:\d{2}) HPA (.+) 확장$/, (_, tm, d) => `${tm} HPA Scale ${d}`],
+    [/^(\d{2}:\d{2}) (.+) 등록$/, (_, tm, id) => `${tm} ${id} Registered`],
+    [/^(\d{2}:\d{2}) (.+) 회복$/, (_, tm, svc) => `${tm} ${svc} Recovered`],
+    [/^(.+) 조건 일치 \(LLM 미사용\)$/, (_, id) => `${id} matched (No LLM)`],
+    [/^모의 검증 ([\d.]+)일 \/ (\d+)일$/, (_, a, b) => `Shadow ${a}d / ${b}d`],
+    [/^모의 검증 (\d+)일 완료$/, (_, d) => `Shadow ${d}d completed`],
+    [/^표본 ([\d,]+) \/ ([\d,]+)건(?: 미달)?$/, (m, a, b) => m.endsWith("미달") ? `Samples ${a} / ${b} (below threshold)` : `Samples ${a} / ${b}`],
+    [/^표본 ([\d,]+)건$/, (_, n) => `${n} samples`],
+    [/^운영자 동의율 ([\d.]+%)$/, (_, p) => `Operator agreement ${p}`],
+    [/^동의율 ([\d.]+%)$/, (_, p) => `Agreement ${p}`],
+    [/^ActionType (\d+)개 · LinkType (\d+)개$/, (_, a, b) => `${a} ActionTypes · ${b} LinkTypes`],
+    [/^GitHub ([\d,]+) · 운영 문서 ([\d,]+)$/, (_, a, b) => `GitHub ${a} · Operational Docs ${b}`],
+    [/^(.+) T0 규칙 즉시 · ([\d.]+%) \(([\d,]+)건(?: · LLM 미사용)?\)$/, (m, dom, p, n) =>
+      `${tr(dom)} T0 Instant Rules · ${p} (${n}${m.includes("LLM 미사용") ? " · No LLM" : ""})`],
+    [/^(.+) T1 정책·온톨로지 · ([\d.]+%) \(([\d,]+)건\)$/, (_, dom, p, n) =>
+      `${tr(dom)} T1 Policy & Ontology · ${p} (${n})`],
+    [/^(.+) T2 잔여 모호성 AI · ([\d.]+%) \(([\d,]+)건(?: · 검증기 통과)?\)$/, (m, dom, p, n) =>
+      `${tr(dom)} T2 Residual AI · ${p} (${n}${m.includes("검증기 통과") ? " · Verifier Passed" : ""})`],
+    [/^T0 결정론 규칙 즉시 처리 · ([\d.]+%) \(([\d,]+)건 · 평균 (\d+ms) · LLM 비용 (\$0)\)$/, (_, p, n, ms, c) =>
+      `T0 Deterministic Instant Resolution · ${p} (${n} · avg ${ms} · LLM cost ${c})`],
+    [/^T1 정책·온톨로지 정밀 분류 · ([\d.]+%) \(([\d,]+)건 · 평균 (\d+ms) · 스키마\+Rego\)$/, (_, p, n, ms) =>
+      `T1 Policy & Ontology Classification · ${p} (${n} · avg ${ms} · Schema+Rego)`],
+    [/^T2 잔여 모호성 AI 추론 · ([\d.]+%) \(([\d,]+)건 · 독립 검증기 ([\d.]+%) 통과 · 보류 (\d+)건\)$/, (_, p, n, vp, ab) =>
+      `T2 Residual Ambiguity AI · ${p} (${n} · verifier ${vp} pass · ${ab} abstained)`],
+    [/^허용 액션 (\d+)종 \(Shadow\)$/, (_, n) => `${n} Actions (Shadow)`],
+    [/^규칙 위반 (\d+)건$/, (_, n) => `${n} Rule Violations`],
+    [/^규칙 준수 (\d+)건$/, (_, n) => `${n} Compliant Rules`],
+    [/^상태: (.+)$/, (_, s) => `State: ${s}`],
+    [/^핵심 워크로드 · 관측 리소스 \((\d+)건\)$/, (_, n) => `Core Workloads & Resources (${n})`],
+    [/^리소스 그룹 · 범위 경계 \((\d+)건\)$/, (_, n) => `Resource Group Scopes (${n})`],
+    [/^확인 리소스 (\d+)개$/, (_, n) => `${n} verified resources`],
+    [/^관측 리소스 (\d+)개$/, (_, n) => `${n} observed resources`],
+    [/^대상 (\d+)개$/, (_, n) => `${n} targets`],
+    [/^OPA 정책 규칙 · (.+)$/, (_, name) => `OPA Policy Rule · ${name}`],
+    [/^감사 (#\d+)$/, (_, id) => `Audit ${id}`],
+    [/^nodepool-user (\d+) → (\d+)노드$/, (_, a, b) => `nodepool-user ${a} → ${b} nodes`],
+    [/^관계 ([\d,]+)건$/, (_, n) => `${n} links`],
+    [/^신선도 ([\d.]+%)$/, (_, p) => `Freshness ${p}`],
+    [/^배포 (.+?) \((\d{2}:\d{2})\)$/, (_, rev, tm) => `Deploy ${rev} (${tm})`],
+    [/^소비자 (\d+)개 연결$/, (_, n) => `${n} consumers connected`],
+    [/^최신 \(지연 (\d+)초(?: · 검증됨)?\)$/, (m, s) => `Fresh (${s}s lag${m.includes("검증됨") ? " · Verified" : ""})`],
+    [/^커밋 ([a-f0-9]+)$/, (_, sha) => `Commit ${sha}`],
+    [/^핵심 ObjectType \(속성 (\d+)\)$/, (_, n) => `Core ObjectType (${n} properties)`],
+    [/^활성 규칙 ([\d,]+)건$/, (_, n) => `${n} active rules`],
+    [/^실시간 동기화 (\d{2}:\d{2}:\d{2}) KST(.*)$/, (_, tm, tail) => `Live Sync ${tm} KST${tail ? tr(tail) : ""}`],
+    [/^실시간 동기화 지연 \((\d+)초\) · 클릭해 새로고침$/, (_, s) => `Live Sync Delayed (${s}s) · Click to Refresh`],
+    [/^마지막 SSE 펄스 수신 후 (\d+)초가 경과했습니다\. 클릭하면 현재 거버넌스 화면을 수동 새로고침합니다\.$/, (_, s) =>
+      `${s}s elapsed since last SSE pulse. Click to manually refresh the current governance view.`],
+    [/^시간별 상태 · 감사 타임라인 \(최신 관측: (.+?) · 동기화 (.+?)\)$/, (_, a, b) =>
+      `State & Audit Timeline (Latest: ${a} · Synced ${b})`],
+    [/^원인: (.+?) · 데이터 부재 시 0이나 예제 값으로 대체하지 않습니다\.$/, (_, r) =>
+      `Cause: ${tr(r)} · Never substitutes 0 or sample values when data is absent.`],
+    [/^전체 \(([\d,]+)\)$/, (_, n) => `All (${n})`],
+    [/^표시 커버리지 · (.+)$/, (_, msg) => `Display Coverage · ${tr(msg)}`],
+    [/^Live 실측 연결(.*)$/, (_, suffix) => `Live Telemetry Connected${suffix ? tr(suffix) : ""}`],
+    [/^DB 응답 (.+)$/, (_, lat) => `DB Latency ${lat}`],
+    [/^(\d[\d,]*)종$/, (_, n) => `${n} types`],
+    [/^(\d[\d,]*)회$/, (_, n) => `${n}x`],
+    [/^(\d[\d,]*)타입$/, (_, n) => `${n} types`],
+    [/^(\d[\d,]*)링크$/, (_, n) => `${n} links`],
+    [/^(\d[\d,]*)인스턴스$/, (_, n) => `${n} instances`],
+    [/^(\d[\d,]*)문항$/, (_, n) => `${n} questions`],
+    [/^(\d[\d,]*) 렌즈$/, (_, n) => `${n} lenses`],
+    [/^(\d[\d,]*)건으로 접기$/, (_, n) => `Collapse to ${n}`],
+    [/^(\d[\d,]*)건 \(안전 보류\)$/, (_, n) => `${n} (Abstained)`],
+    [/^(\d[\d,]*)건 \(정상 준수\)$/, (_, n) => `${n} (Compliant)`],
+    [/^([\d.]+%) \(T0\+T1 해소\)$/, (_, p) => `${p} (Resolved by T0+T1)`],
+    [/^MSRC 교차 일치 ([\d,]+)건$/, (_, n) => `${n} MSRC crosswalk matches`],
+    [/^검색 ([\d,]+)건$/, (_, n) => `${n} search results`],
+    [/^검색 ([\d,]+) \/ ([\d,]+)건$/, (_, a, b) => `Found ${a} / ${b}`],
+    [/^관측 리소스 ([\d,]+)건$/, (_, n) => `${n} observed resources`],
+    [/^관측 ([\d,]+) · 조건부 조치 ([\d,]+)$/, (_, a, b) => `Observed ${a} · Conditional Action ${b}`],
+    [/^(\d+)일 \/ 최소 (\d+)일$/, (_, a, b) => `${a}d / min ${b}d`],
+    [/^([\d,]+)건 색인됨$/, (_, n) => `${n} indexed`],
+    [/^(\d+)-Hop만$/, (_, h) => `${h}-Hop Only`],
+    [/^(\d+)-Hop 파급$/, (_, h) => `${h}-Hop Impact`],
+    [/^(\d+)단계 파급$/, (_, h) => `Stage-${h} Impact`],
+    [/^실측 연결 차수 (\d+)$/, (_, d) => `Live Degree ${d}`],
+    [/^연결 차수 (\d+)$/, (_, d) => `Degree ${d}`],
+    [/^검증 연결 ([\d,]+)건$/, (_, n) => `${n} verified links`],
+    [/^나머지 ([\d,]+)개 모두 보기$/, (_, n) => `Show all ${n} remaining`],
+    [/^외 ([\d,]+)개$/, (_, n) => `+${n} more`],
+    [/^\+([\d,]+)개 더 보기 \(전체 ([\d,]+)개\)$/, (_, a, b) => `Show +${a} more (${b} total)`],
+    [/^\+([\d,]+)개 더 보기 \(남은 ([\d,]+)개\)$/, (_, a, b) => `Show +${a} more (${b} remaining)`],
+    [/^실DB 워크플로 단계 \((\d+)단계\)$/, (_, n) => `Live DB Workflow Stages (${n} stages)`],
+    [/^◀ 유입 개념 유형 \(([\d,/]+)건\)$/, (_, n) => `◀ Incoming Concept Types (${n})`],
+    [/^◀ 유입 대상 유형 \(([\d,/]+)건\)$/, (_, n) => `◀ Incoming Object Types (${n})`],
+    [/^유출 개념 유형 \(([\d,/]+)건\) ▶$/, (_, n) => `Outgoing Concept Types (${n}) ▶`],
+    [/^유출 대상 유형 \(([\d,/]+)건\) ▶$/, (_, n) => `Outgoing Object Types (${n}) ▶`],
+    [/^구독 관리 범위 · (.+)$/, (_, s) => `Subscription Scope · ${s}`],
+    [/^(.+) 연동 실측 상태입니다\.$/, (_, lbl) => `Live integration status for ${lbl}.`],
+    [/^(.+) 중심 1~3단계 탐색$/, (_, nm) => `1–3 Hop Traversal Centered on ${nm}`],
+    [/^(.+) 취약점$/, (_, prod) => `${prod} Vulnerability`],
+    [/^(.+) 대상 결정론 탐지 규칙입니다\.$/, (_, rt) => `Deterministic detection rule targeting ${tr(rt)}.`],
+    [/^(\d+)개 타입(?: →)?$/, (m, n) => `${n} types${m.endsWith("→") ? " →" : ""}`],
+    [/^(\d+)개 타입 · (\d+)관계$/, (_, a, b) => `${a} types · ${b} links`],
+    [/^(\d+)개 · (\d+)개 개념 도메인$/, (_, a, b) => `${a} · ${b} concept domains`],
+    [/^PG 실DB · 관측 ([\d,]+)건 · 스냅샷 ([\d,]+)건$/, (_, a, b) => `Live PG DB · ${a} observations · ${b} snapshots`],
+    [/^PostgreSQL 실DB · 링크 ([\d,—]+)건$/, (_, n) => `Live PostgreSQL · ${n} links`],
+    [/^← 이전 \((.+)\)$/, (_, nm) => `← Back (${tr(nm)})`],
+
+    // ── Round 2 Live E2E 0-leak dynamic patterns ──
+    [/^실측 전체 ([0-9,]+)$/, (_, n) => `Live Total ${n}`],
+    [/^(.+) 조치$/, (_, a) => `${tr(a)} Action`],
+    [/^비-AI 결정론 ([0-9.]+%)$/, (_, p) => `Non-AI Deterministic ${p}`],
+    [/^T2 AI 호출 ([0-9,]+)건 \(실측 운영 이력 ([0-9,]+)건\)$/, (_, a, b) => `T2 AI Calls ${a} (Live Activity ${b})`],
+    [/^\(([0-9,]+)건 · AI 미사용\)$/, (_, n) => `(${n} · No AI)`],
+    [/^T0 ([0-9.]+%), T1 ([0-9.]+%), T2 ([0-9.]+%) 실측 처리 비율 막대$/, (_, a, b, c) => `T0 ${a}, T1 ${b}, T2 ${c} Live Resolution Ratio Bar`],
+    [/^유출 리소스 \(([0-9,]+) \/ ([0-9,]+)건\)$/, (_, a, b) => `Outgoing Resources (${a} / ${b})`],
+    [/^유입 리소스 \(([0-9,]+) \/ ([0-9,]+)건\)$/, (_, a, b) => `Incoming Resources (${a} / ${b})`],
+    [/^전체 ([0-9,]+)건 보기$/, (_, n) => `View All ${n}`],
+    [/^중심 (\d+) \+ 직접 연결 ([0-9,]+)건 중 ([0-9,]+)건 표시$/, (_, a, b, c) => `Center ${a} + Showing ${c} of ${b} Direct Links`],
+    [/^유입 ([0-9,]+)건$/, (_, n) => `Incoming ${n}`],
+    [/^유출 ([0-9,]+)건$/, (_, n) => `Outgoing ${n}`],
+    [/^(.+) 리소스의 관측 상태는 '([^']+)'입니다\. 리소스 그룹은 '([^']+)'입니다\. 온톨로지는 의미와 관계만 검증하며 실행 권한을 부여하지 않습니다\.?$/, (_, res, st, rg) =>
+      `Observed state of ${tr(res)} is '${tr(st)}'. Resource group is '${rg}'. Ontology validates meaning and links only and grants no execution authority.`],
+    [/^(.+) 리소스의 관측 상태는 '([^']+)'입니다\. 온톨로지는 의미와 관계만 검증하며 실행 권한을 부여하지 않습니다\.?$/, (_, res, st) =>
+      `Observed state of ${tr(res)} is '${tr(st)}'. Ontology validates meaning and links only and grants no execution authority.`],
+    [/^실측 토폴로지: 경계 ([0-9,]+)개$/, (_, n) => `Live Topology: ${n} Boundaries`],
+    [/^연결 ([0-9,]+)개$/, (_, n) => `${n} Links`],
+    [/^기준 (.+)$/, (_, x) => `Baseline ${tr(x)}`],
+    [/^(.+?)\((.+?)\)[은는] '([^']+)' 영역에 위치하며 현재 ([0-9,]+)개의 리소스와 연결되어 있습니다\.?$/, (_, nm, rt, rg, cnt) =>
+      `${nm} (${tr(rt)}) is located in '${rg}' and currently connected to ${cnt} resources.`],
+    [/^(\d+)단계 전체 영향 \(([0-9,]+)\)$/, (_, h, n) => `Stage-${h} Total Impact (${n})`],
+    [/^영향 ([0-9,]+)건$/, (_, n) => `${n} Impacted`],
+    [/^총 ([0-9,]+)개 연결 리소스 실측$/, (_, n) => `${n} Connected Resources Observed`],
+    [/^(.+?)\((.+?)\) 변경 전 7대 안전장치\(([^)]+)\)와 담당자 승인 대기열 검증이 필수입니다\.?$/, (_, nm, rt, sg) =>
+      `Before modifying ${nm} (${tr(rt)}), all 7 safeguards (${tr(sg)}) and Approval Queue verification are required.`],
+    [/^(.+) — (\d+)-Hop 파급 리소스\((.+)\)로 '([^']+)' 관계로 연결되어 있습니다\.?$/, (_, nm, h, rt, rel) =>
+      `${nm} — ${h}-Hop impacted resource (${tr(rt)}) connected via '${tr(rel)}'.`],
+    [/^동의율 미측정 \((\d+)\)$/, (_, n) => `Agreement Unmeasured (${n})`],
+    [/^미충족 조건\((.+)\)으로 관찰 전용 상태에 안전하게 유지됩니다\.?$/, (_, cond) =>
+      `Safely held in observe-only mode due to unmet criteria (${tr(cond)}).`],
+    [/^(.+)의 저장된 정의를 읽기 전용으로 확인합니다\. 실제 Dry-Run이나 정책·안전장치 검증은 실행하지 않습니다\.?$/, (_, wf) =>
+      `Inspects the saved definition of ${wf} in read-only mode. Does not execute dry-run or policy/safeguard verification.`],
+    [/^(.+)의 PR 검토 절차를 채팅 초안에 준비합니다\. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다\.?$/, (_, wf) =>
+      `Prepares the PR review workflow for ${wf} in chat draft. Does not save files, open PRs, approve, or deploy.`],
+    [/^카탈로그 문서 검색 색인 \(([0-9,]+)청크\)$/, (_, n) => `Catalog Document Search Index (${n} chunks)`],
+    [/^인과 ([0-9,]+)건$/, (_, n) => `${n} causal edges`],
+    [/^블록\/Markdown 증류 \(([0-9,]+)청크 · 인과 ([0-9,]+)건\)$/, (_, c, e) => `Block/Markdown Distillation (${c} chunks · ${e} causal edges)`],
+    [/^청크 ([0-9,]+)개$/, (_, n) => `${n} chunks`],
+    [/^민감정보 ([0-9,]+)건 마스킹$/, (_, n) => `${n} secrets masked`],
+    [/^\+([0-9,]+) \/ -([0-9,]+) 라인 변경$/, (_, a, r) => `+${a} / -${r} lines changed`],
+    [/^개입 강도 do\(X\) = (.+)$/, (_, v) => `Intervention do(X) = ${v}`],
+    [/^네트워크 보안 그룹 \(NSG.*…$/, () => "Network Security Group (NSG)…"],
+    [/^비공개 엔드포인트 \(PE\).*…$/, () => "Private Endpoint (PE)…"],
+    [/^가상 머신 확장 집합 \(VMSS.*…$/, () => "Virtual Machine Scale Set…"],
+    [/^애플리케이션 게이트웨이.*…$/, () => "Application Gateway…"],
+    [/^(.+) \((\d+)개 관계\)$/, (_, nm, n) => `${tr(nm)} (${n} relations)`],
+    [/^템플릿 · (.+) 샘플 정의 조회 · 실행·승인·Dry-Run 미검증$/, (_, tpl) => `Template · ${tpl} Sample Definition View · Execution/Approval/Dry-Run Unverified`],
+
+    // ── General structural fallbacks (must stay last; guard against no-op recursion) ──
+    [/^(.+?) — (.+?)$/, (full, lhs, rhs) => {
+      const l = tr(lhs).trim();
+      const r = tr(rhs).trim();
+      const out = `${l} — ${r}`;
+      return out !== full ? out : full;
+    }],
+    [/^(.+?)\s*\((.+)\)$/, (full, head, inner) => {
+      const h = tr(head).trim();
+      const i = tr(inner).trim();
+      const out = `${h} (${i})`;
+      return out !== full ? out : full;
+    }],
+  ];
+
+  // Register via both load-order-independent queues and immediate API if already loaded.
+  window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || [];
+  window.__FDAI_I18N_DOMAIN_CATALOGS__.push(GOVERNANCE_CATALOG);
+  window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || [];
+  window.__FDAI_I18N_DOMAIN_RULES__.push(GOVERNANCE_RULES);
+
+  if (window.fdaiV4I18n) {
+    if (typeof window.fdaiV4I18n.registerCatalog === "function") {
+      window.fdaiV4I18n.registerCatalog(GOVERNANCE_CATALOG);
+    }
+    if (typeof window.fdaiV4I18n.registerRules === "function") {
+      window.fdaiV4I18n.registerRules(GOVERNANCE_RULES);
+    }
+  }
+})();

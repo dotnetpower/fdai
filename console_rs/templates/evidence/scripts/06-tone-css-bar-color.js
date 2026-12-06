@@ -689,7 +689,7 @@
                   bs.priority ? mk("span", { className: "cs-badge tone-neutral", text: bs.priority }) : null
                 ]),
                 makeStatusInlineEl("neutral", bs.status || "미수집"),
-                mk("p", { text: bs.reason || "" }),
+                mk("p", { text: (window.fdaiIsEn && window.fdaiIsEn()) ? (bs.reason || bs.reason_ko || "") : (bs.reason_ko || bs.reason || "") }),
                 mk("p", { style: { color: "var(--cs-text)", fontWeight: "600" }, text: "보완 권고: " + (bs.recommendation || "") })
               ];
               var expOutcome = bs.expected_outcome || bs.expectedOutcome || "";
@@ -876,28 +876,6 @@
             read_only: true
           });
           safeCopyJson(metaPayload, "보고서 메타데이터 JSON을 클립보드에 복사했습니다.", document.getElementById("evRepExportMenuBtn"));
-        });
-      });
-    }
-    var repScratchpadBtn = document.getElementById("evRepScratchpad");
-    if (repScratchpadBtn) {
-      repScratchpadBtn.addEventListener("click", function () {
-        var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
-        if (!rep) { showToast("추가할 보고서가 없습니다."); return; }
-        computeReportContentHash(rep).then(function (digest) {
-          var body = [
-            "- 보고서 ID: " + (rep.id || "-"),
-            "- 기간 / 범위: " + (repState.win || "7d") + " / " + (repState.scope || "all"),
-            "- 무결성 요약: " + (rep.integritySummary || "-"),
-            "- 확인 코드(SHA-256): " + digest,
-            "- 생성 시각 (KST): " + hzKstTimestamp(rep.generatedAt || new Date().toISOString())
-          ].join("\n");
-          safeAppendScratchpad(
-            "보고서 · " + (rep.title || rep.id),
-            body,
-            { panel: "reports", report_id: rep.id, window: repState.win, scope: repState.scope },
-            document.getElementById("evRepExportMenuBtn")
-          );
         });
       });
     }
@@ -1144,6 +1122,7 @@
           mk("button", {
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
+            "data-action-surface": "none",
             text: evTr("다시 시도"),
             onClick: onRetry
           })
@@ -1186,10 +1165,14 @@
         "&report_id=" + encodeURIComponent(rep.id || "");
 
       var pdfAbortCtrl = null;
+      var pdfTimeoutId = null;
       if (typeof AbortController === "function") {
         abortPanelChannel("reports-pdf");
         pdfAbortCtrl = new AbortController();
         panelAbortControllers["reports-pdf"] = pdfAbortCtrl;
+        pdfTimeoutId = setTimeout(function () {
+          try { pdfAbortCtrl.abort(); } catch (_e) {}
+        }, 30000);
       }
       var pdfFetchOpts = {
         method: "GET",
@@ -1205,6 +1188,7 @@
       }
 
       fetch(vectorUrl, pdfFetchOpts).then(function (resp) {
+        if (pdfTimeoutId) { clearTimeout(pdfTimeoutId); pdfTimeoutId = null; }
         if (pdfAbortCtrl && panelAbortControllers["reports-pdf"] === pdfAbortCtrl) delete panelAbortControllers["reports-pdf"];
         var ct = (resp && resp.headers && resp.headers.get("content-type")) || "";
         if (resp && resp.ok && ct.toLowerCase().indexOf("application/pdf") !== -1) {
@@ -1228,6 +1212,7 @@
         }
         return false;
       }).catch(function (_e) {
+        if (pdfTimeoutId) { clearTimeout(pdfTimeoutId); pdfTimeoutId = null; }
         if (pdfAbortCtrl && panelAbortControllers["reports-pdf"] === pdfAbortCtrl) delete panelAbortControllers["reports-pdf"];
         if (_e && _e.name === "AbortError") return "aborted";
         window.__fdaiReportDiag?.("evidence", _e);
@@ -1552,11 +1537,15 @@
     function liveFetchJson(url, channel) {
       var opts = { headers: { Accept: "application/json" } };
       var ctrl = null;
-      if (channel && typeof AbortController === "function") {
-        abortPanelChannel(channel);
+      var timeoutId = null;
+      if (typeof AbortController === "function") {
+        if (channel) abortPanelChannel(channel);
         ctrl = new AbortController();
-        panelAbortControllers[channel] = ctrl;
+        if (channel) panelAbortControllers[channel] = ctrl;
         opts.signal = ctrl.signal;
+        timeoutId = setTimeout(function () {
+          try { ctrl.abort(); } catch (_e) {}
+        }, 15000);
       }
       var liveApi = window.fdaiV4Live;
       if (!ctrl && liveApi && typeof liveApi.fetchJson === "function") {
@@ -1564,13 +1553,15 @@
       }
       return fetch(url, opts)
         .then(function (r) {
-          if (ctrl && panelAbortControllers[channel] === ctrl) delete panelAbortControllers[channel];
+          if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
+          if (ctrl && channel && panelAbortControllers[channel] === ctrl) delete panelAbortControllers[channel];
           return r.json()
             .then(function (d) { return { ok: r.ok, status: r.status, data: d }; })
             .catch(function (_e) { window.__fdaiReportDiag?.("evidence", _e); return { ok: false, status: r.status || 0, data: null }; });
         })
         .catch(function (err) {
-          if (ctrl && panelAbortControllers[channel] === ctrl) delete panelAbortControllers[channel];
+          if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
+          if (ctrl && channel && panelAbortControllers[channel] === ctrl) delete panelAbortControllers[channel];
           if (err && err.name === "AbortError") {
             return { ok: false, status: 0, data: null, aborted: true };
           }
@@ -1597,6 +1588,8 @@
       auditState.sev = "all";
       auditState.status = "";
       auditState.corr = "";
+      auditState.collapseRepeats = true;
+      rcaState.selectedHypIdx = null;
       beState.q = "";
       beState.retention = "all";
       beState.finding = "all";

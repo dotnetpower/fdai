@@ -37,6 +37,8 @@
     });
 
     function renderDiagnosticsUnmeasured(reasonText) {
+      const reason = reasonText || "진단 API 미연결 (미수집)";
+      const obsNow = `${nowTime()} KST`;
       const healthyCnt = document.getElementById("slDiagHealthyCount");
       if (healthyCnt) healthyCnt.textContent = "미연결 (로컬 서비스 6종 미기동)";
       const pyCnt = document.getElementById("slDiagPythonCount");
@@ -46,6 +48,10 @@
       const diagPulse = document.getElementById("slDiagLivePulse");
       if (diagPulse) diagPulse.textContent = reasonText || "미연결";
       document.querySelectorAll("#slDiagServiceTable tr[data-diag-service]").forEach((tr) => {
+        const svcKey = String(tr.getAttribute("data-diag-service") || "");
+        const itemId = `service:${svcKey}`;
+        const koName = slHumanize.serviceName(svcKey);
+        const portTxt = tr.cells?.[1]?.textContent?.trim() || "포트 미지정";
         const httpCell = tr.querySelector("[data-diag-http]");
         const p95Cell = tr.querySelector("[data-diag-p95]");
         const rssCell = tr.querySelector("[data-diag-rss]");
@@ -62,6 +68,30 @@
           "미측정 상태",
           "진단 응답을 아직 수신하지 못했습니다. 미측정 값을 0ms 또는 정상으로 대체하지 않습니다."
         );
+        slItemRegistry.set(itemId, {
+          itemId,
+          title: koName,
+          subtitle: `시스템 상태 진단 · 포트 ${portTxt}`,
+          badgeText: "미연결 (진단 대기)",
+          badgeTone: "neutral",
+          body: `${slHumanize.serviceDesc(svcKey)} ${reason} 상태이며 미측정 지표를 0ms 또는 정상으로 대체하지 않습니다.`,
+          facts: [
+            ["구성요소 · 포트", `${koName} (${portTxt})`],
+            ["연결 · 응답 상태", `미연결 (${reason})`],
+            ["세부 진단 · 지표", "프로브 응답 수신 전 미수집 (0 대체 금지)"],
+            ["최근 관측 시각", obsNow],
+            ["조치 안내", "서비스 기동 후 상단 [지금 다시 진단] 버튼으로 재측정하세요."]
+          ],
+          techFacts: [
+            ["원본 서비스 식별자", svcKey],
+            ["대상 포트", portTxt],
+            ["헬스체크 경로", "/healthz"],
+            ["측정 상태 코드", "not-measured"]
+          ],
+          footerLinks: [
+            { href: buildCrossPanelUrl("settings-environment", null), label: "실행 환경 · 수집기 보기 →" }
+          ]
+        });
       });
       const infraGrid = document.getElementById("slDiagInfraGrid");
       if (infraGrid) {
@@ -73,10 +103,11 @@
         ];
         const frag = document.createDocumentFragment();
         defaults.forEach(([id, name, ico]) => {
+          const itemId = `infra:${id}`;
           const card = document.createElement("div");
           card.className = "sl-infra-card is-unmeasured sl-selectable";
           card.setAttribute("data-infra-id", id);
-          card.setAttribute("data-sl-item-id", `infra:${id}`);
+          card.setAttribute("data-sl-item-id", itemId);
           card.tabIndex = 0;
           const pair = document.createElement("div");
           pair.className = "sl-icon-pair";
@@ -99,6 +130,24 @@
           card.appendChild(pair);
           card.appendChild(badge);
           frag.appendChild(card);
+          slItemRegistry.set(itemId, {
+            itemId,
+            title: name,
+            subtitle: "시스템 상태 진단 · 핵심 인프라",
+            badgeText: "미수집 (진단 대기)",
+            badgeTone: "neutral",
+            body: `${name} 연결 프로브가 아직 수집되지 않았습니다(${reason}). 미측정 항목을 0으로 대체하지 않습니다.`,
+            facts: [
+              ["구성요소", name],
+              ["연결 상태", `진단 대기 (${reason})`],
+              ["최근 관측 시각", obsNow],
+              ["조치 안내", "인프라 기동 및 DB/API 연결 확인 후 [지금 다시 진단]을 실행하세요."]
+            ],
+            techFacts: [
+              ["인프라 컴포넌트 키", id],
+              ["측정 상태 코드", "not-measured"]
+            ]
+          });
         });
         infraGrid.replaceChildren(frag);
       }
@@ -230,26 +279,41 @@
               "로컬 대상 포트가 비활성 상태입니다. 미도달 서비스를 0ms 또는 정상으로 위장하지 않습니다."
             );
           }
+          const portLabel = svc.port != null ? `:${svc.port}` : "포트 미지정";
+          const connSummary = measured
+            ? `${svc.status === "healthy" ? "정상" : "저하"} (HTTP ${svc.http_status ?? 200} · ${svc.latency_ms} ms)`
+            : `미연결 (로컬 ${portLabel} 포트 비활성 · 0ms 대체 금지)`;
+          const runtimeDetail = measured
+            ? ((svc.rss_mb != null || svc.uptime)
+                ? `${svc.rss_mb != null ? `RSS ${svc.rss_mb} MB` : "RSS 미수집"} · ${svc.uptime ? `가동 ${String(svc.uptime)}` : "가동 시간 미수집"}`
+                : "경량 헬스 프로브 응답 완료 (RSS·가동 지표는 별도 런타임 프로파일러 수집)")
+            : "로컬 서비스 미기동으로 미수집 (기동 후 /healthz 프로브 측정)";
+          const actionGuide = measured
+            ? (svc.status === "healthy"
+                ? "정상 응답 중 · 별도 복구 조치 불필요 (조회 전용 진단)"
+                : "응답 지연 또는 비정상 상태 감지 · 서비스 로그 및 DB·이벤트 버스 연결을 점검하세요.")
+            : "make rust-fullstack-up 또는 해당 서비스 기동 후 [지금 다시 진단]을 실행하세요.";
           slItemRegistry.set(itemId, {
             itemId,
             title: koName,
-            subtitle: `시스템 상태 진단 · 포트 :${svc.port ?? "-"}`,
+            subtitle: `시스템 상태 진단 · 포트 ${portLabel}`,
             badgeText: measured ? (svc.status === "healthy" ? "정상 응답" : "응답 주의") : "미연결 (미측정)",
             badgeTone: measured ? (svc.status === "healthy" ? "live" : "sre") : "neutral",
             body: slHumanize.serviceDesc(svcKey) + (measured
-              ? ` 최근 헬스체크에서 ${svc.latency_ms} ms로 응답했습니다.`
-              : " 현재 대상 포트에 연결되지 않아 미측정 상태로 표시됩니다."),
+              ? ` 최근 헬스체크에서 ${svc.latency_ms} ms(HTTP ${svc.http_status ?? 200})로 응답했습니다.`
+              : ` 현재 로컬 대상 포트(${portLabel})가 응답하지 않아 미연결 상태로 기록되며 0ms로 대체하지 않습니다.`),
             facts: [
-              ["서비스 상태", measured ? (svc.status === "healthy" ? "정상" : "저하") : "미연결 (미측정)"],
-              ["응답 시간", measured ? `${svc.latency_ms} ms` : "미측정"],
-              ["메모리 (RSS)", measured && svc.rss_mb != null ? `${svc.rss_mb} MB` : "미측정"],
-              ["가동 시간", measured && svc.uptime ? String(svc.uptime) : "미측정"]
+              ["구성요소 · 포트", `${koName} (${portLabel})`],
+              ["연결 · 응답 상태", connSummary],
+              ["세부 진단 · 지표", runtimeDetail],
+              ["최근 관측 시각", `${ts} KST`],
+              ["조치 안내", actionGuide]
             ],
             techFacts: [
               ["원본 서비스 식별자", svcKey],
-              ["대상 포트", `:${svc.port ?? "-"}`],
+              ["대상 포트", portLabel],
               ["헬스체크 경로", String(svc.healthz_path || "/healthz")],
-              ["HTTP 상태 코드", svc.http_status != null ? String(svc.http_status) : "미도달"],
+              ["HTTP 상태 코드", svc.http_status != null ? String(svc.http_status) : "미도달 (포트 비활성)"],
               ["측정 상태 코드", String(svc.measurement_state || "not-measured")]
             ],
             footerLinks: [
@@ -305,24 +369,43 @@
             card.appendChild(badge);
             frag.appendChild(card);
 
+            const isEn = document.documentElement.lang === "en";
+            const detailText = String((isEn ? (c.detail || c.detail_ko) : (c.detail_ko || c.detail))
+              || (measured ? "실측 연결 확인됨" : "최근 기동 프로브 기록 대기 중 (0 대체 금지)"));
             const techFacts = [["인프라 컴포넌트 키", cid], ["측정 상태", String(c.measurement_status || "not-measured")]];
             if (c.tech && typeof c.tech === "object") {
               Object.entries(c.tech).forEach(([k, v]) => {
-                techFacts.push([k, v == null ? "-" : String(v)]);
+                techFacts.push([k, v == null ? "미수집" : String(v)]);
               });
             }
+            const infraFacts = [
+              ["구성요소", String(c.name || cid)],
+              ["연결 상태", !measured ? "기동 점검 대기 (미수집 · 0 대체 금지)" : (c.status === "healthy" ? "정상 연결됨" : "응답 주의 (저하)")],
+              ["세부 진단 · 지표", detailText]
+            ];
+            if (c.tech && typeof c.tech === "object" && (c.tech.database_size || c.tech.connections)) {
+              const auditPart = c.tech.audit_log_count != null ? ` · 감사 ${Number(c.tech.audit_log_count).toLocaleString()}건` : "";
+              infraFacts.push([
+                "저장소 · 연결 풀",
+                `${c.tech.database_size || "크기 확인됨"} · 연결 ${c.tech.connections || "활성"}${auditPart}`
+              ]);
+            }
+            infraFacts.push(
+              ["최근 관측 시각", `${ts} KST`],
+              ["조치 안내", measured && c.status === "healthy"
+                ? "정상 동작 중 · 별도 복구 조치 불필요 (조회 전용 진단)"
+                : (measured
+                  ? "점검 실패 또는 응답 지연 항목의 서비스 로그와 연결 설정을 확인하세요."
+                  : "해당 인프라 기동 후 [지금 다시 진단] 버튼으로 연결을 재확인하세요.")]
+            );
             slItemRegistry.set(itemId, {
               itemId,
               title: String(c.name || cid),
               subtitle: "시스템 상태 진단 · 핵심 인프라",
               badgeText: label,
               badgeTone: tone,
-              body: String(c.detail || "핵심 인프라 연결 및 기동 점검 상태를 표시합니다."),
-              facts: [
-                ["연결 상태", label],
-                ["진단 요약", String(c.detail || "미측정")],
-                ["최근 프로브 시각", ts]
-              ],
+              body: detailText,
+              facts: infraFacts,
               techFacts
             });
           });
@@ -381,6 +464,16 @@
         svcDisc.open = !infraFirst;
       }
       if (!fromPulse && pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
+      if (lastOpenedDrawerItemId && (lastOpenedDrawerItemId.startsWith("service:") || lastOpenedDrawerItemId.startsWith("infra:"))) {
+        const openDr = document.getElementById("fdaiFloatDrawer");
+        if (openDr && !openDr.hidden) {
+          const escSel = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(lastOpenedDrawerItemId)
+            : lastOpenedDrawerItemId.replace(/["\\]/g, "\\$&");
+          const activeEl = document.querySelector(`.panel-view[data-panel-id="settings-diagnostics"] [data-sl-item-id="${escSel}"]`);
+          if (activeEl) openSettingsItemDrawer(activeEl, { focus: false, push: false, userGesture: true, source: "user" });
+        }
+      }
       if (!silent) {
         const tsElNow = document.getElementById("slDiagTimestamp");
         if (tsElNow) tsElNow.textContent = `${ts} KST · 방금 확인`;
@@ -861,9 +954,14 @@
         whRes.classList.remove("sl-hint-err");
       }
       const whProbeBox = document.getElementById("slWebhookProbeBox");
-      if (whProbeBox) whProbeBox.hidden = true;
+      if (whProbeBox) {
+        whProbeBox.hidden = false;
+        whProbeBox.open = false;
+      }
       const whProbeIn = document.getElementById("slWebhookProbeInput");
       if (whProbeIn) whProbeIn.value = "";
+      const whChIn = document.getElementById("slWebhookChannelInput");
+      if (whChIn) whChIn.value = "";
       const colList = document.getElementById("slCollectorList");
       if (colList) colList.classList.remove("sl-collector-grid");
       const colSearch = document.getElementById("slCollectorSearch");
@@ -961,11 +1059,12 @@
           ["라이선스 상태", "미측정"]
         ].forEach(([k, v]) => {
           const kv = document.createElement("div");
-          kv.className = "insp-kv";
+          kv.className = "insp-kv insp-kv-wrap";
           const sp = document.createElement("span");
           sp.textContent = k;
           const st = document.createElement("strong");
           st.textContent = v;
+          if (String(v || "").length >= 16) st.setAttribute("data-ut-tip", String(v));
           kv.appendChild(sp);
           kv.appendChild(st);
           frag.appendChild(kv);
@@ -1302,6 +1401,12 @@
             box.appendChild(note);
             frag.appendChild(box);
 
+            const envLatDesc = typeof c.latency_ms === "number"
+              ? `${c.latency_ms.toFixed(1)} ms`
+              : "미수집 (수집기 응답 대기 · 0ms 대체 금지)";
+            const envObsDesc = c.observed_at
+              ? slHumanize.ts(c.observed_at)
+              : "최근 기동 점검 기록 대기 중";
             slItemRegistry.set(itemId, {
               itemId,
               title: koName,
@@ -1312,16 +1417,17 @@
                 ? ` 최근 점검에서 ${lat} 응답으로 정상 통과했습니다.`
                 : ` 현재 미수집 상태이며 사유는 '${failKo}'입니다. 수집되지 않은 값을 0으로 대체하지 않습니다.`),
               facts: [
-                ["점검 결과", statusKo],
-                ["응답 지연", lat],
-                ["최근 관측 시각", obsKo],
-                ["차단 · 누락 사유", isLive ? "없음" : failKo]
+                ["점검 결과", isLive ? `${statusKo} (정상 통과)` : `${statusKo} (미수집 · 0 대체 금지)`],
+                ["응답 지연", envLatDesc],
+                ["최근 관측 시각", envObsDesc],
+                ["차단 · 누락 사유", isLive ? "정상 통과 (차단·누락 사유 없음)" : failKo],
+                ["조치 안내", isLive ? "정상 수집 중 · 별도 복구 조치 불필요" : "수집기 환경변수·권한 및 기동 상태를 점검한 뒤 [새로고침]하세요."]
               ],
               techFacts: [
                 ["원본 프로브 키", rawId],
                 ["원본 상태 코드", String(c.probe_status || "not-measured")],
-                ["원본 실패 분류", c.failure_class ? String(c.failure_class) : "없음"],
-                ["원본 관측 ISO", String(c.observed_at || "-")]
+                ["원본 실패 분류", c.failure_class ? String(c.failure_class) : "정상 (오류 코드 없음)"],
+                ["원본 관측 ISO", String(c.observed_at || "기록 대기 중")]
               ],
               footerLinks: [
                 { href: buildCrossPanelUrl("settings-diagnostics", "infra:postgres"), label: "시스템 상태 진단 보기 →" }
@@ -1349,12 +1455,14 @@
           ["라이선스 상태", d.licensing?.notice && d.licensing.notice !== "none" ? String(d.licensing.notice) : "정상 (특이사항 없음)"]
         ];
         rows.forEach(([k, v]) => {
+          const fullVal = String(v == null ? "미측정" : v);
           const kv = document.createElement("div");
-          kv.className = "insp-kv";
+          kv.className = "insp-kv insp-kv-wrap";
           const sp = document.createElement("span");
           sp.textContent = k;
           const st = document.createElement("strong");
-          st.textContent = v;
+          st.textContent = fullVal;
+          if (fullVal.length >= 16 || /[/:\\]/.test(fullVal)) st.setAttribute("data-ut-tip", fullVal);
           kv.appendChild(sp);
           kv.appendChild(st);
           frag.appendChild(kv);

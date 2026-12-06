@@ -123,6 +123,23 @@ pub fn redact_ledger_snippet(raw: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
+fn resolve_focus_window_days(question: &str, default_days: u32) -> u32 {
+    let low = question.to_ascii_lowercase();
+    if question.contains("1년") || question.contains("작년") || low.contains("365d") || low.contains("last year") {
+        365
+    } else if question.contains("분기") || question.contains("90일") || question.contains("3개월") || low.contains("90d") || low.contains("quarter") {
+        90
+    } else if question.contains("한 달") || question.contains("한달") || question.contains("지난달") || question.contains("30일") || low.contains("30d") || low.contains("last month") {
+        30
+    } else if question.contains("일주일") || question.contains("지난주") || question.contains("7일") || low.contains("7d") || low.contains("last week") {
+        7
+    } else if question.contains("24시간") || question.contains("오늘") || low.contains("24h") || low.contains("today") {
+        1
+    } else {
+        default_days.clamp(1, 365)
+    }
+}
+
 /// Resolves authoritative PostgreSQL ledger evidence matching `question` + optional `ChatFocusContext`.
 pub async fn fetch_focus_ledger_evidence(
     db: &DbHandle,
@@ -132,13 +149,15 @@ pub async fn fetch_focus_ledger_evidence(
     let default_focus = ChatFocusContext::default();
     let focus = focus_opt.unwrap_or(&default_focus);
     let classification = classify_chat_focus_domain(question, focus);
+    let window_days_policy = resolve_focus_window_days(question, 7);
+    let window_days_ledger = resolve_focus_window_days(question, 14);
 
     let mut opa_summary = parse_t0_opa_eval_reason(&focus.raw_reason);
     if !opa_summary.parsed {
         opa_summary = parse_t0_opa_eval_reason(question);
     }
 
-    if !classification.is_non_resource_ledger && focus_opt.is_none() {
+    if !classification.is_non_resource_ledger && focus_opt.is_none() && classification.secondary_domains.is_empty() {
         return FocusLedgerEvidence {
             classification,
             opa_summary,
@@ -153,85 +172,127 @@ pub async fn fetch_focus_ledger_evidence(
     let mut ledger_found = false;
 
     if db.is_configured() {
-        match classification.domain_kind.as_str() {
-            "policy_evaluation" => {
-                ledger_found = resolve_policy_evaluation_ledger(
-                    db,
-                    focus,
-                    &mut opa_summary,
-                    &mut ledger_lines,
-                    &mut observed_identifiers,
-                )
-                .await;
+        let mut target_domains: Vec<(String, String)> = vec![(
+            classification.domain_kind.clone(),
+            classification.extracted_identifier.clone(),
+        )];
+        for sec in &classification.secondary_domains {
+            let s = sec.trim();
+            if !s.is_empty() && !target_domains.iter().any(|(d, _)| d == s) {
+                target_domains.push((s.to_string(), String::new()));
             }
-            "deleted_resource" => {
-                ledger_found = resolve_deleted_resource_ledger(
-                    db,
-                    &classification.extracted_identifier,
-                    focus,
-                    &mut ledger_lines,
-                    &mut observed_identifiers,
-                )
-                .await;
+        }
+        for tok in extract_structured_domain_tokens(question) {
+            let up = tok.to_ascii_uppercase();
+            let inferred = if up.starts_with("INC-") {
+                Some("incident")
+            } else if up.starts_with("HIL-") {
+                Some("hil_approval")
+            } else if up.starts_with("CVE-") || up.starts_with("CWE-") || up.starts_with("CS-SEC-") || up.starts_with("GHSA-") {
+                Some("code_finding")
+            } else if up.starts_with("RULE-") || up.starts_with("POL-") {
+                Some("policy_evaluation")
+            } else if up.starts_with("AUDIT-") {
+                Some("audit_event")
+            } else {
+                None
+            };
+            if let Some(dom) = inferred {
+                if !target_domains.iter().any(|(d, _)| d == dom) {
+                    target_domains.push((dom.to_string(), tok));
+                }
             }
-            "observer_source" => {
-                ledger_found = resolve_observer_source_ledger(
-                    db,
-                    &classification.extracted_identifier,
-                    &mut ledger_lines,
-                    &mut observed_identifiers,
-                )
-                .await;
-            }
-            "hil_approval" => {
-                ledger_found = resolve_hil_approval_ledger(
-                    db,
-                    &classification.extracted_identifier,
-                    &mut ledger_lines,
-                    &mut observed_identifiers,
-                )
-                .await;
-            }
-            "code_finding" => {
-                ledger_found = resolve_code_finding_ledger(
-                    db,
-                    &classification.extracted_identifier,
-                    focus,
-                    &mut ledger_lines,
-                    &mut observed_identifiers,
-                )
-                .await;
-            }
-            "incident" => {
-                ledger_found = resolve_incident_ledger(
-                    db,
-                    &classification.extracted_identifier,
-                    &mut ledger_lines,
-                    &mut observed_identifiers,
-                )
-                .await;
-            }
-            "audit_event" => {
-                ledger_found = resolve_audit_event_ledger(
-                    db,
-                    focus.audit_seq.filter(|s| *s > 0),
-                    &classification.extracted_identifier,
-                    &mut ledger_lines,
-                    &mut observed_identifiers,
-                )
-                .await;
-            }
-            _ => {
-                if focus_opt.is_some() {
-                    ledger_found = resolve_generic_focus_ledger(
+        }
+
+        for (domain_kind, domain_ident) in target_domains.into_iter().take(4) {
+            let found_here = match domain_kind.as_str() {
+                "policy_evaluation" => {
+                    resolve_policy_evaluation_ledger(
                         db,
                         focus,
-                        &classification.extracted_identifier,
+                        &mut opa_summary,
+                        window_days_policy,
                         &mut ledger_lines,
                         &mut observed_identifiers,
                     )
-                    .await;
+                    .await
                 }
+                "deleted_resource" => {
+                    resolve_deleted_resource_ledger(
+                        db,
+                        &domain_ident,
+                        focus,
+                        &mut ledger_lines,
+                        &mut observed_identifiers,
+                    )
+                    .await
+                }
+                "observer_source" => {
+                    resolve_observer_source_ledger(
+                        db,
+                        &domain_ident,
+                        &mut ledger_lines,
+                        &mut observed_identifiers,
+                    )
+                    .await
+                }
+                "hil_approval" => {
+                    resolve_hil_approval_ledger(
+                        db,
+                        &domain_ident,
+                        &mut ledger_lines,
+                        &mut observed_identifiers,
+                    )
+                    .await
+                }
+                "code_finding" => {
+                    resolve_code_finding_ledger(
+                        db,
+                        &domain_ident,
+                        focus,
+                        &mut ledger_lines,
+                        &mut observed_identifiers,
+                    )
+                    .await
+                }
+                "incident" => {
+                    resolve_incident_ledger(
+                        db,
+                        &domain_ident,
+                        window_days_ledger,
+                        &mut ledger_lines,
+                        &mut observed_identifiers,
+                    )
+                    .await
+                }
+                "audit_event" => {
+                    resolve_audit_event_ledger(
+                        db,
+                        focus.audit_seq.filter(|s| *s > 0),
+                        &domain_ident,
+                        window_days_ledger,
+                        &mut ledger_lines,
+                        &mut observed_identifiers,
+                    )
+                    .await
+                }
+                _ => {
+                    if focus_opt.is_some() {
+                        resolve_generic_focus_ledger(
+                            db,
+                            focus,
+                            &domain_ident,
+                            &mut ledger_lines,
+                            &mut observed_identifiers,
+                        )
+                        .await
+                    } else {
+                        false
+                    }
+                }
+            };
+            if found_here {
+                ledger_found = true;
             }
         }
     }
@@ -273,10 +334,12 @@ async fn resolve_policy_evaluation_ledger(
     db: &DbHandle,
     focus: &ChatFocusContext,
     opa_summary: &mut T0OpaEvalSummary,
+    window_days: u32,
     out: &mut String,
     ids: &mut Vec<String>,
 ) -> bool {
     let safe_seq = focus.audit_seq.filter(|s| *s > 0);
+    let safe_days = window_days.clamp(1, 365);
     let audit_sql = if let Some(seq) = safe_seq {
         format!(
             "SELECT seq, action_kind, actor, payload::text, \
@@ -284,13 +347,13 @@ async fn resolve_policy_evaluation_ledger(
              FROM audit_log WHERE seq = {seq} LIMIT 1"
         )
     } else {
-        String::from(
+        format!(
             "SELECT seq, action_kind, actor, payload::text, \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
              FROM audit_log \
-             WHERE created_at >= NOW() - INTERVAL '7 days' \
+             WHERE created_at >= NOW() - INTERVAL '{safe_days} days' \
                AND (payload::text ILIKE '%t0_opa_eval%' OR payload::text ILIKE '%t0_rego_evaluation%') \
-             ORDER BY seq DESC LIMIT 3",
+             ORDER BY seq DESC LIMIT 3"
         )
     };
     let onto_sev_sql = "SELECT severity, count(*) FROM ontology_finding WHERE state = 'open' GROUP BY severity ORDER BY count(*) DESC";
@@ -1411,23 +1474,30 @@ async fn resolve_code_finding_ledger(
 async fn resolve_incident_ledger(
     db: &DbHandle,
     identifier: &str,
+    window_days: u32,
     out: &mut String,
     ids: &mut Vec<String>,
 ) -> bool {
+    let safe_days = window_days.clamp(1, 365);
     let inc_sql = if identifier.trim().is_empty() {
         String::from(
-            "SELECT correlation_id, incident_number, title, severity, lifecycle_state, vertical, \
-                    to_char(last_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-             FROM operator_incident_projection ORDER BY last_updated_at DESC LIMIT 6",
+            "SELECT correlation_id, COALESCE(canonical_incident_number, correlation_id), \
+                    COALESCE(search_document, ''), projected_severity, projected_state, \
+                    projected_vertical, last_seq::text \
+             FROM operator_incident_projection \
+             WHERE valid_to_seq IS NULL \
+             ORDER BY last_seq DESC LIMIT 10",
         )
     } else {
         let like = quote_like_contains(identifier.trim());
         format!(
-            "SELECT correlation_id, incident_number, title, severity, lifecycle_state, vertical, \
-                    to_char(last_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+            "SELECT correlation_id, COALESCE(canonical_incident_number, correlation_id), \
+                    COALESCE(search_document, ''), projected_severity, projected_state, \
+                    projected_vertical, last_seq::text \
              FROM operator_incident_projection \
-             WHERE incident_number ILIKE {like} OR correlation_id ILIKE {like} OR title ILIKE {like} \
-             ORDER BY last_updated_at DESC LIMIT 6"
+             WHERE valid_to_seq IS NULL \
+               AND (COALESCE(canonical_incident_number, '') ILIKE {like} OR correlation_id ILIKE {like} OR COALESCE(search_document, '') ILIKE {like}) \
+             ORDER BY last_seq DESC LIMIT 10"
         )
     };
     let aud_sql = if identifier.trim().is_empty() {
@@ -1438,7 +1508,7 @@ async fn resolve_incident_ledger(
             "SELECT seq, action_kind, actor, payload::text, \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
              FROM audit_log \
-             WHERE created_at >= NOW() - INTERVAL '14 days' \
+             WHERE created_at >= NOW() - INTERVAL '{safe_days} days' \
                AND (correlation_id ILIKE {like} OR payload::text ILIKE {like}) \
              ORDER BY seq DESC LIMIT 5"
         )
@@ -1452,28 +1522,33 @@ async fn resolve_incident_ledger(
     };
 
     let mut found = false;
-    let _ = writeln!(out, "[INCIDENT LEDGER EVIDENCE — REAL POSTGRESQL]");
-    if let Ok(res) = inc_res {
-        for r in &res.rows {
-            found = true;
-            let corr = cell_str(r, 0);
-            let num = cell_str(r, 1);
-            let title_raw = cell_str(r, 2);
-            let vertical = cell_str(r, 5);
-            push_unique_id(ids, &num);
-            push_unique_id(ids, &corr);
-            push_unique_id(ids, &vertical);
-            for tok in extract_structured_domain_tokens(&title_raw) {
-                push_unique_id(ids, &tok);
+    let _ = writeln!(out, "[INCIDENT LEDGER EVIDENCE — REAL POSTGRESQL (window={safe_days}d)]");
+    match inc_res {
+        Ok(res) => {
+            for r in &res.rows {
+                found = true;
+                let corr = cell_str(r, 0);
+                let num = cell_str(r, 1);
+                let title_raw = cell_str(r, 2);
+                let vertical = cell_str(r, 5);
+                push_unique_id(ids, &num);
+                push_unique_id(ids, &corr);
+                push_unique_id(ids, &vertical);
+                for tok in extract_structured_domain_tokens(&title_raw) {
+                    push_unique_id(ids, &tok);
+                }
+                let _ = writeln!(
+                    out,
+                    "- incident={num} | corr={corr} | sev={} | state={} | vertical={vertical} | last_seq={} | summary={}",
+                    cell_str(r, 3),
+                    cell_str(r, 4),
+                    cell_str(r, 6),
+                    redact_ledger_snippet(&title_raw, 180)
+                );
             }
-            let _ = writeln!(
-                out,
-                "- incident={num} | corr={corr} | sev={} | state={} | vertical={vertical} | utc={} | title={}",
-                cell_str(r, 3),
-                cell_str(r, 4),
-                cell_str(r, 6),
-                redact_ledger_snippet(&title_raw, 140)
-            );
+        }
+        Err(err) => {
+            eprintln!("[chat_focus_resolver] resolve_incident_ledger projection query failed: {err}");
         }
     }
     if let Ok(aud) = aud_res {
@@ -1501,9 +1576,11 @@ async fn resolve_audit_event_ledger(
     db: &DbHandle,
     audit_seq: Option<i64>,
     identifier: &str,
+    window_days: u32,
     out: &mut String,
     ids: &mut Vec<String>,
 ) -> bool {
+    let safe_days = window_days.clamp(1, 365);
     let sql = if let Some(seq) = audit_seq.filter(|s| *s > 0) {
         format!(
             "SELECT seq, action_kind, actor, payload::text, \
@@ -1516,15 +1593,17 @@ async fn resolve_audit_event_ledger(
             "SELECT seq, action_kind, actor, payload::text, \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
              FROM audit_log \
-             WHERE created_at >= NOW() - INTERVAL '14 days' \
+             WHERE created_at >= NOW() - INTERVAL '{safe_days} days' \
                AND (correlation_id ILIKE {like} OR payload::text ILIKE {like}) \
              ORDER BY seq DESC LIMIT 5"
         )
     } else {
-        String::from(
+        format!(
             "SELECT seq, action_kind, actor, payload::text, \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-             FROM audit_log ORDER BY seq DESC LIMIT 5",
+             FROM audit_log \
+             WHERE created_at >= NOW() - INTERVAL '{safe_days} days' \
+             ORDER BY seq DESC LIMIT 10"
         )
     };
     let Ok(res) = db.query_single_readonly(&sql).await else {

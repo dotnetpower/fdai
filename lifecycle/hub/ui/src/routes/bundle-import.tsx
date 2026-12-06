@@ -123,12 +123,12 @@ export function BundleImportPage() {
       </div>
 
       {notice && (
-        <p class="banner" role="status" style={{ overflowWrap: "anywhere" }}>
+        <p class="banner" role="status">
           {notice}
         </p>
       )}
       {error && (
-        <p class="banner fail" role="alert" style={{ overflowWrap: "anywhere" }}>
+        <p class="banner fail" role="alert">
           {error}
         </p>
       )}
@@ -149,7 +149,7 @@ export function BundleImportPage() {
 
               {latest && (
                 <div class="cols">
-                  <section aria-label="Verification">
+                  <section aria-label={tr(locale, "Verification", "검증")}>
                     <h2 class="panel-title">
                       {tr(locale, "Verification and publication", "검증 및 게시 결과")}
                     </h2>
@@ -188,15 +188,15 @@ export function BundleImportPage() {
                     </ol>
                   </section>
 
-                  <section aria-label="Bundle contents">
+                  <section aria-label={tr(locale, "Bundle contents", "번들 구성 내용")}>
                     <h2 class="panel-title">
                       {tr(locale, "Bundle contents", "번들 구성 내용")}
                     </h2>
-                    <table class="t">
+                    <table class="t" aria-label={tr(locale, "Bundle content summary", "번들 구성 요약")}>
                       <thead>
                         <tr>
-                          <th>{tr(locale, "Item", "항목")}</th>
-                          <th>{tr(locale, "Content", "내용")}</th>
+                          <th scope="col">{tr(locale, "Item", "항목")}</th>
+                          <th scope="col">{tr(locale, "Content", "내용")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -261,7 +261,7 @@ export function BundleImportPage() {
                   {tr(locale, "Bundle ID", "번들 ID")}
                   <input
                     class="input mono"
-                    aria-label="Bundle ID"
+                    aria-label={tr(locale, "Bundle ID", "번들 ID")}
                     required
                     value={bundleId}
                     onInput={(event) => {
@@ -274,7 +274,7 @@ export function BundleImportPage() {
                   {tr(locale, "Predecessor bundle ID (optional for first import)", "이전 번들 ID (첫 가져오기 시 선택)")}
                   <input
                     class="input mono"
-                    aria-label="Predecessor bundle ID"
+                    aria-label={tr(locale, "Predecessor bundle ID", "이전 번들 ID")}
                     value={extendsBundleId}
                     placeholder={data.last_bundle_id ?? "bundle-0018"}
                     onInput={(event) => setExtendsBundleId(event.currentTarget.value)}
@@ -284,7 +284,7 @@ export function BundleImportPage() {
                   {tr(locale, "Catalog export SHA-256", "카탈로그 내보내기 SHA-256")}
                   <input
                     class="input mono"
-                    aria-label="Catalog export SHA-256"
+                    aria-label={tr(locale, "Catalog export SHA-256", "카탈로그 내보내기 SHA-256")}
                     required
                     value={catalogDigest}
                     onInput={(event) => {
@@ -298,7 +298,7 @@ export function BundleImportPage() {
                     {tr(locale, "Verified file checksums", "검증된 파일 체크섬 수")}
                     <input
                       class="input"
-                      aria-label="Verified file checksums"
+                      aria-label={tr(locale, "Verified file checksums", "검증된 파일 체크섬 수")}
                       type="number"
                       min="1"
                       value={checksumCount}
@@ -309,7 +309,7 @@ export function BundleImportPage() {
                     {tr(locale, "Image layers", "이미지 레이어 수")}
                     <input
                       class="input"
-                      aria-label="Image layers"
+                      aria-label={tr(locale, "Image layers", "이미지 레이어 수")}
                       type="number"
                       min="0"
                       value={layerCount}
@@ -322,7 +322,7 @@ export function BundleImportPage() {
                     {tr(locale, "Releases (comma-separated)", "릴리스 목록")}
                     <input
                       class="input mono"
-                      aria-label="Bundle releases"
+                      aria-label={tr(locale, "Bundle releases", "번들 릴리스")}
                       required
                       value={releasesText}
                       onInput={(event) => setReleasesText(event.currentTarget.value)}
@@ -332,7 +332,7 @@ export function BundleImportPage() {
                     {tr(locale, "RELEASE channel target", "RELEASE 채널 대상")}
                     <input
                       class="input mono"
-                      aria-label="RELEASE channel target"
+                      aria-label={tr(locale, "RELEASE channel target", "RELEASE 채널 대상")}
                       required
                       value={channelTarget}
                       onInput={(event) => setChannelTarget(event.currentTarget.value)}
@@ -344,7 +344,7 @@ export function BundleImportPage() {
                     {tr(locale, "Recall sequence start", "리콜 시퀀스 시작")}
                     <input
                       class="input"
-                      aria-label="Recall sequence start"
+                      aria-label={tr(locale, "Recall sequence start", "리콜 시퀀스 시작")}
                       type="number"
                       min="0"
                       value={recallStart}
@@ -355,7 +355,7 @@ export function BundleImportPage() {
                     {tr(locale, "Recall sequence end", "리콜 시퀀스 종료")}
                     <input
                       class="input"
-                      aria-label="Recall sequence end"
+                      aria-label={tr(locale, "Recall sequence end", "리콜 시퀀스 끝")}
                       type="number"
                       min="0"
                       value={recallEnd}
@@ -367,12 +367,12 @@ export function BundleImportPage() {
                   {tr(locale, "Recall notice summary", "리콜 공지 요약")}
                   <input
                     class="input mono"
-                    aria-label="Recall notice summary"
+                    aria-label={tr(locale, "Recall notice summary", "리콜 공지 요약")}
                     value={recallNotice}
                     onInput={(event) => setRecallNotice(event.currentTarget.value)}
                   />
                 </label>
-                <p class="note" style={{ overflowWrap: "anywhere" }}>
+                <p class="note wrap-anywhere confirmation-phrase">
                   {tr(locale, "Expected confirmation:", "필수 확인 문구:")}{" "}
                   <code class="mono">{expectedConfirmation}</code>
                 </p>
@@ -390,7 +390,7 @@ export function BundleImportPage() {
                   {tr(locale, "Exact confirmation", "정확한 확인 문구")}
                   <input
                     class="input mono"
-                    aria-label="Bundle import confirmation"
+                    aria-label={tr(locale, "Bundle import confirmation", "번들 가져오기 확인")}
                     required
                     autoComplete="off"
                     value={confirmation}

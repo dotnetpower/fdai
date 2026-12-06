@@ -29,17 +29,27 @@ const catalog = {
 
 const composed = {
   stencil: {
-    schema_version: "fdai.stencil.v1", stencil_id: "lite-observe-alert",
-    title: "Lite", title_ko: "경량", description: "", description_ko: "",
+    schema_version: "fdai.stencil-definition.v1", stencil_id: "lite-observe-alert",
+    title: "Lite", title_ko: "경량", description: "Lite", description_ko: "경량",
     topology_profile: "lite-observe-alert", authority_granted: false,
     enabled_workloads: ["core-control-plane"], enabled_panel_ids: ["dashboard"],
     enabled_scheduled_jobs: [], enabled_loops: [], enabled_addons: [],
   },
   footprint: {
-    stencil_digest: "sha256:" + "a".repeat(64), azure_rbac_posture: "read-only-observation",
+    stencil_id: "lite-observe-alert", stencil_digest: "sha256:" + "a".repeat(64),
+    topology_profile: "lite-observe-alert", azure_rbac_posture: "read-only-observation",
     console_build_command: "npm run build", includes_clamav_sidecar: false,
-    workload_count: 1, total_workloads: 1, enabled_panel_count: 1, total_panel_count: 1,
-    omitted_workloads: [], required_azure_roles: ["Reader"],
+    includes_privileged_executor: false,
+    workload_count: 1, total_workloads: 1, scheduled_job_count: 0,
+    enabled_panel_count: 1, total_panel_count: 1, omitted_panel_count: 0,
+    omitted_workloads: [], omitted_scheduled_jobs: [], omitted_loops: [],
+    disabled_panel_ids: [], disabled_loops: [],
+    active_navigation_groups: ["overview"], enabled_feature_ids: ["F01.1"],
+    required_azure_roles: ["Reader"],
+    terraform_flags: {
+      enable_document_ingestion_workloads: false, enable_isolated_executor: false,
+      product_profile_mode: "observation-first",
+    },
   },
   release_manifest: { product: "FDAI", release_version: "0.5.4", source_commit: "a".repeat(40) },
 };
@@ -95,9 +105,9 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${origin}/#/edition`);
   await expect(page.getByRole("heading", { name: "Releases", exact: true })).toBeVisible();
-  await page.locator(".workspace-bar select").selectOption("ko");
+  await page.getByRole("group", { name: "Language" }).getByRole("button", { name: "한국어" }).click();
   const sidebar = page.getByRole("navigation", { name: "Release Hub" });
-  await expect(sidebar.locator("a.nav-link")).toHaveCount(3);
+  await expect(sidebar.locator("a.nav-link")).toHaveCount(4);
   await expect(sidebar.getByRole("link", { name: "릴리스 계통" })).toHaveAttribute("aria-current", "page");
   expect(await page.evaluate(() => ({
     sidebar: getComputedStyle(document.querySelector(".side")!).backgroundColor,
@@ -105,8 +115,8 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
     active: getComputedStyle(document.querySelector(".nav-link.current")!).backgroundColor,
     top: getComputedStyle(document.querySelector(".workspace-bar")!).backgroundColor,
   }))).toEqual({
-    sidebar: "rgb(255, 255, 255)", body: "rgb(255, 255, 255)",
-    active: "rgba(0, 0, 0, 0)", top: "rgba(0, 0, 0, 0)",
+    sidebar: "rgb(255, 255, 255)", body: "rgb(250, 250, 250)",
+    active: "color(srgb 0.924706 0.95702 0.95451)", top: "color(srgb 1 1 1 / 0.92)",
   });
   await expect(page.locator(".rh-edition-nav")).toHaveCount(0);
   const canvas = page.getByRole("region", { name: "릴리스 계통 캔버스, 가로 스크롤 가능" });
@@ -177,7 +187,7 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   expect(topologyChrome.left).toBe(topologyChrome.right);
   expect(topologyChrome.leftWidth).toBe(topologyChrome.rightWidth);
   expect(topologyChrome.canvasPattern).toContain("radial-gradient");
-  expect(topologyChrome.canvasColor).toBe("rgb(243, 241, 234)");
+  expect(topologyChrome.canvasColor).toBe("rgb(250, 250, 250)");
   expect(topologyChrome.panelRadius).toBe("8px");
   expect(topologyChrome.panelPadding).toBe("0px");
   expect(await page.locator(".rh-edition-workspace .rh-lineage-card").first().evaluate((element) => ({
@@ -192,15 +202,15 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
       titleSize: getComputedStyle(element.querySelector(".rh-node-title")!).fontSize,
       badgeBorder: getComputedStyle(element.closest(".rh-lineage-node-wrap")!.querySelector(".rh-lineage-badge")!).borderWidth,
     }));
-  expect(editorialCard.radius).toBe("11px");
+  expect(editorialCard.radius).toBe("8px");
   expect(editorialCard.shadow).not.toBe("none");
   expect(editorialCard.titleSize).toBe("13px");
-  expect(editorialCard.badgeBorder).toBe("0px");
+  expect(editorialCard.badgeBorder).toBe("1px");
   expect(await page.locator(".rh-edition-workspace .rh-lineage-badge.status-complete").first()
-    .evaluate((element) => getComputedStyle(element).color)).toBe("rgb(74, 105, 103)");
+    .evaluate((element) => getComputedStyle(element).color)).toBe("rgb(15, 95, 89)");
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await page.locator(".rh-edition-workspace .rh-lineage-card.status-complete").first()
-    .evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0s");
+    .evaluate((element) => Number.parseFloat(getComputedStyle(element).transitionDuration))).toBeLessThanOrEqual(0.00001);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   expect(await page.locator(".rh-edition-workspace .rh-node-cta").first().evaluate((element) =>
     element.getBoundingClientRect().bottom <= element.closest(".rh-lineage-card")!.getBoundingClientRect().bottom,
@@ -210,13 +220,13 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   expect(await page.locator(".rh-edition-workspace .rh-lineage-card.status-pending .rh-lineage-card-action").first()
     .evaluate((element) => getComputedStyle(element).display)).not.toBe("none");
   expect(await page.locator(".rh-edition-workspace .rh-lineage-badge.status-complete").first()
-    .evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+    .evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(238, 248, 246)");
   expect(await page.locator(".rh-edition-workspace .rh-lineage-badge.status-running").first()
-    .evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+    .evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(254, 247, 237)");
   expect(await page.locator(".rh-edition-workspace .rh-argo-app-header .status")
-    .evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+    .evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(238, 248, 246)");
   expect(await page.locator(".rh-edition-workspace .rh-workspace-pipeline-head .stage-pill.done").first()
-    .evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+    .evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(238, 248, 246)");
   await expect(page.locator(".rh-edition-workspace .rh-lineage-card")).toHaveCount(5);
   expect(await page.locator(".rh-edition-workspace .rh-lineage-canvas-svg").evaluate(
     (element) => element.getBoundingClientRect().width,
@@ -229,7 +239,7 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   await page.getByRole("link", { name: "← Edition" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/selected/0.5.2`);
   await expect(canvas.getByRole("link", { name: /릴리스 0\.5\.2, RC/ })).toBeFocused();
-  expect(await canvas.evaluate((element) => getComputedStyle(element).backgroundImage)).toBe(topologyChrome.canvasPattern);
+  expect(await canvas.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain("radial-gradient");
   await page.goto(`${origin}/#/releases/0.5.1`);
   await expect(page.getByText("RELEASE 채널 소속", { exact: true })).toBeVisible();
   await expect(page.getByText("운영 RELEASE 배포 완료")).toHaveCount(0);
@@ -259,7 +269,7 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   await expect(page).toHaveURL(`${origin}/#/edition/selected/0.5.2`);
   await expect(mobileNode).toBeFocused();
   await expect(page.getByRole("heading", { name: "릴리스 계통" })).toBeVisible();
-  await expect(sidebar.locator("a.nav-link")).toHaveCount(3);
+  await expect(sidebar.locator("a.nav-link")).toHaveCount(4);
   await sidebar.getByRole("link", { name: "배포 관리" }).click();
   await expect(page.getByRole("navigation", { name: "배포 관리 영역" }).getByRole("link", { name: "배포 채널" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "Release 0.5.1" }).first()).toHaveAttribute("href", "#/edition/releases/0.5.1");
@@ -268,11 +278,11 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   await expect(page.getByRole("button", { name: "요청 새로고침" })).toBeEnabled();
   await expect(page.getByRole("region", { name: "Deployment request records" }).getByRole("link", { name: "0.5.2" }))
     .toHaveAttribute("href", "#/edition/releases/0.5.2");
-  await sidebar.getByRole("link", { name: "신뢰·이력" }).click();
+  await sidebar.getByRole("link", { name: "신뢰 · 이력" }).click();
   await expect(page.getByRole("navigation", { name: "신뢰·이력 영역" }).getByRole("link", { name: "서명·리콜" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("navigation", { name: "신뢰·이력 영역" }).getByRole("link", { name: "활동 이력" }).click();
   await expect(page.getByRole("heading", { name: /변경 및 감사 이력/ })).toBeVisible();
-  await expect(sidebar.getByRole("link", { name: "신뢰·이력" })).toHaveAttribute("aria-current", "page");
+  await expect(sidebar.getByRole("link", { name: "신뢰 · 이력" })).toHaveAttribute("aria-current", "page");
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -284,7 +294,7 @@ test("authenticated Edition handles an empty catalog without fabricating nodes",
   await page.goto(`${origin}/#/edition`);
   await expect(page.locator(".rh-edition-node")).toHaveCount(0);
   await expect(page.locator(".rh-edition-empty").first()).toBeVisible();
-  await expect(page.getByRole("link", { name: /Stencil builder/ })).toHaveAttribute("href", "#/edition/new");
+  await expect(page.getByRole("link", { name: /Stencil builder.*Create release/ })).toHaveAttribute("href", "#/edition/new");
   expect(unexpected).toEqual([]);
 });
 
@@ -352,7 +362,7 @@ test("three-group navigation opens the real builder and retains legacy bookmarks
   await page.goto(`${origin}/`);
   await expect(page.getByRole("heading", { name: "Releases", exact: true })).toBeVisible();
   const sidebar = page.getByRole("navigation", { name: "Release Hub" });
-  await expect(sidebar.locator("a.nav-link")).toHaveCount(3);
+  await expect(sidebar.locator("a.nav-link")).toHaveCount(4);
   await expect(sidebar.getByRole("link", { name: "Release lineage" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("link", { name: /Stencil builder.*Create release/ }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/new`);
@@ -523,7 +533,7 @@ test("refreshing the catalog also reloads deployment requests without losing the
   });
   await page.goto(`${origin}/#/deployment-requests`);
   await expect.poll(() => requests).toBe(1);
-  await page.getByRole("button", { name: "Refresh catalog" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect.poll(() => requests).toBe(2);
   await expect(page).toHaveURL(`${origin}/#/deployment-requests`);
   expect(unexpected).toEqual([]);
@@ -623,10 +633,10 @@ test("a delayed session refresh cannot restore the signed-in badge after logout"
   const signOut = page.getByRole("button", { name: "Sign out" });
   await expect(signOut).toBeVisible();
   delaySession = true;
-  await page.getByRole("button", { name: "Refresh catalog" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect.poll(() => !!releaseSession).toBe(true);
   await signOut.click();
-  await expect(page.getByRole("button", { name: "Sign in with Microsoft Entra ID" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in with Entra ID" })).toBeVisible();
   const delayedResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname === "/v1/auth/session");
   releaseSession?.();

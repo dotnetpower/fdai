@@ -91,7 +91,7 @@
         "sec-shared-hub": { resources: "413개", risks: "4건", human: "4건" },
       };
 
-      /* 2. Resource Dashboard (dashboard-v2): Interactive Azure Resource Map + 6-Axis Inspector */
+      /* 2. Resource Dashboard (resources): Interactive Azure Resource Map + 6-Axis Inspector */
       const RESOURCES = [
         {
           id: "prod-aks-02", name: "prod-aks-02", type: "Microsoft.ContainerService/managedClusters",
@@ -173,6 +173,24 @@
           note: "운영자 원격 접속 게이트웨이가 정상 작동 중이며 모든 세션이 운영 이력에 기록됩니다.",
           actionHref: "/evidence/audit",
         },
+        {
+          id: "app-worker-vm-01", name: "app-worker-vm-01", type: "Microsoft.Compute/virtualMachines",
+          category: "vm", sub: "prod-core-kr", rg: "rg-lab-sandbox", location: "koreacentral",
+          tags: { env: "sandbox", workload: "app-worker" }, status: "live", statusLabel: "정상 관측",
+          tone: "tone-live", icon: "/azure-icons/virtual-machine.svg", lineage: "애플리케이션 워커 풀 · 샌드박스 VM",
+          axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Running (Standard_D8s_v5)", availability: "Available (100%)", observation: "최신 (8초 전)" },
+          note: "사전 검증 워크로드를 실행 중인 Azure VM입니다. 태그(env=sandbox, workload=app-worker)로 구분됩니다.",
+          actionHref: "/governance/ontology",
+        },
+        {
+          id: "batch-runner-vm-01", name: "batch-runner-vm-01", type: "Microsoft.Compute/virtualMachines",
+          category: "vm", sub: "sec-shared-hub", rg: "rg-lab-sandbox", location: "koreacentral",
+          tags: { env: "sandbox", workload: "batch-runner" }, status: "live", statusLabel: "정상 관측",
+          tone: "tone-live", icon: "/azure-icons/virtual-machine.svg", lineage: "격리 배치 러너 · 샌드박스 VM",
+          axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Running (Standard_D8s_v5)", availability: "Available (100%)", observation: "최신 (10초 전)" },
+          note: "격리 검증 배치 워크로드를 실행 중인 Azure VM입니다. 태그(env=sandbox, workload=batch-runner)로 구분됩니다.",
+          actionHref: "/governance/ontology",
+        },
       ];
 
       const LENS_NAMES = {
@@ -184,15 +202,94 @@
         observation: "관측 신선도",
       };
 
-      const resState = { view: "cluster", lens: "resource", sub: "all", type: "all", status: "all", query: "", selectedId: "prod-aks-02" };
+      const resState = { view: "cluster", lens: "resource", sub: "all", rg: "all", type: "all", status: "all", env: "all", query: "", selectedId: "prod-aks-02" };
+
+      function resourceTagsText(r) {
+        if (!r || !r.tags || typeof r.tags !== "object") return "";
+        return Object.entries(r.tags).map(([k, v]) => `${k}=${v}`).join(" ");
+      }
+
+      function matchesResourceEnvLocal(r, envVal) {
+        const low = String(envVal || "all").trim().toLowerCase();
+        if (!low || low === "all") return true;
+        const hay = `${r.name || ""} ${r.id || ""} ${r.rg || ""} ${resourceTagsText(r)}`.toLowerCase();
+        if (low === "benchmark" || low === "lab" || low === "sandbox") {
+          return /sregym|cybergym|benchmark|sandbox|\blab\b/.test(hay);
+        }
+        if (low === "prod" || low === "production") {
+          return !/sregym|cybergym|benchmark|sandbox/.test(hay);
+        }
+        return hay.includes(low);
+      }
+
+      function matchesResourceQueryLocal(r, rawQ) {
+        const trimmed = String(rawQ || "").trim().toLowerCase();
+        if (!trimmed) return true;
+        const tagsStr = resourceTagsText(r).toLowerCase();
+        const fullHay = `${r.name || ""} ${r.id || ""} ${r.type || ""} ${r.resource_type || ""} ${r.category || ""} ${r.rg || ""} ${r.sub || ""} ${r.location || ""} ${tagsStr} ${r.note || ""}`.toLowerCase();
+        const tokens = trimmed.split(/\s+/).filter(Boolean);
+        let hasStructured = false;
+        const free = [];
+        for (const tok of tokens) {
+          const ci = tok.indexOf(":");
+          if (ci > 0 && ci < tok.length - 1) {
+            const pfx = tok.slice(0, ci);
+            const val = tok.slice(ci + 1);
+            if (pfx === "type" || pfx === "kind") {
+              hasStructured = true;
+              const rCat = String(r.category || "").toLowerCase();
+              const rType = `${r.type || ""} ${r.resource_type || ""}`.toLowerCase();
+              if (val === "vm" || val === "compute") {
+                if (rCat !== "vm" && !rType.includes("virtualmachine") && !rType.includes("virtual-machine") && !rType.includes("compute.vm")) return false;
+              } else if (rCat !== val && !rType.includes(val)) {
+                return false;
+              }
+              continue;
+            }
+            if (pfx === "rg" || pfx === "resourcegroup") {
+              hasStructured = true;
+              if (!`${r.rg || ""} ${r.id || ""}`.toLowerCase().includes(val)) return false;
+              continue;
+            }
+            if (pfx === "sub" || pfx === "subscription") {
+              hasStructured = true;
+              if (!`${r.sub || ""} ${r.subscription_display || ""} ${r.id || ""}`.toLowerCase().includes(val)) return false;
+              continue;
+            }
+            if (pfx === "loc" || pfx === "location" || pfx === "region") {
+              hasStructured = true;
+              if (!String(r.location || "").toLowerCase().includes(val)) return false;
+              continue;
+            }
+            if (pfx === "tag" || pfx === "tags" || pfx === "label") {
+              hasStructured = true;
+              if (!tagsStr.includes(val)) return false;
+              continue;
+            }
+            if (pfx === "env" || pfx === "workload") {
+              hasStructured = true;
+              if (!matchesResourceEnvLocal(r, val)) return false;
+              continue;
+            }
+            if (pfx === "ns" || pfx === "namespace") {
+              hasStructured = true;
+              if (!`${tagsStr} ${r.id || ""}`.includes(val)) return false;
+              continue;
+            }
+          }
+          free.push(tok);
+        }
+        return free.every((t) => fullHay.includes(t));
+      }
 
       function filteredResources() {
-        const q = resState.query.trim().toLowerCase();
         return RESOURCES.filter((r) => {
-          if (resState.sub !== "all" && r.sub !== resState.sub) return false;
+          if (resState.sub !== "all" && r.sub !== resState.sub && r.rg !== resState.sub) return false;
+          if (resState.rg && resState.rg !== "all" && String(r.rg || "").toLowerCase() !== String(resState.rg).toLowerCase()) return false;
           if (resState.type !== "all" && r.category !== resState.type) return false;
           if (resState.status !== "all" && r.status !== resState.status) return false;
-          if (q && !`${r.name} ${r.type} ${r.rg} ${r.sub}`.toLowerCase().includes(q)) return false;
+          if (!matchesResourceEnvLocal(r, resState.env)) return false;
+          if (!matchesResourceQueryLocal(r, resState.query)) return false;
           return true;
         });
       }
@@ -381,10 +478,14 @@
         totalCount: 0,
         filteredCount: 0,
         coveragePct: null,
+        lastObservedAt: null,
         limit: 50,
         offset: 0,
         statusCounts: null,
         facets: null,
+        serverQuery: "",
+        serverEnv: "all",
+        serverRg: "all",
       };
       let resSearchDebounce = null;
 
@@ -394,22 +495,33 @@
           const items = Array.isArray(liveResState.items) ? liveResState.items : [];
           const st = normalizeResStatusParam(resState.status);
           const q = String(resState.query || "").trim().toLowerCase();
+          const envWant = String(resState.env || "all").trim().toLowerCase();
+          const rgWant = String(resState.rg || "all").trim().toLowerCase();
+          const serverMatchedQ = q && liveResState.serverQuery === q;
+          const serverMatchedEnv = envWant !== "all" && liveResState.serverEnv === envWant;
+          const serverMatchedRg = rgWant !== "all" && liveResState.serverRg === rgWant;
           return items.filter((r) => {
             if (!r || typeof r !== "object") return false;
             if (st !== "all") {
               const rSt = normalizeResStatusParam(r.status);
               if (rSt !== st) return false;
             }
+            if (rgWant !== "all" && !serverMatchedRg) {
+              const rRg = String(r.rg || r.resource_group || "").toLowerCase();
+              if (rRg !== rgWant && !String(r.id || "").toLowerCase().includes(rgWant)) return false;
+            }
             if (resState.type && resState.type !== "all") {
               const rCat = String(r.category || r.resource_type || "").toLowerCase();
-              const rType = String(r.type || "").toLowerCase();
+              const rType = `${r.type || ""} ${r.resource_type || ""}`.toLowerCase();
               const wantType = String(resState.type).toLowerCase();
-              if (rCat !== wantType && !rType.includes(wantType)) return false;
+              if (wantType === "vm" || wantType === "compute") {
+                if (rCat !== "vm" && !rType.includes("virtualmachine") && !rType.includes("virtual-machine") && !rType.includes("compute.vm")) return false;
+              } else if (rCat !== wantType && !rType.includes(wantType)) {
+                return false;
+              }
             }
-            if (q) {
-              const hay = `${r.name || ""} ${r.id || ""} ${r.type || ""} ${r.rg || ""} ${r.sub || ""}`.toLowerCase();
-              if (!hay.includes(q)) return false;
-            }
+            if (!serverMatchedEnv && !matchesResourceEnvLocal(r, envWant)) return false;
+            if (q && !serverMatchedQ && !matchesResourceQueryLocal(r, q)) return false;
             return true;
           });
         }
@@ -424,7 +536,10 @@
         if (!aside) return;
         const titleEl = aside.querySelector(":scope > .cs-float-inline-head .cs-float-inline-title");
         if (titleEl) {
-          titleEl.textContent = titleText || "6축 리소스 기록 상태 인스펙터";
+          const fullTitle = titleText || "6축 리소스 기록 상태 인스펙터";
+          titleEl.textContent = fullTitle;
+          titleEl.title = fullTitle;
+          titleEl.setAttribute("data-ut-tip", fullTitle);
         }
       }
 
@@ -548,8 +663,9 @@
         }
         resState.selectedId = item.id;
         if (syncUrl && item.id) {
-          ovSetSelectedItem(item.id, true);
-          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          if (window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
+            ovSetSelectedItem(item.id, true);
+          } else if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
             window.FdaiUrlState.set({ item: item.id }, { push: false });
           }
         }
@@ -569,9 +685,29 @@
         const resolvedSub = item.subscription_display || item.subscription || item.sub || parsedSub || "";
         const resolvedRg = item.rg || item.resource_group || parsedRg || "";
         const shortSub = ovHumanize.shortResource(resolvedSub) || "-";
-        set("ovInspSub", item.group_label ? `${item.group_label}: ${shortSub}` : shortSub);
+        const shortRg = ovHumanize.shortResource(resolvedRg) || "";
+        const inspSubText = shortRg ? `리소스 그룹: ${shortRg}` : (shortSub !== "-" ? `구독: ${shortSub}` : "-");
+        set("ovInspSub", inspSubText);
+        const inspSubEl = document.getElementById("ovInspSub");
+        if (inspSubEl) {
+          const fullSubTip = resolvedRg || resolvedSub || "";
+          inspSubEl.title = fullSubTip;
+          if (fullSubTip) inspSubEl.setAttribute("data-ut-tip", fullSubTip);
+        }
         set("ovInspScopeSub", ovHumanize.shortSub(resolvedSub) || "-");
-        set("ovInspRg", ovHumanize.shortResource(resolvedRg) || "-");
+        set("ovInspRg", shortRg || "-");
+        const prioritizedTags = item.tags && typeof item.tags === "object"
+          ? Object.entries(item.tags)
+              .filter(([k]) => !String(k).toLowerCase().startsWith("aks-managed-"))
+              .sort(([a], [b]) => {
+                const score = (k) => /^(workload|benchmark|env|fdai:workload|fdai:env|fdai:purpose|fdai:layer|purpose|owner)$/i.test(k) ? 0 : (String(k).toLowerCase().startsWith("fdai:") ? 1 : 2);
+                return score(a) - score(b);
+              })
+              .slice(0, 4)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(" · ")
+          : "";
+        set("ovInspTags", prioritizedTags || "-");
         set("ovInspLineage", item.lineage || "-");
         const axes = item.axes || {};
         set("ovInspAxisResource", humanizeResourceAxis("resource", item));
@@ -615,6 +751,7 @@
               ["항목 식별자", item.id || ""],
               ["원본 리소스 유형", item.resource_type || item.type || ""],
               ["구독 · 리소스 그룹", `${item.sub || ""} / ${item.rg || ""}`],
+              ["Azure 태그", resourceTagsText(item) || "-"],
               ["연결 워크로드", item.lineage || ""],
             ]),
             body: noteClean,
@@ -658,12 +795,15 @@
           o.actions.forEach((a) => {
             if (!a || !a.label) return;
             if (a.href) {
-              const lk = createEl("a", `cs-btn cs-btn-sm${a.accent ? " cs-btn-accent" : ""}`, a.label);
+              const cleanLbl = String(a.label || "").replace(/\s*→\s*$/, "").trim();
+              const lk = createEl("a", `cs-btn cs-btn-sm${a.accent ? " cs-btn-accent" : ""}`, cleanLbl || a.label);
               lk.href = safeRouteHref(a.href, "/settings/integrations");
+              lk.setAttribute("data-action-surface", "navigate");
               actWrap.appendChild(lk);
             } else {
               const btn = createEl("button", `cs-btn cs-btn-sm${a.accent ? " cs-btn-accent" : ""}`, a.label);
               btn.type = "button";
+              btn.setAttribute("data-action-surface", "none");
               if (typeof a.onClick === "function") btn.addEventListener("click", a.onClick);
               actWrap.appendChild(btn);
             }
@@ -680,7 +820,7 @@
             badge: "미측정 · 0 대체 금지",
             desc: "Live 모드에서는 미측정·빈 결과를 예제 리소스나 0으로 대체하지 않습니다. 수집기 연결을 확인하거나 모의(Sample) 모드로 화면 구조를 먼저 체험할 수 있습니다.",
             actions: [
-              { label: "다시 시도", accent: true, onClick: () => hydrateActivePanel("dashboard-v2", { force: true }) },
+              { label: "다시 시도", accent: true, onClick: () => hydrateActivePanel("resources", { force: true }) },
               { label: "모의(Sample) 체험 전환", onClick: switchToSampleMode },
               { label: "수집기 연동 설정 →", href: "/settings/integrations" },
             ],
@@ -703,6 +843,21 @@
         const emptyRec = document.getElementById("ovResEmptyRecovery");
         if (emptyRec) {
           emptyRec.hidden = items.length > 0 || (isLive && !isLiveMeasured);
+          if (!emptyRec.hidden) {
+            const hintEl = document.getElementById("ovResEmptyScopeHint");
+            if (hintEl) {
+              const rgs = liveResState.facets && Array.isArray(liveResState.facets.resource_groups)
+                ? liveResState.facets.resource_groups
+                : [];
+              if (isLiveMeasured) {
+                const sampleRgs = rgs.slice(0, 4).map((g) => g && g.name).filter(Boolean).join(", ");
+                const lastObs = liveResState.lastObservedAt ? ` · 마지막 수집 ${ovHumanize.timestamp(liveResState.lastObservedAt)}` : "";
+                hintEl.textContent = `현재 관측된 ${fmtNum(liveResState.totalCount)}개 리소스(${fmtNum(rgs.length)}개 RG${sampleRgs ? `: ${sampleRgs}` : ""}${lastObs}) 중 일치 항목이 없습니다. 찾는 VM이 보이지 않으면 관측 범위에서 구독·RG 수집 여부를 확인하세요.`;
+              } else {
+                hintEl.textContent = "구독, 리소스 유형, 상태, 환경 또는 검색어 조건을 완화하면 관측 리소스를 다시 확인할 수 있습니다.";
+              }
+            }
+          }
         }
         const summaryEl = document.getElementById("ovResResultSummary");
         if (summaryEl) {
@@ -765,7 +920,10 @@
         // R016 DOM Diet: clear inactive hidden panes so hiddenPanesDom stays 0
         if (activeView !== "cluster" && clusterPane) clusterPane.replaceChildren();
         if (activeView !== "hex" && hexPane) hexPane.replaceChildren();
-        if (activeView !== "list" && listPane) listPane.replaceChildren();
+        if (activeView !== "list" && listPane) {
+          listPane.replaceChildren();
+          document.querySelectorAll("#ovResourceWorkbench .fdai-col-picker-wrap").forEach((el) => el.remove());
+        }
 
         const emptyLiveMsg = isLive && !isLiveMeasured ? (liveReason || "실측 리소스 원장을 불러오는 중이거나 미측정 상태입니다.") : "";
 
@@ -810,10 +968,13 @@
                 ico.setAttribute("aria-hidden", "true");
                 const copy = createEl("span", "ov-res-chip-copy");
                 const shortNm = ovHumanize.shortResource(r.name || r.id);
+                const fullNm = r.name || r.id || "";
                 const nmSpan = createEl("span", "ov-res-chip-name", shortNm);
-                nmSpan.title = r.name || r.id || "";
+                nmSpan.title = fullNm;
+                if (fullNm) nmSpan.setAttribute("data-ut-tip", fullNm);
                 const mtSpan = createEl("span", "ov-res-chip-meta", axisVal);
                 mtSpan.title = axisVal || "";
+                if (axisVal) mtSpan.setAttribute("data-ut-tip", axisVal);
                 copy.appendChild(nmSpan);
                 copy.appendChild(mtSpan);
                 row.appendChild(ico);
@@ -844,6 +1005,7 @@
                 foot.appendChild(createEl("span", "", `${visibleGroup.length} / ${group.length}개 표시 중`));
                 const moreBtn = createEl("button", "cs-btn cs-btn-sm", `더 보기 (+${remain}개)`);
                 moreBtn.type = "button";
+                moreBtn.setAttribute("data-action-surface", "none");
                 moreBtn.setAttribute("data-no-float-open", "");
                 moreBtn.addEventListener("click", () => {
                   resBandLimitState.set(subKey, curLimit + 24);
@@ -884,6 +1046,7 @@
               const bandDisplay = ovHumanize.shortResource(subKey);
               const bandNameSpan = createEl("span", "", bandDisplay);
               bandNameSpan.title = subKey;
+              if (subKey) bandNameSpan.setAttribute("data-ut-tip", subKey);
               headLeft.appendChild(bandNameSpan);
               if (isLive && sampleItem.group_label) {
                 headLeft.appendChild(createEl("span", "cell-muted", `· ${sampleItem.group_label}`));
@@ -928,16 +1091,85 @@
           } else {
             const wall = createEl("div", "ov-hex-wall");
             wall.setAttribute("role", "group");
-            wall.setAttribute("aria-label", "육각 리소스 상태 맵");
-            items.forEach((r, i) => {
+            wall.setAttribute("aria-label", "육각 밀집 리소스 상태 맵");
+            const severityRank = (st) => (st === "sec" ? 0 : st === "sre" ? 1 : st === "delayed" ? 2 : st === "live" ? 3 : 4);
+            const selectedItem = resState.selectedId ? items.find((r) => r.id === resState.selectedId) : null;
+            const restItems = items
+              .filter((r) => !selectedItem || r.id !== selectedItem.id)
+              .sort((a, b) => severityRank(a.status) - severityRank(b.status));
+            const orderedHex = selectedItem ? [selectedItem, ...restItems] : restItems;
+
+            const isCompact = window.innerWidth <= 640;
+            const hexW = isCompact ? 86 : 104;
+            const hexH = isCompact ? 100 : 120;
+            const gap = isCompact ? 3 : 4;
+            const dx = hexW + gap;
+            const dy = hexH * 0.75 + gap * 0.866;
+            const vpBoundW = Math.max(hexW * 2 + gap, window.innerWidth - (isCompact ? 48 : 120));
+            const measuredW = hexPane.clientWidth || hexPane.parentElement?.clientWidth || vpBoundW;
+            const availW = Math.max(hexW * 2 + gap, Math.min(measuredW, vpBoundW) - 24);
+            const maxColsAcross = Math.max(2, Math.floor((availW + gap) / dx));
+            const maxHalfSpan = Math.max(0.6, (maxColsAcross - 1) / 2);
+            hexLastCols = maxColsAcross;
+
+            // Generate pointy-top axial spiral coordinates (q, r) packed outward from center (0,0)
+            // constrained to container horizontal span so clusters form true honeycombs instead of single rows.
+            const dirs = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+            const coords = [];
+            const visited = new Set();
+            const tryPush = (q, r) => {
+              const key = `${q},${r}`;
+              if (visited.has(key)) return;
+              const xUnits = q + r * 0.5;
+              if (Math.abs(xUnits) > maxHalfSpan + 0.05) return;
+              visited.add(key);
+              const hexRing = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+              coords.push({ q, r, ring: hexRing, x: xUnits * dx, y: r * dy });
+            };
+            tryPush(0, 0);
+            for (let ring = 1; coords.length < orderedHex.length && ring <= 40; ring += 1) {
+              let q = 0;
+              let r = -ring;
+              for (let d = 0; d < 6 && coords.length < orderedHex.length; d += 1) {
+                for (let s = 0; s < ring && coords.length < orderedHex.length; s += 1) {
+                  tryPush(q, r);
+                  q += dirs[d][0];
+                  r += dirs[d][1];
+                }
+              }
+            }
+
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            coords.forEach((c) => {
+              if (c.x < minX) minX = c.x;
+              if (c.x > maxX) maxX = c.x;
+              if (c.y < minY) minY = c.y;
+              if (c.y > maxY) maxY = c.y;
+            });
+            const stageW = Math.max(hexW, Math.ceil(maxX - minX + hexW));
+            const stageH = Math.max(hexH, Math.ceil(maxY - minY + hexH));
+            const stage = createEl("div", "ov-hex-stage");
+            stage.style.width = `${stageW}px`;
+            stage.style.height = `${stageH}px`;
+
+            orderedHex.forEach((r, i) => {
+              const pt = coords[i];
+              if (!pt) return;
               const isSel = r.id === resState.selectedId;
               const dotColor = r.status === "sre" ? "var(--sig-sre)" : r.status === "sec" ? "var(--sig-sec)" : r.status === "delayed" ? "var(--sig-human)" : (r.status === "uncollected" || r.status === "neutral") ? "var(--sig-auto)" : "var(--sig-live)";
               const utTone = r.status === "sre" ? "sre" : r.status === "sec" ? "sec" : r.status === "delayed" ? "human" : (r.status === "uncollected" || r.status === "neutral") ? "auto" : "live";
               const axisVal = humanizeResourceAxis(resState.lens, r);
               const tile = createEl("button", `ov-hex-tile${isSel ? " is-selected" : ""}${(r.status === "uncollected" || r.status === "neutral") ? " is-uncollected" : ""}`);
               tile.type = "button";
+              tile.style.left = `${Math.round(pt.x - minX)}px`;
+              tile.style.top = `${Math.round(pt.y - minY)}px`;
               tile.setAttribute("aria-pressed", isSel ? "true" : "false");
+              if (isSel) tile.setAttribute("aria-current", "true");
               tile.setAttribute("data-res-select", r.id);
+              tile.setAttribute("data-hex-tone", utTone);
+              tile.setAttribute("data-hex-q", String(pt.q));
+              tile.setAttribute("data-hex-r", String(pt.r));
+              tile.setAttribute("data-hex-ring", String(pt.ring || 0));
               tile.setAttribute("tabindex", isSel || i === 0 ? "0" : "-1");
               tile.setAttribute("aria-label", `${r.name || r.id}, ${r.statusLabel || ""}`);
               tile.setAttribute("data-ut-title", r.name || r.id);
@@ -951,18 +1183,21 @@
               ico.alt = "";
               ico.setAttribute("aria-hidden", "true");
               tile.appendChild(ico);
-              tile.appendChild(createEl("span", "ov-hex-tile-name", r.name || r.id));
+              const fullTileName = r.name || r.id || "";
+              const tileName = createEl("span", "ov-hex-tile-name", fullTileName);
+              tileName.title = fullTileName;
+              if (fullTileName) tileName.setAttribute("data-ut-tip", fullTileName);
+              tile.appendChild(tileName);
 
-              const stRow = createEl("span", "ov-icon-row");
-              stRow.style.fontSize = "12px";
-              stRow.style.color = "var(--cs-text-soft)";
+              const stRow = createEl("span", "ov-hex-tile-status");
               const dot = createEl("span", "cs-dot");
               dot.style.background = dotColor;
               stRow.appendChild(dot);
               stRow.appendChild(createEl("span", "", (r.statusLabel || "관측").split(" ")[0]));
               tile.appendChild(stRow);
-              wall.appendChild(tile);
+              stage.appendChild(tile);
             });
+            wall.appendChild(stage);
             hexPane.replaceChildren(wall);
           }
         }
@@ -971,6 +1206,9 @@
           if (!items.length) {
             listPane.replaceChildren(buildEmptyResourceNotice(emptyLiveMsg));
           } else {
+            const orderedList = resState.selectedId
+              ? [...items.filter((r) => r.id === resState.selectedId), ...items.filter((r) => r.id !== resState.selectedId)]
+              : items;
             const tbl = createEl("table", "cs-table");
             tbl.id = "tbl-ov-resources";
             tbl.setAttribute("data-sortable", "");
@@ -980,6 +1218,7 @@
               ["name", "리소스"],
               ["scope", "스코프"],
               ["rg", "리소스 그룹"],
+              ["tags", "태그 · 토폴로지"],
               ["axis", LENS_NAMES[resState.lens] || "리소스 종합 상태"],
               ["status", "상태"],
             ].forEach(([key, h]) => {
@@ -992,7 +1231,7 @@
             tbl.appendChild(thead);
 
             const tbody = document.createElement("tbody");
-            items.forEach((r) => {
+            orderedList.forEach((r) => {
               const tr = document.createElement("tr");
               tr.tabIndex = 0;
               tr.setAttribute("data-res-row-id", r.id);
@@ -1025,12 +1264,43 @@
               ico.setAttribute("aria-hidden", "true");
               rowSpan.appendChild(ico);
               rowSpan.appendChild(createEl("span", "", r.name || r.id));
+              if (r.id === resState.selectedId) {
+                rowSpan.appendChild(createEl("span", "cs-badge tone-live ov-res-sel-badge", "선택됨"));
+              }
               btn.appendChild(rowSpan);
               tdName.appendChild(btn);
 
               tr.appendChild(tdName);
               tr.appendChild(createEl("td", "cell-mono", r.sub || "-"));
-              tr.appendChild(createEl("td", "", r.rg || "-"));
+              const rgLocText = r.rg
+                ? (r.location && r.location !== "global" ? `${r.rg} · ${r.location}` : r.rg)
+                : (r.location || "-");
+              tr.appendChild(createEl("td", "", rgLocText));
+
+              const tdTags = document.createElement("td");
+              const tagWrap = createEl("div", "toolbar-inline");
+              tagWrap.style.gap = "4px";
+              const tagEntries = r.tags && typeof r.tags === "object"
+                ? Object.entries(r.tags)
+                    .filter(([k]) => !String(k).toLowerCase().startsWith("aks-managed-"))
+                    .sort(([a], [b]) => {
+                      const score = (k) => /^(workload|benchmark|env|fdai:workload|fdai:env|fdai:purpose|fdai:layer|purpose|owner)$/i.test(k) ? 0 : (String(k).toLowerCase().startsWith("fdai:") ? 1 : 2);
+                      return score(a) - score(b);
+                    })
+                    .slice(0, 2)
+                : [];
+              tagEntries.forEach(([k, v]) => {
+                tagWrap.appendChild(createEl("span", "cs-badge tone-neutral", `${k}=${v}`));
+              });
+              const topoA = createEl("a", "cs-btn cs-btn-sm", "토폴로지");
+              topoA.href = r.id ? ovBuildItemUrl("ontology", r.id) : safeRouteHref(r.actionHref, "/governance/ontology");
+              topoA.setAttribute("data-action-surface", "navigate");
+              topoA.setAttribute("aria-label", `${r.name || r.id || "리소스"} 온톨로지 토폴로지 보기`);
+              topoA.title = `${r.name || r.id || "리소스"} 온톨로지 토폴로지 보기`;
+              tagWrap.appendChild(topoA);
+              tdTags.appendChild(tagWrap);
+              tr.appendChild(tdTags);
+
               tr.appendChild(createEl("td", "", humanizeResourceAxis(resState.lens, r)));
 
               const tdStatus = document.createElement("td");
@@ -1064,11 +1334,11 @@
         if (!o.userGesture) {
           if (typeof isOverviewChatActive === "function" && isOverviewChatActive()) return false;
           if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
-            && window.fdaiIsDeepLinkInspectorSuppressed("dashboard-v2", curItem)) {
+            && window.fdaiIsDeepLinkInspectorSuppressed("resources", curItem)) {
             return false;
           }
         } else if (curItem && typeof dismissedOverviewDeepLinks !== "undefined") {
-          dismissedOverviewDeepLinks.delete(`dashboard-v2::${curItem}`);
+          dismissedOverviewDeepLinks.delete(`resources::${curItem}`);
         }
         lastResInspectorOpenAt = Date.now();
         if (typeof window.fdaiOpenInlineInspector === "function") {
@@ -1121,16 +1391,61 @@
         if (!btn) return;
         const tiles = Array.from(document.querySelectorAll("#ovResHexPane .ov-hex-tile"));
         const idx = tiles.indexOf(btn);
+        if (idx < 0) return;
         let next = idx;
-        if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = Math.min(tiles.length - 1, idx + 1);
-        else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = Math.max(0, idx - 1);
-        else if (ev.key === "Home") next = 0;
+        if (ev.key === "Home") next = 0;
         else if (ev.key === "End") next = tiles.length - 1;
-        else return;
+        else if (ev.key === "ArrowRight" || ev.key === "ArrowLeft" || ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          const curRect = btn.getBoundingClientRect();
+          const cx = curRect.left + curRect.width / 2;
+          const cy = curRect.top + curRect.height / 2;
+          let bestIdx = idx;
+          let bestScore = Infinity;
+          tiles.forEach((t, i) => {
+            if (i === idx) return;
+            const tr = t.getBoundingClientRect();
+            const tx = tr.left + tr.width / 2;
+            const ty = tr.top + tr.height / 2;
+            const dxp = tx - cx;
+            const dyp = ty - cy;
+            const valid = (ev.key === "ArrowRight" && dxp > 12 && Math.abs(dyp) < 55)
+              || (ev.key === "ArrowLeft" && dxp < -12 && Math.abs(dyp) < 55)
+              || (ev.key === "ArrowDown" && dyp > 20)
+              || (ev.key === "ArrowUp" && dyp < -20);
+            if (!valid) return;
+            const score = (ev.key === "ArrowUp" || ev.key === "ArrowDown")
+              ? Math.abs(dyp) + Math.abs(dxp) * 1.4
+              : Math.abs(dxp) + Math.abs(dyp) * 2.2;
+            if (score < bestScore) {
+              bestScore = score;
+              bestIdx = i;
+            }
+          });
+          next = bestIdx;
+        } else {
+          return;
+        }
         ev.preventDefault();
         tiles.forEach((t, i) => t.setAttribute("tabindex", i === next ? "0" : "-1"));
         tiles[next]?.focus();
       });
+
+      let hexLastCols = 0;
+      const hexPaneResizeHost = document.getElementById("ovResHexPane");
+      if (hexPaneResizeHost && typeof ResizeObserver === "function") {
+        const hexRo = new ResizeObserver(() => {
+          if (resState.view !== "hex" || hexPaneResizeHost.hidden) return;
+          const isCompact = window.innerWidth <= 640;
+          const dx = (isCompact ? 86 : 104) + (isCompact ? 3 : 4);
+          const avail = Math.max(180, (hexPaneResizeHost.clientWidth || 720) - 24);
+          const nextCols = Math.max(2, Math.floor((avail + (isCompact ? 3 : 4)) / dx));
+          if (nextCols !== hexLastCols) {
+            hexLastCols = nextCols;
+            renderResourceViews();
+          }
+        });
+        hexRo.observe(hexPaneResizeHost);
+      }
 
       const RES_VIEW_LABELS = {
         cluster: "구독별 맵",
@@ -1178,8 +1493,8 @@
           });
           renderResourceViews();
           updateResViewChrome();
-          if (sameView && isLiveModeActive() && resolveActivePanelId() === "dashboard-v2") {
-            hydrateActivePanel("dashboard-v2", { force: true });
+          if (sameView && isLiveModeActive() && resolveActivePanelId() === "resources") {
+            hydrateActivePanel("resources", { force: true });
           }
         });
       });
@@ -1187,8 +1502,8 @@
       function triggerLiveResourceRefresh(resetOffset) {
         updateResActiveFilterChip();
         if (resetOffset) liveResState.offset = 0;
-        if (isLiveModeActive() && resolveActivePanelId() === "dashboard-v2") {
-          hydrateActivePanel("dashboard-v2", { force: true });
+        if (isLiveModeActive() && resolveActivePanelId() === "resources") {
+          hydrateActivePanel("resources", { force: true });
         } else {
           renderResourceViews();
         }
@@ -1218,7 +1533,13 @@
         if (low === "unobserved" || low === "uncollected" || low === "neutral" || low === "미관측" || low === "미수집") {
           return "uncollected";
         }
-        if (["live", "sre", "sec", "delayed"].includes(low)) return low;
+        if (low === "failed" || low === "degraded" || low === "unhealthy") {
+          return "sre";
+        }
+        if (low === "stopped" || low === "disabled" || low === "deallocated" || low === "중지") {
+          return "stopped";
+        }
+        if (["live", "sre", "sec", "delayed", "stopped"].includes(low)) return low;
         return "all";
       }
 

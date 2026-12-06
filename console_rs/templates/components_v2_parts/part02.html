@@ -1,0 +1,1292 @@
+            <article class="v2-card v2-span" data-sel=".fdai-heartbeat-indicator">
+              <header class="v2-card-head"><h3>실시간 심박 연결 표시기 (.fdai-heartbeat-indicator)</h3><div class="v2-card-meta"><span class="v2-card-src">fdai-console-shared.css · fdai-console-live.js</span></div></header>
+              <div class="v2-stage">
+                <div class="pill-row" style="gap:18px;align-items:flex-start">
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator" data-hb="실시간 · 대기 핑" aria-label="실시간 연결됨 · 2초 전에 갱신되었습니다 · 최근 12초 SSE 0건" data-ut-title="실시간 연결됨" data-ut-val="2초 전 갱신" data-ut-body="2초 전에 갱신되었습니다 · 최근 12초 SSE 0건(연결 핑 정상) · 관측 리소스 2,213개" data-ut-meta="원장 #86641 · DB 응답 61ms · 클릭 시 일시정지/재개" data-ut-tone="live">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 14 15 L 15.8 13.6 L 17.6 15 L 19.5 17.2 L 21.8 5.8 L 24.1 20.4 L 26 15 L 28.1 12.9 L 30.2 15 L 50.5 15 L 52.3 13.6 L 54.1 15 L 56.0 17.2 L 58.3 5.8 L 60.6 20.4 L 62.5 15 L 64.6 12.9 L 66.7 15 L 87 15 L 88.8 13.6 L 90.6 15 L 92.5 17.2 L 94.8 5.8 L 97.1 20.4 L 99 15 L 101.1 12.9 L 103.2 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-trace" d="M 2 15 L 14 15 L 15.8 13.6 L 17.6 15 L 19.5 17.2 L 21.8 5.8 L 24.1 20.4 L 26 15 L 28.1 12.9 L 30.2 15 L 50.5 15 L 52.3 13.6 L 54.1 15 L 56.0 17.2 L 58.3 5.8 L 60.6 20.4 L 62.5 15 L 64.6 12.9 L 66.7 15 L 87 15 L 88.8 13.6 L 90.6 15 L 92.5 17.2 L 94.8 5.8 L 97.1 20.4 L 99 15 L 101.1 12.9 L 103.2 15 L 112 15"></path>
+                        <circle class="fdai-heartbeat-head-halo" cx="112" cy="15" r="4"></circle>
+                        <circle class="fdai-heartbeat-head" cx="112" cy="15" r="2.1"></circle>
+                      </svg>
+                      <span class="cs-sr-only">실시간 연결됨 · 2초 전에 갱신되었습니다</span>
+                    </button>
+                    <span class="hb-specimen-cap">실시간 · 대기 핑</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator" data-hb="실시간 · 이벤트 강도" aria-label="실시간 연결됨 · 방금 갱신됨 · 새 기록 +7건" data-ut-title="실시간 연결됨" data-ut-val="방금 갱신" data-ut-body="방금 갱신되었습니다 · 새 기록 +7건 · 최근 12초 SSE 12건 · 관측 리소스 2,213개" data-ut-meta="원장 #86648 · DB 응답 54ms · 클릭 시 일시정지/재개" data-ut-tone="live">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 12 15 L 13.8 13.6 L 15.6 15 L 17.5 17.2 L 19.8 5.8 L 22.1 20.4 L 24 15 L 26.1 12.9 L 28.2 15 L 40 15 L 41.8 13.2 L 43.6 15 L 45.6 17.9 L 47.9 3.6 L 50.2 22.8 L 52.1 15 L 54.2 12.3 L 56.3 15 L 68 15 L 69.8 12.9 L 71.6 15 L 73.6 18.4 L 75.9 1.6 L 78.2 25.4 L 80.1 15 L 82.2 11.8 L 84.3 15 L 91 15 L 92.6 13.2 L 94.2 15 L 96.0 18.1 L 98.0 2.6 L 100.0 24.1 L 101.8 15 L 103.6 12.1 L 105.6 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-trace" d="M 2 15 L 12 15 L 13.8 13.6 L 15.6 15 L 17.5 17.2 L 19.8 5.8 L 22.1 20.4 L 24 15 L 26.1 12.9 L 28.2 15 L 40 15 L 41.8 13.2 L 43.6 15 L 45.6 17.9 L 47.9 3.6 L 50.2 22.8 L 52.1 15 L 54.2 12.3 L 56.3 15 L 68 15 L 69.8 12.9 L 71.6 15 L 73.6 18.4 L 75.9 1.6 L 78.2 25.4 L 80.1 15 L 82.2 11.8 L 84.3 15 L 91 15 L 92.6 13.2 L 94.2 15 L 96.0 18.1 L 98.0 2.6 L 100.0 24.1 L 101.8 15 L 103.6 12.1 L 105.6 15 L 112 15"></path>
+                        <circle class="fdai-heartbeat-head-halo" cx="112" cy="15" r="4"></circle>
+                        <circle class="fdai-heartbeat-head" cx="112" cy="15" r="2.1"></circle>
+                      </svg>
+                      <span class="fdai-heartbeat-delta-dot"></span>
+                      <span class="cs-sr-only">실시간 연결됨 · 새 기록 +7건</span>
+                    </button>
+                    <span class="hb-specimen-cap">실시간 · 이벤트 강도</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-connecting" data-hb="연결 확인 중" aria-label="실시간 연결 확인 중" data-ut-title="실시간 연결 확인 중" data-ut-val="대기 중" data-ut-body="운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다." data-ut-meta="4초 간격 자동 갱신 · 클릭하면 스윕을 2회 재생" data-ut-tone="neutral">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 2 15 Q 29.5 11 57 15 T 112 15"></path>
+                        <path class="fdai-heartbeat-trace" pathLength="100" d="M 2 15 Q 29.5 11 57 15 T 112 15"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 연결 확인 중</span>
+                    </button>
+                    <span class="hb-specimen-cap">연결 확인 중</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-paused" data-hb="일시정지" aria-pressed="true" aria-label="실시간 동기화 일시정지 · 14초 전 마지막 갱신" data-ut-title="실시간 동기화 일시정지" data-ut-val="14초 전 마지막 갱신" data-ut-body="실시간 감지가 일시정지되었습니다. 다시 클릭하면 실시간 동기화를 재개합니다." data-ut-meta="클릭 시 실시간 동기화 재개" data-ut-tone="neutral">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-trace" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-pause" d="M 53.5 10 L 53.5 20 M 60.5 10 L 60.5 20"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 동기화 일시정지</span>
+                    </button>
+                    <span class="hb-specimen-cap">일시정지</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-offline" data-hb="미연결" aria-label="실시간 미연결 · 42초 전 확인" data-ut-title="실시간 미연결" data-ut-val="42초 전 확인" data-ut-body="실시간 운영 원장 연결이 응답하지 않습니다. 연결 상태를 점검하거나 다시 시도해 주세요." data-ut-meta="클릭 시 일시정지/재개" data-ut-tone="sre">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-trace" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-offline" d="M 52.5 10.5 L 61.5 19.5 M 61.5 10.5 L 52.5 19.5"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 미연결</span>
+                    </button>
+                    <span class="hb-specimen-cap">미연결</span>
+                  </div>
+                </div>
+              </div>
+              <p class="v2-card-note">상단바 실시간 연결 상태를 고정 패턴 대신 최근 12초 실측 SSE 이벤트 강도(전역 원장 펄스 + 도메인·채팅 스트림)에 비례하는 심박 진단기(ECG) P-Q-R-S-T 파형과 인광 페이드 트레일로 표시합니다. 이벤트가 없는 정상 연결 핑은 안정 심박으로, 이벤트 발생 시 강도에 비례해 진폭이 커지며, 미측정·단절 구간은 <code class="inline-code">0</code>으로 대체하지 않고 끊김(gap)으로 표시합니다. 여기의 다섯 파형은 정적 표본이며 실제 연결 상태가 아닙니다.</p>
+            </article>
+          </div>
+        </section>
+
+        <!-- 06. KPI, status badges, data table -->
+        <section class="v2-sec" id="sec-primitives" data-cat="primitives" aria-labelledby="h-primitives">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">07</span><h2 id="h-primitives">핵심 KPI · 상태 배지 · 데이터 테이블</h2><button type="button" class="v2-anchor" data-copy-link="#sec-primitives" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">데이터가 담긴 모든 카드는 최좁은 상세 라우트로 드릴다운하며, 미측정 상태 <code class="inline-code">not-measured</code>는 절대 0으로 대체하지 않습니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/css/fdai-console-shared.css">fdai-console-shared.css</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-shell.js">window.fdaiV4Table</button>
+            </div>
+          </header>
+          <div class="v2-grid">
+            <article class="v2-card" data-sel="StatusPill">
+              <header class="v2-card-head"><h3>상태 배지 (StatusPill) &amp; 측정 상태</h3><div class="v2-card-meta"><span class="v2-card-src">fdai-console-shared.css · 5px radius</span></div></header>
+              <div class="v2-stage">
+                <div class="pill-row">
+                  <span class="status-pill pill-live">정상 · Verified</span>
+                  <span class="status-pill pill-sre">SRE 이상 · 예측</span>
+                  <span class="status-pill pill-sec">보안 취약점 · 높음</span>
+                  <span class="status-pill pill-human">담당자 승인 필요</span>
+                  <span class="status-pill pill-neutral">미측정 (not-measured)</span>
+                  <span class="status-pill pill-neutral">표본 부족 (insufficient-sample)</span>
+                  <span class="status-pill pill-neutral">미연결 (not-connected)</span>
+                </div>
+              </div>
+              <p class="v2-card-note">색은 상태 데이터 자체에만 쓰고, 도트와 글자를 함께 두어 색만으로 상태를 전하지 않습니다.</p>
+            </article>
+            <article class="v2-card" data-sel="DataTable">
+              <header class="v2-card-head"><h3>인터랙티브 데이터 테이블 (DataTable)</h3><div class="v2-card-meta"><span class="v2-card-src">행 선택 · 정렬 지원</span></div></header>
+              <div class="v2-stage">
+                <div class="table-wrap">
+                  <table class="cs-table" id="demoTable" aria-label="컴포넌트 데이터 표">
+                    <thead>
+                      <tr><th scope="col">리소스</th><th scope="col">도메인</th><th scope="col" class="col-num" aria-sort="descending"><button type="button" class="th-sort" id="demoTableSort">위험도 <i aria-hidden="true">↓</i></button></th><th scope="col" class="col-nowrap">처리 상태</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr aria-selected="true" tabindex="0" data-risk="84" data-name="prod-orders-api"><td class="mono">prod-orders-api</td><td>SRE</td><td class="mono col-num">84</td><td class="col-nowrap"><span class="status-pill pill-sre">사전 예측</span></td></tr>
+                      <tr aria-selected="false" tabindex="0" data-risk="78" data-name="kv-prod-payments"><td class="mono">kv-prod-payments</td><td>보안</td><td class="mono col-num">78</td><td class="col-nowrap"><span class="status-pill pill-sec">검토 필요</span></td></tr>
+                      <tr aria-selected="false" tabindex="0" data-risk="24" data-name="prod-aks-02"><td class="mono">prod-aks-02</td><td>변경 추적</td><td class="mono col-num">24</td><td class="col-nowrap"><span class="status-pill pill-live">자동 소화</span></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <span class="v2-readout">선택된 행: <code class="inline-code" id="demoTableReadout">prod-orders-api</code></span>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="KpiCard">
+              <header class="v2-card-head"><h3>KPI 카드 (KpiCard · KpiGrid) &amp; 미측정 표기</h3><div class="v2-card-meta"><span class="v2-card-src">fdai-console-shared.css · overview/panels/dashboard.html</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-two">
+                  <div class="v2-kpi">
+                    <span class="v2-kpi-label">승인 대기</span>
+                    <span class="v2-kpi-row"><span><span class="v2-kpi-num">12</span><span class="v2-kpi-unit">건</span></span><span class="status-pill pill-human">measured</span></span>
+                    <span class="v2-kpi-foot"><span>예시 값</span><span>상세 라우트 연결</span></span>
+                  </div>
+                  <div class="v2-kpi">
+                    <span class="v2-kpi-label">정책 우회 건수</span>
+                    <span class="v2-kpi-row"><span><span class="v2-kpi-num" style="color:var(--cs-text-soft)">미측정</span></span><span class="status-pill pill-neutral">not-measured</span></span>
+                    <span class="v2-kpi-foot"><span>0으로 대체하지 않음</span><span>수집기 대기</span></span>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 07. AsyncBoundary, modal, disclosure -->
+        <!-- 08. All Domain Table Variants -->
+        <section class="v2-sec" id="sec-tables" data-cat="tables_catalog" aria-labelledby="h-tables">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">08</span><h2 id="h-tables">전 도메인 테이블 변형 (감사 · 로스터 · 매트릭스 · 비용)</h2><button type="button" class="v2-anchor" data-copy-link="#sec-tables" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">8대 도메인 66패널에서 사용되는 운영 이력 감사 스트림, 15-에이전트 로스터, 준수율 커버리지 매트릭스, Azure 아이콘 정렬 비용 테이블 4종입니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/evidence/panels/audit.html">evidence/audit.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/agents/panels/agents.html">agents/agents.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/operations/panels/detection-readiness.html">detection-readiness.html</button>
+            </div>
+          </header>
+          <!-- @include: components/tables-catalog-specimens.html -->
+          <!-- @include: components/code-security-workbench.html -->
+        </section>
+
+        <!-- 09. All Domain Card & Workbench Variants -->
+        <section class="v2-sec" id="sec-cards" data-cat="cards_catalog" aria-labelledby="h-cards">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">09</span><h2 id="h-cards">전 도메인 카드 &amp; 워크벤치 변형 (스탯 필 · 분포 바 · 인스펙터 · 설정 · 실험실)</h2><button type="button" class="v2-anchor" data-copy-link="#sec-cards" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">거버넌스 4열 스탯 필, 재무/도메인 분포 막대, 우측 인스펙터 KV·드릴다운, 설정 스위치·라디오·미저장 바, 실험실 런처 카드 5종입니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/overview/panels/cost-governance.html">cost-governance.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/settings/panels/settings-general.html">settings-general.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/labs/panels/labs.html">labs/labs.html</button>
+            </div>
+          </header>
+          <!-- @include: components/cards-catalog-specimens.html -->
+        </section>
+
+        <section class="v2-sec" id="sec-states" data-cat="states" aria-labelledby="h-states">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">10</span><h2 id="h-states">상태 경계 (AsyncBoundary) · 모달 · 접이식 상세</h2><button type="button" class="v2-anchor" data-copy-link="#sec-states" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">첫 로딩 프레임 스켈레톤, 미측정·빈·오류 상태 분리, 설정 모달(<code class="inline-code">role="dialog"</code> 14곳) 및 접이식 상세(139곳) 패턴입니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/css/fdai-console-shared.css">fdai-console-shared.css</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-shell.js">window.fdaiOpenSettingsOverlay</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-shell.js">window.fdaiSkeleton</button>
+            </div>
+          </header>
+          <div class="v2-grid">
+            <article class="v2-card v2-span" data-sel="AsyncBoundary">
+              <header class="v2-card-head"><h3>AsyncBoundary 5-상태 전환</h3><div class="v2-card-meta"><span class="v2-card-src">Ready · Loading · Empty · Unavailable · Error</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-seg" id="stateSwitcher" role="group" aria-label="AsyncBoundary 상태 전환" style="flex-wrap:wrap;width:fit-content;max-width:100%">
+                  <button type="button" data-state="ready" aria-pressed="true">Ready (정상)</button>
+                  <button type="button" data-state="loading" aria-pressed="false">Loading (스켈레톤)</button>
+                  <button type="button" data-state="empty" aria-pressed="false">Empty (항목 없음)</button>
+                  <button type="button" data-state="unavailable" aria-pressed="false">Unavailable (미측정)</button>
+                  <button type="button" data-state="error" aria-pressed="false">Error (오류 + 재시도)</button>
+                </div>
+                <div id="statePreviewStage" aria-live="polite"></div>
+              </div>
+              <p class="v2-card-note">Error 상태의 다시 시도를 누르면 Loading을 거쳐 Ready로 돌아옵니다. 세 상태(빈 목록, 미측정, 오류)는 서로 다른 모양으로 구분합니다.</p>
+            </article>
+            <article class="v2-card" data-sel=".cs-skeleton">
+              <header class="v2-card-head"><h3>사전 렌더링 스켈레톤 Shimmer (cs-skeleton · reduced-motion 준수)</h3><div class="v2-card-meta"><span class="v2-card-src">fdai-console-shared.css · fdaiSkeleton</span></div></header>
+              <div class="v2-stage" id="skelDemo" role="status" aria-busy="true" aria-label="불러오는 중 (표본)">
+                <div class="cs-skel-kpi-row" aria-hidden="true">
+                  <div class="cs-skel-kpi-cell"><span class="cs-skeleton cs-skel-line is-short"></span><span class="cs-skeleton cs-skel-line is-med"></span></div>
+                  <div class="cs-skel-kpi-cell"><span class="cs-skeleton cs-skel-line is-short"></span><span class="cs-skeleton cs-skel-line is-med"></span></div>
+                  <div class="cs-skel-kpi-cell"><span class="cs-skeleton cs-skel-line is-short"></span><span class="cs-skeleton cs-skel-line is-med"></span></div>
+                  <div class="cs-skel-kpi-cell"><span class="cs-skeleton cs-skel-line is-short"></span><span class="cs-skeleton cs-skel-line is-med"></span></div>
+                </div>
+                <span class="cs-skeleton cs-skel-chart" aria-hidden="true"></span>
+                <button type="button" class="cs-btn cs-btn-sm" data-play="#skelDemo" data-play-ms="2700" style="align-self:flex-start">Shimmer 2회 재생</button>
+              </div>
+              <p class="v2-card-note">스켈레톤은 첫 로딩 프레임부터 보이며, Shimmer는 유한 횟수만 재생되고 모션 줄이기 설정에서는 멈춘 채 표시됩니다.</p>
+            </article>
+            <article class="v2-card" data-sel="SettingsOverlay">
+              <header class="v2-card-head"><h3>설정 모달 · 접이식 상세</h3><div class="v2-card-meta"><span class="v2-card-src">role="dialog" 14 · &lt;details&gt; 139</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-row">
+                  <button type="button" class="cs-btn cs-btn-steel" data-open-modal>설정 모달 열기 (SettingsOverlay)</button>
+                  <span class="v2-readout">Esc 또는 배경 클릭으로 닫기 · 포커스 가두기</span>
+                </div>
+                <details class="trace-details">
+                  <summary><span class="v2-caret" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>접이식 상세 영역 (&lt;details&gt;: 콘솔 내 139곳 사용)</summary>
+                  <div class="disc-body"><p>세부 감사 메타데이터, 원본 다이제스트, 규칙 평가 내역처럼 1차 요약 뒤에 두는 정보를 기본 접힘 상태로 정리합니다.</p></div>
+                </details>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 08. Charts & topology -->
+        <section class="v2-sec" id="sec-charts" data-cat="charts_graphs" aria-labelledby="h-charts">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">11</span><h2 id="h-charts">차트 &amp; 토폴로지 시각화</h2><button type="button" class="v2-anchor" data-copy-link="#sec-charts" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">산점도 + 예측 다이아몬드, 스파크 에어리어, 분포 바, 가동률 트래커 등 대시보드와 상세 화면이 공유하는 시각화 컴포넌트입니다. 포인터를 올리거나 방향키로 값을 읽어 보세요.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/overview/panels/dashboard.html">overview/panels/dashboard.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/governance/panels/ontology.html">governance/panels/ontology.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/governance/panels/architecture.html">governance/panels/architecture.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/operations/panels/live.html">operations/panels/live.html</button>
+            </div>
+          </header>
+          <div class="v2-grid is-3">
+            <article class="v2-card" data-sel="SparkAreaChart">
+              <header class="v2-card-head"><h3>스파크 에어리어</h3><div class="v2-card-meta"><span class="v2-card-src">SparkAreaChart</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-seg" id="sparkRange" role="group" aria-label="스파크 구간" style="width:fit-content">
+                  <button type="button" data-spark="a" aria-pressed="true">시리즈 A</button>
+                  <button type="button" data-spark="b" aria-pressed="false">시리즈 B</button>
+                </div>
+                <div class="v2-chart-box">
+                  <svg class="v2-chart v2-spark" id="sparkSvg" viewBox="0 0 300 96" preserveAspectRatio="none" role="group" tabindex="0" aria-label="스파크 에어리어 프리뷰" aria-describedby="sparkReadout">
+                    <defs><linearGradient id="sparkDemoGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--sig-live)" stop-opacity="0.26"/><stop offset="100%" stop-color="var(--sig-live)" stop-opacity="0.02"/></linearGradient></defs>
+                    <line class="v2-spark-grid" x1="0" y1="24" x2="300" y2="24"/>
+                    <line class="v2-spark-grid" x1="0" y1="60" x2="300" y2="60"/>
+                    <path id="sparkArea" fill="url(#sparkDemoGrad)" d=""/>
+                    <polyline id="sparkLine" class="v2-spark-line" points=""/>
+                    <line id="sparkCross" class="cs-ut-crosshair" x1="0" y1="4" x2="0" y2="92" visibility="hidden"/>
+                  </svg>
+                  <span class="v2-spark-halo" id="sparkHalo" hidden></span>
+                </div>
+                <span class="v2-readout" id="sparkReadout">포인터를 올리거나 ← → 키로 구간 값을 읽습니다.</span>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="ScatterChart">
+              <header class="v2-card-head"><h3>산점도 &amp; 예측 마커</h3><div class="v2-card-meta"><span class="v2-card-src">ScatterChart</span></div></header>
+              <div class="v2-stage">
+                <svg class="v2-chart v2-scatter" id="scatterSvg" viewBox="0 0 300 60" role="group" aria-label="산점도 및 예측 프리뷰">
+                  <line x1="8" y1="16" x2="236" y2="16" stroke="var(--cs-hairline-strong)" stroke-dasharray="3 3"/>
+                  <line x1="236" y1="4" x2="236" y2="56" stroke="var(--sig-live)" stroke-width="1.4"/>
+                  <circle cx="32" cy="46" r="3" fill="var(--sig-auto-top)" tabindex="0" data-ut-title="자동 처리 #1" data-ut-body="위험도 23 · 정상" data-ut-tone="auto"/>
+                  <circle cx="66" cy="40" r="3" fill="var(--sig-auto-top)" tabindex="0" data-ut-title="자동 처리 #2" data-ut-body="위험도 33 · 정상" data-ut-tone="auto"/>
+                  <circle cx="102" cy="44" r="3" fill="var(--sig-auto-top)" tabindex="0" data-ut-title="자동 처리 #3" data-ut-body="위험도 27 · 정상" data-ut-tone="auto"/>
+                  <circle cx="136" cy="32" r="4" fill="var(--sig-sre)" tabindex="0" data-ut-title="SRE 주의" data-ut-body="위험도 47 · 임계 접근" data-ut-tone="sre"/>
+                  <circle cx="168" cy="26" r="4" fill="var(--sig-sec)" tabindex="0" data-ut-title="보안 탐지" data-ut-body="위험도 57 · 정책 검증" data-ut-tone="sec"/>
+                  <circle cx="204" cy="14" r="5" fill="var(--sig-human)" tabindex="0" data-ut-title="사람 확인" data-ut-body="위험도 77 · 승인 대기" data-ut-tone="human"/>
+                  <circle cx="270" cy="18" r="9" fill="var(--sig-sre)" fill-opacity="0.10" stroke="var(--sig-sre)" stroke-dasharray="2.5 2.5" data-ut-title="SRE 예측 반경 (+5분)" data-ut-body="EWMA 포화 신뢰 구간" data-ut-tone="sre"/>
+                  <polygon points="270,13 275,18 270,23 265,18" fill="var(--cs-card)" stroke="var(--sig-sre)" stroke-width="2" tabindex="0" data-ut-title="SRE 포화 예측 마커 (+5분)" data-ut-body="EWMA 추세 기반 임계치 도달 선행 예측" data-ut-tone="sre"/>
+                </svg>
+                <span class="v2-readout">세로선 오른쪽은 예측 구간입니다. 점에 포커스하면 툴팁이 열립니다.</span>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="DistributionBar">
+              <header class="v2-card-head"><h3>분포 바 &amp; 상태 트래커</h3><div class="v2-card-meta"><span class="v2-card-src">DistributionBar · Tracker</span></div></header>
+              <div class="v2-stage">
+                <div class="dist-bar" id="demoDist" role="img" aria-label="처리 비율 분포">
+                  <span data-seg="auto" data-val="74" style="flex:74 1 0;background:var(--sig-auto-top)" data-ut-title="자동 처리" data-ut-val="74%" data-ut-tone="auto"></span>
+                  <span data-seg="sre" data-val="12" style="flex:12 1 0;background:var(--sig-sre)" data-ut-title="SRE 주의" data-ut-val="12%" data-ut-tone="sre"></span>
+                  <span data-seg="sec" data-val="9" style="flex:9 1 0;background:var(--sig-sec)" data-ut-title="보안 통제" data-ut-val="9%" data-ut-tone="sec"></span>
+                  <span data-seg="human" data-val="5" style="flex:5 1 0;background:var(--sig-human)" data-ut-title="담당자 승인" data-ut-val="5%" data-ut-tone="human"></span>
+                </div>
+                <div class="dist-legend" id="demoDistLegend" role="group" aria-label="분포 항목 표시 전환">
+                  <button type="button" class="dist-key" data-seg="auto" aria-pressed="true"><i style="background:var(--sig-auto-top)"></i>자동 처리 74%</button>
+                  <button type="button" class="dist-key" data-seg="sre" aria-pressed="true"><i style="background:var(--sig-sre)"></i>SRE 주의 12%</button>
+                  <button type="button" class="dist-key" data-seg="sec" aria-pressed="true"><i style="background:var(--sig-sec)"></i>보안 통제 9%</button>
+                  <button type="button" class="dist-key" data-seg="human" aria-pressed="true"><i style="background:var(--sig-human)"></i>담당자 승인 5%</button>
+                </div>
+                <div class="tracker-row" id="demoTracker" role="group" aria-label="최근 14구간 상태 트래커" data-pattern="00010002001000"></div>
+                <span class="v2-readout" id="demoTrackerReadout">트래커 블록을 누르면 구간 상태를 읽습니다.</span>
+              </div>
+            </article>
+            <article class="v2-card v2-span" data-sel="OntologyGraph">
+              <header class="v2-card-head"><h3>토폴로지 그래프 (의존 관계 강조)</h3><div class="v2-card-meta"><span class="v2-card-src">governance/panels/architecture.html · ontology.html</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-topo" id="demoTopo" role="group" aria-label="토폴로지 그래프 표본">
+                  <svg aria-hidden="true" focusable="false">
+                    <line data-edge="apim orders" x1="16%" y1="50%" x2="44%" y2="50%"/>
+                    <line data-edge="aks orders" x1="30%" y1="14%" x2="44%" y2="50%"/>
+                    <line data-edge="orders redis" x1="44%" y1="50%" x2="76%" y2="22%"/>
+                    <line data-edge="orders pg" x1="44%" y1="50%" x2="76%" y2="78%"/>
+                  </svg>
+                  <button type="button" class="v2-node" data-node="apim" aria-pressed="false" style="left:16%;top:50%">apim-edge-kr</button>
+                  <button type="button" class="v2-node" data-node="aks" aria-pressed="false" style="left:30%;top:14%">prod-aks-02</button>
+                  <button type="button" class="v2-node" data-node="orders" aria-pressed="false" style="left:44%;top:50%">prod-orders-api</button>
+                  <button type="button" class="v2-node" data-node="redis" aria-pressed="false" style="left:76%;top:22%">kr-central-redis</button>
+                  <button type="button" class="v2-node" data-node="pg" aria-pressed="false" style="left:76%;top:78%">pg-orders-primary</button>
+                </div>
+                <span class="v2-readout" id="demoTopoReadout">노드를 누르면 연결된 관계가 강조됩니다. 빈 영역을 누르거나 Esc로 선택을 해제합니다.</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 09. WebGL2 Ontology, Knowledge Graph, Live Telemetry Scatter, Blast Radius & Heatmap -->
+        <section class="v2-sec" id="sec-webgl" data-cat="webgl_studio" aria-labelledby="h-webgl">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">12</span><h2 id="h-webgl">WebGL2 온톨로지 · 지식 그래프 · 실시간 관제 산점도 · 토폴로지</h2><button type="button" class="v2-anchor" data-copy-link="#sec-webgl" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">실제 Pure-Rust Console v4(<code class="inline-code">/governance/ontology</code>, <code class="inline-code">/overview/dashboard</code>, <code class="inline-code">/governance/blast-radius</code>, <code class="inline-code">/operations/live</code>)에서 동작하는 WebGL2 셰이더(+ 2D 자동 폴백) 및 인터랙티브 캔버스 시각화 5종입니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/governance/scripts/07-hydrate-live-ontology.js">07-hydrate-live-ontology.js</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/overview/scripts/04-ensure-panel-live-reset.js">04-ensure-panel-live-reset.js</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/src/lineage_graph_layout.rs">lineage_graph_layout.rs</button>
+            </div>
+          </header>
+          <!-- @include: components/webgl-visuals.html -->
+        </section>
+
+        <!-- 13. Full Live Monitoring Suite (/operations/live) -->
+        <section class="v2-sec" id="sec-live-monitoring" data-cat="live_monitoring" aria-labelledby="h-live-monitoring">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">13</span><h2 id="h-live-monitoring">실시간 모니터링: 운영 활동 밀도 (7일) · 관측 소스 헬스 · 타일 월</h2><button type="button" class="v2-anchor" data-copy-link="#sec-live-monitoring" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">실제 <code class="inline-code">/operations/live</code>의 최근 7일(30분 · KST) 날짜·요일·시간축 5단계 Teal 운영 활동 밀도 매트릭스, Azure 아이콘 관측 소스 헬스 및 미수집 분리 카드, 실시간 제어 루프 타일 월입니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/operations/panels/live.html">operations/panels/live.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/operations/style.css">operations/style.css</button>
+            </div>
+          </header>
+          <!-- @include: components/live-monitoring-specimens.html -->
+        </section>
+
+        <!-- 10. Attention, inbox, handover checklist -->
+        <section class="v2-sec" id="sec-attention" data-cat="attention_inbox" aria-labelledby="h-attention">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">14</span><h2 id="h-attention">알림 · 주의 · 인수인계 체크리스트</h2><button type="button" class="v2-anchor" data-copy-link="#sec-attention" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">노이즈를 억제하고 운영자가 직접 확인해야 하는 인시던트·승인·감지 알림만 상단 바와 인박스로 노출합니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/operations/panels/incidents.html">operations/panels/incidents.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/operations/panels/hil-queue.html">operations/panels/hil-queue.html</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/agents/panels/handover.html">agents/panels/handover.html</button>
+            </div>
+          </header>
+          <div class="v2-grid is-3">
+            <article class="v2-card" data-sel="IncidentAttention">
+              <header class="v2-card-head"><h3>주의 배지 묶음</h3><div class="v2-card-meta"><span class="v2-card-src">operations/panels/incidents.html · hil-queue.html</span></div></header>
+              <div class="v2-stage">
+                <div class="pill-row">
+                  <span class="status-pill pill-sre">인시던트 주의 · 6건</span>
+                  <span class="status-pill pill-sec">보안 검토 · 8건</span>
+                  <span class="status-pill pill-human">승인 대기 · 12건</span>
+                  <span class="status-pill pill-live">브라우저 알림 활성</span>
+                  <span class="status-pill pill-neutral">인수인계 체크리스트</span>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="ConsoleInbox">
+              <header class="v2-card-head"><h3>인박스 (ConsoleInbox)</h3><div class="v2-card-meta"><span class="v2-card-src">operations/panels/incidents.html · hil-queue.html</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-list" id="demoInbox">
+                  <div class="v2-list-item"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="v2-list-title">prod-orders-api 연결 풀 포화 예측<span class="v2-list-sub">SRE · 예시 항목</span></span><button type="button" class="v2-tool" data-inbox-read aria-pressed="false">읽음</button></div>
+                  <div class="v2-list-item"><span class="cs-dot" style="background:var(--sig-sec)"></span><span class="v2-list-title">kv-prod-payments 임시 예외 만료 임박<span class="v2-list-sub">보안 · 예시 항목</span></span><button type="button" class="v2-tool" data-inbox-read aria-pressed="false">읽음</button></div>
+                  <div class="v2-list-item"><span class="cs-dot" style="background:var(--sig-human)"></span><span class="v2-list-title">담당자 승인 요청 1건 도착<span class="v2-list-sub">승인 · 예시 항목</span></span><button type="button" class="v2-tool" data-inbox-read aria-pressed="false">읽음</button></div>
+                </div>
+                <span class="v2-readout" id="demoInboxReadout" aria-live="polite">읽지 않음 3건</span>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="HandoverGoalChecklist">
+              <header class="v2-card-head"><h3>인수인계 체크리스트</h3><div class="v2-card-meta"><span class="v2-card-src">agents/panels/handover.html</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-check" id="demoChecklist">
+                  <label class="choice-label"><input type="checkbox" checked /> 담당 에이전트와 책임자 지정</label>
+                  <label class="choice-label"><input type="checkbox" checked /> 운영 문서 업로드와 검사 완료</label>
+                  <label class="choice-label"><input type="checkbox" /> 브라우저 알림 수신 확인</label>
+                  <label class="choice-label"><input type="checkbox" /> 백업 담당자 등록</label>
+                </div>
+                <div class="v2-progress" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow="2" aria-label="인수인계 진행률" id="demoChecklistBar"><i style="width:50%"></i></div>
+                <span class="v2-readout" id="demoChecklistReadout">4개 중 2개 완료</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 10. Full-viewport 3-tier workbench -->
+        <section class="v2-sec" id="sec-workbench" data-cat="attention_inbox shell_nav" aria-labelledby="h-workbench">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">15</span><h2 id="h-workbench">풀 뷰포트 3-Tier 워크벤치 · 좌측 레일 접기 · 우측 플로팅/핀 고정 드로어</h2><button type="button" class="v2-anchor" data-copy-link="#sec-workbench" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">온톨로지·시스템 구성도·운영 규칙 등 고밀도 워크벤치에 <code class="inline-code">data-layout-tier="fullbleed"</code>(1줄 44px 헤더 + ? 설명 팝오버 + 100dvh 1px 헤어라인 분할), 좌측 탐색 레일 <code class="inline-code">[◀ 접기]</code>, 우측 상세 드로어 <code class="inline-code">.cs-float-drawer</code> + <code class="inline-code">[핀 고정]</code>(1520px 이상 도킹 · 1520px 미만 자동 플로팅 · AI 채팅과 우측 1슬롯 상호 배타)을 공용 셸에서 제공합니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/css/fdai-console-shared.css">fdai-console-shared.css</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-shell.js">fdai-console-shell.js</button>
+            </div>
+          </header>
+          <div class="v2-grid">
+            <article class="v2-card" data-sel="[data-layout-tier]">
+              <header class="v2-card-head"><h3>레이아웃 Tier · 셸 규격</h3><div class="v2-card-meta"><span class="v2-card-src">data-layout-tier · .cs-float-drawer</span></div></header>
+              <div class="v2-stage">
+                <div class="pill-row">
+                  <span class="status-pill pill-live">Tier 1 · fullbleed (100% · 12개 워크벤치)</span>
+                  <span class="status-pill pill-live">Tier 2 · fullwide / fluid (max 1920px)</span>
+                  <span class="status-pill pill-neutral">Tier 3 · readable (폼 내부 max 860px)</span>
+                  <span class="status-pill pill-human">우측 드로어 · 플로팅 기본 / &ge;1520px 핀 고정</span>
+                  <span class="status-pill pill-sre">좌측 레일 · ◀ 접기 / ▶ 탐색 패널</span>
+                  <span class="status-pill pill-live">SVG 1:1 정배율 가드 · 12px &le; 폰트 &le; 16px</span>
+                  <span class="status-pill pill-human" tabindex="0" data-ut-title="초고속 툴팁 (Ultra-Fast Tooltip)" data-ut-val="0ms" data-ut-body="단일 싱글턴 GPU translate3d 레이어로 차트 크로스헤어·그래프 노드·히트맵·배지·말줄임을 즉각 표시합니다." data-ut-tone="human">초고속 툴팁 · 0ms GPU 싱글턴</span>
+                  <span class="status-pill pill-live" tabindex="0" data-ut-title="심플 내비게이션 (Mode A)" data-ut-body="기본 56px 접힘 아이콘 레일 + 본문 클릭 시 닫히는 플로팅 플라이아웃 + 상단 2줄 탭 제거 + 톱바 4요소 다이어트" data-ut-tone="live">심플 내비게이션 · 기본 56px 접힘 + A형 플라이아웃</span>
+                  <span class="status-pill pill-neutral" tabindex="0" data-ut-title="다이어그램 캔버스 UX" data-ut-body="Google Maps 방식 Ctrl+스크롤 줌 안내 레이어 + 빈 캔버스 클릭/Esc 선택 해제 + 줌 상태 드래그 팬" data-ut-tone="auto">다이어그램 UX · Ctrl+스크롤 줌 &amp; 빈 캔버스 선택 해제</span>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel=".cs-float-drawer">
+              <header class="v2-card-head"><h3>워크벤치 미니 스키매틱 (레일 접기 · 드로어 핀 고정)</h3><div class="v2-card-meta"><span class="v2-card-src">fullbleed · 100dvh</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-row">
+                  <button type="button" class="cs-btn cs-btn-sm" id="wbRailBtn" aria-pressed="false">◀ 접기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="wbPinBtn" aria-pressed="false">핀 고정</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="wbDrawerBtn" aria-pressed="true">드로어 열림</button>
+                </div>
+                <div class="wb" id="wbDemo" aria-label="3-Tier 워크벤치 레이아웃 표본" role="img">
+                  <div class="wb-head">44px 헤더 <span class="cs-badge">?</span></div>
+                  <div>탐색</div>
+                  <div class="wb-canvas">캔버스<div class="wb-float">플로팅 드로어</div></div>
+                  <div>도킹 드로어</div>
+                </div>
+                <span class="v2-readout" id="wbReadout" aria-live="polite">레일 펼침 · 드로어 플로팅</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 11. Ultra-fast tooltip -->
+        <section class="v2-sec" id="sec-tooltip" data-cat="primitives" aria-labelledby="h-tooltip">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">16</span><h2 id="h-tooltip">초고속 툴팁 시스템 (<code class="inline-code">.cs-ut-tip</code> · <code class="inline-code">window.fdaiTip</code>)</h2><button type="button" class="v2-anchor" data-copy-link="#sec-tooltip" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">지연 없는 0ms 오픈, GPU <code class="inline-code">translate3d</code> 커서 추종, 뷰포트 자동 회피, 좌측/상단 커러 액센트 바 0건, 12px 이상 타이포그래피를 강제하는 공용 컴포넌트입니다. SVG 차트 크로스헤어·Canvas 2D 지식 그래프·히트맵·워터폴·배지 용어 사전·말줄임 원문 감지를 전 화면에서 통합 지원합니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/css/fdai-console-shared.css">fdai-console-shared.css</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-shell.js">fdai-console-shell.js</button>
+            </div>
+          </header>
+          <div class="v2-grid is-3">
+            <article class="v2-card" data-sel="[data-ut-kbd]">
+              <header class="v2-card-head"><h3>단축키 &amp; 아이콘 액션 툴팁</h3><div class="v2-card-meta"><span class="v2-card-src">data-ut-kbd</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-row">
+                  <button type="button" class="cs-btn cs-btn-sm" data-ut-title="통합 검색" data-ut-body="리소스(아이콘 자동완성)·운영 화면·액션을 키보드로 즉시 검색합니다." data-ut-kbd="Ctrl+K" data-ut-tone="auto">검색</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-ut-title="AI 운영 어시스턴트 채팅" data-ut-body="현재 화면 자료와 연동된 우측 AI 채팅 패널을 열고 닫습니다." data-ut-kbd="Ctrl+J" data-ut-tone="human">AI 채팅 토글</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-ut-title="우측 상세 인스펙터 핀 고정" data-ut-body="1520px 이상에서는 도킹, 미만에서는 자동 플로팅으로 전환됩니다." data-ut-tone="live">핀 고정</button>
+                </div>
+              </div>
+              <p class="v2-card-note">포인터를 올리거나 Tab으로 포커스하면 같은 툴팁이 열립니다.</p>
+            </article>
+            <article class="v2-card" data-sel="GLOSSARY">
+              <header class="v2-card-head"><h3>도메인 약어 배지 자동 사전</h3><div class="v2-card-meta"><span class="v2-card-src">GLOSSARY</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-row">
+                  <span class="status-pill pill-live" tabindex="0" data-gloss="t0">T0 규칙 자동</span>
+                  <span class="status-pill pill-human" tabindex="0" data-gloss="a3h">A3-H 승인 필수</span>
+                  <span class="status-pill pill-sre" tabindex="0" data-gloss="shadow">Shadow 관찰</span>
+                  <span class="status-pill pill-neutral" tabindex="0" data-gloss="unmeasured">미수집 (데이터 없음)</span>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel=".cs-ut-tip">
+              <header class="v2-card-head"><h3>말줄임 원문 자동 감지</h3><div class="v2-card-meta"><span class="v2-card-src">scrollWidth &gt; clientWidth</span></div></header>
+              <div class="v2-stage">
+                <div class="ut-trunc-demo" tabindex="0">prod-core-kr/subscriptions/aks-orders-batch-pool-east-09</div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 12. Advisor & posture hub shared components -->
+        <section class="v2-sec" id="sec-advisor" data-cat="advisor_posture" aria-labelledby="h-advisor">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">17</span><h2 id="h-advisor">어드바이저 · 포스처 허브 공용 컴포넌트 (6종)</h2><button type="button" class="v2-anchor" data-copy-link="#sec-advisor" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">Azure Advisor 5대 필러 커버리지 및 온톨로지·15-에이전트 기반 드릴다운 화면(<code class="inline-code">/advisor/*</code>)에 선행 등록된 공용 프리미티브입니다. 좌측·상단 커러 레일 0건, 중립 1px 보더 + 국소 시맨틱 도트/배지, 최소 12px 타이포그래피를 준수합니다. v1 제목은 6종이지만 실제 표본은 1~7번 일곱 개이며 모두 담았습니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/css/fdai-console-shared.css">fdai-console-shared.css</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-advisor-inline.js">fdai-advisor-inline.js</button>
+            </div>
+          </header>
+          <div class="v2-grid">
+            <article class="v2-card" data-sel=".adv-pillar-card">
+              <header class="v2-card-head"><h3>1. 필러 점수 링 &amp; 요약 카드</h3><div class="v2-card-meta"><span class="v2-card-src">.adv-pillar-card · .adv-score-ring</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-two" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">
+                  <div class="adv-pillar-card">
+                    <div class="adv-score-ring" role="img" aria-label="신뢰성 점수 85%"><svg viewBox="0 0 52 52" aria-hidden="true"><circle class="adv-ring-track" cx="26" cy="26" r="21"/><circle class="adv-ring-val" cx="26" cy="26" r="21" pathLength="100" stroke-dasharray="85 100"/></svg><span>85%</span></div>
+                    <div><div class="adv-pillar-name">신뢰성 <span>Heimdall</span></div><div class="adv-pillar-sub">활성 11건 · 106/304 리소스</div></div>
+                  </div>
+                  <div class="adv-pillar-card">
+                    <div class="adv-score-ring" role="img" aria-label="비용 최적화 점수 62%"><svg viewBox="0 0 52 52" aria-hidden="true"><circle class="adv-ring-track" cx="26" cy="26" r="21"/><circle class="adv-ring-val is-sre" cx="26" cy="26" r="21" pathLength="100" stroke-dasharray="62 100"/></svg><span>62%</span></div>
+                    <div><div class="adv-pillar-name">비용 최적화 <span>Njord</span></div><div class="adv-pillar-sub">연 $10,124 절감 · 4.16 kgCO2e</div></div>
+                  </div>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel=".adv-progress">
+              <header class="v2-card-head"><h3>2. 준수 진행률 미터 (분모/분자) &amp; 배지</h3><div class="v2-card-meta"><span class="v2-card-src">.adv-progress · .adv-dday-pill · .adv-carbon-pill</span></div></header>
+              <div class="v2-stage">
+                <div class="adv-progress"><div class="v2-progress" role="progressbar" aria-valuemin="0" aria-valuemax="19" aria-valuenow="13" aria-label="준수 진행률"><i style="width:68%"></i></div><span>68% (13/19 준수)</span></div>
+                <div class="pill-row">
+                  <span class="status-pill pill-live">+4.2%p 점수 상승</span>
+                  <span class="status-pill pill-live">4.16 kgCO2e/년 감축</span>
+                  <span class="status-pill pill-sec">은퇴 D-28 · 조치 필요</span>
+                  <span class="status-pill pill-sre">비용 영향: Medium</span>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel=".adv-state-tabs">
+              <header class="v2-card-head"><h3>3. 리소스 4-상태 탭 &amp; 벌크 액션 바</h3><div class="v2-card-meta"><span class="v2-card-src">.adv-state-tabs · .adv-bulk-bar</span></div></header>
+              <div class="v2-stage">
+                <div class="adv-state-tabs" id="advStateTabs" role="tablist" aria-label="리소스 상태 탭 표본">
+                  <button type="button" role="tab" aria-selected="true" data-adv-tab="활성 17건">활성 (17)</button>
+                  <button type="button" role="tab" aria-selected="false" tabindex="-1" data-adv-tab="완료 · 검증됨 19건">완료 · 검증됨 (19)</button>
+                  <button type="button" role="tab" aria-selected="false" tabindex="-1" data-adv-tab="연기됨 2건">연기됨 (2)</button>
+                  <button type="button" role="tab" aria-selected="false" tabindex="-1" data-adv-tab="예외 처리 1건">예외 처리 (1)</button>
+                </div>
+                <div class="adv-bulk-bar">
+                  <span>3개 선택됨</span>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" data-demo-toast="에이전트 Review + Fix 제안 표본 (리소스 변경 없음)">에이전트 Review + Fix</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-demo-toast="완료 표시 표본 (기록되지 않음)">완료 표시</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-demo-toast="연기 표본 (기록되지 않음)">연기</button>
+                </div>
+                <span class="v2-readout" id="advTabReadout" aria-live="polite">표시 중: 활성 17건</span>
+              </div>
+            </article>
+            <article class="v2-card" data-sel=".adv-tradeoff-box">
+              <header class="v2-card-head"><h3>4. 교차 필러 트레이드오프 &amp; 7대 안전장치</h3><div class="v2-card-meta"><span class="v2-card-src">.adv-tradeoff-box · .adv-safeguard-grid</span></div></header>
+              <div class="v2-stage">
+                <div class="adv-tradeoff-box">
+                  <div class="cm-head"><span>비용 파급 요인 (Njord · Odin 중재)</span><span class="status-pill pill-sre">Medium</span></div>
+                  <p>가용성 영역 멀티-AZ 배치 시 교차 존 트래픽 및 예비 인스턴스 비용 증가</p>
+                  <div class="pill-row">
+                    <span class="status-pill pill-live">중단 조건 ✓</span>
+                    <span class="status-pill pill-live">롤백 검증 ✓</span>
+                    <span class="status-pill pill-live">Dry-Run ✓</span>
+                    <span class="status-pill pill-human">Var 담당자 승인 대기</span>
+                  </div>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card v2-span" data-sel=".adv-drawer-head">
+              <header class="v2-card-head"><h3>5. 드로어 2단 풀폭 헤더 &amp; 2단계 안전 확인 바</h3><div class="v2-card-meta"><span class="v2-card-src">.adv-drawer-head · .adv-inline-confirm</span></div></header>
+              <div class="v2-stage">
+                <div class="adv-drawer-head">
+                  <div class="adv-drawer-head-top">
+                    <div class="adv-drawer-badges">
+                      <span class="status-pill pill-sre">Medium</span>
+                      <span class="status-pill pill-neutral">performance · networking</span>
+                      <span class="status-pill pill-human">담당: Freyr · 위험 A2</span>
+                      <span class="status-pill pill-live">+29.6%p</span>
+                    </div>
+                    <button type="button" class="cs-btn cs-btn-sm adv-drawer-close-btn" data-demo-toast="드로어 닫기 (Esc) 표본">닫기 (Esc)</button>
+                  </div>
+                  <div class="adv-drawer-title-block">
+                    <h4>가상 머신 네트워크 인터페이스(NIC) Accelerated Networking 활성화</h4>
+                    <div class="adv-drawer-sub">Enable Accelerated Networking on supported VM network interfaces · WAF PE:07 · 전체 폭을 활용해 불필요한 줄바꿈을 방지합니다.</div>
+                  </div>
+                  <div class="adv-drawer-actions">
+                    <div class="adv-drawer-actions-btns">
+                      <button type="button" class="cs-btn cs-btn-sm" data-demo-toast="Bragi에게 질문 표본">Bragi에게 질문</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-demo-toast="알림 규칙 만들기 표본">알림 규칙 만들기</button>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" data-demo-toast="사전 검증 · Fix PR 초안 표본 (PR이 생성되지 않음)">사전 검증 · Fix PR 초안</button>
+                    </div>
+                    <span class="status-pill pill-neutral">읽기 전용 경계 · 즉시 리소스 변경 없음</span>
+                  </div>
+                </div>
+                <div class="adv-inline-confirm" id="advConfirm" data-step="1">
+                  <div class="adv-inline-confirm-head">
+                    <strong id="advConfirmTitle">2단계 안전 확인 · 선택 2개 리소스 14일 연기</strong>
+                    <span class="status-pill pill-neutral">Azure 리소스 미변경 · 거버넌스 상태만 기록</span>
+                  </div>
+                  <p id="advConfirmText">사유: 다음 유지보수 창(ChangeWindow) 승인 반영 예정</p>
+                  <div class="adv-inline-confirm-actions">
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advConfirmOk">확인 · 기록 적용</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="advConfirmCancel">취소</button>
+                  </div>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card v2-span" data-sel=".cs-code-block">
+              <header class="v2-card-head"><h3>6. 공용 코드 블록 · 구문 하이라이트 (채팅 · IaC · JSON · Rego · CLI 통합)</h3><div class="v2-card-meta"><span class="v2-card-src">.cs-code-block · .ed-hl · window.fdaiCodeHighlight</span></div></header>
+              <div class="v2-stage">
+                <div class="cs-code-grid">
+                  <pre class="cs-code-enhance" data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
+resource nic 'Microsoft.Network/networkInterfaces@2023-09-01' = {
+  name: 'nic-prod-vm-01'
+  properties: {
+    enableAcceleratedNetworking: true
+  }
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="json" data-code-title="실측 JSONB 확인 자료">{
+  "resource_id": "vm-prod-01/nic-01",
+  "enableAcceleratedNetworking": false,
+  "measured_latency_ms": 14.2,
+  "downtime_class": "restart_required"
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="rego" data-code-title="OPA 정책 규칙 (Rego · # METADATA 포함)"># METADATA
+# title: Workload identity must not hold privileged subscription role
+# custom:
+#   rule_id: managed-identity.role-assignment.no-privileged-subscription-scope
+package fdai.governance.network
+import rego.v1
+default allow := false
+deny contains msg if {
+  input.nic.enableAcceleratedNetworking == false
+  msg := "WAF PE:07 violation: SR-IOV disabled"
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
+az network nic show --name nic-prod-vm-01 \
+  --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
+                </div>
+              </div>
+              <p class="v2-card-note">채팅창의 Calm Slate 구문 하이라이트(<code class="inline-code">.ed-hl</code>)를 전 도메인 공용 컴포넌트(<code class="inline-code">window.fdaiCodeHighlight</code>)로 승격했습니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 토큰을 렌더링해 DOM XSS를 원천 차단하며, 긴 <code class="inline-code"># METADATA</code> 주석 포함 Rego·YAML 자동 감지·복사 버튼·다크 모드를 일관 지원합니다.</p>
+            </article>
+            <article class="v2-card v2-span" data-sel=".cs-badge.tone-neutral">
+              <header class="v2-card-head"><h3>7. 플로팅 인스펙터 무오버플로우 · 인라인 코드 · 중립 배지 규격</h3><div class="v2-card-meta"><span class="v2-card-src">.cs-badge.tone-neutral · .cs-inline-code · [data-float-inspector="panel"]</span></div></header>
+              <div class="v2-stage">
+                <div class="insp-card">
+                  <details class="cs-disclosure" open>
+                    <summary><span class="v2-caret" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span><span>현재 상태 vs 권장 설정 (단일 테두리 · 줄바꿈 방어)</span></summary>
+                    <div class="disc-body">
+                      <div class="v2-between"><span style="font-size:12px;font-weight:600">실DB 평가 기준</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>기준선 미평가</span></div>
+                      <p>권한 범위 <code class="cs-inline-code">/subscriptions/&lt;id&gt;</code> 대신 <code class="cs-inline-code">remediate.right-size-role</code> 최소 권한으로 축소합니다.</p>
+                      <div class="cell-mono">교정: remediate.right-size-role · remediation/managed_identity/no_privileged_subscription_scope.tftpl</div>
+                    </div>
+                  </details>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 13. Change management shared components -->
+        <section class="v2-sec" id="sec-change" data-cat="change-management" aria-labelledby="h-change">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">18</span><h2 id="h-change">Change Management 공용 컴포넌트 (6종 · 8대 도메인 통합 규격)</h2><button type="button" class="v2-anchor" data-copy-link="#sec-change" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">신규 최상위 메뉴 없이 <code class="inline-code">/operations/change-requests</code>, <code class="inline-code">/operations/change-calendar</code>, <code class="inline-code">/governance/change-policies</code> 및 기존 패널에 공유되는 중립 테두리 · 국소 시맨틱 배지 기반 컴포넌트입니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/src/domains/changes.rs">console_rs/src/domains/changes.rs · Component-First</button>
+            </div>
+          </header>
+          <div class="v2-grid">
+            <article class="v2-card" data-sel="ChangeRiskBadge">
+              <header class="v2-card-head"><h3>1. ChangeRiskBadge</h3><div class="v2-card-meta"><span class="v2-card-src">Standard · Normal · Emergency · Unauthorized</span></div></header>
+              <div class="v2-stage">
+                <div class="pill-row">
+                  <span class="status-pill pill-live">Standard · A2 · Auto</span>
+                  <span class="status-pill pill-human">Normal · A3 · Var 담당자 승인</span>
+                  <span class="status-pill pill-sre">Emergency · A3-E · Quorum 2</span>
+                  <span class="status-pill pill-sec">Unauthorized · High</span>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="ChangeGateChecklist">
+              <header class="v2-card-head"><h3>2. ChangeGateChecklist</h3><div class="v2-card-meta"><span class="v2-card-src">5대 결정론적 게이트 (Fail-Closed)</span></div></header>
+              <div class="v2-stage">
+                <div class="pill-row">
+                  <span class="status-pill pill-live">Policy What-If ✓</span>
+                  <span class="status-pill pill-live">Baseline Drift ✓</span>
+                  <span class="status-pill pill-live">Blast Radius 2/5 ✓</span>
+                  <span class="status-pill pill-human">Freeze · Conflict Hold</span>
+                  <span class="status-pill pill-live">Active Incident Clear ✓</span>
+                </div>
+                <span class="v2-readout">5개 게이트 중 4개 통과 · 1개 보류 (하나라도 보류면 진행하지 않음)</span>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="ChangeCalendarTimeline">
+              <header class="v2-card-head"><h3>3. ChangeCalendarTimeline</h3><div class="v2-card-meta"><span class="v2-card-src">Maintenance · Freeze · Blackout · Collision</span></div></header>
+              <div class="v2-stage">
+                <div class="cm-box">
+                  <div class="cm-head"><span>Q4 Peak Commerce Freeze</span><span class="status-pill pill-sec">Freeze · Emergency Only</span></div>
+                  <div class="cm-timeline" role="img" aria-label="유지보수, 프리즈, 블랙아웃 구간 타임라인 표본">
+                    <span class="cm-window is-maint" data-ut-title="Maintenance" data-ut-body="유지보수 창 · 표준 변경 허용" data-ut-tone="live"></span>
+                    <span class="cm-window is-freeze" data-ut-title="Freeze" data-ut-body="2026-11-27 00:00Z ~ 2026-11-30 23:59Z · Emergency Only" data-ut-tone="sec"></span>
+                    <span class="cm-window is-blackout" data-ut-title="Blackout" data-ut-body="모든 변경 보류 구간" data-ut-tone="human"></span>
+                  </div>
+                  <p>2026-11-27 00:00Z ~ 2026-11-30 23:59Z · Scope: sub-prod/* · 충돌 0건</p>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="ChangeSuccessScoreMeter">
+              <header class="v2-card-head"><h3>4. ChangeSuccessScoreMeter</h3><div class="v2-card-meta"><span class="v2-card-src">Norns 90일 신뢰 점수 (Policy Escape = 0)</span></div></header>
+              <div class="v2-stage">
+                <div class="cm-box">
+                  <div class="cm-head"><span class="mono">ops.rotate-tls-cert</span><span class="status-pill pill-live">96 / 100 · Enforce 적격</span></div>
+                  <div class="v2-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="96" aria-label="변경 성공 신뢰 점수"><i style="width:96%"></i></div>
+                  <p>90일 24/25 성공 · 롤백 0건 · Policy Escapes 0건 (미수집 시 not-measured 표기)</p>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="ChangeVerificationProgress">
+              <header class="v2-card-head"><h3>5. ChangeVerificationProgress</h3><div class="v2-card-meta"><span class="v2-card-src">Heimdall CV · Vidar 자동 롤백</span></div></header>
+              <div class="v2-stage">
+                <div class="pill-row">
+                  <span class="status-pill pill-live">Canary 25% · 5m ✓</span>
+                  <span class="status-pill pill-live">Canary 50% · 15m ✓</span>
+                  <span class="status-pill pill-sre">Rollout 100% · 30m 검증 중</span>
+                </div>
+              </div>
+            </article>
+            <article class="v2-card" data-sel="ChangeLineageStepper">
+              <header class="v2-card-head"><h3>6. ChangeLineageStepper</h3><div class="v2-card-meta"><span class="v2-card-src">Saga 불변 변경 계보 · 자동 PIR</span></div></header>
+              <div class="v2-stage">
+                <div class="cm-stepper" id="cmStepper" role="group" aria-label="변경 계보 단계 표본">
+                  <button type="button" class="cm-step is-done" data-cm-step="변경 요청 접수">1.Request</button><span class="cm-step-sep" aria-hidden="true">›</span>
+                  <button type="button" class="cm-step is-done" data-cm-step="영향·위험 평가">2.Assess</button><span class="cm-step-sep" aria-hidden="true">›</span>
+                  <button type="button" class="cm-step is-done" data-cm-step="5대 게이트 검사">3.5-Gates</button><span class="cm-step-sep" aria-hidden="true">›</span>
+                  <button type="button" class="cm-step" aria-current="step" data-cm-step="Var 담당자 승인 대기">4.Var Approve</button><span class="cm-step-sep" aria-hidden="true">›</span>
+                  <button type="button" class="cm-step" data-cm-step="Thor 실행">5.Thor Execute</button><span class="cm-step-sep" aria-hidden="true">›</span>
+                  <button type="button" class="cm-step" data-cm-step="Heimdall 지속 검증">6.Heimdall CV</button><span class="cm-step-sep" aria-hidden="true">›</span>
+                  <button type="button" class="cm-step" data-cm-step="Saga 사후 검토(PIR) 기록">7.Saga PIR</button>
+                </div>
+                <span class="v2-readout" id="cmStepReadout" aria-live="polite">현재 단계: Var 담당자 승인 대기</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 14. Calm Slate shared primitives & chat components -->
+        <section class="v2-sec" id="sec-calm" data-cat="premium-primitives" aria-labelledby="h-calm">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">19</span><h2 id="h-calm">Calm Slate 공통 프리미티브 &amp; 채팅 컴포넌트</h2><button type="button" class="v2-anchor" data-copy-link="#sec-calm" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">전 도메인(8개 도메인 · 65개 패널)이 공통으로 재사용하는 빈/미측정 콜아웃, 페이지네이션, 서브탭, 스텝퍼, 오버플로 메뉴, 그리고 Command Deck 채팅 프리미티브 5종입니다. 좌측·상단 커러 액센트 레일을 사용하지 않습니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/css/fdai-console-shared.css">fdai-console-shared.css</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-chat-engine.js">fdai-chat-engine.js</button>
+            </div>
+          </header>
+          <div class="cs-stack">
+            <div class="cs-empty-state" data-unit>
+              <div class="cs-empty-state-head">
+                <h3 class="cs-empty-state-title">미측정 · 빈 상태 통합 콜아웃 (.cs-empty-state / .cs-unmeasured-callout)</h3>
+                <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미수집 · 0 대체 금지</span>
+              </div>
+              <p class="cs-empty-state-desc">수집기가 비활성 상태이거나 결과가 0건일 때 빈 껍데기 카드 대신 사유와 다음 행동 CTA 1~2개를 조용하게 안내합니다.</p>
+              <div class="cs-empty-state-actions">
+                <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-demo-toast="연결 설정 열기 표본">연결 설정 열기 →</button>
+                <button type="button" class="cs-btn cs-btn-sm" data-demo-toast="필터 초기화 표본">필터 초기화</button>
+              </div>
+            </div>
+            <div class="v2-between" data-unit data-kw="cs-subtabs cs-stepper 서브탭 스텝퍼">
+              <div class="cs-subtabs" id="demoSubtabs" role="tablist" aria-label="공통 서브탭 예시">
+                <button type="button" class="cs-subtab" role="tab" aria-selected="true">전체 요약</button>
+                <button type="button" class="cs-subtab" role="tab" aria-selected="false" tabindex="-1">세부 정책</button>
+                <button type="button" class="cs-subtab" role="tab" aria-selected="false" tabindex="-1">변경 이력</button>
+              </div>
+              <div class="cs-stepper" aria-label="컴팩트 단계 스텝퍼">
+                <span class="cs-step is-done">① 관측</span><span class="cs-step-sep" aria-hidden="true">→</span>
+                <span class="cs-step is-done">② 분석</span><span class="cs-step-sep" aria-hidden="true">→</span>
+                <span class="cs-step">③ 검증</span><span class="cs-step-sep" aria-hidden="true">→</span>
+                <span class="cs-step">④ 승인</span>
+              </div>
+            </div>
+            <div class="chat-prims" data-unit>
+              <div class="chat-turn-user"><div class="chat-bubble-user">사용자 질문: 은은한 중립 배경 채움 (.chat-bubble-user)</div></div>
+              <div class="chat-turn-agent">
+                <div class="agent-prose"><p>에이전트 답변: 배경색·박스 없는 완전 투명 에디토리얼 프로즈 (.agent-prose) + 슬림 승인 초안(.chat-proposal-compact) + 고스트 액션 바(.chat-action-bar)</p></div>
+                <div class="chat-proposal-compact" style="margin-top:8px"><span>승인 초안: prod-orders-api 연결 풀 상한 조정 제안 (예시)</span><span class="cs-badge tone-human"><span class="cs-dot"></span>담당자 승인 필요</span></div>
+                <div class="chat-action-bar" id="demoChatActions">
+                  <button type="button" class="chat-ghost-action" data-copy="에이전트 답변 표본 텍스트">복사</button>
+                  <button type="button" class="chat-ghost-action" data-feedback="up" aria-pressed="false">도움됨</button>
+                  <button type="button" class="chat-ghost-action" data-feedback="down" aria-pressed="false">보완 필요</button>
+                  <button type="button" class="chat-ghost-action" data-demo-toast="다시 질문 표본">다시 질문</button>
+                  <button type="button" class="chat-ghost-action" data-demo-toast="기술 상세 펼치기 표본">기술 상세 ⌄</button>
+                </div>
+              </div>
+            </div>
+            <div class="cs-table-pager" id="demoPager" data-unit data-page="1">
+              <span id="demoPagerRange">표시 1–25 / 271건 (.cs-table-pager)</span>
+              <div class="cs-table-pager-controls">
+                <button type="button" class="cs-btn cs-btn-sm" id="demoPagerPrev" disabled title="첫 페이지입니다" data-ut-tip="첫 페이지입니다">이전</button>
+                <span id="demoPagerPage">1 / 11</span>
+                <button type="button" class="cs-btn cs-btn-sm" id="demoPagerNext">다음</button>
+              </div>
+            </div>
+            <div class="cs-job" id="demoJob" data-unit>
+              <div class="v2-between">
+                <strong style="font-size:14px">전역 비동기 작업 모니터 &amp; Shimmer 진행 프리미티브 (.cs-job-pill · .cs-spinner · .cs-meter-shimmer · .cs-job-reassure)</strong>
+                <button type="button" class="cs-job-pill" aria-label="전역 작업 진행 필 예시" data-play="#demoJob" data-play-ms="3300">
+                  <span class="cs-spinner" aria-hidden="true"></span>
+                  <span class="cs-job-pill-label">AKS 연결 · 2/5단계</span>
+                  <span class="cs-job-pill-meta">28% · 01:24</span>
+                  <span class="cs-job-pill-bar"><span class="cs-job-pill-bar-fill is-running" style="width:28%"></span></span>
+                </button>
+              </div>
+              <div class="ops-meter-track" role="progressbar" aria-valuenow="42" aria-valuemin="0" aria-valuemax="100" aria-label="Shimmer 진행률 바 예시"><div class="ops-meter-fill is-running" style="width:42%"></div></div>
+              <div class="cs-job-reassure">
+                <span class="cs-spinner" aria-hidden="true"></span>
+                <span><strong>서버 백그라운드에서 실행 중</strong> · 페이지를 새로고침하거나 다른 메뉴로 이동해도 계속 진행됩니다 · 경과 01:24 (정지된 표본 · 필을 누르면 진행 모션을 잠깐 재생)</span>
+              </div>
+            </div>
+            <div class="cs-prompt-copy" data-unit aria-label="에이전트 연동 프롬프트 복사 컴포넌트 예시">
+              <div class="cs-prompt-copy-head">
+                <div class="cs-prompt-copy-meta">
+                  <h3 class="cs-prompt-copy-title">에이전트 개발 도구 연동 프롬프트 (.cs-prompt-copy · .cs-endpoint-pill · .cs-switch-inline)</h3>
+                  <span class="cs-badge tone-neutral"><span class="cs-dot"></span>Copilot · Claude Code · Foundry</span>
+                </div>
+                <div class="cs-prompt-copy-actions"><button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-copy-from="demoPromptBody">프롬프트 복사</button></div>
+              </div>
+              <div class="cs-prompt-copy-toolbar">
+                <span class="cs-endpoint-pill">POST /mcp/v1</span>
+                <span class="cs-endpoint-pill">GET /.well-known/agent.json</span>
+                <span class="cs-endpoint-pill">POST /a2a/v1</span>
+              </div>
+              <pre class="cs-prompt-copy-body ed-hl" id="demoPromptBody" data-code-lang="prompt" data-code-title="에이전트 연동 프롬프트"># FDAI MCP + A2A 연동 구현 및 테스트 지시서
+현재 워크스페이스에 FDAI MCP(/mcp/v1) 및 A2A(/a2a/v1) 클라이언트를 연결하고,
+도구 SHA-256 검증, 읽기 전용 조회, A2A 작업 왕복 및 차단 경로 테스트를 자동 실행하세요.</pre>
+              <div class="cs-prompt-copy-foot">
+                <span>좌측·상단 커러 액센트 레일 없음 · 중립 테두리 · 키보드 포커스 지원</span>
+                <span class="cell-mono">Component-First Primitive</span>
+              </div>
+            </div>
+            <div class="cs-workbench" data-unit aria-label="의사결정 워크벤치 공용 프리미티브 예시">
+              <div class="cs-workbench-header">
+                <div class="cs-wb-head-row">
+                  <div class="cs-wb-title-col">
+                    <h3 class="cs-wb-title">의사결정 워크벤치 프리미티브 (.cs-workbench-header · .cs-fact-strip · .cs-editorial-dl · .cs-safeguard-strip)</h3>
+                    <p class="cs-wb-meta">장애 대응 · 승인 요청 공용 · 18px 제목 / 14px 본문 / 12px 보조 메타 3단 타이포그래피 · 좌측·상단 커러 레일 없음</p>
+                  </div>
+                  <div class="cs-wb-actions">
+                    <span class="cs-badge tone-human"><span class="cs-dot"></span>승인 대기</span>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-demo-toast="주 작업 실행 표본 (실제 실행 없음)">주 작업 실행</button>
+                  </div>
+                </div>
+                <div class="cs-wb-linkbar">
+                  <div class="cs-wb-links">
+                    <span class="cs-wb-link">온톨로지 영향 →</span>
+                    <span class="cs-wb-link">실행 추적 →</span>
+                    <span class="cs-wb-link">운영 이력 →</span>
+                  </div>
+                  <span class="cs-inbox-time">11:55:00</span>
+                </div>
+              </div>
+              <div class="cs-wb-body">
+                <div class="cs-fact-strip">
+                  <div class="cs-fact-cell"><span class="cs-fact-k">심각도</span><span class="cs-fact-v">SEV-2 · 높음</span><span class="cs-fact-sub">최근 관측 1분 전</span></div>
+                  <div class="cs-fact-cell"><span class="cs-fact-k">현재 단계</span><span class="cs-fact-v">2. 승인 검토</span><span class="cs-fact-sub">승인 중재 (Var)</span></div>
+                  <div class="cs-fact-cell"><span class="cs-fact-k">권한 경계</span><span class="cs-fact-v">조회 전용</span><span class="cs-fact-sub">변경 시 명시적 승인 필수</span></div>
+                  <div class="cs-fact-cell"><span class="cs-fact-k">안전장치</span><span class="cs-fact-v">7 / 7 통과</span><span class="cs-fact-sub">침묵 = 자동 거부</span></div>
+                </div>
+                <dl class="cs-editorial-dl">
+                  <div class="cs-editorial-row"><dt>무엇을</dt><dd>좌측 정렬 에디토리얼 설명 목록으로 68ch 가독 폭과 14px / 1.65 행간을 유지합니다.</dd></div>
+                  <div class="cs-editorial-row"><dt>왜</dt><dd>중첩 박스 대신 미세 구분선과 여백으로 정보 계층을 명확히 분리합니다.</dd></div>
+                </dl>
+                <div class="cs-safeguard-strip">
+                  <div class="cs-safeguard-head">
+                    <h4 class="cs-editorial-sec-title">7대 안전장치 검증 결과</h4>
+                    <span class="cs-badge tone-live"><span class="cs-dot"></span>7 / 7 통과</span>
+                  </div>
+                  <div class="cs-safeguard-matrix">
+                    <div class="cs-safeguard-cell"><strong>✓ 중지 조건</strong><span>정의됨</span></div>
+                    <div class="cs-safeguard-cell"><strong>✓ 롤백 검증</strong><span>사전 검증 완료</span></div>
+                    <div class="cs-safeguard-cell"><strong>✓ 대상 잠금</strong><span>논리 잠금 확보</span></div>
+                  </div>
+                </div>
+                <div class="cs-bluf-summary" aria-label="BLUF 핵심 결론 요약 예시">
+                  <div class="cs-bluf-main">
+                    <span class="cs-bluf-kicker"><span class="cs-dot" style="background:var(--sig-human)"></span>핵심 결론 · BLUF (.cs-bluf-summary · .cs-brief-section · .cs-fact-grid · .cs-option-grid)</span>
+                    <p class="cs-bluf-text">결론을 최상단에 1~2문장으로 제시하고, 검증된 사실 · 영향 평가 · 대안 비교 · 결정 요청을 번호 섹션으로 엄격히 분리합니다.</p>
+                  </div>
+                  <div class="cs-bluf-aside">
+                    <span class="cs-badge tone-human"><span class="cs-dot"></span>결정 필요</span>
+                    <span class="cs-bluf-deadline">미응답 시 자동 거부</span>
+                  </div>
+                </div>
+                <div class="cs-option-grid" id="demoOptions" role="group" aria-label="대안 비교 예시">
+                  <button type="button" class="cs-option-col" aria-pressed="false">
+                    <span class="cs-option-head"><span class="cs-option-title">대안 A · 현 상태 유지</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>변경 없음</span></span>
+                    <span class="cs-option-summary">변경 위험은 없지만 정책 기준 이탈 상태가 유지됩니다.</span>
+                  </button>
+                  <button type="button" class="cs-option-col is-recommended" aria-pressed="true">
+                    <span class="cs-option-head"><span class="cs-option-title">대안 B · 제안 조치 적용</span><span class="cs-badge tone-live"><span class="cs-dot"></span>검토 권고</span></span>
+                    <span class="cs-option-summary">사전 모의 검증 통과 후 승인 범위 내에서만 제한 적용합니다.</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 15. Canvas-first graph studio -->
+        <section class="v2-sec" id="sec-canvas" data-cat="canvas-studio" aria-labelledby="h-canvas">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">20</span><h2 id="h-canvas">Canvas-First Graph Studio 프리미티브</h2><button type="button" class="v2-anchor" data-copy-link="#sec-canvas" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">온톨로지·지식 그래프·데이터 계통·아키텍처 등 시각화 중심 화면에서 캔버스 면적을 극대화하는 단일 뷰포트 잠금(<code class="inline-code">.cs-canvas-studio</code>), 통합 탑바(<code class="inline-code">.cs-canvas-topbar</code>), 플로팅 HUD(<code class="inline-code">.cs-canvas-hud</code>), 경량 팝오버(<code class="inline-code">.cs-canvas-popover</code>) 공용 컴포넌트입니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/css/fdai-console-shared.css">fdai-console-shared.css</button>
+            </div>
+          </header>
+          <div class="cs-canvas-studio" id="demoCanvas" data-unit data-kw="canvas studio hud popover zoom 캔버스 줌 필터">
+            <div class="cs-canvas-topbar">
+              <div class="cs-canvas-topbar-group">
+                <div class="v2-seg" id="demoCanvasViews" role="group" aria-label="스튜디오 뷰 예시">
+                  <button type="button" aria-pressed="true" data-canvas-view="인스턴스">인스턴스</button>
+                  <button type="button" aria-pressed="false" data-canvas-view="지식 그래프">지식 그래프</button>
+                  <button type="button" aria-pressed="false" data-canvas-view="데이터 계통">데이터 계통</button>
+                </div>
+              </div>
+              <div class="cs-canvas-topbar-group">
+                <button type="button" class="cs-btn cs-btn-sm" id="demoCanvasExplorer" aria-expanded="false">탐색기</button>
+                <details class="cs-canvas-popover" id="demoCanvasFilter">
+                  <summary>필터 ▾</summary>
+                  <div class="cs-canvas-popover-panel">
+                    <label class="choice-label"><input type="checkbox" checked data-canvas-filter="link" /> 연결 관계</label>
+                    <label class="choice-label"><input type="checkbox" checked data-canvas-filter="dep" /> 의존 관계</label>
+                  </div>
+                </details>
+              </div>
+            </div>
+            <div class="cs-canvas-stage" id="demoCanvasStage">
+              <div class="cs-canvas-world" id="demoCanvasWorld" aria-hidden="true">
+                <svg focusable="false" aria-hidden="true">
+                  <line class="is-link" x1="30%" y1="40%" x2="50%" y2="58%"/>
+                  <line class="is-link" x1="50%" y1="58%" x2="70%" y2="36%"/>
+                  <line class="is-dep" x1="50%" y1="58%" x2="62%" y2="78%"/>
+                  <line class="is-dep" x1="30%" y1="40%" x2="40%" y2="22%"/>
+                  <circle cx="30%" cy="40%" r="7"/><circle cx="50%" cy="58%" r="9"/><circle cx="70%" cy="36%" r="7"/><circle cx="62%" cy="78%" r="6"/><circle cx="40%" cy="22%" r="6"/>
+                </svg>
+              </div>
+              <div class="cs-canvas-hud cs-canvas-hud--tl"><div class="cs-canvas-hud-pill">탐색 경로: <strong>rg-example-dev</strong> · <span id="demoCanvasViewLabel">인스턴스</span></div></div>
+              <div class="cs-canvas-hud cs-canvas-hud--bl"><div class="cs-canvas-hud-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>동기화 표본 · 2,219개 객체 · 뷰포트 78%+ 점유</div></div>
+              <div class="cs-canvas-hud cs-canvas-hud--br">
+                <div class="cs-canvas-zoom-hud">
+                  <button type="button" class="cs-btn cs-btn-sm" data-canvas-zoom="-1" aria-label="축소">−</button>
+                  <output id="demoCanvasZoom" aria-live="polite">100%</output>
+                  <button type="button" class="cs-btn cs-btn-sm" data-canvas-zoom="0" aria-label="화면 맞춤">맞춤</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-canvas-zoom="1" aria-label="확대">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 17. Missing Runtime Components (Shield, Pantheon 15, Ticker, Audit Stream, Coverage, Runtime APIs) -->
+        <section class="v2-sec" id="sec-runtime" data-cat="runtime_missing" aria-labelledby="h-runtime">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">21</span><h2 id="h-runtime">구독 실드 · 판테온 15종 · 티커 · 감사 스트림 · 공용 런타임 API</h2><button type="button" class="v2-anchor" data-copy-link="#sec-runtime" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">실제 Pure-Rust <code class="inline-code">console_rs/</code> 전수 조사로 확인된 운영 런타임 컴포넌트(구독 보안 실드, 전역 티커, Shimmer, 운영 이력 스트림, 관측 커버리지, 15-에이전트 판테온 SVG, 셸 공용 런타임 API 15종)입니다.</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-subscription-shield-inline.js">fdai-subscription-shield-inline.js</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-live.js">fdai-console-live.js</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/agent-icons/manifest.json">agent-icons/manifest.json</button>
+            </div>
+          </header>
+          <!-- @include: components/runtime-missing-specimens.html -->
+        </section>
+
+        <!-- 18. Pure-Rust Console Component & Module Inventory (198 / 198) -->
+        <section class="v2-sec" id="sec-inventory" data-cat="inventory" aria-labelledby="h-inventory">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">22</span><h2 id="h-inventory">실제 Pure-Rust 콘솔 컴포넌트 · 모듈 인벤토리 (<span id="invVisibleCount">198</span> / 198개)</h2><button type="button" class="v2-anchor" data-copy-link="#sec-inventory" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc"><code class="inline-code">console_rs/assets/</code> + <code class="inline-code">console_rs/templates/</code> + <code class="inline-code">console_rs/src/domains/</code>에서 실측 추출된 Pure-Rust 모듈, 카테고리, Export 심볼 및 라우트 참조 현황입니다. (레거시 TSX 0건 · 열 제목 클릭 시 정렬, 파일명 클릭 시 경로 복사)</p>
+            <div class="v2-src">
+              <button type="button" class="v2-src-chip" data-copy="0x873c2f84c62cbcf4">FNV-1a64: 0x873c2f84c62cbcf4</button>
+            </div>
+          </header>
+          <div class="inv-tools">
+            <div class="v2-seg" id="invArea" role="group" aria-label="인벤토리 영역 필터">
+              <button type="button" data-inv-area="all" aria-pressed="true">전체 198</button>
+              <button type="button" data-inv-area="templates" aria-pressed="false">templates 134</button>
+              <button type="button" data-inv-area="domains" aria-pressed="false">domains 24</button>
+              <button type="button" data-inv-area="icons" aria-pressed="false">icons 24</button>
+              <button type="button" data-inv-area="assets" aria-pressed="false">assets 8</button>
+              <button type="button" data-inv-area="webgl" aria-pressed="false">webgl 8</button>
+            </div>
+            <span class="v2-readout" id="invReadout" aria-live="polite">198개 중 198개 표시 · 파일명 오름차순</span>
+          </div>
+          <div class="table-wrap">
+            <table class="cs-table inv-table" id="invTable" aria-label="컴포넌트 데이터 표">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-nowrap"><button type="button" class="th-sort" data-inv-sort="file">파일 <i aria-hidden="true">↑</i></button></th>
+                  <th scope="col" class="col-nowrap"><button type="button" class="th-sort" data-inv-sort="area">영역 <i aria-hidden="true"></i></button></th>
+                  <th scope="col" class="col-nowrap"><button type="button" class="th-sort" data-inv-sort="cat">카테고리 <i aria-hidden="true"></i></button></th>
+                  <th scope="col">Export 컴포넌트 심볼</th>
+                  <th scope="col"><button type="button" class="th-sort" data-inv-sort="usage">사용처 <i aria-hidden="true"></i></button></th>
+                  <th scope="col" class="col-num"><button type="button" class="th-sort" data-inv-sort="lines">줄 수 <i aria-hidden="true"></i></button></th>
+                </tr>
+              </thead>
+              <tbody id="inventoryTbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 23. Next-generation responsive control plane: v3 layout primitives -->
+        <section class="v2-sec" id="sec-control-plane-v3" data-cat="control-plane-v3" aria-labelledby="h-control-plane-v3">
+          <header class="v2-sec-head">
+            <div class="v2-sec-title"><span class="v2-sec-num">23</span><h2 id="h-control-plane-v3">차세대 반응형 컨트롤 플레인 · v3 레이아웃 프리미티브</h2><button type="button" class="v2-anchor" data-copy-link="#sec-control-plane-v3" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">Control Plane v3 시안 3종에서 도출한 반응형 셀과 판정 · 승인 컴포넌트 표본 6종입니다. 실제 콘솔 대시보드의 산점도와 Well-Architected 도넛은 다른 차트로 바꾸지 않고 그대로 두며, 셀과 표면, 반응형 동작만 다듬습니다. 반복 이벤트는 규칙으로 먼저 처리하고, 측정되지 않은 값은 0으로 바꾸지 않으며, 판정 · 승인 · 실행을 서로 다른 주체가 맡는다는 원칙을 화면 프리미티브로 옮겼습니다. 아래 배지를 누르면 시안 파일 경로가 복사됩니다.</p>
+            <div class="v2-src cp3-files" aria-label="Control Plane v3 시안 파일 안내">
+              <button type="button" class="v2-src-chip cp3-file" data-copy="mocks/ui/control-plane-v3-overview.html"><span class="cs-badge tone-neutral"><span class="cs-dot"></span>시안 1/3</span>mocks/ui/control-plane-v3-overview.html</button>
+              <button type="button" class="v2-src-chip cp3-file" data-copy="mocks/ui/control-plane-v3-operations.html"><span class="cs-badge tone-neutral"><span class="cs-dot"></span>시안 2/3</span>mocks/ui/control-plane-v3-operations.html</button>
+              <button type="button" class="v2-src-chip cp3-file" data-copy="mocks/ui/control-plane-v3-workspace.html"><span class="cs-badge tone-neutral"><span class="cs-dot"></span>시안 3/3</span>mocks/ui/control-plane-v3-workspace.html</button>
+            </div>
+          </header>
+          <div class="v2-grid">
+            <article class="v2-card v2-span" data-sel=".cp3-shell">
+              <header class="v2-card-head"><h3>① Adaptive Responsive Shell &amp; Mobile Bottom Dock</h3><div class="v2-card-meta"><span class="v2-card-src">.cp3-shell · [data-vp] · .cp3-dock</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-row">
+                  <div class="v2-seg" role="group" aria-label="표본 뷰포트">
+                    <button type="button" data-cp3-vp="desktop" aria-pressed="true">Desktop 1440</button>
+                    <button type="button" data-cp3-vp="tablet" aria-pressed="false">Tablet 993</button>
+                    <button type="button" data-cp3-vp="mobile" aria-pressed="false">Mobile 390</button>
+                  </div>
+                  <button type="button" class="cs-btn cs-btn-sm" id="cp3RailBtn" aria-pressed="false">레일 펼치기 / 접기</button>
+                </div>
+                <div class="cp3-shell" id="cp3Shell" data-vp="desktop" data-rail="closed" role="group" aria-label="Adaptive Control Plane Shell 표본">
+                  <div class="cp3-ribbon" aria-hidden="true"><b>01 Overview</b><span>02 Governed Ops</span><span>03 Ontology &amp; Deck</span><span class="cp3-grow"></span><span>Comfortable / Compact</span></div>
+                  <div class="cp3-top"><span class="cp3-brand" aria-hidden="true"></span><span class="cp3-pill">스코프</span><span class="cp3-pill cp3-grow">검색</span><span class="cp3-pill">테마</span><span class="cp3-pill">채팅</span></div>
+                  <div class="cp3-rail"><i></i><i></i><i></i><i></i><span>아이콘 레일</span></div>
+                  <div class="cp3-main">
+                    <div class="cp3-strip" aria-hidden="true"><em>Sample</em><span class="cp3-grow">합성 표본 · 운영 자료 아님</span><b>Live</b><b data-on="true">Sample</b></div>
+                    <div class="cp3-kpis"><i>KPI</i><i>KPI</i><i>KPI</i><i>KPI</i></div>
+                    <div class="cp3-bento"><i class="cp3-b1">산점도 관제 흐름</i><i>관측 드릴다운</i><i>WA 도넛</i></div>
+                  </div>
+                  <div class="cp3-side">상세 패널</div>
+                  <div class="cp3-tele">운영 안내 티커 독</div>
+                  <div class="cp3-dock" id="cp3Dock" role="group" aria-label="하단 세그먼트 독 표본">
+                    <button type="button" aria-pressed="true">현황</button>
+                    <button type="button" aria-pressed="false">승인</button>
+                    <button type="button" aria-pressed="false">판테온</button>
+                    <button type="button" aria-pressed="false">안내</button>
+                    <button type="button" aria-pressed="false">상세</button>
+                  </div>
+                </div>
+                <span class="v2-readout" id="cp3ShellReadout" aria-live="polite">Desktop 1440: 슬림 상단바 + 확장 레일 + 4열 KPI + 산점도 · 우측 2열 Bento + 도킹 상세 패널</span>
+                <span class="v2-readout" id="cp3DockReadout" aria-live="polite">하단 독은 Mobile 390 표본에서 나타납니다</span>
+              </div>
+              <p class="v2-card-note">뷰포트 버튼은 카드 안 표본 상태만 바꿉니다. 실제 시안은 Desktop 1121px 이상, Tablet 768 ~ 1120px, Mobile 767px 이하에서 미디어 쿼리로 전환됩니다.</p>
+            </article>
+
+            <article class="v2-card v2-span" data-sel=".cp3-kpi-box">
+              <header class="v2-card-head"><h3>② Container-Query Fluid KPI + Unmeasured 0-대체금지 가드</h3><div class="v2-card-meta"><span class="v2-card-src">.cp3-kpi-box · @container cp3kpi · [data-st]</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-row">
+                  <div class="v2-seg" role="group" aria-label="컨테이너 폭">
+                    <button type="button" data-cp3-w="100%" aria-pressed="true">넓게 · 4열</button>
+                    <button type="button" data-cp3-w="640px" aria-pressed="false">중간 · 2열</button>
+                    <button type="button" data-cp3-w="320px" aria-pressed="false">좁게 · 1열</button>
+                  </div>
+                  <span class="v2-readout" id="cp3KpiReadout" aria-live="polite">컨테이너 폭 100% 기준으로 열 수가 정해집니다</span>
+                </div>
+                <div class="cp3-kpi-box" id="cp3KpiBox">
+                  <div class="cp3-kpi-grid">
+                    <div class="cp3-kpi" data-st="ok"><span class="cp3-kpi-l">자동 처리된 상태 변경<em>측정됨</em></span><strong>1,284<i>건</i></strong><span class="cp3-kpi-f">T0 규칙 76% · T1 재사용 16% · 예시 값</span></div>
+                    <div class="cp3-kpi" data-st="late"><span class="cp3-kpi-l">감지 · 예측된 리스크<em>지연 14분</em></span><strong>14<i>건</i></strong><span class="cp3-kpi-f">마지막 확인 자료의 값 · 0으로 바꾸지 않음</span></div>
+                    <div class="cp3-kpi" data-st="ok"><span class="cp3-kpi-l">안전 정책 위반<em>실측 0</em></span><strong>0<i>건</i></strong><span class="cp3-kpi-f">0은 측정값일 때만 표시</span></div>
+                    <div class="cp3-kpi" data-st="none"><span class="cp3-kpi-l">성능 효율성<em>미측정</em></span><strong>미측정</strong><span class="cp3-kpi-f">수집기 미연결 · 0 또는 예제 값으로 대체하지 않음</span></div>
+                  </div>
+                </div>
+              </div>
+              <p class="v2-card-note">열 수는 기기 이름이 아니라 카드가 놓인 컨테이너 폭으로 정해집니다. 측정됨, 지연, 미측정은 점과 글자로 구분하며 카드 가장자리에 색 막대를 쓰지 않습니다.</p>
+            </article>
+
+            <article class="v2-card" data-sel=".cp3-decision">
+              <header class="v2-card-head"><h3>③ 3-Tier Trust Router &amp; 7대 안전장치 승인 결정 카드</h3><div class="v2-card-meta"><span class="v2-card-src">.cp3-decision · .cp3-guards</span></div></header>
+              <div class="v2-stage">
+                <div class="cp3-decision">
+                  <div class="cp3-route" role="img" aria-label="T0 규칙 없음, T1 유사도 미달, T2에서 결정">
+                    <span class="cp3-tier" data-hit="false"><b>T0</b>규칙 없음 · 토큰 0</span><span class="cp3-ne" aria-hidden="true">→</span>
+                    <span class="cp3-tier" data-hit="false"><b>T1</b>유사도 0.71 · 임계 미달</span><span class="cp3-ne" aria-hidden="true">→</span>
+                    <span class="cp3-tier" data-hit="true"><b>T2</b>출처 검증 AI + 품질 게이트</span>
+                  </div>
+                  <div class="cp3-sod" role="img" aria-label="판정자 Forseti, 승인자 Var, 실행자 Thor는 서로 다른 주체입니다">
+                    <span class="cp3-role"><img src="/agent-icons/forseti.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">Forseti 판정</span><span class="cp3-ne">≠</span>
+                    <span class="cp3-role"><img src="/agent-icons/var.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">Var 승인</span><span class="cp3-ne">≠</span>
+                    <span class="cp3-role"><img src="/agent-icons/thor.svg" alt="" width="22" height="22" / decoding="async" loading="lazy">Thor 실행</span>
+                  </div>
+                  <ul class="cp3-guards" aria-label="7대 안전장치">
+                    <li data-st="ok"><b>중단 조건</b><em>확인됨</em></li>
+                    <li data-st="ok"><b>검증된 롤백</b><em>확인됨</em></li>
+                    <li data-st="ok"><b>영향 제한</b><em>확인됨</em></li>
+                    <li data-st="ok" id="cp3GuardDry"><b>사전 시뮬레이션</b><em>확인됨</em></li>
+                    <li data-st="ok"><b>대상 잠금</b><em>확인됨</em></li>
+                    <li data-st="ok"><b>멱등키</b><em>확인됨</em></li>
+                    <li data-st="ok"><b>2단계 감사</b><em>확인됨</em></li>
+                  </ul>
+                  <div class="v2-between">
+                    <span class="v2-readout">정족수 <strong id="cp3Quorum">1 / 2</strong> · 안전장치 <strong id="cp3GuardCount">7 / 7</strong></span>
+                    <div class="v2-row">
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="cp3ApproveBtn">승인 (시연)</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="cp3DryBtn" aria-pressed="false">시뮬레이션 실패 시연</button>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-ghost" id="cp3ApprReset">초기화</button>
+                    </div>
+                  </div>
+                  <p class="cp3-msg" id="cp3ApprMsg" role="status" aria-live="polite"></p>
+                </div>
+              </div>
+              <p class="v2-card-note">이 버튼은 표본 상태만 바꾸며 어떤 리소스도 변경하지 않습니다. 불가역 작업은 2인 이상 정족수가 필요하고 요청자 본인은 승인할 수 없습니다.</p>
+            </article>
+
+            <article class="v2-card" data-sel=".cp3-insp">
+              <header class="v2-card-head"><h3>④ Adaptive Split Inspector / Mobile Bottom-Sheet Drawer</h3><div class="v2-card-meta"><span class="v2-card-src">.cp3-insp · [data-mode]</span></div></header>
+              <div class="v2-stage">
+                <div class="v2-row">
+                  <div class="v2-seg" role="group" aria-label="인스펙터 배치">
+                    <button type="button" data-cp3-mode="dock" data-cp3-note="Desktop: 본문 옆 도킹 열. 본문 폭이 줄어듭니다." aria-pressed="true">도킹 분할</button>
+                    <button type="button" data-cp3-mode="drawer" data-cp3-note="Tablet: 본문 위에 뜨는 슬라이드오버 드로어. 본문 폭은 그대로입니다." aria-pressed="false">슬라이드오버</button>
+                    <button type="button" data-cp3-mode="sheet" data-cp3-note="Mobile: 아래에서 올라오는 바텀시트. 손잡이와 스크림을 함께 씁니다." aria-pressed="false">바텀시트</button>
+                  </div>
+                  <button type="button" class="cs-btn cs-btn-sm" id="cp3InspToggle" aria-pressed="true">인스펙터 열기 / 닫기</button>
+                </div>
+                <div class="cp3-insp" id="cp3InspDemo" data-mode="dock" data-open="true" role="group" aria-label="Adaptive Inspector 배치 표본">
+                  <div class="cp3-insp-main">본문 워크벤치</div>
+                  <div class="cp3-insp-scrim" aria-hidden="true"></div>
+                  <div class="cp3-insp-panel"><i class="cp3-insp-grab" aria-hidden="true"></i><strong>상세 인스펙터</strong><span>출처 · 참고 자료와 확인 자료를 조회 전용으로 보여 줍니다.</span></div>
+                </div>
+                <span class="v2-readout" id="cp3InspReadout" aria-live="polite">Desktop: 본문 옆 도킹 열. 본문 폭이 줄어듭니다.</span>
+              </div>
+              <p class="v2-card-note">인스펙터는 하나의 요소이며 배치만 바뀝니다. 오버레이 배치에서는 Esc와 스크림으로 닫고 포커스를 연 자리로 되돌립니다.</p>
+            </article>
+
+            <article class="v2-card v2-span" data-sel=".cp3-icons">
+              <header class="v2-card-head"><h3>⑤ v2.1.0 차분한 슬레이트 듀오톤 에이전트 아이콘 16종 · 무필터 라이트 · 다크 프리뷰</h3><div class="v2-card-meta"><span class="v2-card-src">/agent-icons/&lt;name&gt;.svg · 15 + pantheon · v2.1.0</span></div></header>
+              <div class="v2-stage">
+                <div class="cp3-surfaces">
+                  <div class="cp3-surface" data-surface="light"><span class="cp3-surface-l">Light 카드 · #ffffff</span><ul class="cp3-icons" data-cp3-icons aria-label="v2.1.0 슬레이트 듀오톤 에이전트 아이콘 16종 라이트 표면"></ul></div>
+                  <div class="cp3-surface" data-surface="dark"><span class="cp3-surface-l">Dark 카드 · #181f27</span><ul class="cp3-icons" data-cp3-icons aria-label="v2.1.0 슬레이트 듀오톤 에이전트 아이콘 16종 다크 표면"></ul></div>
+                </div>
+                <div class="cp3-points" aria-label="아이콘 포인트 색 4종">
+                  <span><i style="background:#4b5b6b"></i>브러시드 슬레이트 골격 #4b5b6b ~ #6e7f91</span>
+                  <span><i style="background:#1f7a72"></i>틸 포인트 6</span>
+                  <span><i style="background:#6d5a94"></i>슬레이트 아메시스트 포인트 6 + 판테온</span>
+                  <span><i style="background:#967346"></i>슬레이트 브론즈 포인트 2</span>
+                  <span><i style="background:#9e525d"></i>로즈 슬레이트 포인트 1</span>
+                </div>
+              </div>
+              <p class="v2-card-note">아이콘 세트 v2.1.0은 차분한 슬레이트 듀오톤입니다. 모든 아이콘이 같은 브러시드 슬레이트 골격과 절제된 포인트 하나만 갖습니다. 에이전트 15명과 판테온 대표 마크 1개를 합쳐 16개 파일이며, 색은 SVG 안에 담겨 있어 라이트와 다크 표면에서 같은 파일을 무필터로 그대로 보여 줍니다. CSS 필터나 마스크, 색 덧입히기를 쓰지 않고, 아바타 주변 칩과 배지는 중립 슬레이트 판 위에만 놓습니다.</p>
+            </article>
+
+            <article class="v2-card v2-span" data-sel=".cp3-tp">
+              <header class="v2-card-head"><h3>⑥ v3 텔레메트리 · 포스처 프리뷰 (산점도 보존 + Well-Architected 6대 도넛)</h3><div class="v2-card-meta"><span class="v2-card-src">.cp3-tp · [data-cp3-tp] · .cp3-rings</span></div></header>
+              <div class="v2-stage">
+                <div class="cp3-tp-box">
+                  <div class="cp3-tp">
+                    <div class="cp3-tp-main">
+                      <div class="v2-between">
+                        <div class="v2-seg" role="tablist" aria-label="차트 보기 전환 표본">
+                          <button type="button" role="tab" data-cp3-tp="scatter" data-cp3-note="산점도: 기본 보기입니다. NOW 기준선 오른쪽 빗금 구간이 +5m 사전 예측입니다." aria-selected="true">산점도</button>
+                          <button type="button" role="tab" data-cp3-tp="stacked" data-cp3-note="누적 막대: 같은 표본을 시간 구간으로 묶은 보기입니다." aria-selected="false">누적 막대</button>
+                          <button type="button" role="tab" data-cp3-tp="domain" data-cp3-note="도메인 분해: 같은 표본을 운영 도메인으로 나눈 보기입니다." aria-selected="false">도메인 분해</button>
+                        </div>
+                        <span class="cp3-tp-zoom"><span class="cp3-pill" id="cp3TpZoom">1.0×</span><button type="button" class="cp3-zb" id="cp3TpZoomOut" aria-label="시간축 축소 표본">−</button><button type="button" class="cp3-zb" id="cp3TpZoomIn" aria-label="시간축 확대 표본">+</button></span>
+                      </div>
+                      <div class="cp3-tp-legend" aria-label="계열 범례 표본">
+                        <span><i class="cp3-g" data-s="auto">●</i>상태 변경 · 자동 처리</span>
+                        <span><i class="cp3-g" data-s="sre">▲</i>SRE 이상 · 예측</span>
+                        <span><i class="cp3-g" data-s="sec">◆</i>잠재 보안 취약점</span>
+                        <span><i class="cp3-g" data-s="human">■</i>사람에게 알림</span>
+                      </div>
+                      <div data-cp3-tp-view="scatter">
+                        <div class="cp3-plot" role="group" aria-label="산점도 표본: NOW 기준선과 +5m 예측 구간">
+                          <div class="cp3-plot-layer" id="cp3TpLayer">
+                            <span class="cp3-fc" aria-hidden="true"></span>
+                            <span class="cp3-now" aria-hidden="true"></span>
+                            <span class="cp3-now-l" aria-hidden="true">NOW · 예측 (+5m)</span>
+                            <button type="button" class="cp3-pt" data-s="auto" style="left:4.2%;top:77%" data-cp3-pt="19:27 · 자동 처리 · 정상 트래픽 변동 (위험도 14)" aria-label="19:27 자동 처리, 위험도 14">●</button>
+                            <button type="button" class="cp3-pt" data-s="auto" style="left:12.2%;top:71%" data-cp3-pt="19:29 · 자동 처리 · 일시 지연 자동 복구 (위험도 21)" aria-label="19:29 자동 처리, 위험도 21">●</button>
+                            <button type="button" class="cp3-pt" data-s="auto" style="left:22.2%;top:76.5%" data-cp3-pt="19:31 · 자동 처리 · 스냅샷 동기화 완료 (위험도 15)" aria-label="19:31 자동 처리, 위험도 15">●</button>
+                            <button type="button" class="cp3-pt" data-s="auto" style="left:33.6%;top:73%" data-cp3-pt="19:33 · 자동 처리 · 헬스체크 회복 (위험도 19)" aria-label="19:33 자동 처리, 위험도 19">●</button>
+                            <button type="button" class="cp3-pt" data-s="auto" style="left:46%;top:72%" data-cp3-pt="19:35 · 자동 처리 · 지연 정상화 (위험도 20)" aria-label="19:35 자동 처리, 위험도 20">●</button>
+                            <button type="button" class="cp3-pt" data-s="auto" style="left:59.8%;top:68%" data-cp3-pt="19:38 · 자동 처리 · 백프레셔 회복 (위험도 24)" aria-label="19:38 자동 처리, 위험도 24">●</button>
+                            <button type="button" class="cp3-pt" data-s="auto" style="left:74.3%;top:66.6%" data-cp3-pt="19:40 · 자동 처리 · 유휴 축소 확인 (위험도 26)" aria-label="19:40 자동 처리, 위험도 26">●</button>
+                            <button type="button" class="cp3-pt" data-s="sre" style="left:19.6%;top:50%" data-cp3-pt="19:31 · SRE 이상 · CPU 급증 추세 감지 (위험도 44)" aria-label="19:31 SRE 이상, 위험도 44">▲</button>
+                            <button type="button" class="cp3-pt" data-s="sre" style="left:42.3%;top:38%" data-cp3-pt="19:35 · SRE 이상 · P95 지연 340ms (위험도 58)" aria-label="19:35 SRE 이상, 위험도 58">▲</button>
+                            <button type="button" class="cp3-pt" data-s="sre" style="left:71.4%;top:31.5%" data-cp3-pt="19:40 · SRE 이상 · OOMKill 재발 조짐 (위험도 65)" aria-label="19:40 SRE 이상, 위험도 65">▲</button>
+                            <button type="button" class="cp3-pt" data-s="sec" style="left:37.3%;top:29%" data-cp3-pt="19:34 · 보안 취약점 · 임시 IP 만료 임박 (위험도 68)" aria-label="19:34 보안 취약점, 위험도 68">◆</button>
+                            <button type="button" class="cp3-pt" data-s="sec" style="left:69.3%;top:20%" data-cp3-pt="19:39 · 보안 취약점 · 예외 만료 초과 (위험도 78)" aria-label="19:39 보안 취약점, 위험도 78">◆</button>
+                            <button type="button" class="cp3-pt" data-s="human" style="left:65.1%;top:12.6%" data-cp3-pt="19:39 · 사람 알림 · 예외 회수 승인 요청 (위험도 86)" aria-label="19:39 사람 알림, 위험도 86">■</button>
+                            <button type="button" class="cp3-pt" data-s="human" style="left:75.9%;top:11%" data-cp3-pt="19:40 · 사람 알림 · 연결 풀 증설 승인 요청 (위험도 88)" aria-label="19:40 사람 알림, 위험도 88">■</button>
+                            <button type="button" class="cp3-pt cp3-pt-fc" data-s="sre" style="left:87%;top:25%" data-cp3-pt="SRE 포화 예측 (+5m) · 최근 추세 가중 + 14일 주기 대조 (위험도 72)" aria-label="SRE 포화 예측 +5분, 위험도 72">◆</button>
+                            <button type="button" class="cp3-pt cp3-pt-fc" data-s="sec" style="left:95%;top:16%" data-cp3-pt="보안 노출 예측 (+5m) · 예외 만료 패턴 + 정책 시뮬레이션 (위험도 82)" aria-label="보안 노출 예측 +5분, 위험도 82">◆</button>
+                            <span class="cp3-tick" style="left:6.75%" aria-hidden="true">-14m</span>
+                            <span class="cp3-tick" style="left:29.2%" aria-hidden="true">-10m</span>
+                            <span class="cp3-tick" style="left:53.4%" aria-hidden="true">-5m</span>
+                            <span class="cp3-tick cp3-tick-now" style="left:78.84%" aria-hidden="true">NOW</span>
+                            <span class="cp3-tick" style="left:94%" aria-hidden="true">+5m</span>
+                          </div>
+                        </div>
+                        <div class="cp3-mini" role="img" aria-label="이벤트 밀도 미니맵 표본과 구간 선택 브러시">
+                          <i style="height:30%"></i><i style="height:10%"></i><i style="height:30%"></i><i style="height:10%"></i><i style="height:55%"></i><i style="height:30%"></i><i style="height:10%"></i><i style="height:30%"></i><i style="height:55%"></i><i style="height:30%"></i><i style="height:55%"></i><i style="height:30%"></i><i style="height:10%"></i><i style="height:55%"></i><i style="height:30%"></i><i style="height:80%"></i><i style="height:55%"></i><i style="height:100%"></i><i style="height:55%"></i><i style="height:10%"></i><i style="height:30%"></i><i style="height:10%"></i><i style="height:30%"></i><i style="height:10%"></i>
+                          <span class="cp3-brush" id="cp3TpBrush"></span>
+                        </div>
+                      </div>
+                      <div data-cp3-tp-view="stacked" hidden>
+                        <div class="cp3-bars" role="img" aria-label="시간 구간별 누적 막대 표본">
+                          <span><i data-s="sec" style="height:3%"></i><i data-s="sre" style="height:6%"></i><i data-s="auto" style="height:55%"></i><em>-15m</em></span>
+                          <span><i data-s="sec" style="height:4%"></i><i data-s="sre" style="height:7%"></i><i data-s="auto" style="height:59%"></i><em>-12m</em></span>
+                          <span><i data-s="sec" style="height:4%"></i><i data-s="sre" style="height:8%"></i><i data-s="auto" style="height:57%"></i><em>-9m</em></span>
+                          <span><i data-s="sec" style="height:6%"></i><i data-s="sre" style="height:8%"></i><i data-s="auto" style="height:64%"></i><em>-6m</em></span>
+                          <span><i data-s="sec" style="height:7%"></i><i data-s="sre" style="height:9%"></i><i data-s="auto" style="height:63%"></i><em>-3m</em></span>
+                          <span><i data-s="sec" style="height:7%"></i><i data-s="sre" style="height:10%"></i><i data-s="auto" style="height:65%"></i><em>NOW</em></span>
+                        </div>
+                      </div>
+                      <div data-cp3-tp-view="domain" hidden>
+                        <div class="cp3-dom" role="img" aria-label="도메인 분해 표본">
+                          <div><span>복원력</span><span class="cp3-dom-t"><i data-s="auto" style="width:80%"></i><i data-s="sre" style="width:15%"></i><i data-s="human" style="width:5%"></i></span><b>214</b></div>
+                          <div><span>변경 안전</span><span class="cp3-dom-t"><i data-s="auto" style="width:76%"></i><i data-s="sre" style="width:10%"></i><i data-s="sec" style="width:10%"></i><i data-s="human" style="width:4%"></i></span><b>124</b></div>
+                          <div><span>비용 거버넌스</span><span class="cp3-dom-t"><i data-s="auto" style="width:88%"></i><i data-s="sre" style="width:8%"></i><i data-s="human" style="width:4%"></i></span><b>74</b></div>
+                        </div>
+                      </div>
+                      <span class="v2-readout" id="cp3TpTip" aria-live="polite">점을 가리키거나 누르면 이 안내 바에 값이 표시됩니다. 실제 시안은 우측 상세 패널과 모바일 바텀시트로 이어집니다.</span>
+                      <span class="v2-readout" id="cp3TpReadout" aria-live="polite">산점도: 기본 보기입니다. NOW 기준선 오른쪽 빗금 구간이 +5m 사전 예측입니다.</span>
+                    </div>
+                    <div class="cp3-tp-side">
+                      <strong class="cp3-tp-h">Well-Architected 개선 권장 · 74% (예시 값)</strong>
+                      <ul class="cp3-rings" aria-label="Well-Architected 6대 영역 원형 점수 표본">
+                        <li data-lv="mid"><span class="cp3-ring"><svg viewBox="0 0 52 52" width="52" height="52" aria-hidden="true"><circle class="cp3-ring-tr" cx="26" cy="26" r="22"/><circle class="cp3-ring-v" cx="26" cy="26" r="22" stroke-dasharray="138.23" stroke-dashoffset="52.53"/></svg><b>62%</b></span>비용</li>
+                        <li data-lv="hi"><span class="cp3-ring"><svg viewBox="0 0 52 52" width="52" height="52" aria-hidden="true"><circle class="cp3-ring-tr" cx="26" cy="26" r="22"/><circle class="cp3-ring-v" cx="26" cy="26" r="22" stroke-dasharray="138.23" stroke-dashoffset="30.41"/></svg><b>78%</b></span>보안</li>
+                        <li data-lv="hi"><span class="cp3-ring"><svg viewBox="0 0 52 52" width="52" height="52" aria-hidden="true"><circle class="cp3-ring-tr" cx="26" cy="26" r="22"/><circle class="cp3-ring-v" cx="26" cy="26" r="22" stroke-dasharray="138.23" stroke-dashoffset="20.73"/></svg><b>85%</b></span>신뢰성</li>
+                        <li data-lv="hi"><span class="cp3-ring"><svg viewBox="0 0 52 52" width="52" height="52" aria-hidden="true"><circle class="cp3-ring-tr" cx="26" cy="26" r="22"/><circle class="cp3-ring-v" cx="26" cy="26" r="22" stroke-dasharray="138.23" stroke-dashoffset="12.44"/></svg><b>91%</b></span>운영</li>
+                        <li data-lv="mid"><span class="cp3-ring"><svg viewBox="0 0 52 52" width="52" height="52" aria-hidden="true"><circle class="cp3-ring-tr" cx="26" cy="26" r="22"/><circle class="cp3-ring-v" cx="26" cy="26" r="22" stroke-dasharray="138.23" stroke-dashoffset="63.59"/></svg><b>54%</b></span>성능</li>
+                        <li data-lv="none"><span class="cp3-ring"><svg viewBox="0 0 52 52" width="52" height="52" aria-hidden="true"><circle class="cp3-ring-tr" cx="26" cy="26" r="22"/></svg><b>미측정</b></span>Health</li>
+                      </ul>
+                      <ul class="cp3-qw" aria-label="상위 개선 권장 3건 표본">
+                        <li><span>가용성 영역 미적용 워크로드 이중화</span><em>+4%p</em></li>
+                        <li><span>Key Vault 방화벽 임시 예외 만료 정리</span><em>+3%p</em></li>
+                        <li><span>유휴 디스크 · 미연결 공용 IP 정리</span><em>+2%p</em></li>
+                      </ul>
+                      <p class="cp3-tp-note">Health는 미측정입니다. 0%나 정상으로 대체하지 않고 점선 링으로 분리합니다.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p class="v2-card-note">실제 콘솔 대시보드의 시그니처 시각화를 그대로 보존한 v3 프리뷰입니다. 산점도가 기본 보기이고 누적 막대와 도메인 분해는 같은 표본의 다른 보기입니다. NOW 기준선, +5m 예측 빗금 구간, 하단 밀도 미니맵과 브러시, 시간축 확대 단계, Well-Architected 6대 영역 도넛을 함께 둡니다. 이 표본의 수치는 모두 예시 값입니다.</p>
+            </article>
+          </div>
+        </section>
+
+        <footer class="v2-foot">
+          <span>FDAI Console Component Studio v2 · Neutral Canvas + Deep Amethyst &amp; Teal (#19)</span>
+          <span>Web-Standard Min Font &ge; 12px · WCAG 2.1 AA · Reduced-Motion Ready</span>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <!-- SettingsOverlay modal specimen -->
+  <div class="modal-scrim" id="demoModalScrim" role="presentation">
+    <section class="modal-dialog" id="demoModal" role="dialog" aria-modal="true" aria-labelledby="demoModalTitle" aria-describedby="demoModalSub" tabindex="-1">
+      <header class="modal-head">
+        <div>
+          <strong class="modal-title" id="demoModalTitle">설정 (SettingsOverlay)</strong>
+          <div class="modal-sub" id="demoModalSub">일반, 사용자 권한, 외부 연동 및 운영 정책 설정 · 배경 화면 유지 모달</div>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-ghost" id="closeModalBtn" aria-label="설정 닫기">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        <div class="modal-nav" id="demoModalNav" role="tablist" aria-label="설정 섹션" aria-orientation="vertical">
+          <button type="button" role="tab" aria-selected="true" data-modal-group="일반 · 실행 환경"><strong>일반 · 실행 환경</strong><span>표시, 접근성 및 브라우저 로컬 환경 설정</span></button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" data-modal-group="AI 모델 · 운영 정책"><strong>AI 모델 · 운영 정책</strong><span>T1 및 T2 모델, 프로비저닝 및 라우팅</span></button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" data-modal-group="사용자 · 권한"><strong>사용자 · 권한</strong><span>사용자 역할, 기능 및 액세스 요청</span></button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" data-modal-group="외부 연동"><strong>외부 연동</strong><span>Teams, Slack, 이메일 및 OCR 채널</span></button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" data-modal-group="상태 진단 · 운영 메모"><strong>상태 진단 · 운영 메모</strong><span>읽기 전용 런타임 및 인증 진단</span></button>
+        </div>
+        <div class="modal-pane" role="tabpanel" aria-labelledby="demoModalPaneTitle">
+          <strong id="demoModalPaneTitle" style="font-size:14px">일반 · 실행 환경</strong>
+          <div class="cs-field">
+            <label class="cs-label" for="modalLocaleSel">표시 언어 (이 브라우저)</label>
+            <select id="modalLocaleSel" class="cs-select" aria-label="선택">
+              <option value="ko" selected>한국어 (ko)</option>
+              <option value="en">English (en)</option>
+            </select>
+          </div>
+          <p class="cs-help">좌측 레일 하단 설정 버튼 또는 Ctrl+, 입력 시 어느 화면에서나 5개 그룹·8개 하위 설정을 모달 오버레이로 즉시 열 수 있습니다. 이 모달은 표본이며 실제 설정을 저장하지 않습니다.</p>
+        </div>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" class="cs-btn" id="cancelModalBtn">닫기</button>
+        <button type="button" class="cs-btn cs-btn-primary" id="saveModalBtn">변경 적용</button>
+      </footer>
+    </section>
+  </div>
+
+  <div class="v2-toasts" id="v2Toasts" role="status" aria-live="polite"></div>
+

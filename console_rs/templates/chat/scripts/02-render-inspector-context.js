@@ -104,15 +104,25 @@
           sources.forEach((src) => {
             const btn = el("button", "cd-insp-item-btn");
             btn.type = "button";
+            btn.setAttribute("data-action-surface", "sidebar");
+            const srcLabel = String(src.label || src.name || "소스");
+            const srcDetail = String(src.detail || src.note || "");
+            btn.setAttribute("data-ut-tip", srcDetail ? srcLabel + " · " + srcDetail : srcLabel);
             const top = el("div", "cd-insp-item-top");
-            top.appendChild(el("span", "", src.label || src.name || "소스"));
+            const srcTitleEl = el("span", "", srcLabel);
+            srcTitleEl.setAttribute("data-ut-tip", srcLabel);
+            top.appendChild(srcTitleEl);
             const isOk = isSourceHealthy(src);
             const statusWrap = el("span", "cd-status-inline");
             statusWrap.appendChild(el("span", "cd-dot-inline" + (isOk ? " is-ok" : "")));
             statusWrap.appendChild(el("span", "", isOk ? "정상" : "대기"));
             top.appendChild(statusWrap);
             btn.appendChild(top);
-            if (src.detail || src.note) btn.appendChild(el("div", "cd-insp-item-sub", src.detail || src.note));
+            if (srcDetail) {
+              const subEl = el("div", "cd-insp-item-sub", srcDetail);
+              subEl.setAttribute("data-ut-tip", srcDetail);
+              btn.appendChild(subEl);
+            }
             btn.addEventListener("click", () => {
               openDetailDrawer({
                 title: (src.label || src.name || "데이터 소스") + " 준비 상태",
@@ -145,15 +155,25 @@
           lineageNodes.forEach((node) => {
             const btn = el("button", "cd-insp-item-btn");
             btn.type = "button";
+            btn.setAttribute("data-action-surface", "sidebar");
+            const rawNodeLabel = String(node.label || node.name || node.id || "리소스");
+            const nodeRel = String(node.relation || node.role || "");
+            btn.setAttribute("data-ut-tip", nodeRel ? rawNodeLabel + " · " + nodeRel : rawNodeLabel);
             const top = el("div", "cd-insp-item-top");
-            top.appendChild(el("span", "", compactCitationTitle(node.label || node.name || node.id || "리소스")));
+            const nodeTitleEl = el("span", "", compactCitationTitle(rawNodeLabel));
+            nodeTitleEl.setAttribute("data-ut-tip", rawNodeLabel);
+            top.appendChild(nodeTitleEl);
             const typeTxt =
               window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function"
                 ? window.fdaiV4Humanize.resourceType(node.kind || node.type || "")
                 : (node.kind || node.type || "리소스");
             top.appendChild(el("span", "cd-insp-meta-txt", typeTxt));
             btn.appendChild(top);
-            if (node.relation || node.role) btn.appendChild(el("div", "cd-insp-item-sub", node.relation || node.role));
+            if (nodeRel) {
+              const subEl = el("div", "cd-insp-item-sub", nodeRel);
+              subEl.setAttribute("data-ut-tip", nodeRel);
+              btn.appendChild(subEl);
+            }
             btn.addEventListener("click", () => {
               openDetailDrawer({
                 title: node.label || node.name || "계통 노드",
@@ -165,7 +185,7 @@
                 ],
                 techDetails: node,
                 actionHref: buildCrossUrl("ontology", node.id || node.name || "", "/governance/ontology"),
-                actionLabel: "온톨로지 화면에서 탐색 →",
+                actionLabel: "온톨로지 화면에서 탐색",
               });
             });
             frag.appendChild(btn);
@@ -189,6 +209,7 @@
           audits.slice(0, 6).forEach((a) => {
             const btn = el("button", "cd-insp-item-btn");
             btn.type = "button";
+            btn.setAttribute("data-action-surface", "sidebar");
             const top = el("div", "cd-insp-item-top");
             const rawAction = a.action || a.action_kind || "";
             const title =
@@ -197,10 +218,17 @@
               a.display_title ||
               (window.fdaiV4Humanize?.action ? window.fdaiV4Humanize.action(rawAction) : rawAction) ||
               "감사 기록";
-            top.appendChild(el("span", "", title));
+            const auditTitleEl = el("span", "", title);
+            auditTitleEl.setAttribute("data-ut-tip", title);
+            top.appendChild(auditTitleEl);
             top.appendChild(el("span", "cd-insp-meta-txt", formatKstTime(a.created_at || a.timestamp)));
             btn.appendChild(top);
-            if (a.target_resource) btn.appendChild(el("div", "cd-insp-item-sub", "대상: " + compactCitationTitle(a.target_resource)));
+            btn.setAttribute("data-ut-tip", a.target_resource ? title + " · " + a.target_resource : title);
+            if (a.target_resource) {
+              const subEl = el("div", "cd-insp-item-sub", "대상: " + compactCitationTitle(a.target_resource));
+              subEl.setAttribute("data-ut-tip", "대상: " + a.target_resource);
+              btn.appendChild(subEl);
+            }
             btn.addEventListener("click", () => {
               openDetailDrawer({
                 title: title,
@@ -212,7 +240,7 @@
                 ],
                 techDetails: a,
                 actionHref: buildCrossUrl("audit", a.id || a.seq || "", "/evidence/audit"),
-                actionLabel: "운영 이력에서 보기 →",
+                actionLabel: "운영 이력에서 보기",
               });
             });
             frag.appendChild(btn);
@@ -521,6 +549,7 @@
           wrap.appendChild(el("span", "", "대화 목록을 잠시 불러오지 못했습니다. 서버 연결을 확인한 뒤 다시 시도해 주세요."));
           const retryBtn = el("button", "cs-btn cs-btn-sm", "다시 시도");
           retryBtn.type = "button";
+          retryBtn.setAttribute("data-action-surface", "none");
           retryBtn.setAttribute("data-session-action", "retry");
           wrap.appendChild(retryBtn);
           frag.appendChild(wrap);
@@ -541,13 +570,16 @@
 
       const btn = el("button", "cd-session-btn");
       btn.type = "button";
+      btn.setAttribute("data-action-surface", "none");
       btn.setAttribute("data-session-action", "select");
       btn.setAttribute("data-session-id", id);
       const rawFullTitle = String(s.display_title || s.title || "운영 대화").trim();
       const titleText = shortResourceId(rawFullTitle);
       btn.title = rawFullTitle;
+      btn.setAttribute("data-ut-tip", rawFullTitle);
       const titleSpan = el("span", "cd-session-title");
       titleSpan.title = rawFullTitle;
+      titleSpan.setAttribute("data-ut-tip", rawFullTitle);
       if (state.searchQuery) applySafeHighlightToNode(titleSpan, titleText, state.searchQuery);
       else titleSpan.textContent = titleText;
       btn.appendChild(titleSpan);
@@ -560,12 +592,15 @@
       const turnText = s.turn_count
         ? (chatIsEn() ? " · " + s.turn_count + (s.turn_count === 1 ? " turn" : " turns") : " · " + s.turn_count + "턴")
         : "";
+      const fullMetaTip = (pinned ? chatT("고정 · ", "Pinned · ") : "") + timeLabel + turnText;
+      meta.setAttribute("data-ut-tip", fullMetaTip);
       if (pinned) meta.appendChild(document.createTextNode(chatT("고정 · ", "Pinned · ")));
       const timeSpan = el("span", "cd-session-time", timeLabel);
       if (live && rawTs && typeof rawTs === "string") {
         timeSpan.setAttribute("data-live-reltime", rawTs);
         timeSpan.setAttribute("data-ts-iso", rawTs);
         timeSpan.title = timeLabel;
+        timeSpan.setAttribute("data-ut-tip", timeLabel);
       }
       meta.appendChild(timeSpan);
       if (turnText) meta.appendChild(document.createTextNode(turnText));
@@ -575,6 +610,7 @@
       if (live) {
         const pinBtn = el("button", "cd-session-pin" + (pinned ? " is-pinned" : ""), pinned ? "★" : "☆");
         pinBtn.type = "button";
+        pinBtn.setAttribute("data-action-surface", "none");
         pinBtn.setAttribute("data-session-action", "pin");
         pinBtn.setAttribute("data-session-id", id);
         pinBtn.setAttribute("aria-pressed", String(pinned));
@@ -586,6 +622,7 @@
       if (live && (s.record_kind === "user_session" || s.record_kind === "user_chat")) {
         const renameBtn = el("button", "cd-session-rename", "✎");
         renameBtn.type = "button";
+        renameBtn.setAttribute("data-action-surface", "none");
         renameBtn.setAttribute("data-session-action", "rename");
         renameBtn.setAttribute("data-session-id", id);
         renameBtn.title = chatT("대화 이름 변경", "Rename chat");
@@ -594,6 +631,8 @@
 
         const delBtn = el("button", "cd-session-del", "×");
         delBtn.type = "button";
+        delBtn.setAttribute("data-action-surface", "modal");
+        delBtn.setAttribute("data-action-risk", "write");
         delBtn.setAttribute("data-session-action", "delete");
         delBtn.setAttribute("data-session-id", id);
         delBtn.title = chatT("대화 삭제 (5초 내 실행 취소 가능)", "Delete chat (undo within 5s)");
@@ -1090,6 +1129,7 @@
         const frag = document.createDocumentFragment();
         getSampleScenarios().forEach((sc) => {
           const b = el("button", "cs-btn cs-btn-sm", sc.title);
+          b.setAttribute("data-action-surface", "none");
           b.setAttribute("data-ut-title", sc.title);
           b.setAttribute("data-ut-body", "선택한 Sample 시나리오를 표시합니다. Live 요청은 전송하지 않습니다.");
           b.type = "button";
@@ -1122,6 +1162,7 @@
           chip.appendChild(el("span", "cd-queue-item-label", label));
           const rm = el("button", "cd-queue-item-remove", "×");
           rm.type = "button";
+          rm.setAttribute("data-action-surface", "none");
           rm.setAttribute("data-queue-remove", String(item.qid));
           rm.setAttribute("aria-label", (idx + 1) + "번 예약 질문 취소");
           rm.title = "이 예약만 취소";
@@ -1572,6 +1613,7 @@
           tier: tierSelectEl ? tierSelectEl.value : "auto",
           context: state.contextLabel,
           selectedNode: state.selectedNode,
+          focusContext: state.focusContext || undefined,
           busyMode: busyModeEl ? busyModeEl.value : "queue",
           attachments: attachments,
           transcriptEl: turnsContainerEl,

@@ -1,0 +1,232 @@
+<!-- Action Affordance 8-Type Catalog Specimen (Component-First Review) -->
+<section class="cat-section" data-section="action_affordance" id="sec-action-affordance">
+  <div class="sec-head">
+    <div>
+      <h3>버튼 동작 예고 (Action Affordance · 8종 표준 · 모달 A안 확정)</h3>
+      <p>사용자가 버튼을 클릭하기 전에 <strong>사이드바 · 모달(A안 창 팝업형) · 새 탭 · 다운로드 · 화면 이동 · 복사 · 메뉴 · 채팅</strong> 결과를 0.2초 만에 예측할 수 있는 공용 <code class="inline-code">data-action-surface</code> 컴포넌트 표준입니다. 제자리 상태 전환(필터·탭·정렬·새로고침)은 Calm Slate 절제를 위해 무아이콘을 유지합니다.</p>
+    </div>
+    <span class="sec-src">fdai-console-shared.css · assets/js/live/02-humanizers-and-ticker.js</span>
+  </div>
+
+  <!-- Live Interactive Status Bar -->
+  <div class="cat-aff-feedback" id="catAffStatusBar" role="status" aria-live="polite">
+    <span id="catAffStatusText">아래 표본 버튼에 마우스를 올리면 초고속 툴팁(#fdaiUltraTip)으로 동작 예고가 뜨고, 클릭하면 실제 사이드바·모달·복사·메뉴 동작을 미리 체험할 수 있습니다.</span>
+    <span class="cs-badge tone-live"><span class="cs-dot"></span>Calm Slate · 14px 단색 선형 SVG</span>
+  </div>
+
+  <!-- 1. 8대 동작 유형 인터랙티브 카드 그리드 -->
+  <div class="cat-aff-grid" style="margin-top:12px;">
+    <!-- 1. Sidebar -->
+    <article class="cat-aff-card">
+      <div class="cat-aff-head">
+        <strong>1. 우측 사이드바 / 드로어 열기</strong>
+        <span class="cat-aff-pos">우측 배치</span>
+      </div>
+      <p class="cat-aff-desc">현재 화면을 떠나지 않고 우측 상세 인스펙터·드로어를 엽니다. 기존 모호한 <code class="inline-code">→</code>를 우측 패널 분할 기호로 분리합니다.</p>
+      <div class="cat-aff-row">
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoSidebarBtn" data-action-surface="sidebar">단계 상세</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catAffDemoSidebarAccentBtn" data-action-surface="sidebar">상세 드로어 열기</button>
+      </div>
+      <div class="cat-aff-code"><code>data-action-surface="sidebar"</code><span>aria-haspopup="dialog"</span></div>
+    </article>
+
+    <!-- 2. Modal -->
+    <article class="cat-aff-card">
+      <div class="cat-aff-head">
+        <strong>2. 모달 / 확인·입력 창 열기</strong>
+        <span class="cat-aff-pos">우측 배치</span>
+      </div>
+      <p class="cat-aff-desc">현재 화면 중앙에 포커스된 모달 창이나 입력 다이얼로그를 엽니다. 쓰기 작업은 좌측 6px 확인 점(<code class="inline-code">data-action-risk="write"</code>)과 결합합니다.</p>
+      <div class="cat-aff-row">
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoModalBtn" data-action-surface="modal">전체 프롬프트 보기</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catAffDemoModalWriteBtn" data-action-surface="modal" data-action-risk="write">새 인시던트 등록</button>
+      </div>
+      <div class="cat-aff-code"><code>data-action-surface="modal"</code><span>aria-haspopup="dialog"</span></div>
+    </article>
+
+    <!-- 3. External / New Tab -->
+    <article class="cat-aff-card">
+      <div class="cat-aff-head">
+        <strong>3. 새 탭 / 외부 사이트 열기</strong>
+        <span class="cat-aff-pos">우측 배치</span>
+      </div>
+      <p class="cat-aff-desc">콘솔 밖 외부 페이지(Azure Portal, Slack 설정, 공식 문서)를 새 탭으로 엽니다. <code class="inline-code">rel="noopener noreferrer"</code> 및 스크린리더 안내가 자동 부여됩니다.</p>
+      <div class="cat-aff-row">
+        <a class="cs-btn cs-btn-sm" href="https://learn.microsoft.com/azure/" target="_blank" rel="noopener noreferrer" data-action-surface="external">공식 문서 열기</a>
+        <a class="cs-btn cs-btn-sm" href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">Slack 앱 설정</a>
+      </div>
+      <div class="cat-aff-code"><code>data-action-surface="external"</code><span>target="_blank"</span></div>
+    </article>
+
+    <!-- 4. Download -->
+    <article class="cat-aff-card">
+      <div class="cat-aff-head">
+        <strong>4. 파일 다운로드 (내보내기)</strong>
+        <span class="cat-aff-pos">좌측 배치</span>
+      </div>
+      <p class="cat-aff-desc">CSV·JSONL·PDF·마크다운 패키지를 로컬 파일로 저장합니다. 좌측 하향 트레이 기호로 일반 필터 버튼과 즉시 구분됩니다.</p>
+      <div class="cat-aff-row">
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoDlCsvBtn" data-action-surface="download">CSV 내보내기</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoDlPdfBtn" data-action-surface="download">PDF 보고서</button>
+      </div>
+      <div class="cat-aff-code"><code>data-action-surface="download"</code><span>리소스 미변경</span></div>
+    </article>
+
+    <!-- 5. Navigate -->
+    <article class="cat-aff-card">
+      <div class="cat-aff-head">
+        <strong>5. 콘솔 내 다른 화면 이동</strong>
+        <span class="cat-aff-pos">우측 배치</span>
+      </div>
+      <p class="cat-aff-desc">현재 페이지를 떠나 다른 콘솔 경로로 이동할 때만 우측 화살표(<code class="inline-code">→</code>)를 전용으로 사용합니다.</p>
+      <div class="cat-aff-row">
+        <a class="cs-btn cs-btn-sm" href="/operations/live" data-action-surface="navigate">실시간 모니터링</a>
+        <a class="cs-btn cs-btn-sm" href="/evidence/trace" data-action-surface="navigate">분산 추적 열기</a>
+      </div>
+      <div class="cat-aff-code"><code>data-action-surface="navigate"</code><span>내부 라우트 전용</span></div>
+    </article>
+
+    <!-- 6. Copy -->
+    <article class="cat-aff-card">
+      <div class="cat-aff-head">
+        <strong>6. 클립보드 복사</strong>
+        <span class="cat-aff-pos">좌측 배치</span>
+      </div>
+      <p class="cat-aff-desc">링크·Diff·명령어를 클립보드에 복사합니다. 클릭하면 1.6초 동안 좌측 기호가 체크(<code class="inline-code">✓</code>)로 전환됩니다.</p>
+      <div class="cat-aff-row">
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoCopyBtn" data-action-surface="copy">Diff 복사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoCopyLinkBtn" data-action-surface="copy">링크 복사</button>
+      </div>
+      <div class="cat-aff-code"><code>data-action-surface="copy"</code><span>체크 피드백 연동</span></div>
+    </article>
+
+    <!-- 7. Dropdown Menu -->
+    <article class="cat-aff-card">
+      <div class="cat-aff-head">
+        <strong>7. 드롭다운 / 세부 필터 펼치기</strong>
+        <span class="cat-aff-pos">우측 배치</span>
+      </div>
+      <p class="cat-aff-desc">보조 작업이나 세부 필터 팝오버를 아래로 펼칩니다. <code class="inline-code">aria-expanded="true"</code>일 때 셰브론이 180도 회전합니다.</p>
+      <div class="cat-aff-row">
+        <div class="cat-aff-menu-wrap">
+          <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoMenuBtn" data-action-surface="menu" aria-controls="catAffDemoPopover" aria-expanded="false">더보기</button>
+          <div class="cat-aff-popover" id="catAffDemoPopover" role="menu" hidden>
+            <button type="button" class="cs-btn cs-btn-sm" role="menuitem" data-action-surface="download" data-cat-aff-menu-item="JSONL 내보내기">JSONL 내보내기</button>
+            <button type="button" class="cs-btn cs-btn-sm" role="menuitem" data-action-surface="copy" data-cat-aff-menu-item="링크 복사">고유 링크 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" role="menuitem" data-action-surface="sidebar" data-cat-aff-menu-item="상세 인스펙터 열기">상세 인스펙터 열기</button>
+          </div>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoFilterMenuBtn" data-action-surface="menu" aria-expanded="false">세부 필터</button>
+      </div>
+      <div class="cat-aff-code"><code>data-action-surface="menu"</code><span>aria-expanded 회전</span></div>
+    </article>
+
+    <!-- 8. Chat Handoff -->
+    <article class="cat-aff-card">
+      <div class="cat-aff-head">
+        <strong>8. 채팅으로 이어서 질문</strong>
+        <span class="cat-aff-pos">좌측 배치</span>
+      </div>
+      <p class="cat-aff-desc">선택한 리소스·지표·토론 맥락을 담아 Command Deck 채팅 패널을 엽니다.</p>
+      <div class="cat-aff-row">
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catAffDemoChatBtn" data-action-surface="chat">이 항목 채팅으로 질문</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoBriefBtn" data-action-surface="chat">편대 브리핑</button>
+      </div>
+      <div class="cat-aff-code"><code>data-action-surface="chat"</code><span>맥락 자동 전달</span></div>
+    </article>
+  </div>
+
+  <!-- 2. 모달 기호 2안 직접 비교 + 실전 툴바 Before/After 비교 -->
+  <div class="cat-aff-compare" style="margin-top:14px;">
+    <article class="cat-aff-panel">
+      <div class="cat-aff-head">
+        <strong>모달 기호 A안(창 팝업형) 확정 표준 &amp; 비교 기준</strong>
+        <span class="cat-aff-pos">A안 확정</span>
+      </div>
+      <p class="cat-aff-desc">전 도메인 공식 모달 기호는 <strong>A안 · 창 팝업형</strong>(<code class="inline-code">data-action-surface="modal"</code>)으로 확정되었습니다. 사이드바(<code class="inline-code">sidebar</code>) · 새 탭(<code class="inline-code">external</code>) · 화면 이동(<code class="inline-code">navigate</code>)과 나란히 놓아도 시각적 충돌이 없습니다.</p>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="font-size:12px;font-weight:600;color:var(--cs-text);">A안 · 창 팝업형 (권장: 사이드바 분할과 형태 대칭, 외부 화살표와 비충돌)</div>
+        <div class="cat-aff-row">
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-cat-aff-ping="A안 사이드바">단계 상세</button>
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-action-surface="modal" id="catAffCompareModalA">새 인시던트 등록</button>
+          <a class="cs-btn cs-btn-sm" href="https://learn.microsoft.com/azure/" target="_blank" rel="noopener noreferrer" data-action-surface="external">공식 문서</a>
+          <a class="cs-btn cs-btn-sm" href="/evidence/trace" data-action-surface="navigate">추적 이동</a>
+        </div>
+        <div style="font-size:12px;font-weight:600;color:var(--cs-text);margin-top:4px;">B안 · 확대 팝업형 (전체 보기·확대 강조, 외부 ↗ 와 대각선 방향 유사성 확인)</div>
+        <div class="cat-aff-row">
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-cat-aff-ping="B안 사이드바">단계 상세</button>
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-action-surface="modal-expand" id="catAffCompareModalB">새 인시던트 등록</button>
+          <a class="cs-btn cs-btn-sm" href="https://learn.microsoft.com/azure/" target="_blank" rel="noopener noreferrer" data-action-surface="external">공식 문서</a>
+          <a class="cs-btn cs-btn-sm" href="/evidence/trace" data-action-surface="navigate">추적 이동</a>
+        </div>
+      </div>
+    </article>
+
+    <article class="cat-aff-panel">
+      <div class="cat-aff-head">
+        <strong>실전 복합 툴바 Before vs After (무아이콘 절제 원칙 포함)</strong>
+        <span class="cat-aff-pos">과밀 방지</span>
+      </div>
+      <p class="cat-aff-desc">제자리 동작(<strong>새로고침 · 필터 초기화</strong>)은 무아이콘으로 두어 시각적 여백을 지키고, 결과가 달라지는 버튼만 기호로 구분합니다.</p>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="font-size:12px;font-weight:600;color:var(--cs-text-soft);">Before · 현재 (모두 텍스트 또는 동일한 → 혼용)</div>
+        <div class="cat-aff-row">
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="none">새로고침</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="none">CSV 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="none">복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="none">단계 상세 →</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="none">전체 프롬프트 →</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="none">추적 열기 →</button>
+        </div>
+        <div style="font-size:12px;font-weight:600;color:var(--cs-text);margin-top:4px;">After · 표준 적용 (제자리 무아이콘 + 8종 동작 기호 분리)</div>
+        <div class="cat-aff-row">
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="none" data-cat-aff-ping="제자리 새로고침 (무아이콘)">새로고침</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="download" data-cat-aff-ping="CSV 다운로드">CSV 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="copy" id="catAffAfterCopyBtn">복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-cat-aff-ping="우측 사이드바 열기">단계 상세</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="modal" id="catAffAfterModalBtn">전체 프롬프트</button>
+          <a class="cs-btn cs-btn-sm" href="/evidence/trace" data-action-surface="navigate">추적 열기</a>
+          <a class="cs-btn cs-btn-sm" href="https://learn.microsoft.com/azure/" target="_blank" rel="noopener noreferrer" data-action-surface="external">문서</a>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <!-- 3. 표본 전용 경량 모달 다이얼로그 & 우측 사이드바 프리뷰 -->
+  <div class="cat-aff-modal-backdrop" id="catAffDemoModalBackdrop" hidden>
+    <div class="cat-aff-modal" role="dialog" aria-modal="true" aria-labelledby="catAffDemoModalTitle">
+      <div class="cat-aff-modal-head">
+        <strong id="catAffDemoModalTitle">모달 창 미리보기 (Action Affordance 표본)</strong>
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoModalCloseBtn" aria-label="모달 닫기">닫기</button>
+      </div>
+      <div class="cat-aff-modal-body" id="catAffDemoModalBody">
+        <p style="margin:0;">이 창은 <code class="inline-code">data-action-surface="modal"</code> 버튼 클릭 시 열리는 중앙 모달 동작 표본입니다. 우측 사이드바(<code class="inline-code">sidebar</code>)와 달리 화면 중앙에 포커스된 확인·입력 작업을 수행합니다.</p>
+      </div>
+      <div class="cat-aff-modal-foot">
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoModalCancelBtn">취소</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catAffDemoModalOkBtn">확인</button>
+      </div>
+    </div>
+  </div>
+  <div class="cat-aff-drawer-backdrop" id="catAffDemoDrawerBackdrop" hidden>
+    <aside class="cat-aff-drawer" role="dialog" aria-modal="true" aria-labelledby="catAffDemoDrawerTitle">
+      <div class="cat-aff-modal-head">
+        <strong id="catAffDemoDrawerTitle">우측 사이드바 미리보기</strong>
+        <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoDrawerCloseBtn" aria-label="사이드바 닫기">닫기</button>
+      </div>
+      <div class="cat-aff-modal-body" id="catAffDemoDrawerBody">
+        <p style="margin:0;">현재 페이지를 유지한 채 우측에서 슬라이드되어 열리는 상세 사이드바(<code class="inline-code">data-action-surface="sidebar"</code>) 표본입니다.</p>
+        <div class="insp-card">
+          <div class="insp-title">컴포넌트 계약 요약</div>
+          <div class="insp-kv"><span>속성</span><code>data-action-surface="sidebar"</code></div>
+          <div class="insp-kv"><span>접근성</span><code>aria-haspopup="dialog"</code></div>
+          <div class="insp-kv"><span>아이콘 위치</span><strong>우측(Trailing) · 14px 단색</strong></div>
+          <div class="insp-kv"><span>화면 이동</span><strong>없음 (현재 스크롤 유지)</strong></div>
+        </div>
+      </div>
+      <div class="cat-aff-modal-foot">
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catAffDemoDrawerDoneBtn">확인 후 닫기</button>
+      </div>
+    </aside>
+  </div>
+</section>

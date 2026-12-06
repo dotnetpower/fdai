@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import type { InstallationSummary } from "../api";
-import { hubApi, request } from "../api";
+import type { HubSetupStatus, InstallationSummary } from "../api";
+import { HubApiError, hubApi, request } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
 import { HealthBadge, OutcomeBadge } from "../components/badge";
+import { EmptyState } from "../components/empty-state";
 import { Link } from "../components/link";
+import { useEntraSession } from "../components/nav";
+import { FleetSummary, OnboardingLaunchpad } from "../components/onboarding-launchpad";
 import { formatRelative } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
-import { installationPath } from "../router";
+import { enrollmentsPath, installationPath } from "../router";
 import {
   provisionFromReleaseHub,
   type ReleaseCatalogPreview,
@@ -71,28 +74,59 @@ export function InstallationsPage() {
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<"id" | "channel" | "outcome">("id");
   const [releasePreview, setReleasePreview] = useState<ReleaseCatalogPreview | null>(null);
+  const [releasePreviewFailed, setReleasePreviewFailed] = useState(false);
   const [selectedReleaseId, setSelectedReleaseId] = useState("");
   const [selectedInstallationId, setSelectedInstallationId] = useState("");
   const [provisionBusy, setProvisionBusy] = useState(false);
   const [provisionError, setProvisionError] = useState("");
   const [provisionReceipt, setProvisionReceipt] = useState<ReleaseProvisionReceipt | null>(null);
 
+  const entraStatus = useEntraSession();
+  const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
+  const [auxEpoch, setAuxEpoch] = useState(0);
+
+  // Hub readiness is advisory on this screen: a failed read keeps the launchpad on its
+  // conservative defaults instead of blocking the installation list.
+  useEffect(() => {
+    let active = true;
+    hubApi.getSetupStatus()
+      .then((status) => {
+        if (active) setSetupStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [auxEpoch]);
+
   useEffect(() => {
     let active = true;
     void request<ReleaseCatalogPreview>("/v1/release-hub/catalog")
-      .then((data) => {
+      .then((raw) => {
         if (!active) return;
+        const releases = Array.isArray(raw.releases) ? raw.releases : [];
+        const data = { ...raw, releases, release_count: Number(raw.release_count ?? releases.length) };
         setReleasePreview(data);
+        setReleasePreviewFailed(false);
         const firstPublished = data.releases.find((item) => item.state === "published")?.id ?? "";
         setSelectedReleaseId((current) => current || firstPublished);
       })
-      .catch(() => {
-        /* Optional local Release Hub preview; ignore when unconfigured in isolated tests. */
+      .catch((failure: unknown) => {
+        /* The preview is optional: an unconfigured or unreachable Release Hub stays quiet.
+         * Only a server-side failure of the Hub's own catalog endpoint is surfaced. */
+        if (active && failure instanceof HubApiError && failure.status >= 500) {
+          setReleasePreviewFailed(true);
+        }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [auxEpoch]);
+
+  function handleRefreshAll() {
+    installations.reload();
+    setAuxEpoch((epoch) => epoch + 1);
+  }
 
   useEffect(() => {
     if (installations.status === "ready" && installations.data.installations.length > 0) {
@@ -118,7 +152,11 @@ export function InstallationsPage() {
       const receipt = await provisionFromReleaseHub(targetInstallationId, releaseId);
       setProvisionReceipt(receipt);
     } catch (failure) {
-      setProvisionError(failure instanceof Error ? failure.message : "Provisioning failed.");
+      setProvisionError(
+        failure instanceof Error
+          ? failure.message
+          : tr(locale, "Plan issuance failed.", "계획 발급에 실패했습니다."),
+      );
     } finally {
       setProvisionBusy(false);
     }
@@ -132,6 +170,13 @@ export function InstallationsPage() {
     [installations, query, sortBy],
   );
 
+  const rowsReady = installations.status === "ready" ? installations.data.installations : [];
+  const hasInstallations = rowsReady.length > 0;
+  const bootstrapAvailable = setupStatus?.bootstrap_setup_available ?? true;
+  const pendingCount = setupStatus?.pending_count ?? 0;
+  const catalogConfigured = setupStatus?.catalog_configured ?? false;
+  const releaseHubOrigin = setupStatus?.release_hub_endpoint || releasePreview?.endpoint || "";
+
   return (
     <>
       <div class="m-head">
@@ -140,22 +185,50 @@ export function InstallationsPage() {
           <p class="sub">
             {tr(
               locale,
-              "Provision and monitor enrolled Console Web installations from verified Release Hub Stencil releases.",
-              "검증된 Release Hub Stencil 릴리스를 기반으로 등록된 콘솔 웹 설치 환경을 원클릭 프로비저닝하고 상태를 모니터링합니다.",
+              "Manage enrolled FDAI installations, review catalog trust, and issue maintenance-window release Plans.",
+              "등록된 FDAI 설치 환경을 관리하고 카탈로그 신뢰를 검토하며 유지보수 창 기반 릴리스 계획을 발급합니다.",
             )}
           </p>
         </div>
         <div class="acts">
+          {bootstrapAvailable && (
+            <a href="/setup" class="btn primary">
+              {tr(locale, "+ Provision in Azure", "+ 새 Azure 환경 설치")}
+            </a>
+          )}
+          {pendingCount > 0 && (
+            <Link href={enrollmentsPath()} class="btn">
+              {tr(locale, `Pending enrollments (${pendingCount})`, `등록 승인 대기 (${pendingCount})`)}
+            </Link>
+          )}
           <button
             type="button"
             class="btn"
-            onClick={installations.reload}
+            onClick={handleRefreshAll}
             disabled={installations.status === "loading"}
           >
             {tr(locale, "Refresh", "새로 고침")}
           </button>
         </div>
       </div>
+      {releasePreviewFailed && (
+        <p class="banner warn" role="status">
+          {tr(
+            locale,
+            "The Release Hub catalog preview is unavailable, so deployment Plans cannot be issued from this screen right now. Enrolled installations below are unaffected.",
+            "Release Hub 카탈로그 미리보기를 불러오지 못해 지금은 이 화면에서 배포 계획을 발급할 수 없습니다. 아래 등록된 설치 환경에는 영향이 없습니다.",
+          )}
+        </p>
+      )}
+      {hasInstallations && (
+        <FleetSummary
+          locale={locale}
+          rows={rowsReady}
+          catalogConfigured={catalogConfigured}
+          acceptedRevision={setupStatus?.accepted_catalog_revision ?? null}
+          previewAvailable={releasePreview !== null}
+        />
+      )}
       {publishedReleases.length > 0 && installations.status === "ready" && installations.data.installations.length > 0 && (
         <section class="quick-provision-card" aria-label={tr(locale, "Console Web deployment Plan", "콘솔 웹 배포 계획")}>
           <div class="quick-provision-top">
@@ -238,10 +311,10 @@ export function InstallationsPage() {
                   `${provisionReceipt.installation_id} 환경에 v${provisionReceipt.release_id} 배포 계획을 발급했습니다`,
                 )}
               </strong>
-              <div class="soft mono" style={{ marginTop: "4px" }}>
-                Plan: {provisionReceipt.plan_id ?? "issued"} · Stencil: {provisionReceipt.stencil_id ?? "custom"} · Workloads: {provisionReceipt.enabled_workloads.join(", ")} ({provisionReceipt.enabled_panel_count} menus)
+              <div class="soft mono stack-xs">
+                {tr(locale, "Plan", "계획")}: {provisionReceipt.plan_id ?? tr(locale, "issued", "발급됨")} · Stencil: {provisionReceipt.stencil_id ?? "custom"} · {tr(locale, "Workloads", "워크로드")}: {provisionReceipt.enabled_workloads.join(", ")} ({provisionReceipt.enabled_panel_count} {tr(locale, "menus", "콘솔 메뉴")})
               </div>
-              <div class="soft" style={{ marginTop: "4px" }}>
+              <div class="soft stack-xs">
                 {tr(
                   locale,
                   "Current and health remain unchanged until the installation agent reports independently verified effects.",
@@ -252,46 +325,63 @@ export function InstallationsPage() {
           )}
         </section>
       )}
-      <div class="table-toolbar">
-        <label for="installation-search">{tr(locale, "Find installation", "설치 환경 검색")}</label>
-        <input
-          id="installation-search"
-          class="input"
-          type="search"
-          value={query}
-          placeholder={tr(locale, "Filter by installation ID", "설치 ID로 필터링")}
-          onInput={(event) => setQuery(event.currentTarget.value)}
-        />
-        <label for="installation-sort">{tr(locale, "Sort by", "정렬 기준")}</label>
-        <select
-          id="installation-sort"
-          class="input"
-          value={sortBy}
-          onChange={(event) => setSortBy(event.currentTarget.value as "id" | "channel" | "outcome")}
-        >
-          <option value="id">{tr(locale, "Installation ID", "설치 ID")}</option>
-          <option value="channel">{tr(locale, "Channel", "채널")}</option>
-          <option value="outcome">{tr(locale, "Update status", "업데이트 상태")}</option>
-        </select>
-      </div>
+      {hasInstallations && (
+        <div class="table-toolbar">
+          <label for="installation-search">{tr(locale, "Find installation", "설치 환경 검색")}</label>
+          <input
+            id="installation-search"
+            class="input"
+            type="search"
+            value={query}
+            placeholder={tr(locale, "Filter by installation ID", "설치 ID로 필터링")}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+          />
+          <label for="installation-sort">{tr(locale, "Sort by", "정렬 기준")}</label>
+          <select
+            id="installation-sort"
+            class="input"
+            value={sortBy}
+            onChange={(event) => setSortBy(event.currentTarget.value as "id" | "channel" | "outcome")}
+          >
+            <option value="id">{tr(locale, "Installation ID", "설치 ID")}</option>
+            <option value="channel">{tr(locale, "Channel", "채널")}</option>
+            <option value="outcome">{tr(locale, "Update status", "업데이트 상태")}</option>
+          </select>
+        </div>
+      )}
       <AsyncBoundary state={installations} layout="table">
         {({ installations: rows }) => {
           return rows.length === 0 ? (
-            <p class="empty">{tr(locale, "No installations enrolled.", "등록된 설치 환경이 없습니다.")}</p>
+            <OnboardingLaunchpad
+              locale={locale}
+              entraStatus={entraStatus}
+              setupStatus={setupStatus}
+              previewAvailable={releasePreview !== null}
+              publishedCount={publishedReleases.length}
+              releaseHubOrigin={releaseHubOrigin}
+            />
           ) : visible.length === 0 ? (
-            <p class="empty">{tr(locale, "No installations match this filter.", "필터 조건에 맞는 설치 환경이 없습니다.")}</p>
+            <EmptyState
+              title={tr(locale, "No installations match this filter.", "필터 조건에 맞는 설치 환경이 없습니다.")}
+            >
+              {tr(
+                locale,
+                "Clear the search text or choose another filter to see every installation.",
+                "검색어를 지우거나 다른 필터를 선택하면 모든 설치 환경을 볼 수 있습니다.",
+              )}
+            </EmptyState>
           ) : (
             <div class="table-scroll">
-              <table class="t">
+              <table class="t" aria-label={tr(locale, "Enrolled installations", "등록된 설치 환경 목록")}>
                 <thead>
                   <tr>
-                    <th>{tr(locale, "Installation", "설치 환경")}</th>
-                    <th>{tr(locale, "Channel · range", "채널 · 버전 범위")}</th>
-                    <th>{tr(locale, "Current", "현재 버전")}</th>
-                    <th>{tr(locale, "Target", "대상 버전")}</th>
-                    <th>{tr(locale, "Next window", "다음 유지보수 구간")}</th>
-                    <th>{tr(locale, "Update status", "업데이트 상태")}</th>
-                    <th>{tr(locale, "Reported health", "보고된 상태")}</th>
+                    <th scope="col">{tr(locale, "Installation", "설치 환경")}</th>
+                    <th scope="col">{tr(locale, "Channel · range", "채널 · 버전 범위")}</th>
+                    <th scope="col">{tr(locale, "Current", "현재 버전")}</th>
+                    <th scope="col">{tr(locale, "Target", "대상 버전")}</th>
+                    <th scope="col">{tr(locale, "Next window", "다음 유지보수 구간")}</th>
+                    <th scope="col">{tr(locale, "Update status", "업데이트 상태")}</th>
+                    <th scope="col">{tr(locale, "Reported health", "보고된 상태")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -301,6 +391,12 @@ export function InstallationsPage() {
                         <Link href={installationPath(installation.installation_id)}>
                           {installation.installation_id}
                         </Link>
+                        {installation.last_evaluated_at && (
+                          <div class="soft lc-evaluated">
+                            {tr(locale, "Evaluated", "평가")}{" "}
+                            {formatRelative(installation.last_evaluated_at, new Date(), locale)}
+                          </div>
+                        )}
                       </td>
                       <td class="mono">
                         {installation.channel}
@@ -310,14 +406,14 @@ export function InstallationsPage() {
                       <td>
                         <b>{installation.target_release_id ?? "\u2013"}</b>
                         {selectedReleaseId && installation.current_release !== selectedReleaseId && (
-                          <div style={{ marginTop: "4px" }}>
+                          <div class="stack-xs">
                             <button
                               type="button"
                               class="btn"
                               disabled={provisionBusy}
                               onClick={() => void runProvision(installation.installation_id, selectedReleaseId)}
                             >
-                              {tr(locale, `Provision v${selectedReleaseId}`, `v${selectedReleaseId} 적용`)}
+                              {tr(locale, `Issue Plan v${selectedReleaseId}`, `v${selectedReleaseId} 계획 발급`)}
                             </button>
                           </div>
                         )}
