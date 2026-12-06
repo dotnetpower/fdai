@@ -6,6 +6,7 @@
 #![deny(clippy::all)]
 
 mod bench;
+mod path_slice;
 mod sarif;
 mod unseen_bench;
 
@@ -2346,6 +2347,7 @@ fn main() -> ExitCode {
     }
     match args[1].as_str() {
         "scan" => run_scan(&args[2..]),
+        "path-slice" => path_slice::run_path_slice(&args[2..]),
         "fix" => run_fix(&args[2..]),
         "lsp" => match lsp::run_lsp_stdio_server() {
             Ok(()) => ExitCode::SUCCESS,
