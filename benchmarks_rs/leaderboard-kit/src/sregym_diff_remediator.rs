@@ -227,6 +227,80 @@ pub fn align_diagnosis_with_verified_diff(
     )
 }
 
+/// Extracts normalized `T0ObservationDelta` anomalies directly from live SREGym audit text
+/// (K8s, Redis, DB, Kafka, Network/DNS, Node/Kernel, and App flags), sorted by severity descending.
+#[must_use]
+pub fn extract_multilayer_deltas_from_audit_text(audit_text: &str) -> Vec<T0ObservationDelta> {
+    let mut deltas = Vec::new();
+    for raw_line in audit_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let low = line.to_ascii_lowercase();
+        let (layer, expected, rank) = if low.contains("redis")
+            && (low.contains("noeviction") || low.contains("maxmemory") || low.contains("oom"))
+        {
+            ("redis", "used<90%_maxmemory_or_evicting_policy", 9_u8)
+        } else if (low.contains("postgres") || low.contains("mysql") || low.contains("mongo") || low.contains("database"))
+            && (low.contains("auth") || low.contains("password") || low.contains("overflow") || low.contains("lock"))
+        {
+            ("database", "healthy_db_auth_locks_and_sequences", 10_u8)
+        } else if low.contains("kafka") && (low.contains("lag") || low.contains("broker") || low.contains("partition")) {
+            ("kafka", "consumer_lag_bounded_and_brokers_ready", 8_u8)
+        } else if low.contains("0-endpoint")
+            || low.contains("dns")
+            || low.contains("coredns")
+            || low.contains("calico")
+            || low.contains("networkpolicy")
+            || low.contains("selector")
+        {
+            ("network_cni", "service_endpoints_dns_and_routes_aligned", 9_u8)
+        } else if low.contains("conntrack")
+            || low.contains("ephemeral")
+            || low.contains("cfs")
+            || low.contains("throttl")
+            || low.contains("oomkilled")
+        {
+            ("node_kernel", "kernel_and_cgroup_headroom_healthy", 9_u8)
+        } else if line.starts_with("ANOMALY [")
+            || low.contains("crashloopbackoff")
+            || low.contains("imagepullbackoff")
+            || low.contains("prometheus_alert")
+        {
+            ("k8s_workload", "desired_replicas_ready_and_no_active_alerts", 8_u8)
+        } else {
+            continue;
+        };
+        deltas.push(T0ObservationDelta {
+            layer: String::from(layer),
+            subject: line.chars().take(64).collect(),
+            expected: String::from(expected),
+            observed: line.chars().take(180).collect(),
+            severity_rank: rank,
+        });
+    }
+    deltas.sort_by(|a, b| b.severity_rank.cmp(&a.severity_rank).then_with(|| a.layer.cmp(&b.layer)));
+    deltas.truncate(6);
+    deltas
+}
+
+/// Formats a read-only transactional preflight & rollback safety guide for a candidate K8s target.
+#[must_use]
+pub fn summarize_transactional_preflight(
+    kind: &str,
+    namespace: &str,
+    name: &str,
+    patch_json: &str,
+    dependent_deployments: &[String],
+) -> Option<String> {
+    let b = build_transactional_remediation_plan(kind, namespace, name, patch_json, dependent_deployments)?;
+    Some(format!(
+        "[T0 TRANSACTIONAL REMEDIATION GUARD]\n1. Backup: {}\n2. Dry-Run: {}\n3. Rollback: {}",
+        b.backup_cmd, b.dry_run_cmd, b.rollback_cmd
+    ))
+}
+
 /// Concrete `DeterministicT0ControlEngine` implementation for SREGym.
 pub struct SregymMultilayerT0Engine;
 
@@ -300,5 +374,22 @@ mod tests {
         assert!(aligned.contains("Root Cause Component: ConfigMap/flagd-config"));
         assert!(aligned.contains("Verified Causal Intervention Diff:"));
         assert!(aligned.contains("frontend 503 cascade"));
+
+        let extracted = extract_multilayer_deltas_from_audit_text(
+            "ANOMALY [POD_CRASH]: pod/cart CrashLoopBackOff\n\
+             redis maxmemory noeviction reached\n\
+             postgres authentication failed for user app\n\
+             service checkout has 0-endpoint selector mismatch\n",
+        );
+        assert_eq!(extracted.len(), 4);
+        assert_eq!(extracted[0].layer, "database");
+        assert!(summarize_transactional_preflight(
+            "configmap",
+            "astronomy-shop",
+            "flagd-config",
+            "[{\"op\":\"replace\",\"path\":\"/data/flag\",\"value\":\"off\"}]",
+            &[String::from("adservice")],
+        )
+        .is_some_and(|s| s.contains("--dry-run=server") && s.contains("Rollback:")));
     }
 }

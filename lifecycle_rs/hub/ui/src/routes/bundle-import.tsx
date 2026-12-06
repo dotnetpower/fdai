@@ -100,7 +100,7 @@ export function BundleImportPage() {
             )}
           </div>
         </div>
-        <button type="button" class="btn" onClick={state.reload}>
+        <button type="button" class="btn" disabled={state.status === "loading" || state.refreshing} onClick={state.reload}>
           {tr(locale, "Refresh", "새로 고침")}
         </button>
       </div>

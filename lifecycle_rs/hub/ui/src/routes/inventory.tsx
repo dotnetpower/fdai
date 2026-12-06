@@ -33,7 +33,7 @@ function TrustedReleasesPage() {
   const inventory = useAsync(() => hubApi.listReleases(), []);
   return <div class="inventory-page">
     <InventoryHeader title={tr(locale, "Available releases", "사용 가능한 릴리스")} reload={inventory.reload}
-      loading={inventory.status === "loading"} />
+      loading={inventory.status === "loading" || inventory.refreshing} />
     <div class="callout">
       <strong>{tr(locale, "Accepted catalog metadata only", "수락된 카탈로그 메타데이터 전용")}</strong>
       <p>{tr(
@@ -102,7 +102,7 @@ export function ConfigurationsPage() {
   const inventory = useAsync(() => hubApi.listConfigurations(), []);
   return <div class="inventory-page">
     <InventoryHeader title={tr(locale, "Configuration packages", "구성 패키지")} reload={inventory.reload}
-      loading={inventory.status === "loading"} />
+      loading={inventory.status === "loading" || inventory.refreshing} />
     <div class="callout">
       <strong>{tr(
         locale,

@@ -67,7 +67,7 @@ function EnrollmentsList() {
       <div class="m-head">
         <h1>{tr(locale, "Enrollment requests", "등록 요청")}</h1>
         <div class="acts">
-          <button type="button" class="btn" onClick={pending.reload} disabled={pending.status === "loading"}>
+          <button type="button" class="btn" onClick={pending.reload} disabled={pending.status === "loading" || pending.refreshing}>
             {tr(locale, "Refresh", "새로 고침")}
           </button>
         </div>

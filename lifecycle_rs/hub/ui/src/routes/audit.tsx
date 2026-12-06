@@ -35,7 +35,7 @@ export function AuditPage() {
           <button
             type="button"
             class="btn"
-            disabled={auditState.status === "loading"}
+            disabled={auditState.status === "loading" || auditState.refreshing}
             onClick={auditState.reload}
           >
             {tr(locale, "Refresh", "새로 고침")}

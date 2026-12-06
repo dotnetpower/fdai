@@ -81,22 +81,7 @@ impl Drop for InFlightGuard {
     }
 }
 
-fn sticky_target_start_index(key: &str, len: usize) -> usize {
-    if len <= 1 { return 0; }
-    key.bytes().fold(0_usize, |acc, b| acc.wrapping_mul(31).wrapping_add(usize::from(b))) % len
-}
-
-fn sticky_weighted_target_start_index(key: &str, weights: &[u8]) -> usize {
-    if weights.len() <= 1 { return 0; }
-    let total: usize = weights.iter().map(|&w| usize::from(w.max(1))).sum();
-    let mut slot = sticky_target_start_index(key, total.max(1));
-    for (idx, &w) in weights.iter().enumerate() {
-        let span = usize::from(w.max(1));
-        if slot < span { return idx; }
-        slot -= span;
-    }
-    0
-}
+use super::chat_benchmark_pool::{sticky_target_start_index, sticky_weighted_target_start_index};
 
 fn now_epoch_ms() -> u64 {
     std::time::SystemTime::now()
@@ -1433,6 +1418,7 @@ pub(super) async fn api_chat_benchmark_health(State(state): State<AppState>) -> 
         "resolved_deployments": target_deployments,
         "resolved_target_weights": target_weights,
         "resolved_target_count": all_targets.len(),
+        "cooled_deployments_count": super::chat_benchmark_pool::active_cooled_deployments_count(now_epoch_ms()),
         "resolved_family": resolved.map(|r| r.family.as_str()),
         "resolved_sub_class": resolved.map(|r| r.sub_class.as_str()),
         "higher_order_thought": true,
@@ -1605,8 +1591,14 @@ Never fabricate observations or cite unavailable external web sources.";
     'bench_retry: for retry_round in 0..10_u64 {
         let mut saw_429_this_round = false;
         let mut round_last_429_err = String::new();
+        let now_ms = now_epoch_ms();
+        let all_cooled = targets.iter().all(|t| super::chat_benchmark_pool::is_deployment_cooled_down(&t.deployment, now_ms));
         for offset in 0..targets.len() {
             let candidate = &targets[(start_idx + offset) % targets.len()];
+            if !all_cooled && super::chat_benchmark_pool::is_deployment_cooled_down(&candidate.deployment, now_ms) {
+                saw_429_this_round = true;
+                continue;
+            }
             let sem_t0 = Instant::now();
             let permit = bench_upstream_semaphore().acquire().await.ok();
             BENCH_SEM_WAIT_TOTAL_MS.fetch_add(u64::try_from(sem_t0.elapsed().as_millis()).unwrap_or(0), Ordering::Relaxed);
@@ -1633,6 +1625,7 @@ Never fabricate observations or cite unavailable external web sources.";
             drop(permit);
             match res {
                 Ok(c) => {
+                    super::chat_benchmark_pool::clear_deployment_cooldown(&candidate.deployment);
                     record_upstream_success_decay_backoff();
                     selected_target = Some(candidate.clone());
                     completion_opt = Some(c);
@@ -1641,6 +1634,11 @@ Never fabricate observations or cite unavailable external web sources.";
                 Err(err) => {
                     if is_rate_limit_429_error(&err) {
                         saw_429_this_round = true;
+                        super::chat_benchmark_pool::mark_deployment_429_cooldown(
+                            &candidate.deployment,
+                            parse_retry_after_ms(&err),
+                            now_epoch_ms(),
+                        );
                         let _ = record_429_incremental_backoff(&err);
                         round_last_429_err = err.clone();
                     }

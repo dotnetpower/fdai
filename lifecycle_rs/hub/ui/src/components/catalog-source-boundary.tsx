@@ -18,7 +18,7 @@ function LocalCatalogStatus({ title, connection }: {
   return <div class="catalog-page">
     <div class="m-head">
       <h1>{title}</h1>
-      <button class="btn" type="button" disabled={preview.status === "loading"}
+      <button class="btn" type="button" disabled={preview.status === "loading" || preview.refreshing}
         onClick={preview.reload}>{tr(locale, "Refresh preview", "조회 결과 새로고침")}</button>
     </div>
     <section class="callout" aria-label={tr(locale, "Catalog setup required", "카탈로그 구성 필요")}>
