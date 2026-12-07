@@ -396,7 +396,10 @@ mod tests {
         let js = crate::assets::SUBSCRIPTION_SHIELD_INLINE_JS;
         assert!(js.contains("fdai-choke-point-card"));
         assert!(js.contains("/api/v4/subscription-shield/choke-points"));
+        assert!(js.contains("/api/v4/subscription-shield/threat-intel/dynamic-rules"));
+        assert!(js.contains("data-threat-intel-dynamic"));
         assert!(!js.contains("border-left"));
         assert!(!js.contains("border-top-color"));
+        assert!(!js.contains("철통방어"));
     }
 }

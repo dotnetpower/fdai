@@ -153,6 +153,48 @@ impl DynamicThreatRuleRegistry {
         Ok(())
     }
 
+    /// Emergency Kill-Switch (`Var` / operator immediate revocation): transitions a `Shadow` or
+    /// `Active` rule immediately to `Rejected` and blocks re-synthesis in `NegativeConformanceLedger`.
+    pub fn revoke_rule(
+        &mut self,
+        pattern_id: &str,
+        revoked_by: &str,
+        reason: &str,
+        now_unix_ms: u64,
+        negative_ledger: &mut NegativeConformanceLedger,
+    ) -> Result<(), &'static str> {
+        if revoked_by.trim().is_empty() || reason.trim().is_empty() {
+            return Err("revoke_requires_actor_and_reason");
+        }
+        let Some(entry) = self.rules.get_mut(pattern_id) else {
+            return Err("dynamic_rule_not_found");
+        };
+        if matches!(
+            entry.status,
+            DynamicRuleStatus::AutoDemoted | DynamicRuleStatus::Rejected
+        ) {
+            return Err("dynamic_rule_already_inactive");
+        }
+        entry.status = DynamicRuleStatus::Rejected;
+        let canonical_synth_pattern = format!(
+            "multilayer(threat_intel+control_plane+ontology_ast)=>invariant({})",
+            entry.ast.pattern_id
+        );
+        let formatted_reason = format!(
+            "emergency_revoke_by={}:{}",
+            revoked_by.trim(),
+            reason.trim()
+        );
+        negative_ledger.record_rejection(
+            &canonical_synth_pattern,
+            &entry.ast.pattern_id,
+            &formatted_reason,
+            10_000,
+            now_unix_ms,
+        );
+        Ok(())
+    }
+
     /// Records an operator false-positive report against an `Active` rule and automatically demotes
     /// it to `AutoDemoted` + records it in `NegativeConformanceLedger` when threshold is reached.
     pub fn record_operator_false_positive(
@@ -414,7 +456,35 @@ mod tests {
         assert!(neg.is_blocked("Logic workflow webhook exfil", "ti-logic-exfil-01"));
         // AutoDemoted rule MUST NOT be resurrected as Shadow on re-ingestion
         assert_eq!(
-            reg.register_shadow_rule(ast, delib),
+            reg.register_shadow_rule(ast.clone(), delib.clone()),
+            Err("dynamic_rule_already_active_demoted_or_rejected")
+        );
+
+        // Emergency Kill-Switch immediately transitions an Active rule to Rejected + NegativeConformanceLedger
+        let mut ast_kill = ast;
+        ast_kill.pattern_id = String::from("ti-logic-kill-02");
+        reg.register_shadow_rule(ast_kill.clone(), delib.clone())
+            .expect("reg kill");
+        reg.promote_to_active("ti-logic-kill-02", "var@corp", "VAR-KILL-1")
+            .expect("promote kill");
+        reg.revoke_rule(
+            "ti-logic-kill-02",
+            "var-oncall@corp",
+            "urgent_fp_spike",
+            now as u64,
+            &mut neg,
+        )
+        .expect("emergency revoke");
+        assert_eq!(
+            reg.rules["ti-logic-kill-02"].status,
+            DynamicRuleStatus::Rejected
+        );
+        assert!(neg.is_blocked(
+            "multilayer(threat_intel+control_plane+ontology_ast)=>invariant(ti-logic-kill-02)",
+            "ti-logic-kill-02"
+        ));
+        assert_eq!(
+            reg.register_shadow_rule(ast_kill, delib),
             Err("dynamic_rule_already_active_demoted_or_rejected")
         );
     }

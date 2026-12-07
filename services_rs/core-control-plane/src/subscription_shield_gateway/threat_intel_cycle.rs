@@ -164,95 +164,99 @@ pub async fn run_threat_intel_cycle(
     let clusters = corroborate_threat_items(&all_items);
     summary.corroborated_clusters = clusters.len();
 
-    let Ok(mut guard) = state.ledger.write() else {
-        return summary;
-    };
-    guard.dynamic_rules.upsert_hot_cves(&hot_cves, now_ms);
+    {
+        let Ok(mut guard) = state.ledger.write() else {
+            return summary;
+        };
+        guard.dynamic_rules.upsert_hot_cves(&hot_cves, now_ms);
 
-    let live_snaps: Vec<SubscriptionSecuritySnapshot> = guard.snapshots.values().cloned().collect();
-    let benign_corpus = build_external_benign_backtest_corpus(&live_snaps, now_ms);
+        let live_snaps: Vec<SubscriptionSecuritySnapshot> =
+            guard.snapshots.values().cloned().collect();
+        let benign_corpus = build_external_benign_backtest_corpus(&live_snaps, now_ms);
 
-    for cluster in &clusters {
-        let target_scope = format!(
-            "ti-{}",
-            cluster
-                .cluster_key
-                .to_ascii_lowercase()
-                .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
-        );
-        let canonical_synth_pattern =
-            format!("multilayer(threat_intel+control_plane+ontology_ast)=>invariant({target_scope})");
-        if guard.dynamic_rules.rules.contains_key(&target_scope)
-            || guard
-                .hot_negative_ledger
-                .is_blocked(&canonical_synth_pattern, &target_scope)
-        {
-            summary.skipped_already_registered += 1;
-            continue;
-        }
-        let daily_used = guard.dynamic_rules.current_daily_deliberations_used(now_ms);
-        let ticket_id = guard.reserve_hot_ticket_block(1);
-        let domain_slug = guard.hot_calibration.domain_slug.clone();
-        let _ = guard.hot_calibration.register_pre_step_ticket(
-            HotPreRegistrationTicketContract {
+        for cluster in &clusters {
+            let target_scope = format!(
+                "ti-{}",
+                cluster
+                    .cluster_key
+                    .to_ascii_lowercase()
+                    .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+            );
+            let canonical_synth_pattern = format!(
+                "multilayer(threat_intel+control_plane+ontology_ast)=>invariant({target_scope})"
+            );
+            if guard.dynamic_rules.rules.contains_key(&target_scope)
+                || guard
+                    .hot_negative_ledger
+                    .is_blocked(&canonical_synth_pattern, &target_scope)
+            {
+                summary.skipped_already_registered += 1;
+                continue;
+            }
+            let daily_used = guard.dynamic_rules.current_daily_deliberations_used(now_ms);
+            let ticket_id = guard.reserve_hot_ticket_block(1);
+            let domain_slug = guard.hot_calibration.domain_slug.clone();
+            let _ = guard.hot_calibration.register_pre_step_ticket(
+                HotPreRegistrationTicketContract {
+                    ticket_id,
+                    domain_slug,
+                    target_scope,
+                    action_type_id: String::from("shadow_rule"),
+                    pre_registered_s1_conf: 0.92,
+                    predicted_rel_gain: 0.45,
+                    scenario_digest: format!("ti-cycle-{ticket_id}"),
+                    registered_unix_ms: now_u64,
+                    ttl_ms: 600_000,
+                    execution_authority: false,
+                },
+                now_u64,
+            );
+            let positives = synthesize_independent_positive_probes(cluster, now_ms);
+            let ledger_ref = &mut *guard;
+            let outcome = deliberate_and_backtest_threat_cluster(
+                cluster,
+                &benign_corpus,
+                &positives,
+                daily_used,
                 ticket_id,
-                domain_slug,
-                target_scope,
-                action_type_id: String::from("shadow_rule"),
-                pre_registered_s1_conf: 0.92,
-                predicted_rel_gain: 0.45,
-                scenario_digest: format!("ti-cycle-{ticket_id}"),
-                registered_unix_ms: now_u64,
-                ttl_ms: 600_000,
-                execution_authority: false,
-            },
-            now_u64,
-        );
-        let positives = synthesize_independent_positive_probes(cluster, now_ms);
-        let ledger_ref = &mut *guard;
-        let outcome = deliberate_and_backtest_threat_cluster(
-            cluster,
-            &benign_corpus,
-            &positives,
-            daily_used,
-            ticket_id,
-            now_ms,
-            &mut ledger_ref.hot_calibration,
-            &mut ledger_ref.hot_negative_ledger,
-        );
-        match outcome {
-            ThreatIntelPipelineOutcome::AlreadyCoveredByExistingInvariants { .. } => {
-                summary.skipped_already_covered += 1;
-            }
-            ThreatIntelPipelineOutcome::PromotedToShadowCandidate {
-                ast,
-                deliberation,
-                governance_record,
-                ..
-            } => {
-                ledger_ref.dynamic_rules.record_daily_deliberation_used(now_ms);
-                let pid = ast.pattern_id.clone();
-                if ledger_ref
-                    .dynamic_rules
-                    .register_shadow_rule(ast, deliberation)
-                    .is_ok()
-                {
-                    ledger_ref
-                        .candidates
-                        .insert(governance_record.candidate_id.clone(), governance_record);
-                    summary.shadow_rules_registered += 1;
-                    summary.registered_pattern_ids.push(pid);
+                now_ms,
+                &mut ledger_ref.hot_calibration,
+                &mut ledger_ref.hot_negative_ledger,
+            );
+            match outcome {
+                ThreatIntelPipelineOutcome::AlreadyCoveredByExistingInvariants { .. } => {
+                    summary.skipped_already_covered += 1;
                 }
-            }
-            ThreatIntelPipelineOutcome::RejectedByBudgetOrSchema { .. }
-            | ThreatIntelPipelineOutcome::RejectedByBacktestOrHot { .. } => {
-                ledger_ref.dynamic_rules.record_daily_deliberation_used(now_ms);
-                summary.rejected_clusters += 1;
+                ThreatIntelPipelineOutcome::PromotedToShadowCandidate {
+                    ast,
+                    deliberation,
+                    governance_record,
+                    ..
+                } => {
+                    ledger_ref.dynamic_rules.record_daily_deliberation_used(now_ms);
+                    let pid = ast.pattern_id.clone();
+                    if ledger_ref
+                        .dynamic_rules
+                        .register_shadow_rule(ast, deliberation)
+                        .is_ok()
+                    {
+                        ledger_ref
+                            .candidates
+                            .insert(governance_record.candidate_id.clone(), governance_record);
+                        summary.shadow_rules_registered += 1;
+                        summary.registered_pattern_ids.push(pid);
+                    }
+                }
+                ThreatIntelPipelineOutcome::RejectedByBudgetOrSchema { .. }
+                | ThreatIntelPipelineOutcome::RejectedByBacktestOrHot { .. } => {
+                    ledger_ref.dynamic_rules.record_daily_deliberation_used(now_ms);
+                    summary.rejected_clusters += 1;
+                }
             }
         }
     }
-    drop(guard);
     state.persist_checkpoint_if_configured();
+    let _ = super::dynamic_rules_routes::sync_threat_intel_to_operator_if_configured(state).await;
     summary
 }
 
@@ -374,10 +378,45 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_file(&cp_path);
+        // Spin up a loopback Operator sync receiver to verify automatic Core -> Operator push!
+        let op_synced_payload: std::sync::Arc<std::sync::Mutex<Option<Value>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let op_sink = op_synced_payload.clone();
+        let op_app = Router::new().route(
+            "/api/v1/operator/security/subscription-shield/threat-intel/sync",
+            fdai_http_runtime::axum::routing::post(
+                move |headers: HeaderMap, Json(body): Json<Value>| {
+                    let sink = op_sink.clone();
+                    async move {
+                        let ok = headers
+                            .get(HEADER_OPERATOR_TOKEN)
+                            .and_then(|v| v.to_str().ok())
+                            == Some("tok-cycle-e2e");
+                        if ok {
+                            if let Ok(mut g) = sink.lock() {
+                                *g = Some(body);
+                            }
+                            StatusCode::OK
+                        } else {
+                            StatusCode::UNAUTHORIZED
+                        }
+                    }
+                },
+            ),
+        );
+        let op_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind op");
+        let op_addr = op_listener.local_addr().expect("op addr");
+        tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(op_listener, op_app).await;
+        });
+
         let state = SubscriptionShieldGatewayState::new_with_checkpoint_path(
             Some(String::from("tok-cycle-e2e")),
             cp_path.clone(),
-        );
+        )
+        .with_operator_sync_base_url(format!("http://{op_addr}"));
         let gw_app = build_subscription_shield_routes(state.clone());
         let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind gw");
         let gw_addr = gw_listener.local_addr().expect("gw addr");
@@ -558,6 +597,17 @@ mod tests {
                 ),
                 "NegativeConformanceLedger block must survive process restart"
             );
+        }
+        // 7. Verify automatic Core -> Operator push received the latest AutoDemoted state without manual sync!
+        {
+            let synced = op_synced_payload
+                .lock()
+                .expect("op sink")
+                .clone()
+                .expect("operator must have received automatic threat-intel sync");
+            assert_eq!(synced["count"], 1);
+            assert_eq!(synced["rules"][0]["pattern_id"], "ti-cve-2026-77101");
+            assert_eq!(synced["rules"][0]["status"], "auto_demoted");
         }
         let _ = std::fs::remove_file(&cp_path);
     }

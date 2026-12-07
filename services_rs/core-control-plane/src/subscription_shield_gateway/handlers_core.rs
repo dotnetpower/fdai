@@ -1135,6 +1135,10 @@ pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -
             post(super::dynamic_rules_routes::handle_report_dynamic_rule_fp),
         )
         .route(
+            "/api/v1/security/subscription-shield/threat-intel/dynamic-rules/{pattern_id}/revoke",
+            post(super::dynamic_rules_routes::handle_revoke_dynamic_rule),
+        )
+        .route(
             "/api/v1/security/subscription-shield/threat-intel/hot-cves",
             post(super::dynamic_rules_routes::handle_upsert_hot_cves),
         )

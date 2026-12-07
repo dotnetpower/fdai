@@ -526,6 +526,7 @@ pub struct SubscriptionShieldGatewayState {
     pub(super) ledger: Arc<RwLock<ShieldLedger>>,
     pub(super) operator_control_token: Arc<Option<String>>,
     pub(super) checkpoint_path: Arc<Option<std::path::PathBuf>>,
+    pub(super) operator_sync_base_url: Arc<Option<String>>,
 }
 
 impl SubscriptionShieldGatewayState {
@@ -539,10 +540,18 @@ impl SubscriptionShieldGatewayState {
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from);
-        match cp_path {
+        let op_url = std::env::var("FDAI_OPERATOR_PROJECTION_BASE_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_owned())
+            .filter(|v| v.starts_with("http://") || v.starts_with("https://"));
+        let mut state = match cp_path {
             Some(path) => Self::new_with_checkpoint_path(token, path),
             None => Self::new(token),
+        };
+        if let Some(url) = op_url {
+            state = state.with_operator_sync_base_url(url);
         }
+        state
     }
 
     #[must_use]
@@ -551,6 +560,7 @@ impl SubscriptionShieldGatewayState {
             ledger: Arc::new(RwLock::new(ShieldLedger::default())),
             operator_control_token: Arc::new(operator_control_token),
             checkpoint_path: Arc::new(None),
+            operator_sync_base_url: Arc::new(None),
         }
     }
 
@@ -565,9 +575,20 @@ impl SubscriptionShieldGatewayState {
             ledger: Arc::new(RwLock::new(ShieldLedger::default())),
             operator_control_token: Arc::new(operator_control_token),
             checkpoint_path: Arc::new(Some(path.clone())),
+            operator_sync_base_url: Arc::new(None),
         };
         let _ = state.load_ledger_checkpoint_fail_safe(&path);
         state
+    }
+
+    /// Configures the Operator Projection base URL for automatic Core -> Operator threat-intel sync.
+    #[must_use]
+    pub fn with_operator_sync_base_url(mut self, base_url: String) -> Self {
+        let trimmed = base_url.trim().trim_end_matches('/').to_owned();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            self.operator_sync_base_url = Arc::new(Some(trimmed));
+        }
+        self
     }
 
     pub(super) fn verify_operator_token(&self, headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {
@@ -1313,5 +1334,64 @@ pub(super) fn hydrate_delta_snapshot_from_ledger(
     }
     snap.activity_signals = activity_signals;
     (snap, hydrated)
+}
+
+#[cfg(test)]
+mod ledger_hydration_and_eviction_tests {
+    use super::*;
+
+    #[test]
+    fn hydrate_delta_snapshot_preserves_inventory_and_policies_and_handles_unknown_sub_safely() {
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-ledger")));
+        let sub_id = "00000000-0000-0000-0000-000000000404";
+        let now = 1_760_000_000_000_i64;
+
+        // Unknown subscription degrades cleanly with hydrated=false
+        let (empty_snap, was_hydrated) =
+            hydrate_delta_snapshot_from_ledger(&state, sub_id, now, Vec::new());
+        assert!(!was_hydrated);
+        assert!(empty_snap.nodes.is_empty());
+
+        // Seed inventory + allowed_regions + off_hours_policy
+        let mut seed = SubscriptionSecuritySnapshot::new(sub_id, now);
+        seed.allowed_regions = vec![String::from("eastus"), String::from("koreacentral")];
+        seed.off_hours_policy.enabled = true;
+        seed.nodes.push(SecurityNode::hardened_default(
+            "kv-ledger-01",
+            SecurityNodeKind::KeyVault,
+            "microsoft.keyvault/vaults",
+            "rg-prod",
+            "kv-ledger-01",
+        ));
+        evaluate_and_record(&state, seed, None).expect("seed evaluate");
+
+        let (hydrated, ok) =
+            hydrate_delta_snapshot_from_ledger(&state, sub_id, now + 5_000, Vec::new());
+        assert!(ok);
+        assert_eq!(hydrated.nodes.len(), 1);
+        assert_eq!(hydrated.allowed_regions, vec!["eastus", "koreacentral"]);
+        assert!(hydrated.off_hours_policy.enabled);
+    }
+
+    #[test]
+    fn ledger_eviction_keeps_assessments_and_snapshots_strictly_bounded() {
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-evict")));
+        let now = 1_760_000_000_000_i64;
+        for i in 0..=(MAX_TRACKED_SUBSCRIPTIONS + 2) {
+            let sub = format!("sub-evict-{i:04}");
+            let mut snap = SubscriptionSecuritySnapshot::new(&sub, now + i as i64);
+            snap.nodes.push(SecurityNode::hardened_default(
+                format!("kv-{i}"),
+                SecurityNodeKind::KeyVault,
+                "microsoft.keyvault/vaults",
+                "rg-evict",
+                format!("kv-{i}"),
+            ));
+            evaluate_and_record(&state, snap, None).expect("eval");
+        }
+        let guard = state.ledger.read().expect("ledger read");
+        assert!(guard.assessments.len() <= MAX_TRACKED_SUBSCRIPTIONS);
+        assert!(guard.snapshots.len() <= MAX_TRACKED_SUBSCRIPTIONS);
+    }
 }
 

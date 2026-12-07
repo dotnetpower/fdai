@@ -21,10 +21,94 @@ pub(super) struct DynamicRulePromoteHttpRequest {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+pub(super) struct DynamicRuleRevokeHttpRequest {
+    pub(super) revoked_by: String,
+    pub(super) reason: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 pub(super) struct HotCveUpsertHttpRequest {
     pub(super) cves: Vec<String>,
     #[serde(default)]
     pub(super) ttl_hours: Option<u64>,
+}
+
+/// Builds the serialized projection payload for Core -> Operator threat-intel synchronization.
+pub(super) fn build_dynamic_rules_projection_payload(
+    state: &SubscriptionShieldGatewayState,
+) -> Option<Value> {
+    let guard = state.ledger.read().ok()?;
+    let rules: Vec<Value> = guard
+        .dynamic_rules
+        .rules
+        .values()
+        .map(|r| {
+            json!({
+                "pattern_id": r.ast.pattern_id,
+                "status": r.status,
+                "severity": r.ast.severity,
+                "title_en": r.ast.title_en,
+                "title_ko": r.ast.title_ko,
+                "mitre_techniques": r.ast.mitre_techniques,
+                "shadow_hits": r.shadow_hits,
+                "active_hits": r.active_hits,
+                "operator_false_positives": r.operator_false_positives,
+                "approved_by": r.approved_by,
+                "var_approval_id": r.var_approval_id,
+                "deliberation": r.deliberation,
+                "provenance_sources": r.ast.provenance_sources,
+            })
+        })
+        .collect();
+    Some(json!({
+        "count": rules.len(),
+        "active_hot_cves": guard.dynamic_rules.hot_cve_expiries_ms,
+        "rules": rules,
+    }))
+}
+
+/// Best-effort bounded (3s timeout) Core -> Operator projection push invoked ONLY after releasing
+/// all write locks on `state.ledger`. Never blocks or fails Core mutation responses if Operator is offline.
+pub async fn sync_threat_intel_to_operator_if_configured(
+    state: &SubscriptionShieldGatewayState,
+) -> bool {
+    let Some(base_url) = state.operator_sync_base_url.as_deref() else {
+        return false;
+    };
+    let Some(token) = state.operator_control_token.as_deref() else {
+        return false;
+    };
+    let Some(payload) = build_dynamic_rules_projection_payload(state) else {
+        return false;
+    };
+    let url = format!("{base_url}/api/v1/operator/security/subscription-shield/threat-intel/sync");
+    let https = fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let client: fdai_http_runtime::hyper_util::client::legacy::Client<
+        _,
+        fdai_http_runtime::http_body_util::Full<fdai_http_runtime::hyper::body::Bytes>,
+    > = fdai_http_runtime::hyper_util::client::legacy::Client::builder(
+        fdai_http_runtime::hyper_util::rt::TokioExecutor::new(),
+    )
+    .build(https);
+    let Ok(req) = fdai_http_runtime::hyper::Request::builder()
+        .method(fdai_http_runtime::hyper::Method::POST)
+        .uri(&url)
+        .header(super::HEADER_OPERATOR_TOKEN, token)
+        .header("content-type", "application/json")
+        .body(fdai_http_runtime::http_body_util::Full::new(
+            fdai_http_runtime::hyper::body::Bytes::from(payload.to_string()),
+        ))
+    else {
+        return false;
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(3), client.request(req)).await {
+        Ok(Ok(resp)) => resp.status().is_success(),
+        _ => false,
+    }
 }
 
 pub(super) async fn handle_list_dynamic_rules(
@@ -81,24 +165,76 @@ pub(super) async fn handle_promote_dynamic_rule(
     if let Err((status, msg)) = state.verify_operator_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
     }
-    let Ok(mut guard) = state.ledger.write() else {
-        return json_no_store(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "ledger_lock_poisoned" }),
-        );
+    let result = {
+        let Ok(mut guard) = state.ledger.write() else {
+            return json_no_store(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "ledger_lock_poisoned" }),
+            );
+        };
+        guard
+            .dynamic_rules
+            .promote_to_active(&pattern_id, &req.approved_by, &req.var_approval_id)
     };
-    let result = guard
-        .dynamic_rules
-        .promote_to_active(&pattern_id, &req.approved_by, &req.var_approval_id);
-    drop(guard);
     match result {
         Ok(()) => {
             state.persist_checkpoint_if_configured();
+            let _ = sync_threat_intel_to_operator_if_configured(&state).await;
             json_no_store(
                 StatusCode::OK,
                 json!({ "pattern_id": pattern_id, "status": "active", "approved_by": req.approved_by }),
             )
         }
+        Err(msg) => json_no_store(StatusCode::CONFLICT, json!({ "error": msg })),
+    }
+}
+
+pub(super) async fn handle_revoke_dynamic_rule(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Path(pattern_id): Path<String>,
+    Json(req): Json<DynamicRuleRevokeHttpRequest>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let now_u64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let result = {
+        let Ok(mut guard) = state.ledger.write() else {
+            return json_no_store(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "ledger_lock_poisoned" }),
+            );
+        };
+        let ledger_ref = &mut *guard;
+        ledger_ref.dynamic_rules.revoke_rule(
+            &pattern_id,
+            &req.revoked_by,
+            &req.reason,
+            now_u64,
+            &mut ledger_ref.hot_negative_ledger,
+        )
+    };
+    match result {
+        Ok(()) => {
+            state.persist_checkpoint_if_configured();
+            let _ = sync_threat_intel_to_operator_if_configured(&state).await;
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "pattern_id": pattern_id,
+                    "status": "rejected",
+                    "revoked_by": req.revoked_by,
+                    "reason": req.reason
+                }),
+            )
+        }
+        Err("revoke_requires_actor_and_reason") => json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "revoke_requires_actor_and_reason" }),
+        ),
         Err(msg) => json_no_store(StatusCode::CONFLICT, json!({ "error": msg })),
     }
 }
@@ -114,20 +250,22 @@ pub(super) async fn handle_report_dynamic_rule_fp(
     let now_u64 = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    let Ok(mut guard) = state.ledger.write() else {
-        return json_no_store(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "ledger_lock_poisoned" }),
-        );
+    let demoted = {
+        let Ok(mut guard) = state.ledger.write() else {
+            return json_no_store(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "ledger_lock_poisoned" }),
+            );
+        };
+        let ledger_ref = &mut *guard;
+        ledger_ref.dynamic_rules.record_operator_false_positive(
+            &pattern_id,
+            now_u64,
+            &mut ledger_ref.hot_negative_ledger,
+        )
     };
-    let ledger_ref = &mut *guard;
-    let demoted = ledger_ref.dynamic_rules.record_operator_false_positive(
-        &pattern_id,
-        now_u64,
-        &mut ledger_ref.hot_negative_ledger,
-    );
-    drop(guard);
     state.persist_checkpoint_if_configured();
+    let _ = sync_threat_intel_to_operator_if_configured(&state).await;
     json_no_store(
         StatusCode::OK,
         json!({ "pattern_id": pattern_id, "auto_demoted": demoted }),
@@ -169,16 +307,18 @@ pub(super) async fn handle_upsert_hot_cves(
         .map(|c| (c.trim().to_ascii_uppercase(), now_ms.saturating_add(ttl_ms)))
         .filter(|(c, _)| is_strict_cve(c))
         .collect();
-    let Ok(mut guard) = state.ledger.write() else {
-        return json_no_store(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "ledger_lock_poisoned" }),
-        );
+    let active_hot_cve_count = {
+        let Ok(mut guard) = state.ledger.write() else {
+            return json_no_store(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "ledger_lock_poisoned" }),
+            );
+        };
+        guard.dynamic_rules.upsert_hot_cves(&pairs, now_ms);
+        guard.dynamic_rules.hot_cve_expiries_ms.len()
     };
-    guard.dynamic_rules.upsert_hot_cves(&pairs, now_ms);
-    let active_hot_cve_count = guard.dynamic_rules.hot_cve_expiries_ms.len();
-    drop(guard);
     state.persist_checkpoint_if_configured();
+    let _ = sync_threat_intel_to_operator_if_configured(&state).await;
     json_no_store(
         StatusCode::OK,
         json!({ "upserted": pairs.len(), "active_hot_cve_count": active_hot_cve_count }),
@@ -232,6 +372,8 @@ mod tests {
             };
             g.dynamic_rules.register_shadow_rule(ast, delib).expect("reg");
         }
+        // Point operator sync at unreachable port 1 to verify non-blocking fault isolation!
+        let state = state.with_operator_sync_base_url(String::from("http://127.0.0.1:1"));
         let app = build_subscription_shield_routes(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
@@ -280,5 +422,42 @@ mod tests {
         assert_eq!(body["count"], 1);
         assert_eq!(body["rules"][0]["status"], "active");
         assert!(body["active_hot_cves"].get("CVE-2026-44101").is_some());
+
+        // 4. Emergency Kill-Switch (/revoke) rejects empty actor/reason (400) and immediately stops rule (200)
+        //    even when Operator projection endpoint is unreachable (non-blocking fault isolation).
+        let req_bad_rev = Request::builder()
+            .method(Method::POST)
+            .uri(format!("http://{addr}/api/v1/security/subscription-shield/threat-intel/dynamic-rules/ti-http-01/revoke"))
+            .header(HEADER_OPERATOR_TOKEN, "tok-dyn-http")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({ "revoked_by": "", "reason": "" }).to_string(),
+            )))
+            .expect("bad rev");
+        let resp_bad_rev = client.request(req_bad_rev).await.expect("resp bad rev");
+        assert_eq!(resp_bad_rev.status(), StatusCode::BAD_REQUEST);
+
+        let req_rev = Request::builder()
+            .method(Method::POST)
+            .uri(format!("http://{addr}/api/v1/security/subscription-shield/threat-intel/dynamic-rules/ti-http-01/revoke"))
+            .header(HEADER_OPERATOR_TOKEN, "tok-dyn-http")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({ "revoked_by": "var-oncall@corp", "reason": "emergency_kill_switch_test" }).to_string(),
+            )))
+            .expect("rev");
+        let resp_rev = client.request(req_rev).await.expect("resp rev");
+        assert_eq!(resp_rev.status(), StatusCode::OK);
+
+        let req_list2 = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{addr}/api/v1/security/subscription-shield/threat-intel/dynamic-rules"))
+            .header(HEADER_OPERATOR_TOKEN, "tok-dyn-http")
+            .body(Full::new(Bytes::new()))
+            .expect("list2");
+        let resp_list2 = client.request(req_list2).await.expect("resp list2");
+        let bytes2 = resp_list2.into_body().collect().await.expect("b2").to_bytes();
+        let body2: Value = fdai_http_runtime::serde_json::from_slice(&bytes2).expect("j2");
+        assert_eq!(body2["rules"][0]["status"], "rejected");
     }
 }

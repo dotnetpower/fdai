@@ -46,6 +46,7 @@
     chokePoints: null,
     alerts: null,
     hotCausal: null,
+    dynamicRules: null,
     inFlight: new Map(),
     loaded: false,
     catalogExpanded: false,
@@ -357,9 +358,56 @@
         ${esc(tUi("구독 내 모든 Azure 리소스(VM · AKS · Storage · Key Vault · DB · VNet/NSG · MI/RBAC · AI)의 다중-홉 침투 경로와 시간축 능동 위협을 추론해 최소 차단점과 승인 기반 조치안을 안내합니다.", "Infers multi-hop attack paths and temporal active threats across all Azure resources (VM, AKS, Storage, Key Vault, DB, VNet/NSG, MI/RBAC, AI) to recommend minimal choke points and approval-gated actions."))}
       </p>
       ${hotCausalHtml}
+      ${renderDynamicThreatIntelHtml()}
       ${bodyHtml}
       ${catalogHtml}
     `;
+  }
+
+  function renderDynamicThreatIntelHtml() {
+    const raw = (st.dynamicRules && st.dynamicRules.data) || st.dynamicRules;
+    const measured = raw && raw.measurement_status === "measured";
+    if (!measured) {
+      return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="not-measured">
+        <div class="fdai-shield-row">
+          <strong>${esc(tShield("자율 위협 인텔리전스 · 닫힌 온톨로지 AST 동적 규칙", "Autonomous Threat-Intel · Closed Ontology AST Dynamic Rules"))}</strong>
+          <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
+        </div>
+        <p class="fdai-shield-sub">
+          ${esc(tShield("위협 인텔리전스 수집·판테온 3자 토론 주기가 동기화되면 Shadow/Active 동적 AST 규칙과 72시간 Hot-CVE 가속 목록이 표시됩니다.", "Once threat-intelligence ingestion and 3-party Pantheon deliberation sync, Shadow/Active dynamic AST rules and 72h Hot-CVE accelerations appear here."))}
+        </p>
+      </div>`;
+    }
+    const rules = Array.isArray(raw.rules) ? raw.rules : [];
+    const hotCves = raw.active_hot_cves && typeof raw.active_hot_cves === "object"
+      ? Object.keys(raw.active_hot_cves)
+      : [];
+    const activeCount = rules.filter((r) => String(r.status || "").toLowerCase() === "active").length;
+    const shadowCount = rules.filter((r) => String(r.status || "").toLowerCase() === "shadow").length;
+    const rowsHtml = rules.slice(0, 6).map((r) => {
+      const stKey = String(r.status || "shadow").toLowerCase();
+      const tone = stKey === "active" ? "tone-live" : stKey === "auto_demoted" || stKey === "rejected" ? "tone-sec" : "tone-human";
+      const label = stKey === "active"
+        ? tShield("Active (Var 승인)", "Active (Var Approved)")
+        : stKey === "auto_demoted"
+          ? tShield("오탐 자동 강등", "Auto-Demoted")
+          : stKey === "rejected"
+            ? tShield("긴급 중지 (Revoked)", "Revoked")
+            : tShield("Shadow 관찰", "Shadow Observe");
+      const title = tUi(r.title_ko || r.title_en || r.pattern_id, r.title_en || r.pattern_id);
+      const rung3 = (r.deliberation && r.deliberation.pearl_rung3_action) || "";
+      return `<div class="fdai-shield-row">
+        <span><code>${esc(r.pattern_id)}</code> · ${esc(title)}${rung3 ? ` · <em>${esc(rung3)}</em>` : ""}</span>
+        <span class="cs-badge ${tone}"><span class="cs-dot"></span>${esc(label)}</span>
+      </div>`;
+    }).join("");
+    return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="measured">
+      <div class="fdai-shield-row">
+        <strong>${esc(tShield("자율 위협 인텔리전스 · 동적 온톨로지 AST 규칙", "Autonomous Threat-Intel · Dynamic Ontology AST Rules"))}</strong>
+        <span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tShield(`Active ${activeCount} · Shadow ${shadowCount} · 72h Hot-CVE ${hotCves.length}`, `Active ${activeCount} · Shadow ${shadowCount} · 72h Hot-CVE ${hotCves.length}`))}</span>
+      </div>
+      ${rowsHtml || `<p class="fdai-shield-sub">${esc(tShield("현재 등록된 신규 동적 규칙이 없습니다 (기존 INV-01..15로 커버됨).", "No newly synthesized dynamic rules registered (covered by INV-01..15)."))}</p>`}
+    </div>`;
   }
 
   function mountIntoVisiblePanels() {
@@ -381,18 +429,20 @@
   }
 
   async function refreshAll() {
-    const [cat, ov, cp, al, hc] = await Promise.all([
+    const [cat, ov, cp, al, hc, dr] = await Promise.all([
       st.catalog ? Promise.resolve(st.catalog) : fetchJson("/api/v4/subscription-shield/catalog", "cat"),
       fetchJson("/api/v4/subscription-shield/overview", "ov"),
       fetchJson("/api/v4/subscription-shield/choke-points", "cp"),
       fetchJson("/api/v4/subscription-shield/inbox-alerts", "al"),
       fetchJson("/api/v4/subscription-shield/hot-causal", "hc"),
+      fetchJson("/api/v4/subscription-shield/threat-intel/dynamic-rules", "ti"),
     ]);
     if (cat) st.catalog = cat;
     if (ov) st.overview = ov;
     if (cp) st.chokePoints = cp;
     if (al) st.alerts = al;
     if (hc) st.hotCausal = hc;
+    if (dr) st.dynamicRules = dr;
     st.loaded = true;
     mountIntoVisiblePanels();
   }
