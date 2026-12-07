@@ -1292,6 +1292,16 @@ pub(super) fn build_epistemic_and_verification_payload(
         push_slot_id(&mut allowed, slot1_cap, &inc.target_resource);
         push_slot_id(&mut allowed, slot1_cap, &short_resource_id(&inc.target_resource));
     }
+    // DOC-09: Register retrieved uploaded/catalog governance document IDs & doc nodes in V-CLAIM Slot 1
+    for kd in ev.rag_documents.iter().take(24) {
+        push_slot_id(&mut allowed, slot1_cap, &kd.doc_id);
+        if !kd.doc_id.trim().is_empty() {
+            push_slot_id(&mut allowed, slot1_cap, &format!("doc:{}", kd.doc_id.trim()));
+        }
+        if !kd.title.trim().is_empty() {
+            push_slot_id(&mut allowed, slot1_cap, &kd.title);
+        }
+    }
     for u in &ev.rbac_identity.user_principals {
         push_slot_id(&mut allowed, slot1_cap, &u.principal_id);
         let short_pid: String = u.principal_id.chars().take(8).collect();

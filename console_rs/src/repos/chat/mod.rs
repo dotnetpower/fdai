@@ -49,5 +49,11 @@ mod part6_db_lineage_value;
 #[allow(unused_imports)]
 pub use part6_db_lineage_value::{build_db_lineage_value, short_id_label, short_hash_prefix};
 
+/// Synchronously clear the in-memory chat ontology/RAG snapshot cache (`DOC-06`).
+pub async fn invalidate_chat_snapshot_cache() {
+    let mut guard = part1_cachedchatsnapshot::chat_snapshot_cache().write().await;
+    *guard = None;
+}
+
 #[cfg(test)]
 mod scope_tests;

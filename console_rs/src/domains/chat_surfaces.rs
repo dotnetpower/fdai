@@ -338,7 +338,7 @@ pub(super) async fn build_constitutional_control_plane_bundle(
     let rule_verdict_count = tools.tool_cards.len();
     let v_passed = matches!(
         v_status,
-        "v_claim_passed" | "v_claim_retried_passed" | "verified"
+        "v_claim_passed" | "v_claim_retried_passed" | "v_claim_soft_annotated" | "verified"
     );
     let mut epistemic_ledger = build_epistemic_claim_ledger(
         observed_count,

@@ -1522,6 +1522,44 @@ pub fn distill_document_to_causal_ontology(
         }
     }
 
+    // 3b) DOC-08: Merge prose & Markdown table causal extractions before DAG validation
+    let (_prose_ents, prose_edges) =
+        extract_prose_and_table_causal_links(doc_id, version, markdown);
+    for pe in prose_edges {
+        let from_raw = pe.get("from").and_then(Value::as_str).unwrap_or("");
+        let to_raw = pe.get("to").and_then(Value::as_str).unwrap_or("");
+        let rel = pe.get("relation").and_then(Value::as_str).unwrap_or("depends_on");
+        let loc = pe.get("evidence_loc").and_then(Value::as_str).unwrap_or("prose/table");
+        let quote = pe.get("quote").and_then(Value::as_str).unwrap_or("");
+        let from_id = register_entity(&mut entities, from_raw, loc, &mut ontology_refs, &mut rule_refs);
+        let to_id = register_entity(&mut entities, to_raw, loc, &mut ontology_refs, &mut rule_refs);
+        if !from_id.is_empty()
+            && !to_id.is_empty()
+            && from_id != to_id
+            && edges.len() < MAX_DISTILLED_EDGES
+            && seen_edges.insert((from_id.clone(), to_id.clone(), rel.to_string()))
+        {
+            let wt = match rel {
+                "causes" => 0.72,
+                "mitigates" => -0.65,
+                _ => 0.62,
+            };
+            edges.push(json!({
+                "from": from_id,
+                "to": to_id,
+                "relation": rel,
+                "weight": wt,
+                "unless_inhibitors": [],
+                "confidence": 0.64,
+                "evidence_quote": utf8_truncate(quote, 220),
+                "evidence_loc": loc,
+                "source_doc_id": doc_id,
+                "source_version": version,
+                "source_sha256": content_sha256
+            }));
+        }
+    }
+
     // 4) Validate DAG acyclicity via `fdai_domain_core::causal_ontology::CausalGraph`
     let mut graph = fdai_domain_core::causal_ontology::CausalGraph::default();
     let mut accepted_edges = Vec::new();

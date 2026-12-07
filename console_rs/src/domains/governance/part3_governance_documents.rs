@@ -347,6 +347,37 @@ pub(super) async fn api_governance_documents_revert(
     }
 }
 
+pub(super) async fn api_governance_documents_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(doc_id): AxumPath<String>,
+) -> Response {
+    let ep = "/api/v4/governance/documents/{doc_id}";
+    let actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    let idem = mutation_idempotency_key(&headers, &format!("gov-doc-delete-{doc_id}"));
+    match gov_repo::delete_operational_document(&state.db, &doc_id, &actor, &idem).await {
+        Ok(val) => json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "source": "postgres-direct",
+                "domain": "governance",
+                "endpoint": ep,
+                "measurement_state": "measured",
+                "execution_authority": false,
+                "persisted": true,
+                "data": val
+            }),
+        ),
+        Err((code, err)) => json_no_store_status(
+            StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            json!({ "domain": "governance", "endpoint": ep, "persisted": false, "error": err }),
+        ),
+    }
+}
+
 pub(super) async fn api_governance_documents_distill(
     State(state): State<AppState>,
     headers: HeaderMap,

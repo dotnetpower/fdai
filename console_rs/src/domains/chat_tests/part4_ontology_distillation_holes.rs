@@ -88,3 +88,138 @@ pub(super) fn compound_iam_and_absent_azure_resource_preserves_absence_proof_rec
     append_stale_snapshot_banner_if_needed(&mut t0_body, "2020-01-01T00:00:00Z", "", false);
     assert_eq!(t0_body.len(), len_after_first, "banner append must be idempotent");
 }
+
+#[tokio::test]
+pub(super) async fn constitutional_bundle_accepts_soft_annotated_vclaim_status_as_verified() {
+    let state = offline_test_state();
+    let req = parse_stream_request(&json!({ "prompt": "현재 VNet과 서브넷 연결 상태 알려줘" }));
+    let mut ev = ChatDbEvidence::default();
+    ev.resources_total = 12;
+    let tools = AutonomousToolBundle::default();
+    let bundle = build_constitutional_control_plane_bundle(
+        &state.db,
+        &req,
+        "현재 VNet과 서브넷 연결 상태를 확인했습니다.",
+        Some(&ev),
+        &tools,
+        "v_claim_soft_annotated",
+        false,
+    )
+    .await;
+    assert_eq!(
+        bundle["hot_monitor"]["binding"]["misrepresentation_blocked"], false,
+        "v_claim_soft_annotated must not trigger misrepresentation_blocked in HOT binding"
+    );
+    assert_ne!(
+        bundle["epistemic_ledger"]["rubric_decision"], "abstain",
+        "v_claim_soft_annotated must preserve non-abstain rubric decision"
+    );
+}
+
+#[test]
+pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot1_contracts() {
+    use crate::db::validate_document_ontology_dml_sql;
+    use crate::repos::governance::{
+        build_document_projection_sql_batch, build_document_purge_sql_batch,
+        compute_deterministic_384_embedding, extract_prose_and_table_causal_links,
+    };
+
+    // 1) Deterministic 384D pgvector literal
+    let emb = compute_deterministic_384_embedding("AKS cluster failover SOP for pg-orders");
+    assert!(emb.starts_with('[') && emb.ends_with(']'));
+    assert_eq!(emb.split(',').count(), 384);
+    assert_eq!(
+        emb,
+        compute_deterministic_384_embedding("AKS cluster failover SOP for pg-orders")
+    );
+
+    // 2) Prose & Markdown table causal distillation (DOC-08)
+    let md = "# 장애 대응 런북\n\nAKS 노드풀 장애 시 PostgreSQL 커넥션 풀이 고갈됩니다.\n\n| 리소스 | 영향 | 완화 |\n| --- | --- | --- |\n| aks-prod-01 | pg-orders | circuit-breaker-v2 |\n";
+    let (prose_ents, prose_edges) = extract_prose_and_table_causal_links("udoc-runbook-01", 1, md);
+    assert!(!prose_ents.is_empty(), "must distill prose/table entities");
+    assert!(
+        prose_edges.len() >= 2,
+        "must distill prose causal + table depends_on/mitigates edges: {:?}",
+        prose_edges
+    );
+
+    // 3) Active projection SQL batch & strict DML validator (DOC-01, DOC-04)
+    let doc_v2 = json!({
+        "doc_id": "udoc-runbook-01",
+        "title": "AKS 장애 대응 SOP",
+        "collection": "sre-runbooks",
+        "active": true,
+        "current_version": 2,
+        "original_filename": "aks-sop.md",
+        "versions": [{
+            "version": 2,
+            "content_sha256": "deadbeef",
+            "chunks": [{"section": "개요", "text": "aks-prod-01 장애 시 pg-orders 연결을 점검한다."}],
+            "distillation": { "entities": prose_ents, "causal_edges": prose_edges }
+        }]
+    });
+    let stmts = build_document_projection_sql_batch(
+        &doc_v2,
+        &[String::from("scope-abc/resource-group/rg-prod/aks-prod-01")],
+        "2026-12-07T04:00:00Z",
+    );
+    assert!(stmts.iter().any(|s| s.starts_with("DELETE FROM knowledge_chunk")));
+    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_resource")));
+    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO knowledge_chunk")));
+    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_link")));
+    assert!(stmts.iter().any(|s| s.starts_with("UPDATE ontology_topology_bitemporal")));
+    for s in &stmts {
+        assert!(validate_document_ontology_dml_sql(s).is_ok(), "SQL must pass DML guard: {s}");
+    }
+    assert!(validate_document_ontology_dml_sql("DROP TABLE ontology_resource").is_err());
+
+    // 4) Deactivated / deleted document emits full purge batch (DOC-03, DOC-04)
+    let mut doc_inactive = doc_v2.clone();
+    doc_inactive["active"] = json!(false);
+    let purge_from_toggle = build_document_projection_sql_batch(&doc_inactive, &[], "2026-12-07T04:05:00Z");
+    let purge_direct = build_document_purge_sql_batch("udoc-runbook-01", "2026-12-07T04:05:00Z");
+    assert_eq!(purge_from_toggle, purge_direct);
+    assert_eq!(purge_direct.len(), 4);
+    assert!(purge_direct.iter().any(|s| s.starts_with("DELETE FROM ontology_resource")));
+
+    // 4b) Fallback chunk generation when chunks array is empty but markdown is non-empty (CRIT-A)
+    let doc_md_only = json!({
+        "doc_id": "udoc-md-fallback",
+        "title": "Markdown Only SOP",
+        "collection": "sre-runbooks",
+        "active": true,
+        "current_version": 1,
+        "versions": [{
+            "version": 1,
+            "content_sha256": "cafebabe",
+            "markdown": "# 긴급 조치\npg-orders 장애 시 읽기 전용 복제본으로 페일오버한다.",
+            "chunks": [],
+            "distillation": { "entities": [], "causal_edges": [] }
+        }]
+    });
+    let fallback_stmts = build_document_projection_sql_batch(&doc_md_only, &[], "2026-12-07T04:06:00Z");
+    assert!(
+        fallback_stmts.iter().any(|s| s.starts_with("INSERT INTO knowledge_chunk")),
+        "markdown-only document must still project a fallback knowledge_chunk"
+    );
+
+    // 5) V-CLAIM Slot 1 registers uploaded document IDs (`udoc-*`) so citations pass V1 (DOC-09)
+    let req = parse_stream_request(&json!({ "prompt": "AKS 장애 대응 SOP 내용 알려줘" }));
+    let mut ev = ChatDbEvidence::default();
+    ev.resources_total = 10;
+    ev.rag_documents.push(crate::repos::chat::ChatKnowledgeDocRow {
+        source_table: String::from("knowledge_chunk"),
+        doc_id: String::from("udoc-runbook-01"),
+        title: String::from("AKS 장애 대응 SOP"),
+        section: String::from("개요"),
+        excerpt: String::from("aks-prod-01 장애 시 pg-orders 점검"),
+        updated_at: String::from("2026-12-07T04:00:00Z"),
+        score: 100,
+    });
+    let (_ctx, _v_ctx, v_in, _fc) =
+        build_epistemic_and_verification_payload(&req, &ev, None, None, &[], None);
+    assert!(v_in
+        .allowed_identifiers
+        .iter()
+        .any(|id| id.eq_ignore_ascii_case("udoc-runbook-01")));
+}

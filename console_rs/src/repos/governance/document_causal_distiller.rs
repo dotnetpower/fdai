@@ -587,10 +587,12 @@ pub(super) async fn save_operational_document_with_upload_meta(
     });
     docs.insert(doc_id.clone(), record.clone());
     persist_operational_documents_map(db, &docs, actor, action_kind, idempotency_key).await?;
+    let projection_sync = sync_document_projection_atomic(db, &record).await;
     Ok(json!({
         "persisted": true,
         "execution_authority": false,
         "masked_secret_count": masked_cnt,
+        "projection_sync": projection_sync,
         "document": format_user_doc_for_console(&record)
     }))
 }
@@ -636,10 +638,12 @@ pub async fn toggle_operational_document_active(
         idempotency_key,
     )
     .await?;
+    let projection_sync = sync_document_projection_atomic(db, &doc).await;
     Ok(json!({
         "persisted": true,
         "active": active,
         "execution_authority": false,
+        "projection_sync": projection_sync,
         "document": format_user_doc_for_console(&doc)
     }))
 }
@@ -724,11 +728,13 @@ pub async fn revert_operational_document(
     }
     docs.insert(doc_id.to_string(), doc.clone());
     persist_operational_documents_map(db, &docs, actor, "governance.documents.revert", idempotency_key).await?;
+    let projection_sync = sync_document_projection_atomic(db, &doc).await;
     Ok(json!({
         "persisted": true,
         "reverted_to": target_version,
         "new_version": next_ver,
         "execution_authority": false,
+        "projection_sync": projection_sync,
         "document": format_user_doc_for_console(&doc)
     }))
 }
@@ -771,9 +777,11 @@ pub async fn distill_operational_document_now(
     }
     docs.insert(doc_id.to_string(), doc.clone());
     persist_operational_documents_map(db, &docs, actor, "governance.documents.distill", idempotency_key).await?;
+    let projection_sync = sync_document_projection_atomic(db, &doc).await;
     Ok(json!({
         "persisted": true,
         "execution_authority": false,
+        "projection_sync": projection_sync,
         "distillation": updated_distill,
         "document": format_user_doc_for_console(&doc)
     }))

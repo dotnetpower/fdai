@@ -739,6 +739,10 @@ pub fn router() -> Router<AppState> {
             ),
         )
         .route(
+            "/api/v4/governance/documents/{doc_id}",
+            axum::routing::delete(api_governance_documents_delete),
+        )
+        .route(
             "/api/v4/governance/trust-routing",
             get(api_governance_trust_routing),
         )

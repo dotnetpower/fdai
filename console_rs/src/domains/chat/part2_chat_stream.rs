@@ -797,7 +797,10 @@ pub(super) async fn api_chat_stream(
             .and_then(|v| v.get("epistemic_mode"))
             .and_then(Value::as_str)
             .unwrap_or(default_epistemic);
-        if matches!(final_v_status, "v_claim_passed" | "v_claim_retried_passed") {
+        if matches!(
+            final_v_status,
+            "v_claim_passed" | "v_claim_retried_passed" | "v_claim_soft_annotated"
+        ) {
             if let Some(ref net) = tool_bundle.network_report {
                 let learning = format!(
                     "VNet {}건(CIDR 겹침 {}쌍) · NSG SSH/RDP 인터넷 개방 {}건 · PE 실패 {}/연결끊김 {}/타구독 {}",

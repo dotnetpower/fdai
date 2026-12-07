@@ -366,6 +366,71 @@ impl DbHandle {
         }))
     }
 
+    /// Executes a strictly bounded loopback-only transactional DML batch scoped exclusively to
+    /// document ontology projection tables (`ontology_resource`, `ontology_link`,
+    /// `ontology_topology_bitemporal`, `knowledge_chunk`). Never allows DDL or remote DBs.
+    pub async fn execute_document_ontology_dml(&self, statements: &[String]) -> Result<(), String> {
+        if statements.is_empty() {
+            return Ok(());
+        }
+        if statements.len() > 256 {
+            return Err(String::from("document_ontology_dml_batch_too_large"));
+        }
+        for stmt in statements {
+            validate_document_ontology_dml_sql(stmt)?;
+        }
+        if !(self.allow_mutations || self.allow_settings_writes) {
+            return Err(String::from("db_writes_disabled"));
+        }
+        let Some(cfg) = self.cfg.as_ref() else {
+            return Err(String::from("db_unconfigured"));
+        };
+        if !is_loopback_host(&cfg.host) {
+            return Err(String::from("non_loopback_write_forbidden"));
+        }
+        let _permit = self
+            .sem
+            .acquire()
+            .await
+            .map_err(|_| String::from("db_semaphore_closed"))?;
+        let mut client = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::connect(cfg))
+            .await
+            .map_err(|_| String::from("pg_connect_timeout"))??;
+        client.simple_query("BEGIN").await?;
+        let tx_res: Result<(), String> = async {
+            client
+                .simple_query("SELECT set_config('fdai.ontology_writer_protocol', '2', true)")
+                .await?;
+            for stmt in statements {
+                if stmt.contains("ontology_topology_bitemporal") {
+                    client.simple_query("SAVEPOINT doc_bitemp").await?;
+                    if client.simple_query(stmt).await.is_err() {
+                        client
+                            .simple_query("ROLLBACK TO SAVEPOINT doc_bitemp")
+                            .await?;
+                    }
+                    client.simple_query("RELEASE SAVEPOINT doc_bitemp").await?;
+                } else {
+                    client.simple_query(stmt).await?;
+                }
+            }
+            Ok(())
+        }
+        .await;
+        match tx_res {
+            Ok(()) => {
+                client.simple_query("COMMIT").await?;
+                let _ = client.terminate().await;
+                Ok(())
+            }
+            Err(err) => {
+                let _ = client.simple_query("ROLLBACK").await;
+                let _ = client.terminate().await;
+                Err(err)
+            }
+        }
+    }
+
     /// Executes a strictly bounded loopback-only DML query scoped exclusively to
     /// `code_security_*` tables (never allows `DROP`/`TRUNCATE`/`ALTER` or remote DBs).
     pub async fn execute_code_security_dml(&self, sql: &str) -> Result<PgQueryResult, String> {
@@ -425,6 +490,40 @@ pub fn clamp_limit(raw: Option<usize>, default_lim: usize, max_lim: usize) -> us
 }
 
 #[must_use]
+/// Validate that a single SQL statement is strictly scoped to document ontology projection tables
+/// (`ontology_resource`, `ontology_link`, `ontology_topology_bitemporal`, `knowledge_chunk`) with zero DDL.
+pub fn validate_document_ontology_dml_sql(sql: &str) -> Result<(), String> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() || trimmed.len() > 262_144 {
+        return Err(String::from("invalid_document_dml_length"));
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    for forbidden in [
+        "DROP ", "TRUNCATE ", "ALTER ", "CREATE ", "GRANT ", "REVOKE ", "COPY ", "DO $$",
+        "PG_SLEEP", "INFORMATION_SCHEMA",
+    ] {
+        if upper.contains(forbidden) {
+            return Err(format!("forbidden_sql_keyword:{forbidden}"));
+        }
+    }
+    let allowed_prefix = [
+        "INSERT INTO ONTOLOGY_RESOURCE ",
+        "DELETE FROM ONTOLOGY_RESOURCE WHERE ",
+        "INSERT INTO ONTOLOGY_LINK ",
+        "DELETE FROM ONTOLOGY_LINK WHERE ",
+        "INSERT INTO ONTOLOGY_TOPOLOGY_BITEMPORAL ",
+        "UPDATE ONTOLOGY_TOPOLOGY_BITEMPORAL SET ",
+        "INSERT INTO KNOWLEDGE_CHUNK ",
+        "DELETE FROM KNOWLEDGE_CHUNK WHERE ",
+    ]
+    .iter()
+    .any(|p| upper.starts_with(p));
+    if !allowed_prefix {
+        return Err(String::from("disallowed_document_ontology_dml_target"));
+    }
+    Ok(())
+}
+
 pub fn quote_like_contains(raw: &str) -> String {
     let trimmed = raw.trim();
     let mut escaped = String::with_capacity(trimmed.len() + 2);

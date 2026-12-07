@@ -416,18 +416,18 @@ pub async fn query_chat_evidence_with_form(
                                    ORDER BY prio ASC, rtype ASC, rname ASC LIMIT 220";
     let counts_and_freshness_sql = "SELECT \
                          (SELECT count(*) FROM ontology_resource), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), \
                          (SELECT count(*) FROM ontology_resource WHERE object_type = 'Rule'), \
                          (SELECT count(*) FROM ontology_resource WHERE object_type = 'PolicyArtifact'), \
                          (SELECT count(*) FROM ontology_resource WHERE id ILIKE '%focus-cost-export%'), \
                          (SELECT count(DISTINCT object_type) FROM ontology_resource), \
                          (SELECT count(*) FROM ontology_resource WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id)), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND (COALESCE(properties->>'type', '') = 'resource-group' OR (split_part(id, '/', 2) = 'resource-group' AND split_part(id, '/', 4) = ''))), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND (COALESCE(properties->>'type', '') = 'resource-group' OR (split_part(id, '/', 2) = 'resource-group' AND split_part(id, '/', 4) = ''))), \
                          COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1), ''), \
                          COALESCE((SELECT source FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1), ''), \
-                         COALESCE((SELECT min(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource'), ''), \
-                         COALESCE((SELECT max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource'), ''), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND updated_at >= now() - interval '24 hours'), \
+                         COALESCE((SELECT min(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), ''), \
+                         COALESCE((SELECT max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), ''), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND updated_at >= now() - interval '24 hours'), \
                          (SELECT count(*) FROM audit_log WHERE created_at >= now() - interval '24 hours'), \
                          (SELECT count(*) FROM operational_state_transition WHERE recorded_at >= now() - interval '24 hours'), \
                          (SELECT count(*) FROM audit_log), \
@@ -435,7 +435,7 @@ pub async fn query_chat_evidence_with_form(
                          COALESCE((SELECT max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM audit_log), ''), \
                          (SELECT count(*) FROM conversation_outbound_delivery), \
                          (SELECT count(*) FROM llm_invocation), \
-                         (SELECT count(*) FROM knowledge_chunk), \
+                         (SELECT count(*) FROM knowledge_chunk WHERE COALESCE((metadata->>'active')::boolean, true) = true), \
                          (SELECT count(*) FROM document_version WHERE active = true), \
                          (SELECT count(*) FROM catalog_search_generation_document), \
                          (SELECT count(*) FROM ontology_resource WHERE object_type = 'FrameworkControl'), \
@@ -495,7 +495,7 @@ pub async fn query_chat_evidence_with_form(
                      LIMIT 80";
     let rag_terms = extract_bilingual_rag_terms(prompt);
     let (kc_where, dv_where, cd_where) = if rag_terms.is_empty() {
-        (String::new(), String::from("WHERE active = true"), String::new())
+        (String::from("WHERE COALESCE((metadata->>'active')::boolean, true) = true"), String::from("WHERE active = true"), String::new())
     } else {
         let kc_or: Vec<String> = rag_terms
             .iter()
@@ -522,7 +522,7 @@ pub async fn query_chat_evidence_with_form(
             })
             .collect();
         (
-            format!("WHERE {}", kc_or.join(" OR ")),
+            format!("WHERE COALESCE((metadata->>'active')::boolean, true) = true AND ({})", kc_or.join(" OR ")),
             format!("WHERE active = true AND ({})", dv_or.join(" OR ")),
             format!("WHERE {}", cd_or.join(" OR ")),
         )
