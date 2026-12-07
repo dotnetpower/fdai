@@ -22,6 +22,8 @@ pub(super) fn evaluate_temporal_signals(
 ) {
     let mut config_tamper_signals: Vec<&SecurityActivitySignal> = Vec::new();
     let mut exfil_or_abuse_signals: Vec<&SecurityActivitySignal> = Vec::new();
+    let mut ai_provision_signals: Vec<&SecurityActivitySignal> = Vec::new();
+    let mut ai_usage_spike_signals: Vec<&SecurityActivitySignal> = Vec::new();
 
     for sig in &snapshot.activity_signals {
         let target_name = nodes_by_id
@@ -146,7 +148,205 @@ pub(super) fn evaluate_temporal_signals(
             | ActivitySignalKind::DiskImageOrGalleryExported => {
                 exfil_or_abuse_signals.push(sig);
             }
+            ActivitySignalKind::UnapprovedAiResourceCreated
+            | ActivitySignalKind::UnauthorizedModelDeploymentBurst => {
+                ai_provision_signals.push(sig);
+            }
+            ActivitySignalKind::AiEndpointUsageSpike => {
+                ai_usage_spike_signals.push(sig);
+            }
+            ActivitySignalKind::HighCostResourceProvisioned
+            | ActivitySignalKind::DataPlaneConsumptionSurge
+            | ActivitySignalKind::RareRegionDeployment
+            | ActivitySignalKind::StealthPersistenceMutated
+            | ActivitySignalKind::PolicyExemptionOrBypassRegistered
+            | ActivitySignalKind::QuotaIncreaseRequested
+            | ActivitySignalKind::GuardrailOrResourceDeleted
+            | ActivitySignalKind::AutonomousAgentRecursionBurst => {
+                // Evaluated deterministically via generalized Zero-Day invariants INV-07..INV-11
+                // and bridged directly into SecurityAlertNotification with State-Delta Escalation Cooldown.
+            }
         }
+    }
+
+    // AP-15: Shadow-AI Provisioning (unapproved AOAI / multi-LLM deployment) + Excessive LLM Request/Token Burst
+    // Separates Malicious Agent Abuse (Critical) vs Malfunctioning Runaway Agent Loop (High) with confounder control.
+    const AI_DEPLOY_BURST_THRESHOLD: usize = 3;
+    const AI_DEPLOY_BURST_WINDOW_MS: i64 = 600_000;
+    let mut matched_spike_ids: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    let mut emitted_ap15_keys: std::collections::BTreeSet<(String, String)> = std::collections::BTreeSet::new();
+
+    for prov in &ai_provision_signals {
+        let burst_count = ai_provision_signals
+            .iter()
+            .filter(|other| {
+                other.actor_id == prov.actor_id
+                    && (other.event_time_ms - prov.event_time_ms).abs() <= AI_DEPLOY_BURST_WINDOW_MS
+            })
+            .count();
+        let multi_model_burst = burst_count >= AI_DEPLOY_BURST_THRESHOLD
+            || prov.kind == ActivitySignalKind::UnauthorizedModelDeploymentBurst;
+
+        let correlated_spike = ai_usage_spike_signals.iter().find(|sp| {
+            let delta = (sp.event_time_ms - prov.event_time_ms).abs();
+            delta <= snapshot.correlation_window_ms
+                && (sp.actor_id == prov.actor_id || sp.target_node_id == prov.target_node_id)
+        });
+
+        let target_node = nodes_by_id.get(prov.target_node_id.as_str()).copied();
+        let target_name = target_node.map_or(prov.target_node_id.as_str(), |n| n.name.as_str());
+        let target_rg = target_node.map_or("", |n| n.resource_group.as_str());
+        let exposed_or_local_auth = target_node.is_some_and(|n| {
+            n.is_internet_exposed || n.public_network_access_enabled || n.local_auth_enabled
+        });
+        let rbac_companion = config_tamper_signals.iter().any(|t| {
+            t.actor_id == prov.actor_id
+                && (t.event_time_ms - prov.event_time_ms).abs() <= snapshot.correlation_window_ms
+        });
+        let extreme_usage = correlated_spike.is_some_and(|sp| sp.anomaly_score_x100 >= 400);
+
+        // Confounder suppression applies ONLY inside an active change window with zero exposure,
+        // zero multi-model burst, zero RBAC tampering, and zero extreme token/request spike.
+        if !target_rg.is_empty()
+            && is_in_change_window(snapshot, target_rg)
+            && !exposed_or_local_auth
+            && !multi_model_burst
+            && !rbac_companion
+            && !extreme_usage
+            && correlated_spike.is_none()
+        {
+            continue;
+        }
+
+        if let Some(spike) = correlated_spike {
+            matched_spike_ids.insert(spike.signal_id.as_str());
+            let key = (prov.actor_id.clone(), prov.target_node_id.clone());
+            if !emitted_ap15_keys.insert(key) {
+                continue;
+            }
+            let is_malicious = exposed_or_local_auth || rbac_companion || multi_model_burst || extreme_usage;
+            let severity = if is_malicious {
+                AttackPathSeverity::Critical
+            } else {
+                AttackPathSeverity::High
+            };
+            let pattern_label_en = if is_malicious {
+                "MALICIOUS SHADOW-AI / AGENT ABUSE"
+            } else {
+                "RUNAWAY / MALFUNCTIONING AGENT LOOP"
+            };
+            let pattern_label_ko = if is_malicious {
+                "[악의적 Shadow-AI · 비정상 Agent 남용]"
+            } else {
+                "[오작동 Agent 루프 · 과도한 LLM 호출]"
+            };
+            out.push(build_finding(
+                snapshot,
+                FindingSpec {
+                    signature_id: "AP-15",
+                    severity,
+                    confidence_bps: if is_malicious { 9800 } else { 9100 },
+                    is_active_attack_chain: true,
+                    is_canary_tripwire: false,
+                    hop_node_ids: vec![
+                        prov.actor_id.clone(),
+                        prov.target_node_id.clone(),
+                        spike.target_node_id.clone(),
+                    ],
+                    hop_relations: vec![SecurityRelation::ModifiedBy, SecurityRelation::CanRouteTo],
+                    mitre_techniques: &["AML.T0048", "T1496", "T1078"],
+                    blast_radius_score: if is_malicious { 96 } else { 84 },
+                    choke_point_node_id: prov.target_node_id.clone(),
+                    recommended_action_type: default_action_for_signature("AP-15", None),
+                    summary_en: format!(
+                        "{pattern_label_en}: Unapproved AOAI/LLM provisioning (`{}` · {burst_count} deploy signal(s)) by `{}` on `{}` correlated within {}ms with excessive LLM usage spike (z={:.2}, `{}`).",
+                        prov.detail,
+                        prov.actor_id,
+                        target_name,
+                        (spike.event_time_ms - prov.event_time_ms).abs(),
+                        f64::from(spike.anomaly_score_x100) / 100.0,
+                        spike.detail,
+                    ),
+                    summary_ko: format!(
+                        "{pattern_label_ko} `{}`가 `{}`에 미승인 AOAI/다수 LLM 모델(`{}`, {burst_count}건)을 생성한 직후 {}ms 이내에 과도한 LLM 요청/토큰 폭주(z={:.2}, `{}`)가 연쇄 탐지되었습니다. 에이전트 주체 격리 및 모델 배포 차단을 검토하세요.",
+                        prov.actor_id,
+                        target_name,
+                        prov.detail,
+                        (spike.event_time_ms - prov.event_time_ms).abs(),
+                        f64::from(spike.anomaly_score_x100) / 100.0,
+                        spike.detail,
+                    ),
+                },
+            ));
+        } else if multi_model_burst || exposed_or_local_auth {
+            let key = (prov.actor_id.clone(), prov.target_node_id.clone());
+            if !emitted_ap15_keys.insert(key) {
+                continue;
+            }
+            out.push(build_finding(
+                snapshot,
+                FindingSpec {
+                    signature_id: "AP-15",
+                    severity: AttackPathSeverity::High,
+                    confidence_bps: 9000,
+                    is_active_attack_chain: true,
+                    is_canary_tripwire: false,
+                    hop_node_ids: vec![prov.actor_id.clone(), prov.target_node_id.clone()],
+                    hop_relations: vec![SecurityRelation::ModifiedBy],
+                    mitre_techniques: &["AML.T0048", "T1496"],
+                    blast_radius_score: 86,
+                    choke_point_node_id: prov.target_node_id.clone(),
+                    recommended_action_type: default_action_for_signature("AP-15", None),
+                    summary_en: format!(
+                        "UNAPPROVED SHADOW-AI PROVISIONING: `{}` created unapproved AOAI/LLM deployment burst ({burst_count} signals) on `{}` ({}).",
+                        prov.actor_id, target_name, prov.detail,
+                    ),
+                    summary_ko: format!(
+                        "[미승인 Shadow-AI 프로비저닝] `{}`가 `{}`에 미승인 AOAI/다수 LLM 모델 배포({burst_count}건, `{}`)를 생성했습니다. 승인 여부 확인 및 접근 통제를 점검하세요.",
+                        prov.actor_id, target_name, prov.detail,
+                    ),
+                },
+            ));
+        }
+    }
+
+    for spike in &ai_usage_spike_signals {
+        if matched_spike_ids.contains(spike.signal_id.as_str()) || spike.anomaly_score_x100 < 350 {
+            continue;
+        }
+        let target_name = nodes_by_id
+            .get(spike.target_node_id.as_str())
+            .map_or(spike.target_node_id.as_str(), |n| n.name.as_str());
+        out.push(build_finding(
+            snapshot,
+            FindingSpec {
+                signature_id: "AP-15",
+                severity: AttackPathSeverity::High,
+                confidence_bps: 8800,
+                is_active_attack_chain: true,
+                is_canary_tripwire: false,
+                hop_node_ids: vec![spike.actor_id.clone(), spike.target_node_id.clone()],
+                hop_relations: vec![SecurityRelation::CanRouteTo],
+                mitre_techniques: &["AML.T0029", "T1496"],
+                blast_radius_score: 82,
+                choke_point_node_id: spike.target_node_id.clone(),
+                recommended_action_type: default_action_for_signature("AP-15", None),
+                summary_en: format!(
+                    "EXCESSIVE LLM REQUEST/TOKEN BURST: `{}` drove z={:.2} usage spike on `{}` ({}).",
+                    spike.actor_id,
+                    f64::from(spike.anomaly_score_x100) / 100.0,
+                    target_name,
+                    spike.detail,
+                ),
+                summary_ko: format!(
+                    "[과도한 LLM 요청·토큰 폭주] `{}`가 `{}`에서 기준선 대비 z={:.2} 수준의 요청/토큰 폭주(`{}`)를 유발했습니다. 오작동 에이전트 루프 또는 악의적 남용 여부를 점검하세요.",
+                    spike.actor_id,
+                    target_name,
+                    f64::from(spike.anomaly_score_x100) / 100.0,
+                    spike.detail,
+                ),
+            },
+        ));
     }
 
     // Correlate config-tampering + exfiltration/abuse within correlation_window_ms -> AP-12 Active Attack Chain
@@ -284,14 +484,116 @@ pub(super) fn compute_choke_points(
     recs
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlertStateDeltaDecision {
+    pub suppressed_by_cooldown: bool,
+    pub suppressed_by_exemption: bool,
+    pub held_by_change_window: bool,
+    pub should_deliver_now: bool,
+    pub escalated_state_delta: bool,
+}
+
+/// Fail-Closed State-Delta + Escalation Cooldown gate shared by `AP-01..15` and `INV-01..11`.
+///
+/// Resolves rapid 5s ARG polling alert storms without delaying genuine emergencies:
+/// - Canary tripwires ALWAYS deliver immediately (`0s` latency).
+/// - Active attack chains & `INV-07..11` bypass exemptions and change windows (Fail-Closed).
+/// - When `active_incident_coalesce_seconds > 0` and an identical state was already delivered within
+///   the coalesce window, repeats are coalesced UNLESS severity escalated, blast radius jumped
+///   by >= 10, or a new actor spread into the incident (0s immediate re-delivery).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn alert_state_delta_gate(
+    snapshot: &SubscriptionSecuritySnapshot,
+    signature_id: &str,
+    dedup_key: &str,
+    target_node_id: &str,
+    target_rg: &str,
+    actor_id: &str,
+    severity: AttackPathSeverity,
+    blast_radius_score: u16,
+    is_active_attack_chain: bool,
+    is_canary_tripwire: bool,
+) -> AlertStateDeltaDecision {
+    let cooldown_ms = i64::try_from(snapshot.alert_cooldown_seconds)
+        .unwrap_or(3600)
+        .saturating_mul(1000);
+    let fail_closed_invariant = matches!(
+        signature_id,
+        "INV-07" | "INV-08" | "INV-09" | "INV-10" | "INV-11"
+    );
+    let bypass_exemption_and_cw =
+        is_canary_tripwire || is_active_attack_chain || fail_closed_invariant;
+
+    let suppressed_by_exemption = !bypass_exemption_and_cw
+        && is_active_exemption(
+            &snapshot.exemptions,
+            signature_id,
+            target_node_id,
+            snapshot.observed_at_ms,
+        );
+
+    let held_by_change_window = !bypass_exemption_and_cw
+        && !target_rg.is_empty()
+        && is_in_change_window(snapshot, target_rg);
+
+    let (suppressed_by_cooldown, escalated_state_delta) = if is_canary_tripwire {
+        (false, true)
+    } else if is_active_attack_chain || fail_closed_invariant {
+        let coalesce_ms = i64::try_from(snapshot.active_incident_coalesce_seconds)
+            .unwrap_or(0)
+            .saturating_mul(1000);
+        if coalesce_ms == 0 {
+            (false, true)
+        } else if let Some(prev) = snapshot.active_incident_states.get(dedup_key) {
+            let within_window = snapshot
+                .observed_at_ms
+                .saturating_sub(prev.last_emitted_at_ms)
+                < coalesce_ms;
+            let severity_escalated = severity < prev.last_severity;
+            let blast_escalated =
+                blast_radius_score >= prev.last_blast_radius.saturating_add(10);
+            let actor_norm = actor_id.trim();
+            let new_actor_spread = !actor_norm.is_empty()
+                && !prev
+                    .known_actors
+                    .iter()
+                    .any(|a| a.eq_ignore_ascii_case(actor_norm));
+            let escalated = severity_escalated || blast_escalated || new_actor_spread;
+            if within_window && !escalated {
+                (true, false)
+            } else {
+                (false, escalated)
+            }
+        } else {
+            (false, true)
+        }
+    } else {
+        let suppressed = snapshot
+            .recent_alert_timestamps_ms
+            .get(dedup_key)
+            .is_some_and(|last_ts| {
+                snapshot.observed_at_ms.saturating_sub(*last_ts) < cooldown_ms
+            });
+        (suppressed, !suppressed)
+    };
+
+    let should_deliver_now =
+        !suppressed_by_exemption && !suppressed_by_cooldown && !held_by_change_window;
+    AlertStateDeltaDecision {
+        suppressed_by_cooldown,
+        suppressed_by_exemption,
+        held_by_change_window,
+        should_deliver_now,
+        escalated_state_delta,
+    }
+}
+
 pub(super) fn build_notifications(
     snapshot: &SubscriptionSecuritySnapshot,
     findings: &[AttackPathFinding],
     nodes_by_id: &BTreeMap<&str, &SecurityNode>,
 ) -> Vec<SecurityAlertNotification> {
-    let cooldown_ms = i64::try_from(snapshot.alert_cooldown_seconds)
-        .unwrap_or(3600)
-        .saturating_mul(1000);
     let mut alerts = Vec::with_capacity(findings.len());
 
     for f in findings {
@@ -301,30 +603,25 @@ pub(super) fn build_notifications(
             &f.choke_point_node_id,
             &f.target_crown_jewel_id,
         );
-        let bypass_suppression = f.is_canary_tripwire || f.is_active_attack_chain;
-
-        let suppressed_by_exemption = !bypass_suppression
-            && is_active_exemption(
-                &snapshot.exemptions,
-                &f.signature_id,
-                &f.target_crown_jewel_id,
-                snapshot.observed_at_ms,
-            );
-
-        let suppressed_by_cooldown = !bypass_suppression
-            && snapshot
-                .recent_alert_timestamps_ms
-                .get(&dedup_key)
-                .is_some_and(|last_ts| snapshot.observed_at_ms.saturating_sub(*last_ts) < cooldown_ms);
-
         let target_rg = nodes_by_id
             .get(f.target_crown_jewel_id.as_str())
             .map_or("", |n| n.resource_group.as_str());
-        let held_by_change_window =
-            !bypass_suppression && !target_rg.is_empty() && is_in_change_window(snapshot, target_rg);
-
-        let should_deliver_now =
-            !suppressed_by_exemption && !suppressed_by_cooldown && !held_by_change_window;
+        let gate = alert_state_delta_gate(
+            snapshot,
+            &f.signature_id,
+            &dedup_key,
+            &f.target_crown_jewel_id,
+            target_rg,
+            &f.entry_node_id,
+            f.severity,
+            f.blast_radius_score,
+            f.is_active_attack_chain,
+            f.is_canary_tripwire,
+        );
+        let suppressed_by_exemption = gate.suppressed_by_exemption;
+        let suppressed_by_cooldown = gate.suppressed_by_cooldown;
+        let held_by_change_window = gate.held_by_change_window;
+        let should_deliver_now = gate.should_deliver_now;
 
         let (route_name, trust_tier) = match f.severity {
             AttackPathSeverity::Critical | AttackPathSeverity::High => {

@@ -52,6 +52,8 @@ pub use models_and_ledger::{HEADER_OPERATOR_TOKEN, MAX_SHIELD_BODY_BYTES, MAX_TR
 #[allow(unused_imports)]
 use models_and_ledger::{EMBEDDED_ATTACK_PATH_CATALOG_JSON, EMBEDDED_GOVERNANCE_SECURITY_RULES_JSON, EmbeddedSecurityRulePolicy, embedded_security_rule_policies, find_embedded_security_rule_policy, is_safe_governance_token, StoredHotCausalContext, ShieldLedger, default_skew_ms, default_max_lag, default_observer_window, default_poll_interval, default_true, is_valid_var_approval_id, is_wildcard_target, is_valid_subscription_id, json_no_store, classify_node_kind, prop_bool, prop_str, prop_f64, route_channels, evaluate_and_record, handle_catalog, handle_evaluate, handle_project_azure, handle_get_assessment, handle_summary, handle_collect_live, AutonomousCycleHttpRequest, handle_hot_causal_autonomous_cycle, AdversarialEvalHttpRequest, handle_hot_causal_adversarial_eval, McpAuditRequest, TaintCheckRequest, handle_eventgrid_delta, handle_mcp_audit};
 mod handlers_core;
+mod invariant_alert_bridge;
+mod uami_pool_routes;
 #[allow(unused_imports)]
 pub use handlers_core::{build_subscription_shield_routes};
 #[allow(unused_imports)]

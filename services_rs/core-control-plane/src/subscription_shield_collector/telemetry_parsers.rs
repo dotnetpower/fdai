@@ -325,6 +325,37 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             Some((ActivitySignalKind::UnsignedImageDeployed, 420_u32))
         } else if detail_low.contains("prompt injection") || detail_low.contains("bypass approval") {
             Some((ActivitySignalKind::SuspiciousPromptInjectionAttempt, 390_u32))
+        } else if op.contains("cognitiveservices/accounts/deployments/write") {
+            Some((ActivitySignalKind::UnauthorizedModelDeploymentBurst, 440_u32))
+        } else if op.contains("cognitiveservices/accounts/write") {
+            Some((ActivitySignalKind::UnapprovedAiResourceCreated, 410_u32))
+        } else if detail_low.contains("token_spend_spike")
+            || detail_low.contains("processedprompttokens")
+            || (op.contains("cognitiveservices") && detail_low.contains("429"))
+        {
+            Some((ActivitySignalKind::AiEndpointUsageSpike, 430_u32))
+        } else if op.contains("authorization/policyexemptions/write")
+            || (op.contains("authorization/policyassignments/write")
+                && detail_low.contains("donotenforce"))
+        {
+            Some((ActivitySignalKind::PolicyExemptionOrBypassRegistered, 485_u32))
+        } else if op.contains("microsoft.quota/quotas/write")
+            || op.contains("microsoft.support/supporttickets/write")
+        {
+            Some((ActivitySignalKind::QuotaIncreaseRequested, 430_u32))
+        } else if op.contains("authorization/roledefinitions/write")
+            || op.contains("virtualnetworkpeerings/write")
+            || op.contains("automationaccounts/runbooks/write")
+            || op.contains("hybridrunbookworkergroups/write")
+            || op.contains("federatedidentitycredentials/write")
+        {
+            Some((ActivitySignalKind::StealthPersistenceMutated, 460_u32))
+        } else if op.contains("microsoft.saas/resources/write")
+            || detail_low.contains("provisionedmanaged")
+            || detail_low.contains("standard_nd")
+            || detail_low.contains("standard_nc")
+        {
+            Some((ActivitySignalKind::HighCostResourceProvisioned, 470_u32))
         } else {
             None
         };
@@ -728,6 +759,15 @@ pub fn parse_entra_signin_and_audit_logs(
                 ActivitySignalKind::AnomalousOutboundExfiltration,
                 440_u32,
                 "Entra session token/PRT ASN mismatch or anonymous IP replay detected (AiTM/Infostealer)",
+            ))
+        } else if activity.contains("add service principal credentials")
+            || activity.contains("certificates and secrets management")
+            || activity.contains("add federated identity credential")
+        {
+            Some((
+                ActivitySignalKind::StealthPersistenceMutated,
+                480_u32,
+                "Entra SPN/App additional credential or federated identity added (T1098.001)",
             ))
         } else if activity.contains("set domain authentication")
             || activity.contains("federated domain")

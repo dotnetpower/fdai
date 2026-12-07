@@ -148,6 +148,17 @@
       "recommended_action_type": "tool.file-security-followup",
       "notification_route": "subscription_security_attack_path_alert",
       "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-15",
+      "severity": "critical",
+      "category": "shadow_ai_malicious_agent_abuse",
+      "title_en": "Unapproved Azure OpenAI / multi-LLM provisioning with runaway or malicious agent usage spike",
+      "title_ko": "미승인 Azure OpenAI·다중 LLM 배포 및 폭주·악성 에이전트 과다 호출 패턴 탐지",
+      "mitre_techniques": ["AML.T0051", "T1078", "T1496"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
     }
   ]
 }

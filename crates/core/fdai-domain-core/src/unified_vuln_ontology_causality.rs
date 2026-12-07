@@ -63,6 +63,28 @@ pub struct ProvenPocHint {
     pub dynamically_proven: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadowAiAgentAbuseHint {
+    pub account_id: String,
+    pub actor_id: String,
+    pub model_deployments_count: usize,
+    pub usage_z_score: f64,
+    pub is_malicious_pattern: bool,
+    pub local_auth_enabled: bool,
+    pub public_exposed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CloudAnomalyAbuseHint {
+    pub anomaly_axis: String,
+    pub invariant_id: String,
+    pub actor_id: String,
+    pub target_resource_id: String,
+    pub usage_z_score: f64,
+    pub estimated_hourly_cost_cents: u64,
+    pub mitre_technique: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UnifiedVulnLayerEvidence {
     pub pipeline_proofs: Vec<ProofCarryingFindingContract>,
@@ -71,6 +93,8 @@ pub struct UnifiedVulnLayerEvidence {
     pub provenance_drift: Option<ProvenanceAnomalyReport>,
     pub cicd_taint_edges: Vec<CicdTaintEdgeHint>,
     pub image_symbol_hints: Vec<ImageSymbolReachabilityHint>,
+    pub shadow_ai_hints: Vec<ShadowAiAgentAbuseHint>,
+    pub cloud_anomaly_hints: Vec<CloudAnomalyAbuseHint>,
     pub crown_jewel_node: String,
 }
 
@@ -422,6 +446,116 @@ pub fn distill_multilayer_vuln_to_ontology(
         }
     }
 
+    for sai in &evidence.shadow_ai_hints {
+        layers.insert(String::from("shadow_ai_agent"));
+        let actor_n = format!("agent_principal::{}", sai.actor_id);
+        let aoai_n = format!("aoai_account::{}", sai.account_id);
+        push_entity(
+            &mut entity_map,
+            "ShadowAiDeployment",
+            format!("shadowai:{}:{}", sai.actor_id, sai.account_id),
+            Some("CWE-284"),
+            None,
+            &sai.account_id,
+        );
+        push_entity(
+            &mut entity_map,
+            "LlmUsageBurst",
+            format!("llmburst:{}:{:.1}", sai.account_id, sai.usage_z_score),
+            Some("CWE-400"),
+            None,
+            &cj,
+        );
+        let w_prov = if sai.model_deployments_count >= 3 || sai.public_exposed || sai.local_auth_enabled {
+            0.92
+        } else {
+            0.78
+        };
+        let w_burst = (sai.usage_z_score / 5.0).clamp(0.45, 0.96);
+        edges.push(DistilledCausalEdge {
+            edge_id: format!("e-sai-prov-{}-{}", sai.actor_id, sai.account_id),
+            layer: String::from("shadow_ai_agent"),
+            from_node: actor_n,
+            to_node: aoai_n.clone(),
+            relation: String::from("agent_provisions_shadow_aoai"),
+            weight: w_prov,
+            unless_inhibitor: None,
+            inhibitor_proven_active: None,
+            confirmed_by_proof: true,
+        });
+        edges.push(DistilledCausalEdge {
+            edge_id: format!("e-sai-burst-{}", sai.account_id),
+            layer: String::from("shadow_ai_agent"),
+            from_node: aoai_n,
+            to_node: cj.clone(),
+            relation: if sai.is_malicious_pattern {
+                String::from("malicious_agent_aoai_abuse")
+            } else {
+                String::from("runaway_agent_llm_spend_burst")
+            },
+            weight: w_burst,
+            unless_inhibitor: None,
+            inhibitor_proven_active: None,
+            confirmed_by_proof: true,
+        });
+    }
+
+    for ca in &evidence.cloud_anomaly_hints {
+        let layer_name = format!("cloud_anomaly_{}", ca.anomaly_axis);
+        layers.insert(layer_name.clone());
+        let actor_n = format!("agent_principal::{}", ca.actor_id);
+        let prefix = match ca.anomaly_axis.as_str() {
+            "cost_velocity" => "cost_resource",
+            "stealth_persistence" => "stealth_persistence",
+            "governance_bypass" => "governance_bypass",
+            "agent_recursion" => "agent_budget",
+            _ => "cost_resource",
+        };
+        let target_n = format!("{prefix}::{}", ca.target_resource_id);
+        push_entity(
+            &mut entity_map,
+            "CloudZeroDayAnomaly",
+            format!("cloudanom:{}:{}:{}", ca.invariant_id, ca.actor_id, ca.target_resource_id),
+            Some("CWE-400"),
+            None,
+            &ca.target_resource_id,
+        );
+        let cost_weight = if ca.estimated_hourly_cost_cents >= 100_000 {
+            0.94
+        } else if ca.estimated_hourly_cost_cents >= 25_000 {
+            0.86
+        } else {
+            0.82
+        };
+        let impact_weight = if ca.usage_z_score > 0.0 {
+            (ca.usage_z_score / 5.0).clamp(0.55, 0.96)
+        } else {
+            cost_weight
+        };
+        edges.push(DistilledCausalEdge {
+            edge_id: format!("e-ca-act-{}-{}", ca.invariant_id, ca.target_resource_id),
+            layer: layer_name.clone(),
+            from_node: actor_n,
+            to_node: target_n.clone(),
+            relation: format!("{}_triggers_{}", ca.invariant_id, ca.anomaly_axis),
+            weight: cost_weight,
+            unless_inhibitor: None,
+            inhibitor_proven_active: None,
+            confirmed_by_proof: true,
+        });
+        edges.push(DistilledCausalEdge {
+            edge_id: format!("e-ca-imp-{}-{}", ca.invariant_id, ca.target_resource_id),
+            layer: layer_name,
+            from_node: target_n,
+            to_node: cj.clone(),
+            relation: format!("{}_impacts_budget_or_sovereignty", ca.mitre_technique),
+            weight: impact_weight,
+            unless_inhibitor: None,
+            inhibitor_proven_active: None,
+            confirmed_by_proof: true,
+        });
+    }
+
     let raw_edge_count = edges.len();
     let max_edges = budget.max_nodes.max(1);
     let truncated_edges = raw_edge_count.saturating_sub(max_edges);
@@ -565,6 +699,18 @@ pub fn evaluate_multilayer_distilled_causal_rung3(
                 String::from("do(rebuild_image_strip_symbol)")
             } else if node.starts_with("prov::") {
                 String::from("do(isolate_provenance_subject)")
+            } else if node.starts_with("agent_principal::") {
+                String::from("do(revoke_agent_principal)")
+            } else if node.starts_with("aoai_account::") {
+                String::from("do(disable_unapproved_aoai_deployment)")
+            } else if node.starts_with("cost_resource::") {
+                String::from("do(cap_cost_velocity_and_sku)")
+            } else if node.starts_with("stealth_persistence::") {
+                String::from("do(revoke_stealth_persistence_credential)")
+            } else if node.starts_with("governance_bypass::") {
+                String::from("do(remove_unauthorized_policy_exemption_or_quota)")
+            } else if node.starts_with("agent_budget::") {
+                String::from("do(quarantine_runaway_agent_budget)")
             } else {
                 String::from("do(sever_causal_node)")
             };
@@ -661,6 +807,8 @@ mod tests {
                 workload_target: String::from("wk::api"),
                 reachability: ImageSymbolReachabilityClass::SymbolReachable,
             }],
+            shadow_ai_hints: Vec::new(),
+            cloud_anomaly_hints: Vec::new(),
             crown_jewel_node: String::from("cj::prod_kv"),
         };
 
@@ -697,5 +845,70 @@ mod tests {
         assert_eq!(rung3_u.inhibited_edges_count, 1);
         assert!(rung3_u.baseline_risk < rung3.baseline_risk);
         assert!(rung3_u.baseline_risk > 0.5, "unrelated TAC IAM chain must remain active");
+
+        // Verify Shadow-AI + Runaway/Malicious Agent distillation & Pearl Rung-3 counterfactual actions
+        let ev_sai = UnifiedVulnLayerEvidence {
+            shadow_ai_hints: vec![ShadowAiAgentAbuseHint {
+                account_id: String::from("aoai-shadow-9"),
+                actor_id: String::from("spn-rogue-agent"),
+                model_deployments_count: 4,
+                usage_z_score: 5.1,
+                is_malicious_pattern: true,
+                local_auth_enabled: true,
+                public_exposed: true,
+            }],
+            crown_jewel_node: String::from("cj::tenant_budget_and_data"),
+            ..UnifiedVulnLayerEvidence::default()
+        };
+        let dist_sai = distill_multilayer_vuln_to_ontology(&ev_sai, TraversalBudget::new(8, 64, 32));
+        assert!(dist_sai.entities.iter().any(|e| e.entity_kind == "ShadowAiDeployment"));
+        assert!(dist_sai.entities.iter().any(|e| e.entity_kind == "LlmUsageBurst"));
+        let rung3_sai = evaluate_multilayer_distilled_causal_rung3(&dist_sai);
+        assert!(rung3_sai.baseline_risk > 0.7);
+        assert!(rung3_sai
+            .ranked_interventions
+            .iter()
+            .any(|r| r.action_kind == "do(revoke_agent_principal)" && r.risk_reduction_pct >= 99.0));
+        assert!(rung3_sai
+            .ranked_interventions
+            .iter()
+            .any(|r| r.action_kind == "do(disable_unapproved_aoai_deployment)" && r.risk_reduction_pct >= 99.0));
+
+        // Verify generalized CloudAnomalyAbuseHint (INV-07..11) Pearl Rung-3 counterfactual actions
+        let ev_ca = UnifiedVulnLayerEvidence {
+            cloud_anomaly_hints: vec![
+                CloudAnomalyAbuseHint {
+                    anomaly_axis: String::from("cost_velocity"),
+                    invariant_id: String::from("INV-07"),
+                    actor_id: String::from("spn-gpu-miner"),
+                    target_resource_id: String::from("vm-h100-99"),
+                    usage_z_score: 4.8,
+                    estimated_hourly_cost_cents: 980_000,
+                    mitre_technique: String::from("T1496"),
+                },
+                CloudAnomalyAbuseHint {
+                    anomaly_axis: String::from("governance_bypass"),
+                    invariant_id: String::from("INV-10"),
+                    actor_id: String::from("spn-gpu-miner"),
+                    target_resource_id: String::from("exemption-prod-01"),
+                    usage_z_score: 0.0,
+                    estimated_hourly_cost_cents: 0,
+                    mitre_technique: String::from("T1562.001"),
+                },
+            ],
+            crown_jewel_node: String::from("cj::tenant_budget_and_data"),
+            ..UnifiedVulnLayerEvidence::default()
+        };
+        let dist_ca = distill_multilayer_vuln_to_ontology(&ev_ca, TraversalBudget::new(8, 64, 32));
+        let rung3_ca = evaluate_multilayer_distilled_causal_rung3(&dist_ca);
+        assert!(rung3_ca.baseline_risk > 1.0);
+        assert!(rung3_ca
+            .ranked_interventions
+            .iter()
+            .any(|r| r.action_kind == "do(cap_cost_velocity_and_sku)"));
+        assert!(rung3_ca
+            .ranked_interventions
+            .iter()
+            .any(|r| r.action_kind == "do(remove_unauthorized_policy_exemption_or_quota)"));
     }
 }

@@ -200,6 +200,8 @@ pub fn evaluate_security_invariants(
         ),
     });
 
+    results.extend(super::evaluate_cost_and_stealth_invariants(dsl, snapshot));
+
     results
 }
 

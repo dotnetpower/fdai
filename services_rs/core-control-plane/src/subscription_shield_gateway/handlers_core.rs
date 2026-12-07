@@ -998,6 +998,14 @@ pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -
             post(handle_collect_live),
         )
         .route(
+            "/api/v1/security/subscription-shield/collect-pool",
+            post(super::uami_pool_routes::handle_collect_arg_uami_pool),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/uami-pool-status",
+            get(super::uami_pool_routes::handle_uami_pool_status),
+        )
+        .route(
             "/api/v1/security/subscription-shield/eventgrid-delta",
             post(handle_eventgrid_delta),
         )

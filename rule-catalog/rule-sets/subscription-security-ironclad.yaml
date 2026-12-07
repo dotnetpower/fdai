@@ -31,6 +31,8 @@ members:
   version: 1.0.0
 - rule_id: sub-shield.ap-14
   version: 1.0.0
+- rule_id: sub-shield.ap-15
+  version: 1.0.0
 - rule_id: sub-shield.inv-01
   version: 1.0.0
 - rule_id: sub-shield.inv-02
@@ -42,6 +44,16 @@ members:
 - rule_id: sub-shield.inv-05
   version: 1.0.0
 - rule_id: sub-shield.inv-06
+  version: 1.0.0
+- rule_id: sub-shield.inv-07
+  version: 1.0.0
+- rule_id: sub-shield.inv-08
+  version: 1.0.0
+- rule_id: sub-shield.inv-09
+  version: 1.0.0
+- rule_id: sub-shield.inv-10
+  version: 1.0.0
+- rule_id: sub-shield.inv-11
   version: 1.0.0
 - rule_id: sub-shield.entra-01
   version: 1.0.0

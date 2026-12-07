@@ -778,6 +778,9 @@ pub fn evaluate_pii_exfiltration_hot_causal(
             ActivitySignalKind::DiskSnapshotSasExported => "PII-EXF-06",
             ActivitySignalKind::DiskImageOrGalleryExported => "PII-EXF-59",
             ActivitySignalKind::DiskSnapshotCreated => "PII-EXF-57",
+            ActivitySignalKind::UnapprovedAiResourceCreated
+            | ActivitySignalKind::UnauthorizedModelDeploymentBurst
+            | ActivitySignalKind::AiEndpointUsageSpike => "PII-EXF-37",
             _ => continue,
         };
         signal_boost_by_node

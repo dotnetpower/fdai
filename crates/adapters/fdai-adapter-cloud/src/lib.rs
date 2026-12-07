@@ -1,6 +1,7 @@
 pub mod migrated;
 pub mod model_provisioning;
 pub mod model_routing_policy;
+mod uami_pool_auth;
 // Pure-Rust 100% Keyless Azure Managed Identity (AKS Workload Identity OIDC / IMDS / Azure CLI) & Azure OpenAI SSE Adapter.
 // Prohibits static `api-key` credentials and hardcoded model names; enforces bounded HTTP response body caps & Single-Flight token refresh.
 use fdai_ports::KeylessCloudPort;

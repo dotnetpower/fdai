@@ -14,12 +14,14 @@ use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub use crate::unknown_vuln_discovery::{
-    correlate_multilayer_weak_signals, detect_silent_disappearance, evaluate_first_seen_novelty,
+    correlate_multilayer_weak_signals, detect_silent_disappearance,
+    evaluate_cost_and_stealth_invariants, evaluate_first_seen_novelty,
     evaluate_security_invariants, simulate_counterfactual_compromise, ActivityFiveTuple,
     CounterfactualBlastResult, InvariantViolationRecord, NoveltyEvaluation, SecurityInvariantDsl,
     SensorHeartbeatObservation, SilentDisappearanceFinding, WeakSignalChainVerdict,
     WeakSignalEvent,
 };
+pub use temporal_and_alerting::{alert_state_delta_gate, AlertStateDeltaDecision};
 
 pub const ROUTE_ATTACK_PATH_ALERT: &str = "subscription_security_attack_path_alert";
 pub const ROUTE_POSTURE_DIGEST_DAILY: &str = "digest_subscription_security_posture_daily";
@@ -143,7 +145,7 @@ pub(super) fn default_action_for_signature(signature_id: &str, target_kind: Opti
         "AP-08" => "remediate.enable-diagnostic-settings",
         "AP-09" => "remediate.set-retention-policy",
         "AP-10" => "remediate.kubernetes-network-policy",
-        "AP-12" | "AP-13" | "AP-14" => "tool.file-security-followup",
+        "AP-12" | "AP-13" | "AP-14" | "AP-15" => "tool.file-security-followup",
         _ => "tool.file-security-followup",
     }
 }

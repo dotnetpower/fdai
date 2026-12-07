@@ -1,0 +1,681 @@
+//! Invariant (`INV-01..INV-11`) & Discovery (`first_seen_novelty`, `silent_disappearance`,
+//! `correlate_multilayer_weak_signals`) Immediate Admin Alert Bridge + Active-Incident State
+//! Tracker + Generalized Cloud Anomaly Ontology Hint Builder.
+//!
+//! Ensures Zero-Day invariant violations are promoted directly to first-class
+//! `SecurityAlertNotification` items gated by `alert_state_delta_gate` (0s first/escalation
+//! delivery, 60..300s identical-repeat coalescing in 5s polling, Fail-Closed Change Window,
+//! Shadow-mode HIL boundary).
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fdai_contracts::subscription_security::{
+    ActiveIncidentAlertState, ActivitySignalKind, AttackPathSeverity, SecurityAlertNotification,
+    SubscriptionSecuritySnapshot,
+};
+use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
+use fdai_domain_core::subscription_security_shield::{
+    alert_state_delta_gate, correlate_multilayer_weak_signals, detect_silent_disappearance,
+    evaluate_first_seen_novelty, ActivityFiveTuple, InvariantViolationRecord,
+    SensorHeartbeatObservation, WeakSignalEvent, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
+    TRUST_TIER_A2_OPERATIONAL_ALERT,
+};
+use fdai_domain_core::unified_vuln_ontology_causality::CloudAnomalyAbuseHint;
+
+fn layer_for_signal_kind(kind: ActivitySignalKind) -> &'static str {
+    match kind {
+        ActivitySignalKind::UnapprovedAiResourceCreated
+        | ActivitySignalKind::UnauthorizedModelDeploymentBurst
+        | ActivitySignalKind::HighCostResourceProvisioned
+        | ActivitySignalKind::RareRegionDeployment
+        | ActivitySignalKind::PublicAccessEnabled => "control_plane",
+        ActivitySignalKind::AiEndpointUsageSpike
+        | ActivitySignalKind::DataPlaneConsumptionSurge
+        | ActivitySignalKind::AnomalousOutboundExfiltration
+        | ActivitySignalKind::KeyVaultMassSecretRead
+        | ActivitySignalKind::DiskSnapshotCreated
+        | ActivitySignalKind::DiskSnapshotSasExported
+        | ActivitySignalKind::DiskImageOrGalleryExported => "data_plane",
+        ActivitySignalKind::RbacEscalation | ActivitySignalKind::StealthPersistenceMutated => {
+            "identity"
+        }
+        ActivitySignalKind::PolicyAssignmentDeleted
+        | ActivitySignalKind::ResourceLockDeleted
+        | ActivitySignalKind::PolicyExemptionOrBypassRegistered
+        | ActivitySignalKind::QuotaIncreaseRequested
+        | ActivitySignalKind::GuardrailOrResourceDeleted
+        | ActivitySignalKind::LogQuotaExhausted => "governance",
+        ActivitySignalKind::SuspiciousPromptInjectionAttempt
+        | ActivitySignalKind::AutonomousAgentRecursionBurst
+        | ActivitySignalKind::UnsignedImageDeployed
+        | ActivitySignalKind::CanaryHoneytokenTouched => "agent_runtime",
+    }
+}
+
+fn recommended_action_for_invariant(inv_id: &str) -> &'static str {
+    match inv_id {
+        "INV-01" => "remediate.disable-public-access",
+        "INV-02" => "remediate.enable-purge-protection",
+        "INV-03" => "remediate.enable-rbac",
+        "INV-04" | "INV-10" => "remediate.azure-policy-managed",
+        "INV-05" => "remediate.restrict-network-access",
+        _ => "tool.file-security-followup",
+    }
+}
+
+fn severity_for_score(score: u16) -> AttackPathSeverity {
+    if score >= 90 {
+        AttackPathSeverity::Critical
+    } else if score >= 75 {
+        AttackPathSeverity::High
+    } else {
+        AttackPathSeverity::Medium
+    }
+}
+
+fn digest_hex(pairs: &[(&str, &str)]) -> u64 {
+    let bytes = canonical_kv_jcs_bytes(pairs);
+    canonical_digest_fnv1a64(&bytes)
+}
+
+fn primary_actor_and_target(snapshot: &SubscriptionSecuritySnapshot) -> (String, String, String) {
+    if let Some(sig) = snapshot
+        .activity_signals
+        .iter()
+        .max_by_key(|s| s.anomaly_score_x100)
+    {
+        let rg = snapshot
+            .nodes
+            .iter()
+            .find(|n| n.node_id.eq_ignore_ascii_case(&sig.target_node_id))
+            .map(|n| n.resource_group.clone())
+            .unwrap_or_default();
+        return (sig.actor_id.clone(), sig.target_node_id.clone(), rg);
+    }
+    if let Some(node) = snapshot.nodes.first() {
+        return (
+            String::from("subscription-posture"),
+            node.node_id.clone(),
+            node.resource_group.clone(),
+        );
+    }
+    (
+        String::from("subscription-posture"),
+        snapshot.subscription_id.clone(),
+        String::new(),
+    )
+}
+
+/// Converts violated `INV-01..INV-11` records AND multilayer weak-signal chains into first-class
+/// bilingual `SecurityAlertNotification` items gated by `alert_state_delta_gate`.
+pub(super) fn build_invariant_and_discovery_notifications(
+    snapshot: &SubscriptionSecuritySnapshot,
+    invariants: &[InvariantViolationRecord],
+    novelty_observations: &[(ActivityFiveTuple, BTreeSet<ActivityFiveTuple>)],
+    sensor_heartbeats: &[SensorHeartbeatObservation],
+) -> Vec<SecurityAlertNotification> {
+    let mut alerts = Vec::new();
+    let (primary_actor, primary_target, primary_rg) = primary_actor_and_target(snapshot);
+
+    // 1. Direct INV-01..INV-11 invariant violation alerts
+    for inv in invariants.iter().filter(|r| r.violated) {
+        let sev = severity_for_score(inv.severity_score);
+        let is_zero_day_active = matches!(
+            inv.invariant_id.as_str(),
+            "INV-06" | "INV-07" | "INV-08" | "INV-09" | "INV-10" | "INV-11"
+        );
+        let d_digest = digest_hex(&[
+            ("invariant", inv.invariant_id.as_str()),
+            ("subscription", snapshot.subscription_id.as_str()),
+            ("target", primary_target.as_str()),
+        ]);
+        let dedup_key = format!("inv:{}:{d_digest:016x}", inv.invariant_id);
+        let gate = alert_state_delta_gate(
+            snapshot,
+            &inv.invariant_id,
+            &dedup_key,
+            &primary_target,
+            &primary_rg,
+            &primary_actor,
+            sev,
+            inv.severity_score,
+            is_zero_day_active,
+            false,
+        );
+        let action = recommended_action_for_invariant(&inv.invariant_id);
+        let alert_digest = digest_hex(&[
+            ("dedup_key", dedup_key.as_str()),
+            ("evidence", inv.evidence_summary.as_str()),
+            ("route", ROUTE_ATTACK_PATH_ALERT),
+        ]);
+        alerts.push(SecurityAlertNotification {
+            alert_id: format!("inv-alert-{alert_digest:016x}"),
+            route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
+            trust_tier: String::from(TRUST_TIER_A2_OPERATIONAL_ALERT),
+            severity: sev,
+            dedup_key,
+            suppressed_by_cooldown: gate.suppressed_by_cooldown,
+            suppressed_by_exemption: gate.suppressed_by_exemption,
+            held_by_change_window: gate.held_by_change_window,
+            should_deliver_now: gate.should_deliver_now,
+            requires_hil_approval: true,
+            autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
+            title_en: format!(
+                "[FDAI {}][{}] Zero-Day Invariant Violated — Target: {}",
+                sev.label(),
+                inv.invariant_id,
+                primary_target
+            ),
+            title_ko: format!(
+                "[FDAI {}][{}] 미지 위협 불변식 위반 탐지 — 대상: {}",
+                sev.label(),
+                inv.invariant_id,
+                primary_target
+            ),
+            body_en: format!(
+                "Invariant `{}` violated (score={}) | Evidence: {} | Actor: `{}` | Recommended HIL Action (shadow mode): `{}`",
+                inv.invariant_id, inv.severity_score, inv.evidence_summary, primary_actor, action
+            ),
+            body_ko: format!(
+                "불변식 `{}` 위반(점수={}) | 근거: {} | 주체: `{}` | 권장 승인 조치(Shadow 모드, 자동변경 없음): `{}`",
+                inv.invariant_id, inv.severity_score, inv.evidence_summary, primary_actor, action
+            ),
+            attack_path_ids: vec![format!("{}-{}", inv.invariant_id, snapshot.subscription_id)],
+            top_choke_points: vec![primary_target.clone()],
+            proposed_action_types: vec![String::from(action)],
+            evidence_digest_fnv1a: alert_digest,
+        });
+    }
+
+    // 2. Auto-correlate multi-layer weak signals across control/data/identity/governance/agent layers
+    let weak_events: Vec<WeakSignalEvent> = snapshot
+        .activity_signals
+        .iter()
+        .map(|s| WeakSignalEvent {
+            layer: String::from(layer_for_signal_kind(s.kind)),
+            actor_id: s.actor_id.clone(),
+            target_id: s.target_node_id.clone(),
+            event_time_ms: s.event_time_ms,
+            risk_points: u16::try_from((s.anomaly_score_x100 / 4).clamp(25, 180)).unwrap_or(180),
+            description: s.detail.clone(),
+        })
+        .collect();
+    for chain in correlate_multilayer_weak_signals(&weak_events, snapshot.correlation_window_ms, 150) {
+        let d_digest = digest_hex(&[
+            ("actor", chain.actor_id.as_str()),
+            ("kind", "multilayer_weak_signal"),
+            ("subscription", snapshot.subscription_id.as_str()),
+        ]);
+        let dedup_key = format!("inv:MULTILAYER:{d_digest:016x}");
+        let gate = alert_state_delta_gate(
+            snapshot,
+            "INV-06",
+            &dedup_key,
+            &primary_target,
+            &primary_rg,
+            &chain.actor_id,
+            AttackPathSeverity::Critical,
+            chain.cumulative_risk.min(100),
+            true,
+            false,
+        );
+        alerts.push(SecurityAlertNotification {
+            alert_id: format!("mlws-alert-{d_digest:016x}"),
+            route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
+            trust_tier: String::from(TRUST_TIER_A2_OPERATIONAL_ALERT),
+            severity: AttackPathSeverity::Critical,
+            dedup_key,
+            suppressed_by_cooldown: gate.suppressed_by_cooldown,
+            suppressed_by_exemption: gate.suppressed_by_exemption,
+            held_by_change_window: gate.held_by_change_window,
+            should_deliver_now: gate.should_deliver_now,
+            requires_hil_approval: true,
+            autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
+            title_en: format!(
+                "[FDAI CRITICAL][MULTILAYER-CHAIN] Cross-Layer Weak-Signal Escalation — Actor: {}",
+                chain.actor_id
+            ),
+            title_ko: format!(
+                "[FDAI CRITICAL][MULTILAYER-CHAIN] 다계층 약신호 연쇄 승격 — 주체: {}",
+                chain.actor_id
+            ),
+            body_en: format!(
+                "Actor `{}` triggered correlated anomalies across {} distinct telemetry layers (cumulative_risk={}). Review and isolate principal via HIL.",
+                chain.actor_id, chain.distinct_layers, chain.cumulative_risk
+            ),
+            body_ko: chain.summary_ko,
+            attack_path_ids: vec![format!("MULTILAYER-{}", chain.actor_id)],
+            top_choke_points: vec![primary_target.clone()],
+            proposed_action_types: vec![String::from("tool.file-security-followup")],
+            evidence_digest_fnv1a: d_digest,
+        });
+    }
+
+    // 3. First-seen 5-tuple novelty detections (`evaluate_first_seen_novelty`)
+    for (observed, baseline) in novelty_observations {
+        let eval = evaluate_first_seen_novelty(observed, baseline);
+        if eval.is_first_seen && eval.novelty_risk_score >= 80 {
+            let d_digest = digest_hex(&[
+                ("actor", observed.actor_id.as_str()),
+                ("action", observed.action.as_str()),
+                ("kind", "first_seen_novelty"),
+                ("subscription", snapshot.subscription_id.as_str()),
+            ]);
+            let dedup_key = format!("inv:NOVELTY:{d_digest:016x}");
+            let gate = alert_state_delta_gate(
+                snapshot,
+                "INV-09",
+                &dedup_key,
+                &observed.resource_group,
+                &observed.resource_group,
+                &observed.actor_id,
+                AttackPathSeverity::High,
+                eval.novelty_risk_score,
+                true,
+                false,
+            );
+            alerts.push(SecurityAlertNotification {
+                alert_id: format!("nov-alert-{d_digest:016x}"),
+                route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
+                trust_tier: String::from(TRUST_TIER_A2_OPERATIONAL_ALERT),
+                severity: AttackPathSeverity::High,
+                dedup_key,
+                suppressed_by_cooldown: gate.suppressed_by_cooldown,
+                suppressed_by_exemption: gate.suppressed_by_exemption,
+                held_by_change_window: gate.held_by_change_window,
+                should_deliver_now: gate.should_deliver_now,
+                requires_hil_approval: true,
+                autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
+                title_en: format!(
+                    "[FDAI HIGH][INV-09][NOVELTY] First-Seen 90d Baseline Deviation — Actor: {}",
+                    observed.actor_id
+                ),
+                title_ko: format!(
+                    "[FDAI HIGH][INV-09][NOVELTY] 90일 기준선 초회 관측 이상 — 주체: {}",
+                    observed.actor_id
+                ),
+                body_en: format!(
+                    "First-seen 5-tuple ({}, action={}, rg={}, asn={}) scored {} ({}).",
+                    observed.actor_id,
+                    observed.action,
+                    observed.resource_group,
+                    observed.asn,
+                    eval.novelty_risk_score,
+                    eval.reason
+                ),
+                body_ko: format!(
+                    "90일 기준선 외 초회 행동(주체={}, 액션={}, RG={}, ASN={})이 위험 점수 {}({})로 탐지되었습니다.",
+                    observed.actor_id,
+                    observed.action,
+                    observed.resource_group,
+                    observed.asn,
+                    eval.novelty_risk_score,
+                    eval.reason
+                ),
+                attack_path_ids: vec![format!("NOVELTY-{}", observed.actor_id)],
+                top_choke_points: vec![observed.resource_group.clone()],
+                proposed_action_types: vec![String::from("tool.file-security-followup")],
+                evidence_digest_fnv1a: d_digest,
+            });
+        }
+    }
+
+    // 4. Silent disappearance / heartbeat loss detections (`detect_silent_disappearance`)
+    for silent in detect_silent_disappearance(sensor_heartbeats, snapshot.observed_at_ms) {
+        let d_digest = digest_hex(&[
+            ("kind", "silent_disappearance"),
+            ("sensor", silent.sensor_id.as_str()),
+            ("subscription", snapshot.subscription_id.as_str()),
+        ]);
+        let dedup_key = format!("inv:SILENT:{d_digest:016x}");
+        let gate = alert_state_delta_gate(
+            snapshot,
+            "INV-10",
+            &dedup_key,
+            &silent.sensor_id,
+            &primary_rg,
+            &silent.sensor_id,
+            AttackPathSeverity::Critical,
+            98,
+            true,
+            false,
+        );
+        alerts.push(SecurityAlertNotification {
+            alert_id: format!("silent-alert-{d_digest:016x}"),
+            route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
+            trust_tier: String::from(TRUST_TIER_A2_OPERATIONAL_ALERT),
+            severity: AttackPathSeverity::Critical,
+            dedup_key,
+            suppressed_by_cooldown: gate.suppressed_by_cooldown,
+            suppressed_by_exemption: gate.suppressed_by_exemption,
+            held_by_change_window: gate.held_by_change_window,
+            should_deliver_now: gate.should_deliver_now,
+            requires_hil_approval: true,
+            autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
+            title_en: format!(
+                "[FDAI CRITICAL][INV-04/10][SILENT-LOSS] Security Sensor Heartbeat Lost — {}",
+                silent.sensor_id
+            ),
+            title_ko: format!(
+                "[FDAI CRITICAL][INV-04/10][침묵 소실] 보안 센서 하트비트 소실 — {}",
+                silent.sensor_id
+            ),
+            body_en: format!(
+                "Mandatory security sensor `{}` ({}) silent for {}ms.",
+                silent.sensor_id, silent.sensor_kind, silent.silent_duration_ms
+            ),
+            body_ko: silent.reason_ko,
+            attack_path_ids: vec![format!("SILENT-{}", silent.sensor_id)],
+            top_choke_points: vec![silent.sensor_id],
+            proposed_action_types: vec![String::from("remediate.enable-diagnostic-settings")],
+            evidence_digest_fnv1a: d_digest,
+        });
+    }
+
+    alerts
+}
+
+/// Updates `active_incident_states` in the gateway ledger after alert evaluation so rapid 5s
+/// polling tracks delivered timestamps, severity/blast escalation, known actors, and coalescing.
+pub(super) fn record_active_incident_states(
+    state_map: &mut BTreeMap<String, ActiveIncidentAlertState>,
+    notifications: &[SecurityAlertNotification],
+    observed_at_ms: i64,
+    actor_hint: &str,
+    max_entries: usize,
+) {
+    for alert in notifications {
+        let is_active_key = alert.dedup_key.starts_with("inv:")
+            || alert.title_en.contains("Active Attack Chain")
+            || alert.title_en.contains("Canary");
+        if !is_active_key {
+            continue;
+        }
+        let blast_est = match alert.severity {
+            AttackPathSeverity::Critical => 96,
+            AttackPathSeverity::High => 85,
+            AttackPathSeverity::Medium => 60,
+            AttackPathSeverity::Low => 30,
+        };
+        if alert.should_deliver_now {
+            if state_map.len() >= max_entries.max(1) && !state_map.contains_key(&alert.dedup_key) {
+                if let Some(oldest_k) = state_map
+                    .iter()
+                    .min_by_key(|(_, st)| st.last_emitted_at_ms)
+                    .map(|(k, _)| k.clone())
+                {
+                    state_map.remove(&oldest_k);
+                }
+            }
+            let entry = state_map
+                .entry(alert.dedup_key.clone())
+                .or_insert_with(|| ActiveIncidentAlertState {
+                    last_emitted_at_ms: observed_at_ms,
+                    last_severity: alert.severity,
+                    last_blast_radius: blast_est,
+                    known_actors: Vec::new(),
+                    coalesced_count: 0,
+                });
+            entry.last_emitted_at_ms = observed_at_ms;
+            entry.last_severity = alert.severity;
+            entry.last_blast_radius = entry.last_blast_radius.max(blast_est);
+            entry.coalesced_count = 0;
+            let trimmed = actor_hint.trim();
+            if !trimmed.is_empty()
+                && !entry
+                    .known_actors
+                    .iter()
+                    .any(|a| a.eq_ignore_ascii_case(trimmed))
+            {
+                entry.known_actors.push(String::from(trimmed));
+            }
+        } else if alert.suppressed_by_cooldown {
+            if let Some(entry) = state_map.get_mut(&alert.dedup_key) {
+                entry.coalesced_count = entry.coalesced_count.saturating_add(1);
+            }
+        }
+    }
+}
+
+/// Builds generalized `CloudAnomalyAbuseHint`s for Pearl Rung-3 ontology distillation from any
+/// violated `INV-07..INV-11` invariant.
+pub(super) fn build_cloud_anomaly_hints(
+    snapshot: &SubscriptionSecuritySnapshot,
+    invariants: &[InvariantViolationRecord],
+) -> Vec<CloudAnomalyAbuseHint> {
+    let (actor_id, target_resource_id, _) = primary_actor_and_target(snapshot);
+    let max_z = snapshot
+        .activity_signals
+        .iter()
+        .map(|s| f64::from(s.anomaly_score_x100) / 100.0)
+        .fold(0.0_f64, f64::max);
+    let total_cost = snapshot
+        .nodes
+        .iter()
+        .fold(0_u64, |acc, n| acc.saturating_add(n.estimated_hourly_cost_cents));
+
+    let mut hints = Vec::new();
+    for inv in invariants.iter().filter(|r| r.violated) {
+        let (axis, mitre) = match inv.invariant_id.as_str() {
+            "INV-07" => ("cost_velocity", "T1496"),
+            "INV-08" => ("consumption_surge", "AML.T0048"),
+            "INV-09" => ("stealth_persistence", "T1535/T1098.001"),
+            "INV-10" => ("governance_bypass", "T1562.001"),
+            "INV-11" => ("agent_recursion", "AML.T0103"),
+            _ => continue,
+        };
+        hints.push(CloudAnomalyAbuseHint {
+            anomaly_axis: String::from(axis),
+            invariant_id: inv.invariant_id.clone(),
+            actor_id: actor_id.clone(),
+            target_resource_id: target_resource_id.clone(),
+            usage_z_score: max_z,
+            estimated_hourly_cost_cents: total_cost,
+            mitre_technique: String::from(mitre),
+        });
+    }
+    hints
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::subscription_shield_gateway::{evaluate_and_record, SubscriptionShieldGatewayState};
+    use fdai_contracts::subscription_security::{
+        ActiveChangeWindow, SecurityActivitySignal, SecurityNode, SecurityNodeKind,
+        DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS,
+    };
+
+    #[test]
+    fn inv07_to_11_bridge_delivers_immediately_coalesces_5s_repeats_escalates_on_new_actor_and_ignores_change_window() {
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-bridge-test")));
+        let t0 = 1_750_000_000_000_i64;
+
+        let make_snap = |ts: i64, actor: &str, extra_cost: u64| {
+            let mut snap = SubscriptionSecuritySnapshot::new("sub-bridge-01", ts);
+            snap.active_incident_coalesce_seconds = DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS;
+            snap.allowed_regions = vec![String::from("koreacentral")];
+            // Disguised attack inside an active change window -> MUST NOT be suppressed!
+            snap.active_change_window = Some(ActiveChangeWindow {
+                window_id: String::from("cw-disguise"),
+                scoped_resource_groups: vec![String::from("rg-prod")],
+                starts_at_ms: ts - 60_000,
+                ends_at_ms: ts + 60_000,
+            });
+            let mut gpu = SecurityNode::hardened_default(
+                "vm-h100-01",
+                SecurityNodeKind::ComputeWorkload,
+                "Microsoft.Compute/virtualMachines",
+                "rg-prod",
+                "vm-h100-01",
+            );
+            gpu.location = String::from("brazilsouth");
+            gpu.sku_tier = String::from("Standard_ND96isr_H100_v5");
+            gpu.estimated_hourly_cost_cents = 980_000 + extra_cost;
+            snap.nodes.push(gpu);
+            snap.activity_signals = vec![
+                SecurityActivitySignal {
+                    signal_id: format!("sig-cost-{ts}"),
+                    event_time_ms: ts - 2_000,
+                    actor_id: String::from(actor),
+                    target_node_id: String::from("vm-h100-01"),
+                    kind: ActivitySignalKind::HighCostResourceProvisioned,
+                    anomaly_score_x100: 480,
+                    detail: String::from("H100 GPU provisioned in rare region"),
+                },
+                SecurityActivitySignal {
+                    signal_id: format!("sig-dp-{ts}"),
+                    event_time_ms: ts - 1_000,
+                    actor_id: String::from(actor),
+                    target_node_id: String::from("vm-h100-01"),
+                    kind: ActivitySignalKind::DataPlaneConsumptionSurge,
+                    anomaly_score_x100: 470,
+                    detail: String::from("GPUUtilization z=4.70"),
+                },
+                SecurityActivitySignal {
+                    signal_id: format!("sig-ex-{ts}"),
+                    event_time_ms: ts - 1_500,
+                    actor_id: String::from(actor),
+                    target_node_id: String::from("vm-h100-01"),
+                    kind: ActivitySignalKind::PolicyExemptionOrBypassRegistered,
+                    anomaly_score_x100: 490,
+                    detail: String::from("policyExemptions/write"),
+                },
+            ];
+            snap
+        };
+
+        // Poll #1 (t = 0s): MUST deliver immediately despite active change window!
+        let r1 = evaluate_and_record(&state, make_snap(t0, "spn-rogue-1", 0), None)
+            .expect("eval 1");
+        assert!(r1.invariant_violations_count >= 4);
+        let delivered_1: Vec<_> = r1
+            .assessment
+            .notifications
+            .iter()
+            .filter(|n| n.should_deliver_now)
+            .collect();
+        assert!(
+            delivered_1.iter().any(|n| n.title_en.contains("[INV-07]")),
+            "INV-07 must deliver immediately"
+        );
+        assert!(
+            delivered_1.iter().any(|n| n.title_en.contains("[INV-09]")),
+            "INV-09 must deliver immediately"
+        );
+        assert!(
+            delivered_1.iter().any(|n| n.title_en.contains("[INV-10]")),
+            "INV-10 must deliver immediately"
+        );
+        assert!(
+            delivered_1.iter().any(|n| n.title_en.contains("[MULTILAYER-CHAIN]")),
+            "multilayer weak-signal chain must deliver immediately"
+        );
+        assert!(delivered_1
+            .iter()
+            .all(|n| !n.held_by_change_window && n.requires_hil_approval && n.autonomy_mode == "shadow"));
+
+        // Poll #2 (t = +5s, identical actor & state): MUST coalesce -> 0 alert storm!
+        let r2 = evaluate_and_record(&state, make_snap(t0 + 5_000, "spn-rogue-1", 0), None)
+            .expect("eval 2");
+        let delivered_2 = r2
+            .assessment
+            .notifications
+            .iter()
+            .filter(|n| n.should_deliver_now)
+            .count();
+        assert_eq!(delivered_2, 0, "identical 5s repeat must coalesce with zero alert storm");
+
+        // Poll #3 (t = +10s, NEW actor spreads into incident): MUST bypass coalesce & deliver immediately!
+        let r3 = evaluate_and_record(&state, make_snap(t0 + 10_000, "spn-rogue-2", 0), None)
+            .expect("eval 3");
+        let delivered_3 = r3
+            .assessment
+            .notifications
+            .iter()
+            .filter(|n| n.should_deliver_now && n.title_en.contains("[INV-07]"))
+            .count();
+        assert!(delivered_3 >= 1, "new actor spread must re-deliver in 0s");
+    }
+
+    #[test]
+    fn first_seen_novelty_and_silent_disappearance_emit_immediate_notifications() {
+        let now = 1_750_000_000_000_i64;
+        let snap = SubscriptionSecuritySnapshot::new("sub-disc-01", now);
+        let obs = ActivityFiveTuple {
+            actor_id: String::from("spn-never-seen"),
+            action: String::from("Microsoft.Quota/quotas/write"),
+            resource_group: String::from("rg-prod"),
+            asn: String::from("AS99999"),
+            user_agent: String::from("python-requests/2.32"),
+        };
+        let baseline = BTreeSet::new();
+        let sensors = vec![SensorHeartbeatObservation {
+            sensor_id: String::from("defender-agent-01"),
+            sensor_kind: String::from("defender_for_cloud"),
+            last_seen_ms: now - 900_000,
+            max_silence_ms: 120_000,
+            expected_active: true,
+        }];
+        let alerts = build_invariant_and_discovery_notifications(
+            &snap,
+            &[],
+            &[(obs, baseline)],
+            &sensors,
+        );
+        assert!(alerts
+            .iter()
+            .any(|a| a.title_en.contains("[NOVELTY]") && a.should_deliver_now));
+        assert!(alerts
+            .iter()
+            .any(|a| a.title_en.contains("[SILENT-LOSS]") && a.should_deliver_now));
+    }
+
+    #[test]
+    fn severity_escalation_within_5s_coalesce_window_bypasses_suppression_immediately() {
+        let now = 1_750_000_000_000_i64;
+        let mut snap = SubscriptionSecuritySnapshot::new("sub-esc-01", now + 5_000);
+        snap.active_incident_coalesce_seconds = DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS;
+        snap.active_incident_states.insert(
+            String::from("inv:INV-07:deadbeef"),
+            ActiveIncidentAlertState {
+                last_emitted_at_ms: now,
+                last_severity: AttackPathSeverity::High,
+                last_blast_radius: 82,
+                known_actors: vec![String::from("spn-same")],
+                coalesced_count: 0,
+            },
+        );
+        // Same severity (High) & same actor within 5s -> coalesced
+        let same_gate = alert_state_delta_gate(
+            &snap,
+            "INV-07",
+            "inv:INV-07:deadbeef",
+            "vm-1",
+            "rg-1",
+            "spn-same",
+            AttackPathSeverity::High,
+            82,
+            true,
+            false,
+        );
+        assert!(!same_gate.should_deliver_now && same_gate.suppressed_by_cooldown);
+
+        // Escalated severity (High -> Critical) within 5s -> 0s immediate delivery!
+        let esc_gate = alert_state_delta_gate(
+            &snap,
+            "INV-07",
+            "inv:INV-07:deadbeef",
+            "vm-1",
+            "rg-1",
+            "spn-same",
+            AttackPathSeverity::Critical,
+            97,
+            true,
+            false,
+        );
+        assert!(esc_gate.should_deliver_now && esc_gate.escalated_state_delta);
+    }
+}

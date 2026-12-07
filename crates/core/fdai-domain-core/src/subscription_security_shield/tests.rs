@@ -421,3 +421,82 @@ fn assessment_json_roundtrip_and_shadow_hil_contract_preserved() -> Result<(), S
     }));
     Ok(())
 }
+
+#[test]
+fn shadow_ai_ap15_detects_malicious_and_runaway_agent_patterns_and_honors_change_window_confounder() {
+    let mut snap = sample_hardened_subscription();
+    let mut aoai = SecurityNode::hardened_default(
+        "aoai-shadow-1",
+        SecurityNodeKind::AiEndpoint,
+        "Microsoft.CognitiveServices/accounts",
+        "rg-ai-prod",
+        "aoai-shadow-1",
+    );
+    aoai.public_network_access_enabled = true;
+    aoai.local_auth_enabled = true;
+    snap.nodes.push(aoai);
+
+    // 1. Malicious Shadow-AI: unapproved AOAI + 3 LLM deployments + Z=5.20 token spike -> Critical AP-15 immediate alert!
+    let t0 = snap.observed_at_ms - 120_000;
+    for (idx, model) in ["gpt-a", "gpt-b", "gpt-c"].iter().enumerate() {
+        snap.activity_signals.push(SecurityActivitySignal {
+            signal_id: format!("sig-aoai-dep-{idx}"),
+            event_time_ms: t0 + (idx as i64) * 15_000,
+            actor_id: String::from("spn-rogue-agent"),
+            target_node_id: String::from("aoai-shadow-1"),
+            kind: ActivitySignalKind::UnauthorizedModelDeploymentBurst,
+            anomaly_score_x100: 440,
+            detail: format!("deployed model {model}"),
+        });
+    }
+    snap.activity_signals.push(SecurityActivitySignal {
+        signal_id: String::from("sig-aoai-spike-1"),
+        event_time_ms: t0 + 60_000,
+        actor_id: String::from("spn-rogue-agent"),
+        target_node_id: String::from("aoai-shadow-1"),
+        kind: ActivitySignalKind::AiEndpointUsageSpike,
+        anomaly_score_x100: 520,
+        detail: String::from("ProcessedPromptTokens 85000/min + 429 burst"),
+    });
+
+    let res = evaluate_subscription_defense(&snap);
+    let ap15 = res
+        .attack_paths
+        .iter()
+        .find(|f| f.signature_id == "AP-15")
+        .expect("AP-15 shadow-ai finding expected");
+    assert_eq!(ap15.severity, AttackPathSeverity::Critical);
+    assert!(ap15.requires_hil_approval);
+    assert!(res
+        .notifications
+        .iter()
+        .any(|n| n.title_en.contains("[AP-15]") && n.should_deliver_now));
+
+    // 2. Benign planned single private deployment inside ActiveChangeWindow with no spike/exposure -> suppressed!
+    let mut benign = sample_hardened_subscription();
+    let priv_aoai = SecurityNode::hardened_default(
+        "aoai-priv",
+        SecurityNodeKind::AiEndpoint,
+        "Microsoft.CognitiveServices/accounts",
+        "rg-ai-planned",
+        "aoai-priv",
+    );
+    benign.nodes.push(priv_aoai);
+    benign.active_change_window = Some(ActiveChangeWindow {
+        window_id: String::from("chg-ai-1"),
+        scoped_resource_groups: vec![String::from("rg-ai-planned")],
+        starts_at_ms: benign.observed_at_ms - 600_000,
+        ends_at_ms: benign.observed_at_ms + 600_000,
+    });
+    benign.activity_signals.push(SecurityActivitySignal {
+        signal_id: String::from("sig-planned-1"),
+        event_time_ms: benign.observed_at_ms - 30_000,
+        actor_id: String::from("spn-iac-release"),
+        target_node_id: String::from("aoai-priv"),
+        kind: ActivitySignalKind::UnapprovedAiResourceCreated,
+        anomaly_score_x100: 300,
+        detail: String::from("planned single AOAI rollout"),
+    });
+    let benign_res = evaluate_subscription_defense(&benign);
+    assert!(!benign_res.attack_paths.iter().any(|f| f.signature_id == "AP-15"));
+}

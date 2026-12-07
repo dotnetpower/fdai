@@ -193,6 +193,8 @@ pub(super) struct ShieldLedger {
     pub(super) assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
     pub(super) snapshots: BTreeMap<String, SubscriptionSecuritySnapshot>,
     pub(super) cooldowns: BTreeMap<String, BTreeMap<String, i64>>,
+    pub(super) active_incident_states:
+        BTreeMap<String, BTreeMap<String, fdai_contracts::subscription_security::ActiveIncidentAlertState>>,
     pub(super) receipts: VecDeque<NotificationDispatchReceipt>,
     pub(super) exemptions: BTreeMap<String, Vec<SecurityExemption>>,
     pub(super) candidates: BTreeMap<String, GovernanceCandidateRecord>,
@@ -211,6 +213,7 @@ impl Default for ShieldLedger {
             assessments: BTreeMap::new(),
             snapshots: BTreeMap::new(),
             cooldowns: BTreeMap::new(),
+            active_incident_states: BTreeMap::new(),
             receipts: VecDeque::new(),
             exemptions: BTreeMap::new(),
             candidates: BTreeMap::new(),
@@ -1060,6 +1063,14 @@ pub(super) fn evaluate_and_record(
                     .or_insert(*ts);
             }
         }
+        if let Some(prev_inc) = guard.active_incident_states.get(&snapshot.subscription_id) {
+            for (k, st) in prev_inc {
+                snapshot
+                    .active_incident_states
+                    .entry(k.clone())
+                    .or_insert_with(|| st.clone());
+            }
+        }
         for scope_key in [snapshot.subscription_id.as_str(), "*"] {
             if let Some(stored_ex) = guard.exemptions.get(scope_key) {
                 for ex in stored_ex {
@@ -1076,12 +1087,17 @@ pub(super) fn evaluate_and_record(
         }
     }
 
-    let assessment = evaluate_subscription_defense(&snapshot);
+    let mut assessment = evaluate_subscription_defense(&snapshot);
     let invariant_dsl = SecurityInvariantDsl::default();
-    let invariant_violations_count = evaluate_security_invariants(&invariant_dsl, &snapshot)
-        .into_iter()
-        .filter(|r| r.violated)
-        .count();
+    let invariant_records = evaluate_security_invariants(&invariant_dsl, &snapshot);
+    let invariant_violations_count = invariant_records.iter().filter(|r| r.violated).count();
+    let inv_alerts = super::invariant_alert_bridge::build_invariant_and_discovery_notifications(
+        &snapshot,
+        &invariant_records,
+        &[],
+        &[],
+    );
+    assessment.notifications.extend(inv_alerts);
     let counterfactual_blast_nodes =
         simulate_counterfactual_compromise(&snapshot, &BTreeMap::new()).len();
     let receipts = dispatch_security_notifications(
@@ -1100,6 +1116,7 @@ pub(super) fn evaluate_and_record(
             if let Some(oldest_key) = guard.assessments.keys().next().cloned() {
                 guard.assessments.remove(&oldest_key);
                 guard.cooldowns.remove(&oldest_key);
+                guard.active_incident_states.remove(&oldest_key);
             }
         }
         let cd_map = guard
@@ -1122,6 +1139,23 @@ pub(super) fn evaluate_and_record(
                 cd_map.insert(alert.dedup_key.clone(), snapshot.observed_at_ms);
             }
         }
+        let primary_actor = snapshot
+            .activity_signals
+            .iter()
+            .max_by_key(|s| s.anomaly_score_x100)
+            .map(|s| s.actor_id.as_str())
+            .unwrap_or("");
+        let inc_map = guard
+            .active_incident_states
+            .entry(snapshot.subscription_id.clone())
+            .or_default();
+        super::invariant_alert_bridge::record_active_incident_states(
+            inc_map,
+            &assessment.notifications,
+            snapshot.observed_at_ms,
+            primary_actor,
+            MAX_COOLDOWNS_PER_SUBSCRIPTION,
+        );
         for rcpt in &receipts {
             if guard.receipts.len() >= MAX_DISPATCH_RECEIPTS {
                 guard.receipts.pop_front();
