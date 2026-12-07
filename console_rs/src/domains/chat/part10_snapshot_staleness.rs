@@ -135,3 +135,39 @@ pub(super) fn compute_snapshot_staleness_warning(
         ))
     }
 }
+
+/// Append a concise operator-facing freshness notice onto T0 deterministic DB replies (`W3-03`)
+/// whenever the newest observed ontology snapshot is older than 15 minutes.
+pub(super) fn append_stale_snapshot_banner_if_needed(
+    body: &mut String,
+    newest_iso: &str,
+    fallback_iso: &str,
+    english: bool,
+) {
+    if body.contains("지연된 온톨로지 스냅샷") || body.contains("stale ontology snapshot") {
+        return;
+    }
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0_i64, |d| d.as_secs() as i64);
+    let target = if !newest_iso.is_empty() {
+        newest_iso
+    } else {
+        fallback_iso
+    };
+    let Some((age_mins, status)) = compute_snapshot_age_and_status(target, now_s) else {
+        return;
+    };
+    if status == "fresh" {
+        return;
+    }
+    if english {
+        body.push_str(&format!(
+            "\n\n> Note: This summary uses a stale ontology snapshot (~{age_mins} minutes old); trigger an inventory sync to confirm live state."
+        ));
+    } else {
+        body.push_str(&format!(
+            "\n\n> 안내: 이 요약은 지연된 온톨로지 스냅샷(약 {age_mins}분 전 관측)을 기준으로 작성되어 실시간 상태와 차이가 있을 수 있으며, 최신 확인을 위해 인벤토리 동기화를 권고합니다."
+        ));
+    }
+}

@@ -613,11 +613,19 @@ pub(super) async fn persist_observed_rows(
                 let del_findings_sql = format!(
                     "DELETE FROM ontology_finding WHERE resource_ref = {id_lit}"
                 );
+                // W3-01: Remove incident/adjacent ontology_link rows referencing the retired resource
+                // inside the same SAVEPOINT so deleted resources never leave dangling broken_links.
+                let del_links_sql = format!(
+                    "DELETE FROM ontology_link WHERE from_id = {id_lit} OR to_id = {id_lit}"
+                );
                 let del_sql = format!(
                     "DELETE FROM ontology_resource WHERE id = {id_lit} AND object_type = 'Resource'"
                 );
                 let del_ok = match client.simple_query(&del_findings_sql).await {
-                    Ok(_) => client.simple_query(&del_sql).await.is_ok(),
+                    Ok(_) => match client.simple_query(&del_links_sql).await {
+                        Ok(_) => client.simple_query(&del_sql).await.is_ok(),
+                        Err(_) => false,
+                    },
                     Err(_) => false,
                 };
                 if !del_ok {

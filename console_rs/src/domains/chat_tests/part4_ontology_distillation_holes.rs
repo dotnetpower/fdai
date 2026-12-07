@@ -79,4 +79,12 @@ pub(super) fn compound_iam_and_absent_azure_resource_preserves_absence_proof_rec
     assert!(v_in_s.snapshot_age_minutes.is_some_and(|m| m > 15));
     assert_eq!(v_ctx_s["snapshot_stale"], true);
     assert!(ctx_s.contains("freshness_status=severe_stale"));
+
+    // W3-03: T0 deterministic DB reply helper appends freshness notice on stale snapshots and stays idempotent
+    let mut t0_body = String::from("### 온톨로지 · 운영 현황 요약\n전체 리소스 10건");
+    append_stale_snapshot_banner_if_needed(&mut t0_body, "2020-01-01T00:00:00Z", "", false);
+    assert!(t0_body.contains("지연된 온톨로지 스냅샷"));
+    let len_after_first = t0_body.len();
+    append_stale_snapshot_banner_if_needed(&mut t0_body, "2020-01-01T00:00:00Z", "", false);
+    assert_eq!(t0_body.len(), len_after_first, "banner append must be idempotent");
 }

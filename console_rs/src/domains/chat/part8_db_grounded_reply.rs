@@ -462,7 +462,7 @@ pub(super) fn build_db_grounded_reply(
         format!("\n\n#### 실측 코드 보안 탐지 항목\n{}", rows.join("\n"))
     };
 
-    let body = if topic == "sensitive_blocked" {
+    let mut body = if topic == "sensitive_blocked" {
         if is_en {
             String::from(
                 "### Security & Sensitive Data Boundary (Blocked)\n\n\
@@ -1870,6 +1870,9 @@ pub(super) fn build_db_grounded_reply(
         )
     };
 
+    if topic != "sensitive_blocked" {
+        append_stale_snapshot_banner_if_needed(&mut body, &ev.newest_resource_updated_at, &ev.latest_snapshot_at, is_en);
+    }
     let (citations, proposal, followups) = build_grounded_citations_and_followups(
         req,
         ev,

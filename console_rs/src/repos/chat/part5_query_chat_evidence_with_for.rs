@@ -1170,10 +1170,10 @@ pub async fn query_chat_evidence_with_form(
         format!(
             "SELECT link_type, from_id, to_id FROM ontology_link \
              WHERE from_id IN ({in_list}) OR to_id IN ({in_list}) \
-             ORDER BY created_at DESC LIMIT {links_limit}"
+             ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, created_at DESC LIMIT {links_limit}"
         )
     } else {
-        format!("SELECT link_type, from_id, to_id FROM ontology_link ORDER BY created_at DESC LIMIT {links_limit}")
+        format!("SELECT link_type, from_id, to_id FROM ontology_link ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, created_at DESC LIMIT {links_limit}")
     };
     let audit_limit = if audit_prompt || window_sql_interval != "24 hours" { 15 } else { 5 };
     let recent_audit_sql = format!(
@@ -1346,7 +1346,7 @@ pub async fn query_chat_evidence_with_form(
     if matched_links.is_empty() {
         if let Ok(fb_links) = db
             .query_single_readonly(
-                "SELECT link_type, from_id, to_id FROM ontology_link ORDER BY created_at DESC LIMIT 5",
+                "SELECT link_type, from_id, to_id FROM ontology_link ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, created_at DESC LIMIT 5",
             )
             .await
         {
