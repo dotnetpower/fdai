@@ -195,9 +195,26 @@ async fn handle_hot_causal_detail(
     proxy_operator_shield(&state, &headers, &path, "report").await
 }
 
+async fn handle_threat_intel_dynamic_rules(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    proxy_operator_shield(
+        &state,
+        &headers,
+        "/api/v1/operator/security/subscription-shield/threat-intel/dynamic-rules",
+        "rules",
+    )
+    .await
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v4/subscription-shield/catalog", get(handle_catalog))
+        .route(
+            "/api/v4/subscription-shield/threat-intel/dynamic-rules",
+            get(handle_threat_intel_dynamic_rules),
+        )
         .route("/api/v4/subscription-shield/overview", get(handle_overview))
         .route(
             "/api/v4/subscription-shield/choke-points",
@@ -284,6 +301,30 @@ mod tests {
         assert_eq!(
             body.get("measurement_status").and_then(Value::as_str),
             Some("not-measured")
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn offline_threat_intel_dynamic_rules_returns_honest_not_measured() -> Result<(), String> {
+        let app = test_app();
+        let req = Request::builder()
+            .uri("/api/v4/subscription-shield/threat-intel/dynamic-rules")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(resp) = app.oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .map_err(|e| e.to_string())?;
+        let body: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        assert_eq!(
+            body.get("measurement_status").and_then(Value::as_str),
+            Some("not-measured")
+        );
+        assert_eq!(
+            body.pointer("/ui_contract/adds_top_level_rail_menu"),
+            Some(&Value::Bool(false))
         );
         Ok(())
     }

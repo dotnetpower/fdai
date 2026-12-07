@@ -21,7 +21,9 @@ use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 
 pub mod deliberation_and_backtest;
+pub mod feed_parsers;
 pub use deliberation_and_backtest::*;
+pub use feed_parsers::*;
 
 pub const MAX_FEED_RESPONSE_BYTES: usize = 512 * 1024;
 pub const FEED_REQUEST_TIMEOUT_SECS: u64 = 10;

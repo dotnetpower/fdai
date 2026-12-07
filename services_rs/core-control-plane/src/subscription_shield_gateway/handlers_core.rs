@@ -1139,6 +1139,10 @@ pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -
             post(super::dynamic_rules_routes::handle_upsert_hot_cves),
         )
         .route(
+            "/api/v1/security/subscription-shield/threat-intel/run-cycle",
+            post(super::threat_intel_cycle::handle_run_threat_intel_cycle),
+        )
+        .route(
             "/api/v1/security/subscription-shield/assessments/{subscription_id}",
             get(handle_get_assessment),
         )
@@ -1334,7 +1338,7 @@ mod live_http_e2e_tests {
         .await?;
         assert_eq!(st_bad_sub, StatusCode::BAD_REQUEST);
 
-        // 2. Wave 1 (Recon + Spray): 25 failed L7 probes (artex-enrich UA + 404 dir enum) + Entra spray
+        // 2. Wave 1 (Recon + Spray): 25 failed L7 probes (artex-enrich UA + 404 dir enum)
         let mut l7_rows = Vec::new();
         for i in 0..25_i64 {
             l7_rows.push(json!({
@@ -1359,7 +1363,7 @@ mod live_http_e2e_tests {
         assert_eq!(st_w1, StatusCode::OK);
         assert!(j_w1["assessment"]["notifications"].as_array().is_some());
 
-        // 3. Wave 2 (Breakout + Webshell/RAT + Global Admin + Dataplane PII + EventGrid Backup/CMK)
+        // 3. Wave 2 (Breakout + Webshell/RAT + Global Admin + Kerberoasting + Dataplane PII)
         let dp_rows: Vec<Value> = (0..20_i64)
             .map(|i| {
                 json!({
@@ -1401,7 +1405,7 @@ mod live_http_e2e_tests {
         let w2_alerts = j_w2["assessment"]["notifications"]
             .as_array()
             .ok_or("missing wave2 alerts")?;
-        let alert_text = serde_json::to_string(w2_alerts).unwrap_or_default();
+        let alert_text = fdai_http_runtime::serde_json::to_string(w2_alerts).unwrap_or_default();
         assert!(alert_text.contains("INV-12"), "expected INV-12 breakout alert: {alert_text}");
         assert!(alert_text.contains("INV-13"), "expected INV-13 kill-chain alert: {alert_text}");
         assert!(alert_text.contains("INV-14"), "expected INV-14 polymorphic/cadence alert: {alert_text}");
@@ -1468,7 +1472,7 @@ mod live_http_e2e_tests {
         assert_eq!(st_clean, StatusCode::OK);
         assert_eq!(j_clean["invariant_violations_count"], json!(0), "expected 0 FP violations: {j_clean}");
         assert!(
-            j_clean["assessment"]["notifications"].as_array().map_or(false, Vec::is_empty),
+            j_clean["assessment"]["notifications"].as_array().is_some_and(Vec::is_empty),
             "expected 0 FP alerts: {j_clean}"
         );
 

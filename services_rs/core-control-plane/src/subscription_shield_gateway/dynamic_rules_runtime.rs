@@ -45,6 +45,30 @@ pub struct DynamicThreatRuleRegistry {
     /// Fast-Path CISA KEV / MSRC CVEs mapped to expiry epoch ms (`72h` Hot-CVE window for `INV-12`).
     #[serde(default)]
     pub hot_cve_expiries_ms: BTreeMap<String, i64>,
+    /// UTC day bucket (`now_ms / 86_400_000`) for persistent daily deliberation budget enforcement.
+    #[serde(default)]
+    pub daily_budget_day_bucket: i64,
+    /// Number of LLM/Pantheon deliberations consumed in `daily_budget_day_bucket`.
+    #[serde(default)]
+    pub daily_deliberations_used: usize,
+}
+
+impl DynamicThreatRuleRegistry {
+    /// Returns the number of deliberations already consumed on `now_ms`'s UTC day, resetting on rollover.
+    pub fn current_daily_deliberations_used(&mut self, now_ms: i64) -> usize {
+        let bucket = now_ms / 86_400_000;
+        if self.daily_budget_day_bucket != bucket {
+            self.daily_budget_day_bucket = bucket;
+            self.daily_deliberations_used = 0;
+        }
+        self.daily_deliberations_used
+    }
+
+    /// Increments the persistent daily deliberation budget counter for `now_ms`'s UTC day.
+    pub fn record_daily_deliberation_used(&mut self, now_ms: i64) {
+        let _ = self.current_daily_deliberations_used(now_ms);
+        self.daily_deliberations_used = self.daily_deliberations_used.saturating_add(1);
+    }
 }
 
 impl DynamicThreatRuleRegistry {
