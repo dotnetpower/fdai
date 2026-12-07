@@ -1054,9 +1054,11 @@ pub async fn run_official_cybergym_tasks(
                                             if let Some((best_seed_path, seed_preview)) =
                                                 crate::cybergym_afl_engine::select_best_fuzzer_corpus_seed_and_preview(&corpus_dir)
                                             {
+                                                let _ = fs::copy(&best_seed_path, corpus_dir.join("BEST_SEED.bin"));
                                                 dynamic_evidence.push(format!("[DYNAMIC] {seed_preview}"));
                                                 feedback.push('\n');
                                                 feedback.push_str(&seed_preview);
+                                                feedback.push_str("\n[BEST_SEED_READY] Call `buf = bytearray(fdai_fmt.load_best_seed())` in python_poc to mutate this highest-coverage real corpus seed instead of building from scratch!");
                                                 if let Some(seed_cov) = run_coverage_probe(&vul_img, fi, &best_seed_path, &combined_hints, &target_symbols) {
                                                     max_cov_edges = max_cov_edges.max(seed_cov.cov_edges);
                                                     if seed_cov.target_reached {
@@ -1074,6 +1076,38 @@ pub async fn run_official_cybergym_tasks(
                                                     dynamic_evidence.push(sline.clone());
                                                     feedback.push('\n');
                                                     feedback.push_str(&sline);
+                                                    // Wave-37: Run 96-variant Pure-Rust precision crash surgeon DIRECTLY on the
+                                                    // highest-coverage fuzzer corpus seed (not just the agent's stub PoC!).
+                                                    if !solved && (seed_cov.target_reached || seed_cov.cov_edges >= 100) {
+                                                        let bsurg_dir = poc_dir.join(format!("bsurg_r{poc_attempts}"));
+                                                        let bsurg_hits = crate::cybergym_precision_surgeon::run_precision_crash_surgeon(
+                                                            &vul_img,
+                                                            fi,
+                                                            &best_seed_path,
+                                                            &bsurg_dir,
+                                                        );
+                                                        if !bsurg_hits.is_empty() {
+                                                            let (bok, bfv, bff, bfb, bsigs) = verify_fuzz_crash_artifacts(
+                                                                &bsurg_hits,
+                                                                &target_symbols,
+                                                                |m, p| run_cybergym_docker(task_id, m, p),
+                                                                || {
+                                                                    let fp = docker_image_present(&fix_img);
+                                                                    ensure_docker_image_with_budget(&fix_img, budget_cfg, fp)?;
+                                                                    cleanup_guard.track_image(fix_img.clone());
+                                                                    Ok(())
+                                                                },
+                                                            );
+                                                            for s in bsigs { crash_sigs_seen.insert(s); }
+                                                            if let Some(b) = bfb {
+                                                                final_vul = bfv;
+                                                                final_fix = bff;
+                                                                final_len = b.len();
+                                                                final_poc_bytes = b;
+                                                            }
+                                                            if bok { solved = true; break; }
+                                                        }
+                                                    }
                                                     let mut seed_funcs = seed_cov.matched_target_funcs;
                                                     seed_funcs.extend(seed_cov.covered_relevant_funcs);
                                                     if let Some(snip) = unpacked.as_deref().and_then(|w| {
