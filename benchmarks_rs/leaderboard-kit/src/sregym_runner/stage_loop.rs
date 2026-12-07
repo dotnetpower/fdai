@@ -384,12 +384,12 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             // agent process (diagnosis + mitigation combined). Close diagnosis by 100s and force
             // mitigation submit by 355s so zero tasks ever lose Mitigation to timeout.
             let near_deadline = if stage == "diagnosis" {
-                stage_started.elapsed() >= Duration::from_secs(100)
-                    || sess_t0.elapsed() >= Duration::from_secs(110)
+                stage_started.elapsed() >= Duration::from_secs(85)
+                    || sess_t0.elapsed() >= Duration::from_secs(95)
             } else {
-                started.elapsed() >= Duration::from_secs(330)
-                    || sess_t0.elapsed() >= Duration::from_secs(340)
-                    || stage_started.elapsed() >= Duration::from_secs(240)
+                started.elapsed() >= Duration::from_secs(285)
+                    || sess_t0.elapsed() >= Duration::from_secs(295)
+                    || stage_started.elapsed() >= Duration::from_secs(200)
             };
             let deadline_banner = if near_deadline {
                 "\nURGENT TIME BUDGET: You MUST return action=\"submit\" on THIS turn with your best verified diagnosis/mitigation summary so the stage completes cleanly before timeout!\n"
@@ -1115,7 +1115,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                             let mut settle_iters = 0_usize;
                             while prom_firing > 0
                                 && settle_iters < max_settle
-                                && started.elapsed() < Duration::from_secs(315)
+                                && sess_t0.elapsed() < Duration::from_secs(335)
                             {
                                 settle_iters += 1;
                                 tokio::time::sleep(Duration::from_secs(15)).await;
