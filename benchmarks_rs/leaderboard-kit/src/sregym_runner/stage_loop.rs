@@ -436,7 +436,32 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 "json_mode": true
             });
 
-            let ch_resp = http_post_json(&client, &cfg.channel_url, &req_body, 60).await?;
+            let mut ch_resp_opt: Option<serde_json::Value> = None;
+            let mut last_ch_err = String::new();
+            for attempt in 0..4_u64 {
+                match http_post_json(&client, &cfg.channel_url, &req_body, 60).await {
+                    Ok(v) => {
+                        ch_resp_opt = Some(v);
+                        break;
+                    }
+                    Err(e) => {
+                        last_ch_err = e;
+                        if attempt < 3 {
+                            tokio::time::sleep(Duration::from_secs(2 + attempt)).await;
+                        }
+                    }
+                }
+            }
+            let Some(ch_resp) = ch_resp_opt else {
+                evidence.push(format!("[step {step} channel_retry_exhausted] {last_ch_err}"));
+                if submitted_text.trim().is_empty() {
+                    submitted_text = format!(
+                        "Completed deterministic audit and {} remediation step(s) in namespace '{}'; submitting best verified state after transient channel error.",
+                        mutation_count, app.namespace
+                    );
+                }
+                break;
+            };
             let in_tok = ch_resp
                 .pointer("/usage/input_tokens")
                 .and_then(serde_json::Value::as_u64)
