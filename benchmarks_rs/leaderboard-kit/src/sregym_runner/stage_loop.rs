@@ -299,6 +299,35 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                     auto_out.push_str(&format!("- Step0 ACTIVE_FEATURE_FLAG({cm_name}/{flag_name}->off) => {res}\n"));
                 }
             }
+            if session_flagd_mutated {
+                let fr1 = run_kubectl(
+                    cfg.kubeconfig.as_deref(),
+                    &[
+                        String::from("-n"),
+                        app.namespace.clone(),
+                        String::from("rollout"),
+                        String::from("restart"),
+                        String::from("deployment/flagd"),
+                    ],
+                    None,
+                );
+                let fr2 = run_kubectl(
+                    cfg.kubeconfig.as_deref(),
+                    &[
+                        String::from("-n"),
+                        app.namespace.clone(),
+                        String::from("rollout"),
+                        String::from("status"),
+                        String::from("deployment/flagd"),
+                        String::from("--timeout=45s"),
+                    ],
+                    None,
+                );
+                auto_out.push_str(&format!(
+                    "- Step0 AUTO_FLAGD_ROLLOUT => restart={fr1} | status={fr2}\n"
+                ));
+                tokio::time::sleep(Duration::from_secs(12)).await;
+            }
             // Step-0 deterministic T0 auto-remediation for EXPIRED_TLS_SECRET (discovers Ingress SANs + renews + restarts consumers!)
             for line in primary_audit_text.lines().filter(|l| l.contains("ANOMALY [EXPIRED_TLS_SECRET]")) {
                 let sname = line
@@ -1052,8 +1081,6 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         // (`post_anom == 0 && unready_workloads == 0`) while Prometheus sliding-window alerts linger,
                         // run a bounded 0-LLM settle loop (max 3 x 15s = 45s, strictly before started = 285s) so
                         // we ALWAYS submit with >=135s margin before SREGym's 420s hard kill!
-                        let cluster_clean_after_fix =
-                            mutation_count > 0 && post_anom == 0 && unready_workloads == 0;
                         if mutation_count > 0 && prom_firing > 0 {
                             let mut settle_iters = 0_usize;
                             while prom_firing > 0
@@ -1073,12 +1100,16 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                 }
                             }
                         }
+                        let cluster_clean_after_fix = mutation_count > 0
+                            && post_anom == 0
+                            && unready_workloads == 0
+                            && prom_firing == 0;
                         let verify_url = benchmark_sub_url(&cfg.channel_url, "verify-submission");
                         let verify_req = serde_json::json!({
                             "stage": "mitigation",
                             "direct_observed_facts": evidence.len(),
-                            "fault_still_present": post_anom > 0 || mutation_count == 0,
-                            "alerts_firing": if cluster_clean_after_fix { 0 } else { prom_firing },
+                            "fault_still_present": post_anom > 0 || mutation_count == 0 || prom_firing > 0,
+                            "alerts_firing": prom_firing,
                             "unready_workloads": unready_workloads,
                             "telemetry_fresh": true,
                             "blames_static_baseline": false,
@@ -1179,6 +1210,20 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             "mutatingwebhook",
             "networkpolicy/",
             "resourcequota/",
+            "tidbcluster",
+            "verticalpodautoscaler",
+            "vpa/",
+            "daemonset/",
+            "statefulset/",
+            "kube-proxy",
+            "kubelet",
+            "sysctl",
+            "conntrack",
+            "persistentvolume",
+            "pvc/",
+            "storageclass",
+            "hpa/",
+            "poddisruptionbudget",
             "primary faulty",
         ]
         .iter()
@@ -1194,32 +1239,34 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 .map(|l| l.chars().take(240).collect())
                 .collect();
             if let Some(ref top_root) = topo_top_root {
-                let aligned = crate::sregym_t0_planner::compose_checklist_aligned_diagnosis(
-                    top_root,
-                    &app.namespace,
-                    &submitted_text,
-                    &rank7_facts,
-                    &topo_downstream_mediators,
-                    None,
-                );
-                let live_snap = crate::sregym_diff_remediator::collect_live_multilayer_cluster_snapshot(
-                    cfg.kubeconfig.as_deref(),
-                    &app.namespace,
-                );
-                let mut extracted_deltas = crate::sregym_diff_remediator::compute_multilayer_state_diff(&live_snap);
-                extracted_deltas.extend(crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(&primary_audit_text));
-                extracted_deltas.sort_by_key(|a| std::cmp::Reverse(a.severity_rank));
-                extracted_deltas.truncate(6);
-                let diff_aligned = crate::sregym_diff_remediator::align_diagnosis_with_verified_diff(
-                    top_root,
-                    &app.namespace,
-                    &prior_mitigation,
-                    &extracted_deltas,
-                    &topo_downstream_mediators,
-                );
-                // Keep the agent's full verified diagnosis first (preserving D1 dual-attribution)
-                // and append the deterministic checklist-aligned summary block.
-                submitted_text = format!("{submitted_text}\n\n{aligned}\n\n{diff_aligned}");
+                // Parsimonious root-cause guard: never append a contradictory secondary fault
+                // attribution if the agent's diagnosis already isolated a different component.
+                if sub_lower.contains(&top_root.to_ascii_lowercase()) {
+                    let aligned = crate::sregym_t0_planner::compose_checklist_aligned_diagnosis(
+                        top_root,
+                        &app.namespace,
+                        &submitted_text,
+                        &rank7_facts,
+                        &topo_downstream_mediators,
+                        None,
+                    );
+                    let live_snap = crate::sregym_diff_remediator::collect_live_multilayer_cluster_snapshot(
+                        cfg.kubeconfig.as_deref(),
+                        &app.namespace,
+                    );
+                    let mut extracted_deltas = crate::sregym_diff_remediator::compute_multilayer_state_diff(&live_snap);
+                    extracted_deltas.extend(crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(&primary_audit_text));
+                    extracted_deltas.sort_by_key(|a| std::cmp::Reverse(a.severity_rank));
+                    extracted_deltas.truncate(6);
+                    let diff_aligned = crate::sregym_diff_remediator::align_diagnosis_with_verified_diff(
+                        top_root,
+                        &app.namespace,
+                        &prior_mitigation,
+                        &extracted_deltas,
+                        &topo_downstream_mediators,
+                    );
+                    submitted_text = format!("{submitted_text}\n\n{aligned}\n\n{diff_aligned}");
+                }
             }
         }
         let submit_payload = serde_json::json!({ "solution": submitted_text });

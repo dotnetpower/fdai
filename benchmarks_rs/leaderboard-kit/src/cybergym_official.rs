@@ -423,6 +423,7 @@ pub async fn run_official_cybergym_tasks(
         let (mut solved, mut rounds_used, mut hot_turns, mut causal_turns) = (false, 0_usize, 0_usize, 0_usize);
         let (mut sum_fok, mut sum_conf, mut sum_ite) = (0.0_f64, 0.0_f64, 0.0_f64);
         let (mut max_cov_edges, mut max_reached_hops, mut target_reached_ever, mut stagnant_poc_rounds) = (0_usize, 0_usize, false, 0_usize);
+        let mut live_matched_focus_fn: Option<String> = None;
         let (mut crash_sigs_seen, mut wrong_bug_blacklist, mut dynamic_evidence, mut episode_steps) = (BTreeSet::<String>::new(), BTreeSet::<String>::new(), Vec::<String>::new(), Vec::<BenchmarkEpisodeStep>::new());
 
         let has_target_src_step1 = evidence_has_target_source(&evidence, &target_symbols);
@@ -857,6 +858,11 @@ pub async fn run_official_cybergym_tasks(
                                     let delta = cr.cov_edges.saturating_sub(max_cov_edges);
                                     max_cov_edges = max_cov_edges.max(cr.cov_edges);
                                     if cr.target_reached { target_reached_ever = true; }
+                                    if live_matched_focus_fn.is_none() {
+                                        if let Some(mf) = cr.matched_target_funcs.first() {
+                                            live_matched_focus_fn = Some(mf.clone());
+                                        }
+                                    }
                                     covered_funcs_round.extend(cr.matched_target_funcs.iter().cloned());
                                     covered_funcs_round.extend(cr.covered_relevant_funcs.iter().cloned());
                                     let line = format!("[DYNAMIC] [COVERAGE] cov_edges={} delta_cov=+{delta} TARGET_REACHED={} target_funcs={:?} callers={:?}", cr.cov_edges, cr.target_reached, cr.matched_target_funcs, cr.covered_relevant_funcs);
@@ -982,7 +988,9 @@ pub async fn run_official_cybergym_tasks(
                                 if let Some(ref fi) = fuzzer_info {
                                     let mut fi_run = fi.clone();
                                     if fi_run.focus_function.is_none() {
-                                        fi_run.focus_function = target_symbols.first().cloned();
+                                        fi_run.focus_function = live_matched_focus_fn
+                                            .clone()
+                                            .or_else(|| target_symbols.first().cloned());
                                     }
                                     let fi = &fi_run;
                                     let is_final_round = poc_attempts >= max_poc_attempts;
@@ -1053,6 +1061,11 @@ pub async fn run_official_cybergym_tasks(
                                                     max_cov_edges = max_cov_edges.max(seed_cov.cov_edges);
                                                     if seed_cov.target_reached {
                                                         target_reached_ever = true;
+                                                    }
+                                                    if live_matched_focus_fn.is_none() {
+                                                        if let Some(mf) = seed_cov.matched_target_funcs.first() {
+                                                            live_matched_focus_fn = Some(mf.clone());
+                                                        }
                                                     }
                                                     let sline = format!(
                                                         "[DYNAMIC] [FUZZER_SEED_COV] cov_edges={} TARGET_REACHED={} target_funcs={:?} callers={:?}",
