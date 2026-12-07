@@ -94,8 +94,12 @@ pub use live_collect::{
     collect_multi_surface_telemetry_live, collect_multi_surface_telemetry_live_with_receipt,
     MultiSurfaceCollectReceipt, SurfaceObservationStatus,
 };
+pub use live_collect::{
+    collect_multi_surface_telemetry_live_for_workspaces,
+    extract_log_analytics_workspace_ids_from_arg,
+};
 pub use time_and_decode::{
     contains_ascii_token, contains_obfuscated_imds_target, decode_url_bounded_2pass,
-    is_valid_log_analytics_workspace_id, normalize_telemetry_rows, parse_iso8601_utc_ms,
-    validate_graph_base_url, validate_log_analytics_base_url,
+    is_valid_log_analytics_workspace_id, normalize_l7_evasion_payload, normalize_telemetry_rows,
+    parse_iso8601_utc_ms, validate_graph_base_url, validate_log_analytics_base_url,
 };

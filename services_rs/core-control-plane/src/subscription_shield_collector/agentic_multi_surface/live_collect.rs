@@ -41,9 +41,47 @@ pub struct MultiSurfaceCollectReceipt {
     pub l7_waf_status: SurfaceObservationStatus,
     pub defender_xdr_status: SurfaceObservationStatus,
     pub dataplane_pii_status: SurfaceObservationStatus,
+    pub discovered_workspaces: Vec<String>,
     pub signals_collected: usize,
     pub blind_spots: Vec<String>,
     pub complete_coverage: bool,
+}
+
+/// Extracts up to 4 valid Log Analytics Workspace customerIds (GUIDs) directly from an Azure
+/// Resource Graph `SUBSCRIPTION_DEFENSE_KQL` JSON payload (`microsoft.operationalinsights/workspaces`).
+#[must_use]
+pub fn extract_log_analytics_workspace_ids_from_arg(rg_json: &Value) -> Vec<String> {
+    let rows = rg_json
+        .get("data")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        let rtype = row
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if rtype != "microsoft.operationalinsights/workspaces" {
+            continue;
+        }
+        if let Some(cid) = row
+            .pointer("/properties/customerId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+        {
+            if is_valid_log_analytics_workspace_id(cid)
+                && !out.iter().any(|existing| existing.eq_ignore_ascii_case(cid))
+            {
+                out.push(cid.to_string());
+                if out.len() >= 4 {
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 impl MultiSurfaceCollectReceipt {
@@ -67,24 +105,39 @@ impl MultiSurfaceCollectReceipt {
     }
 }
 
-/// Live read-only multi-surface telemetry collector returning both extracted signals and an
-/// epistemic coverage receipt (`MultiSurfaceCollectReceipt`).
-pub async fn collect_multi_surface_telemetry_live_with_receipt(
+/// Live read-only multi-surface telemetry collector supporting zero-config multi-workspace
+/// Log Analytics discovery (from ARG `microsoft.operationalinsights/workspaces`) plus Graph.
+pub async fn collect_multi_surface_telemetry_live_for_workspaces(
     adapter: &KeylessAzureAdapter,
     imds_override: Option<&str>,
     now_ms: i64,
     graph_base_override: Option<&str>,
     log_analytics_base_override: Option<&str>,
-    workspace_id_override: Option<&str>,
+    workspace_ids: &[String],
     allow_loopback_test: bool,
 ) -> (Vec<SecurityActivitySignal>, MultiSurfaceCollectReceipt) {
     let mut signals = Vec::new();
+    let mut resolved_workspaces: Vec<String> = workspace_ids
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| is_valid_log_analytics_workspace_id(s))
+        .take(4)
+        .collect();
+    if resolved_workspaces.is_empty() {
+        if let Ok(env_ws) = std::env::var("FDAI_LOG_ANALYTICS_WORKSPACE_ID") {
+            if is_valid_log_analytics_workspace_id(&env_ws) {
+                resolved_workspaces.push(env_ws.trim().to_string());
+            }
+        }
+    }
+
     let mut receipt = MultiSurfaceCollectReceipt {
         entra_graph_status: SurfaceObservationStatus::SkippedUnconfigured,
         entra_la_status: SurfaceObservationStatus::SkippedUnconfigured,
         l7_waf_status: SurfaceObservationStatus::SkippedUnconfigured,
         defender_xdr_status: SurfaceObservationStatus::SkippedUnconfigured,
         dataplane_pii_status: SurfaceObservationStatus::SkippedUnconfigured,
+        discovered_workspaces: resolved_workspaces.clone(),
         signals_collected: 0,
         blind_spots: Vec::new(),
         complete_coverage: false,
@@ -112,14 +165,13 @@ pub async fn collect_multi_surface_telemetry_live_with_receipt(
                     ];
                     let mut ok_calls = 0_usize;
                     for url in &endpoints {
-                        if let Ok(val) =
-                            crate::subscription_shield_collector::send_arm_json(
-                                Method::GET,
-                                url,
-                                &graph_token,
-                                None,
-                            )
-                            .await
+                        if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
+                            Method::GET,
+                            url,
+                            &graph_token,
+                            None,
+                        )
+                        .await
                         {
                             ok_calls += 1;
                             signals.extend(parse_entra_and_graph_agentic_logs(&val, now_ms));
@@ -138,49 +190,50 @@ pub async fn collect_multi_surface_telemetry_live_with_receipt(
         }
     }
 
-    let ws_id = workspace_id_override
-        .map(String::from)
-        .or_else(|| std::env::var("FDAI_LOG_ANALYTICS_WORKSPACE_ID").ok())
-        .unwrap_or_default();
     let la_base_raw = log_analytics_base_override
         .map(String::from)
         .or_else(|| std::env::var("FDAI_LOG_ANALYTICS_BASE_URL").ok())
         .unwrap_or_else(|| String::from(AZURE_LOG_ANALYTICS_BASE_URL));
-    if is_valid_log_analytics_workspace_id(&ws_id) {
+    if !resolved_workspaces.is_empty() {
         if let Ok(la_base) = validate_log_analytics_base_url(&la_base_raw, allow_loopback_test) {
             match adapter
                 .acquire_bearer_token(AZURE_LOG_ANALYTICS_RESOURCE_SCOPE, imds_override)
                 .await
             {
                 Ok(la_token) => {
-                    let query_url = format!("{la_base}/v1/workspaces/{}/query", ws_id.trim());
                     let kql_jobs: [(&str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8); 4] = [
                         (L7_WAF_AND_APP_HTTP_DETECTION_KQL, parse_l7_web_and_waf_logs, 0),
                         (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, parse_entra_and_graph_agentic_logs, 1),
                         (DEFENDER_XDR_AGENTIC_DETECTION_KQL, parse_defender_xdr_and_edr_alerts, 2),
                         (DATAPLANE_PII_HARVEST_KQL, extract_dataplane_pii_harvest_signals, 3),
                     ];
-                    for (kql, parser, slot) in kql_jobs {
-                        let body = json!({ "query": kql, "timespan": "PT30M" });
-                        let st = match crate::subscription_shield_collector::send_arm_json(
-                            Method::POST,
-                            &query_url,
-                            &la_token,
-                            Some(body),
-                        )
-                        .await
-                        {
-                            Ok(val) => {
-                                signals.extend(parser(&val, now_ms));
-                                SurfaceObservationStatus::Observed
+                    for ws_id in &resolved_workspaces {
+                        let query_url = format!("{la_base}/v1/workspaces/{ws_id}/query");
+                        for (kql, parser, slot) in kql_jobs {
+                            let body = json!({ "query": kql, "timespan": "PT30M" });
+                            let st = match crate::subscription_shield_collector::send_arm_json(
+                                Method::POST,
+                                &query_url,
+                                &la_token,
+                                Some(body),
+                            )
+                            .await
+                            {
+                                Ok(val) => {
+                                    signals.extend(parser(&val, now_ms));
+                                    SurfaceObservationStatus::Observed
+                                }
+                                Err(_) => SurfaceObservationStatus::QueryFailed,
+                            };
+                            let target_slot = match slot {
+                                0 => &mut receipt.l7_waf_status,
+                                1 => &mut receipt.entra_la_status,
+                                2 => &mut receipt.defender_xdr_status,
+                                _ => &mut receipt.dataplane_pii_status,
+                            };
+                            if *target_slot != SurfaceObservationStatus::Observed {
+                                *target_slot = st;
                             }
-                            Err(_) => SurfaceObservationStatus::QueryFailed,
-                        };
-                        match slot {
-                            0 => receipt.l7_waf_status = st,
-                            1 => receipt.entra_la_status = st,
-                            2 => receipt.defender_xdr_status = st,
-                            _ => receipt.dataplane_pii_status = st,
                         }
                     }
                 }
@@ -197,6 +250,63 @@ pub async fn collect_multi_surface_telemetry_live_with_receipt(
     signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
     let final_receipt = receipt.finalize(signals.len());
     (signals, final_receipt)
+}
+
+/// Live read-only multi-surface telemetry collector returning both extracted signals and an
+/// epistemic coverage receipt (`MultiSurfaceCollectReceipt`).
+pub async fn collect_multi_surface_telemetry_live_with_receipt(
+    adapter: &KeylessAzureAdapter,
+    imds_override: Option<&str>,
+    now_ms: i64,
+    graph_base_override: Option<&str>,
+    log_analytics_base_override: Option<&str>,
+    workspace_id_override: Option<&str>,
+    allow_loopback_test: bool,
+) -> (Vec<SecurityActivitySignal>, MultiSurfaceCollectReceipt) {
+    let explicit_ws: Vec<String> = match workspace_id_override {
+        Some(ws) => {
+            if is_valid_log_analytics_workspace_id(ws) {
+                vec![ws.trim().to_string()]
+            } else {
+                let mut empty_receipt = MultiSurfaceCollectReceipt {
+                    entra_graph_status: SurfaceObservationStatus::SkippedUnconfigured,
+                    entra_la_status: SurfaceObservationStatus::SkippedUnconfigured,
+                    l7_waf_status: SurfaceObservationStatus::SkippedUnconfigured,
+                    defender_xdr_status: SurfaceObservationStatus::SkippedUnconfigured,
+                    dataplane_pii_status: SurfaceObservationStatus::SkippedUnconfigured,
+                    discovered_workspaces: Vec::new(),
+                    signals_collected: 0,
+                    blind_spots: Vec::new(),
+                    complete_coverage: false,
+                };
+                let (mut g_sigs, g_rec) = collect_multi_surface_telemetry_live_for_workspaces(
+                    adapter,
+                    imds_override,
+                    now_ms,
+                    graph_base_override,
+                    Some("https://invalid.override.blocked"),
+                    &[],
+                    allow_loopback_test,
+                )
+                .await;
+                empty_receipt.entra_graph_status = g_rec.entra_graph_status;
+                g_sigs.truncate(MAX_MULTI_SURFACE_SIGNALS);
+                let fin = empty_receipt.finalize(g_sigs.len());
+                return (g_sigs, fin);
+            }
+        }
+        None => Vec::new(),
+    };
+    collect_multi_surface_telemetry_live_for_workspaces(
+        adapter,
+        imds_override,
+        now_ms,
+        graph_base_override,
+        log_analytics_base_override,
+        &explicit_ws,
+        allow_loopback_test,
+    )
+    .await
 }
 
 /// Backward-compatible wrapper returning extracted live multi-surface signals.

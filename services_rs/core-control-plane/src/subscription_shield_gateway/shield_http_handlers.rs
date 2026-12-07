@@ -154,14 +154,14 @@ pub(super) async fn handle_collect_live(
     if !is_valid_subscription_id(&subscription_id) {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid subscription_id" }));
     }
-    match crate::subscription_shield_collector::collect_subscription_telemetry_live(
+    match crate::subscription_shield_collector::collect_subscription_telemetry_live_with_receipt(
         &subscription_id,
         None,
         false,
     )
     .await
     {
-        Ok(bundle) => {
+        Ok((bundle, multi_surface_receipt)) => {
             let snap = project_azure_inventory_to_snapshot(&bundle);
             let resp = match evaluate_and_record(&state, snap.clone(), None) {
                 Ok(r) => r,
@@ -243,7 +243,8 @@ pub(super) async fn handle_collect_live(
                 StatusCode::OK,
                 json!({
                     "shield": resp,
-                    "hot_causal_cycle": cycle
+                    "hot_causal_cycle": cycle,
+                    "multi_surface_coverage": multi_surface_receipt,
                 }),
             )
         }

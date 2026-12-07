@@ -9,8 +9,8 @@ use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivity
 use fdai_http_runtime::serde_json::Value;
 
 use super::time_and_decode::{
-    contains_obfuscated_imds_target, decode_url_bounded_2pass, normalize_telemetry_rows, str_field,
-    ts_ms_field, u64_field,
+    contains_obfuscated_imds_target, decode_url_bounded_2pass, normalize_l7_evasion_payload,
+    normalize_telemetry_rows, str_field, ts_ms_field, u64_field,
 };
 use super::{L7_DENIED_BURST_THRESHOLD, MAX_MULTI_SURFACE_SIGNALS, MAX_TRACKED_ACTORS_PER_BATCH};
 
@@ -119,6 +119,7 @@ pub fn parse_l7_web_and_waf_logs(
     let mut actor_failed_counts: BTreeMap<String, (usize, String, Vec<i64>)> = BTreeMap::new();
     let mut actor_vectors: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
     let mut target_rotated_ips: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut target_failed_cohort: BTreeMap<String, (BTreeSet<String>, Vec<i64>)> = BTreeMap::new();
 
     for (idx, row) in rows.iter().enumerate() {
         let actor = str_field(row, &["clientIp", "clientIP_s", "CIp", "actor", "callerIp"]);
@@ -135,9 +136,9 @@ pub fn parse_l7_web_and_waf_logs(
 
         let ua_low = ua.to_ascii_lowercase();
         let uri_decoded = decode_url_bounded_2pass(uri_raw, 2048);
-        let uri_low = uri_decoded.to_ascii_lowercase();
+        let uri_low = normalize_l7_evasion_payload(&uri_decoded.to_ascii_lowercase());
         let host_low = host.to_ascii_lowercase();
-        let rule_low = rule.to_ascii_lowercase();
+        let rule_low = normalize_l7_evasion_payload(&rule.to_ascii_lowercase());
         if is_benign_health_probe(&ua_low, &uri_low) {
             continue;
         }
@@ -225,6 +226,19 @@ pub fn parse_l7_web_and_waf_logs(
                     entry.2.push(ts);
                 }
             }
+            if target_failed_cohort.len() < MAX_TRACKED_ACTORS_PER_BATCH
+                || target_failed_cohort.contains_key(target)
+            {
+                let cohort = target_failed_cohort
+                    .entry(target.to_string())
+                    .or_insert_with(|| (BTreeSet::new(), Vec::new()));
+                if cohort.0.len() < 128 {
+                    cohort.0.insert(actor_id.to_string());
+                }
+                if cohort.1.len() < 128 {
+                    cohort.1.push(ts);
+                }
+            }
         }
         if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
             break;
@@ -300,6 +314,28 @@ pub fn parse_l7_web_and_waf_logs(
                     ips.len()
                 ),
             });
+        }
+    }
+
+    for (cidx, (target, (ips, timestamps))) in target_failed_cohort.into_iter().enumerate() {
+        if ips.len() >= 3 && timestamps.len() >= L7_DENIED_BURST_THRESHOLD {
+            let emit_n = timestamps.len().min(32);
+            for (k, &ts_k) in timestamps.iter().take(emit_n).enumerate() {
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("l7-dist-4xx-{cidx}-{k}-{ts_k}"),
+                    event_time_ms: ts_k,
+                    actor_id: format!("distributed-4xx-cohort({}-ips)", ips.len()),
+                    target_node_id: target.clone(),
+                    kind: ActivitySignalKind::DeniedProbeAttempt,
+                    anomaly_score_x100: if k == 0 { 475 } else { 230 },
+                    detail: format!(
+                        "Distributed proxy/Tor 4xx enumeration burst ({} distinct IPs, {} failures, sample {}/{emit_n})",
+                        ips.len(),
+                        timestamps.len(),
+                        k + 1
+                    ),
+                });
+            }
         }
     }
 

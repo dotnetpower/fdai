@@ -264,3 +264,64 @@ async fn live_http_multi_surface_collector_reports_complete_coverage_and_blind_s
     srv.abort();
     Ok(())
 }
+
+#[test]
+fn redteam_evasion_suite_catches_sql_comments_null_bytes_shorthand_imds_dist_4xx_obf_shell_and_lateral() {
+    let now = 1_760_000_000_000_i64;
+
+    let evasive_l7 = json!({
+        "value": [
+            {"clientIp": "198.51.100.1", "userAgent": "Mozilla/5.0", "requestUri": "/items?id=1+uni%00on/**/sel%00ect%091", "statusCode": 403, "resourceId": "app-rt"},
+            {"clientIp": "198.51.100.2", "userAgent": "Mozilla/5.0", "requestUri": "/fetch?u=http://169.254.43518/latest", "statusCode": 403, "resourceId": "app-rt"}
+        ]
+    });
+    let ev_sigs = parse_l7_web_and_waf_logs(&evasive_l7, now);
+    assert!(ev_sigs.iter().any(|s| s.detail.contains("sqli")), "must catch SQL comment + %00 evasion: {ev_sigs:?}");
+    assert!(ev_sigs.iter().any(|s| s.detail.contains("ssrf_imds")), "must catch 2-octet shorthand IMDS: {ev_sigs:?}");
+
+    let mut dist_rows = Vec::new();
+    for ip_idx in 0..5_i64 {
+        for req_idx in 0..5_i64 {
+            dist_rows.push(json!({
+                "clientIp": format!("198.51.100.{}", 10 + ip_idx),
+                "userAgent": "Mozilla/5.0",
+                "requestUri": format!("/hidden/dir-{ip_idx}-{req_idx}"),
+                "statusCode": 404,
+                "resourceId": "app-dist-01",
+                "eventTimestampMs": now + (ip_idx * 5 + req_idx) * 200
+            }));
+        }
+    }
+    let dist_sigs = parse_l7_web_and_waf_logs(&json!({"value": dist_rows}), now);
+    let dist_denied = dist_sigs
+        .iter()
+        .filter(|s| s.kind == ActivitySignalKind::DeniedProbeAttempt && s.detail.contains("Distributed proxy/Tor 4xx"))
+        .count();
+    assert!(dist_denied >= 20, "distributed 4xx cohort must breach INV-12 20-probe threshold, got {dist_denied}");
+
+    let edr_evasion = json!({
+        "value": [
+            {"alertName": "Encoded pipe", "description": "echo aWQ= | base64 -d | sh", "actor": "web-01"},
+            {"alertName": "PS encoded", "description": "powershell -EncodedCommand SQBFAFgA", "actor": "win-01"},
+            {"alertName": "Python revshell", "description": "python3 -c 'import socket,pty; pty.spawn(\"/bin/sh\")'", "actor": "web-02"},
+            {"alertName": "Lateral tool", "description": "evil-winrm -i 10.0.0.5 -u admin", "actor": "jump-01"},
+            {"alertName": "Benign test", "description": "python3 -m pytest -q", "actor": "ci-runner"}
+        ]
+    });
+    let edr_sigs = parse_defender_xdr_and_edr_alerts(&edr_evasion, now);
+    assert_eq!(
+        edr_sigs.iter().filter(|s| s.kind == ActivitySignalKind::PolymorphicExecutionDrift).count(),
+        3,
+        "expected 3 obfuscated/revshell hits and 0 FP on pytest: {edr_sigs:?}"
+    );
+    assert!(edr_sigs.iter().any(|s| s.kind == ActivitySignalKind::RbacEscalation && s.detail.contains("lateral movement")));
+
+    let arg_payload = json!({
+        "data": [
+            {"id": "/subscriptions/s1/rg/ws1", "type": "Microsoft.OperationalInsights/workspaces", "properties": {"customerId": "00000000-0000-0000-0000-000000000777"}},
+            {"id": "/subscriptions/s1/rg/kv1", "type": "Microsoft.KeyVault/vaults", "properties": {}}
+        ]
+    });
+    let ws = extract_log_analytics_workspace_ids_from_arg(&arg_payload);
+    assert_eq!(ws, vec!["00000000-0000-0000-0000-000000000777"]);
+}

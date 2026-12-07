@@ -150,7 +150,11 @@ fn decode_url_single_pass(raw: &str, max_bytes: usize) -> String {
         if bytes[i] == b'%' && i + 2 < limit {
             if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
                 let decoded = (hi << 4) | lo;
-                if decoded.is_ascii() && decoded != 0 {
+                if decoded == 0 {
+                    i += 3;
+                    continue;
+                }
+                if decoded.is_ascii() {
                     out.push(decoded);
                     i += 3;
                     continue;
@@ -167,17 +171,65 @@ fn decode_url_single_pass(raw: &str, max_bytes: usize) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Bounded 2-pass URL percent-decoder defeating single and double URL-encoding evasion.
+/// Bounded 2-pass URL percent-decoder defeating single/double URL-encoding and `%00` NUL-byte splitting.
 #[must_use]
 pub fn decode_url_bounded_2pass(raw: &str, max_bytes: usize) -> String {
     let pass1 = decode_url_single_pass(raw, max_bytes);
     decode_url_single_pass(&pass1, max_bytes)
 }
 
-/// Detects Cloud IMDS (`169.254.169.254`) across standard, decimal, hex, octal, and IPv6-mapped forms.
+/// Collapses SQL inline comments (`/*...*/`) and ASCII control/whitespace (`\t`, `\r`, `\n`) into
+/// single spaces so payloads like `UNION/**/SELECT` or `UNION%09SELECT` cannot evade L7 rules.
+#[must_use]
+pub fn normalize_l7_evasion_payload(decoded_low: &str) -> String {
+    let bytes = decoded_low.as_bytes();
+    let mut out = String::with_capacity(decoded_low.len());
+    let mut i = 0_usize;
+    let mut prev_space = false;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2;
+            } else {
+                i = bytes.len();
+            }
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        let ch = bytes[i] as char;
+        if matches!(ch, ' ' | '\t' | '\r' | '\n') {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(c) = decoded_low[i..].chars().next() {
+            out.push(c);
+            prev_space = false;
+            i += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Detects Cloud IMDS (`169.254.169.254`) across standard, 2/3-octet shorthand (`169.254.43518`),
+/// decimal, hex, octal, and IPv6-mapped forms.
 #[must_use]
 pub fn contains_obfuscated_imds_target(text_low: &str) -> bool {
     text_low.contains("169.254.169.254")
+        || text_low.contains("169.254.43518")
+        || text_low.contains("169.16689662")
         || text_low.contains("2852039166")
         || text_low.contains("0xa9fea9fe")
         || text_low.contains("0xa9.0xfe.0xa9.0xfe")

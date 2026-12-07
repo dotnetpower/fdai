@@ -344,6 +344,32 @@ pub fn parse_defender_xdr_and_edr_alerts(
                     || combined.contains("| bash")
                     || combined.contains("chmod +x")
                     || combined.contains("-e /bin/")));
+        let is_obfuscated_shell_or_py_revshell = ((combined.contains("base64 -d")
+            || combined.contains("base64 --decode"))
+            && (combined.contains("| sh")
+                || combined.contains("| bash")
+                || combined.contains("eval")))
+            || ((combined.contains("powershell") || combined.contains("pwsh"))
+                && (combined.contains(" -enc ")
+                    || combined.contains("-encodedcommand")
+                    || combined.contains("frombase64string")))
+            || ((combined.contains("python") || combined.contains("python3"))
+                && (combined.contains("pty.spawn")
+                    || (combined.contains("import socket")
+                        && (combined.contains("subprocess")
+                            || combined.contains("/bin/sh")
+                            || combined.contains("/bin/bash")))));
+        let is_lateral_movement_tool = contains_ascii_token(&combined, "impacket")
+            || contains_ascii_token(&combined, "psexec")
+            || contains_ascii_token(&combined, "sshpass")
+            || combined.contains("evil-winrm")
+            || (combined.contains("remote desktop session")
+                && (alert_low.contains("suspicious")
+                    || alert_low.contains("lateral")
+                    || alert_low.contains("anomalous")
+                    || desc_low.contains("credential reuse")))
+            || (contains_ascii_token(&combined, "winrm")
+                && (combined.contains("lateral") || combined.contains("suspicious")));
         let is_ad_cred_attack = combined.contains("kerberoasting")
             || combined.contains("dcsync")
             || combined.contains("spn enumeration")
@@ -406,6 +432,18 @@ pub fn parse_defender_xdr_and_edr_alerts(
                 anomaly_score_x100: 510,
                 detail: format!("Database log-redirection webshell or bulk extraction detected (`{alert_name}`)"),
             });
+        } else if is_obfuscated_shell_or_py_revshell {
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("edr-obf-exec-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor.to_string(),
+                target_node_id: target.to_string(),
+                kind: ActivitySignalKind::PolymorphicExecutionDrift,
+                anomaly_score_x100: 515,
+                detail: format!(
+                    "Obfuscated Base64/PowerShell -EncodedCommand or Python reverse shell detected (`{alert_name}`)"
+                ),
+            });
         } else if is_rat_or_c2 {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("edr-rat-c2-{idx}-{ts}"),
@@ -424,6 +462,18 @@ pub fn parse_defender_xdr_and_edr_alerts(
                 kind: ActivitySignalKind::AnomalousOutboundExfiltration,
                 anomaly_score_x100: 515,
                 detail: format!("Suspicious C2/webhook outbound channel associated with `{alert_name}`"),
+            });
+        } else if is_lateral_movement_tool {
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("edr-lateral-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor.to_string(),
+                target_node_id: target.to_string(),
+                kind: ActivitySignalKind::RbacEscalation,
+                anomaly_score_x100: 505,
+                detail: format!(
+                    "SSH/WinRM/RDP credential-reuse lateral movement tooling detected (`{alert_name}`)"
+                ),
             });
         } else if is_ad_cred_attack {
             signals.push(SecurityActivitySignal {

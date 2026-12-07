@@ -460,12 +460,14 @@ pub(super) async fn send_arm_json(
         .map_err(|e| format!("invalid ARM JSON response: {e}"))
 }
 
-/// Live read-only Azure subscription collector using Keyless Managed Identity / Azure CLI OAuth.
-pub async fn collect_subscription_telemetry_live(
+/// Live read-only Azure subscription collector returning both the telemetry bundle and an
+/// epistemic multi-surface coverage receipt (`MultiSurfaceCollectReceipt`). Automatically
+/// discovers subscription Log Analytics workspaces from ARG (`properties.customerId`).
+pub async fn collect_subscription_telemetry_live_with_receipt(
     subscription_id: &str,
     arm_base_override: Option<&str>,
     allow_loopback_test: bool,
-) -> Result<AzureSubscriptionTelemetryBundle, String> {
+) -> Result<(AzureSubscriptionTelemetryBundle, super::MultiSurfaceCollectReceipt), String> {
     let arm_base = validate_arm_base_url(
         arm_base_override.unwrap_or(AZURE_ARM_BASE_URL),
         allow_loopback_test,
@@ -483,6 +485,7 @@ pub async fn collect_subscription_telemetry_live(
         "options": { "resultFormat": "objectArray" }
     });
     let rg_json = send_arm_json(Method::POST, &rg_url, &token, Some(rg_body)).await?;
+    let discovered_ws_ids = super::extract_log_analytics_workspace_ids_from_arg(&rg_json);
 
     let locks_url = format!(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/locks?api-version=2020-05-01"
@@ -526,30 +529,49 @@ pub async fn collect_subscription_telemetry_live(
         Ok(act_json) => parse_activity_log_events(&act_json, now_ms),
         Err(_) => Vec::new(),
     };
-    let multi_surface_signals = super::collect_multi_surface_telemetry_live(
-        &adapter,
-        imds_override.as_deref(),
-        now_ms,
-        None,
-        None,
-        None,
-        allow_loopback_test,
-    )
-    .await;
+    let (multi_surface_signals, multi_surface_receipt) =
+        super::collect_multi_surface_telemetry_live_for_workspaces(
+            &adapter,
+            imds_override.as_deref(),
+            now_ms,
+            None,
+            None,
+            &discovered_ws_ids,
+            allow_loopback_test,
+        )
+        .await;
     activity_signals.extend(multi_surface_signals);
 
-    Ok(AzureSubscriptionTelemetryBundle {
-        subscription_id: String::from(subscription_id),
-        observed_at_ms: now_ms,
-        freshness_seconds: 0,
-        azure_policy_guardrail_enabled: parsed_rg.azure_policy_guardrail_enabled,
-        defender_for_cloud_enabled: parsed_rg.defender_for_cloud_enabled,
-        resources: parsed_rg.resources,
-        role_bindings: rbac_bindings,
-        nsg_exposures: parsed_rg.nsg_exposures,
-        activity_signals,
-        available_channels: None,
-    })
+    Ok((
+        AzureSubscriptionTelemetryBundle {
+            subscription_id: String::from(subscription_id),
+            observed_at_ms: now_ms,
+            freshness_seconds: 0,
+            azure_policy_guardrail_enabled: parsed_rg.azure_policy_guardrail_enabled,
+            defender_for_cloud_enabled: parsed_rg.defender_for_cloud_enabled,
+            resources: parsed_rg.resources,
+            role_bindings: rbac_bindings,
+            nsg_exposures: parsed_rg.nsg_exposures,
+            activity_signals,
+            available_channels: None,
+        },
+        multi_surface_receipt,
+    ))
+}
+
+/// Live read-only Azure subscription collector using Keyless Managed Identity / Azure CLI OAuth.
+pub async fn collect_subscription_telemetry_live(
+    subscription_id: &str,
+    arm_base_override: Option<&str>,
+    allow_loopback_test: bool,
+) -> Result<AzureSubscriptionTelemetryBundle, String> {
+    collect_subscription_telemetry_live_with_receipt(
+        subscription_id,
+        arm_base_override,
+        allow_loopback_test,
+    )
+    .await
+    .map(|(bundle, _)| bundle)
 }
 
 /// Active Read-Only Probe Receipt (`PLAN-015`..`PLAN-019`).

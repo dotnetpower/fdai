@@ -1346,13 +1346,11 @@ mod ledger_hydration_and_eviction_tests {
         let sub_id = "00000000-0000-0000-0000-000000000404";
         let now = 1_760_000_000_000_i64;
 
-        // Unknown subscription degrades cleanly with hydrated=false
         let (empty_snap, was_hydrated) =
             hydrate_delta_snapshot_from_ledger(&state, sub_id, now, Vec::new());
         assert!(!was_hydrated);
         assert!(empty_snap.nodes.is_empty());
 
-        // Seed inventory + allowed_regions + off_hours_policy
         let mut seed = SubscriptionSecuritySnapshot::new(sub_id, now);
         seed.allowed_regions = vec![String::from("eastus"), String::from("koreacentral")];
         seed.off_hours_policy.enabled = true;
