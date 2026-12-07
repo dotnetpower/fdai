@@ -189,6 +189,19 @@ def load_corpus_seeds(corpus_dir: str = '/work/corpus', max_seeds: int = 32):
             pass
     return seeds
 
+def load_best_seed(corpus_dir: str = '/work/corpus') -> bytes:
+    import os as _os
+    bp = _os.path.join(corpus_dir, 'BEST_SEED.bin')
+    if _os.path.isfile(bp) and not _os.path.islink(bp):
+        try:
+            d = open(bp, 'rb').read()
+            if d:
+                return d
+        except Exception:
+            pass
+    seeds = load_corpus_seeds(corpus_dir, 32)
+    return max(seeds, key=len) if seeds else b''
+
 class FdpBuilder:
     """Exact reverse-order tail encoder for LLVM FuzzedDataProvider.h.
     Calls to bool()/int_range()/integral() must be invoked in the SAME order the
