@@ -1679,8 +1679,21 @@ pub(super) async fn handle_get_policy(State(state): State<PantheonDeliberationSt
 
 pub(super) async fn handle_put_policy(
     State(state): State<PantheonDeliberationState>,
+    headers: HeaderMap,
     Json(body): Json<DeliberationPolicy>,
 ) -> impl IntoResponse {
+    let current = state.load_policy().await;
+    let widens_budget = body.budget.session_token_cap > current.budget.session_token_cap
+        || body.budget.daily_token_cap > current.budget.daily_token_cap
+        || body.budget.monthly_token_cap > current.budget.monthly_token_cap
+        || body.budget.emergency_reserve_pct < current.budget.emergency_reserve_pct
+        || (body.enabled && !current.enabled);
+    if let Err(reason) = crate::llm_budget_lease::verify_policy_mutation_sod(&headers, widens_budget) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": reason })),
+        );
+    }
     match state.save_policy(body).await {
         Ok(saved) => (
             StatusCode::OK,

@@ -5,6 +5,7 @@ pub mod azure_hot_causal_agent_orchestrator;
 pub mod azure_inventory_observer;
 pub mod azure_log_observer;
 pub mod catalog_materializer;
+pub mod llm_budget_lease;
 pub mod ontology_catalog_sync;
 pub mod pantheon_control_loop;
 pub mod pantheon_deliberation;

@@ -645,23 +645,14 @@ pub fn estimate_cost_microusd(prompt_tokens: u64, completion_tokens: u64) -> u64
 
 #[must_use]
 pub fn estimate_model_cost_microusd(model: &str, prompt_tokens: u64, completion_tokens: u64) -> u64 {
-    let low = model.to_ascii_lowercase();
-    let (in_rate, out_rate) = if low.contains("o1") || low.contains("o3") || low.contains("o4") {
-        (15_000_u64, 60_000_u64)
-    } else if low.contains("nano") {
-        (100_u64, 400_u64)
-    } else if low.contains("gpt-4.1-mini") {
-        (400_u64, 1_600_u64)
-    } else if low.contains("gpt-5.4-mini") || low.contains("gpt-5-mini") || low.contains("mini") {
-        (DEFAULT_COST_PER_1K_INPUT_MICROUSD, DEFAULT_COST_PER_1K_OUTPUT_MICROUSD)
-    } else if low.contains("gpt-5.6") || low.contains("gpt-5.5") || low.contains("gpt-5.4") || low.contains("gpt-5") {
-        (2_500_u64, 10_000_u64)
-    } else {
-        (DEFAULT_COST_PER_1K_INPUT_MICROUSD, DEFAULT_COST_PER_1K_OUTPUT_MICROUSD)
-    };
-    let in_cost = prompt_tokens.saturating_mul(in_rate) / 1_000;
-    let out_cost = completion_tokens.saturating_mul(out_rate) / 1_000;
-    in_cost.saturating_add(out_cost)
+    fdai_domain_core::llm_guardrails::ModelPricingCatalog::estimate_cost_microusd(
+        model,
+        None,
+        prompt_tokens,
+        completion_tokens,
+        0,
+    )
+    .0
 }
 
 #[derive(Clone, Debug)]

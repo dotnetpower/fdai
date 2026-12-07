@@ -23,7 +23,7 @@
         </claim>
       </required-claims>
     </validate-jwt>
-    <azure-openai-token-limit counter-key="@(context.Request.IpAddress)" tokens-per-minute="60000" estimate-prompt-tokens="true" />
+    <azure-openai-token-limit counter-key="@(context.Request.Headers.GetValueOrDefault(&quot;x-fdai-agent-id&quot;, context.Request.IpAddress) + &quot;:&quot; + context.Request.Headers.GetValueOrDefault(&quot;x-fdai-tier&quot;, &quot;t1&quot;) + &quot;:&quot; + context.Request.Headers.GetValueOrDefault(&quot;x-fdai-subscription-id&quot;, &quot;default&quot;))" tokens-per-minute="${tokens_per_minute}" token-quota="${daily_token_quota}" token-quota-period="Daily" estimate-prompt-tokens="true" />
     <llm-content-safety backend-id="content-safety-backend" shield-prompt="true">
       <categories output-type="FourSeverityLevels">
         <category name="Hate" threshold="4" />

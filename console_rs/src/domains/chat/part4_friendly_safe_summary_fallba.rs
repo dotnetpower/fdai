@@ -999,6 +999,15 @@ pub(super) async fn relay_upstream_chat_stream_live(
     if let Some(session_val) = &auth.local_session {
         builder = builder.header(LOCAL_SESSION_HEADER, session_val.as_str());
     }
+    let server_envelope = fdai_domain_core::llm_guardrails::resolve_ingress_budget_envelope(
+        fdai_domain_core::llm_guardrails::LlmWorkloadProfile::InteractiveChat,
+        false,
+        None,
+    );
+    builder = builder.header(
+        fdai_domain_core::llm_guardrails::BUDGET_ENVELOPE_HEADER,
+        server_envelope.to_header_value(),
+    );
 
     let Ok(req) = builder.body(Full::new(body_bytes)) else {
         return (empty_res(false, 0, &started), false);

@@ -56,6 +56,8 @@ resource "azurerm_api_management_api_policy" "model" {
     ptu_backend_id      = azurerm_api_management_backend.ptu.name
     standard_backend_id = azurerm_api_management_backend.standard.name
     api_version         = var.api_version
+    tokens_per_minute   = var.tokens_per_minute
+    daily_token_quota   = var.daily_token_quota
   })
 }
 

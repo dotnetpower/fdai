@@ -52,23 +52,71 @@ models:
     input_per_1k: "0.00400"
     output_per_1k: "0.02000"
     currency: USD
+  gpt-6-sol:
+    input_per_1k: "0.00500"
+    output_per_1k: "0.02500"
+    currency: USD
+  mai-thinking-1:
+    input_per_1k: "0.00300"
+    output_per_1k: "0.01500"
+    currency: USD
+  phi-4-reasoning:
+    input_per_1k: "0.00080"
+    output_per_1k: "0.00320"
+    currency: USD
+  phi-4-mini-reasoning:
+    input_per_1k: "0.00030"
+    output_per_1k: "0.00120"
+    currency: USD
 
-  # OpenAI mini judges (T1)
+  # OpenAI mini/nano/lightweight judges (T1)
   gpt-4o-mini:
     input_per_1k: "0.00015"
     output_per_1k: "0.00060"
+    currency: USD
+  gpt-4.1-nano:
+    input_per_1k: "0.00010"
+    output_per_1k: "0.00040"
     currency: USD
   gpt-4.1-mini:
     input_per_1k: "0.00040"
     output_per_1k: "0.00160"
     currency: USD
+  gpt-5-nano:
+    input_per_1k: "0.00010"
+    output_per_1k: "0.00040"
+    currency: USD
   gpt-5-mini:
     input_per_1k: "0.00025"
     output_per_1k: "0.00200"
     currency: USD
+  gpt-5.4-nano:
+    input_per_1k: "0.00010"
+    output_per_1k: "0.00040"
+    currency: USD
   gpt-5.4-mini:
     input_per_1k: "0.00025"
     output_per_1k: "0.00200"
+    currency: USD
+  gpt-5.6-luna:
+    input_per_1k: "0.00020"
+    output_per_1k: "0.00080"
+    currency: USD
+  gpt-6-luna:
+    input_per_1k: "0.00025"
+    output_per_1k: "0.00100"
+    currency: USD
+  gpt-oss-120b:
+    input_per_1k: "0.00035"
+    output_per_1k: "0.00140"
+    currency: USD
+  phi-4:
+    input_per_1k: "0.00020"
+    output_per_1k: "0.00080"
+    currency: USD
+  phi-4-mini-instruct:
+    input_per_1k: "0.00010"
+    output_per_1k: "0.00040"
     currency: USD
 
   # Optional third-party cross-check peers

@@ -1509,6 +1509,28 @@ impl KeylessAzureAdapter {
                 };
             }
         };
+        let mut probe_lease = match crate::llm_governor::admit_adapter_call(
+            "fdai-t1-latency-probe",
+            format!("probe:{}:{}", cfg.deployment, ts / 60),
+            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BackgroundProbe,
+            &cfg.deployment,
+            64,
+            256,
+        )
+        .await
+        {
+            Ok(l) => l,
+            Err(err) => {
+                return LatencyProbeSample {
+                    timestamp_epoch_secs: ts,
+                    ok: false,
+                    total_ms: None,
+                    ttft_ms: None,
+                    status_code: Some(429),
+                    error: Some(err),
+                };
+            }
+        };
         let url = format!(
             "{ep}/openai/deployments/{}/chat/completions?api-version={}",
             cfg.deployment, cfg.api_version
@@ -1574,6 +1596,7 @@ impl KeylessAzureAdapter {
             }
         };
 
+        probe_lease.mark_dispatched();
         let started = Instant::now();
         let resp = match tokio::time::timeout(
             Duration::from_secs(PROBE_TIMEOUT_SECS),
@@ -1660,7 +1683,7 @@ impl KeylessAzureAdapter {
         })
         .await;
 
-        match stream_result {
+        let sample = match stream_result {
             Ok(Ok(())) => {
                 let total_ms = started.elapsed().as_millis() as u64;
                 if collected.is_empty() && !line_buf.trim().is_empty() {
@@ -1703,7 +1726,9 @@ impl KeylessAzureAdapter {
                 status_code: Some(status.as_u16()),
                 error: Some(String::from("probe_stream_timeout")),
             },
-        }
+        };
+        probe_lease.finish_with_usage(None, None, None, total_bytes, sample.ok);
+        sample
     }
 }
 
