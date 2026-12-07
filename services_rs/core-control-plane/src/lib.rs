@@ -123,7 +123,7 @@ pub fn build_service_axum_routes_with_deliberation(
             deliberation_state,
         ))
         .merge(llm_budget_lease::build_llm_guardrail_routes(
-            llm_budget_lease::LlmGuardrailGatewayState::from_env(),
+            llm_budget_lease::shared_llm_guardrail_state(),
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
         .merge(telemetry_gateway::build_telemetry_gateway_routes(

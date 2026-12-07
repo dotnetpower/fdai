@@ -32,15 +32,17 @@ pub const MAX_LLM_HOP_CEILING: u8 = 4;
 pub const DEFAULT_SEMANTIC_SPIN_THRESHOLD: u8 = 3;
 pub const DEFAULT_NEGATIVE_COOLDOWN_SECS: u64 = 5;
 
-/// Progressive rollout mode ensuring zero disruption to normal FDAI operations.
+/// Enforcement mode governing FDAI's 3-layer LLM guardrails.
+/// Defaults to `Enforce` with generous 3-5x normal p99 headroom so protection is active
+/// autonomously out-of-the-box without requiring manual human configuration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LlmEnforcementMode {
     /// Observe and record `would_block` telemetry without blocking any request.
-    #[default]
     Shadow,
     /// Allow P0/P1 normal paths; shed P2 background load and demote T2->T1 above 80% budget.
     Soft,
-    /// Enforce all runaway loop, burst, and hard-cap limits.
+    /// Active autonomous enforcement of all runaway loop, burst, and hard-cap limits.
+    #[default]
     Enforce,
 }
 
@@ -48,9 +50,9 @@ impl LlmEnforcementMode {
     #[must_use]
     pub fn parse(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "enforce" | "hard" | "strict" => Self::Enforce,
+            "shadow" | "audit" | "observe" => Self::Shadow,
             "soft" | "degrade" | "gradual" => Self::Soft,
-            _ => Self::Shadow,
+            _ => Self::Enforce,
         }
     }
 

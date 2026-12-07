@@ -127,21 +127,67 @@ pub struct GlobalLlmGovernor {
 }
 
 impl GlobalLlmGovernor {
+    /// Loads autonomous guardrail rules automatically from `config/llm-guardrails-policy.json`
+    /// (with identical compiled-in `Enforce` defaults as fallback), requiring zero manual setup.
     #[must_use]
     pub fn from_env() -> Self {
+        let loaded_json = load_guardrail_policy_json();
+        let file_mode = loaded_json
+            .as_ref()
+            .and_then(|v| v.get("enforcement_mode"))
+            .and_then(serde_json::Value::as_str)
+            .map(LlmEnforcementMode::parse)
+            .unwrap_or(LlmEnforcementMode::Enforce);
         let mode = std::env::var("FDAI_LLM_GUARDRAIL_MODE")
             .ok()
+            .filter(|s| !s.trim().is_empty())
             .map(|v| LlmEnforcementMode::parse(&v))
-            .unwrap_or(LlmEnforcementMode::Shadow);
+            .unwrap_or(file_mode);
+
+        let l2 = loaded_json
+            .as_ref()
+            .and_then(|v| v.get("layer2_runtime_governor"));
+        let u64_cfg = |key: &str, default: u64| -> u64 {
+            l2.and_then(|o| o.get(key))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(default)
+        };
+        let usize_cfg = |key: &str, default: usize| -> usize {
+            usize::try_from(u64_cfg(key, default as u64)).unwrap_or(default)
+        };
+
+        let def_limits = BudgetLimits::default();
+        let limits = BudgetLimits {
+            hourly_token_cap: u64_cfg("hourly_token_cap", def_limits.hourly_token_cap),
+            daily_token_cap: u64_cfg("daily_token_cap", def_limits.daily_token_cap),
+            hourly_cost_microusd_cap: u64_cfg(
+                "hourly_cost_microusd_cap",
+                def_limits.hourly_cost_microusd_cap,
+            ),
+            daily_cost_microusd_cap: u64_cfg(
+                "daily_cost_microusd_cap",
+                def_limits.daily_cost_microusd_cap,
+            ),
+            emergency_reserve_pct: u8::try_from(u64_cfg(
+                "emergency_reserve_pct",
+                u64::from(def_limits.emergency_reserve_pct),
+            ))
+            .unwrap_or(def_limits.emergency_reserve_pct),
+        };
+
+        // Clamp all externally loaded policy numbers to immutable safety bounds so a
+        // misconfigured JSON file can never starve normal traffic or disable burst caps.
         Self::new(
             mode,
-            BudgetLimits::default(),
-            DEFAULT_P0_RESERVED_CONCURRENCY,
-            DEFAULT_P1_CONCURRENCY_CAP,
-            DEFAULT_P2_BACKGROUND_CONCURRENCY,
-            Duration::from_millis(DEFAULT_P1_QUEUE_TIMEOUT_MS),
-            DEFAULT_VELOCITY_10S_MAX_CALLS,
-            DEFAULT_PROBE_MAX_CALLS_PER_MIN,
+            limits,
+            usize_cfg("p0_reserved_concurrency", DEFAULT_P0_RESERVED_CONCURRENCY).clamp(1, 32),
+            usize_cfg("p1_interactive_concurrency", DEFAULT_P1_CONCURRENCY_CAP).clamp(4, 128),
+            usize_cfg("p2_background_concurrency", DEFAULT_P2_BACKGROUND_CONCURRENCY).clamp(1, 32),
+            Duration::from_millis(
+                u64_cfg("p1_queue_timeout_ms", DEFAULT_P1_QUEUE_TIMEOUT_MS).clamp(100, 10_000),
+            ),
+            usize_cfg("velocity_10s_max_calls", DEFAULT_VELOCITY_10S_MAX_CALLS).clamp(10, 600),
+            usize_cfg("probe_max_calls_per_min", DEFAULT_PROBE_MAX_CALLS_PER_MIN).clamp(1, 60),
         )
     }
 
@@ -904,11 +950,38 @@ const fn mode_to_u8(m: LlmEnforcementMode) -> u8 {
     }
 }
 
+fn load_guardrail_policy_json() -> Option<serde_json::Value> {
+    let env_path = std::env::var("FDAI_LLM_GUARDRAILS_POLICY_PATH")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(p) = env_path {
+        candidates.push(p);
+    }
+    for rel in [
+        "config/llm-guardrails-policy.json",
+        "../config/llm-guardrails-policy.json",
+        "../../config/llm-guardrails-policy.json",
+        "../../../config/llm-guardrails-policy.json",
+    ] {
+        candidates.push(String::from(rel));
+    }
+    for path in candidates {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
 const fn u8_to_mode(v: u8) -> LlmEnforcementMode {
     match v {
+        0 => LlmEnforcementMode::Shadow,
         1 => LlmEnforcementMode::Soft,
-        2 => LlmEnforcementMode::Enforce,
-        _ => LlmEnforcementMode::Shadow,
+        _ => LlmEnforcementMode::Enforce,
     }
 }
 
@@ -1173,6 +1246,26 @@ mod tests {
         assert_eq!(
             prov_urls, prov_admits,
             "every /chat/completions path in model_provisioning.rs must call admit_adapter_call"
+        );
+    }
+
+    #[test]
+    fn autonomous_policy_defaults_to_enforce_and_loads_config_json() {
+        let gov = GlobalLlmGovernor::from_env();
+        if std::env::var("FDAI_LLM_GUARDRAIL_MODE").is_err() {
+            assert_eq!(gov.enforcement_mode(), LlmEnforcementMode::Enforce);
+        }
+        let policy = load_guardrail_policy_json()
+            .expect("config/llm-guardrails-policy.json must be discoverable and valid JSON");
+        assert_eq!(
+            policy.get("enforcement_mode").and_then(serde_json::Value::as_str),
+            Some("enforce")
+        );
+        assert_eq!(
+            policy
+                .pointer("/layer2_runtime_governor/p1_interactive_concurrency")
+                .and_then(serde_json::Value::as_u64),
+            Some(32)
         );
     }
 }

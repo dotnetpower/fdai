@@ -31,7 +31,7 @@ use fdai_http_runtime::axum::{
 use fdai_http_runtime::llm_governor::{global_llm_governor, ScopedKillSwitchState};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
-use fdai_http_runtime::serde_json::{self, json, Value};
+use fdai_http_runtime::serde_json::{self, json};
 use std::sync::{Arc, Mutex};
 
 pub const LEASE_BUDGET_KV_KEY: &str = "governance:llm_shared_lease_budget:v1";
@@ -43,6 +43,17 @@ pub const DEFAULT_LEASE_CHUNK_MICROUSD: u64 = 500_000;
 pub const SHRUNK_LEASE_CHUNK_TOKENS: u64 = 5_000;
 pub const SHRUNK_LEASE_CHUNK_MICROUSD: u64 = 50_000;
 pub const PULL_FALLBACK_INTERVAL_SECS: u64 = 2;
+pub const WATCHDOG_POLL_INTERVAL_SECS: u64 = 15;
+pub const DEFAULT_WATCHDOG_BASELINE_CALLS_PER_MIN: u64 = 15;
+pub const DEFAULT_WATCHDOG_BASELINE_STDDEV: f64 = 10.0;
+pub const DEFAULT_WATCHDOG_MAX_COST_MICROUSD_PER_MIN: u64 = 2_500_000;
+/// Exact schema-aligned 1-minute Watchdog query matching `migrations/alembic/0019_*_llm_invocation.sql`
+/// (`occurred_at TIMESTAMPTZ`, `cost NUMERIC(24,12)` in USD, `capability_id`, `prompt_tokens`, `completion_tokens`).
+pub const WATCHDOG_LLM_INVOCATION_1M_SQL: &str = "SELECT count(*)::bigint, \
+    COALESCE(round(sum(COALESCE(cost, 0)) * 1000000), 0)::bigint, \
+    COALESCE(count(*) FILTER (WHERE COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) = 0), 0)::bigint, \
+    COALESCE((SELECT capability_id FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '60 seconds' GROUP BY capability_id ORDER BY count(*) DESC LIMIT 1), '') \
+    FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '60 seconds'";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedLeaseLedgerState {
@@ -487,10 +498,67 @@ pub async fn sync_kill_switch_from_pg_once(client: &mut PgWireClient) -> Result<
     Ok(rec)
 }
 
+/// Applies a Watchdog decision into a `ScopedKillSwitchRecord` idempotently.
+/// Returns `true` when state changed and needs persistence + `pg_notify`.
+pub fn apply_watchdog_decision_to_record(
+    rec: &mut ScopedKillSwitchRecord,
+    decision: &WatchdogDecision,
+) -> bool {
+    match decision {
+        WatchdogDecision::Healthy => false,
+        WatchdogDecision::IsolateProfile { profile, reason } => {
+            let lc = profile.trim().to_ascii_lowercase();
+            if lc.is_empty() || rec.blocked_profiles.contains(&lc) {
+                return false;
+            }
+            rec.version = rec.version.saturating_add(1);
+            rec.triggered_by = String::from("watchdog-autonomous");
+            rec.reason = String::from(*reason);
+            rec.blocked_profiles.push(lc);
+            rec.released_by_owner = None;
+            true
+        }
+        WatchdogDecision::FreezeT2Only { reason } => {
+            if rec.t2_frozen {
+                return false;
+            }
+            rec.version = rec.version.saturating_add(1);
+            rec.triggered_by = String::from("watchdog-autonomous");
+            rec.reason = String::from(*reason);
+            rec.t2_frozen = true;
+            rec.released_by_owner = None;
+            true
+        }
+        WatchdogDecision::FreezeGlobal { reason } => {
+            if rec.global_llm_frozen {
+                return false;
+            }
+            rec.version = rec.version.saturating_add(1);
+            rec.triggered_by = String::from("watchdog-autonomous");
+            rec.reason = String::from(*reason);
+            rec.global_llm_frozen = true;
+            rec.released_by_owner = None;
+            true
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct LlmGuardrailGatewayState {
     pub database_url: Option<String>,
     pub kill_switch_record: Arc<Mutex<ScopedKillSwitchRecord>>,
+}
+
+static SHARED_GUARDRAIL_STATE: std::sync::OnceLock<LlmGuardrailGatewayState> =
+    std::sync::OnceLock::new();
+
+/// Returns the process-wide shared `LlmGuardrailGatewayState` used by both HTTP routes and
+/// the autonomous background Watchdog + 2-second kill-switch pull-sync daemon.
+#[must_use]
+pub fn shared_llm_guardrail_state() -> LlmGuardrailGatewayState {
+    SHARED_GUARDRAIL_STATE
+        .get_or_init(LlmGuardrailGatewayState::from_env)
+        .clone()
 }
 
 impl LlmGuardrailGatewayState {
@@ -528,6 +596,78 @@ impl LlmGuardrailGatewayState {
             .await;
         let _ = client.simple_query(&rec.to_pg_notify_sql()).await;
         let _ = client.terminate().await;
+    }
+
+    /// Spawns the autonomous background daemon:
+    /// - Every 2s: pulls `KILL_SWITCH_KV_KEY` from PostgreSQL and syncs to `global_llm_governor()`.
+    /// - Every 15s: inspects the last 1-minute sliding window of `llm_invocation` and applies
+    ///   surgical Level 1 profile isolation before escalating to Level 2/3.
+    /// Zero-panic and completely silent no-op when `FDAI_DATABASE_URL` is unconfigured.
+    pub fn spawn_background_watchdog_and_sync(&self) {
+        let Some(dsn) = self.database_url.clone() else {
+            return;
+        };
+        let state = self.clone();
+        tokio::spawn(async move {
+            let mut pull_ticks: u64 = 0;
+            let watchdog_stride = (WATCHDOG_POLL_INTERVAL_SECS / PULL_FALLBACK_INTERVAL_SECS).max(1);
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(
+                PULL_FALLBACK_INTERVAL_SECS,
+            ));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                pull_ticks = pull_ticks.saturating_add(1);
+                let Ok(cfg) = PgConnectionConfig::from_dsn(&dsn) else {
+                    break;
+                };
+                let Ok(mut client) = PgWireClient::connect(&cfg).await else {
+                    continue;
+                };
+                if let Ok(synced) = sync_kill_switch_from_pg_once(&mut client).await {
+                    if let Ok(mut guard) = state.kill_switch_record.lock() {
+                        if synced.version >= guard.version {
+                            *guard = synced;
+                        }
+                    }
+                }
+                if pull_ticks % watchdog_stride == 0 {
+                    let sql = WATCHDOG_LLM_INVOCATION_1M_SQL;
+                    if let Ok(res) = client.simple_query(sql).await {
+                        if let Some(row) = res.rows.first() {
+                            let calls = row.first().and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                            let cost = row.get(1).and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                            let zero_cnt = row.get(2).and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                            let dom = row.get(3).and_then(|v| v.as_deref()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+                            let zero_ratio = if calls > 0 { (zero_cnt as f64) / (calls as f64) } else { 0.0 };
+                            let decision = evaluate_watchdog_anomaly_signal(&WatchdogAnomalyInput {
+                                calls_per_min: calls,
+                                baseline_calls_per_min: DEFAULT_WATCHDOG_BASELINE_CALLS_PER_MIN,
+                                baseline_stddev_per_min: DEFAULT_WATCHDOG_BASELINE_STDDEV,
+                                cost_microusd_per_min: cost,
+                                max_cost_microusd_per_min: DEFAULT_WATCHDOG_MAX_COST_MICROUSD_PER_MIN,
+                                zero_usage_ratio: zero_ratio,
+                                dominant_profile: dom,
+                            });
+                            let maybe_updated = state.kill_switch_record.lock().ok().and_then(|mut rec| {
+                                if apply_watchdog_decision_to_record(&mut rec, &decision) {
+                                    rec.sync_to_local_governor();
+                                    Some(rec.clone())
+                                } else {
+                                    None
+                                }
+                            });
+                            if let Some(updated) = maybe_updated {
+                                let _ = client.terminate().await;
+                                state.persist_kill_switch_best_effort(&updated).await;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                let _ = client.terminate().await;
+            }
+        });
     }
 }
 
@@ -1022,5 +1162,29 @@ mod tests {
             .kill_switch_snapshot()
             .blocked_profiles
             .is_empty());
+    }
+
+    #[test]
+    fn autonomous_watchdog_applies_surgical_isolation_idempotently() {
+        let mut rec = ScopedKillSwitchRecord::default();
+        let dec = WatchdogDecision::IsolateProfile {
+            profile: String::from("benchmark_lab"),
+            reason: "watchdog_dominant_background_profile_cost_spike",
+        };
+        assert!(apply_watchdog_decision_to_record(&mut rec, &dec));
+        assert_eq!(rec.version, 1);
+        assert!(rec.blocked_profiles.contains(&String::from("benchmark_lab")));
+        assert!(!rec.t2_frozen && !rec.global_llm_frozen);
+        // Second identical trigger must be idempotent (no version spam).
+        assert!(!apply_watchdog_decision_to_record(&mut rec, &dec));
+        assert_eq!(rec.version, 1);
+
+        // Critique-Hardening P5-2 regression: Watchdog SQL MUST reference real migration columns
+        // (`occurred_at`, `cost`, `capability_id`) and NEVER non-existent `created_at`/`cost_microusd`.
+        assert!(WATCHDOG_LLM_INVOCATION_1M_SQL.contains("occurred_at"));
+        assert!(WATCHDOG_LLM_INVOCATION_1M_SQL.contains("cost, 0"));
+        assert!(WATCHDOG_LLM_INVOCATION_1M_SQL.contains("capability_id"));
+        assert!(!WATCHDOG_LLM_INVOCATION_1M_SQL.contains("created_at"));
+        assert!(!WATCHDOG_LLM_INVOCATION_1M_SQL.contains("cost_microusd"));
     }
 }

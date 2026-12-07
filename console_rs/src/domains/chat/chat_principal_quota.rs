@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(super) const CHAT_PRINCIPAL_PER_MIN_LIMIT: u32 = 60;
-pub(super) const CHAT_PRINCIPAL_PER_HOUR_LIMIT: u32 = 600;
+pub(super) const CHAT_PRINCIPAL_PER_MIN_LIMIT: u32 = 120;
+pub(super) const CHAT_PRINCIPAL_PER_HOUR_LIMIT: u32 = 1_200;
 
 static CHAT_PRINCIPAL_QUOTA: OnceLock<Mutex<PrincipalQuotaTracker>> = OnceLock::new();
 static SHADOW_PRINCIPAL_WOULD_BLOCK: AtomicU64 = AtomicU64::new(0);
@@ -92,13 +92,19 @@ mod tests {
         );
 
         let mut hdrs = HeaderMap::new();
-        hdrs.insert("x-fdai-client-id", HeaderValue::from_static("test-shadow-ok"));
-        // Default Shadow mode never disrupts normal requests even beyond per-min threshold,
-        // and records observable `shadow_would_block` counts for promotion gating.
-        let before = chat_principal_quota_shadow_would_block_count();
-        for _ in 0..=CHAT_PRINCIPAL_PER_MIN_LIMIT {
+        hdrs.insert("x-fdai-client-id", HeaderValue::from_static("test-enforce-flood-client"));
+        // Autonomous Enforce mode allows 120 normal requests/min per principal, then blocks the 121st with HTTP 429.
+        for _ in 0..CHAT_PRINCIPAL_PER_MIN_LIMIT {
             assert!(enforce_chat_principal_quota(&hdrs).is_none());
         }
-        assert!(chat_principal_quota_shadow_would_block_count() > before);
+        let blocked = enforce_chat_principal_quota(&hdrs)
+            .expect("121st request in 1 minute from same principal must be blocked with 429");
+        assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // A separate healthy operator principal remains 100% unaffected.
+        let mut other = HeaderMap::new();
+        other.insert("x-fdai-client-id", HeaderValue::from_static("healthy-operator-2"));
+        assert!(enforce_chat_principal_quota(&other).is_none());
+        let _ = chat_principal_quota_shadow_would_block_count();
     }
 }

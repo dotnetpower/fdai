@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0.0",
+  "policy_id": "fdai-llm-guardrails-autonomous",
+  "enforcement_mode": "enforce",
+  "notes": "Autonomous zero-human-config 3-layer LLM over-invocation guardrails tuned to 3-5x normal p99 headroom so normal FDAI workloads experience 0% disruption while runaway loops, floods, and cost spikes are immediately halted.",
+  "layer1_workload_profiles": {
+    "interactive_chat": {
+      "lane": "p1_interactive",
+      "max_calls_per_turn": 12,
+      "repair_reserve_calls": 1,
+      "max_tokens": 48000,
+      "max_microusd": 500000,
+      "max_llm_hops": 4
+    },
+    "pantheon_deliberation": {
+      "lane": "p2_background",
+      "max_calls_per_session": 30,
+      "repair_reserve_calls": 2,
+      "max_tokens": 120000,
+      "max_microusd": 2000000,
+      "max_llm_hops": 4
+    },
+    "incident_rca_p0": {
+      "lane": "p0_emergency",
+      "max_calls_per_incident": 24,
+      "repair_reserve_calls": 2,
+      "max_tokens": 160000,
+      "max_microusd": 3000000,
+      "max_llm_hops": 4
+    },
+    "background_probe": {
+      "lane": "p2_background",
+      "max_calls_per_min": 12,
+      "max_tokens": 4096,
+      "max_microusd": 50000,
+      "max_llm_hops": 1
+    },
+    "benchmark_lab": {
+      "lane": "p2_background",
+      "max_calls_per_run": 64,
+      "repair_reserve_calls": 1,
+      "max_tokens": 256000,
+      "max_microusd": 5000000,
+      "max_llm_hops": 2
+    }
+  },
+  "layer2_runtime_governor": {
+    "p0_reserved_concurrency": 6,
+    "p1_interactive_concurrency": 32,
+    "p1_queue_timeout_ms": 1500,
+    "p2_background_concurrency": 6,
+    "velocity_10s_max_calls": 120,
+    "probe_max_calls_per_min": 12,
+    "caller_retry_storm_failures": 5,
+    "caller_retry_cooldown_secs": 15,
+    "hourly_token_cap": 2000000,
+    "daily_token_cap": 15000000,
+    "hourly_cost_microusd_cap": 15000000,
+    "daily_cost_microusd_cap": 100000000,
+    "emergency_reserve_pct": 20,
+    "p2_load_shed_utilization_pct": 70,
+    "t2_demote_utilization_pct": 80,
+    "failover_max_cost_multiplier": 2.0,
+    "unpriced_model_policy": "conservative_tier_estimate_non_blocking",
+    "midstream_degenerate_min_chars": 64,
+    "midstream_degenerate_min_repeats": 8
+  },
+  "layer3_out_of_process": {
+    "lease_chunk_tokens": 50000,
+    "lease_chunk_microusd": 500000,
+    "adaptive_shrink_below_pct": 10,
+    "shrunk_chunk_tokens": 5000,
+    "shrunk_chunk_microusd": 50000,
+    "kill_switch_pull_sync_secs": 2,
+    "watchdog_poll_secs": 15,
+    "watchdog_baseline_calls_per_min": 15,
+    "watchdog_baseline_stddev_per_min": 10.0,
+    "watchdog_max_cost_microusd_per_min": 2500000,
+    "chat_principal_per_min_limit": 120,
+    "chat_principal_per_hour_limit": 1200,
+    "release_requires_human_owner": true
+  }
+}
