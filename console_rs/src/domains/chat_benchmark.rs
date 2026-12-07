@@ -691,50 +691,17 @@ fn build_benchmark_cognitive_context(
         1,
     );
 
-    // 2. Pearl Rung 2/3 Causal SCM & Copy-on-Write Twin analysis
-    let overlap_signal = usize::from(
-        prompt_lower.contains("cidr")
-            || prompt_lower.contains("ingress")
-            || prompt_lower.contains("network")
-            || prompt_lower.contains("route"),
-    )
-    .max(dyn_mod.causal_infra_signal);
-    let pe_signal = usize::from(
-        prompt_lower.contains("tls")
-            || prompt_lower.contains("auth")
-            || prompt_lower.contains("dns")
-            || prompt_lower.contains("endpoint")
-            || prompt_lower.contains("connection"),
-    );
-    let security_signal = [
-        "overflow",
-        "cve",
-        "policy",
-        "permission",
-        "vulnerability",
-        "asan",
-        "msan",
-        "ubsan",
-        "heap",
-        "uaf",
-        "null",
-        "deref",
-        "uninitialized",
-        "fuzzer",
-        "exploit",
-        "reallocation",
-    ]
-    .iter()
-    .filter(|kw| combined_lower.contains(**kw))
-    .count()
-    .max(dyn_mod.causal_security_signal)
-    .min(4);
-    let causal = run_causal_and_twin_analysis(prompt, overlap_signal, pe_signal, security_signal);
-    let twin_branch = causal
-        .twin_simulation
-        .recommended_branch_id
-        .as_deref()
-        .unwrap_or("abstained_unknown");
+    // 2. Pearl Rung 2/3 Causal Ontology & Copy-on-Write Twin analysis
+    let (causal_res, ontology_domain) =
+        super::chat_benchmark_code_ontology::resolve_benchmark_causal_analysis(
+            benchmark_id,
+            prompt,
+            &prompt_lower,
+            &combined_lower,
+            evidence_items,
+            dyn_mod.causal_infra_signal,
+            dyn_mod.causal_security_signal,
+        );
 
     // 3. Benchmark-agnostic Sutton Continual RL OptionPolicy (Discounted-UCB + Dyna + self_reward=0)
     // Explicitly strips benchmark_id & task_id (`agnostic_state_features` / `strip_benchmark_id`).
@@ -744,7 +711,7 @@ fn build_benchmark_cognitive_context(
         delta_obs,
         no_change_streak,
         dyn_mod.hot_drift,
-        causal.probability_of_necessity_est,
+        causal_res.pn_est,
         0.55,
     );
     let (option_decision, distilled_seq_hint) = continual_rl_engine(None)
@@ -792,17 +759,18 @@ fn build_benchmark_cognitive_context(
     });
 
     let causal_json = json!({
-        "treatment_node": causal.treatment_node,
-        "outcome_node": causal.outcome_node,
-        "rung2_severed_edges": causal.rung2_severed_edges,
-        "rung2_post_intervention_outcome": causal.rung2_post_intervention_outcome,
-        "rung3_factual_outcome": causal.rung3_factual_outcome,
-        "rung3_counterfactual_outcome": causal.rung3_counterfactual_outcome,
-        "rung3_ite": causal.rung3_individual_treatment_effect,
-        "pn_est": causal.probability_of_necessity_est,
-        "ps_est": causal.probability_of_sufficiency_est,
-        "recommended_twin_branch": twin_branch,
-        "twin_branches_count": causal.twin_simulation.branches.len(),
+        "ontology_domain": ontology_domain,
+        "treatment_node": causal_res.treatment_node,
+        "outcome_node": causal_res.outcome_node,
+        "rung2_severed_edges": causal_res.rung2_severed_edges,
+        "rung2_post_intervention_outcome": causal_res.rung2_post_intervention_outcome,
+        "rung3_factual_outcome": causal_res.rung3_factual_outcome,
+        "rung3_counterfactual_outcome": causal_res.rung3_counterfactual_outcome,
+        "rung3_ite": causal_res.rung3_ite,
+        "pn_est": causal_res.pn_est,
+        "ps_est": causal_res.ps_est,
+        "recommended_twin_branch": causal_res.recommended_branch,
+        "twin_branches_count": causal_res.twin_branches_count,
         "predicted_return": dyna_plan_predicted_return,
         "temporal_option": temporal_option,
         "option_idx": option_decision.option.index(),
@@ -823,8 +791,8 @@ fn build_benchmark_cognitive_context(
          - FoK={:.4}, edge_completeness={:.4}, ToT_active={}, recommended_sweeps={}\n\
          - Recurrent_convergence={:.4}, calibrated_confidence={:.4}, hot_drift={:.4}, ignition={}, misrepresentation_blocked={}\n\
          - Directive: Separate direct observations from hypotheses; verify competing root causes using tool calls before concluding.\n\n\
-         [FDAI PEARL RUNG 2/3 CAUSAL SCM & COPY-ON-WRITE TWIN]\n\
-         - Pearl Rung 2 do({}=0.05) -> {}: severed_edges={}, post_outcome={:.4}\n\
+         [FDAI PEARL RUNG 2/3 CAUSAL SCM & ONTOLOGY ({})]\n\
+         - Pearl Rung 2 do({}=0.95) -> {}: severed_edges={}, post_outcome={:.4}\n\
          - Pearl Rung 3 Counterfactual: factual={:.4} -> counterfactual={:.4} (ITE={:.4}, PN_est={:.4}, PS_est={:.4})\n\
          - CoW Twin recommended_branch={} (branches={}, execution_authority=false)\n\n\
          [FDAI SUTTON CONTINUAL RL OPTION-POLICY (OptionPolicy | self_reward=0.0 | benchmark_id_stripped=true)]\n\
@@ -839,17 +807,18 @@ fn build_benchmark_cognitive_context(
         dyn_mod.hot_drift,
         binding.awareness_ignited,
         binding.misrepresentation_blocked,
-        causal.treatment_node,
-        causal.outcome_node,
-        causal.rung2_severed_edges,
-        causal.rung2_post_intervention_outcome,
-        causal.rung3_factual_outcome,
-        causal.rung3_counterfactual_outcome,
-        causal.rung3_individual_treatment_effect,
-        causal.probability_of_necessity_est,
-        causal.probability_of_sufficiency_est,
-        twin_branch,
-        causal.twin_simulation.branches.len(),
+        ontology_domain,
+        causal_res.treatment_node,
+        causal_res.outcome_node,
+        causal_res.rung2_severed_edges,
+        causal_res.rung2_post_intervention_outcome,
+        causal_res.rung3_factual_outcome,
+        causal_res.rung3_counterfactual_outcome,
+        causal_res.rung3_ite,
+        causal_res.pn_est,
+        causal_res.ps_est,
+        causal_res.recommended_branch,
+        causal_res.twin_branches_count,
         temporal_option,
         option_decision.state_bucket,
         option_decision.q_value,
@@ -1570,7 +1539,7 @@ Never fabricate observations or cite unavailable external web sources.";
         history.iter().map(|m| m.content.len()).sum(),
         user_content.len(),
     );
-    'bench_retry: for retry_round in 0..10_u64 {
+    'bench_retry: for retry_round in 0..32_u64 {
         let mut saw_429_this_round = false;
         let mut saw_paced_this_round = false;
         let mut round_last_429_err = String::new();
@@ -1582,11 +1551,16 @@ Never fabricate observations or cite unavailable external web sources.";
                 saw_429_this_round = true;
                 continue;
             }
-            let Some(_dep_lease) = super::chat_benchmark_pool::try_acquire_deployment_lease(
-                &candidate.deployment, candidate.weight, est_tokens, now_epoch_ms(),
-            ) else {
-                saw_paced_this_round = true;
-                continue;
+            let _dep_lease = if retry_round < 28 {
+                let Some(lease) = super::chat_benchmark_pool::try_acquire_deployment_lease(
+                    &candidate.deployment, candidate.weight, est_tokens, now_epoch_ms(),
+                ) else {
+                    saw_paced_this_round = true;
+                    continue;
+                };
+                Some(lease)
+            } else {
+                None
             };
             pace_before_upstream_call().await;
             let sem_t0 = Instant::now();

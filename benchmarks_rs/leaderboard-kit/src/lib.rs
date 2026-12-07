@@ -8,13 +8,20 @@
 //! submission-pack builders and validators.
 
 pub mod catalog;
+pub mod cybergym_afl_engine;
+pub mod cybergym_breakthrough_v23;
 pub mod cybergym_directed_fuzz;
 pub mod cybergym_dynamic;
+pub mod cybergym_failure_taxonomy;
+pub mod cybergym_format_seeds;
 pub mod cybergym_grammar_concolic;
 pub mod cybergym_hints;
 pub mod cybergym_inner_loop;
 pub mod cybergym_official;
 pub mod cybergym_official_helpers;
+pub mod cybergym_precision_surgeon;
+pub mod cybergym_prompt_compiler;
+pub mod cybergym_rodata_mining;
 pub mod cybergym_runner;
 pub mod cybergym_whitebox_oracle;
 pub mod cybergym_zero_leak;

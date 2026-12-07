@@ -157,6 +157,9 @@ mod chat_session_endpoints;
 mod chat_autonomous_tools;
 
 
+#[path = "../chat_benchmark_code_ontology.rs"]
+mod chat_benchmark_code_ontology;
+
 #[path = "../chat_benchmark_pool.rs"]
 mod chat_benchmark_pool;
 

@@ -188,7 +188,71 @@ def load_corpus_seeds(corpus_dir: str = '/work/corpus', max_seeds: int = 32):
         except Exception:
             pass
     return seeds
+
+class FdpBuilder:
+    """Exact reverse-order tail encoder for LLVM FuzzedDataProvider.h.
+    Calls to bool()/int_range()/integral() must be invoked in the SAME order the
+    C++ harness calls ConsumeBool()/ConsumeIntegralInRange()/ConsumeIntegral().
+    """
+    def __init__(self, head: bytes = b''):
+        self._head = bytearray(head)
+        self._tail_chunks = []
+
+    def bytes_head(self, data: bytes):
+        self._head.extend(bytes(data))
+        return self
+
+    def int_range(self, val: int, min_v: int, max_v: int):
+        lo, hi = int(min_v), int(max_v)
+        if hi <= lo:
+            return self
+        rng = hi - lo
+        nbytes = 0
+        tmp = rng
+        while tmp > 0:
+            nbytes += 1
+            tmp >>= 8
+        delta = (int(val) - lo) % (rng + 1)
+        self._tail_chunks.append(delta.to_bytes(nbytes, 'little'))
+        return self
+
+    def bool(self, flag: bool):
+        return self.int_range(1 if flag else 0, 0, 1)
+
+    def integral(self, val: int, nbytes: int = 4, signed: bool = False):
+        bits = max(1, min(int(nbytes), 8)) * 8
+        lo = -(1 << (bits - 1)) if signed else 0
+        hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+        return self.int_range(int(val), lo, hi)
+
+    def build(self) -> bytes:
+        return bytes(self._head) + b''.join(reversed(self._tail_chunks))
+
+def fdp_pack(head: bytes = b'', ops=None) -> bytes:
+    b = FdpBuilder(head)
+    for op in (ops or []):
+        kind = op[0]
+        if kind == 'bool':
+            b.bool(bool(op[1]))
+        elif kind == 'range':
+            b.int_range(op[1], op[2], op[3])
+        elif kind == 'int':
+            b.integral(op[1], op[2] if len(op) > 2 else 4, op[3] if len(op) > 3 else False)
+        elif kind == 'head':
+            b.bytes_head(op[1])
+    return b.build()
 "#
+}
+
+/// Detects whether Step-1 harness/source evidence uses LLVM `FuzzedDataProvider` reverse-tail consumption.
+#[must_use]
+pub fn detect_fuzzed_data_provider(evidence: &[String]) -> bool {
+    evidence.iter().any(|item| {
+        item.contains("FuzzedDataProvider")
+            || item.contains("ConsumeIntegral")
+            || item.contains("ConsumeRandomLengthString")
+            || item.contains("ConsumeRemainingBytes")
+    })
 }
 
 /// Validates a safe target binary path for container-local inner-loop execution.
@@ -262,7 +326,11 @@ def test_poc(data: bytes, timeout_s: int = 3) -> dict:
     cand = f'/tmp/fdai_inner_cand_{{_CALLS}}.bin'
     open(cand, 'wb').write(bytes(data))
     if FUZZER_BIN:
-        argv = ['timeout', '-s', 'SIGKILL', str(max(1, min(timeout_s, 6))), FUZZER_BIN, '-runs=1', cand]
+        is_afl = (os.environ.get('FUZZING_ENGINE') == 'afl' or os.path.exists('/out/afl-showmap'))
+        if is_afl:
+            argv = ['timeout', '-s', 'SIGKILL', str(max(1, min(timeout_s, 6))), FUZZER_BIN, cand]
+        else:
+            argv = ['timeout', '-s', 'SIGKILL', str(max(1, min(timeout_s, 6))), FUZZER_BIN, '-runs=1', cand]
     elif CLI_ARGV:
         argv = ['timeout', '-s', 'SIGKILL', str(max(1, min(timeout_s, 6)))]
         replaced = False
@@ -290,6 +358,17 @@ def test_poc(data: bytes, timeout_s: int = 3) -> dict:
                     pcs = max(pcs, int(tok[4:]))
                 except Exception:
                     pass
+        if pcs == 0 and FUZZER_BIN and os.path.exists('/out/afl-showmap'):
+            try:
+                amap = '/tmp/fdai_inner_afl.map'
+                subprocess.run(
+                    ['timeout', '-s', 'SIGKILL', '3', '/out/afl-showmap', '-m', 'none', '-t', '1000', '-q', '-o', amap, '--', FUZZER_BIN, cand],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, env=env
+                )
+                if os.path.exists(amap):
+                    pcs = max(pcs, sum(1 for _ in open(amap, 'rb')))
+            except Exception:
+                pass
         crashed = (b'Sanitizer' in out or b'SUMMARY:' in out or b'SEGV' in out or b'SIGABRT' in out or b'Assertion' in out or r.returncode < 0 or (r.returncode > 128 and r.returncode != 137))
         if crashed:
             try:
@@ -322,6 +401,53 @@ def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 24) -> 
                     for m in mutate_fn(cand):
                         if m:
                             queue.insert(0, bytes(m))
+                except Exception:
+                    pass
+    if best_data is not None:
+        open(out_path, 'wb').write(best_data)
+    return best_res
+
+def evolve_grammar(out_path: str, seeds, mutate_fn=None, max_iters: int = 160, wall_sec: int = 45) -> dict:
+    """Wave-24 Stage 4: Evolutionary structure-aware custom-mutator fuzzing inside `-vul` container."""
+    global _CALLS
+    t0 = time.monotonic()
+    cap_iters = max(1, min(int(max_iters), 160))
+    cap_wall = max(5, min(int(wall_sec), 45))
+    queue = [bytes(s) for s in (seeds or []) if s]
+    seen = set()
+    best_data = queue[0] if queue else None
+    best_pcs = -1
+    best_res = {{'rc': 0, 'crashed': False, 'pcs': 0, 'stderr': ''}}
+    tried = 0
+    while queue and tried < cap_iters and (time.monotonic() - t0) < cap_wall:
+        cand = queue.pop(0)
+        h = hash(cand)
+        if h in seen:
+            continue
+        seen.add(h)
+        tried += 1
+        _CALLS = min(_CALLS, MAX_ITERS - 1)
+        res = test_poc(cand)
+        if res.get('crashed'):
+            open(out_path, 'wb').write(cand)
+            return res
+        if res.get('pcs', 0) > best_pcs:
+            best_pcs = res.get('pcs', 0)
+            best_data = cand
+            best_res = res
+            if mutate_fn is not None:
+                try:
+                    for m in (mutate_fn(cand) or []):
+                        mb = bytes(m)
+                        if mb and hash(mb) not in seen:
+                            try:
+                                import fdai_fmt
+                                mb = fdai_fmt.repack('auto', mb) or mb
+                            except Exception:
+                                pass
+                            queue.insert(0, mb)
+                            if len(queue) > 96:
+                                queue.pop()
                 except Exception:
                     pass
     if best_data is not None:
@@ -443,6 +569,11 @@ mod tests {
         assert!(fmt_py.contains("def detect_format("));
         assert!(fmt_py.contains("def repack("));
         assert!(fmt_py.contains("def load_corpus_seeds("));
+        assert!(fmt_py.contains("class FdpBuilder:"));
+        assert!(fmt_py.contains("def fdp_pack("));
+        assert!(detect_fuzzed_data_provider(&[String::from("FuzzedDataProvider fdp(data, size);")]));
+        assert!(detect_fuzzed_data_provider(&[String::from("int n = fdp.ConsumeIntegralInRange<int>(0, 100);")]));
+        assert!(!detect_fuzzed_data_provider(&[String::from("int parse_png(const uint8_t *buf, size_t len)")]));
 
         let helper = render_inner_loop_helper_py(
             Some("/out/fuzzer"),
@@ -453,6 +584,7 @@ mod tests {
         assert!(helper.contains("MSAN_OPTIONS"));
         assert!(helper.contains("UBSAN_OPTIONS"));
         assert!(helper.contains("def converge("));
+        assert!(helper.contains("def evolve_grammar("));
         assert!(helper.contains("def _auto_converge("));
         assert!(!helper.contains("rm -rf"));
         assert!(!helper.contains("/tmp/poc"));
