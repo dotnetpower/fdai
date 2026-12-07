@@ -278,7 +278,23 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             || op.contains("virtualmachines/capture")
             || op.contains("galleries/share");
         let is_failed = status.eq_ignore_ascii_case("Failed");
-        if target.is_empty() || (is_failed && !is_high_risk_denied_recon) {
+        if target.is_empty() {
+            continue;
+        }
+        if is_failed && !is_high_risk_denied_recon {
+            let ts = row
+                .get("eventTimestampMs")
+                .and_then(Value::as_i64)
+                .unwrap_or(default_ts_ms);
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("arm-denied-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: String::from(actor),
+                target_node_id: String::from(target),
+                kind: ActivitySignalKind::DeniedProbeAttempt,
+                anomaly_score_x100: 160,
+                detail: format!("denied_probe:{op}"),
+            });
             continue;
         }
         let detail_text = row
@@ -352,6 +368,19 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             || op.contains("federatedidentitycredentials/write")
         {
             Some((ActivitySignalKind::StealthPersistenceMutated, 460_u32))
+        } else if op.contains("recoveryservices/vaults")
+            && (op.contains("delete") || op.contains("backuppolicies/write"))
+        {
+            Some((ActivitySignalKind::BackupOrRecoveryNeutralized, 495_u32))
+        } else if op.contains("keyvault/vaults/keys/delete")
+            || (op.contains("keyvault") && detail_low.contains("wrapkey"))
+            || detail_low.contains("keyvaultproperties")
+        {
+            Some((ActivitySignalKind::CloudCmkOrCryptoTampered, 515_u32))
+        } else if op.contains("virtualmachines/runcommand")
+            || op.contains("virtualmachines/extensions/write")
+        {
+            Some((ActivitySignalKind::PolymorphicExecutionDrift, 465_u32))
         } else if op.contains("microsoft.saas/resources/write")
             || detail_low.contains("provisionedmanaged")
             || detail_low.contains("standard_nd")

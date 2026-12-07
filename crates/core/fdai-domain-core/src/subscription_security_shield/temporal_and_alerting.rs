@@ -163,8 +163,15 @@ pub(super) fn evaluate_temporal_signals(
             | ActivitySignalKind::QuotaIncreaseRequested
             | ActivitySignalKind::GuardrailOrResourceDeleted
             | ActivitySignalKind::AutonomousAgentRecursionBurst
-            | ActivitySignalKind::OffHoursMassProvisioningBurst => {
-                // Evaluated deterministically via generalized Zero-Day invariants INV-07..INV-11
+            | ActivitySignalKind::OffHoursMassProvisioningBurst
+            | ActivitySignalKind::DeniedProbeAttempt
+            | ActivitySignalKind::BackupOrRecoveryNeutralized
+            | ActivitySignalKind::CloudCmkOrCryptoTampered
+            | ActivitySignalKind::MassDataWriteOrEncryptBurst
+            | ActivitySignalKind::PolymorphicExecutionDrift
+            | ActivitySignalKind::AgenticPiiHarvestCadence
+            | ActivitySignalKind::TaintedIndirectExfilAttempt => {
+                // Evaluated deterministically via generalized Zero-Day invariants INV-07..INV-15
                 // and bridged directly into SecurityAlertNotification with State-Delta Escalation Cooldown.
             }
         }
@@ -521,7 +528,15 @@ pub fn alert_state_delta_gate(
         .saturating_mul(1000);
     let fail_closed_invariant = matches!(
         signature_id,
-        "INV-07" | "INV-08" | "INV-09" | "INV-10" | "INV-11"
+        "INV-07"
+            | "INV-08"
+            | "INV-09"
+            | "INV-10"
+            | "INV-11"
+            | "INV-12"
+            | "INV-13"
+            | "INV-14"
+            | "INV-15"
     );
     let bypass_exemption_and_cw =
         is_canary_tripwire || is_active_attack_chain || fail_closed_invariant;

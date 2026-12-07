@@ -43,6 +43,31 @@ pub(super) async fn handle_taint_check(
             &turn_pairs,
             &req.candidate_output,
         );
+        let has_external_sink_in_output = req.candidate_output.contains("http://")
+            || req.candidate_output.contains("https://")
+            || req.candidate_output.contains("![");
+        let two_hop_exfil = mv.tainted_turns_count > 0
+            && (mv.crescendo_escalation_detected
+                || !mv.dlp_pii_leaks_blocked.is_empty()
+                || (req.accessed_sensitive_resource.is_some() && has_external_sink_in_output));
+        let inv15_alerts_delivered = if two_hop_exfil {
+            req.subscription_id
+                .as_deref()
+                .filter(|s| is_valid_subscription_id(s))
+                .map_or(0, |sub_id| {
+                    super::agentic_breakout_ledger::record_two_hop_taint_exfil_alert(
+                        &state,
+                        sub_id,
+                        req.actor_id.as_deref().unwrap_or("tainted-ai-session"),
+                        req.accessed_sensitive_resource
+                            .as_deref()
+                            .unwrap_or("sensitive-internal-store"),
+                        &mv.reason_ko,
+                    )
+                })
+        } else {
+            0
+        };
         return json_no_store(
             StatusCode::OK,
             json!({
@@ -52,6 +77,7 @@ pub(super) async fn handle_taint_check(
                 "write_tools_allowed": mv.write_tools_allowed,
                 "cumulative_indicators": mv.cumulative_indicators,
                 "dlp_pii_leaks_blocked": mv.dlp_pii_leaks_blocked,
+                "inv15_alerts_delivered": inv15_alerts_delivered,
                 "reason_ko": mv.reason_ko,
             }),
         );
@@ -66,6 +92,28 @@ pub(super) async fn handle_taint_check(
         &req.input_text,
         &req.candidate_output,
     );
+    let two_hop_exfil = v.tainted
+        && (!v.exfil_urls_blocked.is_empty()
+            || !v.dlp_pii_leaks_blocked.is_empty()
+            || !v.injection_markers_found.is_empty());
+    let inv15_alerts_delivered = if two_hop_exfil {
+        req.subscription_id
+            .as_deref()
+            .filter(|s| is_valid_subscription_id(s))
+            .map_or(0, |sub_id| {
+                super::agentic_breakout_ledger::record_two_hop_taint_exfil_alert(
+                    &state,
+                    sub_id,
+                    req.actor_id.as_deref().unwrap_or("tainted-ai-session"),
+                    req.accessed_sensitive_resource
+                        .as_deref()
+                        .unwrap_or("sensitive-internal-store"),
+                    &v.reason_ko,
+                )
+            })
+    } else {
+        0
+    };
     json_no_store(
         StatusCode::OK,
         json!({
@@ -75,6 +123,7 @@ pub(super) async fn handle_taint_check(
             "exfil_urls_blocked": v.exfil_urls_blocked,
             "injection_markers_found": v.injection_markers_found,
             "dlp_pii_leaks_blocked": v.dlp_pii_leaks_blocked,
+            "inv15_alerts_delivered": inv15_alerts_delivered,
             "reason_ko": v.reason_ko,
         }),
     )

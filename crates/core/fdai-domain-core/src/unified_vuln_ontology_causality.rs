@@ -509,6 +509,10 @@ pub fn distill_multilayer_vuln_to_ontology(
             "stealth_persistence" => "stealth_persistence",
             "governance_bypass" => "governance_bypass",
             "agent_recursion" => "agent_budget",
+            "breakout_phase_transition" => "breakout_principal",
+            "agentic_ransomware" => "ransomware_vault",
+            "polymorphic_drift" => "polymorphic_workload",
+            "tainted_two_hop_exfil" => "tainted_session",
             _ => "cost_resource",
         };
         let target_n = format!("{prefix}::{}", ca.target_resource_id);
@@ -711,6 +715,14 @@ pub fn evaluate_multilayer_distilled_causal_rung3(
                 String::from("do(remove_unauthorized_policy_exemption_or_quota)")
             } else if node.starts_with("agent_budget::") {
                 String::from("do(quarantine_runaway_agent_budget)")
+            } else if node.starts_with("breakout_principal::") {
+                String::from("do(isolate_breakout_principal_and_patch_cve)")
+            } else if node.starts_with("ransomware_vault::") {
+                String::from("do(freeze_backup_vault_and_revoke_principal)")
+            } else if node.starts_with("polymorphic_workload::") {
+                String::from("do(quarantine_polymorphic_workload_and_block_egress)")
+            } else if node.starts_with("tainted_session::") {
+                String::from("do(downgrade_tainted_agent_tools_and_revoke_egress)")
             } else {
                 String::from("do(sever_causal_node)")
             };

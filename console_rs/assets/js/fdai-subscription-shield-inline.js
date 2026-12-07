@@ -241,7 +241,7 @@
           </div>
           <p class="fdai-shield-sub">
             아직 구독 인벤토리(Resource Graph · RBAC · NSG · Activity Log) 보안 스냅샷이 동기화되지 않았습니다.
-            미수집 상태에서 안전(0건)으로 추정하지 않으며, 첫 스냅샷 유입 시 15대 공격경로(AP-01~AP-15) 및 11대 미지 위협 불변식(INV-01~INV-11 · 비용폭탄·스텔스 지속성·에이전트 폭주 포함, Hub 20-UAMI Open-World 5초 델타)과 최소 차단점(Choke Point)을 즉시 추론해 경고합니다.
+            미수집 상태에서 안전(0건)으로 추정하지 않으며, 첫 스냅샷 유입 시 15대 공격경로(AP-01~AP-15) 및 15대 미지 위협 불변식(INV-01~INV-15 · 비용폭탄·Breakout·Agentic 랜섬웨어·자기변형·2-Hop XPIA 포함, Hub 20-UAMI Open-World 5초 델타)과 최소 차단점(Choke Point)을 즉시 추론해 경고합니다.
           </p>
         </div>
       `;

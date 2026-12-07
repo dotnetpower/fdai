@@ -158,6 +158,13 @@ pub enum ActivitySignalKind {
     GuardrailOrResourceDeleted,
     AutonomousAgentRecursionBurst,
     OffHoursMassProvisioningBurst,
+    DeniedProbeAttempt,
+    BackupOrRecoveryNeutralized,
+    CloudCmkOrCryptoTampered,
+    MassDataWriteOrEncryptBurst,
+    PolymorphicExecutionDrift,
+    AgenticPiiHarvestCadence,
+    TaintedIndirectExfilAttempt,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +259,30 @@ pub struct RollingProvisioningVelocity {
     pub off_hours_creates_1h: usize,
 }
 
+/// Long-horizon (24h) breakout, 5-stage Agentic ransomware kill-chain, polymorphic hash-churn,
+/// and 2-hop indirect prompt injection summary populated deterministically by the gateway ledger.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BreakoutHorizonSummary {
+    #[serde(default)]
+    pub denied_probes_24h: usize,
+    #[serde(default)]
+    pub max_actor_denied_probes_24h: usize,
+    #[serde(default)]
+    pub denied_burst_10m: usize,
+    #[serde(default)]
+    pub post_denial_breakout_succeeded: bool,
+    #[serde(default)]
+    pub breakout_elapsed_ms: i64,
+    #[serde(default)]
+    pub hot_cve_window_active: bool,
+    #[serde(default)]
+    pub distinct_killchain_stages_30m: usize,
+    #[serde(default)]
+    pub polymorphic_hash_churn_count: usize,
+    #[serde(default)]
+    pub tainted_two_hop_exfil_detected: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubscriptionSecuritySnapshot {
     pub schema_version: String,
@@ -280,6 +311,8 @@ pub struct SubscriptionSecuritySnapshot {
     pub off_hours_policy: OffHoursWindowPolicy,
     #[serde(default)]
     pub rolling_provisioning_velocity: RollingProvisioningVelocity,
+    #[serde(default)]
+    pub breakout_horizon: BreakoutHorizonSummary,
 }
 
 impl SubscriptionSecuritySnapshot {
@@ -305,6 +338,7 @@ impl SubscriptionSecuritySnapshot {
             active_incident_states: BTreeMap::new(),
             off_hours_policy: OffHoursWindowPolicy::default(),
             rolling_provisioning_velocity: RollingProvisioningVelocity::default(),
+            breakout_horizon: BreakoutHorizonSummary::default(),
         }
     }
 }

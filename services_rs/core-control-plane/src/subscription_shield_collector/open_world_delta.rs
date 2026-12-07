@@ -633,7 +633,7 @@ pub fn screen_open_world_arg_deltas(
             ),
         });
     }
-
+    signals.extend(super::extract_ransomware_and_polymorphic_delta_signals(payload, default_actor, observed_ts_ms));
     let mut priority_targets: Vec<MonitorFanoutTarget> = target_map.into_values().collect();
     priority_targets.sort_by(|a, b| {
         b.priority_score

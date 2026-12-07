@@ -175,7 +175,14 @@ fn layer_for_signal_kind(kind: ActivitySignalKind) -> &'static str {
         ActivitySignalKind::SuspiciousPromptInjectionAttempt
         | ActivitySignalKind::AutonomousAgentRecursionBurst
         | ActivitySignalKind::UnsignedImageDeployed
-        | ActivitySignalKind::CanaryHoneytokenTouched => "agent_runtime",
+        | ActivitySignalKind::CanaryHoneytokenTouched
+        | ActivitySignalKind::PolymorphicExecutionDrift
+        | ActivitySignalKind::TaintedIndirectExfilAttempt => "agent_runtime",
+        ActivitySignalKind::DeniedProbeAttempt => "recon",
+        ActivitySignalKind::BackupOrRecoveryNeutralized
+        | ActivitySignalKind::CloudCmkOrCryptoTampered => "recovery_crypto",
+        ActivitySignalKind::MassDataWriteOrEncryptBurst
+        | ActivitySignalKind::AgenticPiiHarvestCadence => "data_plane",
     }
 }
 
@@ -249,7 +256,16 @@ pub(super) fn build_invariant_and_discovery_notifications(
         let sev = severity_for_score(inv.severity_score);
         let is_zero_day_active = matches!(
             inv.invariant_id.as_str(),
-            "INV-06" | "INV-07" | "INV-08" | "INV-09" | "INV-10" | "INV-11"
+            "INV-06"
+                | "INV-07"
+                | "INV-08"
+                | "INV-09"
+                | "INV-10"
+                | "INV-11"
+                | "INV-12"
+                | "INV-13"
+                | "INV-14"
+                | "INV-15"
         );
         let d_digest = digest_hex(&[
             ("invariant", inv.invariant_id.as_str()),
@@ -589,6 +605,10 @@ pub(super) fn build_cloud_anomaly_hints(
             "INV-09" => ("stealth_persistence", "T1535/T1098.001"),
             "INV-10" => ("governance_bypass", "T1562.001"),
             "INV-11" => ("agent_recursion", "AML.T0103"),
+            "INV-12" => ("breakout_phase_transition", "T1110/T1190"),
+            "INV-13" => ("agentic_ransomware", "T1486/T1490"),
+            "INV-14" => ("polymorphic_drift", "T1027/T1530"),
+            "INV-15" => ("tainted_two_hop_exfil", "AML.T0051.001"),
             _ => continue,
         };
         hints.push(CloudAnomalyAbuseHint {

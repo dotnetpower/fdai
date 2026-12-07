@@ -197,6 +197,8 @@ pub(super) struct ShieldLedger {
         BTreeMap<String, BTreeMap<String, fdai_contracts::subscription_security::ActiveIncidentAlertState>>,
     pub(super) rolling_provisioning:
         BTreeMap<String, VecDeque<super::invariant_alert_bridge::RollingProvisionEvent>>,
+    pub(super) breakout_states:
+        BTreeMap<String, super::agentic_breakout_ledger::AgenticBreakoutState>,
     pub(super) receipts: VecDeque<NotificationDispatchReceipt>,
     pub(super) exemptions: BTreeMap<String, Vec<SecurityExemption>>,
     pub(super) candidates: BTreeMap<String, GovernanceCandidateRecord>,
@@ -217,6 +219,7 @@ impl Default for ShieldLedger {
             cooldowns: BTreeMap::new(),
             active_incident_states: BTreeMap::new(),
             rolling_provisioning: BTreeMap::new(),
+            breakout_states: BTreeMap::new(),
             receipts: VecDeque::new(),
             exemptions: BTreeMap::new(),
             candidates: BTreeMap::new(),
@@ -1100,6 +1103,15 @@ pub(super) fn evaluate_and_record(
                 roll_q,
                 &snapshot,
             );
+        let brk_st = guard
+            .breakout_states
+            .entry(snapshot.subscription_id.clone())
+            .or_default();
+        snapshot.breakout_horizon =
+            super::agentic_breakout_ledger::update_and_summarize_breakout_horizon(
+                brk_st,
+                &snapshot,
+            );
     }
 
     let mut assessment = evaluate_subscription_defense(&snapshot);
@@ -1113,6 +1125,9 @@ pub(super) fn evaluate_and_record(
         &[],
     );
     assessment.notifications.extend(inv_alerts);
+    let prov_alerts =
+        super::agentic_breakout_ledger::evaluate_snapshot_provenance_runtime_alerts(&snapshot);
+    assessment.notifications.extend(prov_alerts);
     let counterfactual_blast_nodes =
         simulate_counterfactual_compromise(&snapshot, &BTreeMap::new()).len();
     let receipts = dispatch_security_notifications(
@@ -1133,6 +1148,7 @@ pub(super) fn evaluate_and_record(
                 guard.cooldowns.remove(&oldest_key);
                 guard.active_incident_states.remove(&oldest_key);
                 guard.rolling_provisioning.remove(&oldest_key);
+                guard.breakout_states.remove(&oldest_key);
             }
         }
         let cd_map = guard
@@ -1772,6 +1788,12 @@ pub(super) struct TaintCheckRequest {
     pub(super) candidate_output: String,
     #[serde(default)]
     pub(super) turns: Vec<TaintTurnInput>,
+    #[serde(default)]
+    pub(super) subscription_id: Option<String>,
+    #[serde(default)]
+    pub(super) actor_id: Option<String>,
+    #[serde(default)]
+    pub(super) accessed_sensitive_resource: Option<String>,
 }
 
 pub(super) async fn handle_eventgrid_delta(
