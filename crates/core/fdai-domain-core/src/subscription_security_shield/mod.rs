@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use crate::unknown_vuln_discovery::{
     correlate_multilayer_weak_signals, detect_silent_disappearance,
     evaluate_agentic_killchain_invariants, evaluate_cost_and_stealth_invariants,
-    evaluate_first_seen_novelty, evaluate_security_invariants, is_off_hours_local,
-    killchain_stage_for_signal, simulate_counterfactual_compromise, ActivityFiveTuple,
+    evaluate_declarative_pattern_ast, evaluate_first_seen_novelty, evaluate_security_invariants,
+    is_off_hours_local, killchain_stage_for_signal, simulate_counterfactual_compromise,
+    ActivityFiveTuple, DeclarativePatternMatch,
     CounterfactualBlastResult, InvariantViolationRecord, NoveltyEvaluation, SecurityInvariantDsl,
     SensorHeartbeatObservation, SilentDisappearanceFinding, WeakSignalChainVerdict,
     WeakSignalEvent,

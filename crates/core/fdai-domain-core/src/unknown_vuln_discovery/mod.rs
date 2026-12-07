@@ -395,10 +395,12 @@ pub fn correlate_multilayer_weak_signals(
 /// and `INV-06` aggregates cumulative intent risk per case-normalized actor.
 mod agentic_killchain_invariants;
 mod cost_and_stealth_invariants;
+mod declarative_pattern_eval;
 mod invariants_and_blast;
 pub use agentic_killchain_invariants::{
     evaluate_agentic_killchain_invariants, killchain_stage_for_signal,
 };
+pub use declarative_pattern_eval::{evaluate_declarative_pattern_ast, DeclarativePatternMatch};
 pub use cost_and_stealth_invariants::{evaluate_cost_and_stealth_invariants, is_off_hours_local};
 pub use invariants_and_blast::{
     evaluate_security_invariants, simulate_counterfactual_compromise,

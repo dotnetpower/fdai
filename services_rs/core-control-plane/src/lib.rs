@@ -14,6 +14,7 @@ pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod telemetry_gateway;
 pub mod telemetry_series_collector;
+pub mod threat_intel_feed;
 pub mod telemetry_wave23_extensions;
 pub mod migrated;
 pub mod sse_guard;

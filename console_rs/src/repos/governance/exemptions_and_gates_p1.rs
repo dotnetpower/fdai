@@ -323,6 +323,16 @@ pub struct CandidateRuleCreateReq {
     pub backtest_false_positive_bps: u16,
     pub eligible_for_shadow_promotion: bool,
     pub reason_ko: String,
+    #[serde(default)]
+    pub provenance_urls: Vec<String>,
+    #[serde(default)]
+    pub corroboration_tier: Option<String>,
+    #[serde(default)]
+    pub deliberation_summary_ko: Option<String>,
+    #[serde(default)]
+    pub pearl_rung3_action: Option<String>,
+    #[serde(default)]
+    pub declarative_ast: Option<fdai_contracts::threat_pattern_ast::DeclarativeThreatPatternAst>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -377,6 +387,25 @@ pub async fn register_candidate_rule(
             }),
         ));
     }
+    if let Some(ref ast) = req.declarative_ast {
+        if let Err(ast_err) = ast.validate() {
+            return Err((
+                400,
+                json!({
+                    "error": "invalid_declarative_threat_ast",
+                    "code": ast_err,
+                    "message": "Declarative threat pattern AST failed closed-vocabulary ontology validation."
+                }),
+            ));
+        }
+    }
+    let clean_urls: Vec<String> = req
+        .provenance_urls
+        .iter()
+        .take(8)
+        .filter(|u| u.trim().starts_with("https://") && u.len() <= 512)
+        .map(|u| String::from(u.trim()))
+        .collect();
     let payload = json!({
         "schema_version": "1.0.0",
         "id": req.candidate_id.trim(),
@@ -384,7 +413,7 @@ pub async fn register_candidate_rule(
         "episode_id": req.episode_id.trim(),
         "invariant_id": req.invariant_id.trim(),
         "origin": "candidate",
-        "source": "subscription-shield-candidate",
+        "source": if clean_urls.is_empty() { "subscription-shield-candidate" } else { "threat-intel-pantheon-candidate" },
         "category": "security",
         "severity": "high",
         "structural_pattern": req.structural_pattern.trim(),
@@ -396,7 +425,12 @@ pub async fn register_candidate_rule(
         "backtest_precision_bps": req.backtest_precision_bps,
         "backtest_false_positive_bps": req.backtest_false_positive_bps,
         "eligible_for_shadow_promotion": true,
-        "reason_ko": req.reason_ko.trim()
+        "reason_ko": req.reason_ko.trim(),
+        "provenance_urls": clean_urls,
+        "corroboration_tier": req.corroboration_tier,
+        "deliberation_summary_ko": req.deliberation_summary_ko,
+        "pearl_rung3_action": req.pearl_rung3_action,
+        "declarative_ast": req.declarative_ast,
     });
     if !db.is_configured() || !db.mutations_allowed() {
         return Ok(json!({

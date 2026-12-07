@@ -76,6 +76,8 @@ pub struct ShieldLedgerCheckpoint {
     pub novelty_states: BTreeMap<String, SubscriptionNoveltyState>,
     #[serde(default)]
     pub sensor_heartbeats: BTreeMap<String, BTreeMap<String, TrackedSensorHeartbeat>>,
+    #[serde(default)]
+    pub dynamic_rules: super::dynamic_rules_runtime::DynamicThreatRuleRegistry,
 }
 
 /// Evaluates incoming snapshot signals against the subscription's learned 90-day 5-tuple baseline.
@@ -218,6 +220,7 @@ impl SubscriptionShieldGatewayState {
             breakout_states: guard.breakout_states.clone(),
             novelty_states: guard.novelty_states.clone(),
             sensor_heartbeats: guard.sensor_heartbeats.clone(),
+            dynamic_rules: guard.dynamic_rules.clone(),
         };
         fdai_http_runtime::serde_json::to_string_pretty(&cp)
             .map_err(|e| format!("checkpoint serialize error: {e}"))
@@ -242,6 +245,7 @@ impl SubscriptionShieldGatewayState {
         guard.breakout_states = cp.breakout_states;
         guard.novelty_states = cp.novelty_states;
         guard.sensor_heartbeats = cp.sensor_heartbeats;
+        guard.dynamic_rules = cp.dynamic_rules;
         Ok(restored_subs)
     }
 

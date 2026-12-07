@@ -41,3 +41,5 @@ use part3_governance_documents::{api_governance_documents, check_doc_mutation_gu
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod threat_intel_ui_tests;

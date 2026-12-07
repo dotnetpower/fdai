@@ -6,6 +6,7 @@ pub mod aks_outbound_connector;
 pub mod change_management;
 pub mod azure_iam_groups;
 pub mod subscription_security;
+pub mod threat_pattern_ast;
 pub mod vuln_proof_contract;
 pub mod migrated;
 pub mod http_compat;

@@ -206,6 +206,7 @@ pub(super) struct ShieldLedger {
         String,
         BTreeMap<String, super::shield_persistence_and_discovery::TrackedSensorHeartbeat>,
     >,
+    pub(super) dynamic_rules: super::dynamic_rules_runtime::DynamicThreatRuleRegistry,
     pub(super) receipts: VecDeque<NotificationDispatchReceipt>,
     pub(super) exemptions: BTreeMap<String, Vec<SecurityExemption>>,
     pub(super) candidates: BTreeMap<String, GovernanceCandidateRecord>,
@@ -229,6 +230,7 @@ impl Default for ShieldLedger {
             breakout_states: BTreeMap::new(),
             novelty_states: BTreeMap::new(),
             sensor_heartbeats: BTreeMap::new(),
+            dynamic_rules: super::dynamic_rules_runtime::DynamicThreatRuleRegistry::default(),
             receipts: VecDeque::new(),
             exemptions: BTreeMap::new(),
             candidates: BTreeMap::new(),
@@ -1139,6 +1141,9 @@ pub(super) fn evaluate_and_record(
             hb_map,
             &snapshot,
         );
+        if guard.dynamic_rules.has_active_hot_cve(snapshot.observed_at_ms) {
+            snapshot.breakout_horizon.hot_cve_window_active = true;
+        }
     }
 
     let mut assessment = evaluate_subscription_defense(&snapshot);
@@ -1158,6 +1163,10 @@ pub(super) fn evaluate_and_record(
     let cadence_alerts =
         super::agentic_breakout_ledger::evaluate_snapshot_auto_cadence_alerts(&snapshot);
     assessment.notifications.extend(cadence_alerts);
+    if let Ok(mut guard) = state.ledger.write() {
+        let dyn_alerts = guard.dynamic_rules.evaluate_against_snapshot(&snapshot);
+        assessment.notifications.extend(dyn_alerts);
+    }
     let counterfactual_blast_nodes =
         simulate_counterfactual_compromise(&snapshot, &BTreeMap::new()).len();
     let receipts = dispatch_security_notifications(
