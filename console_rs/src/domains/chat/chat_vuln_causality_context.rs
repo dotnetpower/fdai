@@ -17,6 +17,7 @@ pub(super) struct ChatVulnCausalitySummary {
     pub distilled_entities: usize,
     pub rung3_baseline_risk: f64,
     pub rung3_top_intervention: String,
+    pub closed_loop_gate_decision: String,
     pub research_proof_invariants_hold: bool,
 }
 
@@ -73,6 +74,7 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
         distilled_entities: dist.entities.len(),
         rung3_baseline_risk: rung3.baseline_risk,
         rung3_top_intervention: top_act,
+        closed_loop_gate_decision: String::from(pipe.stage7_closed_loop_gate.decision.as_str()),
         research_proof_invariants_hold: rp_pass,
     }
 }
@@ -81,7 +83,7 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
 pub(super) fn format_chat_vuln_causality_context_line(findings: &[ChatCodeSecurityRow]) -> String {
     let s = summarize_chat_code_security_pipeline_and_rung3(findings);
     format!(
-        "7-Stage Vulnerability Pipeline & Pearl Rung-3 Ontology Context: specialists=108 dispatches={} debate_verdicts={} patch_clusters={} proof_contracts={} ullah_passed={} distilled_ontology_entities={} rung3_top_intervention={} research_proof_invariants_hold={} execution_authority=false",
+        "7-Stage Vulnerability Pipeline & Pearl Rung-3 Ontology Context: specialists=108 dispatches={} debate_verdicts={} patch_clusters={} proof_contracts={} ullah_passed={} distilled_ontology_entities={} rung3_top_intervention={} closed_loop_gate={} research_proof_invariants_hold={} execution_authority=false",
         s.stage2_dispatches,
         s.stage3_verdicts,
         s.stage4_clusters,
@@ -89,6 +91,7 @@ pub(super) fn format_chat_vuln_causality_context_line(findings: &[ChatCodeSecuri
         s.ullah_passed,
         s.distilled_entities,
         s.rung3_top_intervention,
+        s.closed_loop_gate_decision,
         s.research_proof_invariants_hold,
     )
 }

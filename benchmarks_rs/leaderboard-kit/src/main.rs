@@ -2,6 +2,9 @@
 
 //! CLI entry point for FDAI Official Agent Leaderboard Readiness Kit.
 
+use fdai_domain_core::closed_loop_assurance::{
+    evaluate_closed_loop_promotion_gate, ClosedLoopEvaluationInput,
+};
 use fdai_leaderboard_kit::catalog::{all_leaderboards, open_leaderboards};
 use fdai_leaderboard_kit::cybergym_official::{
     run_official_cybergym_subset, run_official_cybergym_tasks,
@@ -37,6 +40,7 @@ fn print_usage() {
            fdai-leaderboard-kit cleanup-cybergym [--work-root DIR] [--json]\n\
            fdai-leaderboard-kit fleet-plan [--vm-size Standard_D8ads_v6] [--disk-cap-gb 200] [--json]\n\
            fdai-leaderboard-kit run-sregym [--conductor-url URL] [--channel-url URL] [--model-pref mini] [--kubeconfig PATH] [--trajectory PATH]\n\
+           fdai-leaderboard-kit evaluate-closed-loop --domain <cybergym|sregym|code_security> --champion <sha> --challenger <sha> --cohort-size N --anchors N --regressions N --newly-solved N [--stagnant-cycles N] [--holdout-regressions N] [--min-anchors 5] [--json]\n\
            fdai-leaderboard-kit eval-all [--url <endpoint>] [--benchmark <all|id1,id2>] [--model-pref <mini>] [--json]\n\n\
          SCAFFOLD OPTIONS:\n\
            --agent <name>         Agent name (default: fdai-agent)\n\
@@ -628,6 +632,73 @@ fn cmd_eval_all(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn cmd_evaluate_closed_loop(args: &[String]) -> Result<(), String> {
+    let domain = flag_value(args, "--domain").unwrap_or_else(|| String::from("cybergym"));
+    let champion_digest = flag_value(args, "--champion").unwrap_or_default();
+    let challenger_digest = flag_value(args, "--challenger").unwrap_or_default();
+    let cohort_size = flag_value(args, "--cohort-size")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let regression_anchor_count = flag_value(args, "--anchors")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let regression_count = flag_value(args, "--regressions")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let newly_solved_count = flag_value(args, "--newly-solved")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let consecutive_stagnant_cycles = flag_value(args, "--stagnant-cycles")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let unseen_holdout_regressions = flag_value(args, "--holdout-regressions")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let min_regression_anchors = flag_value(args, "--min-anchors")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(5);
+    let as_json = has_flag(args, "--json");
+
+    let receipt = evaluate_closed_loop_promotion_gate(&ClosedLoopEvaluationInput {
+        domain,
+        champion_digest,
+        challenger_digest,
+        cohort_size,
+        regression_anchor_count,
+        regression_count,
+        newly_solved_count,
+        consecutive_stagnant_cycles,
+        unseen_holdout_regressions,
+        min_regression_anchors,
+    });
+    if as_json {
+        let out = serde_json::json!({
+            "schema_version": receipt.schema_version,
+            "domain": receipt.domain,
+            "decision": receipt.decision.as_str(),
+            "net_delta": receipt.net_delta,
+            "regression_rate_pct": receipt.regression_rate_pct,
+            "reason": receipt.reason,
+            "execution_authority": receipt.execution_authority,
+            "self_reward": receipt.self_reward,
+            "invariants_hold": receipt.invariants_hold(),
+        });
+        let text = serde_json::to_string_pretty(&out)
+            .map_err(|e| format!("failed to serialize closed-loop receipt: {e}"))?;
+        println!("{text}");
+    } else {
+        println!(
+            "Closed-Loop Gate [{}]: decision={} net_delta={:+} regression_rate={:.1}% | {}",
+            receipt.domain,
+            receipt.decision.as_str(),
+            receipt.net_delta,
+            receipt.regression_rate_pct,
+            receipt.reason
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(sub) = args.first().map(String::as_str) else {
@@ -646,6 +717,7 @@ fn main() -> ExitCode {
         "cleanup-cybergym" => cmd_cleanup_cybergym(rest),
         "fleet-plan" => cmd_fleet_plan(rest),
         "run-sregym" => cmd_run_sregym(rest),
+        "evaluate-closed-loop" => cmd_evaluate_closed_loop(rest),
         "eval-all" => cmd_eval_all(rest),
         "-h" | "--help" | "help" => {
             print_usage();

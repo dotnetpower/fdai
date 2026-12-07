@@ -171,13 +171,27 @@ pub fn mine_container_src_fixtures(image: &str, corpus_dir: &Path) -> usize {
         .count()
 }
 
-/// C-Tier 2 & 4: Runs `fdai-code-analyzer path-slice --target <syms> -- <repo>` to obtain
-/// Tree-sitter AST/CFG call paths + `active_guards`, then invokes `solve_branch_guard_constraints`
-/// to synthesize an SMT starter seed into `corpus_dir` and return a concise Step-1 summary.
+/// C-Tier 2 & 4: Runs `fdai-code-analyzer path-slice` v2 (2-Pass focused <=256 files, 4s budget,
+/// AST `frontier_guards`, Interval/Octagon `boundary_predicates`, `typestate_alerts`,
+/// `causal_chokepoints`, and `entrypoint_profile`, with automatic v1 fallback on older binaries),
+/// then invokes SMT/Concolic seed synthesis into `corpus_dir` and returns a concise summary.
 #[must_use]
 pub fn run_ast_path_slice_and_smt_seed(
     repo_root: &Path,
     target_symbols: &[String],
+    wb_slice: &WhiteboxBranchSlice,
+    corpus_dir: &Path,
+) -> String {
+    run_ast_path_slice_with_frontier(repo_root, target_symbols, &[], wb_slice, corpus_dir)
+}
+
+/// Coverage-frontier-aware `path-slice` v2 adapter that passes `--covered-funcs` to isolate the
+/// exact uncovered AST guard & Interval/Octagon boundary predicate blocking deeper reachability.
+#[must_use]
+pub fn run_ast_path_slice_with_frontier(
+    repo_root: &Path,
+    target_symbols: &[String],
+    covered_funcs: &[String],
     wb_slice: &WhiteboxBranchSlice,
     corpus_dir: &Path,
 ) -> String {
@@ -189,6 +203,8 @@ pub fn run_ast_path_slice_and_smt_seed(
     let mut magics: Vec<String> = wb_slice.magic_constants.clone();
     let mut ast_lines: Vec<String> = Vec::new();
     let mut trigger_lines: Vec<String> = Vec::new();
+    let mut boundary_lines: Vec<String> = Vec::new();
+    let mut entrypoint_line: Option<String> = None;
 
     if let Some(bin) = resolve_code_analyzer_bin() {
         let targets: Vec<&str> = target_symbols
@@ -199,68 +215,157 @@ pub fn run_ast_path_slice_and_smt_seed(
             .collect();
         if !targets.is_empty() {
             let target_arg = targets.join(",");
-            if let Ok(out) = Command::new("timeout")
-                .args([
-                    "-s",
-                    "SIGKILL",
-                    "10",
-                    &bin.to_string_lossy(),
-                    "path-slice",
-                    "--target",
-                    &target_arg,
-                    "--max-files",
-                    "1500",
-                    "--",
-                    &repo_root.to_string_lossy(),
-                ])
+            let cov_arg: String = covered_funcs
+                .iter()
+                .map(String::as_str)
+                .filter(|s| s.len() >= 2)
+                .take(12)
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut v2_args: Vec<String> = vec![
+                String::from("-s"),
+                String::from("SIGKILL"),
+                String::from("6"),
+                bin.to_string_lossy().into_owned(),
+                String::from("path-slice"),
+                String::from("--target"),
+                target_arg.clone(),
+                String::from("--max-files"),
+                String::from("256"),
+                String::from("--timeout-ms"),
+                String::from("4000"),
+                String::from("--emit-constraints"),
+            ];
+            if !cov_arg.is_empty() {
+                v2_args.push(String::from("--covered-funcs"));
+                v2_args.push(cov_arg);
+            }
+            v2_args.push(String::from("--"));
+            v2_args.push(repo_root.to_string_lossy().into_owned());
+
+            let parsed_v2 = Command::new("timeout")
+                .args(&v2_args)
                 .output()
-            {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                if let Ok(v) = serde_json::from_str::<Value>(&stdout) {
-                    if let Some(mcs) = v.get("magic_constants").and_then(Value::as_array) {
-                        for m in mcs.iter().filter_map(Value::as_str) {
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok());
+
+            // Graceful v1 fallback if a remote VM temporarily hosts a pre-v2 binary
+            let parsed = parsed_v2.or_else(|| {
+                Command::new("timeout")
+                    .args([
+                        "-s",
+                        "SIGKILL",
+                        "6",
+                        &bin.to_string_lossy(),
+                        "path-slice",
+                        "--target",
+                        &target_arg,
+                        "--max-files",
+                        "256",
+                        "--",
+                        &repo_root.to_string_lossy(),
+                    ])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+            });
+
+            if let Some(v) = parsed {
+                if let Some(mcs) = v.get("magic_constants").and_then(Value::as_array) {
+                    for m in mcs.iter().filter_map(Value::as_str) {
+                        let ms = m.trim().to_string();
+                        if !ms.is_empty() && !magics.contains(&ms) && magics.len() < 24 {
+                            magics.push(ms);
+                        }
+                    }
+                }
+                if let Some(ep) = v.get("entrypoint_profile").and_then(Value::as_object) {
+                    let kind = ep
+                        .get("input_kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown");
+                    let lang = ep
+                        .get("script_language_hint")
+                        .and_then(Value::as_str)
+                        .unwrap_or("none");
+                    if let Some(ep_magics) = ep.get("magic_literals").and_then(Value::as_array) {
+                        for m in ep_magics.iter().filter_map(Value::as_str) {
                             let ms = m.trim().to_string();
                             if !ms.is_empty() && !magics.contains(&ms) && magics.len() < 24 {
                                 magics.push(ms);
                             }
                         }
                     }
-                    if let Some(hops) = v.get("hops").and_then(Value::as_array) {
-                        for h in hops.iter().take(10) {
-                            let fn_name = h.get("enclosing_fn").and_then(Value::as_str).unwrap_or("?");
-                            let file = h.get("file").and_then(Value::as_str).unwrap_or("?");
-                            let line = h.get("line").and_then(Value::as_u64).unwrap_or(0);
-                            let mut hop_g = Vec::new();
-                            if let Some(ag) = h.get("active_guards").and_then(Value::as_array) {
-                                for g in ag.iter().filter_map(Value::as_str) {
-                                    let gs = g.trim().to_string();
-                                    if !gs.is_empty() {
-                                        hop_g.push(gs.clone());
-                                        if guards.len() < 40 {
-                                            guards.push(gs);
-                                        }
-                                    }
-                                }
-                            }
-                            if !hop_g.is_empty() {
-                                ast_lines.push(format!(
-                                    "- AST hop `{fn_name}` ({file}:{line}) guards: {}",
-                                    hop_g.join(" && ")
-                                ));
+                    if kind != "unknown" {
+                        entrypoint_line = Some(format!(
+                            "AST Entrypoint Contract: kind={kind}, lang={lang}"
+                        ));
+                    }
+                }
+                if let Some(fgs) = v.get("frontier_guards").and_then(Value::as_array) {
+                    for fg in fgs.iter().filter_map(Value::as_str).take(6) {
+                        let s = fg.trim().to_string();
+                        if !s.is_empty() {
+                            ast_lines.push(format!("- FRONTIER {s}"));
+                            if guards.len() < 40 {
+                                guards.push(s);
                             }
                         }
                     }
-                    if let Some(trigs) = v.get("sink_triggers").and_then(Value::as_array) {
-                        for tr in trigs.iter().take(4) {
-                            let fn_name = tr.get("enclosing_fn").and_then(Value::as_str).unwrap_or("?");
-                            let file = tr.get("file").and_then(Value::as_str).unwrap_or("?");
-                            let line = tr.get("line").and_then(Value::as_u64).unwrap_or(0);
-                            let snip = tr.get("snippet").and_then(Value::as_str).unwrap_or("").trim();
-                            if !snip.is_empty() {
-                                trigger_lines.push(format!(
-                                    "- SINK `{fn_name}` ({file}:{line}): `{snip}`"
-                                ));
+                }
+                if let Some(bps) = v.get("boundary_predicates").and_then(Value::as_array) {
+                    for bp in bps.iter().filter_map(Value::as_str).take(5) {
+                        let s = bp.trim();
+                        if !s.is_empty() {
+                            boundary_lines.push(format!("- BOUNDARY_PROOF {s}"));
+                        }
+                    }
+                }
+                if let Some(ts) = v.get("typestate_alerts").and_then(Value::as_array) {
+                    for t in ts.iter().filter_map(Value::as_str).take(3) {
+                        let s = t.trim();
+                        if !s.is_empty() {
+                            boundary_lines.push(format!("- TYPESTATE {s}"));
+                        }
+                    }
+                }
+                if let Some(hops) = v.get("hops").and_then(Value::as_array) {
+                    for h in hops.iter().take(10) {
+                        let fn_name = h.get("enclosing_fn").and_then(Value::as_str).unwrap_or("?");
+                        let file = h.get("file").and_then(Value::as_str).unwrap_or("?");
+                        let line = h.get("line").and_then(Value::as_u64).unwrap_or(0);
+                        let mut hop_g = Vec::new();
+                        if let Some(ag) = h.get("active_guards").and_then(Value::as_array) {
+                            for g in ag.iter().filter_map(Value::as_str) {
+                                let gs = g.trim().to_string();
+                                if !gs.is_empty() {
+                                    hop_g.push(gs.clone());
+                                    if guards.len() < 40 {
+                                        guards.push(gs);
+                                    }
+                                }
                             }
+                        }
+                        if !hop_g.is_empty() && ast_lines.len() < 12 {
+                            ast_lines.push(format!(
+                                "- AST hop `{fn_name}` ({file}:{line}) guards: {}",
+                                hop_g.join(" && ")
+                            ));
+                        }
+                    }
+                }
+                if let Some(trigs) = v.get("sink_triggers").and_then(Value::as_array) {
+                    for tr in trigs.iter().take(4) {
+                        let fn_name = tr.get("enclosing_fn").and_then(Value::as_str).unwrap_or("?");
+                        let file = tr.get("file").and_then(Value::as_str).unwrap_or("?");
+                        let line = tr.get("line").and_then(Value::as_u64).unwrap_or(0);
+                        let snip = tr.get("snippet").and_then(Value::as_str).unwrap_or("").trim();
+                        if !snip.is_empty() {
+                            trigger_lines.push(format!(
+                                "- SINK `{fn_name}` ({file}:{line}): `{snip}`"
+                            ));
                         }
                     }
                 }
@@ -304,10 +409,19 @@ pub fn run_ast_path_slice_and_smt_seed(
     }
 
     let mut sections = Vec::new();
+    if let Some(ep_ln) = entrypoint_line {
+        sections.push(ep_ln);
+    }
     if !ast_lines.is_empty() {
         sections.push(format!(
             "=== AST/CFG PATH-SLICE ACTIVE GUARDS ===\n{}",
             ast_lines.join("\n")
+        ));
+    }
+    if !boundary_lines.is_empty() {
+        sections.push(format!(
+            "=== ABSTRACT INTERP BOUNDARY & TYPESTATE PROOFS ===\n{}",
+            boundary_lines.join("\n")
         ));
     }
     if !trigger_lines.is_empty() {
@@ -319,7 +433,7 @@ pub fn run_ast_path_slice_and_smt_seed(
     if !smt_note.is_empty() {
         sections.push(smt_note);
     }
-    sections.join("\n").chars().take(1_600).collect()
+    sections.join("\n").chars().take(1_900).collect()
 }
 
 /// Gap #15, #17 & C-Tier 5: Infers target CLI/format/grammar constraints, materializes valid

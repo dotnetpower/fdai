@@ -13,7 +13,9 @@ use fdai_contracts::code_security_hot::{
     JointCounterfactualBundleContract, UnifiedSecurityOntologyEntityContract,
 };
 use fdai_contracts::subscription_security::SubscriptionSecuritySnapshot;
-use fdai_contracts::vuln_proof_contract::{ProofCarryingFindingContract, TraversalBudget};
+use fdai_contracts::vuln_proof_contract::{
+    AstPathConstraintEvidence, ProofCarryingFindingContract, TraversalBudget,
+};
 use fdai_domain_core::cloud_tac_multihop::{discover_tac_multihop_escalations, IamPermissionFlowEdge};
 use fdai_domain_core::provenance_anomaly::{evaluate_rolling_provenance_drift, ProvenanceEvent};
 use fdai_domain_core::vuln_proof_bridge::{
@@ -301,6 +303,23 @@ impl HeimdallCodeSecurityMixin {
     }
 }
 
+#[must_use]
+/// Parses `fdai-code-analyzer path-slice` v2 JSON via canonical SSOT `fdai-contracts` parser.
+pub fn parse_ast_path_slice_v2_evidence(raw_json: &str) -> AstPathConstraintEvidence {
+    AstPathConstraintEvidence::from_path_slice_v2_json(raw_json)
+}
+
+/// Attaches parsed `path-slice` v2 AST evidence to every proof contract in place.
+pub fn attach_ast_path_evidence_to_contracts(
+    contracts: &mut [ProofCarryingFindingContract],
+    evidence: &AstPathConstraintEvidence,
+) {
+    for contract in contracts {
+        contract.ast_path_evidence = Some(evidence.clone());
+    }
+}
+
+/// Canonical proof-carrying statement builder for code security reviews.
 #[must_use]
 pub fn code_security_statement(facts: BTreeMap<String, String>) -> String {
     if facts.is_empty() {
@@ -676,5 +695,54 @@ mod tests {
             String::from("3"),
         )]));
         assert!(stmt.contains("code_security_reviews_read=3"));
+    }
+
+    #[test]
+    fn heimdall_parses_path_slice_v2_and_enforces_fail_closed_on_truncation() {
+        let degraded = parse_ast_path_slice_v2_evidence("not valid json");
+        assert!(degraded.coverage_incomplete);
+        assert!(!degraded.is_complete());
+
+        let complete_json = r#"{
+            "schema": "fdai.code_analyzer.path_slice.v2",
+            "units_parsed": 4,
+            "frontier_guards": ["[COVERED_FRONTIER] parse_hdr => len > 16"],
+            "boundary_predicates": ["vuln_copy | memcpy overflow"],
+            "ifds_flow_paths": ["LLVMFuzzerTestOneInput -> vuln_copy"],
+            "typestate_alerts": [],
+            "causal_chokepoints": ["parse_hdr (cut_weight=3)"],
+            "coverage_incomplete": false,
+            "truncated_receipt": {"truncated": false, "omitted_count": 0}
+        }"#;
+        let ok_ev = parse_ast_path_slice_v2_evidence(complete_json);
+        assert!(ok_ev.is_complete());
+        assert_eq!(ok_ev.frontier_guards.len(), 1);
+        assert_eq!(ok_ev.boundary_predicates.len(), 1);
+
+        let mut contract = ProofCarryingFindingContract::new_shadow_verified(
+            "F-AST-1",
+            fdai_contracts::vuln_proof_contract::VulnerabilityDomain::CodeSecurity,
+            "CWE-787",
+            "z_vuln_target.c:12",
+            "path_slice.v2",
+            "memcpy: copy_len > dst_size",
+            None,
+            fdai_contracts::vuln_proof_contract::ProofEvidenceGrade::DeterministicStaticProof,
+            0.92,
+            fdai_contracts::vuln_proof_contract::evaluate_traversal_budget(
+                TraversalBudget::default(),
+                2,
+                16,
+                4,
+                0,
+            ),
+        );
+        contract.vidar_effect_verified = Some(true);
+        let mut list = vec![contract];
+        attach_ast_path_evidence_to_contracts(&mut list, &ok_ev);
+        assert!(list[0].eligible_for_promotion());
+
+        attach_ast_path_evidence_to_contracts(&mut list, &degraded);
+        assert!(!list[0].eligible_for_promotion());
     }
 }

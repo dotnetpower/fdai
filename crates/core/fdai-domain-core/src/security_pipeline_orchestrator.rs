@@ -11,6 +11,9 @@ use crate::model_panel_ab_calibration::{
 use crate::patch_semantic_dedupe::{
     deduplicate_by_patch_equivalence, PatchSemanticDedupeReport, SemanticDedupeCandidate,
 };
+use crate::closed_loop_assurance::{
+    evaluate_closed_loop_promotion_gate, ClosedLoopEvaluationInput, ClosedLoopGateReceipt,
+};
 use crate::code_security_hot_ontology::HotOntologySecurityReport;
 use crate::specialist_auditor_ensemble::{
     route_specialists_within_budget, EnsembleBudgetPolicy, EnsembleDispatchPlan,
@@ -120,6 +123,7 @@ pub struct IntegratedSecurityPipelineReport {
     pub ullah_gate_passed_count: usize,
     pub proof_budget_receipt: TruncatedBudgetReceipt,
     pub stage7_ab_gate: ModelPanelAbDecision,
+    pub stage7_closed_loop_gate: ClosedLoopGateReceipt,
     pub execution_authority: bool,
     pub self_reward: f64,
     pub phenomenal_consciousness_proven: bool,
@@ -169,6 +173,31 @@ pub fn run_integrated_security_pipeline(
 
     let stage4_dedupe_report = deduplicate_by_patch_equivalence(&surviving_candidates, 0.05);
     let stage7_ab_gate = evaluate_model_panel_ab_gate(champion_panel, challenger_panel);
+    let fp_regressions = challenger_panel
+        .false_positive_count
+        .saturating_sub(champion_panel.false_positive_count);
+    let recall_regression = usize::from(
+        !challenger_panel.recall_pct.is_finite()
+            || !champion_panel.recall_pct.is_finite()
+            || challenger_panel.recall_pct + 1e-6 < champion_panel.recall_pct,
+    );
+    let stage7_closed_loop_gate = evaluate_closed_loop_promotion_gate(&ClosedLoopEvaluationInput {
+        domain: String::from("code_security_stage7"),
+        champion_digest: champion_panel.panel_id.clone(),
+        challenger_digest: challenger_panel.panel_id.clone(),
+        cohort_size: stage4_dedupe_report.input_candidates_count.max(5),
+        regression_anchor_count: stage4_dedupe_report.input_candidates_count.max(5),
+        regression_count: fp_regressions.saturating_add(recall_regression),
+        newly_solved_count: usize::from(
+            stage7_ab_gate.verdict == "promote_challenger"
+                || (challenger_panel.recall_pct.is_finite()
+                    && champion_panel.recall_pct.is_finite()
+                    && challenger_panel.recall_pct > champion_panel.recall_pct + 1e-6),
+        ),
+        consecutive_stagnant_cycles: 0,
+        unseen_holdout_regressions: usize::from(challenger_panel.blind_holdout_leak_detected),
+        min_regression_anchors: 5,
+    });
 
     let budget = TraversalBudget::new(8, 256, 64);
     let total_clusters = stage4_dedupe_report.clusters.len();
@@ -209,7 +238,7 @@ pub fn run_integrated_security_pipeline(
             None,
             ProofEvidenceGrade::DeterministicStaticProof,
             cl.max_confidence,
-            proof_budget_receipt.clone(),
+            proof_budget_receipt,
         );
         if enforce_ullah_deterministic_gate(&contract) {
             ullah_gate_passed_count = ullah_gate_passed_count.saturating_add(1);
@@ -226,6 +255,7 @@ pub fn run_integrated_security_pipeline(
         ullah_gate_passed_count,
         proof_budget_receipt,
         stage7_ab_gate,
+        stage7_closed_loop_gate,
         execution_authority: false,
         self_reward: 0.0,
         phenomenal_consciousness_proven: false,
