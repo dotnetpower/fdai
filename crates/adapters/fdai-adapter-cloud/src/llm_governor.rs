@@ -565,6 +565,45 @@ impl Drop for GovernorCallLease {
 static GLOBAL_LLM_GOVERNOR: OnceLock<Arc<GlobalLlmGovernor>> = OnceLock::new();
 static ADAPTER_CALL_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Optional task-local workload scope propagated from callers (`chat_benchmark`,
+/// `pantheon_deliberation`, `incident_rca_p0`) so `KeylessAzureAdapter` automatically
+/// enforces the caller's exact priority lane & workload profile without signature churn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallerWorkloadScope {
+    pub agent_id: String,
+    pub profile: LlmWorkloadProfile,
+}
+
+tokio::task_local! {
+    static CALLER_WORKLOAD_SCOPE: CallerWorkloadScope;
+}
+
+/// Runs an async block under a scoped `(agent_id, LlmWorkloadProfile)` so all nested
+/// `KeylessAzureAdapter` calls automatically inherit the caller's isolation lane.
+pub async fn with_llm_workload_scope<F, T>(
+    agent_id: impl Into<String>,
+    profile: LlmWorkloadProfile,
+    fut: F,
+) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    CALLER_WORKLOAD_SCOPE
+        .scope(
+            CallerWorkloadScope {
+                agent_id: agent_id.into(),
+                profile,
+            },
+            fut,
+        )
+        .await
+}
+
+#[must_use]
+pub fn current_workload_scope() -> Option<CallerWorkloadScope> {
+    CALLER_WORKLOAD_SCOPE.try_with(Clone::clone).ok()
+}
+
 #[must_use]
 pub fn global_llm_governor() -> &'static Arc<GlobalLlmGovernor> {
     GLOBAL_LLM_GOVERNOR.get_or_init(|| Arc::new(GlobalLlmGovernor::from_env()))
@@ -573,14 +612,19 @@ pub fn global_llm_governor() -> &'static Arc<GlobalLlmGovernor> {
 /// Admits an adapter call using an isolated per-request correlation ID (preventing shared
 /// `prompt_cache_key` values from falsely pooling unrelated chat turns under one turn cap)
 /// while keeping `retry_scope_key` as `idempotency_key` for caller retry-storm detection.
+/// Automatically inherits any active `with_llm_workload_scope` caller profile.
 pub async fn admit_adapter_call(
-    agent_id: &str,
+    default_agent_id: &str,
     retry_scope_key: String,
-    profile: LlmWorkloadProfile,
+    default_profile: LlmWorkloadProfile,
     deployment: &str,
     prompt_bytes: usize,
     max_output_tokens: u32,
 ) -> Result<GovernorCallLease, String> {
+    let (agent_id, profile) = match current_workload_scope() {
+        Some(scoped) => (scoped.agent_id, scoped.profile),
+        None => (default_agent_id.to_string(), default_profile),
+    };
     let tier = LlmTier::from_model_or_profile(deployment);
     let seq = ADAPTER_CALL_SEQ.fetch_add(1, Ordering::Relaxed);
     let corr_id = format!("{agent_id}:req-{seq}");
@@ -1090,5 +1134,45 @@ mod tests {
             .err()
             .expect("5 dispatched drops must trigger caller_retry_storm_cooled_down");
         assert!(err.contains("caller_retry_storm_cooled_down"));
+    }
+
+    #[tokio::test]
+    async fn workload_scope_inherits_profile_and_defaults_safely() {
+        assert!(current_workload_scope().is_none());
+        let observed = with_llm_workload_scope(
+            "chat-benchmark",
+            LlmWorkloadProfile::BenchmarkLab,
+            async { current_workload_scope() },
+        )
+        .await
+        .expect("task_local scope must be visible inside future");
+        assert_eq!(observed.agent_id, "chat-benchmark");
+        assert_eq!(observed.profile, LlmWorkloadProfile::BenchmarkLab);
+        assert!(current_workload_scope().is_none());
+    }
+
+    #[test]
+    fn static_audit_no_ungoverned_chat_completions_in_adapter() {
+        // Every production `/chat/completions` HTTP dispatch in `fdai-adapter-cloud`
+        // MUST pass through `admit_adapter_call` (3 in lib.rs + 1 in model_provisioning.rs).
+        let lib_src = include_str!("lib.rs");
+        let lib_prod = lib_src.split("#[cfg(test)]").next().unwrap_or(lib_src);
+        let lib_urls = lib_prod.matches("/chat/completions").count();
+        let lib_admits = lib_prod.matches("llm_governor::admit_adapter_call(").count();
+        assert!(lib_urls >= 3, "expected >=3 chat/completions paths in lib.rs");
+        assert_eq!(
+            lib_urls, lib_admits,
+            "every /chat/completions path in lib.rs must call admit_adapter_call"
+        );
+
+        let prov_src = include_str!("model_provisioning.rs");
+        let prov_prod = prov_src.split("#[cfg(test)]").next().unwrap_or(prov_src);
+        let prov_urls = prov_prod.matches("/chat/completions").count();
+        let prov_admits = prov_prod.matches("llm_governor::admit_adapter_call(").count();
+        assert!(prov_urls >= 1, "expected >=1 probe path in model_provisioning.rs");
+        assert_eq!(
+            prov_urls, prov_admits,
+            "every /chat/completions path in model_provisioning.rs must call admit_adapter_call"
+        );
     }
 }

@@ -81,7 +81,9 @@ impl Drop for InFlightGuard {
     }
 }
 
-use super::chat_benchmark_pool::{sticky_target_start_index, sticky_weighted_target_start_index};
+use super::chat_benchmark_pool::{
+    parse_retry_after_ms, sticky_target_start_index, sticky_weighted_target_start_index,
+};
 
 fn now_epoch_ms() -> u64 {
     std::time::SystemTime::now()
@@ -151,31 +153,6 @@ fn is_rate_limit_429_error(err: &str) -> bool {
         || low.contains("rate limit")
         || low.contains("ratelimit")
         || low.contains("throttl")
-}
-
-fn parse_retry_after_ms(err: &str) -> Option<u64> {
-    let low = err.to_ascii_lowercase();
-    for needle in ["retry-after-ms=", "x-ms-retry-after-ms: "] {
-        if let Some(pos) = low.find(needle) {
-            let digits: String = low[pos + needle.len()..].chars().take_while(char::is_ascii_digit).collect();
-            if let Ok(ms) = digits.parse::<u64>() {
-                if ms > 0 {
-                    return Some(ms.min(60_000));
-                }
-            }
-        }
-    }
-    for needle in ["retry after ", "retry-after: ", "retry_after="] {
-        if let Some(pos) = low.find(needle) {
-            let digits: String = low[pos + needle.len()..].chars().take_while(char::is_ascii_digit).collect();
-            if let Ok(sec) = digits.parse::<u64>() {
-                if sec > 0 {
-                    return Some(sec.min(60) * 1000);
-                }
-            }
-        }
-    }
-    None
 }
 
 fn next_429_jitter_ms() -> u64 {
@@ -1588,8 +1565,14 @@ Never fabricate observations or cite unavailable external web sources.";
     let mut completion_opt = None;
     let target_weights: Vec<u8> = targets.iter().map(|t| t.weight).collect();
     let start_idx = sticky_weighted_target_start_index(&prompt_cache_key, &target_weights);
+    let est_tokens = super::chat_benchmark_pool::estimate_request_tokens(
+        system_prompt.len(),
+        history.iter().map(|m| m.content.len()).sum(),
+        user_content.len(),
+    );
     'bench_retry: for retry_round in 0..10_u64 {
         let mut saw_429_this_round = false;
+        let mut saw_paced_this_round = false;
         let mut round_last_429_err = String::new();
         let now_ms = now_epoch_ms();
         let all_cooled = targets.iter().all(|t| super::chat_benchmark_pool::is_deployment_cooled_down(&t.deployment, now_ms));
@@ -1599,11 +1582,17 @@ Never fabricate observations or cite unavailable external web sources.";
                 saw_429_this_round = true;
                 continue;
             }
+            let Some(_dep_lease) = super::chat_benchmark_pool::try_acquire_deployment_lease(
+                &candidate.deployment, candidate.weight, est_tokens, now_epoch_ms(),
+            ) else {
+                saw_paced_this_round = true;
+                continue;
+            };
+            pace_before_upstream_call().await;
             let sem_t0 = Instant::now();
             let permit = bench_upstream_semaphore().acquire().await.ok();
             BENCH_SEM_WAIT_TOTAL_MS.fetch_add(u64::try_from(sem_t0.elapsed().as_millis()).unwrap_or(0), Ordering::Relaxed);
             BENCH_SEM_WAIT_SAMPLES.fetch_add(1, Ordering::Relaxed);
-            pace_before_upstream_call().await;
             let _in_flight = InFlightGuard::enter();
             let cfg = AzureOpenAiConfig {
                 endpoint: candidate.endpoint.clone(),
@@ -1611,16 +1600,19 @@ Never fabricate observations or cite unavailable external web sources.";
                 api_version: candidate.api_version.clone(),
                 token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
             };
-            let res = adapter
-                .complete_chat_with_history_usage_and_cache_key(
+            let res = fdai_http_runtime::llm_governor::with_llm_workload_scope(
+                "chat-benchmark",
+                fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab,
+                adapter.complete_chat_with_history_usage_and_cache_key(
                     &cfg,
                     &system_prompt,
                     &history,
                     &user_content,
                     req.json_mode,
                     Some(&prompt_cache_key),
-                )
-                .await;
+                ),
+            )
+            .await;
             drop(_in_flight);
             drop(permit);
             match res {
@@ -1648,6 +1640,10 @@ Never fabricate observations or cite unavailable external web sources.";
             }
         }
         if !saw_429_this_round {
+            if saw_paced_this_round {
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                continue;
+            }
             break;
         }
         let sleep_ms = compute_429_exponential_retry_delay_ms(retry_round, &round_last_429_err);
@@ -1831,7 +1827,12 @@ async fn invoke_openai_compatible_chat(
                 api_version: candidate.api_version.clone(),
                 token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
             };
-            let res = adapter.complete_raw_openai_chat_json(&cfg, payload.clone()).await;
+            let res = fdai_http_runtime::llm_governor::with_llm_workload_scope(
+                "chat-benchmark-raw",
+                fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab,
+                adapter.complete_raw_openai_chat_json(&cfg, payload.clone()),
+            )
+            .await;
             drop(_in_flight);
             drop(permit);
             match res {

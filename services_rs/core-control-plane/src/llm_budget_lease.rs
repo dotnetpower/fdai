@@ -18,13 +18,21 @@
 #![deny(clippy::all)]
 
 use fdai_domain_core::llm_guardrails::{
-    LlmPriorityLane, LlmTier, ABSOLUTE_HARD_DAILY_COST_MICROUSD, ABSOLUTE_HARD_DAILY_TOKENS,
+    LlmEnforcementMode, LlmPriorityLane, LlmTier, ABSOLUTE_HARD_DAILY_COST_MICROUSD,
+    ABSOLUTE_HARD_DAILY_TOKENS,
 };
-use fdai_http_runtime::axum::http::HeaderMap;
+use fdai_http_runtime::axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::{get, post, put},
+    Json, Router,
+};
 use fdai_http_runtime::llm_governor::{global_llm_governor, ScopedKillSwitchState};
-use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
-use fdai_http_runtime::serde_json::{self, json};
+use fdai_http_runtime::serde_json::{self, json, Value};
+use std::sync::{Arc, Mutex};
 
 pub const LEASE_BUDGET_KV_KEY: &str = "governance:llm_shared_lease_budget:v1";
 pub const KILL_SWITCH_KV_KEY: &str = "governance:llm_scoped_kill_switch:v1";
@@ -393,6 +401,379 @@ pub fn verify_policy_mutation_sod(
     Ok(())
 }
 
+/// Out-of-Band Watchdog anomaly signal evaluated on 1m/5m sliding invocation windows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WatchdogAnomalyInput {
+    pub calls_per_min: u64,
+    pub baseline_calls_per_min: u64,
+    pub baseline_stddev_per_min: f64,
+    pub cost_microusd_per_min: u64,
+    pub max_cost_microusd_per_min: u64,
+    pub zero_usage_ratio: f64,
+    pub dominant_profile: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WatchdogDecision {
+    Healthy,
+    IsolateProfile { profile: String, reason: &'static str },
+    FreezeT2Only { reason: &'static str },
+    FreezeGlobal { reason: &'static str },
+}
+
+/// Pure deterministic Watchdog evaluator: prefers surgical Level 1 profile isolation first,
+/// escalating to Level 2 (`T2Only`) or Level 3 (`Global`) only on severe global cost runaway.
+#[must_use]
+pub fn evaluate_watchdog_anomaly_signal(input: &WatchdogAnomalyInput) -> WatchdogDecision {
+    let cost_cap = input.max_cost_microusd_per_min.max(100_000);
+    if input.cost_microusd_per_min >= cost_cap.saturating_mul(2) {
+        return WatchdogDecision::FreezeGlobal {
+            reason: "watchdog_global_cost_runaway_2x_ceiling",
+        };
+    }
+    if input.cost_microusd_per_min >= cost_cap {
+        if let Some(prof) = input.dominant_profile.as_deref().map(str::trim).filter(|p| {
+            matches!(*p, "benchmark_lab" | "background_probe" | "pantheon_deliberation")
+        }) {
+            return WatchdogDecision::IsolateProfile {
+                profile: prof.to_string(),
+                reason: "watchdog_dominant_background_profile_cost_spike",
+            };
+        }
+        return WatchdogDecision::FreezeT2Only {
+            reason: "watchdog_cost_per_min_exceeded_freeze_t2",
+        };
+    }
+    let sigma_bound = (input.baseline_calls_per_min as f64)
+        + 3.0 * input.baseline_stddev_per_min.max(5.0);
+    let burst = input.calls_per_min >= 60 && (input.calls_per_min as f64) > sigma_bound;
+    let unmeasured_surge = input.calls_per_min >= 30 && input.zero_usage_ratio > 0.50;
+    if burst || unmeasured_surge {
+        let reason = if unmeasured_surge {
+            "watchdog_zero_usage_stream_leak_surge"
+        } else {
+            "watchdog_call_rate_3sigma_surge"
+        };
+        if let Some(prof) = input.dominant_profile.as_deref().map(str::trim).filter(|p| {
+            matches!(*p, "benchmark_lab" | "background_probe" | "pantheon_deliberation")
+        }) {
+            return WatchdogDecision::IsolateProfile {
+                profile: prof.to_string(),
+                reason,
+            };
+        }
+        return WatchdogDecision::FreezeT2Only { reason };
+    }
+    WatchdogDecision::Healthy
+}
+
+/// Pulls `KILL_SWITCH_KV_KEY` from PostgreSQL and syncs it into the process-global Layer 2 governor
+/// (2-second pull fallback complementing `LISTEN/NOTIFY` push).
+pub async fn sync_kill_switch_from_pg_once(client: &mut PgWireClient) -> Result<ScopedKillSwitchRecord, String> {
+    let key_lit = pg_quote_literal(KILL_SWITCH_KV_KEY);
+    let rec = client
+        .simple_query(&format!(
+            "SELECT value::text FROM state_kv WHERE key = {key_lit} LIMIT 1"
+        ))
+        .await
+        .map_err(|e| format!("kill_switch_pull_failed: {e}"))?
+        .rows
+        .first()
+        .and_then(|r| r.first())
+        .and_then(|v| v.as_deref())
+        .and_then(|raw| serde_json::from_str::<ScopedKillSwitchRecord>(raw).ok())
+        .unwrap_or_default();
+    rec.sync_to_local_governor();
+    Ok(rec)
+}
+
+#[derive(Clone, Default)]
+pub struct LlmGuardrailGatewayState {
+    pub database_url: Option<String>,
+    pub kill_switch_record: Arc<Mutex<ScopedKillSwitchRecord>>,
+}
+
+impl LlmGuardrailGatewayState {
+    #[must_use]
+    pub fn from_env() -> Self {
+        let database_url = std::env::var("FDAI_DATABASE_URL")
+            .ok()
+            .or_else(|| std::env::var("FDAI_STATE_STORE_DSN").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Self {
+            database_url,
+            kill_switch_record: Arc::new(Mutex::new(ScopedKillSwitchRecord::default())),
+        }
+    }
+
+    async fn persist_kill_switch_best_effort(&self, rec: &ScopedKillSwitchRecord) {
+        let Some(dsn) = self.database_url.as_deref() else {
+            return;
+        };
+        let Ok(cfg) = PgConnectionConfig::from_dsn(dsn) else {
+            return;
+        };
+        let Ok(mut client) = PgWireClient::connect(&cfg).await else {
+            return;
+        };
+        let key_lit = pg_quote_literal(KILL_SWITCH_KV_KEY);
+        let serialized = serde_json::to_string(rec).unwrap_or_else(|_| String::from("{}"));
+        let val_lit = pg_quote_literal(&serialized);
+        let _ = client
+            .simple_query(&format!(
+                "INSERT INTO state_kv (key, value, updated_at) VALUES ({key_lit}, {val_lit}::jsonb, NOW()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();"
+            ))
+            .await;
+        let _ = client.simple_query(&rec.to_pg_notify_sql()).await;
+        let _ = client.terminate().await;
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetGuardrailModeRequest {
+    pub mode: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct IsolateKillSwitchRequest {
+    #[serde(default)]
+    pub triggered_by: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub principal_id: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub freeze_t2: bool,
+    #[serde(default)]
+    pub freeze_global: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReleaseKillSwitchRequest {
+    pub owner_identity: String,
+    pub owner_role: String,
+    pub principal_kind: String,
+    pub release_reason: String,
+}
+
+pub fn build_llm_guardrail_routes(state: LlmGuardrailGatewayState) -> Router {
+    Router::new()
+        .route("/internal/llm-guardrails/status", get(handle_guardrail_status))
+        .route("/internal/llm-guardrails/mode", put(handle_set_guardrail_mode))
+        .route(
+            "/internal/llm-guardrails/kill-switch/isolate",
+            post(handle_kill_switch_isolate),
+        )
+        .route(
+            "/internal/llm-guardrails/kill-switch/release",
+            post(handle_kill_switch_release),
+        )
+        .with_state(state)
+}
+
+async fn handle_guardrail_status(State(state): State<LlmGuardrailGatewayState>) -> impl IntoResponse {
+    let tel = global_llm_governor().telemetry_snapshot();
+    let ks = global_llm_governor().kill_switch_snapshot();
+    let rec = state
+        .kill_switch_record
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "mode": tel.mode,
+            "pull_sync_interval_secs": PULL_FALLBACK_INTERVAL_SECS,
+            "notify_channel": KILL_SWITCH_NOTIFY_CHANNEL,
+            "telemetry": {
+                "admitted_total": tel.admitted_total,
+                "shadow_would_block_total": tel.shadow_would_block_total,
+                "enforced_blocks_total": tel.enforced_blocks_total,
+                "soft_demotions_total": tel.soft_demotions_total,
+                "unpriced_model_warnings_total": tel.unpriced_model_warnings_total,
+                "conservative_floor_settlements_total": tel.conservative_floor_settlements_total,
+                "degenerate_stream_aborts_total": tel.degenerate_stream_aborts_total,
+                "caller_retry_storm_blocks_total": tel.caller_retry_storm_blocks_total,
+                "velocity_burst_triggers_total": tel.velocity_burst_triggers_total
+            },
+            "kill_switch": {
+                "version": rec.version,
+                "t2_frozen": ks.t2_frozen,
+                "global_llm_frozen": ks.global_llm_frozen,
+                "blocked_agents": ks.blocked_agents,
+                "blocked_principals": ks.blocked_principals,
+                "blocked_profiles": ks.blocked_profiles
+            }
+        })),
+    )
+}
+
+async fn handle_set_guardrail_mode(
+    headers: HeaderMap,
+    Json(req): Json<SetGuardrailModeRequest>,
+) -> impl IntoResponse {
+    let current = global_llm_governor().enforcement_mode();
+    let target = LlmEnforcementMode::parse(&req.mode);
+    let rank = |m: LlmEnforcementMode| match m {
+        LlmEnforcementMode::Shadow => 0_u8,
+        LlmEnforcementMode::Soft => 1_u8,
+        LlmEnforcementMode::Enforce => 2_u8,
+    };
+    let relaxes = rank(target) < rank(current);
+    if let Err(reason) = verify_policy_mutation_sod(&headers, relaxes) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": reason })),
+        );
+    }
+    global_llm_governor().set_enforcement_mode(target);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "previous_mode": current.as_str(),
+            "mode": target.as_str()
+        })),
+    )
+}
+
+async fn handle_kill_switch_isolate(
+    State(state): State<LlmGuardrailGatewayState>,
+    headers: HeaderMap,
+    Json(req): Json<IsolateKillSwitchRequest>,
+) -> impl IntoResponse {
+    let has_target = req.agent_id.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || req.principal_id.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || req.profile.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || req.freeze_t2
+        || req.freeze_global;
+    if !has_target {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "kill_switch_scope_target_required" })),
+        );
+    }
+    // Level 3 global freeze requires Owner or dedicated watchdog identity to prevent agent DoS abuse.
+    if req.freeze_global {
+        let is_watchdog = req.triggered_by.trim().to_ascii_lowercase().starts_with("watchdog");
+        if !is_watchdog {
+            if let Err(reason) = verify_policy_mutation_sod(&headers, true) {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "ok": false, "error": reason })),
+                );
+            }
+        }
+    }
+    let updated = {
+        let Ok(mut rec) = state.kill_switch_record.lock() else {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "kill_switch_lock_poisoned" })),
+            );
+        };
+        rec.version = rec.version.saturating_add(1);
+        rec.triggered_by = if req.triggered_by.trim().is_empty() {
+            String::from("operator-or-watchdog")
+        } else {
+            req.triggered_by.trim().to_string()
+        };
+        rec.reason = if req.reason.trim().is_empty() {
+            String::from("scoped_isolation_triggered")
+        } else {
+            req.reason.trim().to_string()
+        };
+        if let Some(a) = req.agent_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let lc = a.to_ascii_lowercase();
+            if !rec.blocked_agents.contains(&lc) {
+                rec.blocked_agents.push(lc);
+            }
+        }
+        if let Some(p) = req.principal_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let lc = p.to_ascii_lowercase();
+            if !rec.blocked_principals.contains(&lc) {
+                rec.blocked_principals.push(lc);
+            }
+        }
+        if let Some(pr) = req.profile.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let lc = pr.to_ascii_lowercase();
+            if !rec.blocked_profiles.contains(&lc) {
+                rec.blocked_profiles.push(lc);
+            }
+        }
+        if req.freeze_t2 {
+            rec.t2_frozen = true;
+        }
+        if req.freeze_global {
+            rec.global_llm_frozen = true;
+        }
+        rec.released_by_owner = None;
+        rec.sync_to_local_governor();
+        rec.clone()
+    };
+    state.persist_kill_switch_best_effort(&updated).await;
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "version": updated.version,
+            "t2_frozen": updated.t2_frozen,
+            "global_llm_frozen": updated.global_llm_frozen,
+            "blocked_profiles": updated.blocked_profiles
+        })),
+    )
+}
+
+async fn handle_kill_switch_release(
+    State(state): State<LlmGuardrailGatewayState>,
+    headers: HeaderMap,
+    Json(req): Json<ReleaseKillSwitchRequest>,
+) -> impl IntoResponse {
+    if let Err(reason) = verify_policy_mutation_sod(&headers, true) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": reason })),
+        );
+    }
+    let updated = {
+        let Ok(mut rec) = state.kill_switch_record.lock() else {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "kill_switch_lock_poisoned" })),
+            );
+        };
+        if let Err(err) = rec.release_with_owner_approval(
+            &req.owner_identity,
+            &req.owner_role,
+            &req.principal_kind,
+            &req.release_reason,
+        ) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "error": err })),
+            );
+        }
+        rec.sync_to_local_governor();
+        rec.clone()
+    };
+    state.persist_kill_switch_best_effort(&updated).await;
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "version": updated.version,
+            "released_by_owner": updated.released_by_owner
+        })),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,5 +895,132 @@ mod tests {
 
         // Default Console human request without non-human headers stays compatible.
         assert!(verify_policy_mutation_sod(&HeaderMap::new(), true).is_ok());
+    }
+
+    #[test]
+    fn watchdog_anomaly_prefers_surgical_profile_isolation_before_global_freeze() {
+        let healthy = evaluate_watchdog_anomaly_signal(&WatchdogAnomalyInput {
+            calls_per_min: 15,
+            baseline_calls_per_min: 12,
+            baseline_stddev_per_min: 5.0,
+            cost_microusd_per_min: 200_000,
+            max_cost_microusd_per_min: 2_000_000,
+            zero_usage_ratio: 0.02,
+            dominant_profile: Some(String::from("interactive_chat")),
+        });
+        assert_eq!(healthy, WatchdogDecision::Healthy);
+
+        let bench_spike = evaluate_watchdog_anomaly_signal(&WatchdogAnomalyInput {
+            calls_per_min: 95,
+            baseline_calls_per_min: 10,
+            baseline_stddev_per_min: 5.0,
+            cost_microusd_per_min: 2_200_000,
+            max_cost_microusd_per_min: 2_000_000,
+            zero_usage_ratio: 0.05,
+            dominant_profile: Some(String::from("benchmark_lab")),
+        });
+        assert!(matches!(
+            bench_spike,
+            WatchdogDecision::IsolateProfile { ref profile, .. } if profile == "benchmark_lab"
+        ));
+
+        let global_runaway = evaluate_watchdog_anomaly_signal(&WatchdogAnomalyInput {
+            calls_per_min: 200,
+            baseline_calls_per_min: 10,
+            baseline_stddev_per_min: 5.0,
+            cost_microusd_per_min: 5_000_000,
+            max_cost_microusd_per_min: 2_000_000,
+            zero_usage_ratio: 0.1,
+            dominant_profile: Some(String::from("interactive_chat")),
+        });
+        assert!(matches!(global_runaway, WatchdogDecision::FreezeGlobal { .. }));
+    }
+
+    #[tokio::test]
+    async fn llm_guardrail_routes_status_isolate_and_owner_release_work() {
+        let state = LlmGuardrailGatewayState::default();
+        let _router = build_llm_guardrail_routes(state.clone());
+
+        // Empty isolation payload must fail with 400 Bad Request.
+        let empty_resp = handle_kill_switch_isolate(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(IsolateKillSwitchRequest::default()),
+        )
+        .await
+        .into_response();
+        assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Agent cannot trigger Level 3 global LLM freeze (prevents self-DoS abuse).
+        let mut dos_hdrs = HeaderMap::new();
+        dos_hdrs.insert("x-fdai-agent-id", HeaderValue::from_static("rogue-agent"));
+        let global_denied = handle_kill_switch_isolate(
+            State(state.clone()),
+            dos_hdrs,
+            Json(IsolateKillSwitchRequest {
+                triggered_by: String::from("rogue-agent"),
+                reason: String::from("unauthorized global freeze"),
+                freeze_global: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(global_denied.status(), StatusCode::FORBIDDEN);
+
+        // Isolate only benchmark_lab profile -> reflected in local governor.
+        let iso_resp = handle_kill_switch_isolate(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(IsolateKillSwitchRequest {
+                triggered_by: String::from("watchdog-test"),
+                reason: String::from("benchmark spike"),
+                profile: Some(String::from("benchmark_lab")),
+                ..Default::default()
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(iso_resp.status(), StatusCode::OK);
+        assert!(global_llm_governor()
+            .kill_switch_snapshot()
+            .blocked_profiles
+            .contains("benchmark_lab"));
+
+        // Agent header cannot release kill-switch (403 Forbidden).
+        let mut agent_hdrs = HeaderMap::new();
+        agent_hdrs.insert("x-fdai-agent-id", HeaderValue::from_static("odin"));
+        let denied = handle_kill_switch_release(
+            State(state.clone()),
+            agent_hdrs,
+            Json(ReleaseKillSwitchRequest {
+                owner_identity: String::from("odin"),
+                owner_role: String::from("owner"),
+                principal_kind: String::from("human"),
+                release_reason: String::from("agent self unlock attempt"),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        // Human Owner releases kill-switch cleanly (200 OK).
+        let released = handle_kill_switch_release(
+            State(state),
+            HeaderMap::new(),
+            Json(ReleaseKillSwitchRequest {
+                owner_identity: String::from("owner@org"),
+                owner_role: String::from("owner"),
+                principal_kind: String::from("human"),
+                release_reason: String::from("verified benchmark worker stopped"),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(released.status(), StatusCode::OK);
+        assert!(global_llm_governor()
+            .kill_switch_snapshot()
+            .blocked_profiles
+            .is_empty());
     }
 }

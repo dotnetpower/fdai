@@ -1062,14 +1062,18 @@ You are Odin's Autonomous Pantheon Floor-Bidding Coordinator for FDAI's fixed 15
 
     match tokio::time::timeout(
         Duration::from_secs(12),
-        ad.complete_chat_with_history_usage_capped_and_cache_key(
-            t1,
-            FLOOR_BIDDING_STATIC_SYS,
-            &bid_history,
-            &user,
-            true,
-            Some(512),
-            Some(&bid_cache_key),
+        fdai_http_runtime::llm_governor::with_llm_workload_scope(
+            "pantheon-floor-bidding",
+            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::PantheonDeliberation,
+            ad.complete_chat_with_history_usage_capped_and_cache_key(
+                t1,
+                FLOOR_BIDDING_STATIC_SYS,
+                &bid_history,
+                &user,
+                true,
+                Some(512),
+                Some(&bid_cache_key),
+            ),
         ),
     )
     .await

@@ -10,6 +10,7 @@ pub(super) async fn api_chat_stream(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Some(resp) = enforce_chat_principal_quota(&headers) { return resp; }
     let Some(lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) else {
         let mut resp = secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,
@@ -940,6 +941,7 @@ pub(super) async fn api_chat_messages(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Some(resp) = enforce_chat_principal_quota(&headers) { return resp; }
     let Some(_lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) else {
         let mut resp = secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,

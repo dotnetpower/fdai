@@ -1,0 +1,104 @@
+//! Inbound principal-level rate quota guard for Console Chat endpoints (`api_chat_stream`,
+//! `api_chat_messages`), preventing new-`correlation_id` flooding from external callers.
+//!
+//! Zero-Disruption invariant:
+//! - In `Shadow` (default) and `Soft` modes, records observations without blocking normal chat.
+//! - In `Enforce` mode, returns HTTP 429 only when a single principal exceeds 60 req/min or 600 req/hr.
+
+#[allow(unused_imports)]
+use super::*;
+
+use fdai_domain_core::llm_guardrails::{LlmEnforcementMode, PrincipalQuotaTracker};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(super) const CHAT_PRINCIPAL_PER_MIN_LIMIT: u32 = 60;
+pub(super) const CHAT_PRINCIPAL_PER_HOUR_LIMIT: u32 = 600;
+
+static CHAT_PRINCIPAL_QUOTA: OnceLock<Mutex<PrincipalQuotaTracker>> = OnceLock::new();
+static SHADOW_PRINCIPAL_WOULD_BLOCK: AtomicU64 = AtomicU64::new(0);
+
+#[allow(dead_code)]
+#[must_use]
+pub(super) fn chat_principal_quota_shadow_would_block_count() -> u64 {
+    SHADOW_PRINCIPAL_WOULD_BLOCK.load(Ordering::Relaxed)
+}
+
+fn extract_principal_key(headers: &HeaderMap) -> String {
+    [
+        "x-fdai-principal-id",
+        "x-fdai-client-id",
+        LOCAL_SESSION_HEADER,
+        "x-forwarded-for",
+    ]
+    .iter()
+    .find_map(|k| extract_safe_header(headers, k))
+    .unwrap_or_else(|| String::from("local-console-operator"))
+}
+
+pub(super) fn enforce_chat_principal_quota(headers: &HeaderMap) -> Option<Response> {
+    let tracker = CHAT_PRINCIPAL_QUOTA.get_or_init(|| {
+        Mutex::new(PrincipalQuotaTracker::new(
+            CHAT_PRINCIPAL_PER_MIN_LIMIT,
+            CHAT_PRINCIPAL_PER_HOUR_LIMIT,
+        ))
+    });
+    let principal = extract_principal_key(headers);
+    let now_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let verdict = tracker
+        .lock()
+        .map(|mut t| t.check_and_record(&principal, now_s))
+        .unwrap_or(Ok(()));
+    if let Err(code) = verdict {
+        if fdai_http_runtime::llm_governor::global_llm_governor().enforcement_mode()
+            == LlmEnforcementMode::Enforce
+        {
+            let mut resp = secure_json_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                json!({
+                    "error": {
+                        "status": 429,
+                        "code": code,
+                        "message": "chat principal rate quota exceeded; retry shortly"
+                    }
+                }),
+            );
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            return Some(resp);
+        }
+        SHADOW_PRINCIPAL_WOULD_BLOCK.fetch_add(1, Ordering::Relaxed);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_principal_quota_allows_shadow_and_enforces_flood_limit() {
+        let mut tracker = PrincipalQuotaTracker::new(3, 10);
+        assert!(tracker.check_and_record("mcp:flood-client", 1_000).is_ok());
+        assert!(tracker.check_and_record("mcp:flood-client", 1_001).is_ok());
+        assert!(tracker.check_and_record("mcp:flood-client", 1_002).is_ok());
+        assert_eq!(
+            tracker.check_and_record("mcp:flood-client", 1_003),
+            Err("principal_per_minute_quota_exceeded")
+        );
+
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert("x-fdai-client-id", HeaderValue::from_static("test-shadow-ok"));
+        // Default Shadow mode never disrupts normal requests even beyond per-min threshold,
+        // and records observable `shadow_would_block` counts for promotion gating.
+        let before = chat_principal_quota_shadow_would_block_count();
+        for _ in 0..=CHAT_PRINCIPAL_PER_MIN_LIMIT {
+            assert!(enforce_chat_principal_quota(&hdrs).is_none());
+        }
+        assert!(chat_principal_quota_shadow_would_block_count() > before);
+    }
+}

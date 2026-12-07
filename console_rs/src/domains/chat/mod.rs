@@ -129,6 +129,9 @@ use part6_upstream_evidence_context::{build_upstream_evidence_context, is_englis
 mod part7_grounded_citations_and_follo;
 #[allow(unused_imports)]
 use part7_grounded_citations_and_follo::{build_grounded_citations_and_followups};
+mod chat_principal_quota;
+#[allow(unused_imports)]
+use chat_principal_quota::enforce_chat_principal_quota;
 mod chat_vuln_causality_context;
 mod part8_db_grounded_reply;
 #[allow(unused_imports)]

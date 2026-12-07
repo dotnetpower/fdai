@@ -122,6 +122,9 @@ pub fn build_service_axum_routes_with_deliberation(
         .merge(pantheon_deliberation::build_deliberation_routes(
             deliberation_state,
         ))
+        .merge(llm_budget_lease::build_llm_guardrail_routes(
+            llm_budget_lease::LlmGuardrailGatewayState::from_env(),
+        ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
         .merge(telemetry_gateway::build_telemetry_gateway_routes(
             telemetry_gateway_state.clone(),
