@@ -80,12 +80,14 @@ pub(super) async fn handle_get_assessment(
                 .iter()
                 .filter(|r| r.subscription_id == subscription_id)
                 .collect();
+            let coverage = guard.multi_surface_coverages.get(&subscription_id);
             json_no_store(
                 StatusCode::OK,
                 json!({
                     "measurement_status": "measured",
                     "assessment": assessment,
                     "dispatch_receipts": receipts,
+                    "multi_surface_coverage": coverage,
                 }),
             )
         }
@@ -128,6 +130,22 @@ pub(super) async fn handle_summary(
         .iter()
         .filter(|r| r.hil_escalated)
         .count();
+    let multi_surface_observed = guard.multi_surface_coverages.len();
+    let complete_multi_surface = guard
+        .multi_surface_coverages
+        .values()
+        .filter(|c| c.complete_coverage)
+        .count();
+    let subs_with_blind_spots = guard
+        .multi_surface_coverages
+        .values()
+        .filter(|c| !c.blind_spots.is_empty())
+        .count();
+    let total_blind_spots: usize = guard
+        .multi_surface_coverages
+        .values()
+        .map(|c| c.blind_spots.len())
+        .sum();
     json_no_store(
         StatusCode::OK,
         json!({
@@ -137,6 +155,10 @@ pub(super) async fn handle_summary(
             "total_attack_paths": total_paths,
             "total_dispatch_receipts": guard.receipts.len(),
             "hil_escalated_receipts": hil_escalated,
+            "multi_surface_observed_subscriptions": multi_surface_observed,
+            "complete_multi_surface_subscriptions": complete_multi_surface,
+            "subscriptions_with_blind_spots": subs_with_blind_spots,
+            "blind_spot_count": total_blind_spots,
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
             "requires_hil_approval": true,
         }),
@@ -239,6 +261,12 @@ pub(super) async fn handle_collect_live(
                     }
                 }
             }
+            models_and_ledger::record_multi_surface_coverage(
+                &state,
+                &subscription_id,
+                multi_surface_receipt.clone(),
+            );
+            state.persist_checkpoint_if_configured();
             json_no_store(
                 StatusCode::OK,
                 json!({
@@ -706,42 +734,65 @@ pub(super) async fn handle_ingest_multi_surface(
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
     });
+    use crate::subscription_shield_collector::{
+        MultiSurfaceCollectReceipt, SurfaceObservationStatus,
+    };
     let mut signals = Vec::new();
     let mut surfaces_ingested: Vec<&'static str> = Vec::new();
-    let mut blind_spots: Vec<&'static str> = Vec::new();
-    if let Some(ref l7) = req.l7_waf_logs {
+    let mut blind_spots: Vec<String> = Vec::new();
+    let l7_st = if let Some(ref l7) = req.l7_waf_logs {
         surfaces_ingested.push("l7_waf_and_app_http");
         signals.extend(
             crate::subscription_shield_collector::parse_l7_web_and_waf_logs(l7, now_ms),
         );
+        SurfaceObservationStatus::Observed
     } else {
-        blind_spots.push("l7_waf_and_app_http");
-    }
-    if let Some(ref entra) = req.entra_graph_logs {
+        blind_spots.push(String::from("l7_waf_and_app_http:SkippedUnconfigured"));
+        SurfaceObservationStatus::SkippedUnconfigured
+    };
+    let entra_st = if let Some(ref entra) = req.entra_graph_logs {
         surfaces_ingested.push("entra_and_graph");
         signals.extend(
             crate::subscription_shield_collector::parse_entra_and_graph_agentic_logs(entra, now_ms),
         );
+        SurfaceObservationStatus::Observed
     } else {
-        blind_spots.push("entra_and_graph");
-    }
-    if let Some(ref xdr) = req.defender_xdr_alerts {
+        blind_spots.push(String::from("entra_and_graph:SkippedUnconfigured"));
+        SurfaceObservationStatus::SkippedUnconfigured
+    };
+    let xdr_st = if let Some(ref xdr) = req.defender_xdr_alerts {
         surfaces_ingested.push("defender_xdr_edr_identity");
         signals.extend(
             crate::subscription_shield_collector::parse_defender_xdr_and_edr_alerts(xdr, now_ms),
         );
+        SurfaceObservationStatus::Observed
     } else {
-        blind_spots.push("defender_xdr_edr_identity");
-    }
-    if let Some(ref dp) = req.dataplane_pii_logs {
+        blind_spots.push(String::from("defender_xdr_edr_identity:SkippedUnconfigured"));
+        SurfaceObservationStatus::SkippedUnconfigured
+    };
+    let dp_st = if let Some(ref dp) = req.dataplane_pii_logs {
         surfaces_ingested.push("dataplane_pii_audit");
         signals.extend(
             crate::subscription_shield_collector::extract_dataplane_pii_harvest_signals(dp, now_ms),
         );
+        SurfaceObservationStatus::Observed
     } else {
-        blind_spots.push("dataplane_pii_audit");
-    }
+        blind_spots.push(String::from("dataplane_pii_audit:SkippedUnconfigured"));
+        SurfaceObservationStatus::SkippedUnconfigured
+    };
     signals.truncate(MAX_BUNDLE_RESOURCES);
+    let signals_collected = signals.len();
+    let coverage_receipt = MultiSurfaceCollectReceipt {
+        entra_graph_status: entra_st,
+        entra_la_status: entra_st,
+        l7_waf_status: l7_st,
+        defender_xdr_status: xdr_st,
+        dataplane_pii_status: dp_st,
+        discovered_workspaces: Vec::new(),
+        signals_collected,
+        blind_spots: blind_spots.clone(),
+        complete_coverage: blind_spots.is_empty(),
+    };
     let (snap, inventory_hydrated) = models_and_ledger::hydrate_delta_snapshot_from_ledger(
         &state,
         &req.subscription_id,
@@ -750,6 +801,12 @@ pub(super) async fn handle_ingest_multi_surface(
     );
     match evaluate_and_record(&state, snap, req.available_channels.as_deref()) {
         Ok(resp) => {
+            models_and_ledger::record_multi_surface_coverage(
+                &state,
+                &req.subscription_id,
+                coverage_receipt,
+            );
+            state.persist_checkpoint_if_configured();
             let mut val = json!(resp);
             if let Some(obj) = val.as_object_mut() {
                 obj.insert(
@@ -884,5 +941,46 @@ mod multi_surface_fusion_tests {
                         || n.body_en.to_ascii_lowercase().contains("honeytoken"))),
             "Canary deception touch must fire alongside preserved inventory"
         );
+
+        // 3. Record coverage receipt and verify GET /summary & GET /assessments/{id} expose blind spots
+        let receipt = crate::subscription_shield_collector::MultiSurfaceCollectReceipt {
+            entra_graph_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
+            entra_la_status: crate::subscription_shield_collector::SurfaceObservationStatus::SkippedUnconfigured,
+            l7_waf_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
+            defender_xdr_status: crate::subscription_shield_collector::SurfaceObservationStatus::SkippedUnconfigured,
+            dataplane_pii_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
+            discovered_workspaces: Vec::new(),
+            signals_collected: 1,
+            blind_spots: vec![
+                String::from("entra_and_graph_log_analytics:SkippedUnconfigured"),
+                String::from("defender_xdr_edr_identity:SkippedUnconfigured"),
+            ],
+            complete_coverage: false,
+        };
+        models_and_ledger::record_multi_surface_coverage(&state, sub_id, receipt);
+
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert(
+            HEADER_OPERATOR_TOKEN,
+            fdai_http_runtime::axum::http::HeaderValue::from_static("tok-fusion"),
+        );
+        let sum_resp = handle_summary(State(state.clone()), hdrs.clone()).await;
+        let sum_bytes = fdai_http_runtime::http_body_util::BodyExt::collect(sum_resp.into_body())
+            .await
+            .expect("summary body")
+            .to_bytes();
+        let sum_json: Value = fdai_http_runtime::serde_json::from_slice(&sum_bytes).expect("summary json");
+        assert_eq!(sum_json["multi_surface_observed_subscriptions"], json!(1));
+        assert_eq!(sum_json["subscriptions_with_blind_spots"], json!(1));
+        assert_eq!(sum_json["blind_spot_count"], json!(2));
+
+        let ass_resp = handle_get_assessment(State(state), hdrs, Path(sub_id.to_string())).await;
+        let ass_bytes = fdai_http_runtime::http_body_util::BodyExt::collect(ass_resp.into_body())
+            .await
+            .expect("assessment body")
+            .to_bytes();
+        let ass_json: Value = fdai_http_runtime::serde_json::from_slice(&ass_bytes).expect("assessment json");
+        assert_eq!(ass_json["multi_surface_coverage"]["complete_coverage"], json!(false));
+        assert_eq!(ass_json["multi_surface_coverage"]["blind_spots"].as_array().map(Vec::len), Some(2));
     }
 }

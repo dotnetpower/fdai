@@ -79,6 +79,11 @@ pub struct ShieldLedgerCheckpoint {
     #[serde(default)]
     pub dynamic_rules: super::dynamic_rules_runtime::DynamicThreatRuleRegistry,
     #[serde(default)]
+    pub snapshots: BTreeMap<String, SubscriptionSecuritySnapshot>,
+    #[serde(default)]
+    pub multi_surface_coverages:
+        BTreeMap<String, crate::subscription_shield_collector::MultiSurfaceCollectReceipt>,
+    #[serde(default)]
     pub hot_negative_conformance_entries:
         Vec<fdai_contracts::higher_order_monitor::HotNegativeConformanceEntryContract>,
 }
@@ -224,6 +229,8 @@ impl SubscriptionShieldGatewayState {
             novelty_states: guard.novelty_states.clone(),
             sensor_heartbeats: guard.sensor_heartbeats.clone(),
             dynamic_rules: guard.dynamic_rules.clone(),
+            snapshots: guard.snapshots.clone(),
+            multi_surface_coverages: guard.multi_surface_coverages.clone(),
             hot_negative_conformance_entries: guard.hot_negative_ledger.export_entries(),
         };
         fdai_http_runtime::serde_json::to_string_pretty(&cp)
@@ -244,6 +251,8 @@ impl SubscriptionShieldGatewayState {
             .max(cp.active_incident_states.len())
             .max(cp.rolling_provisioning.len())
             .max(cp.novelty_states.len())
+            .max(cp.snapshots.len())
+            .max(cp.multi_surface_coverages.len())
             .max(cp.dynamic_rules.rules.len());
         guard.active_incident_states = cp.active_incident_states;
         guard.rolling_provisioning = cp.rolling_provisioning;
@@ -251,6 +260,8 @@ impl SubscriptionShieldGatewayState {
         guard.novelty_states = cp.novelty_states;
         guard.sensor_heartbeats = cp.sensor_heartbeats;
         guard.dynamic_rules = cp.dynamic_rules;
+        guard.snapshots = cp.snapshots;
+        guard.multi_surface_coverages = cp.multi_surface_coverages;
         guard
             .hot_negative_ledger
             .restore_entries(cp.hot_negative_conformance_entries);
@@ -466,5 +477,69 @@ mod tests {
 
         let bad_path = std::env::temp_dir().join("fdai-nonexistent-checkpoint-999999.json");
         assert_eq!(state_after.load_ledger_checkpoint_fail_safe(&bad_path), 0);
+    }
+
+    #[test]
+    fn checkpoint_preserves_inventory_snapshots_and_multi_surface_coverage_across_restart() {
+        use crate::subscription_shield_collector::{
+            MultiSurfaceCollectReceipt, SurfaceObservationStatus,
+        };
+        let state_before = SubscriptionShieldGatewayState::new(Some(String::from("tok-cp-ms")));
+        let sub_id = "00000000-0000-0000-0000-000000000505";
+        let now = 1_760_000_000_000_i64;
+
+        let mut inv = SubscriptionSecuritySnapshot::new(sub_id, now);
+        inv.nodes.push(SecurityNode::hardened_default(
+            "kv-persist-01",
+            SecurityNodeKind::KeyVault,
+            "microsoft.keyvault/vaults",
+            "rg-prod",
+            "kv-persist-01",
+        ));
+        evaluate_and_record(&state_before, inv, None).expect("seed inv");
+
+        let cov = MultiSurfaceCollectReceipt {
+            entra_graph_status: SurfaceObservationStatus::Observed,
+            entra_la_status: SurfaceObservationStatus::Observed,
+            l7_waf_status: SurfaceObservationStatus::Observed,
+            defender_xdr_status: SurfaceObservationStatus::SkippedUnconfigured,
+            dataplane_pii_status: SurfaceObservationStatus::Observed,
+            discovered_workspaces: vec![String::from("00000000-0000-0000-0000-000000000777")],
+            signals_collected: 4,
+            blind_spots: vec![String::from("defender_xdr_edr_identity:SkippedUnconfigured")],
+            complete_coverage: false,
+        };
+        super::super::models_and_ledger::record_multi_surface_coverage(&state_before, sub_id, cov);
+
+        let raw_cp = state_before
+            .export_ledger_checkpoint_json()
+            .expect("export cp");
+        let state_after = SubscriptionShieldGatewayState::new(Some(String::from("tok-cp-ms")));
+        let restored = state_after
+            .import_ledger_checkpoint_json(&raw_cp)
+            .expect("import cp");
+        assert!(restored >= 1);
+
+        let (hydrated, ok) = super::super::models_and_ledger::hydrate_delta_snapshot_from_ledger(
+            &state_after,
+            sub_id,
+            now + 60_000,
+            Vec::new(),
+        );
+        assert!(ok, "inventory snapshot must survive checkpoint restart");
+        assert_eq!(hydrated.nodes.len(), 1);
+        assert_eq!(hydrated.nodes[0].node_id, "kv-persist-01");
+
+        let guard = state_after.ledger.read().expect("read ledger");
+        let saved_cov = guard
+            .multi_surface_coverages
+            .get(sub_id)
+            .expect("multi_surface_coverage must survive checkpoint restart");
+        assert!(!saved_cov.complete_coverage);
+        assert_eq!(saved_cov.blind_spots.len(), 1);
+        assert_eq!(
+            saved_cov.discovered_workspaces,
+            vec!["00000000-0000-0000-0000-000000000777"]
+        );
     }
 }

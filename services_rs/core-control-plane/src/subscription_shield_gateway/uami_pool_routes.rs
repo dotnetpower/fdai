@@ -54,6 +54,14 @@ pub(super) struct CollectArgPoolHttpRequest {
     pub(super) activity_log_events: Vec<Value>,
     #[serde(default)]
     pub(super) existing_gpu_resource_ids: Vec<String>,
+    #[serde(default)]
+    pub(super) l7_waf_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) entra_graph_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) defender_xdr_alerts: Option<Value>,
+    #[serde(default)]
+    pub(super) dataplane_pii_logs: Option<Value>,
 }
 
 pub(super) async fn handle_uami_pool_status(
@@ -236,6 +244,30 @@ pub(super) async fn handle_collect_arg_uami_pool(
     for sub in &req.pool.target_subscriptions {
         signals_by_sub.insert(sub.clone(), Vec::new());
     }
+    let mut extra_ms_signals: Vec<SecurityActivitySignal> = Vec::new();
+    if let Some(ref l7) = req.l7_waf_logs {
+        extra_ms_signals.extend(
+            crate::subscription_shield_collector::parse_l7_web_and_waf_logs(l7, now_ms),
+        );
+    }
+    if let Some(ref entra) = req.entra_graph_logs {
+        extra_ms_signals.extend(
+            crate::subscription_shield_collector::parse_entra_and_graph_agentic_logs(entra, now_ms),
+        );
+    }
+    if let Some(ref xdr) = req.defender_xdr_alerts {
+        extra_ms_signals.extend(
+            crate::subscription_shield_collector::parse_defender_xdr_and_edr_alerts(xdr, now_ms),
+        );
+    }
+    if let Some(ref dp) = req.dataplane_pii_logs {
+        extra_ms_signals.extend(
+            crate::subscription_shield_collector::extract_dataplane_pii_harvest_signals(dp, now_ms),
+        );
+    }
+    let multi_surface_signals_fused = extra_ms_signals.len();
+    signals.extend(extra_ms_signals);
+
     for sig in &signals {
         let matched_sub = req
             .pool
@@ -417,6 +449,7 @@ pub(super) async fn handle_collect_arg_uami_pool(
             "aoai_metrics_uamis_used": aoai_metrics_uamis_used.len(),
             "ap15_findings_total": ap15_findings_total,
             "ap15_alerts_delivered": ap15_alerts_delivered,
+            "multi_surface_signals_fused": multi_surface_signals_fused,
             "evaluations": evaluations,
             "ontology_distillation": {
                 "entities_count": distilled.entities.len(),

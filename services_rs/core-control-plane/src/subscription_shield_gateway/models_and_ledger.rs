@@ -207,6 +207,8 @@ pub(super) struct ShieldLedger {
         BTreeMap<String, super::shield_persistence_and_discovery::TrackedSensorHeartbeat>,
     >,
     pub(super) dynamic_rules: super::dynamic_rules_runtime::DynamicThreatRuleRegistry,
+    pub(super) multi_surface_coverages:
+        BTreeMap<String, crate::subscription_shield_collector::MultiSurfaceCollectReceipt>,
     pub(super) receipts: VecDeque<NotificationDispatchReceipt>,
     pub(super) exemptions: BTreeMap<String, Vec<SecurityExemption>>,
     pub(super) candidates: BTreeMap<String, GovernanceCandidateRecord>,
@@ -231,6 +233,7 @@ impl Default for ShieldLedger {
             novelty_states: BTreeMap::new(),
             sensor_heartbeats: BTreeMap::new(),
             dynamic_rules: super::dynamic_rules_runtime::DynamicThreatRuleRegistry::default(),
+            multi_surface_coverages: BTreeMap::new(),
             receipts: VecDeque::new(),
             exemptions: BTreeMap::new(),
             candidates: BTreeMap::new(),
@@ -1232,6 +1235,7 @@ pub(super) fn evaluate_and_record(
             if let Some(oldest_key) = guard.assessments.keys().next().cloned() {
                 guard.assessments.remove(&oldest_key);
                 guard.snapshots.remove(&oldest_key);
+                guard.multi_surface_coverages.remove(&oldest_key);
                 guard.cooldowns.remove(&oldest_key);
                 guard.active_incident_states.remove(&oldest_key);
                 guard.rolling_provisioning.remove(&oldest_key);
@@ -1334,6 +1338,31 @@ pub(super) fn hydrate_delta_snapshot_from_ledger(
     }
     snap.activity_signals = activity_signals;
     (snap, hydrated)
+}
+
+/// Records the latest per-subscription epistemic multi-surface coverage receipt into `ShieldLedger`
+/// with strict `MAX_TRACKED_SUBSCRIPTIONS` bounding so `GET /summary` and `GET /assessments/{id}`
+/// always expose real-time blind spots across restarts.
+pub(super) fn record_multi_surface_coverage(
+    state: &SubscriptionShieldGatewayState,
+    subscription_id: &str,
+    receipt: crate::subscription_shield_collector::MultiSurfaceCollectReceipt,
+) {
+    if !is_valid_subscription_id(subscription_id) {
+        return;
+    }
+    if let Ok(mut guard) = state.ledger.write() {
+        if guard.multi_surface_coverages.len() >= MAX_TRACKED_SUBSCRIPTIONS
+            && !guard.multi_surface_coverages.contains_key(subscription_id)
+        {
+            if let Some(oldest) = guard.multi_surface_coverages.keys().next().cloned() {
+                guard.multi_surface_coverages.remove(&oldest);
+            }
+        }
+        guard
+            .multi_surface_coverages
+            .insert(subscription_id.to_string(), receipt);
+    }
 }
 
 #[cfg(test)]
