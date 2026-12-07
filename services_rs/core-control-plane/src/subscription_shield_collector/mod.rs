@@ -79,7 +79,7 @@ mod arg_uami_pool;
 mod open_world_delta;
 mod open_world_tier2_fanout;
 mod ransomware_delta_signals;
-mod agentic_multi_surface_detectors;
+mod agentic_multi_surface;
 #[cfg(test)]
 mod tests;
 
@@ -88,4 +88,4 @@ pub use arm_probes::*;
 pub use arg_uami_pool::*;
 pub use open_world_delta::*;
 pub use ransomware_delta_signals::*;
-pub use agentic_multi_surface_detectors::*;
+pub use agentic_multi_surface::*;

@@ -1184,6 +1184,7 @@ pub(super) fn evaluate_and_record(
         {
             if let Some(oldest_key) = guard.assessments.keys().next().cloned() {
                 guard.assessments.remove(&oldest_key);
+                guard.snapshots.remove(&oldest_key);
                 guard.cooldowns.remove(&oldest_key);
                 guard.active_incident_states.remove(&oldest_key);
                 guard.rolling_provisioning.remove(&oldest_key);
@@ -1235,6 +1236,18 @@ pub(super) fn evaluate_and_record(
             }
             guard.receipts.push_back(rcpt.clone());
         }
+        if !snapshot.nodes.is_empty() || !snapshot.edges.is_empty() {
+            if guard.snapshots.len() >= MAX_TRACKED_SUBSCRIPTIONS
+                && !guard.snapshots.contains_key(&snapshot.subscription_id)
+            {
+                if let Some(oldest_snap) = guard.snapshots.keys().next().cloned() {
+                    guard.snapshots.remove(&oldest_snap);
+                }
+            }
+            guard
+                .snapshots
+                .insert(snapshot.subscription_id.clone(), snapshot.clone());
+        }
         guard
             .assessments
             .insert(snapshot.subscription_id.clone(), assessment.clone());
@@ -1248,5 +1261,31 @@ pub(super) fn evaluate_and_record(
         invariant_violations_count,
         counterfactual_blast_nodes,
     })
+}
+
+/// Hydrates a delta or multi-surface ingestion snapshot with the subscription's last known
+/// inventory topology (`nodes`, `edges`, region/off-hours/change-window policies) so real-time
+/// signal bursts fuse with existing attack-path graphs instead of overwriting them.
+pub(super) fn hydrate_delta_snapshot_from_ledger(
+    state: &SubscriptionShieldGatewayState,
+    subscription_id: &str,
+    observed_at_ms: i64,
+    activity_signals: Vec<SecurityActivitySignal>,
+) -> (SubscriptionSecuritySnapshot, bool) {
+    let mut snap = SubscriptionSecuritySnapshot::new(subscription_id, observed_at_ms);
+    let mut hydrated = false;
+    if let Ok(guard) = state.ledger.read() {
+        if let Some(prev) = guard.snapshots.get(subscription_id) {
+            snap.nodes = prev.nodes.clone();
+            snap.edges = prev.edges.clone();
+            snap.allowed_regions = prev.allowed_regions.clone();
+            snap.hourly_cost_velocity_limit_cents = prev.hourly_cost_velocity_limit_cents;
+            snap.off_hours_policy = prev.off_hours_policy.clone();
+            snap.active_change_window = prev.active_change_window.clone();
+            hydrated = !snap.nodes.is_empty() || !snap.edges.is_empty();
+        }
+    }
+    snap.activity_signals = activity_signals;
+    (snap, hydrated)
 }
 

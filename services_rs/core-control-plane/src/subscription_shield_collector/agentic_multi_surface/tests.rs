@@ -1,0 +1,266 @@
+//! Unit and live loopback HTTP tests for multi-surface agentic intrusion detectors.
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use super::*;
+use fdai_contracts::subscription_security::ActivitySignalKind;
+use fdai_http_runtime::serde_json::{json, Value};
+use fdai_http_runtime::KeylessAzureAdapter;
+
+#[test]
+fn iso8601_parser_url_2pass_decoder_and_obfuscated_imds_defeat_evasion() {
+    let t1 = parse_iso8601_utc_ms("2026-12-08T05:10:01.000Z").expect("valid utc");
+    let t2 = parse_iso8601_utc_ms("2026-12-08T05:10:01.100Z").expect("valid utc +100ms");
+    assert_eq!(t2 - t1, 100);
+    let tz = parse_iso8601_utc_ms("2026-12-08T14:10:01.000+09:00").expect("valid +09:00");
+    assert_eq!(tz, t1);
+    assert!(parse_iso8601_utc_ms("not-a-timestamp").is_none());
+
+    assert_eq!(
+        decode_url_bounded_2pass("%252e%252e%2fetc%2fshadow", 512),
+        "../etc/shadow"
+    );
+    assert_eq!(
+        decode_url_bounded_2pass("%3c%21ENTITY+xxe+SYSTEM", 512),
+        "<!ENTITY xxe SYSTEM"
+    );
+
+    for target in [
+        "http://169.254.169.254/metadata/identity",
+        "http://2852039166/",
+        "http://0xa9fea9fe/",
+        "http://0xa9.0xfe.0xa9.0xfe/",
+        "http://0251.0376.0251.0376/",
+        "http://[::ffff:a9fe:a9fe]/",
+    ] {
+        assert!(
+            contains_obfuscated_imds_target(&target.to_ascii_lowercase()),
+            "must catch obfuscated IMDS `{target}`"
+        );
+    }
+    assert!(!contains_obfuscated_imds_target("https://api.example.com/v1/items"));
+}
+
+#[test]
+fn ssrf_allowlists_reject_non_canonical_endpoints_and_allow_canonical_or_test_loopback() {
+    assert!(validate_graph_base_url("https://graph.microsoft.com", false).is_ok());
+    assert!(validate_graph_base_url("http://169.254.169.254", true).is_err());
+    assert!(validate_graph_base_url("https://evil.example.com", true).is_err());
+    assert!(validate_graph_base_url("http://127.0.0.1:8080", false).is_err());
+    assert!(validate_graph_base_url("http://127.0.0.1:8080", true).is_ok());
+
+    assert!(validate_log_analytics_base_url("https://api.loganalytics.io", false).is_ok());
+    assert!(validate_log_analytics_base_url("http://169.254.169.254", true).is_err());
+    assert!(validate_log_analytics_base_url("http://127.0.0.1:9090", true).is_ok());
+    assert!(is_valid_log_analytics_workspace_id("00000000-0000-0000-0000-000000000001"));
+    assert!(!is_valid_log_analytics_workspace_id("../etc/passwd"));
+}
+
+#[test]
+fn l7_parser_catches_double_encoded_xxe_hex_imds_kudu_canary_and_iso8601_cadence_with_zero_fp() {
+    let now = 1_760_000_000_000_i64;
+    let benign = json!({
+        "value": [
+            {"clientIp": "10.0.0.1", "userAgent": "kube-probe/1.30", "requestUri": "/healthz", "statusCode": 200},
+            {"clientIp": "10.0.0.2", "userAgent": "Mozilla/5.0", "requestUri": "/health", "statusCode": 200}
+        ]
+    });
+    assert!(parse_l7_web_and_waf_logs(&benign, now).is_empty());
+
+    let attack = json!({
+        "value": [
+            {"clientIp": "198.51.100.10", "userAgent": "Mozilla/5.0", "requestUri": "/xml?body=%253c%2521entity+x+system", "statusCode": 403, "resourceId": "app-01"},
+            {"clientIp": "198.51.100.10", "userAgent": "Mozilla/5.0", "requestUri": "/proxy?u=http://0xa9fea9fe/", "statusCode": 403, "resourceId": "app-01"},
+            {"clientIp": "198.51.100.11", "userAgent": "curl/8.0", "host": "app-01.scm.azurewebsites.net", "requestUri": "/api/command", "statusCode": 200, "resourceId": "app-01"},
+            {"clientIp": "198.51.100.12", "userAgent": "artex-enrich/1.0", "requestUri": "/.well-known/canary", "statusCode": 200, "resourceId": "app-01"}
+        ]
+    });
+    let sigs = parse_l7_web_and_waf_logs(&attack, now);
+    assert!(sigs.iter().any(|s| s.detail.contains("xxe")));
+    assert!(sigs.iter().any(|s| s.detail.contains("ssrf_imds")));
+    assert!(sigs.iter().any(|s| s.kind == ActivitySignalKind::PolymorphicExecutionDrift && s.detail.contains("Kudu/SCM")));
+    assert!(sigs.iter().any(|s| s.kind == ActivitySignalKind::CanaryHoneytokenTouched && s.anomaly_score_x100 == 999));
+
+    let iso_rows: Vec<Value> = (0..20)
+        .map(|i| {
+            let sec = 10 + (i / 10);
+            let ms = (i % 10) * 100;
+            json!({
+                "TimeGenerated": format!("2026-12-08T05:10:{sec:02}.{ms:03}Z"),
+                "clientIp": "198.51.100.55",
+                "userAgent": "Mozilla/5.0",
+                "requestUri": format!("/enum/path-{i}"),
+                "statusCode": 404,
+                "resourceId": "app-iso-01"
+            })
+        })
+        .collect();
+    let iso_sigs = parse_l7_web_and_waf_logs(&json!({"value": iso_rows}), now);
+    assert!(iso_sigs.iter().any(|s| s.kind == ActivitySignalKind::AgenticPiiHarvestCadence));
+    assert!(iso_sigs.iter().filter(|s| s.kind == ActivitySignalKind::DeniedProbeAttempt).count() >= 20);
+}
+
+#[test]
+fn entra_xdr_and_dataplane_cover_nested_graph_incremental_webshells_db_dump_and_zero_fp_whisper() {
+    let now = 1_760_000_000_000_i64;
+    let nested_graph = json!({
+        "value": [
+            {
+                "activityDateTime": "2026-12-08T05:12:00.000Z",
+                "activityDisplayName": "Add member to role",
+                "initiatedBy": {"app": {"displayName": "oauth-compromised-app"}},
+                "targetResources": [{"displayName": "Global Administrator"}]
+            },
+            {
+                "activityDateTime": "2026-12-08T05:12:05.000Z",
+                "userPrincipalName": "spn-honeytoken-decoy@example.com",
+                "activityDisplayName": "Sign-in"
+            }
+        ]
+    });
+    let entra_sigs = parse_entra_and_graph_agentic_logs(&nested_graph, now);
+    assert!(entra_sigs.iter().any(|s| s.kind == ActivitySignalKind::RbacEscalation && s.actor_id == "oauth-compromised-app"));
+    assert!(entra_sigs.iter().any(|s| s.kind == ActivitySignalKind::CanaryHoneytokenTouched && s.anomaly_score_x100 == 999));
+
+    let xdr = json!({
+        "value": [
+            {"TimeGenerated": "2026-12-08T05:13:01.000Z", "alertName": "Webshell created", "folderPath": "/var/www/html/upload", "processName": "shell1.php", "actor": "www-data", "resourceId": "vm-web-01"},
+            {"TimeGenerated": "2026-12-08T05:13:02.000Z", "alertName": "Webshell created", "folderPath": "/var/www/html/upload", "processName": "shell2.php", "actor": "www-data", "resourceId": "vm-web-01"},
+            {"TimeGenerated": "2026-12-08T05:13:03.000Z", "alertName": "DB log hijack", "description": "SET GLOBAL general_log_file='/var/www/html/x.php'", "actor": "mysql", "resourceId": "db-01"},
+            {"TimeGenerated": "2026-12-08T05:13:04.000Z", "alertName": "Bulk DB dump", "description": "mysqldump --all-databases > /tmp/all.sql", "actor": "web-01", "resourceId": "db-01"}
+        ]
+    });
+    let xdr_sigs = parse_defender_xdr_and_edr_alerts(&xdr, now);
+    assert!(xdr_sigs.iter().any(|s| s.kind == ActivitySignalKind::PolymorphicExecutionDrift && s.detail.contains("Iterative short-lived webshell")));
+    assert!(xdr_sigs.iter().any(|s| s.kind == ActivitySignalKind::StealthPersistenceMutated && s.detail.contains("Database log-redirection")));
+    assert!(xdr_sigs.iter().any(|s| s.kind == ActivitySignalKind::AnomalousOutboundExfiltration && s.detail.contains("Database log-redirection")));
+
+    let whisper_benign = json!({
+        "value": [
+            {"alertName": "Model deployment healthy", "description": "Deployed whisper-1 audio model cleanly", "actor": "ops-deploy"}
+        ]
+    });
+    assert!(parse_defender_xdr_and_edr_alerts(&whisper_benign, now).is_empty());
+
+    let dp_rows: Vec<Value> = (0..18)
+        .map(|i| {
+            let sec = 20 + (i / 10);
+            let ms = (i % 10) * 100;
+            json!({
+                "TimeGenerated": format!("2026-12-08T05:14:{sec:02}.{ms:03}Z"),
+                "actor": "spn-iso-harvest",
+                "resourceId": "kv-prod",
+                "exportedRecords": 40
+            })
+        })
+        .collect();
+    let dp_sigs = extract_dataplane_pii_harvest_signals(&json!({"value": dp_rows}), now);
+    assert_eq!(dp_sigs.len(), 1);
+    assert_eq!(dp_sigs[0].kind, ActivitySignalKind::AgenticPiiHarvestCadence);
+}
+
+#[tokio::test]
+async fn live_http_multi_surface_collector_reports_complete_coverage_and_blind_spots_honestly() -> Result<(), String> {
+    use fdai_http_runtime::axum::{routing::{get, post}, Json, Router};
+
+    let mock_app = Router::new()
+        .route(
+            "/metadata/identity/oauth2/token",
+            get(|| async { Json(json!({ "access_token": "mock-token-multi", "expires_in": "3600" })) }),
+        )
+        .route(
+            "/v1.0/auditLogs/signIns",
+            get(|| async {
+                Json(json!({
+                    "value": [{
+                        "createdDateTime": "2026-12-08T05:15:00.000Z",
+                        "userPrincipalName": "spn-live@example.com",
+                        "riskEventTypes": "verifiedThreatActorIP"
+                    }]
+                }))
+            }),
+        )
+        .route(
+            "/v1.0/auditLogs/directoryAudits",
+            get(|| async { Json(json!({ "value": [] })) }),
+        )
+        .route(
+            "/v1.0/identityProtection/riskDetections",
+            get(|| async { Json(json!({ "value": [] })) }),
+        )
+        .route(
+            "/v1/workspaces/00000000-0000-0000-0000-000000000099/query",
+            post(|Json(body): Json<Value>| async move {
+                let q = body.get("query").and_then(Value::as_str).unwrap_or("");
+                if q.contains("AGWFirewallLogs") {
+                    Json(json!({
+                        "tables": [{
+                            "columns": [
+                                {"name": "TimeGenerated"}, {"name": "clientIp"}, {"name": "userAgent"},
+                                {"name": "requestUri"}, {"name": "statusCode"}, {"name": "ruleMatch"}, {"name": "resourceId"}
+                            ],
+                            "rows": [["2026-12-08T05:15:01.000Z", "198.51.100.77", "artex-enrich/2.0", "/api/v1/secrets", 403, "WAF", "app-01"]]
+                        }]
+                    }))
+                } else if q.contains("MicrosoftGraphActivityLogs") {
+                    Json(json!({
+                        "tables": [{
+                            "columns": [
+                                {"name": "TimeGenerated"}, {"name": "userPrincipalName"},
+                                {"name": "requestUri"}, {"name": "userAgent"}
+                            ],
+                            "rows": [["2026-12-08T05:15:02.000Z", "spn-graph-recon", "/v1.0/servicePrincipals", "norma/1.0"]]
+                        }]
+                    }))
+                } else {
+                    Json(json!({ "tables": [] }))
+                }
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, mock_app).await;
+    });
+
+    let base = format!("http://{addr}");
+    let imds = format!("{base}/metadata/identity/oauth2/token");
+    let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
+
+    let (sigs, receipt) = collect_multi_surface_telemetry_live_with_receipt(
+        &adapter,
+        Some(&imds),
+        1_760_000_000_000,
+        Some(&base),
+        Some(&base),
+        Some("00000000-0000-0000-0000-000000000099"),
+        true,
+    )
+    .await;
+    assert!(receipt.complete_coverage, "expected full coverage: {receipt:?}");
+    assert!(receipt.blind_spots.is_empty());
+    assert!(sigs.iter().any(|s| s.detail.contains("verifiedthreatactorip")));
+    assert!(sigs.iter().any(|s| s.detail.contains("agentic_offensive_scanner_ua")));
+    assert!(sigs.iter().any(|s| s.detail.contains("Microsoft Graph")));
+
+    let (_, partial_receipt) = collect_multi_surface_telemetry_live_with_receipt(
+        &adapter,
+        Some(&imds),
+        1_760_000_000_000,
+        Some(&base),
+        Some(&base),
+        Some(""),
+        true,
+    )
+    .await;
+    assert!(!partial_receipt.complete_coverage);
+    assert_eq!(partial_receipt.entra_graph_status, SurfaceObservationStatus::Observed);
+    assert_eq!(partial_receipt.l7_waf_status, SurfaceObservationStatus::SkippedUnconfigured);
+    assert!(partial_receipt.blind_spots.len() >= 4);
+
+    srv.abort();
+    Ok(())
+}

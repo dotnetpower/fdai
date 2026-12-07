@@ -657,8 +657,14 @@ pub(super) async fn handle_eventgrid_delta(
 
     if !signals.is_empty() {
         if let Some(sub_id) = extract_subscription_id_from_eventgrid(&events) {
-            let mut snap = SubscriptionSecuritySnapshot::new(sub_id.clone(), now_ms);
-            snap.activity_signals = signals.iter().take(MAX_BUNDLE_RESOURCES).cloned().collect();
+            let bounded_sigs: Vec<SecurityActivitySignal> =
+                signals.iter().take(MAX_BUNDLE_RESOURCES).cloned().collect();
+            let (snap, _hydrated) = models_and_ledger::hydrate_delta_snapshot_from_ledger(
+                &state,
+                &sub_id,
+                now_ms,
+                bounded_sigs,
+            );
             if let Ok(resp) = evaluate_and_record(&state, snap, None) {
                 evaluated_subscription = Some(sub_id);
                 alerts_generated = resp.assessment.notifications.len();
@@ -700,31 +706,63 @@ pub(super) async fn handle_ingest_multi_surface(
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
     });
     let mut signals = Vec::new();
+    let mut surfaces_ingested: Vec<&'static str> = Vec::new();
+    let mut blind_spots: Vec<&'static str> = Vec::new();
     if let Some(ref l7) = req.l7_waf_logs {
+        surfaces_ingested.push("l7_waf_and_app_http");
         signals.extend(
             crate::subscription_shield_collector::parse_l7_web_and_waf_logs(l7, now_ms),
         );
+    } else {
+        blind_spots.push("l7_waf_and_app_http");
     }
     if let Some(ref entra) = req.entra_graph_logs {
+        surfaces_ingested.push("entra_and_graph");
         signals.extend(
             crate::subscription_shield_collector::parse_entra_and_graph_agentic_logs(entra, now_ms),
         );
+    } else {
+        blind_spots.push("entra_and_graph");
     }
     if let Some(ref xdr) = req.defender_xdr_alerts {
+        surfaces_ingested.push("defender_xdr_edr_identity");
         signals.extend(
             crate::subscription_shield_collector::parse_defender_xdr_and_edr_alerts(xdr, now_ms),
         );
+    } else {
+        blind_spots.push("defender_xdr_edr_identity");
     }
     if let Some(ref dp) = req.dataplane_pii_logs {
+        surfaces_ingested.push("dataplane_pii_audit");
         signals.extend(
             crate::subscription_shield_collector::extract_dataplane_pii_harvest_signals(dp, now_ms),
         );
+    } else {
+        blind_spots.push("dataplane_pii_audit");
     }
     signals.truncate(MAX_BUNDLE_RESOURCES);
-    let mut snap = SubscriptionSecuritySnapshot::new(req.subscription_id, now_ms);
-    snap.activity_signals = signals;
+    let (snap, inventory_hydrated) = models_and_ledger::hydrate_delta_snapshot_from_ledger(
+        &state,
+        &req.subscription_id,
+        now_ms,
+        signals,
+    );
     match evaluate_and_record(&state, snap, req.available_channels.as_deref()) {
-        Ok(resp) => json_no_store(StatusCode::OK, json!(resp)),
+        Ok(resp) => {
+            let mut val = json!(resp);
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert(
+                    String::from("multi_surface_coverage"),
+                    json!({
+                        "surfaces_ingested": surfaces_ingested,
+                        "blind_spots": blind_spots,
+                        "complete_coverage": blind_spots.is_empty(),
+                        "inventory_hydrated": inventory_hydrated,
+                    }),
+                );
+            }
+            json_no_store(StatusCode::OK, val)
+        }
         Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
     }
 }
@@ -767,4 +805,83 @@ pub(super) async fn handle_mcp_audit(
             "oauth_url_safe": v.oauth_url_safe,
         }),
     )
+}
+
+#[cfg(test)]
+mod multi_surface_fusion_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn delta_and_multi_surface_ingestion_preserve_inventory_attack_paths_and_report_coverage() {
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-fusion")));
+        let sub_id = "00000000-0000-0000-0000-000000000303";
+        let now = 1_760_000_000_000_i64;
+
+        let mut inv_snap = SubscriptionSecuritySnapshot::new(sub_id, now);
+        inv_snap.nodes.push(SecurityNode {
+            node_id: String::from("kv-crown-01"),
+            kind: SecurityNodeKind::KeyVault,
+            resource_type: String::from("microsoft.keyvault/vaults"),
+            resource_group: String::from("rg-prod"),
+            name: String::from("kv-crown-01"),
+            is_internet_exposed: true,
+            is_azure_cloud_exposed: false,
+            is_crown_jewel: true,
+            is_evidence_store: false,
+            public_network_access_enabled: true,
+            local_auth_enabled: true,
+            purge_protection_enabled: false,
+            resource_lock_can_not_delete: false,
+            worm_locked: false,
+            trusted_launch_enabled: false,
+            defender_enabled: true,
+            azure_policy_guardrail_enabled: true,
+            daily_log_quota_capped: false,
+            location: String::from("eastus"),
+            sku_tier: String::from("standard"),
+            estimated_hourly_cost_cents: 0,
+            tenant_id: String::from("00000000-0000-0000-0000-000000000000"),
+            tags: BTreeMap::new(),
+        });
+        let base_resp = evaluate_and_record(&state, inv_snap, None).expect("seed inventory");
+        assert!(base_resp.invariant_violations_count >= 1);
+
+        let l7 = json!({
+            "value": [{
+                "TimeGenerated": "2026-12-08T05:20:00.000Z",
+                "clientIp": "198.51.100.88",
+                "userAgent": "artex-enrich/1.0",
+                "requestUri": "/.well-known/canary",
+                "statusCode": 200,
+                "resourceId": "app-01"
+            }]
+        });
+        let sigs = crate::subscription_shield_collector::parse_l7_web_and_waf_logs(&l7, now + 10_000);
+        let (hydrated_snap, was_hydrated) = models_and_ledger::hydrate_delta_snapshot_from_ledger(
+            &state,
+            sub_id,
+            now + 10_000,
+            sigs,
+        );
+        assert!(was_hydrated, "inventory topology must hydrate into delta snapshot");
+        assert_eq!(hydrated_snap.nodes.len(), 1);
+        assert_eq!(hydrated_snap.nodes[0].node_id, "kv-crown-01");
+
+        let fused_resp = evaluate_and_record(&state, hydrated_snap, None).expect("fused eval");
+        assert!(
+            fused_resp.invariant_violations_count >= 1,
+            "INV-01 inventory violation must remain intact after delta ingestion"
+        );
+        assert!(
+            fused_resp
+                .assessment
+                .notifications
+                .iter()
+                .any(|n| n.should_deliver_now
+                    && (n.title_en.to_ascii_lowercase().contains("canary")
+                        || n.body_en.to_ascii_lowercase().contains("canary")
+                        || n.body_en.to_ascii_lowercase().contains("honeytoken"))),
+            "Canary deception touch must fire alongside preserved inventory"
+        );
+    }
 }
