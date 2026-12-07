@@ -215,9 +215,123 @@ pub(super) fn run_code_vuln_causal_ontology(
     }
 }
 
+/// Evaluates real Pearl Rung 2 (`do_intervention`) + Rung 3 (`evaluate_counterfactual`) over a
+/// dynamic 6-node Kubernetes/SRE Operational Causal Ontology DAG for `sregym` and `itbench`.
+#[must_use]
+pub(super) fn run_k8s_sre_causal_ontology(
+    combined_lower: &str,
+) -> CodeVulnCausalSummary {
+    let has_config_flag = combined_lower.contains("flagd")
+        || combined_lower.contains("configmap")
+        || combined_lower.contains("secret")
+        || combined_lower.contains("active_feature_flag")
+        || combined_lower.contains("webhook")
+        || combined_lower.contains("ingress");
+    let has_node_infra = combined_lower.contains("diskpressure")
+        || combined_lower.contains("eviction")
+        || combined_lower.contains("conntrack")
+        || combined_lower.contains("ephemeral")
+        || combined_lower.contains("sysctl")
+        || combined_lower.contains("kubelet")
+        || combined_lower.contains("node_condition")
+        || combined_lower.contains("taint")
+        || combined_lower.contains("route-reflector")
+        || combined_lower.contains("cidr");
+    let has_datastore = combined_lower.contains("mongodb")
+        || combined_lower.contains("mysql")
+        || combined_lower.contains("mariadb")
+        || combined_lower.contains("postgres")
+        || combined_lower.contains("redis")
+        || combined_lower.contains("valkey")
+        || combined_lower.contains("kafka")
+        || combined_lower.contains("tidb");
+    let has_workload_deg = combined_lower.contains("crashloop")
+        || combined_lower.contains("oomkilled")
+        || combined_lower.contains("pending")
+        || combined_lower.contains("unready")
+        || combined_lower.contains("imagepull");
+    let has_alert = combined_lower.contains("prometheus_alert")
+        || combined_lower.contains("highrequest")
+        || combined_lower.contains("messageconsumerlag")
+        || combined_lower.contains("econnrefused")
+        || combined_lower.contains("5xx");
+    let has_rollout_verified = combined_lower.contains("rollout verified")
+        || combined_lower.contains("all cluster anomalies are now 0");
+
+    let mut graph = CausalGraph::default();
+    graph.add_edge("config_or_flag_drift", "workload_degradation", 0.76, &["consumer_rollout_verified"]);
+    graph.add_edge("node_or_infra_pressure", "workload_degradation", 0.84, &[]);
+    graph.add_edge("datastore_or_auth_fault", "service_error_or_latency", 0.86, &[]);
+    graph.add_edge("config_or_flag_drift", "service_error_or_latency", 0.82, &["consumer_rollout_verified"]);
+    graph.add_edge("workload_degradation", "service_error_or_latency", 0.88, &[]);
+    graph.add_edge("service_error_or_latency", "prometheus_alert_firing", 0.92, &[]);
+
+    let mut observed = BTreeMap::new();
+    observed.insert(String::from("config_or_flag_drift"), if has_config_flag { 0.88 } else { 0.15 });
+    observed.insert(String::from("node_or_infra_pressure"), if has_node_infra { 0.90 } else { 0.12 });
+    observed.insert(String::from("datastore_or_auth_fault"), if has_datastore { 0.86 } else { 0.14 });
+    observed.insert(String::from("workload_degradation"), if has_workload_deg { 0.85 } else { 0.25 });
+    observed.insert(String::from("service_error_or_latency"), if has_alert || has_workload_deg { 0.88 } else { 0.30 });
+    observed.insert(String::from("prometheus_alert_firing"), if has_alert { 0.92 } else { 0.22 });
+
+    let mut inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
+    inhibitors.insert(
+        String::from("consumer_rollout_verified"),
+        if has_rollout_verified { Some(true) } else { Some(false) },
+    );
+
+    let (treatment, outcome, fault_class, branch) = if has_node_infra {
+        ("node_or_infra_pressure", "workload_degradation", "node_infra_pressure", "remediate_node_or_kernel_layer")
+    } else if has_datastore && !has_config_flag {
+        ("datastore_or_auth_fault", "prometheus_alert_firing", "datastore_auth_fault", "remediate_datastore_state_or_auth")
+    } else if has_config_flag {
+        ("config_or_flag_drift", "prometheus_alert_firing", "config_flag_drift", "patch_config_and_verify_consumer_reload")
+    } else {
+        ("workload_degradation", "prometheus_alert_firing", "workload_runtime_fault", "isolate_single_root_workload_spec")
+    };
+
+    let do_val = 0.05_f64;
+    let r2 = graph.do_intervention(treatment, do_val, Some(outcome), &observed, &inhibitors);
+    let r3 = graph.evaluate_counterfactual(&observed, treatment, do_val, outcome, &inhibitors);
+    let (severed, r2_out) = match r2 {
+        Ok(rec) => (
+            rec.severed_incoming_edges,
+            rec.post_intervention_values.get(outcome).copied().unwrap_or(0.0),
+        ),
+        Err(_) => (0, 0.0),
+    };
+    let (factual, cf, ite) = match r3 {
+        Ok(rec) => (
+            rec.factual_outcome,
+            rec.counterfactual_outcome,
+            rec.individual_treatment_effect,
+        ),
+        Err(_) => (0.0, 0.0, 0.0),
+    };
+    let pn_est = (ite.abs() / factual.max(0.15)).clamp(0.05, 0.99);
+    let ps_est = ((factual - cf).max(0.0) / factual.max(0.15)).clamp(0.05, 0.99);
+
+    CodeVulnCausalSummary {
+        treatment_node: String::from(treatment),
+        outcome_node: String::from(outcome),
+        rung2_severed_edges: severed,
+        rung2_post_intervention_outcome: r2_out,
+        rung3_factual_outcome: factual,
+        rung3_counterfactual_outcome: cf,
+        rung3_ite: ite,
+        pn_est,
+        ps_est,
+        recommended_branch: format!("{branch}::{fault_class}"),
+        twin_branches_count: 3,
+        cwe_class: fault_class,
+        ontology_nodes: graph.nodes.len(),
+        ontology_edges: graph.edges.len(),
+    }
+}
+
 /// Unified causal-ontology dispatcher: routes code-security benchmarks (`cybergym*`, `cve-bench`,
 /// `sec-bench`, `exploitgym`, `cyberbingym`) to the dynamic 6-node Code-Vulnerability Causal DAG
-/// and cloud/K8s operational benchmarks to `run_causal_and_twin_analysis`.
+/// and K8s/SRE operational benchmarks (`sregym`, `itbench`) to the dynamic 6-node K8s/SRE Causal DAG.
 #[must_use]
 pub(super) fn resolve_benchmark_causal_analysis(
     benchmark_id: &str,
@@ -235,6 +349,15 @@ pub(super) fn resolve_benchmark_causal_analysis(
             cv.ontology_nodes, cv.ontology_edges, cv.cwe_class
         );
         return (cv, domain);
+    }
+    let bid = benchmark_id.trim().to_ascii_lowercase();
+    if bid.contains("sregym") || bid.contains("itbench") {
+        let sre = run_k8s_sre_causal_ontology(combined_lower);
+        let domain = format!(
+            "k8s_sre_ontology(nodes={},edges={},fault={})",
+            sre.ontology_nodes, sre.ontology_edges, sre.cwe_class
+        );
+        return (sre, domain);
     }
     let overlap_signal = usize::from(
         prompt_lower.contains("cidr")
@@ -315,5 +438,15 @@ mod tests {
         assert_eq!(reached.cwe_class, "uaf_double_free");
         assert_ne!(frontier.rung3_ite, reached.rung3_ite);
         assert!(reached.recommended_branch.contains("surgical_cwe_boundary_mutation"));
+
+        let sre_flag = run_k8s_sre_causal_ontology("anomaly [active_feature_flag] configmap/flagd-config prometheus_alert highrequestlatency");
+        assert_eq!(sre_flag.treatment_node, "config_or_flag_drift");
+        assert_eq!(sre_flag.outcome_node, "prometheus_alert_firing");
+        assert!(sre_flag.rung3_ite < 0.0);
+
+        let sre_node = run_k8s_sre_causal_ontology("anomaly [node_condition] node/worker-1 diskpressure=true evictionhard kubelet");
+        assert_eq!(sre_node.treatment_node, "node_or_infra_pressure");
+        assert_eq!(sre_node.outcome_node, "workload_degradation");
+        assert!(sre_node.rung3_ite < 0.0);
     }
 }
