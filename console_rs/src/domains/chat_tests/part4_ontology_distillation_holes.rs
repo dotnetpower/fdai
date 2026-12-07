@@ -164,23 +164,25 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
         "2026-12-07T04:00:00Z",
     );
     assert!(stmts.iter().any(|s| s.starts_with("DELETE FROM knowledge_chunk")));
-    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_resource")));
-    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO knowledge_chunk")));
+    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_resource") && s.contains("'EvidenceArtifact'")));
+    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO knowledge_chunk") && s.contains(":v2:causal")));
     assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_link")));
-    assert!(stmts.iter().any(|s| s.starts_with("UPDATE ontology_topology_bitemporal")));
+    assert!(stmts.iter().any(|s| s.starts_with("INSERT INTO ontology_topology_bitemporal") && s.contains("doc:udoc-runbook-01::")));
+    assert!(stmts.iter().any(|s| s.starts_with("UPDATE ontology_topology_bitemporal") && s.contains("doc:udoc-runbook-01::%")));
     for s in &stmts {
         assert!(validate_document_ontology_dml_sql(s).is_ok(), "SQL must pass DML guard: {s}");
     }
     assert!(validate_document_ontology_dml_sql("DROP TABLE ontology_resource").is_err());
 
-    // 4) Deactivated / deleted document emits full purge batch (DOC-03, DOC-04)
+    // 4) Deactivated / deleted document emits full purge batch (DOC-03, DOC-04, ULTRA-01, ULTRA-02)
     let mut doc_inactive = doc_v2.clone();
     doc_inactive["active"] = json!(false);
     let purge_from_toggle = build_document_projection_sql_batch(&doc_inactive, &[], "2026-12-07T04:05:00Z");
     let purge_direct = build_document_purge_sql_batch("udoc-runbook-01", "2026-12-07T04:05:00Z");
     assert_eq!(purge_from_toggle, purge_direct);
     assert_eq!(purge_direct.len(), 4);
-    assert!(purge_direct.iter().any(|s| s.starts_with("DELETE FROM ontology_resource")));
+    assert!(purge_direct.iter().any(|s| s.starts_with("DELETE FROM ontology_resource") && s.contains("'EvidenceArtifact'")));
+    assert!(purge_direct.iter().any(|s| s.starts_with("UPDATE ontology_topology_bitemporal") && s.contains("doc:udoc-runbook-01::%")));
 
     // 4b) Fallback chunk generation when chunks array is empty but markdown is non-empty (CRIT-A)
     let doc_md_only = json!({

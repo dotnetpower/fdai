@@ -9,8 +9,40 @@
 use super::*;
 
 pub(super) const DOC_ONTOLOGY_ID_PREFIX: &str = "doc:";
+pub(super) const DOC_ONTOLOGY_OBJECT_TYPE: &str = "EvidenceArtifact";
 const MAX_DOC_CHUNKS_PROJECTED: usize = 64;
 const MAX_DOC_LINKS_PROJECTED: usize = 48;
+const MAX_DOC_CAUSAL_EDGES_PROJECTED: usize = 32;
+
+fn sanitize_bitemporal_relation_type(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | ':' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        String::from("depends_on")
+    } else {
+        cleaned
+    }
+}
+
+fn build_doc_causal_ref(doc_node_id: &str, endpoint: &str) -> String {
+    let ep = endpoint.trim();
+    if ep.is_empty() {
+        return String::new();
+    }
+    let full = format!("{doc_node_id}::{ep}");
+    utf8_truncate(&full, 500)
+}
 
 /// Compute a deterministic, zero-dependency 384-dimensional L2-normalized pgvector literal
 /// (`'[0.0123,...]'`) from text tokens and character trigrams so `knowledge_chunk.embedding`
@@ -300,6 +332,7 @@ pub(super) async fn resolve_live_ontology_targets(
 pub fn build_document_purge_sql_batch(doc_id: &str, now_iso: &str) -> Vec<String> {
     let doc_node_id = format!("{DOC_ONTOLOGY_ID_PREFIX}{doc_id}");
     let node_lit = pg_quote_literal(&doc_node_id);
+    let edge_prefix_lit = pg_quote_literal(&format!("{doc_node_id}::%"));
     let doc_lit = pg_quote_literal(doc_id);
     let now_lit = pg_quote_literal(now_iso);
     vec![
@@ -307,9 +340,13 @@ pub fn build_document_purge_sql_batch(doc_id: &str, now_iso: &str) -> Vec<String
         format!("DELETE FROM ontology_link WHERE from_id = {node_lit} OR to_id = {node_lit}"),
         format!(
             "UPDATE ontology_topology_bitemporal SET valid_to = {now_lit}::timestamptz \
-             WHERE (source_ref = {node_lit} OR target_ref = {node_lit}) AND valid_to IS NULL"
+             WHERE (source_ref = {node_lit} OR target_ref = {node_lit} \
+                OR source_ref LIKE {edge_prefix_lit} OR target_ref LIKE {edge_prefix_lit}) \
+               AND valid_to IS NULL"
         ),
-        format!("DELETE FROM ontology_resource WHERE id = {node_lit} AND object_type = 'Resource'"),
+        format!(
+            "DELETE FROM ontology_resource WHERE id = {node_lit} AND object_type IN ('{DOC_ONTOLOGY_OBJECT_TYPE}', 'Resource')"
+        ),
     ]
 }
 
@@ -381,6 +418,7 @@ pub fn build_document_projection_sql_batch(
 
     let doc_node_id = format!("{DOC_ONTOLOGY_ID_PREFIX}{doc_id}");
     let node_lit = pg_quote_literal(&doc_node_id);
+    let edge_prefix_lit = pg_quote_literal(&format!("{doc_node_id}::%"));
     let doc_lit = pg_quote_literal(doc_id);
     let now_lit = pg_quote_literal(now_iso);
 
@@ -389,7 +427,8 @@ pub fn build_document_projection_sql_batch(
     stmts.push(format!("DELETE FROM ontology_link WHERE from_id = {node_lit}"));
     stmts.push(format!(
         "UPDATE ontology_topology_bitemporal SET valid_to = {now_lit}::timestamptz \
-         WHERE source_ref = {node_lit} AND valid_to IS NULL"
+         WHERE (source_ref = {node_lit} OR source_ref LIKE {edge_prefix_lit} OR target_ref LIKE {edge_prefix_lit}) \
+           AND valid_to IS NULL"
     ));
 
     let entity_count = distillation
@@ -426,8 +465,9 @@ pub fn build_document_projection_sql_batch(
     let env_lit = pg_quote_literal(&envelope.to_string());
     stmts.push(format!(
         "INSERT INTO ontology_resource (id, object_type, properties, revision) \
-         VALUES ({node_lit}, 'Resource', {env_lit}::jsonb, {cur_ver}) \
+         VALUES ({node_lit}, '{DOC_ONTOLOGY_OBJECT_TYPE}', {env_lit}::jsonb, {cur_ver}) \
          ON CONFLICT (id) DO UPDATE SET \
+           object_type = EXCLUDED.object_type, \
            properties = EXCLUDED.properties, \
            updated_at = NOW(), \
            revision = GREATEST(ontology_resource.revision + 1, EXCLUDED.revision)"
@@ -491,6 +531,101 @@ pub fn build_document_projection_sql_batch(
              (subscription_id, source_ref, relation_type, target_ref, weight, unless_inhibitors, graph_generation, valid_from) \
              VALUES ('governance-docs', {node_lit}, 'depends_on', {tid_lit}, 1.0, '[]'::jsonb, {cur_ver}, {now_lit}::timestamptz)"
         ));
+    }
+
+    // ULTRA-02: Project distilled document causal_edges into ontology_topology_bitemporal
+    // and materialize a structured causal summary RAG chunk for natural-language inference.
+    let causal_edges_arr = distillation
+        .get("causal_edges")
+        .or_else(|| distillation.get("edges"))
+        .and_then(Value::as_array);
+    if let Some(edges) = causal_edges_arr {
+        let mut summary_lines: Vec<String> = Vec::new();
+        for edge in edges.iter().take(MAX_DOC_CAUSAL_EDGES_PROJECTED) {
+            let from_raw = edge.get("from").and_then(Value::as_str).unwrap_or("").trim();
+            let to_raw = edge.get("to").and_then(Value::as_str).unwrap_or("").trim();
+            if from_raw.is_empty() || to_raw.is_empty() || from_raw == to_raw {
+                continue;
+            }
+            let rel_clean = sanitize_bitemporal_relation_type(
+                edge.get("relation").and_then(Value::as_str).unwrap_or("causes"),
+            );
+            let src_ref = build_doc_causal_ref(&doc_node_id, from_raw);
+            let tgt_ref = build_doc_causal_ref(&doc_node_id, to_raw);
+            if src_ref.is_empty() || tgt_ref.is_empty() {
+                continue;
+            }
+            let raw_weight = edge.get("weight").and_then(Value::as_f64).unwrap_or(0.7);
+            let weight = if raw_weight.is_finite() {
+                raw_weight.clamp(-10.0, 10.0)
+            } else {
+                0.7
+            };
+            let inhibitors: Vec<String> = edge
+                .get("unless_inhibitors")
+                .or_else(|| edge.get("inhibitors"))
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .take(8)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let inh_lit = pg_quote_literal(&json!(inhibitors).to_string());
+            let src_lit = pg_quote_literal(&src_ref);
+            let tgt_lit = pg_quote_literal(&tgt_ref);
+            let rel_lit = pg_quote_literal(&rel_clean);
+            stmts.push(format!(
+                "INSERT INTO ontology_topology_bitemporal \
+                 (subscription_id, source_ref, relation_type, target_ref, weight, unless_inhibitors, graph_generation, valid_from) \
+                 VALUES ('governance-docs', {src_lit}, {rel_lit}, {tgt_lit}, {weight:.3}, {inh_lit}::jsonb, {cur_ver}, {now_lit}::timestamptz)"
+            ));
+            if inhibitors.is_empty() {
+                summary_lines.push(format!("{from_raw} -[{rel_clean}]-> {to_raw}"));
+            } else {
+                summary_lines.push(format!(
+                    "{from_raw} -[{rel_clean}]-> {to_raw} (unless {})",
+                    inhibitors.join(", ")
+                ));
+            }
+        }
+        if !summary_lines.is_empty() {
+            let summary_text = utf8_truncate(
+                &format!(
+                    "[문서 증류 인과 온톨로지 · {title} v{cur_ver}]\n{}",
+                    summary_lines.join("\n")
+                ),
+                8_000,
+            );
+            let cid_lit = pg_quote_literal(&format!("{doc_id}:v{cur_ver}:causal"));
+            let text_lit = pg_quote_literal(&summary_text);
+            let emb_lit = pg_quote_literal(&compute_deterministic_384_embedding(&summary_text));
+            let meta = json!({
+                "title": title,
+                "filename": source_filename,
+                "collection": collection,
+                "section": "증류 인과 온톨로지",
+                "version": cur_ver,
+                "active": true,
+                "content_sha256": content_sha,
+                "doc_node_id": doc_node_id,
+                "causal_edge_count": summary_lines.len(),
+            });
+            let meta_lit = pg_quote_literal(&meta.to_string());
+            stmts.push(format!(
+                "INSERT INTO knowledge_chunk (chunk_id, doc_id, text, source_ref, embedding, metadata) \
+                 VALUES ({cid_lit}, {doc_lit}, {text_lit}, {source_ref_lit}, {emb_lit}::vector, {meta_lit}::jsonb) \
+                 ON CONFLICT (chunk_id) DO UPDATE SET \
+                   text = EXCLUDED.text, \
+                   embedding = EXCLUDED.embedding, \
+                   metadata = EXCLUDED.metadata, \
+                   created_at = NOW()"
+            ));
+        }
     }
 
     stmts
@@ -587,4 +722,80 @@ pub async fn delete_operational_document(
         "deleted_at": now_iso,
         "execution_authority": false,
     }))
+}
+
+/// ULTRA-04: Idempotently reconcile all `state_kv` operational documents into PostgreSQL
+/// ontology (`EvidenceArtifact`) and RAG (`knowledge_chunk`) projections, and purge any
+/// orphaned `doc:*` rows that no longer exist in `state_kv`.
+pub async fn reconcile_all_operational_documents_projections(db: &DbHandle) -> Value {
+    let now_iso = format_utc_now_iso();
+    if !db.is_configured() {
+        return json!({
+            "reconciled": false,
+            "reason": "db_unconfigured",
+            "reconciled_at": now_iso,
+        });
+    }
+    let docs = load_operational_documents_map(db).await;
+    let mut reconciled_active = 0_usize;
+    let mut reconciled_inactive = 0_usize;
+    let mut failed_count = 0_usize;
+    for doc in docs.values() {
+        let is_active = doc.get("active").and_then(Value::as_bool).unwrap_or(true);
+        let receipt = sync_document_projection_atomic(db, doc).await;
+        if receipt.get("projected").and_then(Value::as_bool) == Some(true) {
+            if is_active {
+                reconciled_active += 1;
+            } else {
+                reconciled_inactive += 1;
+            }
+        } else {
+            failed_count += 1;
+        }
+    }
+
+    // Purge any orphaned `doc:*` ontology nodes or `knowledge_chunk` rows absent from `state_kv`.
+    let mut orphan_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let orphan_sql = "SELECT id FROM ontology_resource WHERE id LIKE 'doc:%' \
+                      UNION \
+                      SELECT CONCAT('doc:', doc_id) FROM knowledge_chunk WHERE doc_id LIKE 'udoc-%'";
+    if let Ok(qr) = db.query_single_readonly(orphan_sql).await {
+        for row in &qr.rows {
+            let raw_id = cell_str(row, 0);
+            if let Some(doc_id) = raw_id.strip_prefix(DOC_ONTOLOGY_ID_PREFIX) {
+                if !doc_id.is_empty() && !docs.contains_key(doc_id) {
+                    orphan_ids.insert(doc_id.to_string());
+                }
+            }
+        }
+    }
+    let mut purged_orphans = 0_usize;
+    for orphan_doc_id in &orphan_ids {
+        let purge_stmts = build_document_purge_sql_batch(orphan_doc_id, &now_iso);
+        if db.execute_document_ontology_dml(&purge_stmts).await.is_ok() {
+            purged_orphans += 1;
+        } else {
+            failed_count += 1;
+        }
+    }
+    invalidate_all_document_caches().await;
+    json!({
+        "reconciled": failed_count == 0,
+        "total_docs_in_state_kv": docs.len(),
+        "reconciled_active": reconciled_active,
+        "reconciled_inactive": reconciled_inactive,
+        "purged_orphans": purged_orphans,
+        "failed_count": failed_count,
+        "caches_invalidated": true,
+        "reconciled_at": now_iso,
+    })
+}
+
+/// Spawn a one-shot startup background task that reconciles pre-existing `state_kv`
+/// operational documents and cleans any orphaned `doc:*` projections.
+pub fn spawn_document_projection_reconciler(db: DbHandle) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let _ = reconcile_all_operational_documents_projections(&db).await;
+    });
 }

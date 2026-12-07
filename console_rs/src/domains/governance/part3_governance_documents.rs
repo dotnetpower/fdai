@@ -378,6 +378,28 @@ pub(super) async fn api_governance_documents_delete(
     }
 }
 
+pub(super) async fn api_governance_documents_reconcile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let ep = "/api/v4/governance/documents/reconcile";
+    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
+        return resp;
+    }
+    let val = gov_repo::reconcile_all_operational_documents_projections(&state.db).await;
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "source": "postgres-direct",
+            "domain": "governance",
+            "endpoint": ep,
+            "measurement_state": "measured",
+            "execution_authority": false,
+            "data": val
+        }),
+    )
+}
+
 pub(super) async fn api_governance_documents_distill(
     State(state): State<AppState>,
     headers: HeaderMap,

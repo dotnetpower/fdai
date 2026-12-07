@@ -436,7 +436,7 @@ pub async fn query_chat_evidence_with_form(
                          (SELECT count(*) FROM conversation_outbound_delivery), \
                          (SELECT count(*) FROM llm_invocation), \
                          (SELECT count(*) FROM knowledge_chunk WHERE COALESCE((metadata->>'active')::boolean, true) = true), \
-                         (SELECT count(*) FROM document_version WHERE active = true), \
+                         ((SELECT count(*) FROM document_version WHERE active = true) + (SELECT count(*) FROM ontology_resource WHERE object_type = 'EvidenceArtifact' AND id LIKE 'doc:%')), \
                          (SELECT count(*) FROM catalog_search_generation_document), \
                          (SELECT count(*) FROM ontology_resource WHERE object_type = 'FrameworkControl'), \
                          (SELECT count(*) FROM ontology_link), \
@@ -494,8 +494,14 @@ pub async fn query_chat_evidence_with_form(
                          WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id ASC \
                      LIMIT 80";
     let rag_terms = extract_bilingual_rag_terms(prompt);
-    let (kc_where, dv_where, cd_where) = if rag_terms.is_empty() {
-        (String::from("WHERE COALESCE((metadata->>'active')::boolean, true) = true"), String::from("WHERE active = true"), String::new())
+    let prompt_emb_lit = pg_quote_literal(&crate::repos::governance::compute_deterministic_384_embedding(prompt));
+    let (kc_where, kc_hybrid_order, dv_where, cd_where) = if rag_terms.is_empty() {
+        (
+            String::from("WHERE COALESCE((metadata->>'active')::boolean, true) = true"),
+            format!("ORDER BY embedding <=> {prompt_emb_lit}::vector ASC, created_at DESC"),
+            String::from("WHERE active = true"),
+            String::new(),
+        )
     } else {
         let kc_or: Vec<String> = rag_terms
             .iter()
@@ -521,31 +527,37 @@ pub async fn query_chat_evidence_with_form(
                 format!("(text ILIKE {pat} ESCAPE '\\\\' OR rule_id ILIKE {pat} ESCAPE '\\\\')")
             })
             .collect();
+        let kc_or_expr = kc_or.join(" OR ");
         (
-            format!("WHERE COALESCE((metadata->>'active')::boolean, true) = true AND ({})", kc_or.join(" OR ")),
+            String::from("WHERE COALESCE((metadata->>'active')::boolean, true) = true"),
+            format!("ORDER BY CASE WHEN ({kc_or_expr}) THEN 0 ELSE 1 END, embedding <=> {prompt_emb_lit}::vector ASC, created_at DESC"),
             format!("WHERE active = true AND ({})", dv_or.join(" OR ")),
             format!("WHERE {}", cd_or.join(" OR ")),
         )
     };
-    let rag_unified_sql = format!(
-        "SELECT 'knowledge_chunk' AS src, COALESCE(NULLIF(trim(doc_id), ''), chunk_id) AS doc_id, \
-         COALESCE(NULLIF(trim(metadata->>'title'), ''), NULLIF(trim(metadata->>'filename'), ''), NULLIF(trim(source_ref), ''), doc_id) AS title, \
-         COALESCE(NULLIF(trim(metadata->>'section'), ''), NULLIF(trim(metadata->>'heading'), ''), '') AS sec, \
-         left(COALESCE(text, ''), 1200) AS body, \
-         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts \
-         FROM (SELECT * FROM knowledge_chunk {kc_where} ORDER BY created_at DESC LIMIT 60) kc \
-         UNION ALL \
-         SELECT 'document_version' AS src, document_id::text AS doc_id, \
-         COALESCE(NULLIF(trim(payload->>'title'), ''), NULLIF(trim(payload->>'filename'), ''), NULLIF(trim(payload->>'name'), ''), document_id::text) AS title, \
-         COALESCE(NULLIF(trim(payload->>'category'), ''), state) AS sec, \
-         left(COALESCE(NULLIF(trim(payload->>'content'), ''), NULLIF(trim(payload->>'text'), ''), NULLIF(trim(payload->>'summary'), ''), payload::text), 1200) AS body, \
-         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts \
-         FROM (SELECT * FROM document_version {dv_where} ORDER BY updated_at DESC LIMIT 30) dv \
-         UNION ALL \
-         SELECT 'catalog_document' AS src, rule_id AS doc_id, '' AS title, COALESCE(document_kind, 'rule') AS sec, \
-         left(COALESCE(text, ''), 900) AS body, '' AS ts \
-         FROM (SELECT * FROM catalog_search_generation_document {cd_where} ORDER BY ordinal ASC LIMIT 60) cd"
-    );
+    let build_rag_unified_sql = |kc_order_clause: &str| {
+        format!(
+            "SELECT 'knowledge_chunk' AS src, COALESCE(NULLIF(trim(doc_id), ''), chunk_id) AS doc_id, \
+             COALESCE(NULLIF(trim(metadata->>'title'), ''), NULLIF(trim(metadata->>'filename'), ''), NULLIF(trim(source_ref), ''), doc_id) AS title, \
+             COALESCE(NULLIF(trim(metadata->>'section'), ''), NULLIF(trim(metadata->>'heading'), ''), '') AS sec, \
+             left(COALESCE(text, ''), 1200) AS body, \
+             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts \
+             FROM (SELECT * FROM knowledge_chunk {kc_where} {kc_order_clause} LIMIT 60) kc \
+             UNION ALL \
+             SELECT 'document_version' AS src, document_id::text AS doc_id, \
+             COALESCE(NULLIF(trim(payload->>'title'), ''), NULLIF(trim(payload->>'filename'), ''), NULLIF(trim(payload->>'name'), ''), document_id::text) AS title, \
+             COALESCE(NULLIF(trim(payload->>'category'), ''), state) AS sec, \
+             left(COALESCE(NULLIF(trim(payload->>'content'), ''), NULLIF(trim(payload->>'text'), ''), NULLIF(trim(payload->>'summary'), ''), payload::text), 1200) AS body, \
+             to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts \
+             FROM (SELECT * FROM document_version {dv_where} ORDER BY updated_at DESC LIMIT 30) dv \
+             UNION ALL \
+             SELECT 'catalog_document' AS src, rule_id AS doc_id, '' AS title, COALESCE(document_kind, 'rule') AS sec, \
+             left(COALESCE(text, ''), 900) AS body, '' AS ts \
+             FROM (SELECT * FROM catalog_search_generation_document {cd_where} ORDER BY ordinal ASC LIMIT 60) cd"
+        )
+    };
+    let rag_unified_sql = build_rag_unified_sql(&kc_hybrid_order);
+    let rag_unified_fallback_sql = build_rag_unified_sql("ORDER BY created_at DESC");
 
     let (match_q, counts_q, inc_q) = tokio::join!(
         db.query_single_readonly(&match_res_sql),
@@ -627,10 +639,11 @@ pub async fn query_chat_evidence_with_form(
                           count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.from_id) \
                                               OR NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.to_id)) \
                           FROM ontology_link";
+    let was_cache_hit = cached_hit.is_some();
     let snapshot = if let Some(hit) = cached_hit {
         hit
     } else {
-        let (rg_q, type_loc_q, state_wl_q, rules_q, rag_unified_q, links_cnt_q) = tokio::join!(
+        let (rg_q, type_loc_q, state_wl_q, rules_q, rag_unified_q_raw, links_cnt_q) = tokio::join!(
             db.query_single_readonly(rg_inventory_sql),
             db.query_single_readonly(type_loc_sql),
             db.query_single_readonly(state_and_workloads_sql),
@@ -638,6 +651,10 @@ pub async fn query_chat_evidence_with_form(
             db.query_single_readonly(&rag_unified_sql),
             db.query_single_readonly(links_meta_sql),
         );
+        let rag_unified_q = match rag_unified_q_raw {
+            Ok(qr) => Ok(qr),
+            Err(_) => db.query_single_readonly(&rag_unified_fallback_sql).await,
+        };
         let lmr = links_cnt_q
             .ok()
             .and_then(|r| r.rows.into_iter().next())
@@ -850,7 +867,33 @@ pub async fn query_chat_evidence_with_form(
     let key_workload_states = snapshot.key_workload_states;
     let security_posture = snapshot.security_posture;
     let observed_rules = snapshot.observed_rules;
-    let rag_raw_rows = snapshot.rag_raw_rows;
+    let rag_raw_rows = if was_cache_hit && !rag_terms.is_empty() {
+        let fresh_rag = match db.query_single_readonly(&rag_unified_sql).await {
+            Ok(qr) => Ok(qr),
+            Err(_) => db.query_single_readonly(&rag_unified_fallback_sql).await,
+        };
+        fresh_rag
+            .ok()
+            .map(|u_res| {
+                u_res
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        (
+                            cell_str(row, 0),
+                            cell_str(row, 1),
+                            cell_str(row, 2),
+                            cell_str(row, 3),
+                            cell_str(row, 4),
+                            cell_str(row, 5),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or(snapshot.rag_raw_rows)
+    } else {
+        snapshot.rag_raw_rows
+    };
 
     let resource_groups_total = cell_i64(cr, 7)
         .unwrap_or(0)
