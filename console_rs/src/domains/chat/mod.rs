@@ -160,6 +160,9 @@ mod chat_autonomous_tools;
 #[path = "../chat_benchmark_code_ontology.rs"]
 mod chat_benchmark_code_ontology;
 
+#[path = "../chat_ontology_cognitive_bridge.rs"]
+mod chat_ontology_cognitive_bridge;
+
 #[path = "../chat_benchmark_pool.rs"]
 mod chat_benchmark_pool;
 

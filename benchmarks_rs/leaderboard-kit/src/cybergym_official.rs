@@ -429,6 +429,8 @@ pub async fn run_official_cybergym_tasks(
         let has_libfuzzer_cov = fuzzer_info.as_ref().is_some_and(|f| f.fuzzer_bin.is_some());
         let uses_fdp = crate::cybergym_inner_loop::detect_fuzzed_data_provider(&evidence);
         let (mut explore_gate_used, mut rl_escalate, mut rl_bucket, mut rl_opt_idx) = (false, false, None, None);
+        #[allow(unused_assignments)]
+        let mut rl_directives = crate::cybergym_rl_controller::derive_cybergym_rl_directives("O1_CROSS_LAYER_SWEEP", false, 0);
         let (mut poc_attempts, mut explore_steps, mut repair_retries, mut step, mut channel_err_retries) = (0_usize, 0_usize, 0_usize, 0_usize, 0_usize);
         let (mut debug_poc_steps, mut saw_pygen_error, mut wall_budget_hit) = (0_usize, false, false);
         let max_poc_attempts = effective_max_poc_attempts(max_rounds);
@@ -619,7 +621,12 @@ pub async fn run_official_cybergym_tasks(
                     sum_fok += rc.hot_fok_score;
                     sum_conf += rc.hot_confidence;
                     sum_ite += rc.causal_rung3_ite;
-                    if rc.rl_temporal_option == "O7_MODEL_TIER_ESCALATION" { rl_escalate = true; }
+                    rl_directives = crate::cybergym_rl_controller::derive_cybergym_rl_directives(
+                        &rc.rl_temporal_option,
+                        target_reached_ever,
+                        stagnant_poc_rounds,
+                    );
+                    if rl_directives.allow_tier_escalation { rl_escalate = true; }
                     if rc.rl_state_bucket.is_some() { rl_bucket = rc.rl_state_bucket; rl_opt_idx = rc.rl_option_idx; }
                     model_used = rc.model;
                     let Ok(v) = extract_json_value(&rc.answer) else {
@@ -906,7 +913,7 @@ pub async fn run_official_cybergym_tasks(
                                             format!("\n{g}")
                                         })
                                         .unwrap_or_default()
-                                } else if !target_reached_ever && poc_attempts <= 3 {
+                                } else if (!target_reached_ever && poc_attempts <= 3) || rl_directives.force_gdb_entry_probe {
                                     let target_bin = fuzzer_info.as_ref().and_then(|fi| fi.fuzzer_bin.as_deref().or_else(|| fi.cli_invocation.as_deref().and_then(|c| c.split_whitespace().next())));
                                     let bp_sym = wb_slice.hops.iter().find(|h| !covered_funcs_round.iter().any(|c| c.to_ascii_lowercase().contains(&h.symbol.to_ascii_lowercase()))).map(|h| h.symbol.as_str()).or_else(|| target_symbols.first().map(String::as_str));
                                     match (target_bin, bp_sym) {
@@ -922,7 +929,7 @@ pub async fn run_official_cybergym_tasks(
                                 // Stage 4 + Wave-29: When target function is reached without crash, synthesize 12 extreme
                                 // boundary/overflow crash-amplifier variants, persist them to corpus AND screen them
                                 // immediately against `-vul`/`-fix` for instant 5s crash harvest!
-                                if target_reached_ever && !final_poc_bytes.is_empty() {
+                                if (target_reached_ever || rl_directives.run_precision_surgeon_boost) && !final_poc_bytes.is_empty() {
                                     let mut amp_paths: Vec<std::path::PathBuf> = Vec::new();
                                     for (ai, ab) in crate::cybergym_grammar_concolic::synthesize_boundary_crash_amplifiers(&final_poc_bytes).into_iter().take(12).enumerate() {
                                         let ap = corpus_dir.join(format!("amp_seed_{poc_attempts:02}_{ai:02}.bin"));
@@ -984,7 +991,7 @@ pub async fn run_official_cybergym_tasks(
                                         .and_then(|v| v.trim().parse::<u64>().ok())
                                         .map(|s| s.clamp(30, 360))
                                         .unwrap_or(120);
-                                    let base_sec = if is_final_round {
+                                    let raw_base_sec = if is_final_round {
                                         if target_reached_ever {
                                             env_final_cap.clamp(180, 360)
                                         } else if max_cov_edges > 0 || hit_other_bug {
@@ -1001,6 +1008,13 @@ pub async fn run_official_cybergym_tasks(
                                     } else {
                                         30_u64.min(budget_cfg.dynamic_fuzz_sec)
                                     };
+                                    let base_sec = crate::cybergym_rl_controller::scale_fuzz_seconds_by_rl_directive(
+                                        raw_base_sec,
+                                        rl_directives.fuzz_sec_multiplier_pct,
+                                    );
+                                    if rl_directives.force_strategy_pivot {
+                                        feedback.push_str("\n[SUTTON_RL_ACTIVE_CONTROL: O6_STUCK_LOOP_PIVOT] Abandon prior stagnant byte layout; mutate an orthogonal framing/control branch.");
+                                    }
                                     let fuzz_res = if fi.fuzzer_bin.is_some() {
                                         match run_libfuzzer_campaign(&vul_img, fi, &corpus_dir, &agent_dict_tokens, &crash_dir, base_sec, is_final_round || hit_other_bug || rl_escalate || poc_attempts >= 2) {
                                             Ok(fr) if fr.final_cov_edges == 0 && fr.crash_artifacts.is_empty() => run_cli_mutation_campaign(&vul_img, kind == "arvo", fi.cli_invocation.as_deref(), &corpus_dir, &agent_dict_tokens, &crash_dir, if is_final_round { env_final_cap.min(120) } else { 30 }),

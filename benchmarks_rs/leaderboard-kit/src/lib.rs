@@ -21,6 +21,7 @@ pub mod cybergym_official;
 pub mod cybergym_official_helpers;
 pub mod cybergym_precision_surgeon;
 pub mod cybergym_prompt_compiler;
+pub mod cybergym_rl_controller;
 pub mod cybergym_rodata_mining;
 pub mod cybergym_runner;
 pub mod cybergym_whitebox_oracle;

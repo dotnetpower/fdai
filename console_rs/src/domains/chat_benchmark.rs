@@ -250,6 +250,36 @@ fn continual_rl_engine(workspace_root: Option<&std::path::Path>) -> &'static Mut
     })
 }
 
+/// Read-only shared Sutton Continual RL option selector for Product Chat advisory (`self_reward=0.0`).
+pub(super) fn select_shared_continual_rl_option(
+    workspace_root: Option<&std::path::Path>,
+    features: &AgnosticStateFeatures,
+    exploration_temperature: f64,
+) -> (fdai_domain_core::continual_rl_core::OptionSelectionDecision, String) {
+    continual_rl_engine(workspace_root)
+        .lock()
+        .map(|eng| {
+            let dec = eng.select_option(features, exploration_temperature);
+            let seq = eng
+                .distilled_sequences
+                .get(&features.state_bucket)
+                .map(|s| {
+                    s.iter()
+                        .filter_map(|&idx| CognitiveOption::from_index(idx).map(CognitiveOption::code))
+                        .collect::<Vec<_>>()
+                        .join(" -> ")
+                })
+                .unwrap_or_default();
+            (dec, seq)
+        })
+        .unwrap_or_else(|_| {
+            (
+                ContinualRlPolicyEngine::new().select_option(features, exploration_temperature),
+                String::new(),
+            )
+        })
+}
+
 fn t1_case_memory_file_path(workspace_root: Option<&std::path::Path>) -> PathBuf {
     BENCHMARK_T1_STATE_PATH
         .get_or_init(|| {

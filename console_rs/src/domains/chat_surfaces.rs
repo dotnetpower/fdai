@@ -480,6 +480,14 @@ pub(super) async fn build_constitutional_control_plane_bundle(
         hot_pre.recommended_sweeps,
     );
 
+    let preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+        None,
+        req,
+        ev,
+        tools,
+        &multihop_graph,
+    );
+
     json!({
         "constitution_version": "fdai-constitutional-command-deck-v1",
         "execution_authority": false,
@@ -487,13 +495,16 @@ pub(super) async fn build_constitutional_control_plane_bundle(
         "multihop_graph": multihop_graph,
         "bitemporal_diff": bitemporal_diff,
         "causal_twin": causal_twin.to_json(),
+        "ontology_causal_graph": preflight_cog.ontology_causal.to_json(),
         "epistemic_ledger": epistemic_ledger.to_json(),
         "hot_monitor": {
+            "preflight": preflight_cog.preflight_hot_json,
             "binding": hot_binding,
             "deliberation": delib_hot,
             "execution_authority": false,
             "phenomenal_consciousness_proven": false,
         },
+        "sutton_rl_advisory": preflight_cog.sutton_rl_json,
         "accounting": accounting.to_json(),
         "pantheon_deliberation": pantheon_deliberation.to_json(),
         "action_proposal": action_proposal.to_json(),

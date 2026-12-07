@@ -726,6 +726,7 @@ impl PantheonDeliberationState {
             // Execute winner's read-only DB research tool BEFORE speaking!
             // Plus Pre-Turn HOT (FoK/ToT) 2nd Sweep: auto-run Causal Ontology or Governance Doc RAG!
             let mut research_list: Vec<ResearchToolResult> = Vec::new();
+            let mut turn_sutton_rl_advisory: Option<Value> = None;
             if research_calls_used < MAX_RESEARCH_TOOL_CALLS_PER_SESSION {
                 let r_tool = if is_allowed_research_tool(&winner.research_tool) {
                     winner.research_tool.clone()
@@ -759,13 +760,29 @@ impl PantheonDeliberationState {
                     if is_critique_turn || paradigm_shift_directive { 3 } else { 2 },
                 );
                 let pre_turn_hot_sweeps = pre_hot.recommended_sweeps;
+                let sutton_rl_adv = select_deliberation_sutton_rl_advisory(
+                    first_rows,
+                    hot_brier_ema,
+                    pre_hot.fok_score,
+                    is_critique_turn,
+                    r_tool == "query_causal_impact_do"
+                        || r_tool == "query_counterfactual_blast_radius"
+                        || r_tool == "query_governance_doc_rag",
+                );
+                turn_sutton_rl_advisory = Some(sutton_rl_adv.to_json());
                 if pre_turn_hot_sweeps >= 2 && research_calls_used < MAX_RESEARCH_TOOL_CALLS_PER_SESSION && cadence != "calibration" {
-                    let second_tool = match (winner_agent.as_str(), dynamic_turns_completed) {
-                        ("Vidar", _) => "query_counterfactual_blast_radius",
-                        ("Mimir" | "Forseti" | "Var" | "Norns", 0 | 2) => "query_governance_doc_rag",
-                        ("Muninn" | "Heimdall" | "Freyr", _) => "query_causal_impact_do",
-                        _ if is_critique_turn => "query_counterfactual_blast_radius",
-                        _ => "query_governance_doc_rag",
+                    let second_tool = if is_allowed_research_tool(&sutton_rl_adv.recommended_second_tool)
+                        && sutton_rl_adv.recommended_second_tool != r_tool
+                    {
+                        sutton_rl_adv.recommended_second_tool.as_str()
+                    } else {
+                        match (winner_agent.as_str(), dynamic_turns_completed) {
+                            ("Vidar", _) => "query_counterfactual_blast_radius",
+                            ("Mimir" | "Forseti" | "Var" | "Norns", 0 | 2) => "query_governance_doc_rag",
+                            ("Muninn" | "Heimdall" | "Freyr", _) => "query_causal_impact_do",
+                            _ if is_critique_turn => "query_counterfactual_blast_radius",
+                            _ => "query_governance_doc_rag",
+                        }
                     };
                     if second_tool != r_tool {
                         let first_rule_hint = signals
@@ -811,6 +828,9 @@ impl PantheonDeliberationState {
                 obj.insert(String::from("winning_bid_reason_ko"), json!(winner.reason_ko));
                 obj.insert(String::from("winning_bid_reason_en"), json!(winner.reason_en));
                 obj.insert(String::from("research_trace"), json!(research_list));
+                if let Some(rl_adv_json) = turn_sutton_rl_advisory.take() {
+                    obj.insert(String::from("sutton_rl_advisory"), rl_adv_json);
+                }
             }
 
             let out = generate_agent_turn(

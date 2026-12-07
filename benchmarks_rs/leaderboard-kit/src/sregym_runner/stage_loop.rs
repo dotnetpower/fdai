@@ -425,14 +425,24 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                     .pointer("/causal_reasoning/option_idx")
                     .and_then(serde_json::Value::as_u64),
             ) {
+                let opt_str = ch_resp
+                    .pointer("/causal_reasoning/temporal_option")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let sregym_rl_dir = crate::cybergym_rl_controller::derive_sregym_rl_step_directive(
+                    opt_str,
+                    usize::from(stage_rl_steps.len() >= 2),
+                );
+                if sregym_rl_dir.should_pivot_strategy || sregym_rl_dir.should_rerun_topology_rca || sregym_rl_dir.should_verify_effect {
+                    evidence.push(format!("[step {step} sutton_rl_ctrl] {}", sregym_rl_dir.guidance_line));
+                }
                 stage_rl_steps.push(serde_json::json!({
                     "step": step,
                     "state_bucket": sb,
                     "option_idx": oi,
-                    "temporal_option": ch_resp
-                        .pointer("/causal_reasoning/temporal_option")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or(""),
+                    "temporal_option": opt_str,
+                    "should_rerun_topology_rca": sregym_rl_dir.should_rerun_topology_rca,
+                    "should_pivot_strategy": sregym_rl_dir.should_pivot_strategy,
                     "model_tier": ch_resp
                         .get("model_tier")
                         .and_then(serde_json::Value::as_str)
@@ -1167,7 +1177,14 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                     &topo_downstream_mediators,
                     None,
                 );
-                let extracted_deltas = crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(&primary_audit_text);
+                let live_snap = crate::sregym_diff_remediator::collect_live_multilayer_cluster_snapshot(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                );
+                let mut extracted_deltas = crate::sregym_diff_remediator::compute_multilayer_state_diff(&live_snap);
+                extracted_deltas.extend(crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(&primary_audit_text));
+                extracted_deltas.sort_by_key(|a| std::cmp::Reverse(a.severity_rank));
+                extracted_deltas.truncate(6);
                 let diff_aligned = crate::sregym_diff_remediator::align_diagnosis_with_verified_diff(
                     top_root,
                     &app.namespace,
@@ -1195,6 +1212,31 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             prior_diagnosis = submitted_text;
             receipt.diagnosis_submitted = true;
         } else if stage == "mitigation" {
+            if let Some(ref top_root) = topo_top_root {
+                let live_after = crate::sregym_diff_remediator::collect_live_multilayer_cluster_snapshot(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                );
+                let after_deltas = crate::sregym_diff_remediator::compute_multilayer_state_diff(&live_after);
+                let after_slo = if after_deltas.is_empty() { 1.0 } else { (1.0 - (after_deltas.len() as f64 * 0.15)).max(0.0) };
+                let before_slo = if primary_audit_text.contains("ANOMALY [") { 0.4 } else { 0.8 };
+                let target_name = top_root.rsplit('/').next().unwrap_or(top_root.as_str());
+                let rb_cmd = format!("kubectl rollout undo deployment/{target_name} -n {}", app.namespace);
+                let (_verdict, should_rb) = crate::sregym_diff_remediator::evaluate_post_mitigation_rollback_decision(
+                    &app.namespace,
+                    before_slo,
+                    after_slo,
+                    &rb_cmd,
+                );
+                if should_rb && crate::sregym_t0_planner::is_safe_k8s_identifier(target_name) {
+                    let mut c = std::process::Command::new("timeout");
+                    c.args(["-s", "SIGKILL", "15", "kubectl"]);
+                    if let Some(kc) = cfg.kubeconfig.as_deref() {
+                        c.arg("--kubeconfig").arg(kc);
+                    }
+                    let _ = c.args(["rollout", "undo", &format!("deployment/{target_name}"), "-n", &app.namespace]).output();
+                }
+            }
             prior_mitigation = submitted_text;
             receipt.mitigation_submitted = true;
         }
