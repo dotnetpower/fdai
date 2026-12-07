@@ -492,7 +492,8 @@ pub fn parse_azure_monitor_metrics_values(payload: &Value) -> Vec<(String, Vec<f
                             .get("total")
                             .and_then(Value::as_f64)
                             .or_else(|| pt.get("count").and_then(Value::as_f64))
-                            .or_else(|| pt.get("average").and_then(Value::as_f64));
+                            .or_else(|| pt.get("average").and_then(Value::as_f64))
+                            .or_else(|| pt.get("maximum").and_then(Value::as_f64));
                         if let Some(v) = sample.filter(|v| v.is_finite() && *v >= 0.0) {
                             series.push(v);
                         }

@@ -52,6 +52,8 @@ pub(super) struct CollectArgPoolHttpRequest {
     pub(super) allowed_regions: Vec<String>,
     #[serde(default)]
     pub(super) activity_log_events: Vec<Value>,
+    #[serde(default)]
+    pub(super) existing_gpu_resource_ids: Vec<String>,
 }
 
 pub(super) async fn handle_uami_pool_status(
@@ -179,6 +181,18 @@ pub(super) async fn handle_collect_arg_uami_pool(
                 resource_type: String::from("microsoft.cognitiveservices/accounts"),
                 actor_id: String::from(actor_hint),
                 priority_score: 96,
+            });
+        }
+    }
+    for rid in req.existing_gpu_resource_ids.iter().take(10) {
+        if seen_target_ids.insert(rid.to_ascii_lowercase()) {
+            let inferred = crate::subscription_shield_collector::infer_resource_type_from_arm_id(rid)
+                .unwrap_or_else(|| String::from("microsoft.compute/virtualmachines"));
+            fanout_targets.push(crate::subscription_shield_collector::MonitorFanoutTarget {
+                resource_id: rid.clone(),
+                resource_type: inferred,
+                actor_id: String::from("existing-gpu-periodic-monitor"),
+                priority_score: 94,
             });
         }
     }

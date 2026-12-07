@@ -157,6 +157,7 @@ pub enum ActivitySignalKind {
     QuotaIncreaseRequested,
     GuardrailOrResourceDeleted,
     AutonomousAgentRecursionBurst,
+    OffHoursMassProvisioningBurst,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +204,54 @@ pub struct ActiveIncidentAlertState {
     pub coalesced_count: u32,
 }
 
+/// Optional local off-hours profile (e.g. local 00:00..06:00) used to tighten provisioning
+/// velocity bounds during unattended overnight hours without hardcoding any tenant timezone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OffHoursWindowPolicy {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Offset from UTC in minutes (e.g., `+540` for UTC+9, `-300` for UTC-5).
+    #[serde(default)]
+    pub utc_offset_minutes: i16,
+    /// Inclusive local start hour (`0..=23`, default `0`).
+    #[serde(default)]
+    pub start_hour: u8,
+    /// Exclusive local end hour (`0..=23`, default `6`).
+    #[serde(default = "default_off_hours_end_hour")]
+    pub end_hour: u8,
+}
+
+const fn default_off_hours_end_hour() -> u8 {
+    6
+}
+
+impl Default for OffHoursWindowPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            utc_offset_minutes: 0,
+            start_hour: 0,
+            end_hour: default_off_hours_end_hour(),
+        }
+    }
+}
+
+/// Subscription-wide 1-hour rolling provisioning velocity summary populated by the gateway ledger
+/// to catch multi-wave, slow-drip, and multi-actor account-sprawl / quota-splitting bursts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RollingProvisioningVelocity {
+    #[serde(default)]
+    pub ai_account_creates_1h: usize,
+    #[serde(default)]
+    pub ai_deployment_creates_1h: usize,
+    #[serde(default)]
+    pub distinct_ai_accounts_1h: usize,
+    #[serde(default)]
+    pub aggregate_ai_capacity_1h: u64,
+    #[serde(default)]
+    pub off_hours_creates_1h: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubscriptionSecuritySnapshot {
     pub schema_version: String,
@@ -227,6 +276,10 @@ pub struct SubscriptionSecuritySnapshot {
     pub active_incident_coalesce_seconds: u64,
     #[serde(default)]
     pub active_incident_states: BTreeMap<String, ActiveIncidentAlertState>,
+    #[serde(default)]
+    pub off_hours_policy: OffHoursWindowPolicy,
+    #[serde(default)]
+    pub rolling_provisioning_velocity: RollingProvisioningVelocity,
 }
 
 impl SubscriptionSecuritySnapshot {
@@ -250,6 +303,8 @@ impl SubscriptionSecuritySnapshot {
             hourly_cost_velocity_limit_cents: DEFAULT_HOURLY_COST_VELOCITY_LIMIT_CENTS,
             active_incident_coalesce_seconds: 0,
             active_incident_states: BTreeMap::new(),
+            off_hours_policy: OffHoursWindowPolicy::default(),
+            rolling_provisioning_velocity: RollingProvisioningVelocity::default(),
         }
     }
 }

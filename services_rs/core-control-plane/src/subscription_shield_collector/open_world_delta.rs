@@ -80,14 +80,25 @@ pub fn estimate_hourly_cost_cents(
         // AOAI PTU: ~$2/hr per PTU -> 200 cents/PTU/hr
         return 200_u64.saturating_mul(eff_cap);
     }
-    if sku.contains("h100") || sku.contains("nd96") {
+    if rtype == "microsoft.cognitiveservices/accounts/deployments" && capacity >= 1_000 {
+        // High-capacity GlobalStandard/Standard TPM deployments (e.g. >= 5,000 capacity = >= 5M TPM)
+        // carry severe hourly peak-spend exposure when abused for quota-splitting / LLMjacking.
+        return 8_u64.saturating_mul(capacity);
+    }
+    if sku.contains("gb200") || sku.contains("b200") {
+        return 160_000_u64.saturating_mul(eff_cap);
+    }
+    if sku.contains("h200") || sku.contains("h100") || sku.contains("mi300") || sku.contains("nd96") {
         return 98_000_u64.saturating_mul(eff_cap);
+    }
+    if sku.contains("consumption-gpu") || sku.contains("dedicated-gpu") {
+        return 45_000_u64.saturating_mul(eff_cap);
     }
     if sku.contains("a100") || sku.contains("standard_nd") || sku.contains("standard_nc") {
         return 32_000_u64.saturating_mul(eff_cap);
     }
     if sku.contains("standard_nv") {
-        return 12_000_u64.saturating_mul(eff_cap);
+        return 15_000_u64.saturating_mul(eff_cap);
     }
     if rtype.contains("managedclusters/agentpools") || rtype.contains("virtualmachinescalesets") {
         if capacity >= 20 {
@@ -125,6 +136,37 @@ fn extract_str_from_changes(changes: Option<&Value>, keys: &[&str]) -> String {
     String::new()
 }
 
+/// Extracts the parent CognitiveServices account name from either an account or deployment ARM ID.
+fn extract_ai_parent_account_name(resource_id: &str) -> Option<String> {
+    let parts: Vec<&str> = resource_id.split('/').collect();
+    for i in 0..parts.len().saturating_sub(2) {
+        if parts[i].eq_ignore_ascii_case("microsoft.cognitiveservices")
+            && parts[i + 1].eq_ignore_ascii_case("accounts")
+        {
+            let acct = parts[i + 2].trim();
+            if !acct.is_empty() {
+                return Some(acct.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
+
+/// Generic entropy heuristic detecting script-generated random alphanumeric/hex segments
+/// (e.g., hyphen-separated >= 6-char mixed alpha+digit tokens) without hardcoding any prefixes.
+fn has_automated_random_segment(name: &str) -> bool {
+    name.split('-').any(|seg| {
+        let s = seg.trim();
+        if s.len() < 6 {
+            return false;
+        }
+        let has_alpha = s.bytes().any(|b| b.is_ascii_alphabetic());
+        let has_digit = s.bytes().any(|b| b.is_ascii_digit());
+        let all_alnum = s.bytes().all(|b| b.is_ascii_alphanumeric());
+        all_alnum && has_alpha && has_digit
+    })
+}
+
 fn extract_u64_from_changes(changes: Option<&Value>, keys: &[&str]) -> u64 {
     let Some(obj) = changes.and_then(Value::as_object) else {
         return 0;
@@ -149,8 +191,57 @@ fn extract_u64_from_changes(changes: Option<&Value>, keys: &[&str]) -> u64 {
     0
 }
 
+/// Identifies GPU VM SKUs, serverless/dedicated GPU pools, and ML/Batch GPU computes across Azure.
+#[must_use]
+pub fn is_gpu_sku_or_pool(resource_type: &str, sku_name: &str, changes_text: &str) -> bool {
+    let rtype = resource_type.trim().to_ascii_lowercase();
+    let sku = sku_name.trim().to_ascii_lowercase();
+    let has_gpu_token = |s: &str| {
+        s.contains("standard_nc")
+            || s.contains("standard_nd")
+            || s.contains("standard_nv")
+            || s.contains("gb200")
+            || s.contains("b200")
+            || s.contains("h200")
+            || s.contains("h100")
+            || s.contains("a100")
+            || s.contains("mi300")
+            || s.contains("consumption-gpu")
+            || s.contains("dedicated-gpu")
+    };
+    if has_gpu_token(&sku) || has_gpu_token(changes_text) {
+        return true;
+    }
+    rtype.contains("machinelearningservices/workspaces/computes")
+}
+
+/// Infers lowercase ARM resource type (`microsoft.<provider>/<type>`) from a canonical ARM resource ID.
+#[must_use]
+pub fn infer_resource_type_from_arm_id(resource_id: &str) -> Option<String> {
+    let parts: Vec<&str> = resource_id.trim().split('/').collect();
+    let idx = parts.iter().position(|p| p.eq_ignore_ascii_case("providers"))?;
+    let provider = parts.get(idx + 1)?.trim();
+    let kind1 = parts.get(idx + 2)?.trim();
+    if provider.is_empty() || kind1.is_empty() {
+        return None;
+    }
+    if let Some(sub_kind) = parts.get(idx + 4).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        return Some(format!(
+            "{}/{}/{}",
+            provider.to_ascii_lowercase(),
+            kind1.to_ascii_lowercase(),
+            sub_kind.to_ascii_lowercase()
+        ));
+    }
+    Some(format!(
+        "{}/{}",
+        provider.to_ascii_lowercase(),
+        kind1.to_ascii_lowercase()
+    ))
+}
+
 /// Maps any Azure resource type to its read-only Azure Monitor Metrics specification
-/// (`(metricnames, aggregation)`) for Tier-2 Data-Plane consumption surge probing.
+/// (`(url_encoded_metricnames, aggregation)`) for Tier-2 Data-Plane consumption surge probing.
 #[must_use]
 pub fn metrics_spec_for_resource_type(resource_type: &str) -> Option<(&'static str, &'static str)> {
     let low = resource_type.trim().to_ascii_lowercase();
@@ -162,11 +253,17 @@ pub fn metrics_spec_for_resource_type(resource_type: &str) -> Option<(&'static s
     } else if low == "microsoft.compute/virtualmachines"
         || low == "microsoft.compute/virtualmachinescalesets"
     {
-        Some(("Percentage CPU,Network Out Total", "Average"))
+        Some(("Percentage%20CPU,Network%20Out%20Total", "Average"))
     } else if low == "microsoft.containerservice/managedclusters"
         || low == "microsoft.containerservice/managedclusters/agentpools"
     {
         Some(("node_cpu_usage_percentage,kube_node_status_allocatable_cpu_cores", "Average"))
+    } else if low == "microsoft.machinelearningservices/workspaces/computes"
+        || low == "microsoft.batch/batchaccounts/pools"
+    {
+        Some(("GpuUtilization,CpuUtilization", "Average"))
+    } else if low == "microsoft.app/containerapps" {
+        Some(("UsageNanoCores,WorkingSetBytes,Requests", "Average"))
     } else if low == "microsoft.documentdb/databaseaccounts" {
         Some(("NormalizedRUConsumption,TotalRequestUnits", "Maximum"))
     } else if low == "microsoft.operationalinsights/workspaces" {
@@ -179,6 +276,28 @@ pub fn metrics_spec_for_resource_type(resource_type: &str) -> Option<(&'static s
         Some(("FunctionExecutionCount,Requests", "Total"))
     } else if low == "microsoft.storage/storageaccounts" {
         Some(("Egress,Transactions", "Total"))
+    } else {
+        None
+    }
+}
+
+/// Secondary non-fatal AMA/DCGM GPU utilization metric probe specification for compute/GPU planes
+/// so pure-CUDA cryptojacking or unauthorized inference with low host CPU is still detected.
+#[must_use]
+pub fn gpu_dcgm_metrics_spec_for_resource_type(
+    resource_type: &str,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    let low = resource_type.trim().to_ascii_lowercase();
+    if low == "microsoft.compute/virtualmachines"
+        || low == "microsoft.compute/virtualmachinescalesets"
+    {
+        Some(("GPUUtilization,DCGM_FI_DEV_GPU_UTIL", "Average", "Insights.VM%2Fgpu"))
+    } else if low == "microsoft.containerservice/managedclusters"
+        || low == "microsoft.containerservice/managedclusters/agentpools"
+    {
+        Some(("DCGM_FI_DEV_GPU_UTIL,gpu_utilization_percentage", "Average", "Insights.Container%2Fnodes"))
+    } else if low == "microsoft.app/containerapps" {
+        Some(("GpuUtilization,GpuMemoryUtilization", "Average", "Microsoft.App%2FcontainerApps"))
     } else {
         None
     }
@@ -213,6 +332,12 @@ pub fn screen_open_world_arg_deltas(
     let mut records = Vec::with_capacity(rows.len());
     let mut signals = Vec::new();
     let mut target_map: BTreeMap<String, MonitorFanoutTarget> = BTreeMap::new();
+    let mut ai_batch_accounts: BTreeSet<String> = BTreeSet::new();
+    let mut ai_batch_deployments: usize = 0;
+    let mut ai_batch_total_capacity: u64 = 0;
+    let mut ai_batch_random_named: usize = 0;
+    let mut ai_batch_first_actor = String::from(default_actor);
+    let mut ai_batch_first_target = String::new();
 
     for (idx, row) in rows.iter().enumerate() {
         let rid = row.get("targetId").and_then(Value::as_str).unwrap_or("").trim();
@@ -378,17 +503,44 @@ pub fn screen_open_world_arg_deltas(
 
         // 5. Shadow-AI AOAI Create & PTU Update / High-Cost SKU / Marketplace SaaS (AP-15 & INV-07)
         if is_create && rtype == "microsoft.cognitiveservices/accounts/deployments" {
+            ai_batch_deployments += 1;
+            ai_batch_total_capacity = ai_batch_total_capacity.saturating_add(sku_capacity);
+            if let Some(acct) = extract_ai_parent_account_name(rid) {
+                if has_automated_random_segment(&acct) {
+                    ai_batch_random_named += 1;
+                }
+                ai_batch_accounts.insert(acct);
+            }
+            if let Some(dep_name) = rid.rsplit('/').next() {
+                if has_automated_random_segment(dep_name) {
+                    ai_batch_random_named += 1;
+                }
+            }
+            if ai_batch_first_target.is_empty() {
+                ai_batch_first_target = String::from(rid);
+                ai_batch_first_actor = String::from(changed_by);
+            }
             signals.push(SecurityActivitySignal {
                 signal_id: format!("arg-delta-dep-{idx}-{observed_ts_ms}"),
                 event_time_ms: observed_ts_ms,
                 actor_id: String::from(changed_by),
                 target_node_id: String::from(rid),
                 kind: ActivitySignalKind::UnauthorizedModelDeploymentBurst,
-                anomaly_score_x100: 440,
+                anomaly_score_x100: if sku_capacity >= 5_000 { 475 } else { 440 },
                 detail: format!("ARG 5s delta detected new LLM deployment `{rid}` (sku={sku_name}, cap={sku_capacity}, corr={correlation_id})"),
             });
             priority = priority.max(96);
         } else if is_create && rtype == "microsoft.cognitiveservices/accounts" {
+            if let Some(acct) = extract_ai_parent_account_name(rid) {
+                if has_automated_random_segment(&acct) {
+                    ai_batch_random_named += 1;
+                }
+                ai_batch_accounts.insert(acct);
+            }
+            if ai_batch_first_target.is_empty() {
+                ai_batch_first_target = String::from(rid);
+                ai_batch_first_actor = String::from(changed_by);
+            }
             signals.push(SecurityActivitySignal {
                 signal_id: format!("arg-delta-aoai-{idx}-{observed_ts_ms}"),
                 event_time_ms: observed_ts_ms,
@@ -401,11 +553,12 @@ pub fn screen_open_world_arg_deltas(
             priority = priority.max(94);
         }
 
+        let gpu_resource = is_gpu_sku_or_pool(&rtype, &sku_name, &changes_text);
         let capacity_cost_bomb = (rtype.contains("documentdb/databaseaccounts") && sku_capacity >= 20_000)
             || ((rtype.contains("managedclusters/agentpools")
                 || rtype.contains("virtualmachinescalesets"))
                 && sku_capacity >= 20)
-            || rtype.contains("machinelearningservices/workspaces/computes");
+            || gpu_resource;
         if (is_create || is_update) && (est_cost >= 25_000 || has_plan || capacity_cost_bomb) {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("ow-cost-{idx}-{observed_ts_ms}"),
@@ -413,12 +566,16 @@ pub fn screen_open_world_arg_deltas(
                 actor_id: String::from(changed_by),
                 target_node_id: String::from(rid),
                 kind: ActivitySignalKind::HighCostResourceProvisioned,
-                anomaly_score_x100: if est_cost >= 100_000 || capacity_cost_bomb { 495 } else { 425 },
+                anomaly_score_x100: if est_cost >= 100_000 || gpu_resource || capacity_cost_bomb {
+                    495
+                } else {
+                    425
+                },
                 detail: format!(
-                    "ARG 5s delta detected high-cost {ctype} `{rtype}` sku=`{sku_name}` cap={sku_capacity} est_hourly_cents={est_cost} (corr={correlation_id})"
+                    "ARG 5s delta detected high-cost {ctype} `{rtype}` sku=`{sku_name}` cap={sku_capacity} est_hourly_cents={est_cost} gpu={gpu_resource} (corr={correlation_id})"
                 ),
             });
-            priority = priority.max(95);
+            priority = priority.max(96);
         }
 
         // 6. Enqueue Tier-2 Monitor Metrics target if resource type supports consumption metrics
@@ -452,6 +609,28 @@ pub fn screen_open_world_arg_deltas(
             sku_capacity,
             estimated_hourly_cost_cents: est_cost,
             has_marketplace_plan: has_plan,
+        });
+    }
+
+    // Batch-level Account-Sprawl / Quota-Splitting detection across multiple distinct AI accounts
+    if ai_batch_accounts.len() >= 3
+        || ai_batch_total_capacity >= 10_000
+        || (ai_batch_random_named >= 3 && (ai_batch_accounts.len() >= 2 || ai_batch_deployments >= 3))
+    {
+        signals.push(SecurityActivitySignal {
+            signal_id: format!("ow-sprawl-{observed_ts_ms}"),
+            event_time_ms: observed_ts_ms,
+            actor_id: ai_batch_first_actor,
+            target_node_id: ai_batch_first_target,
+            kind: ActivitySignalKind::OffHoursMassProvisioningBurst,
+            anomaly_score_x100: 495,
+            detail: format!(
+                "ARG 5s delta detected AI account-sprawl/quota-splitting burst: distinct_accounts={}, deployments={}, aggregate_capacity={}, automated_random_segments={}",
+                ai_batch_accounts.len(),
+                ai_batch_deployments,
+                ai_batch_total_capacity,
+                ai_batch_random_named
+            ),
         });
     }
 
@@ -670,8 +849,81 @@ pub struct Tier2FanoutSummary {
     pub failed_targets: usize,
 }
 
+/// Non-fatal secondary AMA/DCGM GPU utilization metrics probe (catches pure-CUDA abuse even
+/// when host `Percentage CPU` stays flat).
+pub async fn fetch_gpu_dcgm_utilization_metrics_live(
+    arm_base_url: &str,
+    bearer_token: &str,
+    resource_id: &str,
+    resource_type: &str,
+    actor_id: &str,
+    ts_ms: i64,
+    allow_loopback_test: bool,
+) -> Result<Vec<SecurityActivitySignal>, String> {
+    let base = validate_arm_base_url(arm_base_url, allow_loopback_test).map_err(String::from)?;
+    let clean_rid = validate_arm_resource_id(resource_id).map_err(String::from)?;
+    let Some((metric_names, aggregation, metric_ns)) =
+        gpu_dcgm_metrics_spec_for_resource_type(resource_type)
+    else {
+        return Ok(Vec::new());
+    };
+    let url = format!(
+        "{base}{clean_rid}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&metricnames={metric_names}&metricnamespace={metric_ns}&interval=PT1M&aggregation={aggregation}"
+    );
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .header("authorization", format!("Bearer {bearer_token}"))
+        .header("accept", "application/json")
+        .body(Full::new(Bytes::new()))
+        .map_err(|e| format!("gpu dcgm req build error: {e}"))?;
+    let resp = tokio::time::timeout(Duration::from_secs(6), client.request(req))
+        .await
+        .map_err(|_| String::from("gpu dcgm metrics timeout"))?
+        .map_err(|e| format!("gpu dcgm transport error: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("gpu dcgm metrics status {}", resp.status().as_u16()));
+    }
+    let limited = Limited::new(resp.into_body(), 4 * 1024 * 1024);
+    let raw = limited
+        .collect()
+        .await
+        .map_err(|e| format!("gpu dcgm body read error: {e}"))?
+        .to_bytes();
+    let parsed: Value = fdai_http_runtime::serde_json::from_slice(&raw)
+        .map_err(|e| format!("gpu dcgm json parse error: {e}"))?;
+    let series_list = parse_azure_monitor_metrics_values(&parsed);
+    let mut signals = Vec::new();
+    for (metric_name, samples) in series_list {
+        if samples.len() >= 5 {
+            let latest = *samples.last().unwrap_or(&0.0);
+            let baseline = &samples[..samples.len() - 1];
+            if let Some(sig) = detect_generic_monitor_consumption_spike(
+                &clean_rid,
+                resource_type,
+                actor_id,
+                &metric_name,
+                baseline,
+                latest,
+                ts_ms,
+            ) {
+                signals.push(sig);
+            }
+        }
+    }
+    Ok(signals)
+}
+
 /// Runs Tier-2 multi-service Azure Monitor Metrics fan-out concurrently via `tokio::task::JoinSet`
 /// distributed round-robin across up to 20 Hub UAMIs with strict partial-failure isolation.
+/// For GPU-capable compute planes, also executes a non-fatal secondary DCGM/AMA GPU utilization
+/// probe so pure-CUDA abuse with flat host CPU is still captured.
 pub async fn run_parallel_tier2_monitor_fanout(
     identities: &[ArgUamiIdentitySpec],
     targets: &[MonitorFanoutTarget],
@@ -710,7 +962,7 @@ pub async fn run_parallel_tier2_monitor_fanout(
                 )
                 .await
                 .map_err(|_| ())?;
-            let sigs = fetch_generic_monitor_metrics_live(
+            let mut sigs = fetch_generic_monitor_metrics_live(
                 &arm_base,
                 &token,
                 &target.resource_id,
@@ -721,6 +973,21 @@ pub async fn run_parallel_tier2_monitor_fanout(
             )
             .await
             .map_err(|_| ())?;
+            if gpu_dcgm_metrics_spec_for_resource_type(&target.resource_type).is_some() {
+                if let Ok(mut gpu_sigs) = fetch_gpu_dcgm_utilization_metrics_live(
+                    &arm_base,
+                    &token,
+                    &target.resource_id,
+                    &target.resource_type,
+                    &target.actor_id,
+                    now_ms,
+                    allow_loopback_test,
+                )
+                .await
+                {
+                    sigs.append(&mut gpu_sigs);
+                }
+            }
             Ok::<(String, Vec<SecurityActivitySignal>), ()>((uami_name, sigs))
         });
     }
@@ -946,6 +1213,53 @@ mod tests {
             .any(|s| s.actor_id == "spn-malicious-agent@corp"));
     }
 
+    #[test]
+    fn open_world_screener_detects_global_standard_high_capacity_multi_account_quota_splitting() {
+        let payload = json!({
+            "data": [
+                {
+                    "subscriptionId": "sub-synth-01",
+                    "targetId": "/subscriptions/sub-synth-01/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/synth-acct-a1b2c3d4/deployments/synth-dep-11aa22",
+                    "targetType": "microsoft.cognitiveservices/accounts/deployments",
+                    "changeType": "Create",
+                    "changeTime": "2026-10-01T16:10:00Z",
+                    "sku": { "name": "GlobalStandard", "capacity": 10000 }
+                },
+                {
+                    "subscriptionId": "sub-synth-01",
+                    "targetId": "/subscriptions/sub-synth-01/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/synth-acct-e5f6a7b8/deployments/synth-dep-33bb44",
+                    "targetType": "microsoft.cognitiveservices/accounts/deployments",
+                    "changeType": "Create",
+                    "changeTime": "2026-10-01T16:10:02Z",
+                    "sku": { "name": "GlobalStandard", "capacity": 10000 }
+                },
+                {
+                    "subscriptionId": "sub-synth-01",
+                    "targetId": "/subscriptions/sub-synth-01/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/synth-acct-99cc00dd/deployments/synth-dep-55cc66",
+                    "targetType": "microsoft.cognitiveservices/accounts/deployments",
+                    "changeType": "Create",
+                    "changeTime": "2026-10-01T16:10:04Z",
+                    "sku": { "name": "GlobalStandard", "capacity": 15000 }
+                }
+            ]
+        });
+        let screened = screen_open_world_arg_deltas(
+            &payload,
+            "spn-synth-deployer",
+            &[],
+            1_790_871_000_000,
+            20,
+        );
+        assert!(screened
+            .signals
+            .iter()
+            .any(|s| s.kind == ActivitySignalKind::HighCostResourceProvisioned));
+        assert!(screened
+            .signals
+            .iter()
+            .any(|s| s.kind == ActivitySignalKind::OffHoursMassProvisioningBurst));
+    }
+
     #[tokio::test]
     async fn parallel_tier2_multiservice_fanout_isolates_partial_failures_across_uamis() {
         let imds_app = Router::new().route(
@@ -1060,6 +1374,124 @@ mod tests {
                 .filter(|s| s.kind == ActivitySignalKind::DataPlaneConsumptionSurge)
                 .count(),
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn detects_next_gen_gpu_pools_single_nv_and_pure_cuda_dcgm_surge_on_unchanged_gpu_vm() {
+        // 1. Tier-1 screening catches single NV, H200/GB200, Container Apps GPU, and Batch GPU Pool
+        let delta_payload = json!({
+            "data": [
+                {
+                    "subscriptionId": "sub-gpu-01",
+                    "targetId": "/subscriptions/sub-gpu-01/resourceGroups/rg-gpu/providers/Microsoft.Compute/virtualMachines/vm-nv-single",
+                    "targetType": "microsoft.compute/virtualmachines",
+                    "changeType": "Create",
+                    "changeTime": "2026-12-07T14:00:00Z",
+                    "sku": { "name": "Standard_NV12ads_A10_v5", "capacity": 1 }
+                },
+                {
+                    "subscriptionId": "sub-gpu-01",
+                    "targetId": "/subscriptions/sub-gpu-01/resourceGroups/rg-gpu/providers/Microsoft.App/containerApps/ca-gpu-rogue",
+                    "targetType": "microsoft.app/containerapps",
+                    "changeType": "Create",
+                    "changeTime": "2026-12-07T14:00:01Z",
+                    "changes": { "properties.workloadProfileName": { "newValue": "Consumption-GPU-NC24-A100" } }
+                },
+                {
+                    "subscriptionId": "sub-gpu-01",
+                    "targetId": "/subscriptions/sub-gpu-01/resourceGroups/rg-gpu/providers/Microsoft.Batch/batchAccounts/batch1/pools/gpu-pool-b200",
+                    "targetType": "microsoft.batch/batchaccounts/pools",
+                    "changeType": "Create",
+                    "changeTime": "2026-12-07T14:00:02Z",
+                    "changes": { "properties.vmSize": { "newValue": "Standard_ND96isr_B200_v6" } }
+                }
+            ]
+        });
+        let screened = screen_open_world_arg_deltas(&delta_payload, "spn-gpu", &[], 1_750_000_000_000, 20);
+        let cost_hits = screened
+            .signals
+            .iter()
+            .filter(|s| s.kind == ActivitySignalKind::HighCostResourceProvisioned)
+            .count();
+        assert_eq!(cost_hits, 3, "all 3 GPU resource patterns must trigger HighCostResourceProvisioned");
+
+        // 2. Existing unchanged GPU VM with flat CPU (12%) but 98% pure-CUDA DCGM GPUUtilization!
+        let imds_app = Router::new().route(
+            "/metadata/identity/oauth2/token",
+            get(|Query(q): Query<BTreeMap<String, String>>| async move {
+                let cid = q.get("client_id").cloned().unwrap_or_default();
+                Json(json!({ "access_token": format!("tok-{cid}"), "expires_in": "3600" }))
+            }),
+        );
+        let imds_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind imds");
+        let imds_addr = imds_listener.local_addr().expect("imds addr");
+        tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(imds_listener, imds_app).await;
+        });
+
+        let arm_app = Router::new().fallback(|req: Request<fdai_http_runtime::axum::body::Body>| async move {
+            let query = req.uri().query().unwrap_or("");
+            let body = if query.contains("GPUUtilization") {
+                json!({
+                    "value": [{
+                        "name": { "value": "GPUUtilization" },
+                        "timeseries": [{
+                            "data": [
+                                { "average": 4.0 }, { "average": 5.0 }, { "average": 4.5 },
+                                { "average": 5.2 }, { "average": 4.8 }, { "average": 98.5 }
+                            ]
+                        }]
+                    }]
+                })
+            } else {
+                // Host CPU remains flat (no spike!)
+                json!({
+                    "value": [{
+                        "name": { "value": "Percentage CPU" },
+                        "timeseries": [{
+                            "data": [
+                                { "average": 12.0 }, { "average": 12.1 }, { "average": 11.9 },
+                                { "average": 12.2 }, { "average": 12.0 }, { "average": 12.3 }
+                            ]
+                        }]
+                    }]
+                })
+            };
+            (StatusCode::OK, Json(body)).into_response()
+        });
+        let arm_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind arm");
+        let arm_addr = arm_listener.local_addr().expect("arm addr");
+        tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(arm_listener, arm_app).await;
+        });
+
+        let identities = vec![ArgUamiIdentitySpec {
+            name: String::from("uami-gpu-1"),
+            client_id: String::from("cid-gpu-1"),
+            hub_subscription_id: String::from("sub-hub"),
+        }];
+        let targets = vec![MonitorFanoutTarget {
+            resource_id: String::from("/subscriptions/sub-gpu-01/resourceGroups/rg-gpu/providers/Microsoft.Compute/virtualMachines/vm-approved-h100"),
+            resource_type: String::from("microsoft.compute/virtualmachines"),
+            actor_id: String::from("existing-gpu-periodic-monitor"),
+            priority_score: 94,
+        }];
+        let summary = run_parallel_tier2_monitor_fanout(
+            &identities,
+            &targets,
+            &format!("http://{arm_addr}"),
+            Some(&format!("http://{imds_addr}/metadata/identity/oauth2/token")),
+            1_750_000_000_000,
+            true,
+        )
+        .await;
+        assert!(
+            summary.signals.iter().any(|s| {
+                s.kind == ActivitySignalKind::DataPlaneConsumptionSurge
+                    && s.detail.contains("GPUUtilization")
+            }),
+            "pure-CUDA DCGM GPUUtilization surge must be detected even with flat host CPU"
         );
     }
 }

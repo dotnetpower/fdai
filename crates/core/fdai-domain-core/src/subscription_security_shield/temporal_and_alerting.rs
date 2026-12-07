@@ -162,7 +162,8 @@ pub(super) fn evaluate_temporal_signals(
             | ActivitySignalKind::PolicyExemptionOrBypassRegistered
             | ActivitySignalKind::QuotaIncreaseRequested
             | ActivitySignalKind::GuardrailOrResourceDeleted
-            | ActivitySignalKind::AutonomousAgentRecursionBurst => {
+            | ActivitySignalKind::AutonomousAgentRecursionBurst
+            | ActivitySignalKind::OffHoursMassProvisioningBurst => {
                 // Evaluated deterministically via generalized Zero-Day invariants INV-07..INV-11
                 // and bridged directly into SecurityAlertNotification with State-Delta Escalation Cooldown.
             }

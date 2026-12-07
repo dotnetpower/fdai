@@ -9,19 +9,143 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use fdai_contracts::subscription_security::{
-    ActiveIncidentAlertState, ActivitySignalKind, AttackPathSeverity, SecurityAlertNotification,
-    SubscriptionSecuritySnapshot,
+    ActiveIncidentAlertState, ActivitySignalKind, AttackPathSeverity, RollingProvisioningVelocity,
+    SecurityAlertNotification, SubscriptionSecuritySnapshot,
 };
 use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
 use fdai_domain_core::subscription_security_shield::{
     alert_state_delta_gate, correlate_multilayer_weak_signals, detect_silent_disappearance,
-    evaluate_first_seen_novelty, ActivityFiveTuple, InvariantViolationRecord,
+    evaluate_first_seen_novelty, is_off_hours_local, ActivityFiveTuple, InvariantViolationRecord,
     SensorHeartbeatObservation, WeakSignalEvent, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
     TRUST_TIER_A2_OPERATIONAL_ALERT,
 };
+
+pub(super) const ROLLING_PROVISION_WINDOW_MS: i64 = 3_600_000;
+pub(super) const MAX_ROLLING_PROVISION_EVENTS_PER_SUB: usize = 2_048;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RollingProvisionEvent {
+    pub(super) signal_id: String,
+    pub(super) event_time_ms: i64,
+    pub(super) is_account_create: bool,
+    pub(super) is_deployment_create: bool,
+    pub(super) account_key: String,
+    pub(super) capacity: u64,
+    pub(super) off_hours: bool,
+}
+
+fn parse_capacity_from_detail(detail: &str) -> u64 {
+    detail
+        .split("cap=")
+        .nth(1)
+        .and_then(|tail| tail.split([',', ')', ' ']).next())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+fn extract_account_key(target_node_id: &str) -> String {
+    let parts: Vec<&str> = target_node_id.split('/').collect();
+    for i in 0..parts.len().saturating_sub(2) {
+        if parts[i].eq_ignore_ascii_case("microsoft.cognitiveservices")
+            && parts[i + 1].eq_ignore_ascii_case("accounts")
+        {
+            let acct = parts[i + 2].trim();
+            if !acct.is_empty() {
+                return acct.to_ascii_lowercase();
+            }
+        }
+    }
+    target_node_id.trim().to_ascii_lowercase()
+}
+
+/// Records AI provisioning signals into a bounded 1-hour sliding ledger window and returns the
+/// aggregated subscription-wide `RollingProvisioningVelocity` (catching multi-wave, slow-drip,
+/// and multi-actor account sprawl across 5-second polls).
+pub(super) fn update_and_summarize_rolling_provisioning(
+    window: &mut VecDeque<RollingProvisionEvent>,
+    snapshot: &SubscriptionSecuritySnapshot,
+) -> RollingProvisioningVelocity {
+    let cutoff = snapshot
+        .observed_at_ms
+        .saturating_sub(ROLLING_PROVISION_WINDOW_MS);
+    while let Some(front) = window.front() {
+        if front.event_time_ms < cutoff {
+            window.pop_front();
+        } else {
+            break;
+        }
+    }
+
+    for sig in &snapshot.activity_signals {
+        let is_acct = sig.kind == ActivitySignalKind::UnapprovedAiResourceCreated;
+        let is_dep = sig.kind == ActivitySignalKind::UnauthorizedModelDeploymentBurst;
+        if !is_acct && !is_dep {
+            continue;
+        }
+        if window.iter().any(|e| e.signal_id == sig.signal_id) {
+            continue;
+        }
+        if window.len() >= MAX_ROLLING_PROVISION_EVENTS_PER_SUB {
+            window.pop_front();
+        }
+        let ts = if sig.event_time_ms > 0 {
+            sig.event_time_ms
+        } else {
+            snapshot.observed_at_ms
+        };
+        window.push_back(RollingProvisionEvent {
+            signal_id: sig.signal_id.clone(),
+            event_time_ms: ts,
+            is_account_create: is_acct,
+            is_deployment_create: is_dep,
+            account_key: extract_account_key(&sig.target_node_id),
+            capacity: parse_capacity_from_detail(&sig.detail),
+            off_hours: is_off_hours_local(ts, &snapshot.off_hours_policy),
+        });
+    }
+
+    let mut distinct_accounts: BTreeSet<&str> = BTreeSet::new();
+    let mut ai_account_creates_1h = 0_usize;
+    let mut ai_deployment_creates_1h = 0_usize;
+    let mut aggregate_ai_capacity_1h = 0_u64;
+    let mut off_hours_creates_1h = 0_usize;
+
+    for ev in window.iter() {
+        if ev.event_time_ms < cutoff {
+            continue;
+        }
+        if ev.is_account_create {
+            ai_account_creates_1h += 1;
+        }
+        if ev.is_deployment_create {
+            ai_deployment_creates_1h += 1;
+        }
+        if !ev.account_key.is_empty() {
+            distinct_accounts.insert(ev.account_key.as_str());
+        }
+        aggregate_ai_capacity_1h = aggregate_ai_capacity_1h.saturating_add(ev.capacity);
+        if ev.off_hours {
+            off_hours_creates_1h += 1;
+        }
+    }
+
+    RollingProvisioningVelocity {
+        ai_account_creates_1h: ai_account_creates_1h
+            .max(snapshot.rolling_provisioning_velocity.ai_account_creates_1h),
+        ai_deployment_creates_1h: ai_deployment_creates_1h
+            .max(snapshot.rolling_provisioning_velocity.ai_deployment_creates_1h),
+        distinct_ai_accounts_1h: distinct_accounts
+            .len()
+            .max(snapshot.rolling_provisioning_velocity.distinct_ai_accounts_1h),
+        aggregate_ai_capacity_1h: aggregate_ai_capacity_1h
+            .max(snapshot.rolling_provisioning_velocity.aggregate_ai_capacity_1h),
+        off_hours_creates_1h: off_hours_creates_1h
+            .max(snapshot.rolling_provisioning_velocity.off_hours_creates_1h),
+    }
+}
 use fdai_domain_core::unified_vuln_ontology_causality::CloudAnomalyAbuseHint;
 
 fn layer_for_signal_kind(kind: ActivitySignalKind) -> &'static str {
@@ -30,6 +154,7 @@ fn layer_for_signal_kind(kind: ActivitySignalKind) -> &'static str {
         | ActivitySignalKind::UnauthorizedModelDeploymentBurst
         | ActivitySignalKind::HighCostResourceProvisioned
         | ActivitySignalKind::RareRegionDeployment
+        | ActivitySignalKind::OffHoursMassProvisioningBurst
         | ActivitySignalKind::PublicAccessEnabled => "control_plane",
         ActivitySignalKind::AiEndpointUsageSpike
         | ActivitySignalKind::DataPlaneConsumptionSurge
@@ -677,5 +802,59 @@ mod tests {
             false,
         );
         assert!(esc_gate.should_deliver_now && esc_gate.escalated_state_delta);
+    }
+
+    #[test]
+    fn rolling_1h_slow_drip_multi_actor_overnight_ai_deployments_trigger_immediate_inv07_and_inv09_alert() {
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-roll-test")));
+        // 2026-10-01T16:10:00Z = local 01:10 at UTC+9 (+540m) -> inside 00:00..06:00 off-hours
+        let base_ts = 1_790_871_000_000_i64;
+        let policy = fdai_contracts::subscription_security::OffHoursWindowPolicy {
+            enabled: true,
+            utc_offset_minutes: 540,
+            start_hour: 0,
+            end_hour: 6,
+        };
+
+        // 3 separate 5-minute-spaced polls by 3 DIFFERENT actors (slow-drip + multi-actor)
+        for wave in 0..3_i64 {
+            let ts = base_ts + wave * 300_000;
+            let mut snap = SubscriptionSecuritySnapshot::new("sub-roll-01", ts);
+            snap.off_hours_policy = policy.clone();
+            snap.active_incident_coalesce_seconds = DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS;
+            let rid = format!(
+                "/subscriptions/sub-roll-01/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/synth-acct-{wave}/deployments/synth-dep-{wave}"
+            );
+            snap.nodes.push(SecurityNode::hardened_default(
+                rid.clone(),
+                SecurityNodeKind::AiEndpoint,
+                "Microsoft.CognitiveServices/accounts/deployments",
+                "rg-ai",
+                format!("synth-dep-{wave}"),
+            ));
+            snap.activity_signals.push(SecurityActivitySignal {
+                signal_id: format!("wave-sig-{wave}"),
+                event_time_ms: ts,
+                actor_id: format!("spn-actor-{wave}"),
+                target_node_id: rid,
+                kind: ActivitySignalKind::UnauthorizedModelDeploymentBurst,
+                anomaly_score_x100: 450,
+                detail: String::from("ARG 5s delta detected new LLM deployment (sku=GlobalStandard, cap=10000)"),
+            });
+
+            let resp = evaluate_and_record(&state, snap, None).expect("eval wave");
+            if wave == 2 {
+                assert!(resp
+                    .assessment
+                    .notifications
+                    .iter()
+                    .any(|n| n.title_en.contains("[INV-07]") && n.should_deliver_now));
+                assert!(resp
+                    .assessment
+                    .notifications
+                    .iter()
+                    .any(|n| n.title_en.contains("[INV-09]") && n.should_deliver_now));
+            }
+        }
     }
 }

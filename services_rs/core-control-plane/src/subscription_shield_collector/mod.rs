@@ -56,7 +56,9 @@ pub const SUBSCRIPTION_DEFENSE_KQL: &str = concat!(
     "'microsoft.saas/resources',",
     "'microsoft.authorization/policyexemptions',",
     "'microsoft.authorization/roledefinitions',",
-    "'microsoft.machinelearningservices/workspaces'",
+    "'microsoft.machinelearningservices/workspaces',",
+    "'microsoft.batch/batchaccounts/pools',",
+    "'microsoft.app/managedenvironments'",
     ") ",
     "| project id, type, name, location, sku, plan, resourceGroup, properties, identity, tags ",
     "| limit 1000"

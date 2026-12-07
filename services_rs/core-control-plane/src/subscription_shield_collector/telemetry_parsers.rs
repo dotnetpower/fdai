@@ -343,6 +343,8 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             || op.contains("microsoft.support/supporttickets/write")
         {
             Some((ActivitySignalKind::QuotaIncreaseRequested, 430_u32))
+        } else if op.contains("cognitiveservices/accounts/listkeys") {
+            Some((ActivitySignalKind::StealthPersistenceMutated, 480_u32))
         } else if op.contains("authorization/roledefinitions/write")
             || op.contains("virtualnetworkpeerings/write")
             || op.contains("automationaccounts/runbooks/write")
@@ -669,6 +671,7 @@ pub fn parse_eventgrid_delta(events: &Value, default_ts_ms: i64) -> Vec<Security
             || op.contains("hybridcompute/machines/extensions/write")
             || op.contains("storageaccounts/encryptionscopes/write")
             || op.contains("storageaccounts/listkeys")
+            || op.contains("cognitiveservices/accounts/listkeys")
             || op.contains("networksecuritygroups/securityrules/write")
             || op.contains("listclusteradmincredential")
         {

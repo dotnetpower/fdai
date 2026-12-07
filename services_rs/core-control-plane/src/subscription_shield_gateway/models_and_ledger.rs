@@ -195,6 +195,8 @@ pub(super) struct ShieldLedger {
     pub(super) cooldowns: BTreeMap<String, BTreeMap<String, i64>>,
     pub(super) active_incident_states:
         BTreeMap<String, BTreeMap<String, fdai_contracts::subscription_security::ActiveIncidentAlertState>>,
+    pub(super) rolling_provisioning:
+        BTreeMap<String, VecDeque<super::invariant_alert_bridge::RollingProvisionEvent>>,
     pub(super) receipts: VecDeque<NotificationDispatchReceipt>,
     pub(super) exemptions: BTreeMap<String, Vec<SecurityExemption>>,
     pub(super) candidates: BTreeMap<String, GovernanceCandidateRecord>,
@@ -214,6 +216,7 @@ impl Default for ShieldLedger {
             snapshots: BTreeMap::new(),
             cooldowns: BTreeMap::new(),
             active_incident_states: BTreeMap::new(),
+            rolling_provisioning: BTreeMap::new(),
             receipts: VecDeque::new(),
             exemptions: BTreeMap::new(),
             candidates: BTreeMap::new(),
@@ -1087,6 +1090,18 @@ pub(super) fn evaluate_and_record(
         }
     }
 
+    if let Ok(mut guard) = state.ledger.write() {
+        let roll_q = guard
+            .rolling_provisioning
+            .entry(snapshot.subscription_id.clone())
+            .or_default();
+        snapshot.rolling_provisioning_velocity =
+            super::invariant_alert_bridge::update_and_summarize_rolling_provisioning(
+                roll_q,
+                &snapshot,
+            );
+    }
+
     let mut assessment = evaluate_subscription_defense(&snapshot);
     let invariant_dsl = SecurityInvariantDsl::default();
     let invariant_records = evaluate_security_invariants(&invariant_dsl, &snapshot);
@@ -1117,6 +1132,7 @@ pub(super) fn evaluate_and_record(
                 guard.assessments.remove(&oldest_key);
                 guard.cooldowns.remove(&oldest_key);
                 guard.active_incident_states.remove(&oldest_key);
+                guard.rolling_provisioning.remove(&oldest_key);
             }
         }
         let cd_map = guard
