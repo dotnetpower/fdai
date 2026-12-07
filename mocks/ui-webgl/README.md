@@ -20,6 +20,7 @@ progressive enhancement - never the sole interface (accessibility, forms, and ta
 |------|---------|
 | [index.html](index.html) | intro: title + KPI cards fade in (clean, particle-free) |
 | [dashboard.html](dashboard.html) | full-WebGL operator console: KPIs, trust-tier split, human approval queue, shadow results, audit log (wheel to scroll) |
+| [threat-detection-map.html](threat-detection-map.html) | self-contained WebGL2 real-time hacking detection map (2D flat / 3D globe morph, attack arcs, impact ripples, live feed, rankings, light/dark themes) in the FDAI Console dashboard style |
 
 Both are static demos (plain HTML + Three.js from a CDN), no DOM UI beyond a small nav.
 
