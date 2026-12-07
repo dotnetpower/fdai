@@ -1024,6 +1024,11 @@ pub(super) fn build_epistemic_and_verification_payload(
                 fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t)
             })
     });
+    let has_explicit_absent_azure_resource = semantic_form.is_some_and(|f| {
+        f.absent_catalog_types.iter().any(|t| {
+            !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t)
+        })
+    });
     let is_iam_topic = is_iam_identity_prompt(&req.prompt) || ev.rbac_identity.total_role_assignments > 0;
     let suppress_resource_absence = focus_ledger.is_some_and(|fl| {
         fdai_domain_core::chat_focus_grounding::should_suppress_resource_absence_receipt(
@@ -1031,7 +1036,7 @@ pub(super) fn build_epistemic_and_verification_payload(
             fl.ledger_found,
         )
     }) || (is_code_sec_topic && !ev.code_security_findings.is_empty())
-        || is_iam_topic
+        || (is_iam_topic && !has_explicit_absent_azure_resource)
         || is_clean_conversational_or_meta_prompt(&req.prompt)
         || all_absent_are_non_resource_ledgers;
 
@@ -1169,6 +1174,20 @@ pub(super) fn build_epistemic_and_verification_payload(
     }
     let is_en_contract =
         is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let now_unix_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_i64, |d| d.as_secs() as i64);
+    let newest_iso_for_stale = if !ev.newest_resource_updated_at.is_empty() {
+        ev.newest_resource_updated_at.as_str()
+    } else {
+        ev.latest_snapshot_at.as_str()
+    };
+    if let Some(stale_warn) =
+        compute_snapshot_staleness_warning(newest_iso_for_stale, now_unix_s, is_en_contract)
+    {
+        prepend_epistemic_header.push_str(&stale_warn);
+        prepend_epistemic_header.push('\n');
+    }
     let contract_block =
         build_epistemic_prompt_contract_localized(epistemic_mode, &snapshot_kst, is_en_contract);
     if !contract_block.is_empty() {

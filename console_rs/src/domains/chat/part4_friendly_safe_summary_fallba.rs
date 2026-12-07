@@ -822,6 +822,14 @@ pub(super) async fn run_console_secondary_grounding_guard(
                 .passed
                 .fetch_add(1, Ordering::Relaxed);
         }
+        if upstream_res.verification.is_none() {
+            upstream_res.verification = Some(json!({
+                "status": "v_claim_passed",
+                "epistemic_mode": vin.epistemic_mode,
+                "retries_used": 0,
+                "execution_authority": false
+            }));
+        }
         return;
     }
 

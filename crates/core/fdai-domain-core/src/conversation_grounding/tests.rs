@@ -654,6 +654,31 @@ fn rubric_v1_to_v10_and_semantic_form_hardening_regression() {
         "관측 시각은 2026-12-04T02:00:00Z (KST)입니다.",
     );
     assert!(v_tz_paren.violations.iter().any(|v| v.starts_with("timezone_label_contradiction")));
+
+    // (d) HOLE-07 & HOLE-13: auth_total == Some(0) + Korean quantifier-first phrasing ("총 12개의 리소스") MUST be blocked by V3
+    let v_zero_total = verify_answer_claims_full(
+        &VClaimInput {
+            epistemic_mode: String::from("observed_fact"),
+            authoritative_total_resources: Some(0),
+            ..Default::default()
+        },
+        "현재 총 12개의 리소스가 운영 중입니다.",
+    );
+    assert!(!v_zero_total.passed);
+    assert!(v_zero_total.violations.iter().any(|v| v.starts_with("numeric_total_mismatch")));
+
+    // (e) HOLE-07: OntologyInference with empty whitelist MUST block fabricated concrete IDs AND UTC-Z labeled KST
+    let v_inf_hole = verify_answer_claims_full(
+        &VClaimInput {
+            epistemic_mode: String::from("ontology_inference"),
+            snapshot_kst: String::from("2026-12-07 11:00:00 KST"),
+            ..Default::default()
+        },
+        "온톨로지 기반 추론 결과 2026-12-07T02:00:00Z KST 기준 aks-ghost-999 클러스터 장애입니다.",
+    );
+    assert!(!v_inf_hole.passed);
+    assert!(v_inf_hole.violations.iter().any(|v| v.contains("aks-ghost-999")));
+    assert!(v_inf_hole.violations.iter().any(|v| v.starts_with("timezone_label_contradiction")));
 }
 
 #[test]

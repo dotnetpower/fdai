@@ -357,7 +357,7 @@ pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) ->
     let sql = format!(
         "SELECT id, COALESCE(properties->>'name', id) AS name, \
                 COALESCE(properties->>'type', object_type) AS resource_type, \
-                COALESCE(properties->>'resourceGroup', '') AS resource_group, \
+                COALESCE(properties->'properties'->>'resourceGroup', properties->'properties'->>'resource_group', properties->>'resourceGroup', '') AS resource_group, \
                 COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS recorded_at, \
                 COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS valid_at, \
                 CASE WHEN updated_at > created_at + INTERVAL '5 seconds' THEN 'updated' ELSE 'created' END AS change_kind, \
@@ -417,12 +417,48 @@ pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) ->
         }
     }
 
+    let del_sql = format!(
+        "SELECT count(*) FROM inventory_observation_journal \
+         WHERE event_kind IN ('deleted', 'tombstone') \
+           AND observed_at >= NOW() - INTERVAL '{hours} hours'"
+    );
+    let deleted_count = db
+        .query_single_readonly(&del_sql)
+        .await
+        .ok()
+        .and_then(|t| t.rows.first().and_then(|r| cell_i64(r, 0)))
+        .unwrap_or(0)
+        .max(0) as usize;
+
+    let edge_sql = format!(
+        "SELECT \
+           count(*) FILTER (WHERE valid_from >= NOW() - INTERVAL '{hours} hours'), \
+           count(*) FILTER (WHERE valid_to IS NOT NULL AND valid_to >= NOW() - INTERVAL '{hours} hours') \
+         FROM ontology_topology_bitemporal"
+    );
+    let (edges_added, edges_closed) = db
+        .query_single_readonly(&edge_sql)
+        .await
+        .ok()
+        .and_then(|t| {
+            t.rows.first().map(|r| {
+                (
+                    cell_i64(r, 0).unwrap_or(0).max(0) as usize,
+                    cell_i64(r, 1).unwrap_or(0).max(0) as usize,
+                )
+            })
+        })
+        .unwrap_or((0, 0));
+
     json!({
         "available": true,
         "window_hours": hours,
         "snapshot_at": snapshot_at,
         "changed_resource_count": changed_total,
         "newly_recorded_count": newly_recorded,
+        "deleted_resource_count": deleted_count,
+        "topology_edges_added": edges_added,
+        "topology_edges_closed": edges_closed,
         "multi_revision_total": multi_revision_total,
         "sampled_count": recent_changes.len(),
         "recent_changes": recent_changes,

@@ -778,11 +778,8 @@ pub(super) async fn api_chat_stream(
         }
         // Safe Versioned Memory: non-overwriting automatic learning capture on deep verified network/inference turns
         let mut memory_merged = false;
-        let default_v_status = if db_evidence.is_some() {
-            "v_claim_passed"
-        } else {
-            "unverified"
-        };
+        // Fail-closed: never assume V-CLAIM passed unless upstream or local secondary guard explicitly verified it.
+        let default_v_status = "unverified";
         let default_epistemic = if db_evidence.is_some() {
             "observed_fact"
         } else {

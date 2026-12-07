@@ -1,0 +1,70 @@
+//! Regression tests covering HOLE-08, HOLE-09, and HOLE-10 (fail-closed verification status,
+//! ontology snapshot staleness warning injection, and compound IAM + absent Azure resource proof).
+
+use super::*;
+
+#[test]
+pub(super) fn stale_snapshot_warning_triggers_above_15m_and_stays_quiet_when_fresh() {
+    let snap = "2026-12-07T00:00:00Z";
+    let base_now = 1_796_601_600_i64;
+
+    assert!(compute_snapshot_staleness_warning(snap, base_now + 300, false).is_none());
+    assert!(compute_snapshot_staleness_warning(snap, base_now + 900, false).is_none());
+
+    let warn_ko = compute_snapshot_staleness_warning(snap, base_now + 45 * 60, false);
+    assert!(warn_ko.as_deref().is_some_and(|w| {
+        w.contains("[STALE_EVIDENCE_WARNING:")
+            && w.contains("snapshot_age_minutes=45")
+            && w.contains("지연(15분 초과)")
+    }));
+
+    let warn_en = compute_snapshot_staleness_warning(snap, base_now + 26 * 3600, true);
+    assert!(warn_en.as_deref().is_some_and(|w| {
+        w.contains("SEVERE (>24h)") && w.contains("snapshot_age_minutes=1560")
+    }));
+
+    assert!(
+        compute_snapshot_staleness_warning("2026-12-07T09:00:00+09:00", base_now + 300, false)
+            .is_none()
+    );
+    let warn_kst =
+        compute_snapshot_staleness_warning("2026-12-07T09:00:00+09:00", base_now + 30 * 60, false);
+    assert!(warn_kst
+        .as_deref()
+        .is_some_and(|w| w.contains("snapshot_age_minutes=30")));
+}
+
+#[test]
+pub(super) fn compound_iam_and_absent_azure_resource_preserves_absence_proof_receipt() {
+    let req = parse_stream_request(&json!({
+        "prompt": "현재 구독의 RBAC 역할 할당 현황과 Cosmos DB 리소스 목록을 알려줘"
+    }));
+    let mut ev = ChatDbEvidence::default();
+    ev.resources_total = 42;
+    ev.rbac_identity.total_role_assignments = 8;
+
+    let form = SemanticQuestionForm {
+        normalized_question: req.prompt.clone(),
+        goal: String::from("inspect_iam_and_cosmos"),
+        is_operational: true,
+        needs_inference: false,
+        needs_forecast: false,
+        requested_concepts: vec![String::from("cosmosdb"), String::from("rbac")],
+        matched_catalog_types: vec![],
+        absent_catalog_types: vec![String::from("microsoft.documentdb/databaseaccounts")],
+        related_observed_types: vec![String::from("storage.account")],
+        ..Default::default()
+    };
+
+    let (ctx, _v_ctx, v_in, _fc_md) =
+        build_epistemic_and_verification_payload(&req, &ev, Some(&form), None, &[], None);
+    assert!(
+        ctx.contains("[VERIFIED ABSENCE RECEIPT]") || ctx.contains("0건"),
+        "compound IAM + absent Azure resource query must preserve AbsenceProofReceipt; got:\n{}",
+        &ctx[..ctx.len().min(600)]
+    );
+    assert!(
+        v_in.absence_verified,
+        "v_in.absence_verified must remain true when an explicit Azure resource type is absent even alongside RBAC"
+    );
+}
