@@ -171,3 +171,51 @@ pub(super) fn append_stale_snapshot_banner_if_needed(
         ));
     }
 }
+
+/// Append high-relevance uploaded operational runbook / distilled causal RAG evidence onto
+/// non-`governance_rag` T0 deterministic replies (`HOLE-R8`) so operational questions about an
+/// Azure resource automatically surface matching uploaded SOPs even without saying "문서"/"SOP".
+pub(super) fn append_strong_rag_evidence_if_needed(
+    body: &mut String,
+    topic: &str,
+    rag_docs: &[crate::repos::chat::ChatKnowledgeDocRow],
+    english: bool,
+) {
+    if matches!(topic, "governance_rag" | "sensitive_blocked" | "help") {
+        return;
+    }
+    let strong: Vec<&crate::repos::chat::ChatKnowledgeDocRow> = rag_docs
+        .iter()
+        .filter(|d| {
+            matches!(d.source_table.as_str(), "knowledge_chunk" | "document_version")
+                && d.score >= 12
+        })
+        .take(2)
+        .collect();
+    if strong.is_empty() {
+        return;
+    }
+    if english {
+        body.push_str("\n\n#### Related Operational Runbooks & Distilled Causal Evidence\n");
+    } else {
+        body.push_str("\n\n#### 관련 운영 문서 · 증류 인과 근거\n");
+    }
+    for d in strong {
+        let sec = if d.section.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", d.section.trim())
+        };
+        let snippet: String = d
+            .excerpt
+            .replace('\n', " ")
+            .replace('|', "/")
+            .chars()
+            .take(160)
+            .collect();
+        body.push_str(&format!(
+            "- **{}**{} (`{}`): {}\n",
+            d.title, sec, d.doc_id, snippet
+        ));
+    }
+}

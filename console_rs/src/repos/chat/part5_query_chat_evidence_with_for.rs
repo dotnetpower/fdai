@@ -495,10 +495,11 @@ pub async fn query_chat_evidence_with_form(
                      LIMIT 80";
     let rag_terms = extract_bilingual_rag_terms(prompt);
     let prompt_emb_lit = pg_quote_literal(&crate::repos::governance::compute_deterministic_384_embedding(prompt));
-    let (kc_where, kc_hybrid_order, dv_where, cd_where) = if rag_terms.is_empty() {
+    let (kc_where, kc_hybrid_order, kc_fallback_order, dv_where, cd_where) = if rag_terms.is_empty() {
         (
             String::from("WHERE COALESCE((metadata->>'active')::boolean, true) = true"),
             format!("ORDER BY embedding <=> {prompt_emb_lit}::vector ASC, created_at DESC"),
+            String::from("ORDER BY created_at DESC"),
             String::from("WHERE active = true"),
             String::new(),
         )
@@ -531,33 +532,41 @@ pub async fn query_chat_evidence_with_form(
         (
             String::from("WHERE COALESCE((metadata->>'active')::boolean, true) = true"),
             format!("ORDER BY CASE WHEN ({kc_or_expr}) THEN 0 ELSE 1 END, embedding <=> {prompt_emb_lit}::vector ASC, created_at DESC"),
+            format!("ORDER BY CASE WHEN ({kc_or_expr}) THEN 0 ELSE 1 END, created_at DESC"),
             format!("WHERE active = true AND ({})", dv_or.join(" OR ")),
             format!("WHERE {}", cd_or.join(" OR ")),
         )
     };
-    let build_rag_unified_sql = |kc_order_clause: &str| {
+    let build_rag_unified_sql = |kc_order_clause: &str, include_vec_dist: bool| {
+        let kc_vdist_expr = if include_vec_dist {
+            format!("COALESCE(ROUND((embedding <=> {prompt_emb_lit}::vector)::numeric, 4)::text, '1.0')")
+        } else {
+            String::from("'1.0'")
+        };
         format!(
             "SELECT 'knowledge_chunk' AS src, COALESCE(NULLIF(trim(doc_id), ''), chunk_id) AS doc_id, \
              COALESCE(NULLIF(trim(metadata->>'title'), ''), NULLIF(trim(metadata->>'filename'), ''), NULLIF(trim(source_ref), ''), doc_id) AS title, \
              COALESCE(NULLIF(trim(metadata->>'section'), ''), NULLIF(trim(metadata->>'heading'), ''), '') AS sec, \
              left(COALESCE(text, ''), 1200) AS body, \
-             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts \
+             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts, \
+             {kc_vdist_expr} AS vdist \
              FROM (SELECT * FROM knowledge_chunk {kc_where} {kc_order_clause} LIMIT 60) kc \
              UNION ALL \
              SELECT 'document_version' AS src, document_id::text AS doc_id, \
              COALESCE(NULLIF(trim(payload->>'title'), ''), NULLIF(trim(payload->>'filename'), ''), NULLIF(trim(payload->>'name'), ''), document_id::text) AS title, \
              COALESCE(NULLIF(trim(payload->>'category'), ''), state) AS sec, \
              left(COALESCE(NULLIF(trim(payload->>'content'), ''), NULLIF(trim(payload->>'text'), ''), NULLIF(trim(payload->>'summary'), ''), payload::text), 1200) AS body, \
-             to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts \
+             to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts, \
+             '1.0' AS vdist \
              FROM (SELECT * FROM document_version {dv_where} ORDER BY updated_at DESC LIMIT 30) dv \
              UNION ALL \
              SELECT 'catalog_document' AS src, rule_id AS doc_id, '' AS title, COALESCE(document_kind, 'rule') AS sec, \
-             left(COALESCE(text, ''), 900) AS body, '' AS ts \
+             left(COALESCE(text, ''), 900) AS body, '' AS ts, '1.0' AS vdist \
              FROM (SELECT * FROM catalog_search_generation_document {cd_where} ORDER BY ordinal ASC LIMIT 60) cd"
         )
     };
-    let rag_unified_sql = build_rag_unified_sql(&kc_hybrid_order);
-    let rag_unified_fallback_sql = build_rag_unified_sql("ORDER BY created_at DESC");
+    let rag_unified_sql = build_rag_unified_sql(&kc_hybrid_order, true);
+    let rag_unified_fallback_sql = build_rag_unified_sql(&kc_fallback_order, false);
 
     let (match_q, counts_q, inc_q) = tokio::join!(
         db.query_single_readonly(&match_res_sql),
@@ -796,7 +805,7 @@ pub async fn query_chat_evidence_with_form(
             })
             .unwrap_or_default();
 
-        let rag_raw_rows: Vec<(String, String, String, String, String, String)> = rag_unified_q
+        let rag_raw_rows: Vec<(String, String, String, String, String, String, f64)> = rag_unified_q
             .ok()
             .map(|u_res| {
                 u_res
@@ -810,6 +819,7 @@ pub async fn query_chat_evidence_with_form(
                             cell_str(row, 3),
                             cell_str(row, 4),
                             cell_str(row, 5),
+                            cell_str(row, 6).parse::<f64>().unwrap_or(1.0),
                         )
                     })
                     .collect()
@@ -867,7 +877,7 @@ pub async fn query_chat_evidence_with_form(
     let key_workload_states = snapshot.key_workload_states;
     let security_posture = snapshot.security_posture;
     let observed_rules = snapshot.observed_rules;
-    let rag_raw_rows = if was_cache_hit && !rag_terms.is_empty() {
+    let rag_raw_rows = if was_cache_hit && !prompt.trim().is_empty() {
         let fresh_rag = match db.query_single_readonly(&rag_unified_sql).await {
             Ok(qr) => Ok(qr),
             Err(_) => db.query_single_readonly(&rag_unified_fallback_sql).await,
@@ -886,6 +896,7 @@ pub async fn query_chat_evidence_with_form(
                             cell_str(row, 3),
                             cell_str(row, 4),
                             cell_str(row, 5),
+                            cell_str(row, 6).parse::<f64>().unwrap_or(1.0),
                         )
                     })
                     .collect()
@@ -1474,69 +1485,9 @@ pub async fn query_chat_evidence_with_form(
     )
     .await;
 
-    // Stage 3c: Governance Document RAG retrieval (from consolidated UNION ALL query)
+    // Stage 3c: Governance Document RAG retrieval (hybrid keyword + 384D pgvector ranking, HOLE-R2/R3)
     let rag_terms = extract_bilingual_rag_terms(prompt);
-    let score_doc = |title: &str, section: &str, text: &str, base_boost: i32| -> i32 {
-        let title_lc = title.to_ascii_lowercase();
-        let sec_lc = section.to_ascii_lowercase();
-        let text_lc = text.to_ascii_lowercase();
-        let mut s = 0_i32;
-        for term in &rag_terms {
-            if title_lc.contains(term) {
-                s += 6;
-            }
-            if sec_lc.contains(term) {
-                s += 4;
-            }
-            if text_lc.contains(term) {
-                s += 3;
-            }
-        }
-        if s > 0 {
-            s + base_boost
-        } else if rag_prompt {
-            base_boost.min(4)
-        } else {
-            0
-        }
-    };
-
-    let mut rag_candidates: Vec<ChatKnowledgeDocRow> = Vec::new();
-    for (src, doc_id, raw_title, section, excerpt, updated_at) in rag_raw_rows {
-        let (title, boost) = if src == "knowledge_chunk" {
-            (raw_title, 10)
-        } else if src == "document_version" {
-            (raw_title, 8)
-        } else {
-            let cat_title = excerpt
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .nth(4)
-                .unwrap_or(&doc_id)
-                .to_string();
-            (cat_title, 2)
-        };
-        let sc = score_doc(&title, if src == "catalog_document" { &doc_id } else { &section }, &excerpt, boost);
-        if sc > 0 {
-            rag_candidates.push(ChatKnowledgeDocRow {
-                source_table: src,
-                doc_id,
-                title,
-                section,
-                excerpt,
-                updated_at,
-                score: sc,
-            });
-        }
-    }
-    rag_candidates.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.doc_id.cmp(&b.doc_id)));
-    let mut seen_rag_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let rag_documents: Vec<ChatKnowledgeDocRow> = rag_candidates
-        .into_iter()
-        .filter(|d| seen_rag_ids.insert(format!("{}:{}", d.source_table, d.doc_id)))
-        .take(6)
-        .collect();
+    let rag_documents = select_ranked_rag_documents(rag_raw_rows, &rag_terms, rag_prompt);
     let step3_ms = audit_query_ms
         .saturating_add(u64::try_from(t3.elapsed().as_millis()).unwrap_or(0))
         .max(1);

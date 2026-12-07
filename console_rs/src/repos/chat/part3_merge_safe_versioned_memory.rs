@@ -225,7 +225,7 @@ pub async fn query_multihop_ontology_graph(
             .join(", ");
         let resolve_sql = format!(
             "SELECT id FROM ontology_resource \
-             WHERE object_type = 'Resource' \
+             WHERE object_type IN ('Resource', 'EvidenceArtifact') \
                AND (id IN ({name_in}) OR COALESCE(properties->>'name', '') IN ({name_in})) \
              LIMIT 6"
         );

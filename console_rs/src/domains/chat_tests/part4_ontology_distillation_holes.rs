@@ -224,4 +224,94 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
         .allowed_identifiers
         .iter()
         .any(|id| id.eq_ignore_ascii_case("udoc-runbook-01")));
+
+    // 6) HOLE-R4: doc_id containing `_` escapes SQL LIKE wildcards with `ESCAPE '\'`
+    let purge_under = build_document_purge_sql_batch("udoc_prod_01", "2026-12-07T05:00:00Z");
+    assert!(
+        purge_under.iter().any(|s| s.contains(r"doc:udoc\_prod\_01::%") && s.contains("ESCAPE '\\'")),
+        "underscore in doc_id must be escaped in LIKE pattern: {:?}",
+        purge_under
+    );
+
+    // 7) HOLE-R5: out-of-order versions array projects the exact `current_version` entry
+    let doc_unordered = json!({
+        "doc_id": "udoc-ver-order",
+        "title": "Ordered Version Check",
+        "collection": "sre-runbooks",
+        "active": true,
+        "current_version": 2,
+        "versions": [
+            { "version": 2, "content_sha256": "sha_v2", "chunks": [{ "section": "v2", "text": "v2 authoritative text" }], "distillation": { "entities": [], "causal_edges": [] } },
+            { "version": 1, "content_sha256": "sha_v1", "chunks": [{ "section": "v1", "text": "stale v1 text" }], "distillation": { "entities": [], "causal_edges": [] } }
+        ]
+    });
+    let stmts_unordered = build_document_projection_sql_batch(&doc_unordered, &[], "2026-12-07T05:01:00Z");
+    assert!(stmts_unordered.iter().any(|s| s.contains("v2 authoritative text")));
+    assert!(!stmts_unordered.iter().any(|s| s.contains("stale v1 text")));
+
+    // 8) HOLE-R2 & HOLE-R3: multi-section doc keeps content + causal chunk, vector similarity survives without exact keyword, noisy vector rejected
+    let ranked = crate::repos::chat::select_ranked_rag_documents(
+        vec![
+            (
+                String::from("knowledge_chunk"),
+                String::from("udoc-runbook-01"),
+                String::from("AKS 장애 SOP"),
+                String::from("개요"),
+                String::from("aks-prod-01 장애 대응 절차"),
+                String::from("2026-12-07T05:00:00Z"),
+                0.25,
+            ),
+            (
+                String::from("knowledge_chunk"),
+                String::from("udoc-runbook-01"),
+                String::from("AKS 장애 SOP"),
+                String::from("증류 인과 온톨로지"),
+                String::from("aks_prod_01 -[causes]-> pg_orders"),
+                String::from("2026-12-07T05:00:00Z"),
+                0.30,
+            ),
+            (
+                String::from("knowledge_chunk"),
+                String::from("udoc-semantic-hit"),
+                String::from("페일오버 가이드"),
+                String::from("복구"),
+                String::from("읽기 복제본 승격 절차"),
+                String::from("2026-12-07T05:00:00Z"),
+                0.35,
+            ),
+            (
+                String::from("knowledge_chunk"),
+                String::from("udoc-noise"),
+                String::from("관련 없는 회의록"),
+                String::from("기타"),
+                String::from("점심 메뉴 논의"),
+                String::from("2026-12-07T05:00:00Z"),
+                0.92,
+            ),
+        ],
+        &[String::from("aks-prod-01")],
+        false,
+    );
+    assert_eq!(
+        ranked.iter().filter(|d| d.doc_id == "udoc-runbook-01").count(),
+        2,
+        "must preserve both content chunk and distilled causal ontology chunk for the same doc_id"
+    );
+    assert!(
+        ranked.iter().any(|d| d.doc_id == "udoc-semantic-hit"),
+        "vector-similar chunk (dist=0.35) must survive even without exact keyword match"
+    );
+    assert!(
+        !ranked.iter().any(|d| d.doc_id == "udoc-noise"),
+        "noisy chunk (dist=0.92) without keyword match must be excluded"
+    );
+
+    // 9) HOLE-R8: T0 non-governance_rag replies attach high-relevance uploaded runbook evidence
+    let mut t0_body = String::from("### 리소스 상태 요약\naks-prod-01 정상");
+    append_strong_rag_evidence_if_needed(&mut t0_body, "resource_states", &ranked, false);
+    assert!(t0_body.contains("관련 운영 문서 · 증류 인과 근거"));
+    assert!(t0_body.contains("udoc-runbook-01"));
+    let mut blocked_body = String::from("blocked");
+    append_strong_rag_evidence_if_needed(&mut blocked_body, "sensitive_blocked", &ranked, false);
+    assert!(!blocked_body.contains("관련 운영 문서"));
 }

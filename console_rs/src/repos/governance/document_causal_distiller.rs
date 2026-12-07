@@ -1124,7 +1124,11 @@ pub async fn infer_document_causal_ontology(
             }
             let title = doc.get("title").and_then(Value::as_str).unwrap_or(id);
             let cur_ver = doc.get("current_version").and_then(Value::as_u64).unwrap_or(1);
-            if let Some(latest) = doc.get("versions").and_then(Value::as_array).and_then(|vs| vs.last()) {
+            if let Some(latest) = doc.get("versions").and_then(Value::as_array).and_then(|vs| {
+                vs.iter()
+                    .find(|v| v.get("version").and_then(Value::as_u64) == Some(cur_ver))
+                    .or_else(|| vs.last())
+            }) {
                 if let Some(distill) = latest.get("distillation") {
                     ingest_distillation(distill, id, title, cur_ver);
                     source_docs_used.push(json!({ "doc_id": id, "title": title, "version": cur_ver }));

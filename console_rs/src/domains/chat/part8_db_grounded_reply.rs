@@ -1871,6 +1871,7 @@ pub(super) fn build_db_grounded_reply(
     };
 
     if topic != "sensitive_blocked" {
+        append_strong_rag_evidence_if_needed(&mut body, topic, &ev.rag_documents, is_en);
         append_stale_snapshot_banner_if_needed(&mut body, &ev.newest_resource_updated_at, &ev.latest_snapshot_at, is_en);
     }
     let (citations, proposal, followups) = build_grounded_citations_and_followups(

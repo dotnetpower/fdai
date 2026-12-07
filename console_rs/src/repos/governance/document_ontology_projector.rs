@@ -44,6 +44,34 @@ fn build_doc_causal_ref(doc_node_id: &str, endpoint: &str) -> String {
     utf8_truncate(&full, 500)
 }
 
+/// Escape SQL `LIKE` wildcard characters (`\`, `%`, `_`) so a `doc_id` containing underscores
+/// never matches sibling documents via `LIKE '...::%' ESCAPE '\'` (`HOLE-R4`).
+fn escape_sql_like_prefix(prefix: &str) -> String {
+    let mut out = String::with_capacity(prefix.len() + 4);
+    for ch in prefix.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Resolve the version entry matching `current_version` first, falling back to `versions.last()`
+/// so out-of-order version arrays never project a stale version (`HOLE-R5`).
+fn find_current_version_entry(doc_record: &Value) -> Option<&Value> {
+    let versions = doc_record.get("versions").and_then(Value::as_array)?;
+    if let Some(cur_ver) = doc_record.get("current_version").and_then(Value::as_u64) {
+        if let Some(found) = versions
+            .iter()
+            .find(|v| v.get("version").and_then(Value::as_u64) == Some(cur_ver))
+        {
+            return Some(found);
+        }
+    }
+    versions.last()
+}
+
 /// Compute a deterministic, zero-dependency 384-dimensional L2-normalized pgvector literal
 /// (`'[0.0123,...]'`) from text tokens and character trigrams so `knowledge_chunk.embedding`
 /// satisfies `vector(384) NOT NULL` and supports cosine similarity search offline.
@@ -332,7 +360,7 @@ pub(super) async fn resolve_live_ontology_targets(
 pub fn build_document_purge_sql_batch(doc_id: &str, now_iso: &str) -> Vec<String> {
     let doc_node_id = format!("{DOC_ONTOLOGY_ID_PREFIX}{doc_id}");
     let node_lit = pg_quote_literal(&doc_node_id);
-    let edge_prefix_lit = pg_quote_literal(&format!("{doc_node_id}::%"));
+    let edge_prefix_lit = pg_quote_literal(&format!("{}::%", escape_sql_like_prefix(&doc_node_id)));
     let doc_lit = pg_quote_literal(doc_id);
     let now_lit = pg_quote_literal(now_iso);
     vec![
@@ -341,7 +369,7 @@ pub fn build_document_purge_sql_batch(doc_id: &str, now_iso: &str) -> Vec<String
         format!(
             "UPDATE ontology_topology_bitemporal SET valid_to = {now_lit}::timestamptz \
              WHERE (source_ref = {node_lit} OR target_ref = {node_lit} \
-                OR source_ref LIKE {edge_prefix_lit} OR target_ref LIKE {edge_prefix_lit}) \
+                OR source_ref LIKE {edge_prefix_lit} ESCAPE '\\' OR target_ref LIKE {edge_prefix_lit} ESCAPE '\\') \
                AND valid_to IS NULL"
         ),
         format!(
@@ -379,10 +407,7 @@ pub fn build_document_projection_sql_batch(
         .get("current_version")
         .and_then(Value::as_u64)
         .unwrap_or(1);
-    let latest_ver = doc_record
-        .get("versions")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last());
+    let latest_ver = find_current_version_entry(doc_record);
     let content_sha = latest_ver
         .and_then(|v| v.get("content_sha256").and_then(Value::as_str))
         .unwrap_or("");
@@ -418,7 +443,7 @@ pub fn build_document_projection_sql_batch(
 
     let doc_node_id = format!("{DOC_ONTOLOGY_ID_PREFIX}{doc_id}");
     let node_lit = pg_quote_literal(&doc_node_id);
-    let edge_prefix_lit = pg_quote_literal(&format!("{doc_node_id}::%"));
+    let edge_prefix_lit = pg_quote_literal(&format!("{}::%", escape_sql_like_prefix(&doc_node_id)));
     let doc_lit = pg_quote_literal(doc_id);
     let now_lit = pg_quote_literal(now_iso);
 
@@ -427,7 +452,7 @@ pub fn build_document_projection_sql_batch(
     stmts.push(format!("DELETE FROM ontology_link WHERE from_id = {node_lit}"));
     stmts.push(format!(
         "UPDATE ontology_topology_bitemporal SET valid_to = {now_lit}::timestamptz \
-         WHERE (source_ref = {node_lit} OR source_ref LIKE {edge_prefix_lit} OR target_ref LIKE {edge_prefix_lit}) \
+         WHERE (source_ref = {node_lit} OR source_ref LIKE {edge_prefix_lit} ESCAPE '\\' OR target_ref LIKE {edge_prefix_lit} ESCAPE '\\') \
            AND valid_to IS NULL"
     ));
 
@@ -639,10 +664,7 @@ pub async fn sync_document_projection_atomic(db: &DbHandle, doc_record: &Value) 
     let now_iso = format_utc_now_iso();
     let targets = if active {
         let title = doc_record.get("title").and_then(Value::as_str).unwrap_or("");
-        let latest = doc_record
-            .get("versions")
-            .and_then(Value::as_array)
-            .and_then(|a| a.last());
+        let latest = find_current_version_entry(doc_record);
         let md = latest
             .and_then(|v| v.get("markdown").and_then(Value::as_str))
             .unwrap_or("");
@@ -754,15 +776,32 @@ pub async fn reconcile_all_operational_documents_projections(db: &DbHandle) -> V
         }
     }
 
-    // Purge any orphaned `doc:*` ontology nodes or `knowledge_chunk` rows absent from `state_kv`.
+    // Purge any orphaned `doc:*` ontology nodes, `knowledge_chunk` rows (including non-`udoc-*`
+    // custom IDs via `metadata->>'doc_node_id'`), and open `ontology_topology_bitemporal` edges
+    // absent from `state_kv` (`HOLE-R6`).
     let mut orphan_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let orphan_sql = "SELECT id FROM ontology_resource WHERE id LIKE 'doc:%' \
                       UNION \
-                      SELECT CONCAT('doc:', doc_id) FROM knowledge_chunk WHERE doc_id LIKE 'udoc-%'";
+                      SELECT CONCAT('doc:', doc_id) FROM knowledge_chunk \
+                       WHERE doc_id LIKE 'udoc-%' OR COALESCE(metadata->>'doc_node_id', '') LIKE 'doc:%'";
     if let Ok(qr) = db.query_single_readonly(orphan_sql).await {
         for row in &qr.rows {
             let raw_id = cell_str(row, 0);
             if let Some(doc_id) = raw_id.strip_prefix(DOC_ONTOLOGY_ID_PREFIX) {
+                if !doc_id.is_empty() && !docs.contains_key(doc_id) {
+                    orphan_ids.insert(doc_id.to_string());
+                }
+            }
+        }
+    }
+    let bitemp_orphan_sql = "SELECT DISTINCT source_ref FROM ontology_topology_bitemporal \
+                             WHERE subscription_id = 'governance-docs' AND valid_to IS NULL AND source_ref LIKE 'doc:%' \
+                             LIMIT 256";
+    if let Ok(qr) = db.query_single_readonly(bitemp_orphan_sql).await {
+        for row in &qr.rows {
+            let raw_ref = cell_str(row, 0);
+            if let Some(rest) = raw_ref.strip_prefix(DOC_ONTOLOGY_ID_PREFIX) {
+                let doc_id = rest.split("::").next().unwrap_or("").trim();
                 if !doc_id.is_empty() && !docs.contains_key(doc_id) {
                     orphan_ids.insert(doc_id.to_string());
                 }

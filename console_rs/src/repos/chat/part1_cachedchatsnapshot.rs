@@ -20,7 +20,7 @@ pub(super) struct CachedChatSnapshot {
     pub(super) key_workload_states: Vec<ChatResourceStateRow>,
     pub(super) security_posture: Vec<ChatSecurityPostureRow>,
     pub(super) observed_rules: Vec<ChatRuleSummaryRow>,
-    pub(super) rag_raw_rows: Vec<(String, String, String, String, String, String)>,
+    pub(super) rag_raw_rows: Vec<(String, String, String, String, String, String, f64)>,
 }
 
 pub(super) static CHAT_SNAPSHOT_CACHE: OnceLock<RwLock<Option<CachedChatSnapshot>>> = OnceLock::new();
