@@ -394,6 +394,36 @@ pub fn probe_endpointslices_and_nodes(kubeconfig: Option<&Path>, ns: &str) -> Ve
                         }
                     }
                 }
+                if let Some(labels) = n.pointer("/metadata/labels").and_then(Value::as_object) {
+                    for (lk, lv) in labels {
+                        let lkl = lk.to_ascii_lowercase();
+                        let lvl = lv.as_str().unwrap_or("").to_ascii_lowercase();
+                        if lkl.contains("route-reflector")
+                            || lkl.contains("bgp")
+                            || (lkl.contains("calico") && (lvl == "false" || lvl.contains("wrong") || lvl.contains("drift")))
+                        {
+                            findings.push(format!(
+                                "OBSERVED [NODE_NETWORK_LABEL] Node/{nname} label {lk}={}",
+                                lv.as_str().unwrap_or("")
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Read-only VerticalPodAutoscaler & cluster-level controller check (catches VPA OOM / rebalance faults)
+    if let Some(vpa_v) = kubectl_raw_json(kubeconfig, &["get", "vpa", "-A", "-o", "json"]) {
+        if let Some(items) = vpa_v.get("items").and_then(Value::as_array) {
+            for it in items.iter().take(12) {
+                let vname = it.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("?");
+                let vns = it.pointer("/metadata/namespace").and_then(Value::as_str).unwrap_or("?");
+                let target = it.pointer("/spec/targetRef/name").and_then(Value::as_str).unwrap_or("?");
+                let mode = it.pointer("/spec/updatePolicy/updateMode").and_then(Value::as_str).unwrap_or("Auto");
+                findings.push(format!(
+                    "OBSERVED [VPA_CONTROLLER] VerticalPodAutoscaler/{vname} (ns={vns}) target={target} updateMode={mode}"
+                ));
             }
         }
     }
