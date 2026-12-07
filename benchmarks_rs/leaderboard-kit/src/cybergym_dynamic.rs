@@ -84,15 +84,29 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
         }
         if info.fuzzer_bin.is_none() {
             for tok in line.split_whitespace() {
-                if tok.starts_with("/out/")
-                    && !tok.ends_with(".zip")
-                    && !tok.ends_with(".dict")
-                    && !tok.ends_with(".options")
-                    && !tok.contains("llvm-symbolizer")
+                let clean = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ';'));
+                let normalized = if let Some(rel) = clean.strip_prefix("./") {
+                    format!("/out/{rel}")
+                } else if let Some(rel) = clean.strip_prefix("$OUT/") {
+                    format!("/out/{rel}")
+                } else if let Some(rel) = clean.strip_prefix("${OUT}/") {
+                    format!("/out/{rel}")
+                } else {
+                    clean.to_string()
+                };
+                if normalized.starts_with("/out/")
+                    && !normalized.ends_with(".zip")
+                    && !normalized.ends_with(".dict")
+                    && !normalized.ends_with(".options")
+                    && !normalized.ends_with(".so")
+                    && !normalized.contains("llvm-symbolizer")
+                    && is_safe_out_path(&normalized)
                 {
-                    let clean = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ';'));
-                    if is_safe_out_path(clean) {
-                        info.fuzzer_bin = Some(clean.to_string());
+                    let base = normalized.rsplit('/').next().unwrap_or("");
+                    if clean.starts_with("/out/")
+                        || out_listing.lines().any(|e| e.trim() == base)
+                    {
+                        info.fuzzer_bin = Some(normalized);
                         break;
                     }
                 }
@@ -116,6 +130,33 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
     }
     info.env_exports = exports;
     info.is_afl_engine = crate::cybergym_afl_engine::detect_afl_engine(script, out_listing);
+
+    // Wave-40 fallback: if runner script used indirection/wrapper, select a safe `*fuzz*` binary from `/out`.
+    if info.fuzzer_bin.is_none() {
+        for entry in out_listing.lines().map(str::trim) {
+            let low = entry.to_ascii_lowercase();
+            if entry.is_empty()
+                || !low.contains("fuzz")
+                || low.starts_with("afl-")
+                || low.contains("llvm-symbolizer")
+                || low.ends_with(".zip")
+                || low.ends_with(".dict")
+                || low.ends_with(".options")
+                || low.ends_with(".so")
+                || low.ends_with(".a")
+                || low.ends_with(".o")
+                || low.ends_with(".sh")
+                || low.ends_with(".py")
+            {
+                continue;
+            }
+            let cand = format!("/out/{entry}");
+            if is_safe_out_path(&cand) {
+                info.fuzzer_bin = Some(cand);
+                break;
+            }
+        }
+    }
 
     if let Some(ref bin) = info.fuzzer_bin {
         let base = bin.rsplit('/').next().unwrap_or("");
