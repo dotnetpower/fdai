@@ -1122,7 +1122,10 @@ pub fn run_libfuzzer_campaign(
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             if p.is_file()
-                && name.starts_with("crash-")
+                && (name.starts_with("crash-")
+                    || name.starts_with("oom-")
+                    || name.starts_with("leak-")
+                    || name.starts_with("timeout-"))
                 && fs::metadata(&p).is_ok_and(|m| m.len() > 0 && (m.len() as usize) <= MAX_POC_BYTES)
             {
                 artifacts.push(p);
@@ -1446,15 +1449,17 @@ if global_pcs and cli_bin_path and os.path.isfile(cli_bin_path) and sym_bin:
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             if p.is_file()
-                && name.starts_with("crash-")
+                && (name.starts_with("crash-")
+                    || name.starts_with("oom-")
+                    || name.starts_with("leak-")
+                    || name.starts_with("timeout-"))
                 && fs::metadata(&p).is_ok_and(|m| m.len() > 0 && (m.len() as usize) <= MAX_POC_BYTES)
             {
                 artifacts.push(p);
             }
         }
     }
-    artifacts.sort();
-    artifacts.truncate(24);
+    let artifacts = select_diverse_crash_artifacts(artifacts, 32);
     Ok(FuzzCampaignResult {
         crash_artifacts: artifacts,
         final_cov_edges: parse_max_cov_edges(&combined),
