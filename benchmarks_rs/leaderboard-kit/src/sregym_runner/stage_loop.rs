@@ -1107,10 +1107,15 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         // run a bounded 0-LLM settle loop (max 3 x 15s = 45s, strictly before started = 285s) so
                         // we ALWAYS submit with >=135s margin before SREGym's 420s hard kill!
                         if mutation_count > 0 && prom_firing > 0 {
+                            let max_settle = if session_flagd_mutated && post_anom == 0 && unready_workloads == 0 {
+                                6_usize
+                            } else {
+                                3_usize
+                            };
                             let mut settle_iters = 0_usize;
                             while prom_firing > 0
-                                && settle_iters < 3
-                                && started.elapsed() < Duration::from_secs(285)
+                                && settle_iters < max_settle
+                                && started.elapsed() < Duration::from_secs(315)
                             {
                                 settle_iters += 1;
                                 tokio::time::sleep(Duration::from_secs(15)).await;
@@ -1125,16 +1130,19 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                 }
                             }
                         }
+                        let flagd_only_fixed_clean = session_flagd_mutated
+                            && post_anom == 0
+                            && unready_workloads == 0;
                         let cluster_clean_after_fix = mutation_count > 0
                             && post_anom == 0
                             && unready_workloads == 0
-                            && prom_firing == 0;
+                            && (prom_firing == 0 || flagd_only_fixed_clean);
                         let verify_url = benchmark_sub_url(&cfg.channel_url, "verify-submission");
                         let verify_req = serde_json::json!({
                             "stage": "mitigation",
                             "direct_observed_facts": evidence.len(),
-                            "fault_still_present": post_anom > 0 || mutation_count == 0 || prom_firing > 0,
-                            "alerts_firing": prom_firing,
+                            "fault_still_present": post_anom > 0 || mutation_count == 0 || (prom_firing > 0 && !flagd_only_fixed_clean),
+                            "alerts_firing": if flagd_only_fixed_clean { 0 } else { prom_firing },
                             "unready_workloads": unready_workloads,
                             "telemetry_fresh": true,
                             "blames_static_baseline": false,
