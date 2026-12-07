@@ -107,7 +107,7 @@
     "console_rs/src/domains/chat/mod.rs": "6885408b8cc44ad6a0241ad92d4f8742496cfeee49693091d131f62b29414a30",
     "console_rs/src/domains/chat/part10_snapshot_staleness.rs": "52ffe27412b1b8ebecb6295aa7b153bc68e78355ebf911f20e21968157244ad5",
     "console_rs/src/domains/chat/part1_answerverificationmetrics.rs": "11c06469c36d003bdf8de9a8ae76e6499a7292ea43bbbabb9e8032989b0e71ac",
-    "console_rs/src/domains/chat/part2_chat_stream.rs": "859032a8760cf21fe83c24c6f3c05668804c22fc40a47e564a9a16ad7af37706",
+    "console_rs/src/domains/chat/part2_chat_stream.rs": "e6e70612cb3f42f657272f497f08586893106a3aef740963a776d1dde34ff866",
     "console_rs/src/domains/chat/part3_resourcefamilyspec.rs": "5261146d3c9ee2900cc4cda51dcdf3977a6d929889a635a234062c32998cd82a",
     "console_rs/src/domains/chat/part4_friendly_safe_summary_fallba.rs": "c7dd3c852a1c23f1c88ced7dd1417d961ebc98a07e300ff583a8771e45d92cb9",
     "console_rs/src/domains/chat/part5_executed_query_buckets.rs": "7bda8366ac470def09ba0fa8cb7958e3e4c1b6c307cf1db95a55dc5c8c0f3090",
@@ -119,7 +119,7 @@
     "console_rs/src/domains/chat_benchmark.rs": "eaf363140d383eba4477cfe64879b8d9c64975880bc19a002600d3eb8c52f373",
     "console_rs/src/domains/chat_benchmark_code_ontology.rs": "9b90d754a0089114ea5a3e78bdcddc566410abb0e83065a83f1ab89029f0e0de",
     "console_rs/src/domains/chat_benchmark_pool.rs": "119a580b794051f8c403221aa71890db6a730c9505b0d9339fbe5339419215b6",
-    "console_rs/src/domains/chat_ontology_cognitive_bridge.rs": "cd4f56efb3e04260ed79191d182544a57a79b1cac5833bc5f4bef09f2b04c82f",
+    "console_rs/src/domains/chat_ontology_cognitive_bridge.rs": "518e673d4189d59dab50b1d641028c003043ab3c21813f8e8de05e61cdd768f9",
     "console_rs/src/domains/chat_self_knowledge.rs": "fa67a2f2f7376b38a4ffb1fd2de84832178eaab20eec0977194d7143365425d9",
     "console_rs/src/domains/chat_session_endpoints.rs": "307ed06f8d2e89c762665c380257ec62978c32aa1d768121873633234ad7ac5d",
     "console_rs/src/domains/chat_support_and_actions.rs": "7eec809eda55738af69d590b81dc726cfcd0a77ee0cb58041d0c7f21ffa1e214",
@@ -4829,7 +4829,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "3a09f9a32db59bc5d2f5784499c1c2ebb1fd599a75e24062d2adc2c6b924becd",
     "tools_rs/fdai-xtask/src/ops.rs": "789c8b4e480757a21439b045f9f2ff0bfb309e5e1049223f244ca67de7597e3b"
   },
-  "generated_at": "2026-12-07T14:12:51Z",
+  "generated_at": "2026-12-07T14:36:06Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

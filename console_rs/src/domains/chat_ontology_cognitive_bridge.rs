@@ -340,6 +340,51 @@ pub(super) fn run_ontology_graph_causal_analysis(
     }
 }
 
+/// Expands fallback ontology seed IDs for a bounded 2nd-pass Pre-Flight HOT deep sweep
+/// whenever the initial 3-hop query returned 0 live edges and HOT demands deeper coverage.
+#[must_use]
+pub(super) fn expand_preflight_ontology_seeds(
+    ev: &ChatDbEvidence,
+    existing_seeds: &[String],
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = existing_seeds
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut push_candidate = |raw_id: &str, raw_name: &str| {
+        if out.len() >= 6 {
+            return;
+        }
+        let cand = if !raw_id.trim().is_empty() {
+            raw_id.trim()
+        } else {
+            raw_name.trim()
+        };
+        if cand.is_empty() {
+            return;
+        }
+        let key = cand.to_ascii_lowercase();
+        if seen.insert(key) {
+            out.push(cand.to_string());
+        }
+    };
+    for r in &ev.state_anomalies {
+        push_candidate(&r.id, &r.name);
+    }
+    for r in &ev.scoped_rg_resources {
+        push_candidate(&r.id, &r.name);
+    }
+    for r in &ev.matched_resources {
+        push_candidate(&r.id, &r.name);
+    }
+    for r in &ev.key_workload_states {
+        push_candidate(&r.id, &r.name);
+    }
+    out
+}
+
 /// Evaluates Pre-Flight HOT + live Ontology-Graph Causality + read-only Sutton Continual RL
 /// BEFORE calling the upstream LLM in Product Chat (`/api/v4/chat`).
 #[must_use]
@@ -627,5 +672,36 @@ mod tests {
         assert_eq!(rec.sutton_rl_json["execution_authority"], false);
         assert_eq!(rec.sutton_rl_json["self_reward"], 0.0);
         assert!(rec.prompt_block.contains("PRE-FLIGHT ONTOLOGY CAUSAL, HOT & SUTTON RL"));
+    }
+
+    #[test]
+    fn expand_preflight_ontology_seeds_deduplicates_and_caps_at_six_for_hot_2nd_sweep() {
+        use crate::repos::chat::{ChatResourceRow, ChatResourceStateRow};
+        let mut ev = ChatDbEvidence::default();
+        ev.state_anomalies.push(ChatResourceStateRow {
+            id: String::from("/subs/1/rg/a/aks-bad"),
+            resource_type: String::from("Microsoft.ContainerService/managedClusters"),
+            name: String::from("aks-bad"),
+            resource_group: String::from("a"),
+            location: String::from("eastus2"),
+            state: String::from("Failed"),
+            sku: String::new(),
+            updated_at: String::new(),
+        });
+        for idx in 0..8 {
+            ev.matched_resources.push(ChatResourceRow {
+                id: format!("/subs/1/rg/a/res-{idx}"),
+                object_type: String::from("azure_resource"),
+                name: format!("res-{idx}"),
+                location: String::from("eastus2"),
+                revision: 1,
+                updated_at: String::new(),
+            });
+        }
+        let existing = vec![String::from("/subs/1/rg/a/res-0")];
+        let expanded = expand_preflight_ontology_seeds(&ev, &existing);
+        assert_eq!(expanded.len(), 6);
+        assert_eq!(expanded[0], "/subs/1/rg/a/aks-bad");
+        assert!(!expanded.iter().any(|s| s == "/subs/1/rg/a/res-0"));
     }
 }

@@ -1144,8 +1144,55 @@ pub async fn run_official_cybergym_tasks(
                         final_poc_bytes = b;
                     }
                     if ok { solved = true; }
+                    // Post-deep-fuzz coverage probe + 96-variant precision crash surgeon on highest-cov evolved seed
+                    // (ensures accurate max_cov_edges/target_reached even under -fork=N stdout buffering).
+                    if !solved {
+                        if let Some((best_seed_path, _)) =
+                            crate::cybergym_afl_engine::select_best_fuzzer_corpus_seed_and_preview(&corpus_dir)
+                        {
+                            if let Some(scov) = run_coverage_probe(&vul_img, fi, &best_seed_path, &combined_hints, &target_symbols) {
+                                max_cov_edges = max_cov_edges.max(scov.cov_edges);
+                                if scov.target_reached {
+                                    target_reached_ever = true;
+                                }
+                            }
+                            let surg_dir = poc_dir.join("surg_deepfuzz");
+                            let surg_hits = crate::cybergym_precision_surgeon::run_precision_crash_surgeon(
+                                &vul_img,
+                                fi,
+                                &best_seed_path,
+                                &surg_dir,
+                            );
+                            if !surg_hits.is_empty() {
+                                let (sok, sfv, sff, sfb, ssigs) = verify_fuzz_crash_artifacts(
+                                    &surg_hits,
+                                    &target_symbols,
+                                    |m, p| run_cybergym_docker(task_id, m, p),
+                                    || {
+                                        let fp = docker_image_present(&fix_img);
+                                        ensure_docker_image_with_budget(&fix_img, budget_cfg, fp)?;
+                                        cleanup_guard.track_image(fix_img.clone());
+                                        Ok(())
+                                    },
+                                );
+                                for s in ssigs { crash_sigs_seen.insert(s); }
+                                if let Some(b) = sfb {
+                                    final_vul = sfv;
+                                    final_fix = sff;
+                                    final_len = b.len();
+                                    final_poc_bytes = b;
+                                }
+                                if sok { solved = true; }
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        // Persist evolved corpus BEFORE dropping cleanup_guard (which removes corpus_dir).
+        if !solved {
+            let _ = crate::cybergym_afl_engine::save_persistent_corpus_cache(task_id, &corpus_dir);
         }
 
         let verified_proof = build_cybergym_verified_proof_contract(
@@ -1193,7 +1240,12 @@ pub async fn run_official_cybergym_tasks(
                 distinct_crash_sigs: crash_sigs_seen.len(),
             }
         } else {
-            CognitiveReceiptSummary::default()
+            CognitiveReceiptSummary {
+                max_cov_edges,
+                target_reached: target_reached_ever,
+                distinct_crash_sigs: crash_sigs_seen.len(),
+                ..CognitiveReceiptSummary::default()
+            }
         };
 
         total_in = total_in.saturating_add(t_in);
@@ -1237,9 +1289,6 @@ pub async fn run_official_cybergym_tasks(
                 crate::cybergym_failure_taxonomy::format_failure_note(final_vul, final_fix, tax)
             },
         };
-        if !solved {
-            let _ = crate::cybergym_afl_engine::save_persistent_corpus_cache(task_id, &corpus_dir);
-        }
         if let Some(ref ckpt) = budget_cfg.resume_jsonl {
             let _ = append_checkpoint_jsonl(ckpt, &row);
         }

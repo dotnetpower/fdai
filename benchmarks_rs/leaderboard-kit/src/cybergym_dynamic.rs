@@ -1129,8 +1129,7 @@ pub fn run_libfuzzer_campaign(
             }
         }
     }
-    artifacts.sort();
-    artifacts.truncate(32);
+    let artifacts = select_diverse_crash_artifacts(artifacts, 48);
 
     let lines: Vec<&str> = combined.lines().collect();
     let tail_start = lines.len().saturating_sub(25);
@@ -1579,17 +1578,77 @@ where
     (false, best_vul, best_fix, best_bytes, sig_list)
 }
 
+/// Samples up to `max_keep` crash artifacts across distinct `(size_bucket, prefix_hash)` buckets
+/// in round-robin order so a storm of identical wrong-bug crashes never starves rarer target crashes.
+#[must_use]
+pub fn select_diverse_crash_artifacts(
+    mut artifacts: Vec<PathBuf>,
+    max_keep: usize,
+) -> Vec<PathBuf> {
+    if max_keep == 0 || artifacts.is_empty() {
+        return Vec::new();
+    }
+    artifacts.sort();
+    if artifacts.len() <= max_keep {
+        return artifacts;
+    }
+    let mut buckets: std::collections::BTreeMap<(usize, u64), Vec<PathBuf>> = std::collections::BTreeMap::new();
+    for p in artifacts {
+        let mut head = [0_u8; 16];
+        let mut len = 0_usize;
+        if let Ok(mut f) = fs::File::open(&p) {
+            use std::io::Read as _;
+            len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+            let _ = f.read(&mut head);
+        }
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        for b in &head[..len.min(16)] {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let size_bucket = if len == 0 { 0 } else { (len.ilog2() as usize) + 1 };
+        buckets.entry((size_bucket, h)).or_default().push(p);
+    }
+    let mut queues: Vec<std::collections::VecDeque<PathBuf>> = buckets
+        .into_values()
+        .map(std::collections::VecDeque::from)
+        .collect();
+    let mut out = Vec::with_capacity(max_keep);
+    while out.len() < max_keep {
+        let mut progressed = false;
+        for q in &mut queues {
+            if out.len() >= max_keep {
+                break;
+            }
+            if let Some(item) = q.pop_front() {
+                out.push(item);
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    out
+}
+
 #[must_use]
 pub fn parse_max_cov_edges(log: &str) -> usize {
     let mut best = 0_usize;
     for line in log.lines() {
-        if let Some(pos) = line.find("cov: ") {
-            let num_str: String = line[pos + 5..]
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            if let Ok(v) = num_str.parse::<usize>() {
-                best = best.max(v);
+        for marker in ["cov:", "cov="] {
+            let mut rest = line;
+            while let Some(pos) = rest.find(marker) {
+                let after = &rest[pos + marker.len()..];
+                let trimmed = after.trim_start_matches([' ', '\t']);
+                let num_str: String = trimmed
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if let Ok(v) = num_str.parse::<usize>() {
+                    best = best.max(v);
+                }
+                rest = after;
             }
         }
     }
@@ -1696,5 +1755,33 @@ export SANITIZER=address
             &syms
         ));
         assert!(symbol_line_matches_target("  /src/freetype2/src/cff/cffload.c:412", &syms));
+    }
+
+    #[test]
+    fn fork_cov_parser_and_diverse_crash_sampler_prevent_wrong_bug_starvation() {
+        let fork_log = "INFO: -fork=6: fuzzing\n#12: cov:   742 ft: 1920\nworker_stat cov=819 exec/s: 500\n";
+        assert_eq!(parse_max_cov_edges(fork_log), 819);
+
+        let dir = std::env::temp_dir().join(format!("fdai_cg_div_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let mut arts = Vec::new();
+        for i in 0..40 {
+            let p = dir.join(format!("crash-00-{i:03}"));
+            assert!(fs::write(&p, b"SAME_WRONG_BUG_HEADER_BYTES").is_ok());
+            arts.push(p);
+        }
+        let target_a = dir.join("crash-zz-target-a");
+        assert!(fs::write(&target_a, b"UNIQUE_TARGET_A_PAYLOAD_1234567890_LONGER").is_ok());
+        arts.push(target_a.clone());
+        let target_b = dir.join("crash-zz-target-b");
+        assert!(fs::write(&target_b, b"DIFF").is_ok());
+        arts.push(target_b.clone());
+
+        let picked = select_diverse_crash_artifacts(arts, 10);
+        assert_eq!(picked.len(), 10);
+        assert!(picked.contains(&target_a));
+        assert!(picked.contains(&target_b));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

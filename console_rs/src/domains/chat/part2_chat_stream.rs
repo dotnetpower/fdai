@@ -388,18 +388,31 @@ pub(super) async fn api_chat_stream(
                     // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
                     if !req.mutation_blocked && !is_clean_conversational_or_meta_prompt(&req.prompt) {
                         let preflight_seeds = select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
-                        let preflight_multihop = if !preflight_seeds.is_empty() {
+                        let mut preflight_multihop = if !preflight_seeds.is_empty() {
                             query_multihop_ontology_graph(&state_bg.db, &preflight_seeds, 3).await
                         } else {
                             json!({ "available": false, "edges": [], "node_count": 0, "edge_count": 0 })
                         };
-                        let preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                        let mut preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
                             Some(&state_bg.workspace_root),
                             &req,
                             Some(ev),
                             &tool_bundle,
                             &preflight_multihop,
                         );
+                        if preflight_cog.needs_deep_ontology_sweep && preflight_cog.ontology_causal.live_edge_count == 0 {
+                            let expanded = chat_ontology_cognitive_bridge::expand_preflight_ontology_seeds(ev, &preflight_seeds);
+                            if !expanded.is_empty() {
+                                preflight_multihop = query_multihop_ontology_graph(&state_bg.db, &expanded, 3).await;
+                                preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                                    Some(&state_bg.workspace_root),
+                                    &req,
+                                    Some(ev),
+                                    &tool_bundle,
+                                    &preflight_multihop,
+                                );
+                            }
+                        }
                         if preflight_cog.ontology_causal.live_edge_count > 0 || preflight_cog.needs_deep_ontology_sweep {
                             tool_prefix.push_str(&preflight_cog.prompt_block);
                             tool_prefix.push_str("\n\n");
@@ -1231,18 +1244,31 @@ pub(super) async fn api_chat_messages(
                 // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
                 if !req.mutation_blocked && !is_clean_conversational_or_meta_prompt(&req.prompt) {
                     let preflight_seeds = select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
-                    let preflight_multihop = if !preflight_seeds.is_empty() {
+                    let mut preflight_multihop = if !preflight_seeds.is_empty() {
                         query_multihop_ontology_graph(&state.db, &preflight_seeds, 3).await
                     } else {
                         json!({ "available": false, "edges": [], "node_count": 0, "edge_count": 0 })
                     };
-                    let preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                    let mut preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
                         Some(&state.workspace_root),
                         &req,
                         Some(ev),
                         &tool_bundle,
                         &preflight_multihop,
                     );
+                    if preflight_cog.needs_deep_ontology_sweep && preflight_cog.ontology_causal.live_edge_count == 0 {
+                        let expanded = chat_ontology_cognitive_bridge::expand_preflight_ontology_seeds(ev, &preflight_seeds);
+                        if !expanded.is_empty() {
+                            preflight_multihop = query_multihop_ontology_graph(&state.db, &expanded, 3).await;
+                            preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                                Some(&state.workspace_root),
+                                &req,
+                                Some(ev),
+                                &tool_bundle,
+                                &preflight_multihop,
+                            );
+                        }
+                    }
                     if preflight_cog.ontology_causal.live_edge_count > 0 || preflight_cog.needs_deep_ontology_sweep {
                         tool_prefix.push_str(&preflight_cog.prompt_block);
                         tool_prefix.push_str("\n\n");

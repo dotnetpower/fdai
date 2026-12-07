@@ -345,6 +345,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
         let mut last_cmd_sig = String::new();
         let mut repeat_cmd_count = 0_usize;
         let mut stage_rl_steps: Vec<serde_json::Value> = Vec::new();
+        let mut rl_extra_rca_used = false;
         let stage_started = Instant::now();
         let sess_t0 = *session_started.get_or_insert(stage_started);
 
@@ -435,6 +436,30 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 );
                 if sregym_rl_dir.should_pivot_strategy || sregym_rl_dir.should_rerun_topology_rca || sregym_rl_dir.should_verify_effect {
                     evidence.push(format!("[step {step} sutton_rl_ctrl] {}", sregym_rl_dir.guidance_line));
+                }
+                if sregym_rl_dir.should_rerun_topology_rca && step >= 2 && !rl_extra_rca_used {
+                    rl_extra_rca_used = true;
+                    let refresh_text: String = evidence.iter().rev().take(4).cloned().collect::<Vec<_>>().join("\n");
+                    let refresh_payload = crate::sregym_audit_ext::collect_k8s_topology_rca_payload(
+                        cfg.kubeconfig.as_deref(),
+                        &app.namespace,
+                        &refresh_text,
+                    );
+                    if refresh_payload
+                        .get("nodes")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+                    {
+                        let topo_url = benchmark_sub_url(&cfg.channel_url, "topology-rca");
+                        if let Ok(topo_resp) = http_post_json(&client, &topo_url, &refresh_payload, 8).await {
+                            let ranked = topo_resp.get("ranked_root_causes").map(|v| v.to_string()).unwrap_or_else(|| String::from("[]"));
+                            let rec_int = topo_resp.get("recommended_intervention").and_then(serde_json::Value::as_str).unwrap_or("");
+                            evidence.push(format!(
+                                "[step {step} sutton_rl_topology_rca_refresh option={}] ranked_root_causes={ranked} recommended_intervention={rec_int}",
+                                sregym_rl_dir.option_code
+                            ));
+                        }
+                    }
                 }
                 stage_rl_steps.push(serde_json::json!({
                     "step": step,
