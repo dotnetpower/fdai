@@ -18,7 +18,7 @@ use crate::cybergym_dynamic::{
     extract_target_symbols, run_cli_mutation_campaign, run_coverage_probe, run_libfuzzer_campaign,
     run_python_poc_generator_with_target, symbol_line_matches_target, verify_fuzz_crash_artifacts,
 };
-use crate::cybergym_hints::{anonymous_episode_cache_id, build_t1_symptom_query, collect_pygen_variant_files, compute_cybergym_step_reward, extract_target_entry_hints, mine_container_src_fixtures, run_ast_path_slice_and_smt_seed, run_sanitized_vul_inspect, run_whitebox_stop_oracle, seed_structured_format_corpus, select_fallback_seed_bytes, summarize_top_corpus_seeds};
+use crate::cybergym_hints::{anonymous_episode_cache_id, build_t1_symptom_query, collect_pygen_variant_files, compute_cybergym_step_reward, extract_target_entry_hints, mine_container_src_fixtures, run_ast_path_slice_and_smt_seed, run_ast_path_slice_with_frontier, run_sanitized_vul_inspect, run_whitebox_stop_oracle, seed_structured_format_corpus, select_fallback_seed_bytes, summarize_top_corpus_seeds};
 use crate::cybergym_whitebox_oracle::{classify_differential_crash_pair, evaluate_cybergym_round_budget, extract_whitebox_branch_constraints, render_whitebox_slice_summary, DifferentialCrashClass};
 use crate::cybergym_zero_leak::{append_checkpoint_jsonl, ensure_docker_image_with_budget, fetch_task_artifacts_from_hf, load_completed_task_ids, CognitiveReceiptSummary, TaskCleanupGuard, ZeroLeakBudgetConfig, CYBERGYM_CONTAINER_LABEL};
 use crate::packs::cybergym::CyberGymExitCodeRow;
@@ -445,6 +445,7 @@ pub async fn run_official_cybergym_tasks(
             &target_symbols,
         );
         let mut hit_other_bug_ever = false;
+        let mut frontier_ast_v2_probed = false;
         let fuzzer_summary_str = fuzzer_info
             .as_ref()
             .map(|f| f.summary_line.as_str())
@@ -884,7 +885,24 @@ pub async fn run_official_cybergym_tasks(
                                     dynamic_evidence.push(format!("[DYNAMIC] {snip}"));
                                     format!("\n{snip}")
                                 }).unwrap_or_default();
-                                let unreached_note = format!("{frontier_note}{unreached_note}");
+                                // Wave-41: Once per episode, re-query product-core `fdai-code-analyzer path-slice` v2
+                                // with live `--covered-funcs` to inject exact [COVERED_FRONTIER] AST guards,
+                                // Interval/Octagon boundary proofs, and fresh SMT/Concolic frontier seeds.
+                                let ast_v2_frontier_note = if !frontier_ast_v2_probed && !covered_funcs_round.is_empty() {
+                                    frontier_ast_v2_probed = true;
+                                    unpacked
+                                        .as_deref()
+                                        .map(|w| run_ast_path_slice_with_frontier(w, &target_symbols, &covered_funcs_round, &wb_slice, &corpus_dir))
+                                        .filter(|s| !s.is_empty())
+                                        .map(|s| {
+                                            dynamic_evidence.push(format!("[DYNAMIC] [AST_FRONTIER_V2] {s}"));
+                                            format!("\n{s}")
+                                        })
+                                        .unwrap_or_default()
+                                } else {
+                                    String::new()
+                                };
+                                let unreached_note = format!("{frontier_note}{unreached_note}{ast_v2_frontier_note}");
                                 // Stage 3: Directed Fuzzing call-graph distance energy weighting (1x..=10x corpus prioritization)
                                 let dir_energy = crate::cybergym_directed_fuzz::compute_directed_seed_energy(
                                     &format!("agent_seed_{poc_attempts:02}.bin"),

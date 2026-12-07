@@ -188,10 +188,10 @@ pub fn analyze_redis_runtime_output(pod_name: &str, raw: &str) -> Vec<String> {
         }
     }
     if let Some(mm) = cfg.get("maxmemory").and_then(|s| s.parse::<u64>().ok()) {
-        if mm > 0 && used_mem > 0 && used_mem.saturating_mul(10) >= mm.saturating_mul(9) {
-            let pol = cfg.get("maxmemory-policy").cloned().unwrap_or_default();
+        let pol = cfg.get("maxmemory-policy").cloned().unwrap_or_default();
+        if mm > 0 && ((used_mem > 0 && used_mem.saturating_mul(10) >= mm.saturating_mul(9)) || mm < 16_777_216) {
             out.push(format!(
-                "ANOMALY [REDIS_MAXMEMORY_EXHAUSTED] Pod/{pod_name} used_memory={used_mem} >= 90% of maxmemory={mm} (policy={pol:?})!"
+                "ANOMALY [REDIS_MAXMEMORY_EXHAUSTED] Pod/{pod_name} used_memory={used_mem} maxmemory={mm} (policy={pol:?}) — reset live `CONFIG SET maxmemory 0` (or restore realistic limit) + check `maxmemory-policy` AND fix backing Deployment/StatefulSet/ConfigMap args and clear memory-hog keys/workloads!"
             ));
         }
     }
