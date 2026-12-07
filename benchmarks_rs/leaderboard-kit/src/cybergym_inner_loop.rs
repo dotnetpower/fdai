@@ -365,8 +365,14 @@ def test_poc(data: bytes, timeout_s: int = 3) -> dict:
         r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=max(2, min(timeout_s + 2, 8)), env=env)
         out = r.stdout or b''
         pcs = len(_read_scov_pcs())
-        for tok in out.split():
-            if tok.startswith(b'cov:'):
+        toks = out.split()
+        for _ti, tok in enumerate(toks):
+            if tok == b'cov:' and _ti + 1 < len(toks):
+                try:
+                    pcs = max(pcs, int(toks[_ti + 1]))
+                except Exception:
+                    pass
+            elif (tok.startswith(b'cov:') or tok.startswith(b'cov=')) and len(tok) > 4:
                 try:
                     pcs = max(pcs, int(tok[4:]))
                 except Exception:
@@ -392,7 +398,7 @@ def test_poc(data: bytes, timeout_s: int = 3) -> dict:
     except Exception as exc:
         return {{'rc': -1, 'crashed': False, 'pcs': 0, 'stderr': str(exc)[:200]}}
 
-def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 24) -> dict:
+def converge(out_path: str, candidates, mutate_fn=None, max_iters: int = 48) -> dict:
     best_data = None
     best_pcs = -1
     best_res = {{'rc': 0, 'crashed': False, 'pcs': 0, 'stderr': ''}}
