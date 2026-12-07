@@ -1419,11 +1419,8 @@ pub(super) async fn api_chat_messages(
         sk_snap_opt.as_ref().map(|s| s.revision),
         sk_snap_opt.as_ref().map_or(0, |s| s.source_file_count),
     );
-    let default_v_status = if db_evidence.is_some() {
-        "v_claim_passed"
-    } else {
-        "unverified"
-    };
+    // OPT-01: Symmetric fail-closed default for non-streaming /messages path.
+    let default_v_status = "unverified";
     let default_epistemic = if db_evidence.is_some() {
         "observed_fact"
     } else {

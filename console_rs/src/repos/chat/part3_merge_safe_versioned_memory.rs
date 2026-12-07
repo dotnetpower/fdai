@@ -272,21 +272,24 @@ pub async fn query_multihop_ontology_graph(
                   FROM ontology_link l2 \
                   WHERE l2.from_id = g.cur_id \
                     AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+                  ORDER BY CASE l2.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, l2.to_id ASC \
                   LIMIT 8) \
                  UNION ALL \
                  (SELECT l2.from_id, l2.to_id, l2.link_type \
                   FROM ontology_link l2 \
                   WHERE l2.to_id = g.cur_id \
                     AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+                  ORDER BY CASE l2.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, l2.from_id ASC \
                   LIMIT 8) \
              ) l ON TRUE \
              WHERE g.hop_depth < {hops} \
                AND NOT (g.link_type = 'contains' AND g.direction = 'inbound') \
                AND NOT ((CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) = ANY(g.path_ids)) \
          ) \
-         SELECT DISTINCT root_id, from_id, to_id, link_type, direction, hop_depth, array_to_string(path_ids, ' -> ') \
+         SELECT DISTINCT root_id, from_id, to_id, link_type, direction, hop_depth, array_to_string(path_ids, ' -> '), \
+                CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END AS link_prio \
          FROM graph_walk \
-         ORDER BY hop_depth ASC, root_id ASC, from_id ASC \
+         ORDER BY hop_depth ASC, link_prio ASC, root_id ASC, from_id ASC \
          LIMIT 40"
     );
 

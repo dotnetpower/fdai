@@ -308,6 +308,8 @@ pub struct VClaimInput {
     pub shown_count: Option<usize>,
     pub total_matching_count: Option<usize>,
     pub expected_language_en: Option<bool>,
+    pub snapshot_stale: bool,
+    pub snapshot_age_minutes: Option<i64>,
 }
 
 /// Classify a question goal string into the canonical epistemic mode slug.

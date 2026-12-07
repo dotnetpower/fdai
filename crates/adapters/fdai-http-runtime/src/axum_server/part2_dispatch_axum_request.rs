@@ -705,6 +705,13 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         expected_language_en: vc
                             .get("expected_language_en")
                             .and_then(serde_json::Value::as_bool),
+                        snapshot_stale: vc
+                            .get("snapshot_stale")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false),
+                        snapshot_age_minutes: vc
+                            .get("snapshot_age_minutes")
+                            .and_then(serde_json::Value::as_i64),
                     }
                 });
 

@@ -679,6 +679,41 @@ fn rubric_v1_to_v10_and_semantic_form_hardening_regression() {
     assert!(!v_inf_hole.passed);
     assert!(v_inf_hole.violations.iter().any(|v| v.contains("aks-ghost-999")));
     assert!(v_inf_hole.violations.iter().any(|v| v.starts_with("timezone_label_contradiction")));
+
+    // (f) OPT-05 V11: Stale snapshot (>15m) without staleness disclosure triggers soft violation & deterministic annotation
+    let v_stale_in = VClaimInput {
+        epistemic_mode: String::from("observed_fact"),
+        allowed_identifiers: vec![String::from("aks-prod-01")],
+        snapshot_kst: String::from("2026-12-07 10:00:00 KST"),
+        snapshot_stale: true,
+        snapshot_age_minutes: Some(45),
+        ..Default::default()
+    };
+    let v_stale = verify_answer_claims_full(&v_stale_in, "aks-prod-01 클러스터가 정상 동작 중입니다.");
+    assert!(!v_stale.passed);
+    assert_eq!(v_stale.violations, vec![String::from("missing_stale_snapshot_disclosure")]);
+    assert!(is_soft_disclosure_violation("missing_stale_snapshot_disclosure"));
+    let annotated = apply_soft_disclosure_annotation(
+        &v_stale_in,
+        "aks-prod-01 클러스터가 정상 동작 중입니다.",
+        &v_stale,
+    );
+    assert!(annotated
+        .as_deref()
+        .is_some_and(|s| s.contains("지연된 온톨로지 스냅샷") && s.contains("45분 전")));
+    // Critique hardening: pre-existing `> 안내:` line MUST NOT suppress V11 stale snapshot annotation
+    let annotated_existing_note = apply_soft_disclosure_annotation(
+        &v_stale_in,
+        "aks-prod-01 클러스터가 정상 동작 중입니다.\n\n> 안내: 참고 요약입니다.",
+        &v_stale,
+    );
+    assert!(annotated_existing_note
+        .as_deref()
+        .is_some_and(|s| s.contains("지연된 온톨로지 스냅샷")));
+    assert_eq!(
+        humanize_grounding_violation("missing_stale_snapshot_disclosure", false),
+        "지연된 온톨로지 스냅샷 신선도 안내 누락"
+    );
 }
 
 #[test]

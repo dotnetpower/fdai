@@ -67,4 +67,16 @@ pub(super) fn compound_iam_and_absent_azure_resource_preserves_absence_proof_rec
         v_in.absence_verified,
         "v_in.absence_verified must remain true when an explicit Azure resource type is absent even alongside RBAC"
     );
+
+    // OPT-05 & OPT-06: Stale snapshot propagates into VClaimInput.snapshot_stale, verification_context, and Observation Freshness
+    let mut ev_stale = ChatDbEvidence::default();
+    ev_stale.resources_total = 10;
+    ev_stale.newest_resource_updated_at = String::from("2020-01-01T00:00:00Z");
+    let req_stale = parse_stream_request(&json!({ "prompt": "현재 구독 리소스 상태 알려줘" }));
+    let (ctx_s, v_ctx_s, v_in_s, _fc_s) =
+        build_epistemic_and_verification_payload(&req_stale, &ev_stale, None, None, &[], None);
+    assert!(v_in_s.snapshot_stale);
+    assert!(v_in_s.snapshot_age_minutes.is_some_and(|m| m > 15));
+    assert_eq!(v_ctx_s["snapshot_stale"], true);
+    assert!(ctx_s.contains("freshness_status=severe_stale"));
 }

@@ -429,6 +429,37 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
         }
     }
 
+    // V11: Stale ontology snapshot disclosure guard (>15m old snapshot MUST disclose staleness/snapshot boundary)
+    if input.snapshot_stale
+        && !matches!(
+            mode,
+            EpistemicMode::Conversational
+                | EpistemicMode::UserIdentityBoundary
+                | EpistemicMode::ReadOnlyMutationBlock
+        )
+    {
+        let lc_stale = trimmed.to_ascii_lowercase();
+        let has_stale_disclosure = [
+            "지연",
+            "분 전",
+            "시간 전",
+            "오래된",
+            "동기화",
+            "실시간 상태와 차이",
+            "stale",
+            "minutes old",
+            "hours old",
+            "outdated",
+            "inventory sync",
+            "not real-time",
+        ]
+        .iter()
+        .any(|p| trimmed.contains(p) || lc_stale.contains(p));
+        if !has_stale_disclosure {
+            violations.push(String::from("missing_stale_snapshot_disclosure"));
+        }
+    }
+
     let passed = violations.is_empty();
     let retry_guidance = if passed {
         String::new()
@@ -503,7 +534,9 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
 pub fn is_soft_disclosure_violation(violation: &str) -> bool {
     matches!(
         violation.trim(),
-        "missing_inference_disclosure" | "missing_forecast_disclosure"
+        "missing_inference_disclosure"
+            | "missing_forecast_disclosure"
+            | "missing_stale_snapshot_disclosure"
     )
 }
 
@@ -530,9 +563,9 @@ pub fn apply_soft_disclosure_annotation(
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.contains("> 안내:") || trimmed.contains("> Note:") {
-        return Some(trimmed.to_string());
-    }
+    let has_generic_note = trimmed.contains("> 안내:") || trimmed.contains("> Note:");
+    let has_stale_note =
+        trimmed.contains("지연된 온톨로지 스냅샷") || trimmed.contains("stale ontology snapshot");
     let use_korean = match input.expected_language_en {
         Some(true) => false,
         Some(false) => true,
@@ -548,35 +581,71 @@ pub fn apply_soft_disclosure_annotation(
             hangul_cnt >= 3 && hangul_cnt * 4 >= latin_cnt
         }
     };
-    let needs_forecast = verdict
-        .violations
-        .iter()
-        .any(|v| v == "missing_forecast_disclosure");
-    let needs_inference = verdict
-        .violations
-        .iter()
-        .any(|v| v == "missing_inference_disclosure");
-    let note = match (needs_inference, needs_forecast, use_korean) {
-        (true, true, true) => {
-            "\n\n> 안내: 위 설명에는 현재 관측된 운영 데이터와 추세를 바탕으로 한 추론 및 예상·전망이 함께 포함되어 있습니다."
+    let needs_forecast = !has_generic_note
+        && verdict
+            .violations
+            .iter()
+            .any(|v| v == "missing_forecast_disclosure");
+    let needs_inference = !has_generic_note
+        && verdict
+            .violations
+            .iter()
+            .any(|v| v == "missing_inference_disclosure");
+    let needs_stale = !has_stale_note
+        && verdict
+            .violations
+            .iter()
+            .any(|v| v == "missing_stale_snapshot_disclosure");
+    if !needs_inference && !needs_forecast && !needs_stale {
+        return Some(trimmed.to_string());
+    }
+    let mut notes: Vec<String> = Vec::new();
+    match (needs_inference, needs_forecast, use_korean) {
+        (true, true, true) => notes.push(String::from(
+            "\n\n> 안내: 위 설명에는 현재 관측된 운영 데이터와 추세를 바탕으로 한 추론 및 예상·전망이 함께 포함되어 있습니다.",
+        )),
+        (true, true, false) => notes.push(String::from(
+            "\n\n> Note: The analysis above includes ontology-grounded inference and trend-based forecast projections.",
+        )),
+        (false, true, true) => notes.push(String::from(
+            "\n\n> 안내: 위 설명에는 현재 관측된 운영 데이터와 추세를 바탕으로 한 예상·전망이 포함되어 있습니다.",
+        )),
+        (false, true, false) => notes.push(String::from(
+            "\n\n> Note: The forecast above is a projection based on currently observed operational data and trends.",
+        )),
+        (true, false, true) => notes.push(String::from(
+            "\n\n> 안내: 위 설명에는 현재 관측된 운영 데이터를 바탕으로 한 추론이 포함되어 있습니다.",
+        )),
+        (true, false, false) => notes.push(String::from(
+            "\n\n> Note: The analysis above includes ontology-grounded inference based on currently observed operational data.",
+        )),
+        (false, false, _) => {}
+    }
+    if needs_stale {
+        let age_suffix_ko = input
+            .snapshot_age_minutes
+            .filter(|&m| m > 0)
+            .map(|m| format!(" (약 {m}분 전 관측)"))
+            .unwrap_or_default();
+        let age_suffix_en = input
+            .snapshot_age_minutes
+            .filter(|&m| m > 0)
+            .map(|m| format!(" (~{m} minutes old)"))
+            .unwrap_or_default();
+        if use_korean {
+            notes.push(format!(
+                "\n\n> 안내: 이 응답은 지연된 온톨로지 스냅샷{age_suffix_ko}을 기준으로 작성되어 실시간 상태와 차이가 있을 수 있으며, 최신 상태 확인을 위해 인벤토리 동기화를 권고합니다."
+            ));
+        } else {
+            notes.push(format!(
+                "\n\n> Note: This response is grounded in a stale ontology snapshot{age_suffix_en} rather than real-time telemetry; trigger an inventory sync to confirm live state."
+            ));
         }
-        (true, true, false) => {
-            "\n\n> Note: The analysis above includes ontology-grounded inference and trend-based forecast projections."
-        }
-        (false, true, true) => {
-            "\n\n> 안내: 위 설명에는 현재 관측된 운영 데이터와 추세를 바탕으로 한 예상·전망이 포함되어 있습니다."
-        }
-        (false, true, false) => {
-            "\n\n> Note: The forecast above is a projection based on currently observed operational data and trends."
-        }
-        (_, false, true) => {
-            "\n\n> 안내: 위 설명에는 현재 관측된 운영 데이터를 바탕으로 한 추론이 포함되어 있습니다."
-        }
-        (_, false, false) => {
-            "\n\n> Note: The analysis above includes ontology-grounded inference based on currently observed operational data."
-        }
-    };
-    Some(format!("{trimmed}{note}"))
+    }
+    if notes.is_empty() {
+        return None;
+    }
+    Some(format!("{trimmed}{}", notes.join("")))
 }
 
 /// Translate internal grounding violation codes into plain operator-facing Korean or English
@@ -625,6 +694,13 @@ pub fn humanize_grounding_violation(violation: &str, english: bool) -> String {
             String::from("a missing inference or forecast disclaimer")
         } else {
             String::from("추론·전망 안내 문구 누락")
+        };
+    }
+    if raw == "missing_stale_snapshot_disclosure" {
+        return if english {
+            String::from("a missing stale-snapshot freshness disclaimer")
+        } else {
+            String::from("지연된 온톨로지 스냅샷 신선도 안내 누락")
         };
     }
     if raw == "inference_refusal_not_allowed" || raw == "forecast_refusal_not_allowed" {

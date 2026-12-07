@@ -318,10 +318,143 @@ pub(super) fn extract_resource_topology_links(
         }
     }
 
+    // 10. PaaS VNet Service Endpoints / Network ACLs (Storage, Key Vault, Cosmos, Cognitive/OpenAI, Event Hubs)
+    for vnet_rules_ptr in [
+        "/networkAcls/virtualNetworkRules",
+        "/networkRuleSet/virtualNetworkRules",
+    ] {
+        if let Some(rules) = raw_props.pointer(vnet_rules_ptr).and_then(Value::as_array) {
+            for rule in rules.iter().take(64) {
+                if let Some(s_id) = rule.get("id").and_then(Value::as_str) {
+                    push_unique_link(
+                        &mut out,
+                        &mut seen,
+                        from_id,
+                        from_type,
+                        "depends_on",
+                        s_id,
+                        "network.subnet",
+                    );
+                }
+            }
+        }
+    }
+
+    // 11. Load Balancer / Application Gateway / Azure Firewall / NAT Gateway / Bastion / VPN Gateway
+    for arr_ptr in ["frontendIPConfigurations", "gatewayIPConfigurations"] {
+        if let Some(cfgs) = raw_props.get(arr_ptr).and_then(Value::as_array) {
+            for cfg in cfgs.iter().take(32) {
+                if let Some(s_id) = cfg
+                    .pointer("/properties/subnet/id")
+                    .or_else(|| cfg.pointer("/subnet/id"))
+                    .and_then(Value::as_str)
+                {
+                    push_unique_link(
+                        &mut out,
+                        &mut seen,
+                        from_id,
+                        from_type,
+                        "attached_to",
+                        s_id,
+                        "network.subnet",
+                    );
+                }
+                if let Some(pip_id) = cfg
+                    .pointer("/properties/publicIPAddress/id")
+                    .or_else(|| cfg.pointer("/publicIPAddress/id"))
+                    .and_then(Value::as_str)
+                {
+                    push_unique_link(
+                        &mut out,
+                        &mut seen,
+                        from_id,
+                        from_type,
+                        "attached_to",
+                        pip_id,
+                        "network.public-ip",
+                    );
+                }
+            }
+        }
+    }
+    if let Some(fw_pol_id) = raw_props.pointer("/firewallPolicy/id").and_then(Value::as_str) {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "depends_on",
+            fw_pol_id,
+            "network.firewall-policy",
+        );
+    }
+    if let Some(pips) = raw_props.get("publicIpAddresses").and_then(Value::as_array) {
+        for pip in pips.iter().take(16) {
+            if let Some(pip_id) = pip.get("id").and_then(Value::as_str) {
+                push_unique_link(
+                    &mut out,
+                    &mut seen,
+                    from_id,
+                    from_type,
+                    "attached_to",
+                    pip_id,
+                    "network.public-ip",
+                );
+            }
+        }
+    }
+
+    // 12. Log Analytics Workspace & Observability dependencies (App Insights, AKS omsagent, ACA)
+    for ws_ptr in [
+        "/WorkspaceResourceId",
+        "/workspaceResourceId",
+        "/workspaceId",
+        "/addonProfiles/omsagent/config/logAnalyticsWorkspaceResourceID",
+    ] {
+        if let Some(ws_id) = raw_props.pointer(ws_ptr).and_then(Value::as_str) {
+            push_unique_link(
+                &mut out,
+                &mut seen,
+                from_id,
+                from_type,
+                "depends_on",
+                ws_id,
+                "monitoring.log-analytics",
+            );
+        }
+    }
+
+    // 13. Private DNS Zone Virtual Network Links & Disk Encryption Set
+    if let Some(vnet_id) = raw_props.pointer("/virtualNetwork/id").and_then(Value::as_str) {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "depends_on",
+            vnet_id,
+            "network.vnet",
+        );
+    }
+    if let Some(des_id) = raw_props
+        .pointer("/encryption/diskEncryptionSetId")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "depends_on",
+            des_id,
+            "security.disk-encryption-set",
+        );
+    }
+
     out
 }
 
-/// Extract topology links (`attached_to` NSG, `depends_on` RouteTable) for a nested VNet Subnet.
+/// Extract topology links (`attached_to` NSG, `depends_on` RouteTable / NAT Gateway) for a nested VNet Subnet.
 pub(super) fn extract_subnet_topology_links(
     subnet_props: &Value,
     subnet_neutral_id: &str,
@@ -354,6 +487,20 @@ pub(super) fn extract_subnet_topology_links(
             "depends_on",
             rt_id,
             "network.route-table",
+        );
+    }
+    if let Some(nat_id) = subnet_props
+        .pointer("/natGateway/id")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            subnet_neutral_id,
+            "network.subnet",
+            "depends_on",
+            nat_id,
+            "network.nat-gateway",
         );
     }
     out

@@ -242,4 +242,41 @@ fn project_arg_row_distills_cross_resource_topology_links_beyond_contains() {
     let (_pe_recs, pe_links) = project_arg_row(&pe_row);
     assert!(pe_links.iter().any(|l| l.link_type == "attached_to" && l.to_id == to_neutral_id(&snet_id)));
     assert!(pe_links.iter().any(|l| l.link_type == "attached_to" && l.to_id == to_neutral_id(&pe_target)));
+
+    // OPT-03: PaaS VNet Service Endpoint, Firewall/AppGw/LB, Log Analytics, and Subnet -> NAT Gateway
+    let nat_id = format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/natGateways/nat-egress");
+    let law_id = format!("/subscriptions/{sub}/resourceGroups/rg-ops/providers/Microsoft.OperationalInsights/workspaces/law-central");
+    let stg_row = json!({
+        "id": format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Storage/storageAccounts/stgprod01"),
+        "name": "stgprod01",
+        "type": "microsoft.storage/storageaccounts",
+        "location": "koreacentral",
+        "subscriptionId": sub,
+        "resourceGroup": "rg-demo",
+        "properties": {
+            "provisioningState": "Succeeded",
+            "networkAcls": {
+                "virtualNetworkRules": [{ "id": snet_id }]
+            }
+        }
+    });
+    let (_, stg_links) = project_arg_row(&stg_row);
+    assert!(stg_links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&snet_id)));
+
+    let appi_row = json!({
+        "id": format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Insights/components/appi-web"),
+        "name": "appi-web",
+        "type": "microsoft.insights/components",
+        "location": "koreacentral",
+        "subscriptionId": sub,
+        "resourceGroup": "rg-demo",
+        "properties": {
+            "WorkspaceResourceId": law_id
+        }
+    });
+    let (_, appi_links) = project_arg_row(&appi_row);
+    assert!(appi_links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&law_id)));
+
+    let nat_subnet_links = extract_subnet_topology_links(&json!({ "natGateway": { "id": nat_id } }), &to_neutral_id(&snet_id));
+    assert!(nat_subnet_links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&nat_id)));
 }

@@ -377,24 +377,53 @@ pub(super) async fn persist_observed_rows(
         .values()
         .filter(|l| l.link_type != "contains")
         .count();
+    // OPT-04: Compare non-contains topology links per observed subscription scope so a populated
+    // subscription never masks an un-backfilled newly onboarded subscription.
     let needs_topology_backfill = if !flags.preserve_existing_resource_properties
         && non_contains_count > 0
     {
-        let db_non_contains = client
-            .simple_query(
-                "SELECT count(*) FROM ontology_link WHERE link_type IN ('attached_to', 'depends_on')",
-            )
-            .await
-            .ok()
-            .and_then(|res| {
-                res.rows
-                    .first()
-                    .and_then(|r| r.first())
-                    .and_then(|v| v.as_deref())
-                    .and_then(|s| s.trim().parse::<usize>().ok())
-            })
-            .unwrap_or(0);
-        db_non_contains < non_contains_count
+        let mut any_scope_missing = false;
+        for scope in &observed_scopes {
+            let scope_prefix_slash = format!("{scope}/");
+            let expected_for_scope = links_set
+                .values()
+                .filter(|l| {
+                    l.link_type != "contains"
+                        && (l.from_id == *scope || l.from_id.starts_with(&scope_prefix_slash))
+                        && (projected_by_id.contains_key(&l.from_id)
+                            || existing.contains_key(&l.from_id))
+                        && (projected_by_id.contains_key(&l.to_id)
+                            || existing.contains_key(&l.to_id))
+                })
+                .count();
+            if expected_for_scope == 0 {
+                continue;
+            }
+            let eq_lit = pg_quote_literal(scope);
+            let like_lit = pg_quote_literal(&format!("{scope}/%"));
+            let q = format!(
+                "SELECT count(*) FROM ontology_link \
+                 WHERE link_type IN ('attached_to', 'depends_on') \
+                   AND (from_id = {eq_lit} OR from_id LIKE {like_lit})"
+            );
+            let db_for_scope = client
+                .simple_query(&q)
+                .await
+                .ok()
+                .and_then(|res| {
+                    res.rows
+                        .first()
+                        .and_then(|r| r.first())
+                        .and_then(|v| v.as_deref())
+                        .and_then(|s| s.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            if db_for_scope < expected_for_scope {
+                any_scope_missing = true;
+                break;
+            }
+        }
+        any_scope_missing
     } else {
         false
     };

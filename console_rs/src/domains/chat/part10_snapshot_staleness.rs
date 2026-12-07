@@ -68,6 +68,41 @@ pub(super) fn parse_iso_utc_to_unix_secs(iso: &str) -> Option<i64> {
     Some(base_secs - offset_secs)
 }
 
+/// Return `(age_minutes, freshness_status)` where `freshness_status` is `"fresh"`, `"stale"` (>15m),
+/// or `"severe_stale"` (>=24h). Single source of truth shared across prompt headers, V-CLAIM V11, and evidence context.
+#[must_use]
+pub(super) fn compute_snapshot_age_and_status(
+    newest_iso: &str,
+    now_unix_secs: i64,
+) -> Option<(i64, &'static str)> {
+    const STALE_WARN_THRESHOLD_SECS: i64 = 15 * 60;
+    const SEVERE_STALE_THRESHOLD_SECS: i64 = 24 * 3_600;
+    let snap_secs = parse_iso_utc_to_unix_secs(newest_iso)?;
+    let age_secs = now_unix_secs.saturating_sub(snap_secs);
+    let age_mins = age_secs / 60;
+    let status = if age_secs >= SEVERE_STALE_THRESHOLD_SECS {
+        "severe_stale"
+    } else if age_secs > STALE_WARN_THRESHOLD_SECS {
+        "stale"
+    } else {
+        "fresh"
+    };
+    Some((age_mins, status))
+}
+
+/// Format compact `(age_label, freshness_status)` for `Observation Freshness:` evidence lines.
+#[must_use]
+pub(super) fn format_freshness_age_fields(newest_iso: &str, fallback_iso: &str) -> (String, &'static str) {
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0_i64, |d| d.as_secs() as i64);
+    let target = if !newest_iso.is_empty() { newest_iso } else { fallback_iso };
+    match compute_snapshot_age_and_status(target, now_s) {
+        Some((mins, st)) => (format!("{mins}m"), st),
+        None => (String::from("unknown"), "unknown"),
+    }
+}
+
 /// Emit `[STALE_EVIDENCE_WARNING]` when the newest ontology snapshot is older than 15 minutes (900s).
 #[must_use]
 pub(super) fn compute_snapshot_staleness_warning(
@@ -75,15 +110,11 @@ pub(super) fn compute_snapshot_staleness_warning(
     now_unix_secs: i64,
     english: bool,
 ) -> Option<String> {
-    const STALE_WARN_THRESHOLD_SECS: i64 = 15 * 60;
-    const SEVERE_STALE_THRESHOLD_SECS: i64 = 24 * 3_600;
-    let snap_secs = parse_iso_utc_to_unix_secs(newest_iso)?;
-    let age_secs = now_unix_secs.saturating_sub(snap_secs);
-    if age_secs <= STALE_WARN_THRESHOLD_SECS {
+    let (age_mins, status) = compute_snapshot_age_and_status(newest_iso, now_unix_secs)?;
+    if status == "fresh" {
         return None;
     }
-    let age_mins = age_secs / 60;
-    let severity = if age_secs >= SEVERE_STALE_THRESHOLD_SECS {
+    let severity = if status == "severe_stale" {
         if english {
             "SEVERE (>24h)"
         } else {

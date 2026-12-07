@@ -1182,6 +1182,9 @@ pub(super) fn build_epistemic_and_verification_payload(
     } else {
         ev.latest_snapshot_at.as_str()
     };
+    let stale_meta = compute_snapshot_age_and_status(newest_iso_for_stale, now_unix_s);
+    let snapshot_stale = stale_meta.is_some_and(|(_, st)| st != "fresh");
+    let snapshot_age_minutes = stale_meta.map(|(m, _)| m);
     if let Some(stale_warn) =
         compute_snapshot_staleness_warning(newest_iso_for_stale, now_unix_s, is_en_contract)
     {
@@ -1436,6 +1439,8 @@ pub(super) fn build_epistemic_and_verification_payload(
         shown_count: if shown_resources > 0 { Some(shown_resources) } else { None },
         total_matching_count: if total_resources_usize > 0 { Some(total_resources_usize) } else { None },
         expected_language_en,
+        snapshot_stale,
+        snapshot_age_minutes,
     };
 
     let verification_context = json!({
@@ -1453,7 +1458,9 @@ pub(super) fn build_epistemic_and_verification_payload(
         "evidence_truncated": v_in.evidence_truncated,
         "shown_count": v_in.shown_count,
         "total_matching_count": v_in.total_matching_count,
-        "expected_language_en": v_in.expected_language_en
+        "expected_language_en": v_in.expected_language_en,
+        "snapshot_stale": v_in.snapshot_stale,
+        "snapshot_age_minutes": v_in.snapshot_age_minutes
     });
 
     (ctx, verification_context, v_in, fail_closed_markdown)
