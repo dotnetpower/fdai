@@ -525,6 +525,7 @@ pub struct CandidateRulePromoteRequest {
 pub struct SubscriptionShieldGatewayState {
     pub(super) ledger: Arc<RwLock<ShieldLedger>>,
     pub(super) operator_control_token: Arc<Option<String>>,
+    pub(super) checkpoint_path: Arc<Option<std::path::PathBuf>>,
 }
 
 impl SubscriptionShieldGatewayState {
@@ -533,7 +534,15 @@ impl SubscriptionShieldGatewayState {
         let token = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
             .ok()
             .filter(|v| !v.trim().is_empty());
-        Self::new(token)
+        let cp_path = std::env::var("FDAI_SHIELD_CHECKPOINT_PATH")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from);
+        match cp_path {
+            Some(path) => Self::new_with_checkpoint_path(token, path),
+            None => Self::new(token),
+        }
     }
 
     #[must_use]
@@ -541,7 +550,24 @@ impl SubscriptionShieldGatewayState {
         Self {
             ledger: Arc::new(RwLock::new(ShieldLedger::default())),
             operator_control_token: Arc::new(operator_control_token),
+            checkpoint_path: Arc::new(None),
         }
+    }
+
+    /// Creates gateway state bound to a durable atomic checkpoint path and fail-safely loads
+    /// any previously persisted checkpoint on startup.
+    #[must_use]
+    pub fn new_with_checkpoint_path(
+        operator_control_token: Option<String>,
+        path: std::path::PathBuf,
+    ) -> Self {
+        let state = Self {
+            ledger: Arc::new(RwLock::new(ShieldLedger::default())),
+            operator_control_token: Arc::new(operator_control_token),
+            checkpoint_path: Arc::new(Some(path.clone())),
+        };
+        let _ = state.load_ledger_checkpoint_fail_safe(&path);
+        state
     }
 
     pub(super) fn verify_operator_token(&self, headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {

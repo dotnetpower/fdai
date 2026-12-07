@@ -31,6 +31,7 @@ pub const MAX_PROJECTED_SUBSCRIPTIONS: usize = 256;
 struct ProjectionStore {
     assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
     hot_causal_reports: BTreeMap<String, AzureResourceHotCausalReportContract>,
+    threat_intel_dynamic_rules: Option<Value>,
 }
 
 #[derive(Clone, Default)]
@@ -671,6 +672,108 @@ async fn handle_hot_causal_subscription_detail(
     }
 }
 
+async fn handle_threat_intel_sync(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_sync_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Some(rules_arr) = payload.get("rules").and_then(Value::as_array) else {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "threat_intel sync payload requires rules array" }),
+        );
+    };
+    if rules_arr.len() > 64 {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "threat_intel dynamic rules exceed max ceiling 64" }),
+        );
+    }
+    let all_have_pattern_id = rules_arr.iter().all(|item| {
+        item.get("pattern_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty() && s.len() <= 128)
+    });
+    if !all_have_pattern_id {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "each threat_intel rule entry must have non-empty pattern_id" }),
+        );
+    }
+    let Ok(mut guard) = state.store.write() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    let rule_count = rules_arr.len();
+    guard.threat_intel_dynamic_rules = Some(payload);
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "status": "synced",
+            "rule_count": rule_count,
+            "read_only_projection": true,
+            "autonomy_mode": SHADOW_AUTONOMY_MODE
+        }),
+    )
+}
+
+async fn handle_threat_intel_dynamic_rules(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    match guard.threat_intel_dynamic_rules.as_ref() {
+        Some(snapshot) => {
+            let rules = snapshot
+                .get("rules")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            let active_hot_cves = snapshot
+                .get("active_hot_cves")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let count = rules.as_array().map_or(0, Vec::len);
+            json_no_store(
+                StatusCode::OK,
+                json!({
+                    "measurement_status": "measured",
+                    "count": count,
+                    "rules": rules,
+                    "active_hot_cves": active_hot_cves,
+                    "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                    "requires_hil_approval": true
+                }),
+            )
+        }
+        None => json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not-measured",
+                "reason": "no threat-intel dynamic rules synced yet",
+                "count": 0,
+                "rules": [],
+                "active_hot_cves": {},
+                "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                "requires_hil_approval": true
+            }),
+        ),
+    }
+}
+
 pub fn build_subscription_shield_projection_routes(
     state: SubscriptionShieldProjectionState,
 ) -> Router {
@@ -711,6 +814,14 @@ pub fn build_subscription_shield_projection_routes(
             "/api/v1/operator/security/subscription-shield/sync",
             post(handle_sync),
         )
+        .route(
+            "/api/v1/operator/security/subscription-shield/threat-intel/sync",
+            post(handle_threat_intel_sync),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/threat-intel/dynamic-rules",
+            get(handle_threat_intel_dynamic_rules),
+        )
         .layer(DefaultBodyLimit::max(MAX_PROJECTION_BODY_BYTES))
         .with_state(state)
 }
@@ -722,6 +833,115 @@ mod tests {
         SecurityNode, SecurityNodeKind, SubscriptionSecuritySnapshot,
     };
     use fdai_domain_core::subscription_security_shield::evaluate_subscription_defense;
+
+    #[tokio::test]
+    async fn threat_intel_projection_returns_not_measured_before_sync_and_measured_after_auth_sync(
+    ) -> Result<(), String> {
+        use fdai_http_runtime::http_body_util::{BodyExt, Full};
+        use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
+        use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+
+        let state = SubscriptionShieldProjectionState::new(Some(String::from("op-ti-secret")));
+        let app = build_subscription_shield_projection_routes(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+
+        // 1. Unauthenticated read fails closed (401)
+        let unauth = Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "http://{addr}/api/v1/operator/security/subscription-shield/threat-intel/dynamic-rules"
+            ))
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let unauth_resp = client.request(unauth).await.map_err(|e| e.to_string())?;
+        assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. Authenticated read before sync returns honest not-measured
+        let pre = Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "http://{addr}/api/v1/operator/security/subscription-shield/threat-intel/dynamic-rules"
+            ))
+            .header(HEADER_OPERATOR_TOKEN, "op-ti-secret")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let pre_resp = client.request(pre).await.map_err(|e| e.to_string())?;
+        assert_eq!(pre_resp.status(), StatusCode::OK);
+        let pre_bytes = pre_resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let pre_json: Value =
+            fdai_http_runtime::serde_json::from_slice(&pre_bytes).map_err(|e| e.to_string())?;
+        assert_eq!(pre_json["measurement_status"], "not-measured");
+
+        // 3. Authenticated sync + read returns measured payload
+        let sync_req = Request::builder()
+            .method(Method::POST)
+            .uri(format!(
+                "http://{addr}/api/v1/operator/security/subscription-shield/threat-intel/sync"
+            ))
+            .header(HEADER_OPERATOR_TOKEN, "op-ti-secret")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({
+                    "rules": [{ "pattern_id": "ti-cve-2026-77101", "status": "active" }],
+                    "active_hot_cves": { "CVE-2026-77101": 1_900_000_000_000_i64 }
+                })
+                .to_string(),
+            )))
+            .map_err(|e| e.to_string())?;
+        let sync_resp = client.request(sync_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(sync_resp.status(), StatusCode::OK);
+
+        let post = Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "http://{addr}/api/v1/operator/security/subscription-shield/threat-intel/dynamic-rules"
+            ))
+            .header(HEADER_OPERATOR_TOKEN, "op-ti-secret")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let post_resp = client.request(post).await.map_err(|e| e.to_string())?;
+        assert_eq!(post_resp.status(), StatusCode::OK);
+        let post_bytes = post_resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let post_json: Value =
+            fdai_http_runtime::serde_json::from_slice(&post_bytes).map_err(|e| e.to_string())?;
+        assert_eq!(post_json["measurement_status"], "measured");
+        assert_eq!(post_json["count"], 1);
+        assert_eq!(post_json["rules"][0]["pattern_id"], "ti-cve-2026-77101");
+
+        // 4. Reject malformed rules without pattern_id (400)
+        let bad_sync = Request::builder()
+            .method(Method::POST)
+            .uri(format!(
+                "http://{addr}/api/v1/operator/security/subscription-shield/threat-intel/sync"
+            ))
+            .header(HEADER_OPERATOR_TOKEN, "op-ti-secret")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({ "rules": [{ "status": "active" }] }).to_string(),
+            )))
+            .map_err(|e| e.to_string())?;
+        let bad_resp = client.request(bad_sync).await.map_err(|e| e.to_string())?;
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+        Ok(())
+    }
 
     #[test]
     fn projection_store_fails_closed_on_sync_auth_and_tracks_choke_points() -> Result<(), String> {

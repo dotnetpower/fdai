@@ -89,6 +89,32 @@ impl DynamicThreatRuleRegistry {
         {
             return Err("cannot_override_constitutional_static_rule_namespace");
         }
+        if let Some(existing) = self.rules.get(&ast.pattern_id) {
+            match existing.status {
+                DynamicRuleStatus::Active
+                | DynamicRuleStatus::AutoDemoted
+                | DynamicRuleStatus::Rejected => {
+                    return Err("dynamic_rule_already_active_demoted_or_rejected");
+                }
+                DynamicRuleStatus::Shadow => {
+                    let preserved_shadow_hits = existing.shadow_hits;
+                    self.rules.insert(
+                        ast.pattern_id.clone(),
+                        DynamicThreatRuleEntry {
+                            ast,
+                            status: DynamicRuleStatus::Shadow,
+                            deliberation,
+                            shadow_hits: preserved_shadow_hits,
+                            active_hits: 0,
+                            operator_false_positives: 0,
+                            approved_by: None,
+                            var_approval_id: None,
+                        },
+                    );
+                    return Ok(());
+                }
+            }
+        }
         self.rules.insert(
             ast.pattern_id.clone(),
             DynamicThreatRuleEntry {
@@ -340,7 +366,8 @@ mod tests {
             requires_hil_approval: true,
             provenance_sources: vec![],
         };
-        reg.register_shadow_rule(ast, delib).expect("register shadow");
+        reg.register_shadow_rule(ast.clone(), delib.clone())
+            .expect("register shadow");
 
         let mut snap = SubscriptionSecuritySnapshot::new("sub-dyn-01", now);
         snap.nodes.push(SecurityNode::hardened_default(
@@ -366,6 +393,11 @@ mod tests {
 
         reg.promote_to_active("ti-logic-exfil-01", "var-sec-lead@corp", "VAR-2026-900")
             .expect("promote");
+        // Active rule MUST NOT be downgraded back to Shadow on re-ingestion
+        assert_eq!(
+            reg.register_shadow_rule(ast.clone(), delib.clone()),
+            Err("dynamic_rule_already_active_demoted_or_rejected")
+        );
         let active_alerts = reg.evaluate_against_snapshot(&snap);
         assert_eq!(active_alerts.len(), 1);
         assert!(active_alerts[0].should_deliver_now);
@@ -380,5 +412,10 @@ mod tests {
         );
         assert!(reg.evaluate_against_snapshot(&snap).is_empty());
         assert!(neg.is_blocked("Logic workflow webhook exfil", "ti-logic-exfil-01"));
+        // AutoDemoted rule MUST NOT be resurrected as Shadow on re-ingestion
+        assert_eq!(
+            reg.register_shadow_rule(ast, delib),
+            Err("dynamic_rule_already_active_demoted_or_rejected")
+        );
     }
 }

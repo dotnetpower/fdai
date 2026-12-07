@@ -87,14 +87,18 @@ pub(super) async fn handle_promote_dynamic_rule(
             json!({ "error": "ledger_lock_poisoned" }),
         );
     };
-    match guard
+    let result = guard
         .dynamic_rules
-        .promote_to_active(&pattern_id, &req.approved_by, &req.var_approval_id)
-    {
-        Ok(()) => json_no_store(
-            StatusCode::OK,
-            json!({ "pattern_id": pattern_id, "status": "active", "approved_by": req.approved_by }),
-        ),
+        .promote_to_active(&pattern_id, &req.approved_by, &req.var_approval_id);
+    drop(guard);
+    match result {
+        Ok(()) => {
+            state.persist_checkpoint_if_configured();
+            json_no_store(
+                StatusCode::OK,
+                json!({ "pattern_id": pattern_id, "status": "active", "approved_by": req.approved_by }),
+            )
+        }
         Err(msg) => json_no_store(StatusCode::CONFLICT, json!({ "error": msg })),
     }
 }
@@ -122,6 +126,8 @@ pub(super) async fn handle_report_dynamic_rule_fp(
         now_u64,
         &mut ledger_ref.hot_negative_ledger,
     );
+    drop(guard);
+    state.persist_checkpoint_if_configured();
     json_no_store(
         StatusCode::OK,
         json!({ "pattern_id": pattern_id, "auto_demoted": demoted }),
@@ -170,9 +176,12 @@ pub(super) async fn handle_upsert_hot_cves(
         );
     };
     guard.dynamic_rules.upsert_hot_cves(&pairs, now_ms);
+    let active_hot_cve_count = guard.dynamic_rules.hot_cve_expiries_ms.len();
+    drop(guard);
+    state.persist_checkpoint_if_configured();
     json_no_store(
         StatusCode::OK,
-        json!({ "upserted": pairs.len(), "active_hot_cve_count": guard.dynamic_rules.hot_cve_expiries_ms.len() }),
+        json!({ "upserted": pairs.len(), "active_hot_cve_count": active_hot_cve_count }),
     )
 }
 

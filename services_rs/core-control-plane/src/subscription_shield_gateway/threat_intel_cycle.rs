@@ -59,6 +59,7 @@ pub struct ThreatIntelCycleSummary {
     pub fast_path_hot_cves_registered: usize,
     pub corroborated_clusters: usize,
     pub skipped_already_covered: usize,
+    pub skipped_already_registered: usize,
     pub shadow_rules_registered: usize,
     pub rejected_clusters: usize,
     pub registered_pattern_ids: Vec<String>,
@@ -172,8 +173,6 @@ pub async fn run_threat_intel_cycle(
     let benign_corpus = build_external_benign_backtest_corpus(&live_snaps, now_ms);
 
     for cluster in &clusters {
-        let daily_used = guard.dynamic_rules.current_daily_deliberations_used(now_ms);
-        let ticket_id = guard.reserve_hot_ticket_block(1);
         let target_scope = format!(
             "ti-{}",
             cluster
@@ -181,6 +180,18 @@ pub async fn run_threat_intel_cycle(
                 .to_ascii_lowercase()
                 .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
         );
+        let canonical_synth_pattern =
+            format!("multilayer(threat_intel+control_plane+ontology_ast)=>invariant({target_scope})");
+        if guard.dynamic_rules.rules.contains_key(&target_scope)
+            || guard
+                .hot_negative_ledger
+                .is_blocked(&canonical_synth_pattern, &target_scope)
+        {
+            summary.skipped_already_registered += 1;
+            continue;
+        }
+        let daily_used = guard.dynamic_rules.current_daily_deliberations_used(now_ms);
+        let ticket_id = guard.reserve_hot_ticket_block(1);
         let domain_slug = guard.hot_calibration.domain_slug.clone();
         let _ = guard.hot_calibration.register_pre_step_ticket(
             HotPreRegistrationTicketContract {
@@ -240,6 +251,8 @@ pub async fn run_threat_intel_cycle(
             }
         }
     }
+    drop(guard);
+    state.persist_checkpoint_if_configured();
     summary
 }
 
@@ -356,7 +369,15 @@ mod tests {
             let _ = fdai_http_runtime::axum::serve(feed_listener, feed_app).await;
         });
 
-        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-cycle-e2e")));
+        let cp_path = std::env::temp_dir().join(format!(
+            "fdai-ti-cycle-cp-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&cp_path);
+        let state = SubscriptionShieldGatewayState::new_with_checkpoint_path(
+            Some(String::from("tok-cycle-e2e")),
+            cp_path.clone(),
+        );
         let gw_app = build_subscription_shield_routes(state.clone());
         let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind gw");
         let gw_addr = gw_listener.local_addr().expect("gw addr");
@@ -443,5 +464,101 @@ mod tests {
                 .any(|n| n.title_en.contains("[DYNAMIC:ti-cve-2026-77101]") && n.should_deliver_now),
             "promoted dynamic AST rule must fire immediate alert in evaluate_and_record()"
         );
+
+        // 4. Re-running the same cycle MUST be 100% idempotent: Active rule stays Active & daily budget does NOT increase!
+        let budget_before = state
+            .ledger
+            .read()
+            .expect("read")
+            .dynamic_rules
+            .daily_deliberations_used;
+        let req_cycle2 = Request::builder()
+            .method(Method::POST)
+            .uri(format!(
+                "http://{gw_addr}/api/v1/security/subscription-shield/threat-intel/run-cycle"
+            ))
+            .header(HEADER_OPERATOR_TOKEN, "tok-cycle-e2e")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({
+                    "allow_loopback_test": true,
+                    "feeds": [
+                        { "url": format!("http://{feed_addr}/kev.json"), "domain_override": "www.cisa.gov", "tier_override": "tier1_authority" },
+                        { "url": format!("http://{feed_addr}/rss.xml"), "domain_override": "thehackernews.com", "tier_override": "tier2_media_or_research" }
+                    ]
+                })
+                .to_string(),
+            )))
+            .expect("req2");
+        let resp_cycle2 = client.request(req_cycle2).await.expect("resp cycle2");
+        assert_eq!(resp_cycle2.status(), StatusCode::OK);
+        let bytes2 = resp_cycle2.into_body().collect().await.expect("b2").to_bytes();
+        let cycle2_json: Value = fdai_http_runtime::serde_json::from_slice(&bytes2).expect("j2");
+        assert_eq!(cycle2_json["skipped_already_registered"], 1);
+        assert_eq!(cycle2_json["shadow_rules_registered"], 0);
+        let budget_after = state
+            .ledger
+            .read()
+            .expect("read2")
+            .dynamic_rules
+            .daily_deliberations_used;
+        assert_eq!(budget_after, budget_before, "re-ingestion must not burn daily budget");
+
+        // 5. Simulate full process restart from atomic checkpoint: Active rule & budget survive!
+        let restarted = SubscriptionShieldGatewayState::new_with_checkpoint_path(
+            Some(String::from("tok-cycle-e2e")),
+            cp_path.clone(),
+        );
+        {
+            let guard = restarted.ledger.read().expect("restarted read");
+            let entry = guard
+                .dynamic_rules
+                .rules
+                .get("ti-cve-2026-77101")
+                .expect("restored rule");
+            assert_eq!(
+                entry.status,
+                fdai_contracts::threat_pattern_ast::DynamicRuleStatus::Active
+            );
+            assert_eq!(guard.dynamic_rules.daily_deliberations_used, budget_before);
+        }
+
+        // 6. Trigger 3 false positives -> AutoDemoted + NegativeConformanceLedger -> survives restart!
+        for _ in 0..3 {
+            let fp_req = Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "http://{gw_addr}/api/v1/security/subscription-shield/threat-intel/dynamic-rules/ti-cve-2026-77101/report-fp"
+                ))
+                .header(HEADER_OPERATOR_TOKEN, "tok-cycle-e2e")
+                .body(Full::new(Bytes::new()))
+                .expect("fp req");
+            let fp_resp = client.request(fp_req).await.expect("fp resp");
+            assert_eq!(fp_resp.status(), StatusCode::OK);
+        }
+        let restarted_after_demote = SubscriptionShieldGatewayState::new_with_checkpoint_path(
+            Some(String::from("tok-cycle-e2e")),
+            cp_path.clone(),
+        );
+        {
+            let guard = restarted_after_demote.ledger.read().expect("read demoted");
+            let entry = guard
+                .dynamic_rules
+                .rules
+                .get("ti-cve-2026-77101")
+                .expect("restored demoted rule");
+            assert_eq!(
+                entry.status,
+                fdai_contracts::threat_pattern_ast::DynamicRuleStatus::AutoDemoted
+            );
+            assert!(
+                guard.hot_negative_ledger.is_blocked(
+                    "multilayer(threat_intel+control_plane+ontology_ast)=>invariant(ti-cve-2026-77101)",
+                    "ti-cve-2026-77101"
+                ),
+                "NegativeConformanceLedger block must survive process restart"
+            );
+        }
+        let _ = std::fs::remove_file(&cp_path);
     }
 }

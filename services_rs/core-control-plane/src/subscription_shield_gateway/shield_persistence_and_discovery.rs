@@ -78,6 +78,9 @@ pub struct ShieldLedgerCheckpoint {
     pub sensor_heartbeats: BTreeMap<String, BTreeMap<String, TrackedSensorHeartbeat>>,
     #[serde(default)]
     pub dynamic_rules: super::dynamic_rules_runtime::DynamicThreatRuleRegistry,
+    #[serde(default)]
+    pub hot_negative_conformance_entries:
+        Vec<fdai_contracts::higher_order_monitor::HotNegativeConformanceEntryContract>,
 }
 
 /// Evaluates incoming snapshot signals against the subscription's learned 90-day 5-tuple baseline.
@@ -221,6 +224,7 @@ impl SubscriptionShieldGatewayState {
             novelty_states: guard.novelty_states.clone(),
             sensor_heartbeats: guard.sensor_heartbeats.clone(),
             dynamic_rules: guard.dynamic_rules.clone(),
+            hot_negative_conformance_entries: guard.hot_negative_ledger.export_entries(),
         };
         fdai_http_runtime::serde_json::to_string_pretty(&cp)
             .map_err(|e| format!("checkpoint serialize error: {e}"))
@@ -239,28 +243,56 @@ impl SubscriptionShieldGatewayState {
             .len()
             .max(cp.active_incident_states.len())
             .max(cp.rolling_provisioning.len())
-            .max(cp.novelty_states.len());
+            .max(cp.novelty_states.len())
+            .max(cp.dynamic_rules.rules.len());
         guard.active_incident_states = cp.active_incident_states;
         guard.rolling_provisioning = cp.rolling_provisioning;
         guard.breakout_states = cp.breakout_states;
         guard.novelty_states = cp.novelty_states;
         guard.sensor_heartbeats = cp.sensor_heartbeats;
         guard.dynamic_rules = cp.dynamic_rules;
+        guard
+            .hot_negative_ledger
+            .restore_entries(cp.hot_negative_conformance_entries);
         Ok(restored_subs)
     }
 
-    /// Atomically persists the ledger checkpoint via `tmp -> write_all -> sync_all -> rename`.
+    /// Best-effort atomic persistence whenever `checkpoint_path` is configured. Must be called
+    /// ONLY after dropping any write lock on `self.ledger` to prevent self-deadlock.
+    pub fn persist_checkpoint_if_configured(&self) {
+        if let Some(path) = self.checkpoint_path.as_deref() {
+            let _ = self.save_ledger_checkpoint_atomic(path);
+        }
+    }
+
+    /// Atomically persists the ledger checkpoint via unique `tmp.<pid>.<seq> -> write_all -> sync_all -> rename`,
+    /// eliminating concurrent writer clobbering across parallel HTTP requests.
     pub fn save_ledger_checkpoint_atomic(&self, path: &Path) -> Result<(), String> {
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let json = self.export_ledger_checkpoint_json()?;
-        let tmp_path = path.with_extension("json.tmp");
-        let mut file = std::fs::File::create(&tmp_path)
-            .map_err(|e| format!("checkpoint tmp create error: {e}"))?;
-        file.write_all(json.as_bytes())
-            .map_err(|e| format!("checkpoint tmp write error: {e}"))?;
-        file.sync_all()
-            .map_err(|e| format!("checkpoint tmp fsync error: {e}"))?;
-        std::fs::rename(&tmp_path, path)
-            .map_err(|e| format!("checkpoint atomic rename error: {e}"))
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("shield_checkpoint.json");
+        let tmp_path = path.with_file_name(format!(
+            "{base_name}.tmp.{}.{seq}",
+            std::process::id()
+        ));
+        let write_res = (|| -> Result<(), String> {
+            let mut file = std::fs::File::create(&tmp_path)
+                .map_err(|e| format!("checkpoint tmp create error: {e}"))?;
+            file.write_all(json.as_bytes())
+                .map_err(|e| format!("checkpoint tmp write error: {e}"))?;
+            file.sync_all()
+                .map_err(|e| format!("checkpoint tmp fsync error: {e}"))?;
+            std::fs::rename(&tmp_path, path)
+                .map_err(|e| format!("checkpoint atomic rename error: {e}"))
+        })();
+        if write_res.is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+        write_res
     }
 
     /// Loads a ledger checkpoint if present and valid; returns `0` fail-safely if missing or corrupt.
