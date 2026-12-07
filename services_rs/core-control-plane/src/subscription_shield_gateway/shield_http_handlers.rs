@@ -592,6 +592,53 @@ pub(super) struct TaintCheckRequest {
     pub(super) accessed_sensitive_resource: Option<String>,
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
+pub(super) struct MultiSurfaceIngestRequest {
+    pub(super) subscription_id: String,
+    #[serde(default)]
+    pub(super) observed_at_ms: Option<i64>,
+    #[serde(default)]
+    pub(super) l7_waf_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) entra_graph_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) defender_xdr_alerts: Option<Value>,
+    #[serde(default)]
+    pub(super) dataplane_pii_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) available_channels: Option<Vec<String>>,
+}
+
+fn extract_subscription_id_from_eventgrid(events: &Value) -> Option<String> {
+    let items: Vec<&Value> = if let Some(arr) = events.as_array() {
+        arr.iter().collect()
+    } else {
+        vec![events]
+    };
+    for ev in items {
+        if let Some(sub) = ev
+            .pointer("/data/subscriptionId")
+            .or_else(|| ev.get("subscriptionId"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| is_valid_subscription_id(s))
+        {
+            return Some(sub.to_string());
+        }
+        if let Some(subj) = ev.get("subject").and_then(Value::as_str) {
+            let lower = subj.to_ascii_lowercase();
+            if let Some(pos) = lower.find("/subscriptions/") {
+                let rest = &subj[pos + "/subscriptions/".len()..];
+                let sub = rest.split('/').next().unwrap_or("").trim();
+                if is_valid_subscription_id(sub) {
+                    return Some(sub.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 pub(super) async fn handle_eventgrid_delta(
     State(state): State<SubscriptionShieldGatewayState>,
     headers: HeaderMap,
@@ -600,15 +647,86 @@ pub(super) async fn handle_eventgrid_delta(
     if let Err((status, msg)) = state.verify_operator_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
     }
-    let signals = crate::subscription_shield_collector::parse_eventgrid_delta(&events, 0);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let signals = crate::subscription_shield_collector::parse_eventgrid_delta(&events, now_ms);
+    let mut evaluated_subscription = None;
+    let mut alerts_generated = 0_usize;
+    let mut invariant_violations_count = 0_usize;
+
+    if !signals.is_empty() {
+        if let Some(sub_id) = extract_subscription_id_from_eventgrid(&events) {
+            let mut snap = SubscriptionSecuritySnapshot::new(sub_id.clone(), now_ms);
+            snap.activity_signals = signals.iter().take(MAX_BUNDLE_RESOURCES).cloned().collect();
+            if let Ok(resp) = evaluate_and_record(&state, snap, None) {
+                evaluated_subscription = Some(sub_id);
+                alerts_generated = resp.assessment.notifications.len();
+                invariant_violations_count = resp.invariant_violations_count;
+            }
+        }
+    }
+
     json_no_store(
         StatusCode::OK,
         json!({
             "signals_detected": signals.len(),
             "signals": signals,
+            "evaluated_subscription": evaluated_subscription,
+            "alerts_generated": alerts_generated,
+            "invariant_violations_count": invariant_violations_count,
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
         }),
     )
+}
+
+pub(super) async fn handle_ingest_multi_surface(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Json(req): Json<MultiSurfaceIngestRequest>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    if !is_valid_subscription_id(&req.subscription_id) {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid subscription_id" }),
+        );
+    }
+    let now_ms = req.observed_at_ms.filter(|&t| t > 0).unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    });
+    let mut signals = Vec::new();
+    if let Some(ref l7) = req.l7_waf_logs {
+        signals.extend(
+            crate::subscription_shield_collector::parse_l7_web_and_waf_logs(l7, now_ms),
+        );
+    }
+    if let Some(ref entra) = req.entra_graph_logs {
+        signals.extend(
+            crate::subscription_shield_collector::parse_entra_and_graph_agentic_logs(entra, now_ms),
+        );
+    }
+    if let Some(ref xdr) = req.defender_xdr_alerts {
+        signals.extend(
+            crate::subscription_shield_collector::parse_defender_xdr_and_edr_alerts(xdr, now_ms),
+        );
+    }
+    if let Some(ref dp) = req.dataplane_pii_logs {
+        signals.extend(
+            crate::subscription_shield_collector::extract_dataplane_pii_harvest_signals(dp, now_ms),
+        );
+    }
+    signals.truncate(MAX_BUNDLE_RESOURCES);
+    let mut snap = SubscriptionSecuritySnapshot::new(req.subscription_id, now_ms);
+    snap.activity_signals = signals;
+    match evaluate_and_record(&state, snap, req.available_channels.as_deref()) {
+        Ok(resp) => json_no_store(StatusCode::OK, json!(resp)),
+        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+    }
 }
 
 pub(super) const MAX_TAINT_TEXT_BYTES: usize = 65_536;

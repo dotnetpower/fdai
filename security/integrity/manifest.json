@@ -1,6 +1,6 @@
 {
   "algorithm": "sha256",
-  "file_count": 4840,
+  "file_count": 4841,
   "files": {
     ".github/instructions/agent-pantheon.instructions.md": "8313db353cd6aa5c1e57bba5e259d1a48ace7da67a15646e8e3c51cf80860921",
     ".github/instructions/agent-stewardship.instructions.md": "6d34f24fe8879f3edac388d5e7fd9ab138563ca386a5c401f72d8fc3c1698624",
@@ -4448,13 +4448,14 @@
     "services_rs/core-control-plane/src/pg_direct_access_guard.rs": "a3e741b6a1f0ebc28d192f06d2c03a0dd31c08d3fe36ba8e7ea623427ccbdb8e",
     "services_rs/core-control-plane/src/sse_guard.rs": "09960518a427b2bb4f83394cdfd39656e970cab1738c153a021fe60330bdb1c3",
     "services_rs/core-control-plane/src/strangler_oracle.rs": "6935eb980096cffdadc05894ca2f5029fa3a12cc01ed3c1acdf2615c4363d52a",
+    "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface_detectors.rs": "15fbf0c15bcde7e29159f116da012004e5a966e902aceb9da509526593abfd01",
     "services_rs/core-control-plane/src/subscription_shield_collector/arg_uami_pool.rs": "147e35e85817fc96e32820205c8efb44ad864a1ba045278a96cf92255d78bfb4",
     "services_rs/core-control-plane/src/subscription_shield_collector/arm_probes.rs": "656a51d5a6fa4167199df17e6b1684aa19500ae6e4d67abcfafd4d5c52c491ea",
-    "services_rs/core-control-plane/src/subscription_shield_collector/mod.rs": "9a1cccbc3b8bfafe2b4c948f6fa88f1e15c6dc0fea348e7b1432e433e0fd586f",
+    "services_rs/core-control-plane/src/subscription_shield_collector/mod.rs": "a60c7e073b3372426e78e235418fa791105da50f2384b602342b45fc28814915",
     "services_rs/core-control-plane/src/subscription_shield_collector/open_world_delta.rs": "21712c8cdd43e6d2057c63c1c7617588a3f2a96edfa11b90a75330b623c76227",
     "services_rs/core-control-plane/src/subscription_shield_collector/open_world_tier2_fanout.rs": "4e601066e6bf37cdbc316bdd53e4f2bdb9604378d9a6a0cce22f2e7bc14f9710",
     "services_rs/core-control-plane/src/subscription_shield_collector/ransomware_delta_signals.rs": "3e24a65da038fd25f77fd40cb7232ba0878e7e7af0c1b6a9d6550ccf084c2ebc",
-    "services_rs/core-control-plane/src/subscription_shield_collector/telemetry_parsers.rs": "1304810cb8a7f35b0306c42e990d3521572229852f61137cd320c3656d38b1e9",
+    "services_rs/core-control-plane/src/subscription_shield_collector/telemetry_parsers.rs": "1599ded7b1274d6682a9657f1888e9aebc372195bc694146d469ddd0eeaf777d",
     "services_rs/core-control-plane/src/subscription_shield_collector/tests.rs": "a48272da580d6718c59c1bfe850df8ba3a669d6479f42ecb39ea6e8902ae2d8f",
     "services_rs/core-control-plane/src/subscription_shield_gateway/agentic_breakout_ledger.rs": "15ab5398612d836a351b253acb70889488a6b065c72ecd1c9c429413dc40d7fa",
     "services_rs/core-control-plane/src/subscription_shield_gateway/dynamic_rules_routes.rs": "1bc8b3543b1179c5faf840814f2a35ffdc32a1fc95d49f320cba0f6dc128c831",
@@ -4463,7 +4464,7 @@
     "services_rs/core-control-plane/src/subscription_shield_gateway/invariant_alert_bridge.rs": "10d08683bf1f48469ff95c7b37de4ce077696070eeda89a0d69c33054eba5283",
     "services_rs/core-control-plane/src/subscription_shield_gateway/mod.rs": "d58ae0c6b1be58acff65b7fdff7e723b14d6b0e588cbe2b11604f9615e7abc59",
     "services_rs/core-control-plane/src/subscription_shield_gateway/models_and_ledger.rs": "bdc37902be5bd3e23284e059ea570e519bd54bd908317b6eb1cbd9a74f35bcc8",
-    "services_rs/core-control-plane/src/subscription_shield_gateway/shield_http_handlers.rs": "b3abafa49564d98448a6a5658b45993f13ca2a2a57c1d8c3146e3d9e84b04ab9",
+    "services_rs/core-control-plane/src/subscription_shield_gateway/shield_http_handlers.rs": "4c5263ec6cbd8f9426ddefbececbe719bc636a5f685cdac141799e4257ef965e",
     "services_rs/core-control-plane/src/subscription_shield_gateway/shield_persistence_and_discovery.rs": "db9114162d27f2a07e18690dfa2546f8c88a500ea96bd74fcf72c7f2d7e00d84",
     "services_rs/core-control-plane/src/subscription_shield_gateway/tests.rs": "63cae20bb635802baa299629c06ed3cd02da30f64d24c900785b7e228e43fc9a",
     "services_rs/core-control-plane/src/subscription_shield_gateway/uami_pool_routes.rs": "2d0a1d6f7ead83e70a25451571331ac34bb6184725cf6efc1768add89ec7185a",
@@ -4843,7 +4844,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "3a09f9a32db59bc5d2f5784499c1c2ebb1fd599a75e24062d2adc2c6b924becd",
     "tools_rs/fdai-xtask/src/ops.rs": "789c8b4e480757a21439b045f9f2ff0bfb309e5e1049223f244ca67de7597e3b"
   },
-  "generated_at": "2026-12-07T21:38:03Z",
+  "generated_at": "2026-12-07T21:46:30Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

@@ -522,10 +522,21 @@ pub async fn collect_subscription_telemetry_live(
     let act_url = format!(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01"
     );
-    let activity_signals = match send_arm_json(Method::GET, &act_url, &token, None).await {
+    let mut activity_signals = match send_arm_json(Method::GET, &act_url, &token, None).await {
         Ok(act_json) => parse_activity_log_events(&act_json, now_ms),
         Err(_) => Vec::new(),
     };
+    let multi_surface_signals = super::collect_multi_surface_telemetry_live(
+        &adapter,
+        imds_override.as_deref(),
+        now_ms,
+        None,
+        None,
+        None,
+        allow_loopback_test,
+    )
+    .await;
+    activity_signals.extend(multi_surface_signals);
 
     Ok(AzureSubscriptionTelemetryBundle {
         subscription_id: String::from(subscription_id),
@@ -705,12 +716,20 @@ pub fn parse_eventgrid_delta(events: &Value, default_ts_ms: i64) -> Vec<Security
             || op.contains("listclusteradmincredential")
         {
             Some((ActivitySignalKind::RbacEscalation, 410_u32))
+        } else if op.contains("recoveryservices/vaults")
+            && (op.contains("delete") || op.contains("protecteditems") || op.contains("backuppolicies"))
+        {
+            Some((ActivitySignalKind::BackupOrRecoveryNeutralized, 495_u32))
+        } else if op.contains("keyvault/vaults/keys/delete") || op.contains("keyvault/vaults/keys/purge") {
+            Some((ActivitySignalKind::CloudCmkOrCryptoTampered, 515_u32))
         } else if op.contains("keyvault/vaults/purge") || op.contains("keyvault/vaults/delete") {
             Some((ActivitySignalKind::KeyVaultMassSecretRead, 500_u32))
         } else if op.contains("authorization/locks/delete") {
             Some((ActivitySignalKind::ResourceLockDeleted, 470_u32))
         } else if op.contains("authorization/policyassignments/delete") {
             Some((ActivitySignalKind::PolicyAssignmentDeleted, 470_u32))
+        } else if is_eg_failure_recon {
+            Some((ActivitySignalKind::DeniedProbeAttempt, 180_u32))
         } else {
             None
         };
