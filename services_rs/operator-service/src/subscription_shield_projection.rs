@@ -31,6 +31,7 @@ pub const MAX_PROJECTED_SUBSCRIPTIONS: usize = 256;
 struct ProjectionStore {
     assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
     hot_causal_reports: BTreeMap<String, AzureResourceHotCausalReportContract>,
+    multi_surface_coverages: BTreeMap<String, Value>,
     threat_intel_dynamic_rules: Option<Value>,
 }
 
@@ -134,11 +135,39 @@ impl SubscriptionShieldProjectionState {
         {
             if let Some(oldest) = guard.assessments.keys().next().cloned() {
                 guard.assessments.remove(&oldest);
+                guard.multi_surface_coverages.remove(&oldest);
             }
         }
         guard
             .assessments
             .insert(assessment.subscription_id.clone(), assessment);
+        Ok(())
+    }
+
+    pub fn upsert_multi_surface_coverage(
+        &self,
+        subscription_id: &str,
+        coverage: Value,
+    ) -> Result<(), &'static str> {
+        if !is_valid_sub_id(subscription_id) {
+            return Err("invalid subscription_id");
+        }
+        if !coverage.is_object() {
+            return Err("multi_surface_coverage must be a JSON object");
+        }
+        let Ok(mut guard) = self.store.write() else {
+            return Err("projection store lock poisoned");
+        };
+        if guard.multi_surface_coverages.len() >= MAX_PROJECTED_SUBSCRIPTIONS
+            && !guard.multi_surface_coverages.contains_key(subscription_id)
+        {
+            if let Some(oldest) = guard.multi_surface_coverages.keys().next().cloned() {
+                guard.multi_surface_coverages.remove(&oldest);
+            }
+        }
+        guard
+            .multi_surface_coverages
+            .insert(subscription_id.to_string(), coverage);
         Ok(())
     }
 
@@ -246,6 +275,7 @@ async fn handle_overview(
         .assessments
         .values()
         .map(|a| {
+            let cov = guard.multi_surface_coverages.get(&a.subscription_id);
             json!({
                 "subscription_id": a.subscription_id,
                 "observed_at_ms": a.observed_at_ms,
@@ -255,15 +285,44 @@ async fn handle_overview(
                 "choke_point_count": a.choke_points.len(),
                 "defense_score_100": a.defense_score_100,
                 "posture_grade": a.posture_grade,
-                "stale_evidence_abstained": a.stale_evidence_abstained
+                "stale_evidence_abstained": a.stale_evidence_abstained,
+                "multi_surface_coverage": cov,
             })
         })
         .collect();
+    let multi_surface_observed = guard.multi_surface_coverages.len();
+    let complete_multi_surface = guard
+        .multi_surface_coverages
+        .values()
+        .filter(|c| c.get("complete_coverage").and_then(Value::as_bool).unwrap_or(false))
+        .count();
+    let subscriptions_with_blind_spots = guard
+        .multi_surface_coverages
+        .values()
+        .filter(|c| {
+            c.get("blind_spots")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| !arr.is_empty())
+        })
+        .count();
+    let blind_spot_count: usize = guard
+        .multi_surface_coverages
+        .values()
+        .map(|c| {
+            c.get("blind_spots")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        })
+        .sum();
     json_no_store(
         StatusCode::OK,
         json!({
             "measurement_status": "measured",
             "subscription_count": subscriptions.len(),
+            "multi_surface_observed_subscriptions": multi_surface_observed,
+            "complete_multi_surface_subscriptions": complete_multi_surface,
+            "subscriptions_with_blind_spots": subscriptions_with_blind_spots,
+            "blind_spot_count": blind_spot_count,
             "subscriptions": subscriptions,
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
             "requires_hil_approval": true
@@ -288,19 +347,22 @@ async fn handle_subscription_detail(
             json!({ "error": "projection store lock poisoned" }),
         );
     };
+    let coverage = guard.multi_surface_coverages.get(&subscription_id);
     match guard.assessments.get(&subscription_id) {
         Some(a) => json_no_store(
             StatusCode::OK,
             json!({
                 "measurement_status": "measured",
-                "assessment": a
+                "assessment": a,
+                "multi_surface_coverage": coverage,
             }),
         ),
         None => json_no_store(
             StatusCode::OK,
             json!({
                 "measurement_status": "not-measured",
-                "subscription_id": subscription_id
+                "subscription_id": subscription_id,
+                "multi_surface_coverage": coverage,
             }),
         ),
     }
@@ -774,6 +836,45 @@ async fn handle_threat_intel_dynamic_rules(
     }
 }
 
+async fn handle_multi_surface_sync(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_sync_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Some(sub_id) = payload
+        .get("subscription_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| is_valid_sub_id(s))
+    else {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid or missing subscription_id" }),
+        );
+    };
+    let Some(cov) = payload.get("multi_surface_coverage").cloned() else {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "missing multi_surface_coverage object" }),
+        );
+    };
+    match state.upsert_multi_surface_coverage(sub_id, cov) {
+        Ok(()) => json_no_store(
+            StatusCode::OK,
+            json!({
+                "status": "synced",
+                "subscription_id": sub_id,
+                "read_only_projection": true,
+                "autonomy_mode": SHADOW_AUTONOMY_MODE,
+            }),
+        ),
+        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+    }
+}
+
 pub fn build_subscription_shield_projection_routes(
     state: SubscriptionShieldProjectionState,
 ) -> Router {
@@ -813,6 +914,10 @@ pub fn build_subscription_shield_projection_routes(
         .route(
             "/api/v1/operator/security/subscription-shield/sync",
             post(handle_sync),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/multi-surface/sync",
+            post(handle_multi_surface_sync),
         )
         .route(
             "/api/v1/operator/security/subscription-shield/threat-intel/sync",
@@ -1025,6 +1130,92 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("default-src 'none'; frame-ancestors 'none'")
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn multi_surface_coverage_sync_projects_to_overview_and_subscription_detail_with_fail_closed_auth(
+    ) -> Result<(), String> {
+        use fdai_http_runtime::http_body_util::{BodyExt, Full};
+        use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
+        use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+
+        let state = SubscriptionShieldProjectionState::new(Some(String::from("op-ms-secret")));
+        let snap = SubscriptionSecuritySnapshot::new("sub-ms-01", 1_760_000_000_000);
+        state
+            .upsert_projection(evaluate_subscription_defense(&snap))
+            .map_err(String::from)?;
+
+        let app = build_subscription_shield_projection_routes(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+
+        // Unauthenticated sync rejected fail-closed (401)
+        let unauth_req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("http://{addr}/api/v1/operator/security/subscription-shield/multi-surface/sync"))
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(json!({"subscription_id": "sub-ms-01", "multi_surface_coverage": {}}).to_string())))
+            .map_err(|e| e.to_string())?;
+        assert_eq!(client.request(unauth_req).await.map_err(|e| e.to_string())?.status(), StatusCode::UNAUTHORIZED);
+
+        // Authenticated sync stores coverage + blind spots
+        let sync_req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("http://{addr}/api/v1/operator/security/subscription-shield/multi-surface/sync"))
+            .header(HEADER_OPERATOR_TOKEN, "op-ms-secret")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(
+                json!({
+                    "subscription_id": "sub-ms-01",
+                    "multi_surface_coverage": {
+                        "complete_coverage": false,
+                        "blind_spots": ["defender_xdr_edr_identity:SkippedUnconfigured"],
+                        "discovered_workspaces": ["00000000-0000-0000-0000-000000000777"]
+                    }
+                })
+                .to_string(),
+            )))
+            .map_err(|e| e.to_string())?;
+        assert_eq!(client.request(sync_req).await.map_err(|e| e.to_string())?.status(), StatusCode::OK);
+
+        // Overview exposes blind_spot_count & per-subscription multi_surface_coverage for Console v4
+        let ov_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{addr}/api/v1/operator/security/subscription-shield/overview"))
+            .header(HEADER_OPERATOR_TOKEN, "op-ms-secret")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let ov_resp = client.request(ov_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(ov_resp.status(), StatusCode::OK);
+        let ov_bytes = ov_resp.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+        let ov_json: Value = fdai_http_runtime::serde_json::from_slice(&ov_bytes).map_err(|e| e.to_string())?;
+        assert_eq!(ov_json["multi_surface_observed_subscriptions"], json!(1));
+        assert_eq!(ov_json["subscriptions_with_blind_spots"], json!(1));
+        assert_eq!(ov_json["blind_spot_count"], json!(1));
+        assert_eq!(ov_json["subscriptions"][0]["multi_surface_coverage"]["complete_coverage"], json!(false));
+
+        // Subscription detail exposes multi_surface_coverage
+        let det_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{addr}/api/v1/operator/security/subscription-shield/subscriptions/sub-ms-01"))
+            .header(HEADER_OPERATOR_TOKEN, "op-ms-secret")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let det_resp = client.request(det_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(det_resp.status(), StatusCode::OK);
+        let det_bytes = det_resp.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+        let det_json: Value = fdai_http_runtime::serde_json::from_slice(&det_bytes).map_err(|e| e.to_string())?;
+        assert_eq!(det_json["multi_surface_coverage"]["discovered_workspaces"][0], json!("00000000-0000-0000-0000-000000000777"));
+
+        srv.abort();
         Ok(())
     }
 }

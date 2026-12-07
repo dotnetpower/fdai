@@ -266,6 +266,59 @@ pub(super) async fn handle_collect_arg_uami_pool(
         );
     }
     let multi_surface_signals_fused = extra_ms_signals.len();
+    let any_ms_batch = req.l7_waf_logs.is_some()
+        || req.entra_graph_logs.is_some()
+        || req.defender_xdr_alerts.is_some()
+        || req.dataplane_pii_logs.is_some();
+    if any_ms_batch {
+        use crate::subscription_shield_collector::{
+            MultiSurfaceCollectReceipt, SurfaceObservationStatus,
+        };
+        let mut blind_spots = Vec::new();
+        let l7_st = if req.l7_waf_logs.is_some() {
+            SurfaceObservationStatus::Observed
+        } else {
+            blind_spots.push(String::from("l7_waf_and_app_http:SkippedUnconfigured"));
+            SurfaceObservationStatus::SkippedUnconfigured
+        };
+        let entra_st = if req.entra_graph_logs.is_some() {
+            SurfaceObservationStatus::Observed
+        } else {
+            blind_spots.push(String::from("entra_and_graph:SkippedUnconfigured"));
+            SurfaceObservationStatus::SkippedUnconfigured
+        };
+        let xdr_st = if req.defender_xdr_alerts.is_some() {
+            SurfaceObservationStatus::Observed
+        } else {
+            blind_spots.push(String::from("defender_xdr_edr_identity:SkippedUnconfigured"));
+            SurfaceObservationStatus::SkippedUnconfigured
+        };
+        let dp_st = if req.dataplane_pii_logs.is_some() {
+            SurfaceObservationStatus::Observed
+        } else {
+            blind_spots.push(String::from("dataplane_pii_audit:SkippedUnconfigured"));
+            SurfaceObservationStatus::SkippedUnconfigured
+        };
+        let pool_receipt = MultiSurfaceCollectReceipt {
+            entra_graph_status: entra_st,
+            entra_la_status: entra_st,
+            l7_waf_status: l7_st,
+            defender_xdr_status: xdr_st,
+            dataplane_pii_status: dp_st,
+            discovered_workspaces: Vec::new(),
+            signals_collected: multi_surface_signals_fused,
+            complete_coverage: blind_spots.is_empty(),
+            blind_spots,
+        };
+        for sub_id in &req.pool.target_subscriptions {
+            super::models_and_ledger::record_multi_surface_coverage(
+                &state,
+                sub_id,
+                pool_receipt.clone(),
+            );
+        }
+        state.persist_checkpoint_if_configured();
+    }
     signals.extend(extra_ms_signals);
 
     for sig in &signals {
