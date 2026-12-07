@@ -188,6 +188,7 @@ pub(super) struct StoredHotCausalContext {
 }
 
 pub(super) const MIN_LIVE_PROBE_COOLDOWN_MS: i64 = 30_000;
+pub(super) use super::shield_http_handlers::{MAX_TAINT_TEXT_BYTES, MAX_TAINT_TURNS};
 
 pub(super) struct ShieldLedger {
     pub(super) assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
@@ -199,6 +200,12 @@ pub(super) struct ShieldLedger {
         BTreeMap<String, VecDeque<super::invariant_alert_bridge::RollingProvisionEvent>>,
     pub(super) breakout_states:
         BTreeMap<String, super::agentic_breakout_ledger::AgenticBreakoutState>,
+    pub(super) novelty_states:
+        BTreeMap<String, super::shield_persistence_and_discovery::SubscriptionNoveltyState>,
+    pub(super) sensor_heartbeats: BTreeMap<
+        String,
+        BTreeMap<String, super::shield_persistence_and_discovery::TrackedSensorHeartbeat>,
+    >,
     pub(super) receipts: VecDeque<NotificationDispatchReceipt>,
     pub(super) exemptions: BTreeMap<String, Vec<SecurityExemption>>,
     pub(super) candidates: BTreeMap<String, GovernanceCandidateRecord>,
@@ -220,6 +227,8 @@ impl Default for ShieldLedger {
             active_incident_states: BTreeMap::new(),
             rolling_provisioning: BTreeMap::new(),
             breakout_states: BTreeMap::new(),
+            novelty_states: BTreeMap::new(),
+            sensor_heartbeats: BTreeMap::new(),
             receipts: VecDeque::new(),
             exemptions: BTreeMap::new(),
             candidates: BTreeMap::new(),
@@ -1093,6 +1102,8 @@ pub(super) fn evaluate_and_record(
         }
     }
 
+    let mut novelty_obs = Vec::new();
+    let mut sensor_hbs = Vec::new();
     if let Ok(mut guard) = state.ledger.write() {
         let roll_q = guard
             .rolling_provisioning
@@ -1112,6 +1123,22 @@ pub(super) fn evaluate_and_record(
                 brk_st,
                 &snapshot,
             );
+        let nov_st = guard
+            .novelty_states
+            .entry(snapshot.subscription_id.clone())
+            .or_default();
+        novelty_obs = super::shield_persistence_and_discovery::evaluate_and_learn_novelty_observations(
+            nov_st,
+            &snapshot,
+        );
+        let hb_map = guard
+            .sensor_heartbeats
+            .entry(snapshot.subscription_id.clone())
+            .or_default();
+        sensor_hbs = super::shield_persistence_and_discovery::update_and_collect_sensor_heartbeats(
+            hb_map,
+            &snapshot,
+        );
     }
 
     let mut assessment = evaluate_subscription_defense(&snapshot);
@@ -1121,13 +1148,16 @@ pub(super) fn evaluate_and_record(
     let inv_alerts = super::invariant_alert_bridge::build_invariant_and_discovery_notifications(
         &snapshot,
         &invariant_records,
-        &[],
-        &[],
+        &novelty_obs,
+        &sensor_hbs,
     );
     assessment.notifications.extend(inv_alerts);
     let prov_alerts =
         super::agentic_breakout_ledger::evaluate_snapshot_provenance_runtime_alerts(&snapshot);
     assessment.notifications.extend(prov_alerts);
+    let cadence_alerts =
+        super::agentic_breakout_ledger::evaluate_snapshot_auto_cadence_alerts(&snapshot);
+    assessment.notifications.extend(cadence_alerts);
     let counterfactual_blast_nodes =
         simulate_counterfactual_compromise(&snapshot, &BTreeMap::new()).len();
     let receipts = dispatch_security_notifications(
@@ -1149,6 +1179,8 @@ pub(super) fn evaluate_and_record(
                 guard.active_incident_states.remove(&oldest_key);
                 guard.rolling_provisioning.remove(&oldest_key);
                 guard.breakout_states.remove(&oldest_key);
+                guard.novelty_states.remove(&oldest_key);
+                guard.sensor_heartbeats.remove(&oldest_key);
             }
         }
         let cd_map = guard
@@ -1209,648 +1241,3 @@ pub(super) fn evaluate_and_record(
     })
 }
 
-pub(super) async fn handle_catalog(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    let parsed: Value = fdai_http_runtime::serde_json::from_str(EMBEDDED_ATTACK_PATH_CATALOG_JSON)
-        .unwrap_or_else(|_| json!({ "error": "catalog_parse_failed" }));
-    json_no_store(StatusCode::OK, parsed)
-}
-
-pub(super) async fn handle_evaluate(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-    Json(snapshot): Json<SubscriptionSecuritySnapshot>,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    match evaluate_and_record(&state, snapshot, None) {
-        Ok(resp) => json_no_store(StatusCode::OK, json!(resp)),
-        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
-    }
-}
-
-pub(super) async fn handle_project_azure(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-    Json(bundle): Json<AzureSubscriptionTelemetryBundle>,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    if bundle.resources.len() > MAX_BUNDLE_RESOURCES
-        || bundle.role_bindings.len() > MAX_BUNDLE_RESOURCES
-        || bundle.nsg_exposures.len() > MAX_BUNDLE_RESOURCES
-        || bundle.activity_signals.len() > MAX_BUNDLE_RESOURCES
-    {
-        return json_no_store(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "telemetry bundle exceeds maximum bounded item cap" }),
-        );
-    }
-    let snap = project_azure_inventory_to_snapshot(&bundle);
-    match evaluate_and_record(&state, snap, bundle.available_channels.as_deref()) {
-        Ok(resp) => json_no_store(StatusCode::OK, json!(resp)),
-        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
-    }
-}
-
-pub(super) async fn handle_get_assessment(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-    Path(subscription_id): Path<String>,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    if !is_valid_subscription_id(&subscription_id) {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid subscription_id" }));
-    }
-    let Ok(guard) = state.ledger.read() else {
-        return json_no_store(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "ledger lock poisoned" }),
-        );
-    };
-    match guard.assessments.get(&subscription_id) {
-        Some(assessment) => {
-            let receipts: Vec<&NotificationDispatchReceipt> = guard
-                .receipts
-                .iter()
-                .filter(|r| r.subscription_id == subscription_id)
-                .collect();
-            json_no_store(
-                StatusCode::OK,
-                json!({
-                    "measurement_status": "measured",
-                    "assessment": assessment,
-                    "dispatch_receipts": receipts,
-                }),
-            )
-        }
-        None => json_no_store(
-            StatusCode::OK,
-            json!({
-                "measurement_status": "not-measured",
-                "subscription_id": subscription_id,
-                "reason": "no subscription security snapshot evaluated yet",
-            }),
-        ),
-    }
-}
-
-pub(super) async fn handle_summary(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    let Ok(guard) = state.ledger.read() else {
-        return json_no_store(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "ledger lock poisoned" }),
-        );
-    };
-    let active_threats = guard
-        .assessments
-        .values()
-        .filter(|a| a.posture_grade == "ACTIVE_THREAT")
-        .count();
-    let total_paths: usize = guard
-        .assessments
-        .values()
-        .map(|a| a.attack_paths.len())
-        .sum();
-    let hil_escalated: usize = guard
-        .receipts
-        .iter()
-        .filter(|r| r.hil_escalated)
-        .count();
-    json_no_store(
-        StatusCode::OK,
-        json!({
-            "measurement_status": if guard.assessments.is_empty() { "not-measured" } else { "measured" },
-            "tracked_subscriptions": guard.assessments.len(),
-            "active_threat_subscriptions": active_threats,
-            "total_attack_paths": total_paths,
-            "total_dispatch_receipts": guard.receipts.len(),
-            "hil_escalated_receipts": hil_escalated,
-            "autonomy_mode": SHADOW_AUTONOMY_MODE,
-            "requires_hil_approval": true,
-        }),
-    )
-}
-
-pub(super) async fn handle_collect_live(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-    Path(subscription_id): Path<String>,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    if !is_valid_subscription_id(&subscription_id) {
-        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid subscription_id" }));
-    }
-    match crate::subscription_shield_collector::collect_subscription_telemetry_live(
-        &subscription_id,
-        None,
-        false,
-    )
-    .await
-    {
-        Ok(bundle) => {
-            let snap = project_azure_inventory_to_snapshot(&bundle);
-            let resp = match evaluate_and_record(&state, snap.clone(), None) {
-                Ok(r) => r,
-                Err(msg) => {
-                    return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg }));
-                }
-            };
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-            let (mut cal, mut neg, mut next_tid, live_probes_allowed) = match state.ledger.write() {
-                Ok(mut g) => {
-                    let allowed = g.check_and_stamp_live_probe_cooldown(&subscription_id, now_ms);
-                    let start_tid = g.reserve_hot_ticket_block(4);
-                    (
-                        g.hot_calibration.clone(),
-                        g.hot_negative_ledger.clone(),
-                        start_tid,
-                        allowed,
-                    )
-                }
-                Err(_) => {
-                    return json_no_store(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({ "error": "shield ledger lock poisoned" }),
-                    );
-                }
-            };
-            let cycle_req =
-                crate::azure_hot_causal_agent_orchestrator::AutonomousHotCausalCycleRequest {
-                    snapshot: snap,
-                    guard_states: BTreeMap::new(),
-                    telemetry_pairs: Vec::new(),
-                    seed_probe_outcomes: Vec::new(),
-                    observer_elapsed_seconds: 3600.0,
-                    observer_covered_seconds: 3600.0,
-                    observer_poll_interval_seconds: 60.0,
-                    observer_has_error: false,
-                    observer_lineage_valid: true,
-                    historical_residuals: Vec::new(),
-                    execute_live_probes: live_probes_allowed,
-                    arm_base_override: None,
-                    allow_loopback_arm: false,
-                    operator_base_url: std::env::var("FDAI_OPERATOR_URL").ok(),
-                    operator_sync_token: state.operator_control_token.as_ref().clone(),
-                    replay_backtest: None,
-                };
-            let cycle = crate::azure_hot_causal_agent_orchestrator::run_autonomous_hot_causal_protection_cycle(
-                cycle_req,
-                &mut cal,
-                &mut neg,
-                &mut next_tid,
-            )
-            .await;
-            if !cycle.invariants_hold() {
-                return json_no_store(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({ "error": "autonomous_cycle_constitutional_invariant_violation" }),
-                );
-            }
-            if let Ok(mut guard) = state.ledger.write() {
-                guard.merge_hot_cycle_ledger_monotonic(cal, neg, next_tid);
-                guard.persist_hot_cycle_report_bounded(
-                    &subscription_id,
-                    cycle.final_report.clone(),
-                    None,
-                );
-                if let Some(ref cand) = cycle.synthesized_candidate {
-                    if guard.candidates.len() < MAX_CANDIDATE_RULES
-                        || guard.candidates.contains_key(&cand.candidate_id)
-                    {
-                        guard
-                            .candidates
-                            .insert(cand.candidate_id.clone(), cand.clone());
-                    }
-                }
-            }
-            json_no_store(
-                StatusCode::OK,
-                json!({
-                    "shield": resp,
-                    "hot_causal_cycle": cycle
-                }),
-            )
-        }
-        Err(err) => json_no_store(
-            StatusCode::BAD_GATEWAY,
-            json!({
-                "measurement_status": "not-measured",
-                "error": err,
-            }),
-        ),
-    }
-}
-
-#[derive(Clone, Debug, serde::Deserialize)]
-pub(super) struct AutonomousCycleHttpRequest {
-    pub snapshot: SubscriptionSecuritySnapshot,
-    #[serde(default)]
-    pub guard_states: BTreeMap<String, Option<bool>>,
-    #[serde(default)]
-    pub telemetry_pairs: Vec<WireCausalPairInput>,
-    #[serde(default)]
-    pub seed_probe_outcomes: Vec<AzureReadOnlyProbeOutcomeContract>,
-    #[serde(default)]
-    pub execute_live_probes: bool,
-    #[serde(default)]
-    pub replay_backtest:
-        Option<crate::azure_hot_causal_agent_orchestrator::AutonomousReplayBacktestInput>,
-}
-
-/// Fail-closed input validator for `/hot-causal/autonomous-cycle` (`AZHC-W2-08`).
-pub(super) fn validate_autonomous_cycle_request(
-    req: &AutonomousCycleHttpRequest,
-) -> Result<(), (StatusCode, &'static str)> {
-    if !is_valid_subscription_id(&req.snapshot.subscription_id) {
-        return Err((StatusCode::BAD_REQUEST, "invalid subscription_id"));
-    }
-    if req.snapshot.nodes.len() > MAX_BUNDLE_RESOURCES
-        || req.guard_states.len() > 1_024
-        || req.telemetry_pairs.len() > 24
-        || req.seed_probe_outcomes.len() > MAX_PROBE_OUTCOMES_PER_SUBSCRIPTION
-    {
-        return Err((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "autonomous cycle payload exceeds bounded limits",
-        ));
-    }
-    for key in req.guard_states.keys() {
-        if key.trim().is_empty() || key.len() > 160 {
-            return Err((StatusCode::BAD_REQUEST, "invalid guard_states key"));
-        }
-    }
-    for pair in &req.telemetry_pairs {
-        if pair.max_skew_ms <= 0
-            || pair.cause_series.points.len() > 512
-            || pair.effect_series.points.len() > 512
-            || pair.confounders.len() > 8
-        {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "invalid telemetry_pairs bounds or max_skew_ms",
-            ));
-        }
-        let all_finite = pair
-            .cause_series
-            .points
-            .iter()
-            .chain(pair.effect_series.points.iter())
-            .chain(pair.confounders.iter().flat_map(|c| c.points.iter()))
-            .all(|p| p.value.is_finite());
-        if !all_finite {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "non-finite telemetry value rejected",
-            ));
-        }
-    }
-    for probe in &req.seed_probe_outcomes {
-        if probe.detail.len() > 512 || probe.target_resource_id.len() > 512 {
-            return Err((StatusCode::BAD_REQUEST, "seed_probe_outcomes field too long"));
-        }
-    }
-    if let Some(ref bt) = req.replay_backtest {
-        let ep = bt.episode_id.trim();
-        if ep.is_empty()
-            || ep.len() > 128
-            || ep.contains("..")
-            || !ep
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        {
-            return Err((StatusCode::BAD_REQUEST, "invalid replay_backtest episode_id"));
-        }
-    }
-    Ok(())
-}
-
-pub(super) async fn handle_hot_causal_autonomous_cycle(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-    Json(req): Json<AutonomousCycleHttpRequest>,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    if let Err((status, msg)) = validate_autonomous_cycle_request(&req) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    let pairs: Vec<AzureSecurityCausalPairInput> = req
-        .telemetry_pairs
-        .into_iter()
-        .take(24)
-        .map(|p| AzureSecurityCausalPairInput {
-            cause_series: p.cause_series.into_domain(),
-            effect_series: p.effect_series.into_domain(),
-            confounders: p
-                .confounders
-                .into_iter()
-                .take(8)
-                .map(WireMetricTimeSeries::into_domain)
-                .collect(),
-            target_resource_id: p.target_resource_id,
-            max_skew_ms: p.max_skew_ms.max(1_000),
-            max_lag: p.max_lag.clamp(1, 6),
-        })
-        .collect();
-    let sub_id = req.snapshot.subscription_id.clone();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    let (mut cal, mut neg, mut next_tid) = match state.ledger.write() {
-        Ok(mut g) => {
-            if req.execute_live_probes && !g.check_and_stamp_live_probe_cooldown(&sub_id, now_ms) {
-                return json_no_store(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    json!({
-                        "error": "live_probe_cooldown_active",
-                        "min_cooldown_ms": MIN_LIVE_PROBE_COOLDOWN_MS
-                    }),
-                );
-            }
-            let start_tid = g.reserve_hot_ticket_block(4);
-            (
-                g.hot_calibration.clone(),
-                g.hot_negative_ledger.clone(),
-                start_tid,
-            )
-        }
-        Err(_) => {
-            return json_no_store(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "shield ledger lock poisoned" }),
-            );
-        }
-    };
-    let cycle_req = crate::azure_hot_causal_agent_orchestrator::AutonomousHotCausalCycleRequest {
-        snapshot: req.snapshot.clone(),
-        guard_states: req.guard_states,
-        telemetry_pairs: pairs,
-        seed_probe_outcomes: req.seed_probe_outcomes,
-        observer_elapsed_seconds: 3600.0,
-        observer_covered_seconds: 3600.0,
-        observer_poll_interval_seconds: 60.0,
-        observer_has_error: false,
-        observer_lineage_valid: true,
-        historical_residuals: Vec::new(),
-        execute_live_probes: req.execute_live_probes,
-        arm_base_override: None,
-        allow_loopback_arm: false,
-        operator_base_url: std::env::var("FDAI_OPERATOR_URL").ok(),
-        operator_sync_token: state.operator_control_token.as_ref().clone(),
-        replay_backtest: req.replay_backtest,
-    };
-    let cycle = crate::azure_hot_causal_agent_orchestrator::run_autonomous_hot_causal_protection_cycle(
-        cycle_req,
-        &mut cal,
-        &mut neg,
-        &mut next_tid,
-    )
-    .await;
-    if !cycle.invariants_hold() {
-        return json_no_store(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "autonomous_cycle_constitutional_invariant_violation" }),
-        );
-    }
-    if let Ok(mut guard) = state.ledger.write() {
-        guard.merge_hot_cycle_ledger_monotonic(cal, neg, next_tid);
-        guard.persist_hot_cycle_report_bounded(
-            &sub_id,
-            cycle.final_report.clone(),
-            Some(req.snapshot),
-        );
-        if let Some(ref cand) = cycle.synthesized_candidate {
-            if guard.candidates.len() < MAX_CANDIDATE_RULES
-                || guard.candidates.contains_key(&cand.candidate_id)
-            {
-                guard
-                    .candidates
-                    .insert(cand.candidate_id.clone(), cand.clone());
-            }
-        }
-    }
-    json_no_store(StatusCode::OK, json!(cycle))
-}
-
-#[derive(Clone, Debug, serde::Deserialize)]
-pub(super) struct AdversarialEvalHttpRequest {
-    pub subscription_id: String,
-    #[serde(default)]
-    pub external_findings:
-        Vec<fdai_contracts::azure_resource_hot_causal::ExternalAdversarialFindingInput>,
-}
-
-/// Closed-Loop Purple Team evaluation endpoint (`ADV-EVAL-10`):
-/// executes the Pure-Rust 6-tool-family adversarial & chaos suite (Garak, PyRIT, evil-mcp,
-/// DeepTeam Compliance, Stratus Azure Cloud, Chaos Mesh/Azure Chaos) and ingests external
-/// CI/CD findings (Promptfoo/PyRIT/Garak/Stratus/PentestGPT) to feed bypassed patterns into
-/// Shadow `Norns -> Mimir -> Var` candidate synthesis (`execution_authority = false`).
-pub(super) async fn handle_hot_causal_adversarial_eval(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-    Json(req): Json<AdversarialEvalHttpRequest>,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    if !is_valid_subscription_id(&req.subscription_id) {
-        return json_no_store(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "invalid subscription_id" }),
-        );
-    }
-    if req.external_findings.len() > 128 {
-        return json_no_store(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({ "error": "external_findings exceeds 128 bound" }),
-        );
-    }
-    if req.external_findings.iter().any(|f| {
-        f.case_id.len() > 128 || f.target_resource_id.len() > 512 || f.detail.len() > 1024
-    }) {
-        return json_no_store(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "external_finding_field_too_long" }),
-        );
-    }
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    let (report, research_proof_suite) =
-        fdai_domain_core::azure_resource_hot_causal_shield::run_adversarial_tool_suite_matrix_with_research_proofs(
-            &req.subscription_id,
-            now_ms,
-            &req.external_findings,
-        );
-    if !report.invariants_hold() || !research_proof_suite.all_invariants_hold {
-        return json_no_store(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "adversarial_eval_constitutional_invariant_violation" }),
-        );
-    }
-    let mut synthesized_ids: Vec<String> = Vec::new();
-    if let Ok(mut guard) = state.ledger.write() {
-        for f in req.external_findings.iter().filter(|x| x.bypassed_defense).take(4) {
-            let safe_ep: String = f
-                .case_id
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-                .take(64)
-                .collect();
-            if safe_ep.is_empty() {
-                continue;
-            }
-            let cand = crate::ai_mcp_and_rule_evolution::synthesize_unknown_vuln_rule_candidate(
-                &safe_ep,
-                &["adversarial_eval", "purple_team_feedback"],
-                &req.subscription_id,
-                12,
-                0,
-                200,
-            );
-            if let Ok(rec) = crate::ai_mcp_and_rule_evolution::register_candidate_for_governance_workbench(
-                &cand,
-                &safe_ep,
-                &req.subscription_id,
-                now_ms.max(1),
-            ) {
-                if guard.candidates.len() < MAX_CANDIDATE_RULES
-                    || guard.candidates.contains_key(&rec.candidate_id)
-                {
-                    synthesized_ids.push(rec.candidate_id.clone());
-                    guard.candidates.insert(rec.candidate_id.clone(), rec);
-                }
-            }
-        }
-    }
-    json_no_store(
-        StatusCode::OK,
-        json!({
-            "evaluation": report,
-            "research_proof_suite": {
-                "total_checks": research_proof_suite.total_checks,
-                "passed_checks": research_proof_suite.passed_checks,
-                "fail_closed_verified": research_proof_suite.fail_closed_verified,
-                "all_invariants_hold": research_proof_suite.all_invariants_hold,
-                "passed_all": research_proof_suite.passed_all(),
-            },
-            "candidates_synthesized": synthesized_ids,
-            "autonomy_mode": SHADOW_AUTONOMY_MODE,
-            "requires_hil_approval": true
-        }),
-    )
-}
-
-#[derive(serde::Deserialize)]
-pub(super) struct McpAuditRequest {
-    pub(super) tool_name: String,
-    pub(super) description: String,
-    pub(super) json_schema: String,
-    pub(super) previous_approved_sha256: Option<String>,
-    pub(super) oauth_auth_url: Option<String>,
-}
-
-#[derive(Clone, Debug, serde::Deserialize)]
-pub(super) struct TaintTurnInput {
-    #[serde(default)]
-    pub(super) untrusted_external: bool,
-    pub(super) text: String,
-}
-
-#[derive(serde::Deserialize)]
-pub(super) struct TaintCheckRequest {
-    #[serde(default)]
-    pub(super) untrusted_external: bool,
-    #[serde(default)]
-    pub(super) input_text: String,
-    #[serde(default)]
-    pub(super) candidate_output: String,
-    #[serde(default)]
-    pub(super) turns: Vec<TaintTurnInput>,
-    #[serde(default)]
-    pub(super) subscription_id: Option<String>,
-    #[serde(default)]
-    pub(super) actor_id: Option<String>,
-    #[serde(default)]
-    pub(super) accessed_sensitive_resource: Option<String>,
-}
-
-pub(super) async fn handle_eventgrid_delta(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-    Json(events): Json<Value>,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    let signals = crate::subscription_shield_collector::parse_eventgrid_delta(&events, 0);
-    json_no_store(
-        StatusCode::OK,
-        json!({
-            "signals_detected": signals.len(),
-            "signals": signals,
-            "autonomy_mode": SHADOW_AUTONOMY_MODE,
-        }),
-    )
-}
-
-pub(super) const MAX_TAINT_TEXT_BYTES: usize = 65_536;
-pub(super) const MAX_TAINT_TURNS: usize = 32;
-
-pub(super) async fn handle_mcp_audit(
-    State(state): State<SubscriptionShieldGatewayState>,
-    headers: HeaderMap,
-    Json(req): Json<McpAuditRequest>,
-) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    if req.tool_name.len() > 512
-        || req.description.len() > MAX_TAINT_TEXT_BYTES
-        || req.json_schema.len() > MAX_TAINT_TEXT_BYTES
-    {
-        return json_no_store(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({ "error": "mcp_audit_payload_too_large" }),
-        );
-    }
-    let v = crate::ai_mcp_and_rule_evolution::mcp_tool_pin_sha256(
-        &req.tool_name,
-        &req.description,
-        &req.json_schema,
-        req.previous_approved_sha256.as_deref(),
-        req.oauth_auth_url.as_deref(),
-    );
-    json_no_store(
-        StatusCode::OK,
-        json!({
-            "tool_name": v.tool_name,
-            "pinned_sha256": v.pinned_sha256,
-            "rug_pull_detected": v.rug_pull_detected,
-            "approval_invalidated": v.approval_invalidated,
-            "poisoning_indicators": v.poisoning_indicators,
-            "oauth_url_safe": v.oauth_url_safe,
-        }),
-    )
-}

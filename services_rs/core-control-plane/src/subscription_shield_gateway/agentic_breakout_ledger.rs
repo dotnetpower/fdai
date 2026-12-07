@@ -29,7 +29,7 @@ pub(super) const KILLCHAIN_WINDOW_30M_MS: i64 = 1_800_000;
 pub(super) const MAX_DENIED_BUCKETS_PER_SUB: usize = 4_096;
 pub(super) const MAX_KILLCHAIN_EVENTS_PER_SUB: usize = 1_024;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct DeniedProbeBucket {
     pub(super) denied_count_24h: usize,
     pub(super) denied_burst_10m: usize,
@@ -38,7 +38,7 @@ pub(super) struct DeniedProbeBucket {
     pub(super) last_burst_reset_ms: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct KillchainStageEvent {
     pub(super) event_time_ms: i64,
     pub(super) stage: u8,
@@ -46,10 +46,15 @@ pub(super) struct KillchainStageEvent {
     pub(super) is_polymorphic: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct AgenticBreakoutState {
+    #[serde(default)]
     pub(super) denied_buckets: BTreeMap<String, DeniedProbeBucket>,
+    #[serde(default)]
+    pub(super) target_denied_buckets: BTreeMap<String, DeniedProbeBucket>,
+    #[serde(default)]
     pub(super) killchain_events: VecDeque<KillchainStageEvent>,
+    #[serde(default)]
     pub(super) seen_signal_ids: VecDeque<String>,
 }
 
@@ -82,6 +87,9 @@ pub(super) fn update_and_summarize_breakout_horizon(
     state
         .denied_buckets
         .retain(|_, b| b.last_denied_ms >= cutoff_24h);
+    state
+        .target_denied_buckets
+        .retain(|_, b| b.last_denied_ms >= cutoff_24h);
     while let Some(front) = state.killchain_events.front() {
         if front.event_time_ms < cutoff_30m {
             state.killchain_events.pop_front();
@@ -113,34 +121,46 @@ pub(super) fn update_and_summarize_breakout_horizon(
             now
         };
 
+        let target_key = sig.target_node_id.trim().to_ascii_lowercase();
         if sig.kind == ActivitySignalKind::DeniedProbeAttempt {
-            if state.denied_buckets.len() >= MAX_DENIED_BUCKETS_PER_SUB
-                && !state.denied_buckets.contains_key(&actor_key)
-            {
-                if let Some(oldest_k) = state
-                    .denied_buckets
-                    .iter()
-                    .min_by_key(|(_, b)| b.last_denied_ms)
-                    .map(|(k, _)| k.clone())
-                {
-                    state.denied_buckets.remove(&oldest_k);
+            for (buckets, key) in [
+                (&mut state.denied_buckets, actor_key.clone()),
+                (&mut state.target_denied_buckets, target_key),
+            ] {
+                if key.is_empty() {
+                    continue;
                 }
+                if buckets.len() >= MAX_DENIED_BUCKETS_PER_SUB && !buckets.contains_key(&key) {
+                    if let Some(oldest_k) = buckets
+                        .iter()
+                        .min_by_key(|(_, b)| b.last_denied_ms)
+                        .map(|(k, _)| k.clone())
+                    {
+                        buckets.remove(&oldest_k);
+                    }
+                }
+                let entry = buckets.entry(key).or_default();
+                if entry.first_denied_ms == 0 || entry.last_denied_ms < cutoff_24h {
+                    entry.denied_count_24h = 0;
+                    entry.first_denied_ms = ts;
+                }
+                entry.denied_count_24h = entry.denied_count_24h.saturating_add(1);
+                if ts.saturating_sub(entry.last_burst_reset_ms) > DENIED_BURST_10M_MS {
+                    entry.denied_burst_10m = 1;
+                    entry.last_burst_reset_ms = ts;
+                } else {
+                    entry.denied_burst_10m = entry.denied_burst_10m.saturating_add(1);
+                }
+                entry.last_denied_ms = entry.last_denied_ms.max(ts);
             }
-            let entry = state.denied_buckets.entry(actor_key.clone()).or_default();
-            if entry.first_denied_ms == 0 || entry.last_denied_ms < cutoff_24h {
-                entry.denied_count_24h = 0;
-                entry.first_denied_ms = ts;
-            }
-            entry.denied_count_24h = entry.denied_count_24h.saturating_add(1);
-            if ts.saturating_sub(entry.last_burst_reset_ms) > DENIED_BURST_10M_MS {
-                entry.denied_burst_10m = 1;
-                entry.last_burst_reset_ms = ts;
-            } else {
-                entry.denied_burst_10m = entry.denied_burst_10m.saturating_add(1);
-            }
-            entry.last_denied_ms = entry.last_denied_ms.max(ts);
         } else if is_breakout_success_signal(sig.kind) {
-            if let Some(b) = state.denied_buckets.get(&actor_key) {
+            for b in [
+                state.denied_buckets.get(&actor_key),
+                state.target_denied_buckets.get(&target_key),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 if b.denied_count_24h >= 7 && ts >= b.last_denied_ms {
                     let elapsed = ts.saturating_sub(b.last_denied_ms);
                     post_denial_breakout_succeeded = true;
@@ -170,12 +190,14 @@ pub(super) fn update_and_summarize_breakout_horizon(
     let max_actor_denied_probes_24h = state
         .denied_buckets
         .values()
+        .chain(state.target_denied_buckets.values())
         .map(|b| b.denied_count_24h)
         .max()
         .unwrap_or(0);
     let denied_burst_10m = state
         .denied_buckets
         .values()
+        .chain(state.target_denied_buckets.values())
         .map(|b| b.denied_burst_10m)
         .max()
         .unwrap_or(0);
@@ -225,6 +247,100 @@ pub(super) fn update_and_summarize_breakout_horizon(
             .max(snapshot.breakout_horizon.polymorphic_hash_churn_count),
         tainted_two_hop_exfil_detected: snapshot.breakout_horizon.tainted_two_hop_exfil_detected,
     }
+}
+
+/// Automatically detects human-impossible low-jitter mechanical inter-arrival cadence directly
+/// from `snapshot.activity_signals` timestamps (`>= 15` intervals, `5ms <= mean <= 500ms`,
+/// `stddev <= 80ms`) and emits first-class `INV-14` alerts with zero false positives on irregular
+/// human traffic or identical-timestamp batch imports.
+pub(super) fn evaluate_snapshot_auto_cadence_alerts(
+    snapshot: &SubscriptionSecuritySnapshot,
+) -> Vec<SecurityAlertNotification> {
+    let mut by_actor: BTreeMap<&str, Vec<(i64, &str)>> = BTreeMap::new();
+    for sig in &snapshot.activity_signals {
+        if sig.event_time_ms > 0 {
+            by_actor
+                .entry(sig.actor_id.as_str())
+                .or_default()
+                .push((sig.event_time_ms, sig.target_node_id.as_str()));
+        }
+    }
+    let mut alerts = Vec::new();
+    for (actor, mut items) in by_actor {
+        if items.len() < 16 {
+            continue;
+        }
+        items.sort_by_key(|(ts, _)| *ts);
+        let iats: Vec<u64> = items
+            .windows(2)
+            .map(|w| u64::try_from(w[1].0.saturating_sub(w[0].0)).unwrap_or(0))
+            .collect();
+        let n = iats.len() as f64;
+        let mean_ms = iats.iter().map(|&v| v as f64).sum::<f64>() / n;
+        let var = iats
+            .iter()
+            .map(|&v| {
+                let d = (v as f64) - mean_ms;
+                d * d
+            })
+            .sum::<f64>()
+            / n;
+        let jitter_ms = var.sqrt();
+        if !(5.0..=500.0).contains(&mean_ms) || jitter_ms > 80.0 {
+            continue;
+        }
+        let target = items.first().map_or("subscription", |(_, t)| *t);
+        let digest = canonical_digest_fnv1a64(&canonical_kv_jcs_bytes(&[
+            ("actor", actor),
+            ("kind", "auto_cadence_inv14"),
+            ("subscription", snapshot.subscription_id.as_str()),
+        ]));
+        let dedup_key = format!("inv:INV-14-CADENCE:{digest:016x}");
+        let gate = alert_state_delta_gate(
+            snapshot,
+            "INV-14",
+            &dedup_key,
+            target,
+            "",
+            actor,
+            AttackPathSeverity::Critical,
+            95,
+            true,
+            false,
+        );
+        alerts.push(SecurityAlertNotification {
+            alert_id: format!("cadence-alert-{digest:016x}"),
+            route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
+            trust_tier: String::from(TRUST_TIER_A2_OPERATIONAL_ALERT),
+            severity: AttackPathSeverity::Critical,
+            dedup_key,
+            suppressed_by_cooldown: gate.suppressed_by_cooldown,
+            suppressed_by_exemption: gate.suppressed_by_exemption,
+            held_by_change_window: gate.held_by_change_window,
+            should_deliver_now: gate.should_deliver_now,
+            requires_hil_approval: true,
+            autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
+            title_en: format!(
+                "[FDAI CRITICAL][INV-14][AUTO-CADENCE] Mechanical Automated Enumeration Detected — Actor: {actor}"
+            ),
+            title_ko: format!(
+                "[FDAI CRITICAL][INV-14][자동 리듬] 비인간 기계적 반복 열거·수확 패턴 탐지 — 주체: {actor}"
+            ),
+            body_en: format!(
+                "Actor `{actor}` exhibited mechanical low-jitter cadence across {} events (mean_iat={mean_ms:.1}ms, jitter={jitter_ms:.1}ms) targeting `{target}`.",
+                items.len()
+            ),
+            body_ko: format!(
+                "주체 `{actor}`가 `{target}` 대상으로 {}건의 비인간 저지터 기계적 반복 요청(평균 간격 {mean_ms:.1}ms, 지터 {jitter_ms:.1}ms)을 발생시켰습니다.",
+                items.len()
+            ),
+            attack_path_ids: vec![format!("INV-14-CADENCE-{actor}")],
+            top_choke_points: vec![String::from(target)],
+            proposed_action_types: vec![String::from("tool.file-security-followup")],
+            evidence_digest_fnv1a: digest,
+        });
+    }
+    alerts
 }
 
 /// Derives lightweight runtime `ProvenanceEvent` edges from polymorphic/egress/credential

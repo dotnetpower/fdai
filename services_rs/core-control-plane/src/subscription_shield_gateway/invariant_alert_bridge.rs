@@ -26,7 +26,7 @@ use fdai_domain_core::subscription_security_shield::{
 pub(super) const ROLLING_PROVISION_WINDOW_MS: i64 = 3_600_000;
 pub(super) const MAX_ROLLING_PROVISION_EVENTS_PER_SUB: usize = 2_048;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct RollingProvisionEvent {
     pub(super) signal_id: String,
     pub(super) event_time_ms: i64,

@@ -77,6 +77,7 @@ mod telemetry_parsers;
 mod arm_probes;
 mod arg_uami_pool;
 mod open_world_delta;
+mod open_world_tier2_fanout;
 mod ransomware_delta_signals;
 #[cfg(test)]
 mod tests;
@@ -85,4 +86,5 @@ pub use telemetry_parsers::*;
 pub use arm_probes::*;
 pub use arg_uami_pool::*;
 pub use open_world_delta::*;
+pub use open_world_tier2_fanout::*;
 pub use ransomware_delta_signals::*;
