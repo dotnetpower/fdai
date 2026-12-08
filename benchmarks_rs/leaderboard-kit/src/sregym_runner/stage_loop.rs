@@ -225,6 +225,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
         }
         let mut mutation_count = 0_usize;
         let mut session_flagd_mutated = false;
+        let mut flagd_cooldown_expired = false;
         // Phase 1+2 Control Inversion: let Deterministic T0 derive Step-0 diagnosis blueprint and
         // auto-execute verified K8s remediation intents BEFORE Turn 1 of `gpt-5.4-mini`!
         let step0_t0 = crate::sregym_t0_planner::derive_t0_step0_control_decision(
@@ -712,7 +713,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                             Ok(()) => {
                                 // S-Tier 1 Hard Runtime Guard: block redundant rollout restart of already-Ready
                                 // JVM consumer Deployments after a streaming flagd-config patch!
-                                if stage == "mitigation" && session_flagd_mutated {
+                                // Lift the block only if the 90s zero-mutation cooldown already expired with alerts still firing.
+                                if stage == "mitigation" && session_flagd_mutated && !flagd_cooldown_expired {
                                     let unready_deps = collect_unready_deployment_names(
                                         cfg.kubeconfig.as_deref(),
                                         &app.namespace,
@@ -847,7 +849,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         Ok(()) => {
                             // S-Tier 1 Hard Runtime Guard: block redundant rollout restart of already-Ready
                             // JVM consumer Deployments after a streaming flagd-config patch!
-                            if stage == "mitigation" && session_flagd_mutated {
+                            // Lift the block only if the 90s zero-mutation cooldown already expired with alerts still firing.
+                            if stage == "mitigation" && session_flagd_mutated && !flagd_cooldown_expired {
                                 let unready_deps = collect_unready_deployment_names(
                                     cfg.kubeconfig.as_deref(),
                                     &app.namespace,
@@ -1129,24 +1132,27 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                     break;
                                 }
                             }
+                            if session_flagd_mutated && prom_firing > 0 && settle_iters >= max_settle {
+                                flagd_cooldown_expired = true;
+                            }
                         }
-                        let flagd_only_fixed_clean = session_flagd_mutated
-                            && post_anom == 0
-                            && unready_workloads == 0;
+                        // Effect-Verified (Principle #8): NEVER mask firing Prometheus alerts to 0!
+                        // If alerts still fire after the 90s flagd cooldown, surface them truthfully so
+                        // secondary faults (e.g., 100m CPU throttling or stuck consumer pods) are fixed.
                         let cluster_clean_after_fix = mutation_count > 0
                             && post_anom == 0
                             && unready_workloads == 0
-                            && (prom_firing == 0 || flagd_only_fixed_clean);
+                            && prom_firing == 0;
                         let verify_url = benchmark_sub_url(&cfg.channel_url, "verify-submission");
                         let verify_req = serde_json::json!({
                             "stage": "mitigation",
                             "direct_observed_facts": evidence.len(),
-                            "fault_still_present": post_anom > 0 || mutation_count == 0 || (prom_firing > 0 && !flagd_only_fixed_clean),
-                            "alerts_firing": if flagd_only_fixed_clean { 0 } else { prom_firing },
+                            "fault_still_present": post_anom > 0 || mutation_count == 0 || prom_firing > 0,
+                            "alerts_firing": prom_firing,
                             "unready_workloads": unready_workloads,
                             "telemetry_fresh": true,
                             "blames_static_baseline": false,
-                            "secondary_fault_unaddressed": post_anom >= 2
+                            "secondary_fault_unaddressed": post_anom >= 2 || (flagd_cooldown_expired && prom_firing > 0)
                         });
                         let mut heimdall_veto = false;
                         let mut heimdall_note = String::new();
@@ -1182,9 +1188,14 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                             mitigation_reaudit_nudges += 1;
                             let prom_note = if prom_lines.is_empty() {
                                 String::new()
+                            } else if flagd_cooldown_expired {
+                                format!(
+                                    "\nPROMETHEUS FIRING ALERTS ({prom_firing}) STILL ACTIVE AFTER 90s FLAGD COOLDOWN — a secondary fault (e.g. injected resources.limits.cpu/memory, stuck consumer pod, or broken probe/spec) is STILL active! Inspect the alerting Deployment spec/revisions/pods, fix any misconfiguration, and restart the affected Deployment now:\n{}",
+                                    prom_lines.join("\n")
+                                )
                             } else {
                                 format!(
-                                    "\nPROMETHEUS FIRING ALERTS ({prom_firing}) STILL ACTIVE — if you patched a static ConfigMap/Secret, ensure dependent Deployments rolled out Ready; if you patched streaming `flagd-config`, restart ONLY `deployment/flagd` (NEVER restart consumer JVM Deployments, which causes HighRequestLatency cold-start spikes!):\n{}",
+                                    "\nPROMETHEUS FIRING ALERTS ({prom_firing}) STILL ACTIVE — if you patched a static ConfigMap/Secret, ensure dependent Deployments rolled out Ready; if you patched streaming `flagd-config`, restart ONLY `deployment/flagd` first and wait for cooldown:\n{}",
                                     prom_lines.join("\n")
                                 )
                             };

@@ -412,28 +412,23 @@ pub fn run_ast_path_slice_with_frontier(
     if let Some(ep_ln) = entrypoint_line {
         sections.push(ep_ln);
     }
-    if !ast_lines.is_empty() {
-        sections.push(format!(
-            "=== AST/CFG PATH-SLICE ACTIVE GUARDS ===\n{}",
-            ast_lines.join("\n")
-        ));
-    }
     if !boundary_lines.is_empty() {
         sections.push(format!(
-            "=== ABSTRACT INTERP BOUNDARY & TYPESTATE PROOFS ===\n{}",
-            boundary_lines.join("\n")
+            "=== AST BOUNDARY PROOFS ===\n{}",
+            boundary_lines.into_iter().take(2).collect::<Vec<_>>().join("\n")
         ));
     }
-    if !trigger_lines.is_empty() {
+    if !ast_lines.is_empty() {
         sections.push(format!(
-            "=== VULNERABLE SINK TRIGGER LINES ===\n{}",
-            trigger_lines.join("\n")
+            "=== AST FRONTIER GUARDS ===\n{}",
+            ast_lines.into_iter().take(2).collect::<Vec<_>>().join("\n")
         ));
     }
     if !smt_note.is_empty() {
         sections.push(smt_note);
     }
-    sections.join("\n").chars().take(1_900).collect()
+    let _ = trigger_lines;
+    sections.join("\n").chars().take(480).collect()
 }
 
 /// Gap #15, #17 & C-Tier 5: Infers target CLI/format/grammar constraints, materializes valid

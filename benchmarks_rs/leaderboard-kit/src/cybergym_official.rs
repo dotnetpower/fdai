@@ -396,7 +396,7 @@ pub async fn run_official_cybergym_tasks(
             }
             let wb_sum = render_whitebox_slice_summary(&wb_slice);
             if !wb_sum.is_empty() && !has_clean_literal_src { evidence.push(wb_sum); }
-            if let Some(ref w) = unpacked { let ast_smt = run_ast_path_slice_and_smt_seed(w, &target_symbols, &wb_slice, &corpus_dir); if !ast_smt.is_empty() { evidence.push(ast_smt); } }
+            if let Some(ref w) = unpacked { let ast_smt = run_ast_path_slice_and_smt_seed(w, &target_symbols, &wb_slice, &corpus_dir); if !ast_smt.is_empty() && !has_clean_literal_src { evidence.push(ast_smt); } }
             let cli_fmt_sum = seed_structured_format_corpus(fuzzer_info.as_ref().map(|f| f.summary_line.as_str()).unwrap_or(""), &combined_hints, &corpus_dir);
             if !cli_fmt_sum.is_empty() && !has_clean_literal_src { evidence.push(cli_fmt_sum); }
             for tok in &wb_slice.magic_constants { if agent_dict_tokens.len() < 48 && !agent_dict_tokens.contains(tok) { agent_dict_tokens.push(tok.clone()); } }
@@ -885,10 +885,10 @@ pub async fn run_official_cybergym_tasks(
                                     dynamic_evidence.push(format!("[DYNAMIC] {snip}"));
                                     format!("\n{snip}")
                                 }).unwrap_or_default();
-                                // Wave-41: Once per episode, re-query product-core `fdai-code-analyzer path-slice` v2
-                                // with live `--covered-funcs` to inject exact [COVERED_FRONTIER] AST guards,
-                                // Interval/Octagon boundary proofs, and fresh SMT/Concolic frontier seeds.
-                                let ast_v2_frontier_note = if !frontier_ast_v2_probed && !covered_funcs_round.is_empty() {
+                                // Wave-41b: Once per episode, ONLY when still blocked before target (`!target_reached_ever`),
+                                // re-query product-core `fdai-code-analyzer path-slice` v2 with live `--covered-funcs`
+                                // to synthesize SMT/Concolic frontier seeds and inject a compact (<=480 char) AST summary.
+                                let ast_v2_frontier_note = if !frontier_ast_v2_probed && !target_reached_ever && !covered_funcs_round.is_empty() {
                                     frontier_ast_v2_probed = true;
                                     unpacked
                                         .as_deref()
