@@ -98,6 +98,7 @@ pub(super) async fn handle_uami_pool_status(
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
             "requires_hil_approval": true,
             "measurement_status": if configured_uamis > 0 { "configured" } else { "not-measured" },
+            "scheduler": super::uami_pool_persistence_and_scheduler::current_arg_pool_scheduler_telemetry(),
         }),
     )
 }
@@ -125,6 +126,19 @@ pub(super) async fn handle_collect_arg_uami_pool(
         );
     }
 
+    match execute_arg_uami_pool_collection(&state, &req).await {
+        Ok(payload) => json_no_store(StatusCode::OK, payload),
+        Err(err) => json_no_store(
+            StatusCode::BAD_GATEWAY,
+            json!({ "error": format!("arg_uami_pool_collect_failed: {err}") }),
+        ),
+    }
+}
+
+pub(super) async fn execute_arg_uami_pool_collection(
+    state: &SubscriptionShieldGatewayState,
+    req: &CollectArgPoolHttpRequest,
+) -> Result<Value, String> {
     let allow_loopback = cfg!(test) && req.allow_loopback_test;
     let max_pages = req
         .max_pages_per_worker
@@ -132,7 +146,7 @@ pub(super) async fn handle_collect_arg_uami_pool(
         .clamp(1, SAFE_ARG_REQUESTS_PER_5S_PER_UAMI as usize);
 
     let (records, mut signals, per_uami_counts) =
-        match crate::subscription_shield_collector::collect_live_arg_pool_changes_open_world(
+        crate::subscription_shield_collector::collect_live_arg_pool_changes_open_world(
             &req.pool,
             &req.allowed_regions,
             req.arm_base_override.as_deref(),
@@ -140,16 +154,7 @@ pub(super) async fn handle_collect_arg_uami_pool(
             allow_loopback,
             max_pages,
         )
-        .await
-        {
-            Ok(v) => v,
-            Err(err) => {
-                return json_no_store(
-                    StatusCode::BAD_GATEWAY,
-                    json!({ "error": format!("arg_uami_pool_collect_failed: {err}") }),
-                );
-            }
-        };
+        .await?;
 
     let compat_records: Vec<crate::subscription_shield_collector::ArgResourceChangeRecord> = records
         .iter()
@@ -167,6 +172,12 @@ pub(super) async fn handle_collect_arg_uami_pool(
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let pg_unnest_receipt =
+        super::uami_pool_persistence_and_scheduler::persist_arg_unnest_batches_if_configured(
+            &unnest_batches,
+            now_ms,
+        )
+        .await;
     let actor_hint = req
         .actor_id_hint
         .as_deref()
@@ -303,6 +314,7 @@ pub(super) async fn handle_collect_arg_uami_pool(
             entra_graph_status: entra_st,
             entra_la_status: entra_st,
             l7_waf_status: l7_st,
+            ddos_status: SurfaceObservationStatus::SkippedUnconfigured,
             defender_xdr_status: xdr_st,
             dataplane_pii_status: dp_st,
             discovered_workspaces: Vec::new(),
@@ -310,19 +322,25 @@ pub(super) async fn handle_collect_arg_uami_pool(
             complete_coverage: blind_spots.is_empty(),
             blind_spots,
         };
+        let mut operator_coverage_synced_count = 0_usize;
         for sub_id in &req.pool.target_subscriptions {
             super::models_and_ledger::record_multi_surface_coverage(
-                &state,
+                state,
                 sub_id,
                 pool_receipt.clone(),
             );
         }
         state.persist_checkpoint_if_configured();
-        for sub_id in req.pool.target_subscriptions.iter().take(16) {
+        for sub_id in req
+            .pool
+            .target_subscriptions
+            .iter()
+            .take(super::MAX_TRACKED_SUBSCRIPTIONS)
+        {
             // Fail-fast circuit breaker: if Operator is unreachable/unconfigured on the first
-            // push, abort the batch immediately rather than accumulating 16 x 3s timeouts.
+            // push, abort the batch immediately rather than accumulating repeated timeouts.
             if !super::dynamic_rules_routes::sync_multi_surface_coverage_to_operator_if_configured(
-                &state,
+                state,
                 sub_id,
                 &pool_receipt,
             )
@@ -330,7 +348,9 @@ pub(super) async fn handle_collect_arg_uami_pool(
             {
                 break;
             }
+            operator_coverage_synced_count += 1;
         }
+        let _ = operator_coverage_synced_count;
     }
     signals.extend(extra_ms_signals);
 
@@ -449,7 +469,7 @@ pub(super) async fn handle_collect_arg_uami_pool(
         let mut sub_ca_hints = super::invariant_alert_bridge::build_cloud_anomaly_hints(&snap, &sub_invs);
         cloud_anomaly_hints.append(&mut sub_ca_hints);
 
-        if let Ok(eval_resp) = evaluate_and_record(&state, snap, None) {
+        if let Ok(eval_resp) = evaluate_and_record(state, snap, None) {
             let ap15_cnt = eval_resp
                 .assessment
                 .attack_paths
@@ -502,7 +522,13 @@ pub(super) async fn handle_collect_arg_uami_pool(
             pool_brier_ema,
             pool_h2_seq,
         );
-    for sub_id in req.pool.target_subscriptions.iter().take(16) {
+    let mut operator_ontology_synced_count = 0_usize;
+    for sub_id in req
+        .pool
+        .target_subscriptions
+        .iter()
+        .take(super::MAX_TRACKED_SUBSCRIPTIONS)
+    {
         let pair = state.ledger.read().ok().and_then(|g| {
             g.ontology_causal_hot_summaries
                 .get(sub_id)
@@ -511,7 +537,7 @@ pub(super) async fn handle_collect_arg_uami_pool(
         });
         if let Some((ont_sum, hot_rep)) = pair {
             if !super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
-                &state,
+                state,
                 sub_id,
                 &ont_sum,
                 hot_rep.as_ref(),
@@ -520,6 +546,7 @@ pub(super) async fn handle_collect_arg_uami_pool(
             {
                 break;
             }
+            operator_ontology_synced_count += 1;
         }
     }
     let top_interventions: Vec<Value> = rung3
@@ -535,39 +562,38 @@ pub(super) async fn handle_collect_arg_uami_pool(
         })
         .collect();
 
-    json_no_store(
-        StatusCode::OK,
-        json!({
-            "uami_workers_used": req.pool.identities.len(),
-            "per_uami_record_counts": per_uami_counts,
-            "total_change_records": records.len(),
-            "total_activity_signals": signals.len(),
-            "unnest_batches_count": unnest_batches.len(),
-            "aoai_metrics_probed": aoai_targets_count,
-            "aoai_metrics_uamis_used": aoai_metrics_uamis_used.len(),
-            "ap15_findings_total": ap15_findings_total,
-            "ap15_alerts_delivered": ap15_alerts_delivered,
-            "multi_surface_signals_fused": multi_surface_signals_fused,
-            "evaluations": evaluations,
-            "ontology_distillation": {
-                "entities_count": distilled.entities.len(),
-                "edges_count": distilled.causal_edges.len(),
-                "baseline_risk": rung3.baseline_risk,
-                "ranked_interventions": top_interventions,
-            },
-            "hot_metacognition": {
-                "awareness_ignited": pool_hot.hot_binding.awareness_ignited,
-                "misrepresentation_blocked": pool_hot.hot_binding.misrepresentation_blocked,
-                "tot_active": pool_hot.pre_reasoning.tot_active,
-                "calibrated_confidence": pool_hot.hot_binding.calibrated_confidence,
-                "adjusted_verdict": pool_hot.adjusted_verdict,
-                "receipt_digest": pool_hot.hot_binding.receipt_digest,
-                "invariants_hold": pool_hot.invariants_hold(),
-            },
-            "autonomy_mode": SHADOW_AUTONOMY_MODE,
-            "requires_hil_approval": true,
-        }),
-    )
+    Ok(json!({
+        "uami_workers_used": req.pool.identities.len(),
+        "per_uami_record_counts": per_uami_counts,
+        "total_change_records": records.len(),
+        "total_activity_signals": signals.len(),
+        "unnest_batches_count": unnest_batches.len(),
+        "pg_unnest_persistence": pg_unnest_receipt,
+        "operator_ontology_synced_count": operator_ontology_synced_count,
+        "aoai_metrics_probed": aoai_targets_count,
+        "aoai_metrics_uamis_used": aoai_metrics_uamis_used.len(),
+        "ap15_findings_total": ap15_findings_total,
+        "ap15_alerts_delivered": ap15_alerts_delivered,
+        "multi_surface_signals_fused": multi_surface_signals_fused,
+        "evaluations": evaluations,
+        "ontology_distillation": {
+            "entities_count": distilled.entities.len(),
+            "edges_count": distilled.causal_edges.len(),
+            "baseline_risk": rung3.baseline_risk,
+            "ranked_interventions": top_interventions,
+        },
+        "hot_metacognition": {
+            "awareness_ignited": pool_hot.hot_binding.awareness_ignited,
+            "misrepresentation_blocked": pool_hot.hot_binding.misrepresentation_blocked,
+            "tot_active": pool_hot.pre_reasoning.tot_active,
+            "calibrated_confidence": pool_hot.hot_binding.calibrated_confidence,
+            "adjusted_verdict": pool_hot.adjusted_verdict,
+            "receipt_digest": pool_hot.hot_binding.receipt_digest,
+            "invariants_hold": pool_hot.invariants_hold(),
+        },
+        "autonomy_mode": SHADOW_AUTONOMY_MODE,
+        "requires_hil_approval": true,
+    }))
 }
 
 #[cfg(test)]
@@ -1063,6 +1089,150 @@ mod tests {
             completed += 1;
         }
         assert_eq!(completed, 12, "all 12 parallel tasks must complete without deadlock");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn collect_pool_evaluates_40_subscriptions_across_20_uamis_and_detects_aoai_creations()
+    -> Result<(), String> {
+        let mock_azure = Router::new()
+            .route(
+                "/imds/token",
+                get(|Query(q): Query<BTreeMap<String, String>>| async move {
+                    let cid = q.get("client_id").cloned().unwrap_or_default();
+                    Json(json!({ "access_token": format!("tok-{cid}"), "expires_in": "3600" }))
+                }),
+            )
+            .route(
+                "/providers/Microsoft.ResourceGraph/resources",
+                post(|Json(body): Json<Value>| async move {
+                    let subs = body
+                        .get("subscriptions")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let mut rows = Vec::new();
+                    for sub_val in subs {
+                        let sub = sub_val.as_str().unwrap_or_default();
+                        let acct = format!(
+                            "/subscriptions/{sub}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-{sub}"
+                        );
+                        let dep = format!("{acct}/deployments/gpt-4o-mini");
+                        rows.push(json!({
+                            "targetId": acct,
+                            "targetType": "microsoft.cognitiveservices/accounts",
+                            "changeType": "Create",
+                            "changeTime": "2026-12-08T10:00:00Z",
+                            "subscriptionId": sub,
+                            "changedBy": "spn-40sub-test"
+                        }));
+                        rows.push(json!({
+                            "targetId": dep,
+                            "targetType": "microsoft.cognitiveservices/accounts/deployments",
+                            "changeType": "Create",
+                            "changeTime": "2026-12-08T10:00:02Z",
+                            "subscriptionId": sub,
+                            "changedBy": "spn-40sub-test"
+                        }));
+                    }
+                    Json(json!({ "data": rows }))
+                }),
+            );
+        let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let mock_addr = mock_listener.local_addr().map_err(|e| e.to_string())?;
+        let mock_srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(mock_listener, mock_azure).await;
+        });
+
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("test-op-40sub")));
+        let app = build_subscription_shield_routes(state.clone());
+        let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let gw_addr = gw_listener.local_addr().map_err(|e| e.to_string())?;
+        let gw_srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(gw_listener, app).await;
+        });
+
+        let identities: Vec<ArgUamiIdentitySpec> = (1..=20)
+            .map(|i| ArgUamiIdentitySpec {
+                name: format!("fdai-arg-reader-{i:02}"),
+                client_id: format!("11111111-1111-1111-1111-{i:012}"),
+                hub_subscription_id: String::from("00000000-0000-0000-0000-000000000001"),
+            })
+            .collect();
+        let target_subscriptions: Vec<String> = (1..=40)
+            .map(|i| format!("22222222-2222-2222-2222-{i:012}"))
+            .collect();
+
+        let body = json!({
+            "pool": {
+                "hub_subscription_id": "00000000-0000-0000-0000-000000000001",
+                "identities": identities,
+                "target_subscriptions": target_subscriptions,
+                "delta_poll_interval_secs": 5,
+                "max_requests_per_5s_per_uami": 14
+            },
+            "arm_base_override": format!("http://{mock_addr}"),
+            "imds_override": format!("http://{mock_addr}/imds/token"),
+            "allow_loopback_test": true
+        });
+
+        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!(
+                "http://{gw_addr}/api/v1/security/subscription-shield/collect-pool"
+            ))
+            .header("content-type", "application/json")
+            .header(super::super::HEADER_OPERATOR_TOKEN, "test-op-40sub")
+            .body(Full::new(Bytes::from(
+                fdai_http_runtime::serde_json::to_vec(&body).map_err(|e| e.to_string())?,
+            )))
+            .map_err(|e| e.to_string())?;
+        let resp = client.request(req).await.map_err(|e| e.to_string())?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let raw = resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let parsed: Value =
+            fdai_http_runtime::serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+        assert_eq!(parsed["uami_workers_used"], 20);
+        assert_eq!(parsed["total_change_records"], 80);
+        assert_eq!(
+            parsed["evaluations"].as_array().map(Vec::len),
+            Some(40),
+            "all 40 subscriptions must be evaluated"
+        );
+        assert!(parsed["pg_unnest_persistence"]["status"].is_string());
+
+        let st_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "http://{gw_addr}/api/v1/security/subscription-shield/uami-pool-status"
+            ))
+            .header(super::super::HEADER_OPERATOR_TOKEN, "test-op-40sub")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| e.to_string())?;
+        let st_resp = client.request(st_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(st_resp.status(), StatusCode::OK);
+        let st_raw = st_resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let st_json: Value =
+            fdai_http_runtime::serde_json::from_slice(&st_raw).map_err(|e| e.to_string())?;
+        assert!(st_json["scheduler"].is_object());
+
+        gw_srv.abort();
+        mock_srv.abort();
         Ok(())
     }
 }

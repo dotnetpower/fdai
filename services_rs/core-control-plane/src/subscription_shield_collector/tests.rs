@@ -210,10 +210,16 @@ mod tests {
         assert!(sar.is_some());
 
         let eg = parse_eventgrid_delta(
-            &json!([{"eventType":"Microsoft.Resources.ResourceWriteSuccess","subject":"/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Logic/workflows/wf1","data":{"operationName":"Microsoft.Logic/workflows/write","claims":{"upn":"attacker@example.invalid"}}}]),
+            &json!([
+                {"eventType":"Microsoft.Resources.ResourceWriteSuccess","subject":"/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Logic/workflows/wf1","data":{"operationName":"Microsoft.Logic/workflows/write","claims":{"upn":"attacker@example.invalid"}}},
+                {"eventType":"Microsoft.Resources.ResourceWriteSuccess","subject":"/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/shadow-aoai-01","data":{"operationName":"Microsoft.CognitiveServices/accounts/write","claims":{"upn":"shadow-op@example.invalid"}}},
+                {"eventType":"Microsoft.Resources.ResourceWriteSuccess","subject":"/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/shadow-aoai-01/deployments/gpt-4o-burst","data":{"operationName":"Microsoft.CognitiveServices/accounts/deployments/write","claims":{"upn":"shadow-op@example.invalid"}}}
+            ]),
             1_760_000_000_000,
         );
-        assert_eq!(eg.len(), 1);
+        assert_eq!(eg.len(), 3);
+        assert!(eg.iter().any(|s| s.kind == ActivitySignalKind::UnapprovedAiResourceCreated && s.target_node_id.ends_with("/shadow-aoai-01")));
+        assert!(eg.iter().any(|s| s.kind == ActivitySignalKind::UnauthorizedModelDeploymentBurst && s.target_node_id.ends_with("/deployments/gpt-4o-burst")));
 
         let entra = parse_entra_signin_and_audit_logs(
             &json!({"signInLogs":[{"userPrincipalName":"admin@example.invalid","authenticationProtocol":"deviceCode"},{"userPrincipalName":"ops@example.invalid","asnMismatch":true}]}),

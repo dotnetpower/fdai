@@ -526,6 +526,17 @@ resource "azurerm_role_assignment" "operational_evidence_verifier_monitoring_rea
   principal_type       = "ServicePrincipal"
 }
 
+module "arg_uami_pool" {
+  count                      = var.enable_arg_uami_pool ? 1 : 0
+  source                     = "./modules/identity/arg-uami-pool"
+  hub_resource_group_name    = module.resource_group.name
+  location                   = var.region
+  name_prefix                = "id-${var.workload}${local.full_suffix}-arg-reader"
+  uami_count                 = var.arg_uami_pool_count
+  target_subscription_scopes = var.arg_uami_target_subscription_scopes
+  tags                       = merge(local.tags, { "fdai:component" = "arg-uami-pool" })
+}
+
 locals {
   measurement_runners_enabled = (
     var.baseline_measurement_enabled ||

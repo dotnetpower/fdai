@@ -62,7 +62,9 @@ pub mod threat_intel_cycle;
 mod invariant_alert_bridge;
 mod ontology_causal_hot_bridge;
 mod shield_persistence_and_discovery;
+pub mod uami_pool_persistence_and_scheduler;
 mod uami_pool_routes;
+pub use uami_pool_persistence_and_scheduler::spawn_arg_uami_pool_scheduler_if_enabled;
 #[allow(unused_imports)]
 pub use handlers_core::{build_subscription_shield_routes};
 #[allow(unused_imports)]

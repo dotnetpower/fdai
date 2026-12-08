@@ -726,6 +726,10 @@ pub fn parse_eventgrid_delta(events: &Value, default_ts_ms: i64) -> Vec<Security
             || op.contains("compute/diskaccesses/write")
         {
             Some((ActivitySignalKind::DiskSnapshotCreated, 410_u32))
+        } else if op.contains("cognitiveservices/accounts/deployments/write") {
+            Some((ActivitySignalKind::UnauthorizedModelDeploymentBurst, 440_u32))
+        } else if op.contains("cognitiveservices/accounts/write") {
+            Some((ActivitySignalKind::UnapprovedAiResourceCreated, 410_u32))
         } else if op.contains("logic/workflows/write")
             || op.contains("automation/automationaccounts/runbooks/write")
             || op.contains("virtualmachines/runcommand")

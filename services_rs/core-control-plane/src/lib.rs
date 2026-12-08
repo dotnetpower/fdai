@@ -109,6 +109,9 @@ pub fn build_service_axum_routes_with_deliberation(
             subscription_shield_gateway::threat_intel_cycle::spawn_threat_intel_scheduler_if_enabled(
                 shield_state.clone(),
             );
+            subscription_shield_gateway::spawn_arg_uami_pool_scheduler_if_enabled(
+                shield_state.clone(),
+            );
             subscription_shield_gateway::build_subscription_shield_routes(shield_state)
         })
         .merge(azure_inventory_observer::build_inventory_observer_routes(
