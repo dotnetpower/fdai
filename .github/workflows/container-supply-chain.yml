@@ -22,48 +22,6 @@ on:
       - "migrations/**"
       - "docs/internals/sregym-absorption-ledger.json"
       - ".github/workflows/container-supply-chain.yml"
-      - "!services/core-control-plane/src/**/*.py"
-      - "!services/core-control-plane/src/**/*.pyi"
-      - "!services/operator-service/src/**/*.py"
-      - "!services/operator-service/src/**/*.pyi"
-      - "!services/document-ingestion-api/src/**/*.py"
-      - "!services/document-ingestion-api/src/**/*.pyi"
-      - "!services/document-processing-worker/src/**/*.py"
-      - "!services/document-processing-worker/src/**/*.pyi"
-      - "!services/isolated-executor/src/**/*.py"
-      - "!services/isolated-executor/src/**/*.pyi"
-      - "!services/system-knowledge-service/src/**/*.py"
-      - "!services/system-knowledge-service/src/**/*.pyi"
-      - "!packages/service-contracts/src/**/*.py"
-      - "!packages/service-contracts/src/**/*.pyi"
-      - "!packages/github-app-auth/src/**/*.py"
-      - "!packages/github-app-auth/src/**/*.pyi"
-      - "!packages/runtime-diagnostics/src/**/*.py"
-      - "!packages/runtime-diagnostics/src/**/*.pyi"
-      - "!evaluation-sdk/src/**/*.py"
-      - "!evaluation-sdk/src/**/*.pyi"
-      - "!extensions/cost-governance/src/**/*.py"
-      - "!extensions/cost-governance/src/**/*.pyi"
-      - "!src/**/*.py"
-      - "!src/**/*.pyi"
-      - "!services/core-control-plane/tests/**"
-      - "!services/operator-service/tests/**"
-      - "!services/document-ingestion-api/tests/**"
-      - "!services/document-processing-worker/tests/**"
-      - "!services/isolated-executor/tests/**"
-      - "!services/system-knowledge-service/tests/**"
-      - "!services/core-control-plane/docs/**"
-      - "!services/operator-service/docs/**"
-      - "!services/document-ingestion-api/docs/**"
-      - "!services/document-processing-worker/docs/**"
-      - "!services/isolated-executor/docs/**"
-      - "!services/system-knowledge-service/docs/**"
-      - "!packages/service-contracts/tests/**"
-      - "!packages/github-app-auth/tests/**"
-      - "!packages/runtime-diagnostics/tests/**"
-      - "!evaluation-sdk/tests/**"
-      - "!extensions/cost-governance/tests/**"
-      - "services/core-control-plane/tests/scenarios/**"
   workflow_dispatch:
     inputs:
       commit_sha:
@@ -303,8 +261,22 @@ jobs:
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
 
+      - name: Check service image build override state
+        id: override-state
+        run: |
+          set -euo pipefail
+          state="$(jq -r '.state // ""' config/service-image-build-override.json)"
+          schema="$(jq -r '.schema_version // 0' config/service-image-build-override.json)"
+          if [[ "$schema" != "1" ]] || [[ "$state" != "active" && "$state" != "inactive" ]]; then
+            echo "Invalid config/service-image-build-override.json (schema_version=$schema, state=$state)" >&2
+            exit 1
+          fi
+          echo "active=$( [[ "$state" == "active" ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          echo "service-image-build-override: $state"
+
       - name: Ensure Rust toolchain is available
         id: rust
+        if: steps.override-state.outputs.active == 'true'
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -318,6 +290,7 @@ jobs:
           echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
 
       - name: Restore deployment CLI cargo cache
+        if: steps.override-state.outputs.active == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -331,6 +304,7 @@ jobs:
             rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-
 
       - name: Apply tracked service image build override
+        if: steps.override-state.outputs.active == 'true'
         env:
           CARGO_INCREMENTAL: "0"
           RUSTFLAGS: "-C debuginfo=0"
@@ -440,8 +414,22 @@ jobs:
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
 
+      - name: Check service image build override state
+        id: override-state
+        run: |
+          set -euo pipefail
+          state="$(jq -r '.state // ""' config/service-image-build-override.json)"
+          schema="$(jq -r '.schema_version // 0' config/service-image-build-override.json)"
+          if [[ "$schema" != "1" ]] || [[ "$state" != "active" && "$state" != "inactive" ]]; then
+            echo "Invalid config/service-image-build-override.json (schema_version=$schema, state=$state)" >&2
+            exit 1
+          fi
+          echo "active=$( [[ "$state" == "active" ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          echo "service-image-build-override: $state"
+
       - name: Ensure Rust toolchain is available
         id: rust
+        if: steps.override-state.outputs.active == 'true'
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -455,6 +443,7 @@ jobs:
           echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
 
       - name: Restore deployment CLI cargo cache
+        if: steps.override-state.outputs.active == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -468,6 +457,7 @@ jobs:
             rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-
 
       - name: Apply tracked service image build override
+        if: steps.override-state.outputs.active == 'true'
         env:
           CARGO_INCREMENTAL: "0"
           RUSTFLAGS: "-C debuginfo=0"

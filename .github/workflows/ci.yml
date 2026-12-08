@@ -57,6 +57,11 @@ jobs:
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_TERM_COLOR: "always"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,7 +132,7 @@ jobs:
           export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 4)"
           run_scope="ALL"
           if [ "$CI_EVENT_NAME" = "pull_request" ]; then
-            affected="$(cargo run --locked -q -p fdai-xtask -- affected-crates --base HEAD^1)"
+            affected="$(./target/debug/fdai-xtask affected-crates --base HEAD^1)"
             echo "Affected workspace crates for PR: ${affected//$'\n'/, }"
             run_scope="$affected"
           fi
@@ -140,8 +145,7 @@ jobs:
             cargo run --locked -p fdai-deployment-cli -- verify-assets
             echo "full_build=true" >> "$GITHUB_OUTPUT"
           elif [ "$run_scope" = "NONE" ]; then
-            echo "No workspace Rust crates affected by PR diff; running workspace compile check only."
-            cargo check --workspace --all-targets --locked
+            echo "No workspace Rust crates or global config affected by PR diff; xtask pre-push gate is sufficient."
             echo "full_build=false" >> "$GITHUB_OUTPUT"
           else
             # Verify compile & test-target integrity across the full workspace, then test affected crates.
@@ -174,7 +178,7 @@ jobs:
           (github.ref == 'refs/heads/main' || steps.cargo-cache.outputs.cache-matched-key == '')
         run: |
           set -euo pipefail
-          cargo run --locked -q -p fdai-xtask -- save-mtimes
+          ./target/debug/fdai-xtask save-mtimes
           rm -rf target/debug/incremental target/debug/examples
           # Keep target/debug/fdai-xtask for fast restore-mtimes on cache hit; prune large
           # compiled test/service executables to cut cache archive size and upload latency.
