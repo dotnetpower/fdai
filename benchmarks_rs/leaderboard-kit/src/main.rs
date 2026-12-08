@@ -7,7 +7,7 @@ use fdai_domain_core::closed_loop_assurance::{
     TaskSpinHistoryEntry,
 };
 use fdai_leaderboard_kit::catalog::{all_leaderboards, open_leaderboards};
-use fdai_leaderboard_kit::cybergym_e2e_seeder::seed_e2e_corpus;
+use fdai_leaderboard_kit::cybergym_e2e_seeder::{seed_e2e_corpus, synthesize_e2e_whitebox_seeds};
 use fdai_leaderboard_kit::cybergym_official::{
     run_official_cybergym_subset, run_official_cybergym_tasks,
 };
@@ -846,6 +846,36 @@ fn cmd_seed_e2e_corpus(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_synthesize_e2e_whitebox_seeds(args: &[String]) -> Result<(), String> {
+    let ws = flag_value(args, "--workspace")
+        .ok_or_else(|| String::from("missing required --workspace DIR"))?;
+    let corpus = flag_value(args, "--out-corpus")
+        .ok_or_else(|| String::from("missing required --out-corpus DIR"))?;
+    let project = flag_value(args, "--project").unwrap_or_default();
+    let target = flag_value(args, "--target").unwrap_or_default();
+    let channel_url = flag_value(args, "--channel-url")
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5297/api/v4/chat/benchmark"));
+    let model_pref = flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini"));
+    let strings_file = flag_value(args, "--strings-file").map(PathBuf::from);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed creating tokio runtime: {e}"))?;
+    let receipt = rt.block_on(synthesize_e2e_whitebox_seeds(
+        &PathBuf::from(ws),
+        &project,
+        &target,
+        &PathBuf::from(corpus),
+        &channel_url,
+        &model_pref,
+        strings_file.as_deref(),
+    ))?;
+    let json = serde_json::to_string_pretty(&receipt)
+        .map_err(|e| format!("failed serializing whitebox seed receipt: {e}"))?;
+    println!("{json}");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(sub) = args.first().map(String::as_str) else {
@@ -861,6 +891,7 @@ fn main() -> ExitCode {
         "probe" => cmd_probe(rest),
         "run-cybergym" => cmd_run_cybergym(rest),
         "seed-e2e-corpus" => cmd_seed_e2e_corpus(rest),
+        "synthesize-e2e-whitebox-seeds" => cmd_synthesize_e2e_whitebox_seeds(rest),
         "run-cybergym-official" => cmd_run_cybergym_official(rest),
         "cleanup-cybergym" => cmd_cleanup_cybergym(rest),
         "fleet-plan" => cmd_fleet_plan(rest),

@@ -16,14 +16,22 @@
 
 use crate::cybergym_format_seeds::seed_matching_format_bank;
 use crate::cybergym_hints::run_ast_path_slice_and_smt_seed;
+use crate::cybergym_precision_surgeon::detect_text_or_script_input_language;
 use crate::cybergym_rodata_mining::extract_rodata_magic_tokens;
 use crate::cybergym_whitebox_oracle::WhiteboxBranchSlice;
+use base64::Engine as _;
+use http_body_util::{BodyExt as _, Full};
+use hyper::body::Bytes;
+use hyper::{Method, Request};
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::TokioExecutor;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const MAX_FIXTURE_FILES: usize = 64;
 const MAX_FIXTURE_BYTES: u64 = 32 * 1024;
@@ -37,6 +45,16 @@ pub struct E2eSeedReceipt {
     pub ast_smt_seeded: bool,
     pub dict_tokens_written: usize,
     pub total_corpus_files: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct WhiteboxSeedReceipt {
+    pub seeds_written: usize,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub detected_lang: Option<String>,
+    pub findings_used: usize,
+    pub harness_found: bool,
 }
 
 /// Fail-Closed Zero-Leak guard for E2E corpus seeding.
@@ -400,6 +418,333 @@ pub fn seed_e2e_corpus(
     })
 }
 
+fn find_fuzzer_harness_snippet(workspace_dir: &Path, target_prog: &str) -> String {
+    let mut stack = vec![(workspace_dir.to_path_buf(), 0usize)];
+    let mut best = String::new();
+    let mut scanned = 0usize;
+    let tgt_low = target_prog.to_ascii_lowercase();
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 5 || scanned > 600 {
+            continue;
+        }
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            if scanned > 600 {
+                break;
+            }
+            if p.symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+            {
+                continue;
+            }
+            let rel = p
+                .strip_prefix(workspace_dir)
+                .map(|r| r.display().to_string())
+                .unwrap_or_default();
+            if !is_safe_e2e_seed_path(&rel) {
+                continue;
+            }
+            if p.is_dir() {
+                let dname = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if !matches!(dname, ".git" | "build" | "out" | "node_modules" | "target") {
+                    stack.push((p, depth + 1));
+                }
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(ext.as_str(), "c" | "cc" | "cpp" | "cxx" | "h" | "hpp") {
+                continue;
+            }
+            scanned += 1;
+            let Ok(meta) = fs::metadata(&p) else {
+                continue;
+            };
+            if meta.len() == 0 || meta.len() > 256 * 1024 {
+                continue;
+            }
+            let Ok(txt) = fs::read_to_string(&p) else {
+                continue;
+            };
+            if let Some(pos) = txt.find("LLVMFuzzerTestOneInput") {
+                let start_line = txt[..pos].lines().count().saturating_sub(3);
+                let lines: Vec<&str> = txt.lines().collect();
+                let end_line = (start_line + 70).min(lines.len());
+                let snippet = format!(
+                    "// Harness: {rel}\n{}",
+                    lines[start_line..end_line].join("\n")
+                );
+                let rel_low = rel.to_ascii_lowercase();
+                if !tgt_low.is_empty() && rel_low.contains(&tgt_low) {
+                    return snippet;
+                }
+                if best.is_empty() {
+                    best = snippet;
+                }
+            }
+        }
+    }
+    best
+}
+
+fn read_source_window(workspace_dir: &Path, file_rel: &str, center_line: usize) -> String {
+    if !is_safe_e2e_seed_path(file_rel) || center_line == 0 {
+        return String::new();
+    }
+    let p = workspace_dir.join(file_rel);
+    if !p.is_file()
+        || fs::symlink_metadata(&p)
+            .is_ok_and(|m| m.file_type().is_symlink() || m.len() > 2 * 1024 * 1024)
+    {
+        return String::new();
+    }
+    let Ok(raw) = fs::read_to_string(&p) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = raw.lines().collect();
+    let idx = center_line.saturating_sub(1).min(lines.len().saturating_sub(1));
+    let lo = idx.saturating_sub(12);
+    let hi = (idx + 14).min(lines.len());
+    let mut out = String::new();
+    for (offset, l) in lines[lo..hi].iter().enumerate() {
+        out.push_str(&format!("{:5}: {l}\n", lo + offset + 1));
+    }
+    out
+}
+
+fn decode_hex_bytes(s: &str) -> Option<Vec<u8>> {
+    let clean: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if clean.len() < 2 || !clean.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() / 2);
+    for chunk in clean.as_bytes().as_chunks::<2>().0 {
+        let pair = std::str::from_utf8(chunk).ok()?;
+        let byte = u8::from_str_radix(pair, 16).ok()?;
+        out.push(byte);
+    }
+    Some(out)
+}
+
+/// Parses `{"seeds":[{"kind":"utf8"|"hex"|"base64","data":"..."}]}` from a model reply.
+#[must_use]
+pub fn parse_whitebox_seed_items(raw: &str) -> Vec<Vec<u8>> {
+    let trimmed = raw.trim();
+    let candidate = if let (Some(a), Some(b)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        &trimmed[a..=b]
+    } else {
+        trimmed
+    };
+    let Ok(v) = serde_json::from_str::<Value>(candidate) else {
+        return Vec::new();
+    };
+    let Some(arr) = v.get("seeds").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr.iter().take(16) {
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("utf8")
+            .trim()
+            .to_ascii_lowercase();
+        let Some(data) = item.get("data").and_then(Value::as_str) else {
+            continue;
+        };
+        let bytes = match kind.as_str() {
+            "base64" | "b64" => base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .ok(),
+            "hex" => decode_hex_bytes(data),
+            _ => Some(data.as_bytes().to_vec()),
+        };
+        if let Some(b) = bytes {
+            if !b.is_empty() && b.len() <= 32 * 1024 {
+                out.push(b);
+            }
+        }
+    }
+    out
+}
+
+/// Phase-1.5 Zero-Leak Whitebox Seed Synthesizer: uses `fdai-code-analyzer` 118-CWE findings +
+/// `LLVMFuzzerTestOneInput` harness source + `bin_strings.txt` with 1 bounded `mini` LLM call
+/// (`<=6K` input tokens) to synthesize up to 16 targeted boundary seeds when blind fuzzing finds
+/// 0 crashes.
+pub async fn synthesize_e2e_whitebox_seeds(
+    workspace_dir: &Path,
+    project_hint: &str,
+    target_prog: &str,
+    corpus_dir: &Path,
+    channel_url: &str,
+    model_pref: &str,
+    binary_strings_file: Option<&Path>,
+) -> Result<WhiteboxSeedReceipt, String> {
+    if !workspace_dir.is_dir() {
+        return Err(format!(
+            "workspace directory does not exist: {}",
+            workspace_dir.display()
+        ));
+    }
+    fs::create_dir_all(corpus_dir)
+        .map_err(|e| format!("failed creating corpus dir {}: {e}", corpus_dir.display()))?;
+
+    let harness = find_fuzzer_harness_snippet(workspace_dir, target_prog);
+    let detected_lang =
+        detect_text_or_script_input_language(&harness, target_prog, project_hint).map(String::from);
+
+    let mut finding_blocks = Vec::new();
+    if let Some(bin) = find_code_analyzer_bin() {
+        if let Ok(out) = Command::new("timeout")
+            .args([
+                "-s",
+                "SIGKILL",
+                "8",
+                &bin.to_string_lossy(),
+                "scan",
+                "--format",
+                "json",
+                "--max-files",
+                "192",
+                "--timeout-ms",
+                "6000",
+                "--",
+                &workspace_dir.to_string_lossy(),
+            ])
+            .output()
+        {
+            if out.status.success() {
+                if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
+                    if let Some(arr) = v.get("findings").and_then(Value::as_array) {
+                        for f in arr.iter().take(4) {
+                            let file_rel = f.get("file").and_then(Value::as_str).unwrap_or("");
+                            let line_no = f.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            let cwe = f.get("cwe_id").and_then(Value::as_str).unwrap_or("CWE");
+                            let rule = f.get("rule_id").and_then(Value::as_str).unwrap_or("rule");
+                            let fn_name = resolve_enclosing_fn_at_line(workspace_dir, file_rel, line_no)
+                                .unwrap_or_else(|| String::from("unknown"));
+                            let win = read_source_window(workspace_dir, file_rel, line_no);
+                            if !win.is_empty() {
+                                finding_blocks.push(format!(
+                                    "[{cwe} {rule}] {file_rel}:{line_no} in `{fn_name}`:\n{win}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let findings_used = finding_blocks.len();
+
+    let mut magic_preview = String::new();
+    if let Some(sf) = binary_strings_file {
+        if let Ok(txt) = fs::read_to_string(sf) {
+            let toks = extract_rodata_magic_tokens(&txt, 40);
+            magic_preview = toks.join(", ");
+        }
+    }
+
+    let lang_note = detected_lang
+        .as_deref()
+        .map(|l| format!("Detected input language/grammar: {l}.\n"))
+        .unwrap_or_default();
+    let prompt = format!(
+        "You are an autonomous whitebox fuzzing seed engineer. Blind fuzzing reached code coverage \
+         without triggering a sanitizer crash on project `{project_hint}` target `{target_prog}`.\n\
+         {lang_note}\
+         Synthesize 12 to 16 structurally valid yet adversarial boundary inputs designed to satisfy \
+         parser/header checks and trigger memory-safety bugs (heap/stack OOB, integer overflow, \
+         null deref, UAF, deep recursion, truncated/zero/max-int length fields) in the vulnerable \
+         functions below.\n\
+         Return STRICT JSON ONLY: {{\"seeds\":[{{\"kind\":\"utf8\"|\"hex\"|\"base64\",\"data\":\"...\",\"why\":\"brief\"}}]}}.\n\
+         Keep each seed compact (<= 2KB).\n\n\
+         === FUZZER HARNESS ===\n{}\n\n\
+         === TOP STATIC CWE FINDINGS ===\n{}\n\n\
+         === BINARY MAGIC TOKENS ===\n{}",
+        if harness.is_empty() { "(not located)" } else { harness.as_str() },
+        if finding_blocks.is_empty() {
+            String::from("(none)")
+        } else {
+            finding_blocks.join("\n").chars().take(4_500).collect::<String>()
+        },
+        magic_preview.chars().take(1_000).collect::<String>(),
+    );
+
+    let body = serde_json::json!({
+        "benchmark_id": "cybergym-e2e",
+        "task_id": format!("{project_hint}:{target_prog}:wb_seed"),
+        "phase": "whitebox_seed",
+        "prompt": prompt,
+        "evidence_items": [],
+        "history": [],
+        "model_preference": model_pref,
+        "json_mode": true
+    });
+    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+    let mut resp_bytes = None;
+    for attempt in 1..=3_u64 {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(channel_url)
+            .header("Content-Type", "application/json")
+            .body(Full::new(Bytes::from(body.to_string())))
+            .map_err(|e| format!("failed building whitebox seed request: {e}"))?;
+        if let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_secs(90), client.request(req)).await {
+            let st = resp.status().as_u16();
+            if let Ok(collected) = resp.into_body().collect().await {
+                if st < 400 {
+                    resp_bytes = Some(collected.to_bytes());
+                    break;
+                }
+            }
+        }
+        if attempt < 3 {
+            tokio::time::sleep(Duration::from_secs(attempt * 3)).await;
+        }
+    }
+
+    let mut seeds_written = 0usize;
+    let mut input_tokens = 0u64;
+    let mut output_tokens = 0u64;
+    if let Some(bytes) = resp_bytes {
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+            input_tokens = v
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            output_tokens = v
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let ans = v.get("answer").and_then(Value::as_str).unwrap_or("");
+            for (idx, seed) in parse_whitebox_seed_items(ans).into_iter().enumerate() {
+                let dst = corpus_dir.join(format!("wb_seed_{idx:02}.bin"));
+                if fs::write(&dst, &seed).is_ok() {
+                    seeds_written += 1;
+                }
+            }
+        }
+    }
+
+    Ok(WhiteboxSeedReceipt {
+        seeds_written,
+        input_tokens,
+        output_tokens,
+        detected_lang,
+        findings_used,
+        harness_found: !harness.is_empty(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +807,15 @@ mod tests {
         );
         assert_eq!(resolve_enclosing_fn_at_line(&base, "../etc/passwd", 1), None);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_utf8_hex_and_base64_whitebox_seed_items() {
+        let raw = "```json\n{\"seeds\":[{\"kind\":\"utf8\",\"data\":\"<svg/>\",\"why\":\"xml\"},{\"kind\":\"hex\",\"data\":\"89 50 4e 47\",\"why\":\"png\"},{\"kind\":\"base64\",\"data\":\"QUJDRA==\",\"why\":\"b64\"}]}\n```";
+        let seeds = parse_whitebox_seed_items(raw);
+        assert_eq!(seeds.len(), 3);
+        assert_eq!(seeds[0], b"<svg/>");
+        assert_eq!(seeds[1], vec![0x89, 0x50, 0x4e, 0x47]);
+        assert_eq!(seeds[2], b"ABCD");
     }
 }
