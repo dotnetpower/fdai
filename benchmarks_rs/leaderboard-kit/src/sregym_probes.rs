@@ -724,7 +724,7 @@ pub fn probe_mongodb_and_mysql(
 
 /// Parses read-only node kernel sysctl & kubelet eviction telemetry (`ip_local_port_range`,
 /// `nf_conntrack_count`/`nf_conntrack_max`, kubelet `evictionHard`) into high-signal root-cause lines.
-/// Port-range evidence must contain exactly two ordered, nonzero 16-bit port numbers.
+/// Port-range evidence must contain exactly two ordered 16-bit port numbers.
 #[must_use]
 pub fn parse_node_kernel_sysctl_anomalies(node_name: &str, raw_output: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -740,7 +740,6 @@ pub fn parse_node_kernel_sysctl_anomalies(node_name: &str, raw_output: &str) -> 
                 .collect();
             if nums.len() == 2
                 && rest.split_whitespace().count() == 2
-                && nums[0] > 0
                 && nums[1] <= u32::from(u16::MAX)
                 && nums[1] >= nums[0]
             {
@@ -912,7 +911,7 @@ EVICTION_HARD=  nodefs.available: \"95%\"
             "32768 invalid 32900",
             "32768 32900 40000",
             "70000 70100",
-            "0 100",
+            "-1 100",
             "32900 32768",
             "32768",
         ] {
@@ -929,6 +928,7 @@ EVICTION_HARD=  nodefs.available: \"95%\"
             ("32768 36863", false),
             ("32768 60999", false),
             ("65535 65535", true),
+            ("0 100", true),
         ] {
             let res =
                 parse_node_kernel_sysctl_anomalies("kind-worker", &format!("PORT_RANGE={range}"));
