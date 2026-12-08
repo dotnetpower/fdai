@@ -444,7 +444,6 @@
     function renderLiveOntologyKnowledgeGraph(graphData) {
       const svg = document.getElementById("fdaiOntologyKgLiveSvg");
       const kgCanvas = document.getElementById("fdaiOntologyKgCanvas");
-      const datalist = document.getElementById("fdaiOntologyKgDatalist");
       if (!svg) return;
       if (kgCanvas) kgCanvas.hidden = true;
       svg.hidden = false;
@@ -563,13 +562,6 @@
           pos.set(nid, { x: nx, y: ny, w: cardW, h: cardH, node: n, cluster: cl.meta });
         });
       });
-
-      if (datalist) {
-        clearEl(datalist);
-        rawNodes.forEach((n) => {
-          datalist.appendChild(mkEl("option", { value: String(n.label || n.name || n.id) }));
-        });
-      }
 
       if (!liveKgSelectedId || !pos.has(liveKgSelectedId)) {
         liveKgSelectedId = pos.has("Resource") ? "Resource" : (Array.from(pos.keys())[0] || "");
@@ -1508,256 +1500,132 @@
 
     (function bindModeAwareOntologyControls() {
       const inp = document.getElementById("ontoInstSearch");
-      const listbox = document.getElementById("ontoInstListbox");
       const resetBtn = document.getElementById("ontoInstResetRoot");
       const countEl = document.getElementById("ontoInstSearchCount");
-      if (inp && listbox) {
-        const comboHost = inp.closest(".cs-res-combo");
-        let searchTimer = 0;
-        let blurTimer = 0;
-        let currentItems = [];
-        let optionEls = [];
-        let activeIdx = -1;
-        let lastPickKey = "";
-        let lastPickAt = 0;
-
-        const closeListbox = () => {
-          listbox.hidden = true;
-          inp.setAttribute("aria-expanded", "false");
-          inp.removeAttribute("aria-activedescendant");
-          activeIdx = -1;
-        };
-
-        const setActiveIdx = (nextIdx) => {
-          if (!optionEls.length) {
-            activeIdx = -1;
-            inp.removeAttribute("aria-activedescendant");
-            return;
-          }
-          const len = optionEls.length;
-          activeIdx = ((nextIdx % len) + len) % len;
-          optionEls.forEach((btn, idx) => {
-            const on = idx === activeIdx;
-            btn.classList.toggle("is-active", on);
-            btn.setAttribute("aria-selected", String(on));
-          });
-          const curBtn = optionEls[activeIdx];
-          if (curBtn) {
-            if (curBtn.id) inp.setAttribute("aria-activedescendant", curBtn.id);
-            curBtn.scrollIntoView({ block: "nearest" });
-          }
-        };
-
-        const commitSelection = (it) => {
-          if (!it) return;
-          const nm = String(it.display_name || it.name || shortRefName(it.id));
-          const key = String(it.id || nm);
-          const now = Date.now();
-          if (key === lastPickKey && now - lastPickAt < 260) return;
-          lastPickKey = key;
-          lastPickAt = now;
-          window.clearTimeout(searchTimer);
-          window.clearTimeout(blurTimer);
-          closeListbox();
-          inp.value = nm;
-          if (resetBtn) resetBtn.hidden = false;
-          if (isGovernanceLiveMode()) {
-            if (activeGovernancePanelId() === "ontology" && it.id) selSetItem(it.id);
-            loadLiveOntologyExplore(it.id);
-          } else {
-            const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-            const match = panel?.querySelector(`[data-graph-view-pane="instance"] g.graph-node[data-gnode-name="${CSS.escape(nm)}"]`);
-            if (match) match.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-          }
-        };
-
-        const mapSyncItem = (it) => ({
-          id: String(it.id || ""),
-          name: String(it.name || shortRefName(it.id)),
-          display_name: String(it.name || shortRefName(it.id)),
-          resource_type: String(it.rawType || it.resource_type || it.typeLabel || "Resource"),
-          subscription: String(it.subHint || it.resourceGroup || ""),
-          resource_group: String(it.resourceGroup || ""),
-          location: String(it.location || "")
-        });
-
-        const renderResults = (list, showAll) => {
-          clearEl(listbox);
-          currentItems = [];
-          optionEls = [];
-          activeIdx = -1;
-          if (!Array.isArray(list) || !list.length) {
-            closeListbox();
-            return;
-          }
-          const pageSize = 16;
-          const visibleList = showAll || list.length <= pageSize ? list : list.slice(0, pageSize);
-          const qNow = (inp.value || "").trim();
-          visibleList.forEach((it, idx) => {
-            const nm = String(it.display_name || it.name || shortRefName(it.id));
-            const rt = String(it.resource_type || it.object_type || "Resource");
-            const sub = String(it.subscription || it.resource_group || "");
-            const optId = `ontoInstOpt-${idx}`;
-            const opt = mkEl("button", {
-              id: optId,
-              type: "button",
-              className: `cs-res-option${idx === 0 ? " is-active" : ""}`,
-              role: "option",
-              "aria-selected": idx === 0 ? "true" : "false"
-            });
-            opt.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rt)), width: "16", height: "16", alt: "" }));
-            const txt = mkEl("span", { style: "display:grid;text-align:left;min-width:0" });
-            const nmEl = mkEl("strong");
-            govHighlightInto(nmEl, nm, qNow);
-            txt.appendChild(nmEl);
-            const subEl = mkEl("span", { className: "cell-muted", style: "font-size:12px" });
-            govHighlightInto(subEl, `${hResourceType(rt)}${sub ? ` · ${sub}` : ""}`, qNow);
-            txt.appendChild(subEl);
-            opt.appendChild(txt);
-            opt.addEventListener("pointerdown", (ev) => {
-              if (ev.pointerType === "mouse" && ev.button === 0) {
-                ev.preventDefault();
-                commitSelection(it);
-              }
-            });
-            opt.addEventListener("click", (ev) => {
-              ev.preventDefault();
-              commitSelection(it);
-            });
-            opt.addEventListener("mouseenter", () => setActiveIdx(idx));
-            listbox.appendChild(opt);
-            currentItems.push(it);
-            optionEls.push(opt);
-          });
-          if (!showAll && list.length > pageSize) {
-            const moreBtn = mkEl("button", {
-              type: "button",
-              className: "cs-res-option",
-              style: "justify-content:center;color:var(--cs-text-soft);font-size:12px"
-            }, `+${list.length - pageSize}건 더보기 (전체 ${list.length}건)`);
-            moreBtn.addEventListener("pointerdown", (ev) => {
-              if (ev.pointerType === "mouse" && ev.button === 0) ev.preventDefault();
-            });
-            moreBtn.addEventListener("click", () => renderResults(list, true));
-            listbox.appendChild(moreBtn);
-          }
-          listbox.hidden = false;
-          inp.setAttribute("aria-expanded", "true");
-          setActiveIdx(0);
-        };
-
-        const runSearch = (rawQ, opts) => {
-          const q = String(rawQ || "").trim();
-          const immediateRemote = Boolean(opts?.immediateRemote);
-          const selectFirstOnRemote = Boolean(opts?.selectFirstOnRemote);
-          window.clearTimeout(searchTimer);
-          if (!q) {
-            currentItems = [];
-            optionEls = [];
-            closeListbox();
-            if (countEl) countEl.hidden = true;
-            return;
-          }
-          if (!isGovernanceLiveMode()) {
-            const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-            const sampleNodes = Array.from(panel?.querySelectorAll('[data-graph-view-pane="instance"] g.graph-node[data-gnode-name]') || []).map((g) => ({
-              id: g.getAttribute("data-gnode-id") || g.getAttribute("data-gnode-name"),
-              name: g.getAttribute("data-gnode-name") || "",
-              resource_type: g.getAttribute("data-gnode-type") || "Resource",
-              subscription: "sample"
-            }));
-            const hits = sampleNodes.filter((n) => `${n.name} ${n.resource_type}`.toLowerCase().includes(q.toLowerCase()));
-            if (countEl) { countEl.textContent = `검색 ${hits.length}건`; countEl.hidden = false; }
-            renderResults(hits);
-            return;
-          }
-          let needRemote = true;
-          if (typeof window.fdaiSearchAutocompleteSync === "function") {
-            const syncRes = window.fdaiSearchAutocompleteSync(q, { limit: 20 });
-            if (syncRes) {
-              const syncItems = syncRes.notMeasured
-                ? []
-                : (Array.isArray(syncRes.items) ? syncRes.items.map(mapSyncItem) : []);
-              if (countEl) { countEl.textContent = `실DB 검색 ${syncItems.length}건`; countEl.hidden = false; }
-              renderResults(syncItems);
-              if (!syncRes.needsRemote) {
-                needRemote = false;
-              }
-            }
-          }
-          if (!needRemote) return;
-          const fetchRemote = async () => {
-            if (!isGovernanceLiveMode()) return;
-            const seq = ++ontoSearchSeq;
-            const res = await govFetchAbortable("onto:search", `/api/v4/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`);
-            if (seq !== ontoSearchSeq || res?.aborted || !isGovernanceLiveMode()) return;
-            const found = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.items) ? res.data.data.items : [];
-            if (countEl) { countEl.textContent = `실DB 검색 ${found.length}건`; countEl.hidden = false; }
-            renderResults(found);
-            if (selectFirstOnRemote && found.length) {
-              commitSelection(found[0]);
-            }
+      const backBtn = document.getElementById("ontoInstBackCenter");
+      if (inp) {
+        const toOntoAcItem = (it) => {
+          const rawId = String(it?.id || "");
+          const nm = String(it?.display_name || it?.name || shortRefName(rawId));
+          const rtRaw = String(it?.rawType || it?.resource_type || it?.object_type || "Resource");
+          const rg = String(it?.resourceGroup || it?.resource_group || (rawId.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "");
+          const subRaw = String(it?.subHint || it?.subscription || (rawId.match(/^(scope-[^/]+)/i) || [])[1] || "");
+          const iconSrc = it?.icon || (typeof window.fdaiResolveAzureIcon === "function"
+            ? window.fdaiResolveAzureIcon(rtRaw, nm)
+            : safeAssetPath(iconForResourceType(rtRaw)));
+          return {
+            id: rawId || nm,
+            name: nm,
+            rawType: rtRaw,
+            typeLabel: it?.typeLabel || hResourceType(rtRaw),
+            resourceGroup: rg,
+            subHint: subRaw && subRaw !== rg ? subRaw : String(it?.location || ""),
+            icon: iconSrc
           };
-          if (immediateRemote) {
-            fetchRemote();
-          } else {
-            searchTimer = window.setTimeout(fetchRemote, 60);
-          }
         };
 
-        inp.addEventListener("input", () => runSearch(inp.value));
-        inp.addEventListener("focus", () => {
-          window.clearTimeout(blurTimer);
-          const q = (inp.value || "").trim();
-          if (!q) return;
-          if (currentItems.length && listbox.hidden) {
-            renderResults(currentItems);
-          } else {
-            runSearch(q);
+        const collectSampleOntoItems = (q) => {
+          const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+          const sampleNodes = Array.from(panel?.querySelectorAll('[data-graph-view-pane="instance"] g.graph-node[data-gnode-name]') || []).map((g) => ({
+            id: g.getAttribute("data-gnode-id") || g.getAttribute("data-gnode-name"),
+            name: g.getAttribute("data-gnode-name") || "",
+            resource_type: g.getAttribute("data-gnode-type") || "Resource",
+            subscription: "sample"
+          }));
+          const qLow = String(q || "").trim().toLowerCase();
+          const hits = !qLow
+            ? sampleNodes
+            : sampleNodes.filter((n) => `${n.name} ${n.resource_type}`.toLowerCase().includes(qLow));
+          if (countEl) {
+            if (qLow) { countEl.textContent = `검색 ${hits.length}건`; countEl.hidden = false; }
+            else countEl.hidden = true;
           }
-        });
-        inp.addEventListener("blur", () => {
-          window.clearTimeout(blurTimer);
-          blurTimer = window.setTimeout(() => {
-            if (!comboHost || !comboHost.contains(document.activeElement)) {
-              closeListbox();
+          return hits.map(toOntoAcItem);
+        };
+
+        const mountOntoInstAc = () => {
+          if (inp.dataset.csAcMounted === "1" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
+          window.fdaiMountResourceAutocomplete({
+            input: inp,
+            emptyText: "일치하는 실측 온톨로지 리소스가 없습니다.",
+            fetchSync: (rawQ) => {
+              const q = String(rawQ || "").trim();
+              if (!isGovernanceLiveMode()) {
+                return { items: collectSampleOntoItems(q), notMeasured: false, needsRemote: false };
+              }
+              if (typeof window.fdaiSearchAutocompleteSync === "function") {
+                const syncRes = window.fdaiSearchAutocompleteSync(q, { limit: 20 });
+                if (syncRes) {
+                  const items = syncRes.notMeasured
+                    ? []
+                    : (Array.isArray(syncRes.items) ? syncRes.items.map(toOntoAcItem) : []);
+                  if (countEl) {
+                    if (q) { countEl.textContent = `실DB 검색 ${items.length}건`; countEl.hidden = false; }
+                    else countEl.hidden = true;
+                  }
+                  return {
+                    heading: syncRes.heading,
+                    items,
+                    notMeasured: Boolean(syncRes.notMeasured),
+                    needsRemote: Boolean(syncRes.needsRemote)
+                  };
+                }
+              }
+              if (!q && Array.isArray(liveOntologyItems) && liveOntologyItems.length) {
+                if (countEl) countEl.hidden = true;
+                return {
+                  items: liveOntologyItems.slice(0, 16).map(toOntoAcItem),
+                  notMeasured: false,
+                  needsRemote: false
+                };
+              }
+              return null;
+            },
+            fetchItems: async (rawQ) => {
+              const q = String(rawQ || "").trim();
+              if (!isGovernanceLiveMode()) return collectSampleOntoItems(q);
+              const seq = ++ontoSearchSeq;
+              const url = q
+                ? `/api/v4/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`
+                : "/api/v4/governance/ontology/instances?limit=16";
+              const res = await govFetchAbortable("onto:search", url);
+              if (seq !== ontoSearchSeq || res?.aborted || !isGovernanceLiveMode()) return [];
+              const found = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.items) ? res.data.data.items : [];
+              if (countEl) {
+                if (q) { countEl.textContent = `실DB 검색 ${found.length}건`; countEl.hidden = false; }
+                else countEl.hidden = true;
+              }
+              return found.map(toOntoAcItem);
+            },
+            onSelect: (it) => {
+              if (!it) return;
+              const nm = String(it.name || shortRefName(it.id));
+              inp.value = nm;
+              if (resetBtn) resetBtn.hidden = false;
+              if (isGovernanceLiveMode()) {
+                if (activeGovernancePanelId() === "ontology" && it.id) selSetItem(it.id);
+                loadLiveOntologyExplore(it.id);
+              } else {
+                const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+                const match = panel?.querySelector(`[data-graph-view-pane="instance"] g.graph-node[data-gnode-name="${CSS.escape(nm)}"]`);
+                if (match) match.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+              }
+            },
+            onClear: () => {
+              if (countEl) countEl.hidden = true;
             }
-          }, 120);
-        });
-        inp.addEventListener("keydown", (ev) => {
-          if (ev.isComposing || ev.keyCode === 229) return;
-          if (ev.key === "ArrowDown") {
-            ev.preventDefault();
-            if (listbox.hidden && (inp.value || "").trim()) {
-              runSearch(inp.value);
-              return;
-            }
-            if (optionEls.length) setActiveIdx(activeIdx < 0 ? 0 : activeIdx + 1);
-          } else if (ev.key === "ArrowUp") {
-            ev.preventDefault();
-            if (listbox.hidden && (inp.value || "").trim()) {
-              runSearch(inp.value);
-              return;
-            }
-            if (optionEls.length) setActiveIdx(activeIdx < 0 ? optionEls.length - 1 : activeIdx - 1);
-          } else if (ev.key === "Enter") {
-            const q = (inp.value || "").trim();
-            if (!q) return;
-            ev.preventDefault();
-            const pick = currentItems[activeIdx >= 0 ? activeIdx : 0];
-            if (pick) {
-              commitSelection(pick);
-            } else {
-              runSearch(q, { immediateRemote: true, selectFirstOnRemote: true });
-            }
-          } else if (ev.key === "Escape") {
-            if (!listbox.hidden) {
-              ev.preventDefault();
-              closeListbox();
-            }
-          }
-        });
-        const backBtn = document.getElementById("ontoInstBackCenter");
+          });
+          return true;
+        };
+
+        if (!mountOntoInstAc()) {
+          document.addEventListener("DOMContentLoaded", () => mountOntoInstAc(), { once: true });
+          window.addEventListener("fdai:panelchange", () => mountOntoInstAc());
+          inp.addEventListener("focus", () => {
+            if (mountOntoInstAc()) inp.dispatchEvent(new Event("focus"));
+          }, { once: true });
+        }
+
         backBtn?.addEventListener("click", () => {
           const hist = Array.isArray(window.__ontoCenterHist) ? window.__ontoCenterHist : [];
           const prev = hist.pop();
@@ -1769,21 +1637,13 @@
         });
         resetBtn?.addEventListener("click", () => {
           inp.value = "";
-          currentItems = [];
-          optionEls = [];
-          closeListbox();
+          window.fdaiCloseAllResourceAutocompletes?.();
           resetBtn.hidden = true;
           if (backBtn) backBtn.hidden = true;
           window.__ontoCenterHist = [];
           if (countEl) countEl.hidden = true;
           if (isGovernanceLiveMode() && liveOntologyItems.length) {
             loadLiveOntologyExplore(liveOntologyItems[0].id);
-          }
-        });
-        document.addEventListener("click", (ev) => {
-          if (!(ev.target instanceof Element)) return;
-          if (!comboHost || !comboHost.contains(ev.target)) {
-            closeListbox();
           }
         });
       }

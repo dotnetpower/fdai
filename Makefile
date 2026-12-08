@@ -51,7 +51,7 @@ rust-fullstack-down: ## stop the local Pure-Rust fullstack services
 	@bash deploy_rs/stop-fullstack-rust.sh
 
 console-v4-up: ## run Pure-Rust FDAI Console v4 server on 127.0.0.1:5290
-	cargo run $(CARGO_FLAGS) -p fdai-console-v4 -- --host 127.0.0.1 --port 5290
+	@bash -c 'set -a; [ -f .fdai/local-runtime.env ] && . ./.fdai/local-runtime.env; set +a; exec cargo run $(CARGO_FLAGS) -p fdai-console-v4 -- --host 127.0.0.1 --port 5290'
 
 release-hub-up: ## run Pure-Rust FDAI Release Hub server + UI on 127.0.0.1:8022
 	cargo run $(CARGO_FLAGS) -p fdai-release-hub -- --host 127.0.0.1 --port 8022 --static-dir lifecycle_rs/release-hub/ui/dist

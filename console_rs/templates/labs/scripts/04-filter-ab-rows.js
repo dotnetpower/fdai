@@ -459,7 +459,7 @@
 
     LIVE_EMPTY_RENDERERS["labs"] = (reason) => {
       const note = reason || "수집된 데이터 없음";
-      setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "5개 모듈 · Live 미측정");
+      setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "7개 모듈 · Live 미측정");
       setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-neutral", "실측 대기");
       setTxt("slIsoSummaryDesc", `${note} · lab-sandbox 격리 경계는 유지됩니다.`);
       setTxt("slIsoResCount", "미측정");
@@ -1359,21 +1359,24 @@
         dot.className = "cs-dot";
         hintEl.replaceChildren(dot, txtNode);
       }
+      const resDisplayCnt = typeof data.cloud_resource_count === "number"
+        ? data.cloud_resource_count
+        : data.ontology_resource_count;
       if (typeof data.transition_batch_count === "number") {
         setPlainBadge(
           document.getElementById("slLauncherCountBadge"),
           "tone-live",
-          `5개 모듈 · 배치 ${data.transition_batch_count} · 리소스 ${data.ontology_resource_count ?? 0}`
+          `7개 모듈 · 배치 ${data.transition_batch_count} · 리소스 ${typeof resDisplayCnt === "number" ? resDisplayCnt : "미측정"}`
         );
       } else {
-        setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "5개 모듈 · Live 응답");
+        setPlainBadge(document.getElementById("slLauncherCountBadge"), "tone-neutral", "7개 모듈 · Live 응답");
       }
       setPlainBadge(document.getElementById("slIsoSummaryBadge"), "tone-live", "운영 변이 0건");
       setTxt(
         "slIsoSummaryDesc",
         `온톨로지 리비전 ${data.ontology_revision ?? "-"} 실측 원장을 lab-sandbox 격리 경계에서 읽기 전용으로 검증합니다.`
       );
-      setTxt("slIsoResCount", typeof data.ontology_resource_count === "number" ? `${data.ontology_resource_count.toLocaleString()}개` : "미측정");
+      setTxt("slIsoResCount", typeof resDisplayCnt === "number" ? `${resDisplayCnt.toLocaleString()}개` : "미측정");
       setTxt("slIsoBatchCount", typeof data.transition_batch_count === "number" ? `${data.transition_batch_count.toLocaleString()}건` : "미측정");
       setTxt("slIsoRuleCount", typeof data.rule_count === "number" ? `${data.rule_count}종` : "미측정");
       setTxt("slIsoSideEffects", "0건 (차단)");

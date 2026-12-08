@@ -241,7 +241,7 @@
       const hilShareUrl = new URL(buildPanelItemUrl("hil-queue", cur.id), location.origin).href;
       const hilTraceUrl = buildPanelItemUrl("trace", cur.linkedInc || cur.id);
       const hilOntoUrl = buildPanelItemUrl("ontology", cur.rawTarget || cur.id);
-      const hilAuditUrl = buildPanelItemUrl("audit", cur.auditSeq ? `audit-${cur.auditSeq}` : (cur.linkedInc || cur.id));
+      const hilAuditUrl = buildSafeAuditHref(cur.auditSeq ? `audit-${cur.auditSeq}` : (cur.linkedInc || cur.id), cur.rawTarget || cur.id);
       const sortedSafeguards = [...safeguards].sort((a, b) => Number(isUnverifiedSg(b[1])) - Number(isUnverifiedSg(a[1])));
       const actLabelClean = hCleanParens(hAct(cur.rawAction || cur.action));
       const targetLabelClean = cur.targetHuman || hilHeading;
@@ -1416,7 +1416,7 @@
         "div",
         { className: "insp-card" },
         domEl("div", { className: "insp-title", text: "연계 화면 · 분석 질의 (조회 전용 경계)" }),
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("vulnerability-risk", advPrimary), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "취약점 · 위험 예측에서 영향 경로 보기" })),
+        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("vulnerability-risk", advPrimary), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "취약점 · 노출 위험에서 영향 경로 보기" })),
         domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("hil-queue", cur.repo), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "승인 요청 대기열에서 관련 변경 확인" })),
         domEl(
           "div",
@@ -1799,10 +1799,10 @@
     });
     /* deferred via registerPanelRenderer("code-security") (Wave 4 R040) */
 
-    /* ---------------- 5B. VULNERABILITY-RISK (확정 · 잠재 · 미지 예측 통합) ---------------- */
+    /* ---------------- 5B. VULNERABILITY-RISK (확인됨 · 노출 연계 · 사전 점검 통합) ---------------- */
     const VR_ITEMS = [
       {
-        id: "CVE-2026-1842", tier: "confirmed", tierLabel: "확정 · KEV", tone: "sec",
+        id: "CVE-2026-1842", tier: "confirmed", tierLabel: "확인됨 · KEV", tone: "sec",
         title: "orders-api SQL 바인딩 누락 (실제 악용 확인)", resource: "prod-aks-02 / orders-api",
         icon: "/azure-icons/kubernetes-services.svg", exposure: "exposed", expLabel: "외부 노출",
         conf: "proven", confLabel: "입증됨 (proven)", time: "19:20:00", agents: ["Heimdall", "Forseti"],
@@ -1812,7 +1812,7 @@
         nextAction: "code-security", nextLabel: "코드 보안 Diff에서 패치 검토 →",
       },
       {
-        id: "CVE-2026-1104", tier: "confirmed", tierLabel: "확정 · CVE", tone: "sec",
+        id: "CVE-2026-1104", tier: "confirmed", tierLabel: "확인됨 · CVE", tone: "sec",
         title: "payments-gateway JWT 검증 라이브러리(jose 4.1.0)", resource: "prod-aks-02 / payments-gateway",
         icon: "/azure-icons/container-apps.svg", exposure: "exposed", expLabel: "외부 노출",
         conf: "verified", confLabel: "검증됨 (verified)", time: "18:45:00", agents: ["Heimdall"],
@@ -1822,7 +1822,7 @@
         nextAction: "code-security", nextLabel: "코드 보안 취약점 상세 열기 →",
       },
       {
-        id: "CVE-2025-9402", tier: "confirmed", tierLabel: "확정 · OS", tone: "sec",
+        id: "CVE-2025-9402", tier: "confirmed", tierLabel: "확인됨 · OS", tone: "sec",
         title: "OpenSSL 베이스 이미지 패치 지연 (billing-worker)", resource: "acr-prod / billing-worker:2.4",
         icon: "/azure-icons/container-registry.svg", exposure: "internal", expLabel: "내부망",
         conf: "verified", confLabel: "검증됨 (verified)", time: "18:10:00", agents: ["Heimdall"],
@@ -1832,17 +1832,17 @@
         nextAction: "code-security", nextLabel: "저장소 스캔 요청으로 이동 →",
       },
       {
-        id: "LATENT-01", tier: "latent", tierLabel: "잠재 · 공격경로", tone: "sre",
+        id: "LATENT-01", tier: "latent", tierLabel: "노출 · 연계 경로", tone: "sre",
         title: "외부 노출 WAF + 과권한 Managed ID + Key Vault 비밀 접근 결합", resource: "kv-prod-kr / id-orders-wl",
         icon: "/azure-icons/key-vault.svg", exposure: "exposed", expLabel: "외부 노출",
         conf: "corroborated", confLabel: "교차확인 (corroborated)", time: "19:12:00", agents: ["Forseti", "Muninn"],
         hops: ["Front Door WAF", "orders-api", "id-orders-wl (Contributor)", "kv-prod-kr (전체 비밀 읽기)"],
         evidence: "단독 CVE는 없으나 온톨로지 토폴로지 3-hop 경로와 RBAC 과권한이 결합되어 측면 이동 경로를 형성합니다.",
-        limitation: "확정 CVE가 아닌 구성·권한 결합 위험입니다. 최근 24시간 비정상 비밀 접근은 0건입니다.",
+        limitation: "확인된 CVE가 아닌 구성·권한 연계 위험입니다. 최근 24시간 비정상 비밀 접근은 0건입니다.",
         nextAction: "hil-queue", nextLabel: "승인 요청 #8839에서 완화 검토 →",
       },
       {
-        id: "LATENT-02", tier: "latent", tierLabel: "잠재 · 노출이탈", tone: "sre",
+        id: "LATENT-02", tier: "latent", tierLabel: "노출 · 기준선 이탈", tone: "sre",
         title: "만료된 임시 방화벽 IP 예외 2건 잔존 (기준선 이탈)", resource: "sec-shared-hub / kv-prod-kr",
         icon: "/azure-icons/network-security-group.svg", exposure: "exposed", expLabel: "외부 노출",
         conf: "corroborated", confLabel: "교차확인 (corroborated)", time: "19:08:00", agents: ["Forseti", "Var"],
@@ -1852,7 +1852,7 @@
         nextAction: "configuration-baselines", nextLabel: "설정 기준선 Diff 열기 →",
       },
       {
-        id: "LATENT-03", tier: "latent", tierLabel: "잠재 · 내부권한", tone: "sre",
+        id: "LATENT-03", tier: "latent", tierLabel: "노출 · 내부 권한", tone: "sre",
         title: "배치 워커 서비스 계정의 교차 구독 읽기 범위 과다", resource: "prod-data-platform / batch-sa",
         icon: "/azure-icons/managed-identity.svg", exposure: "internal", expLabel: "내부망",
         conf: "corroborated", confLabel: "교차확인 (corroborated)", time: "18:30:00", agents: ["Forseti"],
@@ -1862,33 +1862,33 @@
         nextAction: "hil-queue", nextLabel: "권한 축소 승인 초안 보기 →",
       },
       {
-        id: "PRED-01", tier: "predictive", tierLabel: "예측 · 가설", tone: "human",
-        title: "미등록 역직렬화 패턴 + 7일 코드 변경 밀도 급증 (0-day 유사 신호)", resource: "billing-worker / parser_v3.py",
+        id: "PRED-01", tier: "predictive", tierLabel: "점검 · 조기 주의", tone: "human",
+        title: "비표준 역직렬화 패턴 + 7일 코드 변경 밀도 급증 (사전 점검 신호)", resource: "billing-worker / parser_v3.py",
         icon: "/azure-icons/azure-openai.svg", exposure: "internal", expLabel: "내부망",
-        conf: "hypothesis", confLabel: "가설·예측 (hypothesis)", time: "19:05:00", agents: ["Freyr", "Mimir"],
+        conf: "hypothesis", confLabel: "상관 신호 (검토 필요)", time: "19:05:00", agents: ["Freyr", "Mimir"],
         hops: ["신규 PR 6건 집중", "동적 직렬화 호출 증가", "과거 CWE-502 군집과 유사도 0.84"],
         evidence: "Freyr 변경 밀도 급증(상위 5%) + Mimir 과거 CWE-502(안전하지 않은 역직렬화) 결함 패턴과 구조 유사.",
-        limitation: "상관 신호 기반 가설이며 확정 취약점(CVE)이 아닙니다. 자동 차단·수정 없이 심층 조사만 권장합니다.",
+        limitation: "상관 신호 기반 사전 점검 항목이며 확인된 취약점(CVE)이 아닙니다. 자동 차단·수정 없이 심층 조사만 권장합니다.",
         nextAction: "background-tasks", nextLabel: "백그라운드 심층 조사 등록 →",
       },
       {
-        id: "PRED-02", tier: "predictive", tierLabel: "예측 · 가설", tone: "human",
-        title: "외부 API 게이트웨이 신규 엔드포인트 인증 미들웨어 누락 가능성 예측", resource: "payments-gateway / routes/v3",
+        id: "PRED-02", tier: "predictive", tierLabel: "점검 · 조기 주의", tone: "human",
+        title: "외부 API 게이트웨이 신규 엔드포인트 인증 미들웨어 누락 점검 필요", resource: "payments-gateway / routes/v3",
         icon: "/azure-icons/application-gateway.svg", exposure: "not_deployed", expLabel: "미배포",
-        conf: "hypothesis", confLabel: "가설·예측 (hypothesis)", time: "18:52:00", agents: ["Freyr", "Mimir"],
+        conf: "hypothesis", confLabel: "상관 신호 (검토 필요)", time: "18:52:00", agents: ["Freyr", "Mimir"],
         hops: ["릴리스 후보 브랜치", "신규 라우트 4개 추가", "공통 인증 데코레이터 미참조 징후"],
         evidence: "동일 저장소의 기존 라우트 28개와 달리 신규 4개 핸들러가 표준 인증 래퍼를 호출하지 않는 정적 그래프 신호.",
-        limitation: "아직 운영 미배포(not_deployed) 상태의 사전 예측 가설입니다. 배포 전 수동 리뷰가 필요합니다.",
+        limitation: "아직 운영 미배포(not_deployed) 상태의 사전 점검 신호입니다. 배포 전 수동 리뷰가 필요합니다.",
         nextAction: "background-tasks", nextLabel: "배포 전 심층 조사 요청 →",
       },
       {
-        id: "PRED-03", tier: "predictive", tierLabel: "예측 · 가설", tone: "human",
-        title: "타사 webhook 서명 검증 우회 유사 패턴(CWE-347 군집) 조기 경보", resource: "operator-hooks / webhook_rx.ts",
+        id: "PRED-03", tier: "predictive", tierLabel: "점검 · 조기 주의", tone: "human",
+        title: "타사 webhook 서명 검증 패턴(CWE-347 군집) 조기 주의", resource: "operator-hooks / webhook_rx.ts",
         icon: "/azure-icons/service-bus.svg", exposure: "internal", expLabel: "내부망",
-        conf: "hypothesis", confLabel: "가설·예측 (hypothesis)", time: "18:25:00", agents: ["Freyr", "Mimir"],
-        hops: ["수신 Webhook 페이로드", "비표준 HMAC 문자열 비교", "타이밍 공격 가설"],
+        conf: "hypothesis", confLabel: "상관 신호 (검토 필요)", time: "18:25:00", agents: ["Freyr", "Mimir"],
+        hops: ["수신 Webhook 페이로드", "비표준 HMAC 문자열 비교", "타이밍 편차 점검 대상"],
         evidence: "상수시간 비교(timingSafeEqual) 대신 일반 문자열 비교 사용 신호 감지.",
-        limitation: "가설 단계(Shadow)이며 실제 악용 가능성은 독립 검증 전까지 단정하지 않습니다.",
+        limitation: "감시 전용 사전 점검 단계이며 실제 영향 가능성은 독립 검증 전까지 단정하지 않습니다.",
         nextAction: "background-tasks", nextLabel: "조회 전용 검증 작업 등록 →",
       },
     ];

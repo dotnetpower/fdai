@@ -8,6 +8,10 @@ use fdai_http_runtime::hyper::Method;
 use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::KeylessAzureAdapter;
 
+use super::ddos_detector::{
+    parse_azure_ddos_protection_logs, parse_l7_http_flood_aggregates,
+    DDOS_PROTECTION_LOG_ANALYTICS_KQL, L7_HTTP_FLOOD_AGGREGATE_KQL,
+};
 use super::entra_and_xdr::{
     extract_dataplane_pii_harvest_signals, parse_defender_xdr_and_edr_alerts,
     parse_entra_and_graph_agentic_logs,
@@ -20,13 +24,15 @@ use super::{
     AZURE_GRAPH_BASE_URL, AZURE_GRAPH_RESOURCE_SCOPE, AZURE_LOG_ANALYTICS_BASE_URL,
     AZURE_LOG_ANALYTICS_RESOURCE_SCOPE, DATAPLANE_PII_HARVEST_KQL,
     DEFENDER_XDR_AGENTIC_DETECTION_KQL, ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL,
-    L7_WAF_AND_APP_HTTP_DETECTION_KQL, MAX_MULTI_SURFACE_SIGNALS,
+    ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, L7_WAF_AND_APP_HTTP_DETECTION_KQL,
+    MAX_GRAPH_SIGNIN_PAGES, MAX_MULTI_SURFACE_SIGNALS,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SurfaceObservationStatus {
     Observed,
+    #[default]
     SkippedUnconfigured,
     TokenUnavailable,
     QueryFailed,
@@ -39,6 +45,8 @@ pub struct MultiSurfaceCollectReceipt {
     pub entra_graph_status: SurfaceObservationStatus,
     pub entra_la_status: SurfaceObservationStatus,
     pub l7_waf_status: SurfaceObservationStatus,
+    #[serde(default)]
+    pub ddos_status: SurfaceObservationStatus,
     pub defender_xdr_status: SurfaceObservationStatus,
     pub dataplane_pii_status: SurfaceObservationStatus,
     pub discovered_workspaces: Vec<String>,
@@ -92,6 +100,7 @@ impl MultiSurfaceCollectReceipt {
             ("entra_graph_api", self.entra_graph_status),
             ("entra_and_graph_log_analytics", self.entra_la_status),
             ("l7_waf_and_app_http", self.l7_waf_status),
+            ("ddos_l3_l4_and_l7_flood", self.ddos_status),
             ("defender_xdr_edr_identity", self.defender_xdr_status),
             ("dataplane_pii_audit", self.dataplane_pii_status),
         ];
@@ -135,6 +144,7 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
         entra_graph_status: SurfaceObservationStatus::SkippedUnconfigured,
         entra_la_status: SurfaceObservationStatus::SkippedUnconfigured,
         l7_waf_status: SurfaceObservationStatus::SkippedUnconfigured,
+        ddos_status: SurfaceObservationStatus::SkippedUnconfigured,
         defender_xdr_status: SurfaceObservationStatus::SkippedUnconfigured,
         dataplane_pii_status: SurfaceObservationStatus::SkippedUnconfigured,
         discovered_workspaces: resolved_workspaces.clone(),
@@ -158,13 +168,54 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                 .await
             {
                 Ok(graph_token) => {
-                    let endpoints = [
-                        format!("{graph_base}/v1.0/auditLogs/signIns?$top=200"),
+                    let mut ok_calls = 0_usize;
+                    // Bounded @odata.nextLink pagination for /v1.0/auditLogs/signIns so cross-page
+                    // IP-fanout Password Spray, Impossible Travel, MFA Fatigue, and Breakout are correlated.
+                    let mut next_signin_url: Option<String> =
+                        Some(format!("{graph_base}/v1.0/auditLogs/signIns?$top=200"));
+                    let mut merged_signin_rows: Vec<Value> = Vec::new();
+                    for _ in 0..MAX_GRAPH_SIGNIN_PAGES {
+                        let Some(url) = next_signin_url.take() else {
+                            break;
+                        };
+                        if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
+                            Method::GET,
+                            &url,
+                            &graph_token,
+                            None,
+                        )
+                        .await
+                        {
+                            ok_calls += 1;
+                            if let Some(arr) = val.get("value").and_then(Value::as_array) {
+                                merged_signin_rows.extend(arr.iter().cloned());
+                            }
+                            if let Some(next_raw) =
+                                val.get("@odata.nextLink").and_then(Value::as_str).map(str::trim)
+                            {
+                                // SSRF guard: nextLink MUST stay strictly inside validated graph_base
+                                if next_raw.starts_with(&graph_base)
+                                    && next_raw.as_bytes().get(graph_base.len()) == Some(&b'/')
+                                {
+                                    next_signin_url = Some(next_raw.to_string());
+                                }
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    if !merged_signin_rows.is_empty() {
+                        signals.extend(parse_entra_and_graph_agentic_logs(
+                            &json!({ "value": merged_signin_rows }),
+                            now_ms,
+                        ));
+                    }
+
+                    let secondary_endpoints = [
                         format!("{graph_base}/v1.0/auditLogs/directoryAudits?$top=200"),
                         format!("{graph_base}/v1.0/identityProtection/riskDetections?$top=100"),
                     ];
-                    let mut ok_calls = 0_usize;
-                    for url in &endpoints {
+                    for url in &secondary_endpoints {
                         if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
                             Method::GET,
                             url,
@@ -201,11 +252,14 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                 .await
             {
                 Ok(la_token) => {
-                    let kql_jobs: [(&str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8); 4] = [
+                    let kql_jobs: [(&str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8); 7] = [
                         (L7_WAF_AND_APP_HTTP_DETECTION_KQL, parse_l7_web_and_waf_logs, 0),
                         (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, parse_entra_and_graph_agentic_logs, 1),
+                        (ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, parse_entra_and_graph_agentic_logs, 1),
                         (DEFENDER_XDR_AGENTIC_DETECTION_KQL, parse_defender_xdr_and_edr_alerts, 2),
                         (DATAPLANE_PII_HARVEST_KQL, extract_dataplane_pii_harvest_signals, 3),
+                        (DDOS_PROTECTION_LOG_ANALYTICS_KQL, parse_azure_ddos_protection_logs, 4),
+                        (L7_HTTP_FLOOD_AGGREGATE_KQL, parse_l7_http_flood_aggregates, 4),
                     ];
                     for ws_id in &resolved_workspaces {
                         let query_url = format!("{la_base}/v1/workspaces/{ws_id}/query");
@@ -229,7 +283,8 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                                 0 => &mut receipt.l7_waf_status,
                                 1 => &mut receipt.entra_la_status,
                                 2 => &mut receipt.defender_xdr_status,
-                                _ => &mut receipt.dataplane_pii_status,
+                                3 => &mut receipt.dataplane_pii_status,
+                                _ => &mut receipt.ddos_status,
                             };
                             if *target_slot != SurfaceObservationStatus::Observed {
                                 *target_slot = st;
@@ -242,6 +297,7 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                     receipt.entra_la_status = SurfaceObservationStatus::TokenUnavailable;
                     receipt.defender_xdr_status = SurfaceObservationStatus::TokenUnavailable;
                     receipt.dataplane_pii_status = SurfaceObservationStatus::TokenUnavailable;
+                    receipt.ddos_status = SurfaceObservationStatus::TokenUnavailable;
                 }
             }
         }
@@ -272,6 +328,7 @@ pub async fn collect_multi_surface_telemetry_live_with_receipt(
                     entra_graph_status: SurfaceObservationStatus::SkippedUnconfigured,
                     entra_la_status: SurfaceObservationStatus::SkippedUnconfigured,
                     l7_waf_status: SurfaceObservationStatus::SkippedUnconfigured,
+                    ddos_status: SurfaceObservationStatus::SkippedUnconfigured,
                     defender_xdr_status: SurfaceObservationStatus::SkippedUnconfigured,
                     dataplane_pii_status: SurfaceObservationStatus::SkippedUnconfigured,
                     discovered_workspaces: Vec::new(),

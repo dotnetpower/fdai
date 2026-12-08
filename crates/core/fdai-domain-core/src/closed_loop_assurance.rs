@@ -20,6 +20,31 @@
 use std::collections::BTreeSet;
 
 pub const CLOSED_LOOP_ASSURANCE_SCHEMA_VERSION: &str = "fdai.closed_loop_assurance.v1";
+/// Default hard per-task input-token ceiling before cutting off LLM rounds and falling back
+/// to 0-token deterministic T0/AST/SMT execution.
+pub const DEFAULT_MAX_TASK_INPUT_TOKENS: usize = 60_000;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskSpinHistoryEntry {
+    pub task_id: String,
+    pub last_code_sha: String,
+    pub consecutive_failures_on_sha: usize,
+    pub failure_family: String,
+    pub is_regression_anchor: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZeroSpinDecision {
+    pub allowed: bool,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenCutoffDecision {
+    pub stop_llm: bool,
+    pub fallback_to_zero_token_t0: bool,
+    pub reason: String,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FailureClusterDigest {
@@ -386,6 +411,106 @@ pub fn evaluate_prequential_holdout(
     }
 }
 
+/// Fail-Closed Zero-Spin Guard preventing wasteful re-runs on the exact same `code_sha` or on
+/// failure families that were not targeted by the current commit.
+#[must_use]
+pub fn evaluate_zero_spin_guard(
+    entry: Option<&TaskSpinHistoryEntry>,
+    current_code_sha: &str,
+    targeted_failure_families: &[String],
+    max_failures_per_sha: usize,
+) -> ZeroSpinDecision {
+    let sha = current_code_sha.trim();
+    if sha.is_empty() {
+        return ZeroSpinDecision {
+            allowed: false,
+            reason: String::from("fail_closed: empty current_code_sha"),
+        };
+    }
+    let Some(hist) = entry else {
+        return ZeroSpinDecision {
+            allowed: true,
+            reason: String::from("allowed: no prior failure history"),
+        };
+    };
+    if hist.is_regression_anchor {
+        return ZeroSpinDecision {
+            allowed: true,
+            reason: String::from("allowed: designated regression anchor"),
+        };
+    }
+    let max_fail = max_failures_per_sha.max(1);
+    if hist.last_code_sha.trim() == sha && hist.consecutive_failures_on_sha >= max_fail {
+        return ZeroSpinDecision {
+            allowed: false,
+            reason: format!(
+                "zero_spin_blocked: task '{}' already failed {}x on code_sha={}",
+                hist.task_id, hist.consecutive_failures_on_sha, sha
+            ),
+        };
+    }
+    if !targeted_failure_families.is_empty() {
+        let fam = hist.failure_family.trim();
+        let targeted = !fam.is_empty()
+            && targeted_failure_families
+                .iter()
+                .any(|t| t.trim().eq_ignore_ascii_case(fam));
+        if !targeted {
+            return ZeroSpinDecision {
+                allowed: false,
+                reason: format!(
+                    "zero_spin_blocked: failure_family '{}' not targeted by current commit",
+                    hist.failure_family
+                ),
+            };
+        }
+    }
+    ZeroSpinDecision {
+        allowed: true,
+        reason: String::from("allowed: new code_sha targets this failure family"),
+    }
+}
+
+/// Evaluates whether an active LLM task loop has hit its per-task input-token ceiling or
+/// coverage stagnation floor and must immediately fall back to 0-token deterministic T0/AST/SMT.
+#[must_use]
+pub fn evaluate_task_token_budget_cutoff(
+    input_tokens_used: usize,
+    max_input_tokens: usize,
+    round_idx: usize,
+    consecutive_zero_cov_rounds: usize,
+    target_reached: bool,
+) -> TokenCutoffDecision {
+    let cap = if max_input_tokens == 0 {
+        DEFAULT_MAX_TASK_INPUT_TOKENS
+    } else {
+        max_input_tokens
+    };
+    if input_tokens_used >= cap {
+        return TokenCutoffDecision {
+            stop_llm: true,
+            fallback_to_zero_token_t0: true,
+            reason: format!(
+                "hard_token_cap_reached: input_tokens_used={input_tokens_used} >= cap={cap}"
+            ),
+        };
+    }
+    if round_idx >= 2 && consecutive_zero_cov_rounds >= 2 && !target_reached {
+        return TokenCutoffDecision {
+            stop_llm: true,
+            fallback_to_zero_token_t0: true,
+            reason: format!(
+                "coverage_stagnation_zero_token_t0_fallback: round={round_idx} zero_cov_rounds={consecutive_zero_cov_rounds}"
+            ),
+        };
+    }
+    TokenCutoffDecision {
+        stop_llm: false,
+        fallback_to_zero_token_t0: false,
+        reason: String::from("within_token_and_progress_budget"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,6 +674,57 @@ mod tests {
         );
         assert!(!regressed.valid);
         assert_eq!(regressed.holdout_regressions, 1);
+    }
+
+    #[test]
+    fn zero_spin_guard_blocks_same_sha_repeats_and_untargeted_families() {
+        let hist = TaskSpinHistoryEntry {
+            task_id: String::from("slack_maintenance_collision"),
+            last_code_sha: String::from("a882685997"),
+            consecutive_failures_on_sha: 2,
+            failure_family: String::from("maintenance_collision"),
+            is_regression_anchor: false,
+        };
+        assert!(!evaluate_zero_spin_guard(Some(&hist), "", &[], 2).allowed);
+        assert!(!evaluate_zero_spin_guard(Some(&hist), "a882685997", &[], 2).allowed);
+        assert!(
+            !evaluate_zero_spin_guard(
+                Some(&hist),
+                "newsha1234",
+                &[String::from("calico_ipam")],
+                2,
+            )
+            .allowed
+        );
+        assert!(
+            evaluate_zero_spin_guard(
+                Some(&hist),
+                "newsha1234",
+                &[String::from("maintenance_collision")],
+                2,
+            )
+            .allowed
+        );
+        let mut anchor = hist;
+        anchor.is_regression_anchor = true;
+        assert!(evaluate_zero_spin_guard(Some(&anchor), "a882685997", &[], 2).allowed);
+    }
+
+    #[test]
+    fn task_token_budget_cutoff_stops_at_60k_or_round2_stagnation() {
+        let ok = evaluate_task_token_budget_cutoff(25_000, DEFAULT_MAX_TASK_INPUT_TOKENS, 1, 0, false);
+        assert!(!ok.stop_llm);
+
+        let capped = evaluate_task_token_budget_cutoff(60_000, DEFAULT_MAX_TASK_INPUT_TOKENS, 1, 0, true);
+        assert!(capped.stop_llm);
+        assert!(capped.fallback_to_zero_token_t0);
+
+        let stagnant = evaluate_task_token_budget_cutoff(30_000, DEFAULT_MAX_TASK_INPUT_TOKENS, 2, 2, false);
+        assert!(stagnant.stop_llm);
+        assert!(stagnant.fallback_to_zero_token_t0);
+
+        let reached = evaluate_task_token_budget_cutoff(30_000, DEFAULT_MAX_TASK_INPUT_TOKENS, 2, 2, true);
+        assert!(!reached.stop_llm);
     }
 }
 

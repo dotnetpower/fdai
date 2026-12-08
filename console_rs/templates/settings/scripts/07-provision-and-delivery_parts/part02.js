@@ -705,7 +705,7 @@
         showToast("전송할 미완료 초기 설정 항목이 없습니다.");
         return;
       }
-      const cnt = addRunbookChecklistItems("settings-provision", items);
+      const cnt = addRunbookChecklistItems("settings-scope", items);
       showToast(`미완료 초기 설정 ${fmtNumber(cnt)}건을 운영 체크리스트로 일괄 전송했습니다.`);
     });
 
@@ -760,8 +760,11 @@
       if (isLiveMode()) {
         liveDelivRows = null;
         const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])")?.getAttribute("data-panel-id");
-        if (activePanel === "settings-provision") {
+        if (activePanel === "settings-provision" || activePanel === "settings-scope") {
           hydrateProvisionAndOnboarding().catch(() => {});
+          if (activePanel === "settings-scope") {
+            window.fdaiSettingsAzureScope?.hydrate?.();
+          }
         } else if (activePanel === "settings-integrations") {
           hydrateDeliveryTab().catch(() => {});
         }

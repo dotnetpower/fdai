@@ -12,8 +12,15 @@ pub use part1_parse_json_cell::{fetch_summary, fetch_live_inventory, fetch_live_
 pub(crate) use part1_parse_json_cell::{is_synthetic_gpu_observation, is_vm_power_state_stopped, infer_azure_gpu_model, normalize_security_priority, security_severity_rank, infer_code_ecosystem, extract_cvss_score};
 #[allow(unused_imports)]
 use part1_parse_json_cell::{parse_json_cell, str_field, num_field, extract_gpu_vm_sku, extract_vm_power_state};
+mod background_tasks;
+pub use background_tasks::fetch_background_tasks;
+mod baselines;
+pub use baselines::fetch_baselines;
+mod vulnerability_risk;
 mod part2_derive_package_from_code_con;
-pub use part2_derive_package_from_code_con::{fetch_security, fetch_security_with_root, fetch_baselines, fetch_alert_quality, fetch_pg_direct_access_live, fetch_detection_readiness, fetch_conversation_delivery, fetch_workflows_and_processes, fetch_scheduler_runs, fetch_background_tasks, fetch_scheduled_continuations, fetch_provision, fetch_onboarding};
+pub use part2_derive_package_from_code_con::{fetch_security, fetch_security_with_root, fetch_alert_quality, fetch_pg_direct_access_live, fetch_detection_readiness, fetch_conversation_delivery, fetch_workflows_and_processes, fetch_scheduler_runs, fetch_scheduled_continuations, fetch_provision, fetch_onboarding};
+pub(crate) mod threat_map;
+pub use threat_map::fetch_threat_map;
 #[allow(unused_imports)]
 pub(crate) use part2_derive_package_from_code_con::{detect_pg_query_tool_name};
 #[allow(unused_imports)]

@@ -63,8 +63,12 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
     let cs_sql = "SELECT value::text FROM state_kv \
                   WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
                   ORDER BY updated_at DESC LIMIT 10";
+    let cs_runs_sql = "SELECT DISTINCT ON (repo_id) COALESCE(issues_json::text, '[]') \
+                       FROM code_security_scan_run \
+                       WHERE status IN ('completed', 'succeeded', 'measured') \
+                       ORDER BY repo_id, completed_at DESC NULLS LAST, started_at DESC LIMIT 10";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let (Ok(inc), Ok(hil), Ok(find), Ok(cov), Ok(snap), live_onto_res, cs_res, scope_res) = tokio::join!(
+    let (Ok(inc), Ok(hil), Ok(find), Ok(cov), Ok(snap), live_onto_res, cs_res, cs_runs_res, scope_res) = tokio::join!(
         db.query_single_readonly(inc_sql),
         db.query_single_readonly(hil_sql),
         db.query_single_readonly(find_sql),
@@ -72,6 +76,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
         db.query_single_readonly(snap_sql),
         db.query_single_readonly(live_onto_sql),
         db.query_single_readonly(cs_sql),
+        db.query_single_readonly(cs_runs_sql),
         db.query_single_readonly(scope_sql),
     ) else {
         return db.not_measured("operations", "/api/v4/operations/summary", "postgres_unreachable");
@@ -85,16 +90,34 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
     let cov_complete = cov.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
     let mut cs_total: i64 = 0;
     let mut cs_crit_high: i64 = 0;
+    let mut seen_cs_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut count_cs_item = |item: &Value| {
+        let iid = str_field(item, &["issue_id"]);
+        if !iid.is_empty() && !seen_cs_ids.insert(iid) {
+            return;
+        }
+        cs_total += 1;
+        let sev = str_field(item, &["severity"]).to_ascii_lowercase();
+        if sev == "critical" || sev == "high" {
+            cs_crit_high += 1;
+        }
+    };
     if let Ok(cs) = cs_res {
         for row in &cs.rows {
             let parsed = parse_json_cell(row, 0);
             if let Some(arr) = parsed.get("issues").and_then(Value::as_array) {
                 for item in arr {
-                    cs_total += 1;
-                    let sev = str_field(item, &["severity"]).to_ascii_lowercase();
-                    if sev == "critical" || sev == "high" {
-                        cs_crit_high += 1;
-                    }
+                    count_cs_item(item);
+                }
+            }
+        }
+    }
+    if let Ok(runs) = cs_runs_res {
+        for row in &runs.rows {
+            let parsed = parse_json_cell(row, 0);
+            if let Some(arr) = parsed.as_array() {
+                for item in arr {
+                    count_cs_item(item);
                 }
             }
         }

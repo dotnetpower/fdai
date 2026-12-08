@@ -9,7 +9,7 @@
     "conversation-delivery": "settings-integrations",
     "scheduled-continuations": "workflow-apps",
     "provision": "settings-provision",
-    "onboarding": "settings-provision",
+    "onboarding": "settings-scope",
     "dashboard-v2": "resources"
   },
   "deprecated_panels": [],
@@ -259,8 +259,8 @@
       "id": "vulnerability-risk",
       "path": "/operations/vulnerability-risk",
       "group": "operations",
-      "label": "Vulnerability & risk forecast",
-      "label_ko": "취약점 · 위험 예측",
+      "label": "Vulnerability & exposure risk",
+      "label_ko": "취약점 · 노출 위험",
       "locked": false,
       "edition_tier": "enterprise",
       "workloads": [],
@@ -1038,6 +1038,21 @@
       ]
     },
     {
+      "id": "threat-map",
+      "path": "/labs/threat-map",
+      "group": "labs",
+      "label": "Live threat detection",
+      "label_ko": "실시간 해킹 탐지",
+      "locked": false,
+      "edition_tier": "enterprise",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F14.1"
+      ]
+    },
+    {
       "id": "settings-general",
       "path": "/settings/general",
       "group": "settings",
@@ -1074,6 +1089,22 @@
       "group": "settings",
       "label": "Deployment & onboarding",
       "label_ko": "배포 · 초기 설정",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [],
+      "addons": [],
+      "features": [
+        "F01.1",
+        "F15.1"
+      ]
+    },
+    {
+      "id": "settings-scope",
+      "path": "/settings/scope",
+      "group": "settings",
+      "label": "Monitoring scope",
+      "label_ko": "관제 범위",
       "locked": false,
       "edition_tier": "lite",
       "workloads": [],

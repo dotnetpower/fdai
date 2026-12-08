@@ -43,7 +43,7 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "change-calendar" => format!("/operations/{panel_id}"),
         "scheduled-continuations" => "/operations/workflow-apps".to_string(),
         "provision" => "/settings/provision".to_string(),
-        "onboarding" => "/settings/provision?view=onboarding".to_string(),
+        "onboarding" => "/settings/scope".to_string(),
         "conversation-delivery" => "/settings/integrations?tab=delivery".to_string(),
         "pantheon" | "handover" | "agent-activity" | "skills" | "capabilities" => {
             format!("/agents/{panel_id}")
@@ -74,7 +74,8 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "forecast-learning"
         | "conversation-assurance"
         | "context-selection-comparisons"
-        | "agent-gateway" => format!("/labs/{panel_id}"),
+        | "agent-gateway"
+        | "threat-map" => format!("/labs/{panel_id}"),
         id if id.starts_with("settings-") => {
             format!("/settings/{}", id.trim_start_matches("settings-"))
         }
@@ -242,6 +243,12 @@ fn build_deferred_scripts_for_domain(domain: &str) -> String {
         let sh_v = crate::assets::asset_version_token("fdai-subscription-shield-inline.js");
         out.push_str(&format!(
             "<script defer src=\"/assets/fdai-subscription-shield-inline.js?v={sh_v}\"></script>\n"
+        ));
+    }
+    if matches!(domain, "labs" | "components") {
+        let tm_v = crate::assets::asset_version_token("fdai-threat-map-webgl.js");
+        out.push_str(&format!(
+            "<script defer src=\"/assets/fdai-threat-map-webgl.js?v={tm_v}\"></script>\n"
         ));
     }
     out

@@ -966,10 +966,14 @@
       }
     }
 
+    function isZeroPlaceholderPrincipal(id) {
+      return /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(String(id || "").trim());
+    }
+
     function shortPrincipal(id) {
       const raw = String(id || "").trim();
       if (!raw) return "";
-      if (/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(raw)) return "기본 주 담당자";
+      if (isZeroPlaceholderPrincipal(raw)) return "미지정 (기본 플레이스홀더)";
       if (raw.length > 24) return `${raw.slice(0, 8)}…${raw.slice(-4)}`;
       return raw;
     }
@@ -1322,7 +1326,8 @@
         applyNotMeasuredPanel("agents", "empty_summary");
         return;
       }
-      const nextSig = `${data.audit_total || 0}|${data.latest_audit_at || ""}|${JSON.stringify(data.status_counts || {})}|${Array.isArray(data.agents) ? data.agents.map((a) => `${a.name}:${a.status}:${a.event_count_7d || 0}:${a.last_seen_at || ""}`).join(",") : ""}`;
+      const pActObj = data.pantheon_activity && typeof data.pantheon_activity === "object" ? data.pantheon_activity : {};
+      const nextSig = `${data.audit_total || 0}|${data.audit_7d_total || 0}|${data.latest_audit_at || ""}|${JSON.stringify(data.status_counts || {})}|${Object.keys(pActObj).sort().map((k) => { const r = pActObj[k] || {}; return `${k}:${r.status || ""}:${r.event_count || 0}:${r.event_count_7d || 0}:${r.last_seen_at || ""}`; }).join(",")}`;
       if (fromPulse && panelLastDataSig.get("agents") === nextSig) {
         return;
       }
@@ -1345,8 +1350,8 @@
           a.recent24h = false;
           a.liveModes = [];
           a.liveRecentActions = [];
-          a.since = "—";
-          a.incident = "—";
+          a.since = "-";
+          a.incident = "-";
           a.work = "수집된 실측 활동 데이터가 없습니다 (미측정)";
           return;
         }
@@ -1534,23 +1539,27 @@
         const bkp = stewards.find((s) => s.duty === "backup") || stewards[1];
         a.stewardMeasured = true;
         a.isAutonomousOnly = Boolean(entry.autonomous);
+        const primIsPlaceholder = Boolean(prim && isZeroPlaceholderPrincipal(prim.id));
+        const bkpIsPlaceholder = Boolean(bkp && isZeroPlaceholderPrincipal(bkp.id));
+        a.isPlaceholderSteward = primIsPlaceholder;
         if (entry.autonomous && !prim) {
           a.primary = "자율 운영 예외 (HIL 필수)";
           a.backup = "";
         } else {
           a.primary = prim ? shortPrincipal(prim.id) : "미지정";
-          a.backup = bkp ? shortPrincipal(bkp.id) : "";
+          a.backup = bkp && !bkpIsPlaceholder ? shortPrincipal(bkp.id) : "";
         }
         a.sla = `${hopMin}분 내 2차 호출`;
         const agFindings = findingByAgent.get(entry.name) || [];
-        a.proposal = agFindings.some((f) => f.code === "backup_missing" || f.severity === "warning" || f.severity === "warn" || f.severity === "error");
+        a.proposal = primIsPlaceholder || agFindings.some((f) => f.code === "backup_missing" || f.severity === "warning" || f.severity === "warn" || f.severity === "error");
       });
       AGENTS.forEach((a) => {
         if (!seenAgents.has(a.name)) {
           a.stewardMeasured = false;
+          a.isPlaceholderSteward = false;
           a.primary = "미측정";
           a.backup = "";
-          a.sla = "—";
+          a.sla = "-";
           a.proposal = false;
         }
       });

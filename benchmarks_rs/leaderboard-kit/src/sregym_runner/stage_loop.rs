@@ -733,6 +733,21 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                         continue;
                                     }
                                 }
+                                if stage == "mitigation" {
+                                    let ev_snap = evidence.join("\n");
+                                    if let Some(block_msg) =
+                                        crate::sregym_t0_planner::should_block_stateful_db_destructive_restart(
+                                            cmd_args,
+                                            &ev_snap,
+                                        )
+                                    {
+                                        batch_out.push_str(&format!(
+                                            "--- kubectl {} BLOCKED ({block_msg}) ---\n",
+                                            cmd_args.join(" ")
+                                        ));
+                                        continue;
+                                    }
+                                }
                                 let bverb = extract_kubectl_verb(cmd_args).unwrap_or_default();
                                 if matches!(
                                     bverb.as_str(),
@@ -872,6 +887,28 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                     history.push(serde_json::json!({
                                         "role": "user",
                                         "content": format!("Command BLOCKED: {block_msg}\nIf cluster anomalies are 0 and pods are Ready, return action=\"submit\" immediately!")
+                                    }));
+                                    continue;
+                                }
+                            }
+                            if stage == "mitigation" {
+                                let ev_snap = evidence.join("\n");
+                                if let Some(block_msg) =
+                                    crate::sregym_t0_planner::should_block_stateful_db_destructive_restart(
+                                        &decision.kubectl_args,
+                                        &ev_snap,
+                                    )
+                                {
+                                    evidence.push(format!(
+                                        "[step {step} DATA_PRESERVATION_GUARD BLOCKED]\n{block_msg}"
+                                    ));
+                                    history.push(serde_json::json!({
+                                        "role": "assistant",
+                                        "content": answer_raw
+                                    }));
+                                    history.push(serde_json::json!({
+                                        "role": "user",
+                                        "content": format!("Command BLOCKED: {block_msg}")
                                     }));
                                     continue;
                                 }

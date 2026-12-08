@@ -1068,7 +1068,22 @@
     "배포 · 초기 설정": "Deployment · Onboarding",
     "배포 관리 · 초기 설정": "Deployment Management · Onboarding",
     "배포 관리": "Deployment Management",
+    "관제 범위": "Monitoring Scope",
+    "기본 환경": "Core Environment",
+    "AI 운영": "AI Operations",
+    "접근 및 연동": "Access & Integrations",
+    "진단 및 메모": "Diagnostics & Notes",
+    "관제 범위 설정 →": "Monitoring Scope Settings →",
+    "배포 · 초기 설정 보기 →": "View Deployment & Onboarding →",
+    "FDAI가 관측할 구독·리소스 그룹 범위 설정과 초기 설정 준비 상태 점검":
+      "Configure subscriptions and resource groups observed by FDAI and inspect onboarding readiness",
+    "FDAI가 관측할 구독과 리소스 그룹을 지정하고 초기 설정 준비 상태를 점검합니다.":
+      "Choose subscriptions and resource groups observed by FDAI and inspect onboarding readiness.",
     "초기 설정 체크리스트": "Onboarding Checklist",
+    "3대 배포 경로(Hub · 소스 빌드 · 오프라인), 7단계 배포 재생 현황 및 비공개 클러스터 연결 진단":
+      "Three deployment paths (Hub, source build, offline), 7-stage replay progress, and private cluster diagnostics",
+    "Hub 서명 이미지 · 소스 빌드(--source) · 서명 오프라인 패키지 배포 재생 근거와 비공개 클러스터 연결 상태를 확인합니다.":
+      "Inspect replay evidence for Hub signed images, source builds (--source), signed offline bundles, and private cluster status.",
     "3대 배포 경로(Hub · 소스 빌드 · 오프라인), 7단계 배포 재생 현황, 비공개 클러스터 연결 및 초기 설정 체크리스트":
       "Three deployment paths (Hub, source build, offline), 7-stage replay progress, private cluster setup, and onboarding checklist",
     "Hub 서명 이미지 · 소스 빌드(--source) · 서명 오프라인 패키지 배포 재생 근거와 초기 설정 준비 상태를 확인합니다.":
@@ -1101,6 +1116,17 @@
       "Choose an observation channel for private clusters and submit an administrator approval request.",
     "새로고침": "Refresh",
     "배포 요약 · 최근 완료 프로브": "Deployment Summary · Recent Completed Probes",
+    // Static attributes and link text of settings-provision.html that had no catalog entry.
+    "배포 요약 및 최근 완료 프로브": "Deployment summary and recent completed probes",
+    "배포 · 초기 설정 하위 보기": "Deployment and onboarding sub-views",
+    "실행 ID 복사": "Copy run ID",
+    "실행 환경 · 수집기 보기": "View Environment & Collectors",
+    "공개키 서명 + 다이제스트 고정": "Public-key signature + pinned digest",
+    "실패 시 임의 소스 빌드 우회 금지": "No silent source-build fallback on failure",
+    "Hub 독립 1줄 배포": "Hub-independent one-line deployment",
+    "기본 30일 Trial · 키 선택 시 전체 권한": "30-day Trial by default · full entitlement when the key selects it",
+    "폐쇄망 서명 번들": "Signed air-gap bundle",
+    "반입 체크섬 검증 후 배포": "Deploy after import checksum verification",
     "초기 설정 단계별 체크리스트": "Onboarding Step-by-Step Checklist",
     "각 항목의 준비 완료 여부를 점검할 수 있습니다. 미구성 항목은 해당 설정 화면으로 바로 이동합니다.":
       "Inspect readiness for each item. Unconfigured items link directly to the corresponding settings screen.",
@@ -1132,6 +1158,8 @@
     "전송 지연 원인 AI 질의 →": "Ask AI About Delivery Latency →",
     "운영 설정 · 9개 카테고리 · Esc 키로 이전 화면 복귀":
       "Operations Settings · 9 categories · Press Esc to return",
+    "운영 설정 · 10개 카테고리 · Esc 키로 이전 화면 복귀":
+      "Operations Settings · 10 categories · Press Esc to return",
     "배포 · 초기 설정 체크리스트 →": "Deployment · Onboarding Checklist →",
     "사용자 · 권한 설정 →": "Users & Permissions Settings →",
 

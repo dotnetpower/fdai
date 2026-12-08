@@ -1,0 +1,232 @@
+          <section class="panel-view" data-panel-id="threat-map" data-hub-root="labs" data-panel-title="실시간 해킹 탐지" data-panel-summary="실제 관측된 Azure 보안 노출·침투 탐지 및 시뮬레이션 예시 (WebGL2 · 실험실)" hidden>
+            <div class="tm-panel-grid" id="opsThreatMapRoot">
+              <div class="tm-control-bar" aria-label="실시간 해킹 탐지 상태 및 제어">
+                <div class="tm-control-left">
+                  <span class="cs-badge tone-live" data-tm-mode-badge><span class="cs-dot"></span>실측 보안 탐지 (Live)</span>
+                  <span class="ops-mono" data-tm-fps>WebGL2 · 60 FPS</span>
+                  <span class="ops-muted" data-tm-mode-hint>실제 탐지된 보안 위협·노출만 표시합니다. 시뮬레이션 예시로 공격 궤적을 체험할 수 있습니다.</span>
+                </div>
+                <div class="toolbar-inline">
+                  <button type="button" class="cs-btn cs-btn-sm tm-btn-sim" data-tm-sim-toggle aria-pressed="false" data-no-float-open="true" data-action-surface="none">시뮬레이션 예시 보기</button>
+                  <button type="button" class="cs-btn cs-btn-sm tm-btn-burst" data-tm-burst aria-pressed="false" hidden data-no-float-open="true" data-action-surface="none">집중 공격</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-tm-pause aria-pressed="false" hidden data-no-float-open="true" data-action-surface="none">일시정지</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-tm-refresh data-no-float-open="true" data-action-surface="none">새로고침</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-tm-export data-no-float-open="true" data-action-surface="download">스냅샷 (.json)</button>
+                </div>
+              </div>
+
+              <!-- 4-Column Interactive Hairline KPI Strip -->
+              <div class="kpi-grid tm-kpi-grid" aria-label="실시간 해킹 탐지 핵심 지표">
+                <button type="button" class="kpi-card" data-tm-kpi-btn="total" data-no-float-open="true" aria-label="실시간 보안 탐지 상세 사이드바 열기">
+                  <div class="kpi-head">
+                    <span class="kpi-label">실시간 보안 탐지</span>
+                    <svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg>
+                  </div>
+                  <div class="kpi-main">
+                    <span class="kpi-val" data-tm-kpi-total>조회 중</span>
+                    <span class="cs-status-inline tone-sec"><span class="cs-dot"></span><span data-tm-kpi-rate>수집 대기</span></span>
+                  </div>
+                  <div class="kpi-foot"><span data-tm-active-pill>보안 노출 조회 중</span><span>클릭하여 상세 보기</span></div>
+                </button>
+                <button type="button" class="kpi-card" data-tm-kpi-btn="blocked" data-no-float-open="true" aria-label="T0 규칙 평가 및 차단 상세 사이드바 열기">
+                  <div class="kpi-head">
+                    <span class="kpi-label" data-tm-kpi-t0-title>T0 규칙 평가 · 보안 가드</span>
+                    <svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg>
+                  </div>
+                  <div class="kpi-main">
+                    <span class="kpi-val" data-tm-kpi-blocked>조회 중</span>
+                    <span class="cs-status-inline tone-live"><span class="cs-dot"></span><span data-tm-kpi-t0-badge>Shadow 평가</span></span>
+                  </div>
+                  <div class="kpi-foot"><span data-tm-kpi-t0-foot>실측 연결 대기</span><span>T0 규칙 · Heimdall</span></div>
+                </button>
+                <button type="button" class="kpi-card" data-tm-kpi-btn="highrisk" data-no-float-open="true" aria-label="고위험 침투 및 격리 검토 상세 사이드바 열기">
+                  <div class="kpi-head">
+                    <span class="kpi-label">고위험 침투 · 격리 검토</span>
+                    <svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg>
+                  </div>
+                  <div class="kpi-main">
+                    <span class="kpi-val" data-tm-kpi-highrisk>조회 중</span>
+                    <span class="cs-status-inline tone-sre"><span class="cs-dot"></span>T1 격리 초안</span>
+                  </div>
+                  <div class="kpi-foot"><span data-tm-kpi-hr-foot>치명·높음 보안 탐지</span><span>Vidar 분석</span></div>
+                </button>
+                <button type="button" class="kpi-card" data-tm-kpi-btn="approval" data-no-float-open="true" aria-label="담당자 승인 대기 상세 사이드바 열기">
+                  <div class="kpi-head">
+                    <span class="kpi-label">담당자 승인 대기 (A3)</span>
+                    <svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg>
+                  </div>
+                  <div class="kpi-main">
+                    <span class="kpi-val" data-tm-kpi-approval>조회 중</span>
+                    <span class="cs-status-inline tone-human"><span class="cs-dot"></span>사람 확인 필요</span>
+                  </div>
+                  <div class="kpi-foot"><span>격리 · 차단 승인 요청</span><span>Forseti 검토</span></div>
+                </button>
+              </div>
+
+              <!-- Air-Gapped 6-Surface Telemetry Coverage Strip (Zero External Dependencies) -->
+              <div class="tm-cov-bar" data-tm-coverage-strip aria-label="폐쇄망 6대 보안 탐지 채널 커버리지">
+                <div class="tm-cov-head">
+                  <span class="tm-cov-title">폐쇄망 탐지 커버리지 (외부 의존성 0)</span>
+                  <span class="ops-mono tm-cov-meta" data-tm-cov-summary>오프라인 GeoIP · 내장 탐지기 준비 중</span>
+                </div>
+                <div class="tm-cov-pills" data-tm-cov-pills></div>
+              </div>
+
+              <!-- 2-Column Bento: WebGL2 Threat Map + Right Operational Stream/Rankings -->
+              <div class="tm-bento">
+                <section class="surface-card tm-map-card" aria-label="글로벌 실시간 해킹 탐지 WebGL2 지도">
+                  <div class="card-head">
+                    <div>
+                      <div class="title-with-badge">
+                        <h3 class="card-title">글로벌 실시간 해킹 탐지 맵</h3>
+                        <span class="cs-badge tone-live" data-tm-map-badge><span class="cs-dot"></span>LIVE 실측</span>
+                        <span class="ops-mono" data-tm-clock style="color:var(--cs-text-soft)">00:00:00 UTC</span>
+                      </div>
+                      <p class="card-desc" data-tm-map-desc>Azure · AWS · GCP · OCI · 사내 IDC 등 모든 CSP 리전과 전 세계 국가(중국·러시아 포함) 공격 발원지를 WebGL2 지도로 추적합니다.</p>
+                    </div>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn cs-btn-sm" data-tm-geo-ref aria-pressed="false" data-no-float-open="true" data-action-surface="none">주요 국가 표시</button>
+                      <div class="seg-group" role="tablist" aria-label="지도 투영 모드">
+                        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-tm-proj="flat" data-no-float-open="true">2D 평면 지도</button>
+                        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-tm-proj="globe" data-no-float-open="true">3D 지구본</button>
+                      </div>
+                      <button type="button" class="cs-btn cs-btn-sm" data-tm-rotate aria-pressed="true" hidden data-no-float-open="true">자동 회전</button>
+                    </div>
+                  </div>
+
+                  <div class="legend-strip" role="group" aria-label="공격 유형 필터">
+                    <button type="button" class="legend-chip" aria-pressed="true" data-tm-cat="exploit" data-no-float-open="true"><span class="cs-dot" style="background:var(--sig-sec)"></span>익스플로잇 · 침투 <span class="tm-cat-count" data-tm-cat-count="exploit">0</span></button>
+                    <button type="button" class="legend-chip" aria-pressed="true" data-tm-cat="malware" data-no-float-open="true"><span class="cs-dot" style="background:var(--sig-sre)"></span>악성코드 · 봇넷 <span class="tm-cat-count" data-tm-cat-count="malware">0</span></button>
+                    <button type="button" class="legend-chip" aria-pressed="true" data-tm-cat="phishing" data-no-float-open="true"><span class="cs-dot" style="background:var(--sig-human)"></span>피싱 · 계정 탈취 <span class="tm-cat-count" data-tm-cat-count="phishing">0</span></button>
+                    <button type="button" class="legend-chip" aria-pressed="true" data-tm-cat="ddos" data-no-float-open="true"><span class="cs-dot" style="background:var(--sig-live)"></span>DDoS · 자동 차단 <span class="tm-cat-count" data-tm-cat-count="ddos">0</span></button>
+                    <span class="legend-summary" data-tm-filter-summary>표시 중: 4종 · 관제 허브 0개</span>
+                  </div>
+
+                  <div class="tm-stage" data-tm-stage role="region" aria-label="실시간 해킹 탐지 WebGL2 캔버스">
+                    <canvas class="tm-canvas" id="opsThreatMapWebglCanvas" data-tm-webgl tabindex="0" role="img" aria-label="글로벌 실시간 공격 궤적 WebGL2 지도"></canvas>
+                    <canvas class="tm-hud-canvas" id="opsThreatMapHudCanvas" data-tm-hud aria-hidden="true"></canvas>
+
+                    <div class="tm-hud-tl">
+                      <span class="tm-hud-pill"><span class="cs-dot" style="background:var(--sig-live)"></span><span data-tm-engine-badge>WebGL2 가속</span></span>
+                      <span class="tm-hud-pill" data-tm-proj-badge>2D Flat · 1.0x</span>
+                    </div>
+
+                    <div class="tm-hud-tr">
+                      <span class="tm-hud-pill" data-tm-active-pill>활성 궤적 0</span>
+                    </div>
+
+                    <div class="tm-live-overlay" data-tm-live-overlay hidden role="status" aria-live="polite">
+                      <div class="tm-live-overlay-title">
+                        <span data-tm-overlay-title>실측 위협 스트림 대기 중 (미측정)</span>
+                        <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>조회 전용</span>
+                      </div>
+                      <p class="tm-live-overlay-desc" data-tm-overlay-desc>구독 보안 경보 API 연결 시 실제 공격 경로가 자동 표시됩니다. Live 모드에서는 합성 데이터를 섞지 않습니다.</p>
+                      <div class="toolbar-inline">
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-tm-overlay-sim data-no-float-open="true" data-action-surface="none">시뮬레이션 미리보기 켜기</button>
+                      </div>
+                    </div>
+
+                    <div class="tm-hud-bl">
+                      <span>드래그 이동/회전 · Ctrl+스크롤 확대 · 궤적·허브 클릭 시 상세 근거 열기</span>
+                    </div>
+
+                    <div class="tm-hud-br" aria-label="지도 확대 및 초기화 제어">
+                      <button type="button" class="tm-hud-btn" data-tm-zoom-out aria-label="지도 축소" data-no-float-open="true">−</button>
+                      <button type="button" class="tm-hud-btn" data-tm-zoom-reset aria-label="지도 화면 맞춤" data-no-float-open="true">맞춤</button>
+                      <button type="button" class="tm-hud-btn" data-tm-zoom-in aria-label="지도 확대" data-no-float-open="true">+</button>
+                    </div>
+
+                    <div class="tm-tooltip" data-tm-tooltip hidden role="tooltip"></div>
+                  </div>
+
+                  <div class="tm-hubs-section" aria-label="관제 대상 멀티 CSP 및 리전 허브">
+                    <div class="tm-hubs-head">
+                      <span class="tm-hubs-title">관제 대상 멀티 CSP · 리전 허브</span>
+                      <span class="ops-mono tm-hubs-count" data-tm-hubs-count>조회 중...</span>
+                    </div>
+                    <div class="tm-hubs-grid" data-tm-hubs-footer></div>
+                  </div>
+                </section>
+
+                <div class="tm-right-col">
+                  <section class="surface-card" aria-label="실시간 공격 탐지 스트림">
+                    <div class="card-head">
+                      <div>
+                        <div class="title-with-badge">
+                          <h3 class="card-title">실시간 공격 탐지 스트림</h3>
+                          <span class="cs-status-inline tone-sec"><span class="cs-dot"></span><span data-tm-feed-count>최근 0건</span></span>
+                        </div>
+                        <p class="card-desc">행 클릭 시 지도에서 위치를 포커스하고 상세 근거를 엽니다.</p>
+                      </div>
+                    </div>
+                    <div class="tm-feed-wrap">
+                      <table class="cs-table" aria-label="실시간 해킹 탐지 스트림 테이블">
+                        <thead>
+                          <tr>
+                            <th>시각</th>
+                            <th>공격 유형 · 대상</th>
+                            <th>대응</th>
+                          </tr>
+                        </thead>
+                        <tbody data-tm-feed-body></tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section class="surface-card" aria-label="상위 표적 및 공격원 분포">
+                    <div class="card-head">
+                      <div><h3 class="card-title">상위 표적 · 탐지 출처 분포</h3></div>
+                      <div class="seg-group" role="tablist" aria-label="집계 기준 선택">
+                        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-tm-rank-tab="targets" data-no-float-open="true">표적 리전</button>
+                        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-tm-rank-tab="vectors" data-no-float-open="true">탐지 규칙</button>
+                        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-tm-rank-tab="origins" data-no-float-open="true">출처·공격원</button>
+                      </div>
+                    </div>
+                    <div class="tm-rank-list" data-tm-rank-list aria-live="polite"></div>
+                  </section>
+
+                  <section class="surface-card" aria-label="자동 방어 및 담당자 승인 단계">
+                    <div class="card-head">
+                      <div>
+                        <h3 class="card-title">자동 방어 · 담당자 승인 단계</h3>
+                        <p class="card-desc">각 단계를 클릭하면 사이드바에서 상세 내역을 확인할 수 있습니다.</p>
+                      </div>
+                    </div>
+                    <div class="tm-tier-bar" aria-label="단계별 비율">
+                      <div data-tm-tier-b0 style="width:0%;background:var(--sig-live)"></div>
+                      <div data-tm-tier-b1 style="width:0%;background:var(--sig-sre)"></div>
+                      <div data-tm-tier-b2 style="width:0%;background:var(--sig-human)"></div>
+                    </div>
+                    <div class="tm-tier-legend">
+                      <button type="button" class="tm-tier-stat" data-tm-kpi-btn="blocked" data-no-float-open="true"><div class="tm-tier-k"><span class="cs-dot" style="background:var(--sig-live)"></span>T0 자동 차단</div><div class="tm-tier-v" data-tm-tier-p0>-</div></button>
+                      <button type="button" class="tm-tier-stat" data-tm-kpi-btn="highrisk" data-no-float-open="true"><div class="tm-tier-k"><span class="cs-dot" style="background:var(--sig-sre)"></span>T1 격리 초안</div><div class="tm-tier-v" data-tm-tier-p1>-</div></button>
+                      <button type="button" class="tm-tier-stat" data-tm-kpi-btn="approval" data-no-float-open="true"><div class="tm-tier-k"><span class="cs-dot" style="background:var(--sig-human)"></span>T2 승인 대기</div><div class="tm-tier-v" data-tm-tier-p2>-</div></button>
+                    </div>
+                  </section>
+                </div>
+              </div>
+
+              <details class="cs-disclosure">
+                <summary>
+                  <span>최근 차단 · 격리 운영 이력 (조회 전용)</span>
+                  <span class="cs-status-inline tone-live"><span class="cs-dot"></span><span data-tm-audit-count>0건 기록됨</span></span>
+                </summary>
+                <div class="disc-body">
+                  <table class="cs-table" aria-label="최근 차단 및 격리 운영 이력">
+                    <thead>
+                      <tr>
+                        <th>시각 (UTC)</th>
+                        <th>유형</th>
+                        <th>공격 기법 (MITRE)</th>
+                        <th>출발지</th>
+                        <th>대상 Azure 리소스</th>
+                        <th>담당 에이전트</th>
+                        <th>상태</th>
+                      </tr>
+                    </thead>
+                    <tbody data-tm-audit-body></tbody>
+                  </table>
+                </div>
+              </details>
+            </div>
+          </section>

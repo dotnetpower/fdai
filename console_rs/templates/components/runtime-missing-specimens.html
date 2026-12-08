@@ -137,7 +137,7 @@
     <div class="cat-api-grid">
       <div class="cat-api-chip"><code>window.fdaiTip</code><span>초고속 통합 툴팁 · GLOSSARY 자동 사전</span></div>
       <div class="cat-api-chip"><code>window.fdaiV4Table</code><span>정렬 · 검색 · 페이지네이션 공용 테이블 엔진</span></div>
-      <div class="cat-api-chip"><code>window.fdaiCodeHighlight</code><span>DOM-Only 구문 하이라이트 (Bicep/Rego/JSON/CLI)</span></div>
+      <div class="cat-api-chip"><code>window.FdaiCodeBlock / fdaiCodeHighlight</code><span>DOM-Only 구문 하이라이트(Rego/JSON/YAML/HCL/KQL/Bash/Diff/Email) · 줄번호 · 줄바꿈 · Rich Markdown(.cs-md-doc)</span></div>
       <div class="cat-api-chip"><code>window.fdaiOpenFloatingDrawer</code><span>우측 플로팅 · 핀 고정 상세 드로어</span></div>
       <div class="cat-api-chip"><code>window.fdaiOpenInlineInspector</code><span>그래프 · 워크벤치 인라인 인스펙터</span></div>
       <div class="cat-api-chip"><code>window.fdaiOpenSettingsOverlay</code><span>Ctrl+, 전역 5-그룹 설정 모달</span></div>
@@ -164,7 +164,7 @@
       <h4>7. 공식 Azure 아이콘 리소스 자동완성 (.cs-ac-menu) &amp; 우측 사이드바 3단 표준 레이아웃</h4>
       <span class="cat-runtime-src">assets/js/shell/10-tail.js · assets/css/fdai-console-shared.css</span>
     </div>
-    <p class="cat-webgl-sub">좌측 후보 목록을 덮어쓰지 않는 플로팅 자동완성 팝오버(20x20 공식 Azure 아이콘 · 매칭 하이라이트 · 리소스 그룹 2줄 구분 · 키보드 탐색 · 고속툴팁 연동)와 하단 스티키 푸터(.cs-float-foot)를 갖춘 우측 인스펙터 표준 컴포넌트입니다.</p>
+    <p class="cat-webgl-sub">단일 공통 모듈(<code>window.FdaiResourceAutocomplete</code> · <code>data-resource-autocomplete="1"</code> · <code>data-ac-value="name|rg|id|rg-csv"</code> · <code>.cs-ac-input-shell</code> · 모달 Top-Layer 대응) 기반 0ms 동기 플로팅 자동완성 팝오버(20x20 공식 Azure 아이콘 · 매칭 하이라이트 · 리소스 그룹 2줄 구분 · 키보드/IME 탐색 · 고속툴팁 연동)와 하단 스티키 푸터(.cs-float-foot)를 갖춘 우측 인스펙터 표준 컴포넌트입니다.</p>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;">
       <div class="cs-ac-menu" style="position:static;display:block;max-width:none;box-shadow:none;">
         <div class="cs-ac-head"><span>자동완성 검색 결과 (예시 2건)</span><span>↑↓ 이동 · Enter 선택</span></div>

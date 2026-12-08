@@ -835,8 +835,11 @@
       const yamlText = workflowModelToYaml(wfStudioState);
       const yamlEl = document.getElementById("wfYamlPreview");
       if (yamlEl) {
-        yamlEl.textContent = yamlText;
-        if (!yamlEl.hidden && typeof enhanceGovernanceCode === "function") enhanceGovernanceCode(yamlEl);
+        if (typeof renderGovCodeHost === "function") {
+          renderGovCodeHost(yamlEl, yamlText, "yaml", wfStudioT("워크플로 YAML 정의", "Workflow YAML Definition"), "360px");
+        } else {
+          yamlEl.textContent = yamlText;
+        }
       }
 
       const panel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
@@ -1108,8 +1111,11 @@
       const yamlEl = document.getElementById("wfYamlPreview");
       if (yamlEl) {
         yamlEl.hidden = false;
-        yamlEl.textContent = txt;
-        if (typeof enhanceGovernanceCode === "function") enhanceGovernanceCode(yamlEl);
+        if (typeof renderGovCodeHost === "function") {
+          renderGovCodeHost(yamlEl, txt, "yaml", wfStudioT("워크플로 YAML 정의", "Workflow YAML Definition"), "360px");
+        } else {
+          yamlEl.textContent = txt;
+        }
       }
       try {
         const ta = document.createElement("textarea");

@@ -771,10 +771,12 @@ used_memory:990000
     #[test]
     fn crashing_pod_upstream_db_parser_attributes_fault_to_backing_db() {
         let logs = "2026-12-08 ERROR failed to query mongodb-rate-db: not authorized on rate-db to execute command";
-        let res = parse_crashing_pod_upstream_db_error("rate-65d6967c95-hsz2x", logs)
-            .expect("should detect upstream mongodb auth error");
-        assert!(res.contains("UPSTREAM_DB_AUTH_OR_SCHEMA_FAULT"), "{res}");
-        assert!(res.contains("mongodb_auth_revoked"), "{res}");
-        assert!(res.contains("DOWNSTREAM VICTIM"), "{res}");
+        let res = parse_crashing_pod_upstream_db_error("rate-65d6967c95-hsz2x", logs);
+        assert!(res.is_some(), "should detect upstream mongodb auth error");
+        if let Some(res) = res {
+            assert!(res.contains("UPSTREAM_DB_AUTH_OR_SCHEMA_FAULT"), "{res}");
+            assert!(res.contains("mongodb_auth_revoked"), "{res}");
+            assert!(res.contains("DOWNSTREAM VICTIM"), "{res}");
+        }
     }
 }

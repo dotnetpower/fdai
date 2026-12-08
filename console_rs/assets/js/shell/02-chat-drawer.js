@@ -1398,11 +1398,11 @@
   }
   const FULLWIDE_PANELS = new Set([
     "resources", "trace", "rca",
-    "code-security", "vulnerability-risk", "configuration-baselines",
-    "skills", "capabilities", "documents", "provision", "settings-provision"
+    "code-security", "vulnerability-risk", "configuration-baselines", "threat-map",
+    "skills", "capabilities", "documents", "provision", "settings-provision", "settings-scope"
   ]);
   const READABLE_PANELS = new Set([
-    "settings-general", "settings-environment", "settings-provision", "settings-models", "settings-runtime",
+    "settings-general", "settings-environment", "settings-provision", "settings-scope", "settings-models", "settings-runtime",
     "settings-iam", "settings-integrations", "settings-diagnostics", "settings-memory",
     "onboarding"
   ]);

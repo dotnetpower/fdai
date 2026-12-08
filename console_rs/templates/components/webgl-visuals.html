@@ -202,4 +202,48 @@
       </div>
     </article>
   </div>
+
+  <!-- 6. WebGL2 Global Real-Time Threat Detection Map (2D Flat <-> 3D Globe Morph) -->
+  <article class="cat-webgl-card" id="catThreatMapCard">
+    <div class="cat-webgl-head">
+      <div class="cat-webgl-title-col">
+        <h4 class="cat-webgl-title">6. WebGL2 글로벌 실시간 해킹 탐지 맵 (2D 평면 ↔ 3D 지구본 · 공격 궤적)</h4>
+        <p class="cat-webgl-sub">실제 <code class="inline-code">/labs/threat-map</code>의 <code class="inline-code">#opsThreatMapWebglCanvas</code>와 동일한 순수 WebGL2(+ 2D 자동 폴백) 글로벌 위협 탐지 궤적 컴포넌트입니다. Live 모드에서는 실측 경보만 표시하고 Sample 모드에서만 시뮬레이션을 재생합니다.</p>
+      </div>
+      <div class="cat-webgl-controls">
+        <div class="seg-group" role="tablist" aria-label="위협 맵 투영 모드">
+          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-tm-proj="flat">2D 평면</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-tm-proj="globe">3D 지구본</button>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm tm-btn-burst" data-tm-burst aria-pressed="false">집중 공격</button>
+        <span class="cat-runtime-src">labs/panels/threat-map.html · fdai-threat-map-webgl.js</span>
+      </div>
+    </div>
+    <div class="cat-series-strip" role="group" aria-label="공격 유형 필터">
+      <button type="button" class="cat-series-chip" data-tm-cat="exploit" aria-pressed="true"><span style="color:var(--sig-sec)">●</span>익스플로잇 · 침투</button>
+      <button type="button" class="cat-series-chip" data-tm-cat="malware" aria-pressed="true"><span style="color:var(--sig-sre)">●</span>악성코드 · 봇넷</button>
+      <button type="button" class="cat-series-chip" data-tm-cat="phishing" aria-pressed="true"><span style="color:var(--sig-human)">●</span>피싱 · 계정 탈취</button>
+      <button type="button" class="cat-series-chip" data-tm-cat="ddos" aria-pressed="true"><span style="color:var(--sig-live)">●</span>DDoS · 자동 차단</button>
+      <span class="cat-hud-pill" data-tm-active-pill>활성 궤적 0</span>
+    </div>
+    <div class="tm-stage is-specimen" data-tm-stage role="region" aria-label="WebGL2 실시간 해킹 탐지 스페시멘 캔버스">
+      <canvas class="tm-canvas" id="catThreatMapWebglCanvas" data-tm-webgl tabindex="0" role="img" aria-label="WebGL2 글로벌 실시간 해킹 탐지 맵 스페시멘"></canvas>
+      <canvas class="tm-hud-canvas" data-tm-hud aria-hidden="true"></canvas>
+      <div class="tm-hud-tl">
+        <span class="tm-hud-pill"><span class="cs-dot" style="background:var(--sig-live)"></span><span data-tm-engine-badge>WebGL2 가속</span></span>
+        <span class="tm-hud-pill" data-tm-proj-badge>2D Flat · 1.0x</span>
+      </div>
+      <div class="tm-hud-bl"><span>드래그 이동/회전 · Ctrl+스크롤 확대 · 궤적·허브 클릭으로 리드아웃 확인</span></div>
+      <div class="tm-hud-br">
+        <button type="button" class="tm-hud-btn" data-tm-zoom-out aria-label="축소">−</button>
+        <button type="button" class="tm-hud-btn" data-tm-zoom-reset aria-label="맞춤">맞춤</button>
+        <button type="button" class="tm-hud-btn" data-tm-zoom-in aria-label="확대">+</button>
+      </div>
+      <div class="tm-tooltip" data-tm-tooltip hidden role="tooltip"></div>
+    </div>
+    <div class="cat-webgl-readout" data-tm-readout role="status" aria-live="polite">
+      <span>컴포넌트 스페시멘: <strong>시뮬레이션 표본 (RFC 5737)</strong> · 6개 Azure 허브 · 라이트/다크 자동 팔레트</span>
+      <span>궤적 또는 Azure 허브를 클릭하면 상세 리드아웃이 표시됩니다</span>
+    </div>
+  </article>
 </div>

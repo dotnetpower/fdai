@@ -411,7 +411,7 @@
                       ["관측 / 억제 현황", r.count],
                       ["권장 조정", r.rec],
                     ],
-                    `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 '알림 개선 초안 만들기' 폼에 반영해 모의 실행 (Shadow) 초안을 검토할 수 있습니다.`,
+                    `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 '알림 개선 초안 만들기' 폼에 반영해 감시 전용 (Shadow) 초안을 검토할 수 있습니다.`,
                     {
                       itemId: r.rule,
                       badgeText: "알림 품질",
@@ -419,7 +419,7 @@
                       techFacts,
                       footerLinks: [
                         { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", r.rule) },
-                        { label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", r.rule) },
+                        { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(r.rule) },
                       ],
                     }
                   );
@@ -495,10 +495,13 @@
         const m = {
           ready: "정상",
           fresh: "최신",
+          live: "실시간",
           stale: "지연",
+          expired: "만료",
           healthy: "정상",
           complete: "완료",
           partial: "부분 관측",
+          partial_session_only: "세션 부분 관측",
           degraded: "지연·성능 저하",
           unreachable: "연결 불가",
           unavailable: "미수집",
@@ -536,32 +539,35 @@
           detail: `${srcKo}의 ${stKo} 실측 커버리지: 완전 ${comp.toLocaleString()} / 총 ${tot.toLocaleString()}건, 최신 기록 ${hTime(g.last_recorded_at)}${limKo ? ` · 관측 한계: ${limKo}` : ""}.`,
         });
       });
-      sources.slice(0, 8).forEach((s) => {
+      sources.forEach((s) => {
         const stLower = String(s.status || "").toLowerCase();
         const covLower = String(s.coverage || "").toLowerCase();
+        const freshState = String(s.freshness_state || s.freshness || "").toLowerCase();
+        const isExpired = freshState === "expired";
+        const isStale = freshState === "stale";
         const ok = isLiveSourceHealthy(s);
-        const stTone = ok ? "live" : (covLower === "unreachable" ? "sec" : "sre");
+        const stTone = ok ? "live" : (covLower === "unreachable" || isExpired ? "sec" : "sre");
         const srcKo = detNameKo(s.source_id || s.domain);
-        const stKo = detStateKo(s.status);
+        const stKo = isExpired ? "만료됨" : (isStale ? "지연" : detStateKo(s.status));
         const covKo = detStateKo(s.coverage);
-        const freshKo = detStateKo(s.freshness);
-        const pctVal = ok ? 100 : (covLower === "partial" ? 50 : null);
+        const freshKo = detStateKo(s.freshness_state || s.freshness);
+        const pctVal = ok ? 100 : (covLower === "partial" || covLower === "partial_session_only" ? 50 : null);
         nextRows.push({
           rawId: s.source_id || s.domain || "",
           rawLimitation: (s.reason_codes || []).join(", "),
           type: `수집 캠페인 · ${srcKo}`,
           icon: iconForResourceType(s.domain),
           pct: pctVal,
-          pctLabel: pctVal != null ? `${pctVal}% (${covKo})` : `미측정 (${covKo})`,
+          pctLabel: pctVal != null ? `${pctVal}% (${covKo})` : `미측정 (${freshKo})`,
           count: covKo,
           cells: [
             [stKo, stTone],
             [covKo, stTone],
-            [freshKo, ok ? "live" : "neutral"],
+            [freshKo, ok ? "live" : (isExpired ? "sec" : "sre")],
             [hActor(s.owner_agent || "Heimdall"), "live"],
             ["관측 전용", "neutral"],
           ],
-          detail: `담당 ${hActor(s.owner_agent || "Heimdall")} · 상태 ${stKo} · 커버리지 ${covKo} · 신선도 ${freshKo} · 사유 ${(s.reason_codes || []).join(", ") || "없음"}.`,
+          detail: `담당 ${hActor(s.owner_agent || "Heimdall")} · 상태 ${stKo} · 커버리지 ${covKo} · 신선도 ${freshKo}${typeof s.age_seconds === "number" && s.age_seconds > 0 ? ` (${Math.round(s.age_seconds / 3600)}시간 경과)` : ""} · 사유 ${(s.reason_codes || []).join(", ") || "없음"}.`,
         });
       });
       replaceArray(DET_ROWS, nextRows);
@@ -897,33 +903,50 @@
 
     function hydrateBgTasksPanel(d) {
       const desc = document.getElementById("bgWorkerSummary");
-      if (desc) desc.textContent = "PostgreSQL 실측 비동기 작업 원장 기준 (워커 수 미측정 · 조회 전용).";
+      if (desc) desc.textContent = "PostgreSQL 실측 비동기 조사 · 인벤토리 수집 진행 원장 기준 (워커 수 미측정 · 조회 전용).";
       const next = [];
       (d?.operator_tasks || []).forEach((t) => {
         const done = t.status === "succeeded" || t.status === "completed";
+        const linkedSeq = Number(t.linked_audit_seq);
         next.push({
           id: t.task_id || "task",
+          taskSource: "operator_task",
           summary: t.request_summary || t.result_summary || hRes(t.task_kind || "운영 조사 작업"),
-          humanSub: `${hRes(t.task_kind || "조회 전용 작업")} · 비동기 조사`,
+          humanSub: `${hRes(t.task_kind || "조회 전용 작업")} · 비동기 심층 조사`,
           agent: t.accountable_agent || "Mimir",
           tone: done ? "live" : "sre",
           status: hMode(t.status || "running"),
           step: hRes(t.task_kind || "조회 전용"),
           time: shortClock(t.updated_at),
+          rawTime: t.updated_at || "",
+          linkedAuditSeq: Number.isFinite(linkedSeq) && linkedSeq > 0 ? linkedSeq : null,
+          evidenceRefs: Array.isArray(t.evidence_refs) ? t.evidence_refs : [],
         });
       });
       (d?.inventory_progress_runs || []).forEach((r) => {
         const done = r.state === "complete" || r.stage === "complete";
         const stageKo = hMode(r.stage || "complete");
+        const stepCount = Number.isFinite(Number(r.steps)) && Number(r.steps) > 0 ? Number(r.steps) : null;
+        const linkedSeq = Number(r.linked_audit_seq);
         next.push({
           id: String(r.run_id || ""),
+          taskSource: "inventory_progress",
           summary: `${hRunName(r.run_id)} (${stageKo})`,
-          humanSub: `인벤토리 자동 수집 · ${r.steps || 1}단계`,
+          humanSub: stepCount != null ? `인벤토리 수집 진행 원장 · ${stepCount}단계` : "인벤토리 수집 진행 원장",
           agent: "Huginn",
           tone: done ? "live" : "sre",
           status: done ? "완료됨" : hMode(r.state || "진행 중"),
-          step: `${r.steps || 1}단계 · ${stageKo}`,
+          step: stepCount != null ? `${stepCount}단계 · ${stageKo}` : stageKo,
           time: shortClock(r.recorded_at),
+          rawTime: r.recorded_at || "",
+          attemptId: String(r.attempt_id || ""),
+          recordDigest: String(r.record_digest || ""),
+          payloadSummary: r.payload_summary && typeof r.payload_summary === "object" ? r.payload_summary : null,
+          events: Array.isArray(r.events) ? r.events : [],
+          latestSnapshot: r.latest_snapshot && typeof r.latest_snapshot === "object" ? r.latest_snapshot : null,
+          snapshotMatchKind: String(r.snapshot_match_kind || "none"),
+          nearbyInventoryAudit: r.nearby_inventory_audit && typeof r.nearby_inventory_audit === "object" ? r.nearby_inventory_audit : null,
+          linkedAuditSeq: Number.isFinite(linkedSeq) && linkedSeq > 0 ? linkedSeq : null,
         });
       });
       replaceArray(BG_TASKS, next);
@@ -940,6 +963,7 @@
         const shortDigest = fullDigest.length > 12 ? `${fullDigest.slice(0, 10)}…` : fullDigest;
         return {
           id: c.anchor_id || "anchor",
+          taskId: c.task_id || "",
           rawDigest: fullDigest,
           task: `${taskKo} · ${sumKo}`,
           humanTask: `${taskKo} · ${sumKo}`,

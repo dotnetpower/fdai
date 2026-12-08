@@ -128,6 +128,10 @@
         : '# disk_access_resource_id            = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Compute/diskAccesses/<name>"',
     ];
     pre.textContent = lines.join("\n");
+    const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+    if (codeApi?.highlightElement) {
+      codeApi.highlightElement(pre, "hcl", { inline: Boolean(pre.closest(".cs-code-block")), title: "vm-forensic-optin.tfvars", preId: "slVmDzTfPreview", copyable: true });
+    }
   }
 
   function applyPolicyToDom(policy, tfvarsPreview, inv) {
@@ -182,6 +186,10 @@
     const pre = document.getElementById("slVmDzTfPreview");
     if (pre && tfvarsPreview) {
       pre.textContent = String(tfvarsPreview);
+      const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (codeApi?.highlightElement) {
+        codeApi.highlightElement(pre, "hcl", { inline: Boolean(pre.closest(".cs-code-block")), title: "vm-forensic-optin.tfvars", preId: "slVmDzTfPreview", copyable: true });
+      }
     } else {
       updateTfPreviewLocal();
     }

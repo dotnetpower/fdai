@@ -1552,7 +1552,7 @@
               const dqEl = document.getElementById("delibSearchInput");
               if (dqEl) dqEl.value = rawDq;
             }
-            if (["policy", "run", "prompts"].includes(rawDtab)) {
+            if (["policy", "run", "prompts", "drafts"].includes(rawDtab)) {
               delibState.pendingDtab = rawDtab;
             } else if (typeof closeDelibDrawer === "function" && delibState.drawerMode) {
               closeDelibDrawer({ skipUrlSync: true });
@@ -1572,7 +1572,7 @@
               const dqEl = document.getElementById("delibSearchInput");
               if (dqEl) dqEl.value = rawDq;
             }
-            if (["policy", "run", "prompts"].includes(rawDtab)) {
+            if (["policy", "run", "prompts", "drafts"].includes(rawDtab)) {
               delibState.pendingDtab = rawDtab;
             }
           }

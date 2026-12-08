@@ -500,6 +500,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "security" | "code-security" => Some("code-security"),
                 "vulnerability-risk" => Some("vulnerability-risk"),
                 "baselines" | "configuration-baselines" => Some("configuration-baselines"),
+                "threat-map" => Some("threat-map"),
                 "hil-queue" => Some("hil-queue"),
                 "alert-quality" => Some("alert-quality"),
                 "detection-readiness" => Some("detection-readiness"),
@@ -511,7 +512,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "background-tasks" => Some("background-tasks"),
                 "scheduled-continuations" => Some("workflow-apps"),
                 "provision" => Some("settings-provision"),
-                "onboarding" => Some("settings-provision"),
+                "onboarding" => Some("settings-scope"),
                 _ => None,
             };
             Some(RouteStencilTarget::ApiEndpoint {
@@ -579,6 +580,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "conversation-assurance" => Some("conversation-assurance"),
                 "context-selection-comparisons" => Some("context-selection-comparisons"),
                 "agent-gateway" => Some("agent-gateway"),
+                "threat-map" => Some("threat-map"),
                 _ => None,
             };
             Some(RouteStencilTarget::ApiEndpoint {
@@ -591,6 +593,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "general" => Some("settings-general"),
                 "environment" => Some("settings-environment"),
                 "provision" => Some("settings-provision"),
+                "scope" | "azure-scope" => Some("settings-scope"),
                 "models" => Some("settings-models"),
                 "runtime" => Some("settings-runtime"),
                 "iam" => Some("settings-iam"),
@@ -617,10 +620,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unscoped_enables_all_66_panels() {
+    fn unscoped_enables_all_68_panels() {
         let p = StencilPolicy::unscoped();
         assert!(!p.active);
-        assert_eq!(p.enabled_panels.len(), 66);
+        assert_eq!(p.enabled_panels.len(), 68);
         assert!(p.disabled_panels.is_empty());
         assert!(p.is_panel_enabled("labs"));
         assert!(p.is_panel_enabled("agent-gateway"));

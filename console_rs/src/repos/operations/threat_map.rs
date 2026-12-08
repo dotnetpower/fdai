@@ -1,0 +1,1087 @@
+//! Real-time Threat Detection Map repository (`GET /api/v4/operations/threat-map`).
+//!
+//! Combines bounded read-only PostgreSQL queries across:
+//! 1. `ontology_finding` LEFT JOIN `ontology_resource` (real open security/exposure findings + real Azure regions)
+//! 2. `ontology_resource` regional inventory aggregation (real observed Azure region hubs)
+//! 3. `audit_log` (real T0/T1/T2 control-loop evaluation & HIL approval counts + recent history)
+//! 4. `state_kv` (`runtime:code-security-issues:*` & `runtime:analyzer-finding-current:*`)
+//!
+//! Truthfulness invariants:
+//! - Never fabricates external attacker IPs or foreign geo origins when `source_ip` is absent.
+//! - Distinguishes `live_trajectory` (observed external source) vs `exposure_surface` (cloud/code exposure).
+//! - Returns fail-closed `not-measured` when PostgreSQL is unconfigured or unreachable.
+
+use crate::db::{cell_i64, cell_str, DbHandle};
+use fdai_domain_core::subscription_security_shield::global_geo_catalog::{
+    resolve_csp_or_country_geo, GlobalGeoLocation,
+};
+use fdai_domain_core::subscription_security_shield::offline_geoip::{
+    parse_offline_geoip_csv, resolve_ip_offline_with_overrides, GeoPrefixOverride,
+    OfflineGeoResolution,
+};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+use super::part1_parse_json_cell::parse_json_cell;
+
+static OFFLINE_GEOIP_OVERRIDES: OnceLock<(Vec<GeoPrefixOverride>, bool)> = OnceLock::new();
+
+fn cached_geoip_overrides() -> &'static (Vec<GeoPrefixOverride>, bool) {
+    OFFLINE_GEOIP_OVERRIDES.get_or_init(|| {
+        let Some(path) = std::env::var("FDAI_OFFLINE_GEOIP_PATH")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        else {
+            return (Vec::new(), false);
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(raw) => {
+                let parsed = parse_offline_geoip_csv(&raw);
+                let loaded = !parsed.is_empty();
+                (parsed, loaded)
+            }
+            Err(_) => (Vec::new(), false),
+        }
+    })
+}
+
+/// Resolves an IPv4 / IPv6-mapped-IPv4 string 100% offline with zero network calls.
+pub(crate) fn resolve_offline_geo(raw_ip: &str) -> OfflineGeoResolution {
+    let (overrides, _) = cached_geoip_overrides();
+    resolve_ip_offline_with_overrides(raw_ip, overrides)
+}
+
+pub(crate) fn offline_geoip_custom_csv_loaded() -> bool {
+    cached_geoip_overrides().1
+}
+
+/// Resolves any cloud provider region (Azure, AWS, GCP, OCI, Alibaba, Tencent, Huawei,
+/// Yandex, Korean CSP, On-Prem) OR any ISO-3166 country/city (English or Korean, incl. CN/RU).
+pub(crate) fn resolve_geo_location(raw: &str) -> GlobalGeoLocation {
+    resolve_csp_or_country_geo(raw)
+}
+
+/// Backward-compatible alias delegating to the global multi-CSP & country catalog.
+pub(crate) fn azure_region_coords(raw: &str) -> GlobalGeoLocation {
+    resolve_geo_location(raw)
+}
+
+/// Deterministic classification into the 4 Console threat categories without fabricating data.
+pub(crate) fn classify_threat_category(rule_id: &str, category: &str, text: &str) -> &'static str {
+    let hay = format!(
+        "{} {} {}",
+        rule_id.to_ascii_lowercase(),
+        category.to_ascii_lowercase(),
+        text.to_ascii_lowercase()
+    );
+    if hay.contains("ddos")
+        || hay.contains("syn-flood")
+        || hay.contains("syn_flood")
+        || hay.contains("udp-flood")
+        || hay.contains("udp_flood")
+        || hay.contains("http-flood")
+        || hay.contains("http_flood")
+        || hay.contains("volumetric")
+        || hay.contains("amplification")
+        || hay.contains("rate-limit")
+        || hay.contains("rate_limit")
+    {
+        return "ddos";
+    }
+    if hay.contains("malware")
+        || hay.contains("ransom")
+        || hay.contains("crypto")
+        || hay.contains("botnet")
+        || hay.contains("backdoor")
+        || hay.contains("trojan")
+        || hay.contains("image")
+    {
+        return "malware";
+    }
+    if hay.contains("phish")
+        || hay.contains("secret-store")
+        || hay.contains("keyvault")
+        || hay.contains("managed-identity")
+        || hay.contains("token")
+        || hay.contains("oauth")
+        || hay.contains("credential")
+        || hay.contains("entra")
+        || hay.contains("rbac")
+        || hay.contains("uami")
+        || hay.contains("identity")
+    {
+        return "phishing";
+    }
+    "exploit"
+}
+
+fn infer_mitre_technique(rule_id: &str, cat: &str) -> &'static str {
+    let r = rule_id.to_ascii_lowercase();
+    if r.contains("private-endpoint") || r.contains("private-cluster") || r.contains("public") {
+        return "T1190 · Public-Facing Exposure";
+    }
+    if r.contains("secret-store") || r.contains("keyvault") || r.contains("purge-protection") {
+        return "T1552 · Unsecured Credentials / Vault Guard";
+    }
+    if r.contains("managed-identity") || r.contains("rbac") || r.contains("token") {
+        return "T1078 · Cloud Identity & Privilege Surface";
+    }
+    if r.contains("diagnostic-settings") {
+        return "T1562.008 · Cloud Log / Telemetry Visibility";
+    }
+    if r.contains("high-availability") {
+        return "T1499 · Availability / Resilience Surface";
+    }
+    match cat {
+        "malware" => "T1486 · Malware / Container Defense",
+        "phishing" => "T1528 · Credential & Token Defense",
+        "ddos" => "T1498 · Edge Availability Defense",
+        _ => "T1190 · Cloud Exposure & Exploit Defense",
+    }
+}
+
+fn infer_tier_and_agent(severity: &str, category: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    let s = severity.trim().to_ascii_lowercase();
+    if s == "critical" {
+        return ("T2", "Forseti", "T2 승인 대기", "T2 Approval Pending");
+    }
+    if s == "high" || category.eq_ignore_ascii_case("security") {
+        return ("T1", "Vidar", "T1 격리 검토", "T1 Review Draft");
+    }
+    ("T0", "Heimdall", "T0 규칙 관측", "T0 Rule Guard")
+}
+
+fn short_resource_name(resource_ref: &str, details: &Value) -> String {
+    if let Some(n) = details.get("resource_name").and_then(Value::as_str) {
+        let trimmed = n.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    resource_ref
+        .rsplit('/')
+        .find(|seg| !seg.is_empty())
+        .unwrap_or("azure-resource")
+        .to_string()
+}
+
+fn subscription_matches(event_sub: &str, filter: Option<&str>) -> bool {
+    let Some(raw) = filter.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")) else {
+        return true;
+    };
+    let f = raw.to_ascii_lowercase();
+    let s = event_sub.trim().to_ascii_lowercase();
+    s == f || s.contains(&f) || f.contains(&s)
+}
+
+#[derive(Default)]
+struct HubAccumulator {
+    region_key: String,
+    code: &'static str,
+    name: &'static str,
+    provider: &'static str,
+    country_code: &'static str,
+    lon: f64,
+    lat: f64,
+    resource_count: i64,
+    finding_count: i64,
+    subscriptions: BTreeSet<String>,
+    sample_resources: Vec<String>,
+}
+
+/// Fetches real-time threat detection telemetry directly from PostgreSQL.
+pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) -> Value {
+    if !db.is_configured() {
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/threat-map",
+            "database_not_configured",
+        );
+    }
+
+    // 1. Open real security / exposure / intrusion findings joined with real Azure resource locations
+    //    (excludes SRE reliability & cost-tag drift so only real security detections appear)
+    let findings_sql = "SELECT f.id::text, f.rule_id, f.severity, f.state, \
+                        f.resource_ref, COALESCE(f.details::text, '{}'), \
+                        to_char(f.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                        COALESCE(NULLIF(r.properties->>'location',''), NULLIF(r.properties->>'region',''), NULLIF(f.details->>'location',''), ''), \
+                        COALESCE(NULLIF(r.properties->>'subscription_id',''), NULLIF(r.properties->>'subscription',''), split_part(f.resource_ref, '/', 1)) \
+                        FROM ontology_finding f \
+                        LEFT JOIN ontology_resource r ON r.id = f.resource_ref \
+                        WHERE f.state = 'open' \
+                          AND ( \
+                            COALESCE(f.details->>'category','') IN ('security', 'intrusion', 'threat', 'vulnerability', 'identity') \
+                            OR f.rule_id LIKE 'secret-store.%' \
+                            OR f.rule_id LIKE 'kubernetes-cluster.private-%' \
+                            OR f.rule_id LIKE 'object-storage.private-%' \
+                          ) \
+                        ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, f.detected_at DESC \
+                        LIMIT 80";
+
+    // 2. Real observed Azure region distribution from ontology_resource
+    let hubs_sql = "SELECT COALESCE(NULLIF(properties->>'location',''), NULLIF(properties->>'region',''), 'unknown') AS loc, \
+                    COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->>'subscription',''), split_part(id, '/', 1)) AS sub, \
+                    COUNT(*)::bigint \
+                    FROM ontology_resource \
+                    GROUP BY 1, 2 \
+                    ORDER BY 3 DESC \
+                    LIMIT 64";
+
+    // 3. Real T0/T1/T2 control-loop & HIL counts from audit_log (split by Shadow vs Enforced mode)
+    let audit_counts_sql = "SELECT action_kind, COALESCE(NULLIF(mode,''), 'shadow'), COUNT(*)::bigint \
+                            FROM audit_log \
+                            WHERE action_kind IN ( \
+                              'control_loop.t0_evaluate', 'control_loop.compliant', \
+                              'control_loop.t1_evaluate', 'rca.hypothesis', \
+                              'hil.requested', 'risk_gate.unified', 'hil.request.dispatch_unavailable' \
+                            ) \
+                            GROUP BY action_kind, 2";
+
+    // 4. Recent containment/evaluation/HIL audit records for the evidence table
+    let audit_recent_sql = "SELECT event_id::text, actor, action_kind, mode, \
+                            COALESCE(entry::text, '{}'), \
+                            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                            FROM audit_log \
+                            WHERE action_kind IN ( \
+                              'hil.requested', 'risk_gate.unified', 'control_loop.t1_evaluate', \
+                              'control_loop.t0_evaluate', 'rca.hypothesis' \
+                            ) \
+                            ORDER BY seq DESC \
+                            LIMIT 12";
+
+    // 5. Code-security critical/high issues from state_kv
+    let cs_sql = "SELECT key, value::text, \
+                  to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                  FROM state_kv \
+                  WHERE key LIKE 'runtime:code-security-issues:%' \
+                    AND key NOT LIKE '%:artifacts%' \
+                  ORDER BY updated_at DESC LIMIT 8";
+
+    // 6. Air-gapped real-time ingested threat telemetry events (L3/L4 DDoS, L7 HTTP Flood, WAF, Entra, XDR)
+    let live_events_sql = "SELECT key, value::text, \
+                           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                           FROM state_kv \
+                           WHERE key LIKE 'runtime:threat-event:%' \
+                           ORDER BY updated_at DESC LIMIT 80";
+
+    // 7. Latest 6-surface telemetry coverage snapshot from state_kv
+    let coverage_sql = "SELECT value::text, \
+                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                        FROM state_kv \
+                        WHERE key = 'runtime:threat-surface-coverage:latest' \
+                        LIMIT 1";
+
+    let (findings_res, hubs_res, audit_cnt_res, audit_rec_res, cs_res, live_ev_res, cov_res) = tokio::join!(
+        db.query_single_readonly(findings_sql),
+        db.query_single_readonly(hubs_sql),
+        db.query_single_readonly(audit_counts_sql),
+        db.query_single_readonly(audit_recent_sql),
+        db.query_single_readonly(cs_sql),
+        db.query_single_readonly(live_events_sql),
+        db.query_single_readonly(coverage_sql),
+    );
+
+    let Ok(findings) = findings_res else {
+        return db.not_measured(
+            "operations",
+            "/api/v4/operations/threat-map",
+            "postgres_unreachable",
+        );
+    };
+
+    let mut hub_map: BTreeMap<String, HubAccumulator> = BTreeMap::new();
+    let mut all_subscriptions: BTreeSet<String> = BTreeSet::new();
+
+    if let Ok(hubs) = hubs_res {
+        for row in &hubs.rows {
+            let loc_raw = cell_str(row, 0);
+            let sub_raw = cell_str(row, 1);
+            let cnt = cell_i64(row, 2).unwrap_or(0);
+            if !sub_raw.is_empty() && sub_raw != "unknown" {
+                all_subscriptions.insert(sub_raw.clone());
+            }
+            if !subscription_matches(&sub_raw, subscription_filter) {
+                continue;
+            }
+            let norm_loc = loc_raw.trim().to_ascii_lowercase();
+            if norm_loc.is_empty() || norm_loc == "unknown" {
+                continue;
+            }
+            let geo = azure_region_coords(&norm_loc);
+            let entry = hub_map.entry(geo.code.to_string()).or_insert_with(|| HubAccumulator {
+                region_key: norm_loc.clone(),
+                code: geo.code,
+                name: geo.display_name,
+                provider: geo.provider,
+                country_code: geo.country_code,
+                lon: geo.lon,
+                lat: geo.lat,
+                ..Default::default()
+            });
+            entry.resource_count += cnt;
+            if !sub_raw.is_empty() {
+                entry.subscriptions.insert(sub_raw);
+            }
+        }
+    }
+
+    let mut events: Vec<Value> = Vec::new();
+    let mut cat_counts: BTreeMap<&'static str, i64> = BTreeMap::from([
+        ("exploit", 0),
+        ("malware", 0),
+        ("phishing", 0),
+        ("ddos", 0),
+    ]);
+    let mut target_counts: BTreeMap<String, i64> = BTreeMap::new();
+    let mut vector_counts: BTreeMap<String, i64> = BTreeMap::new();
+    let mut source_counts: BTreeMap<String, i64> = BTreeMap::new();
+    let mut finding_tier_counts = (0i64, 0i64, 0i64);
+
+    for row in &findings.rows {
+        let id = cell_str(row, 0);
+        let rule_id = cell_str(row, 1);
+        let severity = cell_str(row, 2);
+        let state = cell_str(row, 3);
+        let resource_ref = cell_str(row, 4);
+        let details = parse_json_cell(row, 5);
+        let detected_at = cell_str(row, 6);
+        let loc_raw = cell_str(row, 7);
+        let sub_raw = cell_str(row, 8);
+
+        if !sub_raw.is_empty() {
+            all_subscriptions.insert(sub_raw.clone());
+        }
+        if !subscription_matches(&sub_raw, subscription_filter) {
+            continue;
+        }
+
+        let category = details
+            .get("category")
+            .and_then(Value::as_str)
+            .unwrap_or("security");
+        let observation = details
+            .get("observation")
+            .and_then(Value::as_str)
+            .unwrap_or(&rule_id);
+        let resource_name = short_resource_name(&resource_ref, &details);
+        let geo = azure_region_coords(if loc_raw.is_empty() { "global" } else { &loc_raw });
+        let cat = classify_threat_category(&rule_id, category, observation);
+        let mitre = infer_mitre_technique(&rule_id, cat);
+        let (tier, agent, action_ko, action_en) = infer_tier_and_agent(&severity, category);
+
+        // Resolve any real recorded source_ip 100% offline (zero external network/API calls).
+        let source_ip = details
+            .get("source_ip")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let geo_res = source_ip.as_deref().map(resolve_offline_geo);
+        let origin_lon = geo_res.as_ref().and_then(|g| g.lon);
+        let origin_lat = geo_res.as_ref().and_then(|g| g.lat);
+        let origin_code = geo_res.as_ref().and_then(|g| g.country_code.clone());
+        let origin_country = geo_res.as_ref().and_then(|g| g.country_name.clone());
+        let origin_net_class = geo_res.as_ref().map(|g| g.network_class.as_str());
+        let geo_precision = geo_res.as_ref().map(|g| g.precision);
+        let telemetry_kind = if origin_lon.is_some() && origin_lat.is_some() {
+            "live_trajectory"
+        } else {
+            "exposure_surface"
+        };
+
+        *cat_counts.entry(cat).or_insert(0) += 1;
+        *target_counts.entry(geo.display_name.to_string()).or_insert(0) += 1;
+        *vector_counts.entry(rule_id.clone()).or_insert(0) += 1;
+        let origin_label = match (&origin_country, &source_ip) {
+            (Some(country), Some(ip)) => format!("{country} ({ip})"),
+            (None, Some(ip)) => ip.clone(),
+            _ => format!(
+                "ontology:{}",
+                details.get("evaluator").and_then(Value::as_str).unwrap_or("opa-rego")
+            ),
+        };
+        *source_counts.entry(origin_label).or_insert(0) += 1;
+
+        match tier {
+            "T0" => finding_tier_counts.0 += 1,
+            "T1" => finding_tier_counts.1 += 1,
+            _ => finding_tier_counts.2 += 1,
+        }
+
+        let hub_entry = hub_map.entry(geo.code.to_string()).or_insert_with(|| HubAccumulator {
+            region_key: if loc_raw.is_empty() { String::from("global") } else { loc_raw.to_ascii_lowercase() },
+            code: geo.code,
+            name: geo.display_name,
+            provider: geo.provider,
+            country_code: geo.country_code,
+            lon: geo.lon,
+            lat: geo.lat,
+            ..Default::default()
+        });
+        hub_entry.finding_count += 1;
+        if !sub_raw.is_empty() {
+            hub_entry.subscriptions.insert(sub_raw.clone());
+        }
+        if hub_entry.sample_resources.len() < 4 && !hub_entry.sample_resources.contains(&resource_name) {
+            hub_entry.sample_resources.push(resource_name.clone());
+        }
+
+        events.push(json!({
+            "id": id,
+            "detected_at": detected_at,
+            "source_table": "ontology_finding",
+            "telemetry_kind": telemetry_kind,
+            "category": cat,
+            "severity": severity,
+            "state": state,
+            "rule_id": rule_id,
+            "vector": rule_id,
+            "observation": observation,
+            "mitre": mitre,
+            "tier": tier,
+            "agent": agent,
+            "action_ko": action_ko,
+            "action_en": action_en,
+            "origin_ip": source_ip,
+            "origin_code": origin_code,
+            "origin_country": origin_country,
+            "origin_lon": origin_lon,
+            "origin_lat": origin_lat,
+            "origin_network_class": origin_net_class,
+            "geo_precision": geo_precision,
+            "hub_code": geo.code,
+            "hub_name": geo.display_name,
+            "region": if loc_raw.is_empty() { "global" } else { loc_raw.as_str() },
+            "dst_lon": geo.lon,
+            "dst_lat": geo.lat,
+            "subscription": sub_raw,
+            "resource": resource_name,
+            "resource_ref": resource_ref,
+            "synthetic": false
+        }));
+    }
+
+    // Merge real-time air-gapped ingested threat telemetry events from state_kv (`runtime:threat-event:*`)
+    let mut live_ingested_events: Vec<Value> = Vec::new();
+    let mut observed_surfaces: BTreeSet<String> = BTreeSet::new();
+    let mut surface_counts: BTreeMap<String, i64> = BTreeMap::new();
+    let posture_finding_count = findings.rows.len() as i64;
+    if posture_finding_count > 0 || !hub_map.is_empty() {
+        observed_surfaces.insert(String::from("posture_ontology"));
+        surface_counts.insert(String::from("posture_ontology"), posture_finding_count);
+    }
+    if let Ok(live_ev) = live_ev_res {
+        for row in &live_ev.rows {
+            let key = cell_str(row, 0);
+            let mut parsed = parse_json_cell(row, 1);
+            let updated_at = cell_str(row, 2);
+            let Some(obj) = parsed.as_object_mut() else {
+                continue;
+            };
+            let sub_raw = obj
+                .get("subscription")
+                .and_then(Value::as_str)
+                .unwrap_or("local-airgapped")
+                .to_string();
+            if !sub_raw.is_empty() {
+                all_subscriptions.insert(sub_raw.clone());
+            }
+            if !subscription_matches(&sub_raw, subscription_filter) {
+                continue;
+            }
+            if obj
+                .get("detected_at")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
+                obj.insert(String::from("detected_at"), json!(updated_at));
+            }
+            let surface = obj
+                .get("surface")
+                .and_then(Value::as_str)
+                .unwrap_or("l7_waf_http")
+                .to_string();
+            observed_surfaces.insert(surface.clone());
+            *surface_counts.entry(surface).or_insert(0) += 1;
+
+            let region_raw = obj
+                .get("region")
+                .and_then(Value::as_str)
+                .unwrap_or("koreacentral")
+                .to_string();
+            let geo = azure_region_coords(&region_raw);
+            if obj.get("dst_lon").and_then(Value::as_f64).is_none() {
+                obj.insert(String::from("hub_code"), json!(geo.code));
+                obj.insert(String::from("hub_name"), json!(geo.display_name));
+                obj.insert(String::from("dst_lon"), json!(geo.lon));
+                obj.insert(String::from("dst_lat"), json!(geo.lat));
+            }
+
+            let source_ip = obj
+                .get("origin_ip")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            if let Some(ref ip) = source_ip {
+                if obj.get("origin_lon").and_then(Value::as_f64).is_none() {
+                    let g = resolve_offline_geo(ip);
+                    obj.insert(String::from("origin_code"), json!(g.country_code));
+                    obj.insert(String::from("origin_country"), json!(g.country_name));
+                    obj.insert(String::from("origin_lon"), json!(g.lon));
+                    obj.insert(String::from("origin_lat"), json!(g.lat));
+                    obj.insert(String::from("origin_network_class"), json!(g.network_class.as_str()));
+                    obj.insert(String::from("geo_precision"), json!(g.precision));
+                }
+            }
+            let has_coords = obj.get("origin_lon").and_then(Value::as_f64).is_some()
+                && obj.get("origin_lat").and_then(Value::as_f64).is_some();
+            obj.insert(
+                String::from("telemetry_kind"),
+                json!(if has_coords { "live_trajectory" } else { "exposure_surface" }),
+            );
+            obj.insert(String::from("synthetic"), json!(false));
+            if obj.get("id").and_then(Value::as_str).unwrap_or("").is_empty() {
+                obj.insert(String::from("id"), json!(key));
+            }
+
+            let cat_str = obj
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or("exploit");
+            let cat_key: &'static str = match cat_str {
+                "ddos" => "ddos",
+                "malware" => "malware",
+                "phishing" => "phishing",
+                _ => "exploit",
+            };
+            *cat_counts.entry(cat_key).or_insert(0) += 1;
+            let vec_label = obj
+                .get("vector")
+                .or_else(|| obj.get("rule_id"))
+                .and_then(Value::as_str)
+                .unwrap_or("live-threat")
+                .to_string();
+            *vector_counts.entry(vec_label).or_insert(0) += 1;
+            let dst_name = obj
+                .get("hub_name")
+                .and_then(Value::as_str)
+                .unwrap_or(geo.display_name)
+                .to_string();
+            *target_counts.entry(dst_name).or_insert(0) += 1;
+            let origin_label = match (
+                obj.get("origin_country").and_then(Value::as_str),
+                source_ip.as_deref(),
+            ) {
+                (Some(c), Some(ip)) => format!("{c} ({ip})"),
+                (None, Some(ip)) => ip.to_string(),
+                _ => String::from("airgapped-ingest"),
+            };
+            *source_counts.entry(origin_label).or_insert(0) += 1;
+
+            let hub_entry = hub_map.entry(geo.code.to_string()).or_insert_with(|| HubAccumulator {
+                region_key: region_raw.to_ascii_lowercase(),
+                code: geo.code,
+                name: geo.display_name,
+                provider: geo.provider,
+                country_code: geo.country_code,
+                lon: geo.lon,
+                lat: geo.lat,
+                ..Default::default()
+            });
+            hub_entry.finding_count += 1;
+            if !sub_raw.is_empty() {
+                hub_entry.subscriptions.insert(sub_raw);
+            }
+            live_ingested_events.push(parsed);
+        }
+    }
+    if !live_ingested_events.is_empty() {
+        live_ingested_events.append(&mut events);
+        events = live_ingested_events;
+    }
+
+    // Merge critical/high code-security issues from state_kv (if any exist)
+    let mut cs_issue_count: i64 = 0;
+    if let Ok(cs) = cs_res {
+        if !cs.rows.is_empty() {
+            observed_surfaces.insert(String::from("code_security"));
+        }
+        for row in &cs.rows {
+            let key = cell_str(row, 0);
+            let parsed = parse_json_cell(row, 1);
+            let updated_at = cell_str(row, 2);
+            let repo_name = key.split(':').nth(2).unwrap_or("repository").to_string();
+            if let Some(issues) = parsed.get("issues").and_then(Value::as_array) {
+                for issue in issues.iter().take(12) {
+                    let sev = issue
+                        .get("severity")
+                        .and_then(Value::as_str)
+                        .unwrap_or("medium")
+                        .to_ascii_lowercase();
+                    if !matches!(sev.as_str(), "critical" | "high") {
+                        continue;
+                    }
+                    cs_issue_count += 1;
+                    let iid = issue
+                        .get("issue_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("cs-issue")
+                        .to_string();
+                    let title = issue
+                        .get("title")
+                        .or_else(|| issue.get("rule_id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("Code Security Finding")
+                        .to_string();
+                    let geo = azure_region_coords("global");
+                    let cat = classify_threat_category(&title, "code_security", &title);
+                    let (tier, agent, action_ko, action_en) = infer_tier_and_agent(&sev, "security");
+                    *cat_counts.entry(cat).or_insert(0) += 1;
+                    *vector_counts.entry(title.clone()).or_insert(0) += 1;
+                    *source_counts.entry(format!("code-security:{repo_name}")).or_insert(0) += 1;
+                    events.push(json!({
+                        "id": iid,
+                        "detected_at": updated_at,
+                        "source_table": "code_security",
+                        "telemetry_kind": "exposure_surface",
+                        "category": cat,
+                        "severity": sev,
+                        "state": "open",
+                        "rule_id": title,
+                        "vector": title,
+                        "observation": format!("Repository {repo_name}: {title}"),
+                        "mitre": infer_mitre_technique(&title, cat),
+                        "tier": tier,
+                        "agent": agent,
+                        "action_ko": action_ko,
+                        "action_en": action_en,
+                        "origin_ip": Value::Null,
+                        "origin_code": Value::Null,
+                        "origin_country": Value::Null,
+                        "origin_lon": Value::Null,
+                        "origin_lat": Value::Null,
+                        "hub_code": geo.code,
+                        "hub_name": geo.display_name,
+                        "region": "global",
+                        "dst_lon": geo.lon,
+                        "dst_lat": geo.lat,
+                        "subscription": repo_name,
+                        "resource": repo_name,
+                        "resource_ref": key,
+                        "synthetic": false
+                    }));
+                }
+            }
+        }
+    }
+
+    if cs_issue_count > 0 {
+        surface_counts.insert(String::from("code_security"), cs_issue_count);
+    }
+
+    // Read persisted coverage snapshot (from air-gapped ingest or collector)
+    let mut persisted_cov_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut coverage_updated_at = String::new();
+    if let Ok(cov) = cov_res {
+        if let Some(row) = cov.rows.first() {
+            let parsed = parse_json_cell(row, 0);
+            coverage_updated_at = cell_str(row, 1);
+            if let Some(surfaces_obj) = parsed.get("surfaces").and_then(Value::as_object) {
+                for (k, v) in surfaces_obj {
+                    if let Some(st) = v.as_str() {
+                        persisted_cov_map.insert(k.clone(), st.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    // Real T0 / T1 / T2 defense counts from audit_log (distinguishing Shadow evaluation vs Enforced blocks)
+    let mut audit_t0: i64 = 0;
+    let mut audit_t0_shadow: i64 = 0;
+    let mut audit_t0_enforced: i64 = 0;
+    let mut audit_t1: i64 = 0;
+    let mut audit_t2: i64 = 0;
+    if let Ok(ac) = audit_cnt_res {
+        for row in &ac.rows {
+            let kind = cell_str(row, 0);
+            let mode = cell_str(row, 1).to_ascii_lowercase();
+            let cnt = cell_i64(row, 2).unwrap_or(0);
+            match kind.as_str() {
+                "control_loop.t0_evaluate" | "control_loop.compliant" => {
+                    audit_t0 += cnt;
+                    if mode == "enforce" || mode == "enforced" || mode == "autonomous" {
+                        audit_t0_enforced += cnt;
+                    } else {
+                        audit_t0_shadow += cnt;
+                    }
+                }
+                "control_loop.t1_evaluate" | "rca.hypothesis" => audit_t1 += cnt,
+                "hil.requested" | "risk_gate.unified" | "hil.request.dispatch_unavailable" => audit_t2 += cnt,
+                _ => {}
+            }
+        }
+    }
+
+    // Recent audit records for evidence disclosure
+    let mut audit_history: Vec<Value> = Vec::new();
+    if let Ok(ar) = audit_rec_res {
+        for row in &ar.rows {
+            let event_id = cell_str(row, 0);
+            let actor = cell_str(row, 1);
+            let action_kind = cell_str(row, 2);
+            let mode = cell_str(row, 3);
+            let entry = parse_json_cell(row, 4);
+            let created_at = cell_str(row, 5);
+            let target = entry
+                .get("resource_name")
+                .or_else(|| entry.get("target"))
+                .or_else(|| entry.get("rule_id"))
+                .and_then(Value::as_str)
+                .unwrap_or(&action_kind)
+                .to_string();
+            let tier = if action_kind.starts_with("hil.") || action_kind == "risk_gate.unified" {
+                "T2"
+            } else if action_kind.contains("t1") || action_kind == "rca.hypothesis" {
+                "T1"
+            } else {
+                "T0"
+            };
+            audit_history.push(json!({
+                "id": event_id,
+                "created_at": created_at,
+                "actor": actor,
+                "action_kind": action_kind,
+                "mode": mode,
+                "target": target,
+                "tier": tier,
+            }));
+        }
+    }
+
+    let mut observed_hubs: Vec<Value> = hub_map
+        .into_values()
+        .map(|h| {
+            json!({
+                "code": h.code,
+                "region": h.region_key,
+                "name": h.name,
+                "provider": if h.provider.is_empty() { "Global" } else { h.provider },
+                "country_code": if h.country_code.is_empty() { "GLB" } else { h.country_code },
+                "lon": h.lon,
+                "lat": h.lat,
+                "resource_count": h.resource_count,
+                "finding_count": h.finding_count,
+                "subscriptions": h.subscriptions.into_iter().collect::<Vec<_>>(),
+                "resources": h.sample_resources,
+            })
+        })
+        .collect();
+    observed_hubs.sort_by(|a, b| {
+        let fb = b["finding_count"].as_i64().unwrap_or(0);
+        let fa = a["finding_count"].as_i64().unwrap_or(0);
+        fb.cmp(&fa).then_with(|| {
+            b["resource_count"]
+                .as_i64()
+                .unwrap_or(0)
+                .cmp(&a["resource_count"].as_i64().unwrap_or(0))
+        })
+    });
+
+    fn top_n(map: &BTreeMap<String, i64>, n: usize) -> Vec<Value> {
+        let mut pairs: Vec<(&String, &i64)> = map.iter().collect();
+        pairs.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        pairs
+            .into_iter()
+            .take(n)
+            .map(|(k, v)| json!({ "label": k, "count": v }))
+            .collect()
+    }
+
+    let total_tier_audit = audit_t0 + audit_t1 + audit_t2;
+    let effective_t0 = if total_tier_audit > 0 { audit_t0 } else { finding_tier_counts.0 };
+    let effective_t1 = if total_tier_audit > 0 { audit_t1 } else { finding_tier_counts.1 };
+    let effective_t2 = if total_tier_audit > 0 { audit_t2 } else { finding_tier_counts.2 };
+    let tier_mode = if audit_t0_enforced > 0 {
+        "enforced"
+    } else if total_tier_audit > 0 {
+        "shadow_evaluation"
+    } else {
+        "posture_only"
+    };
+
+    let live_trajectories_count = events
+        .iter()
+        .filter(|e| e["telemetry_kind"].as_str() == Some("live_trajectory"))
+        .count();
+    let exposure_surface_count = events.len().saturating_sub(live_trajectories_count);
+    let high_risk_count = events
+        .iter()
+        .filter(|e| matches!(e["severity"].as_str(), Some("critical" | "high")))
+        .count();
+
+    let surface_specs: [(&str, &str, &str, &str, &str); 6] = [
+        (
+            "posture_ontology",
+            "클라우드 노출 · 온톨로지",
+            "Cloud Exposure & Ontology",
+            "로컬 PostgreSQL ontology_finding / ontology_resource 실시간 조회",
+            "Live PostgreSQL ontology_finding & ontology_resource posture scan",
+        ),
+        (
+            "code_security",
+            "코드 보안 · SCA/SAST",
+            "Code Security (SAST/SCA)",
+            "로컬 state_kv 코드 보안 스캔 결과 연동",
+            "Local state_kv code-security scan findings",
+        ),
+        (
+            "ddos_volumetric",
+            "DDoS (L3/L4 · L7 폭주)",
+            "DDoS (L3/L4 & L7 Flood)",
+            "폐쇄망 Pure-Rust L3/L4 DDoS + L7 MAD/Z-Score 200-OK 폭주 감지기 (POST /api/v4/operations/threat-map/ingest)",
+            "Air-gapped Pure-Rust L3/L4 DDoS & L7 MAD/Z-Score 200-OK flood detector",
+        ),
+        (
+            "l7_waf_http",
+            "L7 WAF · HTTP 침투",
+            "L7 WAF & HTTP Intrusion",
+            "SQLi · SSRF/IMDS · 경로탐색 · RCE · 브루트포스 결정론적 시그니처 분석기",
+            "Deterministic SQLi, SSRF/IMDS, Path Traversal, RCE & Brute-Force detector",
+        ),
+        (
+            "entra_identity",
+            "계정 · 토큰 (Entra/IAM)",
+            "Identity & Token (Entra/IAM)",
+            "Impossible Travel · MFA 피로 공격 · OAuth 동의 남용 · 권한 상승 탐지기",
+            "Impossible Travel, MFA fatigue, OAuth consent abuse & privilege escalation",
+        ),
+        (
+            "defender_xdr",
+            "엔드포인트 · EDR/XDR",
+            "Endpoint & Container XDR",
+            "랜섬웨어 · 크립토마이너 · 리버스 셸 · 컨테이너 탈출 알림 분석기",
+            "Ransomware, cryptominer, reverse shell & container breakout alert detector",
+        ),
+    ];
+
+    let mut observed_surface_count: usize = 0;
+    let surface_coverage: Vec<Value> = surface_specs
+        .iter()
+        .map(|(id, label_ko, label_en, detail_ko, detail_en)| {
+            let explicit_st = persisted_cov_map.get(*id).map(String::as_str);
+            let is_observed = observed_surfaces.contains(*id) || explicit_st == Some("observed");
+            if is_observed {
+                observed_surface_count += 1;
+            }
+            let status = if is_observed {
+                "observed"
+            } else {
+                explicit_st.unwrap_or("blind_spot")
+            };
+            let count = *surface_counts.get(*id).unwrap_or(&0);
+            json!({
+                "id": id,
+                "label_ko": label_ko,
+                "label_en": label_en,
+                "status": status,
+                "signal_count": count,
+                "detail_ko": detail_ko,
+                "detail_en": detail_en,
+                "ingest_endpoint": "/api/v4/operations/threat-map/ingest",
+            })
+        })
+        .collect();
+
+    let mut origin_map: BTreeMap<String, (String, f64, f64, i64)> = BTreeMap::new();
+    for ev in &events {
+        if ev["telemetry_kind"].as_str() != Some("live_trajectory") {
+            continue;
+        }
+        let (Some(lon), Some(lat)) = (ev["origin_lon"].as_f64(), ev["origin_lat"].as_f64()) else {
+            continue;
+        };
+        let code = ev["origin_code"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("EXT")
+            .to_string();
+        let country = ev["origin_country"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&code)
+            .to_string();
+        let ent = origin_map
+            .entry(code)
+            .or_insert_with(|| (country, lon, lat, 0));
+        ent.3 += 1;
+    }
+    let mut observed_origins: Vec<Value> = origin_map
+        .into_iter()
+        .map(|(code, (country, lon, lat, count))| {
+            json!({
+                "code": code,
+                "country": country,
+                "lon": lon,
+                "lat": lat,
+                "count": count
+            })
+        })
+        .collect();
+    observed_origins.sort_by(|a, b| {
+        b["count"]
+            .as_i64()
+            .unwrap_or(0)
+            .cmp(&a["count"].as_i64().unwrap_or(0))
+    });
+
+    json!({
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "execution_authority": false,
+        "zero_fabrication": true,
+        "air_gapped_ready": true,
+        "external_dependencies": 0,
+        "geoip_engine": {
+            "mode": "offline_pure_rust_rir_table",
+            "external_calls": 0,
+            "custom_csv_loaded": offline_geoip_custom_csv_loaded(),
+            "env_var": "FDAI_OFFLINE_GEOIP_PATH",
+            "supported_providers": ["Azure", "AWS", "GCP", "OCI", "Alibaba", "Tencent", "Huawei", "Yandex", "Korea CSP", "On-Prem", "Global ISO Countries"]
+        },
+        "subscription_filter": subscription_filter.unwrap_or("all"),
+        "subscriptions": all_subscriptions.into_iter().collect::<Vec<_>>(),
+        "summary": {
+            "total_detections": events.len(),
+            "live_trajectories": live_trajectories_count,
+            "exposure_surface": exposure_surface_count,
+            "high_risk_count": high_risk_count,
+            "hil_pending_count": effective_t2,
+            "observed_hub_count": observed_hubs.len(),
+            "observed_origin_count": observed_origins.len(),
+            "observed_surfaces": observed_surface_count,
+            "total_surfaces": surface_specs.len(),
+            "tier_counts": {
+                "T0": effective_t0,
+                "T1": effective_t1,
+                "T2": effective_t2
+            },
+            "tier_mode": tier_mode,
+            "tier_breakdown": {
+                "t0_shadow": audit_t0_shadow,
+                "t0_enforced": audit_t0_enforced,
+                "t1_review": effective_t1,
+                "t2_hil": effective_t2
+            },
+            "tier_source": if total_tier_audit > 0 { "audit_log" } else { "ontology_finding" },
+            "category_counts": cat_counts
+        },
+        "surface_coverage": surface_coverage,
+        "coverage_updated_at": coverage_updated_at,
+        "observed_hubs": observed_hubs,
+        "observed_origins": observed_origins,
+        "events": events,
+        "rankings": {
+            "origins": top_n(&source_counts, 5),
+            "targets": top_n(&target_counts, 5),
+            "vectors": top_n(&vector_counts, 5)
+        },
+        "audit_history": audit_history
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn azure_region_coords_maps_real_azure_regions_precisely() {
+        let wus3 = azure_region_coords("westus3");
+        assert_eq!(wus3.code, "WUS3");
+        assert_eq!(wus3.provider, "Azure");
+        assert!((wus3.lon - (-112.07)).abs() < 0.1);
+
+        let krc = azure_region_coords("Korea Central");
+        assert_eq!(krc.code, "KRC");
+        assert!((krc.lat - 37.57).abs() < 0.1);
+
+        let aws = resolve_geo_location("ap-northeast-2");
+        assert_eq!(aws.provider, "AWS");
+        assert_eq!(aws.country_code, "KR");
+
+        let gcp = resolve_geo_location("asia-northeast3");
+        assert_eq!(gcp.provider, "GCP");
+        assert_eq!(gcp.country_code, "KR");
+
+        let cn = resolve_geo_location("중국");
+        assert_eq!(cn.country_code, "CN");
+        assert!((cn.lon - 116.40).abs() < 0.2);
+
+        let ru = resolve_geo_location("러시아");
+        assert_eq!(ru.country_code, "RU");
+        assert!((ru.lon - 37.62).abs() < 0.2);
+
+        let yandex = resolve_geo_location("ru-central1");
+        assert_eq!(yandex.country_code, "RU");
+
+        let unknown = azure_region_coords("unknown-region-xyz");
+        assert_eq!(unknown.code, "GLB");
+    }
+
+    #[test]
+    fn threat_category_classifier_avoids_ddos_misclassification_and_detects_real_ddos() {
+        assert_eq!(
+            classify_threat_category("object-storage.private-endpoint.required", "security", "public access"),
+            "exploit"
+        );
+        assert_eq!(
+            classify_threat_category("secret-store.purge-protection.enabled", "security", "keyvault"),
+            "phishing"
+        );
+        // Must NEVER misclassify missing diagnostic settings or HA drift as DDoS
+        assert_ne!(
+            classify_threat_category("secret-store.diagnostic-settings-required", "security", "telemetry"),
+            "ddos"
+        );
+        assert_ne!(
+            classify_threat_category("postgresql-server.high-availability", "reliability", "zone"),
+            "ddos"
+        );
+        // Real L3/L4 and L7 DDoS signals must classify cleanly as "ddos"
+        assert_eq!(
+            classify_threat_category("ddos.syn-flood.mitigation", "security", "syn-flood volumetric"),
+            "ddos"
+        );
+        assert_eq!(
+            classify_threat_category("l7.http-flood.spike", "security", "volumetric flood"),
+            "ddos"
+        );
+        assert_eq!(
+            classify_threat_category("container.cryptominer.detected", "security", "ransomware"),
+            "malware"
+        );
+    }
+
+    #[test]
+    fn offline_geoip_wrapper_resolves_public_and_internal_ips_without_network() {
+        let pub_kr = resolve_offline_geo("211.36.133.10");
+        assert_eq!(pub_kr.country_code.as_deref(), Some("KR"));
+        assert!(pub_kr.lon.is_some() && pub_kr.lat.is_some());
+
+        let internal = resolve_offline_geo("10.240.0.15");
+        assert_eq!(internal.country_code.as_deref(), Some("VNET"));
+        assert_eq!(internal.lon, None);
+    }
+
+    #[tokio::test]
+    async fn unconfigured_db_returns_honest_not_measured_envelope() {
+        let db = DbHandle::from_dsn_opt(None, false);
+        let val = fetch_threat_map(&db, None).await;
+        assert_eq!(val["measurement_status"], "not-measured");
+        assert_eq!(val["reason"], "database_not_configured");
+    }
+}

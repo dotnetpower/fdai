@@ -361,7 +361,9 @@ test("English fallback, Korean selector, long content, keyboard and desktop geom
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("html")).toHaveAttribute("lang", "ko");
   await expect(page.getByRole("heading", { name: "Azure에 FDAI 설치" })).toBeVisible();
-  await page.getByRole("button", { name: "Azure 로그인", exact: true }).focus();
+  await expect(page.locator("#account-connected-badge")).toBeVisible();
+  await expect(page.locator("#login")).toHaveClass(/secondary/);
+  await page.getByRole("button", { name: "다른 계정으로 로그인", exact: true }).focus();
   await expect(page.locator("#login")).toBeFocused();
   expect(await page.locator("#login").evaluate(node => getComputedStyle(node).outlineStyle)).not.toBe("none");
   await page.keyboard.press("Enter");

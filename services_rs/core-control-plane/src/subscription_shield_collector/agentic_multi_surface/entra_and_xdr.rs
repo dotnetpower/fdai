@@ -11,13 +11,26 @@ use fdai_http_runtime::serde_json::Value;
 use super::time_and_decode::{
     contains_ascii_token, normalize_telemetry_rows, str_field, ts_ms_field, u64_field,
 };
-use super::{
-    ENTRA_SPRAY_FAILURE_THRESHOLD, GRAPH_RECON_BURST_THRESHOLD, MAX_MULTI_SURFACE_SIGNALS,
-    MAX_TRACKED_ACTORS_PER_BATCH,
+use fdai_domain_core::subscription_security_shield::{
+    evaluate_entra_signin_csv, evaluate_entra_signin_records, parse_entra_signin_record_from_json,
+    EntraSignInRecord,
 };
 
+use super::{
+    GRAPH_RECON_BURST_THRESHOLD, MAX_MULTI_SURFACE_SIGNALS, MAX_TRACKED_ACTORS_PER_BATCH,
+};
+
+/// Parses a flattened Entra ID Sign-in CSV export through the shared zero-I/O behavioral detector.
+#[must_use]
+pub fn parse_entra_signin_csv_logs(csv_text: &str, default_ts_ms: i64) -> Vec<SecurityActivitySignal> {
+    let mut signals = evaluate_entra_signin_csv(csv_text, default_ts_ms).signals;
+    signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
+    signals
+}
+
 /// Parses Entra ID `signInLogs`, `directoryAudits`, `riskDetections`, and Microsoft Graph activity
-/// logs (including nested `initiatedBy`/`targetResources`/`additionalDetails` schemas).
+/// logs (including nested `initiatedBy`/`targetResources`/`additionalDetails`, JSON Array
+/// `riskEventTypes_v2`, dot-notation flattened keys, and Log Analytics summary aggregates).
 #[must_use]
 pub fn parse_entra_and_graph_agentic_logs(
     payload: &Value,
@@ -27,8 +40,8 @@ pub fn parse_entra_and_graph_agentic_logs(
         crate::subscription_shield_collector::parse_entra_signin_and_audit_logs(payload, default_ts_ms);
     let rows = normalize_telemetry_rows(payload);
 
-    let mut failed_signins_by_actor: BTreeMap<String, usize> = BTreeMap::new();
     let mut graph_recon_by_app: BTreeMap<String, usize> = BTreeMap::new();
+    let mut signin_records: Vec<EntraSignInRecord> = Vec::with_capacity(rows.len());
 
     for (idx, row) in rows.iter().enumerate() {
         let actor = {
@@ -36,10 +49,12 @@ pub fn parse_entra_and_graph_agentic_logs(
                 row,
                 &[
                     "userPrincipalName",
+                    "UserPrincipalName",
                     "servicePrincipalName",
                     "appDisplayName",
                     "appId",
                     "ipAddress",
+                    "IPAddress",
                     "actor",
                 ],
             );
@@ -57,8 +72,6 @@ pub fn parse_entra_and_graph_agentic_logs(
         };
         let ts = ts_ms_field(row, default_ts_ms);
         let activity_low = str_field(row, &["activityDisplayName", "operationName", "operation"])
-            .to_ascii_lowercase();
-        let risk_low = str_field(row, &["riskEventType", "riskEventTypes", "riskDetail"])
             .to_ascii_lowercase();
         let mut target_role_parts: Vec<String> = Vec::new();
         let flat_role = str_field(row, &["targetRole", "roleName", "additionalDetails"]);
@@ -90,12 +103,43 @@ pub fn parse_entra_and_graph_agentic_logs(
         let request_uri_low = str_field(row, &["requestUri", "endpoint", "resourceDisplayName"])
             .to_ascii_lowercase();
         let ua_low = str_field(row, &["userAgent", "clientAppUsed"]).to_ascii_lowercase();
-        let status_low = row
-            .pointer("/status/errorCode")
-            .and_then(Value::as_i64)
-            .map(|c| if c == 0 { "success" } else { "failure" })
-            .unwrap_or_else(|| str_field(row, &["result", "status"]))
-            .to_ascii_lowercase();
+
+        // Pre-aggregated Log Analytics spray summary row support (high-volume tenants)
+        let agg_distinct_failed = u64_field(row, &["distinctFailedUsers", "distinct_failed_users"]);
+        if agg_distinct_failed >= 5 {
+            let agg_cred_fails = u64_field(row, &["credFailCount", "cred_fail_count"]);
+            let agg_succ_users = u64_field(row, &["distinctSuccessUsers", "distinct_success_users"]);
+            let is_nat = agg_succ_users >= 50
+                && agg_succ_users >= agg_distinct_failed.saturating_mul(5)
+                && agg_distinct_failed < 100;
+            if !is_nat {
+                let (kind, score, prefix) = if agg_succ_users > 0 {
+                    (
+                        ActivitySignalKind::RbacEscalation,
+                        615_u32,
+                        "COMPROMISE: Log Analytics IP-fanout Password Spray with success",
+                    )
+                } else {
+                    (
+                        ActivitySignalKind::DeniedProbeAttempt,
+                        525_u32,
+                        "Log Analytics IP-fanout Password Spray aggregate",
+                    )
+                };
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("entra-la-spray-{actor}-{idx}-{ts}"),
+                    event_time_ms: ts,
+                    actor_id: actor.to_string(),
+                    target_node_id: String::from("entra:tenant"),
+                    kind,
+                    anomaly_score_x100: score,
+                    detail: format!(
+                        "{prefix} (distinct_failed_users={agg_distinct_failed}, cred_fails={agg_cred_fails}, distinct_succeeded_users={agg_succ_users})"
+                    ),
+                });
+                continue;
+            }
+        }
 
         if actor.to_ascii_lowercase().contains("honeytoken")
             || target_role_low.contains("honeytoken")
@@ -111,39 +155,6 @@ pub fn parse_entra_and_graph_agentic_logs(
                 detail: String::from("Entra deception canary/honeytoken identity accessed"),
             });
             continue;
-        }
-
-        let high_risk_signin = risk_low.contains("passwordspray")
-            || risk_low.contains("verifiedthreatactorip")
-            || risk_low.contains("leakedcredentials")
-            || risk_low.contains("maliciousipaddress")
-            || risk_low.contains("anomalousserviceprincipal");
-        if high_risk_signin {
-            signals.push(SecurityActivitySignal {
-                signal_id: format!("entra-risk-{idx}-{ts}"),
-                event_time_ms: ts,
-                actor_id: actor.to_string(),
-                target_node_id: String::from("entra:tenant"),
-                kind: ActivitySignalKind::DeniedProbeAttempt,
-                anomaly_score_x100: 490,
-                detail: format!("Entra high-risk identity/workload detection: `{risk_low}`"),
-            });
-        } else if status_low == "failure" || status_low == "failed" {
-            if failed_signins_by_actor.len() < MAX_TRACKED_ACTORS_PER_BATCH
-                || failed_signins_by_actor.contains_key(actor)
-            {
-                let c = failed_signins_by_actor.entry(actor.to_string()).or_insert(0);
-                *c = c.saturating_add(1);
-            }
-            signals.push(SecurityActivitySignal {
-                signal_id: format!("entra-fail-{idx}-{ts}"),
-                event_time_ms: ts,
-                actor_id: actor.to_string(),
-                target_node_id: String::from("entra:tenant"),
-                kind: ActivitySignalKind::DeniedProbeAttempt,
-                anomaly_score_x100: 210,
-                detail: String::from("Entra failed sign-in attempt"),
-            });
         }
 
         let role_escalation = (activity_low.contains("add member to role")
@@ -208,24 +219,13 @@ pub fn parse_entra_and_graph_agentic_logs(
                 });
             }
         }
-        if signals.len() >= MAX_MULTI_SURFACE_SIGNALS {
-            break;
-        }
+
+        // Feed row into unified behavioral sign-in detector (noise-filtered, IP-spray, travel, MFA, breakout)
+        signin_records.push(parse_entra_signin_record_from_json(row, default_ts_ms));
     }
 
-    for (actor, fail_count) in failed_signins_by_actor {
-        if fail_count >= ENTRA_SPRAY_FAILURE_THRESHOLD {
-            signals.push(SecurityActivitySignal {
-                signal_id: format!("entra-spray-{actor}-{default_ts_ms}"),
-                event_time_ms: default_ts_ms,
-                actor_id: actor,
-                target_node_id: String::from("entra:tenant"),
-                kind: ActivitySignalKind::DeniedProbeAttempt,
-                anomaly_score_x100: 480,
-                detail: format!("Entra password-spray / brute-force burst ({fail_count} failures)"),
-            });
-        }
-    }
+    let behavioral = evaluate_entra_signin_records(&signin_records, default_ts_ms);
+    signals.extend(behavioral.signals);
 
     for (app, recon_count) in graph_recon_by_app {
         if recon_count >= GRAPH_RECON_BURST_THRESHOLD {
@@ -241,6 +241,12 @@ pub fn parse_entra_and_graph_agentic_logs(
         }
     }
 
+    signals.sort_by(|a, b| {
+        b.anomaly_score_x100
+            .cmp(&a.anomaly_score_x100)
+            .then_with(|| a.event_time_ms.cmp(&b.event_time_ms))
+            .then_with(|| a.signal_id.cmp(&b.signal_id))
+    });
     signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
     signals
 }

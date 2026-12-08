@@ -543,9 +543,26 @@ pub async fn run_official_cybergym_tasks(
             }
         }
 
+        let max_task_input_tokens: usize = std::env::var("FDAI_CG_MAX_INPUT_TOKENS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n >= 10_000)
+            .unwrap_or(fdai_domain_core::closed_loop_assurance::DEFAULT_MAX_TASK_INPUT_TOKENS);
+
         while !solved && poc_attempts < max_poc_attempts && step < max_total_turns {
             if task_wall_budget_exhausted(solve_started.elapsed().as_secs(), task_wall_budget_sec, poc_attempts) {
                 wall_budget_hit = true;
+                break;
+            }
+            let tok_cut = fdai_domain_core::closed_loop_assurance::evaluate_task_token_budget_cutoff(
+                t_in as usize,
+                max_task_input_tokens,
+                poc_attempts,
+                stagnant_poc_rounds,
+                target_reached_ever,
+            );
+            if tok_cut.stop_llm {
+                dynamic_evidence.push(format!("[ZERO_WASTE_CUTOFF] {}", tok_cut.reason));
                 break;
             }
             step += 1;

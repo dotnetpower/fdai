@@ -50,7 +50,9 @@
       }
       if (data.posture && typeof data.posture === "object") {
         const rev = data.posture.revision || "미측정";
-        const resCnt = data.posture.ontology_resource_count;
+        const resCnt = typeof data.posture.cloud_resource_count === "number"
+          ? data.posture.cloud_resource_count
+          : data.posture.ontology_resource_count;
         setTxt("slTwinRevisionPill", `실측 기준선 · ${rev}${typeof resCnt === "number" ? ` · 리소스 ${resCnt}개` : ""}`);
         setTxt("slTwinBeforeTitle", `적용 전 · 운영 온톨로지 기준선 (${rev})`);
         setPlainBadge(

@@ -468,12 +468,12 @@ pub async fn load_persisted_chat_session(db: &DbHandle, session_id: &str) -> Opt
     Some(parsed)
 }
 
-/// List persisted user chat sessions stored in PostgreSQL `state_kv` (newest first, up to 30).
+/// List persisted user chat sessions stored in PostgreSQL `state_kv` (newest first, up to 200 active).
 pub async fn list_persisted_chat_sessions(db: &DbHandle) -> Vec<Value> {
     if !db.is_configured() {
         return Vec::new();
     }
-    let sql = "SELECT value::text FROM state_kv WHERE key LIKE 'chat:session:%' ORDER BY updated_at DESC LIMIT 30";
+    let sql = "SELECT value::text FROM state_kv WHERE key LIKE 'chat:session:%' AND COALESCE((value->>'deleted')::boolean, false) = false ORDER BY updated_at DESC LIMIT 200";
     let Ok(tbl) = db.query_single_readonly(sql).await else {
         return Vec::new();
     };
@@ -521,6 +521,10 @@ pub async fn list_persisted_chat_sessions(db: &DbHandle) -> Vec<Value> {
             if turn_count == 0 {
                 return None;
             }
+            let starred = parsed
+                .get("starred")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Some(json!({
                 "id": id,
                 "session_id": id,
@@ -535,7 +539,7 @@ pub async fn list_persisted_chat_sessions(db: &DbHandle) -> Vec<Value> {
                 "turn_count": turn_count,
                 "record_kind": "user_session",
                 "unread": false,
-                "starred": false,
+                "starred": starred,
                 "source": "postgres-state-kv"
             }))
         })

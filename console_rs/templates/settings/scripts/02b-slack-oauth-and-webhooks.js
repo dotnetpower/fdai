@@ -344,9 +344,16 @@
         if (v) metrics.push(`실행 환경=${v}`);
         if (c) metrics.push(`수집기=${c}`);
       } else if (pid === "settings-provision") {
+        const runId = document.getElementById("slProvRunId")?.textContent?.trim();
+        const prog = document.getElementById("slProvProgressSummary")?.textContent?.trim();
+        if (runId && runId !== "-") metrics.push(`실행 ID=${runId}`);
+        if (prog) metrics.push(`배포 진행률=${prog}`);
+      } else if (pid === "settings-scope") {
+        const scopeBadge = document.getElementById("slAzScopeBadgeText")?.textContent?.trim();
         const pct = document.getElementById("slOnbPercentText")?.textContent?.trim();
         const missRes = document.getElementById("slOnbMissingRes")?.textContent?.trim();
         const missRole = document.getElementById("slOnbMissingRole")?.textContent?.trim();
+        if (scopeBadge) metrics.push(`Azure 범위=${scopeBadge}`);
         if (pct) metrics.push(`초기 설정 완료율=${pct}`);
         if (missRes) metrics.push(`누락 리소스=${missRes}`);
         if (missRole) metrics.push(`누락 RBAC=${missRole}`);
@@ -390,8 +397,8 @@
       const present = document.getElementById("slOnbPresentRes")?.textContent?.trim() || "미측정";
       const missing = document.getElementById("slOnbMissingRes")?.textContent?.trim() || "미측정";
       const role = document.getElementById("slOnbMissingRole")?.textContent?.trim() || "미측정";
-      const prompt = `[설정 · 배포 · 초기 설정] 현재 초기 설정 완료율=${pct}, 확인 리소스=${present}, 누락 리소스=${missing}, 누락 RBAC=${role} 상태입니다. 누락 항목의 원인 근거와 최소 권한 보완 절차를 단계별로 안내해 줘.`;
-      sendSettingsChatPrompt(prompt, "settings-provision", "onboarding", "settings-provision:onboarding", "초기 설정 점검");
+      const prompt = `[설정 · 관제 범위] 현재 초기 설정 완료율=${pct}, 확인 리소스=${present}, 누락 리소스=${missing}, 누락 RBAC=${role} 상태입니다. 누락 항목의 원인 근거와 최소 권한 보완 절차를 단계별로 안내해 줘.`;
+      sendSettingsChatPrompt(prompt, "settings-scope", "onboarding", "settings-scope:onboarding", "관제 범위 · 초기 설정 점검");
     });
 
     document.getElementById("slDelivAskChatBtn")?.addEventListener("click", () => {
@@ -495,6 +502,7 @@
 
     let slackRotateFormExpanded = false;
     function syncSlackTokenProgressiveDisclosure(sl) {
+      const card = document.getElementById("slA1SlackDirectTokenCard");
       const appliedBar = document.getElementById("slA1SlackAppliedBar");
       const appliedSum = document.getElementById("slA1SlackAppliedSummary");
       const rotateBtn = document.getElementById("slA1SlackRotateToggleBtn");
@@ -510,6 +518,7 @@
       }
       const showForm = !configured || slackRotateFormExpanded;
       if (formBody) formBody.hidden = !showForm;
+      if (card) card.setAttribute("data-sl-token-compact", configured && !showForm ? "true" : "false");
       if (rotateBtn) {
         rotateBtn.textContent = slackRotateFormExpanded ? "입력 접기" : "토큰 교체";
         rotateBtn.setAttribute("aria-expanded", String(Boolean(slackRotateFormExpanded)));

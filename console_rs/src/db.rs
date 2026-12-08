@@ -454,6 +454,47 @@ impl DbHandle {
             .map_err(|_| String::from("pg_mutation_timeout"))?
     }
 
+    /// Upserts an air-gapped threat telemetry record strictly inside `state_kv` under
+    /// `runtime:threat-event:*` or `runtime:threat-surface-coverage:*` on loopback PostgreSQL.
+    pub async fn upsert_threat_telemetry_kv(
+        &self,
+        key: &str,
+        payload_json: &str,
+    ) -> Result<Value, String> {
+        let valid_prefix = key.starts_with("runtime:threat-event:")
+            || key.starts_with("runtime:threat-surface-coverage:");
+        if !valid_prefix
+            || key.len() > 200
+            || key.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(String::from("invalid_threat_telemetry_key"));
+        }
+        if !(self.allow_mutations || self.allow_settings_writes) {
+            return Err(String::from("db_writes_disabled"));
+        }
+        let Some(cfg) = self.cfg.as_ref() else {
+            return Err(String::from("db_unconfigured"));
+        };
+        if !is_loopback_host(&cfg.host) {
+            return Err(String::from("non_loopback_write_forbidden"));
+        }
+        let _permit = self
+            .sem
+            .acquire()
+            .await
+            .map_err(|_| String::from("db_semaphore_closed"))?;
+        let q_key = pg_quote_literal(key);
+        let q_val = pg_quote_literal(payload_json);
+        let sql = format!(
+            "INSERT INTO state_kv (key, value, updated_at) VALUES ({q_key}, {q_val}::jsonb, NOW()) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();"
+        );
+        tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))??;
+        Ok(json!({ "persisted": true, "key": key }))
+    }
+
     #[must_use]
     pub fn not_measured(&self, domain: &str, endpoint: &str, reason: &str) -> Value {
         json!({

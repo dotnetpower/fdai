@@ -1292,7 +1292,8 @@ async fn api_console_routes(State(state): State<AppState>) -> Response {
             "routes": routes,
             "migrated_redirects": [
                 { "from": "/operations/provision", "to": "/settings/provision", "status": 308 },
-                { "from": "/operations/onboarding", "to": "/settings/provision?view=onboarding", "status": 308 },
+                { "from": "/operations/onboarding", "to": "/settings/scope", "status": 308 },
+                { "from": "/settings/provision?view=onboarding", "to": "/settings/scope", "status": 308 },
                 { "from": "/operations/conversation-delivery", "to": "/settings/integrations?tab=delivery", "status": 308 },
                 { "from": "/operations/automation-blueprints", "to": "/governance/automation-blueprints", "status": 308 },
                 { "from": "/operations/scheduled-continuations", "to": "/operations/workflow-apps", "status": 308 }

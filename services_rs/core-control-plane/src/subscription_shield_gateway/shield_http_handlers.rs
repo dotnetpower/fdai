@@ -703,9 +703,15 @@ pub(super) struct MultiSurfaceIngestRequest {
     #[serde(default)]
     pub(super) entra_graph_logs: Option<Value>,
     #[serde(default)]
+    pub(super) entra_signin_csv: Option<String>,
+    #[serde(default)]
     pub(super) defender_xdr_alerts: Option<Value>,
     #[serde(default)]
     pub(super) dataplane_pii_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) ddos_logs: Option<Value>,
+    #[serde(default)]
+    pub(super) l7_flood_aggregates: Option<Value>,
     #[serde(default)]
     pub(super) available_channels: Option<Vec<String>>,
 }
@@ -837,11 +843,20 @@ pub(super) async fn handle_ingest_multi_surface(
         blind_spots.push(String::from("l7_waf_and_app_http:SkippedUnconfigured"));
         SurfaceObservationStatus::SkippedUnconfigured
     };
-    let entra_st = if let Some(ref entra) = req.entra_graph_logs {
+    let entra_st = if req.entra_graph_logs.is_some() || req.entra_signin_csv.is_some() {
         surfaces_ingested.push("entra_and_graph");
-        signals.extend(
-            crate::subscription_shield_collector::parse_entra_and_graph_agentic_logs(entra, now_ms),
-        );
+        if let Some(ref entra) = req.entra_graph_logs {
+            signals.extend(
+                crate::subscription_shield_collector::parse_entra_and_graph_agentic_logs(
+                    entra, now_ms,
+                ),
+            );
+        }
+        if let Some(ref csv_text) = req.entra_signin_csv {
+            signals.extend(
+                crate::subscription_shield_collector::parse_entra_signin_csv_logs(csv_text, now_ms),
+            );
+        }
         SurfaceObservationStatus::Observed
     } else {
         blind_spots.push(String::from("entra_and_graph:SkippedUnconfigured"));
@@ -867,12 +882,34 @@ pub(super) async fn handle_ingest_multi_surface(
         blind_spots.push(String::from("dataplane_pii_audit:SkippedUnconfigured"));
         SurfaceObservationStatus::SkippedUnconfigured
     };
+    let ddos_st = if req.ddos_logs.is_some() || req.l7_flood_aggregates.is_some() {
+        surfaces_ingested.push("ddos_l3_l4_and_l7_flood");
+        if let Some(ref ddos) = req.ddos_logs {
+            signals.extend(
+                crate::subscription_shield_collector::parse_azure_ddos_protection_logs(
+                    ddos, now_ms,
+                ),
+            );
+        }
+        if let Some(ref flood) = req.l7_flood_aggregates {
+            signals.extend(
+                crate::subscription_shield_collector::parse_l7_http_flood_aggregates(
+                    flood, now_ms,
+                ),
+            );
+        }
+        SurfaceObservationStatus::Observed
+    } else {
+        blind_spots.push(String::from("ddos_l3_l4_and_l7_flood:SkippedUnconfigured"));
+        SurfaceObservationStatus::SkippedUnconfigured
+    };
     signals.truncate(MAX_BUNDLE_RESOURCES);
     let signals_collected = signals.len();
     let coverage_receipt = MultiSurfaceCollectReceipt {
         entra_graph_status: entra_st,
         entra_la_status: entra_st,
         l7_waf_status: l7_st,
+        ddos_status: ddos_st,
         defender_xdr_status: xdr_st,
         dataplane_pii_status: dp_st,
         discovered_workspaces: Vec::new(),
@@ -1059,6 +1096,7 @@ mod multi_surface_fusion_tests {
             entra_graph_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
             entra_la_status: crate::subscription_shield_collector::SurfaceObservationStatus::SkippedUnconfigured,
             l7_waf_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
+            ddos_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
             defender_xdr_status: crate::subscription_shield_collector::SurfaceObservationStatus::SkippedUnconfigured,
             dataplane_pii_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
             discovered_workspaces: Vec::new(),

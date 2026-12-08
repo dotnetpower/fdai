@@ -415,13 +415,49 @@
           const techDetails = document.createElement("details");
           const techSummary = el("summary", "ops-muted", "기술 상세 · 무결성 코드 · 수동 참고");
           techSummary.style.cursor = "pointer";
-          const techPre = el("pre", "ops-mono");
-          techPre.style.fontSize = "12px";
-          techPre.setAttribute("data-ops-code-lang", "terraform");
-          techPre.style.whiteSpace = "pre-wrap";
-          techPre.style.margin = "6px 0 0";
+          const techHost = el("div");
+          techHost.style.margin = "6px 0 0";
+          let hasTechCode = false;
+          const renderTechCode = (text, lang, title) => {
+            const content = String(text ?? "");
+            if (!content.trim()) {
+              hasTechCode = false;
+              techDetails.hidden = true;
+              techHost.replaceChildren();
+              return;
+            }
+            hasTechCode = true;
+            techDetails.hidden = false;
+            const cb = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+            const showLineNumbers = content.split("\n").length >= 3;
+            if (cb?.createBlock) {
+              techHost.replaceChildren(cb.createBlock(content, lang, {
+                title: title || "기술 상세",
+                maxHeight: "320px",
+                wrap: true,
+                lineNumbers: showLineNumbers,
+              }));
+              return;
+            }
+            const fallbackPre = el("pre", "ops-mono cs-code-pre");
+            fallbackPre.style.fontSize = "12px";
+            fallbackPre.setAttribute("data-code-lang", lang);
+            fallbackPre.style.whiteSpace = "pre-wrap";
+            fallbackPre.style.margin = "0";
+            if (cb?.paint) {
+              const codeEl = document.createElement("code");
+              cb.paint(codeEl, content, lang, { lineNumbers: showLineNumbers });
+              fallbackPre.replaceChildren(codeEl);
+              fallbackPre.classList.add("ed-hl");
+              if (showLineNumbers) fallbackPre.classList.add("has-lines");
+              fallbackPre.dataset.hlDone = "1";
+            } else {
+              fallbackPre.textContent = content;
+            }
+            techHost.replaceChildren(fallbackPre);
+          };
           techDetails.appendChild(techSummary);
-          techDetails.appendChild(techPre);
+          techDetails.appendChild(techHost);
           techDetails.hidden = true;
 
           resultWrap.appendChild(jobHeaderRow);
@@ -573,43 +609,37 @@
                   const det = document.createElement("details");
                   const sum = el("summary", "ops-muted", "실행 로그 보기");
                   sum.style.cursor = "pointer";
-                  const pre = el("pre", "ops-mono cs-code-pre ed-hl");
-                  pre.style.fontSize = "12px";
-                  pre.setAttribute("data-ops-code-lang", "prompt");
-                  pre.style.whiteSpace = "pre-wrap";
-                  pre.style.margin = "4px 0 0";
                   const logText = String(s.detail_log);
-                  if (window.fdaiCodeHighlight?.paint) {
-                    const codeEl = document.createElement("code");
-                    window.fdaiCodeHighlight.paint(codeEl, logText, "prompt");
-                    if (!codeEl.querySelector('span[class^="hl-"]') && logText.trim()) {
-                      const frag = document.createDocumentFragment();
-                      const statusRe = /(Success!|Error!|Warning!|\b(?:OK|PASS|FAIL|Running|valid|unchanged|configured|created)\b)/g;
-                      let lastIdx = 0;
-                      let match;
-                      while ((match = statusRe.exec(logText)) !== null) {
-                        if (match.index > lastIdx) {
-                          frag.appendChild(document.createTextNode(logText.slice(lastIdx, match.index)));
-                        }
-                        const tok = document.createElement("span");
-                        tok.className = /error|fail/i.test(match[0]) ? "hl-err" : "hl-kw";
-                        tok.textContent = match[0];
-                        frag.appendChild(tok);
-                        lastIdx = match.index + match[0].length;
-                      }
-                      if (lastIdx < logText.length) {
-                        frag.appendChild(document.createTextNode(logText.slice(lastIdx)));
-                      }
-                      if (lastIdx > 0) codeEl.replaceChildren(frag);
-                    }
-                    pre.replaceChildren(codeEl);
-                    pre.dataset.hlDone = "1";
-                    pre.dataset.hlSourceLen = String(logText.length);
-                  } else {
-                    pre.textContent = logText;
-                  }
+                  const cb = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+                  const showLineNumbers = logText.split("\n").length >= 3;
                   det.appendChild(sum);
-                  det.appendChild(pre);
+                  if (cb?.createBlock) {
+                    const logBlock = cb.createBlock(logText, "prompt", {
+                      title: "실행 로그",
+                      maxHeight: "280px",
+                      wrap: true,
+                      lineNumbers: showLineNumbers,
+                    });
+                    logBlock.style.marginTop = "4px";
+                    det.appendChild(logBlock);
+                  } else {
+                    const pre = el("pre", "ops-mono cs-code-pre ed-hl");
+                    pre.style.fontSize = "12px";
+                    pre.setAttribute("data-code-lang", "prompt");
+                    pre.style.whiteSpace = "pre-wrap";
+                    pre.style.margin = "4px 0 0";
+                    if (cb?.paint) {
+                      const codeEl = document.createElement("code");
+                      cb.paint(codeEl, logText, "prompt", { lineNumbers: showLineNumbers });
+                      pre.replaceChildren(codeEl);
+                      if (showLineNumbers) pre.classList.add("has-lines");
+                      pre.dataset.hlDone = "1";
+                      pre.dataset.hlSourceLen = String(logText.length);
+                    } else {
+                      pre.textContent = logText;
+                    }
+                    det.appendChild(pre);
+                  }
                   row.appendChild(det);
                 }
                 stepsList.appendChild(row);
@@ -618,15 +648,14 @@
               stepsList.hidden = true;
             }
 
-            if (Array.isArray(execObj.next_commands) && execObj.next_commands.length > 0 && techPre.textContent === "") {
-              techDetails.hidden = false;
-              techPre.textContent = [
-                `번들 경로: ${execObj.bundle_dir || "-"}`,
-                `검증 다이제스트: ${execObj.plan_digest || "-"}`,
+            if (Array.isArray(execObj.next_commands) && execObj.next_commands.length > 0 && !hasTechCode) {
+              renderTechCode([
+                `# 번들 경로: ${execObj.bundle_dir || "-"}`,
+                `# 검증 다이제스트: ${execObj.plan_digest || "-"}`,
                 "",
                 "# 수동 참고 명령어",
                 ...execObj.next_commands,
-              ].join("\n");
+              ].join("\n"), "bash", "수동 참고 명령어 (Bash)");
             }
 
             if (isActive) {
@@ -727,8 +756,7 @@
             submitBtn.disabled = true;
             confirmGoBtn.disabled = true;
             resultWrap.hidden = false;
-            techDetails.hidden = true;
-            techPre.textContent = "";
+            renderTechCode("", "terraform", "");
             resultSummary.textContent = immediateApprove
               ? "FDAI 실행기에 작업을 등록하고 5단계 자동 실행을 시작하는 중입니다..."
               : "설정을 안전하게 검증하고 승인 요청함에 등록하는 중입니다...";
@@ -769,14 +797,13 @@
                 resultSummary.textContent = `작업을 완료하지 못했습니다: ${out.error || resp.status}`;
               } else {
                 confirmBox.hidden = true;
-                techDetails.hidden = false;
-                techPre.textContent = [
-                  `검증 다이제스트: ${out.plan && out.plan.plan_digest ? out.plan.plan_digest : "-"}`,
-                  `연결 방식: ${out.plan ? friendlyChannel(out.plan.channel) : "-"}`,
-                  `네트워크 경로: ${out.plan ? friendlyExposure(out.plan.exposure) : "-"}`,
+                renderTechCode([
+                  `# 검증 다이제스트: ${out.plan && out.plan.plan_digest ? out.plan.plan_digest : "-"}`,
+                  `# 연결 방식: ${out.plan ? friendlyChannel(out.plan.channel) : "-"}`,
+                  `# 네트워크 경로: ${out.plan ? friendlyExposure(out.plan.exposure) : "-"}`,
                   "",
                   out.plan && out.plan.terraform_hcl_plan ? out.plan.terraform_hcl_plan : "",
-                ].join("\n");
+                ].join("\n"), "terraform", "Terraform HCL 계획");
                 if (immediateApprove && out.execution) {
                   renderExecutionDetails(out.execution);
                   window.dispatchEvent(new CustomEvent("fdai:job-started", { detail: out.execution }));

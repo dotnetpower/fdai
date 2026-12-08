@@ -19,11 +19,18 @@
 
   window.fdaiCodeHighlight = {
     resolveLang: fdaiResolveCodeLang,
+    unwrapFence: fdaiUnwrapCodeFence,
     paint: fdaiPaintHighlight,
+    highlightElement: fdaiHighlightElement,
     createBlock: fdaiCreateCodeBlock,
+    createRichMarkdownBlock: fdaiCreateRichMarkdownBlock,
+    renderMarkdown: fdaiRenderMarkdownSnippet,
+    renderRichContent: fdaiRenderRichContent,
+    renderInlineMarkdown: fdaiRenderInlineMarkdown,
     enhanceAll: fdaiEnhanceCodeBlocks,
     renderInlineCode: fdaiRenderInlineCodeText,
   };
+  window.FdaiCodeBlock = window.fdaiCodeHighlight;
   window.fdaiRenderInlineCodeText = fdaiRenderInlineCodeText;
 
   window.fdaiOpenChatWithPrompt = function fdaiOpenChatWithPrompt(promptText, opts) {

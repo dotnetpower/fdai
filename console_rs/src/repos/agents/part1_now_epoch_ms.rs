@@ -5,6 +5,7 @@ use super::*;
 
 
 pub(super) const RECENT_ACTIVE_WINDOW_MS: i64 = 24 * 3600 * 1000;
+pub(super) const WINDOW_7D_MS: i64 = 7 * 24 * 3600 * 1000;
 
 pub(super) fn now_epoch_ms() -> i64 {
     SystemTime::now()
@@ -245,6 +246,7 @@ pub fn build_agent_where_clause(agent_name: &str) -> String {
 pub(super) struct AgentAgg {
     pub(super) direct_count: i64,
     pub(super) attributed_count: i64,
+    pub(super) count_7d: i64,
     pub(super) last_seen_at: String,
     pub(super) last_seen_epoch_ms: i64,
     pub(super) latest_action_kind: String,
@@ -627,8 +629,12 @@ pub fn classify_agent_status_with_recency(
         && now_ms.saturating_sub(last_seen_epoch_ms) <= RECENT_ACTIVE_WINDOW_MS
     {
         "working"
-    } else {
+    } else if last_seen_epoch_ms <= 0
+        || now_ms.saturating_sub(last_seen_epoch_ms) <= WINDOW_7D_MS
+    {
         "watching"
+    } else {
+        "idle"
     }
 }
 

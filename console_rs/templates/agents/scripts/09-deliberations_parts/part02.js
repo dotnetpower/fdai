@@ -179,14 +179,14 @@
             ? Number(delibState.roi.hot_rolling_brier_ema).toFixed(4)
             : (hotTurn.fact_snapshot.hot_rolling_brier_ema != null
               ? Number(hotTurn.fact_snapshot.hot_rolling_brier_ema).toFixed(4)
-              : "—");
+              : delibT("미측정", "Unmeasured"));
           const dgCnt = Number(hotTurn.fact_snapshot.hot_downgrades_count || 0);
-          const digestShort = hm.receipt_digest ? String(hm.receipt_digest).slice(0, 12) : "—";
+          const digestShort = hm.receipt_digest ? String(hm.receipt_digest).slice(0, 12) : "-";
           const items = [
-            { l: delibT("HOT 수렴도 (H2)", "HOT Convergence"), v: `${convPct} · ${hm.awareness_ignited ? delibT("점화됨", "Ignited") : delibT("보류", "Unignited")}` },
-            { l: delibT("좀비 습관 거부권", "Zombie Veto"), v: hm.hot_zombie_habit_veto ? delibT("발동 · 패러다임 전환", "Veto · Paradigm Shift") : delibT("정상", "Clear") },
-            { l: delibT("과신 감산 강등", "Overclaim Guard"), v: delibT(`${dgCnt}건`, `${dgCnt}`) },
-            { l: delibT("외부 Brier 오차", "External Brier"), v: `${liveBrierVal} · #${digestShort}` }
+            { l: delibT("합의 수렴도", "Consensus Convergence"), v: `${convPct} · ${hm.awareness_ignited ? delibT("수렴 충족", "Converged") : delibT("검토 보류", "Pending")}` },
+            { l: delibT("관성 패턴 차단", "Inertia Guard"), v: hm.hot_zombie_habit_veto ? delibT("발동 · 재검토 전환", "Triggered · Re-evaluated") : delibT("정상", "Clear") },
+            { l: delibT("신뢰도 하향 보정", "Confidence Adjustment"), v: delibT(`${dgCnt}건`, `${dgCnt}`) },
+            { l: delibT("예측 정확도 오차", "Calibration Error"), v: `${liveBrierVal} · #${digestShort}` }
           ];
           items.forEach((it) => {
             const box = document.createElement("div");
@@ -231,12 +231,17 @@
           recsEl.appendChild(li);
         }
       }
+      const briefDraftsBtn = document.getElementById("delibBriefDraftsBtn");
+      if (briefDraftsBtn) {
+        briefDraftsBtn.hidden = artList.length === 0;
+        briefDraftsBtn.textContent = delibT(`초안 ${artList.length}건 보기`, `View ${artList.length} Drafts`);
+      }
       delibClearEl(artRow);
       if (artRow) {
         artRow.hidden = artList.length === 0;
         artList.forEach((a, idx) => {
           const title = delibPickBi(a.title_ko, a.title_en) || a.kind || "Draft";
-          const desc = delibPickBi(a.detail_ko, a.detail_en) || "";
+          const desc = humanizeDelibArtifactNotice(a);
           const md = String(a.content_md || "").trim();
           const curDec = fbMap[String(idx)] && fbMap[String(idx)].decision ? fbMap[String(idx)].decision : "";
 
@@ -251,7 +256,7 @@
           headRow.appendChild(tSpan);
           const agTag = document.createElement("span");
           agTag.className = "ag-tj-kind-tag";
-          agTag.textContent = a.target_agent || delibT("검토", "Review");
+          agTag.textContent = delibArtifactKindLabel(a.kind);
           headRow.appendChild(agTag);
           card.appendChild(headRow);
 
@@ -262,56 +267,30 @@
             card.appendChild(p);
           }
 
-          if (md) {
-            const det = document.createElement("details");
-            det.className = "cs-delib-ev-details";
-            const sum = document.createElement("summary");
-            sum.textContent = delibT("실행 가능한 초안 보기 (Rego · 런북 · 체크리스트) ▾", "View executable draft (Rego · Runbook · Checklist) ▾");
-            det.appendChild(sum);
-            const pre = document.createElement("pre");
-            pre.className = "delib-art-md";
-            pre.textContent = md;
-            det.appendChild(pre);
-            card.appendChild(det);
-          }
-
           const actBar = document.createElement("div");
           actBar.className = "delib-art-actions";
+
+          const viewBtn = document.createElement("button");
+          viewBtn.type = "button";
+          viewBtn.className = "cs-btn cs-btn-sm";
+          viewBtn.setAttribute("data-action-surface", "sidebar");
+          viewBtn.textContent = delibT("초안 보기", "View Draft");
+          viewBtn.addEventListener("click", () => openDelibDrawer("drafts", idx));
+          actBar.appendChild(viewBtn);
 
           if (isLiveModeNow()) {
             const makeFbBtn = (decision, koLbl, enLbl) => {
               const btn = document.createElement("button");
               btn.type = "button";
               btn.className = `cs-btn cs-btn-sm${curDec === decision ? " is-selected" : ""}`;
+              btn.setAttribute("data-action-surface", "none");
+              btn.setAttribute("data-action-risk", "write");
+              btn.setAttribute(
+                "data-ut-title",
+                delibT("토론 실효성(ROI) 평가로만 기록되며 자동 실행/등록되지 않습니다", "Records ROI evaluation only; never auto-mutates or auto-queues")
+              );
               btn.textContent = curDec === decision ? `✓ ${delibT(koLbl, enLbl)}` : delibT(koLbl, enLbl);
-              btn.addEventListener("click", async () => {
-                btn.disabled = true;
-                try {
-                  const res = await fetch(`/api/v4/agents/deliberations/${encodeURIComponent(s.id)}/feedback`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", Accept: "application/json" },
-                    body: JSON.stringify({ artifact_index: idx, decision })
-                  });
-                  const resp = await res.json().catch(() => ({}));
-                  if (res.ok && resp.data && resp.data.ok) {
-                    if (resp.data.roi) delibState.roi = resp.data.roi;
-                    delibState.lastDetailSig = "";
-                    renderDelibPolicyAndBudget();
-                    renderDelibSessionDetail(s, { force: true });
-                    showLocalToast(delibT(
-                      decision === "adopted" ? "초안을 채택으로 기록했습니다 (ROI 반영)" : "초안을 기각으로 기록했습니다",
-                      decision === "adopted" ? "Draft marked as Adopted (ROI updated)" : "Draft marked as Dismissed"
-                    ));
-                  } else {
-                    const errCode = (resp && (resp.error || (resp.data && resp.data.error))) || `HTTP ${res.status}`;
-                    showLocalToast(delibT(`피드백 저장 실패: ${errCode}`, `Failed to save feedback: ${errCode}`));
-                  }
-                } catch (_) {
-                  showLocalToast(delibT("피드백 저장 실패: 네트워크 연결을 확인하세요", "Failed to save feedback: network error"));
-                } finally {
-                  btn.disabled = false;
-                }
-              });
+              btn.addEventListener("click", () => submitDelibArtifactFeedback(s, idx, decision, btn));
               return btn;
             };
             actBar.appendChild(makeFbBtn("adopted", "채택", "Adopt"));
@@ -335,12 +314,13 @@
             actBar.appendChild(copyBtn);
           }
 
-          const safeRoute = normalizeDelibTargetRoute(a.target_route);
-          if (safeRoute) {
+          const deepLink = resolveDelibArtifactLink(a, s);
+          if (deepLink) {
             const link = document.createElement("a");
             link.className = "cs-btn cs-btn-sm";
-            link.href = safeRoute;
-            link.textContent = delibT(`${a.target_agent || "검토"} 화면 →`, `Open ${a.target_agent || "Review"} →`);
+            link.href = deepLink.href;
+            link.setAttribute("data-action-surface", "navigate");
+            link.textContent = deepLink.label;
             actBar.appendChild(link);
           }
 
@@ -428,38 +408,23 @@
         setTimeout(() => targetEl.classList.remove("is-flash"), 1400);
       };
 
-      const DELIB_ENTITY_RE = /\b(?:(?:compute|object-storage|network|postgres|key-vault|aks|security|storage|identity)\.[a-z0-9._-]{3,48}|(?:fdai|vm|aks|rg|apim|kv|st|nsg|vnet|pg|acr|law|sub)-[a-z0-9][a-z0-9._-]{1,40})\b/gi;
-      const DELIB_INLINE_TOKEN_RE = /(@(?:Odin|Thor|Forseti|Huginn|Heimdall|Vidar|Var|Bragi|Saga|Mimir|Muninn|Norns|Njord|Freyr|Loki)\b|`[^`\n]{2,64}`|\b(?:(?:compute|object-storage|network|postgres|key-vault|aks|security|storage|identity)\.[a-z0-9._-]{3,48}|(?:fdai|vm|aks|rg|apim|kv|st|nsg|vnet|pg|acr|law|sub)-[a-z0-9][a-z0-9._-]{1,40})\b|\b(?:T0|T1|T2|A[1-4]|P[0-3]|NSG|RBAC|SLO|SLA|RCA|HIL|HA|Blast Radius|Private Endpoint|Managed Identity)\b|\d+(?:\.\d+)?(?:건|개|%|ms|초|분|시간|일|배|USD|\$))/g;
+      const DELIB_INLINE_TOKEN_RE = /(@(?:Odin|Thor|Forseti|Huginn|Heimdall|Vidar|Var|Bragi|Saga|Mimir|Muninn|Norns|Njord|Freyr|Loki)\b|\*\*[^*\n]{2,120}\*\*|`[^`\n]{2,64}`|\b(?:(?:compute|object-storage|network|postgres|key-vault|aks|security|storage|identity)\.[a-z0-9._-]{3,48}|(?:fdai|vm|aks|rg|apim|kv|st|nsg|vnet|pg|acr|law|sub)-[a-z0-9][a-z0-9._-]{1,40})\b|\d+(?:\.\d+)?(?:건|개|%|ms|초|분|시간|일|배|USD|\$))/g;
 
-      const makeEntityChip = (rawToken, withIcon) => {
+      const makeInlineCode = (rawToken) => {
         const clean = String(rawToken || "").trim();
-        const chip = document.createElement("span");
-        chip.className = "cs-delib-entity-chip";
-        chip.setAttribute("data-ut-tip", clean);
-        if (withIcon && typeof window.fdaiResolveAzureIcon === "function") {
-          try {
-            const iconUrl = window.fdaiResolveAzureIcon(clean);
-            if (iconUrl && typeof iconUrl === "string") {
-              const img = document.createElement("img");
-              img.src = iconUrl;
-              img.alt = "";
-              img.setAttribute("aria-hidden", "true");
-              img.width = 14;
-              img.height = 14;
-              chip.appendChild(img);
-            }
-          } catch (_e) { /* optional icon */ }
-        }
-        chip.appendChild(document.createTextNode(clean));
-        return chip;
+        const code = document.createElement("code");
+        code.className = "cs-delib-inline-code";
+        code.textContent = clean;
+        return code;
       };
 
-      const appendRichInline = (container, text, currentTurn) => {
+      const appendRichInline = (container, text, currentTurn, depth = 0) => {
         const str = String(text || "");
         let last = 0;
         let m;
-        DELIB_INLINE_TOKEN_RE.lastIndex = 0;
-        while ((m = DELIB_INLINE_TOKEN_RE.exec(str)) !== null) {
+        // Per-call RegExp instance avoids shared /g lastIndex corruption during recursive bold parsing
+        const re = new RegExp(DELIB_INLINE_TOKEN_RE.source, "g");
+        while ((m = re.exec(str)) !== null) {
           if (m.index > last) {
             container.appendChild(document.createTextNode(str.slice(last, m.index)));
           }
@@ -484,15 +449,19 @@
               btn.addEventListener("click", () => jumpToTurn(targetIdx));
             }
             container.appendChild(btn);
+          } else if (tok.startsWith("**") && tok.endsWith("**") && depth < 3) {
+            const strong = document.createElement("strong");
+            appendRichInline(strong, tok.slice(2, -2), currentTurn, depth + 1);
+            container.appendChild(strong);
           } else if (tok.startsWith("`") && tok.endsWith("`")) {
-            container.appendChild(makeEntityChip(tok.slice(1, -1), false));
+            container.appendChild(makeInlineCode(tok.slice(1, -1)));
           } else if (/^(?:(?:compute|object-storage|network|postgres|key-vault|aks|security|storage|identity)\.|(?:fdai|vm|aks|rg|apim|kv|st|nsg|vnet|pg|acr|law|sub)-)/i.test(tok)) {
-            container.appendChild(makeEntityChip(tok, false));
+            container.appendChild(makeInlineCode(tok));
           } else {
-            const pill = document.createElement("span");
-            pill.className = "cs-delib-metric-pill";
-            pill.textContent = tok;
-            container.appendChild(pill);
+            const numEm = document.createElement("span");
+            numEm.className = "cs-delib-num-em";
+            numEm.textContent = tok;
+            container.appendChild(numEm);
           }
           last = m.index + tok.length;
         }
@@ -505,92 +474,114 @@
         const raw = String(prose || "").trim();
         if (!raw) return null;
 
-        // 1) Key resource & rule identifier strip (up to 4 unique chips with Azure icon)
-        const foundIds = [];
-        const seenIds = new Set();
-        DELIB_ENTITY_RE.lastIndex = 0;
-        let em;
-        while ((em = DELIB_ENTITY_RE.exec(raw)) !== null && foundIds.length < 4) {
-          const val = em[0].trim();
-          const low = val.toLowerCase();
-          if (val && !seenIds.has(low)) {
-            seenIds.add(low);
-            foundIds.push(val);
-          }
-        }
-        if (foundIds.length > 0) {
-          const strip = document.createElement("div");
-          strip.className = "cs-delib-evidence-strip";
-          foundIds.forEach((idVal) => strip.appendChild(makeEntityChip(idVal, true)));
-          container.appendChild(strip);
-        }
+        const rawLines = raw.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+        const blocks = [];
+        let pendingList = null;
 
-        // 2) Short prose (< 200 chars): single clean rich paragraph
-        const lines = raw.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-        let sentences = [];
-        lines.forEach((line) => {
-          if (line.length >= 160 && !/^[-•*]|\d+[.)]\s/.test(line)) {
-            const splitParts = line.split(/(?<=(?:다|요|니다|임|됨|함)\.|[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
-            sentences.push(...splitParts);
-          } else {
-            sentences.push(line);
+        const flushList = () => {
+          if (pendingList && pendingList.childElementCount > 0) {
+            blocks.push(pendingList);
           }
-        });
+          pendingList = null;
+        };
 
-        if (raw.length < 200 || sentences.length < 2) {
+        const appendParagraphsFromText = (txt) => {
+          const cleanTxt = String(txt || "").trim();
+          if (!cleanTxt) return;
+          if (cleanTxt.length >= 220) {
+            const splitParts = cleanTxt
+              .split(/(?<=(?:다|요|니다|임|됨|함)\.|[.!?])\s+/)
+              .map((x) => x.trim())
+              .filter(Boolean);
+            if (splitParts.length >= 3) {
+              for (let i = 0; i < splitParts.length; i += 2) {
+                const p = document.createElement("p");
+                p.className = "cs-delib-rich-p";
+                appendRichInline(p, splitParts.slice(i, i + 2).join(" "), currentTurn);
+                blocks.push(p);
+              }
+              return;
+            }
+          }
           const p = document.createElement("p");
           p.className = "cs-delib-rich-p";
-          appendRichInline(p, raw, currentTurn);
-          container.appendChild(p);
-          return null;
-        }
+          appendRichInline(p, cleanTxt, currentTurn);
+          blocks.push(p);
+        };
 
-        // 3) Lead summary box (1st key sentence)
-        const lead = document.createElement("div");
-        lead.className = "cs-delib-rich-lead";
-        appendRichInline(lead, sentences[0], currentTurn);
-        container.appendChild(lead);
-
-        // 4) Remaining sentences: bullet list if itemised, else 2-sentence paragraphs
-        const rest = sentences.slice(1);
-        const isBulletLike = rest.filter((s) => /^(?:[-•*]|\d+[.)]|[①-⑩]|\(\d+\))\s*/.test(s)).length >= 2;
-        const blocks = [];
-        if (isBulletLike) {
-          const firstBullets = rest.slice(0, 2);
-          const extraBullets = rest.slice(2);
-          const makeList = (arr) => {
-            const ul = document.createElement("ul");
-            ul.className = "cs-delib-rich-list";
-            arr.forEach((item) => {
-              const li = document.createElement("li");
-              appendRichInline(li, item.replace(/^(?:[-•*]|\d+[.)]|[①-⑩]|\(\d+\))\s*/, ""), currentTurn);
-              ul.appendChild(li);
-            });
-            return ul;
-          };
-          blocks.push(makeList(firstBullets));
-          if (extraBullets.length > 0) blocks.push(makeList(extraBullets));
-        } else {
-          for (let i = 0; i < rest.length; i += 2) {
-            const chunk = rest.slice(i, i + 2).join(" ");
-            const p = document.createElement("p");
-            p.className = "cs-delib-rich-p";
-            appendRichInline(p, chunk, currentTurn);
-            blocks.push(p);
+        rawLines.forEach((line) => {
+          // 1) Markdown heading line (## / ### / ####)
+          const hMatch = /^#{1,4}\s+(.+)$/.exec(line);
+          if (hMatch) {
+            flushList();
+            const h = document.createElement("div");
+            h.className = "cs-delib-rich-h";
+            appendRichInline(h, hMatch[1].trim(), currentTurn);
+            blocks.push(h);
+            return;
           }
-        }
 
-        // Always show first detail block cleanly; fold extra blocks if long (> 320 chars)
-        if (blocks.length > 0) container.appendChild(blocks[0]);
-        if (blocks.length > 1 && raw.length > 320) {
+          // 2) Inline circled-number summary list (e.g. "핵심 요약: ① ... ② ... ③ ...")
+          const circledMarks = line.match(/[①-⑩]/g);
+          if (circledMarks && circledMarks.length >= 2) {
+            flushList();
+            const firstIdx = line.search(/[①-⑩]/);
+            const prefix = line.slice(0, firstIdx).replace(/[:：]\s*$/, "").trim();
+            if (prefix) {
+              const h = document.createElement("div");
+              h.className = "cs-delib-rich-h";
+              appendRichInline(h, prefix, currentTurn);
+              blocks.push(h);
+            }
+            const ol = document.createElement("ol");
+            ol.className = "cs-delib-rich-list";
+            const parts = line.slice(firstIdx).split(/(?=[①-⑩])/).map((x) => x.replace(/^[①-⑩]\s*/, "").trim()).filter(Boolean);
+            parts.forEach((item) => {
+              const li = document.createElement("li");
+              appendRichInline(li, item, currentTurn);
+              ol.appendChild(li);
+            });
+            if (ol.childElementCount > 0) blocks.push(ol);
+            return;
+          }
+
+          // 3) Bullet or numbered list item line
+          const bulletMatch = /^(?:[-•*]|[①-⑩])\s+(.+)$/.exec(line);
+          const numMatch = /^(?:\d+[.)]|\(\d+\))\s+(.+)$/.exec(line);
+          if (bulletMatch || numMatch) {
+            const wantedTag = numMatch ? "OL" : "UL";
+            if (!pendingList || pendingList.tagName !== wantedTag) {
+              flushList();
+              pendingList = document.createElement(wantedTag === "OL" ? "ol" : "ul");
+              pendingList.className = "cs-delib-rich-list";
+            }
+            const li = document.createElement("li");
+            appendRichInline(li, (bulletMatch ? bulletMatch[1] : numMatch[1]).trim(), currentTurn);
+            pendingList.appendChild(li);
+            return;
+          }
+
+          // 4) Regular prose line
+          flushList();
+          appendParagraphsFromText(line);
+        });
+        flushList();
+
+        if (blocks.length === 0) return null;
+
+        // Fold only genuinely long messages (> 960 chars and > 3 blocks) to keep reading uninterrupted
+        if (raw.length > 960 && blocks.length > 3) {
+          blocks.slice(0, 3).forEach((b) => container.appendChild(b));
           const extraWrap = document.createElement("div");
           extraWrap.className = "delib-body-extra";
           extraWrap.hidden = true;
-          blocks.slice(1).forEach((b) => extraWrap.appendChild(b));
+          const extraBlocks = blocks.slice(3);
+          extraBlocks.forEach((b) => extraWrap.appendChild(b));
+          extraWrap.setAttribute("data-hidden-blocks", String(extraBlocks.length));
           container.appendChild(extraWrap);
           return extraWrap;
         }
-        blocks.slice(1).forEach((b) => container.appendChild(b));
+        blocks.forEach((b) => container.appendChild(b));
         return null;
       };
 
@@ -671,70 +662,66 @@
           head.appendChild(role);
         }
 
-        const kindTag = document.createElement("span");
-        kindTag.className = "ag-tj-kind-tag";
+        // Keep turn header clean (3 core signals: speaker+role, single primary stance/stage badge, #turn+time)
+        const paHead = t && t.fact_snapshot && t.fact_snapshot.prompt_audit;
         const isArbTurn = !!(t && t.fact_snapshot && t.fact_snapshot.conflict_arbitration);
-        kindTag.textContent = isOperatorTurn
-          ? delibT("실시간 개입", "Live Intervention")
-          : isArbTurn
-            ? delibT("Odin 이견 중재", "Conflict Arbitration")
-            : delibTurnKindLabel(t.turn_kind);
-        head.appendChild(kindTag);
+        const stMap = {
+          support: delibT("동의", "Support"),
+          challenge: delibT("이견 제기", "Challenge"),
+          qualify: delibT("조건부", "Qualified"),
+          abstain: delibT("판단 보류", "Abstain")
+        };
+        const primaryTag = document.createElement("span");
+        if (paHead && paHead.stance && !isOperatorTurn) {
+          primaryTag.className = `cs-delib-stance-chip${paHead.stance === "challenge" ? " is-challenge" : ""}`;
+          const confPct = typeof paHead.confidence === "number" ? ` ${Math.round(paHead.confidence * 100)}%` : "";
+          const stageHint = isArbTurn ? delibT("이견 중재", "Arbitration") : delibTurnKindLabel(t.turn_kind);
+          primaryTag.textContent = `${stMap[paHead.stance] || paHead.stance}${confPct}`;
+          if (stageHint) primaryTag.setAttribute("data-ut-title", stageHint);
+        } else {
+          primaryTag.className = "ag-tj-kind-tag";
+          primaryTag.textContent = isOperatorTurn
+            ? delibT("실시간 개입", "Live Intervention")
+            : isArbTurn
+              ? delibT("Odin 이견 중재", "Conflict Arbitration")
+              : delibTurnKindLabel(t.turn_kind);
+        }
+        head.appendChild(primaryTag);
 
+        // Collect secondary verification/bidding metadata for the collapsible footer disclosure
+        const verifyItems = [];
         const floorBids = t && t.fact_snapshot && Array.isArray(t.fact_snapshot.floor_bids) ? t.fact_snapshot.floor_bids : [];
         if (floorBids.length > 0) {
           const bidSummary = floorBids.slice(0, 3).map((b) => `${b.agent} ${Math.round((Number(b.urgency) || 0) * 100)}%`).join(" · ");
-          const bidPill = document.createElement("span");
-          bidPill.className = "cs-delib-bid-pill";
-          bidPill.textContent = delibT(`✋ 자율 입찰 (${bidSummary})`, `✋ Floor Bid (${bidSummary})`);
           const winReason = delibPickBi(
             t.fact_snapshot.winning_bid_reason_ko || (floorBids[0] && floorBids[0].reason_ko),
             t.fact_snapshot.winning_bid_reason_en || (floorBids[0] && floorBids[0].reason_en)
           );
-          if (winReason) bidPill.setAttribute("data-ut-title", winReason);
-          head.appendChild(bidPill);
-        }
-
-        const paHead = t && t.fact_snapshot && t.fact_snapshot.prompt_audit;
-        if (paHead && paHead.stance) {
-          const stMap = {
-            support: delibT("동의", "Support"),
-            challenge: delibT("이견 제기", "Challenge"),
-            qualify: delibT("조건부", "Qualified"),
-            abstain: delibT("판단 보류", "Abstain")
-          };
-          const stChip = document.createElement("span");
-          stChip.className = `cs-delib-stance-chip${paHead.stance === "challenge" ? " is-challenge" : ""}`;
-          const confPct = typeof paHead.confidence === "number" ? ` ${Math.round(paHead.confidence * 100)}%` : "";
-          stChip.textContent = `${stMap[paHead.stance] || paHead.stance}${confPct}`;
-          head.appendChild(stChip);
+          verifyItems.push({
+            label: delibT("발언 우선순위 선정", "Floor Selection"),
+            detail: winReason ? `${bidSummary} (${winReason})` : bidSummary
+          });
         }
         if (paHead && paHead.escalated) {
-          const escChip = document.createElement("span");
-          escChip.className = "cs-delib-esc-chip";
-          escChip.textContent = delibT("⬆ 상위·교차 모델", "⬆ Escalated");
-          if (paHead.escalation_reason) {
-            escChip.setAttribute("data-ut-title", String(paHead.escalation_reason));
-          }
-          head.appendChild(escChip);
+          verifyItems.push({
+            label: delibT("교차·상위 모델 재검토", "Cross-Model Escalation"),
+            detail: paHead.escalation_reason
+              ? String(paHead.escalation_reason)
+              : delibT("교차 모델 검증으로 분석을 보강했습니다.", "Verified with cross-model escalation.")
+          });
         }
-
         const hotBind = t && t.fact_snapshot && t.fact_snapshot.hot_turn_binding;
         if (hotBind) {
-          const hChip = document.createElement("span");
           const dg = !!hotBind.subtractive_downgraded;
-          hChip.className = `cs-delib-hot-chip${dg ? " is-downgraded" : ""}`;
-          hChip.textContent = dg
-            ? delibT(`HOT 과신 강등 (Δ${Math.round((Number(hotBind.drift_linf) || 0) * 100)}%)`, `HOT Downgraded (Δ${Math.round((Number(hotBind.drift_linf) || 0) * 100)}%)`)
-            : delibT(`HOT H2 ${Math.round((Number(hotBind.h2_convergence) || 0) * 100)}%`, `HOT H2 ${Math.round((Number(hotBind.h2_convergence) || 0) * 100)}%`);
-          hChip.setAttribute(
-            "data-ut-title",
-            delibT(
-              `S1=${Math.round((Number(hotBind.s1_confidence) || 0) * 100)}% · H2=${Math.round((Number(hotBind.h2_convergence) || 0) * 100)}% · 감산 전용 검증`,
-              `S1=${Math.round((Number(hotBind.s1_confidence) || 0) * 100)}% · H2=${Math.round((Number(hotBind.h2_convergence) || 0) * 100)}% · Subtractive-only guard`
-            )
-          );
-          head.appendChild(hChip);
+          const convVal = Math.round((Number(hotBind.h2_convergence) || 0) * 100);
+          const s1Val = Math.round((Number(hotBind.s1_confidence) || 0) * 100);
+          const driftVal = Math.round((Number(hotBind.drift_linf) || 0) * 100);
+          verifyItems.push({
+            label: dg ? delibT("신뢰도 하향 보정", "Confidence Adjusted") : delibT("합의 수렴 검증", "Consensus Verification"),
+            detail: dg
+              ? delibT(`근거 편차(${driftVal}%)로 신뢰도를 보수적으로 조정했습니다 (초기 ${s1Val}% · 수렴 ${convVal}%).`, `Confidence conservatively adjusted due to evidence drift (${driftVal}% · initial ${s1Val}% · convergence ${convVal}%).`)
+              : delibT(`합의 수렴도 ${convVal}% (초기 신뢰도 ${s1Val}% · 감산 검증 통과).`, `Consensus convergence ${convVal}% (initial ${s1Val}% · subtractive guard passed).`)
+          });
         }
 
         const timeMeta = document.createElement("span");
@@ -756,7 +743,11 @@
         head.appendChild(timeMeta);
         bubble.appendChild(head);
 
-        if (t.reply_to_turn != null) {
+        // Show reply quote only for @mention responses or non-adjacent turns (avoid repeating the immediately preceding turn)
+        const isNonAdjacentReply = t.reply_to_turn != null && (
+          Number(t.reply_to_turn) !== Number(t.turn_index) - 1 || t.turn_kind === "mention_response"
+        );
+        if (isNonAdjacentReply) {
           const parentTurn = turnByIdx.get(Number(t.reply_to_turn));
           if (parentTurn) {
             const pText = delibPickBi(parentTurn.body_ko, parentTurn.body_en)
@@ -783,17 +774,22 @@
         const extraWrap = renderStructuredDelibBody(body, prose, t);
         bubble.appendChild(body);
         if (extraWrap) {
+          const hiddenBlocks = Number(extraWrap.getAttribute("data-hidden-blocks") || 1);
+          const moreLbl = delibT(`추가 분석 ${hiddenBlocks}개 단락 더 보기`, `Show ${hiddenBlocks} more sections`);
+          const lessLbl = delibT("추가 분석 접기", "Hide additional analysis");
           const expBtn = document.createElement("button");
           expBtn.type = "button";
           expBtn.className = "cs-btn cs-btn-sm cs-delib-expand-btn";
           expBtn.setAttribute("aria-expanded", "false");
-          expBtn.setAttribute("aria-label", `${t.agent || "에이전트"} 턴 ${t.turn_index != null ? t.turn_index : ""} ${delibT("세부 분석 더 보기", "Show detailed analysis")}`);
-          expBtn.textContent = delibT("세부 분석 더 보기", "Show detailed analysis");
+          expBtn.setAttribute("data-more-label", moreLbl);
+          expBtn.setAttribute("data-less-label", lessLbl);
+          expBtn.setAttribute("aria-label", `${t.speaker_agent || delibT("에이전트", "Agent")} #${displayNo} ${moreLbl}`);
+          expBtn.textContent = moreLbl;
           expBtn.addEventListener("click", () => {
             const willExpand = extraWrap.hidden;
             extraWrap.hidden = !willExpand;
             expBtn.setAttribute("aria-expanded", String(willExpand));
-            expBtn.textContent = willExpand ? delibT("세부 분석 접기", "Hide detailed analysis") : delibT("세부 분석 더 보기", "Show detailed analysis");
+            expBtn.textContent = willExpand ? lessLbl : moreLbl;
           });
           bubble.appendChild(expBtn);
         }
@@ -829,22 +825,48 @@
           bubble.appendChild(mRow);
         }
 
-        if (t.turn_kind === "summary" && artList.length > 0) {
+        if (t.turn_kind === "summary" && (artList.length > 0 || evList.length > 0)) {
           const sumActs = document.createElement("div");
-          sumActs.className = "delib-turn-mentions";
-          artList.forEach((a) => {
-            const safeRoute = normalizeDelibTargetRoute(a.target_route);
-            if (safeRoute) {
+          sumActs.className = "delib-bragi-actions";
+          // Group representative drafts by kind (max 3) and open the spacious Draft Viewer drawer instead of unrelated bare routes
+          const seenKinds = new Set();
+          artList.forEach((a, idx) => {
+            const k = String(a.kind || "draft");
+            if (seenKinds.has(k) || seenKinds.size >= 3) return;
+            seenKinds.add(k);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "cs-btn cs-btn-sm";
+            btn.setAttribute("data-action-surface", "sidebar");
+            btn.setAttribute("data-ut-title", delibPickBi(a.title_ko, a.title_en) || delibArtifactKindLabel(k));
+            btn.textContent = delibT(`${delibArtifactKindLabel(k)} 보기`, `View ${delibArtifactKindLabel(k)}`);
+            btn.addEventListener("click", () => openDelibDrawer("drafts", idx));
+            sumActs.appendChild(btn);
+          });
+          if (artList.length > 1) {
+            const allBtn = document.createElement("button");
+            allBtn.type = "button";
+            allBtn.className = "cs-btn cs-btn-sm";
+            allBtn.setAttribute("data-action-surface", "sidebar");
+            allBtn.textContent = delibT(`전체 초안 ${artList.length}건 검토`, `Review All ${artList.length} Drafts`);
+            allBtn.addEventListener("click", () => openDelibDrawer("drafts", 0));
+            sumActs.appendChild(allBtn);
+          }
+          // Add up to 2 verified deep links to actual existing rule/resource from evidence_refs
+          const addedHrefs = new Set();
+          for (const ev of evList) {
+            for (const lkInfo of resolveDelibEvidenceLinks(ev)) {
+              if (addedHrefs.has(lkInfo.href) || addedHrefs.size >= 2) continue;
+              if (!lkInfo.href.includes("?item=") && !lkInfo.href.includes("?q=")) continue;
+              addedHrefs.add(lkInfo.href);
               const lk = document.createElement("a");
               lk.className = "cs-btn cs-btn-sm";
-              lk.href = safeRoute;
-              lk.textContent = delibT(
-                `${delibPickBi(a.title_ko, a.title_en)} (${a.target_agent || "검토"} →)`,
-                `${delibPickBi(a.title_ko, a.title_en)} (${a.target_agent || "Review"} →)`
-              );
+              lk.href = lkInfo.href;
+              lk.setAttribute("data-action-surface", "navigate");
+              lk.textContent = lkInfo.label;
               sumActs.appendChild(lk);
             }
-          });
+          }
           if (sumActs.childElementCount > 0) bubble.appendChild(sumActs);
         }
 
@@ -870,11 +892,17 @@
 
         const tokNum = document.createElement("span");
         tokNum.textContent = totTok > 0
-          ? delibT(
+          ? delibT(`${delibFmtNum(totTok)} tok`, `${delibFmtNum(totTok)} tok`)
+          : delibT("0 토큰", "0 tok");
+        if (totTok > 0) {
+          tokNum.setAttribute(
+            "data-ut-title",
+            delibT(
               `입력 ${delibFmtNum(pTok)} · 출력 ${delibFmtNum(cTok)} · 합계 ${delibFmtNum(totTok)}`,
               `In ${delibFmtNum(pTok)} · Out ${delibFmtNum(cTok)} · Total ${delibFmtNum(totTok)}`
             )
-          : delibT("0 토큰", "0 tok");
+          );
+        }
         tokWrap.appendChild(tokNum);
         foot.appendChild(tokWrap);
 
@@ -884,6 +912,7 @@
           const pBtn = document.createElement("button");
           pBtn.type = "button";
           pBtn.className = "cs-btn cs-btn-sm";
+          pBtn.setAttribute("data-action-surface", "sidebar");
           pBtn.textContent = delibT("프롬프트 보기", "View Prompt");
           pBtn.addEventListener("click", () => openDelibDrawer("prompts", t.turn_index));
           rightBtns.appendChild(pBtn);
@@ -891,15 +920,34 @@
         foot.appendChild(rightBtns);
         bubble.appendChild(foot);
 
-        const delibResearchToolIcon = (toolName) => {
+        const delibResearchToolLabel = (toolName) => {
           if (toolName === "query_causal_impact_do" || toolName === "query_counterfactual_blast_radius") {
-            return delibT("⚖️ 온톨로지 인과 추론", "⚖️ Causal Inference");
+            return delibT("온톨로지 영향 분석", "Ontology Impact Analysis");
           }
           if (toolName === "query_governance_doc_rag") {
-            return delibT("📄 거버넌스 문서 RAG", "📄 Governance Doc RAG");
+            return delibT("거버넌스 문서 조회", "Governance Document Search");
           }
-          return delibT("🔍 DB 실측 조회", "🔍 Live DB Research");
+          return delibT("운영 데이터 실측 조회", "Live DB Query");
         };
+
+        const discRow = document.createElement("div");
+        discRow.className = "cs-delib-foot-disclosures";
+
+        const evRefs = Array.isArray(t.evidence_refs) ? t.evidence_refs : [];
+        if (evRefs.length > 0) {
+          const det = document.createElement("details");
+          det.className = "cs-delib-ev-details";
+          const sum = document.createElement("summary");
+          sum.textContent = delibT(`참고 데이터 ${evRefs.length}건 ▾`, `Referenced data (${evRefs.length}) ▾`);
+          det.appendChild(sum);
+          const evCards = document.createElement("div");
+          evCards.className = "cs-delib-ev-card-list";
+          evRefs.forEach((ev) => {
+            evCards.appendChild(createDelibEvidenceCardEl(ev));
+          });
+          det.appendChild(evCards);
+          discRow.appendChild(det);
+        }
 
         const rTrace = t && t.fact_snapshot && Array.isArray(t.fact_snapshot.research_trace) ? t.fact_snapshot.research_trace : [];
         if (rTrace.length > 0) {
@@ -907,13 +955,10 @@
           rDet.className = "cs-delib-research-details";
           const totalRows = rTrace.reduce((acc, x) => acc + (Number(x.row_count) || 0), 0);
           const totalMs = rTrace.reduce((acc, x) => acc + (Number(x.elapsed_ms) || 0), 0);
-          const hasCausal = rTrace.some((x) => x.tool === "query_causal_impact_do" || x.tool === "query_counterfactual_blast_radius");
-          const hasRag = rTrace.some((x) => x.tool === "query_governance_doc_rag");
-          const prefixIcon = hasCausal ? "⚖️" : hasRag ? "📄" : "🔍";
           const rSum = document.createElement("summary");
           rSum.textContent = delibT(
-            `${prefixIcon} 읽기 전용 리서치 조회 ${rTrace.length}건 (${totalRows}건 발견 · ${totalMs}ms) ▾`,
-            `${prefixIcon} Read-only research queries (${rTrace.length} tools · ${totalRows} rows · ${totalMs}ms) ▾`
+            `리서치 조회 ${rTrace.length}건 (${totalRows}건 · ${totalMs}ms) ▾`,
+            `Research (${rTrace.length} · ${totalRows} rows · ${totalMs}ms) ▾`
           );
           rDet.appendChild(rSum);
           const rUl = document.createElement("ul");
@@ -922,7 +967,7 @@
             const rLi = document.createElement("li");
             rLi.className = "cs-delib-research-item";
             const headLine = document.createElement("strong");
-            const kindPrefix = delibResearchToolIcon(rt.tool);
+            const kindPrefix = delibResearchToolLabel(rt.tool);
             headLine.textContent = `${kindPrefix} · ${delibPickBi(rt.summary_ko, rt.summary_en) || `${rt.tool} (${rt.row_count})`}`;
             rLi.appendChild(headLine);
             if (Array.isArray(rt.samples) && rt.samples.length > 0) {
@@ -933,7 +978,7 @@
                 const rawStr = String(sm);
                 const docMatch = rawStr.match(/^<untrusted_governance_doc[^>]*doc_id="([^"]*)"[^>]*authority_tier="([^"]*)"[^>]*>([\s\S]*)<\/untrusted_governance_doc>$/);
                 sLi.textContent = docMatch
-                  ? `📄 [${docMatch[1]} · ${docMatch[2]}] ${docMatch[3]}`
+                  ? `[${docMatch[1]} · ${docMatch[2]}] ${docMatch[3]}`
                   : rawStr;
                 sUl.appendChild(sLi);
               });
@@ -942,29 +987,59 @@
             rUl.appendChild(rLi);
           });
           rDet.appendChild(rUl);
-          bubble.appendChild(rDet);
+          discRow.appendChild(rDet);
         }
 
-        const evRefs = Array.isArray(t.evidence_refs) ? t.evidence_refs : [];
-        if (evRefs.length > 0) {
-          const det = document.createElement("details");
-          det.className = "cs-delib-ev-details";
-          const sum = document.createElement("summary");
-          sum.textContent = delibT(`참고한 실제 데이터 ${evRefs.length}건 ▾`, `Referenced data (${evRefs.length}) ▾`);
-          det.appendChild(sum);
-          const evCards = document.createElement("div");
-          evCards.className = "cs-delib-ev-card-list";
-          evRefs.forEach((ev) => {
-            evCards.appendChild(createDelibEvidenceCardEl(ev));
+        if (verifyItems.length > 0) {
+          const vDet = document.createElement("details");
+          vDet.className = "cs-delib-ev-details";
+          const vSum = document.createElement("summary");
+          vSum.textContent = delibT(`검증 상세 ${verifyItems.length}건 ▾`, `Verification (${verifyItems.length}) ▾`);
+          vDet.appendChild(vSum);
+          const vCards = document.createElement("div");
+          vCards.className = "cs-delib-ev-card-list";
+          verifyItems.forEach((vi) => {
+            const card = document.createElement("div");
+            card.className = "cs-delib-ev-card";
+            const st = document.createElement("strong");
+            st.textContent = vi.label;
+            const sp = document.createElement("span");
+            sp.textContent = vi.detail;
+            card.appendChild(st);
+            card.appendChild(sp);
+            vCards.appendChild(card);
           });
-          det.appendChild(evCards);
-          bubble.appendChild(det);
+          vDet.appendChild(vCards);
+          discRow.appendChild(vDet);
+        }
+
+        if (discRow.childElementCount > 0) {
+          bubble.appendChild(discRow);
         }
 
         li.appendChild(bubble);
         turnList.appendChild(li);
       });
 
+      const toggleAllBtn = document.getElementById("delibToggleAllMsgsBtn");
+      if (toggleAllBtn) {
+        const hasFoldable = !!turnList.querySelector(".delib-body-extra");
+        toggleAllBtn.hidden = !hasFoldable;
+        toggleAllBtn.setAttribute("aria-pressed", "false");
+        toggleAllBtn.textContent = delibT("전체 펼치기", "Expand All");
+      }
+      const briefBtn = document.getElementById("delibBriefToggleBtn");
+      const wbEl = document.getElementById("delibWorkbench");
+      if (briefBtn && wbEl) {
+        const narrowNow = window.innerWidth <= 1360;
+        const isBriefVis = narrowNow
+          ? wbEl.classList.contains("is-brief-force-open")
+          : !wbEl.classList.contains("is-brief-collapsed");
+        briefBtn.setAttribute("aria-expanded", String(isBriefVis));
+      }
+      if (delibState.drawerMode === "drafts") {
+        renderDelibDraftInspector(s, null);
+      }
       syncDelibFocusClasses();
       if (chatViewport) {
         chatViewport.scrollTop = sessionChanged ? 0 : prevScrollTop;
@@ -1061,6 +1136,18 @@
           title.className = "delib-sess-title";
           title.textContent = delibPickBi(s.title_ko, s.title_en) || s.id;
           btn.appendChild(title);
+
+          const sumPreview = delibPickBi(s.summary_ko, s.summary_en).replace(/^핵심 요약:\s*/, "").trim();
+          const firstRef = Array.isArray(s.evidence_refs) && s.evidence_refs.length > 0
+            ? humanizeDelibEvidenceRef(s.evidence_refs[0])
+            : null;
+          const subLine = sumPreview || (firstRef ? [firstRef.title, firstRef.detail].filter(Boolean).join(" · ") : "");
+          if (subLine) {
+            const sub = document.createElement("span");
+            sub.className = "delib-sess-sub";
+            sub.textContent = subLine;
+            btn.appendChild(sub);
+          }
 
           const meta = document.createElement("div");
           meta.className = "delib-sess-meta";
@@ -1365,7 +1452,7 @@
     const toggleBriefRail = (nextOpen) => {
       const wb = document.getElementById("delibWorkbench");
       const btn = document.getElementById("delibBriefToggleBtn");
-      const isNarrow = window.innerWidth <= 1180;
+      const isNarrow = window.innerWidth <= 1360;
       const currentlyOpen = wb
         ? (isNarrow ? wb.classList.contains("is-brief-force-open") : !wb.classList.contains("is-brief-collapsed"))
         : !!delibState.briefOpen;
@@ -1394,8 +1481,10 @@
     document.getElementById("delibRunToggleBtn")?.addEventListener("click", () => openDelibDrawer("run"));
     document.getElementById("delibAllPromptsBtn")?.addEventListener("click", () => openDelibDrawer("prompts"));
     document.getElementById("delibBriefPromptBtn")?.addEventListener("click", () => openDelibDrawer("prompts"));
+    document.getElementById("delibBriefDraftsBtn")?.addEventListener("click", () => openDelibDrawer("drafts", 0));
     document.getElementById("delibDrawerTabPolicy")?.addEventListener("click", () => openDelibDrawer("policy"));
     document.getElementById("delibDrawerTabRun")?.addEventListener("click", () => openDelibDrawer("run"));
+    document.getElementById("delibDrawerTabDrafts")?.addEventListener("click", () => openDelibDrawer("drafts"));
     document.getElementById("delibDrawerTabPrompts")?.addEventListener("click", () => openDelibDrawer("prompts"));
     document.getElementById("delibCopyAllPromptsBtn")?.addEventListener("click", () => {
       const curSess = delibState.detailCache.get(delibState.selectedId);
@@ -1474,7 +1563,9 @@
       });
       btns.forEach((b) => {
         b.setAttribute("aria-expanded", String(expandAll));
-        b.textContent = expandAll ? delibT("세부 분석 접기", "Hide detailed analysis") : delibT("세부 분석 더 보기", "Show detailed analysis");
+        const moreLbl = b.getAttribute("data-more-label") || delibT("추가 분석 더 보기", "Show detailed analysis");
+        const lessLbl = b.getAttribute("data-less-label") || delibT("추가 분석 접기", "Hide detailed analysis");
+        b.textContent = expandAll ? lessLbl : moreLbl;
       });
       btn.setAttribute("aria-pressed", String(expandAll));
       btn.textContent = expandAll ? delibT("전체 접기", "Collapse All") : delibT("전체 펼치기", "Expand All");
@@ -1492,7 +1583,7 @@
         return;
       }
       const title = delibPickBi(s.title_ko, s.title_en) || s.id;
-      const summary = delibPickBi(s.summary_ko, s.summary_en) || "—";
+      const summary = delibPickBi(s.summary_ko, s.summary_en) || "-";
       const turns = Array.isArray(s.turns) ? s.turns : [];
       const lines = [
         `## ${title}`,
@@ -1512,7 +1603,7 @@
         return;
       }
       const title = delibPickBi(s.title_ko, s.title_en) || s.id;
-      const summary = delibPickBi(s.summary_ko, s.summary_en) || "—";
+      const summary = delibPickBi(s.summary_ko, s.summary_en) || "-";
       addAgentsChecklistItem(
         `[협업 심의] ${title} 후속 조치`,
         `세션 ID: ${s.id} · 요약: ${summary}`,

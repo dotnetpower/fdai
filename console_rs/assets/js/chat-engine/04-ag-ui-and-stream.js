@@ -269,12 +269,9 @@
         }
       });
 
-      const codePre = el("pre", { className: "ed-insight-code cs-code-block" }, norns.rego_source);
-      if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.highlightElement === "function") {
-        try {
-          window.fdaiCodeHighlight.highlightElement(codePre, "rego");
-        } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
-      }
+      const codePre = window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.createBlock === "function"
+        ? window.fdaiCodeHighlight.createBlock(norns.rego_source, "rego", { title: `${norns.rule_id || "norns-t0"}.rego`, compact: true })
+        : el("pre", { className: "ed-insight-code cs-code-block" }, norns.rego_source);
       sections.push(
         el("div", { className: "ed-const-section" }, [
           el("div", { className: "ed-const-sec-title" }, `${t("5. Norns T2→T0 OPA Rego Shadow 자동 증류", "5. Norns T2->T0 OPA Rego Shadow Distillation")} (${norns.rule_id || "norns-t0"} · shadow)`),

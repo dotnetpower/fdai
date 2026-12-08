@@ -1198,7 +1198,13 @@
         distillPrev.appendChild(mkEl("span", { className: "gov-chunk-loc" },
           docT(`자동 증류 미리보기 · 엔티티 ${dp.entity_count || 0}개 · 인과 엣지 ${dp.causal_edge_count || 0}개`, `Auto-Distillation Preview · ${dp.entity_count || 0} entities · ${dp.causal_edge_count || 0} causal edges`)
         ));
-        distillPrev.appendChild(document.createTextNode(String(analysis.markdown || "").slice(0, 320)));
+        const mdPreview = String(analysis.markdown || "").slice(0, 600);
+        const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+        const richPrev = mdPreview && codeApi && typeof codeApi.renderRichContent === "function"
+          ? codeApi.renderRichContent(mdPreview, { lang: "markdown", compact: true, maxHeight: "220px", codeMaxHeight: "180px" })
+          : null;
+        if (richPrev) distillPrev.appendChild(richPrev);
+        else distillPrev.appendChild(document.createTextNode(mdPreview.slice(0, 320)));
       }
     }
 

@@ -93,7 +93,7 @@
           <div class="subtab-bar" data-subtab-group="code-security" hidden>
             <div class="seg-group" role="tablist" aria-label="보안 · 취약점 하위 탭">
               <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="code-security" data-hub-owner="code-security" data-panel-title="코드 보안">코드 보안</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="vulnerability-risk" data-hub-owner="code-security" data-panel-title="취약점 · 위험 예측">취약점 · 위험 예측</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="vulnerability-risk" data-hub-owner="code-security" data-panel-title="취약점 · 노출 위험">취약점 · 노출 위험</button>
               <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="configuration-baselines" data-hub-owner="code-security" data-panel-title="설정 기준선">설정 기준선</button>
             </div>
           </div>
@@ -130,7 +130,7 @@
           <!-- ==================== 4. CODE-SECURITY (코드 보안: 패싯 + Diff) ==================== -->
 <!-- @include: operations/panels/code-security.html -->
 
-          <!-- ==================== 4B. VULNERABILITY-RISK (취약점 · 위험 예측 통합) ==================== -->
+          <!-- ==================== 4B. VULNERABILITY-RISK (취약점 · 노출 위험 통합) ==================== -->
 <!-- @include: operations/panels/vulnerability-risk.html -->
 
           <!-- ==================== 5. CONFIGURATION-BASELINES (설정 기준 관리) ==================== -->
@@ -160,7 +160,7 @@
                   <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
                     <div class="search-wrap" style="min-width:180px">
                       <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                      <input type="search" class="cs-input search-input" id="procSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="프로세스·대상 검색..." aria-label="실행 중인 프로세스 검색">
+                      <input type="search" class="cs-input search-input" id="procSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="프로세스·대상 검색..." aria-label="실행 중인 프로세스 검색" data-resource-autocomplete="1">
                       <button type="button" class="search-clear" id="procSearchClear" aria-label="검색어 지우기" hidden>×</button>
                     </div>
                     <div class="wb-filter-chips" id="procSelector" role="group" aria-label="프로세스 선택"></div>
@@ -555,28 +555,44 @@
       const content = String(text ?? "");
       lastChgDryRunText = content;
       const host = currentPre.closest(".cs-code-block") || currentPre;
-      const blockTitle = window.fdaiV4I18n?.t("Dry-Run 사전 검증 결과", "Dry-Run Pre-Flight Result") || "Dry-Run 사전 검증 결과";
-      if (window.fdaiCodeHighlight?.createBlock) {
-        const block = window.fdaiCodeHighlight.createBlock(content, lang, {
+      const blockTitle = window.fdaiV4I18n?.t("Dry-Run 결과 (JSON)", "Dry-Run Result (JSON)") || "Dry-Run 결과 (JSON)";
+      const cb = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      const showLineNumbers = content.split("\n").length >= 3;
+      if (cb?.createBlock) {
+        const block = cb.createBlock(content, lang, {
           title: blockTitle,
+          preId: "chgDryRunResultPre",
           maxHeight: "280px",
+          lineNumbers: showLineNumbers,
         });
         const innerPre = block.querySelector("pre");
         if (innerPre) {
           innerPre.id = "chgDryRunResultPre";
-          innerPre.setAttribute("data-ops-code-lang", lang);
+          innerPre.setAttribute("data-code-lang", lang);
+          innerPre.setAttribute("data-code-title", blockTitle);
           innerPre.dataset.hlDone = "1";
         }
         host.replaceWith(block);
         return;
       }
-      currentPre.setAttribute("data-ops-code-lang", lang);
+      currentPre.setAttribute("data-code-lang", lang);
+      currentPre.setAttribute("data-code-title", blockTitle);
+      if (cb?.highlightElement) {
+        cb.highlightElement(currentPre, lang, {
+          text: content,
+          title: blockTitle,
+          inline: true,
+          lineNumbers: showLineNumbers,
+        });
+        return;
+      }
       currentPre.classList.add("cs-code-pre");
-      if (window.fdaiCodeHighlight?.paint) {
+      if (cb?.paint) {
         const code = document.createElement("code");
-        window.fdaiCodeHighlight.paint(code, content, lang);
+        cb.paint(code, content, lang, { lineNumbers: showLineNumbers });
         currentPre.replaceChildren(code);
         currentPre.classList.add("ed-hl");
+        if (showLineNumbers) currentPre.classList.add("has-lines");
         currentPre.dataset.hlDone = "1";
       } else {
         currentPre.textContent = content;

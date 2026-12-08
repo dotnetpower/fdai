@@ -592,6 +592,7 @@ mod tests {
             entra_graph_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
             entra_la_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
             l7_waf_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
+            ddos_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
             defender_xdr_status: crate::subscription_shield_collector::SurfaceObservationStatus::SkippedUnconfigured,
             dataplane_pii_status: crate::subscription_shield_collector::SurfaceObservationStatus::Observed,
             discovered_workspaces: vec![String::from("00000000-0000-0000-0000-000000000777")],

@@ -427,12 +427,40 @@
   const FDAI_REGO_KW = new Set(
     "package import default allow deny violation warn if contains in every some as with not else true false null".split(" ")
   );
+  const FDAI_KQL_KW = new Set(
+    "let where project summarize extend parse join union order sort top take limit distinct by on kind asc desc and or not in contains has startswith endswith datatable print range evaluate render mv-expand".split(" ")
+  );
+  const FDAI_KQL_FN = new Set(
+    "ago bin iff iif tostring toint tolong todouble todatetime count countif dcount sum avg min max percentile strcat split extract replace_string tolower toupper isnull isnotnull isempty isnotempty now".split(" ")
+  );
   const FDAI_BASH_KW = new Set(
     "if then else elif fi for do done while case esac function export local set unset echo printf return exit true false".split(" ")
   );
   const FDAI_CODE_KW = new Set(
     "fn pub struct enum impl trait match let mut const use mod async await return if else for while loop in true false None Some Ok Err function var class import from export def pass raise try except finally with as yield lambda".split(" ")
   );
+  const FDAI_DOCKER_KW = new Set(
+    "FROM RUN CMD LABEL EXPOSE ENV ADD COPY ENTRYPOINT VOLUME USER WORKDIR ARG ONBUILD STOPSIGNAL HEALTHCHECK SHELL AS".split(" ")
+  );
+
+  function fdaiHlT(ko, en) {
+    const lang = (document.documentElement && document.documentElement.lang || "ko").toLowerCase();
+    return lang.startsWith("en") ? en : ko;
+  }
+
+  function fdaiUnwrapCodeFence(rawText) {
+    const raw = String(rawText ?? "");
+    const trimmed = raw.trim();
+    const m = trimmed.match(/^(```|~~~)([A-Za-z0-9_+.-]*)[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*$/);
+    if (m) {
+      return { fenced: true, lang: (m[2] || "").trim(), body: m[3] };
+    }
+    const emptyM = trimmed.match(/^(```|~~~)([A-Za-z0-9_+.-]*)[ \t]*\r?\n\1[ \t]*$/);
+    if (emptyM) {
+      return { fenced: true, lang: (emptyM[2] || "").trim(), body: "" };
+    }
+    return { fenced: false, lang: "", body: raw };
+  }
 
   const FDAI_HL_RULES = {
     iql: [
@@ -543,6 +571,7 @@
       [/\s+/y, ""],
       [/#[^\n]*/y, "com"],
       [/"(?:[^"\\\n]|\\.)*"?|`[^`\n]*`?/y, "str"],
+      [/\b(?:input|data)\b(?=\.|\[|\s|$)/y, "fn"],
       [/[A-Za-z_][\w.]*/y, (m, text, pos) => {
         if (FDAI_REGO_KW.has(m[0])) return m[0] === "true" || m[0] === "false" || m[0] === "null" ? "bool" : "kw";
         if (text[pos + m[0].length] === "(") return "fn";
@@ -551,6 +580,49 @@
       [/-?\d+(?:\.\d+)?/y, "num"],
       [/:=|==|!=|>=|<=|[=<>+\-*\/]/y, "op"],
       [/[{}\[\](),.;]/y, "punct"],
+    ],
+    kql: [
+      [/\s+/y, ""],
+      [/\/\/[^\n]*/y, "com"],
+      [/'(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?/y, "str"],
+      [/[A-Za-z_][\w.-]*/y, (m, text, pos) => {
+        const low = m[0].toLowerCase();
+        if (low === "true" || low === "false" || low === "null") return "bool";
+        if (FDAI_KQL_KW.has(low)) return "kw";
+        if (FDAI_KQL_FN.has(low) || text[pos + m[0].length] === "(") return "fn";
+        return "field";
+      }],
+      [/-?\d+(?:\.\d+)?(?:ms|s|m|h|d)?/y, "num"],
+      [/\|/y, "pipe"],
+      [/==|!=|>=|<=|=~|!~|[=<>+\-*\/]/y, "op"],
+      [/[(),.;\[\]{}]/y, "punct"],
+    ],
+    dockerfile: [
+      [/\s+/y, ""],
+      [/#[^\n]*/y, "com"],
+      [/"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?/y, "str"],
+      [/\$\{[^}\n]+\}|\$[A-Za-z_]\w*/y, "field"],
+      [/--[A-Za-z0-9_-]+(?:=\S+)?/y, "op"],
+      [/[A-Za-z_][\w.-]*/y, (m) => (FDAI_DOCKER_KW.has(m[0].toUpperCase()) ? "kw" : "ident")],
+      [/\d+(?:\.\d+)?/y, "num"],
+      [/[=:\/\\]/y, "punct"],
+    ],
+    xml: [
+      [/\s+/y, ""],
+      [/<!--[\s\S]*?(?:-->|$)/y, "com"],
+      [/(<\/?)([A-Za-z_][\w:.-]*)/y, (m) => [["punct", m[1]], ["kw", m[2]]]],
+      [/\/?>/y, "punct"],
+      [/([A-Za-z_][\w:.-]*)(=)/y, (m) => [["field", m[1]], ["op", m[2]]]],
+      [/"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?/y, "str"],
+    ],
+    ini: [
+      [/[ \t]+|\n/y, ""],
+      [/[;#][^\n]*/y, "com"],
+      [/^\[[^\]\n]+\]/my, "head"],
+      [/([A-Za-z0-9_.-]+)(\s*=\s*)/y, (m) => [["key", m[1]], ["op", m[2]]]],
+      [/"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?/y, "str"],
+      [/\b(?:true|false|yes|no|on|off)\b/yi, "bool"],
+      [/-?\d+(?:\.\d+)?/y, "num"],
     ],
     code: [
       [/\s+/y, ""],
@@ -566,6 +638,121 @@
       [/[{}\[\](),.;:]/y, "punct"],
     ],
   };
+
+  function fdaiTokenizeEmail(text) {
+    const out = [];
+    const lines = String(text || "").split("\n");
+    let inHeaders = true;
+    lines.forEach((line, idx) => {
+      if (inHeaders && !line.trim()) {
+        inHeaders = false;
+      } else if (inHeaders) {
+        const hm = line.match(/^([A-Za-z][A-Za-z0-9-]{1,28})(:)(\s*)(.*)$/);
+        if (hm) {
+          out.push(["key", hm[1]]);
+          out.push(["punct", hm[2]]);
+          if (hm[3]) out.push(["", hm[3]]);
+          out.push([hm[1].toLowerCase() === "subject" ? "head" : "str", hm[4]]);
+        } else {
+          inHeaders = false;
+          out.push(["", line]);
+        }
+      } else {
+        const bodyRules = [
+          [/\s+/y, ""],
+          [/https?:\/\/[^\s)>"']+/y, "path"],
+          [/`[^`\n]+`/y, "code"],
+          [/\[[^\]\n]{1,40}\]/y, "kw"],
+          [/([A-Za-z가-힣0-9_.-]{1,24})(:)(?=\s)/y, (m) => [["field", m[1]], ["punct", m[2]]]],
+          [/\d+(?:[.,]\d+)*%?/y, "num"],
+          [/[^\s`\[\]:]+/y, ""],
+        ];
+        fdaiScanTokens(line, bodyRules).forEach((tok) => out.push(tok));
+      }
+      if (idx < lines.length - 1) out.push(["", "\n"]);
+    });
+    return out;
+  }
+
+  function fdaiTokenizeMarkdownCode(text) {
+    const out = [];
+    const lines = String(text || "").split("\n");
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const fenceOpen = line.match(/^(\s*)(```|~~~)([A-Za-z0-9_+.-]*)[ \t]*$/);
+      if (fenceOpen) {
+        const fence = fenceOpen[2];
+        const fenceLang = fenceOpen[3] || "";
+        out.push(["kw", line]);
+        if (i < lines.length - 1) out.push(["", "\n"]);
+        const buf = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith(fence)) {
+          buf.push(lines[i]);
+          i += 1;
+        }
+        if (buf.length > 0) {
+          const innerSrc = buf.join("\n");
+          const resolved = fdaiResolveCodeLang(fenceLang, innerSrc);
+          const innerToks = resolved.key !== "markdown" ? fdaiTokenizeByLang(innerSrc, resolved.key) : null;
+          if (innerToks && innerToks.length) {
+            innerToks.forEach((tok) => out.push(tok));
+          } else {
+            out.push(["", innerSrc]);
+          }
+          if (i < lines.length) out.push(["", "\n"]);
+        }
+        if (i < lines.length) {
+          out.push(["kw", lines[i]]);
+          if (i < lines.length - 1) out.push(["", "\n"]);
+          i += 1;
+        }
+        continue;
+      }
+
+      let m;
+      if ((m = line.match(/^(\s*)(#{1,6}\s+.*)$/))) {
+        if (m[1]) out.push(["", m[1]]);
+        out.push(["head", m[2]]);
+      } else if ((m = line.match(/^(\s*)(>\s?)(.*)$/))) {
+        if (m[1]) out.push(["", m[1]]);
+        out.push(["op", m[2]]);
+        out.push(["com", m[3]]);
+      } else if (/^\s*\|.+\|\s*$/.test(line)) {
+        const tblRules = [
+          [/\s+/y, ""],
+          [/\|/y, "punct"],
+          [/`[^`\n]+`/y, "code"],
+          [/\*\*[^*\n]+\*\*/y, "key"],
+          [/:?-{3,}:?/y, "op"],
+          [/[^\s|`*]+/y, ""],
+        ];
+        fdaiScanTokens(line, tblRules).forEach((tok) => out.push(tok));
+      } else {
+        let rest = line;
+        if ((m = rest.match(/^(\s*)([-*•]|\d{1,2}[.)])(\s+)/))) {
+          if (m[1]) out.push(["", m[1]]);
+          out.push(["bullet", m[2]]);
+          out.push(["", m[3]]);
+          rest = rest.slice(m[0].length);
+        }
+        const mdInline = [
+          [/\s+/y, ""],
+          [/\[[ xX]\]/y, "kw"],
+          [/`[^`\n]+`/y, "code"],
+          [/\*\*[^*\n]+\*\*/y, "key"],
+          [/~~[^~\n]+~~/y, "com"],
+          [/\[[^\]\n]+\]\([^)\n]+\)/y, "path"],
+          [/[^\s`*\[\~]+/y, ""],
+        ];
+        fdaiScanTokens(rest, mdInline).forEach((tok) => out.push(tok));
+      }
+      if (i < lines.length - 1) out.push(["", "\n"]);
+      i += 1;
+    }
+    return out;
+  }
 
   function fdaiTokenizeDiff(text) {
     const out = [];
@@ -627,14 +814,19 @@
   }
 
   function fdaiResolveCodeLang(hint, text) {
-    const h = String(hint || "").trim().toLowerCase();
-    if (h === "iql" || h === "kql") return { key: "iql", label: h.toUpperCase() };
+    const unwrapped = fdaiUnwrapCodeFence(text);
+    const h = String(hint || unwrapped.lang || "").trim().toLowerCase();
+    if (h === "iql") return { key: "iql", label: "IQL" };
+    if (h === "kql") return { key: "kql", label: "KQL" };
     if (/^(sql|psql|pgsql|postgres|postgresql)$/.test(h)) return { key: "sql", label: "SQL" };
     if (/^(json|jsonc|json5)$/.test(h)) return { key: "json", label: "JSON" };
     if (/^(toml|cargo)$/.test(h)) return { key: "toml", label: "TOML" };
     if (h === "prompt") return { key: "prompt", label: "PROMPT" };
+    if (h === "log" || h === "logs") return { key: "prompt", label: "LOG" };
+    if (h === "email" || h === "eml" || h === "mail") return { key: "email", label: "EMAIL" };
+    if (/^(md|markdown)$/.test(h)) return { key: "markdown", label: "MARKDOWN" };
     if (h === "bicep") return { key: "bicep", label: "BICEP" };
-    if (/^(tf|hcl|terraform)$/.test(h)) return { key: "hcl", label: "TERRAFORM" };
+    if (/^(tf|hcl|terraform|tfvars)$/.test(h)) return { key: "hcl", label: "TERRAFORM" };
     if (/^(yml|yaml)$/.test(h)) return { key: "yaml", label: "YAML" };
     if (/^(sh|bash|zsh|shell|cli|az)$/.test(h)) return { key: "bash", label: "BASH" };
     if (h === "rego") return { key: "rego", label: "REGO" };
@@ -642,22 +834,30 @@
     if (/^(rs|rust)$/.test(h)) return { key: "rust", label: "RUST" };
     if (/^(js|ts|jsx|tsx|javascript|typescript)$/.test(h)) return { key: "js", label: h.toUpperCase() };
     if (/^(py|python)$/.test(h)) return { key: "py", label: "PYTHON" };
+    if (/^(dockerfile|docker)$/.test(h)) return { key: "dockerfile", label: "DOCKERFILE" };
+    if (/^(xml|html|svg)$/.test(h)) return { key: "xml", label: h.toUpperCase() };
+    if (/^(ini|env|dotenv|conf|cfg)$/.test(h)) return { key: "ini", label: h.toUpperCase() };
     if (h && h !== "code" && h !== "text" && h !== "txt" && h !== "plain") {
       return { key: "plain", label: h.slice(0, 14).toUpperCase() };
     }
-    const head = String(text || "").trimStart().slice(0, 4000);
-    const body = head.replace(/^(?:\s*(?:#|\/\/)[^\n]*(?:\n|$))+/u, "").trimStart();
+    const head = String(unwrapped.body || "").trimStart().slice(0, 4000);
+    const body = head.replace(/^(?:\s*(?:#(?!#)|\/\/)[^\n]*(?:\n|$))+/u, "").trimStart();
     const probe = body || head;
+    const looksMdHeader = /^#{2,4}\s+\S/m.test(head);
     if (/^(?:\+\+\+|---|@@\s)/m.test(head)) return { key: "diff", label: "DIFF" };
+    if (/^(?:Subject|From|To|Date):\s+\S/m.test(head) && /^(?:Subject|From|To):/m.test(head.split("\n")[0] || "")) return { key: "email", label: "EMAIL" };
     if (/^[{\[]/.test(probe) && /"\s*:|^\[\s*[\[{"\d\]]/.test(probe)) return { key: "json", label: "JSON" };
     if (/^\s*#\s*METADATA\b/m.test(head) && (/^\s*package\s+[a-z0-9_.]+/m.test(head) || /^\s*import\s+rego\.v1\b/m.test(head))) return { key: "rego", label: "REGO" };
     if (/^\s*package\s+[a-z0-9_.]+/m.test(head) && (/\b(?:allow|deny|violation|findings?|default|import\s+rego\.v1|contains|if)\b/.test(head) || /:=/m.test(probe))) return { key: "rego", label: "REGO" };
     if (/^\s*(?:resource|param|targetScope)\s+[A-Za-z_][\w]*\s+'/m.test(probe)) return { key: "bicep", label: "BICEP" };
     if (/^\s*(?:resource|data|variable|terraform|provider|module)\s+"[^"]+"/m.test(probe)) return { key: "hcl", label: "TERRAFORM" };
     if (/^(?:select|with|explain)\b/i.test(probe)) return { key: "sql", label: "SQL" };
+    if (/\|\s*(?:where|summarize|project|extend|order\s+by|top|take)\b/i.test(probe)) return { key: "kql", label: "KQL" };
     if (/(?:^|\n)\s*(?:\$\s+)?(?:az|kubectl|helm|terraform|curl|gh|cargo)\s+/m.test(probe)) return { key: "bash", label: "BASH" };
-    if (/(==|!=)\s*['"\w]|\|\s*sort\b/.test(probe)) return { key: "iql", label: "IQL" };
-    if (/^[A-Za-z0-9_.-]+:\s*(?:\S|\n\s+)/m.test(probe) && !/[{};]/.test(probe.slice(0, 220))) return { key: "yaml", label: "YAML" };
+    if (/^\s*FROM\s+\S+/m.test(probe) && /^\s*(?:RUN|WORKDIR|COPY|CMD|ENTRYPOINT)\s+/m.test(probe)) return { key: "dockerfile", label: "DOCKERFILE" };
+    if (/^\s*<\?xml\b|^\s*<[A-Za-z][\w:-]*[\s>]/.test(probe)) return { key: "xml", label: "XML" };
+    if (!looksMdHeader && (/(==|!=)\s*['"\w]|\|\s*sort\b/.test(probe))) return { key: "iql", label: "IQL" };
+    if (!looksMdHeader && !/^\s*[-*•]\s+\*\*/m.test(head) && /^[A-Za-z0-9_.-]+:\s*(?:\S|\n\s+)/m.test(probe) && !/[{};]/.test(probe.slice(0, 220))) return { key: "yaml", label: "YAML" };
     if (/^\s*(?:pub\s+)?(?:fn|struct|enum|impl)\b/m.test(probe)) return { key: "rust", label: "RUST" };
     if (/(?:^|\n)\s*[A-Za-z_][\w.-]*=\S+/.test(probe) || /^(?:NAME\s+READY|namespace\/|serviceaccount\/|Success!)/m.test(probe)) return { key: "prompt", label: "LOG" };
     return { key: "plain", label: "CODE" };
@@ -666,30 +866,19 @@
   function fdaiTokenizeByLang(text, langKey) {
     if (langKey === "diff") return fdaiTokenizeDiff(text);
     if (langKey === "prompt") return fdaiTokenizePrompt(text);
+    if (langKey === "email") return fdaiTokenizeEmail(text);
+    if (langKey === "markdown") return fdaiTokenizeMarkdownCode(text);
     if (langKey === "rust" || langKey === "js" || langKey === "py") return fdaiScanTokens(text, FDAI_HL_RULES.code);
     const rules = FDAI_HL_RULES[langKey];
     if (!rules) return null;
     return fdaiScanTokens(text, rules);
   }
 
-  function fdaiPaintHighlight(codeEl, text, langHint) {
-    if (!codeEl) return { key: "plain", label: "CODE" };
-    const src = String(text ?? "");
-    const resolved = fdaiResolveCodeLang(langHint, src);
-    if (src.length > FDAI_HL_MAX_CHARS) {
-      codeEl.textContent = src;
-      return resolved;
-    }
-    const tokens = fdaiTokenizeByLang(src, resolved.key);
-    if (!tokens) {
-      codeEl.textContent = src;
-      return resolved;
-    }
-    const frag = document.createDocumentFragment();
+  function fdaiAppendTokensToFrag(tokens, targetFrag) {
     let plain = "";
     const flush = () => {
       if (!plain) return;
-      frag.appendChild(document.createTextNode(plain));
+      targetFrag.appendChild(document.createTextNode(plain));
       plain = "";
     };
     tokens.forEach((tok) => {
@@ -701,20 +890,116 @@
       const span = document.createElement("span");
       span.className = `hl-${tok[0]}`;
       span.textContent = tok[1];
-      frag.appendChild(span);
+      targetFrag.appendChild(span);
     });
     flush();
+  }
+
+  function fdaiPaintCodeLines(codeEl, src, tokens, showLineNumbers) {
+    if (!showLineNumbers) {
+      if (!tokens) {
+        codeEl.textContent = src;
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      fdaiAppendTokensToFrag(tokens, frag);
+      codeEl.replaceChildren(frag);
+      return;
+    }
+    const lineBuckets = [[]];
+    const pushPart = (type, val) => {
+      if (!val) return;
+      const parts = val.split("\n");
+      parts.forEach((seg, i) => {
+        if (i > 0) lineBuckets.push([]);
+        if (seg) lineBuckets[lineBuckets.length - 1].push([type, seg]);
+      });
+    };
+    if (tokens) {
+      tokens.forEach((tok) => pushPart(tok[0], tok[1]));
+    } else {
+      pushPart("", src);
+    }
+    const frag = document.createDocumentFragment();
+    lineBuckets.forEach((lineTokens, idx) => {
+      const lineSpan = document.createElement("span");
+      lineSpan.className = "cs-code-line";
+      lineSpan.setAttribute("data-ln", String(idx + 1));
+      if (lineTokens.length === 1 && (lineTokens[0][0] === "add" || lineTokens[0][0] === "del")) {
+        lineSpan.classList.add(lineTokens[0][0] === "add" ? "is-add" : "is-del");
+      }
+      if (lineTokens.length > 0) {
+        fdaiAppendTokensToFrag(lineTokens, lineSpan);
+      }
+      frag.appendChild(lineSpan);
+      if (idx < lineBuckets.length - 1) {
+        frag.appendChild(document.createTextNode("\n"));
+      }
+    });
     codeEl.replaceChildren(frag);
-    return resolved;
+  }
+
+  function fdaiPaintHighlight(codeEl, text, langHint, opts) {
+    if (!codeEl) return { key: "plain", label: "CODE" };
+    const o = opts && typeof opts === "object" ? opts : {};
+    const unwrapped = fdaiUnwrapCodeFence(text);
+    const src = unwrapped.fenced ? unwrapped.body : String(text ?? "");
+    const resolved = fdaiResolveCodeLang(langHint || unwrapped.lang, src);
+    const lineCount = src ? src.split("\n").length : 0;
+    const showLineNumbers = Boolean(o.lineNumbers);
+    if (src.length > FDAI_HL_MAX_CHARS) {
+      fdaiPaintCodeLines(codeEl, src, null, showLineNumbers);
+      return resolved;
+    }
+    const tokens = fdaiTokenizeByLang(src, resolved.key);
+    fdaiPaintCodeLines(codeEl, src, tokens, showLineNumbers);
+    return Object.assign({}, resolved, { lineCount, unwrapped: unwrapped.fenced });
+  }
+
+  function fdaiBuildCodeFootBar(pre, lineCount, initialWrapped) {
+    const foot = document.createElement("div");
+    foot.className = "cs-code-foot";
+
+    const info = document.createElement("span");
+    info.className = "cs-code-foot-meta";
+    const renderInfo = (wrapped) => {
+      const modeLbl = wrapped
+        ? fdaiHlT("자동 줄바꿈", "Soft wrap")
+        : fdaiHlT("가로 스크롤", "Horizontal scroll");
+      info.textContent = lineCount > 1
+        ? `${fdaiHlT(`${lineCount}줄`, `${lineCount} lines`)} · ${modeLbl}`
+        : modeLbl;
+    };
+    renderInfo(Boolean(initialWrapped));
+
+    const wrapBtn = document.createElement("button");
+    wrapBtn.type = "button";
+    wrapBtn.className = `cs-btn cs-btn-sm cs-code-action${initialWrapped ? " is-active" : ""}`;
+    wrapBtn.setAttribute("aria-pressed", String(Boolean(initialWrapped)));
+    wrapBtn.textContent = fdaiHlT("줄바꿈", "Wrap");
+    wrapBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const next = pre.classList.toggle("is-wrapped");
+      wrapBtn.classList.toggle("is-active", next);
+      wrapBtn.setAttribute("aria-pressed", String(next));
+      renderInfo(next);
+    });
+
+    foot.append(info, wrapBtn);
+    return foot;
   }
 
   function fdaiCreateCodeBlock(text, langHint, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
-    const src = String(text ?? "");
-    const resolved = fdaiResolveCodeLang(langHint, src);
+    const unwrapped = fdaiUnwrapCodeFence(text);
+    const src = unwrapped.fenced ? unwrapped.body : String(text ?? "");
+    const effectiveHint = String(langHint || unwrapped.lang || "");
+    const resolved = fdaiResolveCodeLang(effectiveHint, src);
+    const lineCount = src ? src.split("\n").length : 0;
+    const showLineNumbers = o.lineNumbers === true || (o.lineNumbers !== false && lineCount >= 3);
 
     const wrap = document.createElement("div");
-    wrap.className = "cs-code-block";
+    wrap.className = `cs-code-block${o.compact ? " is-compact" : ""}`;
     wrap.setAttribute("data-lang", resolved.key);
 
     const head = document.createElement("div");
@@ -734,51 +1019,658 @@
       title.textContent = String(o.title);
       left.appendChild(title);
     }
+
+    const showFoot = o.wrapToggle !== false && (src.length > 64 || lineCount > 1);
+    if (!showFoot && lineCount > 1 && o.showLineCount !== false) {
+      const meta = document.createElement("span");
+      meta.className = "cs-code-meta";
+      meta.textContent = fdaiHlT(`${lineCount}줄`, `${lineCount} lines`);
+      left.appendChild(meta);
+    }
     head.appendChild(left);
+
+    const actions = document.createElement("div");
+    actions.className = "cs-code-head-actions";
+
+    const initialWrapped = o.wrap !== false;
+    const pre = document.createElement("pre");
+    pre.className = `cs-code-pre ed-hl${showLineNumbers ? " has-lines" : ""}${initialWrapped ? " is-wrapped" : ""}`;
+    pre.setAttribute("data-lang", resolved.key);
+    if (o.preId) pre.id = String(o.preId);
+    if (o.maxHeight) pre.style.maxHeight = String(o.maxHeight);
 
     if (o.copyable !== false) {
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "cs-btn cs-btn-sm cs-code-copy";
-      copyBtn.textContent = "복사";
-      copyBtn.setAttribute("aria-label", `${o.title || resolved.label} 코드 복사`);
+      const lblCopy = fdaiHlT("복사", "Copy");
+      const lblCopied = fdaiHlT("복사됨 ✓", "Copied ✓");
+      const lblFailed = fdaiHlT("복사 실패", "Copy failed");
+      copyBtn.textContent = lblCopy;
+      copyBtn.setAttribute("aria-label", `${o.title || resolved.label} ${lblCopy}`);
       copyBtn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         try {
           if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
             await navigator.clipboard.writeText(src);
           }
-          copyBtn.textContent = "복사됨 ✓";
-          window.setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
+          copyBtn.textContent = lblCopied;
+          window.setTimeout(() => { copyBtn.textContent = lblCopy; }, 1400);
         } catch (_e) {
-          copyBtn.textContent = "복사 실패";
-          window.setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
+          copyBtn.textContent = lblFailed;
+          window.setTimeout(() => { copyBtn.textContent = lblCopy; }, 1400);
         }
       });
-      head.appendChild(copyBtn);
+      actions.appendChild(copyBtn);
     }
 
-    const pre = document.createElement("pre");
-    pre.className = "cs-code-pre ed-hl";
-    if (o.maxHeight) pre.style.maxHeight = String(o.maxHeight);
+    if (actions.childNodes.length > 0) head.appendChild(actions);
+
     const code = document.createElement("code");
-    fdaiPaintHighlight(code, src, resolved.key);
+    fdaiPaintHighlight(code, src, resolved.key, { lineNumbers: showLineNumbers });
     pre.appendChild(code);
 
     wrap.append(head, pre);
+    if (showFoot) {
+      wrap.appendChild(fdaiBuildCodeFootBar(pre, lineCount, initialWrapped));
+    }
     return wrap;
+  }
+
+  function fdaiRenderInlineMarkdown(targetEl, rawText) {
+    if (!(targetEl instanceof Element)) return;
+    const text = String(rawText ?? "");
+    const frag = document.createDocumentFragment();
+    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+?(?<!\s)\*|\[[^\]\n]+\]\((?:https?:\/\/|\/)[^)\s]+\))/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      const tok = m[0];
+      if (tok.startsWith("`") && tok.endsWith("`")) {
+        const code = document.createElement("code");
+        code.className = "cs-inline-code";
+        code.textContent = tok.slice(1, -1);
+        frag.appendChild(code);
+      } else if (tok.startsWith("**") && tok.endsWith("**")) {
+        const strong = document.createElement("strong");
+        strong.className = "cs-md-strong";
+        fdaiRenderInlineMarkdown(strong, tok.slice(2, -2));
+        frag.appendChild(strong);
+      } else if (tok.startsWith("~~") && tok.endsWith("~~")) {
+        const del = document.createElement("del");
+        del.className = "cs-md-del";
+        fdaiRenderInlineMarkdown(del, tok.slice(2, -2));
+        frag.appendChild(del);
+      } else if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
+        const em = document.createElement("em");
+        em.className = "cs-md-em";
+        fdaiRenderInlineMarkdown(em, tok.slice(1, -1));
+        frag.appendChild(em);
+      } else {
+        const lm = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+        if (lm) {
+          const a = document.createElement("a");
+          a.className = "cs-md-link";
+          a.href = lm[2];
+          if (/^https?:\/\//i.test(lm[2])) {
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+          }
+          a.textContent = lm[1];
+          frag.appendChild(a);
+        } else {
+          frag.appendChild(document.createTextNode(tok));
+        }
+      }
+      last = m.index + tok.length;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    targetEl.replaceChildren(frag);
+  }
+
+  function fdaiPopulateListItem(li, text) {
+    const taskM = text.match(/^\[( |x|X)\]\s+(.*)$/);
+    if (taskM) {
+      const checked = taskM[1].toLowerCase() === "x";
+      const box = document.createElement("span");
+      box.className = `cs-md-check${checked ? " is-checked" : ""}`;
+      box.setAttribute("aria-label", checked ? fdaiHlT("완료됨", "Checked") : fdaiHlT("미완료", "Unchecked"));
+      box.textContent = checked ? "✓" : "";
+      const body = document.createElement("span");
+      fdaiRenderInlineMarkdown(body, taskM[2]);
+      li.classList.add("is-task");
+      li.append(box, body);
+      return;
+    }
+    const body = document.createElement("span");
+    fdaiRenderInlineMarkdown(body, text);
+    li.appendChild(body);
+  }
+
+  function fdaiParseTableCells(rowLine) {
+    let s = String(rowLine || "").trim();
+    if (s.startsWith("|")) s = s.slice(1);
+    if (s.endsWith("|")) s = s.slice(0, -1);
+    return s.split("|").map((cell) => cell.trim());
+  }
+
+  function fdaiRenderMarkdownSnippet(rawText, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const src = String(rawText ?? "").replace(/\r\n?/g, "\n").trim();
+    const doc = document.createElement("div");
+    doc.className = `cs-md-doc${o.compact ? " is-compact" : ""}`;
+    if (o.maxHeight) doc.style.maxHeight = String(o.maxHeight);
+    if (!src) return doc;
+
+    const lines = src.split("\n");
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trim = line.trim();
+      if (!trim) { i += 1; continue; }
+
+      const fenceOpen = trim.match(/^(```|~~~)([A-Za-z0-9_+.-]*)[ \t]*$/);
+      if (fenceOpen) {
+        const fence = fenceOpen[1];
+        const fenceLang = fenceOpen[2] || "";
+        const buf = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith(fence)) {
+          buf.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        const codeBlock = fdaiCreateCodeBlock(buf.join("\n"), fenceLang, {
+          compact: true,
+          copyable: o.copyable !== false,
+          lineNumbers: o.lineNumbers,
+          maxHeight: o.codeMaxHeight || "300px",
+        });
+        codeBlock.classList.add("is-embedded");
+        doc.appendChild(codeBlock);
+        continue;
+      }
+
+      const hMatch = trim.match(/^(#{1,4})\s+(.+)$/);
+      if (hMatch) {
+        const lvl = Math.min(4, hMatch[1].length);
+        const heading = document.createElement("div");
+        heading.className = "cs-md-h";
+        heading.setAttribute("role", "heading");
+        heading.setAttribute("aria-level", String(Math.min(6, lvl + 2)));
+        heading.setAttribute("data-level", String(lvl));
+        fdaiRenderInlineMarkdown(heading, hMatch[2].trim());
+        doc.appendChild(heading);
+        i += 1;
+        continue;
+      }
+
+      if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trim)) {
+        const hr = document.createElement("hr");
+        hr.className = "cs-md-hr";
+        doc.appendChild(hr);
+        i += 1;
+        continue;
+      }
+
+      if (
+        trim.includes("|") &&
+        i + 1 < lines.length &&
+        /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1])
+      ) {
+        const headers = fdaiParseTableCells(line);
+        i += 2;
+        const wrap = document.createElement("div");
+        wrap.className = "cs-md-table-wrap";
+        const tbl = document.createElement("table");
+        tbl.className = "cs-md-table";
+        const thead = document.createElement("thead");
+        const htr = document.createElement("tr");
+        headers.forEach((h) => {
+          const th = document.createElement("th");
+          fdaiRenderInlineMarkdown(th, h);
+          htr.appendChild(th);
+        });
+        thead.appendChild(htr);
+        tbl.appendChild(thead);
+        const tbody = document.createElement("tbody");
+        while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+          const cells = fdaiParseTableCells(lines[i]);
+          const tr = document.createElement("tr");
+          headers.forEach((_h, idx) => {
+            const td = document.createElement("td");
+            fdaiRenderInlineMarkdown(td, cells[idx] || "");
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+          i += 1;
+        }
+        tbl.appendChild(tbody);
+        wrap.appendChild(tbl);
+        doc.appendChild(wrap);
+        continue;
+      }
+
+      if (trim.startsWith(">")) {
+        const qLines = [];
+        while (i < lines.length && lines[i].trim().startsWith(">")) {
+          qLines.push(lines[i].trim().replace(/^>\s?/, ""));
+          i += 1;
+        }
+        const quote = document.createElement("blockquote");
+        quote.className = "cs-md-quote";
+        fdaiRenderInlineMarkdown(quote, qLines.join(" "));
+        doc.appendChild(quote);
+        continue;
+      }
+
+      const ulStart = line.match(/^(\s*)([-*•])\s+(.+)$/);
+      if (ulStart) {
+        const baseIndent = ulStart[1].length;
+        const ul = document.createElement("ul");
+        ul.className = "cs-md-list";
+        let lastLi = null;
+        while (i < lines.length) {
+          if (!lines[i].trim()) {
+            let peek = i + 1;
+            while (peek < lines.length && !lines[peek].trim()) peek += 1;
+            if (peek < lines.length && /^\s*[-*•]\s+/.test(lines[peek])) {
+              i = peek;
+              continue;
+            }
+            break;
+          }
+          const subM = lines[i].match(/^(\s*)([-*•]|\d{1,2}[.)])\s+(.+)$/);
+          if (!subM) break;
+          const ind = subM[1].length;
+          if (ind > baseIndent && lastLi) {
+            let subList = lastLi.querySelector(":scope > ul.cs-md-sublist");
+            if (!subList) {
+              subList = document.createElement("ul");
+              subList.className = "cs-md-sublist";
+              lastLi.appendChild(subList);
+            }
+            const subLi = document.createElement("li");
+            fdaiPopulateListItem(subLi, subM[3].trim());
+            subList.appendChild(subLi);
+          } else if (/^[-*•]$/.test(subM[2])) {
+            const li = document.createElement("li");
+            fdaiPopulateListItem(li, subM[3].trim());
+            ul.appendChild(li);
+            lastLi = li;
+          } else {
+            break;
+          }
+          i += 1;
+        }
+        doc.appendChild(ul);
+        continue;
+      }
+
+      const olStart = line.match(/^(\s*)(\d{1,2})[.)]\s+(.+)$/);
+      if (olStart) {
+        const baseIndent = olStart[1].length;
+        const startNum = Number(olStart[2]);
+        const ol = document.createElement("ol");
+        ol.className = "cs-md-ol";
+        if (Number.isFinite(startNum) && startNum > 1) ol.setAttribute("start", String(startNum));
+        let lastLi = null;
+        while (i < lines.length) {
+          if (!lines[i].trim()) {
+            let peek = i + 1;
+            while (peek < lines.length && !lines[peek].trim()) peek += 1;
+            if (peek < lines.length) {
+              const nextOl = lines[peek].match(/^(\s*)(\d{1,2})[.)]\s+/);
+              const nextSub = lines[peek].match(/^(\s*)[-*•]\s+/);
+              if ((nextOl && nextOl[1].length <= baseIndent) || (nextSub && nextSub[1].length > baseIndent && lastLi)) {
+                i = peek;
+                continue;
+              }
+            }
+            break;
+          }
+          const subBullet = lines[i].match(/^(\s*)[-*•]\s+(.+)$/);
+          if (subBullet && subBullet[1].length > baseIndent && lastLi) {
+            let subList = lastLi.querySelector(":scope > ul.cs-md-sublist");
+            if (!subList) {
+              subList = document.createElement("ul");
+              subList.className = "cs-md-sublist";
+              lastLi.appendChild(subList);
+            }
+            const subLi = document.createElement("li");
+            fdaiPopulateListItem(subLi, subBullet[2].trim());
+            subList.appendChild(subLi);
+            i += 1;
+            continue;
+          }
+          const itemM = lines[i].match(/^(\s*)(\d{1,2})[.)]\s+(.+)$/);
+          if (!itemM) break;
+          if (itemM[1].length > baseIndent && lastLi) {
+            let subList = lastLi.querySelector(":scope > ol.cs-md-sublist");
+            if (!subList) {
+              subList = document.createElement("ol");
+              subList.className = "cs-md-sublist";
+              lastLi.appendChild(subList);
+            }
+            const subLi = document.createElement("li");
+            fdaiPopulateListItem(subLi, itemM[3].trim());
+            subList.appendChild(subLi);
+          } else {
+            const li = document.createElement("li");
+            fdaiPopulateListItem(li, itemM[3].trim());
+            ol.appendChild(li);
+            lastLi = li;
+          }
+          i += 1;
+        }
+        doc.appendChild(ol);
+        continue;
+      }
+
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^\s*(?:```|~~~|#{1,4}\s|[-*•]\s|\d{1,2}[.)]\s|>|-{3,}$|\*{3,}$)/.test(lines[i])
+      ) {
+        pLines.push(lines[i].trim());
+        i += 1;
+      }
+      const p = document.createElement("p");
+      p.className = "cs-md-p";
+      fdaiRenderInlineMarkdown(p, pLines.join(" "));
+      doc.appendChild(p);
+    }
+
+    return doc;
+  }
+
+  function fdaiExtractEmbeddedFenceLangs(rawText) {
+    const found = [];
+    const seen = new Set();
+    const re = /^\s*(?:```|~~~)([A-Za-z0-9_+.-]+)/gm;
+    let m;
+    while ((m = re.exec(String(rawText || ""))) !== null) {
+      const info = fdaiResolveCodeLang(m[1], "");
+      if (info && info.label && info.key !== "plain" && !seen.has(info.label)) {
+        seen.add(info.label);
+        found.push(info.label);
+      }
+    }
+    return found;
+  }
+
+  const FDAI_DEFINITE_CODE_LANGS = new Set([
+    "rego", "json", "hcl", "bicep", "sql", "kql", "iql", "bash", "diff",
+    "yaml", "toml", "rust", "js", "py", "dockerfile", "xml", "email",
+  ]);
+
+  function fdaiLooksLikeRichMarkdown(rawText) {
+    const src = String(rawText ?? "").trim();
+    if (!src) return false;
+    const unwrapped = fdaiUnwrapCodeFence(src);
+    if (unwrapped.fenced) return false;
+    const hasEmbeddedFence = /(?:^|\n)\s*(?:```|~~~)[A-Za-z0-9_+.-]*/.test(src);
+    if (hasEmbeddedFence) return true;
+    const hasSubHeading = /^#{2,4}\s+\S/m.test(src);
+    if (hasSubHeading) return true;
+    const detected = fdaiResolveCodeLang("", src);
+    if (detected && FDAI_DEFINITE_CODE_LANGS.has(detected.key)) {
+      return false;
+    }
+    const hasH1Heading = /^#\s+\S/m.test(src) && !/^\s*(?:package|import|resource|param|def|fn|FROM|SELECT|#!\/)/m.test(src);
+    const hasBullet = /^\s*[-*•]\s+\S/m.test(src);
+    const hasOrdered = /^\s*\d{1,2}[.)]\s+\S/m.test(src);
+    const hasBold = /\*\*[^*\n]{2,}\*\*/.test(src);
+    const hasTable = /^\s*\|.+\|\s*\n\s*\|?\s*:?-{3,}:?/m.test(src);
+    const hasInlineCode = /`[^`\n]+`/.test(src);
+    if (hasTable) return true;
+    if (hasH1Heading && (hasBullet || hasOrdered || hasBold || hasInlineCode)) return true;
+    if ((hasBullet || hasOrdered) && (hasBold || hasInlineCode)) return true;
+    return false;
+  }
+
+  function fdaiCreateRichMarkdownBlock(rawText, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const src = String(rawText ?? "").replace(/\r\n?/g, "\n").trim();
+    const lineCount = src ? src.split("\n").length : 0;
+    const embeddedLangs = fdaiExtractEmbeddedFenceLangs(src);
+    const badgeLabel = embeddedLangs.length > 0
+      ? `MARKDOWN · ${embeddedLangs.slice(0, 2).join(" · ")}`
+      : "MARKDOWN";
+
+    const wrap = document.createElement("div");
+    wrap.className = `cs-code-block cs-rich-block${o.compact ? " is-compact" : ""}`;
+    wrap.setAttribute("data-lang", "markdown");
+
+    const head = document.createElement("div");
+    head.className = "cs-code-head";
+    const left = document.createElement("div");
+    left.className = "cs-code-head-left";
+
+    const badge = document.createElement("span");
+    badge.className = "ed-lang";
+    badge.setAttribute("data-lang", "markdown");
+    badge.textContent = badgeLabel;
+    left.appendChild(badge);
+
+    if (o.title) {
+      const title = document.createElement("span");
+      title.className = "cs-code-title";
+      title.textContent = String(o.title);
+      left.appendChild(title);
+    }
+
+    if (lineCount > 1 && o.showLineCount !== false) {
+      const meta = document.createElement("span");
+      meta.className = "cs-code-meta";
+      meta.textContent = fdaiHlT(`${lineCount}줄`, `${lineCount} lines`);
+      left.appendChild(meta);
+    }
+    head.appendChild(left);
+
+    const actions = document.createElement("div");
+    actions.className = "cs-code-head-actions";
+
+    const previewPane = fdaiRenderMarkdownSnippet(src, Object.assign({}, o, { maxHeight: o.maxHeight || "360px" }));
+    const sourcePane = document.createElement("div");
+    sourcePane.className = "cs-code-source-pane";
+    const initialWrapped = o.wrap !== false;
+    const sourcePre = document.createElement("pre");
+    sourcePre.className = `cs-code-pre ed-hl has-lines${initialWrapped ? " is-wrapped" : ""}`;
+    sourcePre.setAttribute("data-lang", "markdown");
+    if (o.maxHeight) sourcePre.style.maxHeight = String(o.maxHeight);
+    let sourcePainted = false;
+    const ensureSourcePainted = () => {
+      if (sourcePainted) return;
+      const codeEl = document.createElement("code");
+      fdaiPaintHighlight(codeEl, src, "markdown", { lineNumbers: true });
+      sourcePre.replaceChildren(codeEl);
+      sourcePainted = true;
+    };
+    sourcePane.appendChild(sourcePre);
+    if (o.wrapToggle !== false) {
+      sourcePane.appendChild(fdaiBuildCodeFootBar(sourcePre, lineCount, initialWrapped));
+    }
+
+    const initialMode = o.defaultView === "source" ? "source" : "preview";
+    if (o.showViewToggle !== false) {
+      const seg = document.createElement("div");
+      seg.className = "cs-code-seg";
+      seg.setAttribute("role", "tablist");
+      seg.setAttribute("aria-label", fdaiHlT("표시 모드 전환", "Switch display mode"));
+
+      const btnPreview = document.createElement("button");
+      btnPreview.type = "button";
+      btnPreview.className = "cs-code-seg-btn";
+      btnPreview.setAttribute("role", "tab");
+      btnPreview.setAttribute("data-rich-mode", "preview");
+      btnPreview.textContent = fdaiHlT("미리보기", "Preview");
+
+      const btnSource = document.createElement("button");
+      btnSource.type = "button";
+      btnSource.className = "cs-code-seg-btn";
+      btnSource.setAttribute("role", "tab");
+      btnSource.setAttribute("data-rich-mode", "source");
+      btnSource.textContent = fdaiHlT("코드 보기", "Source");
+
+      const applyMode = (mode) => {
+        const isSource = mode === "source";
+        if (isSource) ensureSourcePainted();
+        previewPane.hidden = isSource;
+        sourcePane.hidden = !isSource;
+        btnPreview.classList.toggle("is-active", !isSource);
+        btnPreview.setAttribute("aria-selected", String(!isSource));
+        btnSource.classList.toggle("is-active", isSource);
+        btnSource.setAttribute("aria-selected", String(isSource));
+        wrap.setAttribute("data-rich-active-mode", isSource ? "source" : "preview");
+      };
+
+      btnPreview.addEventListener("click", (ev) => { ev.stopPropagation(); applyMode("preview"); });
+      btnSource.addEventListener("click", (ev) => { ev.stopPropagation(); applyMode("source"); });
+      seg.append(btnPreview, btnSource);
+      actions.appendChild(seg);
+      applyMode(initialMode);
+    } else {
+      sourcePane.hidden = true;
+    }
+
+    if (o.copyable !== false) {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "cs-btn cs-btn-sm cs-code-copy";
+      const lblCopy = fdaiHlT("복사", "Copy");
+      const lblCopied = fdaiHlT("복사됨 ✓", "Copied ✓");
+      const lblFailed = fdaiHlT("복사 실패", "Copy failed");
+      copyBtn.textContent = lblCopy;
+      copyBtn.setAttribute("aria-label", `${o.title || badgeLabel} ${lblCopy}`);
+      copyBtn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(src);
+          }
+          copyBtn.textContent = lblCopied;
+          window.setTimeout(() => { copyBtn.textContent = lblCopy; }, 1400);
+        } catch (_e) {
+          copyBtn.textContent = lblFailed;
+          window.setTimeout(() => { copyBtn.textContent = lblCopy; }, 1400);
+        }
+      });
+      actions.appendChild(copyBtn);
+    }
+
+    if (actions.childNodes.length > 0) head.appendChild(actions);
+    wrap.append(head, previewPane, sourcePane);
+    return wrap;
+  }
+
+  function fdaiRenderRichContent(rawText, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const src = String(rawText ?? "").trim();
+    if (!src) return null;
+    const unwrapped = fdaiUnwrapCodeFence(src);
+    if (unwrapped.fenced) {
+      return fdaiCreateCodeBlock(unwrapped.body, o.lang || unwrapped.lang || "", o);
+    }
+    const forcedLang = String(o.lang || "").trim().toLowerCase();
+    if (forcedLang === "md" || forcedLang === "markdown" || (!forcedLang && fdaiLooksLikeRichMarkdown(src))) {
+      return fdaiCreateRichMarkdownBlock(src, o);
+    }
+    return fdaiCreateCodeBlock(src, forcedLang, o);
+  }
+
+  function fdaiHighlightElement(targetEl, langHint, opts) {
+    if (!(targetEl instanceof Element)) return null;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const src = String(o.text ?? targetEl.textContent ?? "");
+    if (!src.trim()) return null;
+    const hint = String(
+      langHint
+      || targetEl.getAttribute("data-code-lang")
+      || targetEl.getAttribute("data-ops-code-lang")
+      || targetEl.getAttribute("data-settings-code-lang")
+      || targetEl.getAttribute("data-gov-code-lang")
+      || targetEl.getAttribute("data-lang")
+      || ""
+    );
+    const title = String(
+      o.title
+      || targetEl.getAttribute("data-code-title")
+      || targetEl.getAttribute("data-settings-code-title")
+      || ""
+    );
+    if (o.rich === true || targetEl.hasAttribute("data-code-rich") || targetEl.hasAttribute("data-code-md")) {
+      const rich = fdaiRenderRichContent(src, Object.assign({}, o, { lang: hint, title }));
+      if (rich) {
+        if (targetEl.tagName === "PRE") {
+          targetEl.replaceWith(rich);
+        } else {
+          targetEl.replaceChildren(rich);
+        }
+        return rich;
+      }
+    }
+    if (targetEl.tagName === "PRE" && (o.inline === true || !targetEl.parentNode)) {
+      let code = targetEl.querySelector(":scope > code");
+      if (!code) {
+        code = document.createElement("code");
+        targetEl.replaceChildren(code);
+      }
+      const unwrapped = fdaiUnwrapCodeFence(src);
+      const bodySrc = unwrapped.fenced ? unwrapped.body : src;
+      const lineCount = bodySrc.split("\n").length;
+      const showLines = o.lineNumbers === true || (o.lineNumbers !== false && lineCount >= 3);
+      const res = fdaiPaintHighlight(code, bodySrc, hint || unwrapped.lang, { lineNumbers: showLines });
+      targetEl.classList.add("cs-code-pre", "ed-hl");
+      if (showLines) targetEl.classList.add("has-lines");
+      targetEl.setAttribute("data-lang", res.key);
+      targetEl.dataset.hlDone = "1";
+      return targetEl;
+    }
+    const block = fdaiCreateCodeBlock(src, hint, Object.assign({}, o, { title, preId: o.preId || (targetEl.tagName === "PRE" && targetEl.id ? targetEl.id : "") }));
+    const innerPre = block.querySelector("pre");
+    if (innerPre) innerPre.dataset.hlDone = "1";
+    if (targetEl.tagName === "PRE") {
+      if (targetEl.id && innerPre && innerPre.id === targetEl.id) targetEl.removeAttribute("id");
+      targetEl.replaceWith(block);
+    } else {
+      targetEl.replaceChildren(block);
+    }
+    return block;
   }
 
   function fdaiEnhanceCodeBlocks(root) {
     const scope = root instanceof Element || root instanceof Document ? root : document;
-    scope.querySelectorAll("pre.adv-code-box, pre[data-code-lang], pre.cs-code-enhance").forEach((pre) => {
-      if (pre.dataset.hlDone === "1") return;
+    scope.querySelectorAll("[data-code-rich], [data-code-md]").forEach((node) => {
+      if (node.dataset.hlDone === "1") return;
+      const src = node.textContent || "";
+      if (!src.trim()) return;
+      const hint = node.getAttribute("data-code-lang") || "";
+      const title = node.getAttribute("data-code-title") || "";
+      const rendered = fdaiRenderRichContent(src, { lang: hint, title });
+      if (!rendered) return;
+      node.dataset.hlDone = "1";
+      if (node.tagName === "PRE") node.replaceWith(rendered);
+      else node.replaceChildren(rendered);
+    });
+    scope.querySelectorAll(
+      "pre.adv-code-box, pre[data-code-lang], pre[data-ops-code-lang], pre[data-settings-code-lang], pre[data-gov-code-lang], pre.cs-code-enhance"
+    ).forEach((pre) => {
+      if (pre.dataset.hlDone === "1" || pre.closest(".cs-code-block")) return;
       const src = pre.textContent || "";
       if (!src.trim()) return;
-      const hint = pre.getAttribute("data-code-lang") || "";
-      const title = pre.getAttribute("data-code-title") || "";
-      const block = fdaiCreateCodeBlock(src, hint, { title });
-      block.querySelector("pre").dataset.hlDone = "1";
+      const hint = pre.getAttribute("data-code-lang")
+        || pre.getAttribute("data-ops-code-lang")
+        || pre.getAttribute("data-settings-code-lang")
+        || pre.getAttribute("data-gov-code-lang")
+        || "";
+      const title = pre.getAttribute("data-code-title") || pre.getAttribute("data-settings-code-title") || "";
+      const block = fdaiCreateCodeBlock(src, hint, { title, preId: pre.id || "" });
+      const innerPre = block.querySelector("pre");
+      if (innerPre) innerPre.dataset.hlDone = "1";
+      if (pre.id && innerPre && innerPre.id === pre.id) pre.removeAttribute("id");
       pre.replaceWith(block);
     });
   }

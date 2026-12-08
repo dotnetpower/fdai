@@ -40,7 +40,7 @@
       /* === Panel 1: Labs Overview === */
       "개발 전용 실험 모듈 런처": "Developer Lab Module Launcher",
       "모듈을 선택해 격리 환경에서 리소스·정책·예측·대화·참조 품질을 검증합니다.": "Select a module to verify resources, policies, forecasts, conversations, and context quality in isolation.",
-      "5개 모듈 · 실측 조회 중": "5 modules · Querying live data",
+      "7개 모듈 · 실측 조회 중": "7 modules · Querying live data",
       "AKS 데모 환경 · 서비스 흐름과 장애 훈련": "AKS Demo Environment · Service Flow & Fault Drills",
       "실측 관측 요약을 불러오는 중입니다.": "Loading live observation summary.",
       "읽기 전용 격리 환경": "Read-only isolated environment",
@@ -855,7 +855,7 @@
       "실시간 관측 미측정 · 로컬 원장 연결 대기 중 · 샌드박스 격리 유지 (0 대체 금지)": "Live telemetry not measured · Awaiting local ledger · Sandbox isolation active (never substitute 0)",
 
       /* === Sample Data & Drill Strings (02, 03, 04, 05) === */
-      "5개 모듈 준비됨 (Sample)": "5 modules ready (Sample)",
+      "7개 모듈 준비됨 (Sample)": "7 modules ready (Sample)",
       "격리 정상": "Isolation healthy",
       "주문·결제·재고 AKS 샘플 서비스 흐름에서 3단계(사전검증→장애주입→즉시복구) 모의훈련을 실행합니다.": "Run a 3-step (pre-check → fault inject → instant rollback) drill on the sample AKS commerce service flow.",
       "최근 훈련": "Latest drill",
@@ -1154,7 +1154,7 @@
       "운영 부작용": "Production side effects",
       "원본 식별자": "Raw identifier",
       "모듈 키": "Module key",
-      "5개 모듈 · Live 미측정": "5 modules · Live not measured",
+      "7개 모듈 · Live 미측정": "7 modules · Live not measured",
       "실측 대기": "Awaiting live data",
       "Live 모드에서는 lab-sandbox 읽기 전용 실측 관측만 수행합니다. 3단계 카오스 리허설 시뮬레이션은 Sample 모드에서 실행할 수 있습니다.": "Live mode runs read-only lab-sandbox observation only. Run the 3-step chaos rehearsal in Sample mode.",
       "없음 (lab-sandbox 읽기 전용 관측)": "None (lab-sandbox read-only observation)",
@@ -1329,7 +1329,7 @@
       [/^관측 리소스 (.+?) · lab-sandbox · 운영 승격 분리$/, (_, r) => `${tr(r)} resources · lab-sandbox · Isolated from prod promotion`],
 
       /* === Labs Summary & Module Cards (Rust API + JS) === */
-      [/^5개 모듈 · 배치 ([\d,]+) · 리소스 ([\d,]+)$/, (_, b, r) => `5 modules · ${b} batches · ${r} resources`],
+      [/^7개 모듈 · 배치 ([\d,]+) · 리소스 ([\d,]+|미측정)$/, (_, b, r) => `7 modules · ${b} batches · ${r === "미측정" ? "not measured" : `${r} resources`}`],
       [/^온톨로지 리비전 (.+?) 실측 원장을 lab-sandbox 격리 경계에서 읽기 전용으로 검증합니다\.$/, (_, rev) => `Verifying ontology revision ${rev} live ledger read-only inside lab-sandbox.`],
       [/^실측 · (.+?):\s*(.+?)\s*\(lab-sandbox 격리\)$/, (_, k, v) => `Live · ${tr(k)}: ${tr(v)} (lab-sandbox isolated)`],
       [/^(.+?) 워크벤치 열기 →$/, (_, m) => `Open ${tr(m)} workbench →`],

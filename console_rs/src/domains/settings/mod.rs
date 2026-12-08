@@ -1,4 +1,4 @@
-//! Domain 6: 설정 (`settings`, 9 panels + SettingsOverlay modal).
+//! Domain 6: 설정 (`settings`, 10 panels + SettingsOverlay modal).
 //! Owned by the `settings` domain stream.
 
 
@@ -73,6 +73,13 @@ use part5b_slack_direct_tokens::{
     normalize_and_validate_slack_bot_token, normalize_and_validate_slack_signing_secret,
     upsert_local_channel_edge_env_vars, SlackDirectTokensRequest,
     api_settings_a1_slack_tokens_post,
+};
+mod part7_azure_scope;
+#[allow(unused_imports)]
+use part7_azure_scope::{
+    AZURE_SCOPE_KV_KEY, AzureScopeEntry, AzureScopeMode, api_settings_azure_scope_get,
+    api_settings_azure_scope_put, api_settings_azure_scope_subscriptions,
+    api_settings_azure_scope_resource_groups, api_settings_azure_scope_delete,
 };
 
 #[cfg(test)]

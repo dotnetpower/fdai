@@ -1122,8 +1122,11 @@
         const multiline = source.includes("\n");
         const row = mkEl("div", { className: "drawer-tech-row", style: multiline ? "grid-template-columns:minmax(0,1fr);gap:8px" : null });
         row.appendChild(mkEl("span", null, k));
-        row.appendChild(multiline && window.fdaiCodeHighlight
-          ? window.fdaiCodeHighlight.createBlock(source, "")
+        const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+        row.appendChild(multiline && codeApi
+          ? (typeof codeApi.renderRichContent === "function"
+            ? (codeApi.renderRichContent(source, { compact: true, maxHeight: "260px" }) || codeApi.createBlock(source, "", { compact: true, maxHeight: "260px" }))
+            : codeApi.createBlock(source, "", { compact: true, maxHeight: "260px" }))
           : mkEl("code", { className: "cell-mono" }, source));
         list.appendChild(row);
       });
@@ -1750,18 +1753,22 @@
 
     const governanceCodeSources = new WeakMap();
     let governanceHighlightUnavailableReported = false;
+    function getGovernanceCodeApi() {
+      const api = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      return api && typeof api.createBlock === "function" ? api : null;
+    }
     function getGovernanceCodeSource(el) {
       if (!el) return "";
       const code = el.querySelector(":scope > .cs-code-block pre code, :scope > code");
       return code ? code.textContent || "" : el.textContent || "";
     }
-    function renderGovCodeHost(target, src, hint, title, maxHeight) {
+    function renderGovCodeHost(target, src, hint, title, maxHeight, extraOpts) {
       const el = typeof target === "string" ? document.getElementById(target) : target;
       if (!el) return;
       const text = String(src ?? "");
       const rawHint = hint !== undefined
         ? hint
-        : (el.getAttribute("data-gov-code-lang") || el.getAttribute("data-code-lang") || (el.hasAttribute("data-yaml-preview") ? "yaml" : ""));
+        : (el.getAttribute("data-code-lang") || el.getAttribute("data-gov-code-lang") || (el.hasAttribute("data-yaml-preview") ? "yaml" : ""));
       const effectiveHint = rawHint === "auto" ? "" : String(rawHint || "");
       const resolvedTitle = title !== undefined
         ? title
@@ -1769,8 +1776,9 @@
       const resolvedMaxHeight = maxHeight !== undefined
         ? maxHeight
         : (el.getAttribute("data-code-max-height") || (el.hasAttribute("data-gov-code-host") ? "340px" : ""));
-      const api = window.fdaiCodeHighlight;
-      if (!api || typeof api.createBlock !== "function") {
+      const wantRich = Boolean(extraOpts?.rich || el.hasAttribute("data-code-rich") || el.hasAttribute("data-code-md") || /^(rich|markdown|md)$/i.test(effectiveHint));
+      const api = getGovernanceCodeApi();
+      if (!api) {
         if (document.readyState !== "loading" && !governanceHighlightUnavailableReported) {
           console.warn("Governance syntax highlighting is unavailable; showing plain source.");
           governanceHighlightUnavailableReported = true;
@@ -1779,57 +1787,51 @@
         el.textContent = text;
         return;
       }
-      const signature = `${effectiveHint}\u0000${resolvedTitle}\u0000${resolvedMaxHeight}\u0000${text}`;
-      if (governanceCodeSources.get(el) === signature && el.querySelector(":scope > .cs-code-block pre code")) return;
+      const signature = `${wantRich ? "R" : "C"}\u0000${effectiveHint}\u0000${resolvedTitle}\u0000${resolvedMaxHeight}\u0000${text}`;
+      if (governanceCodeSources.get(el) === signature && el.querySelector(":scope > .cs-code-block pre code, :scope > .cs-md-doc")) return;
       governanceCodeSources.set(el, signature);
-      const opts = { title: resolvedTitle };
+      const opts = Object.assign({ title: resolvedTitle }, extraOpts || {});
       if (resolvedMaxHeight) opts.maxHeight = resolvedMaxHeight;
+      if (wantRich && typeof api.renderRichContent === "function") {
+        const rendered = api.renderRichContent(text, Object.assign({}, opts, { lang: effectiveHint === "rich" ? "" : effectiveHint }));
+        if (rendered) { el.replaceChildren(rendered); return; }
+      }
       el.replaceChildren(api.createBlock(text, effectiveHint, opts));
     }
     function enhanceGovernanceCode(root) {
-      const api = window.fdaiCodeHighlight;
-      if (!api || typeof api.createBlock !== "function") {
-        if (!governanceHighlightUnavailableReported) {
-          console.warn("Governance syntax highlighting is unavailable; showing plain source.");
-          governanceHighlightUnavailableReported = true;
-        }
-        return;
-      }
+      const api = getGovernanceCodeApi();
+      if (!api) return;
+      if (typeof api.enhanceAll === "function") api.enhanceAll(root);
       const selector = "pre:not(.cs-code-pre), [data-yaml-preview], [data-gov-code-host]";
       const targets = [];
       if (root instanceof Element && root.matches(selector)) targets.push(root);
       root.querySelectorAll?.(selector).forEach((el) => targets.push(el));
       targets.forEach((el) => {
-        if (el.querySelector(":scope > .cs-code-block pre code")) {
+        if (el.querySelector(":scope > .cs-code-block pre code, :scope > .cs-md-doc")) {
           const existingSig = governanceCodeSources.get(el);
           if (existingSig && existingSig.endsWith(`\u0000${getGovernanceCodeSource(el)}`)) return;
         }
         const src = getGovernanceCodeSource(el);
-        const rawHint = el.getAttribute("data-gov-code-lang") || el.getAttribute("data-code-lang") || (el.hasAttribute("data-yaml-preview") ? "yaml" : "");
+        const rawHint = el.getAttribute("data-code-lang") || el.getAttribute("data-gov-code-lang") || (el.hasAttribute("data-yaml-preview") ? "yaml" : "");
         const effectiveHint = rawHint === "auto" ? "" : rawHint;
         const title = el.getAttribute("data-code-title") || (el.hasAttribute("data-yaml-preview") ? "워크플로 YAML 정의" : "");
         if (el.tagName === "PRE") {
-          const host = document.createElement("div");
-          host.className = "gov-code-host";
-          if (el.id) host.id = el.id;
-          host.setAttribute("data-gov-code-host", "");
-          if (rawHint) host.setAttribute("data-gov-code-lang", rawHint);
-          if (title) host.setAttribute("data-code-title", title);
-          const inlineStyle = el.getAttribute("style");
-          if (inlineStyle) host.setAttribute("style", inlineStyle);
+          const host = mkEl("div", { className: "gov-code-host", id: el.id || null, "data-gov-code-host": "", "data-code-lang": rawHint || null, "data-code-title": title || null, style: el.getAttribute("style") || null });
           el.replaceWith(host);
           renderGovCodeHost(host, src, effectiveHint, title, "340px");
         } else {
-          const maxHeight = el.getAttribute("data-code-max-height") || (el.hasAttribute("data-gov-code-host") ? "340px" : "");
-          renderGovCodeHost(el, src, effectiveHint, title, maxHeight);
+          renderGovCodeHost(el, src, effectiveHint, title, el.getAttribute("data-code-max-height") || (el.hasAttribute("data-gov-code-host") ? "340px" : ""));
         }
       });
     }
     function wireGovernanceCodeHighlight() {
       enhanceGovernanceCode(document);
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", () => enhanceGovernanceCode(document), { once: true });
+      }
       const pending = new Set();
       let scheduled = false;
-      const selector = "pre:not(.cs-code-pre), [data-yaml-preview], [data-gov-code-host]";
+      const selector = "pre:not(.cs-code-pre), [data-yaml-preview], [data-gov-code-host], [data-code-rich], [data-code-md]";
       const skipSubtreeTags = new Set(["TR", "TD", "TH", "SPAN", "OPTION", "LI", "BUTTON", "A", "INPUT", "SELECT", "STRONG", "EM", "SMALL", "IMG", "PATH", "G", "CIRCLE", "RECT", "LINE", "TEXT"]);
       const observer = new MutationObserver((records) => {
         records.forEach((record) => {

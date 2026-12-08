@@ -373,9 +373,9 @@
         footerLinks: isHilEv && ev.approval_id
           ? [
               { label: "승인 요청에서 바로 검토 →", href: buildPanelItemUrl("hil-queue", ev.approval_id) },
-              { label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", id) },
+              buildSafeAuditLink(id, ev.target || ev.rule_id || id),
             ]
-          : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", id) }],
+          : [buildSafeAuditLink(id, ev.target || ev.rule_id || id)],
         techFacts: [
           ...(evSum.techRows || []),
           ev.resource_type ? ["원본 리소스 유형", ev.resource_type] : null,
@@ -601,9 +601,9 @@
             }),
             domEl("a", {
               className: "cs-btn cs-btn-sm",
-              href: "/settings/provision?view=onboarding",
+              href: "/settings/scope",
               attrs: { "data-action-surface": "navigate" },
-              text: "초기 설정 확인",
+              text: "관제 범위 · 초기 설정 확인",
             })
           )
         : null;
@@ -1285,10 +1285,10 @@
 
     function buildPanelItemUrl(panelId, itemId) {
       const encodedItem = itemId ? encodeURIComponent(String(itemId)) : "";
-      if (panelId === "onboarding") {
+      if (panelId === "onboarding" || panelId === "settings-scope") {
         return encodedItem
-          ? `/settings/provision?view=onboarding&item=${encodedItem}`
-          : "/settings/provision?view=onboarding";
+          ? `/settings/scope?item=${encodedItem}`
+          : "/settings/scope";
       }
       if (panelId === "provision") {
         return encodedItem ? `/settings/provision?item=${encodedItem}` : "/settings/provision";
@@ -1332,6 +1332,39 @@
         return `/chat${q}`;
       }
       return `/operations/${panelId}${q}`;
+    }
+
+    function buildAuditSearchUrl(query) {
+      const q = String(query || "").trim();
+      return q ? `/evidence/audit?q=${encodeURIComponent(q)}` : "/evidence/audit";
+    }
+
+    function isVerifiedAuditItemId(raw) {
+      const s = String(raw || "").trim();
+      if (!s) return false;
+      if (/^(?:audit|seq)[:\-]\d+$/i.test(s) || /^\d+$/.test(s)) return true;
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
+      if (/^[0-9a-f]{64}$/i.test(s)) return true;
+      if (/^scope-/i.test(s) || s.includes("/")) return true;
+      return false;
+    }
+
+    function buildSafeAuditHref(rawId, fallbackQuery) {
+      const id = String(rawId || "").trim();
+      if (isVerifiedAuditItemId(id)) return buildPanelItemUrl("audit", id);
+      const q = String(fallbackQuery ?? id).trim();
+      return buildAuditSearchUrl(q);
+    }
+
+    function buildSafeAuditLink(rawId, fallbackQuery, verifiedLabel) {
+      const id = String(rawId || "").trim();
+      if (isVerifiedAuditItemId(id)) {
+        return { label: verifiedLabel || "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", id) };
+      }
+      const q = String(fallbackQuery ?? id).trim();
+      return q
+        ? { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(q) }
+        : { label: "운영 이력 전체 보기 →", href: "/evidence/audit" };
     }
 
     function highlightItemEl(el) {

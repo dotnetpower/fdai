@@ -514,6 +514,7 @@ mod tests {
             entra_graph_status: SurfaceObservationStatus::Observed,
             entra_la_status: SurfaceObservationStatus::Observed,
             l7_waf_status: SurfaceObservationStatus::Observed,
+            ddos_status: SurfaceObservationStatus::Observed,
             defender_xdr_status: SurfaceObservationStatus::SkippedUnconfigured,
             dataplane_pii_status: SurfaceObservationStatus::Observed,
             discovered_workspaces: vec![String::from("00000000-0000-0000-0000-000000000777")],

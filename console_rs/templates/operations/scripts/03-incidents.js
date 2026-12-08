@@ -482,7 +482,7 @@
       const incOntologyUrl = buildPanelItemUrl("ontology", cur.rawResource || cur.id);
       const incTraceQuickUrl = buildPanelItemUrl("trace", cur.correlationId || cur.id);
       const incRcaQuickUrl = buildPanelItemUrl("rca", cur.correlationId || cur.id);
-      const incAuditQuickUrl = buildPanelItemUrl("audit", cur.lastSeq ? `audit-${cur.lastSeq}` : (cur.correlationId || cur.id));
+      const incAuditQuickUrl = buildSafeAuditHref(cur.lastSeq ? `audit-${cur.lastSeq}` : (cur.correlationId || cur.id), cur.rawResource || cur.id);
       const incInterveneOpen = Boolean(window._opsIncInterveneOpen);
 
       const isResolved = cur.tone === "live" || cur.status === "해결됨";
@@ -992,7 +992,7 @@
       const incShareUrl = new URL(buildPanelItemUrl("incidents", cur.id), location.origin).href;
       const incTraceUrl = buildPanelItemUrl("trace", cur.correlationId || cur.id);
       const incRcaUrl = buildPanelItemUrl("rca", cur.correlationId || cur.id);
-      const incAuditUrl = buildPanelItemUrl("audit", cur.lastSeq ? `audit-${cur.lastSeq}` : (cur.correlationId || cur.id));
+      const incAuditUrl = buildSafeAuditHref(cur.lastSeq ? `audit-${cur.lastSeq}` : (cur.correlationId || cur.id), cur.rawResource || cur.id);
       const incTechRows = [
         ["장애 번호", cur.id],
         cur.rawTitle && cur.rawTitle !== cur.title ? ["원본 영문 제목", cur.rawTitle] : null,

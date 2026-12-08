@@ -536,7 +536,7 @@
     function updateCapFacetCounts() {
       const liveMode = isLiveModeNow();
       const measured = !liveMode || capState.measured;
-      const setTxt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "—"; };
+      const setTxt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "-"; };
       setTxt("capFacetAllCnt", CAPABILITIES.length);
       setTxt("capFacetResCnt", CAPABILITIES.filter((c) => c.category === "resilience").length);
       setTxt("capFacetSecCnt", CAPABILITIES.filter((c) => c.category === "security").length);
@@ -562,7 +562,9 @@
       if (fromPulse && panelLastDataSig.get("capabilities") === nextSig) return;
       panelLastDataSig.set("capabilities", nextSig);
       const mapped = rawCaps.map((c) => {
-        const isMutating = String(c.side_effect_class || "read").toLowerCase() !== "read";
+        const sideEffect = String(c.side_effect_class || "read").toLowerCase();
+        const isMutating = ["execute", "approve", "mutate", "write"].includes(sideEffect);
+        const isSimulate = sideEffect === "simulate";
         const requiredRole = normalizeRoleName(c.required_role);
         const rawCat = String(c.category || "knowledge");
         const mappedCat = mapCapabilityCategory(rawCat);
@@ -575,7 +577,7 @@
           category: mappedCat,
           rawCategory: rawCat,
           effect: isMutating ? "mutating" : "read-only",
-          effectLabel: isMutating ? "변경 수반" : "읽기 전용",
+          effectLabel: isMutating ? "변경 수반" : (isSimulate ? "시뮬레이션 · 비변경" : "읽기 전용"),
           requiredRole,
           defaultMode: mode,
           status: String(c.runtime_status || c.lifecycle || "").toLowerCase(),

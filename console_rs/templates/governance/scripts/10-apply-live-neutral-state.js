@@ -282,7 +282,7 @@
         set("wfActiveName", isNotMeasured ? "미측정" : "실측 워크플로 불러오는 중...");
         setBadgeEl(document.getElementById("wfModeBadge"), "neutral", "Shadow 잠금", true);
         setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", val, true);
-        set("wfYamlPreview", `# ${msg}`);
+        renderGovCodeHost("wfYamlPreview", `# ${msg}`, "yaml", "워크플로 YAML 정의", "360px");
         showWfValidation("");
         const stepList = document.getElementById("wfStepTreeList");
         if (stepList) { clearEl(stepList); stepList.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }

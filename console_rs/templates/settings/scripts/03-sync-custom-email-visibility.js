@@ -1172,12 +1172,19 @@
       }
       const prevText = document.getElementById("slEmailPreviewText");
       if (prevText) {
-        const pre = document.createElement("pre");
-        pre.setAttribute("data-settings-code-lang", "email");
-        pre.setAttribute("data-settings-code-title", "알림 이메일 · 일반텍스트");
-        pre.textContent = `상태: 미측정 (${msg})`;
-        prevText.replaceChildren(pre);
-        enhanceSettingsCode(prevText);
+        const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+        const title = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t("알림 이메일 · 일반텍스트") : "알림 이메일 · 일반텍스트";
+        const body = `상태: 미측정 (${msg})`;
+        if (codeApi?.highlightElement) {
+          codeApi.highlightElement(prevText, "email", { text: body, title, copyable: true });
+        } else {
+          const pre = document.createElement("pre");
+          pre.setAttribute("data-code-lang", "email");
+          pre.setAttribute("data-code-title", "알림 이메일 · 일반텍스트");
+          pre.textContent = body;
+          prevText.replaceChildren(pre);
+          enhanceSettingsCode(prevText);
+        }
       }
       setTxt("slOcrLocalSub", "미측정 (문서 OCR 상태 미연결)");
       setTxt("slOcrAzureSub", "미측정 (Azure Document Intelligence 상태 미연결)");

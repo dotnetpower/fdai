@@ -2,7 +2,7 @@
     "use strict";
 
     const SETTINGS_IDS = new Set([
-      "settings-general", "settings-environment", "settings-provision", "settings-models", "settings-runtime",
+      "settings-general", "settings-environment", "settings-provision", "settings-scope", "settings-models", "settings-runtime",
       "settings-iam", "settings-integrations", "settings-diagnostics", "settings-memory"
     ]);
     const PANEL_META_KO = {
@@ -16,7 +16,11 @@
       },
       "settings-provision": {
         title: "배포 · 초기 설정",
-        summary: "3대 배포 경로(Hub · 소스 빌드 · 오프라인), 7단계 배포 재생 현황, 비공개 클러스터 연결 및 초기 설정 체크리스트"
+        summary: "3대 배포 경로(Hub · 소스 빌드 · 오프라인), 7단계 배포 재생 현황 및 비공개 클러스터 연결 진단"
+      },
+      "settings-scope": {
+        title: "관제 범위",
+        summary: "FDAI가 관측할 구독·리소스 그룹 범위 설정과 초기 설정 준비 상태 점검"
       },
       "settings-models": {
         title: "AI 모델",
@@ -59,7 +63,7 @@
     const THEME_STORAGE_KEY = ["fdai", "mockup", "theme"].join("-");
 
     function enhanceSettingsCode(root = document, opts = {}) {
-      const api = window.fdaiCodeHighlight;
+      const api = window.FdaiCodeBlock || window.fdaiCodeHighlight;
       if (!api) return;
       const forceRebuild = Boolean(opts && opts.forceRebuild);
       const scope = root instanceof Element || root instanceof Document ? root : document;
@@ -70,29 +74,37 @@
         const existingBlock = pre.closest(".cs-code-block");
         if (existingBlock && pre.querySelector("code") && !forceRebuild) return;
         const source = pre.textContent || "";
-        const isTfPreview = pre.id === "slIamAzureTfPreview";
+        const isTfPreview = pre.id === "slIamAzureTfPreview" || pre.id === "slVmDzTfPreview";
         const isEmailPreview = Boolean(pre.closest("#slEmailPreviewText"));
-        const lang = pre.getAttribute("data-settings-code-lang")
-          || pre.getAttribute("data-code-lang")
+        const lang = pre.getAttribute("data-code-lang")
+          || pre.getAttribute("data-settings-code-lang")
           || (isTfPreview ? "hcl" : (isEmailPreview ? "email" : ""));
-        const rawTitle = pre.getAttribute("data-settings-code-title")
-          || pre.getAttribute("data-code-title")
-          || (isTfPreview ? "terraform.tfvars" : (isEmailPreview ? "알림 이메일 · 일반텍스트" : ""));
+        const rawTitle = pre.getAttribute("data-code-title")
+          || pre.getAttribute("data-settings-code-title")
+          || (pre.id === "slIamAzureTfPreview"
+            ? "terraform.tfvars"
+            : (pre.id === "slVmDzTfPreview"
+              ? "vm-forensic-optin.tfvars"
+              : (isEmailPreview ? "알림 이메일 · 일반텍스트" : "")));
         const displayTitle = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(rawTitle) : rawTitle;
-        const block = api.createBlock(source, lang, { title: displayTitle, copyable: true });
+        const preId = pre.id || "";
+        const block = existingBlock || typeof api.highlightElement !== "function"
+          ? api.createBlock(source, lang, { title: displayTitle, copyable: true, preId })
+          : api.highlightElement(pre, lang, { title: displayTitle, copyable: true, preId });
+        if (!block) return;
         const nextPre = block.querySelector("pre");
         if (nextPre) {
-          if (pre.id) nextPre.id = pre.id;
-          if (lang) nextPre.setAttribute("data-settings-code-lang", lang);
-          if (rawTitle) nextPre.setAttribute("data-settings-code-title", rawTitle);
+          if (preId && nextPre.id !== preId) nextPre.id = preId;
+          if (lang) nextPre.setAttribute("data-code-lang", lang);
+          if (rawTitle) nextPre.setAttribute("data-code-title", rawTitle);
           nextPre.dataset.hlDone = "1";
         }
-        if (isTfPreview) {
+        if (preId === "slIamAzureTfPreview") {
           const copyBtn = block.querySelector(".cs-code-copy");
           if (copyBtn) copyBtn.id = "slIamAzureCopyBtn";
         }
         if (existingBlock) existingBlock.replaceWith(block);
-        else pre.replaceWith(block);
+        else if (block !== pre && pre.isConnected) pre.replaceWith(block);
       });
       if (typeof api.enhanceAll === "function") {
         api.enhanceAll(scope);
@@ -103,10 +115,14 @@
         const previewTitle = window.fdaiV4I18n?.t
           ? window.fdaiV4I18n.t("읽기 전용 정책 미리보기")
           : "읽기 전용 정책 미리보기";
-        const rBlock = api.createBlock(json.value, "json", { title: previewTitle, copyable: true });
-        const rPre = rBlock.querySelector("pre");
-        if (rPre) rPre.dataset.hlDone = "1";
-        preview.replaceChildren(rBlock);
+        if (typeof api.highlightElement === "function") {
+          api.highlightElement(preview, "json", { text: json.value, title: previewTitle, copyable: true });
+        } else {
+          const rBlock = api.createBlock(json.value, "json", { title: previewTitle, copyable: true });
+          const rPre = rBlock.querySelector("pre");
+          if (rPre) rPre.dataset.hlDone = "1";
+          preview.replaceChildren(rBlock);
+        }
       }
     }
 
@@ -486,7 +502,7 @@
     }
 
     const CROSS_PANEL_FALLBACK_URLS = Object.freeze({
-      onboarding: "/settings/provision?view=onboarding",
+      onboarding: "/settings/scope",
       provision: "/settings/provision",
       "llm-cost": "/overview/llm-cost",
       github: "/governance/github",
@@ -729,7 +745,7 @@
     let pendingDeepLinkItemId = null;
     const appliedDeepLinkKeys = new Set();
     const panelPayloadSignatures = new Map();
-    const PULSE_REFRESHABLE_PANELS = new Set(["settings-diagnostics", "settings-environment", "settings-provision", "settings-memory"]);
+    const PULSE_REFRESHABLE_PANELS = new Set(["settings-diagnostics", "settings-environment", "settings-provision", "settings-scope", "settings-memory"]);
     const PANEL_PULSE_COOLDOWN_MS = 60000;
 
     function isSettingsChatOpen() {
@@ -794,7 +810,8 @@
       if (!id) return "";
       if (id.startsWith("general:")) return "settings-general";
       if (id.startsWith("collector:") || id.startsWith("lifecycle:")) return "settings-environment";
-      if (id.startsWith("prov:") || id.startsWith("stage-") || id.startsWith("onb:") || id.startsWith("onboarding:")) return "settings-provision";
+      if (id.startsWith("prov:") || id.startsWith("stage-")) return "settings-provision";
+      if (id.startsWith("scope:") || id.startsWith("onb:") || id.startsWith("onboarding:")) return "settings-scope";
       if (id.startsWith("model:") || id.startsWith("model-policy:")) return "settings-models";
       if (id.startsWith("policy:")) return "settings-runtime";
       if (id.startsWith("actor:") || id.startsWith("user:") || id.startsWith("steward:") || id.startsWith("iam-") || id.startsWith("azure-group:") || id.startsWith("human-role:")) return "settings-iam";
@@ -807,10 +824,18 @@
     // R054: Domain cross-journey links for every settings category
     function defaultCrossJourneyLinks(panelId) {
       if (panelId === "settings-environment") {
-        return [{ href: "/settings/provision?view=onboarding", label: "배포 · 초기 설정 체크리스트 →" }];
+        return [{ href: "/settings/scope", label: "관제 범위 설정 →" }];
       }
       if (panelId === "settings-provision") {
         return [
+          { href: "/settings/scope", label: "관제 범위 설정 →" },
+          { href: "/settings/environment", label: "실행 환경 · 수집기 보기 →" },
+          { href: "/settings/iam", label: "사용자 · 권한 설정 →" }
+        ];
+      }
+      if (panelId === "settings-scope") {
+        return [
+          { href: "/settings/provision", label: "배포 · 초기 설정 보기 →" },
           { href: "/settings/environment", label: "실행 환경 · 수집기 보기 →" },
           { href: "/settings/iam", label: "사용자 · 권한 설정 →" }
         ];
@@ -1243,7 +1268,7 @@
         return {
           itemId,
           title: heading,
-          subtitle: `배포 · 초기 설정 체크리스트 · ${modeTag}`,
+          subtitle: `관제 범위 · 초기 설정 체크리스트 · ${modeTag}`,
           badgeText: badge,
           badgeTone: isDone ? "live" : "sre",
           body: subText,

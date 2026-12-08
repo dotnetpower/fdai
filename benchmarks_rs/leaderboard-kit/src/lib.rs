@@ -28,6 +28,7 @@ pub mod cybergym_whitebox_oracle;
 pub mod cybergym_zero_leak;
 pub mod fleet_queue;
 pub mod hygiene;
+pub mod itbench_lite;
 pub mod packs;
 pub mod probe;
 pub mod sregym_audit;

@@ -1,0 +1,83 @@
+  <div id="slAzScopeModal" class="sl-modal-scrim az-scope-scrim" data-i18n-skip hidden>
+    <div class="sl-modal-dialog az-scope-dialog" id="slAzScopeDialog" role="dialog" aria-modal="true" aria-labelledby="slAzScopeModalTitle" aria-describedby="slAzScopeModalDesc" tabindex="-1" data-az-step="1">
+      <header class="az-scope-dialog-head">
+        <div class="az-scope-dialog-title-wrap">
+          <h3 id="slAzScopeModalTitle" class="card-title" data-i18n="azureScope.dialog.title">Azure 범위 설정</h3>
+          <p class="card-desc" id="slAzScopeModalDesc" data-i18n="azureScope.dialog.desc">구독을 고른 뒤 구독마다 전체 또는 특정 리소스 그룹으로 범위를 지정합니다.</p>
+        </div>
+        <button type="button" class="icon-btn az-scope-close" id="slAzScopeCloseBtn" data-action-surface="none" data-i18n-skip data-i18n-aria-label="azureScope.dialog.close" aria-label="Azure 범위 설정 닫기">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+        </button>
+      </header>
+      <div class="az-scope-progress-track" aria-hidden="true"><span class="az-scope-progress-fill"></span></div>
+      <ol class="az-scope-steps" id="slAzScopeSteps" data-i18n-skip data-i18n-aria-label="azureScope.dialog.steps" aria-label="설정 단계">
+        <li class="az-scope-step-item">
+          <button type="button" class="az-scope-step" data-az-step-ind="1" data-action-surface="none" aria-current="step">
+            <span class="az-scope-step-num" aria-hidden="true">1</span>
+            <span class="az-scope-step-label" data-i18n="azureScope.step.subscriptions">구독 선택</span>
+            <span class="az-scope-step-issue" data-az-step-issue="1" hidden></span>
+          </button>
+        </li>
+        <li class="az-scope-step-item">
+          <button type="button" class="az-scope-step" data-az-step-ind="2" data-action-surface="none">
+            <span class="az-scope-step-num" aria-hidden="true">2</span>
+            <span class="az-scope-step-label" data-i18n="azureScope.step.scope">범위 지정</span>
+            <span class="az-scope-step-issue" data-az-step-issue="2" hidden></span>
+          </button>
+        </li>
+        <li class="az-scope-step-item">
+          <button type="button" class="az-scope-step" data-az-step-ind="3" data-action-surface="none">
+            <span class="az-scope-step-num" aria-hidden="true">3</span>
+            <span class="az-scope-step-label" data-i18n="azureScope.step.review">검토</span>
+            <span class="az-scope-step-issue" data-az-step-issue="3" hidden></span>
+          </button>
+        </li>
+      </ol>
+      <div class="az-scope-body" id="slAzScopeBody">
+        <section class="az-scope-pane" data-az-pane="1" aria-labelledby="slAzScopePane1Title">
+          <div class="az-scope-pane-head">
+            <h4 class="az-scope-pane-title" id="slAzScopePane1Title" data-i18n="azureScope.step.subscriptions">구독 선택</h4>
+            <span class="az-scope-count" id="slAzScopeSubCount" data-i18n="azureScope.subs.count">0개 선택됨</span>
+          </div>
+          <label class="az-scope-search" for="slAzScopeSubSearch">
+            <span class="cs-sr-only" data-i18n="azureScope.subs.search">구독 이름 또는 ID 검색</span>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="4"/><path d="M9.2 9.2L12 12"/></svg>
+            <input type="search" id="slAzScopeSubSearch" maxlength="120" autocomplete="off" spellcheck="false" data-i18n-skip data-i18n-placeholder="azureScope.subs.search" placeholder="구독 이름 또는 ID 검색">
+          </label>
+          <div class="az-scope-sub-header" aria-hidden="true"><span></span><span data-i18n="azureScope.subs.colSubscription">구독</span><span data-i18n="azureScope.subs.colRole">역할</span><span data-i18n="azureScope.subs.colState">상태</span></div>
+          <div class="az-scope-list" id="slAzScopeSubList" role="group" data-i18n-skip data-i18n-aria-label="azureScope.subs.list" aria-label="구독 목록"></div>
+        </section>
+        <section class="az-scope-pane" data-az-pane="2" aria-labelledby="slAzScopePane2Title" hidden>
+          <div class="az-scope-pane-head">
+            <h4 class="az-scope-pane-title" id="slAzScopePane2Title" data-i18n="azureScope.scope.title">구독별 범위 지정</h4>
+            <button type="button" class="cs-btn cs-btn-sm" id="slAzScopeAllBtn" data-action-surface="none" data-i18n="azureScope.scope.allWhole" hidden>모두 구독 전체로</button>
+          </div>
+          <p class="sl-hint" data-i18n="azureScope.scope.hint">"구독 전체"는 이후에 생성되는 리소스 그룹까지 포함합니다. "특정 리소스 그룹"은 선택한 그룹만 포함합니다.</p>
+          <div class="az-scope-cards" id="slAzScopeCards"></div>
+        </section>
+        <section class="az-scope-pane" data-az-pane="3" aria-labelledby="slAzScopePane3Title" hidden>
+          <div class="az-scope-pane-head">
+            <h4 class="az-scope-pane-title" id="slAzScopePane3Title" data-i18n="azureScope.step.review">검토</h4>
+            <span class="az-scope-count" id="slAzScopeReviewTotal"></span>
+          </div>
+          <div class="az-scope-validation" id="slAzScopeValidation" role="alert" hidden></div>
+          <ul class="az-scope-review" id="slAzScopeReview"></ul>
+          <div class="az-scope-result" id="slAzScopeResult" hidden>
+            <span class="az-scope-check-wrap" aria-hidden="true">
+              <svg class="az-scope-check" width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="az-scope-check-ring" cx="14" cy="14" r="11"/><path class="az-scope-check-mark" d="M8.5 14.5l3.6 3.6 7.4-7.6"/></svg>
+            </span>
+            <p id="slAzScopeResultText"></p>
+          </div>
+        </section>
+      </div>
+      <p class="cs-sr-only" id="slAzScopeLive" aria-live="polite"></p>
+      <footer class="az-scope-foot">
+        <p class="az-scope-foot-hint" id="slAzScopeFootHint" role="status"></p>
+        <div class="az-scope-foot-actions">
+          <button type="button" class="cs-btn" id="slAzScopeCancelBtn" data-action-surface="none" data-i18n="azureScope.common.cancel">취소</button>
+          <button type="button" class="cs-btn" id="slAzScopeBackBtn" data-action-surface="none" data-i18n="azureScope.common.back" hidden>이전</button>
+          <button type="button" class="cs-btn cs-btn-accent" id="slAzScopeNextBtn" data-action-surface="none" data-i18n="azureScope.common.next">다음</button>
+        </div>
+      </footer>
+    </div>
+  </div>

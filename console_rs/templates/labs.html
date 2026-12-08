@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/assets/fdai-console-shared.css">
   <style>
 /* @include: labs/style.css */
+/* @include: components/threat-map.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
 /* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
@@ -61,12 +62,16 @@
           </div>
 
           <div class="sl-live-boundary-bar" id="slLiveBoundaryBar" role="status" aria-live="polite" data-pulse-status="connecting" data-pulse-tick="0">
-            <span class="cs-badge tone-live" id="slLivePulseBadge"><span class="cs-dot"></span>실시간 관측 중</span>
-            <span id="slLivePulseText">실시간 관측 연결 중 · KST 동기화 대기</span>
-            <time class="cell-mono cell-muted sl-probe-reltime" id="slLastProbeTime" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">최종 프로브 대기</time>
-            <span class="cell-mono cell-muted" id="slLivePulseMeta" style="margin-left:auto;font-size:12px">lab-sandbox · 운영 변이 0건</span>
-            <button type="button" class="cs-btn cs-btn-sm" id="slLiveProbeRetryBtn" data-action-surface="none" hidden>다시 시도</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="slLiveSyncNowBtn" data-action-surface="none" hidden>지금 동기화</button>
+            <div class="sl-live-bar-left">
+              <span class="cs-badge tone-live" id="slLivePulseBadge"><span class="cs-dot"></span>실시간 관측 중</span>
+              <span class="sl-live-pulse-text" id="slLivePulseText">실시간 관측 연결 중 · KST 동기화 대기</span>
+              <time class="cell-mono cell-muted sl-probe-reltime" id="slLastProbeTime" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">최종 프로브 대기</time>
+            </div>
+            <div class="sl-live-bar-right">
+              <span class="cell-mono cell-muted sl-live-pulse-meta" id="slLivePulseMeta">lab-sandbox · 운영 변이 0건</span>
+              <button type="button" class="cs-btn cs-btn-sm" id="slLiveProbeRetryBtn" data-action-surface="none" hidden>다시 시도</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="slLiveSyncNowBtn" data-action-surface="none" hidden>지금 동기화</button>
+            </div>
           </div>
 
           <div class="sl-error-banner" id="slApiErrorBanner" role="alert" hidden>
@@ -81,7 +86,7 @@
           </div>
 
           <div class="sl-scope-bar">
-            <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>개발 전용 실험실 (7)</span>
+            <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>개발 전용 실험실 (8)</span>
             <span id="slScopeHint" class="cell-muted" style="font-size:12.5px">읽기 전용 실측 원장 · 운영 리소스 무변경</span>
           </div>
 
@@ -93,6 +98,7 @@
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="conversation-assurance">대화 품질 점검</button>
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="context-selection-comparisons">참조 정보 비교</button>
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="agent-gateway">MCP · A2A 에이전트 연동</button>
+            <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="threat-map">실시간 해킹 탐지</button>
           </nav>
 
           <!-- 1. labs (Default active panel on /labs) -->
@@ -116,9 +122,12 @@
           <!-- 7. agent-gateway (MCP + A2A Lab) -->
 <!-- @include: labs/panels/agent-gateway.html -->
 
+          <!-- 8. threat-map (WebGL2 Live Threat Detection Lab) -->
+<!-- @include: labs/panels/threat-map.html -->
+
           <div class="principle-bar" role="note">
             <span>측정 기준: 수집되지 않은 값은 0으로 추정하지 않음 · 격리 범위: lab-sandbox · 운영 변이 0건</span>
-            <span>도메인: 개발 전용 실험실 (7개 격리 검증 도구)</span>
+            <span>도메인: 개발 전용 실험실 (8개 격리 검증 도구)</span>
           </div>
         </div>
       </main>

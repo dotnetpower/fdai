@@ -1128,6 +1128,9 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     let conn_label = conn_pct
         .map(|p| format!("{p:.1}%"))
         .unwrap_or_else(|| "미측정".to_string());
+    let conn_label_en = conn_pct
+        .map(|p| format!("{p:.1}%"))
+        .unwrap_or_else(|| "not measured".to_string());
     let sources = vec![
         json!({
             "id": "ontology-inventory",
@@ -1138,6 +1141,9 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!(
+                "Local DB measured · {res_total} total entities ({resource_instances} Azure resources) · {links_total} links · connectivity {conn_label_en}"
+            ),
+            "detail_ko": format!(
                 "로컬 DB 실측 · 전체 엔티티 {res_total}건 (Azure 리소스 {resource_instances}건) · 관계 {links_total}건 · 연결률 {conn_label}"
             )
         }),
@@ -1150,7 +1156,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!("Local DB measured · {audits_total} audit entries · hash chain verified"),
-                "detail_ko": format!("로컬 DB 실측 · 감사 기록 {audits_total}건 · 해시 체인 검증됨")
+            "detail_ko": format!("로컬 DB 실측 · 감사 기록 {audits_total}건 · 해시 체인 검증됨")
         }),
         json!({
             "id": "hil-queue",
@@ -1161,6 +1167,10 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!(
+                "Local DB measured · {} incidents ({active_incidents} active) · {hil_pending} pending approvals",
+                incidents.len()
+            ),
+            "detail_ko": format!(
                 "로컬 DB 실측 · 인시던트 {}건 (진행 중 {active_incidents}건) · 승인 대기 {hil_pending}건",
                 incidents.len()
             )
@@ -1174,7 +1184,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!("Local DB measured · {rules_total} active rules · {policies_total} policies"),
-                "detail_ko": format!("로컬 DB 실측 · 활성 규칙 {rules_total}개 · 정책 {policies_total}개")
+            "detail_ko": format!("로컬 DB 실측 · 활성 규칙 {rules_total}개 · 정책 {policies_total}개")
         }),
         json!({
             "id": "knowledge-docs",
@@ -1185,7 +1195,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!("Local DB measured · {deliveries_total} deliveries · {llm_total} AI calls"),
-                "detail_ko": format!("로컬 DB 실측 · 대화 전달 {deliveries_total}건 · AI 호출 {llm_total}건")
+            "detail_ko": format!("로컬 DB 실측 · 대화 전달 {deliveries_total}건 · AI 호출 {llm_total}건")
         }),
         json!({
             "id": "focus-cost-export",
@@ -1196,6 +1206,11 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": if focus_cost_count > 0 { "ready" } else { "unavailable" },
             "healthy": focus_cost_count > 0,
             "detail": if focus_cost_count > 0 {
+                format!("Local DB measured · {focus_cost_count} cost export resources")
+            } else {
+                "No data (not collected; never substitute 0)".to_string()
+            },
+            "detail_ko": if focus_cost_count > 0 {
                 format!("로컬 DB 실측 · 비용 내보내기 리소스 {focus_cost_count}건")
             } else {
                 "데이터 없음 (미수집 · 0 대체 금지)".to_string()

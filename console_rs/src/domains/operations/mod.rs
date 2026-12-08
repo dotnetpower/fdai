@@ -42,6 +42,9 @@ use part2_operations_incident_interven::{api_operations_incident_intervention, a
 mod part3_operations_background_tasks;
 #[allow(unused_imports)]
 use part3_operations_background_tasks::{api_operations_background_tasks, api_operations_scheduled_continuations, api_operations_provision, api_operations_onboarding};
+mod threat_map_api;
+#[allow(unused_imports)]
+use threat_map_api::{api_operations_threat_map, api_operations_threat_map_ingest};
 
 #[cfg(test)]
 mod tests;

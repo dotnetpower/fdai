@@ -34,6 +34,16 @@
               await window.fdaiSettingsProvision.hydrate({ signal: ctrl.signal, fromPulse });
             }
           }
+          else if (pid === "settings-scope") {
+            const scopeJobs = [];
+            if (window.fdaiSettingsProvision?.hydrate) {
+              scopeJobs.push(window.fdaiSettingsProvision.hydrate({ signal: ctrl.signal, fromPulse }));
+            }
+            if (window.fdaiSettingsAzureScope?.hydrate) {
+              scopeJobs.push(window.fdaiSettingsAzureScope.hydrate());
+            }
+            if (scopeJobs.length) await Promise.allSettled(scopeJobs);
+          }
           else if (pid === "settings-models") await hydrateModelsPanel();
           else if (pid === "settings-runtime") await hydrateRuntimePanel();
           else if (pid === "settings-iam") {
@@ -96,6 +106,9 @@
       } else if (panelId === "settings-provision") {
         sh.border(document.getElementById("slProvCoverageStrip"), 1150);
         sh.pulse(document.getElementById("slProvStageStatus"), 1150);
+      } else if (panelId === "settings-scope") {
+        sh.border(document.getElementById("slAzScopeCard"), 1150);
+        sh.pulse(document.getElementById("slOnbStatusBadge"), 1150);
       } else if (panelId === "settings-diagnostics") {
         sh.border(document.getElementById("slDiagVenueStrip"), 1150);
         sh.pulse(document.getElementById("slDiagLivePulse"), 1150);

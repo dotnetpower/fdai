@@ -1263,48 +1263,44 @@
       }, durationMs || 1800);
     }
 
-    /* Unified Component-First Code Highlighting backed by window.fdaiCodeHighlight (DOM API / textContent only) */
+    /* Unified Component-First Code Highlighting backed by window.FdaiCodeBlock / window.fdaiCodeHighlight (DOM API / textContent only) */
     function createHighlightedCodeBlock(src, langHint, opts) {
       var text = String(src === undefined || src === null ? "" : src);
       var o = opts && typeof opts === "object" ? opts : {};
-      var hl = window.fdaiCodeHighlight;
+      var hl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
       if (hl && typeof hl.createBlock === "function") {
         var block = hl.createBlock(text, langHint || "", o);
         if (o.preId) {
           var preEl = block.querySelector("pre");
-          if (preEl) {
-            preEl.id = o.preId;
-            preEl.tabIndex = 0;
-          }
+          if (preEl) preEl.tabIndex = 0;
         }
         return block;
       }
-      var wrap = mk("div", { className: "cs-code-block", "data-lang": langHint || "plain" }, [
-        mk("div", { className: "cs-code-head" }, [
-          mk("div", { className: "cs-code-head-left" }, [
-            mk("span", { className: "ed-lang", "data-lang": langHint || "plain", text: String(langHint || "TEXT").toUpperCase() }),
-            o.title ? mk("span", { className: "cs-code-title", text: String(o.title) }) : null
-          ])
-        ])
-      ]);
       var pre = mk("pre", { className: "cs-code-pre ed-hl", tabindex: "0" });
-      if (o.preId) pre.id = o.preId;
+      if (o.preId) pre.id = String(o.preId);
       if (o.maxHeight) pre.style.maxHeight = String(o.maxHeight);
       var code = document.createElement("code");
-      if (hl && typeof hl.paint === "function") hl.paint(code, text, langHint || "plain");
-      else code.textContent = text;
+      code.textContent = text;
       pre.appendChild(code);
-      wrap.appendChild(pre);
-      return wrap;
+      return pre;
     }
 
     function renderHighlightedCodeInto(hostEl, src, langHint, opts) {
       if (!hostEl) return;
-      hostEl.replaceChildren(createHighlightedCodeBlock(src, langHint, opts));
+      var o = opts && typeof opts === "object" ? opts : {};
+      var hl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (o.rich && hl && typeof hl.renderRichContent === "function") {
+        var rich = hl.renderRichContent(String(src === undefined || src === null ? "" : src), Object.assign({ lang: langHint || "" }, o));
+        if (rich) {
+          hostEl.replaceChildren(rich);
+          return;
+        }
+      }
+      hostEl.replaceChildren(createHighlightedCodeBlock(src, langHint, o));
     }
 
     function enhanceEvidenceCodeBlocks(root) {
-      var hl = window.fdaiCodeHighlight;
+      var hl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
       if (hl && typeof hl.enhanceAll === "function") {
         hl.enhanceAll(root || document.getElementById("fdaiMain") || document);
       }

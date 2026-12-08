@@ -22,6 +22,7 @@ pub const MAX_TRACKED_ACTORS_PER_BATCH: usize = 2_048;
 pub const L7_DENIED_BURST_THRESHOLD: usize = 20;
 pub const ENTRA_SPRAY_FAILURE_THRESHOLD: usize = 15;
 pub const GRAPH_RECON_BURST_THRESHOLD: usize = 15;
+pub const MAX_GRAPH_SIGNIN_PAGES: usize = 10;
 
 /// KQL query for L7 Web Application Firewall, Application Gateway, App Service HTTP, and IIS logs.
 pub const L7_WAF_AND_APP_HTTP_DETECTION_KQL: &str = concat!(
@@ -47,10 +48,30 @@ pub const ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL: &str = concat!(
     "activityDisplayName=coalesce(column_ifexists('OperationName', ''), column_ifexists('ActivityDisplayName', ''), ''), ",
     "requestUri=coalesce(column_ifexists('RequestUri', ''), ''), ",
     "userAgent=coalesce(column_ifexists('UserAgent', ''), ''), ",
-    "riskEventTypes=coalesce(tostring(column_ifexists('RiskEventTypes_V2', '')), tostring(column_ifexists('RiskDetail', '')), ''), ",
+    "riskState=coalesce(column_ifexists('RiskState', ''), ''), ",
+    "riskLevelDuringSignIn=coalesce(column_ifexists('RiskLevelDuringSignIn', ''), ''), ",
+    "riskEventTypes_v2=coalesce(tostring(column_ifexists('RiskEventTypes_V2', '')), tostring(column_ifexists('RiskDetail', '')), ''), ",
+    "ResultType=toint(coalesce(column_ifexists('ResultType', 0), 0)), ",
+    "Location=coalesce(column_ifexists('Location', ''), ''), ",
+    "LocationDetails=column_ifexists('LocationDetails', dynamic(null)), ",
     "result=coalesce(column_ifexists('Result', ''), iff(toint(column_ifexists('ResultType', 0)) != 0, 'Failure', 'Success')), ",
     "targetRole=coalesce(tostring(column_ifexists('TargetResources', '')), '') ",
-    "| limit 1000"
+    "| limit 2000"
+);
+
+/// Server-side pre-aggregated KQL for high-volume Entra SigninLogs tenants (>1,000 events/30m),
+/// preserving IP-fanout Password Spray visibility without exceeding row limits.
+pub const ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL: &str = concat!(
+    "SigninLogs ",
+    "| where TimeGenerated > ago(30m) ",
+    "| summarize ",
+    "TimeGenerated=max(TimeGenerated), ",
+    "distinctFailedUsers=dcountif(UserPrincipalName, tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
+    "credFailCount=countif(tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
+    "distinctSuccessUsers=dcountif(UserPrincipalName, tostring(ResultType) == '0') ",
+    "by ipAddress=IPAddress ",
+    "| where distinctFailedUsers >= 5 ",
+    "| top 500 by distinctFailedUsers desc"
 );
 
 /// KQL query for Microsoft Defender XDR / Endpoint / Identity / Cloud security alerts and host events.
@@ -78,6 +99,7 @@ pub const DATAPLANE_PII_HARVEST_KQL: &str = concat!(
     "| limit 1000"
 );
 
+mod ddos_detector;
 mod entra_and_xdr;
 mod l7_and_deception;
 mod live_collect;
@@ -85,9 +107,14 @@ mod time_and_decode;
 #[cfg(test)]
 mod tests;
 
+pub use ddos_detector::{
+    evaluate_ddos_monitor_metrics, parse_azure_ddos_protection_logs,
+    parse_l7_http_flood_aggregates, DdosMonitorMetricSample, DDOS_PROTECTION_LOG_ANALYTICS_KQL,
+    L7_HTTP_FLOOD_AGGREGATE_KQL,
+};
 pub use entra_and_xdr::{
     extract_dataplane_pii_harvest_signals, parse_defender_xdr_and_edr_alerts,
-    parse_entra_and_graph_agentic_logs,
+    parse_entra_and_graph_agentic_logs, parse_entra_signin_csv_logs,
 };
 pub use l7_and_deception::parse_l7_web_and_waf_logs;
 pub use live_collect::{

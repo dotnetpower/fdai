@@ -819,11 +819,13 @@ pub fn parse_entra_signin_and_audit_logs(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_lowercase();
-        let risk_detail = row
-            .get("riskEventTypes")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let risk_tokens =
+            fdai_domain_core::subscription_security_shield::extract_risk_event_types_from_value(
+                row,
+            );
+        let has_anonymized_ip = risk_tokens
+            .iter()
+            .any(|t| t == "anonymizedipaddress" || t == "anonymousipaddress");
 
         let hit = if auth_proto.eq_ignore_ascii_case("deviceCode") {
             Some((
@@ -831,7 +833,7 @@ pub fn parse_entra_signin_and_audit_logs(
                 460_u32,
                 "Entra deviceCode authentication flow detected (Storm-2372/CaptiveCrunch pattern)",
             ))
-        } else if asn_mismatch || risk_detail.contains("anonymousipaddress") {
+        } else if asn_mismatch || has_anonymized_ip {
             Some((
                 ActivitySignalKind::AnomalousOutboundExfiltration,
                 440_u32,

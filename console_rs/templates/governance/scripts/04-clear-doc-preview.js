@@ -44,11 +44,22 @@
           const box = mkEl("div", { className: "gov-chunk-box" });
           box.appendChild(mkEl("span", { className: "gov-chunk-loc" }, c.loc));
           const rawTxt = String(c.text || "").trim();
-          const paras = rawTxt.split(/\n{2,}|(?<=[.!?다요]\s)(?=.{80,})/).map((p) => p.trim()).filter(Boolean);
-          if (paras.length) {
-            paras.forEach((p) => box.appendChild(mkEl("p", { className: "gov-chunk-para" }, p)));
+          const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+          const looksRich = /(?:```|~~~|^#{1,4}\s|\*\*[^*\n]+\*\*|`[^`\n]+`|^\s*[-*]\s+)/m.test(rawTxt);
+          if (looksRich && codeApi && typeof codeApi.renderRichContent === "function") {
+            const richNode = codeApi.renderRichContent(rawTxt, { compact: true, codeMaxHeight: "260px" });
+            if (richNode) {
+              box.appendChild(richNode);
+            } else {
+              box.appendChild(mkEl("p", { className: "gov-chunk-para" }, rawTxt));
+            }
           } else {
-            box.appendChild(mkEl("p", { className: "gov-chunk-para" }, rawTxt));
+            const paras = rawTxt.split(/\n{2,}|(?<=[.!?다요]\s)(?=.{80,})/).map((p) => p.trim()).filter(Boolean);
+            if (paras.length) {
+              paras.forEach((p) => box.appendChild(mkEl("p", { className: "gov-chunk-para" }, p)));
+            } else {
+              box.appendChild(mkEl("p", { className: "gov-chunk-para" }, rawTxt));
+            }
           }
           chunksEl.appendChild(box);
         });
@@ -1128,7 +1139,7 @@
       if (remBadge) setBadgeEl(remBadge, item.remTone || "live", item.remLabel || "권장 조치", false);
       const condEl = document.getElementById("inspRuleCondition");
       if (condEl) {
-        renderGovCodeHost(condEl, item.summary || "—", "auto", "보안 통제 요약");
+        renderGovCodeHost(condEl, item.summary || "-", "auto", "보안 통제 요약");
         if (condEl.parentElement) {
           const rows = Array.isArray(item.techRows) && item.techRows.length
             ? item.techRows

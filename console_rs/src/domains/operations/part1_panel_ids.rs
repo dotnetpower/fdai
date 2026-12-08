@@ -25,7 +25,7 @@ pub(super) const PANELS: [&str; 15] = [
     "change-calendar",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 22] = [
+pub(super) const API_ENDPOINTS: [&str; 23] = [
     "/api/v4/operations/summary",
     "/api/v4/operations/live",
     "/api/v4/operations/live/stream",
@@ -37,6 +37,7 @@ pub(super) const API_ENDPOINTS: [&str; 22] = [
     "/api/v4/operations/detection-readiness",
     "/api/v4/operations/gpu",
     "/api/v4/operations/security",
+    "/api/v4/operations/threat-map",
     "/api/v4/operations/baselines",
     "/api/v4/operations/conversation-delivery",
     "/api/v4/operations/automation",
@@ -86,6 +87,11 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v4/operations/gpu", get(api_operations_gpu))
         .route("/api/v4/operations/security", get(api_operations_security))
+        .route("/api/v4/operations/threat-map", get(api_operations_threat_map))
+        .route(
+            "/api/v4/operations/threat-map/ingest",
+            post(api_operations_threat_map_ingest).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
         .route(
             "/api/v4/operations/code-security/issues/{issue_id}/source-context",
             get(api_code_security_source_context),

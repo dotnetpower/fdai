@@ -165,6 +165,17 @@
             if (params.task) opsSelectIfPresent("schedTaskFilter", params.task);
             break;
           }
+          case "background-tasks": {
+            if (params.filter) opsClickIfPresent(panelEl, `[data-bg-filter="${CSS.escape(params.filter)}"]`);
+            if (typeof params.q === "string") {
+              const bgIn = document.getElementById("bgSearchInput");
+              if (bgIn && bgIn.value !== params.q) {
+                bgIn.value = params.q;
+                bgIn.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+            }
+            break;
+          }
           case "change-requests": {
             if (params.type) opsClickIfPresent(panelEl, `[data-chg-type="${CSS.escape(params.type)}"]`);
             break;
@@ -250,6 +261,11 @@
       const procBtn = target.closest("[data-proc-id]");
       if (procBtn && pid === "processes") { opsUrlSet({ proc: opsUrlNorm(procBtn.getAttribute("data-proc-id"), "") }); return; }
 
+      const bgFilterBtn = target.closest("[data-bg-filter]");
+      if (bgFilterBtn && pid === "background-tasks") { opsUrlSet({ filter: opsUrlNorm(bgFilterBtn.getAttribute("data-bg-filter"), "all") }); return; }
+
+      if (target.closest("#bgSearchClear") && pid === "background-tasks") { opsUrlSet({ q: null }); return; }
+
       // Item row/card selection sync (?item=)
       const incRow = target.closest("#incListBody [data-inc-id]");
       if (incRow && pid === "incidents") { opsUrlSet({ item: opsUrlNorm(incRow.getAttribute("data-inc-id"), "") }); return; }
@@ -265,6 +281,9 @@
 
       const blRow = target.closest("#blTableBody tr[data-bl-id]");
       if (blRow && pid === "configuration-baselines") { opsUrlSet({ item: opsUrlNorm(blRow.getAttribute("data-bl-id"), "") }); return; }
+
+      const bgRow = target.closest("#bgTaskTableBody tr[data-bg-id]");
+      if (bgRow && pid === "background-tasks" && !target.closest("button, a, input")) { opsUrlSet({ item: opsUrlNorm(bgRow.getAttribute("data-bg-id"), "") }); return; }
 
       const chgCard = target.closest("#chgReqListBody [data-chg-id]");
       if (chgCard && pid === "change-requests") { opsUrlSet({ item: opsUrlNorm(chgCard.getAttribute("data-chg-id"), "") }); return; }

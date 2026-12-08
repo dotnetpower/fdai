@@ -22,7 +22,7 @@
       <select class="cs-select" id="actCorrSelect" aria-label="작업 묶음 필터" hidden data-act-non-delib></select>
       <div class="search-wrap" data-act-non-delib>
         <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-        <input type="search" class="cs-input search-input" id="actSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="작업, 리소스, 규칙 검색..." aria-label="작업 이력 검색">
+        <input type="search" class="cs-input search-input" id="actSearchInput" data-resource-autocomplete="1" maxlength="200" autocomplete="off" spellcheck="false" placeholder="작업, 리소스, 규칙 검색..." aria-label="작업 이력 검색">
         <button type="button" class="search-clear" id="actSearchClear" aria-label="검색어 지우기" hidden>×</button>
       </div>
     </div>
@@ -65,7 +65,7 @@
       <div class="ag-obs-left">
         <span class="ag-obs-dot" id="actObsDot" aria-hidden="true"></span>
         <strong class="ag-obs-title">Huginn 연속 감시</strong>
-        <span class="ag-obs-seq" id="actObsSeq">#—</span>
+        <span class="ag-obs-seq" id="actObsSeq">#-</span>
       </div>
       <div class="ag-obs-lanes">
         <span class="ag-obs-lane"><span class="ag-obs-lane-k">ARM 고속</span><span class="ag-obs-lane-v" id="actObsArmMeta">확인 중</span></span>
@@ -102,7 +102,7 @@
         <div class="ag-tj-hero-copy">
           <div class="ag-tj-eyebrow" id="actTjEyebrow">
             <span>작업 흐름</span>
-            <code id="actTjCorrCode">—</code>
+            <code id="actTjCorrCode">-</code>
             <button type="button" class="cs-btn cs-btn-sm" id="actCopyCorrBtn" data-action-surface="copy" aria-label="추적 ID 복사" title="추적 ID 클립보드 복사" style="min-height:28px;padding:2px 8px;font-size:12px" hidden>복사</button>
             <a class="cs-btn cs-btn-sm" id="actTraceDirectLink" data-action-surface="navigate" href="/evidence/trace" aria-label="실행 추적에서 추적 ID 열기" style="min-height:28px;padding:2px 8px;font-size:12px;text-decoration:none" hidden>추적 열기</a>
           </div>
@@ -273,8 +273,10 @@
         </div>
 
         <form class="delib-intervene-bar" id="delibInterveneForm" novalidate aria-label="운영자 실시간 토론 참여 및 @멘션 질문">
-          <input type="text" class="cs-input delib-intervene-input" id="delibInterveneInput" maxlength="320" placeholder="토론에 직접 참여하거나 @Njord · @Muninn · @Vidar 등으로 특정 에이전트에게 리서치 질문하세요..." aria-label="운영자 토론 참여 메시지">
-          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="delibInterveneBtn" data-action-surface="chat" data-action-risk="write">토론 참여 · 전송</button>
+          <div class="delib-intervene-inner">
+            <input type="text" class="cs-input delib-intervene-input" id="delibInterveneInput" maxlength="320" placeholder="토론에 직접 참여하거나 @Njord · @Muninn · @Vidar 등으로 특정 에이전트에게 리서치 질문하세요..." aria-label="운영자 토론 참여 메시지">
+            <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="delibInterveneBtn" data-action-surface="chat" data-action-risk="write">토론 참여 · 전송</button>
+          </div>
         </form>
 
         <footer class="delib-room-foot">
@@ -307,7 +309,7 @@
             <div class="delib-detail-stats" id="delibDetailStats"></div>
           </div>
           <div class="delib-brief-block" id="delibHotBlock" hidden>
-            <h4 class="delib-subhead">HOT 메타인지 · 인과 검증 영수증</h4>
+            <h4 class="delib-subhead">합의 수렴 · 근거 검증 요약</h4>
             <div class="delib-hot-grid" id="delibHotCard"></div>
           </div>
           <div class="delib-brief-block" id="delibRoiBlock" hidden>
@@ -315,7 +317,10 @@
             <div class="delib-roi-grid" id="delibRoiStrip"></div>
           </div>
           <div class="delib-brief-block" id="delibArtifactsBlock" hidden>
-            <h4 class="delib-subhead">산출물 초안 · 권고 (승인 필요)</h4>
+            <div class="delib-sec-head">
+              <h4 class="delib-subhead">산출물 초안 · 권고 (읽기 전용)</h4>
+              <button type="button" class="cs-btn cs-btn-sm" id="delibBriefDraftsBtn" data-action-surface="sidebar">초안 전체 보기</button>
+            </div>
             <ul class="delib-bullet-list" id="delibRecsList"></ul>
             <div class="delib-artifacts-row" id="delibArtifactsRow" hidden></div>
           </div>
@@ -342,11 +347,19 @@
             <div class="seg-group" role="tablist" aria-label="토론 설정 드로어 전환">
               <button type="button" role="tab" class="seg-btn is-active" id="delibDrawerTabPolicy" aria-selected="true">주기 · 예산</button>
               <button type="button" role="tab" class="seg-btn" id="delibDrawerTabRun" aria-selected="false">1회 실행</button>
+              <button type="button" role="tab" class="seg-btn" id="delibDrawerTabDrafts" aria-selected="false">산출물 초안</button>
               <button type="button" role="tab" class="seg-btn" id="delibDrawerTabPrompts" aria-selected="false">전체 프롬프트</button>
             </div>
           </div>
         </header>
         <div class="delib-drawer-body">
+          <!-- Mode 4: Full Artifact Draft Inspector (Read-Only Draft Viewer) -->
+          <div class="delib-draft-inspector" id="delibDraftInspector" hidden>
+            <div class="delib-prompt-toolbar">
+              <div class="delib-prompt-meta" id="delibDraftMeta"></div>
+            </div>
+            <div class="delib-prompt-list" id="delibDraftList"></div>
+          </div>
           <!-- Mode 3: Full & Per-Turn LLM Prompt Inspector -->
           <div class="delib-prompt-inspector" id="delibPromptInspector" hidden>
             <div class="delib-prompt-toolbar">
@@ -454,9 +467,9 @@
                   <input type="text" class="cs-input" id="delibPolFocusNote" maxlength="200" placeholder="예: 프로덕션 PostgreSQL HA 및 외부 노출 NSG 규칙 우선 점검" aria-label="운영자 집중 관심 주제 메모">
                 </label>
                 <div class="delib-usage-summary" id="delibUsageSummary">
-                  <div class="delib-usage-row"><span>일간 사용량</span><strong id="delibDailyUsageText">—</strong></div>
+                  <div class="delib-usage-row"><span>일간 사용량</span><strong id="delibDailyUsageText">미측정</strong></div>
                   <div class="delib-budget-bar"><span id="delibDailyBarFill" style="width:0%"></span></div>
-                  <div class="delib-usage-row"><span>월간 사용량</span><strong id="delibMonthlyUsageText">—</strong></div>
+                  <div class="delib-usage-row"><span>월간 사용량</span><strong id="delibMonthlyUsageText">미측정</strong></div>
                   <div class="delib-budget-bar"><span id="delibMonthlyBarFill" style="width:0%"></span></div>
                 </div>
               </div>
@@ -473,17 +486,17 @@
               <div class="delib-preset-grid delib-preset-2col" id="delibPresetGrid" role="radiogroup" aria-label="토론 토큰 예산 프리셋">
                 <button type="button" class="delib-preset-card" data-delib-preset="minimum" aria-pressed="false">
                   <strong class="delib-preset-name">최소 (Minimum)</strong>
-                  <span class="delib-preset-val" id="delibPresetMinVal">—</span>
+                  <span class="delib-preset-val" id="delibPresetMinVal">미측정</span>
                   <span class="delib-preset-sub" id="delibPresetMinSub">오전·주간·월간 1회씩 필수 운영</span>
                 </button>
                 <button type="button" class="delib-preset-card is-active" data-delib-preset="recommended" aria-pressed="true">
                   <strong class="delib-preset-name">권장 (Recommended)</strong>
-                  <span class="delib-preset-val" id="delibPresetRecVal">—</span>
+                  <span class="delib-preset-val" id="delibPresetRecVal">미측정</span>
                   <span class="delib-preset-sub" id="delibPresetRecSub">정기 3주기 + 상황 대응 월 6회 포함</span>
                 </button>
                 <button type="button" class="delib-preset-card" data-delib-preset="maximum" aria-pressed="false">
                   <strong class="delib-preset-name">최대 (Maximum)</strong>
-                  <span class="delib-preset-val" id="delibPresetMaxVal">—</span>
+                  <span class="delib-preset-val" id="delibPresetMaxVal">미측정</span>
                   <span class="delib-preset-sub" id="delibPresetMaxSub">심층 토론 + 다중 @멘션 여유 한도</span>
                 </button>
                 <button type="button" class="delib-preset-card" data-delib-preset="custom" aria-pressed="false">

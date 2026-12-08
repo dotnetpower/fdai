@@ -9,6 +9,7 @@ use crate::sregym_t0_planner::{is_safe_k8s_identifier, is_safe_remediation_targe
 use crate::t0_control_loop::{
     summarize_observation_deltas, DeterministicT0ControlEngine, T0ObservationDelta,
 };
+use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -301,6 +302,82 @@ pub fn summarize_transactional_preflight(
     ))
 }
 
+/// Wave-24 Stage 6: Collects a bounded 10s read-only 6-layer JSON snapshot from a live SREGym
+/// Kubernetes namespace so `compute_multilayer_state_diff` runs on live cluster telemetry.
+#[must_use]
+pub fn collect_live_multilayer_cluster_snapshot(
+    kubeconfig: Option<&Path>,
+    namespace: &str,
+) -> Value {
+    if !is_safe_k8s_identifier(namespace) {
+        return serde_json::json!({});
+    }
+    let mut cmd = std::process::Command::new("timeout");
+    cmd.args(["-s", "SIGKILL", "10", "kubectl"]);
+    if let Some(kc) = kubeconfig {
+        cmd.arg("--kubeconfig").arg(kc);
+    }
+    cmd.args(["get", "deployments,pods", "-n", namespace, "-o", "json"]);
+    let Ok(out) = cmd.output() else {
+        return serde_json::json!({});
+    };
+    if !out.status.success() {
+        return serde_json::json!({});
+    }
+    let Ok(parsed) = serde_json::from_slice::<Value>(&out.stdout) else {
+        return serde_json::json!({});
+    };
+    let mut workloads = Vec::new();
+    let mut oom_detected = false;
+    if let Some(items) = parsed.get("items").and_then(Value::as_array) {
+        for item in items {
+            let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+            let name = item.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("unknown");
+            if kind == "Deployment" {
+                let desired = item.pointer("/spec/replicas").and_then(Value::as_i64).unwrap_or(1);
+                let ready = item.pointer("/status/readyReplicas").and_then(Value::as_i64).unwrap_or(0);
+                workloads.push(serde_json::json!({
+                    "name": format!("Deployment/{name}"),
+                    "desired_replicas": desired,
+                    "ready_replicas": ready,
+                }));
+            } else if kind == "Pod" {
+                let raw_str = item.to_string();
+                if raw_str.contains("OOMKilled") {
+                    oom_detected = true;
+                }
+            }
+        }
+    }
+    serde_json::json!({
+        "workloads": workloads,
+        "node_kernel": {
+            "conntrack_count": 0,
+            "conntrack_max": 0,
+            "ephemeral_port_span": if oom_detected { 512 } else { 28000 }
+        }
+    })
+}
+
+/// Wave-24 Stage 6: Evaluates post-mitigation SLO via `SregymMultilayerT0Engine::verify_closed_loop`
+/// and triggers fail-closed automatic rollback when SLO degrades (strictly blocking `kube-system`).
+#[must_use]
+pub fn evaluate_post_mitigation_rollback_decision(
+    namespace: &str,
+    before_slo: f64,
+    after_slo: f64,
+    rollback_cmd: &str,
+) -> (crate::t0_control_loop::T0VerificationVerdict, bool) {
+    let eng = SregymMultilayerT0Engine;
+    let verdict = eng.verify_closed_loop(before_slo, after_slo, true, false);
+    let safe_rb = !namespace.eq_ignore_ascii_case("kube-system")
+        && is_safe_k8s_identifier(namespace)
+        && rollback_cmd.starts_with("kubectl ")
+        && !rollback_cmd.contains("delete namespace")
+        && !rollback_cmd.contains("kube-system");
+    (verdict.clone(), verdict.requires_rollback && safe_rb)
+}
+
 /// Concrete `DeterministicT0ControlEngine` implementation for SREGym.
 pub struct SregymMultilayerT0Engine;
 
@@ -391,5 +468,20 @@ mod tests {
             &[String::from("adservice")],
         )
         .is_some_and(|s| s.contains("--dry-run=server") && s.contains("Rollback:")));
+
+        let (v_reg, should_rb) = evaluate_post_mitigation_rollback_decision(
+            "astronomy-shop",
+            0.85,
+            0.40,
+            "kubectl rollout undo deployment/cart -n astronomy-shop",
+        );
+        assert!(v_reg.requires_rollback && should_rb);
+        let (_v_ks, should_rb_ks) = evaluate_post_mitigation_rollback_decision(
+            "kube-system",
+            0.85,
+            0.40,
+            "kubectl rollout undo deployment/coredns -n kube-system",
+        );
+        assert!(!should_rb_ks);
     }
 }

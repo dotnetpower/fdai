@@ -24,6 +24,20 @@ pub use crate::unknown_vuln_discovery::{
     WeakSignalEvent,
 };
 pub use temporal_and_alerting::{alert_state_delta_gate, AlertStateDeltaDecision};
+pub mod global_geo_catalog;
+pub use global_geo_catalog::{resolve_csp_or_country_geo, GlobalGeoLocation};
+pub mod entra_signin_detector;
+pub use entra_signin_detector::{
+    classify_entra_error_code, evaluate_entra_signin_csv, evaluate_entra_signin_records,
+    extract_risk_event_types_from_value, haversine_km, parse_entra_signin_csv,
+    parse_entra_signin_record_from_json, parse_risk_event_tokens_str, EntraSignInDetectionReport,
+    EntraSignInDetectionSummary, EntraSignInErrorClass, EntraSignInRecord,
+};
+pub mod offline_geoip;
+pub use offline_geoip::{
+    parse_offline_geoip_csv, resolve_ip_offline, resolve_ip_offline_with_overrides,
+    GeoPrefixOverride, IpNetworkClass, OfflineGeoResolution,
+};
 
 pub const ROUTE_ATTACK_PATH_ALERT: &str = "subscription_security_attack_path_alert";
 pub const ROUTE_POSTURE_DIGEST_DAILY: &str = "digest_subscription_security_posture_daily";

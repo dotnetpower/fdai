@@ -1178,7 +1178,7 @@
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       if (!tpl) {
         set("wfActiveName", "워크플로 없음");
-        set("wfYamlPreview", "# 선택된 워크플로가 없습니다.");
+        renderGovCodeHost("wfYamlPreview", "# 선택된 워크플로가 없습니다.", "yaml", "워크플로 YAML 정의", "360px");
         showWfValidation("");
         return;
       }
@@ -1200,7 +1200,7 @@
       set("wfNode2Sub", n2);
       set("wfNode3Sub", n3);
       set("wfNode4Sub", n4);
-      set("wfYamlPreview", yamlBody);
+      renderGovCodeHost("wfYamlPreview", yamlBody, "yaml", "워크플로 YAML 정의", "360px");
       if (isGovernanceLiveMode()) {
         const panel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
         const dryBtn = document.getElementById("wfDryRunBtn");
