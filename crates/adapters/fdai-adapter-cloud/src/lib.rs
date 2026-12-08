@@ -719,14 +719,14 @@ impl KeylessAzureAdapter {
             (28_000_usize, 24_usize)
         };
         let default_cap: u32 = if omit_temp {
-            2048
+            4096
         } else if json_mode {
             1024
         } else {
             2048
         };
         let token_cap: u32 = max_tokens_override
-            .map(|v| v.clamp(128, 4096))
+            .map(|v| v.clamp(128, 8192))
             .unwrap_or(default_cap);
         let mut messages: Vec<serde_json::Value> = Vec::with_capacity(history.len().min(max_hist_turns) + 2);
         messages.push(serde_json::json!({"role": "system", "content": system_prompt}));
@@ -871,15 +871,66 @@ impl KeylessAzureAdapter {
                 status.as_u16()
             ));
         }
-        let v: serde_json::Value = serde_json::from_str(&text)
+        let mut v: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("Azure OpenAI invalid JSON response: {e}"))?;
-        let content = v
+        let mut content = v
             .pointer("/choices/0/message/content")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("")
             .to_string();
+        if content.trim().is_empty() && omit_temp {
+            // Reasoning models can exhaust `max_completion_tokens` solely on hidden reasoning tokens
+            // (`finish_reason == "length"`, `content == ""`). Retry once with 2x token cap and
+            // `reasoning_effort = "low"` so visible JSON/patch output is emitted cleanly.
+            let expanded_cap = token_cap.saturating_mul(2).clamp(4096, 12_288);
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert(
+                    String::from("max_completion_tokens"),
+                    serde_json::json!(expanded_cap),
+                );
+                obj.insert(String::from("reasoning_effort"), serde_json::json!("low"));
+            }
+            if let Ok((r_status, r_text, _)) = send_once(payload.to_string()).await {
+                let (final_status, final_text) = if r_status.as_u16() == 400
+                    && r_text.to_ascii_lowercase().contains("reasoning_effort")
+                {
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.remove("reasoning_effort");
+                    }
+                    send_once(payload.to_string())
+                        .await
+                        .map(|(s, t, _)| (s, t))
+                        .unwrap_or((r_status, r_text))
+                } else {
+                    (r_status, r_text)
+                };
+                if final_status.is_success() {
+                    if let Ok(rv) = serde_json::from_str::<serde_json::Value>(&final_text) {
+                        let rc = rv
+                            .pointer("/choices/0/message/content")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        if !rc.trim().is_empty() {
+                            v = rv;
+                            content = rc;
+                        }
+                    }
+                }
+            }
+        }
         if content.trim().is_empty() {
-            return Err(String::from("Azure OpenAI returned empty completion"));
+            let finish_reason = v
+                .pointer("/choices/0/finish_reason")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown");
+            let rtok = v
+                .pointer("/usage/completion_tokens_details/reasoning_tokens")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            return Err(format!(
+                "Azure OpenAI returned empty completion (finish_reason={finish_reason}, reasoning_tokens={rtok})"
+            ));
         }
         let model = v
             .get("model")
@@ -1519,6 +1570,52 @@ mod tests {
         assert_eq!(res.cached_tokens, Some(1024));
         assert_eq!(res.prompt_tokens, Some(1500));
         assert!(!deployment_supports_prompt_cache_key("legacy-no-cache-key-test-dep"));
+        let _ = srv.await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reasoning_empty_completion_retries_with_expanded_cap_and_low_effort() -> Result<(), String> {
+        let adapter = KeylessAzureAdapter::try_new(None).map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let srv = tokio::spawn(async move {
+            let mut chat_calls = 0usize;
+            for _ in 0..3 {
+                if let Ok((mut s, _)) = listener.accept().await {
+                    let mut buf = [0_u8; 8192];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req_s = String::from_utf8_lossy(&buf[..n]);
+                    let resp = if req_s.starts_with("GET /token") {
+                        let body = r#"{"access_token":"tok-reason-test","expires_on":"9999999999"}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else {
+                        chat_calls += 1;
+                        if chat_calls == 1 {
+                            let body = r#"{"model":"fdai-t1-gpt-6-luna","choices":[{"finish_reason":"length","message":{"content":""}}],"usage":{"prompt_tokens":2000,"completion_tokens":4096,"completion_tokens_details":{"reasoning_tokens":4096}}}"#;
+                            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        } else if req_s.contains("\"max_completion_tokens\":8192") && req_s.contains("\"reasoning_effort\":\"low\"") {
+                            let body = r#"{"model":"fdai-t1-gpt-6-luna","choices":[{"finish_reason":"stop","message":{"content":"{\"patch\":\"ok\"}"}}],"usage":{"prompt_tokens":2000,"completion_tokens":256,"completion_tokens_details":{"reasoning_tokens":128}}}"#;
+                            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        } else {
+                            let body = r#"{"error":{"message":"expected expanded cap and low effort"}}"#;
+                            format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        }
+                    };
+                    let _ = s.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+        let cfg = AzureOpenAiConfig {
+            endpoint: format!("http://127.0.0.1:{port}"),
+            deployment: String::from("fdai-t1-gpt-6-luna"),
+            api_version: String::from("2024-10-21"),
+            token_endpoint_override: Some(format!("http://127.0.0.1:{port}/token")),
+        };
+        let res = adapter
+            .complete_chat_with_usage(&cfg, "system prompt", "fix crash", true)
+            .await?;
+        assert_eq!(res.text, "{\"patch\":\"ok\"}");
         let _ = srv.await;
         Ok(())
     }
