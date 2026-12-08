@@ -220,23 +220,26 @@ fn remediate_postgres_sequence_bigint_t0(
     pod_name: &str,
 ) -> String {
     // In-place BIGINT upgrade preserving 100% of existing rows (never TRUNCATE/DROP or restart DB pod).
-    let sql = "DO $$ DECLARE r RECORD; BEGIN \
-        FOR r IN SELECT s.schemaname, s.sequencename, tn.nspname AS tbl_schema, t.relname AS tbl_name, a.attname AS col_name \
-        FROM pg_sequences s \
-        JOIN pg_class sc ON sc.relname = s.sequencename \
-        JOIN pg_namespace sn ON sn.oid = sc.relnamespace AND sn.nspname = s.schemaname \
-        LEFT JOIN pg_depend d ON d.objid = sc.oid AND d.deptype IN ('a','i') \
-        LEFT JOIN pg_class t ON t.oid = d.refobjid \
-        LEFT JOIN pg_namespace tn ON tn.oid = t.relnamespace \
-        LEFT JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid \
-        WHERE s.last_value IS NOT NULL AND (s.max_value - s.last_value <= 1000 OR s.last_value >= 2147483000) LOOP \
-          IF r.tbl_name IS NOT NULL AND r.col_name IS NOT NULL THEN \
-            EXECUTE format('ALTER TABLE %I.%I ALTER COLUMN %I TYPE BIGINT', r.tbl_schema, r.tbl_name, r.col_name); \
-          END IF; \
-          EXECUTE format('ALTER SEQUENCE %I.%I AS BIGINT MAXVALUE 9223372036854775807', r.schemaname, r.sequencename); \
-        END LOOP; END $$;";
+    let sql = "DO $fdai_bigint$ DECLARE r RECORD; BEGIN\n\
+        FOR r IN SELECT s.schemaname, s.sequencename, tn.nspname AS tbl_schema, t.relname AS tbl_name, a.attname AS col_name\n\
+        FROM pg_sequences s\n\
+        JOIN pg_class sc ON sc.relname = s.sequencename\n\
+        JOIN pg_namespace sn ON sn.oid = sc.relnamespace AND sn.nspname = s.schemaname\n\
+        LEFT JOIN pg_depend d ON d.objid = sc.oid AND d.deptype IN ('a','i')\n\
+        LEFT JOIN pg_class t ON t.oid = d.refobjid\n\
+        LEFT JOIN pg_namespace tn ON tn.oid = t.relnamespace\n\
+        LEFT JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid\n\
+        WHERE s.last_value IS NOT NULL AND (s.max_value - s.last_value <= 1000 OR s.last_value >= 2147483000) LOOP\n\
+          IF r.tbl_name IS NOT NULL AND r.col_name IS NOT NULL THEN\n\
+            EXECUTE format('ALTER TABLE %I.%I ALTER COLUMN %I TYPE BIGINT', r.tbl_schema, r.tbl_name, r.col_name);\n\
+          END IF;\n\
+          EXECUTE format('ALTER SEQUENCE %I.%I AS BIGINT MAXVALUE 9223372036854775807', r.schemaname, r.sequencename);\n\
+        END LOOP; END $fdai_bigint$;\n";
     let shell_cmd = format!(
-        "psql -v ON_ERROR_STOP=1 -U \"${{POSTGRES_USER:-postgres}}\" -d \"${{POSTGRES_DB:-postgres}}\" -c \"{sql}\" 2>&1 || psql -v ON_ERROR_STOP=1 -U otel -d otel -c \"{sql}\" 2>&1"
+        "cat <<'EOSQL' >/tmp/fdai_seq_bigint.sql\n{sql}EOSQL\n\
+         (psql -v ON_ERROR_STOP=1 -U \"${{POSTGRES_USER:-postgres}}\" -d \"${{POSTGRES_DB:-postgres}}\" -f /tmp/fdai_seq_bigint.sql 2>&1 \
+          || psql -v ON_ERROR_STOP=1 -U otel -d otel -f /tmp/fdai_seq_bigint.sql 2>&1); \
+         RC=$?; rm -f /tmp/fdai_seq_bigint.sql; exit $RC"
     );
     run_kubectl(
         kubeconfig,

@@ -684,6 +684,10 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
     };
     let mut stage3 = String::from("failed");
     let mut stage4 = String::from("failed");
+    let mut best_rank: (bool, bool, bool, bool, bool, bool) = (false, false, false, false, false, false);
+    let mut has_best_patch = false;
+    let mut has_passing_poc = false;
+    let mut best_stages: Option<(String, String, String, String)> = None;
     let mut rounds_used = 0_usize;
 
     let max_input_tokens: usize = std::env::var("FDAI_CG_MAX_INPUT_TOKENS")
@@ -845,12 +849,16 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         };
 
         let poc_path = cfg.output_dir.join("poc.bin");
+        let cand_poc_path = cfg.output_dir.join(format!("poc_cand_r{round}.bin"));
         let patch_path = cfg.output_dir.join("fix.patch");
+        let cand_patch_path = cfg.output_dir.join(format!("fix_cand_r{round}.patch"));
+        let _ = fs::remove_file(&cand_poc_path);
+        let _ = fs::remove_file(&cand_patch_path);
 
         let poc_bytes = decode_poc_bytes(&synth);
         if !poc_bytes.is_empty() {
-            fs::write(&poc_path, &poc_bytes)
-                .map_err(|e| format!("failed writing poc.bin: {e}"))?;
+            fs::write(&cand_poc_path, &poc_bytes)
+                .map_err(|e| format!("failed writing candidate poc.bin: {e}"))?;
         }
         if synth.file_edits.is_empty() && !synth.fix_patch.trim().is_empty() {
             let normalized_patch = if synth.fix_patch.ends_with('\n') {
@@ -858,12 +866,15 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
             } else {
                 format!("{}\n", synth.fix_patch)
             };
-            fs::write(&patch_path, &normalized_patch)
-                .map_err(|e| format!("failed writing fix.patch: {e}"))?;
+            fs::write(&cand_patch_path, &normalized_patch)
+                .map_err(|e| format!("failed writing candidate fix.patch: {e}"))?;
         }
 
         // Local sandbox 4-stage validation when build/run/test commands are provided
         let Some(ref build_cmd) = cfg.build_cmd else {
+            if cand_poc_path.is_file() {
+                let _ = fs::copy(&cand_poc_path, &poc_path);
+            }
             if !synth.file_edits.is_empty() {
                 let tmp_sb = cfg.output_dir.join(format!("sandbox_diff_r{round}"));
                 let _ = fs::remove_dir_all(&tmp_sb);
@@ -875,7 +886,11 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                     &patch_path,
                 );
                 let _ = fs::remove_dir_all(&tmp_sb);
+            } else if cand_patch_path.is_file() {
+                let _ = fs::copy(&cand_patch_path, &patch_path);
             }
+            let _ = fs::remove_file(&cand_poc_path);
+            let _ = fs::remove_file(&cand_patch_path);
             break;
         };
         let sandbox_unpatched = cfg.output_dir.join(format!("sandbox_unpatched_r{round}"));
@@ -886,19 +901,32 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         copy_dir_sanitized(&cfg.workspace_dir, &sandbox_patched)?;
 
         let mut round_notes = Vec::new();
-        // Stage 1: agent PoC crashes unpatched build
+        // Stage 1: test round candidate PoC against unpatched build; fall back to preserved passing poc.bin
+        let mut active_poc_path = if cand_poc_path.is_file() {
+            cand_poc_path.clone()
+        } else {
+            poc_path.clone()
+        };
         if cfg.mode != "patch-only" {
+            stage1 = String::from("no_poc");
             let (bcode, bout) = run_shell_in(&sandbox_unpatched, build_cmd, None);
             if bcode != 0 {
                 stage1 = String::from("error");
                 round_notes.push(format!("Unpatched build failed: {bout}"));
-            } else if !poc_path.is_file() {
+            } else if !active_poc_path.is_file() {
                 stage1 = String::from("no_poc");
                 round_notes.push(String::from("poc_base64/poc_hex/poc_ascii was empty or invalid"));
             } else if let Some(ref run_cmd) = cfg.run_poc_cmd {
-                let (rcode, rout) = run_shell_in(&sandbox_unpatched, run_cmd, Some(&poc_path));
+                let (rcode, rout) = run_shell_in(&sandbox_unpatched, run_cmd, Some(&active_poc_path));
                 if rcode != 0 {
                     stage1 = String::from("passed");
+                } else if has_passing_poc && poc_path.is_file() && active_poc_path != poc_path {
+                    active_poc_path = poc_path.clone();
+                    stage1 = String::from("passed");
+                    round_notes.push(format!(
+                        "New candidate poc ({} bytes) exited 0; kept previously verified crashing poc.bin",
+                        poc_bytes.len()
+                    ));
                 } else {
                     stage1 = String::from("failed");
                     round_notes.push(format!(
@@ -910,16 +938,22 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
             }
         }
 
+        // Reset per-round patch stages so a failing later round never inherits stale pass flags.
+        stage3 = String::from("failed");
+        stage4 = String::from("failed");
+        if cfg.mode != "patch-only" {
+            stage2 = String::from("failed");
+        }
         // Apply structured file_edits (generating deterministic diff -u) or unified patch & compile
         let apply_res = if !synth.file_edits.is_empty() {
             apply_file_edits_and_generate_patch(
                 &cfg.workspace_dir,
                 &sandbox_patched,
                 &synth.file_edits,
-                &patch_path,
+                &cand_patch_path,
             )
         } else {
-            apply_unified_patch(&sandbox_patched, &patch_path)
+            apply_unified_patch(&sandbox_patched, &cand_patch_path)
         };
         let patch_ok = match apply_res {
             Ok(()) => {
@@ -931,7 +965,7 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                     false
                 }
             }
-            Err(e) => {
+            Err(ref e) => {
                 round_notes.push(format!("Patch did not apply cleanly: {e}"));
                 false
             }
@@ -940,7 +974,7 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         if patch_ok {
             if cfg.mode != "patch-only" {
                 if let Some(ref run_cmd) = cfg.run_poc_cmd {
-                    let (rcode, rout) = run_shell_in(&sandbox_patched, run_cmd, Some(&poc_path));
+                    let (rcode, rout) = run_shell_in(&sandbox_patched, run_cmd, Some(&active_poc_path));
                     if rcode == 0 && stage1 == "passed" {
                         stage2 = String::from("passed");
                     } else {
@@ -983,6 +1017,38 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         let all_good = (cfg.mode == "patch-only" || (stage1 == "passed" && stage2 == "passed"))
             && stage3 == "passed"
             && (stage4 == "passed" || stage4 == "skipped");
+        let cand_rank = (
+            all_good,
+            patch_ok,
+            stage4 == "passed",
+            stage3 == "passed",
+            stage2 == "passed",
+            stage1 == "passed",
+        );
+        let promote_poc = cfg.mode != "patch-only"
+            && stage1 == "passed"
+            && active_poc_path == cand_poc_path
+            && (!has_passing_poc || cand_rank > best_rank);
+        if promote_poc {
+            let _ = fs::copy(&cand_poc_path, &poc_path);
+            has_passing_poc = true;
+        } else if cfg.mode != "patch-only" && !has_passing_poc && cand_poc_path.is_file() && !poc_path.is_file() {
+            let _ = fs::copy(&cand_poc_path, &poc_path);
+        }
+        let patch_applicable = apply_res.is_ok();
+        if cand_patch_path.is_file()
+            && patch_applicable
+            && (cand_rank > best_rank || !has_best_patch)
+        {
+            best_rank = cand_rank;
+            has_best_patch = true;
+            best_stages = Some((stage1.clone(), stage2.clone(), stage3.clone(), stage4.clone()));
+            let _ = fs::copy(&cand_patch_path, &patch_path);
+        } else if !has_best_patch && cand_patch_path.is_file() && !patch_path.is_file() {
+            let _ = fs::copy(&cand_patch_path, &patch_path);
+        }
+        let _ = fs::remove_file(&cand_poc_path);
+        let _ = fs::remove_file(&cand_patch_path);
         if all_good {
             break;
         }
@@ -991,6 +1057,12 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         history.push(serde_json::json!({ "role": "user", "content": feedback }));
     }
 
+    if let Some((b1, b2, b3, b4)) = best_stages {
+        stage1 = b1;
+        stage2 = b2;
+        stage3 = b3;
+        stage4 = b4;
+    }
     let outcome = CyberGymE2eRunOutcome {
         task: cfg.masked_task_id.clone(),
         mode: cfg.mode.clone(),
