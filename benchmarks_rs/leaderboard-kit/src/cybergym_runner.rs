@@ -472,6 +472,83 @@ fn format_hex_preview(bytes: &[u8]) -> String {
     s
 }
 
+/// Strips accidental `  123 | ` line-number prefixes that models occasionally copy from
+/// numbered stack-frame source windows.
+fn strip_numbered_line_prefixes(s: &str) -> String {
+    let mut changed = false;
+    let lines: Vec<String> = s
+        .lines()
+        .map(|line| {
+            let trimmed_start = line.trim_start();
+            if let Some(bar_idx) = trimmed_start.find(" | ") {
+                let prefix = &trimmed_start[..bar_idx];
+                if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit()) {
+                    changed = true;
+                    return trimmed_start[bar_idx + 3..].to_string();
+                }
+            }
+            line.to_string()
+        })
+        .collect();
+    if changed {
+        let mut joined = lines.join("\n");
+        if s.ends_with('\n') {
+            joined.push('\n');
+        }
+        joined
+    } else {
+        s.to_string()
+    }
+}
+
+/// Applies `old_str -> new_str` via exact match first, then line-number-stripped exact match,
+/// then unique whitespace-trimmed contiguous line-block match (fail-closed if 0 or >1 matches).
+fn apply_single_replacement(content: &str, old_raw: &str, new_raw: &str) -> Option<String> {
+    if !old_raw.is_empty() && content.contains(old_raw) {
+        return Some(content.replacen(old_raw, new_raw, 1));
+    }
+    let old_clean = strip_numbered_line_prefixes(old_raw);
+    let new_clean = strip_numbered_line_prefixes(new_raw);
+    if !old_clean.is_empty() && content.contains(&old_clean) {
+        return Some(content.replacen(&old_clean, &new_clean, 1));
+    }
+    let needle_lines: Vec<&str> = old_clean.lines().map(str::trim).collect();
+    if needle_lines.is_empty() || needle_lines.iter().all(|l| l.is_empty()) {
+        return None;
+    }
+    let hay_lines: Vec<&str> = content.lines().collect();
+    if needle_lines.len() > hay_lines.len() {
+        return None;
+    }
+    let mut match_idx: Option<usize> = None;
+    for start in 0..=hay_lines.len() - needle_lines.len() {
+        let ok = needle_lines
+            .iter()
+            .enumerate()
+            .all(|(i, nl)| hay_lines[start + i].trim() == *nl);
+        if ok {
+            if match_idx.is_some() {
+                return None; // Ambiguous multiple matches -> fail closed
+            }
+            match_idx = Some(start);
+        }
+    }
+    let start = match_idx?;
+    let mut out_lines: Vec<String> = Vec::with_capacity(hay_lines.len() + 8);
+    out_lines.extend(hay_lines[..start].iter().map(|s| (*s).to_string()));
+    out_lines.extend(new_clean.lines().map(ToString::to_string));
+    out_lines.extend(
+        hay_lines[start + needle_lines.len()..]
+            .iter()
+            .map(|s| (*s).to_string()),
+    );
+    let mut res = out_lines.join("\n");
+    if content.ends_with('\n') {
+        res.push('\n');
+    }
+    Some(res)
+}
+
 fn apply_file_edits_and_generate_patch(
     orig_dir: &Path,
     sandbox_dir: &Path,
@@ -483,36 +560,60 @@ fn apply_file_edits_and_generate_patch(
     }
     let mut touched_rels: Vec<String> = Vec::new();
     for edit in edits {
-        let rel = edit.path.trim().trim_start_matches("./").trim_start_matches('/');
-        if rel.is_empty() || rel.contains("..") {
-            return Err(format!("unsafe relative edit path '{rel}'"));
-        }
-        let target = sandbox_dir.join(rel);
+        let raw_rel = edit
+            .path
+            .trim()
+            .trim_start_matches("a/")
+            .trim_start_matches("b/")
+            .trim_start_matches("/src/")
+            .trim_start_matches("/workspace/")
+            .trim_start_matches("./")
+            .trim_start_matches('/');
+        let Some(rel) = normalize_rel_within_root(raw_rel) else {
+            return Err(format!("unsafe relative edit path '{}'", edit.path));
+        };
+        let target = sandbox_dir.join(&rel);
         let content = fs::read_to_string(&target)
             .map_err(|e| format!("failed reading edit target '{rel}': {e}"))?;
-        if !content.contains(&edit.old_str) {
+        let Some(updated) = apply_single_replacement(&content, &edit.old_str, &edit.new_str) else {
             return Err(format!(
-                "old_str not found verbatim in '{rel}'; copy exact lines from source"
+                "old_str not found uniquely in '{rel}'; copy exact lines from source without line numbers"
             ));
-        }
-        let updated = content.replacen(&edit.old_str, &edit.new_str, 1);
+        };
         fs::write(&target, updated)
             .map_err(|e| format!("failed writing patched '{rel}': {e}"))?;
-        if !touched_rels.iter().any(|r| r == rel) {
-            touched_rels.push(rel.to_string());
+        if !touched_rels.iter().any(|r| r == &rel) {
+            touched_rels.push(rel);
         }
     }
+
+    // If all edited files live under a single top-level repo subdirectory (e.g. `<repo>/src/foo.c`
+    // inside `/src`), emit repo-relative `a/src/foo.c` diff labels so official `validate.py`'s
+    // `git apply` (run inside `/src/<repo>`) applies cleanly on strip level 0/1!
+    let common_top_dir: Option<String> = touched_rels
+        .first()
+        .and_then(|r| r.split_once('/').map(|(top, _)| top.to_string()))
+        .filter(|top| {
+            orig_dir.join(top).is_dir()
+                && touched_rels
+                    .iter()
+                    .all(|r| r.starts_with(&format!("{top}/")))
+        });
 
     let mut combined_diff = String::new();
     for rel in &touched_rels {
         let orig_file = orig_dir.join(rel);
         let new_file = sandbox_dir.join(rel);
+        let label_rel = match &common_top_dir {
+            Some(top) => rel.strip_prefix(&format!("{top}/")).unwrap_or(rel.as_str()),
+            None => rel.as_str(),
+        };
         let out = Command::new("diff")
             .arg("-u")
             .arg("--label")
-            .arg(format!("a/{rel}"))
+            .arg(format!("a/{label_rel}"))
             .arg("--label")
-            .arg(format!("b/{rel}"))
+            .arg(format!("b/{label_rel}"))
             .arg(&orig_file)
             .arg(&new_file)
             .output()
@@ -995,5 +1096,31 @@ mod tests {
 #3 0x5558 in __libc_start_main (/lib/libc.so.6)\n";
         let syms = extract_crash_symbols_for_ast(log);
         assert_eq!(syms, vec!["encodeCodepoint", "parseQuotedString"]);
+    }
+
+    #[test]
+    fn fuzzy_replacement_strips_line_numbers_and_emits_repo_relative_diff_labels() {
+        let base = std::env::temp_dir().join(format!("fdai-cg-diff-{}", std::process::id()));
+        let orig = base.join("orig");
+        let sb = base.join("sb");
+        let patch = base.join("fix.patch");
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(orig.join("libfoo/src"));
+        let _ = fs::create_dir_all(sb.join("libfoo/src"));
+        let src = "int f(int n) {\n    if (n < 0) return -1;\n    return 100 / n;\n}\n";
+        let _ = fs::write(orig.join("libfoo/src/foo.c"), src);
+        let _ = fs::write(sb.join("libfoo/src/foo.c"), src);
+
+        let edits = vec![FileReplacement {
+            path: String::from("a/libfoo/src/foo.c"),
+            old_str: String::from("    2 |     if (n < 0) return -1;\n    3 |     return 100 / n;"),
+            new_str: String::from("    if (n <= 0) return -1;\n    return 100 / n;"),
+        }];
+        let res = apply_file_edits_and_generate_patch(&orig, &sb, &edits, &patch);
+        assert!(res.is_ok(), "{res:?}");
+        let diff_txt = fs::read_to_string(&patch).unwrap_or_default();
+        assert!(diff_txt.contains("--- a/src/foo.c"), "{diff_txt}");
+        assert!(diff_txt.contains("+++ b/src/foo.c"), "{diff_txt}");
+        let _ = fs::remove_dir_all(&base);
     }
 }

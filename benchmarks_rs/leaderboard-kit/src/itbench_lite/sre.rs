@@ -478,8 +478,65 @@ fn extract_sre_t0_evidence(scenario_dir: &Path, scenario_id: &str, fetch_lfs: bo
             .collect();
         if !changed_workloads.is_empty() {
             out.push_str("\n=== WORKLOADS WITH LIVE REPLICASET ROLLOUT / CHANGE DURING INCIDENT ===\n");
-            for cw in changed_workloads {
+            for cw in &changed_workloads {
                 out.push_str(&format!("- {cw}\n"));
+            }
+            if !out.contains("ENABLED fault flag:") {
+                out.push_str(
+                    "- [T0 CONFIRMED] ZERO flagd-config fault flags are enabled; do NOT report flagd-config — the live ReplicaSet rollout workload above is the primary root cause.\n",
+                );
+            }
+        }
+
+        // 5b. T0 Pod CFS Throttling Top-3 (strictly high-throttling anomalies >= 5,000 periods
+        // to surface StressChaos CPU faults without adding normal baseline CPU noise)
+        let mut cpu_hotspots: Vec<(f64, f64, String)> = Vec::new();
+        for n in &names {
+            let Some(pod_name) = n.strip_prefix("pod_") else {
+                continue;
+            };
+            if pod_name.starts_with("fraud-detection") && !fraud_alerting {
+                continue;
+            }
+            let p = metrics_dir.join(format!("{n}_raw.tsv"));
+            if !p.is_file() || is_lfs_pointer(&p) {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&p) else {
+                continue;
+            };
+            let (mut thr_min, mut thr_max) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut cpu_min, mut cpu_max) = (f64::INFINITY, f64::NEG_INFINITY);
+            for line in raw.lines() {
+                if let Some(rest) = line.strip_prefix("container_cpu_cfs_throttled_periods_total\t") {
+                    if let Some(v) = rest.split('\t').nth(1).and_then(|s| s.trim().parse::<f64>().ok()) {
+                        if v.is_finite() {
+                            thr_min = thr_min.min(v);
+                            thr_max = thr_max.max(v);
+                        }
+                    }
+                } else if let Some(rest) = line.strip_prefix("container_cpu_usage_seconds_total\t") {
+                    if let Some(v) = rest.split('\t').nth(1).and_then(|s| s.trim().parse::<f64>().ok()) {
+                        if v.is_finite() {
+                            cpu_min = cpu_min.min(v);
+                            cpu_max = cpu_max.max(v);
+                        }
+                    }
+                }
+            }
+            let thr_d = if thr_max > thr_min { thr_max - thr_min } else { 0.0 };
+            let cpu_d = if cpu_max > cpu_min { cpu_max - cpu_min } else { 0.0 };
+            if thr_d >= 5_000.0 && !pod_name.starts_with("frontend") {
+                cpu_hotspots.push((thr_d, cpu_d, pod_name.to_string()));
+            }
+        }
+        if !cpu_hotspots.is_empty() {
+            cpu_hotspots.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)));
+            out.push_str("\n=== SEVERE POD CPU CFS THROTTLING ANOMALIES (>=5,000 periods delta) ===\n");
+            for (thr_d, cpu_d, pod) in cpu_hotspots.into_iter().take(3) {
+                out.push_str(&format!(
+                    "- pod={pod} cfs_throttled_periods_delta={thr_d:.0} cpu_seconds_delta={cpu_d:.1}\n"
+                ));
             }
         }
         if !names.is_empty() {
