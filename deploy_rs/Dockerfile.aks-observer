@@ -1,8 +1,9 @@
+# syntax=docker/dockerfile:1.7
 # Pure-Rust Distroless Container for FDAI AKS Private Cluster Outbound Observer
 # Zero Python, zero shell, nonroot (UID 65532), readOnlyRootFilesystem compatible.
 # Expects a prebuilt or multi-stage compiled `fdai-aks-observer` binary at `/usr/local/bin/fdai-aks-observer`
 # matching the exact exec probe path in rendered Kubernetes manifests.
-FROM rust:1.86-bookworm AS builder
+FROM rust:1-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock deny.toml ./
 COPY crates ./crates
@@ -13,10 +14,15 @@ COPY benchmarks_rs ./benchmarks_rs
 COPY tools_rs ./tools_rs
 COPY console_rs ./console_rs
 COPY migrations ./migrations
-RUN cargo build --release --locked -p fdai-core-control-plane --bin fdai-aks-observer
+RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=fdai-observer-target,target=/src/target \
+    cargo build --release --locked -p fdai-core-control-plane --bin fdai-aks-observer \
+    && install -d /out \
+    && cp /src/target/release/fdai-aks-observer /out/fdai-aks-observer
 
 FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=builder /src/target/release/fdai-aks-observer /usr/local/bin/fdai-aks-observer
+COPY --from=builder /out/fdai-aks-observer /usr/local/bin/fdai-aks-observer
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-aks-observer"]
 CMD ["--self-test"]

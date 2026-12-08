@@ -90,8 +90,16 @@ run "container_only_defaults" {
     error_message = "Container-only operation must grant no VM, subnet or image permissions."
   }
   assert {
-    condition     = !var.controller_apply && local.config.cpu_budgets.container_cpu == 260 && local.config.cpu_budgets.vm_cpu == 64
-    error_message = "The controller must default to non-applying operation with fixed CPU ceilings."
+    condition     = !var.controller_apply && local.config.cpu_budgets.container_cpu == 66 && local.config.cpu_budgets.vm_cpu == 16
+    error_message = "The controller must default to non-applying operation with right-sized Pure-Rust CPU ceilings."
+  }
+  assert {
+    condition     = azurerm_container_app_job.worker["control"].template[0].container[0].cpu == 1 && azurerm_container_app_job.worker["control"].template[0].container[0].memory == "2Gi" && azurerm_container_app_job.worker["general"].template[0].container[0].cpu == 4 && azurerm_container_app_job.worker["general"].template[0].container[0].memory == "8Gi"
+    error_message = "Control and general worker Manual Jobs must use distinct right-sized CPU and memory allocations."
+  }
+  assert {
+    condition     = alltrue([for j in values(azurerm_container_app_job.worker) : j.template[0].container[0].command == tolist(["/opt/fdai-ci/fdai-deployment-cli", "broker-entrypoint"])])
+    error_message = "Worker Manual Jobs must invoke the Pure-Rust fdai-deployment-cli broker-entrypoint."
   }
   assert {
     condition     = azapi_resource.controller.type == "Microsoft.App/containerApps@2024-03-01" && azapi_resource.controller.body.properties.template.scale.minReplicas == 1 && azapi_resource.controller.body.properties.template.scale.maxReplicas == 1

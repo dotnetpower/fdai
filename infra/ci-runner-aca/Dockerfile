@@ -9,17 +9,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # Bootstrap prerequisites the provisioner itself needs before it reads the manifest.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl gnupg jq pipx python-is-python3 sudo python3 tini unzip \
+ && apt-get install -y --no-install-recommends ca-certificates curl gnupg jq sudo tini unzip \
  && install -d -m 0755 /etc/sudoers.d \
  && printf '%s\n' 'runner ALL=(root) NOPASSWD: /usr/bin/tar, /bin/tar' > /etc/sudoers.d/fdai-ci-trivy \
  && chmod 0440 /etc/sudoers.d/fdai-ci-trivy \
- && printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf \
- && chmod 0644 /etc/pip.conf \
  && rm -rf /var/lib/apt/lists/*
 
-# The same manifest, provisioner, and verifier every VM runner uses: one declared toolchain.
-COPY toolchain.json verify-toolchain.py provision-toolchain.sh opa /opt/fdai-ci/
-RUN chmod 0755 /opt/fdai-ci/provision-toolchain.sh /opt/fdai-ci/verify-toolchain.py \
+# The same manifest, provisioner, and Pure-Rust verifier every VM runner uses: one declared toolchain.
+COPY toolchain.json provision-toolchain.sh opa fdai-deployment-cli /opt/fdai-ci/
+RUN chmod 0755 /opt/fdai-ci/provision-toolchain.sh /opt/fdai-ci/fdai-deployment-cli \
  && /opt/fdai-ci/provision-toolchain.sh \
  && rm -rf /var/lib/apt/lists/*
 
@@ -41,7 +39,6 @@ RUN useradd --create-home --shell /bin/bash runner \
  && chown -R runner:runner /home/runner/actions-runner
 
 COPY entrypoint.sh /opt/fdai-ci/entrypoint.sh
-COPY broker-entrypoint.py /opt/fdai-ci/broker-entrypoint.py
 RUN chmod 0755 /opt/fdai-ci/entrypoint.sh
 
 # Starts as root only to read the registration credential; the job runs as `runner`.

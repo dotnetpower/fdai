@@ -18,7 +18,7 @@ runner_name="${CONTAINER_APP_JOB_EXECUTION_NAME:-fdai-ci-aca-$(hostname)}"
 api="${GITHUB_API_URL:-https://api.github.com}"
 
 # Fail before registering when the image toolchain has drifted from the manifest.
-python3 /opt/fdai-ci/verify-toolchain.py --manifest /opt/fdai-ci/toolchain.json
+/opt/fdai-ci/fdai-deployment-cli verify-toolchain --manifest /opt/fdai-ci/toolchain.json
 
 registration_token="$(
   curl --fail --silent --show-error --max-time 30 --request POST \

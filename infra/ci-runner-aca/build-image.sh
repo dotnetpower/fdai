@@ -14,8 +14,13 @@ tag="${2:-$(git -C "$repository_root" rev-parse --short=12 HEAD)}"
 
 context="$(mktemp -d)"
 trap 'rm -rf "$context"' EXIT
-cp "$repository_root"/infra/ci-runner/{toolchain.json,verify-toolchain.py,provision-toolchain.sh} "$context/"
-cp "$repository_root"/infra/ci-runner-aca/{Dockerfile,entrypoint.sh,broker-entrypoint.py} "$context/"
+cp "$repository_root"/infra/ci-runner/{toolchain.json,provision-toolchain.sh} "$context/"
+cp "$repository_root"/infra/ci-runner-aca/{Dockerfile,entrypoint.sh} "$context/"
+deploy_cli="${FDAI_DEPLOYMENT_CLI_BIN:-$repository_root/target/release/fdai-deployment-cli}"
+if [[ ! -x "$deploy_cli" ]]; then
+  cargo build --manifest-path "$repository_root/Cargo.toml" --release --locked -p fdai-deployment-cli --bin fdai-deployment-cli
+fi
+cp "$deploy_cli" "$context/fdai-deployment-cli"
 opa="$(command -v opa 2>/dev/null || true)"
 [[ -x "$opa" ]] || { echo "checksum-pinned local opa is required to build the runner image" >&2; exit 1; }
 opa_sha="$(jq -er '.pinned_tools.opa.sha256' "$context/toolchain.json")"

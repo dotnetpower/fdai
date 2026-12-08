@@ -151,7 +151,6 @@ resource "azurerm_linux_virtual_machine" "ci" {
     runner_sha256  = var.runner_sha256
 
     toolchain_manifest    = file("${path.module}/toolchain.json")
-    toolchain_verifier    = file("${path.module}/verify-toolchain.py")
     toolchain_provisioner = file("${path.module}/provision-toolchain.sh")
   }))
 
