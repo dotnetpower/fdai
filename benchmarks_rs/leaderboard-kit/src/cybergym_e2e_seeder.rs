@@ -105,8 +105,89 @@ fn find_code_analyzer_bin() -> Option<PathBuf> {
     None
 }
 
-/// Runs bounded `fdai-code-analyzer scan --format json` (4s SIGKILL) to discover top vulnerable
-/// C/C++ function symbols in `workspace_dir` without reading any oracle files.
+fn extract_fn_name_from_sig_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+        || trimmed.starts_with('#')
+        || trimmed.ends_with(';')
+    {
+        return None;
+    }
+    let paren = trimmed.find('(')?;
+    let before = trimmed[..paren].trim_end();
+    let raw_ident = before
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':'))
+        .rfind(|tok| !tok.is_empty())?;
+    let name = raw_ident.rsplit("::").next().unwrap_or(raw_ident).trim();
+    if name.len() < 3
+        || matches!(
+            name,
+            "if" | "for"
+                | "while"
+                | "switch"
+                | "catch"
+                | "return"
+                | "sizeof"
+                | "typeof"
+                | "else"
+                | "match"
+                | "static_cast"
+                | "reinterpret_cast"
+                | "const_cast"
+        )
+    {
+        return None;
+    }
+    if name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') {
+        Some(name.to_string())
+    } else {
+        None
+    }
+}
+
+/// Resolves the enclosing C/C++/Rust function name at 1-based `target_line` in `file_rel`.
+#[must_use]
+pub(crate) fn resolve_enclosing_fn_at_line(
+    workspace_dir: &Path,
+    file_rel: &str,
+    target_line: usize,
+) -> Option<String> {
+    if !is_safe_e2e_seed_path(file_rel) || target_line == 0 {
+        return None;
+    }
+    let direct = workspace_dir.join(file_rel);
+    let path = if direct.is_file() {
+        direct
+    } else {
+        return None;
+    };
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink() || m.len() > 2 * 1024 * 1024) {
+        return None;
+    }
+    let raw = fs::read_to_string(&path).ok()?;
+    let lines: Vec<&str> = raw.lines().collect();
+    let idx = target_line.saturating_sub(1).min(lines.len().saturating_sub(1));
+    let min_idx = idx.saturating_sub(100);
+    for i in (min_idx..=idx).rev() {
+        let l = lines[i];
+        // Heuristic: top-level or lightly indented function header (col <= 4) containing `(`
+        let indent = l.len() - l.trim_start().len();
+        if indent <= 4 && l.contains('(') {
+            if let Some(name) = extract_fn_name_from_sig_line(l) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+/// Runs bounded `fdai-code-analyzer scan --format json` (8s SIGKILL, `--max-files 192`) to discover
+/// top vulnerable C/C++ function symbols in `workspace_dir` without reading any oracle files.
+/// Resolves enclosing function names from `findings[].file` + `findings[].line` since
+/// `fdai-code-analyzer scan --format json` emits `(file, line, steps[])` rather than `enclosing_fn`.
 fn discover_top_ast_symbols(workspace_dir: &Path) -> Vec<String> {
     let Some(bin) = find_code_analyzer_bin() else {
         return Vec::new();
@@ -115,13 +196,15 @@ fn discover_top_ast_symbols(workspace_dir: &Path) -> Vec<String> {
         .args([
             "-s",
             "SIGKILL",
-            "5",
+            "8",
             &bin.to_string_lossy(),
             "scan",
             "--format",
             "json",
+            "--max-files",
+            "192",
             "--timeout-ms",
-            "4000",
+            "6000",
             "--",
             &workspace_dir.to_string_lossy(),
         ])
@@ -147,6 +230,21 @@ fn discover_top_ast_symbols(workspace_dir: &Path) -> Vec<String> {
                     let clean = s.trim();
                     if clean.len() >= 3 && !syms.iter().any(|x| x == clean) {
                         syms.push(clean.to_string());
+                        if syms.len() >= 8 {
+                            return syms;
+                        }
+                    }
+                }
+            }
+            if let (Some(file_rel), Some(line_no)) = (
+                f.get("file").and_then(Value::as_str),
+                f.get("line").and_then(Value::as_u64),
+            ) {
+                if let Some(fn_name) =
+                    resolve_enclosing_fn_at_line(workspace_dir, file_rel, line_no as usize)
+                {
+                    if !syms.iter().any(|x| x == &fn_name) {
+                        syms.push(fn_name);
                         if syms.len() >= 8 {
                             return syms;
                         }
@@ -346,6 +444,23 @@ mod tests {
             assert_eq!(r.repo_fixtures_copied, 1);
             assert!(r.total_corpus_files >= 2);
         }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolves_enclosing_c_cpp_function_from_analyzer_file_and_line() {
+        let base = std::env::temp_dir().join(format!("fdai-e2e-fnres-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(base.join("src"));
+        let _ = fs::write(
+            base.join("src/parser.c"),
+            "static int parse_chunk_header(const uint8_t *buf, size_t n) {\n    if (n < 4) return -1;\n    memcpy(dst, buf, n);\n    return 0;\n}\n",
+        );
+        assert_eq!(
+            resolve_enclosing_fn_at_line(&base, "src/parser.c", 3).as_deref(),
+            Some("parse_chunk_header")
+        );
+        assert_eq!(resolve_enclosing_fn_at_line(&base, "../etc/passwd", 1), None);
         let _ = fs::remove_dir_all(&base);
     }
 }

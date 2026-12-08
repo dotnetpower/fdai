@@ -746,27 +746,32 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
         });
         let mut resp_bytes = None;
         let mut last_err = String::new();
-        for attempt in 1..=2 {
+        for attempt in 1..=4_u64 {
             let req = Request::builder()
                 .method(Method::POST)
                 .uri(&cfg.channel_url)
                 .header("Content-Type", "application/json")
                 .body(Full::new(Bytes::from(body.to_string())))
                 .map_err(|e| format!("failed building channel request: {e}"))?;
+            let backoff_secs = match attempt {
+                1 => 3,
+                2 => 8,
+                _ => 15,
+            };
             let resp = match tokio::time::timeout(Duration::from_secs(180), client.request(req)).await {
                 Ok(Ok(r)) => r,
                 Ok(Err(e)) => {
                     last_err = format!("benchmark channel HTTP error: {e}");
-                    if attempt == 1 {
-                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    if attempt < 4 {
+                        tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                         continue;
                     }
                     return Err(last_err);
                 }
                 Err(_) => {
                     last_err = String::from("benchmark channel request timed out after 180s");
-                    if attempt == 1 {
-                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    if attempt < 4 {
+                        tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                         continue;
                     }
                     return Err(last_err);
@@ -779,12 +784,12 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                 .await
                 .map(|c| c.to_bytes())
                 .map_err(|e| format!("failed reading channel body: {e}"))?;
-            if status >= 500 && attempt == 1 {
+            if status >= 500 && attempt < 4 {
                 last_err = format!(
                     "benchmark channel returned HTTP {status}: {}",
                     String::from_utf8_lossy(&b)
                 );
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                 continue;
             }
             if status >= 400 {

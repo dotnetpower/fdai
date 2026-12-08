@@ -134,23 +134,25 @@ fn extract_sre_t0_evidence(scenario_dir: &Path, scenario_id: &str, fetch_lfs: bo
         }
     }
 
-    // 2. Structured JSON K8s Warning events strictly inside otel-demo / chaos-mesh
+    // 2. Structured JSON K8s Warning events & Chaos Mesh injection events strictly inside otel-demo / chaos-mesh
     ensure_optional_lfs_file(scenario_dir, scenario_id, "k8s_events_raw.tsv", fetch_lfs);
     let ev_path = scenario_dir.join("k8s_events_raw.tsv");
     if ev_path.is_file() && !is_lfs_pointer(&ev_path) {
         if let Ok(raw) = fs::read_to_string(&ev_path) {
             let mut warn_lines: BTreeSet<String> = BTreeSet::new();
+            let mut chaos_events_by_name: BTreeMap<String, (String, String)> = BTreeMap::new();
             for line in raw.lines().skip(1) {
-                if !line.contains("Warning") {
+                let maybe_warn = line.contains("Warning");
+                let maybe_chaos = line.contains("chaos-mesh")
+                    && (line.contains("Chaos") || line.contains("Applied") || line.contains("Injected"));
+                if !maybe_warn && !maybe_chaos {
                     continue;
                 }
                 let Some(v) = parse_tsv_json_body(line) else {
                     continue;
                 };
                 let obj = v.get("object").unwrap_or(&v);
-                if obj.get("type").and_then(serde_json::Value::as_str) != Some("Warning") {
-                    continue;
-                }
+                let ev_type = obj.get("type").and_then(serde_json::Value::as_str).unwrap_or("");
                 let target = obj
                     .get("involvedObject")
                     .or_else(|| obj.get("regarding"))
@@ -171,12 +173,64 @@ fn extract_sre_t0_evidence(scenario_dir: &Path, scenario_id: &str, fetch_lfs: bo
                     .or_else(|| obj.get("note"))
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("");
-                if !reason.is_empty() || !msg.is_empty() {
+                if (ns == "chaos-mesh" || kind.ends_with("Chaos"))
+                    && kind.ends_with("Chaos")
+                    && !name.is_empty()
+                {
+                    let ts = obj
+                        .get("lastTimestamp")
+                        .or_else(|| obj.get("deprecatedLastTimestamp"))
+                        .or_else(|| obj.get("eventTime"))
+                        .or_else(|| obj.get("firstTimestamp"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let msg_short: String = msg.chars().take(180).collect();
+                    let formatted = format!(
+                        "ACTIVE CHAOS INJECTION (ts={ts}): {kind}/{name} (ns={ns}, reason={reason}) :: {msg_short}"
+                    );
+                    let key = format!("{kind}/{name}");
+                    chaos_events_by_name
+                        .entry(key)
+                        .and_modify(|(prev_ts, prev_fmt)| {
+                            if ts >= *prev_ts {
+                                *prev_ts = ts.clone();
+                                *prev_fmt = formatted.clone();
+                            }
+                        })
+                        .or_insert((ts, formatted));
+                    continue;
+                }
+                if ev_type != "Warning" {
+                    continue;
+                }
+                if (!reason.is_empty() || !msg.is_empty()) && warn_lines.len() < 30 {
                     let msg_short: String = msg.chars().take(200).collect();
                     warn_lines.insert(format!(
                         "ns={ns} {kind}/{name} reason={reason} msg={msg_short}"
                     ));
-                    if warn_lines.len() >= 30 {
+                }
+            }
+            if !chaos_events_by_name.is_empty() {
+                let mut sorted_chaos: Vec<(String, String)> =
+                    chaos_events_by_name.into_values().collect();
+                sorted_chaos.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                // Keep only Chaos events from the most recent active cluster window (matching the
+                // latest date/hour prefix when timestamps are present) so stale earlier-run Chaos CRs
+                // never overshadow the active incident injection.
+                let latest_day = sorted_chaos
+                    .first()
+                    .map(|(ts, _)| ts.chars().take(13).collect::<String>())
+                    .unwrap_or_default();
+                out.push_str("\n=== ACTIVE CHAOS MESH INJECTION EVENTS (most recent first — P0 ROOT CAUSE) ===\n");
+                let mut emitted = 0usize;
+                for (ts, line_txt) in sorted_chaos {
+                    if !latest_day.is_empty() && !ts.is_empty() && !ts.starts_with(&latest_day) && emitted > 0 {
+                        continue;
+                    }
+                    out.push_str(&format!("- {line_txt}\n"));
+                    emitted += 1;
+                    if emitted >= 8 {
                         break;
                     }
                 }
@@ -737,7 +791,7 @@ pub async fn run_sre_suite(cfg: &ItBenchLiteConfig) -> Result<Vec<ItBenchScenari
              1. If a `ResourceQuota` is active in namespace `otel-demo` with `FailedCreate`/quota warnings, the root cause is the Namespace `otel-demo` (kind `Namespace`), NOT a single victim service.\n\
              2. If a `NetworkPolicy` blocks ingress/egress to a target workload (e.g., `frontend`), identify the targeted workload and/or `NetworkPolicy`.\n\
              3. If namespace-wide `HorizontalPodAutoscaler` over-provisioning (`high_cost_variation`) is present, report `otel-demo-horizontal-pod-autoscalers` (kind `HorizontalPodAutoscaler`).\n\
-             4. If a `Chaos CR` (`NetworkChaos`/`PodChaos`/`StressChaos`/`JVMChaos`) is active, include both the Chaos CR name and its targeted service.\n\
+             4. If ANY `ACTIVE CHAOS MESH INJECTION EVENTS` or `Chaos CR` (`NetworkChaos`/`PodNetworkChaos`/`PodChaos`/`StressChaos`/`JVMChaos`) matches the active incident alerts/timestamp, it is the P0 root cause: ALWAYS return BOTH (a) the exact active Chaos CR name AND (b) the actual impacted Kubernetes Service/Deployment (preferring `PodNetworkChaos/<pod>` or the pods actually killed/restarted/alerting when a parent Chaos CR's metadata name differs from its actual selector target) — NEVER output two duplicate Chaos CR hashes without the targeted service name.\n\
              5. Only blame `flagd-config` if an explicit `ConfigMap/flagd-config ENABLED fault flag` is listed in the evidence; NEVER guess `flagd-config` if none is enabled.\n\
              6. If a specific workload shows `CrashLoopBackOff`/`OOMKilled`/`BackOff`/`RunContainerError` or a live ReplicaSet rollout/change with no other fault, that workload is the root cause.\n\
              Return ONLY strict JSON:\n\

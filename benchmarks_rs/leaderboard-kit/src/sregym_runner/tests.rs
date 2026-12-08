@@ -162,3 +162,49 @@ fn v21_allows_leading_namespace_flag_before_kubectl_verb_in_diag_and_mit() {
             && d.kubectl_args.get(1).map(String::as_str) == Some("flagd-config")
     }));
 }
+
+#[test]
+fn token_budget_reserves_mitigation_and_synthesizes_grounded_fallback_submission() {
+    assert!(!is_stage_near_token_budget("diagnosis", 15_000, 60_000));
+    assert!(is_stage_near_token_budget("diagnosis", 20_000, 60_000));
+    assert!(!is_stage_near_token_budget("mitigation", 35_000, 60_000));
+    assert!(is_stage_near_token_budget("mitigation", 46_000, 60_000));
+
+    let from_bp = synthesize_t0_fallback_submission(
+        "diagnosis",
+        "hotel-reservation",
+        Some("Primary active fault: Node conntrack table nf_conntrack_max exhausted on worker-1."),
+        Some("Deployment/frontend"),
+        &[],
+        0,
+        "hard_token_cap_reached",
+    );
+    assert!(from_bp.contains("nf_conntrack_max"));
+    assert!(!from_bp.contains("closing stage cleanly"));
+
+    let from_ev = synthesize_t0_fallback_submission(
+        "diagnosis",
+        "hotel-reservation",
+        None,
+        Some("Deployment/rate"),
+        &[String::from(
+            "ANOMALY [NODE_KERNEL_SYSCTL_CONNTRACK] net.netfilter.nf_conntrack_max=64 exhausted",
+        )],
+        0,
+        "hard_token_cap_reached",
+    );
+    assert!(from_ev.contains("Deployment/rate"));
+    assert!(from_ev.contains("NODE_KERNEL_SYSCTL_CONNTRACK"));
+    assert!(!from_ev.contains("closing stage cleanly"));
+
+    assert_eq!(
+        parse_flagd_deployment_from_kubectl_names(
+            "exit_code=0\ndeployment.apps/ad\ndeployment.apps/astronomy-shop-flagd\n"
+        ),
+        Some(String::from("deployment/astronomy-shop-flagd"))
+    );
+    assert_eq!(
+        parse_flagd_deployment_from_kubectl_names("deployment.apps/flagd\n"),
+        Some(String::from("deployment/flagd"))
+    );
+}

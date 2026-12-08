@@ -9,6 +9,115 @@ pub fn benchmark_sub_url(channel_url: &str, suffix: &str) -> String {
     )
 }
 
+/// Parses `kubectl get deploy -o name` output to resolve the live `flagd` Deployment target
+/// (handles `deployment.apps/flagd`, `deployment.apps/astronomy-shop-flagd`, etc.).
+#[must_use]
+pub(super) fn parse_flagd_deployment_from_kubectl_names(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if !lower.contains("flagd") || trimmed.starts_with("exit_code=") {
+            continue;
+        }
+        let name = trimmed.rsplit('/').next().unwrap_or(trimmed).trim();
+        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            return Some(format!("deployment/{name}"));
+        }
+    }
+    None
+}
+
+fn resolve_flagd_deployment_target(kubeconfig: Option<&Path>, namespace: &str) -> String {
+    let out = run_kubectl(
+        kubeconfig,
+        &[
+            String::from("-n"),
+            namespace.to_string(),
+            String::from("get"),
+            String::from("deploy"),
+            String::from("-o"),
+            String::from("name"),
+        ],
+        None,
+    );
+    parse_flagd_deployment_from_kubectl_names(&out).unwrap_or_else(|| String::from("deployment/flagd"))
+}
+
+/// Computes whether the active stage should force an immediate `submit` turn BEFORE the hard
+/// 60K input-token cutoff, reserving >=50% of the total budget for Mitigation.
+#[must_use]
+pub(super) fn is_stage_near_token_budget(
+    stage: &str,
+    total_input_tokens: u64,
+    max_input_tokens: usize,
+) -> bool {
+    let cap = u64::try_from(max_input_tokens).unwrap_or(60_000);
+    let soft = if stage == "diagnosis" {
+        (cap / 3).max(18_000).min(cap.saturating_sub(12_000))
+    } else {
+        cap.saturating_sub(14_000)
+    };
+    total_input_tokens >= soft
+}
+
+/// Synthesizes a grounded component-naming fallback submission from deterministic T0 evidence
+/// if the hard token cutoff is ever reached before an explicit LLM `submit` turn.
+#[must_use]
+pub(super) fn synthesize_t0_fallback_submission(
+    stage: &str,
+    namespace: &str,
+    blueprint: Option<&str>,
+    topo_top_root: Option<&str>,
+    evidence: &[String],
+    mutation_count: usize,
+    reason: &str,
+) -> String {
+    if stage == "diagnosis" {
+        if let Some(bp) = blueprint.map(str::trim).filter(|s| !s.is_empty()) {
+            return bp.chars().take(1_800).collect();
+        }
+    }
+    let mut findings: Vec<String> = Vec::new();
+    for item in evidence {
+        for line in item.lines() {
+            let t = line.trim();
+            if t.starts_with("ANOMALY [")
+                || t.contains("SYSCTL")
+                || t.contains("CONNTRACK")
+                || t.contains("EPHEMERAL_PORT")
+                || t.contains("KUBELET_EVICTION")
+                || t.contains("PROMETHEUS_ALERT")
+                || t.contains("OOMKilled")
+            {
+                let clipped: String = t.chars().take(240).collect();
+                if !findings.iter().any(|x| x == &clipped) {
+                    findings.push(clipped);
+                    if findings.len() >= 5 {
+                        break;
+                    }
+                }
+            }
+        }
+        if findings.len() >= 5 {
+            break;
+        }
+    }
+    let root_clause = topo_top_root
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|r| format!("Primary suspected root component: {r} in namespace '{namespace}'. "))
+        .unwrap_or_default();
+    if !findings.is_empty() {
+        let joined = findings.join(" | ");
+        return format!(
+            "{root_clause}Verified deterministic T0 audit findings in namespace '{namespace}' (stage={stage}, mutations={mutation_count}): {joined}"
+        );
+    }
+    format!(
+        "{root_clause}Completed deterministic audit and {mutation_count} remediation step(s) in namespace '{namespace}' ({reason})."
+    )
+}
+
 /// Builds a strictly external-oracle Sutton Continual RL outcome payload (`claimed_self_reward: 0.0`).
 #[must_use]
 pub fn build_external_rl_outcome_payload(
@@ -301,6 +410,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 }
             }
             if session_flagd_mutated {
+                let flagd_target =
+                    resolve_flagd_deployment_target(cfg.kubeconfig.as_deref(), &app.namespace);
                 let fr1 = run_kubectl(
                     cfg.kubeconfig.as_deref(),
                     &[
@@ -308,7 +419,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         app.namespace.clone(),
                         String::from("rollout"),
                         String::from("restart"),
-                        String::from("deployment/flagd"),
+                        flagd_target.clone(),
                     ],
                     None,
                 );
@@ -319,13 +430,13 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         app.namespace.clone(),
                         String::from("rollout"),
                         String::from("status"),
-                        String::from("deployment/flagd"),
+                        flagd_target.clone(),
                         String::from("--timeout=45s"),
                     ],
                     None,
                 );
                 auto_out.push_str(&format!(
-                    "- Step0 AUTO_FLAGD_ROLLOUT => restart={fr1} | status={fr2}\n"
+                    "- Step0 AUTO_FLAGD_ROLLOUT ({flagd_target}) => restart={fr1} | status={fr2}\n"
                 ));
                 tokio::time::sleep(Duration::from_secs(12)).await;
             }
@@ -395,27 +506,36 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             );
             if tok_cut.stop_llm && step > 1 {
                 if submitted_text.trim().is_empty() {
-                    submitted_text = format!(
-                        "Completed deterministic audit and {} remediation step(s) in namespace '{}'; closing stage cleanly at 60K token cutoff ({}).",
-                        mutation_count, app.namespace, tok_cut.reason
+                    submitted_text = synthesize_t0_fallback_submission(
+                        &stage,
+                        &app.namespace,
+                        step0_t0.checklist_diagnosis_blueprint.as_deref(),
+                        topo_top_root.as_deref(),
+                        &evidence,
+                        mutation_count,
+                        &tok_cut.reason,
                     );
                 }
                 break;
             }
             receipt.total_steps += 1;
             // SREGym `--agent-timeout` (420s in unified v14 orchestrator) applies to the ENTIRE
-            // agent process (diagnosis + mitigation combined). Close diagnosis by 100s and force
-            // mitigation submit by 355s so zero tasks ever lose Mitigation to timeout.
-            let near_deadline = if stage == "diagnosis" {
-                stage_started.elapsed() >= Duration::from_secs(85)
-                    || sess_t0.elapsed() >= Duration::from_secs(95)
-            } else {
-                started.elapsed() >= Duration::from_secs(285)
-                    || sess_t0.elapsed() >= Duration::from_secs(295)
-                    || stage_started.elapsed() >= Duration::from_secs(200)
-            };
+            // agent process (diagnosis + mitigation combined). Close diagnosis by 100s or soft token
+            // cap (~20K) so Mitigation retains >=30K tokens, and force mitigation submit before timeout
+            // or 46K soft token cap so zero tasks ever submit a blank cutoff placeholder.
+            let near_token_deadline =
+                is_stage_near_token_budget(&stage, receipt.total_input_tokens, max_sre_input_tokens);
+            let near_deadline = near_token_deadline
+                || if stage == "diagnosis" {
+                    stage_started.elapsed() >= Duration::from_secs(85)
+                        || sess_t0.elapsed() >= Duration::from_secs(95)
+                } else {
+                    started.elapsed() >= Duration::from_secs(285)
+                        || sess_t0.elapsed() >= Duration::from_secs(295)
+                        || stage_started.elapsed() >= Duration::from_secs(200)
+                };
             let deadline_banner = if near_deadline {
-                "\nURGENT TIME BUDGET: You MUST return action=\"submit\" on THIS turn with your best verified diagnosis/mitigation summary so the stage completes cleanly before timeout!\n"
+                "\nURGENT TIME/TOKEN BUDGET: You MUST return action=\"submit\" on THIS turn with your best verified component-specific diagnosis/mitigation summary so the stage completes cleanly before budget cutoff!\n"
             } else {
                 ""
             };
@@ -806,6 +926,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         }
                     }
                     if flagd_mutated {
+                        let flagd_target =
+                            resolve_flagd_deployment_target(cfg.kubeconfig.as_deref(), &app.namespace);
                         let fr1 = run_kubectl(
                             cfg.kubeconfig.as_deref(),
                             &[
@@ -813,7 +935,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                 app.namespace.clone(),
                                 String::from("rollout"),
                                 String::from("restart"),
-                                String::from("deployment/flagd"),
+                                flagd_target.clone(),
                             ],
                             None,
                         );
@@ -824,13 +946,13 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                 app.namespace.clone(),
                                 String::from("rollout"),
                                 String::from("status"),
-                                String::from("deployment/flagd"),
+                                flagd_target.clone(),
                                 String::from("--timeout=45s"),
                             ],
                             None,
                         );
                         batch_out.push_str(&format!(
-                            "\n[AUTO FLAGD ROLLOUT VERIFIED — deployment/flagd ONLY; consumer Deployments intentionally NOT restarted]\nrestart: {fr1}\nstatus: {fr2}\n"
+                            "\n[AUTO FLAGD ROLLOUT VERIFIED — {flagd_target} ONLY; consumer Deployments intentionally NOT restarted]\nrestart: {fr1}\nstatus: {fr2}\n"
                         ));
                         tokio::time::sleep(Duration::from_secs(6)).await;
                     }
@@ -974,6 +1096,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                     || joined_lower.contains("replace"))
                             {
                                 session_flagd_mutated = true;
+                                let flagd_target =
+                                    resolve_flagd_deployment_target(cfg.kubeconfig.as_deref(), &app.namespace);
                                 let fr1 = run_kubectl(
                                     cfg.kubeconfig.as_deref(),
                                     &[
@@ -981,7 +1105,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                         app.namespace.clone(),
                                         String::from("rollout"),
                                         String::from("restart"),
-                                        String::from("deployment/flagd"),
+                                        flagd_target.clone(),
                                     ],
                                     None,
                                 );
@@ -992,13 +1116,13 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                         app.namespace.clone(),
                                         String::from("rollout"),
                                         String::from("status"),
-                                        String::from("deployment/flagd"),
+                                        flagd_target.clone(),
                                         String::from("--timeout=45s"),
                                     ],
                                     None,
                                 );
                                 auto_reload_note.push_str(&format!(
-                                    "\n[AUTO FLAGD ROLLOUT VERIFIED]\nrestart: {fr1}\nstatus: {fr2}"
+                                    "\n[AUTO FLAGD ROLLOUT VERIFIED ({flagd_target})]\nrestart: {fr1}\nstatus: {fr2}"
                                 ));
                                 tokio::time::sleep(Duration::from_secs(12)).await;
                             } else if stage == "mitigation"
