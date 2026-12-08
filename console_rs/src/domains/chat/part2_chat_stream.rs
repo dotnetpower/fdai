@@ -10,6 +10,7 @@ pub(super) async fn api_chat_stream(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Some(resp) = enforce_chat_principal_quota(&headers) { return resp; }
     let Some(lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) else {
         let mut resp = secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,
@@ -383,6 +384,40 @@ pub(super) async fn api_chat_stream(
                         tool_prefix.push_str(&causal_blk);
                         tool_prefix.push_str("\n\n");
                         merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &causal_whitelist_ids);
+                    }
+                    // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
+                    if !req.mutation_blocked && !is_clean_conversational_or_meta_prompt(&req.prompt) {
+                        let preflight_seeds = select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
+                        let mut preflight_multihop = if !preflight_seeds.is_empty() {
+                            query_multihop_ontology_graph(&state_bg.db, &preflight_seeds, 3).await
+                        } else {
+                            json!({ "available": false, "edges": [], "node_count": 0, "edge_count": 0 })
+                        };
+                        let mut preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                            Some(&state_bg.workspace_root),
+                            &req,
+                            Some(ev),
+                            &tool_bundle,
+                            &preflight_multihop,
+                        );
+                        if preflight_cog.needs_deep_ontology_sweep && preflight_cog.ontology_causal.live_edge_count == 0 {
+                            let expanded = chat_ontology_cognitive_bridge::expand_preflight_ontology_seeds(ev, &preflight_seeds);
+                            if !expanded.is_empty() {
+                                preflight_multihop = query_multihop_ontology_graph(&state_bg.db, &expanded, 3).await;
+                                preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                                    Some(&state_bg.workspace_root),
+                                    &req,
+                                    Some(ev),
+                                    &tool_bundle,
+                                    &preflight_multihop,
+                                );
+                            }
+                        }
+                        if preflight_cog.ontology_causal.live_edge_count > 0 || preflight_cog.needs_deep_ontology_sweep {
+                            tool_prefix.push_str(&preflight_cog.prompt_block);
+                            tool_prefix.push_str("\n\n");
+                            merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &preflight_cog.whitelist_ids);
+                        }
                     }
                     if !tool_prefix.is_empty() {
                         ctx_str = format!("{tool_prefix}{ctx_str}");
@@ -778,11 +813,8 @@ pub(super) async fn api_chat_stream(
         }
         // Safe Versioned Memory: non-overwriting automatic learning capture on deep verified network/inference turns
         let mut memory_merged = false;
-        let default_v_status = if db_evidence.is_some() {
-            "v_claim_passed"
-        } else {
-            "unverified"
-        };
+        // Fail-closed: never assume V-CLAIM passed unless upstream or local secondary guard explicitly verified it.
+        let default_v_status = "unverified";
         let default_epistemic = if db_evidence.is_some() {
             "observed_fact"
         } else {
@@ -800,7 +832,10 @@ pub(super) async fn api_chat_stream(
             .and_then(|v| v.get("epistemic_mode"))
             .and_then(Value::as_str)
             .unwrap_or(default_epistemic);
-        if matches!(final_v_status, "v_claim_passed" | "v_claim_retried_passed") {
+        if matches!(
+            final_v_status,
+            "v_claim_passed" | "v_claim_retried_passed" | "v_claim_soft_annotated"
+        ) {
             if let Some(ref net) = tool_bundle.network_report {
                 let learning = format!(
                     "VNet {}건(CIDR 겹침 {}쌍) · NSG SSH/RDP 인터넷 개방 {}건 · PE 실패 {}/연결끊김 {}/타구독 {}",
@@ -940,6 +975,7 @@ pub(super) async fn api_chat_messages(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Some(resp) = enforce_chat_principal_quota(&headers) { return resp; }
     let Some(_lease) = StreamLeaseGuard::try_acquire(MAX_CONCURRENT_CHAT_STREAMS) else {
         let mut resp = secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,
@@ -1205,6 +1241,40 @@ pub(super) async fn api_chat_messages(
                     tool_prefix.push_str("\n\n");
                     merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &causal_whitelist_ids);
                 }
+                // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
+                if !req.mutation_blocked && !is_clean_conversational_or_meta_prompt(&req.prompt) {
+                    let preflight_seeds = select_topology_seed_ids(&req.prompt, "", Some(ev), &tool_bundle);
+                    let mut preflight_multihop = if !preflight_seeds.is_empty() {
+                        query_multihop_ontology_graph(&state.db, &preflight_seeds, 3).await
+                    } else {
+                        json!({ "available": false, "edges": [], "node_count": 0, "edge_count": 0 })
+                    };
+                    let mut preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                        Some(&state.workspace_root),
+                        &req,
+                        Some(ev),
+                        &tool_bundle,
+                        &preflight_multihop,
+                    );
+                    if preflight_cog.needs_deep_ontology_sweep && preflight_cog.ontology_causal.live_edge_count == 0 {
+                        let expanded = chat_ontology_cognitive_bridge::expand_preflight_ontology_seeds(ev, &preflight_seeds);
+                        if !expanded.is_empty() {
+                            preflight_multihop = query_multihop_ontology_graph(&state.db, &expanded, 3).await;
+                            preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
+                                Some(&state.workspace_root),
+                                &req,
+                                Some(ev),
+                                &tool_bundle,
+                                &preflight_multihop,
+                            );
+                        }
+                    }
+                    if preflight_cog.ontology_causal.live_edge_count > 0 || preflight_cog.needs_deep_ontology_sweep {
+                        tool_prefix.push_str(&preflight_cog.prompt_block);
+                        tool_prefix.push_str("\n\n");
+                        merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &preflight_cog.whitelist_ids);
+                    }
+                }
                 if !tool_prefix.is_empty() {
                     ctx_str = format!("{tool_prefix}{ctx_str}");
                 }
@@ -1422,11 +1492,8 @@ pub(super) async fn api_chat_messages(
         sk_snap_opt.as_ref().map(|s| s.revision),
         sk_snap_opt.as_ref().map_or(0, |s| s.source_file_count),
     );
-    let default_v_status = if db_evidence.is_some() {
-        "v_claim_passed"
-    } else {
-        "unverified"
-    };
+    // OPT-01: Symmetric fail-closed default for non-streaming /messages path.
+    let default_v_status = "unverified";
     let default_epistemic = if db_evidence.is_some() {
         "observed_fact"
     } else {

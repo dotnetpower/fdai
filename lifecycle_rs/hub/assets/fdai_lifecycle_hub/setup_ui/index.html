@@ -58,7 +58,7 @@
           <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">AKS</dd></div>
           <div><dt data-i18n="railSubscription">Subscription</dt><dd id="rail-subscription-val">Not connected</dd></div>
           <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val">westus3</dd></div>
-          <div><dt data-i18n="railEdition">Edition / Stencil</dt><dd id="rail-edition-val">lite-observe-alert</dd></div>
+          <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val">lite-observe-alert</dd></div>
           <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
         </dl>
         </div>
@@ -144,8 +144,16 @@
         <div class="workspace">
           <div id="config-form-wrap" class="configuration">
             <section id="account-section" aria-labelledby="account-heading">
-              <div class="step-heading"><span class="step-number" aria-hidden="true">1</span><h2 id="account-heading" data-i18n="account">Connect Azure</h2></div>
-              <p class="compact-help" data-i18n="loginHelp">Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.</p>
+              <div class="step-heading">
+                <span class="step-number" aria-hidden="true">1</span>
+                <h2 id="account-heading" data-i18n="account">Connect Azure</h2>
+                <span id="account-connected-badge" class="account-connected-badge" hidden data-i18n="accountConnectedBadge">Connected</span>
+              </div>
+              <div id="account-connected-banner" class="account-connected-banner" hidden>
+                <span class="account-connected-dot" aria-hidden="true"></span>
+                <span id="account-connected-detail" class="account-connected-detail"></span>
+              </div>
+              <p id="account-help" class="compact-help" data-i18n="loginHelp">Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.</p>
               <div class="connect-grid">
                 <div class="button-row connect-actions">
                   <button id="login" type="button" disabled data-i18n="login">Sign in to Azure</button>
@@ -208,7 +216,7 @@
                   </div>
                 </div>
                 <div class="field">
-                  <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition / Stencil profile</label>
+                  <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition</label>
                   <select id="edition-select" name="edition">
                     <option value="lite-observe-alert" data-i18n="editionLite">Lite — Observe &amp; Alert (Free, watermark-free)</option>
                     <option value="standard-sre" data-i18n="editionStandard">Standard SRE (Signed entitlement or Trial watermark)</option>
@@ -219,7 +227,7 @@
                     <option value="role-finops-cost" data-i18n="editionRoleFinops">Role: FinOps &amp; Cost</option>
                   </select>
                   <p id="edition-entitlement-note" class="hint" data-i18n="editionLiteHint">Lite runs freely without a trial or watermark when all enabled panels stay inside the Lite allowlist.</p>
-                  <div class="stencil-upload-row">
+                  <div class="stencil-upload-row" hidden>
                     <label for="stencil-profile-file" class="muted" data-i18n="stencilFileLabel">Optional Stencil profile JSON (&lt;= 256 KiB):</label>
                     <input id="stencil-profile-file" type="file" accept="application/json,.json">
                     <span id="stencil-file-status" class="muted"></span>

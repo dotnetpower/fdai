@@ -43,7 +43,7 @@ async fn get_json_val(app: &Router, uri: &str) -> Option<(StatusCode, HeaderMap,
 }
 
 #[test]
-fn labs_panel_ids_match_exact_six_panels() {
+fn labs_panel_ids_match_exact_eight_panels() {
     assert_eq!(
         panel_ids(),
         &[
@@ -54,8 +54,11 @@ fn labs_panel_ids_match_exact_six_panels() {
             "conversation-assurance",
             "context-selection-comparisons",
             "agent-gateway",
+            "threat-map",
         ]
     );
+    assert!(TEMPLATE.contains("data-panel-id=\"threat-map\""));
+    assert!(TEMPLATE.contains("id=\"opsThreatMapWebglCanvas\""));
 }
 
 #[test]

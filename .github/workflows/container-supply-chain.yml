@@ -6,31 +6,21 @@ on:
     paths:
       - ".dockerignore"
       - ".trivyignore.yaml"
-      - "services/**"
-      - "packages/service-contracts/**"
-      - "packages/github-app-auth/**"
-      - "packages/runtime-diagnostics/**"
-      - "service-contracts/**"
-      - "pyproject.toml"
-      - "uv.lock"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
       - "LICENSE"
-      - "evaluation-sdk/**"
-      - "benchmarks/sregym/pyproject.toml"
-      - "benchmarks/cybergym/pyproject.toml"
-      - "extensions/code-assurance/pyproject.toml"
-      - "extensions/cost-governance/**"
-      - "src/**"
+      - "deploy_rs/**"
+      - "crates/**"
+      - "services_rs/**"
+      - "extensions_rs/cost-governance/**"
+      - "tools_rs/fdai-deployment-cli/**"
       - "rule-catalog/**"
       - "provider-schema-catalog/**"
       - "policies/**"
       - "config/**"
-      - "_archive/python/scripts/deployment/service/select_changed_images.py"
-      - "_archive/python/scripts/deployment/service/apply_image_build_override.py"
-      - "_archive/python/scripts/deployment/local/materialize-authoritative-catalogs.py"
+      - "migrations/**"
       - "docs/internals/sregym-absorption-ledger.json"
-      - "tests/scenarios/**"
-      - "alembic/**"
-      - "alembic.ini"
       - ".github/workflows/container-supply-chain.yml"
       - "!services/core-control-plane/src/**/*.py"
       - "!services/core-control-plane/src/**/*.pyi"
@@ -158,8 +148,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
         github.ref == 'refs/heads/main' && !inputs.canary)
     runs-on: >-
-      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-control"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 10
+      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -206,15 +196,29 @@ jobs:
           ref: ${{ env.TARGET_COMMIT_SHA }}
           fetch-depth: 0
 
+      - name: Ensure Rust toolchain is available
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
+
       - name: Select PR packaging checks or explicit candidate images
         id: select
         env:
           BASE_COMMIT_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
           SELECTED_IMAGES: ${{ inputs.images }}
+          CARGO_BUILD_JOBS: "2"
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C debuginfo=0"
         run: |
           set -euo pipefail
-          selector=(python3 _archive/python/scripts/deployment/service/select_changed_images.py)
+          selector=(cargo run --locked -q -p fdai-deployment-cli -- select-changed-images)
           raw_output="$(
             if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
               "${selector[@]}" --images "$SELECTED_IMAGES"
@@ -270,8 +274,23 @@ jobs:
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
 
+      - name: Ensure Rust toolchain is available
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
+
       - name: Apply tracked service image build override
-        run: python3 _archive/python/scripts/deployment/service/apply_image_build_override.py
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C debuginfo=0"
+        run: cargo run --locked -q -p fdai-deployment-cli -- apply-image-build-override
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0, Node 24
@@ -302,7 +321,8 @@ jobs:
           canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
           rendered = canonical.decode("utf-8")
           Path("resolved-models.json").write_text(rendered, encoding="utf-8")
-          Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
+          if Path("services/assets").is_dir():
+              Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
           PY
 
       - name: Build image for verification
@@ -377,8 +397,23 @@ jobs:
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
 
+      - name: Ensure Rust toolchain is available
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
+
       - name: Apply tracked service image build override
-        run: python3 _archive/python/scripts/deployment/service/apply_image_build_override.py
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C debuginfo=0"
+        run: cargo run --locked -q -p fdai-deployment-cli -- apply-image-build-override
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0, Node 24
@@ -415,7 +450,8 @@ jobs:
           digest = hashlib.sha256(canonical).hexdigest()
           rendered = canonical.decode("utf-8")
           Path("resolved-models.json").write_text(rendered, encoding="utf-8")
-          Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
+          if Path("services/assets").is_dir():
+              Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
           predicate = {
               "schema_version": "1.0.0",
               "resolved_models": {"canonical_json_sha256": digest},
@@ -637,7 +673,7 @@ jobs:
           persist-credentials: false
       - name: Validate explicit canary inputs
         id: plan
-        run: python3 _archive/python/scripts/quality/ci/ci_pool_canary.py plan
+        run: cargo run --locked -q -p fdai-deployment-cli -- ci-pool-canary plan
 
   canary-control:
     name: pool canary / control / ${{ matrix.slot }}
@@ -659,11 +695,11 @@ jobs:
       - name: Verify canary isolation and Docker runtime
         env:
           CANARY_SLOT: ${{ matrix.slot }}
-        run: python3 _archive/python/scripts/quality/ci/ci_pool_canary.py check
+        run: cargo run --locked -q -p fdai-deployment-cli -- ci-pool-canary check
       - name: Hold pool canary capacity
         env:
           CANARY_SLOT: ${{ matrix.slot }}
-        run: python3 _archive/python/scripts/quality/ci/ci_pool_canary.py hold
+        run: cargo run --locked -q -p fdai-deployment-cli -- ci-pool-canary hold
       - name: Upload canary observation
         if: always() && steps.protected-source.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -727,7 +763,7 @@ jobs:
         if: always() && steps.protected-source.outcome == 'success'
         env:
           CANARY_GITHUB_TOKEN: ${{ github.token }}
-        run: python3 _archive/python/scripts/quality/ci/ci_pool_canary.py collect
+        run: cargo run --locked -q -p fdai-deployment-cli -- ci-pool-canary collect
       - name: Upload redacted canary receipt
         if: always() && steps.protected-source.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

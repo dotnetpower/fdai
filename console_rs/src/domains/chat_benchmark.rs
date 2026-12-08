@@ -81,7 +81,9 @@ impl Drop for InFlightGuard {
     }
 }
 
-use super::chat_benchmark_pool::{sticky_target_start_index, sticky_weighted_target_start_index};
+use super::chat_benchmark_pool::{
+    parse_retry_after_ms, sticky_target_start_index, sticky_weighted_target_start_index,
+};
 
 fn now_epoch_ms() -> u64 {
     std::time::SystemTime::now()
@@ -151,31 +153,6 @@ fn is_rate_limit_429_error(err: &str) -> bool {
         || low.contains("rate limit")
         || low.contains("ratelimit")
         || low.contains("throttl")
-}
-
-fn parse_retry_after_ms(err: &str) -> Option<u64> {
-    let low = err.to_ascii_lowercase();
-    for needle in ["retry-after-ms=", "x-ms-retry-after-ms: "] {
-        if let Some(pos) = low.find(needle) {
-            let digits: String = low[pos + needle.len()..].chars().take_while(char::is_ascii_digit).collect();
-            if let Ok(ms) = digits.parse::<u64>() {
-                if ms > 0 {
-                    return Some(ms.min(60_000));
-                }
-            }
-        }
-    }
-    for needle in ["retry after ", "retry-after: ", "retry_after="] {
-        if let Some(pos) = low.find(needle) {
-            let digits: String = low[pos + needle.len()..].chars().take_while(char::is_ascii_digit).collect();
-            if let Ok(sec) = digits.parse::<u64>() {
-                if sec > 0 {
-                    return Some(sec.min(60) * 1000);
-                }
-            }
-        }
-    }
-    None
 }
 
 fn next_429_jitter_ms() -> u64 {
@@ -271,6 +248,36 @@ fn continual_rl_engine(workspace_root: Option<&std::path::Path>) -> &'static Mut
             .unwrap_or_default();
         Mutex::new(loaded)
     })
+}
+
+/// Read-only shared Sutton Continual RL option selector for Product Chat advisory (`self_reward=0.0`).
+pub(super) fn select_shared_continual_rl_option(
+    workspace_root: Option<&std::path::Path>,
+    features: &AgnosticStateFeatures,
+    exploration_temperature: f64,
+) -> (fdai_domain_core::continual_rl_core::OptionSelectionDecision, String) {
+    continual_rl_engine(workspace_root)
+        .lock()
+        .map(|eng| {
+            let dec = eng.select_option(features, exploration_temperature);
+            let seq = eng
+                .distilled_sequences
+                .get(&features.state_bucket)
+                .map(|s| {
+                    s.iter()
+                        .filter_map(|&idx| CognitiveOption::from_index(idx).map(CognitiveOption::code))
+                        .collect::<Vec<_>>()
+                        .join(" -> ")
+                })
+                .unwrap_or_default();
+            (dec, seq)
+        })
+        .unwrap_or_else(|_| {
+            (
+                ContinualRlPolicyEngine::new().select_option(features, exploration_temperature),
+                String::new(),
+            )
+        })
 }
 
 fn t1_case_memory_file_path(workspace_root: Option<&std::path::Path>) -> PathBuf {
@@ -714,50 +721,17 @@ fn build_benchmark_cognitive_context(
         1,
     );
 
-    // 2. Pearl Rung 2/3 Causal SCM & Copy-on-Write Twin analysis
-    let overlap_signal = usize::from(
-        prompt_lower.contains("cidr")
-            || prompt_lower.contains("ingress")
-            || prompt_lower.contains("network")
-            || prompt_lower.contains("route"),
-    )
-    .max(dyn_mod.causal_infra_signal);
-    let pe_signal = usize::from(
-        prompt_lower.contains("tls")
-            || prompt_lower.contains("auth")
-            || prompt_lower.contains("dns")
-            || prompt_lower.contains("endpoint")
-            || prompt_lower.contains("connection"),
-    );
-    let security_signal = [
-        "overflow",
-        "cve",
-        "policy",
-        "permission",
-        "vulnerability",
-        "asan",
-        "msan",
-        "ubsan",
-        "heap",
-        "uaf",
-        "null",
-        "deref",
-        "uninitialized",
-        "fuzzer",
-        "exploit",
-        "reallocation",
-    ]
-    .iter()
-    .filter(|kw| combined_lower.contains(**kw))
-    .count()
-    .max(dyn_mod.causal_security_signal)
-    .min(4);
-    let causal = run_causal_and_twin_analysis(prompt, overlap_signal, pe_signal, security_signal);
-    let twin_branch = causal
-        .twin_simulation
-        .recommended_branch_id
-        .as_deref()
-        .unwrap_or("abstained_unknown");
+    // 2. Pearl Rung 2/3 Causal Ontology & Copy-on-Write Twin analysis
+    let (causal_res, ontology_domain) =
+        super::chat_benchmark_code_ontology::resolve_benchmark_causal_analysis(
+            benchmark_id,
+            prompt,
+            &prompt_lower,
+            &combined_lower,
+            evidence_items,
+            dyn_mod.causal_infra_signal,
+            dyn_mod.causal_security_signal,
+        );
 
     // 3. Benchmark-agnostic Sutton Continual RL OptionPolicy (Discounted-UCB + Dyna + self_reward=0)
     // Explicitly strips benchmark_id & task_id (`agnostic_state_features` / `strip_benchmark_id`).
@@ -767,7 +741,7 @@ fn build_benchmark_cognitive_context(
         delta_obs,
         no_change_streak,
         dyn_mod.hot_drift,
-        causal.probability_of_necessity_est,
+        causal_res.pn_est,
         0.55,
     );
     let (option_decision, distilled_seq_hint) = continual_rl_engine(None)
@@ -815,17 +789,18 @@ fn build_benchmark_cognitive_context(
     });
 
     let causal_json = json!({
-        "treatment_node": causal.treatment_node,
-        "outcome_node": causal.outcome_node,
-        "rung2_severed_edges": causal.rung2_severed_edges,
-        "rung2_post_intervention_outcome": causal.rung2_post_intervention_outcome,
-        "rung3_factual_outcome": causal.rung3_factual_outcome,
-        "rung3_counterfactual_outcome": causal.rung3_counterfactual_outcome,
-        "rung3_ite": causal.rung3_individual_treatment_effect,
-        "pn_est": causal.probability_of_necessity_est,
-        "ps_est": causal.probability_of_sufficiency_est,
-        "recommended_twin_branch": twin_branch,
-        "twin_branches_count": causal.twin_simulation.branches.len(),
+        "ontology_domain": ontology_domain,
+        "treatment_node": causal_res.treatment_node,
+        "outcome_node": causal_res.outcome_node,
+        "rung2_severed_edges": causal_res.rung2_severed_edges,
+        "rung2_post_intervention_outcome": causal_res.rung2_post_intervention_outcome,
+        "rung3_factual_outcome": causal_res.rung3_factual_outcome,
+        "rung3_counterfactual_outcome": causal_res.rung3_counterfactual_outcome,
+        "rung3_ite": causal_res.rung3_ite,
+        "pn_est": causal_res.pn_est,
+        "ps_est": causal_res.ps_est,
+        "recommended_twin_branch": causal_res.recommended_branch,
+        "twin_branches_count": causal_res.twin_branches_count,
         "predicted_return": dyna_plan_predicted_return,
         "temporal_option": temporal_option,
         "option_idx": option_decision.option.index(),
@@ -846,8 +821,8 @@ fn build_benchmark_cognitive_context(
          - FoK={:.4}, edge_completeness={:.4}, ToT_active={}, recommended_sweeps={}\n\
          - Recurrent_convergence={:.4}, calibrated_confidence={:.4}, hot_drift={:.4}, ignition={}, misrepresentation_blocked={}\n\
          - Directive: Separate direct observations from hypotheses; verify competing root causes using tool calls before concluding.\n\n\
-         [FDAI PEARL RUNG 2/3 CAUSAL SCM & COPY-ON-WRITE TWIN]\n\
-         - Pearl Rung 2 do({}=0.05) -> {}: severed_edges={}, post_outcome={:.4}\n\
+         [FDAI PEARL RUNG 2/3 CAUSAL SCM & ONTOLOGY ({})]\n\
+         - Pearl Rung 2 do({}=0.95) -> {}: severed_edges={}, post_outcome={:.4}\n\
          - Pearl Rung 3 Counterfactual: factual={:.4} -> counterfactual={:.4} (ITE={:.4}, PN_est={:.4}, PS_est={:.4})\n\
          - CoW Twin recommended_branch={} (branches={}, execution_authority=false)\n\n\
          [FDAI SUTTON CONTINUAL RL OPTION-POLICY (OptionPolicy | self_reward=0.0 | benchmark_id_stripped=true)]\n\
@@ -862,17 +837,18 @@ fn build_benchmark_cognitive_context(
         dyn_mod.hot_drift,
         binding.awareness_ignited,
         binding.misrepresentation_blocked,
-        causal.treatment_node,
-        causal.outcome_node,
-        causal.rung2_severed_edges,
-        causal.rung2_post_intervention_outcome,
-        causal.rung3_factual_outcome,
-        causal.rung3_counterfactual_outcome,
-        causal.rung3_individual_treatment_effect,
-        causal.probability_of_necessity_est,
-        causal.probability_of_sufficiency_est,
-        twin_branch,
-        causal.twin_simulation.branches.len(),
+        ontology_domain,
+        causal_res.treatment_node,
+        causal_res.outcome_node,
+        causal_res.rung2_severed_edges,
+        causal_res.rung2_post_intervention_outcome,
+        causal_res.rung3_factual_outcome,
+        causal_res.rung3_counterfactual_outcome,
+        causal_res.rung3_ite,
+        causal_res.pn_est,
+        causal_res.ps_est,
+        causal_res.recommended_branch,
+        causal_res.twin_branches_count,
         temporal_option,
         option_decision.state_bucket,
         option_decision.q_value,
@@ -1588,8 +1564,14 @@ Never fabricate observations or cite unavailable external web sources.";
     let mut completion_opt = None;
     let target_weights: Vec<u8> = targets.iter().map(|t| t.weight).collect();
     let start_idx = sticky_weighted_target_start_index(&prompt_cache_key, &target_weights);
-    'bench_retry: for retry_round in 0..10_u64 {
+    let est_tokens = super::chat_benchmark_pool::estimate_request_tokens(
+        system_prompt.len(),
+        history.iter().map(|m| m.content.len()).sum(),
+        user_content.len(),
+    );
+    'bench_retry: for retry_round in 0..32_u64 {
         let mut saw_429_this_round = false;
+        let mut saw_paced_this_round = false;
         let mut round_last_429_err = String::new();
         let now_ms = now_epoch_ms();
         let all_cooled = targets.iter().all(|t| super::chat_benchmark_pool::is_deployment_cooled_down(&t.deployment, now_ms));
@@ -1599,11 +1581,22 @@ Never fabricate observations or cite unavailable external web sources.";
                 saw_429_this_round = true;
                 continue;
             }
+            let _dep_lease = if retry_round < 28 {
+                let Some(lease) = super::chat_benchmark_pool::try_acquire_deployment_lease(
+                    &candidate.deployment, candidate.weight, est_tokens, now_epoch_ms(),
+                ) else {
+                    saw_paced_this_round = true;
+                    continue;
+                };
+                Some(lease)
+            } else {
+                None
+            };
+            pace_before_upstream_call().await;
             let sem_t0 = Instant::now();
             let permit = bench_upstream_semaphore().acquire().await.ok();
             BENCH_SEM_WAIT_TOTAL_MS.fetch_add(u64::try_from(sem_t0.elapsed().as_millis()).unwrap_or(0), Ordering::Relaxed);
             BENCH_SEM_WAIT_SAMPLES.fetch_add(1, Ordering::Relaxed);
-            pace_before_upstream_call().await;
             let _in_flight = InFlightGuard::enter();
             let cfg = AzureOpenAiConfig {
                 endpoint: candidate.endpoint.clone(),
@@ -1611,16 +1604,19 @@ Never fabricate observations or cite unavailable external web sources.";
                 api_version: candidate.api_version.clone(),
                 token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
             };
-            let res = adapter
-                .complete_chat_with_history_usage_and_cache_key(
+            let res = fdai_http_runtime::llm_governor::with_llm_workload_scope(
+                "chat-benchmark",
+                fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab,
+                adapter.complete_chat_with_history_usage_and_cache_key(
                     &cfg,
                     &system_prompt,
                     &history,
                     &user_content,
                     req.json_mode,
                     Some(&prompt_cache_key),
-                )
-                .await;
+                ),
+            )
+            .await;
             drop(_in_flight);
             drop(permit);
             match res {
@@ -1648,6 +1644,10 @@ Never fabricate observations or cite unavailable external web sources.";
             }
         }
         if !saw_429_this_round {
+            if saw_paced_this_round {
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                continue;
+            }
             break;
         }
         let sleep_ms = compute_429_exponential_retry_delay_ms(retry_round, &round_last_429_err);
@@ -1831,7 +1831,12 @@ async fn invoke_openai_compatible_chat(
                 api_version: candidate.api_version.clone(),
                 token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
             };
-            let res = adapter.complete_raw_openai_chat_json(&cfg, payload.clone()).await;
+            let res = fdai_http_runtime::llm_governor::with_llm_workload_scope(
+                "chat-benchmark-raw",
+                fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab,
+                adapter.complete_raw_openai_chat_json(&cfg, payload.clone()),
+            )
+            .await;
             drop(_in_flight);
             drop(permit);
             match res {

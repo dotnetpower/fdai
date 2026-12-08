@@ -971,6 +971,23 @@ impl NegativeConformanceLedger {
         self.entries.contains_key(&fp)
     }
 
+    /// Exports bounded negative-conformance entries for durable checkpoint serialization.
+    #[must_use]
+    pub fn export_entries(&self) -> Vec<HotNegativeConformanceEntryContract> {
+        self.entries.values().cloned().collect()
+    }
+
+    /// Restores negative-conformance entries from a durable checkpoint, enforcing the ring ceiling.
+    pub fn restore_entries(&mut self, entries: Vec<HotNegativeConformanceEntryContract>) {
+        self.entries.clear();
+        for entry in entries.into_iter().take(MAX_NEGATIVE_CONFORMANCE_ENTRIES) {
+            if !entry.pattern_fingerprint.trim().is_empty() {
+                self.entries
+                    .insert(entry.pattern_fingerprint.clone(), entry);
+            }
+        }
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()

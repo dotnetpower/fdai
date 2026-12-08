@@ -978,7 +978,10 @@ fn operations_actions_require_confirmation_before_writes() {
     assert!(!TEMPLATE.contains("저장소 보안 스캔 요청이 큐에 등록되었습니다."));
     assert!(!TEMPLATE.contains("BG_TASKS.unshift("));
     assert!(!TEMPLATE.contains("fdaiChatInput"));
-    assert!(TEMPLATE.contains("highlighter.paint(code, source, hint)"));
+    assert!(
+        TEMPLATE.contains("cb.highlightElement(node, hint")
+            && TEMPLATE.contains("cb.paint(code, source, hint")
+    );
     assert!(TEMPLATE.contains("createOpsCodeBlock(cur.before"));
 }
 
@@ -1484,4 +1487,93 @@ fn chat_focus_redteam_hardening_invariants() {
     assert!(redacted.contains("[REDACTED_SECRET]"));
     let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE...";
     assert_eq!(redact_ledger_snippet(pem, 200), "[REDACTED_PRIVATE_KEY_BLOCK]");
+}
+
+#[tokio::test]
+async fn operations_threat_map_api_enforces_zero_fabrication_and_merges_upstream_alerts()
+-> Result<(), String> {
+    // 1. Offline DB + offline upstream -> fail-closed not-measured with Cache-Control: no-store
+    let mut off_state = offline_state();
+    off_state.db = crate::db::DbHandle::from_dsn_opt(None, false);
+    let app_off = build_router(off_state);
+    let req_off = Request::builder()
+        .uri("/api/v4/operations/threat-map")
+        .body(Body::empty())
+        .map_err(|e| e.to_string())?;
+    let resp_off = send_oneshot(app_off, req_off).await;
+    assert_eq!(resp_off.status(), StatusCode::OK);
+    assert_eq!(
+        resp_off
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let body_off = read_json(resp_off).await?;
+    assert_eq!(body_off["measurement_status"], "not-measured");
+    assert_eq!(body_off["zero_fabrication"], true);
+
+    // 2. Mock upstream returning 1 real trajectory alert (with source_ip+coords) + 1 exposure alert (without IP)
+    let mock_router = Router::new().route(
+        "/api/v1/operator/security/subscription-shield/inbox-alerts",
+        get(|| async {
+            Json(json!({
+                "alerts": [
+                    {
+                        "alert_id": "SH-1001",
+                        "title": "SQL Injection on Edge WAF",
+                        "severity": "critical",
+                        "region": "koreacentral",
+                        "subscription_id": "sub-prod-kr",
+                        "resource_name": "prod-gw-kr",
+                        "source_ip": "198.51.100.42",
+                        "origin_code": "DE",
+                        "origin_country": "Germany",
+                        "origin_lon": 10.4,
+                        "origin_lat": 51.1
+                    },
+                    {
+                        "alert_id": "SH-1002",
+                        "title": "Key Vault Public Access Exposure",
+                        "severity": "high",
+                        "region": "westus3",
+                        "subscription_id": "sub-prod-us",
+                        "resource_name": "kv-prod-wus3"
+                    }
+                ]
+            }))
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_router).await;
+    });
+
+    let mut live_state = state_for_url(format!("http://{addr}"));
+    live_state.db = crate::db::DbHandle::from_dsn_opt(None, false);
+    let app_live = build_router(live_state);
+    let req_live = Request::builder()
+        .uri("/api/v4/operations/threat-map")
+        .body(Body::empty())
+        .map_err(|e| e.to_string())?;
+    let resp_live = send_oneshot(app_live, req_live).await;
+    assert_eq!(resp_live.status(), StatusCode::OK);
+    let body_live = read_json(resp_live).await?;
+    assert_eq!(body_live["measurement_status"], "measured");
+    assert_eq!(body_live["data"]["summary"]["live_trajectories"], 1);
+    assert_eq!(body_live["data"]["summary"]["exposure_surface"], 1);
+    let evs = body_live["data"]["events"]
+        .as_array()
+        .ok_or("missing events array")?;
+    assert_eq!(evs.len(), 2);
+    assert_eq!(evs[0]["telemetry_kind"], "live_trajectory");
+    assert_eq!(evs[0]["hub_code"], "KRC");
+    assert_eq!(evs[0]["origin_ip"], "198.51.100.42");
+    assert_eq!(evs[1]["telemetry_kind"], "exposure_surface");
+    assert_eq!(evs[1]["hub_code"], "WUS3");
+    assert!(evs[1]["origin_ip"].is_null(), "exposure alert must never fabricate an attacker IP");
+    Ok(())
 }

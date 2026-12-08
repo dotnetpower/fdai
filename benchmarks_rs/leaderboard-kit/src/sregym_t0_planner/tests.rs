@@ -330,6 +330,30 @@ fn s_tier_1_to_5_guards_and_hard_tail_auditors_work() {
     )
     .is_none());
 
+    // Data-Preservation Guard: blocks DB pod restart/delete/TRUNCATE on in-place schema/overflow faults
+    // while allowing legitimate DB restarts when no schema/data-preservation fault is present
+    let overflow_ev = "ERROR: integer out of range on primary key sequence; preserved review rows";
+    assert!(should_block_stateful_db_destructive_restart(
+        &[String::from("rollout"), String::from("restart"), String::from("deployment/postgres")],
+        overflow_ev,
+    )
+    .is_some());
+    assert!(should_block_stateful_db_destructive_restart(
+        &[String::from("exec"), String::from("postgres-0"), String::from("--"), String::from("psql"), String::from("-c"), String::from("TRUNCATE TABLE reviews;")],
+        overflow_ev,
+    )
+    .is_some());
+    assert!(should_block_stateful_db_destructive_restart(
+        &[String::from("exec"), String::from("postgres-0"), String::from("--"), String::from("psql"), String::from("-c"), String::from("ALTER TABLE reviews ALTER COLUMN id TYPE BIGINT;")],
+        overflow_ev,
+    )
+    .is_none());
+    assert!(should_block_stateful_db_destructive_restart(
+        &[String::from("rollout"), String::from("restart"), String::from("deployment/postgres")],
+        "ConfigMap postgres-conf updated with new max_connections",
+    )
+    .is_none());
+
     // S-Tier 2: SLO loadgenerator + active E2E app health probes are read-only
     let pods = json!({
         "items": [{ "metadata": { "name": "frontend-abc" }, "status": { "phase": "Running" } }]

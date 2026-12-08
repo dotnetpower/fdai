@@ -14,11 +14,29 @@ use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub use crate::unknown_vuln_discovery::{
-    correlate_multilayer_weak_signals, detect_silent_disappearance, evaluate_first_seen_novelty,
-    evaluate_security_invariants, simulate_counterfactual_compromise, ActivityFiveTuple,
+    correlate_multilayer_weak_signals, detect_silent_disappearance,
+    evaluate_agentic_killchain_invariants, evaluate_cost_and_stealth_invariants,
+    evaluate_declarative_pattern_ast, evaluate_first_seen_novelty, evaluate_security_invariants,
+    is_off_hours_local, killchain_stage_for_signal, simulate_counterfactual_compromise,
+    ActivityFiveTuple, DeclarativePatternMatch,
     CounterfactualBlastResult, InvariantViolationRecord, NoveltyEvaluation, SecurityInvariantDsl,
     SensorHeartbeatObservation, SilentDisappearanceFinding, WeakSignalChainVerdict,
     WeakSignalEvent,
+};
+pub use temporal_and_alerting::{alert_state_delta_gate, AlertStateDeltaDecision};
+pub mod global_geo_catalog;
+pub use global_geo_catalog::{resolve_csp_or_country_geo, GlobalGeoLocation};
+pub mod entra_signin_detector;
+pub use entra_signin_detector::{
+    classify_entra_error_code, evaluate_entra_signin_csv, evaluate_entra_signin_records,
+    extract_risk_event_types_from_value, haversine_km, parse_entra_signin_csv,
+    parse_entra_signin_record_from_json, parse_risk_event_tokens_str, EntraSignInDetectionReport,
+    EntraSignInDetectionSummary, EntraSignInErrorClass, EntraSignInRecord,
+};
+pub mod offline_geoip;
+pub use offline_geoip::{
+    parse_offline_geoip_csv, resolve_ip_offline, resolve_ip_offline_with_overrides,
+    GeoPrefixOverride, IpNetworkClass, OfflineGeoResolution,
 };
 
 pub const ROUTE_ATTACK_PATH_ALERT: &str = "subscription_security_attack_path_alert";
@@ -143,7 +161,7 @@ pub(super) fn default_action_for_signature(signature_id: &str, target_kind: Opti
         "AP-08" => "remediate.enable-diagnostic-settings",
         "AP-09" => "remediate.set-retention-policy",
         "AP-10" => "remediate.kubernetes-network-policy",
-        "AP-12" | "AP-13" | "AP-14" => "tool.file-security-followup",
+        "AP-12" | "AP-13" | "AP-14" | "AP-15" => "tool.file-security-followup",
         _ => "tool.file-security-followup",
     }
 }

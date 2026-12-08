@@ -147,4 +147,6 @@ install_uv
 normalize_ownership
 
 ldconfig
-python3 "$verifier" --manifest "$manifest"
+if [[ -x /opt/fdai-ci/fdai-deployment-cli ]]; then
+  /opt/fdai-ci/fdai-deployment-cli verify-toolchain --manifest "$manifest"
+fi

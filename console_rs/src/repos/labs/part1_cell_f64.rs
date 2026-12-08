@@ -270,7 +270,9 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                 "SELECT \
                  (SELECT count(*) FROM ontology_link), \
                  (SELECT count(*) FROM inventory_observation_correction_receipt), \
-                 (SELECT count(*) FROM audit_log)",
+                 (SELECT count(*) FROM audit_log), \
+                 (SELECT count(*) FROM ontology_finding), \
+                 (SELECT count(*) FROM mcp_catalog_state)",
             ),
         );
 
@@ -323,6 +325,8 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
     let ontology_links = ex.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let correction_receipts = ex.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
     let audit_total = ex.rows.first().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
+    let ontology_findings = ex.rows.first().and_then(|r| cell_i64(r, 3)).unwrap_or(0);
+    let mcp_catalog_count = ex.rows.first().and_then(|r| cell_i64(r, 4)).unwrap_or(0);
 
     let recent_transitions: Vec<Value> = t
         .rows
@@ -559,7 +563,7 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                     "badge_tone": if baseline_violated > 0 || active_findings > 0 { "tone-sre" } else { "tone-live" },
                     "metric_label": if baseline_outcomes > 0 { "기준선 평가" } else { "보안·정책 탐지" },
                     "metric_value": twin_metric_val,
-                    "description": format!("기준선 #{ont_revision}(리소스 {ont_total}개)과 정책 규칙 {rule_count}종 기준으로 변경 영향을 사전 점검합니다.")
+                    "description": format!("기준선 #{ont_revision}(리소스 {ont_resources}개 · 온톨로지 {ont_total}건)과 정책 규칙 {rule_count}종 기준으로 변경 영향을 사전 점검합니다.")
                 })
             } else {
                 json!({
@@ -621,6 +625,41 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                     "metric_label": "규칙·AI 참조 비교",
                     "metric_value": "수집된 기록 없음",
                     "description": "수집된 참조 정보 비교 및 근거 채택 영수증이 없습니다."
+                })
+            },
+            "agent-gateway": if mcp_catalog_count > 0 || audit_total > 0 {
+                json!({
+                    "badge": format!("감사 {audit_total}건"),
+                    "badge_tone": "tone-live",
+                    "metric_label": "MCP · A2A 카탈로그",
+                    "metric_value": format!("카탈로그 {mcp_catalog_count} · 감사 {audit_total}"),
+                    "description": format!("MCP·A2A 카탈로그 {mcp_catalog_count}건과 해시체인 감사 이력 {audit_total}건을 격리 경계에서 검증합니다.")
+                })
+            } else {
+                json!({
+                    "badge": "미측정",
+                    "badge_tone": "tone-neutral",
+                    "metric_label": "MCP · A2A 카탈로그",
+                    "metric_value": "수집된 기록 없음",
+                    "description": "수집된 MCP·A2A 카탈로그 및 감사 기록이 없습니다."
+                })
+            },
+            "threat-map": if ontology_findings > 0 || active_findings > 0 {
+                let threat_badge_cnt = ontology_findings.max(active_findings);
+                json!({
+                    "badge": format!("탐지 {threat_badge_cnt}건"),
+                    "badge_tone": if active_findings > 0 { "tone-sec" } else { "tone-live" },
+                    "metric_label": "보안 탐지 · 활성 노출",
+                    "metric_value": format!("온톨로지 {ontology_findings} · 활성 {active_findings}"),
+                    "description": format!("온톨로지 보안 탐지 {ontology_findings}건과 활성 분석 탐지 {active_findings}건을 2D/3D WebGL2 지도로 관측합니다.")
+                })
+            } else {
+                json!({
+                    "badge": "미측정",
+                    "badge_tone": "tone-neutral",
+                    "metric_label": "보안 탐지 · 활성 노출",
+                    "metric_value": "수집된 기록 없음",
+                    "description": "수집된 보안 탐지 및 활성 노출 기록이 없습니다."
                 })
             }
         },
@@ -1000,7 +1039,8 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             "SELECT count(*), \
              count(*) FILTER (WHERE object_type = 'Rule'), \
              count(*) FILTER (WHERE object_type = 'PolicyArtifact'), \
-             COALESCE(MAX(revision), 1) \
+             COALESCE(MAX(revision), 1), \
+             count(*) FILTER (WHERE object_type = 'Resource') \
              FROM ontology_resource",
         ),
         db.query_single_readonly(
@@ -1066,7 +1106,9 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
              count(*) FILTER (WHERE action_kind = 'control_loop.compliant'), \
              count(*) FILTER (WHERE action_kind = 'control_loop.abstain'), \
              count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
-             COALESCE(MAX(entry_hash), '') \
+             COALESCE(MAX(entry_hash), ''), \
+             (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
+             COALESCE(to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
              FROM audit_log",
         ),
         db.query_single_readonly(
@@ -1103,6 +1145,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
     let rule_count = ont.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
     let policy_count = ont.rows.first().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
     let max_rev = ont.rows.first().and_then(|r| cell_i64(r, 3)).unwrap_or(1);
+    let cloud_resources = ont.rows.first().and_then(|r| cell_i64(r, 4)).unwrap_or(0);
 
     let mut compliant_total = 0_i64;
     let mut violated_total = 0_i64;
@@ -1120,7 +1163,12 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
     let audit_compliant = ao.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let audit_abstained = ao.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
     let audit_hash = ao.rows.first().map(|r| cell_str(r, 3)).unwrap_or_default();
-    let active_finding_cnt = i64::try_from(af.rows.len()).unwrap_or(0);
+    let active_finding_cnt = ao
+        .rows
+        .first()
+        .and_then(|r| cell_i64(r, 4))
+        .unwrap_or_else(|| i64::try_from(af.rows.len()).unwrap_or(0));
+    let audit_latest_at = ao.rows.first().map(|r| cell_str(r, 5)).unwrap_or_default();
     if compliant_total == 0 && violated_total == 0 && abstained_total == 0 {
         compliant_total = audit_compliant;
         violated_total = active_finding_cnt;
@@ -1152,6 +1200,14 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
         .rows
         .first()
         .map(|r| cell_str(r, 2))
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            af.rows
+                .first()
+                .map(|r| cell_str(r, 5))
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| (!audit_latest_at.is_empty()).then_some(audit_latest_at))
         .unwrap_or_default();
 
     let mut reviews: Vec<Value> = Vec::new();
@@ -1502,6 +1558,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
         "posture": {
             "revision": format!("ontology-rev-{max_rev}"),
             "ontology_resource_count": ont_total,
+            "cloud_resource_count": cloud_resources,
             "rule_count": rule_count,
             "policy_artifact_count": policy_count,
             "compliant_count": compliant_total,

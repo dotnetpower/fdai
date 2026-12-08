@@ -426,12 +426,22 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
              FROM cost_governance_analytics_run_receipt"
         ),
         db.query_single_readonly(
-            "SELECT COALESCE((value->>'violated_count')::bigint, 0), \
-             COALESCE((value->>'compliant_count')::bigint, 0), \
-             COALESCE((value->>'abstained_count')::bigint, 0), \
-             COALESCE((value->>'complete')::boolean, false) \
-             FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
-             ORDER BY updated_at DESC LIMIT 1"
+            "SELECT violated, compliant, abstained, complete FROM ( \
+               SELECT COALESCE((value->>'violated_count')::bigint, 0) AS violated, \
+                      COALESCE((value->>'compliant_count')::bigint, 0) AS compliant, \
+                      COALESCE((value->>'abstained_count')::bigint, 0) AS abstained, \
+                      COALESCE((value->>'complete')::boolean, false) AS complete, \
+                      0 AS prio, updated_at AS ts \
+               FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
+               UNION ALL \
+               SELECT count(*) FILTER (WHERE state = 'open') AS violated, \
+                      count(*) FILTER (WHERE state = 'resolved') AS compliant, \
+                      0::bigint AS abstained, \
+                      false AS complete, \
+                      1 AS prio, COALESCE(max(detected_at), NOW()) AS ts \
+               FROM ontology_finding \
+               HAVING count(*) > 0 \
+             ) sub ORDER BY prio ASC, ts DESC LIMIT 1"
         ),
         db.query_single_readonly(
             "SELECT count(*) FROM operational_state_transition_coverage"
@@ -1197,7 +1207,7 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
          to_char(min(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM llm_invocation, anchor \
          WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval) \
-         GROUP BY 1 ORDER BY 1 ASC LIMIT 12"
+         GROUP BY 1 ORDER BY 1 DESC LIMIT 24"
     );
 
     let scopes_sql = format!(
@@ -1324,7 +1334,7 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
 
     let mut buckets: Vec<Value> = Vec::new();
     if let Ok(bq) = buckets_res {
-        for row in &bq.rows {
+        for row in bq.rows.iter().rev() {
             let bucket_at = cell_str(row, 6);
             buckets.push(json!({
                 "label": cell_str(row, 0),

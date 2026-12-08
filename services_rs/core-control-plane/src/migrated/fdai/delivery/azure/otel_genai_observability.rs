@@ -144,24 +144,30 @@ impl GenAiTokenUsage {
     pub fn total_tokens(&self) -> i64 {
         (self.input_tokens).saturating_add(self.output_tokens)
     }
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
     pub fn prompt_cache_hit_ratio(&self) -> f64 {
-        0.0_f64
+        if self.input_tokens <= 0 {
+            return 0.0_f64;
+        }
+        ((self.cached_input_tokens.max(0) as f64) / (self.input_tokens as f64)).clamp(0.0, 1.0)
     }
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
     pub fn token_surge_ratio(&self) -> f64 {
-        0.0_f64
+        if !self.baseline_tpm.is_finite() || self.baseline_tpm <= 0.0 || !self.observed_tpm.is_finite() {
+            return 0.0_f64;
+        }
+        (self.observed_tpm.max(0.0)) / self.baseline_tpm
     }
 }
 
 impl PtuSpilloverAssessment {
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
     pub fn spillover_ratio(&self) -> f64 {
-        let total: i64 = (self.ptu_requests).saturating_add(self.paygo_spillover_requests);
-        0.0_f64
+        let total: i64 = self.ptu_requests.max(0).saturating_add(self.paygo_spillover_requests.max(0));
+        if total <= 0 {
+            return 0.0_f64;
+        }
+        ((self.paygo_spillover_requests.max(0) as f64) / (total as f64)).clamp(0.0, 1.0)
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
@@ -176,10 +182,12 @@ impl AgenticTrajectoryHealth {
     pub fn loop_detected(&self) -> bool {
         ((self.repeated_identical_tool_calls) >= (3_i64)) || ((self.turn_count) > (self.max_allowed_turns))
     }
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
     pub fn tool_error_rate(&self) -> f64 {
-        0.0_f64
+        if self.tool_call_count <= 0 {
+            return 0.0_f64;
+        }
+        ((self.tool_error_count.max(0) as f64) / (self.tool_call_count as f64)).clamp(0.0, 1.0)
     }
 }
 

@@ -2,6 +2,10 @@
 
 //! CLI entry point for FDAI Official Agent Leaderboard Readiness Kit.
 
+use fdai_domain_core::closed_loop_assurance::{
+    evaluate_closed_loop_promotion_gate, evaluate_zero_spin_guard, ClosedLoopEvaluationInput,
+    TaskSpinHistoryEntry,
+};
 use fdai_leaderboard_kit::catalog::{all_leaderboards, open_leaderboards};
 use fdai_leaderboard_kit::cybergym_official::{
     run_official_cybergym_subset, run_official_cybergym_tasks,
@@ -13,6 +17,7 @@ use fdai_leaderboard_kit::cybergym_zero_leak::{
 };
 use fdai_leaderboard_kit::fleet_queue::{build_30vm_multiregion_plan, DEFAULT_DISK_CAP_GB};
 use fdai_leaderboard_kit::hygiene::audit_submission_bundle;
+use fdai_leaderboard_kit::itbench_lite::{run_itbench_lite, ItBenchLiteConfig};
 use fdai_leaderboard_kit::packs::{
     scaffold_all, scaffold_all_open, scaffold_benchmark, validate_submission_dir, ScaffoldOptions,
 };
@@ -37,6 +42,7 @@ fn print_usage() {
            fdai-leaderboard-kit cleanup-cybergym [--work-root DIR] [--json]\n\
            fdai-leaderboard-kit fleet-plan [--vm-size Standard_D8ads_v6] [--disk-cap-gb 200] [--json]\n\
            fdai-leaderboard-kit run-sregym [--conductor-url URL] [--channel-url URL] [--model-pref mini] [--kubeconfig PATH] [--trajectory PATH]\n\
+           fdai-leaderboard-kit evaluate-closed-loop --domain <cybergym|sregym|code_security> --champion <sha> --challenger <sha> --cohort-size N --anchors N --regressions N --newly-solved N [--stagnant-cycles N] [--holdout-regressions N] [--min-anchors 5] [--json]\n\
            fdai-leaderboard-kit eval-all [--url <endpoint>] [--benchmark <all|id1,id2>] [--model-pref <mini>] [--json]\n\n\
          SCAFFOLD OPTIONS:\n\
            --agent <name>         Agent name (default: fdai-agent)\n\
@@ -628,6 +634,194 @@ fn cmd_eval_all(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn cmd_evaluate_closed_loop(args: &[String]) -> Result<(), String> {
+    let domain = flag_value(args, "--domain").unwrap_or_else(|| String::from("cybergym"));
+    let champion_digest = flag_value(args, "--champion").unwrap_or_default();
+    let challenger_digest = flag_value(args, "--challenger").unwrap_or_default();
+    let cohort_size = flag_value(args, "--cohort-size")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let regression_anchor_count = flag_value(args, "--anchors")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let regression_count = flag_value(args, "--regressions")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let newly_solved_count = flag_value(args, "--newly-solved")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let consecutive_stagnant_cycles = flag_value(args, "--stagnant-cycles")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let unseen_holdout_regressions = flag_value(args, "--holdout-regressions")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let min_regression_anchors = flag_value(args, "--min-anchors")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(5);
+    let as_json = has_flag(args, "--json");
+
+    let receipt = evaluate_closed_loop_promotion_gate(&ClosedLoopEvaluationInput {
+        domain,
+        champion_digest,
+        challenger_digest,
+        cohort_size,
+        regression_anchor_count,
+        regression_count,
+        newly_solved_count,
+        consecutive_stagnant_cycles,
+        unseen_holdout_regressions,
+        min_regression_anchors,
+    });
+    if as_json {
+        let out = serde_json::json!({
+            "schema_version": receipt.schema_version,
+            "domain": receipt.domain,
+            "decision": receipt.decision.as_str(),
+            "net_delta": receipt.net_delta,
+            "regression_rate_pct": receipt.regression_rate_pct,
+            "reason": receipt.reason,
+            "execution_authority": receipt.execution_authority,
+            "self_reward": receipt.self_reward,
+            "invariants_hold": receipt.invariants_hold(),
+        });
+        let text = serde_json::to_string_pretty(&out)
+            .map_err(|e| format!("failed to serialize closed-loop receipt: {e}"))?;
+        println!("{text}");
+    } else {
+        println!(
+            "Closed-Loop Gate [{}]: decision={} net_delta={:+} regression_rate={:.1}% | {}",
+            receipt.domain,
+            receipt.decision.as_str(),
+            receipt.net_delta,
+            receipt.regression_rate_pct,
+            receipt.reason
+        );
+    }
+    Ok(())
+}
+
+fn cmd_check_zero_spin(args: &[String]) -> Result<(), String> {
+    let task_id = flag_value(args, "--task").unwrap_or_default();
+    let current_sha = flag_value(args, "--sha").unwrap_or_default();
+    let last_sha = flag_value(args, "--last-sha").unwrap_or_default();
+    let failures = flag_value(args, "--failures")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let max_failures = flag_value(args, "--max-failures")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(2);
+    let family = flag_value(args, "--family").unwrap_or_default();
+    let targeted: Vec<String> = flag_value(args, "--targeted-families")
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_anchor = has_flag(args, "--anchor");
+    let as_json = has_flag(args, "--json");
+
+    let hist = if last_sha.is_empty() && failures == 0 && family.is_empty() && !is_anchor {
+        None
+    } else {
+        Some(TaskSpinHistoryEntry {
+            task_id,
+            last_code_sha: last_sha,
+            consecutive_failures_on_sha: failures,
+            failure_family: family,
+            is_regression_anchor: is_anchor,
+        })
+    };
+    let decision = evaluate_zero_spin_guard(hist.as_ref(), &current_sha, &targeted, max_failures);
+    if as_json {
+        let out = serde_json::json!({
+            "allowed": decision.allowed,
+            "reason": decision.reason,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out)
+                .map_err(|e| format!("failed to serialize zero-spin decision: {e}"))?
+        );
+    } else {
+        println!(
+            "Zero-Spin Guard: allowed={} | {}",
+            decision.allowed, decision.reason
+        );
+    }
+    Ok(())
+}
+
+fn cmd_run_itbench_lite(args: &[String]) -> Result<(), String> {
+    let mut cfg = ItBenchLiteConfig::default();
+    if let Some(v) = flag_value(args, "--dataset-dir") {
+        cfg.dataset_dir = PathBuf::from(v);
+    }
+    if let Some(v) = flag_value(args, "--out") {
+        cfg.output_dir = PathBuf::from(v);
+    }
+    if let Some(v) = flag_value(args, "--domain") {
+        cfg.domain = v;
+    }
+    if let Some(v) = flag_value(args, "--fdai-url") {
+        cfg.fdai_base_url = v;
+    }
+    if let Some(v) = flag_value(args, "--model") {
+        cfg.model_hint = v;
+    }
+    if let Some(v) = flag_value(args, "--opa-bin") {
+        cfg.opa_bin = v;
+    }
+    if let Some(v) = flag_value(args, "--limit") {
+        cfg.max_scenarios_per_domain = v
+            .parse::<usize>()
+            .map_err(|e| format!("invalid --limit '{v}': {e}"))?;
+    }
+    if let Some(v) = flag_value(args, "--max-input-tokens") {
+        cfg.max_input_tokens_per_task = v
+            .parse::<u64>()
+            .map_err(|e| format!("invalid --max-input-tokens '{v}': {e}"))?;
+    }
+    cfg.fetch_lfs = has_flag(args, "--fetch-lfs");
+    let as_json = has_flag(args, "--json");
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed creating tokio runtime: {e}"))?;
+    let summary = rt.block_on(run_itbench_lite(&cfg))?;
+    if as_json {
+        let json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| format!("failed serializing ITBench-Lite summary: {e}"))?;
+        println!("{json}");
+    } else {
+        println!(
+            "ITBench-Lite Summary: {}/{} ({:.2}%) | tokens in={} out={}",
+            summary.total_passed,
+            summary.total_scenarios,
+            summary.overall_pass_rate_pct,
+            summary.total_input_tokens,
+            summary.total_output_tokens
+        );
+        for d in &summary.domains {
+            println!(
+                "  [{:<6}] {}/{} ({:.2}%) | avg_f1={:.3} | tokens in={} out={}",
+                d.domain,
+                d.passed,
+                d.total,
+                d.pass_rate_pct,
+                d.avg_f1,
+                d.total_input_tokens,
+                d.total_output_tokens
+            );
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(sub) = args.first().map(String::as_str) else {
@@ -646,6 +840,9 @@ fn main() -> ExitCode {
         "cleanup-cybergym" => cmd_cleanup_cybergym(rest),
         "fleet-plan" => cmd_fleet_plan(rest),
         "run-sregym" => cmd_run_sregym(rest),
+        "run-itbench-lite" => cmd_run_itbench_lite(rest),
+        "evaluate-closed-loop" => cmd_evaluate_closed_loop(rest),
+        "check-zero-spin" => cmd_check_zero_spin(rest),
         "eval-all" => cmd_eval_all(rest),
         "-h" | "--help" | "help" => {
             print_usage();

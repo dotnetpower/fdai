@@ -522,10 +522,15 @@
           el("pre", { class: "cs-code-pre ed-hl", tabindex: "0" }, code)
         ]);
       }
-      $$("pre.cs-code-enhance").forEach(function (pre) {
-        var block = buildCodeBlock((pre.getAttribute("data-code-lang") || "code").toLowerCase(), pre.getAttribute("data-code-title") || "", pre.textContent || "");
-        if (pre.parentNode) pre.parentNode.replaceChild(block, pre);
-      });
+      var sharedCodeBlock = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (sharedCodeBlock && typeof sharedCodeBlock.enhanceAll === "function") {
+        sharedCodeBlock.enhanceAll(doc);
+      } else {
+        $$("pre.cs-code-enhance").forEach(function (pre) {
+          var block = buildCodeBlock((pre.getAttribute("data-code-lang") || "code").toLowerCase(), pre.getAttribute("data-code-title") || "", pre.textContent || "");
+          if (pre.parentNode) pre.parentNode.replaceChild(block, pre);
+        });
+      }
       var promptBody = $("demoPromptBody");
       if (promptBody) paintCode(promptBody, promptBody.textContent || "", "prompt");
 

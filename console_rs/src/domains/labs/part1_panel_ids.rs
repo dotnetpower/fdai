@@ -7,7 +7,7 @@ use super::*;
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_LABS;
 
-pub(super) const PANELS: [&str; 7] = [
+pub(super) const PANELS: [&str; 8] = [
     "labs",
     "aks-commerce",
     "assurance-twin",
@@ -15,6 +15,7 @@ pub(super) const PANELS: [&str; 7] = [
     "conversation-assurance",
     "context-selection-comparisons",
     "agent-gateway",
+    "threat-map",
 ];
 
 pub(super) const SANDBOX_SCOPE: &str = "lab-sandbox";
@@ -147,6 +148,12 @@ pub(super) fn lab_modules_catalog() -> Value {
             "id": "agent-gateway",
             "api": "/api/v4/labs/agent-gateway/summary",
             "upstream": "/api/v4/labs/agent-gateway",
+            "sandbox_scope": SANDBOX_SCOPE
+        },
+        {
+            "id": "threat-map",
+            "api": "/api/v4/operations/threat-map",
+            "upstream": "/api/v4/operations/threat-map",
             "sandbox_scope": SANDBOX_SCOPE
         }
     ])

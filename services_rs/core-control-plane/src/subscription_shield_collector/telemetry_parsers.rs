@@ -278,7 +278,23 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             || op.contains("virtualmachines/capture")
             || op.contains("galleries/share");
         let is_failed = status.eq_ignore_ascii_case("Failed");
-        if target.is_empty() || (is_failed && !is_high_risk_denied_recon) {
+        if target.is_empty() {
+            continue;
+        }
+        if is_failed && !is_high_risk_denied_recon {
+            let ts = row
+                .get("eventTimestampMs")
+                .and_then(Value::as_i64)
+                .unwrap_or(default_ts_ms);
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("arm-denied-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: String::from(actor),
+                target_node_id: String::from(target),
+                kind: ActivitySignalKind::DeniedProbeAttempt,
+                anomaly_score_x100: 160,
+                detail: format!("denied_probe:{op}"),
+            });
             continue;
         }
         let detail_text = row
@@ -325,6 +341,52 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             Some((ActivitySignalKind::UnsignedImageDeployed, 420_u32))
         } else if detail_low.contains("prompt injection") || detail_low.contains("bypass approval") {
             Some((ActivitySignalKind::SuspiciousPromptInjectionAttempt, 390_u32))
+        } else if op.contains("cognitiveservices/accounts/deployments/write") {
+            Some((ActivitySignalKind::UnauthorizedModelDeploymentBurst, 440_u32))
+        } else if op.contains("cognitiveservices/accounts/write") {
+            Some((ActivitySignalKind::UnapprovedAiResourceCreated, 410_u32))
+        } else if detail_low.contains("token_spend_spike")
+            || detail_low.contains("processedprompttokens")
+            || (op.contains("cognitiveservices") && detail_low.contains("429"))
+        {
+            Some((ActivitySignalKind::AiEndpointUsageSpike, 430_u32))
+        } else if op.contains("authorization/policyexemptions/write")
+            || (op.contains("authorization/policyassignments/write")
+                && detail_low.contains("donotenforce"))
+        {
+            Some((ActivitySignalKind::PolicyExemptionOrBypassRegistered, 485_u32))
+        } else if op.contains("microsoft.quota/quotas/write")
+            || op.contains("microsoft.support/supporttickets/write")
+        {
+            Some((ActivitySignalKind::QuotaIncreaseRequested, 430_u32))
+        } else if op.contains("cognitiveservices/accounts/listkeys") {
+            Some((ActivitySignalKind::StealthPersistenceMutated, 480_u32))
+        } else if op.contains("authorization/roledefinitions/write")
+            || op.contains("virtualnetworkpeerings/write")
+            || op.contains("automationaccounts/runbooks/write")
+            || op.contains("hybridrunbookworkergroups/write")
+            || op.contains("federatedidentitycredentials/write")
+        {
+            Some((ActivitySignalKind::StealthPersistenceMutated, 460_u32))
+        } else if op.contains("recoveryservices/vaults")
+            && (op.contains("delete") || op.contains("backuppolicies/write"))
+        {
+            Some((ActivitySignalKind::BackupOrRecoveryNeutralized, 495_u32))
+        } else if op.contains("keyvault/vaults/keys/delete")
+            || (op.contains("keyvault") && detail_low.contains("wrapkey"))
+            || detail_low.contains("keyvaultproperties")
+        {
+            Some((ActivitySignalKind::CloudCmkOrCryptoTampered, 515_u32))
+        } else if op.contains("virtualmachines/runcommand")
+            || op.contains("virtualmachines/extensions/write")
+        {
+            Some((ActivitySignalKind::PolymorphicExecutionDrift, 465_u32))
+        } else if op.contains("microsoft.saas/resources/write")
+            || detail_low.contains("provisionedmanaged")
+            || detail_low.contains("standard_nd")
+            || detail_low.contains("standard_nc")
+        {
+            Some((ActivitySignalKind::HighCostResourceProvisioned, 470_u32))
         } else {
             None
         };
@@ -398,12 +460,14 @@ pub(super) async fn send_arm_json(
         .map_err(|e| format!("invalid ARM JSON response: {e}"))
 }
 
-/// Live read-only Azure subscription collector using Keyless Managed Identity / Azure CLI OAuth.
-pub async fn collect_subscription_telemetry_live(
+/// Live read-only Azure subscription collector returning both the telemetry bundle and an
+/// epistemic multi-surface coverage receipt (`MultiSurfaceCollectReceipt`). Automatically
+/// discovers subscription Log Analytics workspaces from ARG (`properties.customerId`).
+pub async fn collect_subscription_telemetry_live_with_receipt(
     subscription_id: &str,
     arm_base_override: Option<&str>,
     allow_loopback_test: bool,
-) -> Result<AzureSubscriptionTelemetryBundle, String> {
+) -> Result<(AzureSubscriptionTelemetryBundle, super::MultiSurfaceCollectReceipt), String> {
     let arm_base = validate_arm_base_url(
         arm_base_override.unwrap_or(AZURE_ARM_BASE_URL),
         allow_loopback_test,
@@ -421,6 +485,7 @@ pub async fn collect_subscription_telemetry_live(
         "options": { "resultFormat": "objectArray" }
     });
     let rg_json = send_arm_json(Method::POST, &rg_url, &token, Some(rg_body)).await?;
+    let discovered_ws_ids = super::extract_log_analytics_workspace_ids_from_arg(&rg_json);
 
     let locks_url = format!(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/locks?api-version=2020-05-01"
@@ -460,23 +525,53 @@ pub async fn collect_subscription_telemetry_live(
     let act_url = format!(
         "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01"
     );
-    let activity_signals = match send_arm_json(Method::GET, &act_url, &token, None).await {
+    let mut activity_signals = match send_arm_json(Method::GET, &act_url, &token, None).await {
         Ok(act_json) => parse_activity_log_events(&act_json, now_ms),
         Err(_) => Vec::new(),
     };
+    let (multi_surface_signals, multi_surface_receipt) =
+        super::collect_multi_surface_telemetry_live_for_workspaces(
+            &adapter,
+            imds_override.as_deref(),
+            now_ms,
+            None,
+            None,
+            &discovered_ws_ids,
+            allow_loopback_test,
+        )
+        .await;
+    activity_signals.extend(multi_surface_signals);
 
-    Ok(AzureSubscriptionTelemetryBundle {
-        subscription_id: String::from(subscription_id),
-        observed_at_ms: now_ms,
-        freshness_seconds: 0,
-        azure_policy_guardrail_enabled: parsed_rg.azure_policy_guardrail_enabled,
-        defender_for_cloud_enabled: parsed_rg.defender_for_cloud_enabled,
-        resources: parsed_rg.resources,
-        role_bindings: rbac_bindings,
-        nsg_exposures: parsed_rg.nsg_exposures,
-        activity_signals,
-        available_channels: None,
-    })
+    Ok((
+        AzureSubscriptionTelemetryBundle {
+            subscription_id: String::from(subscription_id),
+            observed_at_ms: now_ms,
+            freshness_seconds: 0,
+            azure_policy_guardrail_enabled: parsed_rg.azure_policy_guardrail_enabled,
+            defender_for_cloud_enabled: parsed_rg.defender_for_cloud_enabled,
+            resources: parsed_rg.resources,
+            role_bindings: rbac_bindings,
+            nsg_exposures: parsed_rg.nsg_exposures,
+            activity_signals,
+            available_channels: None,
+        },
+        multi_surface_receipt,
+    ))
+}
+
+/// Live read-only Azure subscription collector using Keyless Managed Identity / Azure CLI OAuth.
+pub async fn collect_subscription_telemetry_live(
+    subscription_id: &str,
+    arm_base_override: Option<&str>,
+    allow_loopback_test: bool,
+) -> Result<AzureSubscriptionTelemetryBundle, String> {
+    collect_subscription_telemetry_live_with_receipt(
+        subscription_id,
+        arm_base_override,
+        allow_loopback_test,
+    )
+    .await
+    .map(|(bundle, _)| bundle)
 }
 
 /// Active Read-Only Probe Receipt (`PLAN-015`..`PLAN-019`).
@@ -631,6 +726,10 @@ pub fn parse_eventgrid_delta(events: &Value, default_ts_ms: i64) -> Vec<Security
             || op.contains("compute/diskaccesses/write")
         {
             Some((ActivitySignalKind::DiskSnapshotCreated, 410_u32))
+        } else if op.contains("cognitiveservices/accounts/deployments/write") {
+            Some((ActivitySignalKind::UnauthorizedModelDeploymentBurst, 440_u32))
+        } else if op.contains("cognitiveservices/accounts/write") {
+            Some((ActivitySignalKind::UnapprovedAiResourceCreated, 410_u32))
         } else if op.contains("logic/workflows/write")
             || op.contains("automation/automationaccounts/runbooks/write")
             || op.contains("virtualmachines/runcommand")
@@ -638,16 +737,25 @@ pub fn parse_eventgrid_delta(events: &Value, default_ts_ms: i64) -> Vec<Security
             || op.contains("hybridcompute/machines/extensions/write")
             || op.contains("storageaccounts/encryptionscopes/write")
             || op.contains("storageaccounts/listkeys")
+            || op.contains("cognitiveservices/accounts/listkeys")
             || op.contains("networksecuritygroups/securityrules/write")
             || op.contains("listclusteradmincredential")
         {
             Some((ActivitySignalKind::RbacEscalation, 410_u32))
+        } else if op.contains("recoveryservices/vaults")
+            && (op.contains("delete") || op.contains("protecteditems") || op.contains("backuppolicies"))
+        {
+            Some((ActivitySignalKind::BackupOrRecoveryNeutralized, 495_u32))
+        } else if op.contains("keyvault/vaults/keys/delete") || op.contains("keyvault/vaults/keys/purge") {
+            Some((ActivitySignalKind::CloudCmkOrCryptoTampered, 515_u32))
         } else if op.contains("keyvault/vaults/purge") || op.contains("keyvault/vaults/delete") {
             Some((ActivitySignalKind::KeyVaultMassSecretRead, 500_u32))
         } else if op.contains("authorization/locks/delete") {
             Some((ActivitySignalKind::ResourceLockDeleted, 470_u32))
         } else if op.contains("authorization/policyassignments/delete") {
             Some((ActivitySignalKind::PolicyAssignmentDeleted, 470_u32))
+        } else if is_eg_failure_recon {
+            Some((ActivitySignalKind::DeniedProbeAttempt, 180_u32))
         } else {
             None
         };
@@ -711,11 +819,13 @@ pub fn parse_entra_signin_and_audit_logs(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_lowercase();
-        let risk_detail = row
-            .get("riskEventTypes")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let risk_tokens =
+            fdai_domain_core::subscription_security_shield::extract_risk_event_types_from_value(
+                row,
+            );
+        let has_anonymized_ip = risk_tokens
+            .iter()
+            .any(|t| t == "anonymizedipaddress" || t == "anonymousipaddress");
 
         let hit = if auth_proto.eq_ignore_ascii_case("deviceCode") {
             Some((
@@ -723,11 +833,20 @@ pub fn parse_entra_signin_and_audit_logs(
                 460_u32,
                 "Entra deviceCode authentication flow detected (Storm-2372/CaptiveCrunch pattern)",
             ))
-        } else if asn_mismatch || risk_detail.contains("anonymousipaddress") {
+        } else if asn_mismatch || has_anonymized_ip {
             Some((
                 ActivitySignalKind::AnomalousOutboundExfiltration,
                 440_u32,
                 "Entra session token/PRT ASN mismatch or anonymous IP replay detected (AiTM/Infostealer)",
+            ))
+        } else if activity.contains("add service principal credentials")
+            || activity.contains("certificates and secrets management")
+            || activity.contains("add federated identity credential")
+        {
+            Some((
+                ActivitySignalKind::StealthPersistenceMutated,
+                480_u32,
+                "Entra SPN/App additional credential or federated identity added (T1098.001)",
             ))
         } else if activity.contains("set domain authentication")
             || activity.contains("federated domain")

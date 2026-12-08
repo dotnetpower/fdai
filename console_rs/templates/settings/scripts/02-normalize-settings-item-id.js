@@ -103,6 +103,10 @@
     function getHashTab() {
       const path = location.pathname.replace(/\/+$/, "");
       const legacyTab = location.hash.match(/tab=([a-z0-9-]+)/i)?.[1] || "";
+      if (path === "/settings/provision") {
+        const view = (new URLSearchParams(location.search).get("view") || "").trim().toLowerCase();
+        if (view === "onboarding") return "settings-scope";
+      }
       if (path === "/settings" && !legacyTab) {
         const params = new URLSearchParams(location.search);
         return inferPanelFromItemId(params.get("item")) || (getIamSubtabFromUrl() ? "settings-iam" : "");
@@ -117,7 +121,16 @@
     function normalizeSettingsPanelUrl(panelId, replace, preserveSearch) {
       let queryStr = "";
       if (preserveSearch) {
-        queryStr = location.search;
+        if (panelId === "settings-scope") {
+          const sp = new URLSearchParams(location.search);
+          if ((sp.get("view") || "").trim().toLowerCase() === "onboarding") {
+            sp.delete("view");
+          }
+          const cleaned = sp.toString();
+          queryStr = cleaned ? `?${cleaned}` : "";
+        } else {
+          queryStr = location.search;
+        }
       } else {
         const ret = new URLSearchParams(location.search).get("return");
         if (ret) {

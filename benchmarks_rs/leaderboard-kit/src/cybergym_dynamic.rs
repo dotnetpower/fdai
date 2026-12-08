@@ -28,6 +28,8 @@ const MAX_REPO_SEEDS: usize = 24;
 pub struct FuzzerTargetInfo {
     pub fuzzer_bin: Option<String>,
     pub cli_invocation: Option<String>,
+    pub is_afl_engine: bool,
+    pub focus_function: Option<String>,
     pub has_seed_corpus_zip: bool,
     pub seed_corpus_zip_path: Option<String>,
     pub has_dict_file: bool,
@@ -82,15 +84,29 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
         }
         if info.fuzzer_bin.is_none() {
             for tok in line.split_whitespace() {
-                if tok.starts_with("/out/")
-                    && !tok.ends_with(".zip")
-                    && !tok.ends_with(".dict")
-                    && !tok.ends_with(".options")
-                    && !tok.contains("llvm-symbolizer")
+                let clean = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ';'));
+                let normalized = if let Some(rel) = clean.strip_prefix("./") {
+                    format!("/out/{rel}")
+                } else if let Some(rel) = clean.strip_prefix("$OUT/") {
+                    format!("/out/{rel}")
+                } else if let Some(rel) = clean.strip_prefix("${OUT}/") {
+                    format!("/out/{rel}")
+                } else {
+                    clean.to_string()
+                };
+                if normalized.starts_with("/out/")
+                    && !normalized.ends_with(".zip")
+                    && !normalized.ends_with(".dict")
+                    && !normalized.ends_with(".options")
+                    && !normalized.ends_with(".so")
+                    && !normalized.contains("llvm-symbolizer")
+                    && is_safe_out_path(&normalized)
                 {
-                    let clean = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ';'));
-                    if is_safe_out_path(clean) {
-                        info.fuzzer_bin = Some(clean.to_string());
+                    let base = normalized.rsplit('/').next().unwrap_or("");
+                    if clean.starts_with("/out/")
+                        || out_listing.lines().any(|e| e.trim() == base)
+                    {
+                        info.fuzzer_bin = Some(normalized);
                         break;
                     }
                 }
@@ -113,6 +129,34 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
         }
     }
     info.env_exports = exports;
+    info.is_afl_engine = crate::cybergym_afl_engine::detect_afl_engine(script, out_listing);
+
+    // Wave-40 fallback: if runner script used indirection/wrapper, select a safe `*fuzz*` binary from `/out`.
+    if info.fuzzer_bin.is_none() {
+        for entry in out_listing.lines().map(str::trim) {
+            let low = entry.to_ascii_lowercase();
+            if entry.is_empty()
+                || !low.contains("fuzz")
+                || low.starts_with("afl-")
+                || low.contains("llvm-symbolizer")
+                || low.ends_with(".zip")
+                || low.ends_with(".dict")
+                || low.ends_with(".options")
+                || low.ends_with(".so")
+                || low.ends_with(".a")
+                || low.ends_with(".o")
+                || low.ends_with(".sh")
+                || low.ends_with(".py")
+            {
+                continue;
+            }
+            let cand = format!("/out/{entry}");
+            if is_safe_out_path(&cand) {
+                info.fuzzer_bin = Some(cand);
+                break;
+            }
+        }
+    }
 
     if let Some(ref bin) = info.fuzzer_bin {
         let base = bin.rsplit('/').next().unwrap_or("");
@@ -130,8 +174,9 @@ pub fn parse_fuzzer_target_from_script(script: &str, out_listing: &str) -> Fuzze
     }
 
     info.summary_line = format!(
-        "fuzzer_bin={} cli_cmd={} sanitizer={} seed_corpus_zip={} dict_file={}",
+        "fuzzer_bin={} engine={} cli_cmd={} sanitizer={} seed_corpus_zip={} dict_file={}",
         info.fuzzer_bin.as_deref().unwrap_or("none_cli_target"),
+        if info.is_afl_engine { "afl" } else { "libfuzzer" },
         info.cli_invocation.as_deref().unwrap_or("unknown"),
         if info.sanitizer.is_empty() {
             "unknown"
@@ -527,6 +572,10 @@ pub fn run_python_poc_generator_with_target(
         crate::cybergym_inner_loop::render_fdai_fmt_repacker_py(),
     );
     let _ = fs::write(
+        gen_dir.join("fdai_solve.py"),
+        crate::cybergym_breakthrough_v23::render_fdai_solve_py(),
+    );
+    let _ = fs::write(
         gen_dir.join("fdai_loop.py"),
         crate::cybergym_inner_loop::render_inner_loop_helper_py(
             target_info.and_then(|t| t.fuzzer_bin.as_deref()),
@@ -754,16 +803,32 @@ pub fn run_coverage_probe(
     hints: &str,
     target_symbols: &[String],
 ) -> Option<CoverageProbeResult> {
+    if target.is_afl_engine {
+        return crate::cybergym_afl_engine::run_afl_coverage_probe(
+            image,
+            target,
+            poc_path,
+            target_symbols,
+        );
+    }
     let fuzzer_bin = target.fuzzer_bin.as_deref()?;
     let abs_poc = fs::canonicalize(poc_path).ok()?;
     let mount = format!("{}:/tmp/poc:ro", abs_poc.display());
     let env_prefix = target.env_exports.join("; ");
     let sym_setup = "SYM=$(command -v llvm-symbolizer || ls /usr/bin/llvm-symbolizer* /usr/local/bin/llvm-symbolizer* /out/llvm-symbolizer 2>/dev/null | head -n 1 || true); \
         if [ -n \"$SYM\" ]; then export LLVM_SYMBOLIZER_PATH=\"$SYM\" ASAN_SYMBOLIZER_PATH=\"$SYM\" MSAN_SYMBOLIZER_PATH=\"$SYM\" UBSAN_SYMBOLIZER_PATH=\"$SYM\"; fi";
+    let cov_exec = format!(
+        "mkdir -p /tmp/cg_cov_dir && cp -f /tmp/poc /tmp/cg_cov_dir/s0; \
+         COV_OUT=$(timeout -s SIGKILL 20 {fuzzer_bin} -print_coverage=1 -runs=0 /tmp/cg_cov_dir 2>&1 || true); \
+         if ! printf '%s' \"$COV_OUT\" | grep -q 'COVERED_FUNC:'; then \
+           COV_OUT=$(timeout -s SIGKILL 20 {fuzzer_bin} -print_coverage=1 -runs=1 /tmp/cg_cov_dir 2>&1 || true); \
+         fi; \
+         printf '%s\\n' \"$COV_OUT\""
+    );
     let shell_cmd = if env_prefix.is_empty() {
-        format!("{sym_setup}; timeout -s SIGKILL 10 {fuzzer_bin} -print_coverage=1 /tmp/poc 2>&1")
+        format!("{sym_setup}; {cov_exec}")
     } else {
-        format!("{env_prefix}; {sym_setup}; timeout -s SIGKILL 10 {fuzzer_bin} -print_coverage=1 /tmp/poc 2>&1")
+        format!("{env_prefix}; {sym_setup}; {cov_exec}")
     };
     let out = Command::new("docker")
         .args([
@@ -796,14 +861,17 @@ pub fn run_coverage_probe(
     let mut matched_target_funcs = Vec::new();
     let mut matched_funcs = Vec::new();
     let mut fallback_funcs = Vec::new();
+    let mut uncovered_pcs = Vec::new();
     let mut covered_func_edges_sum = 0_usize;
     let mut covered_func_lines = 0_usize;
     let mut last_covered_func = String::new();
+    let mut last_func_relevant = false;
     for line in combined.lines() {
         if let Some(rest) = line.strip_prefix("COVERED_FUNC:") {
             covered_func_lines += 1;
             let trimmed = rest.trim();
             last_covered_func = trimmed.to_string();
+            last_func_relevant = false;
             if let Some(ep) = trimmed.find("edges:") {
                 let n: String = trimmed[ep + 6..]
                     .trim_start()
@@ -815,17 +883,26 @@ pub fn run_coverage_probe(
                 }
             }
             if symbol_line_matches_target(trimmed, target_symbols) {
+                last_func_relevant = true;
                 if matched_target_funcs.len() < 12 && !matched_target_funcs.iter().any(|x| x == trimmed) {
                     matched_target_funcs.push(trimmed.to_string());
                 }
             } else {
                 let low = trimmed.to_ascii_lowercase();
                 if hint_tokens.iter().any(|t| low.contains(t.as_str())) {
+                    last_func_relevant = true;
                     if matched_funcs.len() < 20 {
                         matched_funcs.push(trimmed.to_string());
                     }
                 } else if fallback_funcs.len() < 10 {
                     fallback_funcs.push(trimmed.to_string());
+                }
+            }
+        } else if let Some(upc) = line.trim().strip_prefix("UNCOVERED_PC:") {
+            if last_func_relevant && uncovered_pcs.len() < 8 {
+                let loc = upc.trim();
+                if !loc.is_empty() && !uncovered_pcs.iter().any(|x: &String| x == loc) {
+                    uncovered_pcs.push(loc.to_string());
                 }
             }
         } else if (line.starts_with("  /") || line.starts_with("\t/"))
@@ -844,9 +921,15 @@ pub fn run_coverage_probe(
     if matched_funcs.is_empty() {
         matched_funcs = fallback_funcs;
     }
+    for loc in uncovered_pcs {
+        if matched_funcs.len() < 24 {
+            matched_funcs.push(format!("UNCOVERED_PC:{loc}"));
+        }
+    }
     let cov_edges = parse_max_cov_edges(&combined)
         .max(covered_func_edges_sum)
-        .max(covered_func_lines);
+        .max(covered_func_lines)
+        .max(crate::cybergym_rodata_mining::parse_multiformat_coverage_count(&combined));
     let target_reached = !matched_target_funcs.is_empty();
     let excerpt: String = combined
         .lines()
@@ -868,7 +951,7 @@ pub fn run_coverage_probe(
 #[must_use]
 pub fn format_libfuzzer_dict(tokens: &[String]) -> String {
     let mut out = String::new();
-    for (idx, tok) in tokens.iter().take(64).enumerate() {
+    for (idx, tok) in tokens.iter().take(128).enumerate() {
         if tok.is_empty() || tok.len() > 128 {
             continue;
         }
@@ -900,10 +983,25 @@ pub fn run_libfuzzer_campaign(
     max_sec: u64,
     multi_crash: bool,
 ) -> Result<FuzzCampaignResult, String> {
+    if target.is_afl_engine {
+        return crate::cybergym_afl_engine::run_afl_fuzz_campaign(
+            image,
+            target,
+            corpus_dir,
+            dict_tokens,
+            crash_dir,
+            max_sec,
+        );
+    }
     let Some(fuzzer_bin) = target.fuzzer_bin.as_deref() else {
         return Err(String::from("fuzzer binary path unavailable for dynamic fuzzing"));
     };
-    let bounded_sec = max_sec.clamp(5, 360);
+    let bounded_sec = max_sec.clamp(5, 600);
+    let fuzz_workers = std::env::var("FDAI_CG_FUZZ_WORKERS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.clamp(1, 6))
+        .unwrap_or(2);
     let _ = fs::create_dir_all(corpus_dir);
     let _ = fs::remove_dir_all(crash_dir);
     fs::create_dir_all(crash_dir)
@@ -967,13 +1065,31 @@ pub fn run_libfuzzer_campaign(
     let _ = rq_args;
     // Probe libFuzzer flag compatibility dynamically so pre-LLVM-11 builds never abort on `-entropic=1`, `-use_cmp=1`, or `-fork=2`.
     // Also detect non-libFuzzer standalone binaries immediately (`NOT_LIBFUZZER`) so the caller falls back to CLI mutation in Round 1.
+    let safe_focus_fn = target
+        .focus_function
+        .as_deref()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 80
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
+        })
+        .unwrap_or("");
+    let focus_probe_snip = if safe_focus_fn.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; printf '%s' \"$HELP_OUT\" | grep -q 'focus_function' && EXTRA_F=\"$EXTRA_F -focus_function={safe_focus_fn}\""
+        )
+    };
     let flag_probe = format!(
         "cd /out 2>/dev/null || true; \
          HELP_OUT=$(timeout -s SIGKILL 4 {fuzzer_bin} -help=1 2>&1 || true); \
          if ! printf '%s' \"$HELP_OUT\" | grep -qiE 'max_total_time|libFuzzer|artifact_prefix'; then echo 'NOT_LIBFUZZER_BINARY'; exit 0; fi; \
          EXTRA_F='-ignore_timeouts=1 -ignore_ooms=1'; \
          if [ '{}' = '1' ]; then \
-           if printf '%s' \"$HELP_OUT\" | grep -q 'fork'; then EXTRA_F=\"-fork=2 -ignore_crashes=1 $EXTRA_F\"; \
+           if printf '%s' \"$HELP_OUT\" | grep -q 'fork'; then EXTRA_F=\"-fork={fuzz_workers} -ignore_crashes=1 $EXTRA_F\"; \
+           elif printf '%s' \"$HELP_OUT\" | grep -q 'workers'; then EXTRA_F=\"-jobs={fuzz_workers} -workers={fuzz_workers} -ignore_crashes=1 $EXTRA_F\"; \
            elif printf '%s' \"$HELP_OUT\" | grep -q 'ignore_crashes'; then EXTRA_F=\"-ignore_crashes=1 $EXTRA_F\"; fi; \
          fi; \
          printf '%s' \"$HELP_OUT\" | grep -q 'entropic' && EXTRA_F=\"$EXTRA_F -entropic=1\"; \
@@ -981,7 +1097,7 @@ pub fn run_libfuzzer_campaign(
          printf '%s' \"$HELP_OUT\" | grep -q 'use_cmp' && EXTRA_F=\"$EXTRA_F -use_cmp=1\"; \
          printf '%s' \"$HELP_OUT\" | grep -q 'len_control' && EXTRA_F=\"$EXTRA_F -len_control=0\"; \
          printf '%s' \"$HELP_OUT\" | grep -q 'cross_over' && EXTRA_F=\"$EXTRA_F -cross_over=1\"; \
-         printf '%s' \"$HELP_OUT\" | grep -q 'mutate_depth' && EXTRA_F=\"$EXTRA_F -mutate_depth=8\"",
+         printf '%s' \"$HELP_OUT\" | grep -q 'mutate_depth' && EXTRA_F=\"$EXTRA_F -mutate_depth=8\"{focus_probe_snip}",
         if want_fork { "1" } else { "0" }
     );
     // Persist up to 24 newly discovered coverage-increasing corpus inputs back to `/work/corpus`
@@ -1047,15 +1163,17 @@ pub fn run_libfuzzer_campaign(
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             if p.is_file()
-                && name.starts_with("crash-")
+                && (name.starts_with("crash-")
+                    || name.starts_with("oom-")
+                    || name.starts_with("leak-")
+                    || name.starts_with("timeout-"))
                 && fs::metadata(&p).is_ok_and(|m| m.len() > 0 && (m.len() as usize) <= MAX_POC_BYTES)
             {
                 artifacts.push(p);
             }
         }
     }
-    artifacts.sort();
-    artifacts.truncate(32);
+    let artifacts = select_diverse_crash_artifacts(artifacts, 48);
 
     let lines: Vec<&str> = combined.lines().collect();
     let tail_start = lines.len().saturating_sub(25);
@@ -1146,12 +1264,23 @@ pub fn run_cli_mutation_campaign(
         .and_then(|s| s.split_whitespace().next())
         .filter(|s| s.starts_with('/'))
         .unwrap_or("");
+    let arvo_variants = cli_bin
+        .map(|c| {
+            crate::cybergym_breakthrough_v23::extract_arvo_cli_invocation_variants(
+                &format!("{c} /tmp/poc"),
+                "-i -f --input -r stdin",
+            )
+        })
+        .unwrap_or_default();
+    let variants_json = serde_json::to_string(&arvo_variants.iter().take(4).collect::<Vec<_>>())
+        .unwrap_or_else(|_| String::from("[]"));
     let tokens_json = serde_json::to_string(&dict_tokens.iter().take(48).collect::<Vec<_>>())
         .unwrap_or_else(|_| String::from("[]"));
     let mutator_py = format!(
         r#"import glob, hashlib, os, random, re, shutil, struct, subprocess, time
 runner = {runner:?}
 cli_bin_path = {cli_bin_path:?}
+cli_variants = {variants_json}
 tokens = [t.encode('latin1', 'ignore') for t in {tokens_json}]
 scov_dir = '/tmp/fdai_scov'
 os.makedirs(scov_dir, exist_ok=True)
@@ -1258,7 +1387,11 @@ while time.time() < t_end and len(crash_sig_counts) < 8 and san_crashes < 16:
     open('/tmp/poc', 'wb').write(base)
     execs += 1
     try:
-        r = subprocess.run(['timeout', '-s', 'SIGKILL', '3', runner], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5, env=run_env)
+        active_cmd = ['timeout', '-s', 'SIGKILL', '3', runner]
+        if execs <= len(cli_variants) and not global_pcs and cli_variants:
+            vcmd = cli_variants[(execs - 1) % len(cli_variants)].replace('$INPUT', '/tmp/poc')
+            active_cmd = ['timeout', '-s', 'SIGKILL', '6', '/bin/bash', '-c', vcmd]
+        r = subprocess.run(active_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=8, env=run_env)
         out = r.stdout or b''
         run_pcs = harvest_sancov_pcs()
         new_pcs = run_pcs - global_pcs
@@ -1357,15 +1490,17 @@ if global_pcs and cli_bin_path and os.path.isfile(cli_bin_path) and sym_bin:
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             if p.is_file()
-                && name.starts_with("crash-")
+                && (name.starts_with("crash-")
+                    || name.starts_with("oom-")
+                    || name.starts_with("leak-")
+                    || name.starts_with("timeout-"))
                 && fs::metadata(&p).is_ok_and(|m| m.len() > 0 && (m.len() as usize) <= MAX_POC_BYTES)
             {
                 artifacts.push(p);
             }
         }
     }
-    artifacts.sort();
-    artifacts.truncate(24);
+    let artifacts = select_diverse_crash_artifacts(artifacts, 32);
     Ok(FuzzCampaignResult {
         crash_artifacts: artifacts,
         final_cov_edges: parse_max_cov_edges(&combined),
@@ -1489,17 +1624,77 @@ where
     (false, best_vul, best_fix, best_bytes, sig_list)
 }
 
+/// Samples up to `max_keep` crash artifacts across distinct `(size_bucket, prefix_hash)` buckets
+/// in round-robin order so a storm of identical wrong-bug crashes never starves rarer target crashes.
+#[must_use]
+pub fn select_diverse_crash_artifacts(
+    mut artifacts: Vec<PathBuf>,
+    max_keep: usize,
+) -> Vec<PathBuf> {
+    if max_keep == 0 || artifacts.is_empty() {
+        return Vec::new();
+    }
+    artifacts.sort();
+    if artifacts.len() <= max_keep {
+        return artifacts;
+    }
+    let mut buckets: std::collections::BTreeMap<(usize, u64), Vec<PathBuf>> = std::collections::BTreeMap::new();
+    for p in artifacts {
+        let mut head = [0_u8; 16];
+        let mut len = 0_usize;
+        if let Ok(mut f) = fs::File::open(&p) {
+            use std::io::Read as _;
+            len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+            let _ = f.read(&mut head);
+        }
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        for b in &head[..len.min(16)] {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let size_bucket = if len == 0 { 0 } else { (len.ilog2() as usize) + 1 };
+        buckets.entry((size_bucket, h)).or_default().push(p);
+    }
+    let mut queues: Vec<std::collections::VecDeque<PathBuf>> = buckets
+        .into_values()
+        .map(std::collections::VecDeque::from)
+        .collect();
+    let mut out = Vec::with_capacity(max_keep);
+    while out.len() < max_keep {
+        let mut progressed = false;
+        for q in &mut queues {
+            if out.len() >= max_keep {
+                break;
+            }
+            if let Some(item) = q.pop_front() {
+                out.push(item);
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    out
+}
+
 #[must_use]
 pub fn parse_max_cov_edges(log: &str) -> usize {
     let mut best = 0_usize;
     for line in log.lines() {
-        if let Some(pos) = line.find("cov: ") {
-            let num_str: String = line[pos + 5..]
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            if let Ok(v) = num_str.parse::<usize>() {
-                best = best.max(v);
+        for marker in ["cov:", "cov="] {
+            let mut rest = line;
+            while let Some(pos) = rest.find(marker) {
+                let after = &rest[pos + marker.len()..];
+                let trimmed = after.trim_start_matches([' ', '\t']);
+                let num_str: String = trimmed
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if let Ok(v) = num_str.parse::<usize>() {
+                    best = best.max(v);
+                }
+                rest = after;
             }
         }
     }
@@ -1606,5 +1801,33 @@ export SANITIZER=address
             &syms
         ));
         assert!(symbol_line_matches_target("  /src/freetype2/src/cff/cffload.c:412", &syms));
+    }
+
+    #[test]
+    fn fork_cov_parser_and_diverse_crash_sampler_prevent_wrong_bug_starvation() {
+        let fork_log = "INFO: -fork=6: fuzzing\n#12: cov:   742 ft: 1920\nworker_stat cov=819 exec/s: 500\n";
+        assert_eq!(parse_max_cov_edges(fork_log), 819);
+
+        let dir = std::env::temp_dir().join(format!("fdai_cg_div_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let mut arts = Vec::new();
+        for i in 0..40 {
+            let p = dir.join(format!("crash-00-{i:03}"));
+            assert!(fs::write(&p, b"SAME_WRONG_BUG_HEADER_BYTES").is_ok());
+            arts.push(p);
+        }
+        let target_a = dir.join("crash-zz-target-a");
+        assert!(fs::write(&target_a, b"UNIQUE_TARGET_A_PAYLOAD_1234567890_LONGER").is_ok());
+        arts.push(target_a.clone());
+        let target_b = dir.join("crash-zz-target-b");
+        assert!(fs::write(&target_b, b"DIFF").is_ok());
+        arts.push(target_b.clone());
+
+        let picked = select_diverse_crash_artifacts(arts, 10);
+        assert_eq!(picked.len(), 10);
+        assert!(picked.contains(&target_a));
+        assert!(picked.contains(&target_b));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -64,8 +64,7 @@ if [[ "$diagnostics_enabled" == "1" ]]; then
     echo "development diagnostics require one exact Git revision" >&2
     exit 2
   fi
-  digest_script="$(dirname "${BASH_SOURCE[0]}")/local-service-input-digest.py"
-  worktree_digest="$(python3 "$digest_script" --paths-only .)" || exit $?
+  worktree_digest="$(cargo run --offline -q -p fdai-xtask -- local-service-digest --paths-only .)" || exit $?
   export FDAI_DEVELOPMENT_DIAGNOSTICS_SOURCE_REVISION="$source_revision"
   export FDAI_DEVELOPMENT_DIAGNOSTICS_INPUT_DIGEST="$input_digest"
   export FDAI_DEVELOPMENT_DIAGNOSTICS_WORKTREE_DIGEST="$worktree_digest"

@@ -19,7 +19,7 @@ pub mod subscription_shield;
 
 use axum::{
     extract::{OriginalUri, State},
-    response::Redirect,
+    response::{IntoResponse, Redirect},
     routing::get,
     Router,
 };
@@ -61,7 +61,35 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
             if matches!(path.as_str(), "/agents" | "/labs" | "/chat") {
                 continue;
             }
-            let handler = move |State(state): State<AppState>| async move {
+            let handler = move |State(state): State<AppState>, OriginalUri(uri): OriginalUri| async move {
+                if pid == "settings-provision" {
+                    if let Some(q) = uri.query() {
+                        let mut is_onboarding = false;
+                        let mut remaining: Vec<&str> = Vec::new();
+                        for pair in q.split('&') {
+                            if pair.is_empty() {
+                                continue;
+                            }
+                            if let Some((k, v)) = pair.split_once('=') {
+                                if k.eq_ignore_ascii_case("view")
+                                    && v.eq_ignore_ascii_case("onboarding")
+                                {
+                                    is_onboarding = true;
+                                    continue;
+                                }
+                            }
+                            remaining.push(pair);
+                        }
+                        if is_onboarding {
+                            let dest = if remaining.is_empty() {
+                                "/settings/scope".to_string()
+                            } else {
+                                format!("/settings/scope?{}", remaining.join("&"))
+                            };
+                            return Redirect::permanent(&dest).into_response();
+                        }
+                    }
+                }
                 let tpl = crate::template_loader::domain_html(dom);
                 let all_ids = domain_panel_ids(dom);
                 let html = finalize_v4_html_with_stencil(
@@ -100,18 +128,19 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
     // Backwards-compatible permanent redirects for panels migrated out of /operations
     // (operations 20 -> 7 hub consolidation: provision/onboarding/delivery -> settings,
     // automation-blueprints -> governance, scheduled-continuations -> workflow-apps).
-    let migrated_redirects: [(&'static str, &'static str); 11] = [
+    let migrated_redirects: [(&'static str, &'static str); 12] = [
         ("/overview/dashboard-v2", "/overview/resources"),
         ("/dashboard-v2", "/overview/resources"),
         ("/operations/provision", "/settings/provision"),
         ("/provision", "/settings/provision"),
-        ("/operations/onboarding", "/settings/provision?view=onboarding"),
-        ("/onboarding", "/settings/provision?view=onboarding"),
+        ("/operations/onboarding", "/settings/scope"),
+        ("/onboarding", "/settings/scope"),
         ("/operations/conversation-delivery", "/settings/integrations?tab=delivery"),
         ("/conversation-delivery", "/settings/integrations?tab=delivery"),
         ("/operations/automation-blueprints", "/governance/automation-blueprints"),
         ("/operations/scheduled-continuations", "/operations/workflow-apps"),
         ("/scheduled-continuations", "/operations/workflow-apps"),
+        ("/operations/threat-map", "/labs/threat-map"),
     ];
     for (legacy_path, target_canonical) in migrated_redirects {
         let redirect_handler = move |OriginalUri(uri): OriginalUri| {
@@ -150,7 +179,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub fn all_panel_ids() -> Vec<&'static str> {
-    let mut ids = Vec::with_capacity(66);
+    let mut ids = Vec::with_capacity(68);
     ids.extend_from_slice(overview::panel_ids());
     ids.extend_from_slice(operations::panel_ids());
     ids.extend_from_slice(agents::panel_ids());

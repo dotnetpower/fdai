@@ -1444,6 +1444,58 @@ pub fn should_block_redundant_consumer_restart(
     None
 }
 
+/// Data-Preservation Hard Code Guard: blocks destructive `rollout restart`, `delete pod`,
+/// `scale --replicas=0`, `TRUNCATE`, or `DROP TABLE` on stateful database workloads when
+/// evidence indicates an in-place schema/overflow/data-corruption fault (e.g., PostgreSQL
+/// `integer out of range` on `emptyDir`), preventing accidental data wipe while still allowing
+/// legitimate DB restarts for non-schema config faults.
+#[must_use]
+pub fn should_block_stateful_db_destructive_restart(
+    kubectl_args: &[String],
+    evidence_text: &str,
+) -> Option<String> {
+    let ev_low = evidence_text.to_ascii_lowercase();
+    let is_in_place_data_fault = ev_low.contains("integer out of range")
+        || ev_low.contains("bigint")
+        || ev_low.contains("primary key")
+        || ev_low.contains("data corruption")
+        || ev_low.contains("preserved")
+        || (ev_low.contains("sequence") && ev_low.contains("overflow"))
+        || (ev_low.contains("alter table") && ev_low.contains("column"));
+    if !is_in_place_data_fault {
+        return None;
+    }
+
+    let joined_low = kubectl_args
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if joined_low.contains("truncate ") || joined_low.contains("drop table") {
+        return Some(String::from(
+            "BLOCKED_DATA_PRESERVATION_GUARD: TRUNCATE / DROP TABLE destroys preserved database rows! Apply an IN-PLACE schema/data fix (e.g. ALTER TABLE ... ALTER COLUMN ... TYPE BIGINT; ALTER SEQUENCE ... AS BIGINT;) without wiping data.",
+        ));
+    }
+
+    let is_db_target = ["postgres", "mysql", "mariadb", "mongodb", "valkey", "redis"]
+        .iter()
+        .any(|db| joined_low.contains(db));
+    if !is_db_target {
+        return None;
+    }
+
+    let is_destructive_lifecycle = joined_low.contains("rollout restart")
+        || (joined_low.contains("delete ") && joined_low.contains("pod"))
+        || joined_low.contains("--replicas=0");
+    if is_destructive_lifecycle {
+        return Some(String::from(
+            "BLOCKED_DATA_PRESERVATION_GUARD: Restarting/deleting a stateful DB pod during a schema/overflow/data fault wipes ephemeral emptyDir storage and destroys preserved rows! Fix the database IN-PLACE via `kubectl exec` SQL (e.g. ALTER TABLE ... TYPE BIGINT; ALTER SEQUENCE ... AS BIGINT;) without restarting the DB pod.",
+        ));
+    }
+    None
+}
+
 /// S-Tier 2: Synthesizes bounded read-only SLO, Prometheus, LoadGenerator, and E2E active app/DB
 /// health verification probes (`slo_violated`, `site_database_unusable`, `workload_requests_failing`).
 #[must_use]

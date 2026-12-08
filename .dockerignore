@@ -18,6 +18,8 @@ docs/*
 !docs/internals/
 docs/internals/*
 !docs/internals/sregym-absorption-ledger.json
+!docs/roadmap/
+!docs/roadmap/**
 site/
 infra/
 console/
@@ -27,6 +29,12 @@ examples/
 tools/
 !tools/
 tools/*
+!tools/architecture-diagrams/
+tools/architecture-diagrams/*
+!tools/architecture-diagrams/assets/
+tools/architecture-diagrams/assets/*
+!tools/architecture-diagrams/assets/azure/
+!tools/architecture-diagrams/assets/azure/**
 !tools/code-security-typescript-frontend/
 tools/code-security-typescript-frontend/*
 !tools/code-security-typescript-frontend/frontend.cjs
@@ -47,8 +55,11 @@ scripts/
 !/rule-catalog/README.md
 !/policies/README.md
 !/README.md
+!/docs/roadmap/**/*.md
 !/extensions/cost-governance/README.md
 !/extensions/cost-governance/README-ko.md
+target/
+data/
 .terraform/
 *.tfstate*
 *.tfvars

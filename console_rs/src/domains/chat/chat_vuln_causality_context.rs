@@ -17,6 +17,10 @@ pub(super) struct ChatVulnCausalitySummary {
     pub distilled_entities: usize,
     pub rung3_baseline_risk: f64,
     pub rung3_top_intervention: String,
+    pub hot_awareness_ignited: bool,
+    pub hot_calibrated_confidence: f64,
+    pub hot_adjusted_verdict: String,
+    pub closed_loop_gate_decision: String,
     pub research_proof_invariants_hold: bool,
 }
 
@@ -54,6 +58,12 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
         fdai_contracts::vuln_proof_contract::TraversalBudget::default(),
     );
     let rung3 = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_distilled_causal_rung3(&dist);
+    let hot = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_ontology_causal_with_hot(
+        &dist,
+        &rung3,
+        hot_rep.calibration.rolling_brier_ema,
+        1,
+    );
     let top_act = rung3
         .ranked_interventions
         .first()
@@ -73,6 +83,10 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
         distilled_entities: dist.entities.len(),
         rung3_baseline_risk: rung3.baseline_risk,
         rung3_top_intervention: top_act,
+        hot_awareness_ignited: hot.hot_binding.awareness_ignited,
+        hot_calibrated_confidence: hot.hot_binding.calibrated_confidence,
+        hot_adjusted_verdict: hot.adjusted_verdict,
+        closed_loop_gate_decision: String::from(pipe.stage7_closed_loop_gate.decision.as_str()),
         research_proof_invariants_hold: rp_pass,
     }
 }
@@ -81,7 +95,7 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
 pub(super) fn format_chat_vuln_causality_context_line(findings: &[ChatCodeSecurityRow]) -> String {
     let s = summarize_chat_code_security_pipeline_and_rung3(findings);
     format!(
-        "7-Stage Vulnerability Pipeline & Pearl Rung-3 Ontology Context: specialists=108 dispatches={} debate_verdicts={} patch_clusters={} proof_contracts={} ullah_passed={} distilled_ontology_entities={} rung3_top_intervention={} research_proof_invariants_hold={} execution_authority=false",
+        "7-Stage Vulnerability Pipeline & Pearl Rung-3 Ontology/HOT Context: specialists=108 dispatches={} debate_verdicts={} patch_clusters={} proof_contracts={} ullah_passed={} distilled_ontology_entities={} rung3_top_intervention={} hot_ignited={} hot_conf={:.2} hot_verdict={} closed_loop_gate={} research_proof_invariants_hold={} execution_authority=false",
         s.stage2_dispatches,
         s.stage3_verdicts,
         s.stage4_clusters,
@@ -89,6 +103,10 @@ pub(super) fn format_chat_vuln_causality_context_line(findings: &[ChatCodeSecuri
         s.ullah_passed,
         s.distilled_entities,
         s.rung3_top_intervention,
+        s.hot_awareness_ignited,
+        s.hot_calibrated_confidence,
+        s.hot_adjusted_verdict,
+        s.closed_loop_gate_decision,
         s.research_proof_invariants_hold,
     )
 }

@@ -46,6 +46,7 @@
     chokePoints: null,
     alerts: null,
     hotCausal: null,
+    dynamicRules: null,
     inFlight: new Map(),
     loaded: false,
     catalogExpanded: false,
@@ -241,7 +242,7 @@
           </div>
           <p class="fdai-shield-sub">
             아직 구독 인벤토리(Resource Graph · RBAC · NSG · Activity Log) 보안 스냅샷이 동기화되지 않았습니다.
-            미수집 상태에서 안전(0건)으로 추정하지 않으며, 첫 스냅샷 유입 시 14대 공격경로(AP-01~AP-14)와 최소 차단점(Choke Point)을 즉시 추론해 경고합니다.
+            미수집 상태에서 안전(0건)으로 추정하지 않으며, 첫 스냅샷 유입 시 15대 공격경로(AP-01~AP-15) 및 15대 미지 위협 불변식(INV-01~INV-15 · 비용폭탄·Breakout·Agentic 랜섬웨어·자기변형·2-Hop XPIA 포함, Hub 20-UAMI Open-World 5초 델타)과 최소 차단점(Choke Point)을 즉시 추론해 경고합니다.
           </p>
         </div>
       `;
@@ -348,7 +349,7 @@
         </div>
         <div class="fdai-shield-title-wrap">
           <button type="button" class="cs-btn cs-btn-sm" data-shield-action="toggle-catalog" aria-expanded="${st.catalogExpanded ? "true" : "false"}">
-            ${esc(tUi(`탐지 시그니처 ${sigs.length || 14}종 ${st.catalogExpanded ? "접기" : "보기"}`, `${st.catalogExpanded ? "Hide" : "Show"} ${sigs.length || 14} Detection Signatures`))}
+            ${esc(tUi(`탐지 시그니처 ${sigs.length || 15}종 ${st.catalogExpanded ? "접기" : "보기"}`, `${st.catalogExpanded ? "Hide" : "Show"} ${sigs.length || 15} Detection Signatures`))}
           </button>
           <button type="button" class="cs-btn cs-btn-sm" data-shield-action="refresh">${esc(tUi("새로고침", "Refresh"))}</button>
         </div>
@@ -357,9 +358,89 @@
         ${esc(tUi("구독 내 모든 Azure 리소스(VM · AKS · Storage · Key Vault · DB · VNet/NSG · MI/RBAC · AI)의 다중-홉 침투 경로와 시간축 능동 위협을 추론해 최소 차단점과 승인 기반 조치안을 안내합니다.", "Infers multi-hop attack paths and temporal active threats across all Azure resources (VM, AKS, Storage, Key Vault, DB, VNet/NSG, MI/RBAC, AI) to recommend minimal choke points and approval-gated actions."))}
       </p>
       ${hotCausalHtml}
+      ${renderOntologyCausalHotHtml(ovData, subs)}
+      ${renderDynamicThreatIntelHtml()}
       ${bodyHtml}
       ${catalogHtml}
     `;
+  }
+
+  function renderOntologyCausalHotHtml(ovData, subs) {
+    const ontItems = subs
+      .map((s) => s && s.ontology_causal_hot)
+      .filter((o) => o && typeof o === "object");
+    const observedCount = Number(ovData.ontology_hot_observed_subscriptions || ontItems.length || 0);
+    if (observedCount === 0 && ontItems.length === 0) {
+      return "";
+    }
+    const ignitedCount = Number(
+      ovData.hot_ignited_subscriptions ??
+        ontItems.filter((o) => o.hot_awareness_ignited).length,
+    );
+    const totalEntities = Number(
+      ovData.total_distilled_ontology_entities ??
+        ontItems.reduce((acc, o) => acc + Number(o.entities_count || 0), 0),
+    );
+    const topItem = ontItems.find((o) => Array.isArray(o.rung3_top_interventions) && o.rung3_top_interventions.length > 0) || ontItems[0];
+    const topAct = topItem && Array.isArray(topItem.rung3_top_interventions) && topItem.rung3_top_interventions[0]
+      ? topItem.rung3_top_interventions[0].action_kind
+      : "none";
+    const tone = ignitedCount > 0 ? "tone-sec" : "tone-live";
+    return `<div class="fdai-choke-point-card" data-ontology-causal-hot="measured">
+      <div class="fdai-shield-row">
+        <strong>${esc(tShield("통합 온톨로지 증류 · Pearl Rung-3 · HOT 메타인지", "Unified Ontology Distillation · Pearl Rung-3 · HOT Metacognition"))}</strong>
+        <span class="cs-badge ${tone}"><span class="cs-dot"></span>${esc(tShield(`엔티티 ${totalEntities}건 · HOT 점화 ${ignitedCount}/${observedCount} 구독`, `${totalEntities} entities · HOT ignited ${ignitedCount}/${observedCount} subs`))}</span>
+      </div>
+      <p class="fdai-shield-sub">
+        ${esc(tShield(`최우선 반사실 개입: ${topAct} · Shadow 모드 (쓰기 권한 없음 · HIL 승인 필수)`, `Top counterfactual intervention: ${topAct} · Shadow mode (Read-only · HIL approval required)`))}
+      </p>
+    </div>`;
+  }
+
+  function renderDynamicThreatIntelHtml() {
+    const raw = (st.dynamicRules && st.dynamicRules.data) || st.dynamicRules;
+    const measured = raw && raw.measurement_status === "measured";
+    if (!measured) {
+      return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="not-measured">
+        <div class="fdai-shield-row">
+          <strong>${esc(tShield("자율 위협 인텔리전스 · 닫힌 온톨로지 AST 동적 규칙", "Autonomous Threat-Intel · Closed Ontology AST Dynamic Rules"))}</strong>
+          <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
+        </div>
+        <p class="fdai-shield-sub">
+          ${esc(tShield("위협 인텔리전스 수집·판테온 3자 토론 주기가 동기화되면 Shadow/Active 동적 AST 규칙과 72시간 Hot-CVE 가속 목록이 표시됩니다.", "Once threat-intelligence ingestion and 3-party Pantheon deliberation sync, Shadow/Active dynamic AST rules and 72h Hot-CVE accelerations appear here."))}
+        </p>
+      </div>`;
+    }
+    const rules = Array.isArray(raw.rules) ? raw.rules : [];
+    const hotCves = raw.active_hot_cves && typeof raw.active_hot_cves === "object"
+      ? Object.keys(raw.active_hot_cves)
+      : [];
+    const activeCount = rules.filter((r) => String(r.status || "").toLowerCase() === "active").length;
+    const shadowCount = rules.filter((r) => String(r.status || "").toLowerCase() === "shadow").length;
+    const rowsHtml = rules.slice(0, 6).map((r) => {
+      const stKey = String(r.status || "shadow").toLowerCase();
+      const tone = stKey === "active" ? "tone-live" : stKey === "auto_demoted" || stKey === "rejected" ? "tone-sec" : "tone-human";
+      const label = stKey === "active"
+        ? tShield("Active (Var 승인)", "Active (Var Approved)")
+        : stKey === "auto_demoted"
+          ? tShield("오탐 자동 강등", "Auto-Demoted")
+          : stKey === "rejected"
+            ? tShield("긴급 중지 (Revoked)", "Revoked")
+            : tShield("Shadow 관찰", "Shadow Observe");
+      const title = tUi(r.title_ko || r.title_en || r.pattern_id, r.title_en || r.pattern_id);
+      const rung3 = (r.deliberation && r.deliberation.pearl_rung3_action) || "";
+      return `<div class="fdai-shield-row">
+        <span><code>${esc(r.pattern_id)}</code> · ${esc(title)}${rung3 ? ` · <em>${esc(rung3)}</em>` : ""}</span>
+        <span class="cs-badge ${tone}"><span class="cs-dot"></span>${esc(label)}</span>
+      </div>`;
+    }).join("");
+    return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="measured">
+      <div class="fdai-shield-row">
+        <strong>${esc(tShield("자율 위협 인텔리전스 · 동적 온톨로지 AST 규칙", "Autonomous Threat-Intel · Dynamic Ontology AST Rules"))}</strong>
+        <span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tShield(`Active ${activeCount} · Shadow ${shadowCount} · 72h Hot-CVE ${hotCves.length}`, `Active ${activeCount} · Shadow ${shadowCount} · 72h Hot-CVE ${hotCves.length}`))}</span>
+      </div>
+      ${rowsHtml || `<p class="fdai-shield-sub">${esc(tShield("현재 등록된 신규 동적 규칙이 없습니다 (기존 INV-01..15로 커버됨).", "No newly synthesized dynamic rules registered (covered by INV-01..15)."))}</p>`}
+    </div>`;
   }
 
   function mountIntoVisiblePanels() {
@@ -381,18 +462,20 @@
   }
 
   async function refreshAll() {
-    const [cat, ov, cp, al, hc] = await Promise.all([
+    const [cat, ov, cp, al, hc, dr] = await Promise.all([
       st.catalog ? Promise.resolve(st.catalog) : fetchJson("/api/v4/subscription-shield/catalog", "cat"),
       fetchJson("/api/v4/subscription-shield/overview", "ov"),
       fetchJson("/api/v4/subscription-shield/choke-points", "cp"),
       fetchJson("/api/v4/subscription-shield/inbox-alerts", "al"),
       fetchJson("/api/v4/subscription-shield/hot-causal", "hc"),
+      fetchJson("/api/v4/subscription-shield/threat-intel/dynamic-rules", "ti"),
     ]);
     if (cat) st.catalog = cat;
     if (ov) st.overview = ov;
     if (cp) st.chokePoints = cp;
     if (al) st.alerts = al;
     if (hc) st.hotCausal = hc;
+    if (dr) st.dynamicRules = dr;
     st.loaded = true;
     mountIntoVisiblePanels();
   }

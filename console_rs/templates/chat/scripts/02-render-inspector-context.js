@@ -106,7 +106,11 @@
             btn.type = "button";
             btn.setAttribute("data-action-surface", "sidebar");
             const srcLabel = String(src.label || src.name || "소스");
-            const srcDetail = String(src.detail || src.note || "");
+            const srcDetail = String(
+              (chatIsEn() ? src.detail || src.detail_ko : src.detail_ko || src.detail) ||
+                src.note ||
+                "",
+            );
             btn.setAttribute("data-ut-tip", srcDetail ? srcLabel + " · " + srcDetail : srcLabel);
             const top = el("div", "cd-insp-item-top");
             const srcTitleEl = el("span", "", srcLabel);
@@ -127,7 +131,7 @@
               openDetailDrawer({
                 title: (src.label || src.name || "데이터 소스") + " 준비 상태",
                 meta: isOk ? "실측 연결됨" : "미연결 · 대기",
-                summary: src.detail || src.note || "채팅 자료 조회에 사용되는 운영 데이터 소스입니다.",
+                summary: srcDetail || "채팅 자료 조회에 사용되는 운영 데이터 소스입니다.",
                 kv: [
                   ["상태", isOk ? "정상 응답 중" : "미연결 · 대기"],
                   ["측정 방식", measured ? "실측 원장 조회" : "미측정"],

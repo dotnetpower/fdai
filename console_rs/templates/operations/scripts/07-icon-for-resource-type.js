@@ -73,7 +73,7 @@
                   ],
                   footerLinks: Array.isArray(ev.footerLinks) && ev.footerLinks.length
                     ? ev.footerLinks
-                    : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", ev.rawId || itemId) }],
+                    : [buildSafeAuditLink(ev.rawId || itemId, ev.rawTitle || ev.title || itemId)],
                 }
               );
             },
@@ -1275,7 +1275,8 @@
         const obs = String(f.observation || "");
         if (sig.includes("private-endpoint")) {
           return {
-            tierLabel: "예측 · 공용망 노출",
+            tier: "latent",
+            tierLabel: "노출 · 공용망",
             tone: "sre",
             exposure: "exposed",
             expLabel: "외부 노출",
@@ -1292,14 +1293,15 @@
               "애플리케이션 접근 경로를 사설 IP로 전환한 뒤 공용 네트워크 액세스를 차단(Disabled)하세요.",
               "설정 기준선 화면에서 기준선 준수 전환을 재확인하세요.",
             ],
-            limitation: "공용망 노출 구성 신호이며 실제 무단 접근이 확정된 상태는 아닙니다. 사설망 전환 전 연결 서비스 영향 범위를 사전 점검하세요.",
+            limitation: "공용망 노출 구성 위반 실측이며 실제 무단 접근이 확정된 상태는 아닙니다. 사설망 전환 전 연결 서비스 영향 범위를 사전 점검하세요.",
             nextAction: "configuration-baselines",
             nextLabel: "설정 기준선에서 노출 기준 확인 →",
           };
         }
         if (sig.includes("private-cluster")) {
           return {
-            tierLabel: "예측 · 공용망 노출",
+            tier: "latent",
+            tierLabel: "노출 · 공용망",
             tone: "sre",
             exposure: "exposed",
             expLabel: "외부 노출",
@@ -1316,14 +1318,15 @@
               "Entra ID 기반 Kubernetes RBAC 및 로컬 계정 비활성화 여부를 함께 점검하세요.",
               "클러스터 접근 감사 로그가 정상 수집되는지 탐지 커버리지에서 확인하세요.",
             ],
-            limitation: "클러스터 노출 구조 기반 사전 위험 신호입니다. 즉시 Private Cluster 재생성 시 배포 파이프라인 접근 경로를 함께 점검해야 합니다.",
+            limitation: "클러스터 공용망 노출 구성 실측입니다. 즉시 Private Cluster 재생성 시 배포 파이프라인 접근 경로를 함께 점검해야 합니다.",
             nextAction: "configuration-baselines",
             nextLabel: "설정 기준선에서 AKS 보안 기준 확인 →",
           };
         }
         if (sig.includes("purge-protection")) {
           return {
-            tierLabel: "예측 · 비밀 보호",
+            tier: "latent",
+            tierLabel: "노출 · 비밀 보호",
             tone: "sre",
             exposure: "internal",
             expLabel: "내부망",
@@ -1340,7 +1343,7 @@
               "활성화 후에는 되돌릴 수 없으므로 임시 테스트용 Vault 여부를 먼저 확인하세요.",
               "Key Vault RBAC 삭제 권한 보유자 범위를 최소 권한으로 축소하세요.",
             ],
-            limitation: "보호 장치 미설정 사전 위험 신호입니다. Purge Protection은 한 번 켜면 해제가 불가하므로 승인 절차 후 적용합니다.",
+            limitation: "비밀 보호 장치 미설정 구성 실측입니다. Purge Protection은 한 번 켜면 해제가 불가하므로 승인 절차 후 적용합니다.",
             nextAction: "configuration-baselines",
             nextLabel: "설정 기준선에서 Key Vault 기준 확인 →",
           };
@@ -1354,7 +1357,8 @@
             ? "스토리지"
             : "리소스";
           return {
-            tierLabel: "예측 · 감사 공백",
+            tier: "predictive",
+            tierLabel: "점검 · 감사 공백",
             tone: "human",
             exposure: "internal",
             expLabel: "내부망",
@@ -1378,7 +1382,8 @@
         }
         if (sig.includes("managed-identity")) {
           return {
-            tierLabel: "예측 · 자격증명",
+            tier: "latent",
+            tierLabel: "노출 · 자격증명",
             tone: "sre",
             exposure: "internal",
             expLabel: "내부망",
@@ -1395,14 +1400,15 @@
               "VM 내부 워크로드가 정적 키 대신 Managed Identity 토큰으로 Key Vault·스토리지에 접근하도록 전환하세요.",
               "기존 정적 액세스 키·서비스 주체 시크릿을 폐기하고 설정 기준선에서 재검증하세요.",
             ],
-            limitation: "구성 기반 사전 경고이며 VM 내 실제 정적 키 존재 여부는 별도 코드·호스트 점검이 필요합니다.",
+            limitation: "권한·자격증명 구성 위험 실측이며 VM 내 실제 정적 키 존재 여부는 별도 코드·호스트 점검이 필요합니다.",
             nextAction: "configuration-baselines",
             nextLabel: "설정 기준선에서 ID 기준 확인 →",
           };
         }
         if (sig.includes("high-availability")) {
           return {
-            tierLabel: "예측 · 가용성",
+            tier: "predictive",
+            tierLabel: "점검 · 가용성",
             tone: "neutral",
             exposure: "internal",
             expLabel: "내부망",
@@ -1419,14 +1425,15 @@
               "자동 백업 보존 기간과 PITR(시점 복구) 검증 이력을 점검하세요.",
               "개발·임시 DB라면 환경 태그를 명시해 예외 정책으로 관리하세요.",
             ],
-            limitation: "가용성·복원력 사전 위험 신호이며 보안 침해 CVE와는 구분됩니다.",
+            limitation: "가용성·복원력 사전 점검 신호이며 보안 침해 CVE와는 구분됩니다.",
             nextAction: "configuration-baselines",
             nextLabel: "설정 기준선에서 DB 구성 확인 →",
           };
         }
         if (sig.includes("environment-tag")) {
           return {
-            tierLabel: "예측 · 자산 분류",
+            tier: "predictive",
+            tierLabel: "점검 · 자산 분류",
             tone: "neutral",
             exposure: "internal",
             expLabel: "내부망",
@@ -1448,15 +1455,41 @@
             nextLabel: "설정 기준선에서 태그 정책 확인 →",
           };
         }
+        if (sig.includes("restart") || sig.includes("anomaly") || sig.includes("spike")) {
+          const sigKo = hRes(f.signal || "런타임 이상 신호");
+          return {
+            tier: "predictive",
+            tierLabel: "점검 · 런타임 이상",
+            tone: "human",
+            exposure: "internal",
+            expLabel: "내부망",
+            humanTitle: `${sigKo} (${resName})`,
+            listHint: "반복 재시작·이상 징후가 감지되어 원인 점검이 필요합니다.",
+            evidence: `${resName} 대상에서 '${sigKo}' 런타임 이상 신호가 포착되었습니다. 확인된 취약점(CVE)이 아니므로 장애·리소스 한계·보안 이상 여부를 읽기 전용으로 확인해야 합니다.`,
+            hops: [
+              `런타임 이상 감지 (${sigKo})`,
+              `${resName} 워크로드 상태·로그·최근 변경 확인 필요`,
+              "원인 미조치 시 서비스 불안정 또는 비정상 행위 확산 가능성",
+            ],
+            recommendedSteps: [
+              `장애 대응 및 운영 이력에서 ${resName}의 최근 재시작·변경 내역을 확인하세요.`,
+              "OOM·설정 오류·외부 요청 급증 여부를 구분한 뒤 안전하게 완화 조치를 검토하세요.",
+            ],
+            limitation: "런타임 상관 이상 신호이며 확인된 취약점(CVE)이 아닙니다. 자동 변경 없이 감시 전용 조사와 검토만 지원합니다.",
+            nextAction: "incidents",
+            nextLabel: "장애 대응 워크벤치 확인 →",
+          };
+        }
         const sigKo = hRes(f.signal || "이상 감지 신호");
         return {
-          tierLabel: "예측 · 가설 신호",
+          tier: "predictive",
+          tierLabel: "점검 · 사전 신호",
           tone: f.severity === "high" || f.severity === "critical" ? "sre" : "human",
           exposure: "internal",
           expLabel: "내부망",
           humanTitle: `${sigKo} (${resName})`,
-          listHint: obs ? `${sigKo} 관련 구성·행위 이상 신호가 감지되어 사전 점검이 필요합니다.` : "실시간 분석기에서 사전 위험 신호가 포착되었습니다.",
-          evidence: `${resName} 대상에서 '${sigKo}' 사전 위험 신호가 관측되었습니다. 확정 취약점(CVE)으로 단정하기 전에 실제 노출 여부와 영향 범위를 읽기 전용으로 확인해야 합니다.`,
+          listHint: obs ? `${sigKo} 관련 구성·행위 이상 신호가 감지되어 사전 점검이 필요합니다.` : "실시간 분석기에서 사전 점검 신호가 포착되었습니다.",
+          evidence: `${resName} 대상에서 '${sigKo}' 사전 점검 신호가 관측되었습니다. 확인된 취약점(CVE)으로 단정하기 전에 실제 노출 여부와 영향 범위를 읽기 전용으로 확인해야 합니다.`,
           hops: [
             `관측 신호 포착 (${sigKo})`,
             `${resName} 구성·권한·접근 경계 검증 필요`,
@@ -1466,17 +1499,108 @@
             `${resName}의 현재 구성과 최근 변경 이력을 읽기 전용으로 점검하세요.`,
             "실제 외부 노출 또는 민감 자산 연결 여부를 확인한 뒤 필요한 완화 조치를 승인 절차로 진행하세요.",
           ],
-          limitation: "상관 신호 기반 사전 가설이며 확정 취약점(CVE)이 아닙니다. 자동 변경 없이 조사와 사전 검증만 지원합니다.",
+          limitation: "상관 신호 기반 사전 점검 항목이며 확인된 취약점(CVE)이 아닙니다. 자동 변경 없이 감시 전용 조사와 검토만 지원합니다.",
           nextAction: "incidents",
           nextLabel: "장애 대응 워크벤치 확인 →",
         };
       }
 
+      const vrBackend = d?.vulnerability_risk && typeof d.vulnerability_risk === "object" ? d.vulnerability_risk : null;
+      VR_BACKEND_SUMMARY = vrBackend;
+      const issueTierMap = vrBackend?.code_issue_tiers && typeof vrBackend.code_issue_tiers === "object" ? vrBackend.code_issue_tiers : {};
+      const classifyFallbackCodeTier = (it) => {
+        const hasCve = Array.isArray(it.advisory_ids) && it.advisory_ids.some((a) => /^(?:CVE|GHSA)-/i.test(String(a || "").trim()));
+        if (hasCve || it.known_exploited) return "confirmed";
+        const prodsLow = (Array.isArray(it.producers) ? it.producers : []).map((p) => String(p || "").toLowerCase());
+        if (prodsLow.some((p) => p === "trivy config" || p === "fdai-rust-iac" || p.includes("iac") || p.includes("misconfig"))) return "latent";
+        const rLow = String(it.rule_id || "").toLowerCase();
+        if (rLow.startsWith("avd-") || rLow.startsWith("ksv")) return "latent";
+        return "confirmed";
+      };
+      const humanConfidenceLabel = (confKey) => {
+        if (confKey === "proven") return "동적 입증 (proven)";
+        if (confKey === "verified") return "결정론적 검증 (verified)";
+        if (confKey === "corroborated") return "교차확인 (corroborated)";
+        if (confKey === "hypothesis") return "상관 신호 (검토 필요)";
+        return "스캐너 보고 (reported)";
+      };
+
       const vrMapped = [];
-      issues.slice(0, 24).forEach((it, idx) => {
+      const seenVrIds = new Set();
+      const allocVrId = (rawId, fallbackPrefix, idx) => {
+        const base = String(rawId || `${fallbackPrefix}-${idx + 1}`).trim() || `${fallbackPrefix}-${idx + 1}`;
+        if (!seenVrIds.has(base)) {
+          seenVrIds.add(base);
+          return base;
+        }
+        let n = 2;
+        while (seenVrIds.has(`${base}#${n}`)) n += 1;
+        const uniq = `${base}#${n}`;
+        seenVrIds.add(uniq);
+        return uniq;
+      };
+      const cloudSourceList = vrBackend && Array.isArray(vrBackend.cloud_findings)
+        ? vrBackend.cloud_findings
+        : findings;
+      const cloudLatentItems = [];
+      const cloudPredictiveItems = [];
+      cloudSourceList.forEach((f, idx) => {
+        const desc = describeVrPredictiveFinding(f);
+        const tier = f.tier || desc.tier || "predictive";
+        const conf = ["proven", "verified", "corroborated", "reported", "hypothesis"].includes(String(f.confidence || "").toLowerCase())
+          ? String(f.confidence).toLowerCase()
+          : (tier === "latent" ? "verified" : "hypothesis");
+        const confLabel = humanConfidenceLabel(conf);
+        const exposure = f.public_network_exposed ? "exposed" : desc.exposure;
+        const expLabel = f.public_network_exposed ? "외부 노출 (공용망)" : desc.expLabel;
+        const topoHops = Array.isArray(f.topology_hops) && f.topology_hops.length
+          ? f.topology_hops.map((h) => `온톨로지 연계: ${h}`)
+          : [];
+        const combinedHops = [...desc.hops, ...topoHops].slice(0, 6);
+        const entry = {
+          id: allocVrId(String(f.finding_id || "").slice(0, 14), "FIND", idx),
+          rawTargetId: f.resource_ref || f.finding_id || "",
+          rawSignal: f.signal || "",
+          rawObservation: f.observation || "",
+          filterFacts: { severity: f.severity, status: f.status || f.state, scope: f.subscription || f.scope_ref },
+          tier,
+          tierLabel: desc.tierLabel,
+          tone: desc.tone,
+          title: desc.humanTitle,
+          humanTitle: desc.humanTitle,
+          listHint: desc.listHint,
+          resource: shortRef(f.resource_ref),
+          icon: iconForResourceType(f.resource_ref || "", f.signal || ""),
+          exposure,
+          expLabel,
+          conf,
+          confLabel,
+          time: shortClock(f.occurred_at || f.updated_at),
+          hops: combinedHops,
+          evidence: desc.evidence,
+          recommendedSteps: desc.recommendedSteps,
+          verificationChecks: [
+            ["탐지 근거", `${hActor(f.assessed_by || "Forseti")} 실시간 구성·온톨로지 분석 (${f.source_table || "analyzer_finding"})`],
+            ["노출 · 경계", `${expLabel} (${shortRef(f.resource_ref)})`],
+            ["확인 수준", tier === "latent" ? "확정 규칙 실측 (노출·권한 구성 위반)" : (conf === "verified" ? "확정 규칙 실측 (관측·가용성 사전 점검)" : "상관 신호 (확인된 CVE 통계와 분리 관리)")],
+          ],
+          limitation: desc.limitation,
+          agents: [f.assessed_by || "Forseti", "Mimir"],
+          nextAction: desc.nextAction,
+          nextLabel: desc.nextLabel,
+        };
+        if (tier === "latent") cloudLatentItems.push(entry);
+        else cloudPredictiveItems.push(entry);
+      });
+
+      const codeConfirmedItems = [];
+      const codeLatentItems = [];
+      issues.forEach((it, idx) => {
         const sev = String(it.severity || "undetermined").toLowerCase();
         const meta = normalizeCsPriority(sev);
-        const isConfirmed = sev === "critical" || sev === "high" || Boolean(it.known_exploited);
+        const mappedMeta = it.issue_id && issueTierMap[it.issue_id] ? issueTierMap[it.issue_id] : null;
+        const tier = mappedMeta?.tier || classifyFallbackCodeTier(it);
+        const isConfirmed = tier === "confirmed";
         const adv = Array.isArray(it.advisory_ids) && it.advisory_ids.length ? it.advisory_ids[0] : (it.issue_id || `SEC-${idx + 1}`);
         const repoLabel = it.repo || "미확인 저장소";
         const prods = Array.isArray(it.producers) && it.producers.length ? it.producers.join(", ") : "스캐너 미기재";
@@ -1495,21 +1619,17 @@
           ? "not_deployed"
           : expRaw === "deployed_internal_only"
           ? "internal"
-          : (isConfirmed ? "exposed" : "internal");
+          : "internal";
         const expLabel = expRaw === "deployed_internet_exposed"
           ? "외부 노출 (인터넷)"
           : expRaw === "deployed_internet_waf_mitigated"
           ? "외부 노출 (WAF)"
           : expRaw === "not_deployed"
           ? "미배포"
-          : (exposure === "exposed" ? "외부 노출" : "내부망");
-        const rawConf = String(it.confidence || "").toLowerCase();
-        const conf = rawConf === "proven" ? "proven" : rawConf === "verified" ? "verified" : rawConf === "corroborated" ? "corroborated" : (isConfirmed ? "verified" : "corroborated");
-        const confLabel = conf === "proven"
-          ? "동적 입증 (proven)"
-          : conf === "verified"
-          ? "결정론적 검증 (verified)"
-          : "다중 스캐너 교차확인";
+          : "내부망";
+        const rawConf = String(mappedMeta?.confidence || it.confidence || "reported").toLowerCase();
+        const conf = ["proven", "verified", "corroborated", "reported", "hypothesis"].includes(rawConf) ? rawConf : "reported";
+        const confLabel = humanConfidenceLabel(conf);
         const cvssTxt = typeof it.cvss_score === "number" ? `CVSS ${it.cvss_score.toFixed(1)}` : "";
         const fixTxt = it.fixed_version ? `권장 패치 버전: ${it.fixed_version}` : "";
         const humanTitle = cat.kind === "dependency" && pkgName
@@ -1546,18 +1666,18 @@
               "Git 커밋 이력 노출 범위를 점검한 뒤 재스캔으로 잔존 여부를 확인하세요.",
             ]
           : [
-              `코드 보안 화면에서 '${loc}' 위치의 취약 코드와 권장 패치 Diff를 검토하세요.`,
-              "입력 검증·파라미터 바인딩 또는 보안 기준선 설정을 적용한 패치 PR을 생성하세요.",
+              `코드 보안 화면에서 '${loc}' 위치의 보안 설정·코드와 권장 패치 Diff를 검토하세요.`,
+              "최소 권한·입력 검증 또는 보안 기준선 설정을 적용한 패치 PR을 생성하세요.",
               "사전 검증 테스트 및 재스캔 통과 후 승인 절차를 거쳐 배포하세요.",
             ];
-        vrMapped.push({
-          id: adv,
+        const codeEntry = {
+          id: allocVrId(adv, "SEC", idx),
           rawTargetId: it.issue_id || adv,
           rawSignal: it.rule_id || it.weakness_class || adv,
           rawObservation: `${prods} · ${repoLabel}/${loc}${cvssTxt ? ` · ${cvssTxt}` : ""}`,
           filterFacts: { severity: it.severity, status: it.status || it.state, scope: it.subscription || it.scope_ref },
-          tier: isConfirmed ? "confirmed" : "latent",
-          tierLabel: it.known_exploited ? "확정 · KEV" : (isConfirmed ? `확정 · ${meta.prio}` : `잠재 · ${cat.label}`),
+          tier,
+          tierLabel: it.known_exploited ? "확인됨 · KEV" : (isConfirmed ? `확인됨 · ${meta.prio}` : `노출 · ${cat.label || "구성 결함"}`),
           tone: meta.tone,
           knownExploited: Boolean(it.known_exploited),
           title: humanTitle,
@@ -1575,66 +1695,48 @@
             `${loc} · ${cat.kind === "dependency" && pkgName ? `${pkgName}${it.installed_version ? "@" + it.installed_version : ""}` : weakKo}`,
             impactDesc,
           ],
-          evidence: `${repoLabel} 저장소 '${loc}'에서 ${prods} 스캐너가 '${weakKo}' 취약점을 실측 탐지했습니다${cvssTxt ? ` (${cvssTxt})` : ""}. 우선순위 ${meta.prio} (${meta.label}) · ${it.known_exploited ? "CISA KEV 실제 악용 확인 항목" : "권장 조치 기한 " + (it.due_days != null ? "D-" + it.due_days : "미지정")}${fixTxt ? ` · ${fixTxt}` : ""}.`,
+          evidence: `${repoLabel} 저장소 '${loc}'에서 ${prods} 스캐너가 '${weakKo}' 항목을 실측 탐지했습니다${cvssTxt ? ` (${cvssTxt})` : ""}. 우선순위 ${meta.prio} (${meta.label}) · ${it.known_exploited ? "CISA KEV 실제 악용 확인 항목" : "권장 조치 기한 " + (it.due_days != null ? "D-" + it.due_days : "미지정")}${fixTxt ? ` · ${fixTxt}` : ""}.`,
           recommendedSteps,
           verificationChecks: [
-            ["탐지 근거", `${prods} 결정론적 스캔 실측 (${adv})`],
+            ["탐지 근거", `${prods} 스캔 실측 (${adv})`],
             ["노출 · 도달성", `${expLabel}${it.code_reachability ? ` · 코드 도달성: ${it.code_reachability}` : ""}`],
-            ["확정 수준", it.known_exploited ? "실제 악용 확인(KEV) · 즉시 패치 권고" : `${confLabel} (자동 변경 없음)`],
+            ["확인 수준", it.known_exploited ? "실제 악용 확인(KEV) · 즉시 패치 권고" : `${confLabel} (자동 변경 없음)`],
           ],
           limitation: "콘솔에서 코드·패키지를 자동 수정하지 않으며, 코드 보안 Diff 검토 및 승인 후 패치 PR로 안전하게 반영합니다.",
           agents: ["Forseti", "Var"],
           nextAction: "code-security",
           nextLabel: "코드 보안 Diff에서 상세·패치 보기 →",
-        });
+        };
+        if (isConfirmed) codeConfirmedItems.push(codeEntry);
+        else codeLatentItems.push(codeEntry);
       });
-      findings.forEach((f, idx) => {
-        const desc = describeVrPredictiveFinding(f);
-        vrMapped.push({
-          id: String(f.finding_id || `FIND-${idx + 1}`).slice(0, 14),
-          rawTargetId: f.resource_ref || f.finding_id || "",
-          rawSignal: f.signal || "",
-          rawObservation: f.observation || "",
-          filterFacts: { severity: f.severity, status: f.status || f.state, scope: f.subscription || f.scope_ref },
-          tier: "predictive",
-          tierLabel: desc.tierLabel,
-          tone: desc.tone,
-          title: desc.humanTitle,
-          humanTitle: desc.humanTitle,
-          listHint: desc.listHint,
-          resource: shortRef(f.resource_ref),
-          icon: iconForResourceType(f.resource_ref || "", f.signal || ""),
-          exposure: desc.exposure,
-          expLabel: desc.expLabel,
-          conf: "hypothesis",
-          confLabel: "가설 · 사전 신호",
-          time: shortClock(f.occurred_at || f.updated_at),
-          hops: desc.hops,
-          evidence: desc.evidence,
-          recommendedSteps: desc.recommendedSteps,
-          verificationChecks: [
-            ["탐지 근거", `${hActor(f.assessed_by || "Forseti")} 실시간 구성·신호 분석`],
-            ["노출 · 경계", `${desc.expLabel} (${shortRef(f.resource_ref)})`],
-            ["확정 여부", "미확정 사전 가설 (확정 CVE 통계와 분리 관리)"],
-          ],
-          limitation: desc.limitation,
-          agents: [f.assessed_by || "Forseti", "Mimir"],
-          nextAction: desc.nextAction,
-          nextLabel: desc.nextLabel,
-        });
-      });
+
+      vrMapped.push(...codeConfirmedItems, ...cloudLatentItems, ...codeLatentItems, ...cloudPredictiveItems);
       replaceArray(VR_ITEMS, vrMapped);
       if (!vrMapped.some((v) => v.id === selectedVrId)) selectedVrId = vrMapped[0]?.id || "";
       renderVulnRisk();
       const vrUnEl = document.getElementById("vrUnscannedBox");
       if (vrUnEl) {
+        const cb = vrBackend?.coverage_boundaries || null;
         const abstained = d?.baseline_coverage?.abstained_count;
-        const abstTxt = typeof abstained === "number"
-          ? `기준선 미관측 보류 ${abstained.toLocaleString()}건 · 코드 스캔 ${issues.length}건 · 실시간 분석 ${findings.length}건 (미스캔 항목은 0건 안전으로 대체하지 않음)`
-          : `코드 스캔 ${issues.length}건 · 실시간 분석 ${findings.length}건 실측 완료 (미스캔 항목은 0건 안전으로 대체하지 않음)`;
+        const covParts = [];
+        if (typeof abstained === "number") {
+          covParts.push(`기준선 미관측 보류 ${abstained.toLocaleString()}건`);
+        } else if (cb && cb.baseline_coverage_measured === false) {
+          covParts.push("기준선 커버리지 요약 미측정");
+        }
+        covParts.push(`코드 스캔 ${issues.length.toLocaleString()}건`);
+        covParts.push(`클라우드 실측 ${cloudSourceList.length.toLocaleString()}건`);
+        if (cb && typeof cb.ontology_public_network_resources === "number") {
+          covParts.push(`온톨로지 공용망 리소스 ${cb.ontology_public_network_resources.toLocaleString()}개 · 링크 ${(cb.ontology_topology_edges_loaded || 0).toLocaleString()}건`);
+        }
+        if (cb && Number(cb.ontology_tag_drift_grouped_count) > 0) {
+          covParts.push(`태그 기준선 ${Number(cb.ontology_tag_drift_grouped_count).toLocaleString()}건은 기준선 화면에서 별도 집계`);
+        }
+        covParts.push("미스캔 항목은 0건 안전으로 대체하지 않음");
         vrUnEl.replaceChildren(
           domEl("strong", { text: "PostgreSQL 실측 커버리지 경계" }),
-          domEl("span", { className: "ops-muted", text: abstTxt })
+          domEl("span", { className: "ops-muted", text: covParts.join(" · ") })
         );
       }
     }

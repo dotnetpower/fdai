@@ -13,7 +13,7 @@
                   </div>
                   <div class="search-wrap" style="width:100%">
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" style="width:100%" maxlength="200" autocomplete="off" spellcheck="false" placeholder="ID · 리소스 · 에이전트 검색 (/)" aria-label="장애 검색" id="incSearchInput">
+                    <input type="search" class="cs-input search-input" style="width:100%" maxlength="200" autocomplete="off" spellcheck="false" placeholder="ID · 리소스 · 에이전트 검색 (/)" aria-label="장애 검색" id="incSearchInput" data-resource-autocomplete="1">
                     <button type="button" class="search-clear" id="incSearchClear" aria-label="장애 검색어 지우기" hidden>×</button>
                   </div>
                   <div class="wb-filter-chips" role="group" aria-label="장애 상태 필터" id="incFilterChips">
@@ -85,7 +85,7 @@
                       </label>
                       <label class="ops-field">
                         <span>대상 리소스 (2~120자, 필수)</span>
-                        <input type="text" class="cs-input" id="incNewResource" aria-label="장애 대상 리소스" minlength="2" maxlength="120" placeholder="예: 대상 리소스 이름 또는 경로" required>
+                        <input type="text" class="cs-input" id="incNewResource" aria-label="장애 대상 리소스" minlength="2" maxlength="120" placeholder="예: 대상 리소스 이름 또는 경로" data-resource-autocomplete="1" required>
                       </label>
                     </div>
                     <label class="ops-field">

@@ -165,10 +165,11 @@
         </div>
       </div>
 
-      <!-- 2-step inline confirmation for Active/Inactive Toggle & Revert -->
+      <!-- 2-step inline confirmation for Active/Inactive Toggle, Revert & Permanent Delete -->
       <div class="toolbar-inline" style="gap:6px;flex-wrap:wrap" id="docPrevQuickActions">
         <button type="button" class="cs-btn cs-btn-sm" id="docPrevToggleActiveBtn" data-action-surface="modal" data-action-risk="write">비활성화</button>
         <button type="button" class="cs-btn cs-btn-sm" id="docPrevDistillBtn" data-action-surface="none">온톨로지 재증류</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="docPrevDeleteBtn" data-action-surface="modal" data-action-risk="write" hidden>영구 삭제</button>
         <button type="button" class="cs-btn cs-btn-sm" id="docPrevForkBtn" data-action-surface="modal" data-action-risk="write" hidden>복제해 편집</button>
       </div>
       <div id="docPrevInlineConfirm" class="adv-inline-confirm" hidden></div>

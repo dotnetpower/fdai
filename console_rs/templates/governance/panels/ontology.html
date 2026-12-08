@@ -23,8 +23,7 @@
     <div class="onto-kg-pane" data-graph-view-pane="knowledge" hidden>
       <div class="onto-kg-toolbar">
         <div class="onto-kg-tools">
-          <input type="search" class="cs-input" id="fdaiOntologyKgSearch" maxlength="200" autocomplete="off" spellcheck="false" list="fdaiOntologyKgDatalist" placeholder="노드 검색 (Resource · Forseti)" aria-label="온톨로지 노드 검색" style="width:260px">
-          <datalist id="fdaiOntologyKgDatalist"></datalist>
+          <input type="search" class="cs-input" id="fdaiOntologyKgSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="노드 검색 (Resource · Forseti)" aria-label="온톨로지 노드 검색" style="width:260px">
           <button type="button" class="cs-btn cs-btn-sm" id="fdaiOntologyKgFind" data-action-surface="none" aria-label="온톨로지 노드 검색 이동">찾기</button>
           <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="fdaiOntologyKgFocusToggle" data-action-surface="none" aria-pressed="false" data-ut-tip="전체 89개 개념 맵과 선택한 노드 중심 1단계 관계 포커스를 전환합니다">선택 중심 포커스</button>
           <button type="button" class="cs-btn cs-btn-sm" id="fdaiOntologyKgOpenInsp" data-action-surface="sidebar" aria-label="선택 온톨로지 노드 상세 패널 열기">상세 보기</button>
@@ -94,7 +93,7 @@
           <div class="lin-explorer-head">
             <div class="search-wrap" style="width:100%">
               <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-              <input type="search" class="cs-input search-input" id="linResSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스 · 유형 · 리소스 그룹 검색..." aria-label="데이터 계통 전체 리소스 및 도메인 검색">
+              <input type="search" class="cs-input search-input" id="linResSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="리소스 · 유형 · 리소스 그룹 검색..." aria-label="데이터 계통 전체 리소스 및 도메인 검색">
             </div>
             <div class="lin-explorer-meta">
               <span id="linSourceModeMeta">온톨로지 계통 동기화 대기</span>
@@ -276,9 +275,8 @@
               <div class="cs-res-combo">
                 <div class="search-wrap" style="min-width:220px;width:100%">
                   <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                  <input type="search" class="cs-input search-input" id="ontoInstSearch" maxlength="200" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ontoInstListbox" autocomplete="off" spellcheck="false" placeholder="리소스 검색 (이름 · 유형)" aria-label="온톨로지 전체 리소스 검색">
+                  <input type="search" class="cs-input search-input" id="ontoInstSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="리소스 검색 (이름 · 유형)" aria-label="온톨로지 전체 리소스 검색">
                 </div>
-                <div class="cs-res-listbox" id="ontoInstListbox" role="listbox" aria-label="전체 리소스 검색 결과" hidden></div>
               </div>
               <select class="cs-select" id="ontoInstHubSelect" aria-label="핵심 워크로드 · 리소스 그룹 빠른 전환" data-ut-tip="핵심 워크로드 허브 또는 특정 리소스 그룹 중심으로 즉시 전환합니다" hidden></select>
               <span class="cs-badge tone-live" id="ontoInstSearchCount" hidden></span>

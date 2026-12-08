@@ -1236,7 +1236,19 @@
             delete pr.technicalTicketDetails;
           }
         }
-        previewPre.textContent = JSON.stringify(putObj, null, 2);
+        const jsonStr = JSON.stringify(putObj, null, 2);
+        if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.paint === "function") {
+          let codeEl = previewPre.querySelector(":scope > code");
+          if (!codeEl) {
+            codeEl = document.createElement("code");
+            previewPre.replaceChildren(codeEl);
+          }
+          previewPre.classList.add("cs-code-pre", "ed-hl", "has-lines");
+          previewPre.setAttribute("data-lang", "json");
+          window.fdaiCodeHighlight.paint(codeEl, jsonStr, "json", { lineNumbers: true });
+        } else {
+          previewPre.textContent = jsonStr;
+        }
       };
 
       [

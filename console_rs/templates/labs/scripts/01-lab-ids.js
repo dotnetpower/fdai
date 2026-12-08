@@ -8,7 +8,8 @@
       "forecast-learning",
       "conversation-assurance",
       "context-selection-comparisons",
-      "agent-gateway"
+      "agent-gateway",
+      "threat-map"
     ]);
 
     const LAB_API_MAP = {
@@ -18,7 +19,8 @@
       "forecast-learning": "/api/v4/labs/forecast-learning",
       "conversation-assurance": "/api/v4/labs/conversation-assurance",
       "context-selection-comparisons": "/api/v4/labs/context-comparisons",
-      "agent-gateway": "/api/v4/labs/agent-gateway/summary"
+      "agent-gateway": "/api/v4/labs/agent-gateway/summary",
+      "threat-map": "/api/v4/operations/threat-map"
     };
 
     /* Safe DOM helpers: zero innerHTML assignment across all labs interactions */
@@ -1161,11 +1163,21 @@
     }
 
     function createLabCodeBlock(src, langHint, title) {
-      if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.createBlock === "function") {
-        return window.fdaiCodeHighlight.createBlock(src, langHint, { title, copyable: false });
+      const hl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (hl) {
+        const text = String(src ?? "");
+        const trimmed = text.trim();
+        if (!langHint && typeof hl.renderRichContent === "function" && /```|(^|\n)\s{0,3}(?:#{1,3}\s|[-*]\s)/.test(trimmed)) {
+          const rich = hl.renderRichContent(text, { title, copyable: false, compact: true });
+          if (rich) return rich;
+        }
+        if (typeof hl.createBlock === "function") {
+          return hl.createBlock(text, langHint, { title, copyable: false });
+        }
       }
       // Deferred shared scripts enhance this plain-text block once the API is ready.
       const pre = document.createElement("pre");
+      pre.className = "cs-code-pre ed-hl";
       pre.setAttribute("data-lab-code", "pending");
       pre.setAttribute("data-code-lang", langHint || "");
       pre.setAttribute("data-code-title", title || "");
@@ -1174,12 +1186,13 @@
     }
 
     function enhanceLabCode(root) {
-      if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.enhanceAll === "function") {
+      const hl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (hl && typeof hl.enhanceAll === "function") {
         const scope = root || document.getElementById("fdaiMain");
         scope.querySelectorAll('pre[data-lab-code="pending"]').forEach((pre) => {
           pre.replaceWith(createLabCodeBlock(pre.textContent, pre.getAttribute("data-code-lang"), pre.getAttribute("data-code-title")));
         });
-        window.fdaiCodeHighlight.enhanceAll(scope);
+        hl.enhanceAll(scope);
       }
     }
 

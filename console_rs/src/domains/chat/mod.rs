@@ -111,6 +111,9 @@ use part2_chat_stream::{api_chat_stream, api_chat_messages, extract_safe_header,
 mod part3_resourcefamilyspec;
 #[allow(unused_imports)]
 use part3_resourcefamilyspec::{ResourceFamilySpec, RESOURCE_FAMILIES, match_families_in_span, strip_control_chars, sanitize_short_label, sanitize_session_id, sanitize_attachment_name, next_request_id, redact_uri_credentials, sanitize_live_stream_delta, redact_sensitive_text, redact_sensitive_tokens, is_read_only_meta_question, detect_mutation_intent, parse_stream_request, relay_upstream_chat_stream, can_skip_semantic_question_form, SemanticQuestionFormReceipt, fetch_semantic_question_form, AutonomousToolBundle, build_epistemic_and_verification_payload, epistemic_mode_label_en};
+mod part10_snapshot_staleness;
+#[allow(unused_imports)]
+use part10_snapshot_staleness::{append_stale_snapshot_banner_if_needed, append_strong_rag_evidence_if_needed, compute_snapshot_age_and_status, compute_snapshot_staleness_warning, format_freshness_age_fields, parse_iso_utc_to_unix_secs};
 mod part4_friendly_safe_summary_fallba;
 #[allow(unused_imports)]
 use part4_friendly_safe_summary_fallba::{build_friendly_safe_summary_fallback, attach_humanized_fallback_note, record_safe_summary_fallback_metrics, run_console_secondary_grounding_guard, relay_upstream_chat_stream_live, parse_upstream_sse_payload, extract_done_fields, ChatTurnBundle, ConversationalKind, is_ascii_english_prompt, classify_conversational_kind, build_conversational_reply, intent_label_for_topic, iql_quote_literal, derive_ontology_iql};
@@ -126,6 +129,9 @@ use part6_upstream_evidence_context::{build_upstream_evidence_context, is_englis
 mod part7_grounded_citations_and_follo;
 #[allow(unused_imports)]
 use part7_grounded_citations_and_follo::{build_grounded_citations_and_followups};
+mod chat_principal_quota;
+#[allow(unused_imports)]
+use chat_principal_quota::enforce_chat_principal_quota;
 mod chat_vuln_causality_context;
 mod part8_db_grounded_reply;
 #[allow(unused_imports)]
@@ -150,6 +156,12 @@ mod chat_session_endpoints;
 #[path = "../chat_autonomous_tools.rs"]
 mod chat_autonomous_tools;
 
+
+#[path = "../chat_benchmark_code_ontology.rs"]
+mod chat_benchmark_code_ontology;
+
+#[path = "../chat_ontology_cognitive_bridge.rs"]
+mod chat_ontology_cognitive_bridge;
 
 #[path = "../chat_benchmark_pool.rs"]
 mod chat_benchmark_pool;

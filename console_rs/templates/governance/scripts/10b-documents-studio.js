@@ -24,6 +24,24 @@
       });
     }
 
+    function docDeleteJson(url, idemPrefix) {
+      const headers = {};
+      if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
+        const authHdrs = window.fdaiV4Live.getAuthHeaders() || {};
+        Object.keys(authHdrs).forEach((k) => {
+          if (authHdrs[k]) headers[k] = authHdrs[k];
+        });
+      }
+      if (idemPrefix) {
+        headers["Idempotency-Key"] = `${idemPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      }
+      return fetch(url, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers
+      });
+    }
+
     function docIsEn() {
       return typeof isGovEnglishLocale === "function" && isGovEnglishLocale();
     }
@@ -1061,6 +1079,24 @@
       }
     }
 
+    async function deleteUserDocPermanently(docId) {
+      try {
+        const resp = await docDeleteJson(`/api/v4/governance/documents/${encodeURIComponent(docId)}`, "gov-doc-delete");
+        const body = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          setGovPanelInlineNotice("documents", "error", docT("문서 영구 삭제 실패", "Failed to permanently delete document"), String(body?.error?.message || body?.error || `HTTP ${resp.status}`));
+          return;
+        }
+        setGovPanelInlineNotice("documents", "clear");
+        if (selectedDocId === docId) selectedDocId = null;
+        if (isGovernanceLiveMode() && typeof probeGovernanceApi === "function") {
+          await probeGovernanceApi("documents", true);
+        }
+      } catch (_err) {
+        setGovPanelInlineNotice("documents", "error", docT("문서 영구 삭제 중 네트워크 오류", "Network error deleting document"), "");
+      }
+    }
+
     async function distillUserDocNow(docId) {
       try {
         const resp = await docPostJson(`/api/v4/governance/documents/${encodeURIComponent(docId)}/distill`, {}, "gov-doc-distill");
@@ -1162,7 +1198,13 @@
         distillPrev.appendChild(mkEl("span", { className: "gov-chunk-loc" },
           docT(`자동 증류 미리보기 · 엔티티 ${dp.entity_count || 0}개 · 인과 엣지 ${dp.causal_edge_count || 0}개`, `Auto-Distillation Preview · ${dp.entity_count || 0} entities · ${dp.causal_edge_count || 0} causal edges`)
         ));
-        distillPrev.appendChild(document.createTextNode(String(analysis.markdown || "").slice(0, 320)));
+        const mdPreview = String(analysis.markdown || "").slice(0, 600);
+        const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+        const richPrev = mdPreview && codeApi && typeof codeApi.renderRichContent === "function"
+          ? codeApi.renderRichContent(mdPreview, { lang: "markdown", compact: true, maxHeight: "220px", codeMaxHeight: "180px" })
+          : null;
+        if (richPrev) distillPrev.appendChild(richPrev);
+        else distillPrev.appendChild(document.createTextNode(mdPreview.slice(0, 320)));
       }
     }
 
@@ -1234,6 +1276,7 @@
       const editBtn = document.getElementById("docPrevEditBtn");
       const toggleBtn = document.getElementById("docPrevToggleActiveBtn");
       const distillBtn = document.getElementById("docPrevDistillBtn");
+      const deleteBtn = document.getElementById("docPrevDeleteBtn");
       const forkBtn = document.getElementById("docPrevForkBtn");
       const isUser = Boolean(doc && doc.origin === "user");
       if (editBtn) editBtn.textContent = isUser ? docT("편집", "Edit") : docT("복제해 편집", "Fork & Edit");
@@ -1244,6 +1287,10 @@
         }
       }
       if (distillBtn) distillBtn.hidden = !isUser;
+      if (deleteBtn) {
+        deleteBtn.hidden = !isUser;
+        deleteBtn.textContent = docT("영구 삭제", "Delete Permanently");
+      }
       if (forkBtn) forkBtn.hidden = isUser || !doc;
 
       renderDocVersionsTab(doc);
@@ -1358,6 +1405,20 @@
       } finally {
         if (btn) btn.disabled = false;
       }
+    });
+
+    document.getElementById("docPrevDeleteBtn")?.addEventListener("click", () => {
+      const doc = DOCS.find((d) => d.id === selectedDocId);
+      if (!doc || doc.origin !== "user") return;
+      docShowInlineConfirm(
+        docT("운영 문서 영구 삭제 확인", "Confirm Permanent Document Deletion"),
+        docT(
+          "영구 삭제하면 문서 본문과 버전 이력, 증류된 온톨로지 노드·인과 엣지 및 RAG 청크가 즉시 완전히 제거되며 복구할 수 없습니다.",
+          "Permanent deletion immediately removes this document, its version history, distilled ontology node/causal edges, and RAG chunks. This action cannot be undone."
+        ),
+        docT("영구 삭제 실행", "Delete Permanently"),
+        async () => { await deleteUserDocPermanently(doc.id); }
+      );
     });
 
     // Status filter buttons in left rail

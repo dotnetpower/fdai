@@ -29,7 +29,7 @@
         <div class="gov-tree-search-wrap">
           <div class="search-wrap" style="width:100%">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="archTreeSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="구성도 대상 검색..." aria-label="시스템 구성도 좌측 계층 대상 검색">
+            <input type="search" class="cs-input search-input" id="archTreeSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="구성도 대상 검색..." aria-label="시스템 구성도 좌측 계층 대상 검색">
           </div>
         </div>
         <div id="archTreeListHost">
@@ -42,9 +42,8 @@
             <div class="cs-res-combo">
               <div class="search-wrap" style="min-width:240px;width:100%">
                 <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                <input type="search" class="cs-input search-input" id="archResSearch" maxlength="200" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="archResListbox" autocomplete="off" spellcheck="false" placeholder="구성도 실측 리소스 · 유형 · 리소스 그룹 검색..." aria-label="시스템 구성도 실측 리소스 검색">
+                <input type="search" class="cs-input search-input" id="archResSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="구성도 실측 리소스 · 유형 · 리소스 그룹 검색..." aria-label="시스템 구성도 실측 리소스 검색">
               </div>
-              <div class="cs-res-listbox" id="archResListbox" role="listbox" aria-label="구성도 리소스 검색 결과" hidden></div>
             </div>
             <span class="cs-badge tone-live" id="archResSearchCount" hidden></span>
             <details class="gov-filter-popover" id="archLayerFilterPopover">

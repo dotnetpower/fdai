@@ -48,11 +48,11 @@ async fn healthz_and_all_domain_pages_return_200() {
 }
 
 #[test]
-fn all_66_panels_are_registered_without_duplicates() {
+fn all_68_panels_are_registered_without_duplicates() {
     let ids = domains::all_panel_ids();
-    assert_eq!(ids.len(), 66);
+    assert_eq!(ids.len(), 68);
     let uniq: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
-    assert_eq!(uniq.len(), 66);
+    assert_eq!(uniq.len(), 68);
 }
 
 #[tokio::test]
@@ -74,7 +74,7 @@ async fn health_diagnostics_endpoint_exposes_runtime_snapshot_with_security_head
     let val: serde_json::Value = serde_json::from_slice(&bytes)?;
     assert_eq!(val["status"], "ok");
     assert_eq!(val["domains_registered"], 8);
-    assert_eq!(val["total_panels"], 66);
+    assert_eq!(val["total_panels"], 68);
     assert_eq!(val["metrics_endpoint"], "/api/v4/health/metrics");
     Ok(())
 }
@@ -102,7 +102,7 @@ async fn health_metrics_endpoint_emits_prometheus_text_format()
     );
     let text = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(text.contains("fdai_console_domains_total 8"));
-    assert!(text.contains("fdai_console_panels_total 66"));
+    assert!(text.contains("fdai_console_panels_total 68"));
     Ok(())
 }
 
@@ -175,14 +175,14 @@ async fn console_capabilities_endpoint_describes_runtime_and_security_contract()
     assert_eq!(val["service"], "fdai-console-v4");
     assert_eq!(val["python_free"], true);
     assert_eq!(val["domains_registered"], 8);
-    assert_eq!(val["total_panels"], 66);
+    assert_eq!(val["total_panels"], 68);
     assert_eq!(val["endpoints"]["metrics"], "/api/v4/health/metrics");
     assert_eq!(val["endpoints"]["routes"], "/api/v4/console/routes");
     Ok(())
 }
 
 #[tokio::test]
-async fn console_routes_endpoint_lists_all_66_canonical_paths()
+async fn console_routes_endpoint_lists_all_68_canonical_paths()
 -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
@@ -192,10 +192,12 @@ async fn console_routes_endpoint_lists_all_66_canonical_paths()
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = resp.into_body().collect().await?.to_bytes();
     let val: serde_json::Value = serde_json::from_slice(&bytes)?;
-    assert_eq!(val["total_routes"], 66);
+    assert_eq!(val["total_routes"], 68);
     let arr = val["routes"].as_array().ok_or("missing routes array")?;
-    assert_eq!(arr.len(), 66);
+    assert_eq!(arr.len(), 68);
+    assert!(arr.iter().any(|r| r["panel_id"] == "threat-map" && r["canonical_path"] == "/labs/threat-map"));
     assert!(arr.iter().any(|r| r["panel_id"] == "settings-provision" && r["canonical_path"] == "/settings/provision"));
+    assert!(arr.iter().any(|r| r["panel_id"] == "settings-scope" && r["canonical_path"] == "/settings/scope"));
     Ok(())
 }
 
@@ -247,7 +249,10 @@ async fn legacy_flat_panel_urls_redirect_308_to_canonical_domain_path_preserving
         ("/audit", "/evidence/audit"),
         ("/settings-general", "/settings/general"),
         ("/operations/provision", "/settings/provision"),
-        ("/operations/onboarding", "/settings/provision?view=onboarding"),
+        ("/operations/onboarding", "/settings/scope"),
+        ("/onboarding", "/settings/scope"),
+        ("/settings/provision?view=onboarding", "/settings/scope"),
+        ("/settings/provision?view=onboarding&item=onb%3A1", "/settings/scope?item=onb%3A1"),
         ("/operations/conversation-delivery", "/settings/integrations?tab=delivery"),
         ("/operations/automation-blueprints", "/governance/automation-blueprints"),
         ("/operations/scheduled-continuations", "/operations/workflow-apps"),
@@ -470,8 +475,16 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries()
     assert!(shared_css.contains(".insp-card > details.cs-disclosure {"));
 
     assert!(shell_js.contains("window.fdaiRenderInlineCodeText = fdaiRenderInlineCodeText;"));
-    assert!(shell_js.contains("const head = String(text || \"\").trimStart().slice(0, 4000);"));
+    assert!(shell_js.contains("window.FdaiCodeBlock = window.fdaiCodeHighlight;"));
+    assert!(shell_js.contains("renderRichContent: fdaiRenderRichContent"));
+    assert!(shell_js.contains("unwrapFence: fdaiUnwrapCodeFence"));
+    assert!(shell_js.contains("highlightElement: fdaiHighlightElement"));
+    assert!(shell_js.contains("createRichMarkdownBlock: fdaiCreateRichMarkdownBlock"));
+    assert!(shell_js.contains("const head = String(unwrapped.body || \"\").trimStart().slice(0, 4000);"));
     assert!(shell_js.contains("#\\s*METADATA\\b"));
+    assert!(shared_css.contains(".cs-code-line::before {"));
+    assert!(shared_css.contains(".cs-md-doc {"));
+    assert!(shared_css.contains(".cs-code-seg {"));
 
     let cmp_html = String::from_utf8(cmp_resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(cmp_html.contains("공용 코드 블록 · 구문 하이라이트"));

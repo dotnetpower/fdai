@@ -822,6 +822,14 @@ pub(super) async fn run_console_secondary_grounding_guard(
                 .passed
                 .fetch_add(1, Ordering::Relaxed);
         }
+        if upstream_res.verification.is_none() {
+            upstream_res.verification = Some(json!({
+                "status": "v_claim_passed",
+                "epistemic_mode": vin.epistemic_mode,
+                "retries_used": 0,
+                "execution_authority": false
+            }));
+        }
         return;
     }
 
@@ -991,6 +999,15 @@ pub(super) async fn relay_upstream_chat_stream_live(
     if let Some(session_val) = &auth.local_session {
         builder = builder.header(LOCAL_SESSION_HEADER, session_val.as_str());
     }
+    let server_envelope = fdai_domain_core::llm_guardrails::resolve_ingress_budget_envelope(
+        fdai_domain_core::llm_guardrails::LlmWorkloadProfile::InteractiveChat,
+        false,
+        None,
+    );
+    builder = builder.header(
+        fdai_domain_core::llm_guardrails::BUDGET_ENVELOPE_HEADER,
+        server_envelope.to_header_value(),
+    );
 
     let Ok(req) = builder.body(Full::new(body_bytes)) else {
         return (empty_res(false, 0, &started), false);

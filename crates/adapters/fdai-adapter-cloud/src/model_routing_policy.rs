@@ -337,6 +337,46 @@ fn family_priority_rank(profile: ModelTaskProfile, family: &str) -> usize {
         .unwrap_or(chain.len().saturating_add(1))
 }
 
+/// Cost-Safe Failover wrapper over `select_profile_deployment`: filters out failover candidates
+/// that violate `ModelPricingCatalog::validate_cost_safe_failover` (`T1->T2` upward inversion
+/// or `>2.0x` input/output cost multiplier relative to `primary_reference_family`).
+#[must_use]
+pub fn select_profile_deployment_cost_safe(
+    profile: ModelTaskProfile,
+    candidates: &[CandidateTelemetry],
+    previous: Option<&ProfileRoutingDecision>,
+    now_secs: u64,
+    excluded_publisher: Option<&str>,
+    primary_reference_family: Option<&str>,
+) -> ProfileRoutingDecision {
+    let Some(primary_fam) = primary_reference_family
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return select_profile_deployment(profile, candidates, previous, now_secs, excluded_publisher);
+    };
+    let primary_tier = if profile.is_t1() {
+        fdai_domain_core::llm_guardrails::LlmTier::T1Lightweight
+    } else {
+        fdai_domain_core::llm_guardrails::LlmTier::T2Reasoning
+    };
+    let filtered: Vec<CandidateTelemetry> = candidates
+        .iter()
+        .filter(|c| {
+            let cand_tier = fdai_domain_core::llm_guardrails::LlmTier::from_model_or_profile(&c.family);
+            fdai_domain_core::llm_guardrails::ModelPricingCatalog::validate_cost_safe_failover(
+                primary_fam,
+                primary_tier,
+                &c.family,
+                cand_tier,
+            )
+            .is_ok()
+        })
+        .cloned()
+        .collect();
+    select_profile_deployment(profile, &filtered, previous, now_secs, excluded_publisher)
+}
+
 /// Deterministic situation-aware priority selector with SLO threshold failover, hysteresis recovery,
 /// T1/T2 deep-reasoning isolation, and optional T2 mixed-model publisher exclusion.
 #[must_use]
@@ -936,6 +976,35 @@ mod tests {
         let fast = select_profile_deployment(ModelTaskProfile::T1Fast, &cands, None, 10_000, None);
         assert_eq!(fast.selected_deployment.as_deref(), Some("fdai-t1-gpt-4.1-nano"));
         assert_eq!(fast.reason, "primary_slo_ok");
+    }
+
+    #[test]
+    fn cost_safe_failover_rejects_expensive_inversion_allows_same_tier_peer() {
+        let now = 10_000_u64;
+        let candidates = vec![
+            mk_cand("dep-gpt-5.4", "gpt-5.4", "OpenAI", 400, 800, 0, 3, 0, Some(200)),
+            mk_cand("dep-gpt-5.4-nano", "gpt-5.4-nano", "OpenAI", 450, 900, 0, 3, 0, Some(200)),
+        ];
+        let decision = select_profile_deployment_cost_safe(
+            ModelTaskProfile::T1Fast,
+            &candidates,
+            None,
+            now,
+            None,
+            Some("gpt-4.1-nano"),
+        );
+        assert_eq!(decision.selected_deployment.as_deref(), Some("dep-gpt-5.4-nano"));
+
+        let expensive_only = vec![candidates[0].clone()];
+        let closed = select_profile_deployment_cost_safe(
+            ModelTaskProfile::T1Fast,
+            &expensive_only,
+            None,
+            now,
+            None,
+            Some("gpt-4.1-nano"),
+        );
+        assert!(closed.selected_deployment.is_none());
     }
 
     #[test]

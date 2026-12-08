@@ -1229,14 +1229,19 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
             has_non_seq_filter = true;
         }
     }
-    if let Some(seq) = f.before_seq.filter(|&v| v > 0) {
-        clauses.push(format!("seq < {seq}"));
-    }
     if let Some(from_s) = f.from_seq.filter(|&v| v > 0) {
         clauses.push(format!("seq >= {from_s}"));
     }
     if let Some(through_s) = f.through_seq.filter(|&v| v > 0) {
         clauses.push(format!("seq <= {through_s}"));
+    }
+    let filter_where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    if let Some(seq) = f.before_seq.filter(|&v| v > 0) {
+        clauses.push(format!("seq < {seq}"));
     }
 
     let where_sql = if clauses.is_empty() {
@@ -1283,13 +1288,25 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 40";
 
     let skip_kpi = f.before_seq.is_some();
-    let (rows_res, kpi_opt, hil_res, inc_res) = tokio::join!(
+    let match_count_sql = if !skip_kpi && !filter_where_sql.is_empty() {
+        Some(format!("SELECT count(*) FROM audit_log {filter_where_sql}"))
+    } else {
+        None
+    };
+    let (rows_res, kpi_opt, match_count_opt, hil_res, inc_res) = tokio::join!(
         db.query_single_readonly(&sql),
         async {
             if skip_kpi {
                 None
             } else {
                 Some(db.query_single_readonly(kpi_sql).await)
+            }
+        },
+        async {
+            if let Some(ref msql) = match_count_sql {
+                Some(db.query_single_readonly(msql).await)
+            } else {
+                None
             }
         },
         db.query_single_readonly(hil_park_sql),
@@ -1597,6 +1614,16 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         _ => (items.len() as i64, 0, 0, 0),
     };
 
+    let matching_record_count = match match_count_opt {
+        Some(Ok(mr)) => mr
+            .rows
+            .first()
+            .and_then(|row| cell_i64(row, 0))
+            .unwrap_or(items.len() as i64),
+        Some(Err(_)) => items.len() as i64,
+        None => total_count,
+    };
+
     let next_before_seq = if has_more {
         res.rows
             .get(slice_len.saturating_sub(1))
@@ -1620,7 +1647,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
             "checked_window": checked_window
         },
         "summary": {
-            "matching_record_count": total_count,
+            "matching_record_count": matching_record_count,
             "kpis": {
                 "total": total_count,
                 "approval": approval_count,

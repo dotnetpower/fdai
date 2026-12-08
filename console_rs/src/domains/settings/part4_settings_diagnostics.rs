@@ -362,6 +362,7 @@ pub(super) async fn api_settings_memory(
                     "retention_policy_count": db_data.get("retention_policy_count").cloned().unwrap_or(json!(0)),
                     "compactions": db_data.get("compactions").cloned().unwrap_or_else(|| json!([])),
                     "observed_ontology_scopes": db_data.get("observed_ontology_scopes").cloned().unwrap_or_else(|| json!([])),
+                    "available_scopes": db_data.get("available_scopes").cloned().unwrap_or_else(|| json!([])),
                     "ontology_resources_count": db_data.get("ontology_resources_count").cloned().unwrap_or(json!(0)),
                     "data": db_data
                 }),

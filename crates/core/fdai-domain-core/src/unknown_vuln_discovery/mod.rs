@@ -83,6 +83,69 @@ impl Default for SecurityInvariantDsl {
                     mitre: "AML.T0048",
                     description_ko: "개별 호출이 저위험으로 보이더라도 주체·세션 누적 위험 점수가 임계치를 초과하면 분할 공격으로 승격한다.",
                 },
+                SecurityInvariantRule {
+                    id: "INV-07",
+                    title: "Resource Provisioning x Financial Burn-Rate Velocity Bound",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "T1496/T1578",
+                    description_ko: "미승인 고비용 SKU(PTU·GPU H100/A100·Ultra Disk·Marketplace SaaS) 프로비저닝이나 시간당 비용 소진 속도 상한 초과를 즉시 차단·경보한다.",
+                },
+                SecurityInvariantRule {
+                    id: "INV-08",
+                    title: "Control-Plane x Data-Plane Closed-Loop Consumption Causality",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "AML.T0048/T1496",
+                    description_ko: "정당 인증 주체의 제어면 리소스 생성·확장 직후 데이터면 소비·호출·토큰·RU/s·Egress·로그 수집 폭주가 연쇄 결합되면 즉시 경보한다.",
+                },
+                SecurityInvariantRule {
+                    id: "INV-09",
+                    title: "Spatial, Temporal & Identity Baseline Sovereignty",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "T1535/T1098.001/T1599",
+                    description_ko: "미사용 Rare Region 배포, SPN/App 자격증명·FIC 은밀 추가, 커스텀 역할 변조, Runbook·Cross-Tenant Peering 스텔스 지속성을 금지한다.",
+                },
+                SecurityInvariantRule {
+                    id: "INV-10",
+                    title: "Governance, Policy Exemption & Quota Anti-Bypass Integrity",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "T1562.001/T1578",
+                    description_ko: "Azure Policy Exemption 무단 등록, DoNotEnforce 전환, Quota 상향 자동 제출, 가드레일·잠금 삭제를 변경창과 무관하게 즉시 경보한다.",
+                },
+                SecurityInvariantRule {
+                    id: "INV-11",
+                    title: "Autonomous Agent Execution & Recursion Budget Bound",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "AML.T0103/AML.T0029",
+                    description_ko: "자율 에이전트의 재귀 호출 폭주, 단시간 다중 리소스 변이 팬아웃, 프롬프트 인젝션 연동 실행을 실행 예산 경계에서 선제 경보한다.",
+                },
+                SecurityInvariantRule {
+                    id: "INV-12",
+                    title: "Long-Horizon (24h) Failure-to-Success Breakout & Hot-CVE Guard",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "T1110/T1190/T1078",
+                    description_ko: "장기(24시간) 반복 실패 탐색 직후 단 1회 성공으로 전환되는 초고속 Breakout 상전이 및 Hot-CVE 72시간 노출 창 탐색을 즉시 경보한다.",
+                },
+                SecurityInvariantRule {
+                    id: "INV-13",
+                    title: "Agentic Ransomware 5-Stage Kill-Chain & Cloud Backup/CMK Guard",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "T1486/T1490/T1485",
+                    description_ko: "30분 내 3단계 이상 킬체인 가속 또는 백업·복구 무력화와 CMK 교체·대량 쓰기 결합형 클라우드 랜섬웨어를 즉시 차단·경보한다.",
+                },
+                SecurityInvariantRule {
+                    id: "INV-14",
+                    title: "Polymorphic Runtime Drift (Hash-Churn) & Agentic PII Cadence Guard",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "T1027/T1059/T1530",
+                    description_ko: "시그니처 없이 반복 해시 변이·파일리스 실행 이탈(Provenance) 및 기계적 저지터 반복 열거 기반 대량 PII 수확을 즉시 경보한다.",
+                },
+                SecurityInvariantRule {
+                    id: "INV-15",
+                    title: "2-Hop Indirect Prompt Injection Taint-to-Sink Exfiltration Guard",
+                    severity: AttackPathSeverity::Critical,
+                    mitre: "AML.T0051.001/AML.T0053/T1041",
+                    description_ko: "비신뢰 외부 입력으로 오염된 AI 세션이 내부 기밀 읽기 후 외부 싱크(URL/이메일/웹훅/MCP)로 유출을 시도하면 도구를 강등하고 즉시 경보한다.",
+                },
             ],
         }
     }
@@ -330,7 +393,15 @@ pub fn correlate_multilayer_weak_signals(
 /// Evaluate all declarative Security Invariant DSL rules against a live subscription snapshot (`PLAN-001`).
 /// Red-team hardened (`RT-SEC-08`): `INV-01` checks multi-hop BFS reachability to crown jewels,
 /// and `INV-06` aggregates cumulative intent risk per case-normalized actor.
+mod agentic_killchain_invariants;
+mod cost_and_stealth_invariants;
+mod declarative_pattern_eval;
 mod invariants_and_blast;
+pub use agentic_killchain_invariants::{
+    evaluate_agentic_killchain_invariants, killchain_stage_for_signal,
+};
+pub use declarative_pattern_eval::{evaluate_declarative_pattern_ast, DeclarativePatternMatch};
+pub use cost_and_stealth_invariants::{evaluate_cost_and_stealth_invariants, is_off_hours_local};
 pub use invariants_and_blast::{
     evaluate_security_invariants, simulate_counterfactual_compromise,
 };

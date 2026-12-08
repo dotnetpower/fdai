@@ -162,7 +162,7 @@ var PURE_RUST_INV_RAW = [
   ["hil-queue.html", "o", 37, "Panel(hil-queue)", 1, "/operations/hil-queue", "templates", "console_rs/templates/operations/panels/hil-queue.html"],
   ["incidents.html", "o", 107, "Panel(incidents)", 1, "/operations/incidents", "templates", "console_rs/templates/operations/panels/incidents.html"],
   ["live.html", "o", 107, "Panel(live)", 1, "/operations/live", "templates", "console_rs/templates/operations/panels/live.html"],
-  ["onboarding.html", "s", 41, "Panel(settings-provision#onboarding)", 1, "/settings/provision?view=onboarding", "templates", "console_rs/templates/settings/panels/settings-provision.html"],
+  ["onboarding.html", "s", 41, "Panel(settings-scope)", 1, "/settings/scope", "templates", "console_rs/templates/settings/panels/settings-scope.html"],
   ["provision.html", "s", 80, "Panel(settings-provision)", 1, "/settings/provision", "templates", "console_rs/templates/settings/panels/settings-provision.html"],
   ["vulnerability-risk.html", "o", 72, "Panel(vulnerability-risk)", 1, "/operations/vulnerability-risk", "templates", "console_rs/templates/operations/panels/vulnerability-risk.html"],
   ["workflow-apps.html", "o", 38, "Panel(workflow-apps)", 1, "/operations/workflow-apps", "templates", "console_rs/templates/operations/panels/workflow-apps.html"],

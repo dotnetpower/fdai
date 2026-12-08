@@ -1140,7 +1140,7 @@
           : `${a.name} 책임 연결 전용 · 담당자 변경은 실행 권한을 부여하지 않으며 거버넌스 변경 제안 미리보기로 기록됩니다.`;
       }
       if (pInp) {
-        const isPlaceholderPrimary = !a.primary || a.primary === "미지정" || a.primary === "미측정";
+        const isPlaceholderPrimary = !a.primary || a.isPlaceholderSteward || String(a.primary).startsWith("미지정") || a.primary === "미측정";
         pInp.value = ((isLiveModeNow() && !a.stewardMeasured) || isPlaceholderPrimary) ? "" : a.primary;
       }
       if (bInp) bInp.value = a.backup || "";
@@ -1164,9 +1164,10 @@
       const liveMode = isLiveModeNow();
       const measured = !liveMode || hoState.measured;
       const q = hoState.q.trim().toLowerCase();
-      const assignedTotal = AGENTS.filter((a) => Boolean(a.primary && a.primary !== "미지정" && a.primary !== "미측정" && !a.isAutonomousOnly && a.name !== "Loki")).length;
+      const isPrimaryUnassigned = (a) => !a.primary || Boolean(a.isPlaceholderSteward) || String(a.primary).startsWith("미지정") || a.primary === "미측정";
+      const assignedTotal = AGENTS.filter((a) => Boolean(!isPrimaryUnassigned(a) && !a.isAutonomousOnly && a.name !== "Loki")).length;
       const unassignedAgents = measured
-        ? AGENTS.filter((a) => a.name !== "Loki" && !a.isAutonomousOnly && (!a.primary || a.primary === "미지정" || a.primary === "미측정"))
+        ? AGENTS.filter((a) => a.name !== "Loki" && !a.isAutonomousOnly && isPrimaryUnassigned(a))
         : [];
       if (measured && unassignedAgents.length > 0 && window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
         const sig = unassignedAgents.map((a) => a.name).join(",");
@@ -1200,7 +1201,7 @@
         if (hoState.agent !== "all" && a.name !== hoState.agent) return false;
         if (!["all", "risk", "unassigned", "safe", "proposal"].includes(hoState.filter) && a.status !== hoState.filter) return false;
         const isRisk = isBusFactorRiskAgent(a);
-        const isUnassigned = a.name !== "Loki" && !a.isAutonomousOnly && (!a.primary || a.primary === "미지정" || a.primary === "미측정");
+        const isUnassigned = a.name !== "Loki" && !a.isAutonomousOnly && isPrimaryUnassigned(a);
         if (hoState.filter === "risk" && !isRisk) return false;
         if (hoState.filter === "unassigned" && (!measured || !isUnassigned)) return false;
         if (hoState.filter === "safe" && (!measured || isRisk || isUnassigned || a.name === "Loki" || a.isAutonomousOnly)) return false;

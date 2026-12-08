@@ -322,8 +322,7 @@ jobs:
                 (keys | sort) == ["decision", "rationale", "target_id", "target_kind"]
               )
             ' "$batch_file" >/dev/null
-            uv run --frozen --package fdai-core-control-plane \
-              python _archive/python/scripts/deployment/azure/record_cost_governance_review_batch.py \
+            cargo run --locked -q -p fdai-deployment-cli -- azure-record-cost-governance-review-batch \
                 --readiness "${{ steps.readiness.outputs.recomputed }}" \
                 --policy .fdai-release-source/config/cost-governance-w7-policy.json \
                 --review-batch-json "$batch_file" \
@@ -347,8 +346,7 @@ jobs:
             [[ -n "${REVIEW_TARGET_ID:-}" ]]
             [[ -n "${REVIEW_DECISION:-}" ]]
             [[ -n "${REVIEW_RATIONALE:-}" ]]
-            uv run --frozen --package fdai-core-control-plane \
-              python _archive/python/scripts/deployment/azure/record_cost_governance_review.py \
+            cargo run --locked -q -p fdai-deployment-cli -- azure-record-cost-governance-review \
                 --readiness "${{ steps.readiness.outputs.recomputed }}" \
                 --policy .fdai-release-source/config/cost-governance-w7-policy.json \
                 --target-kind "$REVIEW_TARGET_KIND" \

@@ -263,3 +263,31 @@ use super::*;
         assert!(exemptions_and_gates_p1::is_arch_rg_item_only("rg:rg-ops"));
         assert_eq!(exemptions_and_gates_p1::extract_arch_rg_from_item("vm-plain"), None);
     }
+
+    #[test]
+    fn trust_routing_window_clause_resolves_supported_intervals() {
+        assert_eq!(
+            exemptions_and_gates_p1::trust_routing_window_clause(None),
+            ("all", "")
+        );
+        assert_eq!(
+            exemptions_and_gates_p1::trust_routing_window_clause(Some("all")),
+            ("all", "")
+        );
+        assert_eq!(
+            exemptions_and_gates_p1::trust_routing_window_clause(Some("24h")),
+            ("24h", " AND created_at >= now() - INTERVAL '24 hours'")
+        );
+        assert_eq!(
+            exemptions_and_gates_p1::trust_routing_window_clause(Some("7d")),
+            ("7d", " AND created_at >= now() - INTERVAL '7 days'")
+        );
+        assert_eq!(
+            exemptions_and_gates_p1::trust_routing_window_clause(Some("30d")),
+            ("30d", " AND created_at >= now() - INTERVAL '30 days'")
+        );
+        assert_eq!(
+            exemptions_and_gates_p1::trust_routing_window_clause(Some("invalid")),
+            ("all", "")
+        );
+    }

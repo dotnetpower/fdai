@@ -1,4 +1,4 @@
-          <section class="panel-view" data-panel-id="labs" data-hub-root="labs" data-panel-title="실험실 개요" data-panel-summary="개발 전용 격리 검증 워크스페이스: 5개 특화 실험 모듈 런처">
+          <section class="panel-view" data-panel-id="labs" data-hub-root="labs" data-panel-title="실험실 개요" data-panel-summary="개발 전용 격리 검증 워크스페이스: 7개 특화 실험 모듈 런처">
             <section class="surface-card">
               <div class="card-head">
                 <div>
@@ -6,7 +6,7 @@
                   <p class="card-desc">모듈을 선택해 격리 환경에서 리소스·정책·예측·대화·참조 품질을 검증합니다.</p>
                 </div>
                 <div class="toolbar-inline">
-                  <span class="cs-status-inline tone-neutral" id="slLauncherCountBadge"><span class="cs-dot"></span>5개 모듈 · 실측 조회 중</span>
+                  <span class="cs-status-inline tone-neutral" id="slLauncherCountBadge"><span class="cs-dot"></span>7개 모듈 · 실측 조회 중</span>
                   <button type="button" class="cs-btn cs-btn-sm" id="slLabsFocusModeBtn" data-action-surface="none" aria-pressed="false">집중 모드</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slLabsCopyMdBtn" data-action-surface="copy">마크다운 요약 복사</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="slLabsCopySummaryJsonBtn" data-action-surface="copy">상태 요약 JSON 복사</button>
@@ -23,6 +23,7 @@
                 <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/conversation-assurance" data-sl-nav="conversation-assurance" data-action-surface="navigate">대화 품질 점검 →</a>
                 <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/context-selection-comparisons" data-sl-nav="context-selection-comparisons" data-action-surface="navigate">참조 정보 비교 →</a>
                 <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/agent-gateway" data-sl-nav="agent-gateway" data-action-surface="navigate">MCP · A2A 연동 →</a>
+                <a class="cs-btn cs-btn-sm sl-jump-link" href="/labs/threat-map" data-sl-nav="threat-map" data-action-surface="navigate">실시간 해킹 탐지 →</a>
                 <a class="cs-btn cs-btn-sm sl-jump-link" href="/overview/resources?env=benchmark&amp;view=list" data-action-surface="navigate" aria-label="리소스 현황에서 전체 벤치마크 및 랩 자원 조회" data-ut-tip="전체 현황 > 리소스 현황에서 벤치마크·랩 환경 자원을 모아 봅니다.">벤치마크 전체 자원 →</a>
               </nav>
               <div class="sl-launcher-grid" id="slLauncherGrid">
@@ -89,6 +90,17 @@
                   <div class="wb-item-sub">구독 내 외부 에이전트가 FDAI를 MCP·A2A로 연동하고 Copilot·Claude Code용 구현·테스트 프롬프트를 복사합니다.</div>
                   <div class="sl-launcher-foot">
                     <div class="sl-launcher-metric"><span>MCP 도구 · A2A 스킬</span><strong>조회 전용 · SHA-256</strong></div>
+                    <span class="sl-launcher-cta" aria-hidden="true">열기 →</span>
+                  </div>
+                </button>
+                <button type="button" class="sl-launcher-card" aria-pressed="false" data-sl-nav="threat-map" data-ut-title="실시간 해킹 탐지 · WebGL2 글로벌 위협 지도" data-ut-val="실험실 검증" data-ut-body="실측 보안 노출·침투 궤적과 2D/3D WebGL2 지구본 시각화, T0/T1/T2 차단 단계를 실험실 격리 환경에서 개선·검증합니다." data-ut-meta="읽기 전용 격리 환경" data-ut-tone="sec">
+                  <div class="sl-launcher-head">
+                    <span class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/firewall.svg" alt="" loading="lazy" decoding="async"><img class="agent-ico" src="/agent-icons/heimdall.svg" alt="" loading="lazy" decoding="async"><strong>실시간 해킹 탐지 (WebGL2)</strong></span>
+                    <span class="cs-status-inline tone-sec"><span class="cs-dot"></span>WebGL2 실험</span>
+                  </div>
+                  <div class="wb-item-sub">글로벌 공격 궤적과 Azure 리전 보안 노출을 2D/3D WebGL2 지도로 시각화·개선합니다.</div>
+                  <div class="sl-launcher-foot">
+                    <div class="sl-launcher-metric"><span>실측 DB · 시뮬레이션</span><strong>조회 전용 · 2D/3D</strong></div>
                     <span class="sl-launcher-cta" aria-hidden="true">열기 →</span>
                   </div>
                 </button>

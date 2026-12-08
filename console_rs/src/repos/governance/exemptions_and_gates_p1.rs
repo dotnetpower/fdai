@@ -323,6 +323,16 @@ pub struct CandidateRuleCreateReq {
     pub backtest_false_positive_bps: u16,
     pub eligible_for_shadow_promotion: bool,
     pub reason_ko: String,
+    #[serde(default)]
+    pub provenance_urls: Vec<String>,
+    #[serde(default)]
+    pub corroboration_tier: Option<String>,
+    #[serde(default)]
+    pub deliberation_summary_ko: Option<String>,
+    #[serde(default)]
+    pub pearl_rung3_action: Option<String>,
+    #[serde(default)]
+    pub declarative_ast: Option<fdai_contracts::threat_pattern_ast::DeclarativeThreatPatternAst>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -377,6 +387,25 @@ pub async fn register_candidate_rule(
             }),
         ));
     }
+    if let Some(ref ast) = req.declarative_ast {
+        if let Err(ast_err) = ast.validate() {
+            return Err((
+                400,
+                json!({
+                    "error": "invalid_declarative_threat_ast",
+                    "code": ast_err,
+                    "message": "Declarative threat pattern AST failed closed-vocabulary ontology validation."
+                }),
+            ));
+        }
+    }
+    let clean_urls: Vec<String> = req
+        .provenance_urls
+        .iter()
+        .take(8)
+        .filter(|u| u.trim().starts_with("https://") && u.len() <= 512)
+        .map(|u| String::from(u.trim()))
+        .collect();
     let payload = json!({
         "schema_version": "1.0.0",
         "id": req.candidate_id.trim(),
@@ -384,7 +413,7 @@ pub async fn register_candidate_rule(
         "episode_id": req.episode_id.trim(),
         "invariant_id": req.invariant_id.trim(),
         "origin": "candidate",
-        "source": "subscription-shield-candidate",
+        "source": if clean_urls.is_empty() { "subscription-shield-candidate" } else { "threat-intel-pantheon-candidate" },
         "category": "security",
         "severity": "high",
         "structural_pattern": req.structural_pattern.trim(),
@@ -396,7 +425,12 @@ pub async fn register_candidate_rule(
         "backtest_precision_bps": req.backtest_precision_bps,
         "backtest_false_positive_bps": req.backtest_false_positive_bps,
         "eligible_for_shadow_promotion": true,
-        "reason_ko": req.reason_ko.trim()
+        "reason_ko": req.reason_ko.trim(),
+        "provenance_urls": clean_urls,
+        "corroboration_tier": req.corroboration_tier,
+        "deliberation_summary_ko": req.deliberation_summary_ko,
+        "pearl_rung3_action": req.pearl_rung3_action,
+        "declarative_ast": req.declarative_ast,
     });
     if !db.is_configured() || !db.mutations_allowed() {
         return Ok(json!({
@@ -634,44 +668,62 @@ pub async fn promote_candidate_rule(
     }
 }
 
+pub(super) fn trust_routing_window_clause(window: Option<&str>) -> (&'static str, &'static str) {
+    match clean_opt(window).map(|w| w.to_ascii_lowercase()).as_deref() {
+        Some("24h") | Some("1d") => ("24h", " AND created_at >= now() - INTERVAL '24 hours'"),
+        Some("7d") => ("7d", " AND created_at >= now() - INTERVAL '7 days'"),
+        Some("30d") => ("30d", " AND created_at >= now() - INTERVAL '30 days'"),
+        _ => ("all", ""),
+    }
+}
+
 pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
-    let tier_sql = "SELECT COALESCE(entry->>'tier', 'unknown'), \
-                    COALESCE(entry->>'gate_route', 'unknown'), count(*) \
-                    FROM audit_log \
-                    WHERE action_kind = 'measurement.control_loop.v1' \
-                    GROUP BY 1, 2 ORDER BY 3 DESC";
-    let extra_sql = "SELECT action_kind, count(*) FROM audit_log \
-                     WHERE action_kind IN ('control_loop.compliant', 'control_loop.abstain', \
-                                           'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'risk_gate.unified', \
-                                           'rca.hypothesis', 'decision-evidence.admission-retained') \
-                     GROUP BY 1";
-    let recent_sql = "SELECT seq, \
-                      to_char(created_at AT TIME ZONE 'UTC', 'HH24:MI:SS'), \
-                      action_kind, \
-                      COALESCE(entry->>'tier', 't1'), \
-                      COALESCE(entry->>'gate_route', entry->>'t1_outcome', 'observed'), \
-                      COALESCE(entry->>'source', actor), \
-                      COALESCE(entry->>'resource_type', entry->>'event_type', action_kind), \
-                      COALESCE(entry->>'reason', entry->>'t1_reason', entry->>'stage', action_kind), \
-                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                      FROM audit_log \
-                      WHERE action_kind IN ('measurement.control_loop.v1', 'control_loop.t0_evaluate', \
-                                            'control_loop.t1_evaluate', 'control_loop.compliant', 'control_loop.abstain') \
-                      ORDER BY seq DESC LIMIT 8";
-    let domain_sql = "SELECT COALESCE(NULLIF(entry->>'domain', ''), \
-                                      NULLIF(entry->>'resource_type', ''), \
-                                      NULLIF(entry->>'event_type', ''), \
-                                      action_kind) AS domain_key, \
-                             COALESCE(entry->>'tier', 't1') AS tier_key, \
-                             count(*) \
-                      FROM audit_log \
-                      WHERE action_kind = 'measurement.control_loop.v1' \
-                      GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 48";
+    let (resolved_window, time_clause) = trust_routing_window_clause(window);
+    let tier_sql = format!(
+        "SELECT COALESCE(entry->>'tier', 'unknown'), \
+         COALESCE(entry->>'gate_route', 'unknown'), count(*) \
+         FROM audit_log \
+         WHERE action_kind = 'measurement.control_loop.v1'{time_clause} \
+         GROUP BY 1, 2 ORDER BY 3 DESC"
+    );
+    let extra_sql = format!(
+        "SELECT action_kind, count(*) FROM audit_log \
+         WHERE action_kind IN ('control_loop.compliant', 'control_loop.abstain', \
+                               'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'risk_gate.unified', \
+                               'rca.hypothesis', 'decision-evidence.admission-retained'){time_clause} \
+         GROUP BY 1"
+    );
+    let recent_sql = format!(
+        "SELECT seq, \
+         to_char(created_at AT TIME ZONE 'UTC', 'HH24:MI:SS'), \
+         action_kind, \
+         COALESCE(entry->>'tier', 't1'), \
+         COALESCE(entry->>'gate_route', entry->>'t1_outcome', 'observed'), \
+         COALESCE(entry->>'source', actor), \
+         COALESCE(entry->>'resource_type', entry->>'event_type', action_kind), \
+         COALESCE(entry->>'reason', entry->>'t1_reason', entry->>'stage', action_kind), \
+         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM audit_log \
+         WHERE action_kind IN ('measurement.control_loop.v1', 'control_loop.t0_evaluate', \
+                               'control_loop.t1_evaluate', 'control_loop.compliant', 'control_loop.abstain'){time_clause} \
+         ORDER BY seq DESC LIMIT 8"
+    );
+    let domain_sql = format!(
+        "SELECT COALESCE(NULLIF(entry->>'domain', ''), \
+                         NULLIF(entry->>'resource_type', ''), \
+                         NULLIF(entry->>'event_type', ''), \
+                         action_kind) AS domain_key, \
+                COALESCE(entry->>'tier', 't1') AS tier_key, \
+                count(*) \
+         FROM audit_log \
+         WHERE action_kind = 'measurement.control_loop.v1'{time_clause} \
+         GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 48"
+    );
     let (tier_res, extra_res, recent_res, domain_res) = tokio::join!(
-        db.query_single_readonly(tier_sql),
-        db.query_single_readonly(extra_sql),
-        db.query_single_readonly(recent_sql),
-        db.query_single_readonly(domain_sql),
+        db.query_single_readonly(&tier_sql),
+        db.query_single_readonly(&extra_sql),
+        db.query_single_readonly(&recent_sql),
+        db.query_single_readonly(&domain_sql),
     );
     let Ok(tier_q) = tier_res else {
         return db.not_measured(
@@ -827,7 +879,7 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
-        "window": clean_opt(window).unwrap_or("all"),
+        "window": resolved_window,
         "total_events": total_events,
         "classified_events": classified_total,
         "tiers": {

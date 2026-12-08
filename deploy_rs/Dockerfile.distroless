@@ -1,6 +1,12 @@
 # Zero-Python Multi-Stage Distroless Container (fdai)
-FROM rust:1.86-bookworm AS builder
+FROM rust:1-bookworm AS builder
 WORKDIR /src
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends musl-tools ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add x86_64-unknown-linux-musl \
+    && printf 'nonroot:x:65532:65532:nonroot:/nonexistent:/sbin/nologin\n' > /tmp/passwd \
+    && printf 'nonroot:x:65532:\n' > /tmp/group
 COPY Cargo.toml Cargo.lock deny.toml ./
 COPY crates ./crates
 COPY services_rs ./services_rs
@@ -15,18 +21,23 @@ COPY config ./config
 COPY policies ./policies
 COPY docs/roadmap ./docs/roadmap
 COPY migrations ./migrations
-RUN cargo build --release --locked \
+ENV CC_x86_64_unknown_linux_musl=musl-gcc \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+RUN cargo build --release --locked --target x86_64-unknown-linux-musl \
     -p fdai-operator-service --bin fdai-operator-service \
     -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
     -p fdai-core-control-plane --bin fdai-core-control-plane \
     -p fdai-console-v4 --bin fdai-console-v4
 
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM scratch
 WORKDIR /app
-COPY --from=builder /src/target/release/fdai-operator-service /app/fdai-operator-service
-COPY --from=builder /src/target/release/fdai-document-ingestion-api /app/fdai-document-ingestion-api
-COPY --from=builder /src/target/release/fdai-core-control-plane /app/fdai-core-control-plane
-COPY --from=builder /src/target/release/fdai-console-v4 /app/fdai-console-v4
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=builder /tmp/passwd /etc/passwd
+COPY --from=builder /tmp/group /etc/group
+COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/fdai-operator-service /app/fdai-operator-service
+COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/fdai-document-ingestion-api /app/fdai-document-ingestion-api
+COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/fdai-core-control-plane /app/fdai-core-control-plane
+COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/fdai-console-v4 /app/fdai-console-v4
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 COPY --from=builder /src/rule-catalog /app/rule-catalog
@@ -35,6 +46,6 @@ COPY --from=builder /src/policies /app/policies
 COPY --from=builder /src/docs/roadmap /app/docs/roadmap
 COPY --from=builder /src/migrations /app/migrations
 ENV FDAI_REPO_ROOT=/app
-USER nonroot:nonroot
+USER 65532:65532
 EXPOSE 8010 8011 8012 8014 5290
 ENTRYPOINT ["/app/fdai-console-v4", "--host", "0.0.0.0", "--port", "5290"]

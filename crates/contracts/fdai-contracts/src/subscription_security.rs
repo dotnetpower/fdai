@@ -54,6 +54,14 @@ pub struct SecurityNode {
     pub defender_enabled: bool,
     pub azure_policy_guardrail_enabled: bool,
     pub daily_log_quota_capped: bool,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub sku_tier: String,
+    #[serde(default)]
+    pub estimated_hourly_cost_cents: u64,
+    #[serde(default)]
+    pub tenant_id: String,
     pub tags: BTreeMap<String, String>,
 }
 
@@ -85,6 +93,10 @@ impl SecurityNode {
             defender_enabled: true,
             azure_policy_guardrail_enabled: true,
             daily_log_quota_capped: false,
+            location: String::new(),
+            sku_tier: String::new(),
+            estimated_hourly_cost_cents: 0,
+            tenant_id: String::new(),
             tags: BTreeMap::new(),
         }
     }
@@ -134,6 +146,25 @@ pub enum ActivitySignalKind {
     DiskSnapshotCreated,
     DiskSnapshotSasExported,
     DiskImageOrGalleryExported,
+    UnapprovedAiResourceCreated,
+    UnauthorizedModelDeploymentBurst,
+    AiEndpointUsageSpike,
+    HighCostResourceProvisioned,
+    DataPlaneConsumptionSurge,
+    RareRegionDeployment,
+    StealthPersistenceMutated,
+    PolicyExemptionOrBypassRegistered,
+    QuotaIncreaseRequested,
+    GuardrailOrResourceDeleted,
+    AutonomousAgentRecursionBurst,
+    OffHoursMassProvisioningBurst,
+    DeniedProbeAttempt,
+    BackupOrRecoveryNeutralized,
+    CloudCmkOrCryptoTampered,
+    MassDataWriteOrEncryptBurst,
+    PolymorphicExecutionDrift,
+    AgenticPiiHarvestCadence,
+    TaintedIndirectExfilAttempt,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +197,92 @@ pub struct ActiveChangeWindow {
     pub ends_at_ms: i64,
 }
 
+pub const DEFAULT_HOURLY_COST_VELOCITY_LIMIT_CENTS: u64 = 50_000;
+pub const DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS: u64 = 180;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveIncidentAlertState {
+    pub last_emitted_at_ms: i64,
+    pub last_severity: AttackPathSeverity,
+    pub last_blast_radius: u16,
+    #[serde(default)]
+    pub known_actors: Vec<String>,
+    #[serde(default)]
+    pub coalesced_count: u32,
+}
+
+/// Optional local off-hours profile (e.g. local 00:00..06:00) used to tighten provisioning
+/// velocity bounds during unattended overnight hours without hardcoding any tenant timezone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OffHoursWindowPolicy {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Offset from UTC in minutes (e.g., `+540` for UTC+9, `-300` for UTC-5).
+    #[serde(default)]
+    pub utc_offset_minutes: i16,
+    /// Inclusive local start hour (`0..=23`, default `0`).
+    #[serde(default)]
+    pub start_hour: u8,
+    /// Exclusive local end hour (`0..=23`, default `6`).
+    #[serde(default = "default_off_hours_end_hour")]
+    pub end_hour: u8,
+}
+
+const fn default_off_hours_end_hour() -> u8 {
+    6
+}
+
+impl Default for OffHoursWindowPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            utc_offset_minutes: 0,
+            start_hour: 0,
+            end_hour: default_off_hours_end_hour(),
+        }
+    }
+}
+
+/// Subscription-wide 1-hour rolling provisioning velocity summary populated by the gateway ledger
+/// to catch multi-wave, slow-drip, and multi-actor account-sprawl / quota-splitting bursts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RollingProvisioningVelocity {
+    #[serde(default)]
+    pub ai_account_creates_1h: usize,
+    #[serde(default)]
+    pub ai_deployment_creates_1h: usize,
+    #[serde(default)]
+    pub distinct_ai_accounts_1h: usize,
+    #[serde(default)]
+    pub aggregate_ai_capacity_1h: u64,
+    #[serde(default)]
+    pub off_hours_creates_1h: usize,
+}
+
+/// Long-horizon (24h) breakout, 5-stage Agentic ransomware kill-chain, polymorphic hash-churn,
+/// and 2-hop indirect prompt injection summary populated deterministically by the gateway ledger.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BreakoutHorizonSummary {
+    #[serde(default)]
+    pub denied_probes_24h: usize,
+    #[serde(default)]
+    pub max_actor_denied_probes_24h: usize,
+    #[serde(default)]
+    pub denied_burst_10m: usize,
+    #[serde(default)]
+    pub post_denial_breakout_succeeded: bool,
+    #[serde(default)]
+    pub breakout_elapsed_ms: i64,
+    #[serde(default)]
+    pub hot_cve_window_active: bool,
+    #[serde(default)]
+    pub distinct_killchain_stages_30m: usize,
+    #[serde(default)]
+    pub polymorphic_hash_churn_count: usize,
+    #[serde(default)]
+    pub tainted_two_hop_exfil_detected: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubscriptionSecuritySnapshot {
     pub schema_version: String,
@@ -182,6 +299,20 @@ pub struct SubscriptionSecuritySnapshot {
     pub active_change_window: Option<ActiveChangeWindow>,
     /// Map of dedup_key -> last_emitted_at_ms for deterministic alert cooldown suppression.
     pub recent_alert_timestamps_ms: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub allowed_regions: Vec<String>,
+    #[serde(default)]
+    pub hourly_cost_velocity_limit_cents: u64,
+    #[serde(default)]
+    pub active_incident_coalesce_seconds: u64,
+    #[serde(default)]
+    pub active_incident_states: BTreeMap<String, ActiveIncidentAlertState>,
+    #[serde(default)]
+    pub off_hours_policy: OffHoursWindowPolicy,
+    #[serde(default)]
+    pub rolling_provisioning_velocity: RollingProvisioningVelocity,
+    #[serde(default)]
+    pub breakout_horizon: BreakoutHorizonSummary,
 }
 
 impl SubscriptionSecuritySnapshot {
@@ -201,6 +332,13 @@ impl SubscriptionSecuritySnapshot {
             exemptions: Vec::new(),
             active_change_window: None,
             recent_alert_timestamps_ms: BTreeMap::new(),
+            allowed_regions: Vec::new(),
+            hourly_cost_velocity_limit_cents: DEFAULT_HOURLY_COST_VELOCITY_LIMIT_CENTS,
+            active_incident_coalesce_seconds: 0,
+            active_incident_states: BTreeMap::new(),
+            off_hours_policy: OffHoursWindowPolicy::default(),
+            rolling_provisioning_velocity: RollingProvisioningVelocity::default(),
+            breakout_horizon: BreakoutHorizonSummary::default(),
         }
     }
 }
@@ -310,4 +448,113 @@ pub struct SubscriptionDefenseAssessment {
     pub posture_grade: String,
     pub stale_evidence_abstained: bool,
     pub abstention_reason: Option<String>,
+}
+
+/// Hard ceiling for Hub-subscription UAMI pool sharding Azure Resource Graph (ARG) queries.
+/// Azure ARG enforces 15 requests / 5 seconds per identity (3 req/s); 20 UAMIs yield up to
+/// ~56..60 req/s (<66 req/s safe tenant envelope) at 1,000 resources/req (~50k changes in 5s..60s).
+pub const MAX_ARG_UAMI_POOL_SIZE: usize = 20;
+pub const SAFE_ARG_REQUESTS_PER_5S_PER_UAMI: u32 = 14;
+pub const MAX_ARG_RESOURCES_PER_REQUEST: usize = 1_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArgUamiIdentitySpec {
+    pub name: String,
+    pub client_id: String,
+    pub hub_subscription_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArgUamiPoolConfig {
+    pub hub_subscription_id: String,
+    pub identities: Vec<ArgUamiIdentitySpec>,
+    pub target_subscriptions: Vec<String>,
+    pub delta_poll_interval_secs: u64,
+    pub max_requests_per_5s_per_uami: u32,
+}
+
+impl ArgUamiPoolConfig {
+    /// Fail-closed validation enforcing `1..=20` Hub UAMIs, unique client IDs, non-empty targets,
+    /// and safe per-identity quota pacing (`<= 14 req / 5s`).
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.hub_subscription_id.trim().is_empty() {
+            return Err("hub_subscription_id must not be empty");
+        }
+        if self.identities.is_empty() || self.identities.len() > MAX_ARG_UAMI_POOL_SIZE {
+            return Err("arg uami pool size must be within 1..=20");
+        }
+        if self.target_subscriptions.is_empty() {
+            return Err("target_subscriptions must not be empty");
+        }
+        if self.delta_poll_interval_secs == 0 || self.delta_poll_interval_secs > 300 {
+            return Err("delta_poll_interval_secs must be within 1..=300");
+        }
+        if self.max_requests_per_5s_per_uami == 0
+            || self.max_requests_per_5s_per_uami > SAFE_ARG_REQUESTS_PER_5S_PER_UAMI
+        {
+            return Err("max_requests_per_5s_per_uami must be within 1..=14");
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for id in &self.identities {
+            if id.client_id.trim().is_empty() || id.name.trim().is_empty() {
+                return Err("uami name and client_id must not be empty");
+            }
+            if !seen.insert(id.client_id.trim().to_ascii_lowercase()) {
+                return Err("duplicate uami client_id rejected");
+            }
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn estimated_max_resources_per_5s(&self) -> usize {
+        self.identities
+            .len()
+            .saturating_mul(self.max_requests_per_5s_per_uami as usize)
+            .saturating_mul(MAX_ARG_RESOURCES_PER_REQUEST)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subscription_security_contract_defaults_and_new_signal_kinds_roundtrip() {
+        let mut node = SecurityNode::hardened_default(
+            "vm-gpu-1",
+            SecurityNodeKind::ComputeWorkload,
+            "Microsoft.Compute/virtualMachines",
+            "rg-prod",
+            "vm-gpu-1",
+        );
+        node.location = String::from("eastus");
+        node.sku_tier = String::from("Standard_ND96asr_v4");
+        node.estimated_hourly_cost_cents = 327_700;
+        node.tenant_id = String::from("tenant-primary");
+
+        let mut snap = SubscriptionSecuritySnapshot::new("sub-001", 1_750_000_000_000);
+        snap.allowed_regions = vec![String::from("koreacentral"), String::from("eastus")];
+        snap.active_incident_coalesce_seconds = DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS;
+        snap.nodes.push(node);
+        snap.activity_signals.push(SecurityActivitySignal {
+            signal_id: String::from("sig-cost-1"),
+            event_time_ms: 1_750_000_000_000,
+            actor_id: String::from("spn-agent"),
+            target_node_id: String::from("vm-gpu-1"),
+            kind: ActivitySignalKind::HighCostResourceProvisioned,
+            anomaly_score_x100: 460,
+            detail: String::from("GPU ND96asr_v4 created"),
+        });
+
+        let raw = serde_json::to_string(&snap).expect("serialize");
+        let parsed: SubscriptionSecuritySnapshot = serde_json::from_str(&raw).expect("deserialize");
+        assert_eq!(parsed.nodes[0].sku_tier, "Standard_ND96asr_v4");
+        assert_eq!(parsed.nodes[0].estimated_hourly_cost_cents, 327_700);
+        assert_eq!(parsed.active_incident_coalesce_seconds, 180);
+        assert_eq!(
+            parsed.activity_signals[0].kind,
+            ActivitySignalKind::HighCostResourceProvisioned
+        );
+    }
 }

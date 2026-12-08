@@ -1,7 +1,10 @@
 pub mod aks_observer_provisioning;
+pub mod azure_verify_ops;
 pub mod migrated;
+pub mod ops;
 pub mod sse_guard;
 pub mod strangler_oracle;
+pub mod supply_chain_ops;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 

@@ -1480,7 +1480,7 @@ pub(super) fn build_rule_guidance_ko(inp: &RuleGuidanceInput<'_>) -> (String, St
 }
 
 pub(super) async fn load_baseline_outcomes(db: &DbHandle) -> HashMap<String, BaselineRuleOutcome> {
-    let sql = "SELECT value->>'rule_ref', \
+    let kv_sql = "SELECT value->>'rule_ref', \
                count(*) FILTER (WHERE value->>'outcome' = 'violated'), \
                count(*) FILTER (WHERE value->>'outcome' = 'compliant'), \
                count(*) FILTER (WHERE value->>'outcome' = 'abstained'), \
@@ -1491,10 +1491,21 @@ pub(super) async fn load_baseline_outcomes(db: &DbHandle) -> HashMap<String, Bas
                FROM state_kv \
                WHERE key LIKE 'baseline-evaluation:outcomes:%' \
                GROUP BY 1";
-    let mut map = HashMap::new();
-    let Ok(res) = db.query_single_readonly(sql).await else {
-        return map;
-    };
+    let finding_sql = "SELECT rule_id, \
+               count(*) FILTER (WHERE lower(state) IN ('open', 'active', 'violated', 'failed')), \
+               count(*) FILTER (WHERE lower(state) IN ('resolved', 'compliant', 'closed')), \
+               count(*) FILTER (WHERE lower(state) = 'abstained'), \
+               COALESCE(string_agg(DISTINCT resource_ref, ',') FILTER (WHERE lower(state) IN ('open', 'active', 'violated', 'failed')), ''), \
+               COALESCE(string_agg(DISTINCT resource_ref, ',') FILTER (WHERE lower(state) IN ('resolved', 'compliant', 'closed')), ''), \
+               COALESCE(MAX(EXTRACT(EPOCH FROM detected_at)::BIGINT), 0) \
+               FROM ontology_finding \
+               WHERE rule_id IS NOT NULL AND rule_id <> '' \
+               GROUP BY 1";
+    let (kv_res, finding_res) = tokio::join!(
+        db.query_single_readonly(kv_sql),
+        db.query_single_readonly(finding_sql),
+    );
+    let mut map: HashMap<String, BaselineRuleOutcome> = HashMap::new();
     let split_samples = |raw: &str, cap: usize| -> Vec<String> {
         raw.split(',')
             .map(str::trim)
@@ -1503,31 +1514,71 @@ pub(super) async fn load_baseline_outcomes(db: &DbHandle) -> HashMap<String, Bas
             .map(String::from)
             .collect()
     };
-    for row in &res.rows {
-        let raw_ref = cell_str(row, 0);
-        let rule_id = raw_ref.strip_prefix("rule:").unwrap_or(&raw_ref).to_string();
-        if rule_id.is_empty() {
-            continue;
+    if let Ok(res) = kv_res {
+        for row in &res.rows {
+            let raw_ref = cell_str(row, 0);
+            let rule_id = raw_ref.strip_prefix("rule:").unwrap_or(&raw_ref).to_string();
+            if rule_id.is_empty() {
+                continue;
+            }
+            let violated = cell_i64(row, 1).unwrap_or(0);
+            let compliant = cell_i64(row, 2).unwrap_or(0);
+            let abstained = cell_i64(row, 3).unwrap_or(0);
+            let sample_violated = split_samples(&cell_str(row, 4), 12);
+            let sample_compliant = split_samples(&cell_str(row, 5), 12);
+            let sample_abstained = split_samples(&cell_str(row, 6), 8);
+            let last_updated_secs = cell_i64(row, 7).unwrap_or(0).max(0) as u64;
+            map.insert(
+                rule_id,
+                BaselineRuleOutcome {
+                    violated,
+                    compliant,
+                    abstained,
+                    sample_violated,
+                    sample_compliant,
+                    sample_abstained,
+                    last_updated_secs,
+                },
+            );
         }
-        let violated = cell_i64(row, 1).unwrap_or(0);
-        let compliant = cell_i64(row, 2).unwrap_or(0);
-        let abstained = cell_i64(row, 3).unwrap_or(0);
-        let sample_violated = split_samples(&cell_str(row, 4), 12);
-        let sample_compliant = split_samples(&cell_str(row, 5), 12);
-        let sample_abstained = split_samples(&cell_str(row, 6), 8);
-        let last_updated_secs = cell_i64(row, 7).unwrap_or(0).max(0) as u64;
-        map.insert(
-            rule_id,
-            BaselineRuleOutcome {
-                violated,
-                compliant,
-                abstained,
-                sample_violated,
-                sample_compliant,
-                sample_abstained,
-                last_updated_secs,
-            },
-        );
+    }
+    if let Ok(fres) = finding_res {
+        for row in &fres.rows {
+            let raw_id = cell_str(row, 0);
+            let rule_id = raw_id.strip_prefix("rule:").unwrap_or(&raw_id).to_string();
+            if rule_id.is_empty() {
+                continue;
+            }
+            let f_viol = cell_i64(row, 1).unwrap_or(0);
+            let f_comp = cell_i64(row, 2).unwrap_or(0);
+            let f_abst = cell_i64(row, 3).unwrap_or(0);
+            let f_v_samples = split_samples(&cell_str(row, 4), 12);
+            let f_c_samples = split_samples(&cell_str(row, 5), 12);
+            let f_ts = cell_i64(row, 6).unwrap_or(0).max(0) as u64;
+            let entry = map.entry(rule_id).or_insert_with(|| BaselineRuleOutcome {
+                violated: 0,
+                compliant: 0,
+                abstained: 0,
+                sample_violated: Vec::new(),
+                sample_compliant: Vec::new(),
+                sample_abstained: Vec::new(),
+                last_updated_secs: 0,
+            });
+            entry.violated = entry.violated.max(f_viol);
+            entry.compliant = entry.compliant.max(f_comp);
+            entry.abstained = entry.abstained.max(f_abst);
+            for s in f_v_samples {
+                if entry.sample_violated.len() < 12 && !entry.sample_violated.contains(&s) {
+                    entry.sample_violated.push(s);
+                }
+            }
+            for s in f_c_samples {
+                if entry.sample_compliant.len() < 12 && !entry.sample_compliant.contains(&s) {
+                    entry.sample_compliant.push(s);
+                }
+            }
+            entry.last_updated_secs = entry.last_updated_secs.max(f_ts);
+        }
     }
     map
 }

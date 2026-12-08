@@ -153,4 +153,130 @@ fn fingerprint_stays_stable_when_unchanged_and_changes_on_tag_or_location_edit()
     });
     let (recs_b, _) = project_arg_row(&rg_b);
     assert_ne!(recs_a[0].compare_fingerprint, recs_b[0].compare_fingerprint);
+
+    // HOLE-02: internal ARM properties mutation MUST change fingerprint even if tags & state stay identical
+    let nsg_a = json!({
+        "id": format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/networkSecurityGroups/nsg-app"),
+        "name": "nsg-app",
+        "type": "microsoft.network/networksecuritygroups",
+        "location": "koreacentral",
+        "subscriptionId": sub,
+        "resourceGroup": "rg-demo",
+        "properties": {
+            "provisioningState": "Succeeded",
+            "securityRules": [{"name": "deny-ssh", "properties": {"access": "Deny", "destinationPortRange": "22"}}]
+        }
+    });
+    let nsg_b = json!({
+        "id": format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/networkSecurityGroups/nsg-app"),
+        "name": "nsg-app",
+        "type": "microsoft.network/networksecuritygroups",
+        "location": "koreacentral",
+        "subscriptionId": sub,
+        "resourceGroup": "rg-demo",
+        "properties": {
+            "provisioningState": "Succeeded",
+            "securityRules": [{"name": "allow-ssh", "properties": {"access": "Allow", "destinationPortRange": "22"}}]
+        }
+    });
+    let (na, _) = project_arg_row(&nsg_a);
+    let (nb, _) = project_arg_row(&nsg_b);
+    assert_eq!(na[0].compare_fingerprint, existing_row_fingerprint(&na[0].envelope_json));
+    assert_ne!(na[0].compare_fingerprint, nb[0].compare_fingerprint);
+}
+
+#[test]
+fn project_arg_row_distills_cross_resource_topology_links_beyond_contains() {
+    let sub = "00000000-1111-2222-3333-444444444444";
+    let nsg_id = format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/networkSecurityGroups/nsg-aks");
+    let rt_id = format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/routeTables/rt-aks");
+    let peer_vnet = format!("/subscriptions/{sub}/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub");
+    let snet_id = format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/virtualNetworks/vnet-main/subnets/snet-aks");
+
+    let vnet_row = json!({
+        "id": format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/virtualNetworks/vnet-main"),
+        "name": "vnet-main",
+        "type": "microsoft.network/virtualnetworks",
+        "location": "koreacentral",
+        "subscriptionId": sub,
+        "resourceGroup": "rg-demo",
+        "properties": {
+            "provisioningState": "Succeeded",
+            "virtualNetworkPeerings": [
+                { "name": "to-hub", "properties": { "remoteVirtualNetwork": { "id": peer_vnet } } }
+            ],
+            "subnets": [
+                {
+                    "id": snet_id,
+                    "name": "snet-aks",
+                    "properties": {
+                        "provisioningState": "Succeeded",
+                        "networkSecurityGroup": { "id": nsg_id },
+                        "routeTable": { "id": rt_id }
+                    }
+                }
+            ]
+        }
+    });
+    let (_recs, links) = project_arg_row(&vnet_row);
+    assert!(links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&peer_vnet)));
+    assert!(links.iter().any(|l| l.link_type == "attached_to" && l.from_id == to_neutral_id(&snet_id) && l.to_id == to_neutral_id(&nsg_id)));
+    assert!(links.iter().any(|l| l.link_type == "depends_on" && l.from_id == to_neutral_id(&snet_id) && l.to_id == to_neutral_id(&rt_id)));
+
+    let pe_target = format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-orders");
+    let pe_row = json!({
+        "id": format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/privateEndpoints/pe-pg"),
+        "name": "pe-pg",
+        "type": "microsoft.network/privateendpoints",
+        "location": "koreacentral",
+        "subscriptionId": sub,
+        "resourceGroup": "rg-demo",
+        "properties": {
+            "provisioningState": "Succeeded",
+            "subnet": { "id": snet_id },
+            "privateLinkServiceConnections": [
+                { "name": "conn1", "properties": { "privateLinkServiceId": pe_target } }
+            ]
+        }
+    });
+    let (_pe_recs, pe_links) = project_arg_row(&pe_row);
+    assert!(pe_links.iter().any(|l| l.link_type == "attached_to" && l.to_id == to_neutral_id(&snet_id)));
+    assert!(pe_links.iter().any(|l| l.link_type == "attached_to" && l.to_id == to_neutral_id(&pe_target)));
+
+    // OPT-03: PaaS VNet Service Endpoint, Firewall/AppGw/LB, Log Analytics, and Subnet -> NAT Gateway
+    let nat_id = format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Network/natGateways/nat-egress");
+    let law_id = format!("/subscriptions/{sub}/resourceGroups/rg-ops/providers/Microsoft.OperationalInsights/workspaces/law-central");
+    let stg_row = json!({
+        "id": format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Storage/storageAccounts/stgprod01"),
+        "name": "stgprod01",
+        "type": "microsoft.storage/storageaccounts",
+        "location": "koreacentral",
+        "subscriptionId": sub,
+        "resourceGroup": "rg-demo",
+        "properties": {
+            "provisioningState": "Succeeded",
+            "networkAcls": {
+                "virtualNetworkRules": [{ "id": snet_id }]
+            }
+        }
+    });
+    let (_, stg_links) = project_arg_row(&stg_row);
+    assert!(stg_links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&snet_id)));
+
+    let appi_row = json!({
+        "id": format!("/subscriptions/{sub}/resourceGroups/rg-demo/providers/Microsoft.Insights/components/appi-web"),
+        "name": "appi-web",
+        "type": "microsoft.insights/components",
+        "location": "koreacentral",
+        "subscriptionId": sub,
+        "resourceGroup": "rg-demo",
+        "properties": {
+            "WorkspaceResourceId": law_id
+        }
+    });
+    let (_, appi_links) = project_arg_row(&appi_row);
+    assert!(appi_links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&law_id)));
+
+    let nat_subnet_links = extract_subnet_topology_links(&json!({ "natGateway": { "id": nat_id } }), &to_neutral_id(&snet_id));
+    assert!(nat_subnet_links.iter().any(|l| l.link_type == "depends_on" && l.to_id == to_neutral_id(&nat_id)));
 }

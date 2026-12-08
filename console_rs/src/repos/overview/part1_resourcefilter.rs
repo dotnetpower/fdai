@@ -749,7 +749,7 @@ pub fn classify_resource_status(
     ) {
         ("live", "정상 관측", "tone-live")
     } else if rt.contains("nsg")
-        || rt.contains("key-vault")
+        || rt.contains("vault")
         || rt.contains("role-assignment")
         || rt.contains("managed-identity")
         || object_type.eq_ignore_ascii_case("PolicyArtifact")
@@ -811,6 +811,14 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
     if !status.is_empty() && !status.eq_ignore_ascii_case("all") {
         let eff_state = effective_resource_state_sql();
         let stateless_ok = stateless_arm_collected_sql();
+        let sec_cond = format!(
+            "({eff_state} NOT IN ('succeeded', 'running', 'active', 'enabled', 'ready', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled') \
+             AND (COALESCE(properties->>'type', '') ILIKE '%nsg%' \
+             OR COALESCE(properties->>'type', '') ILIKE '%vault%' \
+             OR COALESCE(properties->>'type', '') ILIKE '%role-assignment%' \
+             OR COALESCE(properties->>'type', '') ILIKE '%managed-identity%' \
+             OR object_type = 'PolicyArtifact'))"
+        );
         match status.to_ascii_lowercase().as_str() {
             "sre" | "failed" | "degraded" | "unhealthy" => clauses.push(format!(
                 "{eff_state} IN ('failed', 'degraded', 'unhealthy')"
@@ -818,23 +826,16 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
             "stopped" | "disabled" | "deallocated" => clauses.push(format!(
                 "{eff_state} IN ('stopped', 'deallocated', 'disabled')"
             )),
-            "sec" => clauses.push(format!(
-                "({eff_state} NOT IN ('succeeded', 'running', 'active', 'enabled', 'ready', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled') \
-                 AND (COALESCE(properties->>'type', '') ILIKE '%nsg%' \
-                 OR COALESCE(properties->>'type', '') ILIKE '%vault%' \
-                 OR COALESCE(properties->>'type', '') ILIKE '%role-assignment%' \
-                 OR COALESCE(properties->>'type', '') ILIKE '%managed-identity%' \
-                 OR object_type = 'PolicyArtifact'))"
-            )),
+            "sec" => clauses.push(sec_cond),
             "neutral" | "uncollected" | "unobserved" | "delayed" => clauses.push(format!(
                 "(object_type = 'Resource' \
                  AND {eff_state} = '' \
-                 AND NOT {stateless_ok})"
+                 AND NOT {stateless_ok} \
+                 AND NOT {sec_cond})"
             )),
             "live" | "healthy" | "succeeded" => clauses.push(format!(
                 "({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') \
-                 OR {stateless_ok} \
-                 OR (object_type <> 'Resource' AND object_type <> 'PolicyArtifact'))"
+                 OR (NOT {sec_cond} AND ({stateless_ok} OR (object_type <> 'Resource' AND object_type <> 'PolicyArtifact'))))"
             )),
             _ => {}
         }
@@ -1292,11 +1293,20 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
              FROM operator_incident_projection"
         ),
         db.query_single_readonly(
-            "SELECT COALESCE((value->>'violated_count')::bigint, 0), \
-             COALESCE((value->>'compliant_count')::bigint, 0), \
-             COALESCE((value->>'abstained_count')::bigint, 0) \
-             FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
-             ORDER BY updated_at DESC LIMIT 1"
+            "SELECT violated, compliant, abstained FROM ( \
+               SELECT COALESCE((value->>'violated_count')::bigint, 0) AS violated, \
+                      COALESCE((value->>'compliant_count')::bigint, 0) AS compliant, \
+                      COALESCE((value->>'abstained_count')::bigint, 0) AS abstained, \
+                      0 AS prio, updated_at AS ts \
+               FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
+               UNION ALL \
+               SELECT count(*) FILTER (WHERE state = 'open') AS violated, \
+                      count(*) FILTER (WHERE state = 'resolved') AS compliant, \
+                      0::bigint AS abstained, \
+                      1 AS prio, COALESCE(max(detected_at), NOW()) AS ts \
+               FROM ontology_finding \
+               HAVING count(*) > 0 \
+             ) sub ORDER BY prio ASC, ts DESC LIMIT 1"
         ),
         db.query_single_readonly(
             "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), split_part(id, '/', 3)) AS sub_key, \

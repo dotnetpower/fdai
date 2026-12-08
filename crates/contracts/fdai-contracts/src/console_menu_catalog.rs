@@ -717,7 +717,7 @@ mod tests {
         let cat = console_menu_catalog();
         assert_eq!(cat.schema_version, CONSOLE_MENU_CATALOG_SCHEMA);
         assert_eq!(cat.domains.len(), 8);
-        assert_eq!(cat.panels.len(), 66);
+        assert_eq!(cat.panels.len(), 68);
 
         let lite = panel_ids_for_edition(EDITION_LITE_ID).unwrap();
         let std = panel_ids_for_edition(EDITION_STANDARD_ID).unwrap();
@@ -729,7 +729,7 @@ mod tests {
 
         assert!(lite_set.is_subset(&std_set));
         assert!(std_set.is_subset(&full_set));
-        assert_eq!(full_set.len(), 66);
+        assert_eq!(full_set.len(), 68);
 
         // Locked panels must always be in Lite
         for locked in &cat.locked_panels {

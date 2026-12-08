@@ -81,3 +81,25 @@ variable "apim_principal_id" {
   description = "Object id of the existing APIM managed identity."
   type        = string
 }
+
+variable "tokens_per_minute" {
+  description = "Per-scope tokens-per-minute ceiling enforced by APIM AI Gateway."
+  type        = number
+  default     = 60000
+
+  validation {
+    condition     = var.tokens_per_minute >= 1000 && var.tokens_per_minute <= 1000000
+    error_message = "tokens_per_minute must be between 1000 and 1000000."
+  }
+}
+
+variable "daily_token_quota" {
+  description = "Per-scope daily token hard cap enforced by APIM AI Gateway."
+  type        = number
+  default     = 5000000
+
+  validation {
+    condition     = var.daily_token_quota >= 10000 && var.daily_token_quota <= 100000000
+    error_message = "daily_token_quota must be between 10000 and 100000000."
+  }
+}

@@ -381,6 +381,7 @@ pub fn audit_workloads_and_wiring_extended(
         .collect();
 
     // 1. Workload deep checks: CPU throttling, aggressive/broken probes, missing ConfigMaps, scaled-to-zero, sidecar port conflicts, missing Services
+    let mut tiny_cpu_candidates: Vec<(String, String, String, String, u64)> = Vec::new();
     for item in workload_items {
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
         let name = item
@@ -588,8 +589,12 @@ pub fn audit_workloads_and_wiring_extended(
                     {
                         if let Some(mc) = parse_cpu_millicores(cpu_raw) {
                             if mc > 0 && mc <= 60 {
-                                out.push(format!(
-                                    "ANOMALY [TINY_CPU_LIMIT_THROTTLING] {kind}/{name} container '{cname}' has severely constrained limits.cpu={cpu_raw} ({mc}m) causing CFS CPU throttling!"
+                                tiny_cpu_candidates.push((
+                                    kind.to_string(),
+                                    name.to_string(),
+                                    cname.to_string(),
+                                    cpu_raw.to_string(),
+                                    mc,
                                 ));
                             }
                         }
@@ -708,6 +713,24 @@ pub fn audit_workloads_and_wiring_extended(
                 }
             }
         }
+    }
+
+    if tiny_cpu_candidates.len() == 1 {
+        let (kind, name, cname, cpu_raw, mc) = &tiny_cpu_candidates[0];
+        out.push(format!(
+            "ANOMALY [TINY_CPU_LIMIT_THROTTLING] {kind}/{name} container '{cname}' has severely constrained limits.cpu={cpu_raw} ({mc}m) causing CFS CPU throttling!"
+        ));
+    } else if tiny_cpu_candidates.len() >= 2 {
+        let listed: Vec<String> = tiny_cpu_candidates
+            .iter()
+            .take(10)
+            .map(|(k, n, _, raw, _)| format!("{k}/{n}({raw})"))
+            .collect();
+        out.push(format!(
+            "OBSERVED [SHARED_LOW_CPU_LIMIT_BASELINE] {} workloads share limits.cpu <= 60m ({}) — DO NOT blame all of them! Check `kubectl top pods -n {ns} --containers` and firing latency/throttling alerts to attribute CFS CPU throttling ONLY to the single hot/saturated Deployment whose live CPU usage approaches its limit (ignore idle siblings with ample CPU headroom)!",
+            tiny_cpu_candidates.len(),
+            listed.join(", ")
+        ));
     }
 
     // 2. Service targetPort vs backing Pod containerPort mismatch

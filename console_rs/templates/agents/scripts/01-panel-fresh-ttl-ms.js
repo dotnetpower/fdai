@@ -486,17 +486,21 @@
 
     function createAgentCodeBlock(source, language, title) {
       const src = String(source ?? "");
-      const highlighter = window.fdaiCodeHighlight;
-      const block = highlighter && typeof highlighter.createBlock === "function"
-        ? highlighter.createBlock(src, language, { title, copyable: false })
-        : createEl("div", { className: "cs-code-block" },
-            createEl("div", { className: "cs-code-head" }, createEl("span", { text: title })),
-            createEl("pre", { className: "ag-pre-json cs-code-pre" }, createEl("code", { text: src })));
-      const code = block.querySelector("code");
-      if (code) {
-        code.setAttribute("data-ag-code-lang", language);
-        if (highlighter && typeof highlighter.createBlock === "function") code.dataset.agCodePainted = "1";
+      const codeMod = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (codeMod && typeof codeMod.createBlock === "function") {
+        const block = codeMod.createBlock(src, language, { title, copyable: true, wrap: true, compact: true });
+        const code = block.querySelector("code");
+        if (code) {
+          code.setAttribute("data-ag-code-lang", language);
+          code.dataset.agCodePainted = "1";
+        }
+        return block;
       }
+      const block = createEl("div", { className: "cs-code-block" },
+        createEl("div", { className: "cs-code-head" }, createEl("span", { text: title })),
+        createEl("pre", { className: "ag-pre-json cs-code-pre" }, createEl("code", { text: src })));
+      const code = block.querySelector("code");
+      if (code) code.setAttribute("data-ag-code-lang", language);
       block.querySelector(".cs-code-head")?.appendChild(createEl("button", {
         type: "button", className: "cs-btn cs-btn-sm",
         attrs: { "data-action-surface": "copy", "aria-label": `${title} 코드 복사`, "data-ut-body": "표시된 코드만 클립보드에 복사합니다. 코드를 실행하거나 설정을 적용하지 않습니다." },
@@ -508,11 +512,14 @@
 
     function enhanceAgentsSurface(root) {
       root.querySelectorAll("button, [role='button']").forEach(enhanceAgentAction);
-      const highlighter = window.fdaiCodeHighlight;
-      if (highlighter && typeof highlighter.paint === "function") {
+      const codeMod = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (codeMod && typeof codeMod.enhanceAll === "function") {
+        codeMod.enhanceAll(root);
+      }
+      if (codeMod && typeof codeMod.paint === "function") {
         root.querySelectorAll("code[data-ag-code-lang]").forEach((code) => {
           if (code.dataset.agCodePainted === "1") return;
-          highlighter.paint(code, code.textContent, code.getAttribute("data-ag-code-lang"));
+          codeMod.paint(code, code.textContent, code.getAttribute("data-ag-code-lang"));
           code.dataset.agCodePainted = "1";
         });
       }

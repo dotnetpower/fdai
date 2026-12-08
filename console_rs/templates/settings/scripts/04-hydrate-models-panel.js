@@ -277,9 +277,21 @@
       );
       if (isFormPanelDirty("settings-runtime")) return res.data;
       if (d.autonomy_profile) setControlInitial(document.getElementById("slAutonomyProfile"), d.autonomy_profile);
-      if (d.approval_expiry_min != null) setControlInitial(document.getElementById("slApprovalExpiry"), d.approval_expiry_min);
+      const expHint = document.getElementById("slApprovalExpiryHint");
+      if (d.approval_expiry_min != null) {
+        setControlInitial(document.getElementById("slApprovalExpiry"), d.approval_expiry_min);
+        if (expHint) expHint.textContent = `실측 저장값: ${d.approval_expiry_min}분 · 지정 시간 내 응답이 없으면 요청이 자동 취소됩니다.`;
+      } else if (expHint && d.approval_expiry_measured === false) {
+        expHint.textContent = "미측정 (미저장 · 기본 표시값: 15분) · 지정 시간 내 응답이 없으면 요청이 자동 취소됩니다.";
+      }
       if (d.turn_budget_sec != null) setControlInitial(document.getElementById("slTurnBudget"), d.turn_budget_sec);
-      if (d.batch_concurrency != null) setControlInitial(document.getElementById("slBatchConcurrency"), d.batch_concurrency);
+      const concHint = document.getElementById("slBatchConcHint");
+      if (d.batch_concurrency != null) {
+        setControlInitial(document.getElementById("slBatchConcurrency"), d.batch_concurrency);
+        if (concHint) concHint.textContent = `실측 저장값: ${d.batch_concurrency} · 폭주 방지를 위한 동시성 제한 (1~4)`;
+      } else if (concHint && d.batch_concurrency_measured === false) {
+        concHint.textContent = "미측정 (미저장 · 기본 표시값: 2) · 폭주 방지를 위한 동시성 제한 (1~4)";
+      }
       if (d.availability_policy && typeof d.availability_policy === "object") {
         setControlInitial(document.getElementById("slRuntimeJson"), JSON.stringify(d.availability_policy, null, 2));
       } else {
@@ -944,14 +956,21 @@
 
       const prevText = document.getElementById("slEmailPreviewText");
       if (prevText) {
-        const pre = document.createElement("pre");
-        pre.setAttribute("data-settings-code-lang", "email");
-        pre.setAttribute("data-settings-code-title", "알림 이메일 · 일반텍스트");
-        pre.textContent = lp.text
+        const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+        const title = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t("알림 이메일 · 일반텍스트") : "알림 이메일 · 일반텍스트";
+        const body = lp.text
           ? String(lp.text)
           : "수집된 관측 리소스 없음 (미측정 · 예제 미리보기를 표시하지 않습니다)";
-        prevText.replaceChildren(pre);
-        enhanceSettingsCode(prevText);
+        if (codeApi?.highlightElement) {
+          codeApi.highlightElement(prevText, "email", { text: body, title, copyable: true });
+        } else {
+          const pre = document.createElement("pre");
+          pre.setAttribute("data-code-lang", "email");
+          pre.setAttribute("data-code-title", "알림 이메일 · 일반텍스트");
+          pre.textContent = body;
+          prevText.replaceChildren(pre);
+          enhanceSettingsCode(prevText);
+        }
       }
 
       const ocr = d.document_ocr;
@@ -1039,7 +1058,9 @@
       const compactions = Array.isArray(res.data.compactions) ? res.data.compactions : [];
       const ontoScopes = Array.isArray(res.data.observed_ontology_scopes) ? res.data.observed_ontology_scopes : [];
       const ontoTotal = typeof res.data.ontology_resources_count === "number" ? res.data.ontology_resources_count : ontoScopes.length;
-      const memAvailScopes = Array.isArray(res.data.available_scopes) ? res.data.available_scopes : [];
+      const memAvailScopes = Array.isArray(res.data.available_scopes)
+        ? res.data.available_scopes
+        : (Array.isArray(res.data.data?.available_scopes) ? res.data.data.available_scopes : []);
       if (memAvailScopes.length > 0) {
         const memScopeRefSel = document.getElementById("slMemCreateScopeRef");
         if (memScopeRefSel && memScopeRefSel.tagName === "SELECT") {

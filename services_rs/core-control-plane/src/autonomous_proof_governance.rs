@@ -41,6 +41,9 @@ pub struct AutonomousProofGovernanceSummary {
     pub distilled_ontology_entities: usize,
     pub multilayer_rung3_baseline_risk: f64,
     pub multilayer_rung3_top_action: Option<String>,
+    pub hot_awareness_ignited: bool,
+    pub hot_calibrated_confidence: f64,
+    pub hot_adjusted_verdict: String,
     pub all_invariants_hold: bool,
     pub execution_authority: bool,
     pub self_reward: f64,
@@ -107,14 +110,29 @@ pub fn evaluate_autonomous_cycle_proof_summary(
         || budget_receipt.truncated
         || proof_contracts.iter().any(|c| c.budget_receipt.truncated);
 
+    let inv_dsl = fdai_domain_core::subscription_security_shield::SecurityInvariantDsl::default();
+    let inv_records = fdai_domain_core::subscription_security_shield::evaluate_security_invariants(
+        &inv_dsl,
+        snapshot,
+    );
     let mut layer_ev = fdai_domain_core::unified_vuln_ontology_causality::UnifiedVulnLayerEvidence::default();
     layer_ev.pipeline_proofs = proof_contracts.clone();
     layer_ev.crown_jewel_node = format!("cj::sub::{}", cycle.subscription_id);
+    layer_ev.merge_snapshot_and_invariants(snapshot, &inv_records);
     let distilled = fdai_domain_core::unified_vuln_ontology_causality::distill_multilayer_vuln_to_ontology(
         &layer_ev,
         budget,
     );
     let rung3 = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_distilled_causal_rung3(&distilled);
+    let hot = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_ontology_causal_with_hot(
+        &distilled,
+        &rung3,
+        cycle.final_report.rolling_brier_ema,
+        1,
+    );
+    if !hot.invariants_hold() {
+        all_invariants_hold = false;
+    }
     let top_action = rung3
         .ranked_interventions
         .first()
@@ -133,6 +151,9 @@ pub fn evaluate_autonomous_cycle_proof_summary(
         distilled_ontology_entities: distilled.entities.len(),
         multilayer_rung3_baseline_risk: rung3.baseline_risk,
         multilayer_rung3_top_action: top_action,
+        hot_awareness_ignited: hot.hot_binding.awareness_ignited,
+        hot_calibrated_confidence: hot.hot_binding.calibrated_confidence,
+        hot_adjusted_verdict: hot.adjusted_verdict,
         all_invariants_hold,
         execution_authority: false,
         self_reward: 0.0,
@@ -229,6 +250,10 @@ mod tests {
         assert!(ok.all_invariants_hold);
         assert!(ok.vidar_verified_count >= 1);
         assert_eq!(ok.vidar_rejected_count, 0);
+        assert!(ok.distilled_ontology_entities >= 1);
+        assert!(ok.hot_awareness_ignited);
+        assert!(ok.hot_calibrated_confidence <= 1.0);
+        assert_eq!(ok.hot_adjusted_verdict, "hil");
 
         // AIOpsDoom adversarial probe MUST block Vidar promotion (Fail-Closed)
         let adv_probe = ControlPlaneAdversarialProbe {

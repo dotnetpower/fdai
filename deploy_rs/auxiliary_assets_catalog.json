@@ -1,13 +1,11 @@
 {
-  "archive_root": "_archive/python",
+  "archive_root": null,
   "directories": {
     "rule-catalog": [
-      "rule-catalog/code-security/prove/fdai_prove.py",
-      "rule-catalog/code-security/prove/fdai_prove_managed.py",
-      "rule-catalog/code-security/prove/fdai_prove_native.py",
-      "rule-catalog/code-security/rules/python.py"
+      "rule-catalog/code-security/rules/python.rulefixture"
     ]
   },
+  "pure_rust_prove_cli": "fdai-deployment-cli {prove-native|prove-managed|prove-script}",
   "schema": "rust_auxiliary_assets_catalog/v1",
-  "total_cataloged_files": 4
+  "total_cataloged_files": 1
 }

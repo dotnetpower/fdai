@@ -225,6 +225,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
         }
         let mut mutation_count = 0_usize;
         let mut session_flagd_mutated = false;
+        let mut flagd_cooldown_expired = false;
         // Phase 1+2 Control Inversion: let Deterministic T0 derive Step-0 diagnosis blueprint and
         // auto-execute verified K8s remediation intents BEFORE Turn 1 of `gpt-5.4-mini`!
         let step0_t0 = crate::sregym_t0_planner::derive_t0_step0_control_decision(
@@ -299,6 +300,35 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                     auto_out.push_str(&format!("- Step0 ACTIVE_FEATURE_FLAG({cm_name}/{flag_name}->off) => {res}\n"));
                 }
             }
+            if session_flagd_mutated {
+                let fr1 = run_kubectl(
+                    cfg.kubeconfig.as_deref(),
+                    &[
+                        String::from("-n"),
+                        app.namespace.clone(),
+                        String::from("rollout"),
+                        String::from("restart"),
+                        String::from("deployment/flagd"),
+                    ],
+                    None,
+                );
+                let fr2 = run_kubectl(
+                    cfg.kubeconfig.as_deref(),
+                    &[
+                        String::from("-n"),
+                        app.namespace.clone(),
+                        String::from("rollout"),
+                        String::from("status"),
+                        String::from("deployment/flagd"),
+                        String::from("--timeout=45s"),
+                    ],
+                    None,
+                );
+                auto_out.push_str(&format!(
+                    "- Step0 AUTO_FLAGD_ROLLOUT => restart={fr1} | status={fr2}\n"
+                ));
+                tokio::time::sleep(Duration::from_secs(12)).await;
+            }
             // Step-0 deterministic T0 auto-remediation for EXPIRED_TLS_SECRET (discovers Ingress SANs + renews + restarts consumers!)
             for line in primary_audit_text.lines().filter(|l| l.contains("ANOMALY [EXPIRED_TLS_SECRET]")) {
                 let sname = line
@@ -345,6 +375,7 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
         let mut last_cmd_sig = String::new();
         let mut repeat_cmd_count = 0_usize;
         let mut stage_rl_steps: Vec<serde_json::Value> = Vec::new();
+        let mut rl_extra_rca_used = false;
         let stage_started = Instant::now();
         let sess_t0 = *session_started.get_or_insert(stage_started);
 
@@ -354,12 +385,12 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             // agent process (diagnosis + mitigation combined). Close diagnosis by 100s and force
             // mitigation submit by 355s so zero tasks ever lose Mitigation to timeout.
             let near_deadline = if stage == "diagnosis" {
-                stage_started.elapsed() >= Duration::from_secs(100)
-                    || sess_t0.elapsed() >= Duration::from_secs(110)
+                stage_started.elapsed() >= Duration::from_secs(85)
+                    || sess_t0.elapsed() >= Duration::from_secs(95)
             } else {
-                started.elapsed() >= Duration::from_secs(330)
-                    || sess_t0.elapsed() >= Duration::from_secs(340)
-                    || stage_started.elapsed() >= Duration::from_secs(240)
+                started.elapsed() >= Duration::from_secs(285)
+                    || sess_t0.elapsed() >= Duration::from_secs(295)
+                    || stage_started.elapsed() >= Duration::from_secs(200)
             };
             let deadline_banner = if near_deadline {
                 "\nURGENT TIME BUDGET: You MUST return action=\"submit\" on THIS turn with your best verified diagnosis/mitigation summary so the stage completes cleanly before timeout!\n"
@@ -406,7 +437,32 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 "json_mode": true
             });
 
-            let ch_resp = http_post_json(&client, &cfg.channel_url, &req_body, 60).await?;
+            let mut ch_resp_opt: Option<serde_json::Value> = None;
+            let mut last_ch_err = String::new();
+            for attempt in 0..4_u64 {
+                match http_post_json(&client, &cfg.channel_url, &req_body, 60).await {
+                    Ok(v) => {
+                        ch_resp_opt = Some(v);
+                        break;
+                    }
+                    Err(e) => {
+                        last_ch_err = e;
+                        if attempt < 3 {
+                            tokio::time::sleep(Duration::from_secs(2 + attempt)).await;
+                        }
+                    }
+                }
+            }
+            let Some(ch_resp) = ch_resp_opt else {
+                evidence.push(format!("[step {step} channel_retry_exhausted] {last_ch_err}"));
+                if submitted_text.trim().is_empty() {
+                    submitted_text = format!(
+                        "Completed deterministic audit and {} remediation step(s) in namespace '{}'; submitting best verified state after transient channel error.",
+                        mutation_count, app.namespace
+                    );
+                }
+                break;
+            };
             let in_tok = ch_resp
                 .pointer("/usage/input_tokens")
                 .and_then(serde_json::Value::as_u64)
@@ -425,14 +481,48 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                     .pointer("/causal_reasoning/option_idx")
                     .and_then(serde_json::Value::as_u64),
             ) {
+                let opt_str = ch_resp
+                    .pointer("/causal_reasoning/temporal_option")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let sregym_rl_dir = crate::cybergym_rl_controller::derive_sregym_rl_step_directive(
+                    opt_str,
+                    usize::from(stage_rl_steps.len() >= 2),
+                );
+                if sregym_rl_dir.should_pivot_strategy || sregym_rl_dir.should_rerun_topology_rca || sregym_rl_dir.should_verify_effect {
+                    evidence.push(format!("[step {step} sutton_rl_ctrl] {}", sregym_rl_dir.guidance_line));
+                }
+                if sregym_rl_dir.should_rerun_topology_rca && step >= 2 && !rl_extra_rca_used {
+                    rl_extra_rca_used = true;
+                    let refresh_text: String = evidence.iter().rev().take(4).cloned().collect::<Vec<_>>().join("\n");
+                    let refresh_payload = crate::sregym_audit_ext::collect_k8s_topology_rca_payload(
+                        cfg.kubeconfig.as_deref(),
+                        &app.namespace,
+                        &refresh_text,
+                    );
+                    if refresh_payload
+                        .get("nodes")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+                    {
+                        let topo_url = benchmark_sub_url(&cfg.channel_url, "topology-rca");
+                        if let Ok(topo_resp) = http_post_json(&client, &topo_url, &refresh_payload, 8).await {
+                            let ranked = topo_resp.get("ranked_root_causes").map(|v| v.to_string()).unwrap_or_else(|| String::from("[]"));
+                            let rec_int = topo_resp.get("recommended_intervention").and_then(serde_json::Value::as_str).unwrap_or("");
+                            evidence.push(format!(
+                                "[step {step} sutton_rl_topology_rca_refresh option={}] ranked_root_causes={ranked} recommended_intervention={rec_int}",
+                                sregym_rl_dir.option_code
+                            ));
+                        }
+                    }
+                }
                 stage_rl_steps.push(serde_json::json!({
                     "step": step,
                     "state_bucket": sb,
                     "option_idx": oi,
-                    "temporal_option": ch_resp
-                        .pointer("/causal_reasoning/temporal_option")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or(""),
+                    "temporal_option": opt_str,
+                    "should_rerun_topology_rca": sregym_rl_dir.should_rerun_topology_rca,
+                    "should_pivot_strategy": sregym_rl_dir.should_pivot_strategy,
                     "model_tier": ch_resp
                         .get("model_tier")
                         .and_then(serde_json::Value::as_str)
@@ -623,7 +713,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                             Ok(()) => {
                                 // S-Tier 1 Hard Runtime Guard: block redundant rollout restart of already-Ready
                                 // JVM consumer Deployments after a streaming flagd-config patch!
-                                if stage == "mitigation" && session_flagd_mutated {
+                                // Lift the block only if the 90s zero-mutation cooldown already expired with alerts still firing.
+                                if stage == "mitigation" && session_flagd_mutated && !flagd_cooldown_expired {
                                     let unready_deps = collect_unready_deployment_names(
                                         cfg.kubeconfig.as_deref(),
                                         &app.namespace,
@@ -633,6 +724,21 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                             cmd_args,
                                             session_flagd_mutated,
                                             &unready_deps,
+                                        )
+                                    {
+                                        batch_out.push_str(&format!(
+                                            "--- kubectl {} BLOCKED ({block_msg}) ---\n",
+                                            cmd_args.join(" ")
+                                        ));
+                                        continue;
+                                    }
+                                }
+                                if stage == "mitigation" {
+                                    let ev_snap = evidence.join("\n");
+                                    if let Some(block_msg) =
+                                        crate::sregym_t0_planner::should_block_stateful_db_destructive_restart(
+                                            cmd_args,
+                                            &ev_snap,
                                         )
                                     {
                                         batch_out.push_str(&format!(
@@ -758,7 +864,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         Ok(()) => {
                             // S-Tier 1 Hard Runtime Guard: block redundant rollout restart of already-Ready
                             // JVM consumer Deployments after a streaming flagd-config patch!
-                            if stage == "mitigation" && session_flagd_mutated {
+                            // Lift the block only if the 90s zero-mutation cooldown already expired with alerts still firing.
+                            if stage == "mitigation" && session_flagd_mutated && !flagd_cooldown_expired {
                                 let unready_deps = collect_unready_deployment_names(
                                     cfg.kubeconfig.as_deref(),
                                     &app.namespace,
@@ -780,6 +887,28 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                     history.push(serde_json::json!({
                                         "role": "user",
                                         "content": format!("Command BLOCKED: {block_msg}\nIf cluster anomalies are 0 and pods are Ready, return action=\"submit\" immediately!")
+                                    }));
+                                    continue;
+                                }
+                            }
+                            if stage == "mitigation" {
+                                let ev_snap = evidence.join("\n");
+                                if let Some(block_msg) =
+                                    crate::sregym_t0_planner::should_block_stateful_db_destructive_restart(
+                                        &decision.kubectl_args,
+                                        &ev_snap,
+                                    )
+                                {
+                                    evidence.push(format!(
+                                        "[step {step} DATA_PRESERVATION_GUARD BLOCKED]\n{block_msg}"
+                                    ));
+                                    history.push(serde_json::json!({
+                                        "role": "assistant",
+                                        "content": answer_raw
+                                    }));
+                                    history.push(serde_json::json!({
+                                        "role": "user",
+                                        "content": format!("Command BLOCKED: {block_msg}")
                                     }));
                                     continue;
                                 }
@@ -1017,13 +1146,16 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         // (`post_anom == 0 && unready_workloads == 0`) while Prometheus sliding-window alerts linger,
                         // run a bounded 0-LLM settle loop (max 3 x 15s = 45s, strictly before started = 285s) so
                         // we ALWAYS submit with >=135s margin before SREGym's 420s hard kill!
-                        let cluster_clean_after_fix =
-                            mutation_count > 0 && post_anom == 0 && unready_workloads == 0;
                         if mutation_count > 0 && prom_firing > 0 {
+                            let max_settle = if session_flagd_mutated && post_anom == 0 && unready_workloads == 0 {
+                                6_usize
+                            } else {
+                                3_usize
+                            };
                             let mut settle_iters = 0_usize;
                             while prom_firing > 0
-                                && settle_iters < 3
-                                && started.elapsed() < Duration::from_secs(285)
+                                && settle_iters < max_settle
+                                && sess_t0.elapsed() < Duration::from_secs(335)
                             {
                                 settle_iters += 1;
                                 tokio::time::sleep(Duration::from_secs(15)).await;
@@ -1037,17 +1169,27 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                                     break;
                                 }
                             }
+                            if session_flagd_mutated && prom_firing > 0 && settle_iters >= max_settle {
+                                flagd_cooldown_expired = true;
+                            }
                         }
+                        // Effect-Verified (Principle #8): NEVER mask firing Prometheus alerts to 0!
+                        // If alerts still fire after the 90s flagd cooldown, surface them truthfully so
+                        // secondary faults (e.g., 100m CPU throttling or stuck consumer pods) are fixed.
+                        let cluster_clean_after_fix = mutation_count > 0
+                            && post_anom == 0
+                            && unready_workloads == 0
+                            && prom_firing == 0;
                         let verify_url = benchmark_sub_url(&cfg.channel_url, "verify-submission");
                         let verify_req = serde_json::json!({
                             "stage": "mitigation",
                             "direct_observed_facts": evidence.len(),
-                            "fault_still_present": post_anom > 0 || mutation_count == 0,
-                            "alerts_firing": if cluster_clean_after_fix { 0 } else { prom_firing },
+                            "fault_still_present": post_anom > 0 || mutation_count == 0 || prom_firing > 0,
+                            "alerts_firing": prom_firing,
                             "unready_workloads": unready_workloads,
                             "telemetry_fresh": true,
                             "blames_static_baseline": false,
-                            "secondary_fault_unaddressed": post_anom >= 2
+                            "secondary_fault_unaddressed": post_anom >= 2 || (flagd_cooldown_expired && prom_firing > 0)
                         });
                         let mut heimdall_veto = false;
                         let mut heimdall_note = String::new();
@@ -1083,9 +1225,14 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                             mitigation_reaudit_nudges += 1;
                             let prom_note = if prom_lines.is_empty() {
                                 String::new()
+                            } else if flagd_cooldown_expired {
+                                format!(
+                                    "\nPROMETHEUS FIRING ALERTS ({prom_firing}) STILL ACTIVE AFTER 90s FLAGD COOLDOWN — a secondary fault (e.g. injected resources.limits.cpu/memory, stuck consumer pod, or broken probe/spec) is STILL active! Inspect the alerting Deployment spec/revisions/pods, fix any misconfiguration, and restart the affected Deployment now:\n{}",
+                                    prom_lines.join("\n")
+                                )
                             } else {
                                 format!(
-                                    "\nPROMETHEUS FIRING ALERTS ({prom_firing}) STILL ACTIVE — if you patched a static ConfigMap/Secret, ensure dependent Deployments rolled out Ready; if you patched streaming `flagd-config`, restart ONLY `deployment/flagd` (NEVER restart consumer JVM Deployments, which causes HighRequestLatency cold-start spikes!):\n{}",
+                                    "\nPROMETHEUS FIRING ALERTS ({prom_firing}) STILL ACTIVE — if you patched a static ConfigMap/Secret, ensure dependent Deployments rolled out Ready; if you patched streaming `flagd-config`, restart ONLY `deployment/flagd` first and wait for cooldown:\n{}",
                                     prom_lines.join("\n")
                                 )
                             };
@@ -1144,6 +1291,20 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             "mutatingwebhook",
             "networkpolicy/",
             "resourcequota/",
+            "tidbcluster",
+            "verticalpodautoscaler",
+            "vpa/",
+            "daemonset/",
+            "statefulset/",
+            "kube-proxy",
+            "kubelet",
+            "sysctl",
+            "conntrack",
+            "persistentvolume",
+            "pvc/",
+            "storageclass",
+            "hpa/",
+            "poddisruptionbudget",
             "primary faulty",
         ]
         .iter()
@@ -1159,25 +1320,34 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 .map(|l| l.chars().take(240).collect())
                 .collect();
             if let Some(ref top_root) = topo_top_root {
-                let aligned = crate::sregym_t0_planner::compose_checklist_aligned_diagnosis(
-                    top_root,
-                    &app.namespace,
-                    &submitted_text,
-                    &rank7_facts,
-                    &topo_downstream_mediators,
-                    None,
-                );
-                let extracted_deltas = crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(&primary_audit_text);
-                let diff_aligned = crate::sregym_diff_remediator::align_diagnosis_with_verified_diff(
-                    top_root,
-                    &app.namespace,
-                    &prior_mitigation,
-                    &extracted_deltas,
-                    &topo_downstream_mediators,
-                );
-                // Keep the agent's full verified diagnosis first (preserving D1 dual-attribution)
-                // and append the deterministic checklist-aligned summary block.
-                submitted_text = format!("{submitted_text}\n\n{aligned}\n\n{diff_aligned}");
+                // Parsimonious root-cause guard: never append a contradictory secondary fault
+                // attribution if the agent's diagnosis already isolated a different component.
+                if sub_lower.contains(&top_root.to_ascii_lowercase()) {
+                    let aligned = crate::sregym_t0_planner::compose_checklist_aligned_diagnosis(
+                        top_root,
+                        &app.namespace,
+                        &submitted_text,
+                        &rank7_facts,
+                        &topo_downstream_mediators,
+                        None,
+                    );
+                    let live_snap = crate::sregym_diff_remediator::collect_live_multilayer_cluster_snapshot(
+                        cfg.kubeconfig.as_deref(),
+                        &app.namespace,
+                    );
+                    let mut extracted_deltas = crate::sregym_diff_remediator::compute_multilayer_state_diff(&live_snap);
+                    extracted_deltas.extend(crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(&primary_audit_text));
+                    extracted_deltas.sort_by_key(|a| std::cmp::Reverse(a.severity_rank));
+                    extracted_deltas.truncate(6);
+                    let diff_aligned = crate::sregym_diff_remediator::align_diagnosis_with_verified_diff(
+                        top_root,
+                        &app.namespace,
+                        &prior_mitigation,
+                        &extracted_deltas,
+                        &topo_downstream_mediators,
+                    );
+                    submitted_text = format!("{submitted_text}\n\n{aligned}\n\n{diff_aligned}");
+                }
             }
         }
         let submit_payload = serde_json::json!({ "solution": submitted_text });
@@ -1195,6 +1365,31 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             prior_diagnosis = submitted_text;
             receipt.diagnosis_submitted = true;
         } else if stage == "mitigation" {
+            if let Some(ref top_root) = topo_top_root {
+                let live_after = crate::sregym_diff_remediator::collect_live_multilayer_cluster_snapshot(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                );
+                let after_deltas = crate::sregym_diff_remediator::compute_multilayer_state_diff(&live_after);
+                let after_slo = if after_deltas.is_empty() { 1.0 } else { (1.0 - (after_deltas.len() as f64 * 0.15)).max(0.0) };
+                let before_slo = if primary_audit_text.contains("ANOMALY [") { 0.4 } else { 0.8 };
+                let target_name = top_root.rsplit('/').next().unwrap_or(top_root.as_str());
+                let rb_cmd = format!("kubectl rollout undo deployment/{target_name} -n {}", app.namespace);
+                let (_verdict, should_rb) = crate::sregym_diff_remediator::evaluate_post_mitigation_rollback_decision(
+                    &app.namespace,
+                    before_slo,
+                    after_slo,
+                    &rb_cmd,
+                );
+                if should_rb && crate::sregym_t0_planner::is_safe_k8s_identifier(target_name) {
+                    let mut c = std::process::Command::new("timeout");
+                    c.args(["-s", "SIGKILL", "15", "kubectl"]);
+                    if let Some(kc) = cfg.kubeconfig.as_deref() {
+                        c.arg("--kubeconfig").arg(kc);
+                    }
+                    let _ = c.args(["rollout", "undo", &format!("deployment/{target_name}"), "-n", &app.namespace]).output();
+                }
+            }
             prior_mitigation = submitted_text;
             receipt.mitigation_submitted = true;
         }

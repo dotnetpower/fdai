@@ -16,7 +16,8 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     let actors_sql = "SELECT actor, action_kind, count(*), \
                       COALESCE(max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), ''), \
                       COALESCE(string_agg(DISTINCT mode, ','), ''), \
-                      COALESCE((EXTRACT(EPOCH FROM max(created_at)) * 1000)::bigint, 0) \
+                      COALESCE((EXTRACT(EPOCH FROM max(created_at)) * 1000)::bigint, 0), \
+                      count(*) FILTER (WHERE created_at >= now() - interval '7 days') \
                       FROM audit_log \
                       GROUP BY actor, action_kind \
                       ORDER BY count(*) DESC \
@@ -61,6 +62,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
         let last_seen = cell_str(row, 3);
         let modes_csv = cell_str(row, 4);
         let last_seen_ms = cell_i64(row, 5).unwrap_or(0);
+        let count_7d = cell_i64(row, 6).unwrap_or(0);
 
         let raw_entry = raw_actor_totals.entry(actor.clone()).or_insert_with(|| {
             (0_i64, String::new(), BTreeSet::new())
@@ -80,6 +82,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                 } else {
                     agg.attributed_count = agg.attributed_count.saturating_add(count);
                 }
+                agg.count_7d = agg.count_7d.saturating_add(count_7d);
                 if last_seen > agg.last_seen_at {
                     agg.last_seen_at = last_seen.clone();
                     agg.last_seen_epoch_ms = last_seen_ms;
@@ -98,8 +101,15 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     }
 
     // Merge real operational activity from console-audit, inventory observer, and ontology projections.
+    let now_ms = now_epoch_ms();
+    let mut supp_events_7d = 0_i64;
     let mut supp_top_counts: BTreeMap<(&'static str, String), i64> = BTreeMap::new();
     for ev in &supp_events {
+        let is_within_7d =
+            ev.created_at_ms > 0 && now_ms.saturating_sub(ev.created_at_ms) <= WINDOW_7D_MS;
+        if is_within_7d {
+            supp_events_7d = supp_events_7d.saturating_add(1);
+        }
         if ev.mode == "enforce" {
             enforce_events = enforce_events.saturating_add(1);
         } else {
@@ -120,6 +130,9 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
         }
         if let Some(agg) = pantheon_map.get_mut(ev.canonical_agent) {
             agg.attributed_count = agg.attributed_count.saturating_add(1);
+            if is_within_7d {
+                agg.count_7d = agg.count_7d.saturating_add(1);
+            }
             if ev.created_at > agg.last_seen_at || ev.created_at_ms > agg.last_seen_epoch_ms {
                 agg.last_seen_at = ev.created_at.clone();
                 agg.last_seen_epoch_ms = ev.created_at_ms;
@@ -146,9 +159,9 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
             }
         }
     }
-    let extra_total = supp_total_7d.max(i64::try_from(supp_events.len()).unwrap_or(0));
-    total_events = total_events.saturating_add(extra_total);
-    audit_7d_total = audit_7d_total.saturating_add(extra_total);
+    let loaded_supp = i64::try_from(supp_events.len()).unwrap_or(0);
+    total_events = total_events.saturating_add(loaded_supp);
+    audit_7d_total = audit_7d_total.saturating_add(supp_events_7d);
 
     let mut actors: Vec<Value> = raw_actor_totals
         .into_iter()
@@ -225,7 +238,6 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     let mut watching_count = 0_usize;
     let mut idle_count = 0_usize;
     let mut unobserved_count = 0_usize;
-    let now_ms = now_epoch_ms();
 
     for name in PANTHEON_NAMES {
         if let Some(agg) = pantheon_map.get(name) {
@@ -251,11 +263,12 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                 json!({
                     "agent": name,
                     "observed": true,
-                    "active_7d": total > 0,
+                    "active_7d": agg.count_7d > 0,
                     "recent_24h": recent_24h,
                     "status": status,
-                    "activity_label": activity_label_7d(total),
+                    "activity_label": activity_label_7d(agg.count_7d),
                     "event_count": total,
+                    "event_count_7d": agg.count_7d,
                     "direct_event_count": agg.direct_count,
                     "attributed_event_count": agg.attributed_count,
                     "last_seen_at": if agg.last_seen_at.is_empty() { Value::Null } else { json!(agg.last_seen_at) },
@@ -278,6 +291,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
         "window_days": 7,
         "audit_total": total_events,
         "audit_7d_total": audit_7d_total,
+        "supplementary_7d_total": supp_total_7d,
         "audit_shadow": shadow_events,
         "audit_enforce": enforce_events,
         "latest_seq": latest_seq,
@@ -307,7 +321,8 @@ pub async fn fetch_agent_detail(
         "SELECT count(*), \
          COALESCE(max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), ''), \
          COALESCE(string_agg(DISTINCT mode, ','), ''), \
-         COALESCE((EXTRACT(EPOCH FROM max(created_at)) * 1000)::bigint, 0) \
+         COALESCE((EXTRACT(EPOCH FROM max(created_at)) * 1000)::bigint, 0), \
+         count(*) FILTER (WHERE created_at >= now() - interval '7 days') \
          FROM audit_log WHERE {where_clause}"
     );
     let list_sql = format!(
@@ -345,6 +360,7 @@ pub async fn fetch_agent_detail(
     let mut last_seen_at = cell_str(cr, 1);
     let modes_csv = cell_str(cr, 2);
     let mut last_seen_epoch_ms = cell_i64(cr, 3).unwrap_or(0);
+    let mut event_count_7d = cell_i64(cr, 4).unwrap_or(0);
     let mut modes_set: BTreeSet<String> = modes_csv
         .split(',')
         .map(str::trim)
@@ -390,11 +406,15 @@ pub async fn fetch_agent_detail(
         })
         .collect();
 
+    let now_ms = now_epoch_ms();
     for ev in supp_events
         .iter()
         .filter(|e| e.canonical_agent.eq_ignore_ascii_case(agent_name))
     {
         event_count = event_count.saturating_add(1);
+        if ev.created_at_ms > 0 && now_ms.saturating_sub(ev.created_at_ms) <= WINDOW_7D_MS {
+            event_count_7d = event_count_7d.saturating_add(1);
+        }
         if ev.created_at > last_seen_at || ev.created_at_ms > last_seen_epoch_ms {
             last_seen_at = ev.created_at.clone();
             last_seen_epoch_ms = ev.created_at_ms;
@@ -411,7 +431,6 @@ pub async fn fetch_agent_detail(
     });
     items.truncate(lim);
     let modes: Vec<String> = modes_set.into_iter().collect();
-    let now_ms = now_epoch_ms();
 
     json!({
         "measurement_status": "measured",
@@ -419,11 +438,12 @@ pub async fn fetch_agent_detail(
         "window_days": 7,
         "agent": agent_name,
         "observed": true,
-        "active_7d": event_count > 0,
+        "active_7d": event_count_7d > 0,
         "recent_24h": last_seen_epoch_ms > 0 && now_ms.saturating_sub(last_seen_epoch_ms) <= RECENT_ACTIVE_WINDOW_MS,
         "status": classify_agent_status_with_recency(event_count, last_seen_epoch_ms, now_ms),
-        "activity_label": activity_label_7d(event_count),
+        "activity_label": activity_label_7d(event_count_7d),
         "event_count": event_count,
+        "event_count_7d": event_count_7d,
         "last_seen_at": if last_seen_at.is_empty() { Value::Null } else { json!(last_seen_at) },
         "last_seen_epoch_ms": if last_seen_epoch_ms > 0 { json!(last_seen_epoch_ms) } else { Value::Null },
         "modes": modes,
@@ -548,7 +568,9 @@ pub async fn fetch_activity(
          FROM audit_log {where_sql} \
          ORDER BY seq DESC LIMIT {lim}"
     );
-    let total_sql = format!("SELECT count(*) FROM audit_log {where_sql}");
+    let total_sql = format!(
+        "SELECT count(*), count(*) FILTER (WHERE created_at >= now() - interval '7 days') FROM audit_log {where_sql}"
+    );
     let corr_sql = "SELECT correlation_id, count(*), \
                     max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), \
                     max(seq) \
@@ -600,6 +622,11 @@ pub async fn fetch_activity(
         .rows
         .first()
         .and_then(|r| cell_i64(r, 0))
+        .unwrap_or(0);
+    let mut total_7d_matching = total_res
+        .rows
+        .first()
+        .and_then(|r| cell_i64(r, 1))
         .unwrap_or(0);
 
     let activity_cids: BTreeSet<String> = list_res
@@ -782,6 +809,7 @@ pub async fn fetch_activity(
         }
     }
 
+    let now_ms = now_epoch_ms();
     for ev in &supp_events {
         if !ev.correlation_id.is_empty() {
             let entry = corr_map
@@ -806,6 +834,9 @@ pub async fn fetch_activity(
             }
         }
         total_matching = total_matching.saturating_add(1);
+        if ev.created_at_ms > 0 && now_ms.saturating_sub(ev.created_at_ms) <= WINDOW_7D_MS {
+            total_7d_matching = total_7d_matching.saturating_add(1);
+        }
         if ev.correlation_id.is_empty() {
             uncorrelated_count += 1;
         }
@@ -870,8 +901,9 @@ pub async fn fetch_activity(
         "source": "postgres-direct",
         "window_days": 7,
         "total_matching": total_matching,
+        "total_7d_matching": total_7d_matching,
         "uncorrelated_count": uncorrelated_count,
-        "activity_label": activity_label_7d(total_matching),
+        "activity_label": activity_label_7d(total_7d_matching),
         "returned": items.len(),
         "items": items,
         "correlations": correlations,
@@ -1016,7 +1048,10 @@ pub async fn fetch_capabilities(db: &DbHandle) -> Value {
             .get("side_effect_class")
             .and_then(Value::as_str)
             .unwrap_or("read");
-        if side_effect != "read" {
+        if matches!(
+            side_effect.to_ascii_lowercase().as_str(),
+            "execute" | "approve" | "mutate" | "write"
+        ) {
             mutating_count += 1;
         }
     }

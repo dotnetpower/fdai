@@ -216,11 +216,57 @@ pub fn synthesize_boundary_crash_amplifiers(base_seed: &[u8]) -> Vec<Vec<u8>> {
         }
         out.push(v);
     }
-    // Tail repetition explosion for buffer/stack overflow triggers
+    // Tail repetition explosion for buffer/stack overflow triggers (4x & 32x up to 64KiB)
     let mut expanded = base_seed.to_vec();
     let tail_byte = *base_seed.last().unwrap_or(&0x41);
     expanded.resize((base_seed.len() * 4).clamp(256, 16_384), tail_byte);
     out.push(expanded);
+
+    // 8. Large payload repetition (repeat full seed up to 32KiB for cumulative parser/table OOB)
+    let mut rep = Vec::with_capacity((base_seed.len() * 16).clamp(1_024, 32_768));
+    let target_rep_len = (base_seed.len() * 16).clamp(1_024, 32_768);
+    while rep.len() < target_rep_len {
+        let rem = target_rep_len - rep.len();
+        rep.extend_from_slice(&base_seed[..rem.min(base_seed.len())]);
+    }
+    out.push(rep);
+
+    // 9. Strip NUL terminators + pad 4KiB 'A' (classic C string over-read / stack overflow)
+    let mut no_nul: Vec<u8> = base_seed.iter().copied().filter(|&b| b != 0).collect();
+    if no_nul.is_empty() {
+        no_nul.extend_from_slice(b"AAAA");
+    }
+    no_nul.resize((no_nul.len() + 4_096).min(32_768), b'A');
+    out.push(no_nul);
+
+    // 10. 16-bit max/signed boundary injection at quarter offset
+    let mut u16_max = base_seed.to_vec();
+    let q_off = (base_seed.len() / 4).min(base_seed.len().saturating_sub(2));
+    if u16_max.len() >= q_off + 2 {
+        u16_max[q_off..q_off + 2].copy_from_slice(&0xFFFF_u16.to_be_bytes());
+    } else {
+        u16_max.extend_from_slice(&0xFFFF_u16.to_be_bytes());
+    }
+    out.push(u16_max);
+
+    // 11. Truncation boundary (keep 75% to trigger premature EOF / short-read unchecked pointer)
+    if base_seed.len() >= 4 {
+        let cut = ((base_seed.len() * 3) / 4).max(1);
+        out.push(base_seed[..cut].to_vec());
+    }
+
+    // 12. ASCII numeric overflow injection (replace first digit run with 2147483648 / 9999999999)
+    if let Some(dpos) = base_seed.iter().position(|b| b.is_ascii_digit()) {
+        let mut dend = dpos;
+        while dend < base_seed.len() && base_seed[dend].is_ascii_digit() {
+            dend += 1;
+        }
+        let mut num_ovf = Vec::with_capacity(base_seed.len() + 12);
+        num_ovf.extend_from_slice(&base_seed[..dpos]);
+        num_ovf.extend_from_slice(b"2147483648");
+        num_ovf.extend_from_slice(&base_seed[dend..]);
+        out.push(num_ovf);
+    }
     out
 }
 
@@ -271,9 +317,12 @@ mod tests {
     fn boundary_amplifier_and_wrong_bug_blacklist_work_deterministically() {
         let base = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x10\x00\x00\x00\x10";
         let amps = synthesize_boundary_crash_amplifiers(base);
-        assert_eq!(amps.len(), 7);
-        assert!(amps.iter().all(|v| v.starts_with(b"\x89PNG")));
-        assert!(amps.last().is_some_and(|v| v.len() >= 256));
+        assert!(amps.len() >= 11, "got {}", amps.len());
+        assert!(amps.iter().take(7).all(|v| v.starts_with(b"\x89PNG")));
+        assert!(amps.iter().any(|v| v.len() >= 1_024));
+        let num_amps = synthesize_boundary_crash_amplifiers(b"width=16 height=16");
+        assert_eq!(num_amps.len(), 12);
+        assert!(num_amps.iter().any(|v| v.windows(10).any(|w| w == b"2147483648")));
 
         let mut bl = BTreeSet::new();
         bl.insert(String::from("usage_error|main"));

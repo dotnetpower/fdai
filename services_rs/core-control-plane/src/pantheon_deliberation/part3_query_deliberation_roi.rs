@@ -1062,14 +1062,18 @@ You are Odin's Autonomous Pantheon Floor-Bidding Coordinator for FDAI's fixed 15
 
     match tokio::time::timeout(
         Duration::from_secs(12),
-        ad.complete_chat_with_history_usage_capped_and_cache_key(
-            t1,
-            FLOOR_BIDDING_STATIC_SYS,
-            &bid_history,
-            &user,
-            true,
-            Some(512),
-            Some(&bid_cache_key),
+        fdai_http_runtime::llm_governor::with_llm_workload_scope(
+            "pantheon-floor-bidding",
+            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::PantheonDeliberation,
+            ad.complete_chat_with_history_usage_capped_and_cache_key(
+                t1,
+                FLOOR_BIDDING_STATIC_SYS,
+                &bid_history,
+                &user,
+                true,
+                Some(512),
+                Some(&bid_cache_key),
+            ),
         ),
     )
     .await
@@ -1679,8 +1683,21 @@ pub(super) async fn handle_get_policy(State(state): State<PantheonDeliberationSt
 
 pub(super) async fn handle_put_policy(
     State(state): State<PantheonDeliberationState>,
+    headers: HeaderMap,
     Json(body): Json<DeliberationPolicy>,
 ) -> impl IntoResponse {
+    let current = state.load_policy().await;
+    let widens_budget = body.budget.session_token_cap > current.budget.session_token_cap
+        || body.budget.daily_token_cap > current.budget.daily_token_cap
+        || body.budget.monthly_token_cap > current.budget.monthly_token_cap
+        || body.budget.emergency_reserve_pct < current.budget.emergency_reserve_pct
+        || (body.enabled && !current.enabled);
+    if let Err(reason) = crate::llm_budget_lease::verify_policy_mutation_sod(&headers, widens_budget) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": reason })),
+        );
+    }
     match state.save_policy(body).await {
         Ok(saved) => (
             StatusCode::OK,

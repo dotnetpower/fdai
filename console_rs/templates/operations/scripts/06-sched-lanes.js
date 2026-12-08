@@ -215,55 +215,175 @@
 
     /* ---------------- 14. BACKGROUND-TASKS ---------------- */
     const BG_TASKS = [
-      { id: "bg-204", summary: "prod-aks-02 6시간 OOMKill 패턴 심층 조사", agent: "Mimir", tone: "sre", status: "진행 중", step: "3 / 4 분석", time: "19:40:10" },
-      { id: "bg-203", summary: "orders-api 의존성 CVE 영향 경로 집계", agent: "Forseti", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "19:18:45" },
-      { id: "bg-201", summary: "주간 유휴 디스크 비용 리포트 생성", agent: "Njord", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "18:50:00" },
+      { id: "bg-204", taskSource: "operator_task", summary: "prod-aks-02 6시간 OOMKill 패턴 심층 조사", agent: "Mimir", tone: "sre", status: "진행 중", step: "3 / 4 분석", time: "19:40:10" },
+      { id: "bg-203", taskSource: "operator_task", summary: "orders-api 의존성 CVE 영향 경로 집계", agent: "Forseti", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "19:18:45" },
+      { id: "bg-201", taskSource: "operator_task", summary: "주간 유휴 디스크 비용 리포트 생성", agent: "Njord", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "18:50:00" },
     ];
     let bgFilter = "all";
     let bgQuery = "";
-    function renderBgTasks() {
-      const tbody = document.getElementById("bgTaskTableBody");
-      if (!tbody) return;
+    function getFilteredBgTasks() {
       const bq = bgQuery.trim().toLowerCase();
-      const rows = BG_TASKS.filter((t) => {
-        const fOk = bgFilter !== "failed" || (t.tone === "sec" || /실패|오류|차단|fail|error/i.test(`${t.status || ""} ${t.step || ""}`));
+      return BG_TASKS.filter((t) => {
+        const isInv = t.taskSource === "inventory_progress" || String(t.id || "").toLowerCase().startsWith("inventory.");
+        let fOk = true;
+        if (bgFilter === "failed") {
+          fOk = t.tone === "sec" || /실패|오류|차단|fail|error/i.test(`${t.status || ""} ${t.step || ""}`);
+        } else if (bgFilter === "inventory") {
+          fOk = isInv;
+        } else if (bgFilter === "investigation") {
+          fOk = !isInv;
+        }
         const qOk = !bq || `${t.id || ""} ${t.summary || ""} ${t.agent || ""} ${t.status || ""} ${t.step || ""}`.toLowerCase().includes(bq);
         return fOk && qOk;
       });
+    }
+    function renderBgTasks() {
+      const tbody = document.getElementById("bgTaskTableBody");
+      if (!tbody) return;
+      const rows = getFilteredBgTasks();
       if (!rows.length) {
+        const emptyText = bgFilter === "failed"
+          ? "실패·오류 상태인 백그라운드 작업이 없습니다."
+          : (bgFilter === "inventory"
+            ? "기록된 인벤토리 동기화 진행 작업이 없습니다."
+            : (bgFilter === "investigation"
+              ? "수집된 심층 조사 작업이 없습니다. 우측 폼에서 조회 전용 조사 초안을 검토할 수 있습니다."
+              : "수집된 백그라운드 조사 작업이 없습니다 (0건). 우측 폼에서 조회 전용 작업을 등록할 수 있습니다."));
         tbody.replaceChildren(
-          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: bgFilter === "failed" ? "실패·오류 상태인 백그라운드 작업이 없습니다." : "수집된 백그라운드 조사 작업이 없습니다 (0건). 우측 폼에서 조회 전용 작업을 등록할 수 있습니다." }))
+          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: emptyText }))
         );
         return;
       }
       const frag = document.createDocumentFragment();
       rows.forEach((t) => {
+        const isInv = t.taskSource === "inventory_progress" || String(t.id || "").toLowerCase().startsWith("inventory.");
+        const openBgDrawer = () => {
+          clearDeepLinkNotFound("background-tasks");
+          const facts = [
+            ["작업 구분", isInv ? "인벤토리 자동 수집 (진행 원장)" : "비동기 심층 조사 (조회 전용)"],
+            ["담당 에이전트", hActor(t.agent)],
+            ["상태", t.status],
+            ["진행 단계", t.step],
+            ["권한 경계", "조회 전용 (변경 없음)"],
+          ];
+          const techFacts = [
+            ["작업 ID", t.id],
+            ["원장 출처", isInv ? "inventory_progress_event" : "operator_background_task_projection"],
+            ["갱신 시각", t.rawTime ? hTime(t.rawTime) : t.time],
+          ];
+          if (isInv) {
+            if (t.latestSnapshot && t.latestSnapshot.id) {
+              const rc = t.latestSnapshot.resource_count;
+              const lc = t.latestSnapshot.link_count;
+              const doneClock = t.latestSnapshot.completed_at ? ` · 완료 ${shortClock(t.latestSnapshot.completed_at)}` : "";
+              const snapSummary = (rc != null && lc != null)
+                ? `리소스 ${rc}개 · 연결 ${lc}개 (${hMode(t.latestSnapshot.status || "active")})${doneClock}`
+                : `${hMode(t.latestSnapshot.status || "active")}${doneClock}`;
+              const snapLabel = t.snapshotMatchKind === "time_window"
+                ? "동기화 시각대 매칭 스냅샷 (±1시간)"
+                : "현재 최신 인벤토리 스냅샷 (참고)";
+              facts.push([snapLabel, snapSummary]);
+              techFacts.push(["스냅샷 ID", t.latestSnapshot.id]);
+              techFacts.push(["스냅샷 매칭 방식", t.snapshotMatchKind === "time_window" ? "시간창 일치 (±1시간)" : "최신 스냅샷 참고 (시간창 외)"]);
+            } else {
+              facts.push(["현재 최신 인벤토리 스냅샷", "미측정 (연결된 스냅샷 정보 없음)"]);
+            }
+            if (t.payloadSummary && typeof t.payloadSummary === "object") {
+              const ps = t.payloadSummary;
+              const psParts = [];
+              if (ps.scope_id) psParts.push(`범위 ${ps.scope_id}`);
+              if (ps.subscription_id) psParts.push(`구독 ${ps.subscription_id}`);
+              if (ps.resource_count != null) psParts.push(`리소스 ${ps.resource_count}개`);
+              if (ps.observed_count != null) psParts.push(`관측 ${ps.observed_count}건`);
+              if (ps.link_count != null) psParts.push(`연결 ${ps.link_count}개`);
+              if (psParts.length) facts.push(["수집 요약", psParts.join(" · ")]);
+              if (ps.source) techFacts.push(["수집 소스", String(ps.source)]);
+              if (ps.summary || ps.message) techFacts.push(["진행 메시지", String(ps.summary || ps.message)]);
+            }
+            if (t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0) {
+              const na = t.nearbyInventoryAudit;
+              const deltaTxt = Number.isFinite(Number(na.delta_seconds)) ? `${na.delta_seconds}초 차이` : "동일 시각대";
+              const cntTxt = Number(na.window_match_count) > 1 ? ` · ±5분 내 ${na.window_match_count}건` : "";
+              facts.push(["동일 시각대 인벤토리 관측 (참고)", `#${na.seq} (${deltaTxt}${cntTxt} · 직접 연결 아님)`]);
+              techFacts.push(["근접 관측 시퀀스", `audit:${na.seq} (${na.actor || "-"} · ${na.action_kind || "-"})`]);
+            }
+            if (t.attemptId) techFacts.push(["시도 ID", t.attemptId]);
+            if (t.recordDigest) techFacts.push(["기록 다이제스트", t.recordDigest]);
+            if (Array.isArray(t.events) && t.events.length) {
+              const shownEvents = t.events.length > 6 ? t.events.slice(-6) : t.events;
+              const trailSuffix = t.events.length > 6 ? ` (총 ${t.events.length}단계)` : "";
+              const stageTrail = shownEvents
+                .map((ev) => `${ev.sequence ?? "-"}단계 ${hMode(ev.stage || ev.state || "complete")}(${shortClock(ev.recorded_at)})`)
+                .join(" → ") + trailSuffix;
+              facts.push(["단계 이력", stageTrail]);
+              t.events.slice(-10).forEach((ev) => {
+                techFacts.push([`단계 #${ev.sequence ?? "-"}`, `${ev.stage || "-"} · ${ev.state || "-"} · ${ev.recorded_at || "-"}`]);
+              });
+            }
+          } else if (Array.isArray(t.evidenceRefs) && t.evidenceRefs.length) {
+            techFacts.push(["근거 참조", t.evidenceRefs.map((ref) => (typeof ref === "string" ? ref : JSON.stringify(ref))).join(", ")]);
+          }
+          const footerLinks = [];
+          if (t.linkedAuditSeq) {
+            footerLinks.push({ label: "연결된 운영 이력 보기 →", href: buildPanelItemUrl("audit", `audit:${t.linkedAuditSeq}`) });
+          }
+          if (isInv) {
+            if (t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0) {
+              footerLinks.push({
+                label: `동일 시각대 인벤토리 관측 보기 (#${t.nearbyInventoryAudit.seq}) →`,
+                href: buildPanelItemUrl("audit", `audit:${t.nearbyInventoryAudit.seq}`),
+              });
+            }
+            footerLinks.push({ label: "스케줄러 실행 이력에서 보기 →", href: buildPanelItemUrl("scheduler-runs", "") });
+            footerLinks.push({ label: "인벤토리 관련 운영 이력 검색 →", href: buildAuditSearchUrl("inventory") });
+          } else if (!t.linkedAuditSeq) {
+            footerLinks.push(buildSafeAuditLink(t.id, t.id));
+          }
+          const drawerBody = isInv
+            ? `${hActor(t.agent)}가 수행한 인벤토리 자동 수집 진행 기록입니다. 이 기록은 인벤토리 진행 원장에 별도로 저장되며, 정책·승인 감사 로그의 개별 항목과는 분리되어 관리됩니다.${t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0 ? " 동일 시각대(±5분) 인벤토리 관측 기록은 시간 근접 참고이며 직접 외래키 연결이 아닙니다." : ""}`
+            : `${hActor(t.agent)}가 수행한 비동기 조회 전용 조사 작업입니다. 클라우드 리소스 변경 없이 원인 분석·수집 결과만 기록합니다.`;
+          openDetailDrawer(
+            t.summary,
+            `담당 ${hActor(t.agent)} · 갱신 ${t.time}`,
+            facts,
+            drawerBody,
+            {
+              itemId: t.id,
+              badgeText: t.status,
+              badgeTone: t.tone,
+              techFacts,
+              footerLinks,
+            }
+          );
+        };
         frag.appendChild(
           domEl(
             "tr",
             {
               style: "cursor:pointer",
-              attrs: { "data-bg-id": t.id },
+              attrs: { "data-bg-id": t.id, tabindex: "0", "aria-label": `${t.summary} 상세 보기` },
               on: {
-                click: () => {
-                  clearDeepLinkNotFound("background-tasks");
-                  openDetailDrawer(
-                    t.summary,
-                    `담당 ${hActor(t.agent)} · 갱신 ${t.time}`,
-                    [["담당 에이전트", hActor(t.agent)], ["상태", t.status], ["진행 단계", t.step], ["권한 경계", "조회 전용 (변경 없음)"]],
-                    `${hActor(t.agent)}가 수행한 비동기 조회 전용 작업입니다. 클라우드 리소스 변경 없이 원인 분석·수집 결과만 기록합니다.`,
-                    {
-                      itemId: t.id,
-                      badgeText: t.status,
-                      badgeTone: t.tone,
-                      techFacts: [["작업 ID", t.id], ["갱신 시각", t.time]],
-                      footerLinks: [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.id) }],
-                    }
-                  );
+                click: openBgDrawer,
+                keydown: (ev) => {
+                  if (ev.target instanceof Element && ev.target.closest("button, a, input")) return;
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    openBgDrawer();
+                  }
                 },
               },
             },
-            domEl("td", null, domEl("div", { className: "cell-strong", text: t.summary }), domEl("div", { className: "ops-muted", text: t.humanSub || "비동기 조회 전용 작업" })),
+            domEl(
+              "td",
+              null,
+              domEl(
+                "div",
+                { className: "toolbar-inline", style: "justify-content:flex-start;gap:6px;flex-wrap:wrap" },
+                mkBadge(isInv ? "sre" : "neutral", isInv ? "인벤토리 동기화" : "심층 조사", false),
+                domEl("span", { className: "cell-strong", text: t.summary })
+              ),
+              domEl("div", { className: "ops-muted", text: t.humanSub || "비동기 조회 전용 작업" })
+            ),
             domEl("td", { text: hActor(t.agent) }),
             domEl("td", null, mkBadge(t.tone, t.status, true)),
             domEl("td", { className: "ops-mono", text: t.step }),
@@ -290,11 +410,25 @@
                       ev.stopPropagation();
                       opsCopyJson({
                         task_id: t.id,
+                        task_source: isInv ? "inventory_progress" : "operator_task",
+                        ledger_source: isInv ? "inventory_progress_event" : "operator_background_task_projection",
                         summary: t.summary,
                         agent: t.agent,
                         status: t.status,
                         step: t.step,
-                        updated_at: t.time,
+                        updated_at: t.rawTime || t.time,
+                        ...(isInv ? {
+                          attempt_id: t.attemptId || null,
+                          record_digest: t.recordDigest || null,
+                          payload_summary: t.payloadSummary || null,
+                          events: Array.isArray(t.events) ? t.events : [],
+                          latest_snapshot: t.latestSnapshot || null,
+                          snapshot_match_kind: t.snapshotMatchKind || "none",
+                          nearby_inventory_audit: t.nearbyInventoryAudit || null,
+                        } : {
+                          evidence_refs: Array.isArray(t.evidenceRefs) ? t.evidenceRefs : [],
+                        }),
+                        linked_audit_seq: t.linkedAuditSeq || null,
                       }, "백그라운드 작업 JSON", ev.currentTarget);
                     },
                   },
@@ -308,7 +442,12 @@
     }
     const bgSearch = document.getElementById("bgSearchInput");
     const bgClear = document.getElementById("bgSearchClear");
-    const bgSearchDebounced = opsDebounce(() => renderBgTasks(), 180);
+    const bgSearchDebounced = opsDebounce(() => {
+      renderBgTasks();
+      if (typeof window.fdaiOpsUrlSet === "function") {
+        window.fdaiOpsUrlSet({ q: bgQuery.trim() || null });
+      }
+    }, 180);
     bgSearch?.addEventListener("input", () => {
       bgQuery = bgSearch.value || "";
       if (bgClear) bgClear.hidden = !bgQuery;
@@ -332,10 +471,7 @@
       });
     });
     document.getElementById("bgExportJsonlBtn")?.addEventListener("click", (ev) => {
-      const rows = bgFilter === "failed"
-        ? BG_TASKS.filter((t) => t.tone === "sec" || /실패|오류|차단|fail|error/i.test(`${t.status || ""} ${t.step || ""}`))
-        : BG_TASKS;
-      opsExportJsonl(rows, "fdai-background-tasks.jsonl", ev.currentTarget);
+      opsExportJsonl(getFilteredBgTasks(), "fdai-background-tasks.jsonl", ev.currentTarget);
     });
     document.getElementById("bgCreateForm")?.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -438,8 +574,8 @@
                       itemId: c.id,
                       badgeText: c.label,
                       badgeTone: c.tone,
-                      techFacts: [["앵커 ID", c.id], ["결과 다이제스트", c.rawDigest || c.digest]],
-                      footerLinks: [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", c.id) }],
+                      techFacts: [["앵커 ID", c.id], ...(c.taskId ? [["작업 ID", c.taskId]] : []), ["결과 다이제스트", c.rawDigest || c.digest]],
+                      footerLinks: [{ label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(c.taskId || c.id) }],
                     }
                   );
                 },
@@ -804,9 +940,9 @@
       codeSecWorkerText: "워커 정상 · 다음 정기 점검 20:00",
       csLangFacetNode: captureDomClone("csLangFacetGroup"),
       vrCoverageSample: [
-        ["sec", "확정 취약점 3건 (KEV 악용 확인 1건)"],
-        ["sre", "잠재 취약점 3건 (외부 노출 결합 2건)"],
-        ["human", "미지 취약점 예측 3건 (가설 · 확정 미합산)"],
+        ["sec", "확인된 취약점 3건 (KEV 악용 확인 1건)"],
+        ["sre", "노출 · 연계 위험 3건 (외부 노출 결합 2건)"],
+        ["human", "사전 점검 신호 3건 (조기 주의 · 취약점 미합산)"],
         ["neutral", "미스캔 이미지 2개 (데이터 없음 · 0 대체 금지)"],
       ],
       vrUnscannedSample: {
@@ -986,6 +1122,7 @@
             bindCsLangButtons();
           }
           renderCodeSecurity();
+          VR_BACKEND_SUMMARY = null;
           replaceArray(VR_ITEMS, []);
           selectedVrId = "";
           const vrUnEl = document.getElementById("vrUnscannedBox");
@@ -1277,6 +1414,7 @@
       replaceArray(INCIDENTS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.incidents)));
       replaceArray(HIL_ITEMS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.hilItems)));
       replaceArray(CS_ISSUES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.csIssues)));
+      VR_BACKEND_SUMMARY = null;
       replaceArray(VR_ITEMS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.vrItems)));
       replaceArray(BASELINES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.baselines)));
       replaceArray(DET_ROWS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.detRows)));

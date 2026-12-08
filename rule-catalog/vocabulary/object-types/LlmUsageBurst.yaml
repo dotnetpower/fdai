@@ -1,0 +1,30 @@
+schema_version: 1.0.0
+name: LlmUsageBurst
+version: 1.0.0
+key: burst_key
+description: Excessive LLM token or request burst detected via Azure Monitor Z-score (>= 3.0) over prompt/generated tokens or call rates.
+properties:
+  burst_key:
+    type: string
+    required: true
+    description: Deterministic LLM usage surge identifier.
+  account_id:
+    type: string
+    required: true
+    description: Target AI endpoint experiencing abnormal token or request velocity.
+  usage_z_score:
+    type: number
+    required: true
+    description: Rolling Z-score measuring consumption surge above baseline.
+  calibrated_confidence:
+    type: number
+    required: false
+    description: Second-order HOT calibrated confidence in [0.0, 1.0].
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: object-type:LlmUsageBurst@1.0.0
+  content_hash: sha256:ae42a193dd5574e1f226640df18cdf132c4315f955060a9374040013316cc996
+  license: MIT
+  retrieved_at: '2026-12-08T00:00:00Z'
+authority_class: projection_owned
+freshness_max_age_seconds: 300

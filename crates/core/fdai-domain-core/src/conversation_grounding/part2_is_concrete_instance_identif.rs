@@ -279,6 +279,20 @@ pub(super) fn extract_claimed_total_resources(text: &str) -> Option<i64> {
             }
         }
     }
+    // Also catch natural Korean quantifier-first phrasing ("총 12개의 리소스", "전체 12건의 리소스").
+    for prefix in ["총 ", "전체 "] {
+        let mut rest = lc.as_str();
+        while let Some(pos) = rest.find(prefix) {
+            let tail = &rest[pos + prefix.len()..];
+            if let Some(n) = parse_leading_int(tail) {
+                let window: String = tail.chars().take(20).collect();
+                if window.contains("리소스") && !window.contains("실패 리소스") {
+                    return Some(n);
+                }
+            }
+            rest = tail;
+        }
+    }
     None
 }
 

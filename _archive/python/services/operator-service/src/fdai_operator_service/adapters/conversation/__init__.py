@@ -1,1 +1,0 @@
-"""Operator conversation adapter namespace."""

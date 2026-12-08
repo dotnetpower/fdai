@@ -86,7 +86,7 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "gpu", path: "/operations/gpu", group: "operations", label: "GPU status", label_ko: "GPU 현황", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.3"] },
     PanelSpec { id: "incidents", path: "/operations/incidents", group: "operations", label: "Incident response", label_ko: "장애 대응", locked: false, workloads: &[], loops: &["anomaly-analyzer", "notification-dispatch"], addons: &[], features: &["F04.1", "F08.1"] },
     PanelSpec { id: "code-security", path: "/operations/code-security", group: "operations", label: "Security & vulnerabilities", label_ko: "보안 · 취약점", locked: false, workloads: &[], loops: &["code-security"], addons: &[], features: &["F14.1"] },
-    PanelSpec { id: "vulnerability-risk", path: "/operations/vulnerability-risk", group: "operations", label: "Vulnerability & risk forecast", label_ko: "취약점 · 위험 예측", locked: false, workloads: &[], loops: &["code-security"], addons: &[], features: &["F14.1"] },
+    PanelSpec { id: "vulnerability-risk", path: "/operations/vulnerability-risk", group: "operations", label: "Vulnerability & exposure risk", label_ko: "취약점 · 노출 위험", locked: false, workloads: &[], loops: &["code-security"], addons: &[], features: &["F14.1"] },
     PanelSpec { id: "configuration-baselines", path: "/operations/configuration-baselines", group: "operations", label: "Configuration baselines", label_ko: "설정 기준선", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1", "F02.3"] },
     PanelSpec { id: "hil-queue", path: "/operations/hil-queue", group: "operations", label: "Approval requests (HIL)", label_ko: "승인 요청", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &["enterprise-identity-governance", "governed-execution"], features: &["F06.1", "F07.1"] },
     PanelSpec { id: "alert-quality", path: "/operations/alert-quality", group: "operations", label: "Alert & detection quality", label_ko: "알림 · 탐지 품질", locked: false, workloads: &[], loops: &["anomaly-analyzer", "notification-dispatch"], addons: &[], features: &["F04.2", "F08.1"] },
@@ -137,10 +137,12 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "conversation-assurance", path: "/labs/conversation-assurance", group: "labs", label: "Conversation quality check", label_ko: "대화 품질 점검", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.3"] },
     PanelSpec { id: "context-selection-comparisons", path: "/labs/context-selection-comparisons", group: "labs", label: "Context comparison", label_ko: "참조 정보 비교", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.3"] },
     PanelSpec { id: "agent-gateway", path: "/labs/agent-gateway", group: "labs", label: "MCP & A2A agent gateway", label_ko: "MCP · A2A 에이전트 연동", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.3"] },
-    // 8. Settings (설정 — 9 panels)
+    PanelSpec { id: "threat-map", path: "/labs/threat-map", group: "labs", label: "Live threat detection", label_ko: "실시간 해킹 탐지", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F14.1"] },
+    // 8. Settings (설정 — 10 panels)
     PanelSpec { id: "settings-general", path: "/settings/general", group: "settings", label: "General", label_ko: "일반", locked: true, workloads: &[], loops: &[], addons: &[], features: &["F01.1"] },
     PanelSpec { id: "settings-environment", path: "/settings/environment", group: "settings", label: "Environment & collectors", label_ko: "실행 환경 · 수집기", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F01.1", "F15.1"] },
     PanelSpec { id: "settings-provision", path: "/settings/provision", group: "settings", label: "Deployment & onboarding", label_ko: "배포 · 초기 설정", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F01.1", "F15.1"] },
+    PanelSpec { id: "settings-scope", path: "/settings/scope", group: "settings", label: "Monitoring scope", label_ko: "관제 범위", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F01.1", "F15.1"] },
     PanelSpec { id: "settings-models", path: "/settings/models", group: "settings", label: "AI models", label_ko: "AI 모델", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F05.1"] },
     PanelSpec { id: "settings-runtime", path: "/settings/runtime", group: "settings", label: "Runtime policies", label_ko: "운영 정책", locked: false, workloads: &[], loops: &[], addons: &["enterprise-identity-governance", "policy-administration"], features: &["F01.2"] },
     PanelSpec { id: "settings-iam", path: "/settings/iam", group: "settings", label: "Users & permissions", label_ko: "사용자 · 권한", locked: false, workloads: &[], loops: &[], addons: &["enterprise-identity-governance"], features: &["F01.3"] },
@@ -406,7 +408,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
         "rca", "reports", "rules", "scheduler-runs",
         "scope", "settings-diagnostics", "settings-environment", "settings-general",
         "settings-iam", "settings-integrations", "settings-memory", "settings-models",
-        "settings-provision",
+        "settings-provision", "settings-scope",
         "skills", "trace", "trust-routing", "verticals", "workflow-apps", "workflow-builder",
     ];
     let all_panel_ids: Vec<&str> = PANELS.iter().map(|p| p.id).collect();
@@ -589,9 +591,10 @@ pub fn compose_stencil_response(
     }
 
     if auto_resolve {
-        if panels.contains("settings-environment") || panels.contains("settings-provision") {
+        if panels.contains("settings-environment") || panels.contains("settings-provision") || panels.contains("settings-scope") {
             panels.insert(String::from("settings-environment"));
             panels.insert(String::from("settings-provision"));
+            panels.insert(String::from("settings-scope"));
         }
         for pid in &panels {
             if let Some(spec) = PANELS.iter().find(|p| p.id == pid) {
@@ -980,7 +983,7 @@ mod tests {
         let st = ReleaseHubState::open_ephemeral();
         let catalog = stencil_catalog_payload(&st);
         let panels = catalog["panels"].as_array().expect("panels array");
-        assert_eq!(panels.len(), 66);
+        assert_eq!(panels.len(), 68);
         let presets = catalog["presets"].as_array().expect("presets array");
         let counts: Vec<(&str, usize)> = presets
             .iter()
@@ -1003,8 +1006,8 @@ mod tests {
             counts,
             vec![
                 ("lite-observe-alert", 16),
-                ("standard-sre", 44),
-                ("full-enterprise", 66),
+                ("standard-sre", 45),
+                ("full-enterprise", 68),
             ]
         );
     }

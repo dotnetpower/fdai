@@ -655,16 +655,56 @@
     .sl-empty-bar[hidden] { display: none; }
     .sl-live-boundary-bar {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
-      gap: 6px 12px;
-      padding: 8px 12px;
+      justify-content: space-between;
+      gap: 8px 14px;
+      padding: 6px 14px;
       border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius);
       background: var(--cs-card);
       box-shadow: var(--cs-card-lift);
       font-size: 12.5px;
       color: var(--cs-text);
+      min-width: 0;
+    }
+    .sl-live-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px 10px;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .sl-live-pulse-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sl-live-bar-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .sl-live-pulse-meta {
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    @media (max-width: 900px) {
+      .sl-live-boundary-bar {
+        flex-wrap: wrap;
+      }
+      .sl-live-bar-left {
+        flex-wrap: wrap;
+      }
+      .sl-live-pulse-text {
+        white-space: normal;
+      }
+      .sl-live-bar-right {
+        margin-left: auto;
+      }
     }
     .sl-live-boundary-bar[hidden] { display: none; }
     .sl-live-boundary-bar.is-pulse-beat #slLivePulseBadge {
@@ -1937,7 +1977,7 @@
       padding: 12px 14px;
       border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius-sm);
-      background: var(--cs-card);
+      background: var(--cs-card-subtle, var(--cs-shade));
       font-family: var(--cs-font-mono);
       font-size: 12px;
       line-height: 1.6;
@@ -1948,7 +1988,13 @@
       overflow: auto;
       overscroll-behavior: contain;
       flex: 1 1 auto;
-      color: var(--cs-text);
+      color: var(--hl-ink, var(--cs-text));
+    }
+    .ag-studio-code.cs-code-pre.has-lines,
+    .ag-card-preview-code.cs-code-pre.has-lines,
+    .ag-pg-output.cs-code-pre.has-lines {
+      padding: 10px 12px 10px 0;
+      color: var(--hl-ink, var(--cs-text));
     }
     .ag-mini-title {
       font-size: 13.5px;

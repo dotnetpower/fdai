@@ -156,10 +156,13 @@ pub(super) fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &Ch
     ));
 
     if !ev.newest_resource_updated_at.is_empty() || !ev.latest_snapshot_at.is_empty() {
+        let (age_lbl, fresh_st) = format_freshness_age_fields(&ev.newest_resource_updated_at, &ev.latest_snapshot_at);
         lines.push(format!(
-            "Observation Freshness: newest_resource_updated={} ({}), oldest_resource_updated={} ({}), active_snapshot={} (source={}), updated_last_24h={}, audits_last_24h={}, transitions_last_24h={}",
+            "Observation Freshness: newest_resource_updated={} ({}), age_minutes={}, freshness_status={}, oldest_resource_updated={} ({}), active_snapshot={} (source={}), updated_last_24h={}, audits_last_24h={}, transitions_last_24h={}",
             if ev.newest_resource_updated_at.is_empty() { "unknown" } else { ev.newest_resource_updated_at.as_str() },
             fmt_kst(&ev.newest_resource_updated_at),
+            age_lbl,
+            fresh_st,
             if ev.oldest_resource_updated_at.is_empty() { "unknown" } else { ev.oldest_resource_updated_at.as_str() },
             fmt_kst(&ev.oldest_resource_updated_at),
             if ev.latest_snapshot_at.is_empty() { "unknown" } else { ev.latest_snapshot_at.as_str() },

@@ -225,7 +225,7 @@ pub async fn query_multihop_ontology_graph(
             .join(", ");
         let resolve_sql = format!(
             "SELECT id FROM ontology_resource \
-             WHERE object_type = 'Resource' \
+             WHERE object_type IN ('Resource', 'EvidenceArtifact') \
                AND (id IN ({name_in}) OR COALESCE(properties->>'name', '') IN ({name_in})) \
              LIMIT 6"
         );
@@ -272,21 +272,24 @@ pub async fn query_multihop_ontology_graph(
                   FROM ontology_link l2 \
                   WHERE l2.from_id = g.cur_id \
                     AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+                  ORDER BY CASE l2.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, l2.to_id ASC \
                   LIMIT 8) \
                  UNION ALL \
                  (SELECT l2.from_id, l2.to_id, l2.link_type \
                   FROM ontology_link l2 \
                   WHERE l2.to_id = g.cur_id \
                     AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+                  ORDER BY CASE l2.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, l2.from_id ASC \
                   LIMIT 8) \
              ) l ON TRUE \
              WHERE g.hop_depth < {hops} \
                AND NOT (g.link_type = 'contains' AND g.direction = 'inbound') \
                AND NOT ((CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) = ANY(g.path_ids)) \
          ) \
-         SELECT DISTINCT root_id, from_id, to_id, link_type, direction, hop_depth, array_to_string(path_ids, ' -> ') \
+         SELECT DISTINCT root_id, from_id, to_id, link_type, direction, hop_depth, array_to_string(path_ids, ' -> '), \
+                CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END AS link_prio \
          FROM graph_walk \
-         ORDER BY hop_depth ASC, root_id ASC, from_id ASC \
+         ORDER BY hop_depth ASC, link_prio ASC, root_id ASC, from_id ASC \
          LIMIT 40"
     );
 
@@ -357,7 +360,7 @@ pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) ->
     let sql = format!(
         "SELECT id, COALESCE(properties->>'name', id) AS name, \
                 COALESCE(properties->>'type', object_type) AS resource_type, \
-                COALESCE(properties->>'resourceGroup', '') AS resource_group, \
+                COALESCE(properties->'properties'->>'resourceGroup', properties->'properties'->>'resource_group', properties->>'resourceGroup', '') AS resource_group, \
                 COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS recorded_at, \
                 COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS valid_at, \
                 CASE WHEN updated_at > created_at + INTERVAL '5 seconds' THEN 'updated' ELSE 'created' END AS change_kind, \
@@ -417,12 +420,48 @@ pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) ->
         }
     }
 
+    let del_sql = format!(
+        "SELECT count(*) FROM inventory_observation_journal \
+         WHERE event_kind IN ('deleted', 'tombstone') \
+           AND observed_at >= NOW() - INTERVAL '{hours} hours'"
+    );
+    let deleted_count = db
+        .query_single_readonly(&del_sql)
+        .await
+        .ok()
+        .and_then(|t| t.rows.first().and_then(|r| cell_i64(r, 0)))
+        .unwrap_or(0)
+        .max(0) as usize;
+
+    let edge_sql = format!(
+        "SELECT \
+           count(*) FILTER (WHERE valid_from >= NOW() - INTERVAL '{hours} hours'), \
+           count(*) FILTER (WHERE valid_to IS NOT NULL AND valid_to >= NOW() - INTERVAL '{hours} hours') \
+         FROM ontology_topology_bitemporal"
+    );
+    let (edges_added, edges_closed) = db
+        .query_single_readonly(&edge_sql)
+        .await
+        .ok()
+        .and_then(|t| {
+            t.rows.first().map(|r| {
+                (
+                    cell_i64(r, 0).unwrap_or(0).max(0) as usize,
+                    cell_i64(r, 1).unwrap_or(0).max(0) as usize,
+                )
+            })
+        })
+        .unwrap_or((0, 0));
+
     json!({
         "available": true,
         "window_hours": hours,
         "snapshot_at": snapshot_at,
         "changed_resource_count": changed_total,
         "newly_recorded_count": newly_recorded,
+        "deleted_resource_count": deleted_count,
+        "topology_edges_added": edges_added,
+        "topology_edges_closed": edges_closed,
         "multi_revision_total": multi_revision_total,
         "sampled_count": recent_changes.len(),
         "recent_changes": recent_changes,
@@ -1089,6 +1128,9 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     let conn_label = conn_pct
         .map(|p| format!("{p:.1}%"))
         .unwrap_or_else(|| "미측정".to_string());
+    let conn_label_en = conn_pct
+        .map(|p| format!("{p:.1}%"))
+        .unwrap_or_else(|| "not measured".to_string());
     let sources = vec![
         json!({
             "id": "ontology-inventory",
@@ -1099,6 +1141,9 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!(
+                "Local DB measured · {res_total} total entities ({resource_instances} Azure resources) · {links_total} links · connectivity {conn_label_en}"
+            ),
+            "detail_ko": format!(
                 "로컬 DB 실측 · 전체 엔티티 {res_total}건 (Azure 리소스 {resource_instances}건) · 관계 {links_total}건 · 연결률 {conn_label}"
             )
         }),
@@ -1111,7 +1156,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!("Local DB measured · {audits_total} audit entries · hash chain verified"),
-                "detail_ko": format!("로컬 DB 실측 · 감사 기록 {audits_total}건 · 해시 체인 검증됨")
+            "detail_ko": format!("로컬 DB 실측 · 감사 기록 {audits_total}건 · 해시 체인 검증됨")
         }),
         json!({
             "id": "hil-queue",
@@ -1122,6 +1167,10 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!(
+                "Local DB measured · {} incidents ({active_incidents} active) · {hil_pending} pending approvals",
+                incidents.len()
+            ),
+            "detail_ko": format!(
                 "로컬 DB 실측 · 인시던트 {}건 (진행 중 {active_incidents}건) · 승인 대기 {hil_pending}건",
                 incidents.len()
             )
@@ -1135,7 +1184,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!("Local DB measured · {rules_total} active rules · {policies_total} policies"),
-                "detail_ko": format!("로컬 DB 실측 · 활성 규칙 {rules_total}개 · 정책 {policies_total}개")
+            "detail_ko": format!("로컬 DB 실측 · 활성 규칙 {rules_total}개 · 정책 {policies_total}개")
         }),
         json!({
             "id": "knowledge-docs",
@@ -1146,7 +1195,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!("Local DB measured · {deliveries_total} deliveries · {llm_total} AI calls"),
-                "detail_ko": format!("로컬 DB 실측 · 대화 전달 {deliveries_total}건 · AI 호출 {llm_total}건")
+            "detail_ko": format!("로컬 DB 실측 · 대화 전달 {deliveries_total}건 · AI 호출 {llm_total}건")
         }),
         json!({
             "id": "focus-cost-export",
@@ -1157,6 +1206,11 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": if focus_cost_count > 0 { "ready" } else { "unavailable" },
             "healthy": focus_cost_count > 0,
             "detail": if focus_cost_count > 0 {
+                format!("Local DB measured · {focus_cost_count} cost export resources")
+            } else {
+                "No data (not collected; never substitute 0)".to_string()
+            },
+            "detail_ko": if focus_cost_count > 0 {
                 format!("로컬 DB 실측 · 비용 내보내기 리소스 {focus_cost_count}건")
             } else {
                 "데이터 없음 (미수집 · 0 대체 금지)".to_string()

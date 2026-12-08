@@ -21,8 +21,9 @@ pub use tokio;
 pub use fdai_contracts::http_compat::Router as CompatRouter;
 pub use fdai_domain_core::causal_ontology;
 pub use fdai_adapter_cloud::{
-    derive_prompt_cache_key, model_provisioning, model_routing_policy, prompt_cache_runtime_stats,
-    to_canonical_sorted_json, AzureOpenAiConfig, ChatHistoryMessage, KeylessAzureAdapter,
+    derive_prompt_cache_key, llm_governor, model_provisioning, model_routing_policy,
+    prompt_cache_runtime_stats, to_canonical_sorted_json, AzureOpenAiConfig, ChatHistoryMessage,
+    KeylessAzureAdapter,
 };
 pub use auth::{AuthError, AuthMode, EntraJwtConfig, LocalAzureCliProfile, OperatorAuthenticator, OperatorPrincipal, OperatorPrincipalKind, OperatorRole, VerifiedOperatorIdentity, APPROVAL_ROLES, CONTRIBUTOR_ROLES, READER_ROLES};
 pub use axum_server::{build_axum_router, build_axum_router_with_routes, build_axum_router_with_store, format_utc_rfc3339_now, serve_axum_http, serve_axum_http_with_routes, ServerRuntimeConfig};

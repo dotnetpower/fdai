@@ -140,6 +140,8 @@ async fn main() {
         });
     }
     fdai_core_control_plane::telemetry_series_collector::spawn_background_compaction_loop();
+    fdai_core_control_plane::llm_budget_lease::shared_llm_guardrail_state()
+        .spawn_background_watchdog_and_sync();
     let service_routes = fdai_core_control_plane::build_service_axum_routes_with_deliberation(
         observer_state,
         log_observer_state,

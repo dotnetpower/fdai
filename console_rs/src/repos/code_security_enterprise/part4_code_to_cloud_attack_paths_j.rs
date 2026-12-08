@@ -192,7 +192,27 @@ pub async fn evaluate_live_pipeline_readiness_json(db: &DbHandle) -> Value {
             "stage7_ab_verdict": live_pipe.stage7_ab_gate.verdict,
             "stage7_active_panel_id": live_pipe.stage7_ab_gate.active_panel_id,
             "stage7_brier_delta": live_pipe.stage7_ab_gate.brier_delta,
-            "stage7_recall_delta_pct": live_pipe.stage7_ab_gate.recall_delta_pct
+            "stage7_recall_delta_pct": live_pipe.stage7_ab_gate.recall_delta_pct,
+            "stage7_closed_loop_gate": {
+                "schema_version": live_pipe.stage7_closed_loop_gate.schema_version,
+                "decision": live_pipe.stage7_closed_loop_gate.decision.as_str(),
+                "net_delta": live_pipe.stage7_closed_loop_gate.net_delta,
+                "regression_rate_pct": live_pipe.stage7_closed_loop_gate.regression_rate_pct,
+                "reason": live_pipe.stage7_closed_loop_gate.reason,
+                "execution_authority": live_pipe.stage7_closed_loop_gate.execution_authority,
+                "self_reward": live_pipe.stage7_closed_loop_gate.self_reward
+            },
+            "ast_path_slice_v2_contract": {
+                "schema_version": "fdai.code_analyzer.path_slice.v2",
+                "engines_wired": [
+                    "tree_sitter_active_guards",
+                    "interval_octagon_abstract_interp",
+                    "ifds_alias_typestate",
+                    "causal_chokepoints",
+                    "entrypoint_input_profile"
+                ],
+                "fail_closed_on_truncation": true
+            }
         },
         "rolling_brier_ema": report.calibration.rolling_brier_ema,
         "topology_stale": report.calibration.topology_stale,

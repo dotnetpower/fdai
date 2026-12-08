@@ -163,6 +163,7 @@
                 maxlength: key === "scope" ? "120" : "160",
                 "aria-label": `${label} 필터`,
                 placeholder: key === "scope" ? "구독·리소스 범위..." : "키워드 검색...",
+                ...(key === "scope" ? { "data-resource-autocomplete": "1" } : {}),
               },
             });
           }
@@ -1430,7 +1431,7 @@
       if (pid === "vulnerability-risk" && selectedVrId) {
         const it = VR_ITEMS.find((x) => x.id === selectedVrId);
         if (it) return {
-          prompt: explicitPrompt || `[취약점·위험 예측 · ${it.id}] ${it.humanTitle || it.title} (${it.tierLabel})의 공격 경로와 완화 조치를 분석해 줘.`,
+          prompt: explicitPrompt || `[취약점·노출 위험 · ${it.id}] ${it.humanTitle || it.title} (${it.tierLabel})의 영향 경로와 완화 조치를 분석해 줘.`,
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.title },
         };
       }

@@ -190,7 +190,7 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
     let find_sql = "SELECT key, value::text, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                    ORDER BY updated_at DESC LIMIT 40";
+                    ORDER BY updated_at DESC LIMIT 200";
     let bl_sql = "SELECT value::text, \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key = 'baseline-evaluation:latest:coverage' LIMIT 1";
@@ -519,6 +519,14 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
         }
     }
 
+    let vr_posture = vulnerability_risk::build_vulnerability_risk_posture(
+        db,
+        &code_issues,
+        &analyzer_findings,
+        &baseline_summary,
+    )
+    .await;
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -536,142 +544,8 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
         "enterprise": enterprise,
         "analyzer_findings_count": analyzer_findings.len(),
         "analyzer_findings": analyzer_findings,
-        "baseline_coverage": baseline_summary
-    })
-}
-
-pub async fn fetch_baselines(db: &DbHandle) -> Value {
-    let latest_sql = "SELECT value::text, \
-                      to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                      FROM state_kv WHERE key = 'baseline-evaluation:latest:coverage' LIMIT 1";
-    let outcomes_sql = "SELECT key, value::text, \
-                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                        FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' \
-                        ORDER BY updated_at DESC LIMIT 60";
-    let drift_sql = "SELECT key, value::text, \
-                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                     FROM state_kv WHERE key LIKE 'hil_park:%' \
-                     AND value->>'category' = 'config_drift' \
-                     ORDER BY updated_at DESC LIMIT 60";
-    let snap_sql = "SELECT COALESCE((SELECT id FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 'ontology-live'), \
-                    'active', 'ontology_resource', \
-                    COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), 0)), \
-                    COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), 0)), \
-                    COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), ''))";
-    let (Ok(latest), Ok(outcomes), drift_res, snap_res) = tokio::join!(
-        db.query_single_readonly(latest_sql),
-        db.query_single_readonly(outcomes_sql),
-        db.query_single_readonly(drift_sql),
-        db.query_single_readonly(snap_sql),
-    ) else {
-        return db.not_measured("operations", "/api/v4/operations/baselines", "postgres_unreachable");
-    };
-
-    let mut coverage = latest
-        .rows
-        .first()
-        .map(|r| parse_json_cell(r, 0))
-        .unwrap_or(Value::Null);
-    let mut updated_at = latest
-        .rows
-        .first()
-        .map(|r| cell_str(r, 1))
-        .unwrap_or_default();
-
-    let mut items: Vec<Value> = outcomes
-        .rows
-        .iter()
-        .map(|r| {
-            let v = parse_json_cell(r, 1);
-            json!({
-                "key": cell_str(r, 0),
-                "outcome": str_field(&v, &["outcome"]),
-                "rule_ref": str_field(&v, &["rule_ref"]),
-                "reason_code": str_field(&v, &["reason_code"]),
-                "resource_ref": str_field(&v, &["resource_ref"]),
-                "generation_id": str_field(&v, &["generation_id"]),
-                "evaluated_at": str_field(&v, &["evaluated_at"]),
-                "updated_at": cell_str(r, 2)
-            })
-        })
-        .collect();
-
-    let active_snapshot = snap_res.ok().and_then(|res| {
-        res.rows.first().map(|r| {
-            json!({
-                "snapshot_id": cell_str(r, 0),
-                "status": cell_str(r, 1),
-                "source": cell_str(r, 2),
-                "resource_count": cell_i64(r, 3).unwrap_or(0),
-                "link_count": cell_i64(r, 4).unwrap_or(0),
-                "completed_at": cell_str(r, 5)
-            })
-        })
-    });
-
-    // When historical baseline-evaluation records were pruned by the 7-day retention window,
-    // surface active 7-day config_drift findings from hil_park:* + active inventory snapshot.
-    if items.is_empty() {
-        if let Ok(drift_rows) = drift_res {
-            let gen_id = active_snapshot
-                .as_ref()
-                .and_then(|s| s.get("snapshot_id"))
-                .and_then(Value::as_str)
-                .unwrap_or("snapshot-7d-active")
-                .to_string();
-            for r in &drift_rows.rows {
-                let v = parse_json_cell(r, 1);
-                let ts = cell_str(r, 2);
-                if updated_at.is_empty() {
-                    updated_at = ts.clone();
-                }
-                items.push(json!({
-                    "key": cell_str(r, 0),
-                    "outcome": "violated",
-                    "rule_ref": format!("rule:{}", str_field(&v, &["rule_id"])),
-                    "reason_code": str_field(&v, &["category"]),
-                    "resource_ref": str_field(&v, &["action", "target_resource_ref"]),
-                    "generation_id": gen_id,
-                    "evaluated_at": str_field(&v, &["parked_at"]),
-                    "severity": str_field(&v, &["severity"]),
-                    "action_type": str_field(&v, &["action_type"]),
-                    "updated_at": ts
-                }));
-            }
-        }
-        if coverage.is_null() {
-            let res_total = active_snapshot
-                .as_ref()
-                .and_then(|s| s.get("resource_count"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let violated = i64::try_from(items.len()).unwrap_or(0);
-            let compliant = (res_total - violated).max(0);
-            coverage = json!({
-                "window_days": 7,
-                "source_basis": "7d_config_drift_and_active_snapshot",
-                "compliant_count": compliant,
-                "violated_count": violated,
-                "abstained_count": 0,
-                "complete": true,
-                "generation_id": active_snapshot
-                    .as_ref()
-                    .and_then(|s| s.get("snapshot_id"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("7d-active")
-            });
-        }
-    }
-
-    json!({
-        "measurement_status": "measured",
-        "source": "postgres-direct",
-        "window_days": 7,
-        "coverage": coverage,
-        "coverage_updated_at": updated_at,
-        "active_snapshot": active_snapshot,
-        "count": items.len(),
-        "items": items
+        "baseline_coverage": baseline_summary,
+        "vulnerability_risk": vr_posture
     })
 }
 
@@ -683,7 +557,7 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
     let find_sql = "SELECT key, value::text, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                    ORDER BY updated_at DESC LIMIT 20";
+                    ORDER BY updated_at DESC LIMIT 200";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let (Ok(aq), Ok(find), scope_res) = tokio::join!(
         db.query_single_readonly(aq_sql),
@@ -926,7 +800,8 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM kubernetes_lifecycle_cursor ORDER BY updated_at DESC LIMIT 20";
     let camp_sql = "SELECT key, value::text, \
-                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                    GREATEST(0, EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint) \
                     FROM state_kv WHERE key LIKE 'observation-campaign:source:%' ORDER BY key LIMIT 20";
     let (cov_res, kube_res, camp_res, pg_guard) = tokio::join!(
         db.query_single_readonly(cov_sql),
@@ -978,12 +853,22 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
         .iter()
         .map(|r| {
             let v = parse_json_cell(r, 1);
+            let age_seconds = cell_i64(r, 3).unwrap_or(0).max(0);
+            let freshness_state = if age_seconds >= 86_400 {
+                "expired"
+            } else if age_seconds >= 21_600 {
+                "stale"
+            } else {
+                "fresh"
+            };
             json!({
                 "source_id": str_field(&v, &["source_id"]),
                 "domain": str_field(&v, &["domain"]),
                 "status": str_field(&v, &["status"]),
                 "coverage": str_field(&v, &["coverage"]),
                 "freshness": str_field(&v, &["freshness"]),
+                "freshness_state": freshness_state,
+                "age_seconds": age_seconds,
                 "owner_agent": str_field(&v, &["owner_agent"]),
                 "duration_ms": num_field(&v, &["duration_ms"]),
                 "reason_codes": v.get("reason_codes").cloned().unwrap_or_else(|| json!([])),
@@ -1264,67 +1149,6 @@ pub async fn fetch_scheduler_runs(db: &DbHandle) -> Value {
             "started_at": cell_str(r, 6),
             "finished_at": cell_str(r, 7)
         })).collect::<Vec<_>>()
-    })
-}
-
-pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
-    let proj_sql = "SELECT task_id, task_kind, status, COALESCE(request_summary, ''), \
-                    COALESCE(accountable_agent, ''), COALESCE(result_summary, ''), \
-                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM operator_background_task_projection ORDER BY updated_at DESC LIMIT 50";
-    let prog_sql = "SELECT run_id, MAX(sequence)::bigint AS max_seq, \
-                    (ARRAY_AGG(stage ORDER BY event_id DESC))[1] AS latest_stage, \
-                    (ARRAY_AGG(state ORDER BY event_id DESC))[1] AS latest_state, \
-                    to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM inventory_progress_event \
-                    GROUP BY run_id ORDER BY MAX(event_id) DESC LIMIT 20";
-    let (Ok(proj), Ok(prog)) = tokio::join!(
-        db.query_single_readonly(proj_sql),
-        db.query_single_readonly(prog_sql),
-    ) else {
-        return db.not_measured(
-            "operations",
-            "/api/v4/operations/background-tasks",
-            "postgres_unreachable",
-        );
-    };
-
-    let operator_tasks: Vec<Value> = proj
-        .rows
-        .iter()
-        .map(|r| {
-            json!({
-                "task_id": cell_str(r, 0),
-                "task_kind": cell_str(r, 1),
-                "status": cell_str(r, 2),
-                "request_summary": cell_str(r, 3),
-                "accountable_agent": cell_str(r, 4),
-                "result_summary": cell_str(r, 5),
-                "updated_at": cell_str(r, 6)
-            })
-        })
-        .collect();
-
-    let inventory_progress_runs: Vec<Value> = prog
-        .rows
-        .iter()
-        .map(|r| {
-            json!({
-                "run_id": cell_str(r, 0),
-                "steps": cell_i64(r, 1).unwrap_or(0),
-                "stage": cell_str(r, 2),
-                "state": cell_str(r, 3),
-                "recorded_at": cell_str(r, 4)
-            })
-        })
-        .collect();
-
-    json!({
-        "measurement_status": "measured",
-        "source": "postgres-direct",
-        "count": operator_tasks.len() + inventory_progress_runs.len(),
-        "operator_tasks": operator_tasks,
-        "inventory_progress_runs": inventory_progress_runs
     })
 }
 

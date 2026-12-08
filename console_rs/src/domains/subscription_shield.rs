@@ -195,9 +195,26 @@ async fn handle_hot_causal_detail(
     proxy_operator_shield(&state, &headers, &path, "report").await
 }
 
+async fn handle_threat_intel_dynamic_rules(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    proxy_operator_shield(
+        &state,
+        &headers,
+        "/api/v1/operator/security/subscription-shield/threat-intel/dynamic-rules",
+        "rules",
+    )
+    .await
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v4/subscription-shield/catalog", get(handle_catalog))
+        .route(
+            "/api/v4/subscription-shield/threat-intel/dynamic-rules",
+            get(handle_threat_intel_dynamic_rules),
+        )
         .route("/api/v4/subscription-shield/overview", get(handle_overview))
         .route(
             "/api/v4/subscription-shield/choke-points",
@@ -236,7 +253,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn catalog_endpoint_serves_14_signatures_and_enforces_ui_invariants() -> Result<(), String> {
+    async fn catalog_endpoint_serves_15_signatures_and_enforces_ui_invariants() -> Result<(), String> {
         let app = test_app();
         let req = Request::builder()
             .uri("/api/v4/subscription-shield/catalog")
@@ -252,7 +269,7 @@ mod tests {
             .pointer("/catalog/signatures")
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
-        assert_eq!(sig_count, 14);
+        assert_eq!(sig_count, 15);
         assert_eq!(
             body.pointer("/ui_contract/colored_left_accent_border"),
             Some(&Value::Bool(false))
@@ -288,12 +305,101 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn offline_threat_intel_dynamic_rules_returns_honest_not_measured() -> Result<(), String> {
+        let app = test_app();
+        let req = Request::builder()
+            .uri("/api/v4/subscription-shield/threat-intel/dynamic-rules")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(resp) = app.oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .map_err(|e| e.to_string())?;
+        let body: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        assert_eq!(
+            body.get("measurement_status").and_then(Value::as_str),
+            Some("not-measured")
+        );
+        assert_eq!(
+            body.pointer("/ui_contract/adds_top_level_rail_menu"),
+            Some(&Value::Bool(false))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn online_3tier_threat_intel_dynamic_rules_proxies_measured_operator_payload(
+    ) -> Result<(), String> {
+        let mock_operator = Router::new().route(
+            "/api/v1/operator/security/subscription-shield/threat-intel/dynamic-rules",
+            get(|| async {
+                Json(json!({
+                    "measurement_status": "measured",
+                    "count": 1,
+                    "rules": [{
+                        "pattern_id": "ti-cve-2026-77101",
+                        "status": "active",
+                        "severity": "high"
+                    }],
+                    "active_hot_cves": { "CVE-2026-77101": 1_900_000_000_000_i64 }
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_operator).await;
+        });
+
+        let state = AppState::from_repo_root(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .map_or_else(|| PathBuf::from("."), PathBuf::from),
+            format!("http://{addr}"),
+        );
+        let app = router().with_state(state);
+        let req = Request::builder()
+            .uri("/api/v4/subscription-shield/threat-intel/dynamic-rules")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(resp) = app.oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .map_err(|e| e.to_string())?;
+        let body: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        assert_eq!(
+            body.get("source").and_then(Value::as_str),
+            Some("operator-service")
+        );
+        assert_eq!(
+            body.pointer("/data/measurement_status").and_then(Value::as_str),
+            Some("measured")
+        );
+        assert_eq!(
+            body.pointer("/data/rules/0/pattern_id").and_then(Value::as_str),
+            Some("ti-cve-2026-77101")
+        );
+        assert_eq!(
+            body.pointer("/ui_contract/colored_left_accent_border"),
+            Some(&Value::Bool(false))
+        );
+        Ok(())
+    }
+
     #[test]
     fn inline_widget_asset_forbids_colored_left_or_top_accent_borders() {
         let js = crate::assets::SUBSCRIPTION_SHIELD_INLINE_JS;
         assert!(js.contains("fdai-choke-point-card"));
         assert!(js.contains("/api/v4/subscription-shield/choke-points"));
+        assert!(js.contains("/api/v4/subscription-shield/threat-intel/dynamic-rules"));
+        assert!(js.contains("data-threat-intel-dynamic"));
         assert!(!js.contains("border-left"));
         assert!(!js.contains("border-top-color"));
+        assert!(!js.contains("철통방어"));
     }
 }

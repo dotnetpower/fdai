@@ -41,14 +41,26 @@ pub const SUBSCRIPTION_DEFENSE_KQL: &str = concat!(
     "'microsoft.containerservice/managedclusters',",
     "'microsoft.containerregistry/registries',",
     "'microsoft.cognitiveservices/accounts',",
+    "'microsoft.cognitiveservices/accounts/deployments',",
     "'microsoft.compute/virtualmachines',",
     "'microsoft.app/containerapps',",
     "'microsoft.web/sites',",
     "'microsoft.network/networksecuritygroups',",
     "'microsoft.operationalinsights/workspaces',",
-    "'microsoft.managedidentity/userassignedidentities'",
+    "'microsoft.managedidentity/userassignedidentities',",
+    "'microsoft.compute/virtualmachinescalesets',",
+    "'microsoft.logic/workflows',",
+    "'microsoft.automation/automationaccounts',",
+    "'microsoft.network/natgateways',",
+    "'microsoft.network/virtualnetworks',",
+    "'microsoft.saas/resources',",
+    "'microsoft.authorization/policyexemptions',",
+    "'microsoft.authorization/roledefinitions',",
+    "'microsoft.machinelearningservices/workspaces',",
+    "'microsoft.batch/batchaccounts/pools',",
+    "'microsoft.app/managedenvironments'",
     ") ",
-    "| project id, type, name, resourceGroup, properties, identity, tags ",
+    "| project id, type, name, location, sku, plan, resourceGroup, properties, identity, tags ",
     "| limit 1000"
 );
 
@@ -63,8 +75,17 @@ pub struct ParsedResourceGraph {
 
 mod telemetry_parsers;
 mod arm_probes;
+mod arg_uami_pool;
+mod open_world_delta;
+mod open_world_tier2_fanout;
+mod ransomware_delta_signals;
+mod agentic_multi_surface;
 #[cfg(test)]
 mod tests;
 
 pub use telemetry_parsers::*;
 pub use arm_probes::*;
+pub use arg_uami_pool::*;
+pub use open_world_delta::*;
+pub use ransomware_delta_signals::*;
+pub use agentic_multi_surface::*;

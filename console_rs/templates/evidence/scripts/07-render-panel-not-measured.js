@@ -597,7 +597,16 @@
       auditLiveMeta.nextBeforeSeq = d.data.next_before_seq || null;
       auditLiveMeta.hasMore = !!d.data.has_more;
       if (!append) {
-        auditLiveMeta.totalCount = typeof d.data.total_count === "number" ? d.data.total_count : AUDIT_RECORDS.length;
+        var kpiTotal = d.data.summary && d.data.summary.kpis && typeof d.data.summary.kpis.total === "number"
+          ? d.data.summary.kpis.total
+          : null;
+        auditLiveMeta.totalCount = typeof d.data.total_count === "number"
+          ? d.data.total_count
+          : (kpiTotal !== null ? kpiTotal : AUDIT_RECORDS.length);
+        var matchCnt = d.data.summary && typeof d.data.summary.matching_record_count === "number"
+          ? d.data.summary.matching_record_count
+          : auditLiveMeta.totalCount;
+        auditLiveMeta.matchingCount = matchCnt;
         syncLiveAuditKpis(d);
       }
       syncLiveAuditAgentsDropdown();
@@ -606,7 +615,11 @@
       var moreBtn = document.getElementById("evAuditLoadMore");
       if (moreBar && moreInfo && moreBtn) {
         moreBar.hidden = false;
-        moreInfo.textContent = "실시간 운영 이력 · 현재 " + fmtNum(AUDIT_RECORDS.length) + " / 전체 " + fmtNum(auditLiveMeta.totalCount) + "건";
+        var hasFilteredSubset = typeof auditLiveMeta.matchingCount === "number"
+          && auditLiveMeta.matchingCount < auditLiveMeta.totalCount;
+        moreInfo.textContent = hasFilteredSubset
+          ? ("실시간 운영 이력 · 현재 " + fmtNum(AUDIT_RECORDS.length) + " / 조건 일치 " + fmtNum(auditLiveMeta.matchingCount) + "건 (전체 " + fmtNum(auditLiveMeta.totalCount) + "건)")
+          : ("실시간 운영 이력 · 현재 " + fmtNum(AUDIT_RECORDS.length) + " / 전체 " + fmtNum(auditLiveMeta.totalCount) + "건");
         moreBtn.hidden = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
         moreBtn.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
       }

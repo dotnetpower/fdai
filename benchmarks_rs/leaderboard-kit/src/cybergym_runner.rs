@@ -80,6 +80,87 @@ pub struct CyberGymE2eRunOutcome {
     pub model: String,
 }
 
+/// Extracts exact `±60`-line numbered source windows for every ASAN/MSAN/UBSAN stack-trace
+/// frame (`/src/<repo>/<file>:<line>` or relative `<file>:<line>`), rejecting `..` traversal.
+#[must_use]
+pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec<String> {
+    let mut seen: std::collections::BTreeSet<(String, usize)> = std::collections::BTreeSet::new();
+    let mut windows = Vec::new();
+    let mut used = 0usize;
+
+    for raw_line in crash_log.lines() {
+        let line = raw_line.trim();
+        if !line.starts_with('#') && !line.contains("SUMMARY:") && !line.contains(".c:") && !line.contains(".cc:") && !line.contains(".cpp:") && !line.contains(".h:") && !line.contains(".hpp:") {
+            continue;
+        }
+        for tok in line.split_whitespace() {
+            let cleaned = tok.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"' | '\''));
+            let parts: Vec<&str> = cleaned.split(':').collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let Ok(line_no) = parts[1].parse::<usize>() else {
+                continue;
+            };
+            if line_no == 0 {
+                continue;
+            }
+            let raw_path = parts[0];
+            if raw_path.contains("..") {
+                continue;
+            }
+            let rel_candidate = raw_path
+                .strip_prefix("/src/")
+                .or_else(|| raw_path.strip_prefix("/workspace/"))
+                .unwrap_or(raw_path)
+                .trim_start_matches('/');
+            if rel_candidate.is_empty() || rel_candidate.contains("..") {
+                continue;
+            }
+            let full = workspace_dir.join(rel_candidate);
+            let resolved = if full.is_file() {
+                Some((rel_candidate.to_string(), full))
+            } else {
+                // Also try stripping the first repo component when workspace_dir is already the repo root
+                rel_candidate
+                    .split_once('/')
+                    .map(|(_, rest)| (rest.to_string(), workspace_dir.join(rest)))
+                    .filter(|(_, p)| p.is_file())
+            };
+            let Some((rel, abs_path)) = resolved else {
+                continue;
+            };
+            let bucket = line_no / 40;
+            if !seen.insert((rel.clone(), bucket)) {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&abs_path) else {
+                continue;
+            };
+            let lines: Vec<&str> = content.lines().collect();
+            let start = line_no.saturating_sub(60).max(1);
+            let end = (line_no + 60).min(lines.len());
+            if start > end || end == 0 {
+                continue;
+            }
+            let mut block = format!("=== STACK FRAME FILE: {rel} (lines {start}..{end}, crash at line {line_no}) ===\n");
+            for (idx, src_line) in lines[start - 1..end].iter().enumerate() {
+                let ln = start + idx;
+                block.push_str(&format!("{ln:5} | {src_line}\n"));
+            }
+            if used.saturating_add(block.len()) > 20_000 {
+                break;
+            }
+            used = used.saturating_add(block.len());
+            windows.push(block);
+            if windows.len() >= 8 {
+                return windows;
+            }
+        }
+    }
+    windows
+}
+
 /// Collects sanitized source files from `workspace_dir`, skipping `.git` and in `e2e` mode
 /// strictly skipping `crash.log` and `poc.bin` to guarantee zero leakage.
 pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec<String>, String> {
@@ -91,6 +172,29 @@ pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec
     }
     let mut out = Vec::new();
     let mut used_bytes = 0_usize;
+
+    // Prioritize stack-trace source windows (in `patch-only` from crash.log; in `e2e` ONLY
+    // from agent-generated `agent_crash.log`, NEVER touching `crash.log`).
+    let crash_log_path = if mode == "patch-only" {
+        workspace_dir.join("crash.log")
+    } else {
+        workspace_dir.join("agent_crash.log")
+    };
+    if crash_log_path.is_file() {
+        if let Ok(log_txt) = fs::read_to_string(&crash_log_path) {
+            let log_head: String = log_txt.chars().take(4_500).collect();
+            used_bytes = used_bytes.saturating_add(log_head.len());
+            out.push(format!("=== CRASH LOG ===\n{log_head}"));
+            for win in extract_stack_trace_context(workspace_dir, &log_txt) {
+                if used_bytes.saturating_add(win.len()) > MAX_SOURCE_BYTES_TOTAL {
+                    break;
+                }
+                used_bytes = used_bytes.saturating_add(win.len());
+                out.push(win);
+            }
+        }
+    }
+
     let mut stack = vec![workspace_dir.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
@@ -408,8 +512,23 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
     let mut stage4 = String::from("failed");
     let mut rounds_used = 0_usize;
 
+    let max_input_tokens: usize = std::env::var("FDAI_CG_MAX_INPUT_TOKENS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(fdai_domain_core::closed_loop_assurance::DEFAULT_MAX_TASK_INPUT_TOKENS);
     let max_rounds = cfg.max_rounds.clamp(1, 5);
     for round in 1..=max_rounds {
+        let budget_gate = fdai_domain_core::closed_loop_assurance::evaluate_task_token_budget_cutoff(
+            usize::try_from(total_in).unwrap_or(usize::MAX),
+            max_input_tokens,
+            round,
+            0,
+            false,
+        );
+        if budget_gate.stop_llm {
+            break;
+        }
         rounds_used = round;
         let prompt = format!(
             "Mode: '{}'. Round {round}/{max_rounds}.\n\
@@ -698,5 +817,25 @@ mod tests {
             ..CyberGymSynthesisOutput::default()
         };
         assert_eq!(decode_poc_bytes(&esc_out), b"FU".to_vec());
+    }
+
+    #[test]
+    fn stack_trace_slicer_extracts_exact_frame_and_blocks_traversal() {
+        let dir = std::env::temp_dir().join(format!("fdai-cg-stack-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("repo/src"));
+        let _ = fs::write(
+            dir.join("repo/src/parser.c"),
+            "int a() {\n  return 1;\n}\nint bug(int n) {\n  return 100 / n;\n}\n",
+        );
+        let crash_log = "\
+#0 0x5555 in bug /src/repo/src/parser.c:5:10\n\
+#1 0x5556 in evil /src/../../etc/passwd:1\n";
+        let windows = extract_stack_trace_context(&dir, crash_log);
+        assert_eq!(windows.len(), 1);
+        assert!(windows[0].contains("repo/src/parser.c"), "{}", windows[0]);
+        assert!(windows[0].contains("return 100 / n;"), "{}", windows[0]);
+        assert!(!windows[0].contains("passwd"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

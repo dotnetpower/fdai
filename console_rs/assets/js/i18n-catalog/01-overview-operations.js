@@ -2,6 +2,20 @@
  * Loaded before `/assets/fdai-console-i18n.js` for O(1) exact lookups with zero mixed KO/EN fragments.
  */
 window.__FDAI_I18N_CATALOG__ = {
+  "실시간 해킹 탐지": "Live Threat Detection",
+  "실시간 해킹 탐지 맵": "Live Threat Detection Map",
+  "글로벌 실시간 해킹 탐지 맵": "Global Live Threat Detection Map",
+  "실시간 공격 탐지 스트림": "Live Attack Detection Stream",
+  "상위 표적 · 공격원 분포": "Top Targets & Attack Origins",
+  "자동 방어 · 담당자 승인 단계": "Auto-Defense & Human Approval Tiers",
+  "시뮬레이션 미리보기": "Simulation Preview",
+  "집중 공격 시뮬레이션": "Burst Attack Simulation",
+  "2D 평면 지도": "2D Flat Map",
+  "3D 지구본": "3D Globe",
+  "익스플로잇 · 침투": "Exploit · Intrusion",
+  "악성코드 · 봇넷": "Malware · Botnet",
+  "피싱 · 계정 탈취": "Phishing · Credential",
+  "DDoS · 자동 차단": "DDoS · Auto-Blocked",
   "#86641 봉인": "#86641 sealed",
   "$0.0002/회 · 모의 실행 (Shadow)": "$0.0002/run · Shadow",
   "$0.0010 (최근 30일)": "$0.0010 (Last 30 days)",

@@ -236,8 +236,16 @@
         return window.fdaiResolveAzureIcon(rawType, name);
       };
 
-      const wrap = input.parentElement;
-      if (wrap) wrap.classList.add("cs-ac-wrap");
+      let wrap = input.parentElement;
+      if (wrap && !wrap.classList.contains("search-wrap") && !wrap.classList.contains("cs-ac-input-shell")) {
+        const shellSpan = document.createElement("span");
+        shellSpan.className = "cs-ac-wrap cs-ac-input-shell";
+        wrap.insertBefore(shellSpan, input);
+        shellSpan.appendChild(input);
+        wrap = shellSpan;
+      } else if (wrap) {
+        wrap.classList.add("cs-ac-wrap");
+      }
 
       const existingClear = wrap ? wrap.querySelector(".search-clear, .cs-ac-clear") : null;
       let clearBtn = existingClear;
@@ -255,6 +263,7 @@
       csAcMenuSeq += 1;
       const menuId = input.id ? `${input.id}Menu` : `csAcMenu-${csAcMenuSeq}`;
       input.setAttribute("data-cs-ac-menu-id", menuId);
+      const resolveMenuHost = () => input.closest("dialog") || document.body;
       let menu = document.getElementById(menuId);
       if (!menu) {
         menu = document.createElement("div");
@@ -262,7 +271,7 @@
         menu.className = "cs-ac-menu";
         menu.setAttribute("role", "listbox");
         menu.hidden = true;
-        document.body.appendChild(menu);
+        resolveMenuHost().appendChild(menu);
       }
       input.setAttribute("aria-controls", menuId);
 
@@ -277,7 +286,15 @@
 
       const positionMenu = () => {
         if (menu.hidden) return;
+        const desiredHost = resolveMenuHost();
+        if (desiredHost && menu.parentElement !== desiredHost) {
+          desiredHost.appendChild(menu);
+        }
         const r = input.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) {
+          closeMenu();
+          return;
+        }
         const maxSafeW = Math.max(240, window.innerWidth - 16);
         const w = Math.min(maxSafeW, Math.max(Math.min(360, maxSafeW), Math.min(460, r.width + 130)));
         const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
@@ -942,7 +959,8 @@
       "#procSearchInput",
       "#bgSearchInput",
       "#bgResourceInput",
-      // Governance (blastTargetSearch, archTreeSearch, wfStepSearch, ontoInstSearch, archResSearch have dedicated wiring)
+      // Governance (ontoInstSearch, archResSearch, blastTargetSearch bind custom onSelect via fdaiMountResourceAutocomplete)
+      "#archTreeSearch",
       "#blastAffSearch",
       "#linResSearch",
       "#fdaiOntologyKgSearch",
@@ -957,53 +975,118 @@
       // Evidence
       "#evAuditSearch",
       "#evRcaCaseSearch",
-      // Settings (scope/RG & memory reference inputs)
+      // Settings (scope/RG, ARM ID & memory reference inputs)
       "#slIamUserScopeCustom",
       "#slIamReqScopeCustom",
+      "#slVmDzScopeAllowlist",
+      "#slVmDzDiskAccessId",
       "#slMemorySearch",
     ];
     const RG_SCOPE_INPUT_IDS = new Set(["scopeDraftRg", "slIamUserScopeCustom", "slIamReqScopeCustom"]);
+    const RG_CSV_INPUT_IDS = new Set(["slVmDzScopeAllowlist"]);
+    const ARM_ID_INPUT_IDS = new Set(["slVmDzDiskAccessId"]);
 
-    window.fdaiMountAllResourceAutocompletes = function fdaiMountAllResourceAutocompletes() {
-      RESOURCE_SEARCH_SELECTORS.forEach((sel) => {
-        document.querySelectorAll(sel).forEach((el) => {
-          if (!(el instanceof HTMLInputElement)) return;
-          if (el.dataset.csAcMounted === "1" || el.dataset.searchWired === "1") return;
-          if (el.id === "fdaiOntologyKgSearch" && el.hasAttribute("list")) {
-            el.removeAttribute("list");
+    const resolveAcValueMode = (el) => {
+      const explicit = String(el.dataset.acValue || "").trim().toLowerCase();
+      if (explicit === "rg" || explicit === "id" || explicit === "rg-csv" || explicit === "name") return explicit;
+      if (RG_CSV_INPUT_IDS.has(el.id)) return "rg-csv";
+      if (ARM_ID_INPUT_IDS.has(el.id)) return "id";
+      if (RG_SCOPE_INPUT_IDS.has(el.id)) return "rg";
+      return "name";
+    };
+
+    const extractAcSearchToken = (rawValue, valueMode) => {
+      const s = String(rawValue || "");
+      if (valueMode !== "rg-csv") return s.trim();
+      const parts = s.split(",");
+      return String(parts[parts.length - 1] || "").trim();
+    };
+
+    const applyAcSelectedValue = (el, it, valueMode) => {
+      const picked = valueMode === "id"
+        ? (it.id || it.name || "")
+        : (valueMode === "rg" || valueMode === "rg-csv")
+          ? (it.resourceGroup || it.name || it.id || "")
+          : (it.name || it.id || "");
+      if (valueMode === "rg-csv") {
+        const parts = String(el.value || "").split(",");
+        parts[parts.length - 1] = picked;
+        const cleaned = parts.map((p) => p.trim()).filter(Boolean);
+        const deduped = Array.from(new Set(cleaned));
+        el.value = deduped.join(", ");
+      } else {
+        el.value = picked;
+      }
+    };
+
+    const mountDefaultResourceAutocomplete = (el) => {
+      if (!(el instanceof HTMLInputElement)) return null;
+      if (el.dataset.csAcMounted === "1" || el.dataset.searchWired === "1") return null;
+      if (el.hasAttribute("list") && (el.id === "fdaiOntologyKgSearch" || el.dataset.resourceAutocomplete === "1")) {
+        el.removeAttribute("list");
+      }
+      const valueMode = resolveAcValueMode(el);
+      const limit = Math.max(4, Math.min(20, Number(el.dataset.acLimit) || 10));
+      return window.fdaiMountResourceAutocomplete({
+        input: el,
+        autoSelectFirstOnEnter: false,
+        fetchSync: (q) => window.fdaiSearchAutocompleteSync(extractAcSearchToken(q, valueMode), { limit }),
+        fetchItems: (q, fetchOpts) => window.fdaiFetchAutocompleteResources(extractAcSearchToken(q, valueMode), { limit, signal: fetchOpts?.signal }),
+        onSelect: (it) => {
+          if (!it) return;
+          applyAcSelectedValue(el, it, valueMode);
+          if (el.id === "ovResSearch") {
+            const ev = new CustomEvent("fdai:jump-resource", {
+              cancelable: true,
+              detail: { q: it.name || "", item: it.id || "", view: "list" },
+            });
+            window.dispatchEvent(ev);
+            if (!ev.defaultPrevented) {
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            return;
           }
-          window.fdaiMountResourceAutocomplete({
-            input: el,
-            autoSelectFirstOnEnter: false,
-            fetchSync: (q) => window.fdaiSearchAutocompleteSync(q, { limit: 10 }),
-            fetchItems: (q, fetchOpts) => window.fdaiFetchAutocompleteResources(q, { limit: 10, signal: fetchOpts?.signal }),
-            onSelect: (it) => {
-              if (!it) return;
-              el.value = RG_SCOPE_INPUT_IDS.has(el.id)
-                ? (it.resourceGroup || it.name || it.id || "")
-                : (it.name || it.id || "");
-              if (el.id === "ovResSearch") {
-                const ev = new CustomEvent("fdai:jump-resource", {
-                  cancelable: true,
-                  detail: { q: it.name || "", item: it.id || "", view: "list" },
-                });
-                window.dispatchEvent(ev);
-                if (!ev.defaultPrevented) {
-                  el.dispatchEvent(new Event("input", { bubbles: true }));
-                }
-                return;
-              }
-              el.dispatchEvent(new Event("input", { bubbles: true }));
-              el.dispatchEvent(new Event("change", { bubbles: true }));
-            },
-            onClear: () => {
-              el.dispatchEvent(new Event("input", { bubbles: true }));
-              el.dispatchEvent(new Event("change", { bubbles: true }));
-            },
-          });
-        });
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        },
+        onClear: () => {
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        },
       });
     };
+
+    window.fdaiMountAllResourceAutocompletes = function fdaiMountAllResourceAutocompletes(scopeRoot) {
+      const root = scopeRoot && typeof scopeRoot.querySelectorAll === "function" ? scopeRoot : document;
+      RESOURCE_SEARCH_SELECTORS.forEach((sel) => {
+        root.querySelectorAll(sel).forEach((el) => mountDefaultResourceAutocomplete(el));
+      });
+    };
+
+    window.FdaiResourceAutocomplete = {
+      mount: window.fdaiMountResourceAutocomplete,
+      mountAll: window.fdaiMountAllResourceAutocompletes,
+      closeAll: window.fdaiCloseAllResourceAutocompletes,
+      warmIndex: window.fdaiWarmResourceIndex,
+      searchSync: window.fdaiSearchAutocompleteSync,
+      fetchResources: window.fdaiFetchAutocompleteResources,
+    };
+
+    const matchesDefaultAcSelector = (el) => {
+      if (!(el instanceof HTMLInputElement)) return false;
+      if (el.dataset.csAcMounted === "1" || el.dataset.searchWired === "1") return false;
+      return RESOURCE_SEARCH_SELECTORS.some((sel) => {
+        try { return el.matches(sel); } catch (_e) { return false; }
+      });
+    };
+
+    document.addEventListener("focusin", (ev) => {
+      const target = ev.target;
+      if (matchesDefaultAcSelector(target)) {
+        const inst = mountDefaultResourceAutocomplete(target);
+        if (inst && typeof inst.refresh === "function") inst.refresh();
+      }
+    }, true);
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", () => window.fdaiMountAllResourceAutocompletes(), { once: true });
     } else {

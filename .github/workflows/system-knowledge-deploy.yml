@@ -198,8 +198,8 @@ jobs:
               services/system-knowledge-service/src/fdai_system_knowledge_service/data/catalog.json
           )"
           context_digest="$(
-            uv run --frozen --package fdai-system-knowledge-service python \
-              _archive/python/scripts/deployment/system_knowledge/prepare_deployment.py \
+            cargo run --locked -q -p fdai-deployment-cli -- \
+              system-knowledge-prepare-deployment \
               --platform-outputs "$RUNNER_TEMP/system-knowledge-platform.json" \
               --subscription-id "$ARM_SUBSCRIPTION_ID" \
               --region "$AZURE_REGION" \
@@ -243,8 +243,8 @@ jobs:
           terraform -chdir=infra/services/system-knowledge-service show -json \
             "$RUNNER_TEMP/system-knowledge.plan" \
             > "$RUNNER_TEMP/system-knowledge-plan.json"
-          uv run --frozen --package fdai-system-knowledge-service python \
-            _archive/python/scripts/deployment/system_knowledge/guard_plan.py \
+          cargo run --locked -q -p fdai-deployment-cli -- \
+            system-knowledge-guard-plan \
             --plan-json "$RUNNER_TEMP/system-knowledge-plan.json" \
             --transition "${{ inputs.transition }}" \
             --transport "${{ steps.context.outputs.teams_transport }}" \
@@ -316,8 +316,8 @@ jobs:
             "$bundle/system-knowledge.plan" > "$RUNNER_TEMP/replayed-system-knowledge-plan.json"
           cmp "$bundle/system-knowledge-plan.json" \
             "$RUNNER_TEMP/replayed-system-knowledge-plan.json"
-          uv run --frozen --package fdai-system-knowledge-service python \
-            _archive/python/scripts/deployment/system_knowledge/guard_plan.py \
+          cargo run --locked -q -p fdai-deployment-cli -- \
+            system-knowledge-guard-plan \
             --plan-json "$RUNNER_TEMP/replayed-system-knowledge-plan.json" \
             --transition "${{ inputs.transition }}" \
             --transport "${{ steps.context.outputs.teams_transport }}" \
@@ -333,8 +333,7 @@ jobs:
              && "${{ inputs.transition }}" == "enable" ]]; then
             options+=(--include-outgoing-hmac)
           fi
-          uv run --frozen --package fdai-system-knowledge-service python \
-            _archive/python/scripts/deployment/azure/materialize_system_knowledge_secret.py \
+          cargo run --locked -q -p fdai-deployment-cli -- azure-materialize-system-knowledge-secret \
             --vault-uri "$vault_uri" \
             "${options[@]}"
 
@@ -399,8 +398,8 @@ jobs:
             --only-show-errors --output none
           if [[ "${{ steps.context.outputs.teams_transport }}" == "bot_framework" ]]; then
             app_id="$(jq -er '.bot.value.app_id' "$RUNNER_TEMP/system-knowledge-outputs.json")"
-            uv run --frozen --package fdai-system-knowledge-service python \
-              _archive/python/scripts/deployment/system_knowledge/build_teams_app.py \
+            cargo run --locked -q -p fdai-deployment-cli -- \
+              system-knowledge-build-teams-app \
               --app-id "$app_id" \
               --bot-id "$app_id" \
               --output "$RUNNER_TEMP/fdai-system-knowledge-teams.zip"
@@ -483,8 +482,8 @@ jobs:
           installed=0
           for index in "${!teams[@]}"; do
             result="$RUNNER_TEMP/system-knowledge-install-${index}.json"
-            uv run --frozen --package fdai-system-knowledge-service python \
-              _archive/python/scripts/deployment/system_knowledge/install_teams_app.py \
+            cargo run --locked -q -p fdai-deployment-cli -- \
+              system-knowledge-install-teams-app \
               --package "$RUNNER_TEMP/fdai-system-knowledge-teams.zip" \
               --team-id "${teams[$index]}" >"$result"
             [[ "$(jq -er '.uploaded | type' "$result")" == "boolean" ]]

@@ -1,7 +1,12 @@
+    let VR_BACKEND_SUMMARY = null;
     function syncVulnRiskCounts() {
-      const confCnt = VR_ITEMS.filter((x) => x.tier === "confirmed").length;
-      const latCnt = VR_ITEMS.filter((x) => x.tier === "latent").length;
-      const predCnt = VR_ITEMS.filter((x) => x.tier === "predictive").length;
+      const tc = VR_BACKEND_SUMMARY?.tier_counts && typeof VR_BACKEND_SUMMARY.tier_counts === "object"
+        ? VR_BACKEND_SUMMARY.tier_counts
+        : null;
+      const confCnt = tc && Number.isFinite(Number(tc.confirmed)) ? Number(tc.confirmed) : VR_ITEMS.filter((x) => x.tier === "confirmed").length;
+      const latCnt = tc && Number.isFinite(Number(tc.latent)) ? Number(tc.latent) : VR_ITEMS.filter((x) => x.tier === "latent").length;
+      const predCnt = tc && Number.isFinite(Number(tc.predictive)) ? Number(tc.predictive) : VR_ITEMS.filter((x) => x.tier === "predictive").length;
+      const totalCnt = tc && Number.isFinite(Number(tc.total)) ? Number(tc.total) : VR_ITEMS.length;
       const expCounts = {
         all: VR_ITEMS.length,
         exposed: VR_ITEMS.filter((x) => x.exposure === "exposed").length,
@@ -9,10 +14,10 @@
         not_deployed: VR_ITEMS.filter((x) => x.exposure === "not_deployed").length,
       };
       const tierLabels = {
-        all: `전체 계층 (${opsFormatNumber(VR_ITEMS.length)})`,
-        confirmed: `① 확정 취약점 · CVE/KEV (${opsFormatNumber(confCnt)})`,
-        latent: `② 잠재 취약점 · 공격 경로 (${opsFormatNumber(latCnt)})`,
-        predictive: `③ 미지 취약점 예측 · 가설 (${opsFormatNumber(predCnt)})`,
+        all: `전체 계층 (${opsFormatNumber(totalCnt)})`,
+        confirmed: `① 확인된 취약점 · CVE/KEV (${opsFormatNumber(confCnt)})`,
+        latent: `② 노출 · 연계 위험 (${opsFormatNumber(latCnt)})`,
+        predictive: `③ 사전 점검 신호 · 조기 주의 (${opsFormatNumber(predCnt)})`,
       };
       document.querySelectorAll("[data-vr-tier]").forEach((b) => {
         const k = b.getAttribute("data-vr-tier") || "all";
@@ -29,16 +34,16 @@
       if (covEl) {
         if (isLiveDataMode() && !hydratedPanels.has("vulnerability-risk") && !hydratedPanels.has("code-security") && !VR_ITEMS.length) {
           covEl.replaceChildren(
-            mkBadge("neutral", "확정 취약점 미측정", true),
-            mkBadge("neutral", "잠재 취약점 미측정", true),
-            mkBadge("neutral", "실시간 분석 신호 미측정", true),
+            mkBadge("neutral", "확인된 취약점 미측정", true),
+            mkBadge("neutral", "노출 · 연계 위험 미측정", true),
+            mkBadge("neutral", "사전 점검 신호 미측정", true),
             mkBadge("neutral", "미스캔 항목 0건 안전 대체 금지", true)
           );
         } else {
           covEl.replaceChildren(
-            mkBadge("sec", `확정 취약점 ${opsFormatNumber(confCnt)}건 (${isLiveDataMode() ? "PostgreSQL 실측" : "CVE·KEV"})`, true),
-            mkBadge("sre", `잠재 취약점 ${opsFormatNumber(latCnt)}건 (의존성·경로)`, true),
-            mkBadge("human", `미지 취약점 예측 ${opsFormatNumber(predCnt)}건 (상관 ≠ 확정)`, true),
+            mkBadge("sec", `확인된 취약점 ${opsFormatNumber(confCnt)}건 (${isLiveDataMode() ? "PostgreSQL 실측" : "CVE·KEV"})`, true),
+            mkBadge("sre", `노출 · 연계 위험 ${opsFormatNumber(latCnt)}건 (의존성·경로)`, true),
+            mkBadge("human", `사전 점검 신호 ${opsFormatNumber(predCnt)}건 (취약점 미합산)`, true),
             mkBadge("neutral", "미스캔 항목 0건 안전 대체 금지", true)
           );
         }
@@ -59,18 +64,18 @@
         );
         return;
       }
-      const hopStageLabels = ["1단계 · 진입 / 조건", "2단계 · 취약 지점", "3단계 · 예상 영향", "4단계 · 확산 자산"];
+      const hopStageLabels = ["1단계 · 진입 / 조건", "2단계 · 주요 지점", "3단계 · 예상 영향", "4단계 · 확산 자산"];
       const tierCategoryLabel = cur.tier === "confirmed"
-        ? "확정 취약점 (CVE · 스캔 실측)"
+        ? "확인된 취약점 (CVE · 스캔 실측)"
         : cur.tier === "latent"
-        ? "잠재 취약점 (공격 경로 · 설정 결합)"
-        : "미지 취약점 예측 (사전 가설 신호 · 확정 미합산)";
+        ? "노출 · 연계 위험 (구성·권한 경로)"
+        : "사전 점검 신호 (조기 주의 · 취약점 미합산)";
       const verifyRows = Array.isArray(cur.verificationChecks) && cur.verificationChecks.length
         ? cur.verificationChecks
         : [
             ["탐지 근거", cur.confLabel || cur.conf || "관측 기록"],
             ["노출 · 경계", `${cur.expLabel} (${hRes(cur.resource)})`],
-            ["확정 여부", cur.tier === "confirmed" ? "확정 취약점 · 패치 우선 검토" : (cur.tier === "latent" ? "잠재 위험 결합 · 선제 완화 권고" : "미확정 가설 · 조사 및 사전 검증 전용")],
+            ["확인 수준", cur.tier === "confirmed" ? "확인된 취약점 · 패치 우선 검토" : (cur.tier === "latent" ? "노출 · 구성 연계 위험 · 선제 완화 권고" : "사전 점검 신호 · 읽기 전용 조사 및 검토 대상")],
           ];
       const stepList = Array.isArray(cur.recommendedSteps) && cur.recommendedSteps.length
         ? cur.recommendedSteps
@@ -82,14 +87,14 @@
             ]
           : cur.tier === "latent"
           ? [
-              "공격 경로에 연결된 노출 규칙·과권한 설정을 기준선과 대조하세요.",
+              "노출 경로에 연결된 접근 규칙·과권한 설정을 기준선과 대조하세요.",
               "승인 대기함 또는 설정 기준선에서 최소 권한·접근 제한 완화를 검토하세요.",
-              "완화 적용 후 공격 경로 단절 여부를 재측정하세요.",
+              "완화 적용 후 노출 경로 해소 여부를 재측정하세요.",
             ]
           : [
               "해당 대상의 실제 구성·코드와 최근 변경 이력을 읽기 전용으로 확인하세요.",
-              "단순 상관 신호인지 실제 악용 가능한 경로인지 심층 조사로 판별하세요.",
-              "필요 시 사전 검증 모드에서 완화 정책을 검토한 뒤 승인 절차로 반영하세요.",
+              "단순 상관 신호인지 실제 노출·영향 경로인지 심층 조사로 판별하세요.",
+              "필요 시 감시 전용 검토를 거쳐 승인 절차로 완화 정책을 반영하세요.",
             ]);
       const techPairs = [
         ["항목 ID", cur.id],
@@ -112,7 +117,7 @@
         domEl(
           "div",
           { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "1. 무엇이 취약한가 (핵심 요약)" }),
+          domEl("div", { className: "insp-title", text: "1. 핵심 위험 요약" }),
           mkSummaryCard(cur.evidence)
         ),
         mkKvGrid([
@@ -128,7 +133,7 @@
           domEl(
             "div",
             { className: "ops-tile-head" },
-            domEl("div", { className: "insp-title", style: "margin:0", text: "2. 왜 위험한가 · 공격 시나리오 (Hops)" }),
+            domEl("div", { className: "insp-title", style: "margin:0", text: "2. 영향 경로 · 확산 단계 (Hops)" }),
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
@@ -148,7 +153,7 @@
                   recommended_steps: stepList,
                   limitation: cur.limitation,
                   time: cur.time,
-                }, "공격 시나리오 JSON", ev.currentTarget),
+                }, "영향 경로 JSON", ev.currentTarget),
               },
             })
           ),
@@ -157,7 +162,7 @@
         domEl(
           "div",
           { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "3. 현재 확인 수준 (확정 vs 가설 경계)" }),
+          domEl("div", { className: "insp-title", text: "3. 현재 확인 수준 (확인됨 vs 사전 신호 경계)" }),
           ...verifyRows.map(([k, v]) => mkKv(k, v, { wrap: true }))
         ),
         domEl(
@@ -234,7 +239,7 @@
         if (sum) sum.textContent = `표시 0 / 전체 ${VR_ITEMS.length}건 · 필터 조건을 조정하거나 검색어를 초기화하세요.`;
         if (pagerHost) pagerHost.replaceChildren();
         const emptyText = !VR_ITEMS.length && isLiveDataMode()
-          ? "수집된 취약점·위험 예측 항목이 없습니다 (미측정 또는 0건)."
+          ? "수집된 취약점·노출 위험 항목이 없습니다 (미측정 또는 0건)."
           : "선택한 계층·노출·신뢰도 조건에 일치하는 항목이 없습니다.";
         tbody.replaceChildren(
           domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: emptyText }))
@@ -250,8 +255,8 @@
       if (!rows.some((r) => r.id === selectedVrId)) selectedVrId = pageRows[0].id;
       if (sum) {
         sum.textContent = rows.length > VR_PAGE_SIZE
-          ? `표시 ${pageStart + 1}–${pageStart + pageRows.length} / 필터 ${rows.length}건 (전체 ${VR_ITEMS.length}건) · 항목을 클릭하면 우측에 공격 경로(Hops)·근거 한계·권장 조치가 열립니다.`
-          : `표시 ${rows.length} / 전체 ${VR_ITEMS.length}건 · 항목을 클릭하면 우측에 공격 경로(Hops)·근거 한계·권장 조치가 열립니다.`;
+          ? `표시 ${pageStart + 1}–${pageStart + pageRows.length} / 필터 ${rows.length}건 (전체 ${VR_ITEMS.length}건) · 항목을 클릭하면 우측에 영향 경로(Hops)·근거 한계·권장 조치가 열립니다.`
+          : `표시 ${rows.length} / 전체 ${VR_ITEMS.length}건 · 항목을 클릭하면 우측에 영향 경로(Hops)·근거 한계·권장 조치가 열립니다.`;
       }
       const frag = document.createDocumentFragment();
       pageRows.forEach((it) => {
@@ -411,17 +416,17 @@
         window.fdaiOpsUrlSet({ tier: null, exp: null, conf: null, kev: null, q: null });
       }
       renderVulnRisk();
-      window.fdaiAnnounce?.("취약점·위험 예측 필터를 초기화했습니다.");
-      showToast("취약점·위험 예측 필터를 초기화했습니다.");
+      window.fdaiAnnounce?.("취약점·노출 위험 필터를 초기화했습니다.");
+      showToast("취약점·노출 위험 필터를 초기화했습니다.");
     });
     document.getElementById("vrBriefBtn")?.addEventListener("click", (ev) => {
       const confCnt = VR_ITEMS.filter((x) => x.tier === "confirmed").length;
       const latCnt = VR_ITEMS.filter((x) => x.tier === "latent").length;
       const predCnt = VR_ITEMS.filter((x) => x.tier === "predictive").length;
       opsExportBrief(
-        "FDAI 취약점 · 위험 예측 브리핑",
+        "FDAI 취약점 · 노출 위험 브리핑",
         [
-          `- 전체: ${opsFormatNumber(VR_ITEMS.length)}건 (확정 ${opsFormatNumber(confCnt)} · 잠재 ${opsFormatNumber(latCnt)} · 예측 ${opsFormatNumber(predCnt)})`,
+          `- 전체: ${opsFormatNumber(VR_ITEMS.length)}건 (확인됨 ${opsFormatNumber(confCnt)} · 노출·연계 ${opsFormatNumber(latCnt)} · 사전 점검 ${opsFormatNumber(predCnt)})`,
           ...VR_ITEMS.slice(0, 10).map((it) => `- **${it.id}** [${it.tierLabel}] ${it.humanTitle || it.title} (${it.resource})`),
         ],
         ev.currentTarget
@@ -432,7 +437,7 @@
       if (tbl) {
         opsExportTableCsv(tbl, "fdai-vulnerability-risk.csv");
         flashBtnFeedback(ev.currentTarget, "내보냄 ✓", 1800);
-        showToast("현재 표시된 취약점·위험 예측 목록을 CSV로 내보냈습니다.");
+        showToast("현재 표시된 취약점·노출 위험 목록을 CSV로 내보냈습니다.");
       }
     });
     document.getElementById("vrExportJsonlBtn")?.addEventListener("click", (ev) => {
@@ -1080,8 +1085,8 @@
           domEl("a", {
             className: "cs-btn cs-btn-sm",
             href: cur.rawId
-              ? `/settings/provision?view=onboarding&item=${encodeURIComponent(String(cur.rawId))}`
-              : "/settings/provision?view=onboarding",
+              ? `/settings/scope?item=${encodeURIComponent(String(cur.rawId))}`
+              : "/settings/scope",
             attrs: { "data-action-surface": "navigate" },
             text: "초기 설정에서 수집 권한 확인",
           }),

@@ -11,6 +11,7 @@ workspace = true
 base64 = { workspace = true }
 fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
 fdai-diagnostics = { path = "../../crates/contracts/fdai-diagnostics" }
+fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
 flate2 = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }

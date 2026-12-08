@@ -786,6 +786,10 @@ pub async fn fetch_conversations(
     limit: Option<usize>,
 ) -> Value {
     let lim = clamp_limit(limit, 25, 100);
+    let search_q = search
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase);
     let mut clauses: Vec<String> = Vec::new();
     if let Some(ch) = channel
         .map(str::trim)
@@ -793,25 +797,22 @@ pub async fn fetch_conversations(
     {
         clauses.push(format!("channel_kind = {}", pg_quote_literal(ch)));
     }
-    if let Some(q) = search.map(str::trim).filter(|s| !s.is_empty()) {
-        let pat = quote_like_contains(q);
-        clauses.push(format!(
-            "(delivery_id ILIKE {pat} ESCAPE '\\' OR conversation_id ILIKE {pat} ESCAPE '\\' \
-             OR channel_kind ILIKE {pat} ESCAPE '\\' OR state ILIKE {pat} ESCAPE '\\' \
-             OR COALESCE(response->>'summary', '') ILIKE {pat} ESCAPE '\\')"
-        ));
-    }
     let where_sql = if clauses.is_empty() {
         String::new()
     } else {
         format!("WHERE {}", clauses.join(" AND "))
+    };
+    let fetch_lim = if search_q.is_some() {
+        lim.saturating_mul(4).clamp(100, 200)
+    } else {
+        lim
     };
     let sql = format!(
         "SELECT delivery_id, conversation_id, channel_kind, state, attempt_count, \
          response_digest, COALESCE(response->>'summary', ''), \
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
          COALESCE(last_error_code, '') \
-         FROM conversation_outbound_delivery {where_sql} ORDER BY created_at DESC LIMIT {lim}"
+         FROM conversation_outbound_delivery {where_sql} ORDER BY created_at DESC LIMIT {fetch_lim}"
     );
     let Ok(res) = db.query_single_readonly(&sql).await else {
         return db.not_measured(
@@ -824,14 +825,14 @@ pub async fn fetch_conversations(
     let items: Vec<Value> = res
         .rows
         .iter()
-        .map(|r| {
+        .filter_map(|r| {
             let delivery_id = cell_str(r, 0);
             let conv_id = cell_str(r, 1);
             let channel_kind = cell_str(r, 2);
             let state = cell_str(r, 3);
             let attempts = cell_i64(r, 4).unwrap_or(1);
             let digest = cell_str(r, 5);
-            let summary = cell_str(r, 6);
+            let raw_summary = cell_str(r, 6);
             let created_at = cell_str(r, 7);
             let err_code = cell_str(r, 8);
             let channel_label = match channel_kind.to_ascii_lowercase().as_str() {
@@ -846,7 +847,23 @@ pub async fn fetch_conversations(
                 "failed" => "전달 실패",
                 _ => "기록됨",
             };
-            json!({
+            let summary_display = if raw_summary.is_empty()
+                || raw_summary.eq_ignore_ascii_case("Operational posture notification delivered")
+            {
+                String::from("운영 상태 알림이 정상 전달되었습니다.")
+            } else {
+                raw_summary.clone()
+            };
+            if let Some(ref q_low) = search_q {
+                let haystack = format!(
+                    "{delivery_id} {conv_id} {channel_kind} {channel_label} {state} {status_ko} {raw_summary} {summary_display} {err_code}"
+                )
+                .to_lowercase();
+                if !haystack.contains(q_low.as_str()) {
+                    return None;
+                }
+            }
+            Some(json!({
                 "id": conv_id,
                 "delivery_id": delivery_id,
                 "conversation_id": cell_str(r, 1),
@@ -856,18 +873,13 @@ pub async fn fetch_conversations(
                 "status_ko": status_ko,
                 "attempt_count": attempts,
                 "response_digest": digest,
-                "summary": if summary.is_empty()
-                    || summary.eq_ignore_ascii_case("Operational posture notification delivered")
-                {
-                    String::from("운영 상태 알림이 정상 전달되었습니다.")
-                } else {
-                    summary
-                },
+                "summary": summary_display,
                 "created_at": created_at,
                 "last_error_code": if err_code.is_empty() { Value::Null } else { json!(err_code) },
                 "redaction_applied": true
-            })
+            }))
         })
+        .take(lim)
         .collect();
 
     json!({

@@ -1412,16 +1412,25 @@ pub(super) async fn generate_agent_turn(
             &immutable_session_brief,
         );
         let timeout_secs = if requested_tier == "tier3_reasoner" { 35 } else { 22 };
+        let delib_profile = if cadence == "situational" {
+            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::IncidentRcaP0
+        } else {
+            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::PantheonDeliberation
+        };
         let res = match tokio::time::timeout(
             Duration::from_secs(timeout_secs),
-            ad.complete_chat_with_history_usage_capped_and_cache_key(
-                &cfg,
-                shared_static_sys,
-                &cache_history,
-                &turn_directive,
-                true,
-                Some(1_536),
-                Some(&session_cache_key),
+            fdai_http_runtime::llm_governor::with_llm_workload_scope(
+                agent,
+                delib_profile,
+                ad.complete_chat_with_history_usage_capped_and_cache_key(
+                    &cfg,
+                    shared_static_sys,
+                    &cache_history,
+                    &turn_directive,
+                    true,
+                    Some(1_536),
+                    Some(&session_cache_key),
+                ),
             ),
         )
         .await

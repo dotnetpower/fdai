@@ -86,6 +86,12 @@ impl AgentConversationToolRegistry {
                 fdai_contracts::vuln_proof_contract::TraversalBudget::default(),
             );
             let rung3 = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_distilled_causal_rung3(&distilled);
+            let hot = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_ontology_causal_with_hot(
+                &distilled,
+                &rung3,
+                rep.calibration.rolling_brier_ema,
+                1,
+            );
             let top_action = rung3
                 .ranked_interventions
                 .first()
@@ -99,6 +105,10 @@ impl AgentConversationToolRegistry {
                 (String::from("ontology_entities_distilled"), distilled.entities.len().to_string()),
                 (String::from("rung3_baseline_risk"), format!("{:.3}", rung3.baseline_risk)),
                 (String::from("rung3_top_intervention"), top_action.clone()),
+                (String::from("hot_awareness_ignited"), hot.hot_binding.awareness_ignited.to_string()),
+                (String::from("hot_calibrated_confidence"), format!("{:.3}", hot.hot_binding.calibrated_confidence)),
+                (String::from("hot_adjusted_verdict"), hot.adjusted_verdict.clone()),
+                (String::from("hot_receipt_digest"), hot.hot_binding.receipt_digest.clone()),
                 (String::from("execution_authority"), String::from("false")),
                 (String::from("self_reward"), String::from("0.0")),
             ]);
@@ -106,6 +116,7 @@ impl AgentConversationToolRegistry {
                 format!("fdai:7stage:clusters:{}", pipe.stage4_dedupe_report.output_clusters_count),
                 format!("fdai:ontology:entities:{}", distilled.entities.len()),
                 format!("fdai:causal:rung3:{top_action}"),
+                format!("fdai:hot:ignited:{}:verdict:{}", hot.hot_binding.awareness_ignited, hot.adjusted_verdict),
             ];
             return AgentToolResult {
                 agent: agent_name,

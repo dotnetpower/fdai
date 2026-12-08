@@ -871,7 +871,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "remediation_action": remediation_action,
                 "baseline_outcomes": baseline_outcomes,
                 "observation_evidence": obs_ev,
-                "findings_24h": outcome.map_or(0, |o| o.violated),
+                "findings_24h": outcome.map(|o| json!(o.violated)).unwrap_or(Value::Null),
                 "mode": mode,
                 "enabled": enabled,
                 "mandatory_active": mandatory_active,
@@ -911,7 +911,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "verify_ko": verify_ko,
                 "baseline_outcomes": baseline_outcomes,
                 "observation_evidence": obs_ev,
-                "findings_24h": outcome.map_or(0, |o| o.violated),
+                "findings_24h": outcome.map(|o| json!(o.violated)).unwrap_or(Value::Null),
                 "mode": mode,
                 "enabled": enabled,
                 "mandatory_active": mandatory_active,
@@ -1188,10 +1188,11 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
         count(*) FILTER (WHERE action_kind = 'measurement.control_loop.v1'), \
         count(*) FILTER (WHERE action_kind = 'mimir.rule-source.observed') \
         FROM audit_log";
-    let (f_res, a_res, r_res) = tokio::join!(
+    let (f_res, a_res, r_res, outcomes_map) = tokio::join!(
         db.query_single_readonly(finding_sql),
         db.query_single_readonly(audit_sql),
         load_rule_catalog_snapshot(db),
+        load_baseline_outcomes(db),
     );
     let (Ok(fq), Ok(aq), Ok(rsnap)) = (f_res, a_res, r_res) else {
         return db.not_measured(
@@ -1221,14 +1222,19 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
         .first()
         .and_then(|r| cell_i64(r, 3))
         .unwrap_or(0);
-    let total_rules = rsnap.rules_total;
-    let mandatory_rules = rsnap.rules_mandatory;
-    let active_rules = rsnap.rules_active;
+    let sub_shield_total = load_subscription_security_operational_rules().len() as u64;
+    let total_rules = rsnap.details_total + sub_shield_total;
+    let mandatory_rules = rsnap.details_mandatory + sub_shield_total;
+    let active_rules = (mandatory_rules + rsnap.details_non_mandatory_active).min(total_rules);
+    let mut counts_map = serde_json::Map::new();
+    for (rid, out) in &outcomes_map {
+        counts_map.insert(rid.clone(), json!(out.violated));
+    }
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
-        "evaluated": evaluated_events > 0,
+        "evaluated": evaluated_events > 0 || !counts_map.is_empty(),
         "ontology_finding_count": finding_count,
         "evaluated_events": evaluated_events,
         "compliant_events": compliant,
@@ -1237,7 +1243,7 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
         "total_rules": total_rules,
         "mandatory_rules": mandatory_rules,
         "active_rules": active_rules,
-        "counts": {}
+        "counts": Value::Object(counts_map)
     })
 }
 

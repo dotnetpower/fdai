@@ -2229,3 +2229,31 @@ variable "budget_alert_emails" {
   type        = list(string)
   default     = []
 }
+
+variable "enable_arg_uami_pool" {
+  description = "Opt-in Hub-subscription UAMI pool (1..=20 read-only Reader identities) for sharded multi-subscription Azure Resource Graph 5-second change detection."
+  type        = bool
+  default     = false
+}
+
+variable "arg_uami_pool_count" {
+  description = "Number of Hub ARG Reader UAMIs to provision when enable_arg_uami_pool is true (1..=20)."
+  type        = number
+  default     = 20
+
+  validation {
+    condition     = var.arg_uami_pool_count >= 1 && var.arg_uami_pool_count <= 20
+    error_message = "arg_uami_pool_count must be between 1 and 20 (MAX_ARG_UAMI_POOL_SIZE)."
+  }
+}
+
+variable "arg_uami_target_subscription_scopes" {
+  description = "List of target Azure subscription scopes (/subscriptions/<guid>) granted read-only Reader RBAC across the sharded ARG UAMI pool."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for s in var.arg_uami_target_subscription_scopes : startswith(s, "/subscriptions/")])
+    error_message = "Every entry in arg_uami_target_subscription_scopes must start with /subscriptions/."
+  }
+}

@@ -433,9 +433,9 @@ resource "azurerm_container_app_job" "migrate" {
       image   = var.core_image
       cpu     = 0.5
       memory  = "1Gi"
-      command = ["python"]
+      command = ["/app/fdai-deployment-cli"]
       args = [
-        "/app/_archive/python/scripts/deployment/azure/run_inventory_network_certification_migrations.py",
+        "azure-run-inventory-network-cert-migrations",
       ]
 
       env {

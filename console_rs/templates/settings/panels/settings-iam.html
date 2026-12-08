@@ -163,7 +163,7 @@
                     <details class="cs-disclosure" id="slIamTfDisclosure">
                       <summary><span>고급 · Terraform 적용 코드 미리보기 (.tfvars)</span><span class="disc-meta">복사 후 PR/IaC 파이프라인에 반영</span></summary>
                       <div class="disc-body" style="display:grid;gap:8px;padding-top:10px">
-                        <pre class="cs-code-pre ed-hl" id="slIamAzureTfPreview" data-settings-code-lang="hcl" data-settings-code-title="terraform.tfvars">enable_fdai_iam_permission_groups = true
+                        <pre class="cs-code-pre ed-hl" id="slIamAzureTfPreview" data-code-lang="hcl" data-code-title="terraform.tfvars">enable_fdai_iam_permission_groups = true
 # selected workload tier: reader (PIM not required)
 fdai_iam_binding_mode = "direct"
 dev_gateway_executor_iam_group = "operator"
@@ -220,12 +220,12 @@ dev_gateway_executor_iam_group = "operator"
                     </div>
                     <div class="settings-row">
                       <div><strong>대상 리소스 그룹 / VM Allowlist (쉼표 구분 · * 및 구독 전체 차단)</strong><div class="wb-item-sub">옵트인 활성화 시 허용된 특정 RG 또는 VM ARM ID만 검사 대상으로 인정합니다.</div></div>
-                      <input type="text" class="cs-input" id="slVmDzScopeAllowlist" maxlength="256" placeholder="예: rg-prod-kr-app, rg-staging-web" aria-label="Danger Zone 대상 범위 목록" aria-describedby="slVmDzFeedback">
+                      <input type="text" class="cs-input" id="slVmDzScopeAllowlist" maxlength="256" data-resource-autocomplete="1" data-ac-value="rg-csv" placeholder="예: rg-prod-kr-app, rg-staging-web" aria-label="Danger Zone 대상 범위 목록" aria-describedby="slVmDzFeedback">
                     </div>
                     <div class="settings-row">
                       <div><strong>Private DiskAccess ARM ID (선택) · 권한 유효 시간(시간) · 에이전트 하트비트 한도(초)</strong><div class="wb-item-sub">AMPLS 미연결 또는 하트비트 초과 시 텔레메트리 수집 공백(신호 미수신)으로 자동 판정합니다.</div></div>
                       <div class="toolbar-inline" style="flex-wrap:wrap">
-                        <input type="text" class="cs-input" id="slVmDzDiskAccessId" maxlength="256" placeholder="/subscriptions/.../diskAccesses/da-fdai" aria-label="DiskAccess ARM 리소스 ID" style="min-width:220px">
+                        <input type="text" class="cs-input" id="slVmDzDiskAccessId" maxlength="256" data-resource-autocomplete="1" data-ac-value="id" placeholder="/subscriptions/.../diskAccesses/da-fdai" aria-label="DiskAccess ARM 리소스 ID" style="min-width:220px">
                         <input type="number" class="cs-input" id="slVmDzTtlHours" min="1" max="720" maxlength="4" value="24" aria-label="권한 유효 시간(시간)" style="width:84px">
                         <input type="number" class="cs-input" id="slVmDzHeartbeatSec" min="60" max="86400" maxlength="6" value="600" aria-label="AMA 하트비트 최대 허용 지연(초)" style="width:96px">
                       </div>
@@ -256,7 +256,7 @@ dev_gateway_executor_iam_group = "operator"
                         <div class="toolbar-inline" style="justify-content:flex-end">
                           <button type="button" class="cs-btn cs-btn-sm" id="slVmDzCopyTfBtn" data-action-surface="copy" aria-label="Opt-in Terraform 초안 클립보드 복사">초안 복사</button>
                         </div>
-                        <pre class="cs-code-pre ed-hl" id="slVmDzTfPreview" data-settings-code-lang="hcl" data-settings-code-title="vm-forensic-optin.tfvars"># Opt-in Dual-Lock module: infra/modules/vm-forensic-snapshot-rbac
+                        <pre class="cs-code-pre ed-hl" id="slVmDzTfPreview" data-code-lang="hcl" data-code-title="vm-forensic-optin.tfvars"># Opt-in Dual-Lock module: infra/modules/vm-forensic-snapshot-rbac
 enable_vm_forensic_danger_zone = false
 vm_forensic_inspection_mode    = "off"</pre>
                       </div>
@@ -307,7 +307,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                     </label>
                     <label class="sl-field-stack" for="slIamUserScopeCustom" id="slIamUserScopeCustomWrap" hidden>
                       <span>직접 지정 범위</span>
-                      <input type="text" class="cs-input" id="slIamUserScopeCustom" maxlength="200" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 권한 범위">
+                      <input type="text" class="cs-input" id="slIamUserScopeCustom" maxlength="200" data-resource-autocomplete="1" data-ac-value="rg" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 권한 범위">
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamUserReason">
                       <span>할당 사유 (최소 10자 필수 · <span id="slIamUserReasonChar" aria-live="polite">0 / 10자</span>)</span>
@@ -473,7 +473,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                     </label>
                     <label class="sl-field-stack" for="slIamReqScopeCustom" id="slIamReqScopeCustomWrap" hidden>
                       <span>직접 지정 요청 범위</span>
-                      <input type="text" class="cs-input" id="slIamReqScopeCustom" maxlength="200" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 요청 범위">
+                      <input type="text" class="cs-input" id="slIamReqScopeCustom" maxlength="200" data-resource-autocomplete="1" data-ac-value="rg" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 요청 범위">
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamReqReason">
                       <span>요청 사유 (최소 20자 필수)</span>

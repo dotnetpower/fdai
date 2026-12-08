@@ -167,6 +167,150 @@ pub enum ProofEvidenceGrade {
     RuntimeProvenanceAttributed,
 }
 
+/// Entrypoint input contract extracted from Tree-sitter AST for both general product
+/// entrypoints (HTTP/gRPC/CLI/main) and fuzz harnesses (`LLVMFuzzerTestOneInput`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AstEntrypointInputProfile {
+    pub entrypoint_name: String,
+    pub input_kind: String,
+    #[serde(default)]
+    pub script_language_hint: Option<String>,
+    #[serde(default)]
+    pub confidence: f64,
+    #[serde(default)]
+    pub magic_literals: Vec<String>,
+    #[serde(default)]
+    pub switch_constants: Vec<String>,
+    #[serde(default)]
+    pub struct_field_hints: Vec<String>,
+}
+
+/// AST reachability, blocking guard, abstract-interpretation boundary predicate, IFDS flow,
+/// typestate alert, and causal chokepoint evidence emitted by `fdai-code-analyzer path-slice` v2.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AstPathConstraintEvidence {
+    #[serde(default)]
+    pub schema_version: String,
+    #[serde(default)]
+    pub frontier_guards: Vec<String>,
+    #[serde(default)]
+    pub boundary_predicates: Vec<String>,
+    #[serde(default)]
+    pub ifds_flow_paths: Vec<String>,
+    #[serde(default)]
+    pub typestate_alerts: Vec<String>,
+    #[serde(default)]
+    pub causal_chokepoints: Vec<String>,
+    #[serde(default)]
+    pub entrypoint_profile: Option<AstEntrypointInputProfile>,
+    #[serde(default)]
+    pub coverage_incomplete: bool,
+    #[serde(default)]
+    pub truncated_receipt: Option<TruncatedBudgetReceipt>,
+}
+
+impl AstPathConstraintEvidence {
+    /// Parses `fdai-code-analyzer path-slice` v2 JSON into a canonical `AstPathConstraintEvidence`.
+    /// Fail-Closed: malformed JSON or missing/incomplete coverage flags set `coverage_incomplete = true`
+    /// so promotion gates never promote findings backed by degraded AST slices.
+    #[must_use]
+    pub fn from_path_slice_v2_json(raw_json: &str) -> Self {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(raw_json) else {
+            return Self {
+                schema_version: String::from("fdai.code_analyzer.path_slice.degraded"),
+                coverage_incomplete: true,
+                truncated_receipt: Some(evaluate_traversal_budget(
+                    TraversalBudget::default(),
+                    0,
+                    0,
+                    0,
+                    1,
+                )),
+                ..Default::default()
+            };
+        };
+
+        let str_list = |key: &str| -> Vec<String> {
+            v.get(key)
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
+        let entrypoint_profile = v
+            .get("entrypoint_profile")
+            .and_then(|ep| serde_json::from_value::<AstEntrypointInputProfile>(ep.clone()).ok());
+        let coverage_incomplete = v
+            .get("coverage_incomplete")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        let omitted = v
+            .get("truncated_receipt")
+            .and_then(|tr| tr.get("omitted_count"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(u64::from(coverage_incomplete)) as usize;
+        let units_parsed = v
+            .get("units_parsed")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0) as usize;
+        let truncated_receipt = Some(evaluate_traversal_budget(
+            TraversalBudget::default(),
+            1,
+            units_parsed,
+            units_parsed,
+            if coverage_incomplete || omitted > 0 {
+                omitted.max(1)
+            } else {
+                0
+            },
+        ));
+
+        Self {
+            schema_version: v
+                .get("schema")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("fdai.code_analyzer.path_slice.v2")
+                .to_string(),
+            frontier_guards: str_list("frontier_guards"),
+            boundary_predicates: str_list("boundary_predicates"),
+            ifds_flow_paths: str_list("ifds_flow_paths"),
+            typestate_alerts: str_list("typestate_alerts"),
+            causal_chokepoints: str_list("causal_chokepoints"),
+            entrypoint_profile,
+            coverage_incomplete,
+            truncated_receipt,
+        }
+    }
+
+    /// Fail-Closed completeness check: any incomplete coverage flag or truncated budget receipt
+    /// prevents promotion claims.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        if self.coverage_incomplete {
+            return false;
+        }
+        if let Some(receipt) = &self.truncated_receipt {
+            if !receipt.is_complete() {
+                return false;
+            }
+        }
+        if let Some(profile) = &self.entrypoint_profile {
+            if !profile.confidence.is_finite()
+                || profile.confidence < 0.0
+                || profile.confidence > 1.0
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// Canonical proof-carrying finding contract bridging all vulnerability detection subsystems.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProofCarryingFindingContract {
@@ -187,6 +331,8 @@ pub struct ProofCarryingFindingContract {
     pub shadow_only: bool,
     pub vidar_effect_verified: Option<bool>,
     pub budget_receipt: TruncatedBudgetReceipt,
+    #[serde(default)]
+    pub ast_path_evidence: Option<AstPathConstraintEvidence>,
 }
 
 impl ProofCarryingFindingContract {
@@ -239,7 +385,16 @@ impl ProofCarryingFindingContract {
             shadow_only: true,
             vidar_effect_verified: None,
             budget_receipt,
+            ast_path_evidence: None,
         }
+    }
+
+    /// Attaches AST path/constraint evidence from `fdai-code-analyzer path-slice` v2 while
+    /// preserving all constitutional shadow-only invariants.
+    #[must_use]
+    pub fn with_ast_path_evidence(mut self, evidence: AstPathConstraintEvidence) -> Self {
+        self.ast_path_evidence = Some(evidence);
+        self
     }
 
     /// Constitutional invariant gate: MUST hold for every emitted finding across all phases.
@@ -266,16 +421,32 @@ impl ProofCarryingFindingContract {
         {
             return false;
         }
+        if let Some(ev) = &self.ast_path_evidence {
+            if let Some(profile) = &ev.entrypoint_profile {
+                if !profile.confidence.is_finite()
+                    || profile.confidence < 0.0
+                    || profile.confidence > 1.0
+                {
+                    return false;
+                }
+            }
+        }
         true
     }
 
     /// Promotion gate: requires all constitutional invariants, deterministic T0/T1 verification,
-    /// complete non-truncated traversal, and independent Vidar effect verification (`Some(true)`).
+    /// complete non-truncated traversal (including any attached AST path evidence), and
+    /// independent Vidar effect verification (`Some(true)`).
     #[must_use]
     pub fn eligible_for_promotion(&self) -> bool {
+        let ast_complete = self
+            .ast_path_evidence
+            .as_ref()
+            .is_none_or(AstPathConstraintEvidence::is_complete);
         self.invariants_hold()
             && self.t0_t1_verified
             && self.budget_receipt.is_complete()
+            && ast_complete
             && self.vidar_effect_verified == Some(true)
     }
 }
@@ -387,5 +558,96 @@ mod tests {
         assert_eq!(d1.len(), 16);
         assert_eq!(d1, d2);
         assert_ne!(d1, d3);
+    }
+
+    #[test]
+    fn v1_proof_contract_json_deserializes_with_default_none_ast_evidence() {
+        let mut finding = sample_verified_finding();
+        finding.vidar_effect_verified = Some(true);
+        let serialized = serde_json::to_value(&finding);
+        assert!(serialized.is_ok());
+        if let Ok(mut val) = serialized {
+            if let Some(obj) = val.as_object_mut() {
+                obj.remove("ast_path_evidence");
+            }
+            let restored = serde_json::from_value::<ProofCarryingFindingContract>(val);
+            assert!(restored.is_ok());
+            if let Ok(restored) = restored {
+                assert!(restored.ast_path_evidence.is_none());
+                assert!(restored.invariants_hold());
+                assert!(restored.eligible_for_promotion());
+            }
+        }
+    }
+
+    #[test]
+    fn ast_evidence_truncation_or_incomplete_coverage_fails_closed_for_promotion() {
+        let mut finding = sample_verified_finding();
+        finding.vidar_effect_verified = Some(true);
+
+        let complete_ev = AstPathConstraintEvidence {
+            schema_version: String::from("fdai.code_analyzer.path_slice.v2"),
+            frontier_guards: vec![String::from("len > 16")],
+            boundary_predicates: vec![String::from("memcpy: copy_len > dst_size(64)")],
+            ifds_flow_paths: vec![String::from("input->parse_hdr->memcpy")],
+            typestate_alerts: Vec::new(),
+            causal_chokepoints: vec![String::from("parse_hdr")],
+            entrypoint_profile: Some(AstEntrypointInputProfile {
+                entrypoint_name: String::from("LLVMFuzzerTestOneInput"),
+                input_kind: String::from("binary_structured"),
+                script_language_hint: None,
+                confidence: 0.91,
+                magic_literals: vec![String::from("\"PNG\"")],
+                switch_constants: vec![String::from("0x4948")],
+                struct_field_hints: vec![String::from("hdr.len")],
+            }),
+            coverage_incomplete: false,
+            truncated_receipt: Some(evaluate_traversal_budget(
+                TraversalBudget::default(),
+                3,
+                64,
+                20,
+                0,
+            )),
+        };
+        let promoted = finding.clone().with_ast_path_evidence(complete_ev.clone());
+        assert!(promoted.invariants_hold());
+        assert!(promoted.eligible_for_promotion());
+
+        let mut incomplete_flag = complete_ev.clone();
+        incomplete_flag.coverage_incomplete = true;
+        let blocked_flag = finding.clone().with_ast_path_evidence(incomplete_flag);
+        assert!(blocked_flag.invariants_hold());
+        assert!(!blocked_flag.eligible_for_promotion());
+
+        let mut truncated_ev = complete_ev;
+        truncated_ev.truncated_receipt = Some(evaluate_traversal_budget(
+            TraversalBudget::default(),
+            9,
+            5000,
+            400,
+            12,
+        ));
+        let blocked_trunc = finding.with_ast_path_evidence(truncated_ev);
+        assert!(blocked_trunc.invariants_hold());
+        assert!(!blocked_trunc.eligible_for_promotion());
+    }
+
+    #[test]
+    fn ast_evidence_non_finite_entrypoint_confidence_fails_invariants() {
+        let mut finding = sample_verified_finding();
+        finding.vidar_effect_verified = Some(true);
+        let bad_ev = AstPathConstraintEvidence {
+            entrypoint_profile: Some(AstEntrypointInputProfile {
+                entrypoint_name: String::from("main"),
+                input_kind: String::from("text_script"),
+                confidence: f64::NAN,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let invalid = finding.with_ast_path_evidence(bad_ev);
+        assert!(!invalid.invariants_hold());
+        assert!(!invalid.eligible_for_promotion());
     }
 }

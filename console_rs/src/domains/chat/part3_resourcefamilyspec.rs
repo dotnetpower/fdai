@@ -1024,6 +1024,11 @@ pub(super) fn build_epistemic_and_verification_payload(
                 fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t)
             })
     });
+    let has_explicit_absent_azure_resource = semantic_form.is_some_and(|f| {
+        f.absent_catalog_types.iter().any(|t| {
+            !fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(t)
+        })
+    });
     let is_iam_topic = is_iam_identity_prompt(&req.prompt) || ev.rbac_identity.total_role_assignments > 0;
     let suppress_resource_absence = focus_ledger.is_some_and(|fl| {
         fdai_domain_core::chat_focus_grounding::should_suppress_resource_absence_receipt(
@@ -1031,7 +1036,7 @@ pub(super) fn build_epistemic_and_verification_payload(
             fl.ledger_found,
         )
     }) || (is_code_sec_topic && !ev.code_security_findings.is_empty())
-        || is_iam_topic
+        || (is_iam_topic && !has_explicit_absent_azure_resource)
         || is_clean_conversational_or_meta_prompt(&req.prompt)
         || all_absent_are_non_resource_ledgers;
 
@@ -1169,6 +1174,23 @@ pub(super) fn build_epistemic_and_verification_payload(
     }
     let is_en_contract =
         is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let now_unix_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_i64, |d| d.as_secs() as i64);
+    let newest_iso_for_stale = if !ev.newest_resource_updated_at.is_empty() {
+        ev.newest_resource_updated_at.as_str()
+    } else {
+        ev.latest_snapshot_at.as_str()
+    };
+    let stale_meta = compute_snapshot_age_and_status(newest_iso_for_stale, now_unix_s);
+    let snapshot_stale = stale_meta.is_some_and(|(_, st)| st != "fresh");
+    let snapshot_age_minutes = stale_meta.map(|(m, _)| m);
+    if let Some(stale_warn) =
+        compute_snapshot_staleness_warning(newest_iso_for_stale, now_unix_s, is_en_contract)
+    {
+        prepend_epistemic_header.push_str(&stale_warn);
+        prepend_epistemic_header.push('\n');
+    }
     let contract_block =
         build_epistemic_prompt_contract_localized(epistemic_mode, &snapshot_kst, is_en_contract);
     if !contract_block.is_empty() {
@@ -1269,6 +1291,16 @@ pub(super) fn build_epistemic_and_verification_payload(
         push_slot_id(&mut allowed, slot1_cap, &inc.correlation_id);
         push_slot_id(&mut allowed, slot1_cap, &inc.target_resource);
         push_slot_id(&mut allowed, slot1_cap, &short_resource_id(&inc.target_resource));
+    }
+    // DOC-09: Register retrieved uploaded/catalog governance document IDs & doc nodes in V-CLAIM Slot 1
+    for kd in ev.rag_documents.iter().take(24) {
+        push_slot_id(&mut allowed, slot1_cap, &kd.doc_id);
+        if !kd.doc_id.trim().is_empty() {
+            push_slot_id(&mut allowed, slot1_cap, &format!("doc:{}", kd.doc_id.trim()));
+        }
+        if !kd.title.trim().is_empty() {
+            push_slot_id(&mut allowed, slot1_cap, &kd.title);
+        }
     }
     for u in &ev.rbac_identity.user_principals {
         push_slot_id(&mut allowed, slot1_cap, &u.principal_id);
@@ -1417,6 +1449,8 @@ pub(super) fn build_epistemic_and_verification_payload(
         shown_count: if shown_resources > 0 { Some(shown_resources) } else { None },
         total_matching_count: if total_resources_usize > 0 { Some(total_resources_usize) } else { None },
         expected_language_en,
+        snapshot_stale,
+        snapshot_age_minutes,
     };
 
     let verification_context = json!({
@@ -1434,7 +1468,9 @@ pub(super) fn build_epistemic_and_verification_payload(
         "evidence_truncated": v_in.evidence_truncated,
         "shown_count": v_in.shown_count,
         "total_matching_count": v_in.total_matching_count,
-        "expected_language_en": v_in.expected_language_en
+        "expected_language_en": v_in.expected_language_en,
+        "snapshot_stale": v_in.snapshot_stale,
+        "snapshot_age_minutes": v_in.snapshot_age_minutes
     });
 
     (ctx, verification_context, v_in, fail_closed_markdown)

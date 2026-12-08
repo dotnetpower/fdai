@@ -417,7 +417,12 @@ impl AzureInventoryObserverState {
                 return Ok(subs.clone());
             }
         }
-        let subs = discover_enabled_subscriptions(arm_base, token).await?;
+        let subs = discover_enabled_subscriptions(
+            arm_base,
+            token,
+            self.config.allow_loopback_test,
+        )
+        .await?;
         if !subs.is_empty() {
             *self.subscriptions_cache.write().await = Some((Instant::now(), subs.clone()));
         }
@@ -1173,7 +1178,13 @@ pub(super) fn compute_resource_fingerprint(
     state: Option<&str>,
     tags: Option<&Value>,
     provisioning_state: Option<&str>,
+    props: Option<&Value>,
 ) -> String {
+    let props_digest = props
+        .filter(|v| !v.is_null())
+        .and_then(|v| serde_json::to_vec(v).ok())
+        .map(|b| sha256_hex(&b))
+        .unwrap_or_default();
     let payload = json!({
         "name": name,
         "type": neutral_type,
@@ -1182,6 +1193,7 @@ pub(super) fn compute_resource_fingerprint(
         "state": state.unwrap_or(""),
         "provisioningState": provisioning_state.unwrap_or(""),
         "tags": tags.cloned().unwrap_or_else(|| json!({})),
+        "props_sha256": props_digest,
     });
     let bytes = serde_json::to_vec(&payload).unwrap_or_default();
     sha256_hex(&bytes)
@@ -1305,6 +1317,8 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
     }
 
     let bounded_inner = truncate_inner_props(inner);
+    let bounded_tags = bounded_inner.get("tags").filter(|v| v.is_object()).cloned();
+    let bounded_props = bounded_inner.get("properties").cloned();
     let mut envelope = serde_json::Map::new();
     envelope.insert(String::from("id"), Value::String(neutral_id.clone()));
     envelope.insert(String::from("name"), Value::String(String::from(name)));
@@ -1323,8 +1337,9 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         &location,
         &rg_lower,
         observed_state.as_deref(),
-        row.get("tags").filter(|v| v.is_object()),
+        bounded_tags.as_ref(),
         prov_state,
+        bounded_props.as_ref(),
     );
 
     let mut out_resources = vec![ProjectedResource {
@@ -1352,6 +1367,14 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
             to_type: neutral_type.clone(),
         });
     }
+
+    // Distill cross-resource operational topology edges (`attached_to`, `depends_on`).
+    out_links.extend(extract_resource_topology_links(
+        row,
+        &raw_props,
+        &neutral_id,
+        &neutral_type,
+    ));
 
     // Materialize nested VNet subnets so existing `network.subnet` nodes stay in sync.
     if neutral_type == "network.vnet" {
@@ -1397,6 +1420,7 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
                     "parent_id": neutral_id,
                     "properties": s_inner,
                 });
+                let s_props_ref = s_env.pointer("/properties/properties");
                 let s_fp = compute_resource_fingerprint(
                     s_name,
                     "network.subnet",
@@ -1405,7 +1429,12 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
                     s_prov,
                     None,
                     s_prov,
+                    s_props_ref,
                 );
+                out_links.extend(extract_subnet_topology_links(
+                    s_props_ref.unwrap_or(&Value::Null),
+                    &s_neutral_id,
+                ));
                 out_resources.push(ProjectedResource {
                     neutral_id: s_neutral_id.clone(),
                     neutral_type: String::from("network.subnet"),
@@ -1512,77 +1541,7 @@ pub(super) async fn send_arm_json(
     serde_json::from_slice(&bytes).map_err(|e| format!("ARM JSON decode error: {e}"))
 }
 
-pub(super) async fn discover_enabled_subscriptions(
-    arm_base: &str,
-    token: &str,
-) -> Result<Vec<String>, String> {
-    let url = format!("{arm_base}/subscriptions?api-version=2022-12-01");
-    let json = send_arm_json(Method::GET, &url, token, None).await?;
-    let mut subs = Vec::new();
-    if let Some(items) = json.get("value").and_then(Value::as_array) {
-        for item in items {
-            let state = item.get("state").and_then(Value::as_str).unwrap_or("");
-            let sub_id = item
-                .get("subscriptionId")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim();
-            if state.eq_ignore_ascii_case("Enabled") && !sub_id.is_empty() {
-                subs.push(String::from(sub_id));
-            }
-        }
-    }
-    Ok(subs)
-}
-
-pub(super) async fn query_arg_paginated(
-    arm_base: &str,
-    token: &str,
-    subscriptions: &[String],
-    kql: &str,
-) -> Result<ArgQueryPageResult, String> {
-    let url = format!("{arm_base}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01");
-    let mut all_rows = Vec::new();
-    let mut skip_token: Option<String> = None;
-    let mut complete = false;
-
-    for _ in 0..ARG_MAX_PAGES {
-        let mut options = json!({
-            "resultFormat": "objectArray",
-            "$top": ARG_PAGE_SIZE,
-        });
-        if let Some(st) = &skip_token {
-            if let Some(obj) = options.as_object_mut() {
-                obj.insert(String::from("$skipToken"), Value::String(st.clone()));
-            }
-        }
-        let body = json!({
-            "subscriptions": subscriptions,
-            "query": kql,
-            "options": options,
-        });
-        let resp = send_arm_json(Method::POST, &url, token, Some(body)).await?;
-        if let Some(arr) = resp.get("data").and_then(Value::as_array) {
-            all_rows.extend(arr.iter().cloned());
-        }
-        let next_skip = resp
-            .get("$skipToken")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from);
-        if next_skip.is_none() {
-            complete = true;
-            break;
-        }
-        skip_token = next_skip;
-    }
-
-    Ok(ArgQueryPageResult {
-        rows: all_rows,
-        complete,
-    })
-}
+// Paginated subscription discovery and chunked ARG querying live in `part3_topology_links`.
 
 #[derive(Clone, Debug)]
 pub(super) struct ExistingRowMeta {

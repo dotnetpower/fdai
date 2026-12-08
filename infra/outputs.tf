@@ -989,3 +989,15 @@ output "ingestion_effective_access_evidence" {
     ]
   }
 }
+
+output "arg_uami_pool" {
+  description = "Opt-in Hub ARG UAMI pool handles for multi-subscription 5-second delta collection. Null while disabled."
+  value = var.enable_arg_uami_pool ? {
+    hub_subscription_id       = data.azurerm_client_config.current.subscription_id
+    uami_count                = var.arg_uami_pool_count
+    uami_client_ids           = module.arg_uami_pool[0].uami_client_ids
+    uami_client_ids_csv       = join(",", module.arg_uami_pool[0].uami_client_ids)
+    target_subscription_count = length(var.arg_uami_target_subscription_scopes)
+    uami_pool                 = module.arg_uami_pool[0].uami_pool
+  } : null
+}

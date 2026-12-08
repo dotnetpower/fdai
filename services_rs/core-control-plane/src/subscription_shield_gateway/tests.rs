@@ -324,8 +324,8 @@ fn self_evolving_candidate_closed_loop_enforces_backtest_and_shadow_before_enfor
 #[test]
 fn embedded_governance_rules_match_revision_identities_and_ruleset() -> Result<(), String> {
     let policies = embedded_security_rule_policies();
-    assert_eq!(policies.len(), 35);
-    assert_eq!(policies.iter().filter(|p| p.locked_mandatory).count(), 16);
+    assert_eq!(policies.len(), 45);
+    assert_eq!(policies.iter().filter(|p| p.locked_mandatory).count(), 26);
     assert_eq!(policies.iter().filter(|p| p.exemption_allowed).count(), 19);
 
     let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -8,6 +8,12 @@
   <style>
 /* @include: settings/style.css */
   </style>
+  <style data-fdai-block="fdai-azure-scope">
+/* @include: settings/azure-scope.css */
+  </style>
+  <style data-fdai-block="fdai-settings-integrations">
+/* @include: settings/integrations.css */
+  </style>
   <style data-fdai-block="fdai-top-level-panels">
 /* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
 .fdai-close-icon { display: block; flex: 0 0 auto; pointer-events: none; }
@@ -86,17 +92,18 @@
                 <input type="search" class="cs-input sl-nav-search" id="slNavFilterInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="설정 메뉴 필터... (Esc 초기화)" aria-label="설정 카테고리 검색">
                 <span class="sl-nav-filter-count" id="slNavFilterCount" aria-live="polite" hidden></span>
               </div>
-              <div class="settings-nav-section-lbl" data-sl-nav-group="core">기본 · 실행 환경</div>
+              <div class="settings-nav-section-lbl" data-sl-nav-group="core">기본 환경</div>
               <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-general" data-sl-nav-group="core" data-sl-keywords="일반 언어 테마 타임존 브리핑 모션 general locale theme timezone"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment" data-sl-nav-group="core" data-sl-keywords="실행 환경 수집기 구독 프로브 릴리스 environment collector subscription probe"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
-              <button type="button" class="settings-nav-btn" data-sl-nav="settings-provision" data-sl-nav-group="core" data-sl-keywords="배포 초기 설정 온보딩 클러스터 프로비저닝 provision onboarding hub offline aks"><span>배포 · 초기 설정</span><span class="sl-nav-ro">조회</span></button>
-              <div class="settings-nav-section-lbl" data-sl-nav-group="ai">AI 모델 · 운영 정책</div>
+              <button type="button" class="settings-nav-btn" data-sl-nav="settings-provision" data-sl-nav-group="core" data-sl-keywords="배포 초기 설정 클러스터 프로비저닝 provision hub offline aks"><span>배포 · 초기 설정</span><span class="sl-nav-ro">조회</span></button>
+              <button type="button" class="settings-nav-btn" data-sl-nav="settings-scope" data-sl-nav-group="core" data-sl-keywords="관제 범위 모니터링 구독 리소스 그룹 초기 설정 온보딩 scope azure subscription resource group onboarding"><span>관제 범위</span></button>
+              <div class="settings-nav-section-lbl" data-sl-nav-group="ai">AI 운영</div>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-models" data-sl-nav-group="ai" data-sl-keywords="ai 모델 t0 t1 t2 라우팅 카탈로그 models llm openai anthropic"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-runtime" data-sl-nav-group="ai" data-sl-keywords="운영 정책 자율성 승인 만료 턴 예산 배치 가드레일 runtime policy shadow"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
-              <div class="settings-nav-section-lbl" data-sl-nav-group="access">권한 · 외부 연동</div>
+              <div class="settings-nav-section-lbl" data-sl-nav-group="access">접근 및 연동</div>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-iam" data-sl-nav-group="access" data-sl-keywords="사용자 권한 iam 역할 담당자 판테온 azure entra rbac steward"><span>사용자 · 권한</span></button>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-integrations" data-sl-nav-group="access" data-sl-keywords="외부 연동 웹훅 teams slack 이메일 ocr integrations webhook email"><span>외부 연동</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-integrations" hidden aria-hidden="true"></span></button>
-              <div class="settings-nav-section-lbl" data-sl-nav-group="obs">진단 · 운영 메모</div>
+              <div class="settings-nav-section-lbl" data-sl-nav-group="obs">진단 및 메모</div>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-diagnostics" data-sl-nav-group="obs" data-sl-keywords="시스템 상태 진단 서비스 포트 인프라 헬스체크 diagnostics health postgres"><span>시스템 상태 진단</span><span class="sl-nav-ro">조회</span></button>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-memory" data-sl-nav-group="obs" data-sl-keywords="저장된 운영 메모 보존 정책 압축 만료 memory retention compaction"><span>저장된 운영 메모</span><span class="sl-nav-ro">조회</span></button>
               <div class="sl-nav-empty" id="slNavFilterEmpty" hidden>일치하는 설정 메뉴 없음</div>
@@ -111,6 +118,9 @@
 
               <!-- 3. settings-provision -->
 <!-- @include: settings/panels/settings-provision.html -->
+
+              <!-- 4. settings-scope -->
+<!-- @include: settings/panels/settings-scope.html -->
 
               <!-- 4. settings-models -->
 <!-- @include: settings/panels/settings-models.html -->
@@ -134,7 +144,7 @@
 
           <div class="principle-bar sl-quiet-footer" role="note">
             <span>측정 기준: 수집되지 않은 값은 0으로 대체하지 않음 · 안전 정책 위반 허용치 0건</span>
-            <span>운영 설정 · 9개 카테고리 · Esc 키로 이전 화면 복귀</span>
+            <span>운영 설정 · 10개 카테고리 · Esc 키로 이전 화면 복귀</span>
           </div>
         </div>
       </main>
@@ -180,6 +190,7 @@
       </div>
     </div>
   </div>
+<!-- @include: settings/panels/azure-scope-dialog.html -->
   <script defer src="/assets/fdai-console-shell.js"></script>
   <script>
 /* @include: settings/scripts/00-settings-i18n.js */
@@ -200,6 +211,9 @@
   </script>
   <script>
 /* @include: settings/scripts/08-vm-forensic-danger-zone.js */
+  </script>
+  <script>
+/* @include: settings/scripts/09-azure-scope.js */
   </script>
 </body>
 </html>

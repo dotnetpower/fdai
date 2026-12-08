@@ -147,6 +147,7 @@
         { id: "settings-general", label: "일반" },
         { id: "settings-environment", label: "실행 환경 · 수집기", sub: true },
         { id: "settings-provision", label: "배포 · 초기 설정" },
+        { id: "settings-scope", label: "관제 범위" },
         { id: "settings-models", label: "AI 모델" },
         { id: "settings-runtime", label: "운영 정책", sub: true },
         { id: "settings-iam", label: "사용자 · 권한" },
@@ -159,7 +160,8 @@
         { id: "forecast-learning", label: "예측 모델 학습", sub: true },
         { id: "conversation-assurance", label: "대화 품질 점검", sub: true },
         { id: "context-selection-comparisons", label: "참조 정보 비교", sub: true },
-        { id: "agent-gateway", label: "MCP · A2A 에이전트 연동", sub: true }
+        { id: "agent-gateway", label: "MCP · A2A 에이전트 연동", sub: true },
+        { id: "threat-map", label: "실시간 해킹 탐지", sub: true }
       ]
     }
   ];
@@ -188,7 +190,8 @@
     "forecast-learning",
     "conversation-assurance",
     "context-selection-comparisons",
-    "agent-gateway"
+    "agent-gateway",
+    "threat-map"
   ]);
 
   const IS_STATIC_MOCK = /\.html$/i.test(location.pathname || "");
@@ -213,7 +216,7 @@
     ["detection-readiness", "alert-quality"],
     ["automation-blueprints", "workflow-builder"],
     ["provision", "settings-provision"],
-    ["onboarding", "settings-provision"],
+    ["onboarding", "settings-scope"],
     ["conversation-delivery", "settings-integrations"]
   ]);
 
@@ -222,7 +225,7 @@
   // and the command palette can search them. Labels mirror the hub tab's data-panel-title.
   const NAV_CHILD_PANELS = [
     { id: "gpu", parent: "live", label: "GPU 현황" },
-    { id: "vulnerability-risk", parent: "code-security", label: "취약점 · 위험 예측" },
+    { id: "vulnerability-risk", parent: "code-security", label: "취약점 · 노출 위험" },
     { id: "configuration-baselines", parent: "code-security", label: "설정 기준선" },
     { id: "processes", parent: "workflow-apps", label: "실행 중인 작업" },
     { id: "scheduler-runs", parent: "workflow-apps", label: "정기 작업 이력" },
@@ -298,7 +301,7 @@
     if (panelId === "agents") return "/agents";
     if (panelId === "labs") return "/labs";
     if (panelId === "provision" || panelId === "settings-provision") return "/settings/provision";
-    if (panelId === "onboarding") return "/settings/provision?view=onboarding";
+    if (panelId === "onboarding" || panelId === "settings-scope") return "/settings/scope";
     if (panelId === "conversation-delivery") return "/settings/integrations?tab=delivery";
     if (panelId === "automation-blueprints") return "/governance/automation-blueprints";
     if (panelId === "scheduled-continuations") return "/operations/workflow-apps";
@@ -377,6 +380,12 @@
       || clean === "/overview/dashboard-v2"
       || clean === "/dashboard-v2"
     ) return "resources";
+    if (clean === "/settings/provision") {
+      try {
+        const view = (new URLSearchParams(location.search || "").get("view") || "").trim().toLowerCase();
+        if (view === "onboarding") return "settings-scope";
+      } catch (_e) { /* ignore malformed search */ }
+    }
     if (clean.startsWith("/settings/")) return `settings-${clean.slice("/settings/".length)}`;
     if (clean.startsWith("/labs/")) return clean.slice("/labs/".length);
     const parts = clean.slice(1).split("/").filter(Boolean);

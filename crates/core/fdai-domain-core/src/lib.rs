@@ -1,3 +1,4 @@
+pub mod closed_loop_assurance;
 pub mod adversarial_multimodel_debate_hot;
 pub mod azure_resource_hot_causal_shield;
 pub mod code_security_hot_ontology;
@@ -20,6 +21,7 @@ pub mod conversation_grounding;
 pub mod higher_order_monitor;
 pub mod k8s_workload_analyzer;
 pub mod korean_text;
+pub mod llm_guardrails;
 pub mod network_posture_analyzer;
 pub mod typo_normalizer;
 pub mod unknown_vuln_discovery;

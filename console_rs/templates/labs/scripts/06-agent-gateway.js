@@ -230,15 +230,22 @@
       const codeEl = document.getElementById(codeId);
       if (!codeEl) return;
       const src = String(rawText ?? "");
+      const lineNumbers = src.split("\n").length >= 3;
       const pre = codeEl.closest("pre");
-      if (pre && langHint) pre.setAttribute("data-lang", langHint);
-      if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.paint === "function") {
-        window.fdaiCodeHighlight.paint(codeEl, src, langHint);
+      if (pre) {
+        pre.classList.add("cs-code-pre", "ed-hl");
+        pre.classList.toggle("has-lines", lineNumbers);
+        if (langHint) pre.setAttribute("data-lang", langHint);
+      }
+      const hl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (hl && typeof hl.paint === "function") {
+        hl.paint(codeEl, src, langHint, { lineNumbers });
       } else {
         codeEl.textContent = src;
         window.setTimeout(() => {
-          if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.paint === "function") {
-            window.fdaiCodeHighlight.paint(codeEl, src, langHint);
+          const deferredHl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+          if (deferredHl && typeof deferredHl.paint === "function") {
+            deferredHl.paint(codeEl, src, langHint, { lineNumbers });
           }
         }, 80);
       }

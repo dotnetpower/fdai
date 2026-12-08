@@ -61,6 +61,10 @@ pub const CHAT_ENGINE_JS: &str = concat!(
 pub const ADVISOR_INLINE_JS: &str = include_str!("../assets/js/fdai-advisor-inline.js");
 pub const SUBSCRIPTION_SHIELD_INLINE_JS: &str =
     include_str!("../assets/js/fdai-subscription-shield-inline.js");
+pub const THREAT_MAP_WEBGL_JS: &str = concat!(
+    include_str!("../assets/js/threat-map/01-geo-and-shaders.js"),
+    include_str!("../assets/js/threat-map/02-engine-and-ui.js"),
+);
 
 const MAX_ICON_CACHE_ENTRIES: usize = 256;
 const MAX_ICON_CACHE_BYTES: usize = 256 * 1024;
@@ -129,6 +133,7 @@ static I18N_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
 static CHAT_ENGINE_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
 static ADVISOR_INLINE_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
 static SUBSCRIPTION_SHIELD_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+static THREAT_MAP_WEBGL_JS_PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
 static CONTAINED_FILE_CACHE: OnceLock<RwLock<HashMap<PathBuf, CachedStaticFile>>> = OnceLock::new();
 
 fn contained_file_cache() -> &'static RwLock<HashMap<PathBuf, CachedStaticFile>> {
@@ -160,6 +165,10 @@ fn prebuilt_subscription_shield_js() -> &'static PrebuiltAsset {
     SUBSCRIPTION_SHIELD_JS_PREBUILT
         .get_or_init(|| PrebuiltAsset::from_static(SUBSCRIPTION_SHIELD_INLINE_JS))
 }
+fn prebuilt_threat_map_webgl_js() -> &'static PrebuiltAsset {
+    THREAT_MAP_WEBGL_JS_PREBUILT
+        .get_or_init(|| PrebuiltAsset::from_static(THREAT_MAP_WEBGL_JS))
+}
 
 fn extract_code_highlight_source(shell: &str) -> Option<String> {
     let start = "  const FDAI_HL_MAX_CHARS";
@@ -189,6 +198,7 @@ pub fn asset_version_token(asset_file: &str) -> &'static str {
         "fdai-chat-engine.js" => prebuilt_chat_engine_js().version.as_str(),
         "fdai-advisor-inline.js" => prebuilt_advisor_inline_js().version.as_str(),
         "fdai-subscription-shield-inline.js" => prebuilt_subscription_shield_js().version.as_str(),
+        "fdai-threat-map-webgl.js" => prebuilt_threat_map_webgl_js().version.as_str(),
         _ => "v4",
     }
 }
@@ -301,6 +311,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/fdai-subscription-shield-inline.js",
             get(serve_subscription_shield_inline_js),
+        )
+        .route(
+            "/assets/fdai-threat-map-webgl.js",
+            get(serve_threat_map_webgl_js),
+        )
+        .route(
+            "/fdai-threat-map-webgl.js",
+            get(serve_threat_map_webgl_js),
         )
         .route("/brand/{*path}", get(serve_brand_asset))
         .route("/azure-icons/{*path}", get(serve_azure_icon))
@@ -429,6 +447,17 @@ async fn serve_subscription_shield_inline_js(headers: HeaderMap, uri: Uri) -> Re
         "js/fdai-subscription-shield-inline.js",
         SUBSCRIPTION_SHIELD_INLINE_JS,
         prebuilt_subscription_shield_js(),
+        "application/javascript; charset=utf-8",
+    )
+}
+
+async fn serve_threat_map_webgl_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-threat-map-webgl.js",
+        THREAT_MAP_WEBGL_JS,
+        prebuilt_threat_map_webgl_js(),
         "application/javascript; charset=utf-8",
     )
 }

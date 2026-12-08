@@ -96,8 +96,43 @@ fn main() {
                 },
             )
         }
+        "next-version" => fdai_xtask::repo_ops::run_next_version(&root),
+        "pre-tool-dispatch" => fdai_xtask::repo_ops::run_pre_tool_dispatch_from_stdin(),
+        "validate-cross-path-safeguard-evidence" => {
+            let bundle = args
+                .windows(2)
+                .find(|w| w[0] == "--bundle")
+                .map(|w| std::path::PathBuf::from(&w[1]));
+            fdai_xtask::repo_ops::run_validate_cross_path_safeguard_evidence(
+                &root,
+                bundle.as_deref(),
+            )
+        }
+        "local-service-digest" => {
+            let paths_only = args.iter().any(|a| a == "--paths-only");
+            let mut inputs = Vec::new();
+            let mut idx = 1_usize;
+            while idx < args.len() {
+                let a = &args[idx];
+                if a == "--paths-only" {
+                    idx += 1;
+                } else if a == "--timing-label" {
+                    idx += 2;
+                } else {
+                    inputs.push(a.clone());
+                    idx += 1;
+                }
+            }
+            fdai_xtask::repo_ops::run_local_service_digest(&root, paths_only, &inputs)
+        }
+        "cleanup-local-broker" => {
+            let apply = args.iter().any(|a| a == "--apply");
+            fdai_xtask::repo_ops::run_cleanup_local_broker(apply)
+        }
+        "issue-review-ledger" => fdai_xtask::issue_ops::run_issue_review_ledger_cli(&args[1..]),
+        "issue-worker-label" => fdai_xtask::issue_ops::run_issue_worker_label_cli(&args[1..]),
         other => Err(format!(
-            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes)"
+            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes, next-version, pre-tool-dispatch, validate-cross-path-safeguard-evidence, local-service-digest, cleanup-local-broker, issue-review-ledger, issue-worker-label)"
         )),
     };
 

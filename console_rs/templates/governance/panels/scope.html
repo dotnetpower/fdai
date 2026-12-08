@@ -20,7 +20,7 @@
       <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
         <div class="search-wrap" style="min-width:220px;flex:1 1 260px">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="govScopeSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스 그룹 · 구독 · 환경 검색..." aria-label="관리 대상 범위 검색">
+          <input type="search" class="cs-input search-input" id="govScopeSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="리소스 그룹 · 구독 · 환경 검색..." aria-label="관리 대상 범위 검색">
         </div>
         <select class="cs-select" id="govScopeActionFilter" aria-label="조치 허용 축 필터" style="height:32px;min-height:32px;font-size:12.5px">
           <option value="all">조치 축: 전체</option>
@@ -115,7 +115,7 @@
           </label>
           <label class="gov-form-field">
             <span>리소스 그룹 (선택)</span>
-            <input type="text" class="cs-input" id="scopeDraftRg" maxlength="200" value="rg-orders-staging" placeholder="예: rg-orders-staging" aria-label="리소스 그룹 입력">
+            <input type="text" class="cs-input" id="scopeDraftRg" maxlength="200" value="rg-orders-staging" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" data-ac-value="rg" placeholder="예: rg-orders-staging" aria-label="리소스 그룹 입력">
           </label>
         </div>
         <div class="toolbar-inline" style="margin-top:10px">
@@ -134,7 +134,7 @@
         </ul>
         <details class="drawer-tech-details" style="margin-top:8px">
           <summary><span>기술 상세 · PR 제출용 JSON 초안</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-          <div class="gov-code-host" id="scopeDraftJson" data-gov-code-host data-gov-code-lang="json" data-code-title="PR 제출용 관리 범위 초안" style="margin-top:8px">{}</div>
+          <div class="gov-code-host" id="scopeDraftJson" data-gov-code-host data-code-lang="json" data-code-title="PR 제출용 관리 범위 초안" style="margin-top:8px">{}</div>
         </details>
       </div>
     </aside>

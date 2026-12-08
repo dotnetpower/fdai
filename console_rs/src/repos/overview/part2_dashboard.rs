@@ -168,8 +168,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
              count(*) FILTER (WHERE action_kind = 'hil.requested'), \
              count(*) FILTER (WHERE action_kind = 'hil.timeout'), \
              count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't0'), \
-             count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't1'), \
-             count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't2'), \
+             GREATEST(count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't1'), COALESCE((SELECT count(*) FILTER (WHERE UPPER(tier) = 'T1') FROM llm_invocation), 0)), \
+             GREATEST(count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't2'), COALESCE((SELECT count(*) FILTER (WHERE UPPER(tier) = 'T2') FROM llm_invocation), 0)), \
              count(*) FILTER (WHERE action_kind = 'control_loop.compliant'), \
              count(*) FILTER (WHERE action_kind = 'control_loop.abstain'), \
              count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
@@ -193,12 +193,22 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
              GROUP BY 1 ORDER BY count(*) DESC LIMIT 16"
         ),
         db.query_single_readonly(
-            "SELECT COALESCE((value->>'violated_count')::bigint, 0), \
-             COALESCE((value->>'compliant_count')::bigint, 0), \
-             COALESCE((value->>'abstained_count')::bigint, 0), \
-             COALESCE(value->>'completed_at', '') \
-             FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
-             ORDER BY updated_at DESC LIMIT 1"
+            "SELECT violated, compliant, abstained, completed_at FROM ( \
+               SELECT COALESCE((value->>'violated_count')::bigint, 0) AS violated, \
+                      COALESCE((value->>'compliant_count')::bigint, 0) AS compliant, \
+                      COALESCE((value->>'abstained_count')::bigint, 0) AS abstained, \
+                      COALESCE(value->>'completed_at', '') AS completed_at, \
+                      0 AS prio, updated_at AS ts \
+               FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
+               UNION ALL \
+               SELECT count(*) FILTER (WHERE state = 'open') AS violated, \
+                      count(*) FILTER (WHERE state = 'resolved') AS compliant, \
+                      0::bigint AS abstained, \
+                      COALESCE(to_char(max(detected_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS completed_at, \
+                      1 AS prio, COALESCE(max(detected_at), NOW()) AS ts \
+               FROM ontology_finding \
+               HAVING count(*) > 0 \
+             ) sub ORDER BY prio ASC, ts DESC LIMIT 1"
         ),
         db.query_single_readonly(
             "SELECT COALESCE(value->>'signal', 'signal'), \
@@ -1218,13 +1228,21 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
          LIMIT {lim} OFFSET {off}"
     );
 
+    let sec_cond = format!(
+        "({eff_state} NOT IN ('succeeded', 'running', 'active', 'enabled', 'ready', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled') \
+         AND (COALESCE(properties->>'type', '') ILIKE '%nsg%' \
+         OR COALESCE(properties->>'type', '') ILIKE '%vault%' \
+         OR COALESCE(properties->>'type', '') ILIKE '%role-assignment%' \
+         OR COALESCE(properties->>'type', '') ILIKE '%managed-identity%' \
+         OR object_type = 'PolicyArtifact'))"
+    );
     let status_summary_sql = format!(
         "SELECT count(*), \
          count(*) FILTER (WHERE object_type = 'Resource'), \
          count(*) FILTER (WHERE {eff_state} IN ('failed', 'degraded', 'unhealthy')), \
-         count(*) FILTER (WHERE {eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR {stateless_ok} OR (object_type <> 'Resource' AND object_type <> 'PolicyArtifact')), \
-         count(*) FILTER (WHERE {eff_state} NOT IN ('succeeded', 'running', 'active', 'enabled', 'ready', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled') AND (COALESCE(properties->>'type', '') ILIKE '%nsg%' OR COALESCE(properties->>'type', '') ILIKE '%vault%' OR COALESCE(properties->>'type', '') ILIKE '%role-assignment%' OR COALESCE(properties->>'type', '') ILIKE '%managed-identity%' OR object_type = 'PolicyArtifact')), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND NOT {stateless_ok}), \
+         count(*) FILTER (WHERE {eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR (NOT {sec_cond} AND ({stateless_ok} OR (object_type <> 'Resource' AND object_type <> 'PolicyArtifact')))), \
+         count(*) FILTER (WHERE {sec_cond}), \
+         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND NOT {stateless_ok} AND NOT {sec_cond}), \
          COALESCE(to_char(MAX(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
          count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} IN ('stopped', 'deallocated', 'disabled')) \
          FROM ontology_resource"

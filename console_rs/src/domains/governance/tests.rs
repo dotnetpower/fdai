@@ -1314,10 +1314,10 @@ async fn governance_security_redteam_blocks_malicious_queries_and_reports_offlin
 }
 
 #[tokio::test]
-async fn subscription_security_35_operational_rules_integrate_with_governance_workbench_and_locked_floor(
+async fn subscription_security_36_operational_rules_integrate_with_governance_workbench_and_locked_floor(
 ) -> Result<(), String> {
     let rules = gov_repo::load_subscription_security_operational_rules();
-    assert_eq!(rules.len(), 35, "expected 35 subscription security operational rules");
+    assert_eq!(rules.len(), 45, "expected 45 subscription security operational rules");
 
     let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1372,14 +1372,14 @@ async fn subscription_security_35_operational_rules_integrate_with_governance_wo
     .await;
     assert_eq!(
         filtered.get("filtered_total").and_then(Value::as_u64),
-        Some(35)
+        Some(45)
     );
     assert_eq!(
         filtered
             .get("rules")
             .and_then(Value::as_array)
             .map(Vec::len),
-        Some(35)
+        Some(45)
     );
 
     let deny = gov_repo::update_rule_activation(
@@ -1406,7 +1406,7 @@ async fn subscription_security_35_operational_rules_integrate_with_governance_wo
         posture
             .pointer("/security_rules/subscription_shield_rules/total")
             .and_then(Value::as_u64),
-        Some(35)
+        Some(45)
     );
     Ok(())
 }
@@ -1754,11 +1754,11 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     assert_eq!(resp_prom_ok.status(), StatusCode::OK);
 
     // Stage 5 [P2 5-Way Parity & Revision Lock Gate]:
-    // 1) config/subscription-security-attack-paths.json (14 signatures)
-    // 2) rule-catalog/subscription-security/rules.json (35 rules: 16 locked, 19 exemptable)
-    // 3) rule-catalog/rule-sets/subscription-security-ironclad.yaml (35 members)
-    // 4) rule-catalog/action-types/*.yaml (35 valid action types)
-    // 5) rule-catalog/rule-revision-identities.json (35 sub-shield.* SHA-256 digests)
+    // 1) config/subscription-security-attack-paths.json (15 signatures: AP-01..AP-15)
+    // 2) rule-catalog/subscription-security/rules.json (45 rules: 26 locked, 19 exemptable)
+    // 3) rule-catalog/rule-sets/subscription-security-ironclad.yaml (45 members)
+    // 4) rule-catalog/action-types/*.yaml (45 valid action types)
+    // 5) rule-catalog/rule-revision-identities.json (45 sub-shield.* SHA-256 digests)
     let attack_paths_json: Value = serde_json::from_str(
         &std::fs::read_to_string(repo_root.join("config/subscription-security-attack-paths.json"))
             .map_err(|e| e.to_string())?,
@@ -1768,11 +1768,11 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
         .get("signatures")
         .and_then(Value::as_array)
         .ok_or_else(|| String::from("missing signatures array"))?;
-    assert_eq!(sigs.len(), 14, "expected 14 attack-path signatures");
+    assert_eq!(sigs.len(), 15, "expected 15 attack-path signatures");
 
     let rules = gov_repo::load_subscription_security_operational_rules();
-    assert_eq!(rules.len(), 35);
-    assert_eq!(rules.iter().filter(|r| r.locked_mandatory).count(), 16);
+    assert_eq!(rules.len(), 45);
+    assert_eq!(rules.iter().filter(|r| r.locked_mandatory).count(), 26);
     assert_eq!(rules.iter().filter(|r| r.exemption_allowed).count(), 19);
     for sig in sigs {
         let sig_id = sig

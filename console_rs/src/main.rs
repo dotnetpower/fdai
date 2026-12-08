@@ -90,6 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if db_configured {
         fdai_console_v4::spawn_live_pulse_recorder(state.db.clone());
         fdai_console_v4::resource_index::spawn_warmup(state.db.clone());
+        fdai_console_v4::repos::governance::spawn_document_projection_reconciler(state.db.clone());
     }
     fdai_console_v4::repos::model_provision_executor::spawn_t1_latency_probe_worker(
         state.workspace_root.clone(),

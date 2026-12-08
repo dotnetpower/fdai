@@ -60,6 +60,8 @@ pub(super) fn snapshot_answer_verification_metrics() -> Value {
         "numeric_mismatch_blocked": numeric_mismatch_blocked,
         "total_verified": total_verified,
         "abstain_rate_pct": abstain_rate_pct,
+        "abstain_rate_measured": total_verified > 0,
+        "measurement_status": if total_verified == 0 { "not_measured" } else { "measured" },
     })
 }
 

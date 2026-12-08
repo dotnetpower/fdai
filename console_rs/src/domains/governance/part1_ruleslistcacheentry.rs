@@ -732,11 +732,22 @@ pub fn router() -> Router<AppState> {
             ),
         )
         .route(
+            "/api/v4/governance/documents/reconcile",
+            post(
+                api_governance_documents_reconcile
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
+        )
+        .route(
             "/api/v4/governance/documents/{doc_id}/distill",
             post(
                 api_governance_documents_distill
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
+        )
+        .route(
+            "/api/v4/governance/documents/{doc_id}",
+            axum::routing::delete(api_governance_documents_delete),
         )
         .route(
             "/api/v4/governance/trust-routing",

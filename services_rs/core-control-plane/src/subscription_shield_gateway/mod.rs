@@ -47,11 +47,24 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
 mod models_and_ledger;
+mod shield_http_handlers;
 #[allow(unused_imports)]
 pub use models_and_ledger::{HEADER_OPERATOR_TOKEN, MAX_SHIELD_BODY_BYTES, MAX_TRACKED_SUBSCRIPTIONS, MAX_DISPATCH_RECEIPTS, MAX_COOLDOWNS_PER_SUBSCRIPTION, MAX_BUNDLE_RESOURCES, MAX_EXEMPTIONS_PER_SUBSCRIPTION, MAX_CANDIDATE_RULES, MAX_PROBE_OUTCOMES_PER_SUBSCRIPTION, MAX_PROBE_DETAIL_BYTES, MAX_GUARD_KEY_BYTES, MAX_EXEMPTION_TTL_MS, NotificationDispatchReceipt, AzureResourceGraphRecord, AzureRoleBindingRecord, AzureNsgExposureRecord, AzureSubscriptionTelemetryBundle, ShieldEvaluationResponse, WireTelemetryPoint, WireMetricTimeSeries, WireCausalPairInput, AzureHotCausalPredictRequest, AzureHotCausalVerifyProbesRequest, AzureHotCausalSettleRequest, GovernanceExemptionSyncRequest, CandidateRuleRegisterRequest, CandidateRulePromoteRequest, SubscriptionShieldGatewayState, project_azure_inventory_to_snapshot, dispatch_security_notifications};
 #[allow(unused_imports)]
-use models_and_ledger::{EMBEDDED_ATTACK_PATH_CATALOG_JSON, EMBEDDED_GOVERNANCE_SECURITY_RULES_JSON, EmbeddedSecurityRulePolicy, embedded_security_rule_policies, find_embedded_security_rule_policy, is_safe_governance_token, StoredHotCausalContext, ShieldLedger, default_skew_ms, default_max_lag, default_observer_window, default_poll_interval, default_true, is_valid_var_approval_id, is_wildcard_target, is_valid_subscription_id, json_no_store, classify_node_kind, prop_bool, prop_str, prop_f64, route_channels, evaluate_and_record, handle_catalog, handle_evaluate, handle_project_azure, handle_get_assessment, handle_summary, handle_collect_live, AutonomousCycleHttpRequest, handle_hot_causal_autonomous_cycle, AdversarialEvalHttpRequest, handle_hot_causal_adversarial_eval, McpAuditRequest, TaintCheckRequest, handle_eventgrid_delta, handle_mcp_audit};
+use models_and_ledger::{MIN_LIVE_PROBE_COOLDOWN_MS, EMBEDDED_ATTACK_PATH_CATALOG_JSON, EMBEDDED_GOVERNANCE_SECURITY_RULES_JSON, EmbeddedSecurityRulePolicy, embedded_security_rule_policies, find_embedded_security_rule_policy, is_safe_governance_token, StoredHotCausalContext, ShieldLedger, default_skew_ms, default_max_lag, default_observer_window, default_poll_interval, default_true, is_valid_var_approval_id, is_wildcard_target, is_valid_subscription_id, json_no_store, classify_node_kind, prop_bool, prop_str, prop_f64, route_channels, evaluate_and_record, };
+#[allow(unused_imports)]
+use shield_http_handlers::{handle_catalog, handle_evaluate, handle_project_azure, handle_get_assessment, handle_summary, handle_collect_live, AutonomousCycleHttpRequest, handle_hot_causal_autonomous_cycle, AdversarialEvalHttpRequest, handle_hot_causal_adversarial_eval, McpAuditRequest, TaintCheckRequest, handle_eventgrid_delta, handle_ingest_multi_surface, handle_mcp_audit};
+mod agentic_breakout_ledger;
+mod dynamic_rules_routes;
+pub mod dynamic_rules_runtime;
 mod handlers_core;
+pub mod threat_intel_cycle;
+mod invariant_alert_bridge;
+mod ontology_causal_hot_bridge;
+mod shield_persistence_and_discovery;
+pub mod uami_pool_persistence_and_scheduler;
+mod uami_pool_routes;
+pub use uami_pool_persistence_and_scheduler::spawn_arg_uami_pool_scheduler_if_enabled;
 #[allow(unused_imports)]
 pub use handlers_core::{build_subscription_shield_routes};
 #[allow(unused_imports)]

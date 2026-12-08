@@ -10,7 +10,10 @@
     status: "Installation status", refresh: "Refresh status", connecting: "Connecting",
     initializing: "Opening your authenticated setup session...", request: "Request", action: "Action",
     errorCode: "Error code", account: "Connect Azure",
+    accountConnectedBadge: "Connected",
+    switchAccount: "Switch account",
     loginHelp: "Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.",
+    loginHelpConnected: "Signed in with your active Azure CLI subscription. Proceed to Step 2 below, or switch to another account or tenant.",
     signInOptions: "Sign-in options",
     tenant: "Azure tenant ID or domain (optional)",
     tenantHelp: "Leave blank to use your active Azure CLI tenant, or enter a tenant ID or domain before signing in.",
@@ -65,15 +68,17 @@
     enrollment: "Installation does not enroll this target in managed lifecycle or prove managed-lifecycle readiness.",
     offline: "Offline installation is not supported in this screen. The existing signed offline CLI workflow remains unchanged.",
     footer: "Local session. Explicit approvals. Verified outcomes.",
-    idle: "Not started", working: "Working", reviewPhase: "Approval required", ready: "Verified ready", unverified: "Readiness not verified",
+    idle: "Not started", working: "Working", reviewPhase: "Approval required", ready: "Verified ready", unverified: "Readiness not verified", dryRunVerified: "Dry-run verified",
+    dryRunHeading: "Dry-run plan verified",
+    dryRunHelp: "Plan validation passed with no Azure resources modified. To apply live changes, click Reset configuration, submit a plan, and check 'Apply live Azure changes' in Step 3.",
     blocked: "Blocked", failed: "Failed", interrupted: "Interrupted", disconnected: "Status unavailable",
     observed: "Last checked", network: "Cannot contact the local Hub. No request was automatically retried. Refresh status before taking another action.",
     uncertain: "The request response was lost. Its outcome is unknown. Refresh status or inspect the retained state before resuming; do not submit another installation.",
     auth: "Setup authentication failed. Reopen setup from the Hub launcher to establish a local session.",
     invalid: "The Hub returned an invalid status. No action is available until a valid status is received.",
     requestFailed: "The Hub rejected the request. Refresh status and inspect the reported problem.",
-    railEdition: "Edition / Stencil",
-    editionLabel: "Console Edition / Stencil profile",
+    railEdition: "Edition",
+    editionLabel: "Console Edition",
     editionLite: "Lite — Observe & Alert (Free, watermark-free)",
     editionStandard: "Standard SRE (Signed entitlement or Trial watermark)",
     editionEnterprise: "Full Enterprise (All 8 domains, signed entitlement)",
@@ -147,8 +152,8 @@
     intro: "Azure를 연결하고 AKS 또는 ACA를 선택한 다음, 검토된 시작 기본값으로 FDAI Console을 배포하세요.",
     standalone: "이 로컬 Hub는 FDAI Runtime이나 PostgreSQL 없이 시작됩니다.",
     stepConnect: "Azure 연결", stepTarget: "설치 대상 선택", stepReview: "계획 검토 및 실행", stepReady: "설치 완료",
-    railEdition: "에디션 / Stencil",
-    editionLabel: "Console 에디션 · Stencil 프로필",
+    railEdition: "에디션",
+    editionLabel: "Console 에디션",
     editionLite: "경량(Lite) — 관측·알림 (무료 · 무워터마크)",
     editionStandard: "표준 SRE (서명된 Entitlement 또는 트라이얼 워터마크)",
     editionEnterprise: "풀 엔터프라이즈 (전체 8도메인 · 서명 필요)",
@@ -178,7 +183,10 @@
     status: "설치 상태", refresh: "상태 새로 고침", connecting: "연결 중",
     initializing: "인증된 로컬 설정 세션을 여는 중입니다...", request: "요청", action: "작업",
     errorCode: "오류 코드", account: "Azure 연결",
+    accountConnectedBadge: "연결됨",
+    switchAccount: "다른 계정으로 로그인",
     loginHelp: "이 컴퓨터에서 Microsoft 로그인 창이 열립니다. 현재 Azure CLI 기본 구독이 읽기 전용 배포 대상이 됩니다.",
+    loginHelpConnected: "현재 Azure CLI 계정과 구독이 연결되었습니다. 아래 2단계에서 런타임을 선택해 배포하거나, 필요 시 다른 계정으로 전환하세요.",
     signInOptions: "로그인 옵션",
     tenant: "Azure 테넌트 ID 또는 도메인 (선택 사항)",
     tenantHelp: "비워 두면 현재 활성화된 Azure CLI 테넌트를 사용하며, 다른 테넌트로 로그인하려면 테넌트 ID 또는 도메인을 입력하세요.",
@@ -229,7 +237,9 @@
     scope: "설치 범위", enrollment: "설치만으로 이 대상이 관리형 수명 주기에 등록되거나 관리형 수명 주기의 준비 완료가 검증되지는 않습니다.",
     offline: "이 화면은 오프라인 설치를 지원하지 않습니다. 기존의 서명된 오프라인 CLI 설치 절차는 그대로 유지됩니다.",
     footer: "로컬 세션. 명시적 승인. 결과 검증.",
-    idle: "시작 전", working: "진행 중", reviewPhase: "승인 필요", ready: "준비 완료 검증됨", unverified: "준비 완료 미검증",
+    idle: "시작 전", working: "진행 중", reviewPhase: "승인 필요", ready: "준비 완료 검증됨", unverified: "준비 완료 미검증", dryRunVerified: "드라이런 검증 완료",
+    dryRunHeading: "드라이런 계획 검증 완료",
+    dryRunHelp: "배포 계획 검증이 완료되었으며 실제 Azure 리소스는 변경되지 않았습니다. 실제 배포를 진행하려면 '설정 초기화 (다시 선택)' 후 3단계 검토에서 '실제 Azure 배포 적용'을 체크하고 승인하세요.",
     blocked: "차단됨", failed: "실패", interrupted: "중단됨", disconnected: "상태 조회 불가",
     observed: "마지막 조회", network: "로컬 Hub에 연결할 수 없습니다. 요청을 자동으로 재시도하지 않았습니다. 다른 작업을 실행하기 전에 상태를 새로 고치세요.",
     uncertain: "요청 응답을 받지 못해 결과를 알 수 없습니다. 재개하기 전에 상태를 새로 고치거나 저장된 상태를 점검하세요. 새 설치를 요청하지 마세요.",
@@ -348,6 +358,10 @@
   function localizeMessage(value) {
     if (!value || locale !== "ko") return value;
     if (koMessages[value]) return koMessages[value];
+    const dryRunMatch = value.match(/^Dry-run plan verified \(([^)]+)\)\. No Azure resources were modified\./);
+    if (dryRunMatch) {
+      return `드라이런 배포 계획이 검증되었습니다 (${dryRunMatch[1]}). 실제 Azure 리소스는 변경되지 않았습니다. 실제 적용하려면 3단계 검토 화면에서 '실제 Azure 배포 적용'을 체크한 뒤 승인하세요.`;
+    }
     const pfBlocked = value.match(/^Azure region '([^']+)' preflight blocked \((.+)\)\./);
     if (pfBlocked) {
       return `선택한 '${pfBlocked[1]}' 리전에서 사전 점검이 차단되었습니다 (사유: ${pfBlocked[2]}). 설정을 초기화하고 Bootstrap을 중지한 다음, 가용한 리전을 검토해 --region 옵션으로 다시 시작하세요.`;
@@ -727,11 +741,31 @@
     const fresh = available && !active && !status?.request_id;
     const recovery = ["failed", "blocked", "interrupted", "unverified"].includes(status?.phase);
     const abortable = ["working", "review", "unverified", "failed", "blocked"].includes(status?.phase);
+    const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
+    const activeAccount = hasAccounts ? status.accounts[0] : null;
+    const activeUser = status?.entra_session?.principal || activeAccount?.user || "";
+    if ($("account-section")) $("account-section").classList.toggle("is-connected", hasAccounts);
+    if ($("account-connected-badge")) {
+      $("account-connected-badge").hidden = !hasAccounts;
+      $("account-connected-badge").textContent = text("accountConnectedBadge");
+    }
+    if ($("account-connected-banner")) {
+      $("account-connected-banner").hidden = !hasAccounts;
+      if (hasAccounts && $("account-connected-detail")) {
+        const subName = activeAccount.name || activeAccount.id || "";
+        $("account-connected-detail").textContent = activeUser ? `${activeUser} · ${subName}` : subName;
+      }
+    }
+    if ($("account-help")) {
+      $("account-help").textContent = text(hasAccounts ? "loginHelpConnected" : "loginHelp");
+    }
+    $("login").classList.toggle("secondary", hasAccounts);
+    $("login").textContent = text(hasAccounts ? "switchAccount" : "login");
     $("login").disabled = !fresh && !(available && recovery);
     $("tenant").disabled = $("login").disabled;
     if ($("device-code")) $("device-code").disabled = $("login").disabled;
     $("accounts").disabled = !fresh;
-    $("configuration-fields").disabled = !fresh || !Array.isArray(status?.accounts) || status.accounts.length === 0;
+    $("configuration-fields").disabled = !fresh || !hasAccounts;
     $("refresh").disabled = loading;
     $("approve").disabled = !available || !reviewCurrent() ||
       $("confirmation").value !== (status?.review?.confirmation_required || "");
@@ -783,10 +817,13 @@
     renderProvisionStages();
     $("skeleton").hidden = phase !== "working";
     $("status-live").setAttribute("aria-busy", String(phase === "working"));
+    const isDryRunResult = phase === "unverified" && typeof status.message === "string" &&
+      status.message.startsWith("Dry-run plan verified");
     const phaseKey = phase === "review" ? "reviewPhase" :
+      isDryRunResult ? "dryRunVerified" :
       phase === "ready" && !status.deployment_ready ? "unverified" : phase;
     setText("phase", text(connected ? phaseKey : "disconnected"));
-    $("phase").dataset.phase = connected ? phase : "disconnected";
+    $("phase").dataset.phase = connected ? (isDryRunResult ? "ready" : phase) : "disconnected";
     setText("message", localizeMessage(status.message) || text(phase === "review" ? "reviewPhase" : phase));
     $("request-meta").hidden = !status.request_id && !status.error_code;
     $("request-id").textContent = status.request_id || "-";
@@ -826,6 +863,10 @@
     $("next-section").hidden = Boolean(review) || recovery || ready;
     const url = ready ? safeConsole(status.console_url) : null;
     $("recovery-section").hidden = !recovery && !(ready && !url);
+    $("recovery-section").classList.toggle("is-dry-run", isDryRunResult);
+    setText("recovery-heading", text(isDryRunResult ? "dryRunHeading" : "recovery"));
+    const recHelp = $("recovery-section")?.querySelector("p[data-i18n='recoveryHelp']");
+    if (recHelp) recHelp.textContent = text(isDryRunResult ? "dryRunHelp" : "recoveryHelp");
     $("console-link").removeAttribute("href");
     $("console-link").hidden = !url;
     if ($("console-origin-text")) {

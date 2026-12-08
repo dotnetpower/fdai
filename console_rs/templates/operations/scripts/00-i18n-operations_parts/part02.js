@@ -410,9 +410,13 @@
     [/^① 확정 취약점 · CVE\/KEV \(([0-9,]+)\)$/, (_, n) => `① Confirmed · CVE/KEV (${n})`],
     [/^② 잠재 취약점 · 공격 경로 \(([0-9,]+)\)$/, (_, n) => `② Latent · Attack Paths (${n})`],
     [/^③ 미지 취약점 예측 · 가설 \(([0-9,]+)\)$/, (_, n) => `③ Predictive · Hypotheses (${n})`],
+    [/^① 확인된 취약점 · CVE\/KEV \(([0-9,]+)\)$/, (_, n) => `① Confirmed Vulnerabilities · CVE/KEV (${n})`],
+    [/^② 노출 · 연계 위험 \(([0-9,]+)\)$/, (_, n) => `② Exposure & Chained Risks (${n})`],
+    [/^③ 사전 점검 신호 · 조기 주의 \(([0-9,]+)\)$/, (_, n) => `③ Proactive Signals · Early Advisories (${n})`],
     [/^실측 ([0-9,]+)건$/, (_, n) => `Measured ${n}`],
     [/^동결 창 ([0-9,]+)건$/, (_, n) => `${n} freeze window(s)`],
     [/^탐지 ([0-9,]+)건$/, (_, n) => `${n} detected`],
+    [/^동일 시각대 인벤토리 관측 보기 \(#([0-9]+)\) →$/, (_, seq) => `View Nearby Inventory Observation (#${seq}) →`],
     [/^([0-9,]+)건 확인됨$/, (_, n) => `${n} verified`],
 
     // Day of week + schedule & alert quality chart tooltips
@@ -482,6 +486,9 @@
     [/^확정 취약점 ([0-9,]+)건 \(KEV 악용 확인 ([0-9,]+)건\)$/, (_, a, b) => `${a} confirmed vulnerabilities (${b} KEV exploited)`],
     [/^잠재 취약점 ([0-9,]+)건 \(외부 노출 결합 ([0-9,]+)건\)$/, (_, a, b) => `${a} latent vulnerabilities (${b} externally exposed)`],
     [/^미지 취약점 예측 ([0-9,]+)건 \(가설 · 확정 미합산\)$/, (_, a) => `${a} predictive hypotheses (not summed with confirmed)`],
+    [/^확인된 취약점 ([0-9,]+)건 \(KEV 악용 확인 ([0-9,]+)건\)$/, (_, a, b) => `${a} confirmed vulnerabilities (${b} KEV exploited)`],
+    [/^노출 · 연계 위험 ([0-9,]+)건 \(외부 노출 결합 ([0-9,]+)건\)$/, (_, a, b) => `${a} exposure & chained risks (${b} externally exposed)`],
+    [/^사전 점검 신호 ([0-9,]+)건 \(조기 주의 · 취약점 미합산\)$/, (_, a) => `${a} proactive signals (early advisories · not counted as CVEs)`],
     [/^미스캔 이미지 ([0-9,]+)개 \(데이터 없음 · 0 대체 금지\)$/, (_, n) => `${n} unscanned images (no data · never substitute 0)`],
     [/^미스캔 컨테이너 이미지 ([0-9,]+)개$/, (_, n) => `${n} unscanned container images`],
 
@@ -686,6 +693,9 @@
     [/^Go 취약점 DB (.+?) ↗$/, (_, id) => `Go Vuln DB ${id} ↗`],
     [/^확정 취약점 ([0-9,]+)건 \(PostgreSQL 실측\)$/, (_, n) => `${n} confirmed vulnerabilities (PostgreSQL live)`],
     [/^잠재 취약점 ([0-9,]+)건 \(의존성·경로\)$/, (_, n) => `${n} latent vulnerabilities (deps & paths)`],
+    [/^확인된 취약점 ([0-9,]+)건 \((PostgreSQL 실측|CVE·KEV)\)$/, (_, n, src) => `${n} confirmed vulnerabilities (${src === "CVE·KEV" ? "CVE·KEV" : "PostgreSQL live"})`],
+    [/^노출 · 연계 위험 ([0-9,]+)건 \(의존성·경로\)$/, (_, n) => `${n} exposure & chained risks (deps & paths)`],
+    [/^사전 점검 신호 ([0-9,]+)건 \(취약점 미합산\)$/, (_, n) => `${n} proactive signals (not counted as CVEs)`],
     [/^실시간 분석 신호 ([0-9,]+)건 \(상관 ≠ 확정\)$/, (_, n) => `${n} live analyzer signals (correlation ≠ confirmed)`],
     [/^코드 스캔 ([0-9,]+)건 · 실시간 분석 ([0-9,]+)건 실측 완료 \(미스캔 항목은 0건 안전으로 대체하지 않음\)$/, (_, a, b) => `${a} code scan + ${b} live analyzer findings (unscanned never shown as 0 safe)`],
     [/^기준선 미관측 보류 ([0-9,]+)건 · 코드 스캔 ([0-9,]+)건 · 실시간 분석 ([0-9,]+)건 \(미스캔 항목은 0건 안전으로 대체하지 않음\)$/, (_, ab, a, b) => `${ab} baseline abstained · ${a} code scan · ${b} live analyzer (unscanned never shown as 0 safe)`],
@@ -878,7 +888,7 @@
       (_, tag, sev) => `Missing required tag ${tr(tag)} (${tr(sev)})`,
     ],
     [
-      /^(.+?) 규칙의 알림 품질 진단 결과입니다\. 우측 '알림 개선 초안 만들기' 폼에 반영해 모의 실행 \(Shadow\) 초안을 검토할 수 있습니다\.$/,
+      /^(.+?) 규칙의 알림 품질 진단 결과입니다\. 우측 '알림 개선 초안 만들기' 폼에 반영해 (?:감시 전용|모의 실행) \(Shadow\) 초안을 검토할 수 있습니다\.$/,
       (_, r) => `Alert quality diagnostic for ${tr(r)}. Apply it to the draft form on the right to review in Shadow mode.`,
     ],
     [/^(보안 정책|비용 정책|복원력 정책|변경 안전 정책|거버넌스 정책|준수 정책|네트워크 정책|AKS 정책|쿠버네티스 정책|OPA 정책) · (.+)$/, (_, dom, stem) => `${tr(dom)} · ${stem}`],

@@ -56,7 +56,7 @@
           domEl(
             "div",
             { className: "toolbar-inline" },
-            domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: buildPanelItemUrl("audit", missingId), attrs: { "data-action-surface": "navigate" }, text: "운영 이력에서 찾기" }),
+            domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: buildSafeAuditHref(missingId, missingId), attrs: { "data-action-surface": "navigate" }, text: "운영 이력에서 찾기" }),
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
@@ -156,16 +156,20 @@
     }
 
     function createOpsCodeBlock(source, lang, title, opts) {
-      if (window.fdaiCodeHighlight?.createBlock) {
-        return window.fdaiCodeHighlight.createBlock(source, lang, Object.assign({ title }, opts || {}));
+      const cb = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (cb?.createBlock) {
+        return cb.createBlock(source, lang, Object.assign({ title }, opts || {}));
       }
       return domEl("div", null, domEl("p", { text: "구문 표시기 미연결: 원본 코드만 표시합니다." }), domEl("pre", { text: source }));
     }
 
     function enhanceOpsPresentation(root) {
       if (!root?.querySelectorAll) return;
-      const highlighter = window.fdaiCodeHighlight;
-      if (highlighter?.paint) {
+      const cb = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+      if (cb?.enhanceAll) {
+        cb.enhanceAll(root);
+      }
+      if (cb?.paint || cb?.highlightElement) {
         root.querySelectorAll("pre, .cs-source-code, .diff-line-del, .diff-line-add").forEach((node) => {
           if (node.closest(".cs-code-block") && (node.dataset.hlDone === "1" || node.classList.contains("ed-hl"))) return;
           const source = node.textContent || "";
@@ -174,17 +178,24 @@
             opsPaintedCode.set(node, source);
             return;
           }
-          const rawHint = node.getAttribute("data-ops-code-lang") || node.getAttribute("data-code-lang")
+          const rawHint = node.getAttribute("data-code-lang") || node.getAttribute("data-ops-code-lang")
             || (node.matches(".diff-line-del, .diff-line-add") ? "diff" : "");
           const hint = rawHint === "log" ? "prompt" : rawHint;
           if (node.tagName === "PRE") {
-            const code = domEl("code");
-            highlighter.paint(code, source, hint);
-            node.replaceChildren(code);
-            node.classList.add("cs-code-pre", "ed-hl");
-            node.dataset.hlDone = "1";
-          } else {
-            highlighter.paint(node, source, hint);
+            const showLineNumbers = source.split("\n").length >= 3;
+            if (cb.highlightElement) {
+              cb.highlightElement(node, hint, { inline: true, lineNumbers: showLineNumbers });
+            } else {
+              const code = domEl("code");
+              cb.paint(code, source, hint, { lineNumbers: showLineNumbers });
+              node.replaceChildren(code);
+              node.classList.add("cs-code-pre", "ed-hl");
+              if (showLineNumbers) node.classList.add("has-lines");
+              node.dataset.hlDone = "1";
+            }
+            node.dataset.hlSourceLen = String(source.length);
+          } else if (cb.paint) {
+            cb.paint(node, source, hint, { lineNumbers: false });
             node.classList.add("ed-hl");
           }
           opsPaintedCode.set(node, source);
@@ -210,9 +221,9 @@
       });
       const itemId = opts.itemId ? String(opts.itemId).trim() : "";
       if (itemId) reflectSelectedItemUrl(itemId);
-      const footerLinks = Array.isArray(opts.footerLinks) && opts.footerLinks.length
+      const footerLinks = Array.isArray(opts.footerLinks)
         ? opts.footerLinks
-        : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", itemId || undefined) }];
+        : [buildSafeAuditLink(itemId, itemId)];
 
       const resolvedAskPrompt = opts.askChatPrompt || `${title} 항목의 실측 상태·원인 근거와 권장 조치를 쉽게 설명해 줘.`;
       const resolvedFocusContext = opts.focusContext && typeof opts.focusContext === "object"
@@ -856,11 +867,11 @@
             : inferredKind === "policy_evaluation"
               ? [
                   { label: "운영 규칙에서 보기 →", href: buildPanelItemUrl("rules", "") },
-                  { label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.rawId || t.id) },
+                  buildSafeAuditLink(t.rawId || t.id, t.target || t.title || t.id),
                 ]
               : t.kind === "control" && String(t.id || "").startsWith("inc:")
                 ? [{ label: "장애 대응에서 보기 →", href: buildPanelItemUrl("incidents", t.rawId || t.id) }]
-                : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.rawId || t.id) }];
+                : [buildSafeAuditLink(t.rawId || t.id, t.target || t.title || t.id)];
           const tileAskPrompt = inferredKind === "policy_evaluation"
             ? `${tileTitle} 결과의 주요 위반 규칙·신규 위반(+1) 내용과 보류 사유, 권장 조치를 쉽게 설명해 줘.`
             : (inferredKind === "deleted_resource"
@@ -1227,7 +1238,7 @@
             text: "초기 설정 체크리스트로 이동",
             on: {
               click: () => {
-                location.href = "/settings/provision?view=onboarding";
+                location.href = "/settings/scope";
               },
             },
           })

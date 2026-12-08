@@ -61,7 +61,7 @@
         return delibT("결정론 규칙", "Deterministic T0");
       }
       if (m === "sample-preview") return delibT("표본 미리보기", "Sample");
-      return m.replace(/-202\d-\d{2}-\d{2}$/, "");
+      return m.replace(/-202\d-\d{2}-\d{2}\b/g, "");
     }
 
     const DELIB_RULE_LABELS = {
@@ -181,6 +181,56 @@
       };
     }
 
+    function resolveDelibEvidenceLinks(rawRef) {
+      const s = String(rawRef || "").trim();
+      const links = [];
+      if (!s) return links;
+      if (s.startsWith("finding:")) {
+        const parts = s.split(":");
+        const ruleId = (parts[1] || "").trim();
+        const target = parts.slice(2).join(":").trim();
+        if (ruleId) {
+          links.push({
+            href: `/governance/rules?item=${encodeURIComponent(ruleId)}`,
+            label: delibT("규칙 보기", "Rule")
+          });
+        }
+        if (target) {
+          links.push({
+            href: `/overview/resources?q=${encodeURIComponent(target)}`,
+            label: delibT("리소스 보기", "Resource")
+          });
+        }
+        return links;
+      }
+      if (s.startsWith("inventory:")) {
+        links.push({ href: "/overview/resources", label: delibT("리소스 현황", "Resources") });
+        return links;
+      }
+      if (s.startsWith("finops:")) {
+        links.push({ href: "/overview/cost-governance", label: delibT("비용 거버넌스", "Cost Governance") });
+        return links;
+      }
+      if (s.startsWith("slo:")) {
+        links.push({ href: "/overview/operating-outcomes", label: delibT("운영 성과", "Outcomes") });
+        return links;
+      }
+      if (DELIB_RULE_LABELS[s] || /^(?:compute|object-storage|network|postgres|key-vault|aks|security|storage|identity|secret-store)\.[a-z0-9._-]{3,56}$/i.test(s)) {
+        links.push({
+          href: `/governance/rules?item=${encodeURIComponent(s)}`,
+          label: delibT("규칙 보기", "Rule")
+        });
+        return links;
+      }
+      if (/^(?:fdai|vm|aks|rg|apim|kv|st|nsg|vnet|pg|acr|law|sub)-[a-z0-9][a-z0-9._-]{1,48}$/i.test(s)) {
+        links.push({
+          href: `/overview/resources?q=${encodeURIComponent(s)}`,
+          label: delibT("리소스 보기", "Resource")
+        });
+      }
+      return links;
+    }
+
     function createDelibEvidenceCardEl(rawRef) {
       const info = humanizeDelibEvidenceRef(rawRef);
       const row = document.createElement("div");
@@ -194,7 +244,340 @@
         detEl.textContent = info.detail;
         row.appendChild(detEl);
       }
+      const evLinks = resolveDelibEvidenceLinks(rawRef);
+      if (evLinks.length > 0) {
+        const linkWrap = document.createElement("span");
+        linkWrap.className = "cs-delib-ev-links";
+        evLinks.forEach((lkInfo) => {
+          const a = document.createElement("a");
+          a.className = "cs-delib-ev-link";
+          a.href = lkInfo.href;
+          a.setAttribute("data-action-surface", "navigate");
+          a.textContent = lkInfo.label;
+          linkWrap.appendChild(a);
+        });
+        row.appendChild(linkWrap);
+      }
       return row;
+    }
+
+    function delibArtifactKindLabel(kind) {
+      const k = String(kind || "").trim();
+      if (k === "rule_candidate" || k === "rego_rule_draft") return delibT("규칙 보강 초안", "Rule Draft");
+      if (k === "approval_draft" || k === "hil_proposal") return delibT("조치 사전점검 초안", "Approval Preflight");
+      if (k === "knowledge_distillation" || k === "runbook_patch") return delibT("운영 런북 초안", "Runbook Draft");
+      return delibT("제안 초안", "Draft");
+    }
+
+    function humanizeDelibArtifactNotice(artifact) {
+      const rawDesc = delibPickBi(artifact && artifact.detail_ko, artifact && artifact.detail_en) || "";
+      if (!rawDesc || /규칙 검토 큐에 전달되는|지식 저장소 검토 큐용|review queue|queued for/i.test(rawDesc)) {
+        return delibT(
+          "토론에서 제안된 읽기 전용 초안입니다. 대상 화면에 자동 등록되지 않으며, 드로어에서 검토·복사 후 수동 반영합니다.",
+          "Read-only draft proposed during deliberation. Not auto-queued; inspect or copy from the draft viewer before manual adoption."
+        );
+      }
+      return rawDesc;
+    }
+
+    function resolveDelibArtifactLink(artifact, session) {
+      if (!artifact || typeof artifact !== "object") return null;
+      const rawRoute = normalizeDelibTargetRoute(artifact.target_route);
+      if (rawRoute && (rawRoute.includes("?item=") || rawRoute.includes("?q="))) {
+        return { href: rawRoute, label: delibT("관련 항목 열기", "Open Related Item") };
+      }
+
+      const kind = String(artifact.kind || "").trim();
+      const hay = `${artifact.title_ko || ""} ${artifact.title_en || ""} ${artifact.content_md || ""}`;
+      const evRefs = Array.isArray(session && session.evidence_refs) ? session.evidence_refs : [];
+
+      const extractRuleId = () => {
+        const findingRuleIds = [];
+        for (const ev of evRefs) {
+          const es = String(ev || "").trim();
+          if (es.startsWith("finding:")) {
+            const rid = (es.split(":")[1] || "").trim();
+            if (rid && !findingRuleIds.includes(rid)) findingRuleIds.push(rid);
+          }
+        }
+        // 1) Prefer an observed finding rule ID explicitly referenced in this artifact's title/body
+        const hayLow = hay.toLowerCase();
+        for (const rid of findingRuleIds) {
+          if (hayLow.includes(rid.toLowerCase())) return rid;
+        }
+        // 2) Match any canonical 3-segment rule ID in artifact text (excluding common web/file domains)
+        const m = /\b[a-z][a-z0-9-]{1,24}\.[a-z][a-z0-9-]{1,28}\.[a-z0-9._-]{2,36}\b/i.exec(hay);
+        if (m && !/\.(?:com|org|net|io|gov|json|yaml|yml|md|js|ts|rs|py|html|css)$/i.test(m[0]) && !/^fdai\.security\.draft$/i.test(m[0])) {
+          return m[0];
+        }
+        // 3) Fall back to primary observed finding rule ID for this deliberation session
+        return findingRuleIds[0] || "";
+      };
+
+      const extractTargetRes = () => {
+        const m = /\b(?:fdai|vm|aks|rg|apim|kv|st|nsg|vnet|pg|acr|law|sub)-[a-z0-9][a-z0-9._-]{1,48}\b/i.exec(hay);
+        if (m) return m[0];
+        for (const ev of evRefs) {
+          const es = String(ev || "").trim();
+          if (es.startsWith("finding:")) {
+            const tgt = es.split(":").slice(2).join(":").trim();
+            if (tgt) return tgt;
+          }
+        }
+        return "";
+      };
+
+      if (kind === "rule_candidate" || kind === "rego_rule_draft") {
+        const ruleId = extractRuleId();
+        if (ruleId) {
+          return {
+            href: `/governance/rules?item=${encodeURIComponent(ruleId)}`,
+            label: delibT("관련 규칙 보기", "View Related Rule")
+          };
+        }
+        return null;
+      }
+
+      if (kind === "approval_draft" || kind === "hil_proposal") {
+        // Read-only draft is not queued in /operations/hil-queue yet; link to the actual target resource instead
+        const targetRes = extractTargetRes();
+        if (targetRes) {
+          return {
+            href: `/overview/resources?q=${encodeURIComponent(targetRes)}`,
+            label: delibT("대상 리소스 보기", "Inspect Resource")
+          };
+        }
+        return null;
+      }
+
+      if (kind === "knowledge_distillation" || kind === "runbook_patch") {
+        // Correct backend /governance/ontology mis-mapping to actual Knowledge Base
+        return {
+          href: "/governance/knowledge",
+          label: delibT("지식 베이스 열기", "Open Knowledge Base")
+        };
+      }
+
+      return null;
+    }
+
+    function openDelibChatWithDraft(session, artifact) {
+      const sTitle = session ? delibPickBi(session.title_ko, session.title_en) : "";
+      const aTitle = artifact ? delibPickBi(artifact.title_ko, artifact.title_en) : "";
+      const prompt = delibT(
+        `에이전트 토론 "${sTitle}"에서 제안된 초안 "${aTitle}"을 현재 운영 환경에 안전하게 반영하기 위한 사전 검증 절차와 주의사항을 안내해 주세요.`,
+        `Guide me through safely validating and applying the proposed draft "${aTitle}" from deliberation "${sTitle}".`
+      );
+      if (window.FdaiChat && typeof window.FdaiChat.openWithPrompt === "function") {
+        window.FdaiChat.openWithPrompt(prompt);
+        return;
+      }
+      const chatTrigger = document.querySelector("[data-open-chat-context]");
+      if (chatTrigger) chatTrigger.click();
+      setTimeout(() => {
+        const inp = document.querySelector("#fdaiChatSidebar textarea, #fdaiChatSidebar input[type='text']");
+        if (inp) {
+          inp.value = prompt;
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+          inp.focus();
+        }
+      }, 120);
+    }
+
+    async function submitDelibArtifactFeedback(session, idx, decision, triggerBtn) {
+      if (!session || !session.id) return;
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/v4/agents/deliberations/${encodeURIComponent(session.id)}/feedback`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ artifact_index: idx, decision })
+        });
+        const resp = await res.json().catch(() => ({}));
+        if (res.ok && resp.data && resp.data.ok) {
+          if (resp.data.roi) delibState.roi = resp.data.roi;
+          delibState.lastDetailSig = "";
+          renderDelibPolicyAndBudget();
+          renderDelibSessionDetail(session, { force: true });
+          if (delibState.drawerMode === "drafts") {
+            renderDelibDraftInspector(session, idx);
+          }
+          showLocalToast(delibT(
+            decision === "adopted"
+              ? "유용한 초안으로 채택 기록했습니다 (ROI 반영 · 자동 실행/등록 없음)"
+              : "초안을 기각으로 기록했습니다 (ROI 반영)",
+            decision === "adopted"
+              ? "Recorded as Adopted (ROI updated; no auto-mutation or auto-queueing)"
+              : "Recorded as Dismissed (ROI updated)"
+          ));
+        } else {
+          const errCode = (resp && (resp.error || (resp.data && resp.data.error))) || `HTTP ${res.status}`;
+          showLocalToast(delibT(`피드백 저장 실패: ${errCode}`, `Failed to save feedback: ${errCode}`));
+        }
+      } catch (_) {
+        showLocalToast(delibT("피드백 저장 실패: 네트워크 연결을 확인하세요", "Failed to save feedback: network error"));
+      } finally {
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    }
+
+    function renderDelibDraftInspector(session, focusDraftIdx) {
+      const metaEl = document.getElementById("delibDraftMeta");
+      const listEl = document.getElementById("delibDraftList");
+      delibClearEl(metaEl);
+      delibClearEl(listEl);
+      if (!session || !listEl) {
+        if (listEl) {
+          const empty = document.createElement("div");
+          empty.className = "delib-help-note";
+          empty.textContent = delibT("먼저 좌측에서 토론 세션을 선택해 주세요.", "Select a deliberation session first.");
+          listEl.appendChild(empty);
+        }
+        return;
+      }
+      const artList = Array.isArray(session.artifacts) ? session.artifacts : [];
+      const fbMap = (delibState.roi && delibState.roi.feedback_by_session && delibState.roi.feedback_by_session[session.id]) || {};
+      if (metaEl) {
+        const cntSpan = document.createElement("span");
+        cntSpan.textContent = delibT(
+          `제안 초안 ${artList.length}건 · 모두 읽기 전용이며 자동 적용/큐 등록되지 않습니다`,
+          `${artList.length} proposed drafts · Read-only, never auto-applied or auto-queued`
+        );
+        metaEl.appendChild(cntSpan);
+      }
+      if (artList.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "delib-help-note";
+        empty.textContent = delibT("이 토론 세션에는 생성된 산출물 초안이 없습니다.", "No artifact drafts were generated for this session.");
+        listEl.appendChild(empty);
+        return;
+      }
+
+      let focusCard = null;
+      artList.forEach((a, idx) => {
+        const title = delibPickBi(a.title_ko, a.title_en) || a.kind || "Draft";
+        const desc = humanizeDelibArtifactNotice(a);
+        const md = String(a.content_md || "").trim();
+        const curDec = fbMap[String(idx)] && fbMap[String(idx)].decision ? fbMap[String(idx)].decision : "";
+
+        const card = document.createElement("article");
+        card.className = `delib-draft-card${focusDraftIdx != null && Number(focusDraftIdx) === idx ? " is-focus-turn" : ""}`;
+        card.id = `delibDraftCard-${idx}`;
+        if (focusDraftIdx != null && Number(focusDraftIdx) === idx) focusCard = card;
+
+        const head = document.createElement("div");
+        head.className = "delib-draft-head";
+        const hTitle = document.createElement("h4");
+        hTitle.className = "delib-draft-title";
+        hTitle.textContent = `${idx + 1}. ${title}`;
+        head.appendChild(hTitle);
+
+        const tags = document.createElement("div");
+        tags.className = "delib-tok-meta-row";
+        const kindTag = document.createElement("span");
+        kindTag.className = "ag-tj-kind-tag";
+        kindTag.textContent = delibArtifactKindLabel(a.kind);
+        tags.appendChild(kindTag);
+        if (a.target_agent) {
+          const agTag = document.createElement("span");
+          agTag.className = "ag-tj-kind-tag";
+          agTag.textContent = a.target_agent;
+          tags.appendChild(agTag);
+        }
+        if (curDec === "adopted" || curDec === "dismissed") {
+          const stTag = document.createElement("span");
+          stTag.className = "ag-tj-kind-tag";
+          stTag.textContent = curDec === "adopted" ? delibT("채택 기록됨", "Adopted") : delibT("기각 기록됨", "Dismissed");
+          tags.appendChild(stTag);
+        }
+        head.appendChild(tags);
+        card.appendChild(head);
+
+        const descP = document.createElement("p");
+        descP.className = "delib-art-desc";
+        descP.textContent = desc;
+        card.appendChild(descP);
+
+        if (md) {
+          const codeMod = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+          const richEl = codeMod && typeof codeMod.renderRichContent === "function"
+            ? codeMod.renderRichContent(md, { title, maxHeight: "340px", compact: true, copyable: true })
+            : null;
+          if (richEl) {
+            card.appendChild(richEl);
+          } else {
+            const pre = document.createElement("pre");
+            pre.className = "delib-draft-pre";
+            pre.textContent = md;
+            card.appendChild(pre);
+          }
+        }
+
+        const actBar = document.createElement("div");
+        actBar.className = "delib-art-actions";
+        if (isLiveModeNow()) {
+          const makeBtn = (dec, koLbl, enLbl) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `cs-btn cs-btn-sm${curDec === dec ? " is-selected" : ""}`;
+            btn.setAttribute("data-action-surface", "none");
+            btn.setAttribute("data-action-risk", "write");
+            btn.setAttribute(
+              "data-ut-title",
+              delibT("토론 실효성(ROI) 평가로만 기록되며 실제 리소스/규칙을 자동 변경하지 않습니다", "Records ROI evaluation only; never mutates live rules or resources")
+            );
+            btn.textContent = curDec === dec ? `✓ ${delibT(koLbl, enLbl)}` : delibT(koLbl, enLbl);
+            btn.addEventListener("click", () => submitDelibArtifactFeedback(session, idx, dec, btn));
+            return btn;
+          };
+          actBar.appendChild(makeBtn("adopted", "채택", "Adopt"));
+          actBar.appendChild(makeBtn("dismissed", "기각", "Dismiss"));
+        }
+        if (md) {
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "cs-btn cs-btn-sm";
+          copyBtn.setAttribute("data-action-surface", "copy");
+          copyBtn.textContent = delibT("초안 복사", "Copy Draft");
+          copyBtn.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(md);
+              showLocalToast(delibT("실행 초안을 클립보드에 복사했습니다.", "Copied draft to clipboard."));
+            } catch (_) {
+              showLocalToast(delibT("클립보드 복사 권한을 확인해 주세요.", "Clipboard copy unavailable."));
+            }
+          });
+          actBar.appendChild(copyBtn);
+        }
+        const deepLink = resolveDelibArtifactLink(a, session);
+        if (deepLink) {
+          const lk = document.createElement("a");
+          lk.className = "cs-btn cs-btn-sm";
+          lk.href = deepLink.href;
+          lk.setAttribute("data-action-surface", "navigate");
+          lk.textContent = deepLink.label;
+          actBar.appendChild(lk);
+        }
+        const chatBtn = document.createElement("button");
+        chatBtn.type = "button";
+        chatBtn.className = "cs-btn cs-btn-sm";
+        chatBtn.setAttribute("data-action-surface", "chat");
+        chatBtn.textContent = delibT("채팅에서 검토", "Review in Chat");
+        chatBtn.addEventListener("click", () => {
+          closeDelibDrawer();
+          openDelibChatWithDraft(session, a);
+        });
+        actBar.appendChild(chatBtn);
+
+        card.appendChild(actBar);
+        listEl.appendChild(card);
+      });
+
+      if (focusCard) {
+        setTimeout(() => {
+          try { focusCard.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_e) { /* noop */ }
+        }, 60);
+      }
     }
 
     function buildFullPromptPlainText(session) {
@@ -324,26 +707,33 @@
         head.appendChild(copyBtn);
         card.appendChild(head);
 
+        const codeMod = window.FdaiCodeBlock || window.fdaiCodeHighlight;
         if (pa && pa.captured) {
-          const sysLbl = document.createElement("p");
-          sysLbl.className = "delib-prompt-label";
-          sysLbl.textContent = delibT("System 프롬프트 (역할·안전 규칙)", "System Prompt (Role & Safety Rules)");
-          card.appendChild(sysLbl);
-
-          const sysPre = document.createElement("pre");
-          sysPre.className = "delib-prompt-pre";
-          sysPre.textContent = String(pa.system_prompt || "");
-          card.appendChild(sysPre);
-
-          const usrLbl = document.createElement("p");
-          usrLbl.className = "delib-prompt-label";
-          usrLbl.textContent = delibT("User 프롬프트 (실측 데이터·토론 초안)", "User Prompt (Measured Facts & Draft)");
-          card.appendChild(usrLbl);
-
-          const usrPre = document.createElement("pre");
-          usrPre.className = "delib-prompt-pre";
-          usrPre.textContent = String(pa.user_prompt || "");
-          card.appendChild(usrPre);
+          const sysTitle = delibT("System 프롬프트 (역할·안전 규칙)", "System Prompt (Role & Safety Rules)");
+          const usrTitle = delibT("User 프롬프트 (실측 데이터·토론 초안)", "User Prompt (Measured Facts & Draft)");
+          const sysText = String(pa.system_prompt || "");
+          const usrText = String(pa.user_prompt || "");
+          if (codeMod && typeof codeMod.createBlock === "function") {
+            card.appendChild(codeMod.createBlock(sysText, "prompt", { title: sysTitle, maxHeight: "280px", wrap: true, compact: true }));
+            card.appendChild(codeMod.createBlock(usrText, "prompt", { title: usrTitle, maxHeight: "280px", wrap: true, compact: true }));
+          } else {
+            const sysLbl = document.createElement("p");
+            sysLbl.className = "delib-prompt-label";
+            sysLbl.textContent = sysTitle;
+            card.appendChild(sysLbl);
+            const sysPre = document.createElement("pre");
+            sysPre.className = "delib-prompt-pre";
+            sysPre.textContent = sysText;
+            card.appendChild(sysPre);
+            const usrLbl = document.createElement("p");
+            usrLbl.className = "delib-prompt-label";
+            usrLbl.textContent = usrTitle;
+            card.appendChild(usrLbl);
+            const usrPre = document.createElement("pre");
+            usrPre.className = "delib-prompt-pre";
+            usrPre.textContent = usrText;
+            card.appendChild(usrPre);
+          }
         } else {
           const note = document.createElement("p");
           note.className = "delib-help-note";
@@ -353,10 +743,15 @@
           );
           card.appendChild(note);
 
-          const factPre = document.createElement("pre");
-          factPre.className = "delib-prompt-pre";
-          factPre.textContent = JSON.stringify(t.fact_snapshot || {}, null, 2);
-          card.appendChild(factPre);
+          const factJson = JSON.stringify(t.fact_snapshot || {}, null, 2);
+          if (codeMod && typeof codeMod.createBlock === "function") {
+            card.appendChild(codeMod.createBlock(factJson, "json", { title: "fact_snapshot", maxHeight: "280px", compact: true }));
+          } else {
+            const factPre = document.createElement("pre");
+            factPre.className = "delib-prompt-pre";
+            factPre.textContent = factJson;
+            card.appendChild(factPre);
+          }
         }
 
         listEl.appendChild(card);
@@ -378,18 +773,18 @@
     }
 
     function delibFmtNum(n) {
-      if (typeof n !== "number" || !Number.isFinite(n)) return "—";
+      if (typeof n !== "number" || !Number.isFinite(n)) return "-";
       return n.toLocaleString();
     }
 
     function delibCadLabel(cad) {
       const m = DELIB_CADENCE_META[cad];
-      return m ? delibT(m.ko, m.en) : String(cad || "—");
+      return m ? delibT(m.ko, m.en) : String(cad || "-");
     }
 
     function delibCatLabel(cat) {
       const m = DELIB_CATEGORY_META[cat];
-      return m ? delibT(m.ko, m.en) : String(cat || "—");
+      return m ? delibT(m.ko, m.en) : String(cat || "-");
     }
 
     function delibTurnKindLabel(kind) {
@@ -727,7 +1122,7 @@
               `${delibFmtNum(sm.total_tokens)} (${delibFmtNum(sm.prompt_tokens)}+${delibFmtNum(sm.completion_tokens)})`,
               `@${sm.mention_count ?? 0}`,
               `${((Number(sm.duration_ms) || 0) / 1000).toFixed(2)}s`,
-              sm.cost_microusd != null ? `~${delibFmtUsd(sm.cost_microusd)}` : "—"
+              sm.cost_microusd != null ? `~${delibFmtUsd(sm.cost_microusd)}` : "-"
             ];
             cells.forEach((txt) => {
               const td = document.createElement("td");
@@ -761,18 +1156,20 @@
       });
     }
 
-    function openDelibDrawer(mode, focusTurnIdx, opts) {
+    function openDelibDrawer(mode, focusIdx, opts) {
       const options = opts || {};
       const bd = document.getElementById("delibDrawerBackdrop");
       const pol = document.getElementById("delibPolicyPanel");
       const run = document.getElementById("delibRunConfirm");
       const prm = document.getElementById("delibPromptInspector");
+      const drf = document.getElementById("delibDraftInspector");
       const tabPol = document.getElementById("delibDrawerTabPolicy");
       const tabRun = document.getElementById("delibDrawerTabRun");
+      const tabDrf = document.getElementById("delibDrawerTabDrafts");
       const tabPrm = document.getElementById("delibDrawerTabPrompts");
       const title = document.getElementById("delibDrawerTitle");
       const sub = document.getElementById("delibDrawerSub");
-      const m = mode === "run" ? "run" : mode === "prompts" ? "prompts" : "policy";
+      const m = mode === "run" ? "run" : mode === "prompts" ? "prompts" : mode === "drafts" ? "drafts" : "policy";
       delibState.drawerMode = m;
       delibState.pendingDtab = "";
       if (!options.skipUrlSync) {
@@ -780,27 +1177,36 @@
       }
       if (pol) pol.hidden = m !== "policy";
       if (run) run.hidden = m !== "run";
+      if (drf) drf.hidden = m !== "drafts";
       if (prm) prm.hidden = m !== "prompts";
       if (tabPol) { tabPol.classList.toggle("is-active", m === "policy"); tabPol.setAttribute("aria-selected", String(m === "policy")); }
       if (tabRun) { tabRun.classList.toggle("is-active", m === "run"); tabRun.setAttribute("aria-selected", String(m === "run")); }
+      if (tabDrf) { tabDrf.classList.toggle("is-active", m === "drafts"); tabDrf.setAttribute("aria-selected", String(m === "drafts")); }
       if (tabPrm) { tabPrm.classList.toggle("is-active", m === "prompts"); tabPrm.setAttribute("aria-selected", String(m === "prompts")); }
       if (title) {
         title.textContent = m === "run"
           ? delibT("지금 1회 토론 실행", "Run 1 Deliberation Now")
-          : m === "prompts"
-            ? delibT("전체 LLM 프롬프트 · 토큰 상세", "Full LLM Prompts & Token Audit")
-            : delibT("토론 주기 · 토큰 예산 설정", "Deliberation Schedule & Token Budget");
+          : m === "drafts"
+            ? delibT("산출물 초안 검토 (읽기 전용)", "Review Proposed Drafts (Read-Only)")
+            : m === "prompts"
+              ? delibT("전체 LLM 프롬프트 · 토큰 상세", "Full LLM Prompts & Token Audit")
+              : delibT("토론 주기 · 토큰 예산 설정", "Deliberation Schedule & Token Budget");
       }
       if (sub) {
         sub.textContent = m === "run"
           ? delibT("읽기 전용 오프패스 토론을 즉시 시작합니다. Azure 리소스는 변경되지 않습니다.", "Start an off-path read-only deliberation now. Zero Azure mutations.")
-          : m === "prompts"
-            ? delibT("각 에이전트 발언에 사용된 모델, 입력·출력 토큰 수, System·User 프롬프트 원문을 투명하게 확인합니다.", "Inspect the exact model, input/output tokens, and System/User prompts for each turn.")
-            : delibT("오프패스 읽기 전용 토론 주기, 허용 주제, 실측 기반 토큰 한도를 관리합니다.", "Configure cadences, allowed categories, and empirically calibrated token caps.");
+          : m === "drafts"
+            ? delibT("에이전트가 제안한 Rego 규칙·런북·사전점검 초안을 넓게 검토하고 복사·채택하거나 관련 규칙·리소스로 이동합니다.", "Review proposed Rego rules, runbooks, and preflight checklists in full, copy or evaluate them, or jump to linked rules and resources.")
+            : m === "prompts"
+              ? delibT("각 에이전트 발언에 사용된 모델, 입력·출력 토큰 수, System·User 프롬프트 원문을 투명하게 확인합니다.", "Inspect the exact model, input/output tokens, and System/User prompts for each turn.")
+              : delibT("오프패스 읽기 전용 토론 주기, 허용 주제, 실측 기반 토큰 한도를 관리합니다.", "Configure cadences, allowed categories, and empirically calibrated token caps.");
       }
       if (m === "prompts") {
         const curSess = delibState.detailCache.get(delibState.selectedId) || null;
-        renderDelibPromptInspector(curSess, focusTurnIdx);
+        renderDelibPromptInspector(curSess, focusIdx);
+      } else if (m === "drafts") {
+        const curSess = delibState.detailCache.get(delibState.selectedId) || null;
+        renderDelibDraftInspector(curSess, focusIdx);
       }
       if (bd) bd.hidden = false;
       document.getElementById("delibPolicyToggleBtn")?.setAttribute("aria-expanded", String(m === "policy"));
@@ -809,6 +1215,7 @@
         fetchDeliberationsOverview(true, { silent: true });
       }
       if (m === "run") document.getElementById("delibRunCadence")?.focus();
+      else if (m === "drafts") document.getElementById("delibDrawerCloseBtn")?.focus();
       else if (m === "prompts") document.getElementById("delibCopyAllPromptsBtn")?.focus();
       else document.getElementById("delibPolEnabled")?.focus();
     }

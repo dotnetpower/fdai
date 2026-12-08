@@ -5,6 +5,7 @@ pub mod azure_hot_causal_agent_orchestrator;
 pub mod azure_inventory_observer;
 pub mod azure_log_observer;
 pub mod catalog_materializer;
+pub mod llm_budget_lease;
 pub mod ontology_catalog_sync;
 pub mod pantheon_control_loop;
 pub mod pantheon_deliberation;
@@ -13,6 +14,7 @@ pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod telemetry_gateway;
 pub mod telemetry_series_collector;
+pub mod threat_intel_feed;
 pub mod telemetry_wave23_extensions;
 pub mod migrated;
 pub mod sse_guard;
@@ -103,9 +105,15 @@ pub fn build_service_axum_routes_with_deliberation(
         .merge(aks_outbound_connector::build_connector_gateway_routes(
             connector_state,
         ))
-        .merge(subscription_shield_gateway::build_subscription_shield_routes(
-            shield_state,
-        ))
+        .merge({
+            subscription_shield_gateway::threat_intel_cycle::spawn_threat_intel_scheduler_if_enabled(
+                shield_state.clone(),
+            );
+            subscription_shield_gateway::spawn_arg_uami_pool_scheduler_if_enabled(
+                shield_state.clone(),
+            );
+            subscription_shield_gateway::build_subscription_shield_routes(shield_state)
+        })
         .merge(azure_inventory_observer::build_inventory_observer_routes(
             observer_state,
         ))
@@ -120,6 +128,9 @@ pub fn build_service_axum_routes_with_deliberation(
         ))
         .merge(pantheon_deliberation::build_deliberation_routes(
             deliberation_state,
+        ))
+        .merge(llm_budget_lease::build_llm_guardrail_routes(
+            llm_budget_lease::shared_llm_guardrail_state(),
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
         .merge(telemetry_gateway::build_telemetry_gateway_routes(

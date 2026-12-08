@@ -118,6 +118,7 @@ mod tests {
         assert!(v1.contains("catLinWebglCanvas"));
         assert!(v1.contains("catKgCanvas"));
         assert!(v1.contains("catScatterWebglCanvas"));
+        assert!(v1.contains("catThreatMapWebglCanvas"));
         assert!(v1.contains("catRuntimeMissingRoot"));
         assert!(v1.contains("catChatStudioRoot"));
         assert!(v1.contains("catLiveMonitoringRoot"));
@@ -137,6 +138,7 @@ mod tests {
         assert!(tpl.contains("catLinWebglCanvas"));
         assert!(tpl.contains("catKgCanvas"));
         assert!(tpl.contains("catScatterWebglCanvas"));
+        assert!(tpl.contains("catThreatMapWebglCanvas"));
         assert!(tpl.contains("catRuntimeMissingRoot"));
         assert!(tpl.contains("catChatStudioRoot"));
         assert!(tpl.contains("catLiveMonitoringRoot"));

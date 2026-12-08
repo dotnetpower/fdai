@@ -705,6 +705,13 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         expected_language_en: vc
                             .get("expected_language_en")
                             .and_then(serde_json::Value::as_bool),
+                        snapshot_stale: vc
+                            .get("snapshot_stale")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false),
+                        snapshot_age_minutes: vc
+                            .get("snapshot_age_minutes")
+                            .and_then(serde_json::Value::as_i64),
                     }
                 });
 
@@ -950,8 +957,9 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                                 final_text = build_server_fail_closed(vin, &verdict.violations);
                             }
                         } else {
-                            v_claim_status = String::from("verified");
-                            v_claim_reason = String::from("azure_openai_grounded");
+                            // W3-04: Never claim "verified" when no V-CLAIM verification context was provided.
+                            v_claim_status = String::from("unverified");
+                            v_claim_reason = String::from("no_v_claim_context");
                         }
 
                         if has_usage {

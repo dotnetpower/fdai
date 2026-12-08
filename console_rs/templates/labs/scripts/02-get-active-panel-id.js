@@ -145,7 +145,7 @@
         const bar = document.getElementById("slLiveBoundaryBar");
         if (badge) setBadge(badge, "tone-sre", "동기화 지연 (Stale)");
         if (bar) bar.setAttribute("data-pulse-status", "stale");
-        setTxt("slLivePulseText", `마지막 KST 동기화 후 ${ageSec}초 경과 · 우측 [지금 동기화]로 즉시 갱신할 수 있습니다.`);
+        setTxt("slLivePulseText", `마지막 동기화 후 ${ageSec}초 경과 · 우측 버튼으로 즉시 갱신`);
         if (syncBtn) syncBtn.hidden = false;
       } else if (syncBtn && !syncBtn.hidden) {
         syncBtn.hidden = true;
@@ -337,6 +337,15 @@
           setApiErrorBanner(false);
           lastLiveSyncMs = Date.now();
           updateLastProbeReltime(new Date().toISOString(), true);
+          const pulseBadge = document.getElementById("slLivePulseBadge");
+          const syncNowBtn = document.getElementById("slLiveSyncNowBtn");
+          if (pulseBadge) setBadge(pulseBadge, "tone-live", "실시간 관측 중");
+          if (bar) bar.setAttribute("data-pulse-status", "live");
+          if (syncNowBtn) syncNowBtn.hidden = true;
+          setTxt("slLivePulseText", "실시간 관측 연결됨 · 최신 동기화 완료");
+          if (pid === "threat-map" && window.fdaiThreatMapEngine && typeof window.fdaiThreatMapEngine.refreshAll === "function") {
+            window.fdaiThreatMapEngine.refreshAll();
+          }
           const srcLabel = src === "postgres-direct" ? "로컬 DB 실측" : "실측 연결";
           setBadge(badge, "tone-live", `Live: ${srcLabel} (${scope})`);
           badge.setAttribute("data-ut-val", `${srcLabel} (${scope})`);
@@ -807,7 +816,7 @@
        SAMPLE-ONLY DATASETS (Strictly isolated: NEVER rendered in Live mode)
        ===================================================================== */
     const SAMPLE_SUMMARY = {
-      countBadge: "5개 모듈 준비됨 (Sample)",
+      countBadge: "7개 모듈 준비됨 (Sample)",
       modules: {
         "aks-commerce": {
           badge: "격리 정상",
@@ -878,7 +887,9 @@
       "assurance-twin": "변경 적용 전/후 보안·정책 차이와 영향 리소스를 사전 점검합니다.",
       "forecast-learning": "예측 정확도 검증 곡선과 요일·시간대별 관측 밀도를 분석합니다.",
       "conversation-assurance": "에이전트 응답의 근거 충실도·환각 여부·안전 경계 준수를 심사합니다.",
-      "context-selection-comparisons": "기준 정책(A)과 후보 정책(B)의 정확도·토큰 절감·근거 보존을 비교합니다."
+      "context-selection-comparisons": "기준 정책(A)과 후보 정책(B)의 정확도·토큰 절감·근거 보존을 비교합니다.",
+      "agent-gateway": "구독 내 외부 에이전트가 FDAI를 MCP·A2A로 연동하고 개발 도구용 구현·테스트 프롬프트를 복사합니다.",
+      "threat-map": "글로벌 공격 궤적과 Azure 리전 보안 노출을 2D/3D WebGL2 지도로 시각화·개선합니다."
     };
 
     /* --- Panel 2: AKS Commerce (Live read-only vs Sample 3-step chaos rehearsal) --- */

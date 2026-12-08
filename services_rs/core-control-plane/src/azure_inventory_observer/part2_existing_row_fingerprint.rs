@@ -32,7 +32,8 @@ pub(super) fn existing_row_fingerprint(row_props: &Value) -> String {
         .pointer("/properties/provisioningState")
         .and_then(Value::as_str);
     let tags = inner.get("tags").filter(|v| v.is_object());
-    compute_resource_fingerprint(name, ntype, &location, &rg_lower, state, tags, prov)
+    let props = inner.get("properties");
+    compute_resource_fingerprint(name, ntype, &location, &rg_lower, state, tags, prov, props)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,25 +70,40 @@ impl AzureInventoryObserverState {
         let mut rgs_complete = true;
         let mut res_complete = true;
 
+        let mut any_sub_succeeded = false;
+        let mut last_rg_err: Option<String> = None;
         for sub_id in &subscriptions {
             let rg_url = format!(
                 "{arm_base}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
             );
-            let rg_res =
-                list_arm_paginated(&rg_url, token, self.config.allow_loopback_test).await?;
-            rgs_complete &= rg_res.complete;
-            all_rows.extend(rg_res.rows);
+            match list_arm_paginated(&rg_url, token, self.config.allow_loopback_test).await {
+                Ok(rg_res) => {
+                    any_sub_succeeded = true;
+                    rgs_complete &= rg_res.complete;
+                    all_rows.extend(rg_res.rows);
+                }
+                Err(err) => {
+                    rgs_complete = false;
+                    last_rg_err = Some(err);
+                }
+            }
 
             let res_url =
                 format!("{arm_base}/subscriptions/{sub_id}/resources?api-version=2021-04-01");
             match list_arm_paginated(&res_url, token, self.config.allow_loopback_test).await {
                 Ok(r) => {
+                    any_sub_succeeded = true;
                     res_complete &= r.complete;
                     all_rows.extend(r.rows);
                 }
                 Err(_) => {
                     res_complete = false;
                 }
+            }
+        }
+        if !any_sub_succeeded {
+            if let Some(err) = last_rg_err {
+                return Err(err);
             }
         }
 
@@ -355,9 +371,70 @@ pub(super) async fn persist_observed_rows(
         })
         .unwrap_or(false);
 
+    // HOLE-11: Backfill cross-resource topology links (`attached_to`, `depends_on`) on ArgDeep
+    // when existing DB rows were persisted before topology link extraction existed.
+    let non_contains_count = links_set
+        .values()
+        .filter(|l| l.link_type != "contains")
+        .count();
+    // OPT-04: Compare non-contains topology links per observed subscription scope so a populated
+    // subscription never masks an un-backfilled newly onboarded subscription.
+    let needs_topology_backfill = if !flags.preserve_existing_resource_properties
+        && non_contains_count > 0
+    {
+        let mut any_scope_missing = false;
+        for scope in &observed_scopes {
+            let scope_prefix_slash = format!("{scope}/");
+            let expected_for_scope = links_set
+                .values()
+                .filter(|l| {
+                    l.link_type != "contains"
+                        && (l.from_id == *scope || l.from_id.starts_with(&scope_prefix_slash))
+                        && (projected_by_id.contains_key(&l.from_id)
+                            || existing.contains_key(&l.from_id))
+                        && (projected_by_id.contains_key(&l.to_id)
+                            || existing.contains_key(&l.to_id))
+                })
+                .count();
+            if expected_for_scope == 0 {
+                continue;
+            }
+            let eq_lit = pg_quote_literal(scope);
+            let like_lit = pg_quote_literal(&format!("{scope}/%"));
+            let q = format!(
+                "SELECT count(*) FROM ontology_link \
+                 WHERE link_type IN ('attached_to', 'depends_on') \
+                   AND (from_id = {eq_lit} OR from_id LIKE {like_lit})"
+            );
+            let db_for_scope = client
+                .simple_query(&q)
+                .await
+                .ok()
+                .and_then(|res| {
+                    res.rows
+                        .first()
+                        .and_then(|r| r.first())
+                        .and_then(|v| v.as_deref())
+                        .and_then(|s| s.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            if db_for_scope < expected_for_scope {
+                any_scope_missing = true;
+                break;
+            }
+        }
+        any_scope_missing
+    } else {
+        false
+    };
+
     let mut pending_journal_sqls: Vec<String> = Vec::new();
 
-    if !to_insert.is_empty() || !to_update.is_empty() || !to_delete.is_empty() {
+    if !to_insert.is_empty()
+        || !to_update.is_empty()
+        || !to_delete.is_empty()
+        || needs_topology_backfill
+    {
         client.simple_query("BEGIN").await?;
         let tx_res: Result<(), String> = async {
             client
@@ -397,61 +474,132 @@ pub(super) async fn persist_observed_rows(
                 ));
             }
 
-            if let (Some(ltv), Some(lcd)) = (link_type_ver.as_deref(), link_cat_digest.as_deref()) {
-                let ltv_lit = pg_quote_literal(ltv);
-                let lcd_lit = pg_quote_literal(lcd);
-                let changed_ids: BTreeSet<&str> = to_insert
-                    .iter()
-                    .chain(to_update.iter())
-                    .map(|r| r.neutral_id.as_str())
-                    .collect();
-                for link in links_set.values() {
-                    if !changed_ids.contains(link.to_id.as_str())
-                        && !changed_ids.contains(link.from_id.as_str())
-                    {
-                        continue;
-                    }
-                    if !projected_by_id.contains_key(&link.from_id)
-                        && !existing.contains_key(&link.from_id)
-                    {
-                        continue;
-                    }
-                    let from_lit = pg_quote_literal(&link.from_id);
-                    let to_lit = pg_quote_literal(&link.to_id);
-                    let lt_lit = pg_quote_literal(&link.link_type);
-                    let link_sql = format!(
-                        "INSERT INTO ontology_link (link_type, from_id, to_id, properties, type_version, catalog_digest) \
-                         VALUES ({lt_lit}, {from_lit}, {to_lit}, '{{}}'::jsonb, {ltv_lit}, {lcd_lit}) \
-                         ON CONFLICT (from_id, link_type, to_id) DO NOTHING"
-                    );
-                    client.simple_query(&link_sql).await?;
-                    links_upserted_count += 1;
+            // Cold-start safe catalog metadata: fall back to resource metadata or NULL pair
+            // (ontology_link_type_ref_pair requires both NULL or both non-NULL).
+            let (eff_ltv, eff_lcd) = match (
+                link_type_ver.as_deref(),
+                link_cat_digest.as_deref(),
+            ) {
+                (Some(v), Some(d)) => (pg_quote_literal(v), pg_quote_literal(d)),
+                _ => match (res_type_ver.as_deref(), res_cat_digest.as_deref()) {
+                    (Some(v), Some(d)) => (pg_quote_literal(v), pg_quote_literal(d)),
+                    _ => (String::from("NULL"), String::from("NULL")),
+                },
+            };
 
-                    if has_bitemp_table {
-                        let sub_scope = link
-                            .from_id
-                            .split('/')
-                            .next()
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("default");
-                        if let Ok(bitemp_sql) = build_insert_bitemporal_topology_edge_sql(
-                            &BitemporalTopologyEdgeRecord {
-                                subscription_id: sub_scope.to_string(),
-                                source_ref: link.from_id.clone(),
-                                relation_type: link.link_type.clone(),
-                                target_ref: link.to_id.clone(),
-                                weight: 1.0,
-                                unless_inhibitors_json: String::from("[]"),
-                                graph_generation: 1,
-                                valid_from_iso: now_iso.clone(),
-                            },
-                        ) {
-                            client.simple_query("SAVEPOINT bitemp_edge").await?;
-                            if client.simple_query(&bitemp_sql).await.is_err() {
-                                client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+            let changed_ids: BTreeSet<&str> = to_insert
+                .iter()
+                .chain(to_update.iter())
+                .map(|r| r.neutral_id.as_str())
+                .collect();
+
+            // Prune stale non-contains outbound links for updated resources and close their bitemporal edges.
+            if !flags.preserve_existing_resource_properties {
+                for rec in &to_update {
+                    let cur_edges: BTreeSet<(&str, &str)> = links_set
+                        .values()
+                        .filter(|l| l.from_id == rec.neutral_id && l.link_type != "contains")
+                        .map(|l| (l.link_type.as_str(), l.to_id.as_str()))
+                        .collect();
+                    let from_lit = pg_quote_literal(&rec.neutral_id);
+                    let prev_q = format!(
+                        "SELECT link_type, to_id FROM ontology_link \
+                         WHERE from_id = {from_lit} AND link_type IN ('attached_to', 'depends_on')"
+                    );
+                    if let Ok(prev_rows) = client.simple_query(&prev_q).await {
+                        for prow in prev_rows.rows {
+                            if let (Some(Some(lt)), Some(Some(tid))) =
+                                (prow.first(), prow.get(1))
+                            {
+                                if !cur_edges.contains(&(lt.as_str(), tid.as_str())) {
+                                    let lt_lit = pg_quote_literal(lt);
+                                    let tid_lit = pg_quote_literal(tid);
+                                    let del_link_sql = format!(
+                                        "DELETE FROM ontology_link \
+                                         WHERE from_id = {from_lit} AND link_type = {lt_lit} AND to_id = {tid_lit}"
+                                    );
+                                    client.simple_query(&del_link_sql).await?;
+                                    if has_bitemp_table {
+                                        let now_lit = pg_quote_literal(&now_iso);
+                                        let close_one = format!(
+                                            "UPDATE ontology_topology_bitemporal \
+                                             SET valid_to = {now_lit}::timestamptz \
+                                             WHERE source_ref = {from_lit} AND relation_type = {lt_lit} \
+                                               AND target_ref = {tid_lit} AND valid_to IS NULL"
+                                        );
+                                        client.simple_query("SAVEPOINT bitemp_prune").await?;
+                                        if client.simple_query(&close_one).await.is_err() {
+                                            client
+                                                .simple_query("ROLLBACK TO SAVEPOINT bitemp_prune")
+                                                .await?;
+                                        }
+                                        client
+                                            .simple_query("RELEASE SAVEPOINT bitemp_prune")
+                                            .await?;
+                                    }
+                                }
                             }
-                            client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
                         }
+                    }
+                }
+            }
+
+            for link in links_set.values() {
+                let is_backfill_edge = needs_topology_backfill && link.link_type != "contains";
+                if !is_backfill_edge
+                    && !changed_ids.contains(link.to_id.as_str())
+                    && !changed_ids.contains(link.from_id.as_str())
+                {
+                    continue;
+                }
+                let from_exists = projected_by_id.contains_key(&link.from_id)
+                    || existing.contains_key(&link.from_id);
+                let to_exists = projected_by_id.contains_key(&link.to_id)
+                    || existing.contains_key(&link.to_id);
+                if !from_exists || !to_exists {
+                    continue;
+                }
+                let from_lit = pg_quote_literal(&link.from_id);
+                let to_lit = pg_quote_literal(&link.to_id);
+                let lt_lit = pg_quote_literal(&link.link_type);
+                let link_sql = format!(
+                    "INSERT INTO ontology_link (link_type, from_id, to_id, properties, type_version, catalog_digest) \
+                     VALUES ({lt_lit}, {from_lit}, {to_lit}, '{{}}'::jsonb, {eff_ltv}, {eff_lcd}) \
+                     ON CONFLICT (from_id, link_type, to_id) DO NOTHING"
+                );
+                client.simple_query("SAVEPOINT ins_link").await?;
+                if client.simple_query(&link_sql).await.is_err() {
+                    client.simple_query("ROLLBACK TO SAVEPOINT ins_link").await?;
+                    client.simple_query("RELEASE SAVEPOINT ins_link").await?;
+                    continue;
+                }
+                client.simple_query("RELEASE SAVEPOINT ins_link").await?;
+                links_upserted_count += 1;
+
+                if has_bitemp_table {
+                    let sub_scope = link
+                        .from_id
+                        .split('/')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("default");
+                    if let Ok(bitemp_sql) = build_insert_bitemporal_topology_edge_sql(
+                        &BitemporalTopologyEdgeRecord {
+                            subscription_id: sub_scope.to_string(),
+                            source_ref: link.from_id.clone(),
+                            relation_type: link.link_type.clone(),
+                            target_ref: link.to_id.clone(),
+                            weight: 1.0,
+                            unless_inhibitors_json: String::from("[]"),
+                            graph_generation: 1,
+                            valid_from_iso: now_iso.clone(),
+                        },
+                    ) {
+                        client.simple_query("SAVEPOINT bitemp_edge").await?;
+                        if client.simple_query(&bitemp_sql).await.is_err() {
+                            client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                        }
+                        client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
                     }
                 }
             }
@@ -465,11 +613,19 @@ pub(super) async fn persist_observed_rows(
                 let del_findings_sql = format!(
                     "DELETE FROM ontology_finding WHERE resource_ref = {id_lit}"
                 );
+                // W3-01: Remove incident/adjacent ontology_link rows referencing the retired resource
+                // inside the same SAVEPOINT so deleted resources never leave dangling broken_links.
+                let del_links_sql = format!(
+                    "DELETE FROM ontology_link WHERE from_id = {id_lit} OR to_id = {id_lit}"
+                );
                 let del_sql = format!(
                     "DELETE FROM ontology_resource WHERE id = {id_lit} AND object_type = 'Resource'"
                 );
                 let del_ok = match client.simple_query(&del_findings_sql).await {
-                    Ok(_) => client.simple_query(&del_sql).await.is_ok(),
+                    Ok(_) => match client.simple_query(&del_links_sql).await {
+                        Ok(_) => client.simple_query(&del_sql).await.is_ok(),
+                        Err(_) => false,
+                    },
                     Err(_) => false,
                 };
                 if !del_ok {

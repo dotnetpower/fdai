@@ -1,0 +1,606 @@
+//! SRP submodule `part3_topology_links` — distills Azure ARM resource properties and identities
+//! into canonical CSP-neutral operational topology links (`attached_to`, `depends_on`), and hosts
+//! paginated subscription discovery and 1,000-subscription chunked ARG querying.
+
+#[allow(unused_imports)]
+use super::*;
+
+fn is_valid_arm_resource_ref(raw: &str) -> bool {
+    let t = raw.trim();
+    t.len() >= 20 && t.to_ascii_lowercase().starts_with("/subscriptions/")
+}
+
+fn push_unique_link(
+    out: &mut Vec<ProjectedLink>,
+    seen: &mut BTreeSet<(String, String, String)>,
+    from_id: &str,
+    from_type: &str,
+    link_type: &str,
+    target_arm_id: &str,
+    to_type: &str,
+) {
+    if !is_valid_arm_resource_ref(target_arm_id) {
+        return;
+    }
+    let to_id = to_neutral_id(target_arm_id);
+    if to_id.is_empty() || to_id == from_id {
+        return;
+    }
+    let key = (
+        from_id.to_string(),
+        link_type.to_string(),
+        to_id.clone(),
+    );
+    if seen.insert(key) {
+        out.push(ProjectedLink {
+            from_id: from_id.to_string(),
+            from_type: from_type.to_string(),
+            link_type: link_type.to_string(),
+            to_id,
+            to_type: to_type.to_string(),
+        });
+    }
+}
+
+/// Extract operational topology links (`attached_to`, `depends_on`) from an Azure resource row
+/// (including VNet peerings, NIC/VM/AKS/AppService/PrivateEndpoint/RBAC/ManagedIdentity edges).
+pub(super) fn extract_resource_topology_links(
+    row: &Value,
+    raw_props: &Value,
+    from_id: &str,
+    from_type: &str,
+) -> Vec<ProjectedLink> {
+    let mut out = Vec::new();
+    let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
+
+    if let Some(peerings) = raw_props
+        .get("virtualNetworkPeerings")
+        .and_then(Value::as_array)
+    {
+        for p in peerings.iter().take(64) {
+            if let Some(remote_id) = p
+                .pointer("/properties/remoteVirtualNetwork/id")
+                .or_else(|| p.pointer("/remoteVirtualNetwork/id"))
+                .and_then(Value::as_str)
+            {
+                push_unique_link(
+                    &mut out,
+                    &mut seen,
+                    from_id,
+                    from_type,
+                    "depends_on",
+                    remote_id,
+                    "network.vnet",
+                );
+            }
+        }
+    }
+
+    if let Some(nsg_id) = raw_props
+        .pointer("/networkSecurityGroup/id")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "attached_to",
+            nsg_id,
+            "network.nsg",
+        );
+    }
+    if let Some(rt_id) = raw_props
+        .pointer("/routeTable/id")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "depends_on",
+            rt_id,
+            "network.route-table",
+        );
+    }
+    for ptr in [
+        "/subnet/id",
+        "/virtualNetworkSubnetId",
+        "/vnetConfiguration/infrastructureSubnetId",
+        "/network/delegatedSubnetResourceId",
+    ] {
+        if let Some(s_id) = raw_props.pointer(ptr).and_then(Value::as_str) {
+            let ltype = if from_type == "network.private-endpoint" {
+                "attached_to"
+            } else {
+                "depends_on"
+            };
+            push_unique_link(
+                &mut out,
+                &mut seen,
+                from_id,
+                from_type,
+                ltype,
+                s_id,
+                "network.subnet",
+            );
+        }
+    }
+
+    if let Some(ip_cfgs) = raw_props.get("ipConfigurations").and_then(Value::as_array) {
+        for cfg in ip_cfgs.iter().take(32) {
+            if let Some(s_id) = cfg
+                .pointer("/properties/subnet/id")
+                .or_else(|| cfg.pointer("/subnet/id"))
+                .and_then(Value::as_str)
+            {
+                push_unique_link(
+                    &mut out,
+                    &mut seen,
+                    from_id,
+                    from_type,
+                    "attached_to",
+                    s_id,
+                    "network.subnet",
+                );
+            }
+            if let Some(pip_id) = cfg
+                .pointer("/properties/publicIPAddress/id")
+                .or_else(|| cfg.pointer("/publicIPAddress/id"))
+                .and_then(Value::as_str)
+            {
+                push_unique_link(
+                    &mut out,
+                    &mut seen,
+                    from_id,
+                    from_type,
+                    "attached_to",
+                    pip_id,
+                    "network.public-ip",
+                );
+            }
+        }
+    }
+    if let Some(vm_id) = raw_props
+        .pointer("/virtualMachine/id")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "attached_to",
+            vm_id,
+            "compute.vm",
+        );
+    }
+
+    if let Some(nics) = raw_props
+        .pointer("/networkProfile/networkInterfaces")
+        .and_then(Value::as_array)
+    {
+        for nic in nics.iter().take(16) {
+            if let Some(nic_id) = nic.get("id").and_then(Value::as_str) {
+                push_unique_link(
+                    &mut out,
+                    &mut seen,
+                    from_id,
+                    from_type,
+                    "attached_to",
+                    nic_id,
+                    "network.nic",
+                );
+            }
+        }
+    }
+    if let Some(os_disk_id) = raw_props
+        .pointer("/storageProfile/osDisk/managedDisk/id")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "attached_to",
+            os_disk_id,
+            "storage.disk",
+        );
+    }
+    if let Some(data_disks) = raw_props
+        .pointer("/storageProfile/dataDisks")
+        .and_then(Value::as_array)
+    {
+        for disk in data_disks.iter().take(32) {
+            if let Some(did) = disk.pointer("/managedDisk/id").and_then(Value::as_str) {
+                push_unique_link(
+                    &mut out,
+                    &mut seen,
+                    from_id,
+                    from_type,
+                    "attached_to",
+                    did,
+                    "storage.disk",
+                );
+            }
+        }
+    }
+
+    for conn_key in [
+        "privateLinkServiceConnections",
+        "manualPrivateLinkServiceConnections",
+    ] {
+        if let Some(conns) = raw_props.get(conn_key).and_then(Value::as_array) {
+            for c in conns.iter().take(16) {
+                if let Some(target_id) = c
+                    .pointer("/properties/privateLinkServiceId")
+                    .or_else(|| c.get("privateLinkServiceId"))
+                    .and_then(Value::as_str)
+                {
+                    push_unique_link(
+                        &mut out,
+                        &mut seen,
+                        from_id,
+                        from_type,
+                        "attached_to",
+                        target_id,
+                        "resource",
+                    );
+                }
+            }
+        }
+    }
+
+    if let Some(pools) = raw_props.get("agentPoolProfiles").and_then(Value::as_array) {
+        for pool in pools.iter().take(32) {
+            if let Some(s_id) = pool.get("vnetSubnetID").and_then(Value::as_str) {
+                push_unique_link(
+                    &mut out,
+                    &mut seen,
+                    from_id,
+                    from_type,
+                    "depends_on",
+                    s_id,
+                    "network.subnet",
+                );
+            }
+        }
+    }
+
+    for (ptr, target_ty) in [
+        ("/serverFarmId", "app-service-plan"),
+        ("/managedEnvironmentId", "container-apps-env"),
+        ("/environmentId", "container-apps-env"),
+    ] {
+        if let Some(tid) = raw_props.pointer(ptr).and_then(Value::as_str) {
+            push_unique_link(
+                &mut out,
+                &mut seen,
+                from_id,
+                from_type,
+                "depends_on",
+                tid,
+                target_ty,
+            );
+        }
+    }
+
+    if from_type == "authorization.role-assignment" {
+        if let Some(scope_id) = raw_props.get("scope").and_then(Value::as_str) {
+            push_unique_link(
+                &mut out,
+                &mut seen,
+                from_id,
+                from_type,
+                "depends_on",
+                scope_id,
+                "resource",
+            );
+        }
+    }
+
+    if let Some(uamis) = row
+        .pointer("/identity/userAssignedIdentities")
+        .and_then(Value::as_object)
+    {
+        for uami_arm_id in uamis.keys().take(16) {
+            push_unique_link(
+                &mut out,
+                &mut seen,
+                from_id,
+                from_type,
+                "depends_on",
+                uami_arm_id,
+                "managed-identity",
+            );
+        }
+    }
+
+    // 10. PaaS VNet Service Endpoints / Network ACLs (Storage, Key Vault, Cosmos, Cognitive/OpenAI, Event Hubs)
+    for vnet_rules_ptr in [
+        "/networkAcls/virtualNetworkRules",
+        "/networkRuleSet/virtualNetworkRules",
+    ] {
+        if let Some(rules) = raw_props.pointer(vnet_rules_ptr).and_then(Value::as_array) {
+            for rule in rules.iter().take(64) {
+                if let Some(s_id) = rule.get("id").and_then(Value::as_str) {
+                    push_unique_link(
+                        &mut out,
+                        &mut seen,
+                        from_id,
+                        from_type,
+                        "depends_on",
+                        s_id,
+                        "network.subnet",
+                    );
+                }
+            }
+        }
+    }
+
+    // 11. Load Balancer / Application Gateway / Azure Firewall / NAT Gateway / Bastion / VPN Gateway
+    for arr_ptr in ["frontendIPConfigurations", "gatewayIPConfigurations"] {
+        if let Some(cfgs) = raw_props.get(arr_ptr).and_then(Value::as_array) {
+            for cfg in cfgs.iter().take(32) {
+                if let Some(s_id) = cfg
+                    .pointer("/properties/subnet/id")
+                    .or_else(|| cfg.pointer("/subnet/id"))
+                    .and_then(Value::as_str)
+                {
+                    push_unique_link(
+                        &mut out,
+                        &mut seen,
+                        from_id,
+                        from_type,
+                        "attached_to",
+                        s_id,
+                        "network.subnet",
+                    );
+                }
+                if let Some(pip_id) = cfg
+                    .pointer("/properties/publicIPAddress/id")
+                    .or_else(|| cfg.pointer("/publicIPAddress/id"))
+                    .and_then(Value::as_str)
+                {
+                    push_unique_link(
+                        &mut out,
+                        &mut seen,
+                        from_id,
+                        from_type,
+                        "attached_to",
+                        pip_id,
+                        "network.public-ip",
+                    );
+                }
+            }
+        }
+    }
+    if let Some(fw_pol_id) = raw_props.pointer("/firewallPolicy/id").and_then(Value::as_str) {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "depends_on",
+            fw_pol_id,
+            "network.firewall-policy",
+        );
+    }
+    if let Some(pips) = raw_props.get("publicIpAddresses").and_then(Value::as_array) {
+        for pip in pips.iter().take(16) {
+            if let Some(pip_id) = pip.get("id").and_then(Value::as_str) {
+                push_unique_link(
+                    &mut out,
+                    &mut seen,
+                    from_id,
+                    from_type,
+                    "attached_to",
+                    pip_id,
+                    "network.public-ip",
+                );
+            }
+        }
+    }
+
+    // 12. Log Analytics Workspace & Observability dependencies (App Insights, AKS omsagent, ACA)
+    for ws_ptr in [
+        "/WorkspaceResourceId",
+        "/workspaceResourceId",
+        "/workspaceId",
+        "/addonProfiles/omsagent/config/logAnalyticsWorkspaceResourceID",
+    ] {
+        if let Some(ws_id) = raw_props.pointer(ws_ptr).and_then(Value::as_str) {
+            push_unique_link(
+                &mut out,
+                &mut seen,
+                from_id,
+                from_type,
+                "depends_on",
+                ws_id,
+                "monitoring.log-analytics",
+            );
+        }
+    }
+
+    // 13. Private DNS Zone Virtual Network Links & Disk Encryption Set
+    if let Some(vnet_id) = raw_props.pointer("/virtualNetwork/id").and_then(Value::as_str) {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "depends_on",
+            vnet_id,
+            "network.vnet",
+        );
+    }
+    if let Some(des_id) = raw_props
+        .pointer("/encryption/diskEncryptionSetId")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "depends_on",
+            des_id,
+            "security.disk-encryption-set",
+        );
+    }
+
+    out
+}
+
+/// Extract topology links (`attached_to` NSG, `depends_on` RouteTable / NAT Gateway) for a nested VNet Subnet.
+pub(super) fn extract_subnet_topology_links(
+    subnet_props: &Value,
+    subnet_neutral_id: &str,
+) -> Vec<ProjectedLink> {
+    let mut out = Vec::new();
+    let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
+    if let Some(nsg_id) = subnet_props
+        .pointer("/networkSecurityGroup/id")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            subnet_neutral_id,
+            "network.subnet",
+            "attached_to",
+            nsg_id,
+            "network.nsg",
+        );
+    }
+    if let Some(rt_id) = subnet_props
+        .pointer("/routeTable/id")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            subnet_neutral_id,
+            "network.subnet",
+            "depends_on",
+            rt_id,
+            "network.route-table",
+        );
+    }
+    if let Some(nat_id) = subnet_props
+        .pointer("/natGateway/id")
+        .and_then(Value::as_str)
+    {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            subnet_neutral_id,
+            "network.subnet",
+            "depends_on",
+            nat_id,
+            "network.nat-gateway",
+        );
+    }
+    out
+}
+
+/// Discover all Enabled subscriptions across paginated ARM `nextLink` responses.
+pub(super) async fn discover_enabled_subscriptions(
+    arm_base: &str,
+    token: &str,
+    allow_loopback_test: bool,
+) -> Result<Vec<String>, String> {
+    let mut url = format!("{arm_base}/subscriptions?api-version=2022-12-01");
+    let mut subs = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+
+    for _ in 0..ARM_LIST_MAX_PAGES {
+        let json = send_arm_json(Method::GET, &url, token, None).await?;
+        if let Some(items) = json.get("value").and_then(Value::as_array) {
+            for item in items {
+                let state = item.get("state").and_then(Value::as_str).unwrap_or("");
+                let sub_id = item
+                    .get("subscriptionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                if state.eq_ignore_ascii_case("Enabled")
+                    && !sub_id.is_empty()
+                    && seen.insert(sub_id.to_ascii_lowercase())
+                {
+                    subs.push(String::from(sub_id));
+                }
+            }
+        }
+        let next = json
+            .get("nextLink")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match next {
+            None => break,
+            Some(next_url) => {
+                url = validate_arm_next_link(next_url, allow_loopback_test)?;
+            }
+        }
+    }
+    Ok(subs)
+}
+
+/// Paginated ARG query honoring Azure Resource Graph's 1,000-subscription batch limit.
+pub(super) async fn query_arg_paginated(
+    arm_base: &str,
+    token: &str,
+    subscriptions: &[String],
+    kql: &str,
+) -> Result<ArgQueryPageResult, String> {
+    const ARG_MAX_SUBS_PER_BATCH: usize = 1_000;
+    let url = format!("{arm_base}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01");
+    let mut all_rows = Vec::new();
+    let mut all_complete = true;
+
+    for sub_chunk in subscriptions.chunks(ARG_MAX_SUBS_PER_BATCH) {
+        let mut skip_token: Option<String> = None;
+        let mut chunk_complete = false;
+
+        for _ in 0..ARG_MAX_PAGES {
+            let mut options = json!({
+                "resultFormat": "objectArray",
+                "$top": ARG_PAGE_SIZE,
+            });
+            if let Some(st) = &skip_token {
+                if let Some(obj) = options.as_object_mut() {
+                    obj.insert(String::from("$skipToken"), Value::String(st.clone()));
+                }
+            }
+            let body = json!({
+                "subscriptions": sub_chunk,
+                "query": kql,
+                "options": options,
+            });
+            let resp = send_arm_json(Method::POST, &url, token, Some(body)).await?;
+            if let Some(arr) = resp.get("data").and_then(Value::as_array) {
+                all_rows.extend(arr.iter().cloned());
+            }
+            let next_skip = resp
+                .get("$skipToken")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            if next_skip.is_none() {
+                chunk_complete = true;
+                break;
+            }
+            skip_token = next_skip;
+        }
+        all_complete &= chunk_complete;
+    }
+
+    Ok(ArgQueryPageResult {
+        rows: all_rows,
+        complete: all_complete,
+    })
+}

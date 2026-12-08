@@ -168,6 +168,29 @@
                 </div>
                 <div class="settings-group">
                   <div class="card-head"><div class="insp-title">단방향 알림 채널 · Teams · Slack 웹훅 · 이메일</div><span class="sl-scope-meta">최소 1개 채널 유지</span></div>
+                  <div id="slWebhookList" style="display:grid;gap:10px">
+                    <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:teams-ops-webhook" tabindex="0">
+                      <div>
+                        <strong>Teams 운영 알림 웹훅 (A2 경보 · A4 요약)</strong>
+                        <div class="sl-url-code" id="slTeamsUrlCode" data-masked="https://prod-21.eastasia.logic.azure.com/workflows/****9a2f/triggers" data-revealed="https://prod-21.eastasia.logic.azure.com/workflows/synthetic-demo-9a2f/triggers">https://prod-21.eastasia.logic.azure.com/workflows/****9a2f/triggers</div>
+                      </div>
+                      <div class="toolbar-inline">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slToggleTeamsUrlBtn" data-sl-mask-toggle="slTeamsUrlCode" data-action-surface="none" aria-pressed="false">표시</button>
+                        <button type="button" class="cs-btn cs-btn-sm" data-sl-webhook-test="Teams Operations Webhook" data-sl-url-target="slTeamsUrlCode" data-action-surface="none">테스트 발송</button>
+                      </div>
+                    </div>
+                    <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:slack-incident-webhook" tabindex="0">
+                      <div>
+                        <strong>Slack 장애 알림 웹훅 (A2 경보)</strong>
+                        <div class="sl-url-code" id="slSlackUrlCode" data-masked="https://hooks.slack.com/services/T00****/B00****/****4c10" data-revealed="https://hooks.slack.com/services/T00DEMO/B00DEMO/synthetic4c10">https://hooks.slack.com/services/T00****/B00****/****4c10</div>
+                      </div>
+                      <div class="toolbar-inline">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slToggleSlackUrlBtn" data-sl-mask-toggle="slSlackUrlCode" data-action-surface="none" aria-pressed="false">표시</button>
+                        <button type="button" class="cs-btn cs-btn-sm" data-sl-webhook-test="Slack Incident Webhook" data-sl-url-target="slSlackUrlCode" data-action-surface="none">테스트 발송</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">최근 웹훅 점검: 정상 응답 (200) · <time id="slWebhookLastTime" class="cell-mono" data-fdai-reltime="2026-11-26T04:35:00Z">04:35:00</time></div>
                   <div class="insp-card" id="slSlackQuickConnectCard" style="display:grid;gap:10px">
                     <div class="card-head">
                       <div>
@@ -211,29 +234,6 @@
                       </div>
                     </details>
                   </div>
-                  <div id="slWebhookList" style="display:grid;gap:10px">
-                    <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:teams-ops-webhook" tabindex="0">
-                      <div>
-                        <strong>Teams 운영 알림 웹훅 (A2 경보 · A4 요약)</strong>
-                        <div class="sl-url-code" id="slTeamsUrlCode" data-masked="https://prod-21.eastasia.logic.azure.com/workflows/****9a2f/triggers" data-revealed="https://prod-21.eastasia.logic.azure.com/workflows/synthetic-demo-9a2f/triggers">https://prod-21.eastasia.logic.azure.com/workflows/****9a2f/triggers</div>
-                      </div>
-                      <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slToggleTeamsUrlBtn" data-sl-mask-toggle="slTeamsUrlCode" data-action-surface="none" aria-pressed="false">표시</button>
-                        <button type="button" class="cs-btn cs-btn-sm" data-sl-webhook-test="Teams Operations Webhook" data-sl-url-target="slTeamsUrlCode" data-action-surface="none">테스트 발송</button>
-                      </div>
-                    </div>
-                    <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:slack-incident-webhook" tabindex="0">
-                      <div>
-                        <strong>Slack 장애 알림 웹훅 (A2 경보)</strong>
-                        <div class="sl-url-code" id="slSlackUrlCode" data-masked="https://hooks.slack.com/services/T00****/B00****/****4c10" data-revealed="https://hooks.slack.com/services/T00DEMO/B00DEMO/synthetic4c10">https://hooks.slack.com/services/T00****/B00****/****4c10</div>
-                      </div>
-                      <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slToggleSlackUrlBtn" data-sl-mask-toggle="slSlackUrlCode" data-action-surface="none" aria-pressed="false">표시</button>
-                        <button type="button" class="cs-btn cs-btn-sm" data-sl-webhook-test="Slack Incident Webhook" data-sl-url-target="slSlackUrlCode" data-action-surface="none">테스트 발송</button>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">최근 웹훅 점검: 정상 응답 (200) · <time id="slWebhookLastTime" class="cell-mono" data-fdai-reltime="2026-11-26T04:35:00Z">04:35:00</time></div>
                   <details class="cs-disclosure" id="slWebhookProbeBox">
                     <summary><span>단방향 웹훅 즉시 등록 · 안전성 점검 (로컬 환경 지원 · 주소 마스킹)</span><span class="disc-meta">내부망 우회 차단 · 비밀값 미저장</span></summary>
                     <div class="disc-body" style="display:grid;gap:8px">
@@ -282,7 +282,7 @@
                       <div class="toolbar-inline"><span class="cs-status-inline tone-sre"><span class="cs-dot"></span>SRE 주의</span><span class="sl-scope-meta">조회 전용 알림</span></div>
                     </div>
                     <div class="sl-email-preview" id="slEmailPreviewText" hidden>
-                      <pre class="cs-code-pre ed-hl" data-settings-code-lang="email" data-settings-code-title="알림 이메일 · 일반텍스트">Subject: [FDAI] prod-aks-02 CPU saturation forecast (+5m)
+                      <pre class="cs-code-pre ed-hl" data-code-lang="email" data-code-title="알림 이메일 · 일반텍스트">Subject: [FDAI] prod-aks-02 CPU saturation forecast (+5m)
 Scope: prod-core-kr / aks-prod-02
 Evidence: prom-01, ontology rev #4812
 Action boundary: Notification only (approval required in Console)</pre>
@@ -323,19 +323,25 @@ Action boundary: Notification only (approval required in Console)</pre>
                           <p class="card-desc" id="slDelivFilterSummary">채널 버튼을 클릭하면 하단 전송 이력 테이블이 해당 채널로 필터링됩니다.</p>
                         </div>
                         <div class="sl-deliv-chips" id="slDelivChannelFilter" role="group" aria-label="전송 채널 필터">
-                          <button type="button" class="sl-deliv-chip is-active" aria-pressed="true" data-deliv-ch="all">전체 채널</button>
-                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Web">Web</button>
-                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Teams">Teams</button>
-                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Slack">Slack</button>
-                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Webhook">Webhook</button>
-                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Email">Email</button>
-                          <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="DLQ">전송 실패 · 재시도</button>
-                          <span class="cs-badge tone-neutral" id="slDelivRetryDlqBadge"><span class="cs-dot"></span>재시도/DLQ: -</span>
-                          <input type="search" class="cs-input sl-inline-search" id="slDelivSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="전송 ID·항목 검색..." aria-label="알림 전송 이력 검색">
-                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivCopyJsonBtn" data-action-surface="copy" aria-label="알림 전송 이력 JSON 복사">JSON 복사</button>
-                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivExportCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivExportJsonlBtn" data-action-surface="download" aria-label="알림 전송 이력 JSONL 내보내기">JSONL 내보내기</button>
-                          <button type="button" class="cs-btn cs-btn-sm" id="slDelivAddChecklistBtn" data-action-surface="none" aria-label="DLQ 실패 건 복구 항목 체크리스트 추가">DLQ 복구 체크리스트 추가</button>
+                          <div class="sl-deliv-filter-row">
+                            <button type="button" class="sl-deliv-chip is-active" aria-pressed="true" data-deliv-ch="all">전체 채널</button>
+                            <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Web">Web</button>
+                            <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Teams">Teams</button>
+                            <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Slack">Slack</button>
+                            <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Webhook">Webhook</button>
+                            <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="Email">Email</button>
+                            <button type="button" class="sl-deliv-chip" aria-pressed="false" data-deliv-ch="DLQ">전송 실패 · 재시도</button>
+                            <span class="cs-badge tone-neutral" id="slDelivRetryDlqBadge"><span class="cs-dot"></span>재시도/DLQ: -</span>
+                          </div>
+                          <div class="sl-deliv-tools-row">
+                            <input type="search" class="cs-input sl-inline-search" id="slDelivSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="전송 ID·항목 검색..." aria-label="알림 전송 이력 검색">
+                            <div class="sl-deliv-export-actions">
+                              <button type="button" class="cs-btn cs-btn-sm" id="slDelivCopyJsonBtn" data-action-surface="copy" aria-label="알림 전송 이력 JSON 복사">JSON 복사</button>
+                              <button type="button" class="cs-btn cs-btn-sm" id="slDelivExportCsvBtn" data-action-surface="download">CSV 내보내기</button>
+                              <button type="button" class="cs-btn cs-btn-sm" id="slDelivExportJsonlBtn" data-action-surface="download" aria-label="알림 전송 이력 JSONL 내보내기">JSONL 내보내기</button>
+                              <button type="button" class="cs-btn cs-btn-sm" id="slDelivAddChecklistBtn" data-action-surface="none" aria-label="DLQ 실패 건 복구 항목 체크리스트 추가">DLQ 복구 체크리스트 추가</button>
+                            </div>
+                          </div>
                         </div>
                       </div>
                       <div id="slDelivRatioBars" class="sl-deliv-ratios"></div>

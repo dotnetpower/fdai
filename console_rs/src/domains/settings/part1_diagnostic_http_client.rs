@@ -7,10 +7,11 @@ use super::*;
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_SETTINGS;
 
-pub(super) const PANELS: [&str; 9] = [
+pub(super) const PANELS: [&str; 10] = [
     "settings-general",
     "settings-environment",
     "settings-provision",
+    "settings-scope",
     "settings-models",
     "settings-runtime",
     "settings-iam",
@@ -291,6 +292,20 @@ pub fn router() -> Router<AppState> {
             post(api_settings_iam_vm_forensic_evaluate),
         )
         .route(
+            "/api/v4/settings/azure-scope",
+            get(api_settings_azure_scope_get)
+                .put(api_settings_azure_scope_put)
+                .delete(api_settings_azure_scope_delete),
+        )
+        .route(
+            "/api/v4/settings/azure-scope/subscriptions",
+            get(api_settings_azure_scope_subscriptions),
+        )
+        .route(
+            "/api/v4/settings/azure-scope/resource-groups",
+            get(api_settings_azure_scope_resource_groups),
+        )
+        .route(
             "/api/v4/settings/telemetry-governance",
             get(api_settings_telemetry_governance_get),
         )
@@ -441,7 +456,8 @@ pub(super) fn overlay_contract_json() -> Value {
                 "tabs": [
                     { "id": "settings-general", "label": "일반", "endpoint": "/api/v4/settings/general", "methods": ["GET", "PATCH"] },
                     { "id": "settings-environment", "label": "실행 환경 · 수집기", "endpoint": "/api/v4/settings/environment", "methods": ["GET"] },
-                    { "id": "settings-provision", "label": "배포 · 초기 설정", "endpoint": "/api/v4/operations/provision", "methods": ["GET"] }
+                    { "id": "settings-provision", "label": "배포 · 초기 설정", "endpoint": "/api/v4/operations/provision", "methods": ["GET"] },
+                    { "id": "settings-scope", "label": "관제 범위", "endpoint": "/api/v4/settings/azure-scope", "methods": ["GET", "PUT", "DELETE"] }
                 ]
             },
             {

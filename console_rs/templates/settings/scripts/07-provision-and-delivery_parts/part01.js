@@ -551,24 +551,36 @@
 
   function setProvSection(next, opts) {
     const normalized = next === "onboarding" ? "onboarding" : "provision";
-    provSection = normalized;
-    document.querySelectorAll("#slProvSectionTabs [data-prov-section]").forEach((btn) => {
-      const on = btn.getAttribute("data-prov-section") === normalized;
-      btn.classList.toggle("is-active", on);
-      btn.setAttribute("aria-selected", String(on));
-    });
-    document.querySelectorAll("[data-prov-section-panel]").forEach((panel) => {
-      panel.hidden = panel.getAttribute("data-prov-section-panel") !== normalized;
-    });
-    if (!opts?.skipUrlSync) {
-      setUrlParam({ view: normalized === "onboarding" ? "onboarding" : "" }, { push: opts?.push !== false });
+    if (normalized === "onboarding") {
+      if (typeof window.fdaiV4NavigatePanel === "function") {
+        window.fdaiV4NavigatePanel("settings-scope", opts?.push === false);
+      } else {
+        location.href = "/settings/scope";
+      }
+      return;
     }
+    provSection = "provision";
+    document.querySelectorAll("[data-prov-section-panel]").forEach((panel) => {
+      panel.hidden = panel.getAttribute("data-prov-section-panel") !== "provision";
+    });
   }
 
   function syncProvisionFromUrl() {
     const params = new URLSearchParams(location.search);
     const v = (params.get("view") || "").trim().toLowerCase();
-    setProvSection(v === "onboarding" ? "onboarding" : "provision", { skipUrlSync: true });
+    if (v === "onboarding") {
+      params.delete("view");
+      const qs = params.toString();
+      const target = qs ? `/settings/scope?${qs}` : "/settings/scope";
+      if (typeof window.fdaiV4NavigatePanel === "function") {
+        history.replaceState({ panelId: "settings-scope" }, "", target);
+        window.fdaiV4NavigatePanel("settings-scope", true);
+      } else {
+        location.replace(target);
+      }
+      return;
+    }
+    setProvSection("provision", { skipUrlSync: true });
   }
 
   function renderProvisionTab() {
@@ -736,11 +748,10 @@
         a.setAttribute("data-action-surface", "navigate");
         right.appendChild(a);
       } else if (it.action === "provision") {
-        const b = el("button", "cs-btn cs-btn-sm", "배포 관리");
-        b.type = "button";
-        b.setAttribute("data-action-surface", "navigate");
-        b.addEventListener("click", () => setProvSection("provision", { push: true }));
-        right.appendChild(b);
+        const a = el("a", "cs-btn cs-btn-sm", "배포 관리");
+        a.href = "/settings/provision";
+        a.setAttribute("data-action-surface", "navigate");
+        right.appendChild(a);
       }
       row.appendChild(right);
       frag.appendChild(row);
@@ -994,14 +1005,17 @@
 
     // Provision payload hydration
     if (provRes.status === "fulfilled" && provRes.value && typeof provRes.value === "object") {
-      const d = provRes.value;
+      const rawProv = provRes.value;
+      const d = (rawProv.data && typeof rawProv.data === "object") ? rawProv.data : rawProv;
       const probes = Array.isArray(d?.startup_readiness?.payload?.results) ? d.startup_readiness.payload.results : [];
       const passedProbes = probes.filter((p) => p.status === "passed" || p.status === "ok").length;
       const totalProbes = probes.length;
       const snaps = Array.isArray(d?.snapshots) ? d.snapshots : [];
       const pf = Array.isArray(d?.preflight) ? d.preflight : [];
       const ent = d?.entitlement && typeof d.entitlement === "object" ? d.entitlement : null;
-      const progRun = d?.progress_run && typeof d.progress_run === "object" ? d.progress_run : null;
+      const progRun = (d?.latest_progress_run && typeof d.latest_progress_run === "object")
+        ? d.latest_progress_run
+        : (d?.progress_run && typeof d.progress_run === "object" ? d.progress_run : null);
       const runId = progRun?.id || progRun?.run_id || "";
       const runLabel = progRun?.name || runId || "미측정";
       const pfRev = pf[0]?.payload?.revision ?? null;
@@ -1113,7 +1127,8 @@
 
     // Onboarding payload hydration
     if (onbRes.status === "fulfilled" && onbRes.value && typeof onbRes.value === "object") {
-      const d = onbRes.value;
+      const rawOnb = onbRes.value;
+      const d = (rawOnb.data && typeof rawOnb.data === "object") ? rawOnb.data : rawOnb;
       const onb = d?.onboarding && typeof d.onboarding === "object" ? d.onboarding : null;
       if (!onb) {
         liveOnbItems = [];
@@ -1432,7 +1447,8 @@
         signal: opts?.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json();
+      const rawDeliv = await res.json();
+      const d = (rawDeliv && rawDeliv.data && typeof rawDeliv.data === "object") ? rawDeliv.data : rawDeliv;
       const items = Array.isArray(d?.items) ? d.items : [];
       const breakers = Array.isArray(d?.breakers) ? d.breakers : [];
 
@@ -1560,11 +1576,6 @@
     // Private AKS refresh
     document.getElementById("slPrivAksRefreshBtn")?.addEventListener("click", () => {
       hydratePrivateAks().catch(() => {});
-    });
-
-    // Onboarding -> Provision jump button
-    document.getElementById("slOnbJumpProvisionBtn")?.addEventListener("click", () => {
-      setProvSection("provision", { push: true });
     });
 
     // Integrations subtabs (외부 채널 연동 설정 | 알림 전송 이력 · 브레이커)

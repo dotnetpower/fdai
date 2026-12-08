@@ -207,6 +207,45 @@ main.wizard { margin-top: 24px; background: var(--setup-surface); border: 1px so
 .workspace[data-compact-config="true"] { grid-template-columns: minmax(0, 1fr); }
 .configuration > section, #install-form { border-top: 1px solid var(--setup-rule); padding-top: 18px; margin-bottom: 18px; }
 .configuration > section:first-child { border-top: 0; padding-top: 0; }
+#account-section.is-connected {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 36%, var(--panel));
+}
+.account-connected-badge {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.account-connected-badge[hidden] { display: none; }
+.account-connected-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.account-connected-banner[hidden] { display: none; }
+.account-connected-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.account-connected-detail { overflow-wrap: anywhere; }
 .connect-grid { display: grid; grid-template-columns: 1fr; gap: 10px; align-items: start; margin-top: 10px; }
 .compact-field { margin-bottom: 0; }
 .connect-actions { margin-top: 2px; flex-shrink: 0; }
@@ -256,6 +295,7 @@ label, .field-label, .artifact-options legend { display: block; font-weight: 600
 .decision-column > section { background: var(--setup-surface); border: 1px solid var(--setup-rule); border-radius: 6px; padding: 18px; }
 #review-section { border-color: var(--setup-accent); }
 #recovery-section { border-color: var(--setup-danger); }
+#recovery-section.is-dry-run { border-color: var(--setup-accent); }
 #ready-section { border-color: var(--setup-success); }
 .confirmation-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 
@@ -328,6 +368,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12
   .metadata > div, .review-metadata > div { grid-template-columns: 1fr; gap: 2px; }
 }
 .stencil-upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+.stencil-upload-row[hidden] { display: none; }
 .preflight-card, .diagnostics-card { border: 1px solid var(--setup-rule); border-radius: 8px; padding: 14px; background: var(--setup-surface); word-break: keep-all; overflow-wrap: break-word; }
 .toolchain-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tool-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--setup-rule); font-size: 11.5px; font-family: var(--setup-mono); }

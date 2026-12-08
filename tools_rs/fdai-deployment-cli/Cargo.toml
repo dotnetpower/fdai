@@ -12,4 +12,7 @@ fdai-diagnostics = { path = "../../crates/contracts/fdai-diagnostics" }
 fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
 fdai-ports = { path = "../../crates/ports/fdai-ports" }
 fdai-http-runtime = { path = "../../crates/adapters/fdai-http-runtime" }
+flate2 = { workspace = true }
+ring = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }

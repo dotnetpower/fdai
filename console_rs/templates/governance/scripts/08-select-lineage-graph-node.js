@@ -554,7 +554,7 @@
       const obsScopes = Array.isArray(payload.observed_scopes) ? payload.observed_scopes : [];
       const primarySub = monEntries[0]?.subscription || obsScopes[0]?.scope || "";
       const primaryRg = obsRgs[0]?.resource_group || "";
-      const subCount = monEntries.length || obsScopes.length;
+      const subCount = Math.max(monEntries.length, obsScopes.length);
 
       setPanelStatPillMeta(
         "scope", 0,
@@ -1591,192 +1591,91 @@
         }, "시스템 구성도 요약 JSON", ev.currentTarget);
       });
       const archSearchInp = document.getElementById("archResSearch");
-      const archListbox = document.getElementById("archResListbox");
       const archCountEl = document.getElementById("archResSearchCount");
-      if (archSearchInp && archListbox) {
+      if (archSearchInp) {
         archSearchInp.dataset.searchWired = "1";
-        const archComboHost = archSearchInp.closest(".cs-res-combo");
         let archTreeTimer = 0;
-        let archBlurTimer = 0;
-        let archHits = [];
-        let archOptEls = [];
-        let archActiveIdx = -1;
-        let archLastPickKey = "";
-        let archLastPickAt = 0;
 
-        const closeArchList = () => {
-          archListbox.hidden = true;
-          archSearchInp.setAttribute("aria-expanded", "false");
-          archSearchInp.removeAttribute("aria-activedescendant");
-          archActiveIdx = -1;
-        };
-
-        const setArchActiveIdx = (nextIdx) => {
-          if (!archOptEls.length) {
-            archActiveIdx = -1;
-            archSearchInp.removeAttribute("aria-activedescendant");
-            return;
-          }
-          const len = archOptEls.length;
-          archActiveIdx = ((nextIdx % len) + len) % len;
-          archOptEls.forEach((btn, idx) => {
-            const on = idx === archActiveIdx;
-            btn.classList.toggle("is-active", on);
-            btn.setAttribute("aria-selected", String(on));
-          });
-          const cur = archOptEls[archActiveIdx];
-          if (cur) {
-            if (cur.id) archSearchInp.setAttribute("aria-activedescendant", cur.id);
-            cur.scrollIntoView({ block: "nearest" });
-          }
-        };
-
-        const commitArchSelection = (node) => {
-          if (!node || !node.id) return;
-          const nm = String(node.display_name || node.name || shortRefName(node.id));
-          const key = String(node.id);
-          const now = Date.now();
-          if (key === archLastPickKey && now - archLastPickAt < 260) return;
-          archLastPickKey = key;
-          archLastPickAt = now;
-          window.clearTimeout(archBlurTimer);
-          closeArchList();
-          archSearchInp.value = nm;
-          renderArchitectureTree(archCurrentNodes, archLastContainers, nm);
-          if (archNodesById.has(node.id)) {
-            selectArchNode(node.id, { updateUrl: true, openInspector: true });
-            const svg = document.getElementById("archDynamicSvg");
-            const matchedG = svg?.querySelector(`g.graph-node[data-gnode-id="${CSS.escape(node.id)}"]`);
-            if (matchedG && typeof matchedG.scrollIntoView === "function") {
-              matchedG.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
-            }
-          }
-          if (archCountEl) {
-            archCountEl.hidden = false;
-            archCountEl.textContent = `포커스: ${nm}`;
-          }
-        };
-
-        const matchArchNodes = (rawQ) => {
+        const matchArchAcItems = (rawQ) => {
           const q = String(rawQ || "").trim();
           const normQ = (q && typeof window.fdaiNormalizeResourceSearchQuery === "function")
             ? window.fdaiNormalizeResourceSearchQuery(q).toLowerCase()
             : q.toLowerCase();
           const qLow = q.toLowerCase();
           const all = Array.isArray(archCurrentNodes) ? archCurrentNodes : [];
-          if (!qLow) return all.slice(0, 16);
-          const toks = normQ.split(/\s+/).filter(Boolean);
-          return all.filter((n) => {
-            const blob = `${n.display_name || ""} ${n.name || ""} ${n.resource_type || ""} ${hResourceType(n.resource_type || "Resource")} ${n.resource_group || ""} ${n.location || ""} ${n.id || ""}`.toLowerCase();
-            return blob.includes(qLow) || (toks.length > 0 && toks.every((t) => blob.includes(t)));
-          }).slice(0, 20);
-        };
-
-        const renderArchList = (rawQ) => {
-          const qNow = String(rawQ || "").trim();
-          const hits = matchArchNodes(qNow);
-          clearEl(archListbox);
-          archHits = [];
-          archOptEls = [];
-          archActiveIdx = -1;
-          if (!hits.length) {
-            const emp = mkEl("div", { className: "cs-res-empty" }, "일치하는 구성도 리소스가 없습니다.");
-            archListbox.appendChild(emp);
-            archListbox.hidden = false;
-            archSearchInp.setAttribute("aria-expanded", "true");
-            return;
-          }
-          hits.forEach((n, idx) => {
+          const toks = normQ ? normQ.split(/\s+/).filter(Boolean) : [];
+          const hits = !qLow
+            ? all.slice(0, 16)
+            : all.filter((n) => {
+                const blob = `${n.display_name || ""} ${n.name || ""} ${n.resource_type || ""} ${hResourceType(n.resource_type || "Resource")} ${n.resource_group || ""} ${n.location || ""} ${n.id || ""}`.toLowerCase();
+                return blob.includes(qLow) || (toks.length > 0 && toks.every((t) => blob.includes(t)));
+              }).slice(0, 20);
+          const items = hits.map((n) => {
             const nm = String(n.display_name || n.name || shortRefName(n.id));
             const rt = String(n.resource_type || "Resource");
-            const meta = [hResourceType(rt), n.resource_group || n.location || ""].filter(Boolean).join(" · ");
-            const icoSrc = typeof window.fdaiResolveAzureIcon === "function"
-              ? window.fdaiResolveAzureIcon(rt, nm)
-              : safeAssetPath(iconForResourceType(rt));
-            const opt = mkEl("button", {
-              id: `archResOpt-${idx}`,
-              type: "button",
-              className: `cs-res-option${idx === 0 ? " is-active" : ""}`,
-              role: "option",
-              "aria-selected": idx === 0 ? "true" : "false"
-            });
-            opt.appendChild(mkEl("img", { src: safeAssetPath(icoSrc), width: "16", height: "16", alt: "" }));
-            const txt = mkEl("span", { style: "display:grid;text-align:left;min-width:0" });
-            const nmEl = mkEl("strong");
-            govHighlightInto(nmEl, nm, qNow);
-            txt.appendChild(nmEl);
-            const subEl = mkEl("span", { className: "cell-muted", style: "font-size:12px" });
-            govHighlightInto(subEl, meta, qNow);
-            txt.appendChild(subEl);
-            opt.appendChild(txt);
-            opt.addEventListener("pointerdown", (ev) => {
-              if (ev.pointerType === "mouse" && ev.button === 0) {
-                ev.preventDefault();
-                commitArchSelection(n);
-              }
-            });
-            opt.addEventListener("click", (ev) => {
-              ev.preventDefault();
-              commitArchSelection(n);
-            });
-            opt.addEventListener("mouseenter", () => setArchActiveIdx(idx));
-            archListbox.appendChild(opt);
-            archHits.push(n);
-            archOptEls.push(opt);
+            return {
+              id: String(n.id || nm),
+              name: nm,
+              rawType: rt,
+              typeLabel: hResourceType(rt),
+              resourceGroup: String(n.resource_group || ""),
+              subHint: String(n.location || "global"),
+              icon: typeof window.fdaiResolveAzureIcon === "function"
+                ? window.fdaiResolveAzureIcon(rt, nm)
+                : safeAssetPath(iconForResourceType(rt))
+            };
           });
-          archListbox.hidden = false;
-          archSearchInp.setAttribute("aria-expanded", "true");
-          setArchActiveIdx(0);
+          return {
+            heading: q ? `구성도 리소스 검색 (${items.length}건)` : `구성도 리소스 (${items.length}건)`,
+            items,
+            notMeasured: false,
+            needsRemote: false
+          };
+        };
+
+        const mountArchResAc = () => {
+          if (archSearchInp.dataset.csAcMounted === "1" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
+          window.fdaiMountResourceAutocomplete({
+            input: archSearchInp,
+            emptyText: "일치하는 구성도 리소스가 없습니다.",
+            fetchSync: (rawQ) => matchArchAcItems(rawQ),
+            fetchItems: async (rawQ) => matchArchAcItems(rawQ),
+            onSelect: (it) => {
+              if (!it || !it.id) return;
+              const nm = String(it.name || shortRefName(it.id));
+              archSearchInp.value = nm;
+              renderArchitectureTree(archCurrentNodes, archLastContainers, nm);
+              if (archNodesById.has(it.id)) {
+                selectArchNode(it.id, { updateUrl: true, openInspector: true, scrollCanvas: true, highlightFocus: true });
+              }
+              if (archCountEl) {
+                archCountEl.hidden = false;
+                archCountEl.textContent = `포커스: ${nm}`;
+              }
+            },
+            onClear: () => {
+              renderArchitectureTree(archCurrentNodes, archLastContainers, "");
+              if (archCountEl) archCountEl.hidden = true;
+            }
+          });
+          return true;
         };
 
         archSearchInp.addEventListener("input", () => {
           const q = archSearchInp.value || "";
-          renderArchList(q);
           window.clearTimeout(archTreeTimer);
           archTreeTimer = window.setTimeout(() => {
             renderArchitectureTree(archCurrentNodes, archLastContainers, q);
           }, 60);
         });
-        archSearchInp.addEventListener("focus", () => {
-          window.clearTimeout(archBlurTimer);
-          renderArchList(archSearchInp.value || "");
-        });
-        archSearchInp.addEventListener("blur", () => {
-          window.clearTimeout(archBlurTimer);
-          archBlurTimer = window.setTimeout(() => {
-            if (!archComboHost || !archComboHost.contains(document.activeElement)) {
-              closeArchList();
-            }
-          }, 120);
-        });
-        archSearchInp.addEventListener("keydown", (ev) => {
-          if (ev.isComposing || ev.keyCode === 229) return;
-          if (ev.key === "ArrowDown") {
-            ev.preventDefault();
-            if (archListbox.hidden) { renderArchList(archSearchInp.value || ""); return; }
-            if (archOptEls.length) setArchActiveIdx(archActiveIdx < 0 ? 0 : archActiveIdx + 1);
-          } else if (ev.key === "ArrowUp") {
-            ev.preventDefault();
-            if (archListbox.hidden) { renderArchList(archSearchInp.value || ""); return; }
-            if (archOptEls.length) setArchActiveIdx(archActiveIdx < 0 ? archOptEls.length - 1 : archActiveIdx - 1);
-          } else if (ev.key === "Enter") {
-            ev.preventDefault();
-            if (archListbox.hidden) renderArchList(archSearchInp.value || "");
-            const pick = archHits[archActiveIdx >= 0 ? archActiveIdx : 0];
-            if (pick) commitArchSelection(pick);
-          } else if (ev.key === "Escape") {
-            if (!archListbox.hidden) {
-              ev.preventDefault();
-              closeArchList();
-            }
-          }
-        });
-        document.addEventListener("click", (ev) => {
-          if (!(ev.target instanceof Element)) return;
-          if (!archComboHost || !archComboHost.contains(ev.target)) {
-            closeArchList();
-          }
-        });
+
+        if (!mountArchResAc()) {
+          document.addEventListener("DOMContentLoaded", () => mountArchResAc(), { once: true });
+          window.addEventListener("fdai:panelchange", () => mountArchResAc());
+          archSearchInp.addEventListener("focus", () => {
+            if (mountArchResAc()) archSearchInp.dispatchEvent(new Event("focus"));
+          }, { once: true });
+        }
       }
     })();
 

@@ -993,11 +993,12 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
 
 #[test]
 fn settings_wave1_to_10_zero_defect_hardening_contracts() {
-    // 1. All 9 settings panels exist with canonical panel IDs
+    // 1. All 10 settings panels exist with canonical panel IDs
     for panel_id in [
         "settings-general",
         "settings-environment",
         "settings-provision",
+        "settings-scope",
         "settings-models",
         "settings-runtime",
         "settings-iam",

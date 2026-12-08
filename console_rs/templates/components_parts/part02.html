@@ -283,8 +283,12 @@ deny contains msg if {
                   <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
 az network nic show --name nic-prod-vm-01 \
   --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
+                  <pre data-code-rich="1" style="grid-column:1/-1;">### Security Containment Preflight (`vm-prod-01`)
+- **Finding**: `compute.vm.managed-identity.assigned`
+- **Pre-Checks**: Verify private DNS/endpoint reachability and dependent callers via Muninn topology.
+- **Rollback**: Restore previous network ACL snapshot within 60s on probe failure.</pre>
                 </div>
-                <p class="cs-help">채팅창의 Calm Slate 구문 하이라이트(<code class="inline-code">.ed-hl</code>)를 전 도메인 공용 컴포넌트(<code class="inline-code">window.fdaiCodeHighlight</code>)로 승격했습니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 토큰을 렌더링해 DOM XSS를 원천 차단하며, 긴 <code class="inline-code"># METADATA</code> 주석 포함 Rego·YAML 자동 감지·복사 버튼·다크 모드를 일관 지원합니다.</p>
+                <p class="cs-help">전 도메인 단일 공용 코드·마크다운 하이라이트 모듈(<code class="inline-code">window.FdaiCodeBlock</code> / <code class="inline-code">window.fdaiCodeHighlight</code>)입니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 렌더링해 DOM XSS를 원천 차단하며, Markdown 펜스(<code class="inline-code">```rego</code>) 자동 언래핑·줄번호·줄바꿈 토글·복사 버튼·다크 모드·구조화 마크다운(<code class="inline-code">.cs-md-doc</code>)을 일관 지원합니다.</p>
               </div>
               <div class="specimen-box" style="grid-column:1/-1;">
                 <div class="specimen-title"><span>7. 플로팅 인스펙터 무오버플로우 · 인라인 코드 · 중립 배지 규격</span><span class="specimen-src">.cs-badge.tone-neutral · .cs-inline-code · [data-float-inspector="panel"]</span></div>
@@ -1420,8 +1424,13 @@ az network nic show --name nic-prod-vm-01 \
         window.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
       })();
 
-      // Standalone Code Block Specimen Highlighter for Component Catalog (matches window.fdaiCodeHighlight)
+      // Standalone Code Block Specimen Highlighter for Component Catalog (delegates to window.FdaiCodeBlock when loaded)
       (function enhanceCatalogCodeSpecimens() {
+        const shared = window.FdaiCodeBlock || window.fdaiCodeHighlight;
+        if (shared && typeof shared.enhanceAll === "function") {
+          shared.enhanceAll(document);
+          return;
+        }
         const RULES = {
           bicep: [[/\s+/y,""],[/\/\/[^\n]*/y,"com"],[/'[^'\n]*'/y,"str"],[/\b(?:resource|param|var|output|true|false)\b/y,"kw"],[/[A-Za-z_][\w-]*(?=\s*:)/y,"field"],[/[{}()=:.]/y,"punct"]],
           json: [[/\s+/y,""],[/"(?:[^"\\\n]|\\.)*"(?=\s*:)/y,"key"],[/"(?:[^"\\\n]|\\.)*"/y,"str"],[/-?\d+(?:\.\d+)?/y,"num"],[/\b(?:true|false|null)\b/y,"bool"],[/[{}\[\]:,]/y,"punct"]],

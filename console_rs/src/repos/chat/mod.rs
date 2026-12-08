@@ -48,6 +48,15 @@ pub use part5_query_chat_evidence_with_for::{query_chat_evidence_with_form};
 mod part6_db_lineage_value;
 #[allow(unused_imports)]
 pub use part6_db_lineage_value::{build_db_lineage_value, short_id_label, short_hash_prefix};
+mod part7_rag_hybrid_ranker;
+#[allow(unused_imports)]
+pub use part7_rag_hybrid_ranker::select_ranked_rag_documents;
+
+/// Synchronously clear the in-memory chat ontology/RAG snapshot cache (`DOC-06`).
+pub async fn invalidate_chat_snapshot_cache() {
+    let mut guard = part1_cachedchatsnapshot::chat_snapshot_cache().write().await;
+    *guard = None;
+}
 
 #[cfg(test)]
 mod scope_tests;

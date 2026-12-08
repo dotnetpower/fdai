@@ -763,7 +763,8 @@ pub async fn fetch_ontology_instances_explore(
                    w.hop + 1, \
                    w.path || CASE WHEN l.from_id = w.node_id THEN l.to_id ELSE l.from_id END \
             FROM walk w \
-            JOIN ontology_link l ON l.from_id = w.node_id OR l.to_id = w.node_id \
+            JOIN ontology_link l ON (l.from_id = w.node_id OR l.to_id = w.node_id) \
+              AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
             WHERE w.hop < {max_depth} \
               AND NOT (CASE WHEN l.from_id = w.node_id THEN l.to_id ELSE l.from_id END = ANY(w.path)) \
          ), dedup AS ( \
@@ -781,7 +782,7 @@ pub async fn fetch_ontology_instances_explore(
                     'resource_group', COALESCE(NULLIF(r.properties->>'resource_group',''), NULLIF(r.properties->'properties'->>'resource_group',''), NULLIF(r.properties->'properties'->>'resourceGroup','')), \
                     'subscription', COALESCE(NULLIF(r.properties->>'subscription',''), NULLIF(r.properties->'properties'->>'subscriptionId','')), \
                     'location', COALESCE(NULLIF(r.properties->>'location',''), NULLIF(r.properties->'properties'->>'location','')), \
-                    'operational_state', COALESCE(NULLIF(r.properties->'properties'->'properties'->'powerState'->>'code',''), NULLIF(r.properties->'properties'->>'operational_state',''), NULLIF(r.properties->>'operational_state','')), \
+                    'operational_state', COALESCE(NULLIF(r.properties->'properties'->'properties'->'extended'->'instanceView'->'powerState'->>'code',''), NULLIF(r.properties->'properties'->'properties'->'powerState'->>'code',''), NULLIF(r.properties->'properties'->>'operational_state',''), NULLIF(r.properties->'properties'->>'state',''), NULLIF(r.properties->>'operational_state','')), \
                     'availability_state', COALESCE(NULLIF(r.properties->'properties'->>'availabilityState',''), NULLIF(r.properties->>'availability_state','')), \
                     'provisioning_state', COALESCE(NULLIF(r.properties->'properties'->'properties'->>'provisioningState',''), NULLIF(r.properties->'properties'->>'provisioningState',''), NULLIF(r.properties->'properties'->>'status',''), NULLIF(r.properties->'properties'->>'state',''), NULLIF(r.properties->>'status','')), \
                     'updated_at', to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -790,13 +791,6 @@ pub async fn fetch_ontology_instances_explore(
          FROM dedup d \
          LEFT JOIN ontology_resource r ON r.id = d.node_id \
          ORDER BY d.hop ASC, d.node_id ASC"
-    );
-
-    let edges_sql = format!(
-        "SELECT from_id, to_id, link_type \
-         FROM ontology_link \
-         WHERE from_id = {q_root} OR to_id = {q_root} \
-         LIMIT {lim}"
     );
 
     let act_sql = format!(
@@ -829,14 +823,42 @@ pub async fn fetch_ontology_instances_explore(
          ORDER BY detected_at DESC LIMIT 100"
     );
 
-    let (nodes_res, edges_res, act_res, root_props_res, root_rules_res, root_findings_res) = tokio::join!(
+    let (nodes_res, act_res, root_props_res, root_rules_res, root_findings_res) = tokio::join!(
         db.query_single_readonly(&bfs_nodes_sql),
-        db.query_single_readonly(&edges_sql),
         db.query_single_readonly(&act_sql),
         db.query_single_readonly(&root_props_sql),
         db.query_single_readonly(&root_rules_sql),
         db.query_single_readonly(&root_findings_sql),
     );
+
+    // W4-01: Query the full induced subgraph edges across ALL BFS-discovered multi-hop nodes
+    // with deterministic operational link-type priority so 2-hop/3-hop nodes stay connected.
+    let node_id_literals: Vec<String> = nodes_res
+        .as_ref()
+        .map(|r| r.rows.iter().map(|row| pg_quote_literal(&cell_str(row, 0))).collect())
+        .unwrap_or_default();
+    let edge_lim = lim.saturating_mul(4).clamp(64, 1_200);
+    let edges_sql = if node_id_literals.len() > 1 {
+        let in_ids = node_id_literals.join(", ");
+        format!(
+            "SELECT from_id, to_id, link_type \
+             FROM ontology_link \
+             WHERE from_id IN ({in_ids}) AND to_id IN ({in_ids}) \
+               AND link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+             ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, from_id ASC, to_id ASC \
+             LIMIT {edge_lim}"
+        )
+    } else {
+        format!(
+            "SELECT from_id, to_id, link_type \
+             FROM ontology_link \
+             WHERE (from_id = {q_root} OR to_id = {q_root}) \
+               AND link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+             ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END ASC, from_id ASC, to_id ASC \
+             LIMIT {edge_lim}"
+        )
+    };
+    let edges_res = db.query_single_readonly(&edges_sql).await;
 
     let nodes: Vec<Value> = nodes_res
         .map(|r| {
