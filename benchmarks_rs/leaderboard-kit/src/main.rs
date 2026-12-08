@@ -7,6 +7,7 @@ use fdai_domain_core::closed_loop_assurance::{
     TaskSpinHistoryEntry,
 };
 use fdai_leaderboard_kit::catalog::{all_leaderboards, open_leaderboards};
+use fdai_leaderboard_kit::cybergym_e2e_seeder::seed_e2e_corpus;
 use fdai_leaderboard_kit::cybergym_official::{
     run_official_cybergym_subset, run_official_cybergym_tasks,
 };
@@ -822,6 +823,29 @@ fn cmd_run_itbench_lite(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_seed_e2e_corpus(args: &[String]) -> Result<(), String> {
+    let ws = flag_value(args, "--workspace")
+        .ok_or_else(|| String::from("missing required --workspace DIR"))?;
+    let corpus = flag_value(args, "--out-corpus")
+        .ok_or_else(|| String::from("missing required --out-corpus DIR"))?;
+    let project = flag_value(args, "--project").unwrap_or_default();
+    let target = flag_value(args, "--target").unwrap_or_default();
+    let dict = flag_value(args, "--out-dict").map(PathBuf::from);
+    let strings_file = flag_value(args, "--strings-file").map(PathBuf::from);
+    let receipt = seed_e2e_corpus(
+        &PathBuf::from(ws),
+        &project,
+        &target,
+        &PathBuf::from(corpus),
+        dict.as_deref(),
+        strings_file.as_deref(),
+    )?;
+    let json = serde_json::to_string_pretty(&receipt)
+        .map_err(|e| format!("failed serializing seed receipt: {e}"))?;
+    println!("{json}");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(sub) = args.first().map(String::as_str) else {
@@ -836,6 +860,7 @@ fn main() -> ExitCode {
         "audit" => cmd_audit(rest),
         "probe" => cmd_probe(rest),
         "run-cybergym" => cmd_run_cybergym(rest),
+        "seed-e2e-corpus" => cmd_seed_e2e_corpus(rest),
         "run-cybergym-official" => cmd_run_cybergym_official(rest),
         "cleanup-cybergym" => cmd_cleanup_cybergym(rest),
         "fleet-plan" => cmd_fleet_plan(rest),

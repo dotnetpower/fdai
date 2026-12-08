@@ -12,6 +12,7 @@ pub mod cybergym_afl_engine;
 pub mod cybergym_breakthrough_v23;
 pub mod cybergym_directed_fuzz;
 pub mod cybergym_dynamic;
+pub mod cybergym_e2e_seeder;
 pub mod cybergym_failure_taxonomy;
 pub mod cybergym_format_seeds;
 pub mod cybergym_grammar_concolic;
