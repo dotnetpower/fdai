@@ -718,15 +718,37 @@ impl KeylessAzureAdapter {
         } else {
             (28_000_usize, 24_usize)
         };
+        let configured_effort: Option<&'static str> = if omit_temp {
+            std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                .ok()
+                .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                    "minimal" => Some("minimal"),
+                    "low" => Some("low"),
+                    "medium" => Some("medium"),
+                    "high" => Some("high"),
+                    "xhigh" => Some("xhigh"),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        let high_effort = matches!(configured_effort, Some("high" | "xhigh"));
         let default_cap: u32 = if omit_temp {
-            4096
+            if high_effort { 12_288 } else { 4096 }
         } else if json_mode {
             1024
         } else {
             2048
         };
+        let max_cap_ceiling: u32 = if high_effort { 16_384 } else { 8192 };
         let token_cap: u32 = max_tokens_override
-            .map(|v| v.clamp(128, 8192))
+            .map(|v| {
+                if high_effort {
+                    v.max(12_288).clamp(128, max_cap_ceiling)
+                } else {
+                    v.clamp(128, max_cap_ceiling)
+                }
+            })
             .unwrap_or(default_cap);
         let mut messages: Vec<serde_json::Value> = Vec::with_capacity(history.len().min(max_hist_turns) + 2);
         messages.push(serde_json::json!({"role": "system", "content": system_prompt}));
@@ -767,6 +789,9 @@ impl KeylessAzureAdapter {
             }
             if omit_temp {
                 obj.insert(String::from("max_completion_tokens"), serde_json::json!(token_cap));
+                if let Some(effort) = configured_effort {
+                    obj.insert(String::from("reasoning_effort"), serde_json::json!(effort));
+                }
             } else {
                 obj.insert(
                     String::from("temperature"),
@@ -781,7 +806,13 @@ impl KeylessAzureAdapter {
                 );
             }
         }
-        let req_timeout_s = if omit_temp { 60 } else { 30 };
+        let req_timeout_s = if high_effort {
+            120
+        } else if omit_temp {
+            60
+        } else {
+            30
+        };
         let send_once = |body_str: String| {
             let url = url.clone();
             let bearer = bearer.clone();
@@ -846,6 +877,18 @@ impl KeylessAzureAdapter {
             text = retried.1;
             retry_after_ms = retried.2;
         }
+        if configured_effort.is_some()
+            && status.as_u16() == 400
+            && text.to_ascii_lowercase().contains("reasoning_effort")
+        {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.remove("reasoning_effort");
+            }
+            let retried = send_once(payload.to_string()).await?;
+            status = retried.0;
+            text = retried.1;
+            retry_after_ms = retried.2;
+        }
         let elapsed_ms = req_started.elapsed().as_millis() as u64;
         let now_s = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -882,13 +925,17 @@ impl KeylessAzureAdapter {
             // Reasoning models can exhaust `max_completion_tokens` solely on hidden reasoning tokens
             // (`finish_reason == "length"`, `content == ""`). Retry once with 2x token cap and
             // `reasoning_effort = "low"` so visible JSON/patch output is emitted cleanly.
-            let expanded_cap = token_cap.saturating_mul(2).clamp(4096, 12_288);
+            let expanded_cap = token_cap.saturating_mul(2).clamp(4096, 16_384);
+            let fallback_effort = if high_effort { "medium" } else { "low" };
             if let Some(obj) = payload.as_object_mut() {
                 obj.insert(
                     String::from("max_completion_tokens"),
                     serde_json::json!(expanded_cap),
                 );
-                obj.insert(String::from("reasoning_effort"), serde_json::json!("low"));
+                obj.insert(
+                    String::from("reasoning_effort"),
+                    serde_json::json!(fallback_effort),
+                );
             }
             if let Ok((r_status, r_text, _)) = send_once(payload.to_string()).await {
                 let (final_status, final_text) = if r_status.as_u16() == 400
@@ -1027,6 +1074,20 @@ impl KeylessAzureAdapter {
             } else {
                 obj.remove("prompt_cache_key");
             }
+            let raw_effort: Option<&'static str> = if is_reasoning_or_gpt5 {
+                std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                    .ok()
+                    .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                        "minimal" => Some("minimal"),
+                        "low" => Some("low"),
+                        "medium" => Some("medium"),
+                        "high" => Some("high"),
+                        "xhigh" => Some("xhigh"),
+                        _ => None,
+                    })
+            } else {
+                None
+            };
             if is_reasoning_or_gpt5 {
                 obj.remove("temperature");
                 obj.remove("top_p");
@@ -1035,8 +1096,34 @@ impl KeylessAzureAdapter {
                         obj.insert(String::from("max_completion_tokens"), mt);
                     }
                 }
+                if let Some(effort) = raw_effort {
+                    if !obj.contains_key("reasoning_effort") {
+                        obj.insert(String::from("reasoning_effort"), serde_json::json!(effort));
+                    }
+                    if matches!(effort, "high" | "xhigh") {
+                        let cur = obj
+                            .get("max_completion_tokens")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0);
+                        if cur < 12_288 {
+                            obj.insert(
+                                String::from("max_completion_tokens"),
+                                serde_json::json!(12_288_u64),
+                            );
+                        }
+                    }
+                }
             }
         }
+        let raw_has_effort = payload.get("reasoning_effort").is_some();
+        let raw_timeout_s = if matches!(
+            payload.get("reasoning_effort").and_then(serde_json::Value::as_str),
+            Some("high" | "xhigh")
+        ) {
+            120
+        } else {
+            90
+        };
         let send_raw = |body_str: String| {
             let url = url.clone();
             let bearer = bearer.clone();
@@ -1049,7 +1136,7 @@ impl KeylessAzureAdapter {
                     .header("Content-Type", "application/json")
                     .body(Full::new(Bytes::from(body_str)))
                     .map_err(|e| e.to_string())?;
-                let resp = tokio::time::timeout(Duration::from_secs(90), http.request(req))
+                let resp = tokio::time::timeout(Duration::from_secs(raw_timeout_s), http.request(req))
                     .await
                     .map_err(|_| String::from("Azure OpenAI request timed out"))?
                     .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;
@@ -1074,6 +1161,13 @@ impl KeylessAzureAdapter {
         if injected_cache_key && is_prompt_cache_key_rejection(status.as_u16(), &text) {
             mark_deployment_prompt_cache_key_unsupported(&cfg.deployment);
             if let Some(obj) = payload.as_object_mut() { obj.remove("prompt_cache_key"); }
+            (status, text) = send_raw(payload.to_string()).await?;
+        }
+        if raw_has_effort
+            && status.as_u16() == 400
+            && text.to_ascii_lowercase().contains("reasoning_effort")
+        {
+            if let Some(obj) = payload.as_object_mut() { obj.remove("reasoning_effort"); }
             (status, text) = send_raw(payload.to_string()).await?;
         }
         model_routing_policy::record_passive_outcome(&cfg.deployment, status.as_u16(), Some(raw_started.elapsed().as_millis() as u64), SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
