@@ -6,12 +6,6 @@ write_files:
     content: |
       ${indent(6, toolchain_manifest)}
 
-  - path: /opt/fdai-ci/verify-toolchain.py
-    owner: root:root
-    permissions: "0755"
-    content: |
-      ${indent(6, toolchain_verifier)}
-
   - path: /opt/fdai-ci/provision-toolchain.sh
     owner: root:root
     permissions: "0755"

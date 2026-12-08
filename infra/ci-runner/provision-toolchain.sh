@@ -3,7 +3,7 @@
 #
 # Run as root from cloud-init on a new VM, or through Azure Run Command on an existing one.
 # It installs only manifest-declared packages and checksum- or fingerprint-pinned tools,
-# never signs in anywhere, and ends with verify-toolchain.py so a partial result fails closed.
+# never signs in anywhere, and ends with fdai-deployment-cli verify-toolchain so a partial result fails closed.
 set -euo pipefail
 
 if [[ "$(id -u)" != "0" ]]; then
@@ -13,7 +13,6 @@ fi
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 manifest="${1:-$here/toolchain.json}"
-verifier="$here/verify-toolchain.py"
 export DEBIAN_FRONTEND=noninteractive
 export HOME="${HOME:-/root}"
 
@@ -118,12 +117,32 @@ install_azd() {
   bash "$work/install-azd.sh" --version "$version" --install-folder /usr/local/bin
 }
 
-install_uv() {
-  local version
-  version="$(field '.pinned_tools.uv.version')"
-  tool_current uv && return 0
-  download "https://astral.sh/uv/${version}/install.sh" "$work/install-uv.sh"
-  UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh "$work/install-uv.sh"
+install_rust_toolchain() {
+  local version archive
+  version="$(field '.pinned_tools.rustc.version')"
+  if tool_current rustc && tool_current cargo; then
+    return 0
+  fi
+  archive="rust-${version}-x86_64-unknown-linux-gnu.tar.xz"
+  download "https://static.rust-lang.org/dist/${archive}" "$work/${archive}"
+  download "https://static.rust-lang.org/dist/${archive}.sha256" "$work/${archive}.sha256"
+  (cd "$work" && sha256sum --check --strict "${archive}.sha256")
+  tar -xJf "$work/${archive}" -C "$work"
+  "$work/rust-${version}-x86_64-unknown-linux-gnu/install.sh" \
+    --prefix=/usr/local \
+    --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu,rustfmt-preview,clippy-preview
+}
+
+install_trivy() {
+  local version sha archive
+  version="$(field '.pinned_tools.trivy.version')"
+  sha="$(field '.pinned_tools.trivy.sha256')"
+  tool_current trivy && return 0
+  archive="trivy_${version}_Linux-64bit.tar.gz"
+  download "https://github.com/aquasecurity/trivy/releases/download/v${version}/${archive}" "$work/$archive"
+  printf '%s  %s\n' "$sha" "$work/$archive" | sha256sum --check --strict
+  tar -xzf "$work/$archive" -C /usr/local/bin trivy
+  chmod 0755 /usr/local/bin/trivy
 }
 
 # A previous install can leave a tool owned or writable by another account, which the
@@ -143,7 +162,8 @@ install_terraform
 install_opa
 install_github_cli
 install_azd
-install_uv
+install_rust_toolchain
+install_trivy
 normalize_ownership
 
 ldconfig

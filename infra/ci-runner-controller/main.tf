@@ -6,8 +6,20 @@ locals {
     "fdai:managed-by" = "terraform"
     "fdai:vertical"   = "shared"
   })
-  worker_tags              = merge(local.tags, { "fdai:layer" = "ci-runner-worker" })
-  jobs                     = { control = "caj-${var.name}-control", general = "caj-${var.name}-general" }
+  worker_tags = merge(local.tags, { "fdai:layer" = "ci-runner-worker" })
+  job_specs = {
+    control = {
+      name   = "caj-${var.name}-control"
+      cpu    = 1
+      memory = "2Gi"
+    }
+    general = {
+      name   = "caj-${var.name}-general"
+      cpu    = 4
+      memory = "8Gi"
+    }
+  }
+  jobs                     = { for k, v in local.job_specs : k => v.name }
   name_prefix              = "${var.name}-worker"
   vm_enabled               = var.vm_image_id != ""
   subnet_resource_group_id = local.vm_enabled ? join("/", slice(split("/", var.vm_subnet_id), 0, min(5, length(split("/", var.vm_subnet_id))))) : null
@@ -28,7 +40,7 @@ locals {
     location          = var.location
     worker_image      = var.worker_image
     name_prefix       = local.name_prefix
-    cpu_budgets       = { container_cpu = 260, vm_cpu = 64 }
+    cpu_budgets       = { container_cpu = 66, vm_cpu = 16 }
   }
 }
 

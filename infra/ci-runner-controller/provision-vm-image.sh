@@ -34,12 +34,10 @@ export DEBIAN_FRONTEND=noninteractive
 install -d -m 0700 /opt/fdai-ci/image-work
 export TMPDIR=/opt/fdai-ci/image-work
 apt-get update -y
-apt-get install -y --no-install-recommends ca-certificates curl docker-buildx docker-compose-v2 gnupg jq pipx python-is-python3 sudo python3 tini unzip tzdata tzdata-legacy
+apt-get install -y --no-install-recommends ca-certificates curl docker-buildx docker-compose-v2 gnupg jq sudo tini unzip tzdata tzdata-legacy
 install -d -m 0755 /opt/fdai-ci /etc/sudoers.d
 printf '%s\n' 'runner ALL=(root) NOPASSWD: /usr/bin/tar, /bin/tar' > /etc/sudoers.d/fdai-ci-trivy
 chmod 0440 /etc/sudoers.d/fdai-ci-trivy
-printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf
-chmod 0644 /etc/pip.conf
 install -m 0644 "$source_root/infra/ci-runner/toolchain.json" /opt/fdai-ci/toolchain.json
 install -m 0755 "$source_root/infra/ci-runner/provision-toolchain.sh" /opt/fdai-ci/provision-toolchain.sh
 if [[ -x "$source_root/target/release/fdai-deployment-cli" ]]; then

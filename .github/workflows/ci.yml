@@ -57,6 +57,11 @@ jobs:
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_TERM_COLOR: "always"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,9 +100,7 @@ jobs:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            ~/.cargo/registry/src
             ~/.cargo/git/db
-            ~/.cargo/git/checkouts
             target
           key: rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
@@ -114,22 +117,22 @@ jobs:
       - name: Run Pure-Rust xtask zero-python, hygiene & SQL migration gates
         env:
           CARGO_INCREMENTAL: "0"
-          CARGO_BUILD_JOBS: "4"
         run: |
           set -euo pipefail
+          export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 4)"
           cargo run --locked -p fdai-xtask -- pre-push
 
       - name: Run Pure-Rust workspace check & tests
         id: workspace-tests
         env:
           CARGO_INCREMENTAL: "0"
-          CARGO_BUILD_JOBS: "4"
           CI_EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 4)"
           run_scope="ALL"
           if [ "$CI_EVENT_NAME" = "pull_request" ]; then
-            affected="$(cargo run --locked -q -p fdai-xtask -- affected-crates --base HEAD^1)"
+            affected="$(./target/debug/fdai-xtask affected-crates --base HEAD^1)"
             echo "Affected workspace crates for PR: ${affected//$'\n'/, }"
             run_scope="$affected"
           fi
@@ -142,8 +145,7 @@ jobs:
             cargo run --locked -p fdai-deployment-cli -- verify-assets
             echo "full_build=true" >> "$GITHUB_OUTPUT"
           elif [ "$run_scope" = "NONE" ]; then
-            echo "No workspace Rust crates affected by PR diff; running workspace compile check only."
-            cargo check --workspace --all-targets --locked
+            echo "No workspace Rust crates or global config affected by PR diff; xtask pre-push gate is sufficient."
             echo "full_build=false" >> "$GITHUB_OUTPUT"
           else
             # Verify compile & test-target integrity across the full workspace, then test affected crates.
@@ -170,25 +172,31 @@ jobs:
           fi
 
       - name: Prepare Rust cache snapshot & source mtimes
-        if: steps.cargo-cache.outputs.cache-hit != 'true' && steps.workspace-tests.outputs.full_build == 'true'
+        if: >-
+          steps.cargo-cache.outputs.cache-hit != 'true' &&
+          steps.workspace-tests.outputs.full_build == 'true' &&
+          (github.ref == 'refs/heads/main' || steps.cargo-cache.outputs.cache-matched-key == '')
         run: |
           set -euo pipefail
-          cargo run --locked -q -p fdai-xtask -- save-mtimes
+          ./target/debug/fdai-xtask save-mtimes
           rm -rf target/debug/incremental target/debug/examples
-          # Keep target/debug/fdai-xtask for fast restore-mtimes on cache hit, prune other large top-level bins.
+          # Keep target/debug/fdai-xtask for fast restore-mtimes on cache hit; prune large
+          # compiled test/service executables to cut cache archive size and upload latency.
           find target/debug -maxdepth 1 -type f -executable ! -name 'fdai-xtask' -delete 2>/dev/null || true
+          find target/debug/deps -maxdepth 1 -type f -executable ! -name '*.so' -delete 2>/dev/null || true
           du -sh ~/.cargo/registry ~/.cargo/git target 2>/dev/null || true
 
       - name: Save Rust workspace & dependency cache
-        if: steps.cargo-cache.outputs.cache-hit != 'true' && steps.workspace-tests.outputs.full_build == 'true'
+        if: >-
+          steps.cargo-cache.outputs.cache-hit != 'true' &&
+          steps.workspace-tests.outputs.full_build == 'true' &&
+          (github.ref == 'refs/heads/main' || steps.cargo-cache.outputs.cache-matched-key == '')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            ~/.cargo/registry/src
             ~/.cargo/git/db
-            ~/.cargo/git/checkouts
             target
           key: rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
 

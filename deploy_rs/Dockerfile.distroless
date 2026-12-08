@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 # Zero-Python Multi-Stage Distroless Container (fdai)
 FROM rust:1-bookworm AS builder
 WORKDIR /src
@@ -23,21 +24,29 @@ COPY docs/roadmap ./docs/roadmap
 COPY migrations ./migrations
 ENV CC_x86_64_unknown_linux_musl=musl-gcc \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
-RUN cargo build --release --locked --target x86_64-unknown-linux-musl \
-    -p fdai-operator-service --bin fdai-operator-service \
-    -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
-    -p fdai-core-control-plane --bin fdai-core-control-plane \
-    -p fdai-console-v4 --bin fdai-console-v4
+RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=fdai-musl-target,target=/src/target \
+    cargo build --release --locked --target x86_64-unknown-linux-musl \
+      -p fdai-operator-service --bin fdai-operator-service \
+      -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
+      -p fdai-core-control-plane --bin fdai-core-control-plane \
+      -p fdai-console-v4 --bin fdai-console-v4 \
+    && install -d /out \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-operator-service /out/fdai-operator-service \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-document-ingestion-api /out/fdai-document-ingestion-api \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-core-control-plane /out/fdai-core-control-plane \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-console-v4 /out/fdai-console-v4
 
 FROM scratch
 WORKDIR /app
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /tmp/passwd /etc/passwd
 COPY --from=builder /tmp/group /etc/group
-COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/fdai-operator-service /app/fdai-operator-service
-COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/fdai-document-ingestion-api /app/fdai-document-ingestion-api
-COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/fdai-core-control-plane /app/fdai-core-control-plane
-COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/fdai-console-v4 /app/fdai-console-v4
+COPY --from=builder /out/fdai-operator-service /app/fdai-operator-service
+COPY --from=builder /out/fdai-document-ingestion-api /app/fdai-document-ingestion-api
+COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
+COPY --from=builder /out/fdai-console-v4 /app/fdai-console-v4
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 COPY --from=builder /src/rule-catalog /app/rule-catalog

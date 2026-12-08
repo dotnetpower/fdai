@@ -12,8 +12,8 @@ use super::time_and_decode::{
     contains_ascii_token, normalize_telemetry_rows, str_field, ts_ms_field, u64_field,
 };
 use fdai_domain_core::subscription_security_shield::{
-    evaluate_entra_signin_csv, evaluate_entra_signin_records, parse_entra_signin_record_from_json,
-    EntraSignInRecord,
+    evaluate_entra_signin_csv, evaluate_entra_signin_records, evaluate_m365_audit_csv,
+    parse_entra_signin_record_from_json, EntraSignInRecord,
 };
 
 use super::{
@@ -24,6 +24,15 @@ use super::{
 #[must_use]
 pub fn parse_entra_signin_csv_logs(csv_text: &str, default_ts_ms: i64) -> Vec<SecurityActivitySignal> {
     let mut signals = evaluate_entra_signin_csv(csv_text, default_ts_ms).signals;
+    signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
+    signals
+}
+
+/// Parses a Microsoft 365 / Purview Unified Audit Log CSV export (Korean/English headers + embedded
+/// `auditData` JSON) through the shared zero-I/O behavioral detector.
+#[must_use]
+pub fn parse_m365_audit_csv_logs(csv_text: &str, default_ts_ms: i64) -> Vec<SecurityActivitySignal> {
+    let mut signals = evaluate_m365_audit_csv(csv_text, default_ts_ms).signals;
     signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
     signals
 }

@@ -3,8 +3,8 @@
 # Read back that restriction before activation when the platform supports it; never
 # substitute the controller identity. The attached worker identity is AcrPull only.
 resource "azurerm_container_app_job" "worker" {
-  for_each                     = local.jobs
-  name                         = each.value
+  for_each                     = local.job_specs
+  name                         = each.value.name
   resource_group_name          = azurerm_resource_group.workers.name
   location                     = var.location
   container_app_environment_id = azurerm_container_app_environment.workers.id
@@ -28,9 +28,9 @@ resource "azurerm_container_app_job" "worker" {
     container {
       name    = "runner"
       image   = var.worker_image
-      cpu     = 4
-      memory  = "8Gi"
-      command = ["/usr/bin/python3", "/opt/fdai-ci/broker-entrypoint.py"]
+      cpu     = each.value.cpu
+      memory  = each.value.memory
+      command = ["/opt/fdai-ci/fdai-deployment-cli", "broker-entrypoint"]
       env {
         name  = "GITHUB_REPOSITORY"
         value = var.github_repository

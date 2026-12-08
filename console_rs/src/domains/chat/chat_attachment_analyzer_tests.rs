@@ -238,3 +238,68 @@ async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() ->
     assert!(take_ephemeral_analysis(&token).is_none(), "token must be single-use and evicted");
     Ok(())
 }
+
+#[tokio::test]
+async fn e2e_http_m365_unified_audit_csv_routes_to_ual_detector_with_zero_pii_leak() -> Result<(), String> {
+    use axum::body::Body;
+    use axum::http::Request as HttpRequest;
+    use http_body_util::BodyExt;
+    use std::path::PathBuf;
+    use tower::ServiceExt;
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut state = crate::AppState::from_repo_root(root, "http://127.0.0.1:1".to_string());
+    state.db = crate::db::DbHandle::from_dsn_opt(None, false);
+    let app = super::super::router().with_state(state);
+
+    let csv = concat!(
+        "\u{feff}시각(KST),시각(UTC),계정,작업,서비스,레코드유형,결과,IP,UserAgent,AppId,대상,auditData,RecordId\n",
+        "2026-12-03 10:00:00,2026-12-03 01:00:00,secadmin@example.invalid,Update application – Certificates and secrets management,AzureActiveDirectory,AzureActiveDirectory,Success,203.0.113.77,,,,\"{}\",id1\n",
+        "2026-12-03 10:01:00,2026-12-03 01:01:00,secadmin@example.invalid,DLPRuleMatch,SecurityComplianceCenter,ComplianceDLPSharePoint,,203.0.113.77,,,,\"{}\",id2\n"
+    );
+    let req1 = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/chat/analyze-attachment")
+        .header("content-type", "application/octet-stream")
+        .header("x-fdai-filename", "audit_records.csv")
+        .body(Body::from(csv.as_bytes().to_vec()))
+        .map_err(|e| e.to_string())?;
+    let resp1 = match app.clone().oneshot(req1).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    assert_eq!(resp1.status(), StatusCode::OK);
+    let body1 = resp1.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+    let j1: Value = serde_json::from_slice(&body1).map_err(|e| e.to_string())?;
+    assert_eq!(j1["detected_kind"], "m365_unified_audit_log");
+    assert_eq!(j1["raw_file_persisted"], false);
+    let token = j1["analysis_token"].as_str().ok_or("missing token")?.to_string();
+
+    let stream_body = json!({
+        "message": "첨부한 감사 로그 분석해줘",
+        "session_id": "sess-ual-e2e",
+        "attachments": ["audit_records.csv"],
+        "attachment_analysis_token": token
+    });
+    let req2 = HttpRequest::builder()
+        .method("POST")
+        .uri("/api/v4/chat/stream")
+        .header("content-type", "application/json")
+        .body(Body::from(stream_body.to_string()))
+        .map_err(|e| e.to_string())?;
+    let resp2 = match app.oneshot(req2).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let body2 = resp2.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+    let sse = String::from_utf8_lossy(&body2);
+    assert!(sse.contains("m365_unified_audit_log"), "missing UAL kind in SSE: {sse}");
+    assert!(sse.contains("Microsoft 365 통합 감사 로그"), "missing Korean UAL header: {sse}");
+    assert!(!sse.contains("secadmin@example.invalid"), "raw actor UPN must never leak into SSE");
+    assert!(!sse.contains("203.0.113.77"), "raw IP must never leak into SSE");
+    Ok(())
+}

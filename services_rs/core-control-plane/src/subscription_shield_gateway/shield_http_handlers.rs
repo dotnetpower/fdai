@@ -705,6 +705,8 @@ pub(super) struct MultiSurfaceIngestRequest {
     #[serde(default)]
     pub(super) entra_signin_csv: Option<String>,
     #[serde(default)]
+    pub(super) m365_audit_csv: Option<String>,
+    #[serde(default)]
     pub(super) defender_xdr_alerts: Option<Value>,
     #[serde(default)]
     pub(super) dataplane_pii_logs: Option<Value>,
@@ -843,7 +845,10 @@ pub(super) async fn handle_ingest_multi_surface(
         blind_spots.push(String::from("l7_waf_and_app_http:SkippedUnconfigured"));
         SurfaceObservationStatus::SkippedUnconfigured
     };
-    let entra_st = if req.entra_graph_logs.is_some() || req.entra_signin_csv.is_some() {
+    let entra_st = if req.entra_graph_logs.is_some()
+        || req.entra_signin_csv.is_some()
+        || req.m365_audit_csv.is_some()
+    {
         surfaces_ingested.push("entra_and_graph");
         if let Some(ref entra) = req.entra_graph_logs {
             signals.extend(
@@ -855,6 +860,11 @@ pub(super) async fn handle_ingest_multi_surface(
         if let Some(ref csv_text) = req.entra_signin_csv {
             signals.extend(
                 crate::subscription_shield_collector::parse_entra_signin_csv_logs(csv_text, now_ms),
+            );
+        }
+        if let Some(ref ual_csv) = req.m365_audit_csv {
+            signals.extend(
+                crate::subscription_shield_collector::parse_m365_audit_csv_logs(ual_csv, now_ms),
             );
         }
         SurfaceObservationStatus::Observed

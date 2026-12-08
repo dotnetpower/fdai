@@ -72,9 +72,9 @@ controller_url, location, vm_subnet_id, vm_image_id, vm_size,
 ssh_public_key, cpu_budgets
 ```
 
-`resource_group` is the worker group. `jobs` maps `control` and `general` to their exact Manual Job
+`resource_group` is the worker group. `jobs` maps `control` (1 vCPU / 2 GiB) and `general` (4 vCPU / 8 GiB) to their exact Manual Job
 names. `name_prefix` is `<name>-worker`. `cpu_budgets` is
-`{"container_cpu":260,"vm_cpu":64}`. The image includes `config/ci-runner-pools.json`; no external
+`{"container_cpu":66,"vm_cpu":16}`. The image includes `config/ci-runner-pools.json`; no external
 policy mount is configured.
 
 The controller receives `GITHUB_REPOSITORY`, `CONFIG_JSON`, `GITHUB_RUNNER_CREDENTIAL`,
@@ -82,7 +82,7 @@ The controller receives `GITHUB_REPOSITORY`, `CONFIG_JSON`, `GITHUB_RUNNER_CREDE
 The platform supplies the hostname and managed-identity endpoint. The service listens on port 8080.
 Treat `unset` credential placeholders as unavailable, including for webhook verification.
 
-Each Manual Job starts `/usr/bin/python3 /opt/fdai-ci/broker-entrypoint.py` from the exact worker
+Each Manual Job starts `/opt/fdai-ci/fdai-deployment-cli broker-entrypoint` from the exact worker
 digest. It has no PAT secret, scaler, state access or management role. The controller supplies an
 HTTPS bootstrap URL and a one-use ticket per execution. Those transient values are not stored in
 Terraform. VM creation and root-only custom-data bootstrap belong to the controller runtime, not

@@ -8,19 +8,12 @@
     "git",
     "gnupg",
     "jq",
-    "libbz2-dev",
-    "libffi-dev",
-    "libharfbuzz-subset0",
     "libicu74",
-    "liblzma-dev",
-    "libpango-1.0-0",
-    "libpangoft2-1.0-0",
     "libpq-dev",
-    "libreadline-dev",
     "libsqlite3-dev",
     "libssl-dev",
-    "python3-pip",
-    "python3-venv",
+    "musl-tools",
+    "pkg-config",
     "tzdata",
     "tzdata-legacy",
     "unzip",
@@ -28,9 +21,9 @@
     "zip",
     "zlib1g-dev"
   ],
-  "libraries": ["pango-1.0", "pangoft2-1.0", "harfbuzz-subset"],
+  "libraries": [],
   "timezones": ["Etc/UTC", "America/Buenos_Aires"],
-  "system_tools": ["bash", "git", "jq", "python3", "timeout"],
+  "system_tools": ["bash", "git", "jq", "timeout"],
   "pinned_tools": {
     "az": {
       "version": "2.88.0",
@@ -41,6 +34,10 @@
       "version": "1.34.0",
       "version_args": ["version"]
     },
+    "cargo": {
+      "version": "1.100.0",
+      "version_args": ["--version"]
+    },
     "gh": {
       "version": "2.100.0",
       "version_args": ["--version"]
@@ -50,14 +47,19 @@
       "version_args": ["version"],
       "sha256": "dfd5081fc6f930dfeaf2a225e31e616fc227dc0c7b43019b73d6f8fb8a1de1aa"
     },
+    "rustc": {
+      "version": "1.100.0",
+      "version_args": ["--version"]
+    },
     "terraform": {
       "version": "1.16.1",
       "version_args": ["version"],
       "sha256": "745d33b4b02b7980c62a38ec1beea24ee084ea8caf3f503c200554bd9a0cbe49"
     },
-    "uv": {
-      "version": "0.12.11",
-      "version_args": ["--version"]
+    "trivy": {
+      "version": "0.72.0",
+      "version_args": ["--version"],
+      "sha256": "bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea"
     }
   }
 }

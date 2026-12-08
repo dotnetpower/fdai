@@ -22,48 +22,6 @@ on:
       - "migrations/**"
       - "docs/internals/sregym-absorption-ledger.json"
       - ".github/workflows/container-supply-chain.yml"
-      - "!services/core-control-plane/src/**/*.py"
-      - "!services/core-control-plane/src/**/*.pyi"
-      - "!services/operator-service/src/**/*.py"
-      - "!services/operator-service/src/**/*.pyi"
-      - "!services/document-ingestion-api/src/**/*.py"
-      - "!services/document-ingestion-api/src/**/*.pyi"
-      - "!services/document-processing-worker/src/**/*.py"
-      - "!services/document-processing-worker/src/**/*.pyi"
-      - "!services/isolated-executor/src/**/*.py"
-      - "!services/isolated-executor/src/**/*.pyi"
-      - "!services/system-knowledge-service/src/**/*.py"
-      - "!services/system-knowledge-service/src/**/*.pyi"
-      - "!packages/service-contracts/src/**/*.py"
-      - "!packages/service-contracts/src/**/*.pyi"
-      - "!packages/github-app-auth/src/**/*.py"
-      - "!packages/github-app-auth/src/**/*.pyi"
-      - "!packages/runtime-diagnostics/src/**/*.py"
-      - "!packages/runtime-diagnostics/src/**/*.pyi"
-      - "!evaluation-sdk/src/**/*.py"
-      - "!evaluation-sdk/src/**/*.pyi"
-      - "!extensions/cost-governance/src/**/*.py"
-      - "!extensions/cost-governance/src/**/*.pyi"
-      - "!src/**/*.py"
-      - "!src/**/*.pyi"
-      - "!services/core-control-plane/tests/**"
-      - "!services/operator-service/tests/**"
-      - "!services/document-ingestion-api/tests/**"
-      - "!services/document-processing-worker/tests/**"
-      - "!services/isolated-executor/tests/**"
-      - "!services/system-knowledge-service/tests/**"
-      - "!services/core-control-plane/docs/**"
-      - "!services/operator-service/docs/**"
-      - "!services/document-ingestion-api/docs/**"
-      - "!services/document-processing-worker/docs/**"
-      - "!services/isolated-executor/docs/**"
-      - "!services/system-knowledge-service/docs/**"
-      - "!packages/service-contracts/tests/**"
-      - "!packages/github-app-auth/tests/**"
-      - "!packages/runtime-diagnostics/tests/**"
-      - "!evaluation-sdk/tests/**"
-      - "!extensions/cost-governance/tests/**"
-      - "services/core-control-plane/tests/scenarios/**"
   workflow_dispatch:
     inputs:
       commit_sha:
@@ -98,8 +56,8 @@ on:
         default: warm
 
 concurrency:
-  group: ci-container-candidates-${{ github.run_id }}
-  cancel-in-progress: false
+  group: ci-container-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -194,9 +152,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
-          fetch-depth: 0
+          fetch-depth: 1
+
+      - name: Fetch PR base commit for shallow diff
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_COMMIT_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_COMMIT_SHA"
 
       - name: Ensure Rust toolchain is available
+        id: rust
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -206,6 +173,21 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustc --version
           cargo --version
+          rustc_hash="$(rustc -vV | sha256sum | cut -c1-12)"
+          echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore deployment CLI cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+            rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-
 
       - name: Select PR packaging checks or explicit candidate images
         id: select
@@ -213,11 +195,11 @@ jobs:
           BASE_COMMIT_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
           SELECTED_IMAGES: ${{ inputs.images }}
-          CARGO_BUILD_JOBS: "2"
           CARGO_INCREMENTAL: "0"
           RUSTFLAGS: "-C debuginfo=0"
         run: |
           set -euo pipefail
+          export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 2)"
           selector=(cargo run --locked -q -p fdai-deployment-cli -- select-changed-images)
           raw_output="$(
             if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
@@ -246,6 +228,11 @@ jobs:
               echo "Skipping archived/missing legacy Dockerfile: $df" >&2
             fi
           done < <(jq -c '.include[]? // empty' <<<"$raw_matrix")
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            # Deduplicate entries sharing the exact same Dockerfile during PR verification
+            # so identical multi-binary builds are compiled and Trivy-scanned once instead of N times.
+            filtered_include="$(jq -c 'unique_by(.dockerfile)' <<<"$filtered_include")"
+          fi
           filtered_matrix="$(jq -cn --argjson inc "$filtered_include" '{include: $inc}')"
           count="$(jq -r 'length' <<<"$filtered_include")"
           echo "matrix=$filtered_matrix" >> "$GITHUB_OUTPUT"
@@ -274,7 +261,22 @@ jobs:
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
 
+      - name: Check service image build override state
+        id: override-state
+        run: |
+          set -euo pipefail
+          state="$(jq -r '.state // ""' config/service-image-build-override.json)"
+          schema="$(jq -r '.schema_version // 0' config/service-image-build-override.json)"
+          if [[ "$schema" != "1" ]] || [[ "$state" != "active" && "$state" != "inactive" ]]; then
+            echo "Invalid config/service-image-build-override.json (schema_version=$schema, state=$state)" >&2
+            exit 1
+          fi
+          echo "active=$( [[ "$state" == "active" ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          echo "service-image-build-override: $state"
+
       - name: Ensure Rust toolchain is available
+        id: rust
+        if: steps.override-state.outputs.active == 'true'
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -284,13 +286,31 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustc --version
           cargo --version
+          rustc_hash="$(rustc -vV | sha256sum | cut -c1-12)"
+          echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore deployment CLI cargo cache
+        if: steps.override-state.outputs.active == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+            rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-
 
       - name: Apply tracked service image build override
+        if: steps.override-state.outputs.active == 'true'
         env:
-          CARGO_BUILD_JOBS: "2"
           CARGO_INCREMENTAL: "0"
           RUSTFLAGS: "-C debuginfo=0"
-        run: cargo run --locked -q -p fdai-deployment-cli -- apply-image-build-override
+        run: |
+          export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 2)"
+          cargo run --locked -q -p fdai-deployment-cli -- apply-image-build-override
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0, Node 24
@@ -299,31 +319,21 @@ jobs:
         env:
           RESOLVED_MODELS_JSON: ${{ vars.RESOLVED_MODELS_JSON }}
         run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          raw = os.environ.get("RESOLVED_MODELS_JSON", "").strip()
-          if not raw:
-              payload = {
-                  "schema_version": "1.0.0",
-                  "capabilities": [],
-                  "mixed_model_mode": "hil-only",
-              }
-          else:
-              payload = json.loads(raw)
-              if not isinstance(payload, dict):
-                  raise SystemExit("RESOLVED_MODELS_JSON must contain a JSON object")
-              capabilities = payload.get("capabilities")
-              if not isinstance(capabilities, list):
-                  raise SystemExit("RESOLVED_MODELS_JSON.capabilities must be an array")
-          canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-          rendered = canonical.decode("utf-8")
-          Path("resolved-models.json").write_text(rendered, encoding="utf-8")
-          if Path("services/assets").is_dir():
-              Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
-          PY
+          set -euo pipefail
+          raw="${RESOLVED_MODELS_JSON:-}"
+          if [[ -z "${raw//[[:space:]]/}" ]]; then
+            canonical='{"capabilities":[],"mixed_model_mode":"hil-only","schema_version":"1.0.0"}'
+          else
+            jq -e 'type == "object" and (.capabilities | type == "array")' <<<"$raw" >/dev/null || {
+              echo "RESOLVED_MODELS_JSON must be a JSON object with a capabilities array" >&2
+              exit 1
+            }
+            canonical="$(jq -cS '.' <<<"$raw")"
+          fi
+          printf '%s' "$canonical" > resolved-models.json
+          if [[ -d services/assets ]]; then
+            printf '%s' "$canonical" > services/assets/resolved-models.json
+          fi
 
       - name: Build image for verification
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0, Node 24
@@ -332,6 +342,8 @@ jobs:
           file: ${{ matrix.dockerfile }}
           load: true
           push: false
+          cache-from: type=gha,scope=fdai-container-${{ matrix.dockerfile }}
+          cache-to: type=gha,mode=max,scope=fdai-container-${{ matrix.dockerfile }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -342,6 +354,11 @@ jobs:
           TRIVY_VERSION: "0.72.0"
           TRIVY_ARCHIVE_SHA256: "bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea"
         run: |
+          set -euo pipefail
+          if command -v trivy >/dev/null 2>&1 && trivy --version 2>&1 | grep -qF "Version: ${TRIVY_VERSION}"; then
+            trivy --version
+            exit 0
+          fi
           archive="$(mktemp)"
           trap 'rm -f "${archive}"' EXIT
           curl --fail --location --silent --show-error \
@@ -397,7 +414,22 @@ jobs:
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
 
+      - name: Check service image build override state
+        id: override-state
+        run: |
+          set -euo pipefail
+          state="$(jq -r '.state // ""' config/service-image-build-override.json)"
+          schema="$(jq -r '.schema_version // 0' config/service-image-build-override.json)"
+          if [[ "$schema" != "1" ]] || [[ "$state" != "active" && "$state" != "inactive" ]]; then
+            echo "Invalid config/service-image-build-override.json (schema_version=$schema, state=$state)" >&2
+            exit 1
+          fi
+          echo "active=$( [[ "$state" == "active" ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          echo "service-image-build-override: $state"
+
       - name: Ensure Rust toolchain is available
+        id: rust
+        if: steps.override-state.outputs.active == 'true'
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -407,13 +439,31 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustc --version
           cargo --version
+          rustc_hash="$(rustc -vV | sha256sum | cut -c1-12)"
+          echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore deployment CLI cargo cache
+        if: steps.override-state.outputs.active == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+            rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-
 
       - name: Apply tracked service image build override
+        if: steps.override-state.outputs.active == 'true'
         env:
-          CARGO_BUILD_JOBS: "2"
           CARGO_INCREMENTAL: "0"
           RUSTFLAGS: "-C debuginfo=0"
-        run: cargo run --locked -q -p fdai-deployment-cli -- apply-image-build-override
+        run: |
+          export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 2)"
+          cargo run --locked -q -p fdai-deployment-cli -- apply-image-build-override
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0, Node 24
@@ -424,45 +474,30 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           RESOLVED_MODELS_JSON: ${{ vars.RESOLVED_MODELS_JSON }}
         run: |
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-
-          raw = os.environ.get("RESOLVED_MODELS_JSON", "").strip()
-          if not raw:
-              if os.environ["EVENT_NAME"] != "pull_request":
-                  raise SystemExit("RESOLVED_MODELS_JSON repository variable is required")
-              payload = {
-                  "schema_version": "1.0.0",
-                  "capabilities": [],
-                  "mixed_model_mode": "hil-only",
-              }
-          else:
-              payload = json.loads(raw)
-              if not isinstance(payload, dict):
-                  raise SystemExit("RESOLVED_MODELS_JSON must contain a JSON object")
-              capabilities = payload.get("capabilities")
-              if not isinstance(capabilities, list):
-                  raise SystemExit("RESOLVED_MODELS_JSON.capabilities must be an array")
-          canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-          digest = hashlib.sha256(canonical).hexdigest()
-          rendered = canonical.decode("utf-8")
-          Path("resolved-models.json").write_text(rendered, encoding="utf-8")
-          if Path("services/assets").is_dir():
-              Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
-          predicate = {
-              "schema_version": "1.0.0",
-              "resolved_models": {"canonical_json_sha256": digest},
-          }
-          Path("resolved-models.provenance.json").write_text(
-              json.dumps(predicate, separators=(",", ":"), sort_keys=True) + "\n",
-              encoding="utf-8",
-          )
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"digest={digest}\n")
-          PY
+          set -euo pipefail
+          raw="${RESOLVED_MODELS_JSON:-}"
+          if [[ -z "${raw//[[:space:]]/}" ]]; then
+            if [[ "$EVENT_NAME" != "pull_request" ]]; then
+              echo "RESOLVED_MODELS_JSON repository variable is required" >&2
+              exit 1
+            fi
+            canonical='{"capabilities":[],"mixed_model_mode":"hil-only","schema_version":"1.0.0"}'
+          else
+            jq -e 'type == "object" and (.capabilities | type == "array")' <<<"$raw" >/dev/null || {
+              echo "RESOLVED_MODELS_JSON must be a JSON object with a capabilities array" >&2
+              exit 1
+            }
+            canonical="$(jq -cS '.' <<<"$raw")"
+          fi
+          digest="$(printf '%s' "$canonical" | sha256sum | awk '{print $1}')"
+          printf '%s' "$canonical" > resolved-models.json
+          if [[ -d services/assets ]]; then
+            printf '%s' "$canonical" > services/assets/resolved-models.json
+          fi
+          jq -cnS --arg digest "$digest" \
+            '{schema_version:"1.0.0",resolved_models:{canonical_json_sha256:$digest}}' \
+            > resolved-models.provenance.json
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Build image for verification
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0, Node 24
@@ -471,6 +506,8 @@ jobs:
           file: ${{ matrix.dockerfile }}
           load: true
           push: false
+          cache-from: type=gha,scope=fdai-container-${{ matrix.dockerfile }}
+          cache-to: type=gha,mode=max,scope=fdai-container-${{ matrix.dockerfile }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -481,6 +518,11 @@ jobs:
           TRIVY_VERSION: "0.72.0"
           TRIVY_ARCHIVE_SHA256: "bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea"
         run: |
+          set -euo pipefail
+          if command -v trivy >/dev/null 2>&1 && trivy --version 2>&1 | grep -qF "Version: ${TRIVY_VERSION}"; then
+            trivy --version
+            exit 0
+          fi
           archive="$(mktemp)"
           trap 'rm -f "${archive}"' EXIT
           curl --fail --location --silent --show-error \
@@ -614,17 +656,12 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
-          python3 - <<'PY'
-          import json
-          import os
-          results = json.loads(os.environ["NEEDS_JSON"])
-          failures = {name: job["result"] for name, job in results.items()
-                      if job["result"] not in {"success", "skipped"}}
-          if results.get("ci-admission", {}).get("result") != "success":
-              failures["ci-admission"] = "admission did not succeed"
-          if failures:
-              raise SystemExit("CI packaging dependencies failed")
-          PY
+          set -euo pipefail
+          if ! jq -e '(.["ci-admission"].result == "success") and (to_entries | all(.value.result == "success" or .value.result == "skipped"))' <<<"$NEEDS_JSON" >/dev/null; then
+            jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "::error::\(.key) finished with \(.value.result)"' <<<"$NEEDS_JSON"
+            exit 1
+          fi
+          echo "All required container packaging jobs passed or were intentionally skipped."
 
   canary-plan:
     name: plan pool canary
@@ -683,7 +720,7 @@ jobs:
     timeout-minutes: 10
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.canary-plan.outputs.matrix_control) }}
     permissions:
       contents: read
@@ -717,7 +754,7 @@ jobs:
     timeout-minutes: 10
     strategy:
       fail-fast: false
-      max-parallel: 64
+      max-parallel: 16
       matrix: ${{ fromJSON(needs.canary-plan.outputs.matrix_general) }}
     permissions:
       contents: read
@@ -732,7 +769,7 @@ jobs:
     timeout-minutes: 10
     strategy:
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 4
       matrix: ${{ fromJSON(needs.canary-plan.outputs.matrix_docker) }}
     permissions:
       contents: read

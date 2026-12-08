@@ -45,6 +45,13 @@ runs:
         if ! command -v rustc >/dev/null 2>&1; then
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
         fi
-        verifier_bin="${RUNNER_TEMP:-/tmp}/fdai-ci-source-verifier"
-        rustc -O "$CI_VERIFIER_PATH/verify.rs" -o "$verifier_bin"
+        cache_dir="${HOME}/.cache/fdai-ci-verifier"
+        mkdir -p "$cache_dir"
+        key="$( (rustc -vV; cat "$CI_VERIFIER_PATH/verify.rs") | sha256sum | cut -c1-16 )"
+        verifier_bin="${cache_dir}/verify-${key}"
+        if [[ ! -x "$verifier_bin" ]]; then
+          tmp_bin="${RUNNER_TEMP:-/tmp}/fdai-ci-source-verifier-$$"
+          rustc -C opt-level=0 "$CI_VERIFIER_PATH/verify.rs" -o "$tmp_bin"
+          mv -f "$tmp_bin" "$verifier_bin"
+        fi
         "$verifier_bin"
