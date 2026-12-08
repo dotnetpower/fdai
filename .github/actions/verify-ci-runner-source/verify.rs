@@ -670,18 +670,27 @@ impl BareGit {
     }
 
     fn collect_evidence(&self, ctx: &Context) -> Result<GitEvidence, String> {
+        self.call(&["remote", "add", "origin", &ctx.origin_url], false)?;
         let mut refs = vec![
             String::from("+refs/heads/main:refs/admission/main"),
             ctx.target_sha.clone(),
         ];
-        if ctx.event_name == "pull_request" {
+        let is_pr = ctx.event_name == "pull_request";
+        if is_pr {
             let prefix = ctx.git_ref.strip_suffix("/merge").unwrap_or(&ctx.git_ref);
             refs.push(format!("+{prefix}/merge:refs/admission/merge"));
             refs.push(format!("+{prefix}/head:refs/admission/head"));
         } else if ctx.git_ref.starts_with("refs/tags/") {
             refs.push(format!("+{}:refs/admission/release", ctx.git_ref));
         }
-        let mut fetch_args = vec!["fetch", "--force", "--no-tags", "--", &ctx.origin_url];
+        // Use a blobless partial fetch so commit/tree history is verified without downloading
+        // unrelated repository blobs; cat-file lazily fetches only the two workflow blobs.
+        // PR admission checks exact merge parents (depth 2) and never invokes merge-base ancestry.
+        let mut fetch_args = vec!["fetch", "--filter=blob:none", "--force", "--no-tags"];
+        if is_pr {
+            fetch_args.push("--depth=2");
+        }
+        fetch_args.push("origin");
         for r in &refs {
             fetch_args.push(r.as_str());
         }
@@ -691,7 +700,11 @@ impl BareGit {
         let target_blob = self.call(&["cat-file", "blob", &format!("{target}:{}", ctx.workflow_path)], false)?.1;
         let main_blob = self.call(&["cat-file", "blob", &format!("{main}:{}", ctx.workflow_path)], false)?.1;
         let equal = target_blob == main_blob;
-        let ancestor = self.call(&["merge-base", "--is-ancestor", &target, &main], true)?.0 == 0;
+        let ancestor = if is_pr {
+            false
+        } else {
+            self.call(&["merge-base", "--is-ancestor", &target, &main], true)?.0 == 0
+        };
         let (_, rev_out) = self.call(&["rev-list", "--parents", "-n", "1", &target], false)?;
         let rev_str = String::from_utf8_lossy(&rev_out);
         let mut parents = Vec::new();
@@ -699,7 +712,6 @@ impl BareGit {
             require(is_sha40(tok), "invalid commit evidence")?;
             parents.push(tok.to_string());
         }
-        let is_pr = ctx.event_name == "pull_request";
         Ok(GitEvidence {
             main_sha: main,
             target_sha: target,

@@ -19,7 +19,8 @@
     "unzip",
     "xz-utils",
     "zip",
-    "zlib1g-dev"
+    "zlib1g-dev",
+    "zstd"
   ],
   "libraries": [],
   "timezones": ["Etc/UTC", "America/Buenos_Aires"],
