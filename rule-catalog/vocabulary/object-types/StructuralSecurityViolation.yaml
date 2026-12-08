@@ -1,0 +1,30 @@
+schema_version: 1.0.0
+name: StructuralSecurityViolation
+version: 1.0.0
+key: violation_key
+description: Baseline structural or temporal security invariant violation (INV-01..INV-06) covering crown-jewel exposure, anti-wiper immutability, identity sovereignty, telemetry/guardrail loss, supply-chain boundary, and cumulative intent risk.
+properties:
+  violation_key:
+    type: string
+    required: true
+    description: Deterministic structural invariant violation identifier.
+  invariant_id:
+    type: string
+    required: true
+    description: Violated invariant identifier (INV-01 through INV-06).
+  anomaly_axis:
+    type: string
+    required: true
+    description: Structural security violation axis.
+  calibrated_confidence:
+    type: number
+    required: false
+    description: Second-order HOT calibrated confidence in [0.0, 1.0].
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: object-type:StructuralSecurityViolation@1.0.0
+  content_hash: sha256:8b0a89078b179806fb3239cc59eeb87f2c24049a78f8abea9e0f130026cac2fd
+  license: MIT
+  retrieved_at: '2026-12-08T00:00:00Z'
+authority_class: projection_owned
+freshness_max_age_seconds: 300

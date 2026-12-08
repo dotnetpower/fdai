@@ -218,6 +218,12 @@ impl UnifiedVulnLayerEvidence {
 
         for inv in invariants.iter().filter(|r| r.violated) {
             let (axis, mitre) = match inv.invariant_id.as_str() {
+                "INV-01" => ("structural_exposure_rbac", "T1190/T1098"),
+                "INV-02" => ("anti_wiper_immutability", "T1485/T1490"),
+                "INV-03" => ("identity_sovereignty", "T1078/T1552"),
+                "INV-04" => ("telemetry_guardrail_loss", "T1562.008"),
+                "INV-05" => ("supply_chain_boundary", "T1195.002"),
+                "INV-06" => ("cumulative_intent_abuse", "T1078/T1059"),
                 "INV-07" => ("cost_velocity", "T1496"),
                 "INV-08" => ("consumption_surge", "AML.T0048"),
                 "INV-09" => ("stealth_persistence", "T1535/T1098.001"),
@@ -660,6 +666,12 @@ pub fn distill_multilayer_vuln_to_ontology(
         layers.insert(layer_name.clone());
         let actor_n = format!("agent_principal::{}", ca.actor_id);
         let prefix = match ca.anomaly_axis.as_str() {
+            "structural_exposure_rbac" => "exposed_crown",
+            "anti_wiper_immutability" => "unprotected_vault",
+            "identity_sovereignty" => "local_auth_plane",
+            "telemetry_guardrail_loss" => "guardrail_plane",
+            "supply_chain_boundary" => "supply_chain_node",
+            "cumulative_intent_abuse" => "intent_actor_plane",
             "cost_velocity" => "cost_resource",
             "stealth_persistence" => "stealth_persistence",
             "governance_bypass" => "governance_bypass",
@@ -676,6 +688,12 @@ pub fn distill_multilayer_vuln_to_ontology(
             | "agentic_ransomware"
             | "polymorphic_drift"
             | "tainted_two_hop_exfil" => ("AgenticKillchainEvent", "CWE-284"),
+            "structural_exposure_rbac"
+            | "anti_wiper_immutability"
+            | "identity_sovereignty"
+            | "telemetry_guardrail_loss"
+            | "supply_chain_boundary"
+            | "cumulative_intent_abuse" => ("StructuralSecurityViolation", "CWE-284"),
             _ => ("CloudZeroDayAnomaly", "CWE-400"),
         };
         push_entity(
@@ -885,6 +903,18 @@ pub fn evaluate_multilayer_distilled_causal_rung3(
                 String::from("do(quarantine_polymorphic_workload_and_block_egress)")
             } else if node.starts_with("tainted_session::") {
                 String::from("do(downgrade_tainted_agent_tools_and_revoke_egress)")
+            } else if node.starts_with("exposed_crown::") {
+                String::from("do(restrict_public_access_and_rbac)")
+            } else if node.starts_with("unprotected_vault::") {
+                String::from("do(enable_immutability_and_purge_protection)")
+            } else if node.starts_with("local_auth_plane::") {
+                String::from("do(enforce_managed_identity_and_disable_local_auth)")
+            } else if node.starts_with("guardrail_plane::") {
+                String::from("do(restore_telemetry_and_policy_guardrails)")
+            } else if node.starts_with("supply_chain_node::") {
+                String::from("do(enforce_signed_supply_chain)")
+            } else if node.starts_with("intent_actor_plane::") {
+                String::from("do(quarantine_high_intent_actor)")
             } else {
                 String::from("do(sever_causal_node)")
             };
@@ -1242,5 +1272,46 @@ mod tests {
         let empty_hot = evaluate_multilayer_ontology_causal_with_hot(&empty_dist, &empty_rung3, 0.12, 8);
         assert!(empty_hot.invariants_hold());
         assert_eq!(empty_hot.adjusted_verdict, "abstain");
+
+        // Verify INV-01..INV-06 structural invariants also distill into ontology, Rung-3, and HOT
+        let inv01_04 = vec![
+            InvariantViolationRecord {
+                invariant_id: String::from("INV-01"),
+                violated: true,
+                severity_score: 98,
+                evidence_summary: String::from("exposed_crown=true"),
+            },
+            InvariantViolationRecord {
+                invariant_id: String::from("INV-04"),
+                violated: true,
+                severity_score: 94,
+                evidence_summary: String::from("guardrail_or_telemetry_gap=true"),
+            },
+        ];
+        let base_snap =
+            SubscriptionSecuritySnapshot::new("00000000-0000-0000-0000-000000000101", 1_750_000_000_000);
+        let ev_base = UnifiedVulnLayerEvidence::from_snapshot_and_invariants(
+            &base_snap,
+            &inv01_04,
+            "cj::base_sub",
+        );
+        let dist_base = distill_multilayer_vuln_to_ontology(&ev_base, TraversalBudget::new(8, 64, 32));
+        assert!(dist_base
+            .entities
+            .iter()
+            .any(|e| e.entity_kind == "StructuralSecurityViolation"));
+        let rung3_base = evaluate_multilayer_distilled_causal_rung3(&dist_base);
+        assert!(rung3_base
+            .ranked_interventions
+            .iter()
+            .any(|r| r.action_kind == "do(restrict_public_access_and_rbac)"));
+        assert!(rung3_base
+            .ranked_interventions
+            .iter()
+            .any(|r| r.action_kind == "do(restore_telemetry_and_policy_guardrails)"));
+        let hot_base = evaluate_multilayer_ontology_causal_with_hot(&dist_base, &rung3_base, 0.12, 9);
+        assert!(hot_base.invariants_hold());
+        assert!(hot_base.hot_binding.awareness_ignited);
+        assert_eq!(hot_base.adjusted_verdict, "hil");
     }
 }

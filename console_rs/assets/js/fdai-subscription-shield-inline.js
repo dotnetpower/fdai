@@ -349,7 +349,7 @@
         </div>
         <div class="fdai-shield-title-wrap">
           <button type="button" class="cs-btn cs-btn-sm" data-shield-action="toggle-catalog" aria-expanded="${st.catalogExpanded ? "true" : "false"}">
-            ${esc(tUi(`탐지 시그니처 ${sigs.length || 14}종 ${st.catalogExpanded ? "접기" : "보기"}`, `${st.catalogExpanded ? "Hide" : "Show"} ${sigs.length || 14} Detection Signatures`))}
+            ${esc(tUi(`탐지 시그니처 ${sigs.length || 15}종 ${st.catalogExpanded ? "접기" : "보기"}`, `${st.catalogExpanded ? "Hide" : "Show"} ${sigs.length || 15} Detection Signatures`))}
           </button>
           <button type="button" class="cs-btn cs-btn-sm" data-shield-action="refresh">${esc(tUi("새로고침", "Refresh"))}</button>
         </div>
@@ -358,10 +358,43 @@
         ${esc(tUi("구독 내 모든 Azure 리소스(VM · AKS · Storage · Key Vault · DB · VNet/NSG · MI/RBAC · AI)의 다중-홉 침투 경로와 시간축 능동 위협을 추론해 최소 차단점과 승인 기반 조치안을 안내합니다.", "Infers multi-hop attack paths and temporal active threats across all Azure resources (VM, AKS, Storage, Key Vault, DB, VNet/NSG, MI/RBAC, AI) to recommend minimal choke points and approval-gated actions."))}
       </p>
       ${hotCausalHtml}
+      ${renderOntologyCausalHotHtml(ovData, subs)}
       ${renderDynamicThreatIntelHtml()}
       ${bodyHtml}
       ${catalogHtml}
     `;
+  }
+
+  function renderOntologyCausalHotHtml(ovData, subs) {
+    const ontItems = subs
+      .map((s) => s && s.ontology_causal_hot)
+      .filter((o) => o && typeof o === "object");
+    const observedCount = Number(ovData.ontology_hot_observed_subscriptions || ontItems.length || 0);
+    if (observedCount === 0 && ontItems.length === 0) {
+      return "";
+    }
+    const ignitedCount = Number(
+      ovData.hot_ignited_subscriptions ??
+        ontItems.filter((o) => o.hot_awareness_ignited).length,
+    );
+    const totalEntities = Number(
+      ovData.total_distilled_ontology_entities ??
+        ontItems.reduce((acc, o) => acc + Number(o.entities_count || 0), 0),
+    );
+    const topItem = ontItems.find((o) => Array.isArray(o.rung3_top_interventions) && o.rung3_top_interventions.length > 0) || ontItems[0];
+    const topAct = topItem && Array.isArray(topItem.rung3_top_interventions) && topItem.rung3_top_interventions[0]
+      ? topItem.rung3_top_interventions[0].action_kind
+      : "none";
+    const tone = ignitedCount > 0 ? "tone-sec" : "tone-live";
+    return `<div class="fdai-choke-point-card" data-ontology-causal-hot="measured">
+      <div class="fdai-shield-row">
+        <strong>${esc(tShield("통합 온톨로지 증류 · Pearl Rung-3 · HOT 메타인지", "Unified Ontology Distillation · Pearl Rung-3 · HOT Metacognition"))}</strong>
+        <span class="cs-badge ${tone}"><span class="cs-dot"></span>${esc(tShield(`엔티티 ${totalEntities}건 · HOT 점화 ${ignitedCount}/${observedCount} 구독`, `${totalEntities} entities · HOT ignited ${ignitedCount}/${observedCount} subs`))}</span>
+      </div>
+      <p class="fdai-shield-sub">
+        ${esc(tShield(`최우선 반사실 개입: ${topAct} · Shadow 모드 (쓰기 권한 없음 · HIL 승인 필수)`, `Top counterfactual intervention: ${topAct} · Shadow mode (Read-only · HIL approval required)`))}
+      </p>
+    </div>`;
   }
 
   function renderDynamicThreatIntelHtml() {

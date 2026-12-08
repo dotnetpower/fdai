@@ -27,7 +27,7 @@ properties:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:ShadowAiDeployment@1.0.0
-  content_hash: sha256:6b21a35f8c8f4f5c1a8d7e9021b54a83f0e1c9d4a2b7c8e9f1a0d3b5c7e9a1b2
+  content_hash: sha256:1aab71dbfe67a0d6e019dbe01085d322fc4f2968d436b623d36d28947f653a09
   license: MIT
   retrieved_at: '2026-12-08T00:00:00Z'
 authority_class: projection_owned

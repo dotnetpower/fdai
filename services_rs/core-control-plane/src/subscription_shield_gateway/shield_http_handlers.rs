@@ -25,8 +25,26 @@ pub(super) async fn handle_evaluate(
     if let Err((status, msg)) = state.verify_operator_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
     }
+    let sub_id = snapshot.subscription_id.clone();
     match evaluate_and_record(&state, snapshot, None) {
-        Ok(resp) => json_no_store(StatusCode::OK, json!(resp)),
+        Ok(resp) => {
+            state.persist_checkpoint_if_configured();
+            if let Some(ref ont_sum) = resp.ontology_causal_hot {
+                let hot_rep = state
+                    .ledger
+                    .read()
+                    .ok()
+                    .and_then(|g| g.hot_causal_reports.get(&sub_id).cloned());
+                let _ = super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
+                    &state,
+                    &sub_id,
+                    ont_sum,
+                    hot_rep.as_ref(),
+                )
+                .await;
+            }
+            json_no_store(StatusCode::OK, json!(resp))
+        }
         Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
     }
 }
@@ -50,8 +68,26 @@ pub(super) async fn handle_project_azure(
         );
     }
     let snap = project_azure_inventory_to_snapshot(&bundle);
+    let sub_id = snap.subscription_id.clone();
     match evaluate_and_record(&state, snap, bundle.available_channels.as_deref()) {
-        Ok(resp) => json_no_store(StatusCode::OK, json!(resp)),
+        Ok(resp) => {
+            state.persist_checkpoint_if_configured();
+            if let Some(ref ont_sum) = resp.ontology_causal_hot {
+                let hot_rep = state
+                    .ledger
+                    .read()
+                    .ok()
+                    .and_then(|g| g.hot_causal_reports.get(&sub_id).cloned());
+                let _ = super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
+                    &state,
+                    &sub_id,
+                    ont_sum,
+                    hot_rep.as_ref(),
+                )
+                .await;
+            }
+            json_no_store(StatusCode::OK, json!(resp))
+        }
         Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
     }
 }
@@ -81,6 +117,7 @@ pub(super) async fn handle_get_assessment(
                 .filter(|r| r.subscription_id == subscription_id)
                 .collect();
             let coverage = guard.multi_surface_coverages.get(&subscription_id);
+            let ontology_causal_hot = guard.ontology_causal_hot_summaries.get(&subscription_id);
             json_no_store(
                 StatusCode::OK,
                 json!({
@@ -88,6 +125,7 @@ pub(super) async fn handle_get_assessment(
                     "assessment": assessment,
                     "dispatch_receipts": receipts,
                     "multi_surface_coverage": coverage,
+                    "ontology_causal_hot": ontology_causal_hot,
                 }),
             )
         }
@@ -146,6 +184,17 @@ pub(super) async fn handle_summary(
         .values()
         .map(|c| c.blind_spots.len())
         .sum();
+    let ontology_hot_observed = guard.ontology_causal_hot_summaries.len();
+    let hot_ignited_subs = guard
+        .ontology_causal_hot_summaries
+        .values()
+        .filter(|s| s.hot_awareness_ignited)
+        .count();
+    let total_distilled_entities: usize = guard
+        .ontology_causal_hot_summaries
+        .values()
+        .map(|s| s.entities_count)
+        .sum();
     json_no_store(
         StatusCode::OK,
         json!({
@@ -159,6 +208,9 @@ pub(super) async fn handle_summary(
             "complete_multi_surface_subscriptions": complete_multi_surface,
             "subscriptions_with_blind_spots": subs_with_blind_spots,
             "blind_spot_count": total_blind_spots,
+            "ontology_hot_observed_subscriptions": ontology_hot_observed,
+            "hot_ignited_subscriptions": hot_ignited_subs,
+            "total_distilled_ontology_entities": total_distilled_entities,
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
             "requires_hil_approval": true,
         }),
@@ -274,6 +326,17 @@ pub(super) async fn handle_collect_live(
                     &multi_surface_receipt,
                 )
                 .await;
+            let ontology_hot_synced = if let Some(ref ont_sum) = resp.ontology_causal_hot {
+                super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
+                    &state,
+                    &subscription_id,
+                    ont_sum,
+                    Some(&cycle.final_report),
+                )
+                .await
+            } else {
+                false
+            };
             json_no_store(
                 StatusCode::OK,
                 json!({
@@ -281,6 +344,7 @@ pub(super) async fn handle_collect_live(
                     "hot_causal_cycle": cycle,
                     "multi_surface_coverage": multi_surface_receipt,
                     "operator_sync_pushed": operator_sync_pushed,
+                    "ontology_hot_synced": ontology_hot_synced,
                 }),
             )
         }
@@ -703,6 +767,21 @@ pub(super) async fn handle_eventgrid_delta(
                 bounded_sigs,
             );
             if let Ok(resp) = evaluate_and_record(&state, snap, None) {
+                state.persist_checkpoint_if_configured();
+                if let Some(ref ont_sum) = resp.ontology_causal_hot {
+                    let hot_rep = state
+                        .ledger
+                        .read()
+                        .ok()
+                        .and_then(|g| g.hot_causal_reports.get(&sub_id).cloned());
+                    let _ = super::ontology_causal_hot_bridge::sync_ontology_hot_to_operator_if_configured(
+                        &state,
+                        &sub_id,
+                        ont_sum,
+                        hot_rep.as_ref(),
+                    )
+                    .await;
+                }
                 evaluated_subscription = Some(sub_id);
                 alerts_generated = resp.assessment.notifications.len();
                 invariant_violations_count = resp.invariant_violations_count;

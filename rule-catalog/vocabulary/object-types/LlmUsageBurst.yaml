@@ -23,7 +23,7 @@ properties:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:LlmUsageBurst@1.0.0
-  content_hash: sha256:7c32b46e9d9e5e6d2b9e8f0132c65b94e1f2d0e5b3c8d9f0a2b1e4c6d8f0b2c3
+  content_hash: sha256:ae42a193dd5574e1f226640df18cdf132c4315f955060a9374040013316cc996
   license: MIT
   retrieved_at: '2026-12-08T00:00:00Z'
 authority_class: projection_owned

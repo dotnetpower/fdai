@@ -298,6 +298,17 @@ async fn handle_overview(
             json!({ "error": "projection store lock poisoned" }),
         );
     };
+    let ontology_hot_observed = guard.ontology_causal_hot_summaries.len();
+    let hot_ignited_subs = guard
+        .ontology_causal_hot_summaries
+        .values()
+        .filter(|s| s.get("hot_awareness_ignited").and_then(Value::as_bool).unwrap_or(false))
+        .count();
+    let total_distilled_entities: u64 = guard
+        .ontology_causal_hot_summaries
+        .values()
+        .filter_map(|s| s.get("entities_count").and_then(Value::as_u64))
+        .sum();
     if guard.assessments.is_empty() {
         return json_no_store(
             StatusCode::OK,
@@ -305,6 +316,10 @@ async fn handle_overview(
                 "measurement_status": "not-measured",
                 "reason": "no subscription security assessments synced yet",
                 "subscriptions": [],
+                "ontology_hot_observed_subscriptions": ontology_hot_observed,
+                "hot_ignited_subscriptions": hot_ignited_subs,
+                "total_distilled_ontology_entities": total_distilled_entities,
+                "ontology_causal_hot_summaries": guard.ontology_causal_hot_summaries,
                 "autonomy_mode": SHADOW_AUTONOMY_MODE,
                 "requires_hil_approval": true
             }),
@@ -364,6 +379,9 @@ async fn handle_overview(
             "complete_multi_surface_subscriptions": complete_multi_surface,
             "subscriptions_with_blind_spots": subscriptions_with_blind_spots,
             "blind_spot_count": blind_spot_count,
+            "ontology_hot_observed_subscriptions": ontology_hot_observed,
+            "hot_ignited_subscriptions": hot_ignited_subs,
+            "total_distilled_ontology_entities": total_distilled_entities,
             "subscriptions": subscriptions,
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
             "requires_hil_approval": true

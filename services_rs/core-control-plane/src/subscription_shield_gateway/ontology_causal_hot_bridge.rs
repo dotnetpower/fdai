@@ -307,10 +307,24 @@ mod tests {
         assert!(ont.self_reward_zero);
         assert!(!ont.phenomenal_consciousness_proven);
 
-        // Verify HOT report was persisted into ShieldLedger.hot_causal_reports
-        let guard = state.ledger.read().map_err(|_| String::from("poisoned"))?;
-        assert!(guard.hot_causal_reports.contains_key(sub));
-        assert!(guard.ontology_causal_hot_summaries.contains_key(sub));
+        // Verify HOT report & ontology summary survive checkpoint export/import across restart
+        {
+            let guard = state.ledger.read().map_err(|_| String::from("poisoned"))?;
+            assert!(guard.hot_causal_reports.contains_key(sub));
+            assert!(guard.ontology_causal_hot_summaries.contains_key(sub));
+        }
+        let cp_json = state.export_ledger_checkpoint_json()?;
+        let restored = SubscriptionShieldGatewayState::new(Some(String::from("tok-ont-hot")));
+        let restored_count = restored.import_ledger_checkpoint_json(&cp_json)?;
+        assert!(restored_count >= 1);
+        let r_guard = restored.ledger.read().map_err(|_| String::from("poisoned"))?;
+        assert!(r_guard.hot_causal_reports.contains_key(sub));
+        let r_ont = r_guard
+            .ontology_causal_hot_summaries
+            .get(sub)
+            .ok_or_else(|| String::from("ontology summary lost across restart"))?;
+        assert!(r_ont.hot_awareness_ignited);
+        assert_eq!(r_ont.entities_count, ont.entities_count);
         Ok(())
     }
 }

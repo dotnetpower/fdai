@@ -27,7 +27,7 @@ properties:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:AgenticKillchainEvent@1.0.0
-  content_hash: sha256:9e54d68a1f1a7a8f4d1a0b2354e87d16a3b4f2a7d5e0f1b2c4d3a6e8f0b2d4e5
+  content_hash: sha256:6a89bd98b29ccd11c8b3bb1da5d1e209514b33bc07e407f1a629e4a9537f8cee
   license: MIT
   retrieved_at: '2026-12-08T00:00:00Z'
 authority_class: projection_owned

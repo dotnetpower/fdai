@@ -84,6 +84,12 @@ pub struct ShieldLedgerCheckpoint {
     pub multi_surface_coverages:
         BTreeMap<String, crate::subscription_shield_collector::MultiSurfaceCollectReceipt>,
     #[serde(default)]
+    pub ontology_causal_hot_summaries:
+        BTreeMap<String, super::ontology_causal_hot_bridge::SubscriptionOntologyCausalHotSummary>,
+    #[serde(default)]
+    pub hot_causal_reports:
+        BTreeMap<String, fdai_contracts::azure_resource_hot_causal::AzureResourceHotCausalReportContract>,
+    #[serde(default)]
     pub hot_negative_conformance_entries:
         Vec<fdai_contracts::higher_order_monitor::HotNegativeConformanceEntryContract>,
 }
@@ -231,6 +237,8 @@ impl SubscriptionShieldGatewayState {
             dynamic_rules: guard.dynamic_rules.clone(),
             snapshots: guard.snapshots.clone(),
             multi_surface_coverages: guard.multi_surface_coverages.clone(),
+            ontology_causal_hot_summaries: guard.ontology_causal_hot_summaries.clone(),
+            hot_causal_reports: guard.hot_causal_reports.clone(),
             hot_negative_conformance_entries: guard.hot_negative_ledger.export_entries(),
         };
         fdai_http_runtime::serde_json::to_string_pretty(&cp)
@@ -253,6 +261,8 @@ impl SubscriptionShieldGatewayState {
             .max(cp.novelty_states.len())
             .max(cp.snapshots.len())
             .max(cp.multi_surface_coverages.len())
+            .max(cp.ontology_causal_hot_summaries.len())
+            .max(cp.hot_causal_reports.len())
             .max(cp.dynamic_rules.rules.len());
         guard.active_incident_states = cp.active_incident_states;
         guard.rolling_provisioning = cp.rolling_provisioning;
@@ -262,6 +272,8 @@ impl SubscriptionShieldGatewayState {
         guard.dynamic_rules = cp.dynamic_rules;
         guard.snapshots = cp.snapshots;
         guard.multi_surface_coverages = cp.multi_surface_coverages;
+        guard.ontology_causal_hot_summaries = cp.ontology_causal_hot_summaries;
+        guard.hot_causal_reports = cp.hot_causal_reports;
         guard
             .hot_negative_ledger
             .restore_entries(cp.hot_negative_conformance_entries);
