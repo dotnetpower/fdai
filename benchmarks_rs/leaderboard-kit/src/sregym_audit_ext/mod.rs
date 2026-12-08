@@ -195,7 +195,7 @@ pub fn audit_feature_flag_configmaps(core_items: &[Value], workload_items: &[Val
                         matched_deploys.join(", ")
                     };
                     out.push(format!(
-                        "ANOMALY [ACTIVE_FEATURE_FLAG] P0 ROOT CAUSE affecting {target_hint} (target_workload={target_hint}) via ConfigMap/{cm_name} key '{k}' ENABLED flag '{fname}' defaultVariant={dv:?} (variants={variants}) — in Diagnosis first sentence name BOTH {target_hint} as primary faulty workload AND ConfigMap/{cm_name} flag '{fname}' as direct causal mechanism; in Mitigation set defaultVariant=\"off\" AND run `kubectl rollout restart` on BOTH deploy/flagd AND {target_hint} until Prometheus alerts clear!"
+                        "ANOMALY [ACTIVE_FEATURE_FLAG] P0 ROOT CAUSE affecting {target_hint} (target_workload={target_hint}) via ConfigMap/{cm_name} key '{k}' ENABLED flag '{fname}' defaultVariant={dv:?} (variants={variants}) — in Diagnosis first sentence name BOTH {target_hint} as primary faulty workload AND ConfigMap/{cm_name} flag '{fname}' as direct causal mechanism; in Mitigation set defaultVariant=\"off\" AND run `kubectl rollout restart deployment/flagd` ONLY (do NOT restart consumer {target_hint} — flagd pushes updates over gRPC without consumer JVM cold-start latency spikes that keep HighRequestLatency firing!)"
                     ));
                 }
             }

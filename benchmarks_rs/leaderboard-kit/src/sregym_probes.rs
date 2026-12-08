@@ -717,6 +717,98 @@ pub fn probe_mongodb_and_mysql(
     findings
 }
 
+/// Parses read-only node kernel sysctl & kubelet eviction telemetry (`ip_local_port_range`,
+/// `nf_conntrack_count`/`nf_conntrack_max`, kubelet `evictionHard`) into high-signal root-cause lines.
+#[must_use]
+pub fn parse_node_kernel_sysctl_anomalies(node_name: &str, raw_output: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut ct_count: Option<u64> = None;
+    let mut ct_max: Option<u64> = None;
+
+    for raw in raw_output.lines() {
+        let line = raw.trim();
+        if let Some(rest) = line.strip_prefix("PORT_RANGE=") {
+            let nums: Vec<u32> = rest
+                .split_whitespace()
+                .filter_map(|s| s.parse::<u32>().ok())
+                .collect();
+            if nums.len() >= 2 && nums[1] >= nums[0] {
+                let width = nums[1].saturating_sub(nums[0]).saturating_add(1);
+                if width < 4_096 {
+                    out.push(format!(
+                        "EPHEMERAL_PORT_RANGE_EXHAUSTION: node={node_name} net.ipv4.ip_local_port_range='{} {}' (only {width} ephemeral ports available! Downstream connection resets/panics in app pods are SYMPTOMS — root cause is node ephemeral port range exhaustion).",
+                        nums[0], nums[1]
+                    ));
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("CT_COUNT=") {
+            ct_count = rest.trim().parse::<u64>().ok();
+        } else if let Some(rest) = line.strip_prefix("CT_MAX=") {
+            ct_max = rest.trim().parse::<u64>().ok();
+        } else if let Some(rest) = line.strip_prefix("EVICTION_HARD=") {
+            let low = rest.to_ascii_lowercase();
+            // Flag abnormally aggressive kubelet evictionHard thresholds (e.g. >= 50% nodefs/imagefs.available)
+            for token in low.split(|c: char| !c.is_ascii_alphanumeric() && c != '%' && c != '.') {
+                if let Some(pct_str) = token.strip_suffix('%') {
+                    if let Ok(pct) = pct_str.parse::<u32>() {
+                        if pct >= 50 && (low.contains("nodefs") || low.contains("imagefs")) {
+                            out.push(format!(
+                                "KUBELET_EVICTION_THRESHOLD_MISCONFIG: node={node_name} evictionHard has aggressive threshold '{rest}' (causes spurious DiskPressure taint and pod evictions)."
+                            ));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(mx) = ct_max {
+        let cnt = ct_count.unwrap_or(0);
+        let pct = cnt.saturating_mul(100).checked_div(mx).unwrap_or(100);
+        if mx <= 4_096 || pct >= 80 {
+            out.push(format!(
+                "NODE_CONNTRACK_EXHAUSTION: node={node_name} net.netfilter.nf_conntrack_count={cnt} / nf_conntrack_max={mx} ({pct}% saturated! Downstream pod timeouts/DB auth or socket drops are SYMPTOMS — root cause is node nf_conntrack table exhaustion)."
+            ));
+        }
+    }
+    out
+}
+
+/// Strictly read-only Step-0 probe that checks KinD/host node kernel sysctls (`ip_local_port_range`,
+/// `nf_conntrack_count`/`nf_conntrack_max`) and kubelet `evictionHard` without any cluster mutation.
+pub fn probe_node_kernel_sysctl_anomalies(worker_nodes: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let targets: Vec<String> = if worker_nodes.is_empty() {
+        vec![String::from("kind-worker")]
+    } else {
+        worker_nodes.iter().take(4).cloned().collect()
+    };
+    for node in targets {
+        let clean_node: String = node
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            .collect();
+        if clean_node.is_empty() {
+            continue;
+        }
+        let sh = "echo \"PORT_RANGE=$(cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null)\"; \
+                  echo \"CT_COUNT=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)\"; \
+                  echo \"CT_MAX=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null)\"; \
+                  grep -iE 'nodefs\\.available|imagefs\\.available' /var/lib/kubelet/config.yaml 2>/dev/null | head -n 4 | sed 's/^/EVICTION_HARD=/'";
+        let res = Command::new("timeout")
+            .args(["-s", "SIGKILL", "4", "docker", "exec", &clean_node, "sh", "-c", sh])
+            .output();
+        if let Ok(o) = res {
+            if o.status.success() {
+                let txt = String::from_utf8_lossy(&o.stdout);
+                out.extend(parse_node_kernel_sysctl_anomalies(&clean_node, &txt));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,5 +870,19 @@ used_memory:990000
             assert!(res.contains("mongodb_auth_revoked"), "{res}");
             assert!(res.contains("DOWNSTREAM VICTIM"), "{res}");
         }
+    }
+
+    #[test]
+    fn node_kernel_sysctl_parser_detects_port_range_conntrack_and_eviction() {
+        let sample = "\
+PORT_RANGE=32768 32900
+CT_COUNT=1900
+CT_MAX=2048
+EVICTION_HARD=  nodefs.available: \"95%\"
+";
+        let res = parse_node_kernel_sysctl_anomalies("kind-worker", sample).join("\n");
+        assert!(res.contains("EPHEMERAL_PORT_RANGE_EXHAUSTION"), "{res}");
+        assert!(res.contains("NODE_CONNTRACK_EXHAUSTION"), "{res}");
+        assert!(res.contains("KUBELET_EVICTION_THRESHOLD_MISCONFIG"), "{res}");
     }
 }
