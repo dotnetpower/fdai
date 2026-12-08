@@ -229,10 +229,6 @@
       "paths": [
         "docs/roadmap/architecture/continuous-operational-instance-graph*.md",
         "config/continuous-operational-instance-graph-audit.json",
-        ".github/workflows/service-deploy.yml",
-        ".github/workflows/operational-history-certification.yml",
-        ".github/workflows/operational-instance-certification.yml",
-        ".github/workflows/request-protected-operation.yml",
         "console/tests/live-e2e/golden-semantic-campaign*.ts",
         "service-migrations/branches/core-control-plane/versions/*operational_archive.py",
         "service-migrations/branches/core-control-plane/versions/*operational_state_transitions.py",
@@ -528,8 +524,6 @@
     {
       "id": "decision-evidence-admission",
       "paths": [
-        ".github/workflows/decision-evidence-admission.yml",
-        ".github/workflows/deploy-dev.yml",
         "config/decision-evidence-deployment-policy.json",
         "config/decision-boundary-inventory.json"
       ],
@@ -1053,8 +1047,6 @@
       "paths": [
         "docs/roadmap/architecture/outcome-assurance*.md",
         "config/sre-cohort-claim-policy.json",
-        ".github/workflows/cohort-observation-import.yml",
-        ".github/workflows/cohort-readiness.yml",
         "console/src/routes/operating-outcomes*",
         "console/src/routes/control-assurance*"
       ],
@@ -1513,7 +1505,6 @@
         "scripts/deployment/local/prepare-console-full-stack.sh",
         "scripts/deployment/local/run-console-service.sh",
         "scripts/deployment/service/verify_health.sh",
-        ".github/workflows/service-deploy.yml",
         "docs/runbooks/entra-app-registration*.md",
         "eval/golden-dataset/semantic-intent-coverage.json",
         "docs/roadmap/interfaces/document-lifecycle-governance*.md"
@@ -2040,7 +2031,6 @@
     {
       "id": "system-knowledge-service",
       "paths": [
-        ".github/workflows/system-knowledge-deploy.yml",
         "infra/services/system-knowledge-service/**",
         "scripts/deployment/system_knowledge/**",
         "docs/runbooks/system-knowledge-teams-onboarding*.md",
@@ -2452,9 +2442,6 @@
         "infra/variables.tf",
         "infra/outputs.tf",
         "infra/cost_governance_jobs.tf",
-        ".github/workflows/cost-governance-lifecycle.yml",
-        ".github/workflows/cost-governance-observation-export.yml",
-        ".github/workflows/cost-governance-promotion-review.yml",
         "service-migrations/branches/core-control-plane/versions/*cost*",
         "docs/roadmap/architecture/finops-*.md",
         "docs/roadmap/fork-and-sequencing/finops-package-delivery-plan*.md",
@@ -2733,9 +2720,7 @@
     },
     {
       "id": "model-settings-projection",
-      "paths": [
-        ".github/workflows/model-settings-projection.yml"
-      ],
+      "paths": [],
       "must_read": [
         ".github/instructions/app-shape.instructions.md",
         ".github/instructions/coding-conventions.instructions.md",
@@ -2761,8 +2746,7 @@
         "scripts/deployment/azure/genesis-up.sh",
         "infra/inventory-network-certification/**",
         "docs/roadmap/architecture/azure-inventory-network-paths*.md",
-        "docs/roadmap/deployment/production-deployment-hardening*.md",
-        ".github/workflows/deploy-*.yml"
+        "docs/roadmap/deployment/production-deployment-hardening*.md"
       ],
       "must_read": [
         ".github/instructions/app-shape.instructions.md",
@@ -2913,7 +2897,6 @@
         "console/src/routes/control-guidance*",
         "console/src/routes/control-enablement*",
         "console/src/routes/control-remediation*",
-        ".github/workflows/framework-assessment-shadow.yml",
         "services/core-control-plane/src/fdai/core/framework_assessment/**",
         "services/core-control-plane/tests/core/framework_assessment/**",
         "console/src/routes/caf-controls*"
