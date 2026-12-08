@@ -42,6 +42,26 @@ pub fn validate_log_analytics_base_url(
     Err("Log Analytics base URL rejected: only https://api.loganalytics.io is allowed")
 }
 
+/// Validates that a Microsoft Graph `@odata.nextLink` stays strictly inside the validated
+/// `graph_base` origin without authority confusion (`@`, `//`), whitespace, or control characters.
+#[must_use]
+pub fn is_safe_graph_next_link(graph_base: &str, next_link: &str) -> bool {
+    let trimmed = next_link.trim();
+    if trimmed.is_empty()
+        || trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return false;
+    }
+    let Some(rest) = trimmed.strip_prefix(graph_base) else {
+        return false;
+    };
+    if !rest.starts_with('/') || rest.starts_with("//") {
+        return false;
+    }
+    let path_only = rest.split(['?', '#']).next().unwrap_or("");
+    !path_only.contains('@') && !path_only.contains('\\')
+}
+
 /// Validates a Log Analytics workspace ID (alphanumeric/hyphen GUID, 8..=64 chars).
 #[must_use]
 pub fn is_valid_log_analytics_workspace_id(ws_id: &str) -> bool {

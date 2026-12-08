@@ -325,3 +325,135 @@ fn redteam_evasion_suite_catches_sql_comments_null_bytes_shorthand_imds_dist_4xx
     let ws = extract_log_analytics_workspace_ids_from_arg(&arg_payload);
     assert_eq!(ws, vec!["00000000-0000-0000-0000-000000000777"]);
 }
+
+#[tokio::test]
+async fn graph_signin_pagination_correlates_cross_page_spray_and_blocks_ssrf_next_link() -> Result<(), String> {
+    use fdai_http_runtime::axum::{routing::get, Json, Router};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let page_hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = Arc::clone(&page_hits);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("bind failed: {e}"))?;
+    let addr = listener.local_addr().map_err(|e| format!("addr failed: {e}"))?;
+    let base = format!("http://{addr}");
+    let base_for_route = base.clone();
+
+    let mock_app = Router::new()
+        .route(
+            "/metadata/identity/oauth2/token",
+            get(|| async { Json(json!({ "access_token": "mock-tok-page", "expires_in": "3600" })) }),
+        )
+        .route(
+            "/v1.0/auditLogs/signIns",
+            get(move || {
+                let hits = Arc::clone(&hits_clone);
+                let b = base_for_route.clone();
+                async move {
+                    let n = hits.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        Json(json!({
+                            "value": [
+                                {"createdDateTime": "2026-12-03T01:00:01Z", "userPrincipalName": "p1@example.invalid", "ipAddress": "203.0.113.55", "status": {"errorCode": 50126}},
+                                {"createdDateTime": "2026-12-03T01:00:02Z", "userPrincipalName": "p2@example.invalid", "ipAddress": "203.0.113.55", "status": {"errorCode": 50126}},
+                                {"createdDateTime": "2026-12-03T01:00:03Z", "userPrincipalName": "p3@example.invalid", "ipAddress": "203.0.113.55", "status": {"errorCode": 50053}}
+                            ],
+                            "@odata.nextLink": format!("{b}/v1.0/auditLogs/signIns?$skiptoken=page2")
+                        }))
+                    } else {
+                        Json(json!({
+                            "value": [
+                                {"createdDateTime": "2026-12-03T01:00:04Z", "userPrincipalName": "p4@example.invalid", "ipAddress": "203.0.113.55", "status": {"errorCode": 50126}},
+                                {"createdDateTime": "2026-12-03T01:00:05Z", "userPrincipalName": "p5@example.invalid", "ipAddress": "203.0.113.55", "status": {"errorCode": 50126}},
+                                {"createdDateTime": "2026-12-03T01:00:06Z", "userPrincipalName": "anon@example.invalid", "ipAddress": "198.51.100.88", "status": {"errorCode": 0}, "riskEventTypes_v2": ["anonymizedIPAddress"]}
+                            ],
+                            "@odata.nextLink": "https://evil.example.invalid/steal-token"
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1.0/auditLogs/directoryAudits",
+            get(|| async { Json(json!({ "value": [] })) }),
+        )
+        .route(
+            "/v1.0/identityProtection/riskDetections",
+            get(|| async { Json(json!({ "value": [] })) }),
+        );
+
+    let server = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, mock_app).await;
+    });
+
+    let imds = format!("{base}/metadata/identity/oauth2/token");
+    let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
+    let (sigs, receipt) = collect_multi_surface_telemetry_live_with_receipt(
+        &adapter,
+        Some(&imds),
+        1_760_000_000_000,
+        Some(&base),
+        Some(&base),
+        Some(""),
+        true,
+    )
+    .await;
+    server.abort();
+
+    assert_eq!(page_hits.load(Ordering::SeqCst), 2, "must follow valid nextLink and stop on evil SSRF nextLink");
+    assert_eq!(receipt.entra_graph_status, SurfaceObservationStatus::Observed);
+    assert!(
+        sigs.iter().any(|s| s.signal_id.starts_with("entra-ip-spray-203.0.113.55")),
+        "cross-page IP-fanout Password Spray MUST be detected: {sigs:?}"
+    );
+    assert!(
+        sigs.iter().any(|s| s.actor_id == "anon@example.invalid" && s.kind == ActivitySignalKind::AnomalousOutboundExfiltration),
+        "anonymizedIPAddress JSON array compromise MUST be detected: {sigs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn la_preaggregated_spray_and_csv_parser_handle_real_entra_patterns() {
+    let now = 1_760_000_000_000_i64;
+    let la_agg = json!({
+        "tables": [{
+            "columns": [
+                {"name": "TimeGenerated"},
+                {"name": "ipAddress"},
+                {"name": "distinctFailedUsers"},
+                {"name": "credFailCount"},
+                {"name": "distinctSuccessUsers"}
+            ],
+            "rows": [
+                ["2026-12-03T01:00:00Z", "203.0.113.200", 291, 291, 3],
+                ["2026-12-03T01:00:00Z", "192.0.2.99", 25, 93, 596]
+            ]
+        }]
+    });
+    let sigs = parse_entra_and_graph_agentic_logs(&la_agg, now);
+    assert!(
+        sigs.iter().any(|s| s.actor_id == "203.0.113.200" && s.kind == ActivitySignalKind::RbacEscalation),
+        "true spray with compromise must escalate: {sigs:?}"
+    );
+    assert!(
+        !sigs.iter().any(|s| s.actor_id == "192.0.2.99"),
+        "corporate NAT proxy with 596 success vs 25 failed must be dampened: {sigs:?}"
+    );
+    assert!(is_safe_graph_next_link(
+        "https://graph.microsoft.com",
+        "https://graph.microsoft.com/v1.0/auditLogs/signIns?$skiptoken=abc"
+    ));
+    assert!(!is_safe_graph_next_link(
+        "https://graph.microsoft.com",
+        "https://graph.microsoft.com//evil.example/x"
+    ));
+    assert!(!is_safe_graph_next_link(
+        "https://graph.microsoft.com",
+        "https://graph.microsoft.com/@evil.example/x"
+    ));
+}
