@@ -196,6 +196,17 @@ jobs:
           ref: ${{ env.TARGET_COMMIT_SHA }}
           fetch-depth: 0
 
+      - name: Ensure Rust toolchain is available
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
+
       - name: Select PR packaging checks or explicit candidate images
         id: select
         env:
@@ -260,6 +271,17 @@ jobs:
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
 
+      - name: Ensure Rust toolchain is available
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
+
       - name: Apply tracked service image build override
         run: cargo run --locked -q -p fdai-deployment-cli -- apply-image-build-override
 
@@ -292,7 +314,8 @@ jobs:
           canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
           rendered = canonical.decode("utf-8")
           Path("resolved-models.json").write_text(rendered, encoding="utf-8")
-          Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
+          if Path("services/assets").is_dir():
+              Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
           PY
 
       - name: Build image for verification
@@ -367,6 +390,17 @@ jobs:
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
 
+      - name: Ensure Rust toolchain is available
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
+
       - name: Apply tracked service image build override
         run: cargo run --locked -q -p fdai-deployment-cli -- apply-image-build-override
 
@@ -405,7 +439,8 @@ jobs:
           digest = hashlib.sha256(canonical).hexdigest()
           rendered = canonical.decode("utf-8")
           Path("resolved-models.json").write_text(rendered, encoding="utf-8")
-          Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
+          if Path("services/assets").is_dir():
+              Path("services/assets/resolved-models.json").write_text(rendered, encoding="utf-8")
           predicate = {
               "schema_version": "1.0.0",
               "resolved_models": {"canonical_json_sha256": digest},
