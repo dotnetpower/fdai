@@ -44,6 +44,7 @@ fn print_usage() {
            fdai-leaderboard-kit fleet-plan [--vm-size Standard_D8ads_v6] [--disk-cap-gb 200] [--json]\n\
            fdai-leaderboard-kit run-sregym [--conductor-url URL] [--channel-url URL] [--model-pref mini] [--kubeconfig PATH] [--trajectory PATH]\n\
            fdai-leaderboard-kit evaluate-closed-loop --domain <cybergym|sregym|code_security> --champion <sha> --challenger <sha> --cohort-size N --anchors N --regressions N --newly-solved N [--stagnant-cycles N] [--holdout-regressions N] [--min-anchors 5] [--json]\n\
+           fdai-leaderboard-kit check-zero-spin --task ID --sha SHA [--last-sha SHA] [--failures N] [--max-failures N] [--family NAME] [--targeted-families NAMES] [--anchor] [--json]\n\
            fdai-leaderboard-kit eval-all [--url <endpoint>] [--benchmark <all|id1,id2>] [--model-pref <mini>] [--json]\n\n\
          SCAFFOLD OPTIONS:\n\
            --agent <name>         Agent name (default: fdai-agent)\n\
@@ -702,16 +703,26 @@ fn cmd_evaluate_closed_loop(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn zero_spin_count(args: &[String], name: &str, default: usize) -> Result<usize, String> {
+    let mut flags = args.iter().enumerate().filter(|(_, arg)| *arg == name);
+    let Some((index, _)) = flags.next() else {
+        return Ok(default);
+    };
+    if flags.next().is_some() {
+        return Err(format!("duplicate flag {name}"));
+    }
+    args.get(index + 1)
+        .ok_or_else(|| format!("missing value for {name}"))?
+        .parse::<usize>()
+        .map_err(|_| format!("invalid value for {name}: expected a non-negative integer"))
+}
+
 fn cmd_check_zero_spin(args: &[String]) -> Result<(), String> {
     let task_id = flag_value(args, "--task").unwrap_or_default();
     let current_sha = flag_value(args, "--sha").unwrap_or_default();
     let last_sha = flag_value(args, "--last-sha").unwrap_or_default();
-    let failures = flag_value(args, "--failures")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
-    let max_failures = flag_value(args, "--max-failures")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(2);
+    let failures = zero_spin_count(args, "--failures", 0)?;
+    let max_failures = zero_spin_count(args, "--max-failures", 2)?;
     let family = flag_value(args, "--family").unwrap_or_default();
     let targeted: Vec<String> = flag_value(args, "--targeted-families")
         .map(|s| {
@@ -725,7 +736,9 @@ fn cmd_check_zero_spin(args: &[String]) -> Result<(), String> {
     let is_anchor = has_flag(args, "--anchor");
     let as_json = has_flag(args, "--json");
 
-    let hist = if last_sha.is_empty() && failures == 0 && family.is_empty() && !is_anchor {
+    // An explicitly supplied historical SHA is history even when its value is empty.
+    let hist = if !has_flag(args, "--last-sha") && failures == 0 && family.is_empty() && !is_anchor
+    {
         None
     } else {
         Some(TaskSpinHistoryEntry {
