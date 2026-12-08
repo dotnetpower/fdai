@@ -1394,6 +1394,11 @@ pub fn build_k8s_deep_audit(kubeconfig: Option<&Path>, ns: &str) -> (String, usi
         ns,
         &core_items,
     ));
+    anomalies.extend(crate::sregym_probes::probe_crashing_pod_upstream_db_errors(
+        kubeconfig,
+        ns,
+        &core_items,
+    ));
     anomalies.extend(probe_dataplane_and_live_secrets(kubeconfig, ns, &core_items));
     anomalies.extend(crate::sregym_audit_ext::collect_extended_live_anomalies(
         kubeconfig,

@@ -428,6 +428,183 @@ pub fn probe_endpointslices_and_nodes(kubeconfig: Option<&Path>, ns: &str) -> Ve
         }
     }
 
+    // 4. Read-only Calico IPAM / IPPool / IPAMConfig check (catches Pod CIDR / affine-block exhaustion)
+    let ippools = kubectl_raw_json(kubeconfig, &["get", "ippools.crd.projectcalico.org", "-o", "json"]);
+    let ipamconfigs = kubectl_raw_json(kubeconfig, &["get", "ipamconfigs.crd.projectcalico.org", "-o", "json"]);
+    let ipamblocks = kubectl_raw_json(kubeconfig, &["get", "ipamblocks.crd.projectcalico.org", "-o", "json"]);
+    findings.extend(parse_calico_ipam_anomalies(
+        ippools.as_ref(),
+        ipamconfigs.as_ref(),
+        ipamblocks.as_ref(),
+    ));
+
+    findings
+}
+
+/// Pure parser for Calico IPPool / IPAMConfig / IPAMBlock JSON to surface cluster-networking
+/// IP exhaustion (`strictAffinity`, exhausted affine blocks, tiny `blockSize`) deterministically.
+#[must_use]
+pub fn parse_calico_ipam_anomalies(
+    ippools: Option<&Value>,
+    ipamconfigs: Option<&Value>,
+    ipamblocks: Option<&Value>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut strict_affinity = false;
+    let mut max_blocks: Option<u64> = None;
+    if let Some(cfg) = ipamconfigs {
+        if let Some(items) = cfg.get("items").and_then(Value::as_array) {
+            for it in items {
+                if it.pointer("/spec/strictAffinity").and_then(Value::as_bool) == Some(true) {
+                    strict_affinity = true;
+                }
+                if let Some(mb) = it.pointer("/spec/maxBlocksPerHost").and_then(Value::as_u64) {
+                    max_blocks = Some(mb);
+                }
+            }
+        }
+    }
+    let mut total_blocks = 0_usize;
+    let mut full_blocks = 0_usize;
+    if let Some(blks) = ipamblocks {
+        if let Some(items) = blks.get("items").and_then(Value::as_array) {
+            for it in items {
+                total_blocks += 1;
+                let unalloc = it
+                    .pointer("/spec/unallocated")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .unwrap_or(1);
+                if unalloc == 0 {
+                    full_blocks += 1;
+                }
+            }
+        }
+    }
+    let mut pool_desc = Vec::new();
+    let mut tiny_pool = false;
+    if let Some(pools) = ippools {
+        if let Some(items) = pools.get("items").and_then(Value::as_array) {
+            for it in items {
+                let name = it.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("?");
+                let cidr = it.pointer("/spec/cidr").and_then(Value::as_str).unwrap_or("?");
+                let bs = it.pointer("/spec/blockSize").and_then(Value::as_u64).unwrap_or(26);
+                let disabled = it.pointer("/spec/disabled").and_then(Value::as_bool).unwrap_or(false);
+                if bs >= 28 || disabled {
+                    tiny_pool = true;
+                }
+                pool_desc.push(format!("{name}(cidr={cidr},blockSize={bs},disabled={disabled})"));
+            }
+        }
+    }
+    if strict_affinity || full_blocks > 0 || tiny_pool {
+        out.push(format!(
+            "ANOMALY [CALICO_IPAM_EXHAUSTION] Cluster networking / Calico IPAM constraint detected: pools=[{}], strictAffinity={strict_affinity}, maxBlocksPerHost={max_blocks:?}, full_ipam_blocks={full_blocks}/{total_blocks} — if pods are Pending/ContainerCreating with FailedCreatePodSandBox/no available IPs, attribute root cause to cluster-networking / Calico IPAM exhaustion (NOT the victim workload) and remediate IPAMConfig/IPPool!",
+            pool_desc.join(", ")
+        ));
+    }
+    out
+}
+
+/// Pure parser extracting upstream database authorization / schema error root causes from a
+/// crashing client pod's logs so diagnosis attributes the fault to the backing DB service.
+#[must_use]
+pub fn parse_crashing_pod_upstream_db_error(pod_name: &str, logs: &str) -> Option<String> {
+    const MARKERS: &[(&str, &str)] = &[
+        ("not authorized on", "mongodb_auth_revoked"),
+        ("authenticationfailed", "db_authentication_failed"),
+        ("command find requires authentication", "mongodb_auth_required"),
+        ("access denied for user", "sql_access_denied"),
+        ("noauth authentication required", "redis_auth_required"),
+        ("permission denied for", "db_permission_denied"),
+        ("unknown column", "sql_schema_column_mismatch"),
+        ("does not exist", "sql_schema_missing_object"),
+    ];
+    for line in logs.lines() {
+        let low = line.to_ascii_lowercase();
+        for &(needle, kind) in MARKERS {
+            if low.contains(needle) {
+                let snippet: String = line.trim().chars().take(180).collect();
+                return Some(format!(
+                    "ANOMALY [UPSTREAM_DB_AUTH_OR_SCHEMA_FAULT] Pod/{pod_name} is a DOWNSTREAM VICTIM crashing due to UPSTREAM database error ({kind}): \"{snippet}\" — attribute root cause to the backing database service/deployment (e.g. mongodb/mysql/postgres/valkey service), NOT client Pod/{pod_name}!"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Read-only probe inspecting `--previous` / current logs of crashing pods (`CrashLoopBackOff` /
+/// `Error` / `restartCount > 0`) to surface upstream DB auth/schema root causes.
+pub fn probe_crashing_pod_upstream_db_errors(
+    kubeconfig: Option<&Path>,
+    ns: &str,
+    core_items: &[Value],
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut probed = 0_usize;
+    for item in core_items {
+        if probed >= 4 {
+            break;
+        }
+        if item.get("kind").and_then(Value::as_str) != Some("Pod") {
+            continue;
+        }
+        let Some(pname) = item.pointer("/metadata/name").and_then(Value::as_str) else {
+            continue;
+        };
+        let mut crashing = false;
+        if let Some(statuses) = item
+            .pointer("/status/containerStatuses")
+            .and_then(Value::as_array)
+        {
+            for st in statuses {
+                let restarts = st.get("restartCount").and_then(Value::as_u64).unwrap_or(0);
+                let reason = st
+                    .pointer("/state/waiting/reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if restarts > 0 || matches!(reason, "CrashLoopBackOff" | "Error" | "RunContainerError") {
+                    crashing = true;
+                    break;
+                }
+            }
+        }
+        if !crashing {
+            continue;
+        }
+        probed += 1;
+        let prev = crate::sregym_runner::run_kubectl(
+            kubeconfig,
+            &[
+                String::from("logs"),
+                pname.to_string(),
+                String::from("-n"),
+                ns.to_string(),
+                String::from("--previous"),
+                String::from("--tail=25"),
+            ],
+            None,
+        );
+        let logs = if prev.trim().is_empty() || prev.contains("previous terminated container") {
+            crate::sregym_runner::run_kubectl(
+                kubeconfig,
+                &[
+                    String::from("logs"),
+                    pname.to_string(),
+                    String::from("-n"),
+                    ns.to_string(),
+                    String::from("--tail=25"),
+                ],
+                None,
+            )
+        } else {
+            prev
+        };
+        if let Some(msg) = parse_crashing_pod_upstream_db_error(pname, &logs) {
+            findings.push(msg);
+        }
+    }
     findings
 }
 
@@ -567,5 +744,35 @@ used_memory:990000
         assert!(res.contains("REDIS_SNAPSHOT_BGSAVE_ERR"), "{res}");
         assert!(res.contains("REDIS_MAXMEMORY_EXHAUSTED"), "{res}");
         assert!(res.contains("REDIS_ACL_RESTRICTED"), "{res}");
+    }
+
+    #[test]
+    fn calico_ipam_parser_detects_strict_affinity_and_exhausted_blocks() {
+        let pools = serde_json::json!({
+            "items": [{
+                "metadata": {"name": "default-ipv4-ippool"},
+                "spec": {"cidr": "10.244.0.0/16", "blockSize": 29, "disabled": false}
+            }]
+        });
+        let cfg = serde_json::json!({
+            "items": [{"spec": {"strictAffinity": true, "maxBlocksPerHost": 1}}]
+        });
+        let blks = serde_json::json!({
+            "items": [{"spec": {"unallocated": []}}]
+        });
+        let res = parse_calico_ipam_anomalies(Some(&pools), Some(&cfg), Some(&blks)).join("\n");
+        assert!(res.contains("CALICO_IPAM_EXHAUSTION"), "{res}");
+        assert!(res.contains("strictAffinity=true"), "{res}");
+        assert!(res.contains("full_ipam_blocks=1/1"), "{res}");
+    }
+
+    #[test]
+    fn crashing_pod_upstream_db_parser_attributes_fault_to_backing_db() {
+        let logs = "2026-12-08 ERROR failed to query mongodb-rate-db: not authorized on rate-db to execute command";
+        let res = parse_crashing_pod_upstream_db_error("rate-65d6967c95-hsz2x", logs)
+            .expect("should detect upstream mongodb auth error");
+        assert!(res.contains("UPSTREAM_DB_AUTH_OR_SCHEMA_FAULT"), "{res}");
+        assert!(res.contains("mongodb_auth_revoked"), "{res}");
+        assert!(res.contains("DOWNSTREAM VICTIM"), "{res}");
     }
 }
