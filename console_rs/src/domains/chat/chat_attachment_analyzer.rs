@@ -1334,6 +1334,8 @@ pub(super) async fn api_chat_analyze_attachment(
                 "format": analysis.format,
                 "detected_kind": analysis.detected_kind.as_str(),
                 "records_evaluated": analysis.records_evaluated,
+                "column_count": analysis.column_names.len(),
+                "category_counts": analysis.entra_category_counts,
                 "elapsed_ms": analysis.elapsed_ms,
                 "signals_emitted": analysis.entra_signals_emitted,
             });

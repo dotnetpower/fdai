@@ -104,8 +104,8 @@
     "console_rs/src/domains/agents/part2_agents_stream.rs": "6c5562b7c471fe6e707d992587af9949f5b0a44429ce7dd4e20a408a211ac4b0",
     "console_rs/src/domains/agents/tests.rs": "5d463bf4f418ffcc5ce300931c3dd4b0afc46191c54920c3ec0b8f2011f552a9",
     "console_rs/src/domains/changes.rs": "5f019d87144630d174275385e76c3ca5243cf95af27d764121adf5ad1ddb945f",
-    "console_rs/src/domains/chat/chat_attachment_analyzer.rs": "04ff671dbe037dba43e28ca38cf1f59aecb45c7d40a13a6877d14ed8ca490ebe",
-    "console_rs/src/domains/chat/chat_attachment_analyzer_tests.rs": "5245b3b1257374f841790457e507b623b0337f14a357e843675f06e9b81ec2e0",
+    "console_rs/src/domains/chat/chat_attachment_analyzer.rs": "55256db2bc6f0017a4a557bd75d656904ac18790c9472f33595aefafd097e1c6",
+    "console_rs/src/domains/chat/chat_attachment_analyzer_tests.rs": "75de678922ec0b0f776c05575ca51a576149ea3cf7c382b2659f114cde620ed4",
     "console_rs/src/domains/chat/chat_principal_quota.rs": "98be75799fba340432bad5b2db31016beec0dab74b250b8138a53596b19b2b5f",
     "console_rs/src/domains/chat/chat_vuln_causality_context.rs": "0d4902abceb69dc1b00d7886a2a88fb71358f32ffb21640a1a1d25600c5ac000",
     "console_rs/src/domains/chat/mod.rs": "7122ffe157fd6b874dcb350105bec4d884308e9af4899e0d7a25a541ac4ed162",
@@ -4878,7 +4878,7 @@
     "tools_rs/fdai-xtask/src/ops.rs": "c6ef034e669ab6c71f4fbb6890a6a6206df46a2cf5e8b27bdeca17835eea11ca",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "47fe58d7eaf838d58ac98a94e76f2f58e2d70a4ad9ab4525df084655cbdb9e91"
   },
-  "generated_at": "2026-12-08T08:11:35Z",
+  "generated_at": "2026-12-08T08:18:21Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

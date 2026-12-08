@@ -199,7 +199,10 @@ async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() ->
         .header("x-fdai-filename", "entra-sample.csv")
         .body(Body::from(csv.as_bytes().to_vec()))
         .map_err(|e| e.to_string())?;
-    let resp1 = app.clone().oneshot(req1).await.map_err(|e| e.to_string())?;
+    let resp1 = match app.clone().oneshot(req1).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
     assert_eq!(resp1.status(), StatusCode::OK);
     let body1 = resp1.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
     let j1: Value = serde_json::from_slice(&body1).map_err(|e| e.to_string())?;
@@ -221,7 +224,10 @@ async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() ->
         .header("content-type", "application/json")
         .body(Body::from(stream_body.to_string()))
         .map_err(|e| e.to_string())?;
-    let resp2 = app.oneshot(req2).await.map_err(|e| e.to_string())?;
+    let resp2 = match app.oneshot(req2).await {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
     assert_eq!(resp2.status(), StatusCode::OK);
     let body2 = resp2.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
     let sse = String::from_utf8_lossy(&body2);
