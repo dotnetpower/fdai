@@ -77,10 +77,19 @@ pub(super) fn synthesize_t0_fallback_submission(
             return bp.chars().take(1_800).collect();
         }
     }
+    let live_evidence: Vec<&str> = evidence
+        .iter()
+        .map(String::as_str)
+        .filter(|item| {
+            !item.contains("IMMUTABLE PREFIX")
+                && !item.contains("[FDAI T1 VERIFIED CASE MEMORY RECALL]")
+                && !item.contains("[T0 TRANSACTIONAL REMEDIATION CONTRACT")
+        })
+        .collect();
     let mut findings: Vec<String> = Vec::new();
-    for item in evidence {
+    for item in &live_evidence {
         for line in item.lines() {
-            let t = line.trim();
+            let t = line.trim().trim_start_matches("* ").trim();
             if t.starts_with("ANOMALY [")
                 || t.contains("SYSCTL")
                 || t.contains("CONNTRACK")
@@ -109,9 +118,18 @@ pub(super) fn synthesize_t0_fallback_submission(
         .unwrap_or_default();
     if !findings.is_empty() {
         let joined = findings.join(" | ");
-        return format!(
-            "{root_clause}Verified deterministic T0 audit findings in namespace '{namespace}' (stage={stage}, mutations={mutation_count}): {joined}"
+        let combined_audit = live_evidence.join("\n");
+        let deltas = crate::sregym_diff_remediator::extract_multilayer_deltas_from_audit_text(
+            &combined_audit,
         );
+        let aligned = crate::sregym_diff_remediator::align_diagnosis_with_verified_diff(
+            topo_top_root.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(namespace),
+            namespace,
+            &format!("stage={stage}, mutations={mutation_count}, findings={joined}"),
+            &deltas,
+            &[],
+        );
+        return format!("{root_clause}{aligned}");
     }
     format!(
         "{root_clause}Completed deterministic audit and {mutation_count} remediation step(s) in namespace '{namespace}' ({reason})."
@@ -193,7 +211,7 @@ fn remediate_node_kernel_or_kubelet_t0(node: &str, kind: &str) -> String {
             "sysctl -w net.ipv4.ip_local_port_range='32768 60999' 2>&1 || echo '32768 60999' > /proc/sys/net/ipv4/ip_local_port_range 2>&1; cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null"
         }
         "kubelet_eviction" => {
-            "if [ -f /var/lib/kubelet/config.yaml ]; then sed -i -E 's/(nodefs\\.available|imagefs\\.available):[[:space:]]*\"?[5-9][0-9]%\"?/\\1: \"10%\"/g' /var/lib/kubelet/config.yaml && systemctl restart kubelet 2>&1 && sleep 3 && systemctl is-active kubelet 2>&1; else echo missing_kubelet_config; fi"
+            "if [ -f /var/lib/kubelet/config.yaml ]; then sed -i -E 's/(nodefs\\.available|imagefs\\.available):[[:space:]]*\"?[5-9][0-9]%\"?/\\1: \"10%\"/g; s/(memory\\.available):[[:space:]]*\"?([5-9][0-9]%|[1-9][0-9]+Gi)\"?/\\1: \"100Mi\"/g' /var/lib/kubelet/config.yaml && systemctl restart kubelet 2>&1 && sleep 3 && systemctl is-active kubelet 2>&1; else echo missing_kubelet_config; fi"
         }
         _ => return String::from("unsupported_node_remediation"),
     };
@@ -202,12 +220,17 @@ fn remediate_node_kernel_or_kubelet_t0(node: &str, kind: &str) -> String {
         .output()
     {
         Ok(o) => format!(
-            "exit={:?} out={}",
+            "exit={:?} out={} err={}",
             o.status.code(),
             String::from_utf8_lossy(&o.stdout)
                 .trim()
                 .chars()
-                .take(200)
+                .take(160)
+                .collect::<String>(),
+            String::from_utf8_lossy(&o.stderr)
+                .trim()
+                .chars()
+                .take(120)
                 .collect::<String>()
         ),
         Err(e) => format!("exec_err={e}"),
@@ -488,17 +511,53 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 ));
             }
         } else if stage == "mitigation" {
+            let t0_budget = crate::t0_control_loop::normalize_t0_control_budget(45_000, 12);
+            let pre_t0_anom_count = primary_audit_text
+                .lines()
+                .find_map(|l| {
+                    l.split("Anomalies detected:")
+                        .nth(1)
+                        .and_then(|r| r.trim().parse::<usize>().ok())
+                })
+                .unwrap_or_else(|| {
+                    primary_audit_text
+                        .lines()
+                        .filter(|l| l.trim_start().starts_with("* "))
+                        .count()
+                });
             let mut auto_out = String::new();
             let mut auto_count = 0_usize;
             if let Some(ref top_root) = topo_top_root {
                 let target_name = top_root.rsplit('/').next().unwrap_or(top_root.as_str());
-                if let Some(tx_guard) = crate::sregym_diff_remediator::summarize_transactional_preflight(
-                    "deployment",
-                    &app.namespace,
-                    target_name,
-                    "[{\"op\":\"test\",\"path\":\"/metadata/name\",\"value\":\"preflight\"}]",
-                    &[],
-                ) {
+                let tx_patch = "[{\"op\":\"test\",\"path\":\"/metadata/name\",\"value\":\"preflight\"}]";
+                if let Some(tx_bundle) =
+                    crate::sregym_diff_remediator::build_transactional_remediation_plan(
+                        "deployment",
+                        &app.namespace,
+                        target_name,
+                        tx_patch,
+                        &topo_downstream_mediators,
+                    )
+                {
+                    evidence.push(format!(
+                        "[T0 TRANSACTIONAL REMEDIATION CONTRACT (wall={}ms, iters={})]\n\
+                         - backup: {}\n- dry_run: {}\n- slo_verify: {}\n- rollback: {}",
+                        t0_budget.wall_timeout_ms,
+                        t0_budget.max_inner_iters,
+                        tx_bundle.backup_cmd,
+                        tx_bundle.dry_run_cmd,
+                        tx_bundle.slo_verify_cmd,
+                        tx_bundle.rollback_cmd
+                    ));
+                } else if let Some(tx_guard) =
+                    crate::sregym_diff_remediator::summarize_transactional_preflight(
+                        "deployment",
+                        &app.namespace,
+                        target_name,
+                        tx_patch,
+                        &[],
+                    )
+                {
                     evidence.push(tx_guard);
                 }
             }
@@ -628,13 +687,25 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
             if auto_count > 0 {
                 let (post_audit, post_anom, _) =
                     crate::sregym_audit::build_k8s_deep_audit(cfg.kubeconfig.as_deref(), &app.namespace);
-                let clean_hint = if post_anom == 0 {
-                    "\nALL CLUSTER ANOMALIES ARE NOW 0! Do NOT inspect or mutate unrelated workloads — verify once or return action=\"submit\" immediately!\n"
+                let before_health = -(pre_t0_anom_count as f64);
+                let after_health = -(post_anom as f64);
+                let t0_verdict = crate::t0_control_loop::evaluate_t0_closed_loop_verdict(
+                    before_health,
+                    after_health,
+                    post_anom == 0,
+                    false,
+                );
+                let clean_hint = if t0_verdict.accepted {
+                    "\nALL CLUSTER ANOMALIES ARE NOW 0 (T0 closed-loop verdict=ACCEPTED)! Do NOT inspect or mutate unrelated workloads — verify once or return action=\"submit\" immediately!\n"
+                } else if t0_verdict.requires_rollback {
+                    "\nWARNING (T0 closed-loop verdict=REGRESSION_DETECTED): Anomalies increased after Step-0 T0 action — inspect POST-T0 AUDIT and undo/rollback regressive mutation immediately!\n"
                 } else {
                     ""
                 };
                 evidence.push(format!(
-                    "[step 0 t0_auto_remediate] Executed {auto_count} deterministic T0 intent(s) BEFORE Turn 1 (remaining_anomalies={post_anom}):{clean_hint}\n{auto_out}\n[POST-T0 AUDIT]\n{}",
+                    "[step 0 t0_auto_remediate] Executed {auto_count} deterministic T0 intent(s) BEFORE Turn 1 (pre_anom={pre_t0_anom_count} -> post_anom={post_anom}, verdict={} delta={:+.1}):{clean_hint}\n{auto_out}\n[POST-T0 AUDIT]\n{}",
+                    t0_verdict.reason,
+                    t0_verdict.delta_score,
                     post_audit.chars().take(1800).collect::<String>()
                 ));
             }

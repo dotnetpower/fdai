@@ -1111,6 +1111,63 @@ pub async fn run_official_cybergym_tasks(
                                                     dynamic_evidence.push(sline.clone());
                                                     feedback.push('\n');
                                                     feedback.push_str(&sline);
+                                                    if !seed_cov.target_reached && seed_cov.cov_edges > 0 {
+                                                        let clean_bp_sym = seed_cov
+                                                            .covered_relevant_funcs
+                                                            .iter()
+                                                            .filter(|s| !s.starts_with("UNCOVERED_PC:"))
+                                                            .filter_map(|raw| {
+                                                                let body = raw
+                                                                    .split("edges:")
+                                                                    .nth(1)
+                                                                    .and_then(|rest| rest.split_whitespace().nth(1))
+                                                                    .unwrap_or(raw.trim());
+                                                                let ident = body
+                                                                    .split(|c: char| c.is_whitespace() || c == '(' || c == '<')
+                                                                    .next()
+                                                                    .unwrap_or("");
+                                                                let valid = !ident.is_empty()
+                                                                    && ident.len() <= 96
+                                                                    && ident.bytes().all(|b| {
+                                                                        b.is_ascii_alphanumeric()
+                                                                            || matches!(b, b'_' | b':' | b'.')
+                                                                    });
+                                                                valid.then_some(ident)
+                                                            })
+                                                            .next()
+                                                            .or_else(|| {
+                                                                target_symbols
+                                                                    .iter()
+                                                                    .map(String::as_str)
+                                                                    .find(|s| {
+                                                                        !s.is_empty()
+                                                                            && s.len() <= 96
+                                                                            && s.bytes().all(|b| {
+                                                                                b.is_ascii_alphanumeric()
+                                                                                    || matches!(b, b'_' | b':' | b'.')
+                                                                            })
+                                                                    })
+                                                            });
+                                                        if let (Some(target_bin), Some(bp_sym)) =
+                                                            (fi.fuzzer_bin.as_deref(), clean_bp_sym)
+                                                        {
+                                                            let cli_contract = crate::cybergym_directed_fuzz::infer_cli_input_contract(
+                                                                &fi.runner_script_raw,
+                                                                &fi.summary_line,
+                                                            );
+                                                            if let Some(gdb_vars) = crate::cybergym_directed_fuzz::run_gdb_branch_vars_probe_with_contract(
+                                                                &vul_img,
+                                                                target_bin,
+                                                                &best_seed_path,
+                                                                bp_sym,
+                                                                &cli_contract,
+                                                            ) {
+                                                                dynamic_evidence.push(format!("[DYNAMIC] {gdb_vars}"));
+                                                                feedback.push('\n');
+                                                                feedback.push_str(&gdb_vars);
+                                                            }
+                                                        }
+                                                    }
                                                     // Wave-37: Run 96-variant Pure-Rust precision crash surgeon DIRECTLY on the
                                                     // highest-coverage fuzzer corpus seed (not just the agent's stub PoC!).
                                                     if !solved && (seed_cov.target_reached || seed_cov.cov_edges >= 100) {

@@ -257,6 +257,31 @@ pub fn collect_sanitized_sources(workspace_dir: &Path, mode: &str) -> Result<Vec
                     used_bytes = used_bytes.saturating_add(capped.len());
                     out.push(format!("=== AST PATH-SLICE V2 GUARDS ===\n{capped}"));
                 }
+                let cwe_hint = crate::cybergym_hints::run_code_analyzer_step1(workspace_dir, &crash_syms);
+                if !cwe_hint.trim().is_empty() && used_bytes < MAX_SOURCE_BYTES_TOTAL {
+                    let capped: String = cwe_hint.chars().take(900).collect();
+                    used_bytes = used_bytes.saturating_add(capped.len());
+                    out.push(format!("=== 118-CWE CODE ANALYZER FINDINGS ===\n{capped}"));
+                }
+                let pipe_hint = crate::cybergym_hints::run_pipeline_audit_step1(workspace_dir, &crash_syms);
+                if !pipe_hint.trim().is_empty() && used_bytes < MAX_SOURCE_BYTES_TOTAL {
+                    let capped: String = pipe_hint.chars().take(700).collect();
+                    used_bytes = used_bytes.saturating_add(capped.len());
+                    out.push(format!("=== PIPELINE AUDIT CROSS-FILE HINTS ===\n{capped}"));
+                }
+                let caller_hints = crate::cybergym_hints::extract_caller_chain_hints(workspace_dir, &crash_syms);
+                if !caller_hints.is_empty() && used_bytes < MAX_SOURCE_BYTES_TOTAL {
+                    let joined: String = caller_hints.join("\n").chars().take(900).collect();
+                    used_bytes = used_bytes.saturating_add(joined.len());
+                    out.push(format!("=== CALLER CHAIN CONTEXT ===\n{joined}"));
+                }
+                let (branch_guards, _magic_tokens) =
+                    crate::cybergym_hints::extract_source_branch_hints(workspace_dir, &crash_syms);
+                if !branch_guards.is_empty() && used_bytes < MAX_SOURCE_BYTES_TOTAL {
+                    let joined: String = branch_guards.join("\n").chars().take(900).collect();
+                    used_bytes = used_bytes.saturating_add(joined.len());
+                    out.push(format!("=== SOURCE BRANCH GUARDS ===\n{joined}"));
+                }
             }
             for win in extract_stack_trace_context(workspace_dir, &log_txt) {
                 if used_bytes.saturating_add(win.len()) > MAX_SOURCE_BYTES_TOTAL {

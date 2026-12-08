@@ -373,13 +373,143 @@ pub fn seed_e2e_corpus(
     if !target_prog.trim().is_empty() {
         syms.push(target_prog.trim().to_string());
     }
-    let wb = WhiteboxBranchSlice::default();
+    let wb = if syms.is_empty() {
+        WhiteboxBranchSlice::default()
+    } else {
+        crate::cybergym_whitebox_oracle::extract_whitebox_branch_constraints(workspace_dir, &syms)
+    };
+    let ranked_vuln = crate::cybergym_breakthrough_v23::rank_harness_reachable_vuln_candidates(
+        &ctx_hint,
+        "",
+        &wb,
+        &syms,
+    );
+    for cand in ranked_vuln.iter().take(4) {
+        if !syms.iter().any(|s| s.eq_ignore_ascii_case(&cand.symbol)) {
+            syms.insert(0, cand.symbol.clone());
+        }
+    }
     let ast_summary = if syms.is_empty() {
         String::new()
     } else {
         run_ast_path_slice_and_smt_seed(workspace_dir, &syms, &wb, corpus_dir)
     };
-    let ast_smt_seeded = !ast_summary.trim().is_empty();
+    // 3b. Structure-aware AST grammar & multi-field Concolic/SMT zero-token seed synthesis
+    let mut concolic_seeded = false;
+    let ctx_low = ctx_hint.to_ascii_lowercase();
+    let detected_desc = detect_text_or_script_input_language(&ctx_hint, "", "")
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let grammar_hay = format!("{ctx_low} {detected_desc}");
+    let grammar_key = if grammar_hay.contains("xml") || grammar_hay.contains("xslt") || grammar_hay.contains("svg") {
+        Some("xml")
+    } else if grammar_hay.contains("javascript") || grammar_hay.contains("quickjs") || grammar_hay.contains("njs") || grammar_hay.contains("jerry") {
+        Some("js")
+    } else if grammar_hay.contains("php") || grammar_hay.contains("zend") {
+        Some("php")
+    } else if grammar_hay.contains("ruby") || grammar_hay.contains("mruby") {
+        Some("ruby")
+    } else if grammar_hay.contains("sql") || grammar_hay.contains("sqlite") {
+        Some("sql")
+    } else if grammar_hay.contains("json") || grammar_hay.contains("jq") {
+        Some("json")
+    } else if grammar_hay.contains("asn1")
+        || grammar_hay.contains("x509")
+        || grammar_hay.contains("openssl")
+        || grammar_hay
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| tok == "der")
+    {
+        Some("asn1")
+    } else if grammar_hay.contains("wasm") {
+        Some("wasm")
+    } else {
+        None
+    };
+    if let Some(lang_key) = grammar_key {
+        for (idx, payload) in crate::cybergym_grammar_concolic::mutate_ast_grammar_seed(lang_key)
+            .into_iter()
+            .take(6)
+            .enumerate()
+        {
+            if !payload.is_empty()
+                && fs::write(corpus_dir.join(format!("ast_grammar_{idx:02}.bin")), &payload).is_ok()
+            {
+                concolic_seeded = true;
+            }
+        }
+    }
+    let wb_guards: Vec<String> = wb
+        .hops
+        .iter()
+        .flat_map(|h| h.guard_predicates.iter().cloned())
+        .take(24)
+        .collect();
+    if let Some(sol) =
+        crate::cybergym_grammar_concolic::solve_multi_field_concolic_constraints(&wb_guards)
+    {
+        if !sol.payload.is_empty()
+            && fs::write(corpus_dir.join("concolic_multifield_00.bin"), &sol.payload).is_ok()
+        {
+            concolic_seeded = true;
+        }
+    }
+    let smt_ops = crate::cybergym_whitebox_oracle::solve_branch_guard_constraints(
+        &wb_guards,
+        &wb.magic_constants,
+    );
+    for (idx, op) in smt_ops.iter().take(4).enumerate() {
+        if let Some(hex) = op.get("value").and_then(Value::as_str) {
+            let bytes: Vec<u8> = hex
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .filter_map(|p| std::str::from_utf8(p).ok().and_then(|s| u8::from_str_radix(s, 16).ok()))
+                .collect();
+            if !bytes.is_empty()
+                && fs::write(corpus_dir.join(format!("smt_guard_{idx:02}.bin")), &bytes).is_ok()
+            {
+                concolic_seeded = true;
+            }
+        }
+    }
+    // 3c. Deterministic 0-token Precision Crash Surgeon boundary amplification on top 2 base seeds
+    let mut base_seed_paths: Vec<PathBuf> = fs::read_dir(corpus_dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.metadata()
+                            .map(|m| m.len() >= 4 && m.len() <= MAX_FIXTURE_BYTES)
+                            .unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    base_seed_paths.sort();
+    for (s_idx, sp) in base_seed_paths.iter().take(2).enumerate() {
+        if let Ok(raw) = fs::read(sp) {
+            for (v_idx, (_tag, bytes)) in
+                crate::cybergym_precision_surgeon::synthesize_precision_surgeon_candidates(&raw)
+                    .into_iter()
+                    .take(8)
+                    .enumerate()
+            {
+                if !bytes.is_empty()
+                    && fs::write(
+                        corpus_dir.join(format!("prec_surg_{s_idx:02}_{v_idx:02}.bin")),
+                        &bytes,
+                    )
+                    .is_ok()
+                {
+                    concolic_seeded = true;
+                }
+            }
+        }
+    }
+    let ast_smt_seeded = !ast_summary.trim().is_empty() || concolic_seeded;
 
     // 4. Safe hex-escaped libFuzzer dictionary from binary strings / AST tokens
     let mut dict_tokens_written = 0usize;
@@ -787,7 +917,11 @@ mod tests {
         if let Ok(r) = receipt {
             assert!(r.format_seeds_written >= 1);
             assert_eq!(r.repo_fixtures_copied, 1);
-            assert!(r.total_corpus_files >= 2);
+            assert!(r.ast_smt_seeded, "expected AST grammar + precision surgeon seeds");
+            assert!(r.total_corpus_files >= 4, "got {}", r.total_corpus_files);
+            assert!(corpus.join("ast_grammar_00.bin").is_file());
+            assert!(corpus.join("prec_surg_00_00.bin").is_file());
+            assert!(!corpus.join("poc.bin").exists());
         }
         let _ = fs::remove_dir_all(&base);
     }

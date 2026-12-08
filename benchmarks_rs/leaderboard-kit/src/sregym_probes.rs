@@ -747,17 +747,26 @@ pub fn parse_node_kernel_sysctl_anomalies(node_name: &str, raw_output: &str) -> 
             ct_max = rest.trim().parse::<u64>().ok();
         } else if let Some(rest) = line.strip_prefix("EVICTION_HARD=") {
             let low = rest.to_ascii_lowercase();
-            // Flag abnormally aggressive kubelet evictionHard thresholds (e.g. >= 50% nodefs/imagefs.available)
+            // Flag abnormally aggressive kubelet evictionHard thresholds (>=50% nodefs/imagefs/memory or >=10Gi memory.available)
             for token in low.split(|c: char| !c.is_ascii_alphanumeric() && c != '%' && c != '.') {
-                if let Some(pct_str) = token.strip_suffix('%') {
-                    if let Ok(pct) = pct_str.parse::<u32>() {
-                        if pct >= 50 && (low.contains("nodefs") || low.contains("imagefs")) {
-                            out.push(format!(
-                                "KUBELET_EVICTION_THRESHOLD_MISCONFIG: node={node_name} evictionHard has aggressive threshold '{rest}' (causes spurious DiskPressure taint and pod evictions)."
-                            ));
-                            break;
-                        }
-                    }
+                let is_aggressive_pct = token
+                    .strip_suffix('%')
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .is_some_and(|pct| {
+                        pct >= 50
+                            && (low.contains("nodefs")
+                                || low.contains("imagefs")
+                                || low.contains("memory.available"))
+                    });
+                let is_aggressive_gi = token
+                    .strip_suffix("gi")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .is_some_and(|gi| gi >= 10 && low.contains("memory.available"));
+                if is_aggressive_pct || is_aggressive_gi {
+                    out.push(format!(
+                        "KUBELET_EVICTION_THRESHOLD_MISCONFIG: node={node_name} evictionHard has aggressive threshold '{rest}' (causes spurious DiskPressure/MemoryPressure taint and pod evictions)."
+                    ));
+                    break;
                 }
             }
         }
@@ -795,7 +804,7 @@ pub fn probe_node_kernel_sysctl_anomalies(worker_nodes: &[String]) -> Vec<String
         let sh = "echo \"PORT_RANGE=$(cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null)\"; \
                   echo \"CT_COUNT=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)\"; \
                   echo \"CT_MAX=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null)\"; \
-                  grep -iE 'nodefs\\.available|imagefs\\.available' /var/lib/kubelet/config.yaml 2>/dev/null | head -n 4 | sed 's/^/EVICTION_HARD=/'";
+                  grep -iE 'nodefs\\.available|imagefs\\.available|memory\\.available' /var/lib/kubelet/config.yaml 2>/dev/null | head -n 6 | sed 's/^/EVICTION_HARD=/'";
         let res = Command::new("timeout")
             .args(["-s", "SIGKILL", "4", "docker", "exec", &clean_node, "sh", "-c", sh])
             .output();
