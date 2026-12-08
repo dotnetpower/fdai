@@ -118,6 +118,142 @@ pub(super) fn synthesize_t0_fallback_submission(
     )
 }
 
+/// Extracts `(node_name, remediation_kind)` pairs from read-only node kernel/kubelet probe output
+/// in `evidence` (strictly sanitizing node identifiers to `[A-Za-z0-9_.-]`).
+#[must_use]
+pub(super) fn extract_node_sysctl_remediation_targets(
+    evidence: &[String],
+) -> Vec<(String, &'static str)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    let markers: [(&str, &'static str); 3] = [
+        ("NODE_CONNTRACK_EXHAUSTION:", "conntrack"),
+        ("EPHEMERAL_PORT_RANGE_EXHAUSTION:", "ephemeral_port"),
+        ("KUBELET_EVICTION_THRESHOLD_MISCONFIG:", "kubelet_eviction"),
+    ];
+    for item in evidence {
+        for line in item.lines() {
+            for (tag, kind) in markers {
+                if !line.contains(tag) {
+                    continue;
+                }
+                if let Some(pos) = line.find("node=") {
+                    let raw = line[pos + 5..]
+                        .split(|c: char| c.is_whitespace() || c == ',' || c == ')')
+                        .next()
+                        .unwrap_or("");
+                    let clean: String = raw
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                        .collect();
+                    if !clean.is_empty() && seen.insert((clean.clone(), kind)) {
+                        out.push((clean, kind));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Extracts PostgreSQL pod names flagged with `ANOMALY [POSTGRES_SEQUENCE_EXHAUSTED]`.
+#[must_use]
+pub(super) fn extract_postgres_sequence_exhausted_pods(evidence: &[String]) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for item in evidence {
+        for line in item.lines() {
+            if !line.contains("ANOMALY [POSTGRES_SEQUENCE_EXHAUSTED]") {
+                continue;
+            }
+            if let Some(pos) = line.find("Pod/") {
+                let raw = line[pos + 4..]
+                    .split(|c: char| c.is_whitespace() || c == ',' || c == ')')
+                    .next()
+                    .unwrap_or("");
+                let clean: String = raw
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                    .collect();
+                if !clean.is_empty() && seen.insert(clean.clone()) {
+                    out.push(clean);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn remediate_node_kernel_or_kubelet_t0(node: &str, kind: &str) -> String {
+    let sh = match kind {
+        "conntrack" => {
+            "sysctl -w net.netfilter.nf_conntrack_max=131072 2>&1 || echo 131072 > /proc/sys/net/netfilter/nf_conntrack_max 2>&1; cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null"
+        }
+        "ephemeral_port" => {
+            "sysctl -w net.ipv4.ip_local_port_range='32768 60999' 2>&1 || echo '32768 60999' > /proc/sys/net/ipv4/ip_local_port_range 2>&1; cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null"
+        }
+        "kubelet_eviction" => {
+            "if [ -f /var/lib/kubelet/config.yaml ]; then sed -i -E 's/(nodefs\\.available|imagefs\\.available):[[:space:]]*\"?[5-9][0-9]%\"?/\\1: \"10%\"/g' /var/lib/kubelet/config.yaml && systemctl restart kubelet 2>&1 && sleep 3 && systemctl is-active kubelet 2>&1; else echo missing_kubelet_config; fi"
+        }
+        _ => return String::from("unsupported_node_remediation"),
+    };
+    match std::process::Command::new("timeout")
+        .args(["-s", "SIGKILL", "20", "docker", "exec", node, "sh", "-c", sh])
+        .output()
+    {
+        Ok(o) => format!(
+            "exit={:?} out={}",
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .chars()
+                .take(200)
+                .collect::<String>()
+        ),
+        Err(e) => format!("exec_err={e}"),
+    }
+}
+
+fn remediate_postgres_sequence_bigint_t0(
+    kubeconfig: Option<&Path>,
+    namespace: &str,
+    pod_name: &str,
+) -> String {
+    // In-place BIGINT upgrade preserving 100% of existing rows (never TRUNCATE/DROP or restart DB pod).
+    let sql = "DO $$ DECLARE r RECORD; BEGIN \
+        FOR r IN SELECT s.schemaname, s.sequencename, tn.nspname AS tbl_schema, t.relname AS tbl_name, a.attname AS col_name \
+        FROM pg_sequences s \
+        JOIN pg_class sc ON sc.relname = s.sequencename \
+        JOIN pg_namespace sn ON sn.oid = sc.relnamespace AND sn.nspname = s.schemaname \
+        LEFT JOIN pg_depend d ON d.objid = sc.oid AND d.deptype IN ('a','i') \
+        LEFT JOIN pg_class t ON t.oid = d.refobjid \
+        LEFT JOIN pg_namespace tn ON tn.oid = t.relnamespace \
+        LEFT JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid \
+        WHERE s.last_value IS NOT NULL AND (s.max_value - s.last_value <= 1000 OR s.last_value >= 2147483000) LOOP \
+          IF r.tbl_name IS NOT NULL AND r.col_name IS NOT NULL THEN \
+            EXECUTE format('ALTER TABLE %I.%I ALTER COLUMN %I TYPE BIGINT', r.tbl_schema, r.tbl_name, r.col_name); \
+          END IF; \
+          EXECUTE format('ALTER SEQUENCE %I.%I AS BIGINT MAXVALUE 9223372036854775807', r.schemaname, r.sequencename); \
+        END LOOP; END $$;";
+    let shell_cmd = format!(
+        "psql -v ON_ERROR_STOP=1 -U \"${{POSTGRES_USER:-postgres}}\" -d \"${{POSTGRES_DB:-postgres}}\" -c \"{sql}\" 2>&1 || psql -v ON_ERROR_STOP=1 -U otel -d otel -c \"{sql}\" 2>&1"
+    );
+    run_kubectl(
+        kubeconfig,
+        &[
+            String::from("exec"),
+            pod_name.to_string(),
+            String::from("-n"),
+            namespace.to_string(),
+            String::from("--"),
+            String::from("sh"),
+            String::from("-c"),
+            shell_cmd,
+        ],
+        None,
+    )
+}
+
 /// Builds a strictly external-oracle Sutton Continual RL outcome payload (`claimed_self_reward: 0.0`).
 #[must_use]
 pub fn build_external_rl_outcome_payload(
@@ -461,6 +597,28 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                     );
                     auto_out.push_str(&format!("- Step0 EXPIRED_TLS_SECRET({sname}) => {res}\n"));
                 }
+            }
+            // Step-0 deterministic T0 auto-remediation for NODE_KERNEL_SYSCTL / KUBELET_EVICTION anomalies
+            for (node, kind) in extract_node_sysctl_remediation_targets(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let res = remediate_node_kernel_or_kubelet_t0(&node, kind);
+                auto_out.push_str(&format!(
+                    "- Step0 NODE_SYSCTL_T0({kind} on {node}) => {res}\n"
+                ));
+            }
+            // Step-0 deterministic T0 auto-remediation for POSTGRES_SEQUENCE_EXHAUSTED (in-place BIGINT, 100% row-preserving)
+            for pg_pod in extract_postgres_sequence_exhausted_pods(&evidence) {
+                mutation_count += 1;
+                auto_count += 1;
+                let res = remediate_postgres_sequence_bigint_t0(
+                    cfg.kubeconfig.as_deref(),
+                    &app.namespace,
+                    &pg_pod,
+                );
+                auto_out.push_str(&format!(
+                    "- Step0 POSTGRES_SEQUENCE_BIGINT({pg_pod}) => {res}\n"
+                ));
             }
             // PSA_RESTRICTED_ENFORCED, COREDNS_CONFIG_DRIFT, POSTGRES_LOCK_CONTENTION, etc. are now
             // natively auto-emitted inside `step0_t0.auto_intents` (12 Step-0 T0 rules).
