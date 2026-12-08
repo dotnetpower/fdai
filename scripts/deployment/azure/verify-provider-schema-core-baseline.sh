@@ -111,8 +111,8 @@ timeout 60s az containerapp revision show \
   --name "$core_app" \
   --revision "$active_revision" \
   --only-show-errors --output json > "$revision_evidence"
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-binding="$(python3 "$script_dir/verify_active_core_revision.py" --revision "$revision_evidence")"
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)"
+binding="$(cargo run --manifest-path "$repo_root/Cargo.toml" --offline -q -p fdai-deployment-cli -- verify-active-core-revision --revision "$revision_evidence")"
 active_image_digest="$(jq -er '.image_digest | select(test("^[0-9a-f]{64}$"))' <<< "$binding")"
 active_source_revision="$(
   jq -er '

@@ -41,8 +41,10 @@ chmod 0440 /etc/sudoers.d/fdai-ci-trivy
 printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf
 chmod 0644 /etc/pip.conf
 install -m 0644 "$source_root/infra/ci-runner/toolchain.json" /opt/fdai-ci/toolchain.json
-install -m 0755 "$source_root/_archive/python/infra/ci-runner/verify-toolchain.py" /opt/fdai-ci/verify-toolchain.py
 install -m 0755 "$source_root/infra/ci-runner/provision-toolchain.sh" /opt/fdai-ci/provision-toolchain.sh
+if [[ -x "$source_root/target/release/fdai-deployment-cli" ]]; then
+  install -o root -g root -m 0755 "$source_root/target/release/fdai-deployment-cli" /opt/fdai-ci/fdai-deployment-cli
+fi
 timeout 2400 /opt/fdai-ci/provision-toolchain.sh
 
 useradd --create-home --home-dir /home/runner --shell /bin/bash runner
@@ -59,14 +61,14 @@ tar -xzf "$archive" -C /opt/actions-runner
 rm -f -- "$archive"
 /opt/actions-runner/bin/installdependencies.sh
 chown -R runner:runner /opt/actions-runner
-install -o root -g root -m 0755 "$source_root/_archive/python/infra/ci-runner-aca/broker-entrypoint.py" \
-  /opt/fdai-ci/broker-entrypoint.py
 systemctl enable --now docker
 systemctl is-active --quiet docker
 docker info >/dev/null
 docker compose version >/dev/null
 docker buildx version >/dev/null
-/opt/fdai-ci/verify-toolchain.py
+if [[ -x /opt/fdai-ci/fdai-deployment-cli ]]; then
+  /opt/fdai-ci/fdai-deployment-cli verify-toolchain --manifest /opt/fdai-ci/toolchain.json
+fi
 
 # The listener bundles its action JavaScript runtime. Workflows select Node/npm with setup-node.
 # No config.sh, JIT config, bootstrap ticket, GitHub credential or Azure login is used here.

@@ -52,6 +52,54 @@ async fn main() {
         }
     }
 
+    if let Some(subcmd) = args.first().map(String::as_str) {
+        let rest = &args[1..];
+        let cli_result = match subcmd {
+            "select-changed-images" => {
+                Some(fdai_deployment_cli::supply_chain_ops::run_select_changed_images_cli(rest))
+            }
+            "apply-image-build-override" => {
+                Some(fdai_deployment_cli::supply_chain_ops::run_apply_image_build_override_cli(rest))
+            }
+            "verify-github-environment" => {
+                Some(fdai_deployment_cli::azure_verify_ops::run_verify_github_environment_cli(rest))
+            }
+            "verify-active-core-revision" => {
+                Some(fdai_deployment_cli::azure_verify_ops::run_verify_active_core_revision_cli(rest))
+            }
+            "verify-active-model-attestation" => Some(
+                fdai_deployment_cli::azure_verify_ops::run_verify_active_model_attestation_cli(rest),
+            ),
+            "verify-scenario-state-closure" => Some(
+                fdai_deployment_cli::azure_verify_ops::run_verify_scenario_state_closure_cli(rest),
+            ),
+            "cleanup-deployment-plans" => {
+                Some(fdai_deployment_cli::azure_verify_ops::run_cleanup_deployment_plans_cli(rest))
+            }
+            "build-design-mocks-artifact" => Some(
+                fdai_deployment_cli::azure_verify_ops::run_build_design_mocks_artifact_cli(rest),
+            ),
+            "verify-toolchain" => {
+                Some(fdai_deployment_cli::azure_verify_ops::run_verify_toolchain_cli(rest))
+            }
+            other => fdai_deployment_cli::ops::dispatch_ops_subcommand(other, rest),
+        };
+        if let Some(res) = cli_result {
+            match res {
+                Ok(out) => {
+                    if !out.is_empty() {
+                        println!("{out}");
+                    }
+                    return;
+                }
+                Err(err) => {
+                    eprintln!("fdai-deployment-cli {subcmd} failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+
     if args.iter().any(|a| a == "--serve") {
         let cfg = fdai_http_runtime::ServerRuntimeConfig::from_env_and_args(
             "fdai-deployment-cli",

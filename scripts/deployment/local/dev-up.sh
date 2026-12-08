@@ -118,7 +118,7 @@ docker exec fdai-redpanda rpk topic create fdai.startup.probes --if-not-exists -
 docker exec fdai-redpanda rpk topic alter-config fdai.startup.probes \
   --set cleanup.policy=delete --set retention.ms=3600000 \
   --set retention.bytes=1048576 --set segment.ms=600000
-if ! python3 "$script_dir/cleanup-local-broker.py" --apply; then
+if ! cargo run --offline -q -p fdai-xtask -- cleanup-local-broker --apply; then
   echo "dev-up: optional stale local consumer cleanup unavailable; retained existing groups" >&2
 fi
 reconcile_semantic_topic_partitions

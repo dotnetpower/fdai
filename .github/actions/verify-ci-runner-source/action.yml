@@ -39,4 +39,8 @@ runs:
         CI_ACTOR: ${{ github.actor }}
         CI_ACTOR_ID: ${{ github.actor_id }}
         CI_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
-      run: python3 -I "$CI_VERIFIER_PATH/verify.py"
+      run: |
+        set -euo pipefail
+        verifier_bin="${RUNNER_TEMP:-/tmp}/fdai-ci-source-verifier"
+        rustc -O "$CI_VERIFIER_PATH/verify.rs" -o "$verifier_bin"
+        "$verifier_bin"

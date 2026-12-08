@@ -61,17 +61,15 @@ jobs:
             git fetch --force origin main --tags
             git checkout -B automatic-version origin/main
 
-            version="$(python3 _archive/python/scripts/automation/next-version.py)"
+            version="$(cargo run --locked -q -p fdai-xtask -- next-version)"
             tag="v${version}"
             echo "Preparing ${tag} (attempt ${attempt}/${MAX_PUSH_ATTEMPTS})"
 
-            uv version "$version" --no-sync
             npm --prefix console version "$version" --no-git-tag-version --ignore-scripts
             npm --prefix cli version "$version" --no-git-tag-version --ignore-scripts
 
             git diff --check
             git add \
-              pyproject.toml uv.lock \
               console/package.json console/package-lock.json \
               cli/package.json cli/package-lock.json
             git commit -m "chore(release): ${tag}"

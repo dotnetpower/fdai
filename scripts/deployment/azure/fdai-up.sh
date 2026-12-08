@@ -45,14 +45,6 @@ for argument in "$@"; do
   esac
 done
 
-if [[ ! -x "$repo_root/.venv/bin/python" ]]; then
-  command -v uv >/dev/null 2>&1 || {
-    echo "fdai-up: uv is required to create the locked local environment" >&2
-    exit 4
-  }
-  uv sync --frozen
-fi
-
 selected=0
 for argument in "$@"; do
   case "$argument" in
@@ -66,6 +58,9 @@ if [[ "$selected" -eq 0 ]]; then
   set -- --hub "$repo_root" "$@"
 fi
 
-exec uv run --frozen --isolated --python "$repo_root/.venv/bin/python" \
-  --project "$repo_root/packages/deployment-cli" \
-  fdaictl provision azure "$@"
+command -v cargo >/dev/null 2>&1 || {
+  echo "fdai-up: cargo (Rust toolchain) is required to run Pure-Rust fdai-deployment-cli" >&2
+  exit 4
+}
+
+exec cargo run --locked -p fdai-deployment-cli -- provision azure "$@"

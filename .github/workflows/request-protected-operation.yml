@@ -124,8 +124,7 @@ jobs:
           ref: main
           fetch-depth: 1
           sparse-checkout: |
-            _archive/python/scripts/deployment/azure/validate_protected_service_apply_request.py
-            _archive/python/scripts/deployment/azure/verify-github-environment.py
+            tools_rs/fdai-deployment-cli/src/ops/mod.rs
           path: .fdai-protected-environment-verifier
 
       - name: Verify required CI
@@ -168,8 +167,7 @@ jobs:
           verify_environment() {
             gh api "repos/$GITHUB_REPOSITORY/environments/$TARGET_ENVIRONMENT" \
               > "$RUNNER_TEMP/environment.json"
-            python3 \
-              .fdai-protected-environment-verifier/_archive/python/scripts/deployment/azure/verify-github-environment.py \
+            cargo run --locked -q -p fdai-deployment-cli -- verify-github-environment \
               "$RUNNER_TEMP/environment.json" \
               --environment "$TARGET_ENVIRONMENT" \
               --dev-required-approvals "$DEV_DEPLOY_REQUIRED_APPROVALS"
@@ -217,8 +215,7 @@ jobs:
                 > "$RUNNER_TEMP/service-plan.zip"
               unzip -p "$RUNNER_TEMP/service-plan.zip" service-plan-metadata.json \
                 > "$RUNNER_TEMP/service-plan-metadata.json"
-              python3 \
-                .fdai-protected-environment-verifier/_archive/python/scripts/deployment/azure/validate_protected_service_apply_request.py \
+              cargo run --locked -q -p fdai-deployment-cli -- azure-validate-protected-service-apply-request \
                 --repository "$GITHUB_REPOSITORY" \
                 --service "$service_name" \
                 --environment "$TARGET_ENVIRONMENT" \

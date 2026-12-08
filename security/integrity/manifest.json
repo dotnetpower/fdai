@@ -1,6 +1,6 @@
 {
   "algorithm": "sha256",
-  "file_count": 4850,
+  "file_count": 4852,
   "files": {
     ".github/instructions/agent-pantheon.instructions.md": "8313db353cd6aa5c1e57bba5e259d1a48ace7da67a15646e8e3c51cf80860921",
     ".github/instructions/agent-stewardship.instructions.md": "6d34f24fe8879f3edac388d5e7fd9ab138563ca386a5c401f72d8fc3c1698624",
@@ -4849,11 +4849,13 @@
     "services_rs/operator-service/src/strangler_oracle.rs": "6935eb980096cffdadc05894ca2f5029fa3a12cc01ed3c1acdf2615c4363d52a",
     "services_rs/operator-service/src/subscription_shield_projection.rs": "df481964b4b7e8af5c4d592cd6f7e81466144b942dfa30d88fe8bc26751d6f39",
     "tools_rs/fdai-xtask/Cargo.toml": "83e1ba13be0c72ebe352ea48af34595ce464cc3d623845733273698cb321c629",
-    "tools_rs/fdai-xtask/src/lib.rs": "d42ecd70d7924fee51cf58de0275b8754ca361950d3ed8694c8d3964f897afde",
-    "tools_rs/fdai-xtask/src/main.rs": "3a09f9a32db59bc5d2f5784499c1c2ebb1fd599a75e24062d2adc2c6b924becd",
-    "tools_rs/fdai-xtask/src/ops.rs": "789c8b4e480757a21439b045f9f2ff0bfb309e5e1049223f244ca67de7597e3b"
+    "tools_rs/fdai-xtask/src/issue_ops.rs": "e66bcd50016885514d5e7a1c26771411f4ecffbadbe8ae6da02c25431a0c4a0d",
+    "tools_rs/fdai-xtask/src/lib.rs": "b77ca96e36ea90ea79982f438593f5b40863976dbe266e5c898765f5ffe14dea",
+    "tools_rs/fdai-xtask/src/main.rs": "397e158768c2a17cfae79638c4431b55f4a8770fd4f402b07bb7bcc52dd67e01",
+    "tools_rs/fdai-xtask/src/ops.rs": "c6ef034e669ab6c71f4fbb6890a6a6206df46a2cf5e8b27bdeca17835eea11ca",
+    "tools_rs/fdai-xtask/src/repo_ops.rs": "47fe58d7eaf838d58ac98a94e76f2f58e2d70a4ad9ab4525df084655cbdb9e91"
   },
-  "generated_at": "2026-12-08T06:14:58Z",
+  "generated_at": "2026-12-08T06:18:36Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

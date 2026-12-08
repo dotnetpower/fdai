@@ -1,1 +1,0 @@
-"""Investigation delivery adapter tests."""

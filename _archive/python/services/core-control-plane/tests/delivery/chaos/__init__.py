@@ -1,1 +1,0 @@
-"""Chaos delivery adapter tests."""

@@ -1,4 +1,6 @@
+pub mod issue_ops;
 pub mod ops;
+pub mod repo_ops;
 
 use std::fs;
 use std::path::Path;
@@ -317,10 +319,6 @@ fn scan_tree_for_bypasses_and_py(dir: &Path, enforce_zero_py: bool, in_xtask: bo
                 && ns != "node_modules"
                 && ns != "_archive"
             {
-                let rel_tail = p.to_string_lossy().replace('\\', "/");
-                if rel_tail.ends_with("/rule-catalog/code-security") {
-                    continue;
-                }
                 scan_tree_for_bypasses_and_py(&p, enforce_zero_py, in_xtask || ns.ends_with("-xtask"), count)?;
             }
             continue;

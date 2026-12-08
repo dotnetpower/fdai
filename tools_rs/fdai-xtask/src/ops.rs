@@ -403,9 +403,6 @@ pub fn check_staged_zero_python(workspace_root: &Path) -> Result<usize, String> 
     let mut checked = 0_usize;
     for rel in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
         checked += 1;
-        if rel.starts_with("_archive/") || rel.starts_with("rule-catalog/code-security/") {
-            continue;
-        }
         let is_py = rel.ends_with(".py")
             || rel == "pyproject.toml"
             || rel.ends_with("/pyproject.toml")
