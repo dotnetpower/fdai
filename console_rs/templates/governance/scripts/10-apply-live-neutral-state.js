@@ -614,7 +614,7 @@
       const setSampleCnt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
       setSampleCnt("govRailCountSecurity", "샘플");
       setSampleCnt("govSecCountCves", "2");
-      setSampleCnt("govSecCountUnknown", "10 렌즈");
+      setSampleCnt("govSecCountUnknown", "10종");
       setSampleCnt("govSecCountPolicies", "4 정책");
       if (activeRail.startsWith("sec-")) {
         renderSecurityGovernanceView(activeRail);

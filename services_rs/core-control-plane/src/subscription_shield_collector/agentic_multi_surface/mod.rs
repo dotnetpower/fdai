@@ -127,6 +127,7 @@ pub use live_collect::{
 };
 pub use time_and_decode::{
     contains_ascii_token, contains_obfuscated_imds_target, decode_url_bounded_2pass,
-    is_valid_log_analytics_workspace_id, normalize_l7_evasion_payload, normalize_telemetry_rows,
-    parse_iso8601_utc_ms, validate_graph_base_url, validate_log_analytics_base_url,
+    is_safe_graph_next_link, is_valid_log_analytics_workspace_id, normalize_l7_evasion_payload,
+    normalize_telemetry_rows, parse_iso8601_utc_ms, validate_graph_base_url,
+    validate_log_analytics_base_url,
 };

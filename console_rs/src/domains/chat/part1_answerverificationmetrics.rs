@@ -895,6 +895,7 @@ pub(super) struct ParsedStreamRequest {
     pub(super) selected_node: String,
     pub(super) busy_mode: String,
     pub(super) attachments: Vec<String>,
+    pub(super) attachment_analysis_token: Option<String>,
     pub(super) mutation_blocked: bool,
     pub(super) include_visuals: bool,
     pub(super) focus_context: Option<fdai_domain_core::chat_focus_grounding::ChatFocusContext>,
@@ -1077,6 +1078,11 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/chat/self-knowledge/refresh",
             post(api_chat_self_knowledge_refresh),
+        )
+        .route(
+            "/api/v4/chat/analyze-attachment",
+            post(api_chat_analyze_attachment)
+                .layer(axum::extract::DefaultBodyLimit::max(MAX_CHAT_ATTACHMENT_BYTES)),
         )
         .route("/api/v4/chat/stream", post(api_chat_stream))
         .route("/api/v4/chat/messages", post(api_chat_messages))

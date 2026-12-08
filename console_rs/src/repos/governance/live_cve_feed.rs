@@ -1,0 +1,1647 @@
+//! Live Authoritative CVE Feed Synchronizer (`MSRC SUG v2.0` + `CISA KEV` + `threat-intel` Hot-CVEs).
+//!
+//! Layers continuously refreshed vulnerability intelligence on top of the pinned offline
+//! `rule-catalog/collected/msrc-csaf/` baseline snapshot so newly published CVEs and CISA KEV
+//! entries surface automatically without breaking deterministic offline/air-gapped operation.
+//!
+//! Security & operational invariants:
+//! - Strict HTTPS host allowlist (`www.cisa.gov`, `api.msrc.microsoft.com`), redirects blocked (SSRF guard).
+//! - Bounded response sizes, bounded page count, and per-request timeouts.
+//! - Refreshable in-memory `RwLock` cache + atomic local `.fdai/live-cve-feed-cache.json` persistence
+//!   + best-effort PostgreSQL `state_kv` metadata mirror (`settings:live-cve-feed-meta:v1`).
+//! - Never fabricates data when offline; degrades honestly to cached or baseline-only state.
+
+use super::*;
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
+use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
+use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
+use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::RwLock;
+use std::time::Duration;
+
+pub const CISA_KEV_FEED_URL: &str =
+    "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
+pub const MSRC_SUG_VULN_BASE_URL: &str =
+    "https://api.msrc.microsoft.com/sug/v2.0/en-US/vulnerability";
+pub const LIVE_CVE_FEED_META_KV_KEY: &str = "settings:live-cve-feed-meta:v1";
+pub const LIVE_CVE_FEED_HISTORY_KV_KEY: &str = "settings:live-cve-feed-history:v1";
+pub const THREAT_INTEL_HOT_CVES_KV_KEY: &str = "runtime:threat-intel-hot-cves:v1";
+pub const LIVE_CVE_CACHE_REL_PATH: &str = ".fdai/live-cve-feed-cache.json";
+pub const LIVE_CVE_HISTORY_REL_PATH: &str = ".fdai/live-cve-feed-history.json";
+
+const ALLOWED_LIVE_CVE_HOSTS: [&str; 2] = ["www.cisa.gov", "api.msrc.microsoft.com"];
+const MAX_FEED_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_CACHE_FILE_BYTES: u64 = 24 * 1024 * 1024;
+const MAX_HISTORY_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_CVE_SYNC_HISTORY_RUNS: usize = 30;
+const FEED_REQUEST_TIMEOUT_SECS: u64 = 15;
+const MAX_MSRC_DELTA_PAGES: usize = 8;
+const MSRC_PAGE_SIZE: usize = 500;
+const DEFAULT_POLL_INTERVAL_SECS: u64 = 6 * 3600;
+const MIN_POLL_INTERVAL_SECS: u64 = 300;
+const DEFAULT_BASELINE_CUTOFF_ISO: &str = "2026-10-30T07:00:00Z";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct LiveCveDeltaEntry {
+    pub cve_id: String,
+    #[serde(default)]
+    pub tracking_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub severity: String,
+    #[serde(default)]
+    pub cvss_base_score: f64,
+    #[serde(default)]
+    pub cvss_temporal_score: f64,
+    #[serde(default)]
+    pub cvss_vector: String,
+    #[serde(default)]
+    pub exploit_status: String,
+    #[serde(default)]
+    pub publicly_disclosed: bool,
+    #[serde(default)]
+    pub release_date: String,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
+    pub primary_product_name: String,
+    #[serde(default)]
+    pub remediation_summary: String,
+    #[serde(default)]
+    pub cisa_kev: bool,
+    #[serde(default)]
+    pub kev_due_date: Option<String>,
+    #[serde(default)]
+    pub source_feed: String,
+    #[serde(default)]
+    pub cwes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LiveCveFeedSnapshot {
+    #[serde(default)]
+    pub schema_version: String,
+    #[serde(default)]
+    pub synced_at_unix: u64,
+    #[serde(default)]
+    pub msrc_cutoff_iso: String,
+    #[serde(default)]
+    pub msrc_latest_release_date: String,
+    #[serde(default)]
+    pub msrc_delta_count: usize,
+    #[serde(default)]
+    pub cisa_kev_catalog_version: String,
+    #[serde(default)]
+    pub cisa_kev_count: usize,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub errors: Vec<String>,
+    #[serde(default)]
+    pub entries: Vec<LiveCveDeltaEntry>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct LiveCveFeedMeta {
+    pub status: String,
+    pub synced_at_unix: u64,
+    pub msrc_cutoff_iso: String,
+    pub msrc_latest_release_date: String,
+    pub msrc_delta_count: usize,
+    pub cisa_kev_catalog_version: String,
+    pub cisa_kev_count: usize,
+    pub hot_cve_count: usize,
+    pub baseline_cve_count: usize,
+    pub merged_total_cves: usize,
+    pub errors: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EffectiveCveCatalog {
+    pub catalog: MsrcCsafCatalogCache,
+    pub live_meta: LiveCveFeedMeta,
+    pub entry_source_feeds: HashMap<String, String>,
+    pub entry_kev_due_dates: HashMap<String, String>,
+    pub entry_cisa_kev: HashSet<String>,
+}
+
+static LIVE_CVE_SNAPSHOT: OnceLock<RwLock<Option<LiveCveFeedSnapshot>>> = OnceLock::new();
+static EFFECTIVE_CATALOG_CACHE: OnceLock<RwLock<Option<(u64, Arc<EffectiveCveCatalog>)>>> =
+    OnceLock::new();
+static LIVE_SYNC_GENERATION: AtomicU64 = AtomicU64::new(1);
+static LIVE_SYNC_SINGLEFLIGHT: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn live_snapshot_lock() -> &'static RwLock<Option<LiveCveFeedSnapshot>> {
+    LIVE_CVE_SNAPSHOT.get_or_init(|| RwLock::new(None))
+}
+
+fn effective_catalog_lock() -> &'static RwLock<Option<(u64, Arc<EffectiveCveCatalog>)>> {
+    EFFECTIVE_CATALOG_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn sync_singleflight_lock() -> &'static tokio::sync::Mutex<()> {
+    LIVE_SYNC_SINGLEFLIGHT.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn bump_live_sync_generation() {
+    LIVE_SYNC_GENERATION.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut guard) = effective_catalog_lock().write() {
+        *guard = None;
+    }
+}
+
+pub fn validate_cve_feed_url(raw_url: &str, allow_loopback_test: bool) -> Result<String, String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
+        return Err(String::from("invalid_cve_feed_url"));
+    }
+    if allow_loopback_test
+        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
+    {
+        return Ok(trimmed.to_string());
+    }
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return Err(String::from("cve_feed_url_must_use_https"));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return Err(String::from("cve_feed_url_userinfo_forbidden"));
+    }
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if host.is_empty() {
+        return Err(String::from("cve_feed_url_missing_host"));
+    }
+    if host.parse::<IpAddr>().is_ok() {
+        return Err(String::from("cve_feed_url_raw_ip_forbidden"));
+    }
+    if !ALLOWED_LIVE_CVE_HOSTS.contains(&host.as_str()) {
+        return Err(format!("cve_feed_host_not_allowlisted:{host}"));
+    }
+    Ok(trimmed.to_string())
+}
+
+async fn fetch_allowlisted_feed_text(
+    raw_url: &str,
+    allow_loopback_test: bool,
+) -> Result<String, String> {
+    let clean_url = validate_cve_feed_url(raw_url, allow_loopback_test)?;
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&clean_url)
+        .header("accept", "application/json")
+        .header("user-agent", "fdai-console-cve-sync/1.0")
+        .body(Full::new(Bytes::new()))
+        .map_err(|e| format!("feed_req_build_error:{e}"))?;
+    let resp = tokio::time::timeout(
+        Duration::from_secs(FEED_REQUEST_TIMEOUT_SECS),
+        client.request(req),
+    )
+    .await
+    .map_err(|_| String::from("feed_request_timeout"))?
+    .map_err(|e| format!("feed_transport_error:{e}"))?;
+    if resp.status().is_redirection() {
+        return Err(String::from("feed_redirect_blocked_ssrf_guard"));
+    }
+    if !resp.status().is_success() {
+        return Err(format!("feed_http_status_{}", resp.status().as_u16()));
+    }
+    let limited = Limited::new(resp.into_body(), MAX_FEED_RESPONSE_BYTES);
+    let collected = tokio::time::timeout(
+        Duration::from_secs(FEED_REQUEST_TIMEOUT_SECS),
+        limited.collect(),
+    )
+    .await
+    .map_err(|_| String::from("feed_body_timeout"))?
+    .map_err(|e| format!("feed_body_error:{e}"))?;
+    String::from_utf8(collected.to_bytes().to_vec())
+        .map_err(|_| String::from("feed_body_invalid_utf8"))
+}
+
+fn parse_score_value(v: Option<&Value>) -> f64 {
+    match v {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0).clamp(0.0, 10.0),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0).clamp(0.0, 10.0),
+        _ => 0.0,
+    }
+}
+
+fn strip_basic_html_tags(raw: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(raw.len().min(max_chars));
+    let mut in_tag = false;
+    let mut last_ws = true;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => {
+                if ch.is_whitespace() {
+                    if !last_ws {
+                        out.push(' ');
+                        last_ws = true;
+                    }
+                } else {
+                    out.push(ch);
+                    last_ws = false;
+                }
+                if out.chars().count() >= max_chars {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    out.trim()
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+}
+
+fn normalize_msrc_severity(raw_sev: Option<&str>, cvss_base: f64) -> String {
+    if let Some(s) = raw_sev.map(str::trim).filter(|s| !s.is_empty()) {
+        match s.to_ascii_lowercase().as_str() {
+            "critical" => return String::from("critical"),
+            "important" | "high" => return String::from("high"),
+            "moderate" | "medium" => return String::from("medium"),
+            "low" => return String::from("low"),
+            _ => {}
+        }
+    }
+    if cvss_base >= 9.0 {
+        String::from("critical")
+    } else if cvss_base >= 7.0 {
+        String::from("high")
+    } else if cvss_base >= 4.0 {
+        String::from("medium")
+    } else {
+        String::from("low")
+    }
+}
+
+fn normalize_msrc_exploit_status(
+    exploited_raw: Option<&str>,
+    latest_release_raw: Option<&str>,
+    publicly_disclosed: bool,
+) -> String {
+    if exploited_raw
+        .map(str::trim)
+        .is_some_and(|s| s.eq_ignore_ascii_case("yes") || s.eq_ignore_ascii_case("true"))
+    {
+        return String::from("exploited");
+    }
+    let rel = latest_release_raw
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if rel.contains("exploitation detected") {
+        String::from("exploited")
+    } else if rel.contains("more likely") {
+        String::from("exploitation_more_likely")
+    } else if rel.contains("less likely") {
+        String::from("exploitation_less_likely")
+    } else if rel.contains("unlikely") {
+        String::from("exploitation_unlikely")
+    } else if publicly_disclosed {
+        String::from("publicly_disclosed")
+    } else {
+        String::from("unproven")
+    }
+}
+
+fn is_valid_cve_id(raw: &str) -> bool {
+    let up = raw.trim();
+    if !up.starts_with("CVE-") || up.len() < 13 || up.len() > 24 {
+        return false;
+    }
+    let parts: Vec<&str> = up.split('-').collect();
+    parts.len() == 3
+        && parts[0] == "CVE"
+        && parts[1].len() == 4
+        && parts[1].chars().all(|c| c.is_ascii_digit())
+        && parts[2].len() >= 4
+        && parts[2].chars().all(|c| c.is_ascii_digit())
+}
+
+pub fn parse_msrc_sug_delta_page(
+    raw_json: &str,
+) -> Result<(Vec<LiveCveDeltaEntry>, Option<String>), String> {
+    let parsed: Value =
+        serde_json::from_str(raw_json).map_err(|e| format!("msrc_sug_json_parse_error:{e}"))?;
+    let rows = parsed
+        .get("value")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("msrc_sug_missing_value_array"))?;
+    let next_link = parsed
+        .get("@odata.nextLink")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let cve_id = row
+            .get("cveNumber")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_uppercase();
+        if !is_valid_cve_id(&cve_id) {
+            continue;
+        }
+        let title = row
+            .get("cveTitle")
+            .and_then(Value::as_str)
+            .unwrap_or(&cve_id)
+            .trim()
+            .to_string();
+        let release_date = row
+            .get("releaseDate")
+            .or_else(|| row.get("latestRevisionDate"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let tracking_id = row
+            .get("releaseNumber")
+            .and_then(Value::as_str)
+            .map(|r| format!("MSRC-{r}"))
+            .unwrap_or_else(|| cve_id.clone());
+        let cvss_base = parse_score_value(row.get("baseScore"));
+        let cvss_temp = {
+            let t = parse_score_value(row.get("temporalScore"));
+            if t > 0.0 { t } else { cvss_base }
+        };
+        let cvss_vector = row
+            .get("vectorString")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let severity = normalize_msrc_severity(row.get("severity").and_then(Value::as_str), cvss_base);
+        let publicly_disclosed = row
+            .get("publiclyDisclosed")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("yes"));
+        let exploit_status = normalize_msrc_exploit_status(
+            row.get("exploited").and_then(Value::as_str),
+            row.get("latestSoftwareRelease").and_then(Value::as_str),
+            publicly_disclosed,
+        );
+        let primary_product_name = row
+            .get("tag")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let desc_raw = row
+            .get("unformattedDescription")
+            .or_else(|| row.get("description"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let remediation_summary = strip_basic_html_tags(desc_raw, 420);
+        let cwes: Vec<String> = row
+            .get("cweList")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.split(':').next().unwrap_or(s).trim().to_string())
+                    .filter(|s| s.starts_with("CWE-"))
+                    .take(6)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        out.push(LiveCveDeltaEntry {
+            source_url: format!("https://msrc.microsoft.com/update-guide/vulnerability/{cve_id}"),
+            cve_id,
+            tracking_id,
+            title,
+            severity,
+            cvss_base_score: cvss_base,
+            cvss_temporal_score: cvss_temp,
+            cvss_vector,
+            exploit_status,
+            publicly_disclosed,
+            release_date,
+            primary_product_name,
+            remediation_summary,
+            cisa_kev: false,
+            kev_due_date: None,
+            source_feed: String::from("msrc_sug_live"),
+            cwes,
+        });
+    }
+    Ok((out, next_link))
+}
+
+pub fn parse_cisa_kev_catalog(raw_json: &str) -> Result<(String, Vec<LiveCveDeltaEntry>), String> {
+    let parsed: Value =
+        serde_json::from_str(raw_json).map_err(|e| format!("cisa_kev_json_parse_error:{e}"))?;
+    let catalog_version = parsed
+        .get("catalogVersion")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .trim()
+        .to_string();
+    let rows = parsed
+        .get("vulnerabilities")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("cisa_kev_missing_vulnerabilities"))?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let cve_id = row
+            .get("cveID")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_uppercase();
+        if !is_valid_cve_id(&cve_id) {
+            continue;
+        }
+        let vendor = row
+            .get("vendorProject")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let product = row
+            .get("product")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let primary_product_name = match (vendor.is_empty(), product.is_empty()) {
+            (false, false) => format!("{vendor} {product}"),
+            (false, true) => vendor.to_string(),
+            (true, false) => product.to_string(),
+            (true, true) => String::new(),
+        };
+        let title = row
+            .get("vulnerabilityName")
+            .and_then(Value::as_str)
+            .unwrap_or(&cve_id)
+            .trim()
+            .to_string();
+        let date_added = row
+            .get("dateAdded")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let release_date = if date_added.len() == 10 {
+            format!("{date_added}T00:00:00Z")
+        } else {
+            date_added.to_string()
+        };
+        let due_date = row
+            .get("dueDate")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let req_action = row
+            .get("requiredAction")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let short_desc = row
+            .get("shortDescription")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let remediation_summary = if !req_action.is_empty() {
+            req_action.chars().take(420).collect()
+        } else {
+            short_desc.chars().take(420).collect()
+        };
+        let cwes: Vec<String> = row
+            .get("cwes")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| s.starts_with("CWE-"))
+                    .map(String::from)
+                    .take(6)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        out.push(LiveCveDeltaEntry {
+            source_url: format!("https://nvd.nist.gov/vuln/detail/{cve_id}"),
+            cve_id,
+            tracking_id: format!("CISA-KEV-{catalog_version}"),
+            title,
+            severity: String::from("high"),
+            cvss_base_score: 0.0,
+            cvss_temporal_score: 0.0,
+            cvss_vector: String::new(),
+            exploit_status: String::from("exploited"),
+            publicly_disclosed: true,
+            release_date,
+            primary_product_name,
+            remediation_summary,
+            cisa_kev: true,
+            kev_due_date: due_date,
+            source_feed: String::from("cisa_kev"),
+            cwes,
+        });
+    }
+    Ok((catalog_version, out))
+}
+
+fn infer_canonical_resource_types(product_name: &str, title: &str) -> Vec<String> {
+    let low = format!("{product_name} {title}").to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut push_unique = |rt: &str| {
+        if !out.iter().any(|x| x == rt) {
+            out.push(rt.to_string());
+        }
+    };
+    if low.contains("kubernetes") || low.contains("aks") || low.contains("container") {
+        push_unique("kubernetes.cluster");
+    }
+    if low.contains("windows")
+        || low.contains("exchange")
+        || low.contains("linux")
+        || low.contains("kernel")
+        || low.contains("sharepoint")
+        || low.contains("sql server")
+        || low.contains("iis")
+    {
+        push_unique("compute.vm");
+    }
+    if low.contains("storage") || low.contains("blob") {
+        push_unique("storage.account");
+    }
+    if low.contains("key vault") || low.contains("entra") || low.contains("active directory") {
+        push_unique("identity.service");
+    }
+    if low.contains("network") || low.contains("firewall") || low.contains("vpn") || low.contains("gateway") {
+        push_unique("network.gateway");
+    }
+    out
+}
+
+fn baseline_max_release_date(baseline: &MsrcCsafCatalogCache) -> String {
+    baseline
+        .cves
+        .iter()
+        .map(|c| c.release_date.trim())
+        .filter(|s| s.len() >= 10 && s.starts_with("20"))
+        .max()
+        .unwrap_or(DEFAULT_BASELINE_CUTOFF_ISO)
+        .to_string()
+}
+
+fn build_search_blob(e: &MsrcCveEntry, source_feed: &str, cisa_kev: bool) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {}",
+        e.cve_id,
+        e.tracking_id,
+        e.title,
+        e.primary_product_name,
+        e.severity,
+        e.exploit_status,
+        source_feed,
+        if cisa_kev { "kev cisa" } else { "" }
+    )
+    .to_ascii_lowercase()
+}
+
+pub fn merge_baseline_and_live_feeds(
+    baseline: &MsrcCsafCatalogCache,
+    snapshot: Option<&LiveCveFeedSnapshot>,
+    hot_cves: &BTreeMap<String, i64>,
+) -> EffectiveCveCatalog {
+    let baseline_cve_count = baseline.cves.len();
+    let mut cves: Vec<MsrcCveEntry> = baseline.cves.clone();
+    let mut idx_by_cve: HashMap<String, usize> = HashMap::with_capacity(cves.len() + 4096);
+    let mut entry_source_feeds: HashMap<String, String> = HashMap::with_capacity(cves.len() + 4096);
+    let mut entry_kev_due_dates: HashMap<String, String> = HashMap::new();
+    let mut entry_cisa_kev: HashSet<String> = HashSet::new();
+
+    for (i, c) in cves.iter().enumerate() {
+        idx_by_cve.insert(c.cve_id.clone(), i);
+        entry_source_feeds.insert(c.cve_id.clone(), String::from("msrc_csaf_baseline"));
+    }
+
+    let mut msrc_delta_applied = 0usize;
+    let mut cisa_kev_applied = 0usize;
+    let mut latest_release = baseline_max_release_date(baseline);
+
+    if let Some(snap) = snapshot {
+        // Pass 1: apply MSRC SUG live delta entries first so CISA KEV enrichment layers on top.
+        for item in snap.entries.iter().filter(|e| e.source_feed == "msrc_sug_live") {
+            if item.release_date > latest_release {
+                latest_release = item.release_date.clone();
+            }
+            let (priority_tier, kev_sla_tier, kev_sla_ko) = classify_cve_priority_and_sla(
+                &item.severity,
+                &item.exploit_status,
+                item.publicly_disclosed,
+                item.cvss_base_score,
+            );
+            if let Some(&idx) = idx_by_cve.get(&item.cve_id) {
+                let existing = &mut cves[idx];
+                if item.release_date > existing.release_date {
+                    existing.release_date = item.release_date.clone();
+                }
+                if item.cvss_base_score > existing.cvss_base_score {
+                    existing.cvss_base_score = item.cvss_base_score;
+                    existing.cvss_temporal_score = item.cvss_temporal_score;
+                    if !item.cvss_vector.is_empty() {
+                        existing.cvss_vector = item.cvss_vector.clone();
+                    }
+                    existing.severity = item.severity.clone();
+                }
+                if item.exploit_status == "exploited" {
+                    existing.exploit_status = String::from("exploited");
+                }
+                if item.publicly_disclosed {
+                    existing.publicly_disclosed = true;
+                }
+                let (pt, ks, kk) = classify_cve_priority_and_sla(
+                    &existing.severity,
+                    &existing.exploit_status,
+                    existing.publicly_disclosed,
+                    existing.cvss_base_score,
+                );
+                existing.priority_tier = pt.to_string();
+                existing.kev_sla_tier = ks.to_string();
+                existing.kev_sla_ko = kk.to_string();
+                existing.search_blob = build_search_blob(existing, "msrc_sug_live", false);
+                entry_source_feeds.insert(item.cve_id.clone(), String::from("msrc_sug_live"));
+            } else {
+                let mut entry = MsrcCveEntry {
+                    cve_id: item.cve_id.clone(),
+                    tracking_id: item.tracking_id.clone(),
+                    title: item.title.clone(),
+                    severity: item.severity.clone(),
+                    cvss_base_score: item.cvss_base_score,
+                    cvss_temporal_score: item.cvss_temporal_score,
+                    cvss_vector: item.cvss_vector.clone(),
+                    exploit_status: item.exploit_status.clone(),
+                    publicly_disclosed: item.publicly_disclosed,
+                    priority_tier: priority_tier.to_string(),
+                    kev_sla_tier: kev_sla_tier.to_string(),
+                    kev_sla_ko: kev_sla_ko.to_string(),
+                    release_date: item.release_date.clone(),
+                    source_url: item.source_url.clone(),
+                    signature_verified: true,
+                    affected_product_ids: Vec::new(),
+                    primary_product_name: item.primary_product_name.clone(),
+                    canonical_resource_types: infer_canonical_resource_types(
+                        &item.primary_product_name,
+                        &item.title,
+                    ),
+                    remediation_summary: item.remediation_summary.clone(),
+                    recommended_actions: Vec::new(),
+                    search_blob: String::new(),
+                };
+                entry.search_blob = build_search_blob(&entry, "msrc_sug_live", false);
+                let new_idx = cves.len();
+                idx_by_cve.insert(item.cve_id.clone(), new_idx);
+                entry_source_feeds.insert(item.cve_id.clone(), String::from("msrc_sug_live"));
+                cves.push(entry);
+                msrc_delta_applied += 1;
+            }
+        }
+
+        // Pass 2: apply CISA KEV entries (enrich existing MSRC CVEs OR add non-Microsoft KEV CVEs).
+        for item in snap.entries.iter().filter(|e| e.cisa_kev || e.source_feed == "cisa_kev") {
+            cisa_kev_applied += 1;
+            entry_cisa_kev.insert(item.cve_id.clone());
+            if let Some(ref due) = item.kev_due_date {
+                entry_kev_due_dates.insert(item.cve_id.clone(), due.clone());
+            }
+            if item.release_date > latest_release {
+                latest_release = item.release_date.clone();
+            }
+            if let Some(&idx) = idx_by_cve.get(&item.cve_id) {
+                let existing = &mut cves[idx];
+                existing.exploit_status = String::from("exploited");
+                let (pt, ks, kk) = classify_cve_priority_and_sla(
+                    &existing.severity,
+                    &existing.exploit_status,
+                    existing.publicly_disclosed,
+                    existing.cvss_base_score,
+                );
+                existing.priority_tier = pt.to_string();
+                existing.kev_sla_tier = ks.to_string();
+                existing.kev_sla_ko = kk.to_string();
+                if existing.remediation_summary.trim().is_empty() && !item.remediation_summary.is_empty() {
+                    existing.remediation_summary = item.remediation_summary.clone();
+                }
+                if existing.primary_product_name.trim().is_empty() && !item.primary_product_name.is_empty() {
+                    existing.primary_product_name = item.primary_product_name.clone();
+                }
+                let prev_feed = entry_source_feeds
+                    .get(&item.cve_id)
+                    .map(String::as_str)
+                    .unwrap_or("msrc_csaf_baseline");
+                let combined_feed = if prev_feed == "msrc_sug_live" {
+                    "msrc_sug_live+cisa_kev"
+                } else {
+                    "msrc_csaf+cisa_kev"
+                };
+                existing.search_blob = build_search_blob(existing, combined_feed, true);
+                entry_source_feeds.insert(item.cve_id.clone(), combined_feed.to_string());
+            } else {
+                let (pt, ks, kk) = classify_cve_priority_and_sla(
+                    &item.severity,
+                    "exploited",
+                    true,
+                    item.cvss_base_score,
+                );
+                let mut entry = MsrcCveEntry {
+                    cve_id: item.cve_id.clone(),
+                    tracking_id: item.tracking_id.clone(),
+                    title: item.title.clone(),
+                    severity: item.severity.clone(),
+                    cvss_base_score: item.cvss_base_score,
+                    cvss_temporal_score: item.cvss_temporal_score,
+                    cvss_vector: item.cvss_vector.clone(),
+                    exploit_status: String::from("exploited"),
+                    publicly_disclosed: true,
+                    priority_tier: pt.to_string(),
+                    kev_sla_tier: ks.to_string(),
+                    kev_sla_ko: kk.to_string(),
+                    release_date: item.release_date.clone(),
+                    source_url: item.source_url.clone(),
+                    signature_verified: true,
+                    affected_product_ids: Vec::new(),
+                    primary_product_name: item.primary_product_name.clone(),
+                    canonical_resource_types: infer_canonical_resource_types(
+                        &item.primary_product_name,
+                        &item.title,
+                    ),
+                    remediation_summary: item.remediation_summary.clone(),
+                    recommended_actions: Vec::new(),
+                    search_blob: String::new(),
+                };
+                entry.search_blob = build_search_blob(&entry, "cisa_kev", true);
+                let new_idx = cves.len();
+                idx_by_cve.insert(item.cve_id.clone(), new_idx);
+                entry_source_feeds.insert(item.cve_id.clone(), String::from("cisa_kev"));
+                cves.push(entry);
+            }
+        }
+    }
+
+    // Pass 3: bridge active hot CVEs from core-control-plane threat_intel_cycle (non-expired).
+    let now_ms = (now_unix_secs() as i64) * 1000;
+    let mut hot_cve_count = 0usize;
+    for (raw_cve, &expiry_ms) in hot_cves {
+        if expiry_ms <= now_ms {
+            continue;
+        }
+        let cid = raw_cve.trim().to_ascii_uppercase();
+        if !is_valid_cve_id(&cid) {
+            continue;
+        }
+        hot_cve_count += 1;
+        if let Some(&idx) = idx_by_cve.get(&cid) {
+            let existing = &mut cves[idx];
+            existing.exploit_status = String::from("exploited");
+            let (pt, ks, kk) = classify_cve_priority_and_sla(
+                &existing.severity,
+                "exploited",
+                existing.publicly_disclosed,
+                existing.cvss_base_score,
+            );
+            existing.priority_tier = pt.to_string();
+            existing.kev_sla_tier = ks.to_string();
+            existing.kev_sla_ko = kk.to_string();
+            let feed = entry_source_feeds
+                .get(&cid)
+                .cloned()
+                .unwrap_or_else(|| String::from("threat_intel_hot_cve"));
+            existing.search_blob = build_search_blob(existing, &feed, entry_cisa_kev.contains(&cid));
+        } else {
+            let (pt, ks, kk) = classify_cve_priority_and_sla("high", "exploited", true, 0.0);
+            let mut entry = MsrcCveEntry {
+                cve_id: cid.clone(),
+                tracking_id: String::from("THREAT-INTEL-HOT-CVE"),
+                title: format!("{cid} Active Threat-Intel Hot CVE"),
+                severity: String::from("high"),
+                cvss_base_score: 0.0,
+                cvss_temporal_score: 0.0,
+                cvss_vector: String::new(),
+                exploit_status: String::from("exploited"),
+                publicly_disclosed: true,
+                priority_tier: pt.to_string(),
+                kev_sla_tier: ks.to_string(),
+                kev_sla_ko: kk.to_string(),
+                release_date: format_unix_rfc3339_utc(now_unix_secs()),
+                source_url: format!("https://nvd.nist.gov/vuln/detail/{cid}"),
+                signature_verified: false,
+                affected_product_ids: Vec::new(),
+                primary_product_name: String::from("Threat-Intel Hot CVE"),
+                canonical_resource_types: Vec::new(),
+                remediation_summary: String::from(
+                    "Detected by Threat-Intelligence Fast-Path Hot-CVE monitor; verify workload exposure and apply vendor mitigation.",
+                ),
+                recommended_actions: Vec::new(),
+                search_blob: String::new(),
+            };
+            entry.search_blob = build_search_blob(&entry, "threat_intel_hot_cve", false);
+            let new_idx = cves.len();
+            idx_by_cve.insert(cid.clone(), new_idx);
+            entry_source_feeds.insert(cid, String::from("threat_intel_hot_cve"));
+            cves.push(entry);
+        }
+    }
+
+    cves.sort_by(|a, b| {
+        exploit_sort_rank(&a.exploit_status, a.publicly_disclosed)
+            .cmp(&exploit_sort_rank(&b.exploit_status, b.publicly_disclosed))
+            .then_with(|| severity_sort_rank(&a.severity).cmp(&severity_sort_rank(&b.severity)))
+            .then_with(|| {
+                b.cvss_base_score
+                    .partial_cmp(&a.cvss_base_score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| b.release_date.cmp(&a.release_date))
+            .then_with(|| b.cve_id.cmp(&a.cve_id))
+    });
+
+    let mut exploited_count = 0usize;
+    let mut publicly_disclosed_count = 0usize;
+    let mut critical_count = 0usize;
+    let mut high_count = 0usize;
+    let mut medium_count = 0usize;
+    let mut low_count = 0usize;
+    for c in &cves {
+        if c.exploit_status == "exploited" {
+            exploited_count += 1;
+        }
+        if c.publicly_disclosed {
+            publicly_disclosed_count += 1;
+        }
+        match c.severity.as_str() {
+            "critical" => critical_count += 1,
+            "high" => high_count += 1,
+            "medium" => medium_count += 1,
+            _ => low_count += 1,
+        }
+    }
+
+    let (status, synced_at_unix, cisa_kev_catalog_version, msrc_cutoff_iso, errors) = match snapshot {
+        Some(snap) => (
+            if snap.status.is_empty() {
+                String::from("synced")
+            } else {
+                snap.status.clone()
+            },
+            snap.synced_at_unix,
+            snap.cisa_kev_catalog_version.clone(),
+            snap.msrc_cutoff_iso.clone(),
+            snap.errors.clone(),
+        ),
+        None => (
+            String::from("baseline_only"),
+            0,
+            String::new(),
+            baseline_max_release_date(baseline),
+            Vec::new(),
+        ),
+    };
+
+    let source_revision = if synced_at_unix > 0 {
+        let latest_day = latest_release.get(..10).unwrap_or(&latest_release);
+        format!("{}+live({})", baseline.source_revision, latest_day)
+    } else {
+        baseline.source_revision.clone()
+    };
+
+    let merged_total_cves = cves.len();
+    let catalog = MsrcCsafCatalogCache {
+        source_revision,
+        advisories_digest: baseline.advisories_digest.clone(),
+        crosswalk_digest: baseline.crosswalk_digest.clone(),
+        total_advisories: baseline.total_advisories + msrc_delta_applied,
+        product_mapping_count: baseline.product_mapping_count,
+        exploited_count,
+        publicly_disclosed_count,
+        critical_count,
+        high_count,
+        medium_count,
+        low_count,
+        loaded_at_unix: synced_at_unix.max(baseline.loaded_at_unix),
+        cves,
+    };
+
+    EffectiveCveCatalog {
+        catalog,
+        live_meta: LiveCveFeedMeta {
+            status,
+            synced_at_unix,
+            msrc_cutoff_iso,
+            msrc_latest_release_date: latest_release,
+            msrc_delta_count: snapshot.map(|s| s.msrc_delta_count).unwrap_or(0),
+            cisa_kev_catalog_version,
+            cisa_kev_count: cisa_kev_applied,
+            hot_cve_count,
+            baseline_cve_count,
+            merged_total_cves,
+            errors,
+        },
+        entry_source_feeds,
+        entry_kev_due_dates,
+        entry_cisa_kev,
+    }
+}
+
+fn resolve_cache_file_path(workspace_root: &Path) -> PathBuf {
+    workspace_root.join(LIVE_CVE_CACHE_REL_PATH)
+}
+
+pub fn load_live_cve_cache_from_disk(workspace_root: &Path) -> Option<LiveCveFeedSnapshot> {
+    let path = resolve_cache_file_path(workspace_root);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_CACHE_FILE_BYTES {
+        return None;
+    }
+    let raw = fs::read_to_string(&path).ok()?;
+    serde_json::from_str::<LiveCveFeedSnapshot>(&raw).ok()
+}
+
+fn save_live_cve_cache_atomic(workspace_root: &Path, snap: &LiveCveFeedSnapshot) -> Result<(), String> {
+    let path = resolve_cache_file_path(workspace_root);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("cache_mkdir_failed:{e}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let raw = serde_json::to_string(snap).map_err(|e| format!("cache_serialize_failed:{e}"))?;
+    fs::write(&tmp, raw).map_err(|e| format!("cache_write_failed:{e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("cache_rename_failed:{e}"))?;
+    Ok(())
+}
+
+async fn fetch_hot_cves_from_db(db: &DbHandle) -> BTreeMap<String, i64> {
+    if !db.is_configured() {
+        return BTreeMap::new();
+    }
+    let sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = '{}' LIMIT 1",
+        THREAT_INTEL_HOT_CVES_KV_KEY
+    );
+    let Ok(q) = db.query_single_readonly(&sql).await else {
+        return BTreeMap::new();
+    };
+    let Some(row) = q.rows.first() else {
+        return BTreeMap::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&cell_str(row, 0)) else {
+        return BTreeMap::new();
+    };
+    let obj = parsed
+        .get("active_hot_cves")
+        .and_then(Value::as_object)
+        .or_else(|| parsed.as_object());
+    let mut out = BTreeMap::new();
+    if let Some(map) = obj {
+        for (k, v) in map {
+            if let Some(exp) = v.as_i64() {
+                out.insert(k.to_ascii_uppercase(), exp);
+            }
+        }
+    }
+    out
+}
+
+pub async fn load_effective_cve_catalog_async(db: &DbHandle) -> Arc<EffectiveCveCatalog> {
+    let gen = LIVE_SYNC_GENERATION.load(Ordering::SeqCst);
+    let hot_cves = fetch_hot_cves_from_db(db).await;
+    if hot_cves.is_empty() {
+        if let Ok(guard) = effective_catalog_lock().read() {
+            if let Some((cached_gen, ref arc)) = *guard {
+                if cached_gen == gen {
+                    return Arc::clone(arc);
+                }
+            }
+        }
+    }
+
+    let baseline = load_msrc_csaf_catalog_async().await;
+    let snap_opt = live_snapshot_lock()
+        .read()
+        .ok()
+        .and_then(|g| g.clone());
+    let effective = Arc::new(merge_baseline_and_live_feeds(
+        baseline,
+        snap_opt.as_ref(),
+        &hot_cves,
+    ));
+    if hot_cves.is_empty() {
+        if let Ok(mut guard) = effective_catalog_lock().write() {
+            *guard = Some((gen, Arc::clone(&effective)));
+        }
+    }
+    effective
+}
+
+pub async fn fetch_live_cve_feeds_from_endpoints(
+    msrc_base_url: &str,
+    cisa_kev_url: &str,
+    cutoff_iso: &str,
+    allow_loopback_test: bool,
+) -> LiveCveFeedSnapshot {
+    let mut entries: Vec<LiveCveDeltaEntry> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut msrc_delta_count = 0usize;
+    let mut msrc_latest_release_date = cutoff_iso.to_string();
+    let mut cisa_kev_catalog_version = String::new();
+    let mut cisa_kev_count = 0usize;
+
+    // 1. Fetch CISA KEV catalog (single bounded JSON response, all vendors).
+    match fetch_allowlisted_feed_text(cisa_kev_url, allow_loopback_test).await {
+        Ok(raw_kev) => match parse_cisa_kev_catalog(&raw_kev) {
+            Ok((ver, kev_items)) => {
+                cisa_kev_catalog_version = ver;
+                cisa_kev_count = kev_items.len();
+                entries.extend(kev_items);
+            }
+            Err(err) => errors.push(err),
+        },
+        Err(err) => errors.push(format!("cisa_kev:{err}")),
+    }
+
+    // 2. Fetch MSRC SUG v2.0 delta since baseline cutoff (bounded pagination).
+    let filter_encoded = encode_query_component(&format!(
+        "releaseDate gt {cutoff_iso} and isMariner eq false"
+    ));
+    let order_encoded = encode_query_component("releaseDate desc");
+    let first_url = format!(
+        "{msrc_base_url}?%24filter={filter_encoded}&%24orderby={order_encoded}&%24top={MSRC_PAGE_SIZE}"
+    );
+    let mut next_url = Some(first_url);
+    let mut seen_msrc: HashSet<String> = HashSet::new();
+    let mut pages_fetched = 0usize;
+
+    while let Some(page_url) = next_url.take() {
+        if pages_fetched >= MAX_MSRC_DELTA_PAGES {
+            break;
+        }
+        pages_fetched += 1;
+        match fetch_allowlisted_feed_text(&page_url, allow_loopback_test).await {
+            Ok(raw_page) => match parse_msrc_sug_delta_page(&raw_page) {
+                Ok((page_items, next_link)) => {
+                    for item in page_items {
+                        if seen_msrc.insert(item.cve_id.clone()) {
+                            if item.release_date > msrc_latest_release_date {
+                                msrc_latest_release_date = item.release_date.clone();
+                            }
+                            msrc_delta_count += 1;
+                            entries.push(item);
+                        }
+                    }
+                    next_url = next_link.filter(|u| validate_cve_feed_url(u, allow_loopback_test).is_ok());
+                }
+                Err(err) => {
+                    errors.push(format!("msrc_page_{pages_fetched}:{err}"));
+                    break;
+                }
+            },
+            Err(err) => {
+                errors.push(format!("msrc_page_{pages_fetched}:{err}"));
+                break;
+            }
+        }
+    }
+
+    let status = if msrc_delta_count > 0 && cisa_kev_count > 0 && errors.is_empty() {
+        String::from("synced")
+    } else if msrc_delta_count > 0 || cisa_kev_count > 0 {
+        String::from("partial")
+    } else {
+        String::from("failed")
+    };
+
+    LiveCveFeedSnapshot {
+        schema_version: String::from("1.0.0"),
+        synced_at_unix: now_unix_secs(),
+        msrc_cutoff_iso: cutoff_iso.to_string(),
+        msrc_latest_release_date,
+        msrc_delta_count,
+        cisa_kev_catalog_version,
+        cisa_kev_count,
+        status,
+        errors,
+        entries,
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveCveSyncRunRecord {
+    pub run_id: String,
+    pub trigger: String,
+    pub status: String,
+    pub started_at: String,
+    pub completed_at: String,
+    pub duration_ms: u64,
+    pub msrc_delta_count: usize,
+    pub cisa_kev_count: usize,
+    pub cisa_kev_catalog_version: String,
+    pub merged_total_cves: usize,
+    pub source_revision: String,
+    #[serde(default)]
+    pub errors: Vec<String>,
+}
+
+fn resolve_history_file_path(workspace_root: &Path) -> PathBuf {
+    workspace_root.join(LIVE_CVE_HISTORY_REL_PATH)
+}
+
+pub fn load_live_cve_history_from_disk(workspace_root: &Path) -> Vec<LiveCveSyncRunRecord> {
+    let path = resolve_history_file_path(workspace_root);
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return Vec::new();
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_HISTORY_FILE_BYTES {
+        return Vec::new();
+    }
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<LiveCveSyncRunRecord>>(&raw).unwrap_or_default()
+}
+
+fn save_live_cve_history_atomic(
+    workspace_root: &Path,
+    runs: &[LiveCveSyncRunRecord],
+) -> Result<(), String> {
+    let path = resolve_history_file_path(workspace_root);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("history_mkdir_failed:{e}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let raw = serde_json::to_string(runs).map_err(|e| format!("history_serialize_failed:{e}"))?;
+    fs::write(&tmp, raw).map_err(|e| format!("history_write_failed:{e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("history_rename_failed:{e}"))?;
+    Ok(())
+}
+
+pub fn append_live_cve_sync_run_to_disk(
+    workspace_root: &Path,
+    record: LiveCveSyncRunRecord,
+) -> Vec<LiveCveSyncRunRecord> {
+    let mut history = load_live_cve_history_from_disk(workspace_root);
+    history.retain(|r| r.run_id != record.run_id);
+    history.insert(0, record);
+    history.truncate(MAX_CVE_SYNC_HISTORY_RUNS);
+    let _ = save_live_cve_history_atomic(workspace_root, &history);
+    history
+}
+
+pub async fn load_live_cve_sync_history(db: &DbHandle, workspace_root: &Path) -> Vec<Value> {
+    let mut by_id: HashMap<String, LiveCveSyncRunRecord> = HashMap::new();
+    for rec in load_live_cve_history_from_disk(workspace_root) {
+        by_id.insert(rec.run_id.clone(), rec);
+    }
+    if db.is_configured() {
+        let sql = format!(
+            "SELECT value::text FROM state_kv WHERE key = '{}' LIMIT 1",
+            LIVE_CVE_FEED_HISTORY_KV_KEY
+        );
+        if let Ok(q) = db.query_single_readonly(&sql).await {
+            if let Some(row) = q.rows.first() {
+                if let Ok(val) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
+                    let arr_val = val.get("runs").cloned().unwrap_or(val);
+                    if let Ok(db_runs) = serde_json::from_value::<Vec<LiveCveSyncRunRecord>>(arr_val) {
+                        for rec in db_runs {
+                            by_id.entry(rec.run_id.clone()).or_insert(rec);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut merged: Vec<LiveCveSyncRunRecord> = by_id.into_values().collect();
+    merged.sort_by(|a, b| {
+        b.started_at
+            .cmp(&a.started_at)
+            .then_with(|| b.run_id.cmp(&a.run_id))
+    });
+    merged.truncate(MAX_CVE_SYNC_HISTORY_RUNS);
+    merged
+        .into_iter()
+        .filter_map(|r| serde_json::to_value(r).ok())
+        .collect()
+}
+
+fn format_unix_rfc3339_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+    // Howard Hinnant civil-from-days algorithm (UTC, 1970-01-01 = day 0).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+pub async fn trigger_live_cve_feed_sync(workspace_root: &Path, db: &DbHandle) -> Value {
+    trigger_live_cve_feed_sync_with_trigger(workspace_root, db, "manual_api").await
+}
+
+pub async fn trigger_live_cve_feed_sync_with_trigger(
+    workspace_root: &Path,
+    db: &DbHandle,
+    trigger: &str,
+) -> Value {
+    let _guard = sync_singleflight_lock().lock().await;
+    let started_instant = std::time::Instant::now();
+    let started_unix = now_unix_secs();
+    let started_at = format_unix_rfc3339_utc(started_unix);
+    let run_id = format!("cve-sync-{started_unix}");
+    let baseline = load_msrc_csaf_catalog_async().await;
+    let cutoff = baseline_max_release_date(baseline);
+    let snap = fetch_live_cve_feeds_from_endpoints(
+        MSRC_SUG_VULN_BASE_URL,
+        CISA_KEV_FEED_URL,
+        &cutoff,
+        false,
+    )
+    .await;
+
+    let mut persisted_disk = false;
+    let mut persisted_db = false;
+    if snap.status == "synced" || snap.status == "partial" {
+        if save_live_cve_cache_atomic(workspace_root, &snap).is_ok() {
+            persisted_disk = true;
+        }
+        if let Ok(mut w) = live_snapshot_lock().write() {
+            *w = Some(snap.clone());
+        }
+        bump_live_sync_generation();
+
+        let meta_payload = json!({
+            "schema_version": snap.schema_version,
+            "status": snap.status,
+            "synced_at_unix": snap.synced_at_unix,
+            "msrc_cutoff_iso": snap.msrc_cutoff_iso,
+            "msrc_latest_release_date": snap.msrc_latest_release_date,
+            "msrc_delta_count": snap.msrc_delta_count,
+            "cisa_kev_catalog_version": snap.cisa_kev_catalog_version,
+            "cisa_kev_count": snap.cisa_kev_count,
+            "errors": snap.errors
+        });
+        if db.settings_mutations_allowed() {
+            let idem = format!("live-cve-sync-{}", snap.synced_at_unix);
+            persisted_db = db
+                .execute_audited_kv_mutation(
+                    LIVE_CVE_FEED_META_KV_KEY,
+                    &meta_payload.to_string(),
+                    "fdai-live-cve-sync",
+                    "live_cve_feed_sync",
+                    &idem,
+                )
+                .await
+                .is_ok();
+        }
+    }
+
+    let effective = load_effective_cve_catalog_async(db).await;
+    let completed_at = format_unix_rfc3339_utc(now_unix_secs());
+    let duration_ms = started_instant.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    let run_record = LiveCveSyncRunRecord {
+        run_id: run_id.clone(),
+        trigger: trigger.to_string(),
+        status: snap.status.clone(),
+        started_at,
+        completed_at,
+        duration_ms,
+        msrc_delta_count: snap.msrc_delta_count,
+        cisa_kev_count: snap.cisa_kev_count,
+        cisa_kev_catalog_version: snap.cisa_kev_catalog_version.clone(),
+        merged_total_cves: effective.catalog.cves.len(),
+        source_revision: effective.catalog.source_revision.clone(),
+        errors: snap.errors.clone(),
+    };
+    let updated_history = append_live_cve_sync_run_to_disk(workspace_root, run_record.clone());
+    if db.settings_mutations_allowed() {
+        let hist_payload = json!({
+            "schema_version": "1.0.0",
+            "runs": updated_history
+        });
+        let idem = format!("live-cve-history-{}", snap.synced_at_unix);
+        let _ = db
+            .execute_audited_kv_mutation(
+                LIVE_CVE_FEED_HISTORY_KV_KEY,
+                &hist_payload.to_string(),
+                "fdai-live-cve-sync",
+                "live_cve_feed_history",
+                &idem,
+            )
+            .await;
+    }
+
+    json!({
+        "run_id": run_id,
+        "trigger": trigger,
+        "duration_ms": duration_ms,
+        "status": snap.status,
+        "persisted_disk": persisted_disk,
+        "persisted_db_meta": persisted_db,
+        "live_feed_sync": effective.live_meta,
+        "source_revision": effective.catalog.source_revision,
+        "unified_catalog_total": effective.catalog.cves.len(),
+        "exploited_count": effective.catalog.exploited_count,
+        "errors": snap.errors
+    })
+}
+
+/// Hydrates cached live CVE delta from disk immediately and spawns a periodic background
+/// synchronizer unless `FDAI_LIVE_CVE_FEED_SYNC=0` / `false`.
+pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
+    let cached_age_secs = if let Some(mut snap) = load_live_cve_cache_from_disk(&workspace_root) {
+        let age = now_unix_secs().saturating_sub(snap.synced_at_unix);
+        if snap.status == "synced" {
+            snap.status = String::from("cached");
+        }
+        if let Ok(mut w) = live_snapshot_lock().write() {
+            *w = Some(snap);
+        }
+        bump_live_sync_generation();
+        Some(age)
+    } else {
+        None
+    };
+
+    let disabled = std::env::var("FDAI_LIVE_CVE_FEED_SYNC")
+        .ok()
+        .is_some_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"));
+    if disabled || tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+
+    let poll_secs = std::env::var("FDAI_LIVE_CVE_FEED_POLL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| s.max(MIN_POLL_INTERVAL_SECS))
+        .unwrap_or(DEFAULT_POLL_INTERVAL_SECS);
+
+    tokio::spawn(async move {
+        let needs_immediate = cached_age_secs.is_none_or(|age| age >= poll_secs);
+        if needs_immediate {
+            let _ = trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, "startup_auto")
+                .await;
+        }
+        let mut ticker = tokio::time::interval(Duration::from_secs(poll_secs));
+        ticker.tick().await; // consume initial tick
+        loop {
+            ticker.tick().await;
+            let _ = trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, "scheduled_poll")
+                .await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{routing::get, Router};
+
+    #[test]
+    fn validate_cve_feed_url_enforces_strict_https_allowlist() {
+        assert!(validate_cve_feed_url(CISA_KEV_FEED_URL, false).is_ok());
+        assert!(validate_cve_feed_url(MSRC_SUG_VULN_BASE_URL, false).is_ok());
+        assert!(validate_cve_feed_url("http://www.cisa.gov/feed.json", false).is_err());
+        assert!(validate_cve_feed_url("https://169.254.169.254/latest/meta-data", false).is_err());
+        assert!(validate_cve_feed_url("https://evil.example.com/kev.json", false).is_err());
+        assert!(validate_cve_feed_url("https://user@www.cisa.gov/feed.json", false).is_err());
+        assert!(validate_cve_feed_url("http://127.0.0.1:9999/kev.json", false).is_err());
+        assert!(validate_cve_feed_url("http://127.0.0.1:9999/kev.json", true).is_ok());
+    }
+
+    #[test]
+    fn merge_baseline_and_live_feeds_adds_msrc_delta_and_enriches_with_cisa_kev() {
+        let baseline = MsrcCsafCatalogCache {
+            source_revision: String::from("2026-10-patch-tuesday-v1"),
+            total_advisories: 1,
+            product_mapping_count: 10,
+            loaded_at_unix: 1_700_000_000,
+            cves: vec![MsrcCveEntry {
+                cve_id: String::from("CVE-2026-10001"),
+                tracking_id: String::from("MSRC-2026-Oct"),
+                title: String::from("Windows Kernel Vulnerability"),
+                severity: String::from("high"),
+                cvss_base_score: 7.8,
+                cvss_temporal_score: 7.2,
+                cvss_vector: String::new(),
+                exploit_status: String::from("unproven"),
+                publicly_disclosed: false,
+                priority_tier: String::from("P2"),
+                kev_sla_tier: String::from("high_14d"),
+                kev_sla_ko: String::from("14일 이내 조치"),
+                release_date: String::from("2026-10-13T07:00:00Z"),
+                source_url: String::from("https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-10001"),
+                signature_verified: true,
+                affected_product_ids: Vec::new(),
+                primary_product_name: String::from("Windows Server"),
+                canonical_resource_types: vec![String::from("compute.vm")],
+                remediation_summary: String::new(),
+                recommended_actions: Vec::new(),
+                search_blob: String::new(),
+            }],
+            ..Default::default()
+        };
+
+        let msrc_json = r#"{
+            "value": [{
+                "cveNumber": "CVE-2026-145693",
+                "cveTitle": "Microsoft Exchange Server Spoofing Vulnerability",
+                "releaseDate": "2026-12-06T08:00:00-08:00",
+                "releaseNumber": "2026-Dec",
+                "publiclyDisclosed": "No",
+                "exploited": "Yes",
+                "latestSoftwareRelease": "Exploitation Detected",
+                "tag": "Microsoft Exchange Server",
+                "baseScore": "9.3",
+                "temporalScore": "8.6",
+                "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N",
+                "severity": "Critical",
+                "unformattedDescription": "<p>XSS in Exchange OWA.</p>",
+                "cweList": ["CWE-79: Cross-site Scripting"]
+            }]
+        }"#;
+        let kev_json = r#"{
+            "catalogVersion": "2026.12.07",
+            "vulnerabilities": [
+                {
+                    "cveID": "CVE-2026-145693",
+                    "vendorProject": "Microsoft",
+                    "product": "Exchange Server",
+                    "vulnerabilityName": "Microsoft Exchange Server XSS Vulnerability",
+                    "dateAdded": "2026-12-07",
+                    "dueDate": "2026-12-10",
+                    "shortDescription": "Exchange OWA XSS.",
+                    "requiredAction": "Apply Microsoft mitigations immediately.",
+                    "cwes": ["CWE-79"]
+                },
+                {
+                    "cveID": "CVE-2026-99001",
+                    "vendorProject": "OpenSSL",
+                    "product": "OpenSSL",
+                    "vulnerabilityName": "OpenSSL Remote Memory Corruption",
+                    "dateAdded": "2026-12-07",
+                    "dueDate": "2026-12-21",
+                    "shortDescription": "Remote memory corruption.",
+                    "requiredAction": "Upgrade OpenSSL.",
+                    "cwes": ["CWE-787"]
+                }
+            ]
+        }"#;
+
+        let (msrc_items, next) = parse_msrc_sug_delta_page(msrc_json).expect("parse msrc");
+        assert!(next.is_none());
+        let (kev_ver, kev_items) = parse_cisa_kev_catalog(kev_json).expect("parse kev");
+        assert_eq!(kev_ver, "2026.12.07");
+
+        let mut all_entries = msrc_items;
+        all_entries.extend(kev_items);
+        let snap = LiveCveFeedSnapshot {
+            schema_version: String::from("1.0.0"),
+            synced_at_unix: 1_796_715_000,
+            msrc_cutoff_iso: String::from("2026-10-30T07:00:00Z"),
+            msrc_latest_release_date: String::from("2026-12-06T08:00:00-08:00"),
+            msrc_delta_count: 1,
+            cisa_kev_catalog_version: kev_ver,
+            cisa_kev_count: 2,
+            status: String::from("synced"),
+            errors: Vec::new(),
+            entries: all_entries,
+        };
+
+        let mut hot = BTreeMap::new();
+        hot.insert(String::from("CVE-2026-10001"), (now_unix_secs() as i64 + 3600) * 1000);
+
+        let merged = merge_baseline_and_live_feeds(&baseline, Some(&snap), &hot);
+        assert_eq!(merged.catalog.cves.len(), 3);
+        let exch = merged
+            .catalog
+            .cves
+            .iter()
+            .find(|c| c.cve_id == "CVE-2026-145693")
+            .expect("CVE-2026-145693 present");
+        assert_eq!(exch.severity, "critical");
+        assert!((exch.cvss_base_score - 9.3).abs() < 0.01);
+        assert_eq!(exch.exploit_status, "exploited");
+        assert_eq!(exch.priority_tier, "P0");
+        assert_eq!(
+            merged.entry_source_feeds.get("CVE-2026-145693").map(String::as_str),
+            Some("msrc_sug_live+cisa_kev")
+        );
+        assert_eq!(
+            merged.entry_kev_due_dates.get("CVE-2026-145693").map(String::as_str),
+            Some("2026-12-10")
+        );
+        assert!(merged.catalog.cves.iter().any(|c| c.cve_id == "CVE-2026-99001"));
+        let upgraded = merged
+            .catalog
+            .cves
+            .iter()
+            .find(|c| c.cve_id == "CVE-2026-10001")
+            .expect("baseline CVE upgraded by hot_cve");
+        assert_eq!(upgraded.exploit_status, "exploited");
+        assert_eq!(merged.live_meta.hot_cve_count, 1);
+    }
+
+    #[tokio::test]
+    async fn fetch_live_cve_feeds_from_loopback_mock_fetches_msrc_and_kev() {
+        let app = Router::new()
+            .route(
+                "/kev.json",
+                get(|| async {
+                    r#"{"catalogVersion":"2026.12.07","vulnerabilities":[{"cveID":"CVE-2026-145693","vendorProject":"Microsoft","product":"Exchange Server","vulnerabilityName":"Exchange XSS","dateAdded":"2026-12-07","dueDate":"2026-12-10","shortDescription":"OWA XSS","requiredAction":"Mitigate now"}]}"#
+                }),
+            )
+            .route(
+                "/msrc",
+                get(|| async {
+                    r#"{"value":[{"cveNumber":"CVE-2026-145693","cveTitle":"Microsoft Exchange Server Spoofing Vulnerability","releaseDate":"2026-12-06T08:00:00-08:00","releaseNumber":"2026-Dec","publiclyDisclosed":"No","exploited":"Yes","tag":"Microsoft Exchange Server","baseScore":"9.3","severity":"Critical"}]}"#
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let snap = fetch_live_cve_feeds_from_endpoints(
+            &format!("http://{addr}/msrc"),
+            &format!("http://{addr}/kev.json"),
+            DEFAULT_BASELINE_CUTOFF_ISO,
+            true,
+        )
+        .await;
+        assert_eq!(snap.status, "synced");
+        assert_eq!(snap.msrc_delta_count, 1);
+        assert_eq!(snap.cisa_kev_count, 1);
+        assert_eq!(snap.cisa_kev_catalog_version, "2026.12.07");
+        assert!(snap.errors.is_empty());
+    }
+
+    #[test]
+    fn live_cve_sync_history_persists_newest_first_and_caps_ring_buffer() {
+        let dir = std::env::temp_dir().join(format!(
+            "fdai-cve-hist-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        for i in 0..35_usize {
+            let rec = LiveCveSyncRunRecord {
+                run_id: format!("cve-sync-{i:03}"),
+                trigger: String::from(if i % 2 == 0 { "scheduled_poll" } else { "manual_api" }),
+                status: String::from("synced"),
+                started_at: format!("2026-12-08T00:{:02}:00Z", i % 60),
+                completed_at: format!("2026-12-08T00:{:02}:02Z", i % 60),
+                duration_ms: 1200 + i as u64,
+                msrc_delta_count: 1564,
+                cisa_kev_count: 1815,
+                cisa_kev_catalog_version: String::from("2026.12.07"),
+                merged_total_cves: 12263,
+                source_revision: String::from("2026-10-patch-tuesday-v1+live(2026-12-07)"),
+                errors: Vec::new(),
+            };
+            let _ = append_live_cve_sync_run_to_disk(&dir, rec);
+        }
+        let loaded = load_live_cve_history_from_disk(&dir);
+        assert_eq!(loaded.len(), MAX_CVE_SYNC_HISTORY_RUNS);
+        assert_eq!(loaded[0].run_id, "cve-sync-034");
+        assert_eq!(loaded[loaded.len() - 1].run_id, "cve-sync-005");
+        assert_eq!(format_unix_rfc3339_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_unix_rfc3339_utc(1_796_716_814), "2026-12-08T08:00:14Z");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

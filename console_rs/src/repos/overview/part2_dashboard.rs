@@ -45,6 +45,45 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          FROM ontology_resource {failed_where} \
          ORDER BY updated_at DESC, id ASC LIMIT 6"
     );
+    let stopped_where = if res_where.is_empty() {
+        format!("WHERE object_type = 'Resource' AND {eff_state} IN ('stopped', 'deallocated', 'disabled')")
+    } else {
+        format!("{res_where} AND object_type = 'Resource' AND {eff_state} IN ('stopped', 'deallocated', 'disabled')")
+    };
+    let stopped_samples_sql = format!(
+        "SELECT id, \
+         COALESCE(properties->>'name', properties->>'title', id), \
+         COALESCE(properties->>'type', object_type), \
+         COALESCE(NULLIF(properties->'properties'->>'resourceGroup', ''), NULLIF(properties->>'resource_group', ''), ''), \
+         {eff_state} \
+         FROM ontology_resource {stopped_where} \
+         ORDER BY updated_at DESC, id ASC LIMIT 5"
+    );
+    let top_findings_sql = "WITH ranked AS ( \
+           SELECT rule_id, severity, resource_ref, detected_at, \
+                  row_number() OVER (PARTITION BY rule_id, severity ORDER BY detected_at DESC) AS rn \
+           FROM ontology_finding WHERE state = 'open' \
+         ), \
+         agg AS ( \
+           SELECT rule_id, severity, count(*) AS cnt \
+           FROM ontology_finding WHERE state = 'open' \
+           GROUP BY rule_id, severity \
+         ), \
+         samples AS ( \
+           SELECT rule_id, severity, \
+                  string_agg(split_part(resource_ref, '/', array_length(string_to_array(resource_ref, '/'), 1)), ',' ORDER BY detected_at DESC) AS refs \
+           FROM ranked WHERE rn <= 3 AND resource_ref <> '' \
+           GROUP BY rule_id, severity \
+         ) \
+         SELECT a.rule_id, a.severity, a.cnt, COALESCE(s.refs, '') \
+         FROM agg a LEFT JOIN samples s ON a.rule_id = s.rule_id AND a.severity = s.severity \
+         ORDER BY CASE LOWER(a.severity) WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, a.cnt DESC, a.rule_id ASC \
+         LIMIT 5";
+    let finding_sev_sql = "SELECT \
+         count(*) FILTER (WHERE LOWER(severity) IN ('critical', 'high')), \
+         count(*) FILTER (WHERE LOWER(severity) = 'medium'), \
+         count(*) FILTER (WHERE LOWER(severity) NOT IN ('critical', 'high', 'medium')) \
+         FROM ontology_finding WHERE state = 'open'";
 
     let q_win_iv = pg_quote_literal(dashboard_window_interval_sql(window));
     let win_bucket_secs: i64 = match window {
@@ -184,7 +223,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         db.query_single_readonly(
             "SELECT correlation_id, COALESCE(projected_state, 'unknown'), \
              COALESCE(projected_vertical, 'unattributed'), COALESCE(projected_severity, 'medium'), \
-             COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, '') \
+             COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, ''), \
+             COALESCE(canonical_incident_number, ''), COALESCE(search_document, '') \
              FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 20"
         ),
         db.query_single_readonly(
@@ -257,6 +297,11 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         db.query_single_readonly(hil_park_sql),
         db.query_single_readonly(&failed_samples_sql),
     );
+    let (stopped_samples_res, top_findings_res, finding_sev_res) = tokio::join!(
+        db.query_single_readonly(&stopped_samples_sql),
+        db.query_single_readonly(top_findings_sql),
+        db.query_single_readonly(finding_sev_sql),
+    );
 
     let (Ok(a), Ok(r)) = (audit_res, res_stats) else {
         return db.not_measured("overview", "/api/v4/overview/dashboard", "postgres_unreachable");
@@ -318,6 +363,76 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         }
     }
 
+    let mut stopped_resource_samples: Vec<Value> = Vec::new();
+    if let Ok(sq) = stopped_samples_res {
+        for row in &sq.rows {
+            let id = cell_str(row, 0);
+            let name = cell_str(row, 1);
+            let rtype = cell_str(row, 2);
+            let rg_raw = cell_str(row, 3);
+            let rg = if rg_raw.is_empty() {
+                extract_rg_from_arm_id(&id).unwrap_or_default()
+            } else {
+                rg_raw
+            };
+            let state_str = cell_str(row, 4);
+            stopped_resource_samples.push(json!({
+                "resource_id": id,
+                "name": name,
+                "resource_type": rtype,
+                "resource_group": rg,
+                "state": state_str,
+            }));
+        }
+    }
+
+    let mut top_baseline_items: Vec<Value> = Vec::new();
+    if let Ok(tfq) = top_findings_res {
+        for row in &tfq.rows {
+            let rule_id = cell_str(row, 0);
+            let severity = cell_str(row, 1);
+            let cnt = cell_i64(row, 2).unwrap_or(0);
+            let refs_raw = cell_str(row, 3);
+            let sample_resources: Vec<String> = refs_raw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .collect();
+            let summary = if sample_resources.is_empty() {
+                format!("{rule_id} 규칙 위반 {cnt}건")
+            } else {
+                format!("대상: {} 외 ({cnt}건)", sample_resources.join(", "))
+            };
+            top_baseline_items.push(json!({
+                "rule_id": rule_id,
+                "severity": severity,
+                "count": cnt,
+                "sample_resources": sample_resources,
+                "summary": summary,
+            }));
+        }
+    }
+    let (sev_high, sev_med, sev_low) = finding_sev_res
+        .ok()
+        .and_then(|res| res.rows.into_iter().next())
+        .map(|r| {
+            (
+                cell_i64(&r, 0).unwrap_or(0),
+                cell_i64(&r, 1).unwrap_or(0),
+                cell_i64(&r, 2).unwrap_or(0),
+            )
+        })
+        .unwrap_or((0, 0, 0));
+    let top_baseline_findings = json!({
+        "items": top_baseline_items,
+        "severity_counts": {
+            "high": sev_high,
+            "medium": sev_med,
+            "low": sev_low
+        }
+    });
+
     let mut by_action_kind = serde_json::Map::new();
     if let Ok(act) = actions_res {
         for row in &act.rows {
@@ -369,6 +484,13 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             let sev = cell_str(row, 3);
             let hist_cnt = cell_i64(row, 4).unwrap_or(0);
             let opened = cell_str(row, 5);
+            let inc_num = cell_str(row, 6);
+            let search_doc = cell_str(row, 7);
+            let affected_resource = search_doc
+                .split_whitespace()
+                .find_map(|tok| tok.strip_prefix("resource:"))
+                .unwrap_or("")
+                .to_string();
             if !cid.is_empty() {
                 inc_by_corr.insert(cid.clone(), (sev.clone(), st.clone(), vert.clone()));
             }
@@ -394,6 +516,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             recent_observations.push(json!({
                 "id": cid,
                 "target": cid,
+                "incident_number": if inc_num.is_empty() { Value::Null } else { json!(inc_num) },
+                "affected_resource": if affected_resource.is_empty() { Value::Null } else { json!(affected_resource) },
                 "category": format!("운영 장애 · {vert_ko} · 기록 {hist_cnt}건"),
                 "status": st_ko,
                 "raw_status": st,
@@ -1136,6 +1260,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         "stopped_resources": stopped_resources,
         "unobserved_resources": unobserved_resources,
         "failed_resource_samples": failed_resource_samples,
+        "stopped_resource_samples": stopped_resource_samples,
+        "top_baseline_findings": top_baseline_findings,
         "coverage_pct": coverage_pct,
         "active_rules_count": active_rules_count,
         "last_recorded_at": if latest_at.is_empty() { Value::Null } else { json!(latest_at) },

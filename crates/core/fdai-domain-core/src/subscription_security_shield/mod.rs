@@ -30,8 +30,9 @@ pub mod entra_signin_detector;
 pub use entra_signin_detector::{
     classify_entra_error_code, evaluate_entra_signin_csv, evaluate_entra_signin_records,
     extract_risk_event_types_from_value, haversine_km, parse_entra_signin_csv,
-    parse_entra_signin_record_from_json, parse_risk_event_tokens_str, EntraSignInDetectionReport,
-    EntraSignInDetectionSummary, EntraSignInErrorClass, EntraSignInRecord,
+    parse_entra_signin_record_from_json, parse_iso8601_utc_ms, parse_rfc4180_csv_row,
+    parse_risk_event_tokens_str, EntraSignInDetectionReport, EntraSignInDetectionSummary,
+    EntraSignInErrorClass, EntraSignInRecord, MAX_CSV_ROWS_PARSED,
 };
 pub mod offline_geoip;
 pub use offline_geoip::{

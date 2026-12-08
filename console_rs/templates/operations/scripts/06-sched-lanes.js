@@ -93,8 +93,8 @@
                 "data-sched-task": l.task,
                 "data-sched-id": s.id,
                 "data-ut-title": `${laneLabel} · ${s.st}`,
-                "data-ut-val": `${s.st} (${s.ms})`,
-                "data-ut-meta": `실행 ${s.t} · 오류 ${s.err}`,
+                "data-ut-val": `${s.st} (${opsFormatDurationMs(s.durationMs ?? s.ms)})`,
+                "data-ut-meta": `실행 ${opsFormatTime(s.rawTime || s.t)} · 오류 ${s.err}`,
                 "data-ut-tone": st,
               },
               on: {
@@ -118,26 +118,154 @@
         return;
       }
       const selTaskKo = selectedSched.humanTask || humanizeWorkflowSlug(selectedSched.task);
-      const durText = opsFormatDurationMs(s.ms);
-      const runTimeText = opsFormatTime(s.t);
-      const runTimeIso = String(s.rawTime || s.startedAt || s.t || "");
+      const durText = opsFormatDurationMs(s.durationMs ?? s.ms);
+      const runTimeIso = String(s.rawTime || s.startedAt || "");
+      const runTimeText = opsFormatTime(runTimeIso || s.t);
       const runTimeNode = domEl("time", {
         attrs: runTimeIso ? { "data-fdai-reltime": runTimeIso, datetime: runTimeIso } : undefined,
         text: runTimeText,
       });
-      replaceInspectorBody(
-        insp,
-        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: selTaskKo }), domEl("p", { className: "card-desc" }, "실행 시각 ", runTimeNode, ` · 상태 ${s.st}`)), domEl("div", { className: "toolbar-inline" }, mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id))),
-        mkSummaryCard(`${selTaskKo} 정기 작업 실행(${s.st}) 기록입니다. 소요: ${durText}.`),
-        mkKvGrid([
+      const cveTriggerKo = (tr) => (
+        tr === "startup_auto" ? "서버 기동 자동 동기화"
+          : tr === "manual_api" ? "운영자 수동 동기화"
+          : "정기 스케줄 자동 동기화"
+      );
+      const isProblem = s.tone === "sec" || s.tone === "sre" || (s.err && s.err !== "-");
+      const cd = s.cveDetail || null;
+      const deltaLabel = cd && cd.delta_cves !== null && cd.delta_cves !== undefined
+        ? (cd.delta_cves > 0 ? `+${cd.delta_cves.toLocaleString("ko-KR")}건` : (cd.delta_cves === 0 ? "0건 (변동 없음)" : `${cd.delta_cves.toLocaleString("ko-KR")}건`))
+        : "최초 기록";
+      let kvRows;
+      let summaryText;
+      let techRows;
+      if (cd) {
+        const completedText = cd.completed_at ? opsFormatTime(cd.completed_at) : "-";
+        const errList = Array.isArray(cd.errors) ? cd.errors : [];
+        const msrcErrs = errList.filter((e) => e.startsWith("msrc"));
+        const kevErrs = errList.filter((e) => e.startsWith("cisa_kev"));
+        const feedStatusText = `MSRC: ${msrcErrs.length ? `오류 (${msrcErrs.join(", ")})` : "정상"} · CISA KEV: ${kevErrs.length ? `오류 (${kevErrs.join(", ")})` : "정상"}`;
+        kvRows = [
+          ["실행 시각", runTimeText],
+          ["완료 시각", completedText],
+          ["소요 시간", durText],
+          ["통합 CVE 총수", `${Number(cd.merged_total_cves || 0).toLocaleString("ko-KR")}건 (직전 대비 ${deltaLabel})`],
+          ["실행 트리거", cveTriggerKo(cd.trigger)],
+          ["MSRC Delta 추가", `+${Number(cd.msrc_delta_count || 0).toLocaleString("ko-KR")}건`],
+          [
+            "CISA KEV 카탈로그",
+            `${Number(cd.cisa_kev_count || 0).toLocaleString("ko-KR")}건${cd.cisa_kev_catalog_version ? ` (v${cd.cisa_kev_catalog_version})` : ""}`,
+          ],
+          ["통합 기준 리비전", cd.source_revision || "-"],
+          ["피드별 상태", feedStatusText],
+          ["동기화 소스 · 저장소", "MSRC SUG v2.0 + CISA KEV · 로컬 캐시 + PostgreSQL"],
+        ];
+        if (errList.length) {
+          kvRows.push(["오류 상세", errList.join(" | ")]);
+        }
+        summaryText = `${selTaskKo} 실행(${s.st}) 기록입니다. 통합 ${Number(cd.merged_total_cves || 0).toLocaleString("ko-KR")}건(직전 대비 ${deltaLabel}), 소요 ${durText}.`;
+        techRows = [
+          ["실행 ID", s.rawId || s.id],
+          ["작업 키", selectedSched.task],
+          ["실행 트리거", cd.trigger || "-"],
+          ["시작 시각 (UTC)", cd.started_at || runTimeIso || "-"],
+          ["완료 시각 (UTC)", cd.completed_at || "-"],
+          ["소요 시간 (ms)", cd.duration_ms != null ? String(cd.duration_ms) : "-"],
+          ["통합 리비전", cd.source_revision || "-"],
+          ["CISA KEV 버전", cd.cisa_kev_catalog_version || "-"],
+          ["오류 코드", errList.length ? errList.join(" | ") : "없음"],
+        ];
+      } else {
+        kvRows = [
           ["실행 시각", runTimeText],
           ["완료 소요 / 규모", durText],
           ["오류 상태", s.err === "-" ? "오류 없음" : s.err],
           ["원장 저장소", "영구 (Durable)"],
-        ]),
+        ];
+        summaryText = `${selTaskKo} 정기 작업 실행(${s.st}) 기록입니다. 소요: ${durText}.`;
+        techRows = [
+          ["실행 ID", s.rawId || s.id],
+          ["작업 키", selectedSched.task],
+          ["오류 코드", s.err],
+        ];
+      }
+      const activeLane = SCHED_LANES.find((l) => l.task === selectedSched.task);
+      const allHistorySlots = cd && activeLane && Array.isArray(activeLane.allSlots) && activeLane.allSlots.length > 1
+        ? activeLane.allSlots
+        : null;
+      const aiBtnLabel = isProblem
+        ? "실행 실패·지연 원인 AI 질문"
+        : (cd ? "신규 CVE 영향 AI 분석" : "실행 결과 AI 요약");
+      const aiPrompt = isProblem
+        ? `정기 작업 '${selTaskKo}' (${runTimeText} 실행, 상태: ${s.st}, 오류: ${s.err})의 실패·지연 원인과 안전한 대응 방안을 분석해 줘.`
+        : (cd
+          ? `CVE 피드 실시간 동기화(${runTimeText}, 통합 ${Number(cd.merged_total_cves || 0).toLocaleString("ko-KR")}건, MSRC Delta +${Number(cd.msrc_delta_count || 0).toLocaleString("ko-KR")}건, CISA KEV ${Number(cd.cisa_kev_count || 0).toLocaleString("ko-KR")}건 v${cd.cisa_kev_catalog_version || "-"}) 기준 최근 추가된 긴급 KEV/CVE와 우리 운영 환경 우선 점검 대상을 요약해 줘.`
+          : `정기 작업 '${selTaskKo}' (${runTimeText} 실행, 상태: ${s.st}, 소요: ${durText})의 실행 결과와 점검 포인트를 요약해 줘.`);
+      replaceInspectorBody(
+        insp,
+        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: selTaskKo }), domEl("p", { className: "card-desc" }, "실행 시각 ", runTimeNode, ` · 상태 ${s.st}`)), domEl("div", { className: "toolbar-inline" }, mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id))),
+        mkSummaryCard(summaryText),
+        mkKvGrid(kvRows),
         domEl(
           "div",
           { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
+          cd
+            ? domEl("a", {
+                className: "cs-btn cs-btn-sm",
+                text: "CVE 목록 보기 →",
+                attrs: { href: "/governance/rules?framework=sec-cves", "data-action-surface": "navigate" },
+              })
+            : null,
+          cd
+            ? domEl("button", {
+                type: "button",
+                className: "cs-btn cs-btn-sm",
+                text: "지금 동기화",
+                attrs: { "data-no-float-open": "true", "data-action-surface": "mutation" },
+                on: {
+                  click: async (ev) => {
+                    const btn = ev.currentTarget;
+                    if (!(btn instanceof HTMLButtonElement) || btn.disabled) return;
+                    const orig = btn.textContent || "지금 동기화";
+                    btn.disabled = true;
+                    btn.textContent = "동기화 중…";
+                    try {
+                      const resp = await fetch("/api/v4/governance/security/cves/sync", {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: "{}",
+                      });
+                      if (!resp.ok) {
+                        showToast(`CVE 피드 동기화 실패 (HTTP ${resp.status})`);
+                        return;
+                      }
+                      const schedResp = await fetch("/api/v4/operations/scheduler-runs", {
+                        cache: "no-store",
+                        headers: { Accept: "application/json" },
+                      });
+                      if (schedResp.ok) {
+                        const payload = await schedResp.json();
+                        const nextData = payload && payload.data ? payload.data : payload;
+                        if (nextData && typeof hydrateSchedulerPanel === "function") {
+                          hydrateSchedulerPanel(nextData);
+                          const cveLane = SCHED_LANES.find((l) => l.task === "cve-feed-sync");
+                          if (cveLane && cveLane.slots && cveLane.slots[0]) {
+                            selectedSched = { task: "cve-feed-sync", humanTask: humanizeWorkflowSlug("cve-feed-sync"), slot: cveLane.slots[0] };
+                            lastSchedSig = "";
+                            renderScheduler();
+                          }
+                        }
+                      }
+                      showToast("최신 CVE 피드 동기화가 완료되었습니다.");
+                    } catch (_err) {
+                      showToast("CVE 피드 동기화 요청 중 연결 오류가 발생했습니다.");
+                    } finally {
+                      btn.disabled = false;
+                      btn.textContent = orig;
+                    }
+                  },
+                },
+              })
+            : null,
           domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
@@ -148,10 +276,13 @@
                 run_id: s.rawId || s.id,
                 task: selectedSched.task,
                 task_label: selTaskKo,
-                time: s.t,
+                started_at: runTimeIso || s.t,
+                time_display: runTimeText,
                 status: s.st,
-                duration: s.ms,
+                duration_ms: s.durationMs ?? null,
+                duration_display: durText,
                 error: s.err,
+                ...(cd ? { cve_sync: cd } : {}),
               }, "정기 실행 상세 JSON", ev.currentTarget),
             },
           }),
@@ -172,20 +303,52 @@
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
             attrs: { "data-action-surface": "chat" },
-            text: "실행 실패·지연 원인 AI 질문",
+            text: aiBtnLabel,
             on: {
               click: () => openChatWithPrompt(
-                `정기 작업 '${selTaskKo}' (${s.t} 실행, 상태: ${s.st}, 오류: ${s.err})의 실패·지연 원인과 안전한 대응 방안을 분석해 줘.`,
+                aiPrompt,
                 { source_domain: "operations", source_panel: "scheduler-runs", entity_id: s.rawId || s.id }
               ),
             },
           })
         ),
-        mkTechDetails([
-          ["실행 ID", s.rawId || s.id],
-          ["작업 키", selectedSched.task],
-          ["오류 코드", s.err],
-        ])
+        allHistorySlots
+          ? domEl(
+              "details",
+              { className: "drawer-tech-details" },
+              domEl(
+                "summary",
+                null,
+                domEl("span", { text: `보관된 동기화 이력 전체 (${allHistorySlots.length}건 · 최대 30회)` }),
+                domEl("span", { className: "drawer-tech-hint", text: "회차 선택" })
+              ),
+              domEl(
+                "div",
+                { className: "drawer-tech-list" },
+                ...allHistorySlots.map((hs) => domEl(
+                  "button",
+                  {
+                    type: "button",
+                    className: `drawer-tech-row ${hs.id === s.id ? "is-active" : ""}`,
+                    style: "width:100%;text-align:left;background:transparent;border:0;cursor:pointer;padding:4px 2px",
+                    on: {
+                      click: () => {
+                        selectedSched = { task: selectedSched.task, humanTask: selTaskKo, slot: hs };
+                        lastSchedSig = "";
+                        renderScheduler();
+                      },
+                    },
+                  },
+                  domEl("span", { text: `${opsFormatTime(hs.rawTime || hs.t)} · ${hs.st}` }),
+                  domEl("code", {
+                    className: "cell-mono",
+                    text: `${Number(hs.cveDetail?.merged_total_cves || 0).toLocaleString("ko-KR")} CVE · ${opsFormatDurationMs(hs.durationMs ?? hs.ms)}`,
+                  })
+                ))
+              )
+            )
+          : null,
+        mkTechDetails(techRows)
       );
     }
     document.getElementById("schedTaskFilter")?.addEventListener("change", renderScheduler);
@@ -204,9 +367,18 @@
       const filter = document.getElementById("schedTaskFilter")?.value || "all";
       const flat = [];
       SCHED_LANES.filter((l) => filter === "all" || l.task === filter).forEach((l) => {
-        (l.slots || []).forEach((s) => {
+        (l.allSlots || l.slots || []).forEach((s) => {
           if (schedFailedOnly && !(s.tone === "sec" || s.tone === "sre" || (s.err && s.err !== "-"))) return;
-          flat.push({ task: l.task, run_id: s.rawId || s.id, time: s.t, status: s.st, duration: s.ms, error: s.err });
+          flat.push({
+            task: l.task,
+            run_id: s.rawId || s.id,
+            started_at: s.rawTime || s.t,
+            status: s.st,
+            duration_ms: s.durationMs ?? null,
+            duration: s.ms,
+            error: s.err,
+            ...(s.cveDetail ? { cve_sync: s.cveDetail } : {}),
+          });
         });
       });
       opsExportJsonl(flat, "fdai-scheduler-runs.jsonl", ev.currentTarget);

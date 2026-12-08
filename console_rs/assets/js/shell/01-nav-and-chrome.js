@@ -957,6 +957,7 @@
   let chatMode = "operator";
   let chatTier = "auto";
   let stagedFile = null;
+  let stagedFileObj = null;
   let isBusy = false;
   let lastDrawerTrigger = null;
 

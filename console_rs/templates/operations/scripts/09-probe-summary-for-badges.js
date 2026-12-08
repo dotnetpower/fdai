@@ -575,7 +575,7 @@
         case "scheduler-runs": {
           let found = null;
           for (const lane of SCHED_LANES) {
-            for (const slot of (lane.slots || [])) {
+            for (const slot of (lane.allSlots || lane.slots || [])) {
               if (matchesDeepLinkToken(targetId, [slot.id, slot.rawId, lane.task])) {
                 found = { task: lane.task, slot };
                 break;
@@ -1467,6 +1467,12 @@
         return {
           prompt: explicitPrompt || `[정기 작업 이력 · ${selectedSched.humanTask || selectedSched.task}] ${selectedSched.slot.t} 실행 (${selectedSched.slot.st}) 결과를 요약해 줘.`,
           focusContext: { ...baseCtx, entity_id: selectedSched.slot.rawId || selectedSched.slot.id || selectedSched.task, display_title: selectedSched.humanTask || selectedSched.task },
+        };
+      }
+      if (pid === "live") {
+        return {
+          prompt: explicitPrompt || `[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`,
+          focusContext: { ...baseCtx, entity_kind: "observer_source" },
         };
       }
       return {

@@ -226,28 +226,17 @@
           const stoppedCnt = Number(d.stopped_resources || 0);
           const unobsCnt = Number(d.unobserved_resources || 0);
           const failedSamples = Array.isArray(d.failed_resource_samples) ? d.failed_resource_samples : [];
+          const stoppedSamples = Array.isArray(d.stopped_resource_samples) ? d.stopped_resource_samples : [];
+          const failNames = failedSamples.slice(0, 4).map((fr) => fr.name || fr.id).filter(Boolean).join(", ");
           syncDrawerAskChatPrompt(
             triggerEl,
             panelId,
             itemId,
-            `관측 커버리지 ${cov.toFixed(1)}% · 전체 온톨로지 ${fmtNum(d.observed_resources)}개 · Azure 실리소스 ${fmtNum(d.azure_resources)}개 · 실패 ${fmtNum(failedCnt)}건 · 중지 ${fmtNum(stoppedCnt)}건 · 미수집 ${fmtNum(unobsCnt)}건`
+            `관측 커버리지 ${cov.toFixed(1)}% · Azure 실리소스 ${fmtNum(d.azure_resources)}개 · 실패 ${fmtNum(failedCnt)}건${failNames ? ` (${failNames})` : ""} · 중지 ${fmtNum(stoppedCnt)}건 · 미수집 ${fmtNum(unobsCnt)}건`
           );
-          const unobsPct = Math.max(0, 100 - cov);
-          const sCov = drSection("관측 커버리지 분포", `${cov.toFixed(1)}%`);
-          sCov.appendChild(drBar([
-            { pct: cov, color: "var(--sig-live)", label: `수집 완료 ${cov.toFixed(1)}%` },
-            { pct: unobsPct, color: "var(--sig-auto)", label: `상태 미수집 ${unobsPct.toFixed(1)}%` },
-          ]));
-          sCov.appendChild(drStatGrid([
-            ["전체 온톨로지", `${fmtNum(d.observed_resources)}개`],
-            ["Azure 실리소스", `${fmtNum(d.azure_resources)}개`],
-            ["온톨로지 관계 링크", `${fmtNum(d.ontology_links_total)}개`],
-            ["실패 · 중지 · 미수집", `실패 ${fmtNum(failedCnt)}건 · 중지 ${fmtNum(stoppedCnt)}건 · 미수집 ${fmtNum(unobsCnt)}건`],
-          ]));
-          rich.appendChild(sCov);
 
           if (failedCnt > 0 || failedSamples.length > 0) {
-            const sFail = drSection("프로비저닝 실패 리소스 (실측)", `${fmtNum(failedCnt || failedSamples.length)}건`);
+            const sFail = drSection("즉시 점검 필요 · 프로비저닝 실패 리소스", `${fmtNum(failedCnt || failedSamples.length)}건`);
             const fList = createEl("div", "ov-dr-list");
             failedSamples.slice(0, 6).forEach((fr) => {
               const rgSuffix = fr.resource_group ? ` (${fr.resource_group})` : "";
@@ -267,11 +256,32 @@
             rich.appendChild(sFail);
           }
 
+          if (stoppedCnt > 0 || stoppedSamples.length > 0) {
+            const sStop = drSection("중지 · 비활성 리소스", `${fmtNum(stoppedCnt || stoppedSamples.length)}건`);
+            const stList = createEl("div", "ov-dr-list");
+            stoppedSamples.slice(0, 5).forEach((sr) => {
+              const rgSuffix = sr.resource_group ? ` (${sr.resource_group})` : "";
+              stList.appendChild(drItemLink({
+                icon: "/azure-icons/virtual-machine.svg",
+                title: `${sr.name || sr.resource_id}${rgSuffix}`,
+                sub: `${ovHumanize.resourceType(sr.resource_type || "")} · 상태: ${sr.state || "stopped"}`,
+                badge: "중지",
+                tone: "neutral",
+                href: ovBuildItemUrl("resources", sr.resource_id || sr.name || "", { status: "stopped" }),
+              }));
+            });
+            if (!stoppedSamples.length) {
+              stList.appendChild(createEl("div", "ov-dr-loading", `중지 · 비활성 리소스 ${fmtNum(stoppedCnt)}건이 관측되었습니다.`));
+            }
+            sStop.appendChild(stList);
+            rich.appendChild(sStop);
+          }
+
           if (scopes.length) {
-            const sTop = drSection("리소스 밀집 상위 그룹", `상위 ${Math.min(4, scopes.length)}개`);
+            const sTop = drSection("리소스 밀집 상위 그룹", `상위 ${Math.min(3, scopes.length)}개`);
             const list = createEl("div", "ov-dr-list");
             const azDen = Math.max(1, Number(d.azure_resources || 1));
-            scopes.slice(0, 4).forEach((sc) => {
+            scopes.slice(0, 3).forEach((sc) => {
               const share = ((Number(sc.count || 0) / azDen) * 100).toFixed(1);
               list.appendChild(drItemLink({
                 icon: "/azure-icons/resource-groups.svg",
@@ -286,31 +296,26 @@
             rich.appendChild(sTop);
           }
 
-          const sUnobs = drSection("상태 미수집 우선 복구 대상 (Top 3)", unobsCnt > 0 ? "실측 조회" : "0건");
-          const unobsList = createEl("div", "ov-dr-list");
+          let unobsList = null;
           if (unobsCnt > 0) {
+            const sUnobs = drSection("상태 미수집 우선 복구 대상 (Top 3)", `${fmtNum(unobsCnt)}건`);
+            unobsList = createEl("div", "ov-dr-list");
             unobsList.appendChild(drLoading("상태 미수집 리소스 상위 항목을 불러오는 중"));
-          } else {
-            unobsList.appendChild(createEl("div", "ov-dr-loading", "현재 상태 미수집 리소스가 없습니다 (Azure 리소스 속성 100% 수집 완료)."));
+            sUnobs.appendChild(unobsList);
+            rich.appendChild(sUnobs);
           }
-          sUnobs.appendChild(unobsList);
-          rich.appendChild(sUnobs);
 
           const resActs = [];
-          if (failedCnt > 0) {
-            resActs.push({ label: `실패 ${fmtNum(failedCnt)}건 바로 보기`, href: "/overview/resources?status=failed" });
-          }
           if (stoppedCnt > 0) {
-            resActs.push({ label: `중지 · 비활성 ${fmtNum(stoppedCnt)}건 보기`, href: "/overview/resources?status=stopped" });
+            resActs.push({ label: `중지 · 비활성 ${fmtNum(stoppedCnt)}건 확인`, href: "/overview/resources?status=stopped" });
           }
           if (unobsCnt > 0) {
-            resActs.push({ label: `상태 미수집 ${fmtNum(unobsCnt)}개 리소스만 필터링해 원인 확인`, href: "/overview/resources?status=uncollected" });
+            resActs.push({ label: `상태 미수집 ${fmtNum(unobsCnt)}건 원인 확인`, href: "/overview/resources?status=uncollected" });
           }
-          resActs.push({ label: "진단 로그 · 수집기 연동 상태 점검", href: "/settings/environment" });
-          rich.appendChild(drActionsSection(resActs));
+          if (resActs.length) rich.appendChild(drActionsSection(resActs.slice(0, 2)));
           mountRichDrawerSlot(rich, false);
 
-          if (unobsCnt > 0) {
+          if (unobsCnt > 0 && unobsList) {
             const unobsData = await fetchDrawerLazyJson("/api/v4/overview/resources?status=uncollected&limit=3", signal);
             if (reqId !== drawerRichReqSeq) return;
             const unobsItems = unobsData && (
@@ -340,87 +345,83 @@
 
         // A-2: Detected Risks KPI
         if (itemId === "kpi:risks") {
+          const topBase = d.top_baseline_findings && typeof d.top_baseline_findings === "object"
+            ? d.top_baseline_findings
+            : { items: [], severity_counts: { high: 0, medium: 0, low: 0 } };
+          const topBaseItems = Array.isArray(topBase.items) ? topBase.items : [];
+          const baseSev = topBase.severity_counts || {};
+          const openIncidents = obs.filter((o) => o && o.deep_link_panel === "incidents" && String(o.raw_status || "").toLowerCase() !== "resolved");
+          const vmssFindings = obs.filter((o) => o && o.deep_link_panel !== "incidents");
           syncDrawerAskChatPrompt(
             triggerEl,
             panelId,
             itemId,
-            `진행 인시던트 ${fmtNum(sig.active_incidents)}건(누적 ${fmtNum(sig.total_incidents)}건) · 코드 보안 이슈 ${fmtNum(sig.code_security_issues)}건 · 분석기 감지 ${fmtNum(analyzerEff)}건 · 정책 위반 ${fmtNum(posture.policy_escape_count)}건`
+            `진행 장애 ${fmtNum(sig.active_incidents)}건 · 기준선 규칙 위반 ${fmtNum(sig.baseline_violated)}건 (높음 ${fmtNum(baseSev.high)} · 보통 ${fmtNum(baseSev.medium)}) · 분석기 감지 ${fmtNum(analyzerEff)}건 · 코드 보안 이슈 ${fmtNum(sig.code_security_issues)}건`
           );
-          const sStat = drSection("리스크 유형별 현황", "실측 통합");
-          sStat.appendChild(drStatGrid([
-            ["진행 중 인시던트", `${fmtNum(sig.active_incidents)}건 (누적 ${fmtNum(sig.total_incidents)}건)`],
-            ["코드 보안 이슈", `${fmtNum(sig.code_security_issues)}건`],
-            ["분석기 감지 기록", `${fmtNum(analyzerEff)}건`],
-            ["안전 정책 위반", `${fmtNum(posture.policy_escape_count)}건 (허용치 0)`],
-          ]));
-          rich.appendChild(sStat);
 
-          if (obs.length) {
-            const sObs = drSection("지금 확인해야 할 운영 리스크", `상위 ${Math.min(3, obs.length)}건`);
-            const list = createEl("div", "ov-dr-list");
-            obs.slice(0, 3).forEach((o) => {
-              const titleTxt = o.deep_link_panel === "incidents"
-                ? `${ovHumanize.severity(o.raw_severity || "high")} 인시던트 · ${o.status || "진행 중"}`
-                : `${o.target || o.id} · ${o.badge_label || "이상 감지"}`;
-              list.appendChild(drItemLink({
-                icon: o.icon || "/azure-icons/monitor.svg",
-                title: titleTxt,
-                sub: `${o.category || "관측"} · ${ovHumanize.timestamp(o.observed_at)}`,
-                badge: o.badge_label || o.status || "관측",
-                tone: o.tone || "sre",
-                href: ovBuildItemUrl(o.deep_link_panel || "incidents", o.deep_link_item || o.id || ""),
+          if (openIncidents.length) {
+            const sInc = drSection("진행 중인 운영 장애", `${openIncidents.length}건`);
+            const iList = createEl("div", "ov-dr-list");
+            openIncidents.slice(0, 3).forEach((o) => {
+              const ticket = o.incident_number ? `${o.incident_number} · ` : "";
+              const targetHint = o.affected_resource ? `대상: ${o.affected_resource} · ` : "";
+              iList.appendChild(drItemLink({
+                icon: "/azure-icons/monitor.svg",
+                title: `${ticket}${ovHumanize.severity(o.raw_severity || "high")} 장애 (${o.status || "진행 중"})`,
+                sub: `${targetHint}${o.category || "운영 장애"} · ${ovHumanize.timestamp(o.observed_at)}`,
+                badge: o.badge_label || "진행 중",
+                tone: "sre",
+                href: ovBuildItemUrl("incidents", o.deep_link_item || o.id || ""),
               }));
             });
-            sObs.appendChild(list);
-            rich.appendChild(sObs);
+            sInc.appendChild(iList);
+            rich.appendChild(sInc);
           }
 
-          const sSec = drSection("코드 보안 취약점 최우선 항목 (Top 3)", "실측 조회");
-          const secBox = createEl("div", "ov-dr-list");
-          secBox.appendChild(drLoading("보안 스캔 심각도 분포와 최우선 CVE를 불러오는 중"));
-          sSec.appendChild(secBox);
-          rich.appendChild(sSec);
+          if (topBaseItems.length) {
+            const sBase = drSection(
+              "우선 조치 · 기준선 규칙 위반 (Top 5)",
+              `높음 ${fmtNum(baseSev.high)} · 보통 ${fmtNum(baseSev.medium)} · 낮음 ${fmtNum(baseSev.low)}`
+            );
+            const bList = createEl("div", "ov-dr-list");
+            topBaseItems.slice(0, 5).forEach((bf) => {
+              const sevRaw = String(bf.severity || "low").toLowerCase();
+              const sevKo = ovHumanize.severity(sevRaw);
+              const refs = Array.isArray(bf.sample_resources) && bf.sample_resources.length
+                ? `대상: ${bf.sample_resources.slice(0, 3).join(", ")}`
+                : (bf.summary || "");
+              bList.appendChild(drItemLink({
+                icon: "/azure-icons/key-vault.svg",
+                title: ovHumanize.ruleId(bf.rule_id || "") || bf.rule_id || "규칙 위반",
+                sub: refs || `${bf.rule_id || ""}`,
+                badge: `${sevKo} · ${fmtNum(bf.count)}건`,
+                tone: sevRaw === "critical" || sevRaw === "high" ? "sec" : (sevRaw === "medium" ? "sre" : "neutral"),
+                href: ovBuildItemUrl("rules", bf.rule_id || ""),
+              }));
+            });
+            sBase.appendChild(bList);
+            rich.appendChild(sBase);
+          }
+
+          if (vmssFindings.length || Number(sig.code_security_issues || 0) > 0) {
+            const sOther = drSection("추가 감지 요약", "실측");
+            const summaryRows = [];
+            if (vmssFindings.length) {
+              const firstSig = vmssFindings[0].badge_label || "이상 감지";
+              summaryRows.push(["자동 분석 감지", `${firstSig} ${vmssFindings.length}건 (${vmssFindings[0].target || "리소스"} 외)`]);
+            }
+            if (typeof sig.code_security_issues === "number" && sig.code_security_issues > 0) {
+              summaryRows.push(["코드 보안 스캔", `발견 이슈 ${fmtNum(sig.code_security_issues)}건`]);
+            }
+            sOther.appendChild(drStatGrid(summaryRows));
+            rich.appendChild(sOther);
+          }
 
           rich.appendChild(drActionsSection([
-            { label: "진행 중인 인시던트 원인(RCA) 및 대응 이력 확인", href: "/operations/incidents" },
-            { label: "코드 보안 취약점 치명 · 높음 항목 우선 분류", href: "/operations/code-security" },
+            { label: "기준선 규칙 위반 전체 보기", href: "/governance/rules" },
+            { label: "코드 보안 이슈 우선 분류", href: "/operations/code-security" },
           ]));
           mountRichDrawerSlot(rich, false);
-
-          const secData = await fetchDrawerLazyJson("/api/v4/operations/security", signal);
-          if (reqId !== drawerRichReqSeq) return;
-          const issues = secData && Array.isArray(secData.code_security_issues) ? secData.code_security_issues : [];
-          if (issues.length) {
-            const counts = { critical: 0, high: 0, medium: 0, low: 0 };
-            issues.forEach((it) => {
-              const sv = String(it.severity || "low").toLowerCase();
-              if (counts[sv] != null) counts[sv] += 1;
-            });
-            const totI = Math.max(1, issues.length);
-            const frag = document.createDocumentFragment();
-            frag.appendChild(drBar([
-              { pct: (counts.critical / totI) * 100, color: "var(--sig-sec)", label: `치명 ${counts.critical}` },
-              { pct: (counts.high / totI) * 100, color: "var(--sig-sre)", label: `높음 ${counts.high}` },
-              { pct: (counts.medium / totI) * 100, color: "var(--sig-human)", label: `보통 ${counts.medium}` },
-              { pct: (counts.low / totI) * 100, color: "var(--sig-auto)", label: `낮음 ${counts.low}` },
-            ]));
-            issues.slice(0, 3).forEach((it) => {
-              const cve = Array.isArray(it.advisory_ids) && it.advisory_ids.length ? it.advisory_ids[0] : it.issue_id;
-              const scanner = Array.isArray(it.producers) && it.producers.length ? it.producers.join(", ") : "보안 스캐너";
-              const sevKo = ovHumanize.severity(it.severity || "medium");
-              frag.appendChild(drItemLink({
-                icon: "/azure-icons/key-vault.svg",
-                title: `${cve} · ${it.repo || "저장소"}`,
-                sub: `${scanner} 탐지 · ${it.priority || "우선순위"} · 조치 기한 ${it.due_days || "-"}일`,
-                badge: sevKo,
-                tone: it.severity === "critical" ? "sec" : "sre",
-                href: ovBuildItemUrl("code-security", it.issue_id || cve),
-              }));
-            });
-            secBox.replaceChildren(frag);
-          } else {
-            secBox.replaceChildren(createEl("div", "ov-dr-loading", "현재 상세 코드 보안 이슈 목록이 없습니다."));
-          }
           return;
         }
 
@@ -433,38 +434,19 @@
             itemId,
             `승인 대기 ${fmtNum(hilPendingEff)}건 · 누적 요청 ${fmtNum(sig.hil_requested_total)}건 · 시간 만료 ${fmtNum(sig.hil_timeout_total)}건 · 자동 준수 ${autoN.toLocaleString()}건`
           );
-          const apprN = Number(byOut.approval || 0);
-          const defN = Number(byOut.deferred || 0);
-          const sumN = Math.max(1, autoN + apprN + defN);
-          const sPath = drSection("제어 판단 경로 분포", `총 ${sumN.toLocaleString()}건`);
-          sPath.appendChild(drBar([
-            { pct: (autoN / sumN) * 100, color: "var(--sig-live)", label: `자동 준수 ${autoN}건 (${Math.round((autoN / sumN) * 100)}%)` },
-            { pct: (apprN / sumN) * 100, color: "var(--sig-human)", label: `승인 요청 ${apprN}건 (${Math.round((apprN / sumN) * 100)}%)` },
-            { pct: (defN / sumN) * 100, color: "var(--sig-auto)", label: `검토 보류 ${defN}건 (${Math.round((defN / sumN) * 100)}%)` },
-          ]));
-          const pendingGrid = drStatGrid([
-            ["승인 대기 추정", `${fmtNum(hilPendingEff)}건`],
-            ["누적 승인 요청", `${fmtNum(sig.hil_requested_total)}건`],
-            ["응답 시간 만료", `${fmtNum(sig.hil_timeout_total)}건`],
-            ["자동 준수 완료", `${autoN.toLocaleString()}건`],
-          ]);
-          sPath.appendChild(pendingGrid);
-          rich.appendChild(sPath);
 
-          const sQueue = drSection("대기 중인 승인 요청 미리보기 (Top 4)", "실측 조회");
+          const sQueue = drSection("지금 확인 · 승인 대기 항목 (Top 5)", `대기 ${fmtNum(hilPendingEff)}건`);
           const qList = createEl("div", "ov-dr-list");
           qList.appendChild(drLoading("실제 승인 대기열 항목을 불러오는 중"));
           sQueue.appendChild(qList);
           rich.appendChild(sQueue);
 
-          const actionsWrap = drActionsSection([
-            { label: `대기 중인 ${fmtNum(hilPendingEff)}건 승인 요청 검토 및 결정`, href: "/operations/hil-queue" },
-            { label: "반복 승인 규칙의 자동화 승격 심사 검토", href: "/governance/promotion-gates" },
-          ]);
-          rich.appendChild(actionsWrap);
+          rich.appendChild(drActionsSection([
+            { label: "반복 승인 규칙의 자동화 승격 심사", href: "/governance/promotion-gates" },
+          ]));
           mountRichDrawerSlot(rich, false);
 
-          const hilData = await fetchDrawerLazyJson("/api/v4/operations/hil-queue?limit=4", signal);
+          const hilData = await fetchDrawerLazyJson("/api/v4/operations/hil-queue?limit=5", signal);
           if (reqId !== drawerRichReqSeq) return;
           const hItems = hilData && Array.isArray(hilData.items) ? hilData.items : [];
           const queueTotal = hilData && typeof hilData.total_count === "number"
@@ -472,17 +454,11 @@
             : (hilData && typeof hilData.count === "number" ? hilData.count : hItems.length);
           if (queueTotal > 0) {
             const headMeta = sQueue.querySelector(".ov-dr-sec-head .cell-mono");
-            if (headMeta) headMeta.textContent = `대기열 ${queueTotal.toLocaleString()}건 중 상위 ${Math.min(4, hItems.length)}건`;
-            if (hilPendingEff <= 0) {
-              const firstStatVal = pendingGrid.querySelector(".ov-dr-stat-val");
-              if (firstStatVal) firstStatVal.textContent = `${queueTotal.toLocaleString()}건`;
-              const firstAct = actionsWrap.querySelector(".ov-dr-action");
-              if (firstAct) firstAct.textContent = `대기 중인 ${queueTotal.toLocaleString()}건 승인 요청 검토 및 결정`;
-            }
+            if (headMeta) headMeta.textContent = `대기열 ${queueTotal.toLocaleString()}건 중 상위 ${Math.min(5, hItems.length)}건`;
           }
           if (hItems.length) {
             const frag = document.createDocumentFragment();
-            hItems.slice(0, 4).forEach((it) => {
+            hItems.slice(0, 5).forEach((it) => {
               const ruleKo = ovHumanize.ruleId(it.rule_id || "");
               const actKo = ovHumanize.remediationAction(it.action_type || "");
               const ctxSum = it.approval_context && typeof it.approval_context.summary === "string"
@@ -495,10 +471,12 @@
               const stKo = rawSt === "approved_ready_to_execute"
                 ? "승인 완료 · 실행 대기"
                 : (approvalStatusLabelKo(it.status) || "승인 대기");
+              const expRaw = (it.approval_context && it.approval_context.expires_at) || it.expires_at || "";
+              const expHint = expRaw ? ` · 만료 ${ovHumanize.timestamp(expRaw)}` : "";
               frag.appendChild(drItemLink({
                 icon: "/azure-icons/virtual-machine.svg",
                 title: ruleKo || actKo || ctxSum || "승인 요청",
-                sub: ctxSum || `대상: ${resShort} · 조치: ${actKo || "승인 검토"}`,
+                sub: `${ctxSum || `대상: ${resShort} · 조치: ${actKo || "승인 검토"}`}${expHint}`,
                 badge: `${stKo} · ${sevKo}`,
                 tone: it.severity === "critical" || it.severity === "high" ? "sec" : "human",
                 href: ovBuildItemUrl("hil-queue", it.approval_id || it.correlation_id || ""),
@@ -514,121 +492,122 @@
         // A-4: Governance Maintenance KPI
         if (itemId === "kpi:governance") {
           const shPct = typeof posture.shadow_share === "number" ? posture.shadow_share * 100 : 100;
-          const enPctPrompt = typeof posture.enforce_share === "number" ? posture.enforce_share * 100 : 0;
-          syncDrawerAskChatPrompt(
-            triggerEl,
-            panelId,
-            itemId,
-            `관찰 ${shPct.toFixed(1)}% · 실행 ${enPctPrompt.toFixed(1)}% · 정책 위반 ${fmtNum(posture.policy_escape_count)}건 · 활성 규칙 ${fmtNum(d.active_rules_count)}개 · 감사 기록 ${fmtNum(posture.event_count)}건`
-          );
           const enPct = typeof posture.enforce_share === "number" ? posture.enforce_share * 100 : 0;
           const t0Cnt = typeof byTier.T0 === "number" ? byTier.T0 : (typeof byTier.t0 === "number" ? byTier.t0 : 0);
           const t1Cnt = typeof byTier.T1 === "number" ? byTier.T1 : (typeof byTier.t1 === "number" ? byTier.t1 : 0);
           const t2Cnt = typeof byTier.T2 === "number" ? byTier.T2 : (typeof byTier.t2 === "number" ? byTier.t2 : 0);
-          const sMat = drSection("자율성 성숙도 & AI 호출 절감", `감사 ${fmtNum(posture.event_count)}건`);
-          sMat.appendChild(drBar([
-            { pct: shPct, color: "var(--sig-auto)", label: `관찰(Shadow) ${shPct.toFixed(1)}%` },
-            { pct: enPct, color: "var(--sig-live)", label: `실행(Enforce) ${enPct.toFixed(1)}%` },
-          ]));
-          sMat.appendChild(drStatGrid([
-            ["안전 정책 위반", `${fmtNum(posture.policy_escape_count)}건 (허용치 0)`],
-            ["활성 운영 규칙", `${fmtNum(d.active_rules_count)}개`],
-            ["T0 무토큰 / T1 경량", `T0 ${fmtNum(t0Cnt)} · T1 ${fmtNum(t1Cnt)}`],
-            ["T2 심층 추론 호출", `${fmtNum(t2Cnt)}건`],
-          ]));
-          rich.appendChild(sMat);
+          syncDrawerAskChatPrompt(
+            triggerEl,
+            panelId,
+            itemId,
+            `관찰 ${shPct.toFixed(1)}% · 실행 ${enPct.toFixed(1)}% · 정책 위반 ${fmtNum(posture.policy_escape_count)}건 · 활성 규칙 ${fmtNum(d.active_rules_count)}개 · T0 ${fmtNum(t0Cnt)} / T1 ${fmtNum(t1Cnt)} / T2 ${fmtNum(t2Cnt)}`
+          );
 
-          const sGuard = drSection("6대 결정론적 안전 가드 요약", "실측 조회");
+          const sGuard = drSection("주의 · 미측정 통제 항목", "실측 조회");
           const gList = createEl("div", "ov-dr-list");
-          gList.appendChild(drLoading("6대 안전 가드 평가 현황을 불러오는 중"));
+          gList.appendChild(drLoading("안전 가드 평가 현황을 불러오는 중"));
           sGuard.appendChild(gList);
           rich.appendChild(sGuard);
 
+          const sSum = drSection("자율성 단계 · AI 호출 절감", "실측 요약");
+          sSum.appendChild(drStatGrid([
+            ["자율성 모드", `관찰 ${shPct.toFixed(0)}% · 실행 ${enPct.toFixed(0)}% (위반 ${fmtNum(posture.policy_escape_count)}건)`],
+            ["AI 호출 티어", `T0 ${fmtNum(t0Cnt)} · T1 ${fmtNum(t1Cnt)} · T2 ${fmtNum(t2Cnt)}`],
+          ]));
+          rich.appendChild(sSum);
+
           rich.appendChild(drActionsSection([
-            { label: "6대 안전 가드 상세 및 벤치마크 검증 확인", href: "/overview/control-assurance" },
-            { label: "관찰 → 실행 승격 심사 게이트 검토", href: "/governance/promotion-gates" },
+            { label: "수집기 연동 · 미측정 해소 설정", href: "/settings/integrations" },
+            { label: "관찰 → 실행 승격 심사 게이트", href: "/governance/promotion-gates" },
           ]));
           mountRichDrawerSlot(rich, false);
 
           const ctrlData = await fetchDrawerLazyJson("/api/v4/overview/control-assurance", signal);
           if (reqId !== drawerRichReqSeq) return;
           const guards = ctrlData && Array.isArray(ctrlData.guards) ? ctrlData.guards : [];
-          if (guards.length) {
+          const attentionGuards = guards.filter((g) => g && g.status !== "pass");
+          const passCnt = guards.length - attentionGuards.length;
+          const headMeta = sGuard.querySelector(".ov-dr-sec-head .cell-mono");
+          if (headMeta) headMeta.textContent = `주의·미측정 ${attentionGuards.length}건 · 정상 ${passCnt}건`;
+          if (attentionGuards.length) {
             const frag = document.createDocumentFragment();
-            guards.slice(0, 6).forEach((g) => {
+            attentionGuards.forEach((g) => {
               const isUnm = g.status === "not-measured";
-              const bdg = isUnm
-                ? "미측정"
-                : `${g.status === "pass" ? "통과" : "추적"} ${typeof g.value_pct === "number" ? g.value_pct.toFixed(1) + "%" : ""}`.trim();
-              const tone = isUnm ? "neutral" : (g.status === "pass" ? "live" : (g.status === "fail" ? "sec" : "sre"));
+              const bdg = isUnm ? "미측정" : (g.status === "fail" ? "위반" : "주의");
+              const tone = isUnm ? "neutral" : (g.status === "fail" ? "sec" : "sre");
               frag.appendChild(drItemLink({
                 icon: "/azure-icons/monitor.svg",
                 title: g.title || g.code,
-                sub: g.detail || g.threshold || "",
+                sub: g.detail_ko || g.detail || g.threshold || "",
                 badge: bdg,
                 tone,
-                href: ovBuildItemUrl("control-assurance", `guard:${g.code || ""}`),
+                href: isUnm ? "/settings/integrations" : ovBuildItemUrl("control-assurance", `guard:${g.code || ""}`),
               }));
             });
             gList.replaceChildren(frag);
+          } else if (guards.length) {
+            gList.replaceChildren(createEl("div", "ov-dr-loading", `전체 안전 가드 ${guards.length}건 모두 정상 통과 상태입니다.`));
           } else {
             gList.replaceChildren(createEl("div", "ov-dr-loading", "안전 가드 실측 데이터를 불러올 수 없습니다."));
           }
           return;
         }
 
-        // C-3: Security Signal Chip
+        // C-3: Baseline Findings Signal Chip (matches "기준선 규칙 위반 214건")
         if (itemId === "signal:security") {
-          const sSec = drSection("보안 취약점 심각도 분포 및 최우선 CVE (Top 4)", `총 ${fmtNum(sig.code_security_issues)}건`);
-          const secList = createEl("div", "ov-dr-list");
-          secList.appendChild(drLoading("코드 보안 스캔 결과를 불러오는 중"));
-          sSec.appendChild(secList);
-          rich.appendChild(sSec);
+          const topBase = d.top_baseline_findings && typeof d.top_baseline_findings === "object"
+            ? d.top_baseline_findings
+            : { items: [], severity_counts: { high: 0, medium: 0, low: 0 } };
+          const topBaseItems = Array.isArray(topBase.items) ? topBase.items : [];
+          const baseSev = topBase.severity_counts || {};
+          const totViol = Number(sig.baseline_violated || 0);
+          syncDrawerAskChatPrompt(
+            triggerEl,
+            panelId,
+            itemId,
+            `기준선 규칙 위반 ${fmtNum(totViol)}건 (높음 ${fmtNum(baseSev.high)} · 보통 ${fmtNum(baseSev.medium)} · 낮음 ${fmtNum(baseSev.low)}) · 코드 보안 이슈 ${fmtNum(sig.code_security_issues)}건`
+          );
 
-          rich.appendChild(drCheckPills("보안 거버넌스 경계", [
-            { label: `안전 정책 위반 ${fmtNum(posture.policy_escape_count)}건`, color: "var(--sig-live)" },
-            { label: `활성 보안·운영 규칙 ${fmtNum(d.active_rules_count)}개`, color: "var(--sig-auto)" },
-            { label: "무단 변경 차단 유지", color: "var(--sig-live)" },
+          const sBase = drSection(
+            "기준선 규칙 위반 심각도 · 우선 조치 (Top 5)",
+            `총 ${fmtNum(totViol)}건`
+          );
+          const denom = Math.max(1, Number(baseSev.high || 0) + Number(baseSev.medium || 0) + Number(baseSev.low || 0));
+          sBase.appendChild(drBar([
+            { pct: (Number(baseSev.high || 0) / denom) * 100, color: "var(--sig-sec)", label: `높음 ${fmtNum(baseSev.high)}` },
+            { pct: (Number(baseSev.medium || 0) / denom) * 100, color: "var(--sig-sre)", label: `보통 ${fmtNum(baseSev.medium)}` },
+            { pct: (Number(baseSev.low || 0) / denom) * 100, color: "var(--sig-auto)", label: `낮음 ${fmtNum(baseSev.low)}` },
           ]));
-          rich.appendChild(drActionsSection([
-            { label: "코드 보안 화면에서 치명 · 높음 취약점 전체 보기", href: "/operations/code-security" },
-            { label: "운영 규칙 카탈로그에서 보안 정책 확인", href: "/governance/rules" },
-          ]));
-          mountRichDrawerSlot(rich, false);
-
-          const secData = await fetchDrawerLazyJson("/api/v4/operations/security", signal);
-          if (reqId !== drawerRichReqSeq) return;
-          const issues = secData && Array.isArray(secData.code_security_issues) ? secData.code_security_issues : [];
-          if (issues.length) {
-            const counts = { critical: 0, high: 0, medium: 0, low: 0 };
-            issues.forEach((it) => {
-              const sv = String(it.severity || "low").toLowerCase();
-              if (counts[sv] != null) counts[sv] += 1;
-            });
-            const totI = Math.max(1, issues.length);
-            const frag = document.createDocumentFragment();
-            frag.appendChild(drBar([
-              { pct: (counts.critical / totI) * 100, color: "var(--sig-sec)", label: `치명 ${counts.critical}` },
-              { pct: (counts.high / totI) * 100, color: "var(--sig-sre)", label: `높음 ${counts.high}` },
-              { pct: (counts.medium / totI) * 100, color: "var(--sig-human)", label: `보통 ${counts.medium}` },
-              { pct: (counts.low / totI) * 100, color: "var(--sig-auto)", label: `낮음 ${counts.low}` },
-            ]));
-            issues.slice(0, 4).forEach((it) => {
-              const cve = Array.isArray(it.advisory_ids) && it.advisory_ids.length ? it.advisory_ids[0] : it.issue_id;
-              const scanner = Array.isArray(it.producers) && it.producers.length ? it.producers.join(", ") : "보안 스캐너";
-              frag.appendChild(drItemLink({
+          const bList = createEl("div", "ov-dr-list");
+          if (topBaseItems.length) {
+            topBaseItems.slice(0, 5).forEach((bf) => {
+              const sevRaw = String(bf.severity || "low").toLowerCase();
+              const sevKo = ovHumanize.severity(sevRaw);
+              const refs = Array.isArray(bf.sample_resources) && bf.sample_resources.length
+                ? `대상: ${bf.sample_resources.slice(0, 3).join(", ")}`
+                : (bf.summary || "");
+              bList.appendChild(drItemLink({
                 icon: "/azure-icons/key-vault.svg",
-                title: `${cve} · ${it.repo || "저장소"}`,
-                sub: `${scanner} · ${it.priority || "우선순위"} · 조치 기한 ${it.due_days || "-"}일`,
-                badge: ovHumanize.severity(it.severity || "medium"),
-                tone: it.severity === "critical" ? "sec" : "sre",
-                href: ovBuildItemUrl("code-security", it.issue_id || cve),
+                title: ovHumanize.ruleId(bf.rule_id || "") || bf.rule_id || "규칙 위반",
+                sub: refs || `${bf.rule_id || ""}`,
+                badge: `${sevKo} · ${fmtNum(bf.count)}건`,
+                tone: sevRaw === "critical" || sevRaw === "high" ? "sec" : (sevRaw === "medium" ? "sre" : "neutral"),
+                href: ovBuildItemUrl("rules", bf.rule_id || ""),
               }));
             });
-            secList.replaceChildren(frag);
           } else {
-            secList.replaceChildren(createEl("div", "ov-dr-loading", "표시할 상세 보안 스캔 항목이 없습니다."));
+            bList.appendChild(createEl("div", "ov-dr-loading", "현재 열린 기준선 규칙 위반 항목이 없습니다."));
           }
+          sBase.appendChild(bList);
+          rich.appendChild(sBase);
+
+          if (typeof sig.code_security_issues === "number" && sig.code_security_issues > 0) {
+            rich.appendChild(drBoundaryNote(`참고: 별도 코드 보안 스캔 이슈 ${fmtNum(sig.code_security_issues)}건이 감지되었습니다.`));
+          }
+          rich.appendChild(drActionsSection([
+            { label: `코드 보안 이슈 ${fmtNum(sig.code_security_issues)}건 보기`, href: "/operations/code-security" },
+          ]));
+          mountRichDrawerSlot(rich, false);
           return;
         }
 
@@ -641,37 +620,28 @@
             const sInfo = drSection("사건 핵심 정보", ev.clockKo);
             const statPairs = [
               ["대상 리소스", ev.resDisplay],
-              ["발동 규칙 · 원인", ev.causeLine],
+              ["원인 · 규칙", ev.causeLine],
               ["제안 · 처리 조치", ev.actionLine],
-              ["현재 상태 · 심각도", ev.headerBadge],
-              ["담당 주체", ev.actorClean],
+              ["상태 · 심각도", ev.headerBadge],
               ["발생 시각", ev.timeFullKo],
             ];
+            if (pt.approval_id && pt.expires_at) {
+              statPairs.push(["승인 만료", ovHumanize.timestamp(pt.expires_at)]);
+            }
             if (typeof pt.risk_score === "number") {
-              statPairs.push(["실측 위험도 점수", `${pt.risk_score} / 100`]);
+              statPairs.push(["실측 위험도", `${pt.risk_score} / 100`]);
             }
             sInfo.appendChild(drStatGrid(statPairs));
             rich.appendChild(sInfo);
 
-            const isApproval = pt.series === "human" || Boolean(pt.approval_id);
-            rich.appendChild(drCheckPills("안전장치 및 실행 경계", [
-              { label: ev.modeKo, color: "var(--sig-auto)" },
-              { label: isApproval ? "사전 승인 필수" : "자동 관측 기록", color: isApproval ? "var(--sig-human)" : "var(--sig-live)" },
-              { label: "감사 해시 체인 검증", color: "var(--sig-live)" },
-            ]));
-
             const acts = [];
-            if (pt.approval_id) {
-              acts.push({ label: "승인 대기열에서 변경 diff 확인 후 승인 · 반려", href: ovBuildItemUrl("hil-queue", pt.approval_id) });
-            }
             if (pt.resource_name) {
-              acts.push({ label: `${pt.resource_name} 6축 리소스 상태 확인`, href: ovBuildItemUrl("resources", pt.resource_name) });
+              acts.push({ label: `${pt.resource_name} 6축 상태 확인`, href: ovBuildItemUrl("resources", pt.resource_name) });
             }
             if (pt.correlation_id) {
-              acts.push({ label: "같은 추적 흐름(Trace)에서 전후 판단 과정 보기", href: ovBuildItemUrl("trace", pt.correlation_id) });
+              acts.push({ label: "실행 추적(Trace) 보기", href: ovBuildItemUrl("trace", pt.correlation_id) });
             }
-            acts.push({ label: "운영 이력에서 기록 원문 및 무결성 확인", href: ovBuildItemUrl("audit", pt.id || itemId) });
-            rich.appendChild(drActionsSection(acts.slice(0, 3)));
+            if (acts.length) rich.appendChild(drActionsSection(acts.slice(0, 2)));
             mountRichDrawerSlot(rich, false);
             return;
           }
@@ -687,20 +657,26 @@
               : (matchedObs.raw_vertical === "change_safety" || matchedObs.raw_vertical === "change-safety")
                 ? "변경 안전 (Change Safety)"
                 : "운영 일반";
-            /* The status is shown once, in the "진행 상태" fact below; the section head does not repeat it. */
-            const sInc = drSection("인시던트 핵심 상태");
-            sInc.appendChild(drStatGrid([
-              ["운영 영역", vertKo],
-              ["심각도", ovHumanize.severity(matchedObs.raw_severity || "medium")],
+            const sInc = drSection("인시던트 핵심 정보", matchedObs.incident_number || "");
+            const incPairs = [
+              ["영역 · 심각도", `${vertKo} · ${ovHumanize.severity(matchedObs.raw_severity || "medium")}`],
               ["진행 상태", matchedObs.status || "관측 중"],
-              ["최초 감지 시각", ovHumanize.timestamp(matchedObs.observed_at)],
-            ]));
+              ["감지 시각", ovHumanize.timestamp(matchedObs.observed_at)],
+            ];
+            if (matchedObs.affected_resource) {
+              incPairs.push(["영향 리소스", matchedObs.affected_resource]);
+            }
+            sInc.appendChild(drStatGrid(incPairs));
             rich.appendChild(sInc);
 
-            rich.appendChild(drActionsSection([
-              { label: "장애 대응 화면에서 인시던트 타임라인 및 RCA 확인", href: ovBuildItemUrl("incidents", itemId) },
-              { label: "실행 추적(Trace)에서 연관 판단 워터폴 보기", href: ovBuildItemUrl("trace", itemId) },
-            ]));
+            const incActs = [
+              { label: "실행 추적(Trace)에서 전후 판단 보기", href: ovBuildItemUrl("trace", itemId) },
+            ];
+            if (matchedObs.affected_resource) {
+              const shortRes = matchedObs.affected_resource.split("/").pop() || matchedObs.affected_resource;
+              incActs.unshift({ label: `${shortRes} 6축 상태 확인`, href: ovBuildItemUrl("resources", "", { q: shortRes }) });
+            }
+            rich.appendChild(drActionsSection(incActs.slice(0, 2)));
             mountRichDrawerSlot(rich, false);
             return;
           }
@@ -712,21 +688,22 @@
               ? "compute.vm-scale-set"
               : (matchedObs.target || "")
           );
-          const sFind = drSection("대상 리소스 컨텍스트", matchedObs.badge_label || "자동 분석");
+          const sameSig = obs.filter((o) => o && o.raw_signal && o.raw_signal === matchedObs.raw_signal);
+          const sigPos = sameSig.length > 1
+            ? `동일 신호 ${sameSig.length}건 중 ${sameSig.findIndex((o) => o.id === matchedObs.id) + 1}번째`
+            : (matchedObs.badge_label || "자동 분석");
+          const sFind = drSection("대상 리소스 컨텍스트", sigPos);
           sFind.appendChild(drStatGrid([
             ["대상 리소스", matchedObs.target || itemId],
-            ["리소스 유형", resTypeKo],
-            ["소속 리소스 그룹", rgName],
+            ["유형 · 리소스 그룹", `${resTypeKo} · ${rgName}`],
             ["감지 신호 · 상태", `${matchedObs.badge_label || "이상 감지"} · ${matchedObs.status || "게시됨"}`],
             ["감지 시각", ovHumanize.timestamp(matchedObs.observed_at)],
-            ["분석 출처", ovHumanize.actor(matchedObs.assessed_by || "analyzer")],
           ]));
           rich.appendChild(sFind);
 
           rich.appendChild(drActionsSection([
-            { label: `${matchedObs.target || "리소스"} 6축 기록 상태 확인`, href: ovBuildItemUrl("resources", matchedObs.target || itemId) },
-            { label: "온톨로지 관계도에서 영향 받는 워크로드 보기", href: ovBuildItemUrl("ontology", matchedObs.id || itemId) },
-            { label: "운영 이력에서 분석기 감지 영수증 확인", href: ovBuildItemUrl("audit", matchedObs.id || itemId) },
+            { label: `${matchedObs.target || "리소스"} 6축 상태 확인`, href: ovBuildItemUrl("resources", "", { q: matchedObs.target || "" }) },
+            { label: "온톨로지 의존성 보기", href: ovBuildItemUrl("ontology", matchedObs.id || itemId) },
           ]));
           mountRichDrawerSlot(rich, false);
         }

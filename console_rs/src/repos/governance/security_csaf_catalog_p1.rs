@@ -517,7 +517,7 @@ pub(super) fn lens_title_ko(lens_id: &str) -> &'static str {
         "memory-safety" => "메모리 안전성 · 버퍼/UAF/널 역참조 (C/C++/Rust/Zig)",
         "xml-external-entity" => "XML 외부 엔티티 주입 (XXE)",
         "weak-cryptography" => "취약 암호 알고리즘 · 안전하지 않은 난수/서명",
-        _ => "미지 취약점 분석 렌즈",
+        _ => "사전 보안 점검 항목",
     }
 }
 
@@ -1071,7 +1071,7 @@ pub(super) fn cve_entry_to_json(c: &MsrcCveEntry, runtime_detected: bool) -> Val
         "exploitation_more_likely" => "악용 가능성 높음",
         "exploitation_less_likely" => "악용 가능성 낮음",
         "exploitation_unlikely" => "악용 가능성 희박",
-        "publicly_disclosed" => "공개 취약점",
+        "publicly_disclosed" => "미패치 공개 CVE",
         _ => "미확인",
     };
     let sev_ko = match c.severity.as_str() {
@@ -1202,7 +1202,8 @@ pub async fn fetch_security_cves(
 ) -> Value {
     let lim = clamp_limit(limit, 80, 300);
     let off = offset.unwrap_or(0).min(100_000);
-    let catalog = load_msrc_csaf_catalog_async().await;
+    let effective = load_effective_cve_catalog_async(db).await;
+    let catalog = &effective.catalog;
 
     let (proj_and_rt, ops_sec, onto_index, interviews) = tokio::join!(
         fetch_msrc_projection_and_runtime_cves(db),
@@ -1615,6 +1616,21 @@ pub async fn fetch_security_cves(
             Value::Null
         };
         if let Some(obj) = item.as_object_mut() {
+            let src_feed = effective
+                .entry_source_feeds
+                .get(&cve_id)
+                .map(String::as_str)
+                .unwrap_or(if rt_hit { "runtime_code_security" } else { "msrc_csaf_baseline" });
+            let is_cisa_kev = effective.entry_cisa_kev.contains(&cve_id);
+            let kev_due = effective
+                .entry_kev_due_dates
+                .get(&cve_id)
+                .cloned()
+                .map(Value::String)
+                .unwrap_or(Value::Null);
+            obj.insert("source_feed".to_string(), json!(src_feed));
+            obj.insert("cisa_kev".to_string(), json!(is_cisa_kev));
+            obj.insert("kev_due_date".to_string(), kev_due);
             obj.insert("observation_evidence".to_string(), obs_ev);
             obj.insert("interview".to_string(), interview.unwrap_or(Value::Null));
             obj.insert("interview_request".to_string(), iv_req);
@@ -1623,6 +1639,8 @@ pub async fn fetch_security_cves(
 
     let eval_source = if msrc_proj_cnt > 0 {
         "msrc-csaf-shadow-assessment"
+    } else if effective.live_meta.synced_at_unix > 0 {
+        "repository-catalog+live-feeds"
     } else {
         "repository-catalog"
     };
@@ -1631,19 +1649,29 @@ pub async fn fetch_security_cves(
         runtime_cve_rows.truncate(MAX_RUNTIME_CVE_ROWS);
     }
     let db_status = if db_available { "measured" } else { "not-measured" };
+    let source_label = match (db_available, effective.live_meta.synced_at_unix > 0) {
+        (true, true) => "msrc-csaf-catalog+live-feeds+postgres",
+        (false, true) => "msrc-csaf-catalog+live-feeds",
+        (true, false) => "msrc-csaf-catalog+postgres",
+        (false, false) => "msrc-csaf-catalog",
+    };
 
     json!({
         "measurement_status": "measured",
         "db_measurement_status": db_status,
         "runtime_metrics_available": db_available,
-        "source": if db_available { "msrc-csaf-catalog+postgres" } else { "msrc-csaf-catalog" },
+        "source": source_label,
         "evaluation_source": eval_source,
         "source_revision": catalog.source_revision,
         "advisories_digest": catalog.advisories_digest,
         "crosswalk_digest": catalog.crosswalk_digest,
         "loaded_at_unix": catalog.loaded_at_unix,
+        "live_feed_sync": effective.live_meta,
         "summary": {
             "msrc_total_cves": catalog.cves.len(),
+            "baseline_msrc_cves": effective.live_meta.baseline_cve_count,
+            "live_msrc_delta_cves": effective.live_meta.msrc_delta_count,
+            "live_cisa_kev_cves": effective.live_meta.cisa_kev_count,
             "unified_total_cves": catalog.cves.len() + runtime_cves.len().saturating_sub(msrc_runtime_matched),
             "msrc_total_advisories": catalog.total_advisories,
             "exploited_count": catalog.exploited_count,

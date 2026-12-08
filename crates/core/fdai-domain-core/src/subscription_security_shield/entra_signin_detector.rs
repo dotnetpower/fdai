@@ -630,23 +630,91 @@ fn parse_bool_str(raw: &str) -> Option<bool> {
     }
 }
 
+/// Zero-dependency RFC-4180 CSV record splitter supporting embedded newlines inside quoted fields,
+/// `""` escaped quotes, and UTF-8 BOM stripping, bounded by `max_rows`.
+fn parse_rfc4180_csv_records(csv_text: &str, max_rows: usize) -> Vec<Vec<String>> {
+    let text = csv_text.trim_start_matches('\u{feff}');
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut chars = text.chars().peekable();
+    let mut in_quotes = false;
+    let mut field_started = false;
+
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    let _ = chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '"' if !field_started => {
+                in_quotes = true;
+                field_started = true;
+            }
+            ',' => {
+                row.push(std::mem::take(&mut field));
+                field_started = false;
+            }
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    let _ = chars.next();
+                }
+                if !row.is_empty() || !field.is_empty() {
+                    row.push(std::mem::take(&mut field));
+                    rows.push(std::mem::take(&mut row));
+                    if rows.len() > max_rows {
+                        return rows;
+                    }
+                }
+                field_started = false;
+            }
+            '\n' => {
+                if !row.is_empty() || !field.is_empty() {
+                    row.push(std::mem::take(&mut field));
+                    rows.push(std::mem::take(&mut row));
+                    if rows.len() > max_rows {
+                        return rows;
+                    }
+                }
+                field_started = false;
+            }
+            _ => {
+                field.push(ch);
+                field_started = true;
+            }
+        }
+    }
+    if !row.is_empty() || !field.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
 /// Streams a UTF-8 (with optional BOM) Entra ID Sign-in Log CSV export into `EntraSignInRecord`s,
-/// bounded by `MAX_CSV_ROWS_PARSED`.
+/// supporting multiline quoted fields and bounded by `MAX_CSV_ROWS_PARSED`.
 #[must_use]
 pub fn parse_entra_signin_csv(csv_text: &str, default_ts_ms: i64) -> Vec<EntraSignInRecord> {
-    let mut lines = csv_text.lines();
-    let Some(header_line) = lines.next() else {
+    let mut records = parse_rfc4180_csv_records(csv_text, MAX_CSV_ROWS_PARSED).into_iter();
+    let Some(headers) = records.next() else {
         return Vec::new();
     };
-    let headers = parse_rfc4180_csv_row(header_line.trim_start_matches('\u{feff}'));
     let cmap = CsvColumnMap::from_headers(&headers);
 
     let mut out = Vec::new();
-    for line in lines.take(MAX_CSV_ROWS_PARSED) {
-        if line.trim().is_empty() {
+    for cols in records.take(MAX_CSV_ROWS_PARSED) {
+        if cols.iter().all(|c| c.trim().is_empty()) {
             continue;
         }
-        let cols = parse_rfc4180_csv_row(line);
         let ts = parse_iso8601_utc_ms(col_val(&cols, cmap.created_dt)).unwrap_or(default_ts_ms);
         let upn = {
             let u = col_val(&cols, cmap.upn);
@@ -860,7 +928,15 @@ pub fn evaluate_entra_signin_records(
                         )
                     }
                 } else {
-                    let score = if is_high_level || is_at_risk { 510_u32 } else { 475_u32 };
+                    let only_unfamiliar = !matched_risk_tokens.is_empty()
+                        && matched_risk_tokens.iter().all(|t| *t == "unfamiliarfeatures");
+                    let score = if is_high_level || is_at_risk {
+                        510_u32
+                    } else if only_unfamiliar {
+                        420_u32
+                    } else {
+                        475_u32
+                    };
                     (
                         ActivitySignalKind::DeniedProbeAttempt,
                         score,
@@ -1110,16 +1186,21 @@ pub fn evaluate_entra_signin_records(
                 let a = &pair[0];
                 let b = &pair[1];
                 let dt_ms = b.ts_ms.saturating_sub(a.ts_ms);
-                if dt_ms <= 0 || dt_ms > IMPOSSIBLE_TRAVEL_MAX_WINDOW_MS || a.ip == b.ip {
+                if dt_ms < 0 || dt_ms > IMPOSSIBLE_TRAVEL_MAX_WINDOW_MS || a.ip == b.ip {
                     continue;
                 }
                 let dist_km = haversine_km(a.lat, a.lon, b.lat, b.lon);
-                let dt_hours = (dt_ms as f64) / 3_600_000.0;
-                if dt_hours <= 0.0 {
+                if dist_km < IMPOSSIBLE_TRAVEL_MIN_KM {
                     continue;
                 }
-                let speed_kmh = dist_km / dt_hours;
-                if dist_km >= IMPOSSIBLE_TRAVEL_MIN_KM && speed_kmh >= IMPOSSIBLE_TRAVEL_MIN_KMH {
+                // Simultaneous distant sessions (dt_ms == 0, >= 500km, distinct IPs) are classic
+                // token/session replay indicators and MUST NOT be dropped by dt_ms <= 0.
+                let speed_kmh = if dt_ms == 0 {
+                    99_999.0
+                } else {
+                    dist_km / ((dt_ms as f64) / 3_600_000.0)
+                };
+                if speed_kmh >= IMPOSSIBLE_TRAVEL_MIN_KMH {
                     user_pairs += 1;
                     let cross_country = !a.country.is_empty()
                         && !b.country.is_empty()
@@ -1344,5 +1425,33 @@ mod tests {
             report.signals[0].kind,
             ActivitySignalKind::AnomalousOutboundExfiltration
         );
+    }
+
+    #[test]
+    fn hardening_multiline_csv_simultaneous_distant_travel_dismissed_suppression_and_score_tiering() {
+        // 1. Multiline quoted failureReason + simultaneous distant session (dt_ms == 0) + dismissed risk suppression
+        let csv = concat!(
+            "\u{feff}createdDateTime,userPrincipalName,ipAddress,status.errorCode,status.failureReason,riskState,riskLevelDuringSignIn,riskEventTypes_v2,location.countryOrRegion,location.geoCoordinates.latitude,location.geoCoordinates.longitude\n",
+            "2026-12-03T10:00:00Z,simul@example.invalid,203.0.113.10,0,\"Line1\nLine2\",none,none,\"[]\",KR,37.5665,126.9780\n",
+            "2026-12-03T10:00:00Z,simul@example.invalid,198.51.100.44,0,\"OK\",none,none,\"[]\",US,40.7128,-74.0060\n",
+            "2026-12-03T10:05:00Z,dismissed@example.invalid,203.0.113.11,50126,\"Admin cleared\",dismissed,high,\"[\"\"maliciousIPAddress\"\"]\",US,40.7128,-74.0060\n",
+            "2026-12-03T10:06:00Z,unfam@example.invalid,203.0.113.12,50126,\"Fail\",none,none,\"[\"\"unfamiliarFeatures\"\"]\",KR,37.5665,126.9780\n",
+            "2026-12-03T10:07:00Z,malip@example.invalid,203.0.113.13,50126,\"Fail\",none,none,\"[\"\"maliciousIPAddress\"\"]\",US,40.7128,-74.0060\n"
+        );
+        let report = evaluate_entra_signin_csv(csv, 1_760_000_000_000);
+        assert_eq!(report.summary.records_evaluated, 5);
+        assert_eq!(report.summary.impossible_travel_users, 1);
+        assert!(!report.signals.iter().any(|s| s.actor_id == "dismissed@example.invalid"));
+        let unfam = report
+            .signals
+            .iter()
+            .find(|s| s.actor_id == "unfam@example.invalid")
+            .expect("unfamiliarFeatures signal");
+        let malip = report
+            .signals
+            .iter()
+            .find(|s| s.actor_id == "malip@example.invalid")
+            .expect("maliciousIPAddress signal");
+        assert!(malip.anomaly_score_x100 > unfam.anomaly_score_x100);
     }
 }

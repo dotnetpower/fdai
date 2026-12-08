@@ -293,32 +293,13 @@
 
           const proxy = document.getElementById("ovGlDrawerProxy");
           if (!proxy) return;
-          const factRows = [
-            ["대상 리소스", ev.resDisplay],
-            ["발동 규칙 · 원인", ev.causeLine],
-            ["제안 · 처리 조치", ev.actionLine],
-            ["현재 상태 · 심각도", ev.headerBadge],
-            ["담당 주체", ev.actorClean],
-            ["발생 시각", ev.timeFullKo],
-          ];
-          if (typeof pt.raw.risk_score === "number") {
-            factRows.push(["실측 위험도 점수", `${pt.raw.risk_score} / 100`]);
+          const techPairs = [];
+          if (pt.raw.correlation_id) techPairs.push(["연관 추적 ID", pt.raw.correlation_id]);
+          if (pt.raw.approval_id) techPairs.push(["승인 요청 ID", pt.raw.approval_id]);
+          if (pt.raw.seq != null && techPairs.length < 2) techPairs.push(["운영 이력 번호", `#${pt.raw.seq}`]);
+          if (!techPairs.length && (pt.raw.resource_ref || pt.itemId)) {
+            techPairs.push(["추적 참조 ID", pt.raw.resource_ref || pt.itemId]);
           }
-          const techPairs = [
-            ["항목 식별자", pt.itemId],
-            ["승인 요청 ID", pt.raw.approval_id || ""],
-            ["연관 추적 ID", pt.raw.correlation_id || ""],
-            ["원본 규칙 키", pt.raw.rule_id || ""],
-            ["원본 조치 키", pt.raw.action_type || ""],
-            ["원본 액션 키", pt.raw.action_kind || ""],
-            ["원본 행위자", pt.raw.actor || ""],
-            ["원본 리소스 경로", pt.raw.resource_ref || pt.raw.target || ""],
-            ["원본 모드", pt.raw.mode || ""],
-            ["출처 원장", ovHumanize.tableName(pt.raw.source_table || "audit_log")],
-            ["기록 시각 (UTC)", pt.raw.recorded_at || ""],
-          ];
-          if (pt.raw.seq != null) techPairs.push(["운영 이력 번호", `#${pt.raw.seq}`]);
-          if (pt.raw.tier) techPairs.push(["처리 계층", String(pt.raw.tier).toUpperCase()]);
 
           const dlPanel = pt.raw.deep_link_panel || "audit";
           const dlItem = pt.raw.deep_link_item || pt.itemId;
@@ -338,8 +319,8 @@
             badge: ev.headerBadge,
             tone: TONE_MAP[pt.sKey] || "auto",
             meta: `${ev.timeFullKo} · ${ev.modeKo}`,
-            facts: ovFormatKv(factRows),
-            tech: ovFormatKv(techPairs),
+            facts: "",
+            tech: ovFormatKv(techPairs.slice(0, 2)),
             body: ev.drawerBody,
             itemId: pt.itemId,
             href: safeRouteHref(dlHref, "/evidence/audit"),

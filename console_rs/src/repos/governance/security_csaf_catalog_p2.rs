@@ -50,7 +50,7 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
     let mut worker_status = json!({
         "recorded": false,
         "status": "unrecorded",
-        "message_ko": "오프패스 LLM 렌즈 및 동적 입증(Kata) 워커 실행 이력이 아직 기록되지 않았습니다. 현재 실측 이슈는 결정론적 정적/패키지 스캐너 결과입니다."
+        "message_ko": "AI 사전 보안 점검 및 격리 재현 검증 워커 실행 이력이 아직 기록되지 않았습니다. 현재 실측 이슈는 결정론적 정적/패키지 스캐너 결과입니다."
     });
     let mut pack_count = 0usize;
     let mut review_count = 0usize;
@@ -115,8 +115,8 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
                     "control_id": l.id,
                     "severity": "high",
                     "status": if interview.is_some() { "answered" } else { "open" },
-                    "reason_unobservable_ko": "Kata 동적 입증 워커 실행 이력이 아직 없어 취약 경로 도달 여부를 자동 확정할 수 없습니다.",
-                    "question_ko": format!("{} ({}) 약점 렌즈 대상 경로의 외부 노출·완화 또는 정적/동적 검증 필요 여부를 확인해 주세요.", l.title_ko, l.weakness_class),
+                    "reason_unobservable_ko": "격리 재현 검증 워커 실행 이력이 아직 없어 보안 약점 경로 도달 여부를 자동 확정할 수 없습니다.",
+                    "question_ko": format!("{} ({}) 사전 점검 대상 경로의 외부 노출·완화 또는 정적/동적 검증 필요 여부를 확인해 주세요.", l.title_ko, l.weakness_class),
                     "choices": standard_unknown_vuln_interview_choices(),
                     "cadence_days": 30,
                     "execution_authority": false
@@ -203,7 +203,7 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
         "source": if db_available { "code-security-catalog+postgres" } else { "code-security-catalog" },
         "constitutional_invariant": {
             "non_mixing_enforced": true,
-            "summary_ko": "미지 취약점 가설(hypothesis)은 확정 취약점(CVE·verified·proven)과 절대 합산하지 않으며, 자동 변경 권한 없이 Shadow·결정론적 검증·Kata 동적 입증 경로만 허용됩니다."
+            "summary_ko": "사전 점검 신호(검토 필요)는 확인된 취약점(CVE·verified·proven)과 절대 합산하지 않으며, 자동 변경 없이 관찰·정적 검증·격리 재현 검증만 수행합니다."
         },
         "interview_queue_summary": {
             "open_high_impact_count": unknown_open_interviews,
@@ -216,10 +216,10 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
             "stages": [
                 {
                     "stage": "hypothesis",
-                    "label_ko": "① 미지 취약점 가설 (LLM 렌즈)",
+                    "label_ko": "① 사전 점검 신호 (AI 분석)",
                     "count": opt_db_i64(hypothesis_cnt),
                     "separate_from_confirmed": true,
-                    "gate_ko": "이종 모델 정족수(quorum=2) · 자동 변경 금지"
+                    "gate_ko": "복수 AI 모델 교차 검토(2종 합의) · 자동 변경 금지"
                 },
                 {
                     "stage": "reported",
@@ -244,10 +244,10 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
                 },
                 {
                     "stage": "proven",
-                    "label_ko": "⑤ 동적 입증 (Kata 샌드박스)",
+                    "label_ko": "⑤ 동적 재현 검증 (격리 환경)",
                     "count": opt_db_i64(proven_cnt),
                     "separate_from_confirmed": false,
-                    "gate_ko": "격리 Kata 샌드박스 PoC 재현(fdai_prove)"
+                    "gate_ko": "격리 샌드박스에서 실제 재현 여부 확인"
                 }
             ]
         },

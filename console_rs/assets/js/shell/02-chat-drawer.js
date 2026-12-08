@@ -42,6 +42,7 @@
                 <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 실행 추적 워터폴 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
               </div>
               <div class="chat-pill-box">
+                <input type="file" id="chatFileInput" accept=".csv,.xlsx,.json,.jsonl" hidden>
                 <span class="cs-badge tone-live chat-pill-attach-chip" id="chatAttachmentChip" hidden><span id="chatAttachmentName"></span><button type="button" id="chatAttachmentRemove" aria-label="첨부 제거" style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-weight:700">×</button></span>
                 <textarea class="chat-pill-textarea" id="chatInput" rows="1" aria-label="AI 에이전트에게 질문 입력" placeholder="운영 상태, 인시던트, 온톨로지 리소스를 질문하세요... (/ 명령어)"></textarea>
                 <div class="chat-pill-bar">
@@ -120,19 +121,37 @@
     });
     document.getElementById("chatModeSelect")?.addEventListener("change", (e) => { chatMode = e.target.value; });
     document.getElementById("chatTierSelect")?.addEventListener("change", (e) => { chatTier = e.target.value; });
+    const chatFileInput = document.getElementById("chatFileInput");
     document.getElementById("chatAttachBtn")?.addEventListener("click", () => {
-      if (isShellLiveMode()) {
-        showToast("Live 모드에서는 예제 로그 첨부를 삽입하지 않습니다. /chat 전체 화면에서 실제 자료를 첨부하세요.");
+      if (chatFileInput) {
+        chatFileInput.click();
         return;
       }
-      stagedFile = "aks-oomkill-snapshot.log (18 KB)";
+      if (!isShellLiveMode()) {
+        stagedFile = "aks-oomkill-snapshot.log (18 KB)";
+        const chip = document.getElementById("chatAttachmentChip");
+        const nm = document.getElementById("chatAttachmentName");
+        if (nm) nm.textContent = `첨부: ${stagedFile}`;
+        if (chip) chip.hidden = false;
+      }
+    });
+    chatFileInput?.addEventListener("change", () => {
+      const f = chatFileInput.files && chatFileInput.files[0];
+      if (!f) return;
+      stagedFileObj = f;
+      const safeName = String(f.name || "attachment").replace(/\\/g, "/").split("/").pop().slice(0, 120);
+      stagedFile = safeName;
+      const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
       const chip = document.getElementById("chatAttachmentChip");
       const nm = document.getElementById("chatAttachmentName");
-      if (nm) nm.textContent = `첨부: ${stagedFile}`;
+      if (nm) nm.textContent = `${safeName} (${sizeKb.toLocaleString()} KB)`;
       if (chip) chip.hidden = false;
+      chatFileInput.value = "";
+      showToast(`파일 첨부됨 (메모리 전용 분석): ${safeName}`);
     });
     document.getElementById("chatAttachmentRemove")?.addEventListener("click", () => {
       stagedFile = null;
+      stagedFileObj = null;
       const chip = document.getElementById("chatAttachmentChip");
       if (chip) chip.hidden = true;
     });
@@ -372,7 +391,9 @@
     const focusContext = sanitizeClientFocusContext(extraOpts && typeof extraOpts.focusContext === "object" ? extraOpts.focusContext : null);
     setChatFocusIndicator(focusContext);
     const attachedFiles = stagedFile ? [stagedFile] : [];
+    const attachedFileObj = stagedFileObj;
     stagedFile = null;
+    stagedFileObj = null;
     const chip = document.getElementById("chatAttachmentChip");
     if (chip) chip.hidden = true;
 
@@ -419,6 +440,7 @@
           selectedNode: currentPanelId || "active-scope",
           busyMode: busyModeVal,
           attachments: attachedFiles,
+          attachmentFile: attachedFileObj,
           focusContext,
           includeVisuals: window.fdaiChatVisuals
             ? window.fdaiChatVisuals.isEnabled(chatFullscreen ? "fullscreen" : "sidebar")

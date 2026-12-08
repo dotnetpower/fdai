@@ -273,6 +273,25 @@ pub fn run_ast_path_slice_with_frontier(
             });
 
             if let Some(v) = parsed {
+                // Canonical SSOT contract parse via fdai-contracts::AstPathConstraintEvidence
+                if let Ok(raw_v2) = serde_json::to_string(&v) {
+                    let ssot_ev =
+                        fdai_contracts::vuln_proof_contract::AstPathConstraintEvidence::from_path_slice_v2_json(&raw_v2);
+                    if ssot_ev.coverage_incomplete {
+                        let omitted = ssot_ev
+                            .truncated_receipt
+                            .as_ref()
+                            .map_or(0, |r| r.omitted_count);
+                        boundary_lines.push(format!(
+                            "- AST_COVERAGE_INCOMPLETE (omitted={omitted}; fail-closed promotion blocked)"
+                        ));
+                    }
+                    for cp in ssot_ev.causal_chokepoints.iter().take(3) {
+                        if !cp.trim().is_empty() {
+                            boundary_lines.push(format!("- CHOKEPOINT {}", cp.trim()));
+                        }
+                    }
+                }
                 if let Some(mcs) = v.get("magic_constants").and_then(Value::as_array) {
                     for m in mcs.iter().filter_map(Value::as_str) {
                         let ms = m.trim().to_string();

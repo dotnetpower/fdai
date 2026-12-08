@@ -870,8 +870,68 @@
           })),
         });
       }
+      const cveRuns = Array.isArray(d?.cve_sync_runs) ? d.cve_sync_runs : [];
+      if (cveRuns.length) {
+        const mappedCveSlots = cveRuns.slice(0, 30).map((r, idx) => {
+          const stRaw = String(r.status || "synced").toLowerCase();
+          const ok = stRaw === "synced";
+          const partial = stRaw === "partial";
+          const stKo = ok ? "동기화 완료" : (partial ? "부분 동기화" : "실패");
+          const errList = Array.isArray(r.errors) ? r.errors.map((e) => String(e || "").trim()).filter(Boolean) : [];
+          const errs = errList.length ? errList.join("; ") : "-";
+          const durNum = Number(r.duration_ms);
+          const durMs = Number.isFinite(durNum) && durNum >= 0 ? Math.round(durNum) : null;
+          const mergedTotal = Number(r.merged_total_cves || 0);
+          const prevRun = idx + 1 < cveRuns.length ? cveRuns[idx + 1] : null;
+          const prevTotal = prevRun ? Number(prevRun.merged_total_cves || 0) : null;
+          const deltaCves = prevTotal !== null && Number.isFinite(prevTotal) ? (mergedTotal - prevTotal) : null;
+          const fullRunId = String(r.run_id || `cve-sync-${idx}`);
+          return {
+            id: fullRunId,
+            rawId: fullRunId,
+            t: shortClock(r.started_at).slice(0, 5),
+            rawTime: String(r.started_at || ""),
+            st: stKo,
+            tone: ok ? "live" : (partial ? "sre" : "sec"),
+            ms: durMs !== null ? durMs : "-",
+            durationMs: durMs,
+            err: errs,
+            cveDetail: {
+              trigger: String(r.trigger || "scheduled_poll"),
+              status_raw: stRaw,
+              msrc_delta_count: Number(r.msrc_delta_count || 0),
+              cisa_kev_count: Number(r.cisa_kev_count || 0),
+              cisa_kev_catalog_version: String(r.cisa_kev_catalog_version || ""),
+              merged_total_cves: mergedTotal,
+              delta_cves: deltaCves,
+              source_revision: String(r.source_revision || ""),
+              started_at: String(r.started_at || ""),
+              completed_at: String(r.completed_at || ""),
+              duration_ms: durMs,
+              errors: errList,
+            },
+          };
+        });
+        lanes.push({
+          task: "cve-feed-sync",
+          slots: mappedCveSlots.slice(0, 6),
+          allSlots: mappedCveSlots,
+        });
+      }
       const totalSlots = lanes.reduce((acc, l) => acc + l.slots.length, 0);
       const okSlots = lanes.reduce((acc, l) => acc + l.slots.filter((s) => s.tone === "live").length, 0);
+      const measuredDurs = lanes
+        .flatMap((l) => (l.allSlots || l.slots || []))
+        .map((s) => Number(s.durationMs))
+        .filter((n) => Number.isFinite(n) && n >= 0)
+        .sort((a, b) => a - b);
+      let durStatsText = "지연 통계(중앙/p95): 미측정";
+      if (measuredDurs.length > 0) {
+        const med = measuredDurs[Math.floor(measuredDurs.length / 2)];
+        const p95Idx = Math.min(measuredDurs.length - 1, Math.ceil(measuredDurs.length * 0.95) - 1);
+        const p95 = measuredDurs[Math.max(0, p95Idx)];
+        durStatsText = `실측 소요(표본 ${measuredDurs.length}건): 중앙 ${opsFormatDurationMs(med)} · p95 ${opsFormatDurationMs(p95)}`;
+      }
       const srcBadge = document.getElementById("schedSourceBadge");
       if (srcBadge) {
         srcBadge.className = `cs-badge tone-${totalSlots > 0 ? "live" : "neutral"}`;
@@ -883,12 +943,20 @@
       const metEl = document.getElementById("schedMetricsSummary");
       if (metEl) {
         metEl.textContent = totalSlots > 0
-          ? `실측 실행 ${totalSlots}건 (정상 ${okSlots}건) · 지연 통계(중앙/p95): 미측정`
+          ? `실측 실행 ${totalSlots}건 (정상 ${okSlots}건) · ${durStatsText}`
           : "수집된 정기 실행 이력 없음 · 지연 통계: 미측정";
       }
       replaceArray(SCHED_LANES, lanes);
-      const stillHasSched = selectedSched && selectedSched.slot && lanes.some((l) => l.task === selectedSched.task && l.slots.some((s) => s.id === selectedSched.slot.id));
-      if (!stillHasSched) {
+      let matchedSlot = null;
+      if (selectedSched && selectedSched.slot) {
+        const laneHit = lanes.find((l) => l.task === selectedSched.task);
+        if (laneHit) {
+          matchedSlot = (laneHit.allSlots || laneHit.slots || []).find((s) => s.id === selectedSched.slot.id) || null;
+        }
+      }
+      if (matchedSlot) {
+        selectedSched = { ...selectedSched, slot: matchedSlot };
+      } else {
         selectedSched = lanes.length ? { task: lanes[0].task, slot: lanes[0].slots[0] } : { task: "", slot: null };
       }
       const sel = document.getElementById("schedTaskFilter");

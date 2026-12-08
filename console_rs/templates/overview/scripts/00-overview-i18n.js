@@ -20,8 +20,8 @@
 
   const OVERVIEW_CATALOG = {
     // Page header, live banner, error callout, sample switch confirm, bottom ticker, drawer shell
-    "에이전트 주도 Azure 구독 상시 관측 · SRE 안정성 및 보안 취약점 예측 · 비용 및 운영 거버넌스":
-      "Agent-driven continuous Azure subscription observation · SRE reliability & security vulnerability forecasting · Cost & operations governance",
+    "에이전트 주도 Azure 구독 상시 관측 · SRE 안정성 및 보안 노출 위험 점검 · 비용 및 운영 거버넌스":
+      "Agent-driven continuous Azure subscription observation · SRE reliability & security exposure risk review · Cost & operations governance",
     "실시간 데이터를 불러오지 못했습니다": "Failed to load live data",
     "상위 API 또는 운영 원장에 연결할 수 없어 예제 값이나 0으로 대체하지 않고 미측정 상태로 유지합니다.":
       "Unable to connect to the upstream API or operations ledger; kept as not measured without substituting sample values or zero.",
@@ -1466,7 +1466,7 @@
     [/^총\s+([\d,]+)건$/, (_m, n) => `Total ${n}`],
     [/^주의·이상\s+([\d,]+)건$/, (_m, n) => `${n} attention / anomalies`],
     [/^필터\s+(\d+)개 적용 중\s*·\s*초기화\s*×$/, (_m, n) => `${n} filters active · Reset ×`],
-    [/^렌즈:\s*(.+)$/, (_m, l) => `Lens: ${tr(l)}`],
+    [/^관측 기준:\s*(.+)$/, (_m, l) => `View: ${tr(l)}`],
     [/^보기:\s*(.+)$/, (_m, l) => `View: ${tr(l)}`],
     [/^리소스\s+([\d,]+)건을 CSV로 (저장|내보냈)했습니다\.$/, (_m, n) => `Exported ${n} resources to CSV.`],
     [/^수식 주입 방어 CSV\((.+?)\s*·\s*([\d,]+)행\s*·\s*내부 단가 비노출\)\s*준비 완료$/, (_m, f, r) => `Formula-safe CSV ready (${f} · ${r} rows · internal unit prices redacted)`],

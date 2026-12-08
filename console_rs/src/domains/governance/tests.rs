@@ -1200,6 +1200,24 @@ async fn governance_security_cves_and_unknown_vulns_expose_msrc_catalog_and_10_l
             .unwrap_or(0)
             >= 9000
     );
+    assert!(
+        parsed_cves
+            .pointer("/data/live_feed_sync/status")
+            .and_then(Value::as_str)
+            .is_some(),
+        "governance/security/cves must expose live_feed_sync freshness metadata"
+    );
+
+    // Cross-origin CSRF guard on manual CVE feed sync route must fail closed (403 FORBIDDEN).
+    let req_sync_csrf = Request::builder()
+        .method("POST")
+        .uri("/api/v4/governance/security/cves/sync")
+        .header(header::ORIGIN, "https://evil.example.com")
+        .header(header::HOST, "127.0.0.1:5290")
+        .body(Body::empty())
+        .map_err(|e| format!("sync csrf req error: {e}"))?;
+    let Ok(resp_sync_csrf) = build_router(offline_state()).oneshot(req_sync_csrf).await;
+    assert_eq!(resp_sync_csrf.status(), StatusCode::FORBIDDEN);
     Ok(())
 }
 

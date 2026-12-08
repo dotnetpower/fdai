@@ -480,10 +480,11 @@ pub fn classify_chat_focus_domain(
         || q_low.contains("관측 소스");
     let explicit_obs = kind_low == "observer_source"
         || (panel_low == "live"
-            && matches!(
-                id_low.as_str(),
-                "metrics" | "activity-log" | "logs" | "guest-logs" | "cost" | "inventory" | "rules"
-            ));
+            && (id_low.is_empty()
+                || matches!(
+                    id_low.as_str(),
+                    "metrics" | "activity-log" | "logs" | "guest-logs" | "cost" | "inventory" | "rules"
+                )));
 
     let hil_tok = extract_token_prefix(question, &["hil-", "hil:"]);
     let strong_hil_q = hil_tok.is_some()

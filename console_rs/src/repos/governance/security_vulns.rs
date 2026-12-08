@@ -5,10 +5,11 @@ use super::*;
 
 
 pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
-    let (msrc, cs) = tokio::join!(
-        load_msrc_csaf_catalog_async(),
+    let (effective, cs) = tokio::join!(
+        load_effective_cve_catalog_async(db),
         load_code_security_governance_async(),
     );
+    let msrc = &effective.catalog;
 
     let (rules_res, proj_rt, unknown_val) = tokio::join!(
         load_rule_catalog_snapshot(db),
@@ -95,7 +96,8 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
             "low_count": msrc.low_count,
             "product_mapping_count": msrc.product_mapping_count,
             "runtime_detected_unique_cves": if rt_db_ok { json!(runtime_cves.len()) } else { Value::Null },
-            "runtime_msrc_crosswalk_matched": if rt_db_ok { json!(msrc_runtime_matched) } else { Value::Null }
+            "runtime_msrc_crosswalk_matched": if rt_db_ok { json!(msrc_runtime_matched) } else { Value::Null },
+            "live_feed_sync": effective.live_meta
         },
         "unknown_vulnerability_governance": unknown_val
     })

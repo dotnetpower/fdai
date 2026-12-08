@@ -329,28 +329,136 @@
     .ops-hm-card {
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
+      justify-content: flex-start;
       gap: 10px;
     }
     .ops-hm-card > .card-head {
-      align-items: center;
+      align-items: flex-start;
       margin-bottom: 0;
     }
+    .ops-hm-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .ops-hm-kpi {
+      padding: 8px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+    }
+    .ops-hm-kpi-lbl {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ops-hm-kpi-val {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ops-hm-kpi-sub {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .ops-hm-scroll {
-      flex: 1 1 auto;
+      flex: 0 0 auto;
       display: flex;
       align-items: center;
-      overflow: visible;
-      padding: 4px 4px 6px 2px;
+      overflow-x: auto;
+      padding: 4px 2px 6px 2px;
     }
     .heatmap-grid.ops-hm-gh {
       display: grid;
-      grid-template-columns: 56px repeat(48, minmax(0, 1fr));
+      grid-template-columns: 56px repeat(48, minmax(10px, 1fr));
       gap: 2px;
       align-items: center;
       width: 100%;
-      min-width: 0;
+      min-width: 560px;
       font-size: 12px;
+    }
+    .ops-hm-daily {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 6px;
+      padding: 8px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+    }
+    .ops-hm-day-col {
+      display: grid;
+      gap: 4px;
+      align-content: end;
+      justify-items: center;
+      min-width: 0;
+    }
+    .ops-hm-day-bar-wrap {
+      width: 100%;
+      height: 36px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      background: color-mix(in srgb, var(--cs-text) 4%, transparent);
+      border-radius: 3px;
+      padding: 2px 4px;
+    }
+    .ops-hm-day-bar {
+      width: 100%;
+      max-width: 24px;
+      min-height: 2px;
+      border-radius: 2px;
+      background: var(--sig-live);
+    }
+    .ops-hm-day-bar.is-zero {
+      background: color-mix(in srgb, var(--cs-text) 14%, transparent);
+    }
+    .ops-hm-day-cnt {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ops-hm-day-lbl {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+    }
+    #liveSourceHealthList {
+      max-height: 356px;
+      overflow-y: auto;
+      padding-right: 4px;
+      align-content: start;
+    }
+    #liveTileWallCard > .card-head {
+      align-items: center;
+      gap: 10px 14px;
+    }
+    #liveTileWallCard > .card-head > .toolbar-inline {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 8px;
+    }
+    #liveTileWallCard > .card-head .search-wrap,
+    #liveTileWallCard > .card-head .search-wrap.cs-ac-wrap {
+      width: 210px;
+      flex: 0 1 210px;
+      min-width: 168px;
     }
     .ops-hm-col-lbl {
       color: var(--cs-text-soft);
@@ -466,30 +574,117 @@
       color: var(--cs-text-soft);
     }
     .ops-tile-sync-notice strong { color: var(--cs-text); font-weight: 600; }
-    .ops-tile-wall { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-    .ops-tile-wall[data-view="queue"] { grid-template-columns: minmax(0, 1fr); }
+    .ops-tile-wall { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
+    .ops-tile-wall[data-view="queue"] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
     .ops-tile {
       width: 100%;
       min-width: 0;
       max-width: 100%;
       overflow: hidden;
       text-align: left;
-      padding: 13px 14px;
+      padding: 12px 14px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius);
       background: var(--cs-card);
       color: var(--cs-text);
       font-family: var(--cs-font);
       display: grid;
-      gap: 8px;
+      grid-template-rows: auto auto 1fr auto;
+      gap: 7px;
       cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .ops-tile-wall[data-view="queue"] .ops-tile {
+      grid-template-rows: auto;
+      grid-template-columns: 185px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px 14px;
+      padding: 10px 14px;
+    }
+    .ops-tile-wall[data-view="queue"] .ops-tile-desc {
+      display: none;
     }
     .ops-tile > * { min-width: 0; max-width: 100%; }
     .ops-tile:hover { border-color: var(--cs-text-soft); background: var(--cs-bg); }
     .ops-tile:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
-    .ops-tile-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-    .ops-tile-title { font-size: 13.5px; font-weight: 700; color: var(--cs-text); min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
-    .ops-tile-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--cs-text-soft); }
+    .ops-tile-head {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .ops-tile-head .ops-tile-tier-txt {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .ops-tile-title-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      min-width: 0;
+    }
+    .ops-tile-title-row > .ops-ico {
+      margin-top: 2px;
+    }
+    .ops-tile-title {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.4;
+      color: var(--cs-text);
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .ops-tile-desc {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--cs-text-soft);
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow-wrap: anywhere;
+    }
+    .ops-tile-meta {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .ops-tile-wall[data-view="queue"] .ops-tile-meta {
+      border-top: 0;
+      padding-top: 0;
+    }
+    .ops-tile-agent {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ops-tile-right-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
     .ops-stage-dots { display: inline-flex; align-items: center; gap: 4px; }
     .ops-stage-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cs-hairline); display: inline-block; }
     .ops-stage-dot.is-done { background: var(--sig-live); }
@@ -1293,6 +1488,10 @@
     @media (max-width: 780px) {
       .ops-inc-meta-strip, .ops-inc-stepper, .ops-inc-metric-list, .ops-modal-grid { grid-template-columns: minmax(0, 1fr); }
       .ops-tl-item { grid-template-columns: 64px 16px minmax(0, 1fr); gap: 0 8px; }
+      .ops-hm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ops-tile-wall[data-view="queue"] .ops-tile { grid-template-columns: minmax(0, 1fr); }
+      #liveTileWallCard > .card-head .search-wrap,
+      #liveTileWallCard > .card-head .search-wrap.cs-ac-wrap { width: 100%; flex: 1 1 100%; }
     }
 
     /* Faceted Table + Right Diff Inspector (Code Security & Baselines) */

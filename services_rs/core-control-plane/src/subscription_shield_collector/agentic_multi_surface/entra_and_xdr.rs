@@ -137,8 +137,8 @@ pub fn parse_entra_and_graph_agentic_logs(
                         "{prefix} (distinct_failed_users={agg_distinct_failed}, cred_fails={agg_cred_fails}, distinct_succeeded_users={agg_succ_users})"
                     ),
                 });
-                continue;
             }
+            continue;
         }
 
         if actor.to_ascii_lowercase().contains("honeytoken")

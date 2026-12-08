@@ -403,7 +403,7 @@
               return { title: ev.vector, tone: ev.tone, badge: tUi(ev.actionKo, ev.actionEn), sub: ev.hubCode + " · " + ev.resource, meta: ev.ts };
             }),
             href: "/operations/vulnerability-risk",
-            hrefLabel: tUi("취약점 · 위험 예측 열기 →", "Open Vulnerability & Risk →")
+            hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
           }
         );
       } else if (kind === "blocked") {
@@ -460,7 +460,7 @@
               return { title: ev.vector, tone: "sec", badge: (ev.severity || "high").toUpperCase() + " · " + ev.hubCode, sub: ev.resource + " (" + ev.mitre + ")", meta: ev.ts };
             }),
             href: "/operations/vulnerability-risk",
-            hrefLabel: tUi("취약점 · 위험 예측에서 검토 →", "Review in Vulnerability & Risk →")
+            hrefLabel: tUi("취약점 · 노출 위험에서 검토 →", "Review in Vulnerabilities & Exposure Risk →")
           }
         );
       } else if (kind === "approval") {
@@ -528,7 +528,7 @@
             ["Target Scope", ev.subscription + " / " + ev.resource]
           ],
           href: "/operations/vulnerability-risk",
-          hrefLabel: tUi("취약점 · 위험 예측 열기 →", "Open Vulnerability & Risk →")
+          hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
         }
       );
     }
@@ -569,7 +569,7 @@
           items: hubEvs.slice(0, 8).map(function (ev) { return { title: ev.vector, tone: ev.tone, badge: tUi(ev.actionKo, ev.actionEn), sub: ev.resource, meta: ev.ts }; }),
           emptyText: tUi("이 리전에 활성 보안 탐지 항목이 없습니다.", "No active security detections in this region."),
           href: "/operations/vulnerability-risk",
-          hrefLabel: tUi("취약점 · 위험 예측 열기 →", "Open Vulnerability & Risk →")
+          hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
         }
       );
     }

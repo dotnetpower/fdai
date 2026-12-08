@@ -134,7 +134,6 @@
     "집중 모드": "Focus Mode",
     "메모장에 스냅샷 추가": "Add Snapshot to Scratchpad",
     "인쇄 뷰": "Print View",
-    "FDAI 취약점 · 위험 예측 브리핑": "FDAI Vulnerability & Risk Briefing",
     "변경 관리 리포트": "Change Management Report",
     "교대 핸드오버 (.md)": "Shift Handover (.md)",
     "다운로드 ✓": "Downloaded ✓",
@@ -1057,12 +1056,8 @@
     "상관 ID": "Correlation ID",
     "상관 ID (Correlation)": "Correlation ID",
     "상관 분석": "Correlation analysis",
-    "상관 신호 ≠ 확정 취약점 · 자동 변경 없이 조사 및 모의 실행만 지원합니다.":
-      "Correlation signal ≠ confirmed CVE · Investigation and Shadow mode only, no automatic mutation.",
-    "상관 신호 기반 가설이며 확정 취약점(CVE)이 아닙니다. 자동 차단·수정 없이 심층 조사만 권장됩니다.":
-      "Correlation-based hypothesis, not a confirmed CVE. Deep investigation only; no automatic blocking or patching.",
-    "상관 신호 기반 가설이며 확정 취약점(CVE)이 아닙니다. 자동 차단·수정 없이 심층 조사만 권장합니다.":
-      "Correlation-based hypothesis, not a confirmed CVE. Deep investigation only; no automatic blocking or patching.",
+    "상관 신호 기반 사전 점검 항목이며 확인된 취약점(CVE)이 아닙니다. 자동 차단·수정 없이 심층 조사만 권장합니다.":
+      "Correlated proactive advisory, not a confirmed CVE. Deep investigation only; no automatic blocking or patching.",
     "상세 화면 열기 →": "Open details →",
     "상수시간 비교(timingSafeEqual) 대신 일반 문자열 비교 사용 신호 감지.":
       "Detected standard string comparison instead of constant-time comparison (timingSafeEqual).",
@@ -1156,8 +1151,6 @@
       "No automation blueprints collected (not measured or 0).",
     "수집된 정기 실행 이력 없음 · 지연 통계: 미측정":
       "No scheduler run history · Latency stats: not measured",
-    "수집된 취약점·위험 예측 항목이 없습니다 (미측정 또는 0건).":
-      "No vulnerability or risk forecast items collected (not measured or 0).",
     "수집된 탐지 커버리지 레코드가 없습니다 (미측정)":
       "No detection coverage records collected (not measured)",
     "수집된 탐지 커버리지 매트릭스 레코드가 없습니다 (미측정).":
@@ -1484,11 +1477,10 @@
       "Could not verify stop request outcome. Check live execution status and connectivity.",
     "작업 키": "Task key",
     "잔존 IP 예외": "Remaining IP exceptions",
-    "잠재 · 공격경로": "Latent · Attack Path",
-    "잠재 · 내부권한": "Latent · Internal RBAC",
-    "잠재 · 노출이탈": "Latent · Exposure Drift",
-    "잠재 · 의존성": "Latent · Dependency",
-    "잠재 취약점 미측정": "Latent vulnerabilities not measured",
+    "노출 · 연계 경로": "Exposure · Chained Path",
+    "노출 · 내부 권한": "Exposure · Internal Access",
+    "노출 · 기준선 이탈": "Exposure · Baseline Drift",
+    "노출 · 의존성": "Exposure · Dependency",
     "장애 ID": "Incident ID",
     "장애 대응 미측정": "Incidents not measured",
     "장애 대응 실측 조회 중": "Fetching live incidents",
@@ -1672,9 +1664,7 @@
     "추정 비용": "Estimated cost",
     "출처·공개 범위": "Origin · Visibility",
     "취약 코드 → 권장 패치 Diff": "Vulnerable Code → Recommended Patch Diff",
-    "취약점 · 위험 예측에서 영향 경로 보기": "View impact path in Vulnerabilities & Exposure Risk",
     "취약점 · 노출 위험에서 영향 경로 보기": "View impact path in Vulnerabilities & Exposure Risk",
-    "취약점·위험 예측 필터를 초기화했습니다.": "Reset Vulnerabilities & Exposure Risk filters.",
     "취약점·노출 위험 필터를 초기화했습니다.": "Reset Vulnerabilities & Exposure Risk filters.",
     "취약점 · 노출 위험": "Vulnerabilities & Exposure Risk",
     "취약점 · 노출 위험 실측 조회 중...": "Loading live vulnerabilities & exposure risks...",
@@ -1694,6 +1684,13 @@
     "노출 · 자격증명": "Exposure · Identity",
     "점검 · 런타임 이상": "Signal · Runtime Anomaly",
     "외부 노출 (공용망)": "Externally Exposed (Public Net)",
+    "마지막 활동일": "Last Active Day",
+    "최근 7일 활동": "Last 7d Activity",
+    "최근 24시간": "Last 24h",
+    "관측 · 감시": "Observed · Shadow",
+    "자동 관측·규칙 평가": "Automated telemetry & rule checks",
+    "최대 집중 구간": "Peak Window",
+    "최근 유입 없음": "No recent events",
     "KEV 악용 확인만 보기": "Confirmed KEV Only",
     "위험 항목 · 대상 리소스": "Risk Item · Target Resource",
     "1. 핵심 위험 요약": "1. Key Risk Summary",

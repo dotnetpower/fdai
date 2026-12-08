@@ -210,11 +210,8 @@ pub(super) fn build_chat_trajectory_with_timings(
                         "승인 대기열(HIL) 원장 조회: 대기 {}건 실측 (7대 안전장치 경계 확인)",
                         ev.hil_pending_total
                     )
-                } else if topic_tag == "unavailable" {
-                    format!(
-                        "지표·비용 수집 진단: FOCUS 비용 수집기 {}건 (미측정 경계 유지)",
-                        ev.focus_cost_export_count
-                    )
+                } else if matches!(topic_tag, "unavailable" | "live_monitor" | "telemetry_unavailable") {
+                    live_monitor_bucket_lookup_summary(topic_tag, ev)
                 } else if topic_tag == "rules" || topic_tag == "policy_absent" {
                     format!(
                         "거버넌스 규칙 원장 조회: 활성 규칙 {}개 · 정책 {}개 · 통제 {}개",
@@ -246,7 +243,8 @@ pub(super) fn build_chat_trajectory_with_timings(
                         ev.rbac_identity.total_role_assignments
                     ),
                     "hil" => format!("승인 대기열(HIL) {}건 · 조회 전용 정책 경계 확인", ev.hil_pending_total),
-                    "unavailable" => String::from("미측정 지표 0 대체 금지 계약 검증 완료"),
+                    "live_monitor" => format!("관측 소스 헬스 · 인시던트 {}건 · 승인 대기 {}건 대조", ev.incidents_total, ev.hil_pending_total),
+                    "unavailable" | "telemetry_unavailable" => String::from("미측정 지표 0 대체 금지 계약 검증 완료"),
                     "rules" | "policy_absent" => format!("활성 규칙 {}개 · 정책 {}개 대조", ev.rules_total, ev.policies_total),
                     "trace" => format!("운영 이력 {}건 무결성 해시 체인 검증", ev.audits_total),
                     "risks" => format!("인시던트 {}건 우선순위 대조", ev.incidents_total),
@@ -468,13 +466,12 @@ pub(super) fn build_chat_turn_bundle(
     build_chat_turn_bundle_with_timings(req, upstream, db_evidence, history_turns, None)
 }
 
-pub(super) fn build_chat_turn_bundle_with_timings(
-    req: &ParsedStreamRequest,
-    upstream: &UpstreamStreamResult,
-    db_evidence: Option<&ChatDbEvidence>,
-    history_turns: usize,
-    timings: Option<ChatTurnTimings>,
-) -> ChatTurnBundle {
+#[cfg(test)]
+pub(super) fn build_chat_turn_bundle_with_timings(req: &ParsedStreamRequest, upstream: &UpstreamStreamResult, db_evidence: Option<&ChatDbEvidence>, history_turns: usize, timings: Option<ChatTurnTimings>) -> ChatTurnBundle {
+    build_chat_turn_bundle_with_timings_and_focus(req, upstream, db_evidence, None, history_turns, timings)
+}
+
+pub(super) fn build_chat_turn_bundle_with_timings_and_focus(req: &ParsedStreamRequest, upstream: &UpstreamStreamResult, db_evidence: Option<&ChatDbEvidence>, focus_ev: Option<&crate::repos::chat_focus_resolver::FocusLedgerEvidence>, history_turns: usize, timings: Option<ChatTurnTimings>) -> ChatTurnBundle {
     let t_bundle = Instant::now();
     let conv_kind = classify_conversational_kind(&req.prompt);
     let upstream_measured = !req.mutation_blocked
@@ -531,7 +528,7 @@ pub(super) fn build_chat_turn_bundle_with_timings(
                 build_conversational_reply(req, conv_kind, history_turns);
             (up_answer.clone(), Vec::new(), None, next_chips, tag)
         } else if let Some(db_ev) = db_evidence {
-            let (_db_body, cites, proposal, next_chips, tag) = build_db_grounded_reply(req, db_ev);
+            let (_db_body, cites, proposal, next_chips, tag) = build_db_grounded_reply_with_focus(req, db_ev, focus_ev);
             (up_answer.clone(), cites, proposal, next_chips, tag)
         } else {
             // Epistemic anti-false-groundedness guard: when db_evidence is absent (0 DB reads),
@@ -542,7 +539,7 @@ pub(super) fn build_chat_turn_bundle_with_timings(
     } else if is_local_conversational {
         build_conversational_reply(req, conv_kind, history_turns)
     } else if let Some(db_ev) = db_evidence {
-        build_db_grounded_reply(req, db_ev)
+        build_db_grounded_reply_with_focus(req, db_ev, focus_ev)
     } else {
         build_offline_read_only_reply(req)
     };

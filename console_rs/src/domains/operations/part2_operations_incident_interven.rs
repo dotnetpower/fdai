@@ -1655,7 +1655,7 @@ pub(super) async fn api_operations_scheduler_runs(
     let auth = auth_header_str(&headers);
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_scheduler_runs(&state.db).await)
+            Some(ops_repo::fetch_scheduler_runs_with_root(&state.db, &state.workspace_root).await)
         } else {
             None
         }

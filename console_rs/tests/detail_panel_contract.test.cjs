@@ -411,7 +411,7 @@ test("repeated boilerplate is gone and lazy sections load as accessible skeleton
   assert.ok(!OV_09.includes('drCheckPills("안전장치 및 추적 경계"'));
   assert.match(OV_09, /rich\.appendChild\(drBoundaryNote\(/);
   assert.ok(!/createEl\("div", "ov-dr-loading", "[^"]*불러오는 중/.test(OV_09), "no loading text nodes");
-  assert.equal((OV_09.match(/drLoading\("/g) || []).length, 5);
+  assert.equal((OV_09.match(/drLoading\("/g) || []).length, 3);
   const loading = functionSource(OV_08, "function drLoading(label)");
   assert.match(loading, /setAttribute\("role", "status"\)/);
   assert.match(loading, /setAttribute\("aria-busy", "true"\)/);
@@ -419,7 +419,7 @@ test("repeated boilerplate is gone and lazy sections load as accessible skeleton
   assert.match(loading, /cs-skeleton cs-skel-line/);
   assert.match(OV_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ov-dr-action \{ transition: none; \}\s*\.ov-dr-skeleton \.cs-skeleton \{ animation: none; \}/);
   // Empty-state messages stay as readable text.
-  assert.ok((OV_09.match(/createEl\("div", "ov-dr-loading", "/g) || []).length >= 5);
+  assert.ok((OV_09.match(/createEl\("div", "ov-dr-loading", "/g) || []).length >= 3);
 });
 
 function loadFocusRestore(trigger, candidates, backdrop) {
@@ -545,7 +545,7 @@ test("close labels use one term and the dashboard incident status is stated once
   for (const ko of ["상세 패널 닫기", "설정 화면으로 이동", "다음 행동", "현재 항목 링크 복사", "이 항목 채팅으로 질문"]) {
     assert.ok(I18N.includes(`["${ko}", "`), `English pair for ${ko}`);
   }
-  assert.ok(OV_09.includes('drSection("인시던트 핵심 상태");'));
+  assert.ok(OV_09.includes('drSection("인시던트 핵심 정보", matchedObs.incident_number || "")'));
   assert.ok(OV_09.includes('["진행 상태", matchedObs.status || "관측 중"]'), "the status fact itself is kept");
 });
 

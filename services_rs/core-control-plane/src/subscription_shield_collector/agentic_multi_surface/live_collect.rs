@@ -18,7 +18,8 @@ use super::entra_and_xdr::{
 };
 use super::l7_and_deception::parse_l7_web_and_waf_logs;
 use super::time_and_decode::{
-    is_valid_log_analytics_workspace_id, validate_graph_base_url, validate_log_analytics_base_url,
+    is_safe_graph_next_link, is_valid_log_analytics_workspace_id, validate_graph_base_url,
+    validate_log_analytics_base_url,
 };
 use super::{
     AZURE_GRAPH_BASE_URL, AZURE_GRAPH_RESOURCE_SCOPE, AZURE_LOG_ANALYTICS_BASE_URL,
@@ -173,11 +174,16 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                     // IP-fanout Password Spray, Impossible Travel, MFA Fatigue, and Breakout are correlated.
                     let mut next_signin_url: Option<String> =
                         Some(format!("{graph_base}/v1.0/auditLogs/signIns?$top=200"));
+                    let mut visited_urls: std::collections::BTreeSet<String> =
+                        std::collections::BTreeSet::new();
                     let mut merged_signin_rows: Vec<Value> = Vec::new();
                     for _ in 0..MAX_GRAPH_SIGNIN_PAGES {
                         let Some(url) = next_signin_url.take() else {
                             break;
                         };
+                        if !visited_urls.insert(url.clone()) {
+                            break;
+                        }
                         if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
                             Method::GET,
                             &url,
@@ -193,9 +199,8 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                             if let Some(next_raw) =
                                 val.get("@odata.nextLink").and_then(Value::as_str).map(str::trim)
                             {
-                                // SSRF guard: nextLink MUST stay strictly inside validated graph_base
-                                if next_raw.starts_with(&graph_base)
-                                    && next_raw.as_bytes().get(graph_base.len()) == Some(&b'/')
+                                if is_safe_graph_next_link(&graph_base, next_raw)
+                                    && !visited_urls.contains(next_raw)
                                 {
                                     next_signin_url = Some(next_raw.to_string());
                                 }

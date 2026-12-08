@@ -379,7 +379,29 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
         let stage_started = Instant::now();
         let sess_t0 = *session_started.get_or_insert(stage_started);
 
+        let max_sre_input_tokens: usize = std::env::var("FDAI_SREGYM_MAX_INPUT_TOKENS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(fdai_domain_core::closed_loop_assurance::DEFAULT_MAX_TASK_INPUT_TOKENS);
+
         for step in 1..=cfg.max_steps_per_stage {
+            let tok_cut = fdai_domain_core::closed_loop_assurance::evaluate_task_token_budget_cutoff(
+                usize::try_from(receipt.total_input_tokens).unwrap_or(usize::MAX),
+                max_sre_input_tokens,
+                step,
+                0,
+                false,
+            );
+            if tok_cut.stop_llm && step > 1 {
+                if submitted_text.trim().is_empty() {
+                    submitted_text = format!(
+                        "Completed deterministic audit and {} remediation step(s) in namespace '{}'; closing stage cleanly at 60K token cutoff ({}).",
+                        mutation_count, app.namespace, tok_cut.reason
+                    );
+                }
+                break;
+            }
             receipt.total_steps += 1;
             // SREGym `--agent-timeout` (420s in unified v14 orchestrator) applies to the ENTIRE
             // agent process (diagnosis + mitigation combined). Close diagnosis by 100s and force

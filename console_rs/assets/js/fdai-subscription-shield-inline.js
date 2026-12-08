@@ -242,7 +242,7 @@
           </div>
           <p class="fdai-shield-sub">
             아직 구독 인벤토리(Resource Graph · RBAC · NSG · Activity Log) 보안 스냅샷이 동기화되지 않았습니다.
-            미수집 상태에서 안전(0건)으로 추정하지 않으며, 첫 스냅샷 유입 시 15대 공격경로(AP-01~AP-15) 및 15대 미지 위협 불변식(INV-01~INV-15 · 비용폭탄·Breakout·Agentic 랜섬웨어·자기변형·2-Hop XPIA 포함, Hub 20-UAMI Open-World 5초 델타)과 최소 차단점(Choke Point)을 즉시 추론해 경고합니다.
+            미수집 상태에서 안전(0건)으로 추정하지 않으며, 첫 스냅샷이 수집되면 15대 공격 경로(AP-01~AP-15)와 15대 복합 위협 기준(INV-01~INV-15 · 비용 급증·컨테이너 탈출·자동화 랜섬웨어·권한 확산 등)을 분석해 핵심 차단 지점을 즉시 안내합니다.
           </p>
         </div>
       `;
@@ -280,7 +280,7 @@
 
       bodyHtml = `
         <div class="fdai-shield-grid">
-          ${cpCards || '<div class="fdai-choke-point-card"><span>탐지된 Choke Point가 없습니다 (IRONCLAD).</span></div>'}
+          ${cpCards || '<div class="fdai-choke-point-card"><span>탐지된 핵심 차단 지점이 없습니다 (보안 기준 충족).</span></div>'}
         </div>
         ${alertRows ? `<div class="fdai-shield-list">${alertRows}</div>` : ""}
       `;
@@ -323,20 +323,20 @@
     const hotCausalHtml = hcMeasured
       ? `<div class="fdai-choke-point-card" data-hot-causal-summary="measured">
           <div class="fdai-shield-row">
-            <strong>${esc(tShield("HOT × 인과 미지 취약점 · 개인정보 유출 자율 예측·검증", "HOT × Causality Autonomous Unknown-Vuln & PII Exfiltration Prediction"))}</strong>
-            <span class="cs-badge ${hcTone}"><span class="cs-dot"></span>${esc(tShield(`예측 ${hcPreds}건 · 프로브 확정 ${hcConfirmed}건 · 반증 ${hcFalsified}건 · PII 유출 ${hcPiiFindings}건`, `${hcPreds} predictions · ${hcConfirmed} confirmed · ${hcFalsified} falsified · ${hcPiiFindings} PII exfil`))}</span>
+            <strong>${esc(tShield("사전 위험 분석 · 개인정보 유출 점검", "Pre-Check Risk Analysis & PII Exposure Review"))}</strong>
+            <span class="cs-badge ${hcTone}"><span class="cs-dot"></span>${esc(tShield(`사전 신호 ${hcPreds}건 · 확인 ${hcConfirmed}건 · 기각 ${hcFalsified}건 · PII 노출 ${hcPiiFindings}건`, `${hcPreds} signals · ${hcConfirmed} confirmed · ${hcFalsified} dismissed · ${hcPiiFindings} PII findings`))}</span>
           </div>
           <p class="fdai-shield-sub">
-            ${esc(tShield(`추적 구독 ${hc.subscription_count || hcSubs.length}개 · PII 유출 패턴 ${hcPiiPatterns}종 커버 · 읽기전용 프로브 계획 ${hc.total_probes_planned || 0}건 · Pearl Rung-2 Min-Cut 평균 예상 커버리지 ${hcCovText}% (쓰기 권한 없음 · HIL 승인 필수)`, `Tracked subscriptions ${hc.subscription_count || hcSubs.length} · ${hcPiiPatterns} PII exfil patterns covered · Read-only probes planned ${hc.total_probes_planned || 0} · Pearl Rung-2 Min-Cut avg coverage ${hcCovText}% (Read-only · HIL approval required)`))}
+            ${esc(tShield(`추적 구독 ${hc.subscription_count || hcSubs.length}개 · 개인정보 유출 패턴 ${hcPiiPatterns}종 점검 · 읽기 전용 확인 계획 ${hc.total_probes_planned || 0}건 · 최소 차단안 평균 예상 커버리지 ${hcCovText}% (읽기 전용 · 담당자 승인 필수)`, `Tracked subscriptions ${hc.subscription_count || hcSubs.length} · ${hcPiiPatterns} PII patterns checked · ${hc.total_probes_planned || 0} read-only verification plans · Min-cut avg coverage ${hcCovText}% (Read-only · Human approval required)`))}
           </p>
         </div>`
       : `<div class="fdai-choke-point-card" data-hot-causal-summary="not-measured">
           <div class="fdai-shield-row">
-            <strong>${esc(tShield("HOT × 인과 미지 취약점 자율 예측·검증", "HOT × Causality Autonomous Unknown-Vulnerability Prediction & Verification"))}</strong>
+            <strong>${esc(tShield("사전 위험 분석 · 검증", "Pre-Check Risk Analysis & Verification"))}</strong>
             <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
           </div>
           <p class="fdai-shield-sub">
-            ${esc(tShield("구독 텔레메트리 수집 및 읽기전용 프로브 검증 주기가 실행되면 Azure 배포 리소스의 HOT·인과 예측 및 Pearl Rung-2 최소 차단 번들이 표시됩니다.", "Once subscription telemetry collection and read-only probe verification run, HOT × Causality predictions and Pearl Rung-2 Min-Cut coverage bundles for Azure deployed resources appear here."))}
+            ${esc(tShield("구독 관측 데이터 수집과 읽기 전용 검증이 완료되면 Azure 배포 리소스의 사전 위험 분석 결과와 최소 차단 권고안이 표시됩니다.", "Once subscription telemetry collection and read-only verification complete, pre-check risk analysis results and minimal containment recommendations for Azure resources appear here."))}
           </p>
         </div>`;
 
@@ -403,11 +403,11 @@
     if (!measured) {
       return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="not-measured">
         <div class="fdai-shield-row">
-          <strong>${esc(tShield("자율 위협 인텔리전스 · 닫힌 온톨로지 AST 동적 규칙", "Autonomous Threat-Intel · Closed Ontology AST Dynamic Rules"))}</strong>
+          <strong>${esc(tShield("위협 인텔리전스 · 자동 생성 보안 규칙", "Threat Intelligence · Auto-Generated Security Rules"))}</strong>
           <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
         </div>
         <p class="fdai-shield-sub">
-          ${esc(tShield("위협 인텔리전스 수집·판테온 3자 토론 주기가 동기화되면 Shadow/Active 동적 AST 규칙과 72시간 Hot-CVE 가속 목록이 표시됩니다.", "Once threat-intelligence ingestion and 3-party Pantheon deliberation sync, Shadow/Active dynamic AST rules and 72h Hot-CVE accelerations appear here."))}
+          ${esc(tShield("위협 인텔리전스 수집과 에이전트 교차 검토가 동기화되면 관찰/활성 자동 생성 보안 규칙과 72시간 긴급 CVE 우선 목록이 표시됩니다.", "Once threat-intelligence ingestion and agent cross-review sync, observe/active auto-generated security rules and the 72h priority CVE list appear here."))}
         </p>
       </div>`;
     }
@@ -436,10 +436,10 @@
     }).join("");
     return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="measured">
       <div class="fdai-shield-row">
-        <strong>${esc(tShield("자율 위협 인텔리전스 · 동적 온톨로지 AST 규칙", "Autonomous Threat-Intel · Dynamic Ontology AST Rules"))}</strong>
-        <span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tShield(`Active ${activeCount} · Shadow ${shadowCount} · 72h Hot-CVE ${hotCves.length}`, `Active ${activeCount} · Shadow ${shadowCount} · 72h Hot-CVE ${hotCves.length}`))}</span>
+        <strong>${esc(tShield("위협 인텔리전스 · 자동 생성 보안 규칙", "Threat Intelligence · Auto-Generated Security Rules"))}</strong>
+        <span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tShield(`활성 ${activeCount} · 관찰 ${shadowCount} · 72시간 긴급 CVE ${hotCves.length}`, `Active ${activeCount} · Observe ${shadowCount} · 72h Priority CVE ${hotCves.length}`))}</span>
       </div>
-      ${rowsHtml || `<p class="fdai-shield-sub">${esc(tShield("현재 등록된 신규 동적 규칙이 없습니다 (기존 INV-01..15로 커버됨).", "No newly synthesized dynamic rules registered (covered by INV-01..15)."))}</p>`}
+      ${rowsHtml || `<p class="fdai-shield-sub">${esc(tShield("현재 등록된 신규 자동 생성 규칙이 없습니다 (기존 INV-01..15 기준으로 커버됨).", "No newly generated rules registered (covered by INV-01..15 baselines)."))}</p>`}
     </div>`;
   }
 

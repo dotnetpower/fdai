@@ -1462,7 +1462,10 @@
           more.appendChild(list);
           extras.push(more);
         }
-        if (lastDrawerTriggerEl) {
+        const triggerItemId = lastDrawerTriggerEl ? (lastDrawerTriggerEl.getAttribute("data-drawer-item-id") || "").trim() : "";
+        const hasTechMeta = Boolean(lastDrawerTriggerEl && (lastDrawerTriggerEl.getAttribute("data-drawer-tech") || "").trim());
+        const isSummaryTrigger = /^(?:kpi|signal):/i.test(triggerItemId);
+        if (lastDrawerTriggerEl && hasTechMeta && !isSummaryTrigger) {
           const trg = lastDrawerTriggerEl;
           const panelNode = trg.closest(".panel-view[data-panel-id]");
           const payload = {

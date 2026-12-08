@@ -18,7 +18,7 @@ mod baselines;
 pub use baselines::fetch_baselines;
 mod vulnerability_risk;
 mod part2_derive_package_from_code_con;
-pub use part2_derive_package_from_code_con::{fetch_security, fetch_security_with_root, fetch_alert_quality, fetch_pg_direct_access_live, fetch_detection_readiness, fetch_conversation_delivery, fetch_workflows_and_processes, fetch_scheduler_runs, fetch_scheduled_continuations, fetch_provision, fetch_onboarding};
+pub use part2_derive_package_from_code_con::{fetch_security, fetch_security_with_root, fetch_alert_quality, fetch_pg_direct_access_live, fetch_detection_readiness, fetch_conversation_delivery, fetch_workflows_and_processes, fetch_scheduler_runs, fetch_scheduler_runs_with_root, fetch_scheduled_continuations, fetch_provision, fetch_onboarding};
 pub(crate) mod threat_map;
 pub use threat_map::fetch_threat_map;
 #[allow(unused_imports)]

@@ -1312,22 +1312,42 @@
       return cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : "attachment";
     }
 
+    function stageLocalFileForAnalysis(f) {
+      if (!f) return;
+      const safeName = sanitizeClientFilename(f.name);
+      state.stagedFile = safeName;
+      state.stagedFileObj = f;
+      const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
+      if (attachmentNameEl) attachmentNameEl.textContent = safeName + " (" + sizeKb.toLocaleString(chatNumberLocale()) + " KB)";
+      if (attachmentChipEl) attachmentChipEl.hidden = false;
+      showMicroToast(chatT("파일 첨부됨 (메모리 전용 분석): ", "Attached (in-memory analysis only): ") + safeName);
+      inputEl?.focus();
+    }
     attachBtnEl?.addEventListener("click", () => fileInputEl?.click());
     fileInputEl?.addEventListener("change", () => {
       const f = fileInputEl.files && fileInputEl.files[0];
       if (!f) return;
-      const safeName = sanitizeClientFilename(f.name);
-      state.stagedFile = safeName;
-      const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
-      if (attachmentNameEl) attachmentNameEl.textContent = safeName + " (" + sizeKb.toLocaleString(chatNumberLocale()) + " KB)";
-      if (attachmentChipEl) attachmentChipEl.hidden = false;
+      stageLocalFileForAnalysis(f);
       fileInputEl.value = "";
-      showMicroToast("파일 첨부됨: " + safeName);
-      inputEl?.focus();
     });
+    const dropHostEl = document.getElementById("cdComposer") || inputEl?.parentElement;
+    if (dropHostEl) {
+      dropHostEl.addEventListener("dragover", (ev) => {
+        if (ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes("Files")) {
+          ev.preventDefault();
+        }
+      });
+      dropHostEl.addEventListener("drop", (ev) => {
+        const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+        if (!f) return;
+        ev.preventDefault();
+        stageLocalFileForAnalysis(f);
+      });
+    }
     attachmentRemoveEl?.addEventListener("click", () => {
       const removedName = state.stagedFile;
       state.stagedFile = null;
+      state.stagedFileObj = null;
       if (attachmentChipEl) attachmentChipEl.hidden = true;
       if (removedName) showMicroToast("첨부 파일을 제거했습니다");
       inputEl?.focus();
