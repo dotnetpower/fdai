@@ -356,13 +356,25 @@
 
       const range = liveHeatmapRange === "day" ? "day" : "week";
       const tzLabel = localTzLabel();
-      const stepMs = range === "day" ? 300000 : 1800000; /* 5m or 30m */
-      const rowCount = range === "day" ? 6 : 7;          /* 6x4h=24h or 7x24h=7d */
+      const rawDayBuckets = isLiveData && Array.isArray(liveHeatmapState.dayBuckets) ? liveHeatmapState.dayBuckets : [];
+      const dayHasFresh = rawDayBuckets.some((b) => (Number(b?.total) || 0) > 0);
+      const weekHasData = isLiveData && liveBuckets.some((b) => (Number(b?.total) || 0) > 0);
+      const usingLastActiveDay = isLiveData && range === "day" && !dayHasFresh && weekHasData;
+      const stepMs = (range === "day" && !usingLastActiveDay) ? 300000 : 1800000; /* 5m or 30m */
+      const rowCount = usingLastActiveDay ? 1 : (range === "day" ? 6 : 7);
       const colCount = 48;
       const parsedAnchor = liveHeatmapState.anchorAt ? Date.parse(liveHeatmapState.anchorAt) : NaN;
-      const nowMs = Number.isFinite(parsedAnchor) && Math.abs(Date.now() - parsedAnchor) < 300000
+      let nowMs = Number.isFinite(parsedAnchor) && Math.abs(Date.now() - parsedAnchor) < 300000
         ? parsedAnchor
         : Date.now();
+      if (usingLastActiveDay) {
+        const latestSlotMs = liveBuckets
+          .map((b) => (b && b.slot_utc ? Date.parse(String(b.slot_utc)) : NaN))
+          .filter((ms) => Number.isFinite(ms))
+          .reduce((mx, ms) => Math.max(mx, ms), 0);
+        const parsedLatest = liveHeatmapState.latestEventAt ? Date.parse(liveHeatmapState.latestEventAt) : NaN;
+        nowMs = latestSlotMs > 0 ? latestSlotMs : (Number.isFinite(parsedLatest) ? parsedLatest : nowMs);
+      }
       const nowSlotStartMs = Math.floor(nowMs / stepMs) * stepMs;
       liveHeatmapLastNowSlotMs = nowSlotStartMs;
 
@@ -370,6 +382,8 @@
       const hmDescEl = document.getElementById("liveHeatmapDesc");
       const hmBadgeEl = document.getElementById("liveHeatmapBadge");
       const hmSummaryEl = document.getElementById("liveHeatmapSummaryText");
+      const hmKpiEl = document.getElementById("liveHeatmapKpiRow");
+      const hmDailyEl = document.getElementById("liveHeatmapDailyBars");
 
       document.querySelectorAll("[data-hm-range]").forEach((btn) => {
         const on = btn.getAttribute("data-hm-range") === range;
@@ -380,14 +394,14 @@
       const bucketByEpoch = new Map();
       let maxTotal = 0;
       let sumTotal = 0;
+      let sumHil = 0;
+      let sumDeny = 0;
       let activeCells = 0;
       const windowStartMs = nowSlotStartMs - (rowCount * colCount - 1) * stepMs;
       const windowEndMs = nowSlotStartMs + stepMs;
 
       if (isLiveData) {
-        const sourceList = range === "day"
-          ? (Array.isArray(liveHeatmapState.dayBuckets) ? liveHeatmapState.dayBuckets : [])
-          : liveBuckets;
+        const sourceList = (range === "day" && !usingLastActiveDay) ? rawDayBuckets : liveBuckets;
         sourceList.forEach((b) => {
           if (!b || !b.slot_utc) return;
           const tMs = Date.parse(String(b.slot_utc));
@@ -395,12 +409,17 @@
           const slotKey = Math.floor(tMs / stepMs) * stepMs;
           if (slotKey < windowStartMs || slotKey >= windowEndMs) return;
           const prev = bucketByEpoch.get(slotKey) || { total: 0, shadow: 0, hil: 0, deny: 0 };
-          prev.total += Number(b.total) || 0;
+          const addTot = Number(b.total) || 0;
+          const addHil = Number(b.hil) || 0;
+          const addDeny = Number(b.deny) || 0;
+          prev.total += addTot;
           prev.shadow += Number(b.shadow) || 0;
-          prev.hil += Number(b.hil) || 0;
-          prev.deny += Number(b.deny) || 0;
+          prev.hil += addHil;
+          prev.deny += addDeny;
           if (prev.total > maxTotal) maxTotal = prev.total;
-          sumTotal += Number(b.total) || 0;
+          sumTotal += addTot;
+          sumHil += addHil;
+          sumDeny += addDeny;
           bucketByEpoch.set(slotKey, prev);
         });
         activeCells = Array.from(bucketByEpoch.values()).filter((v) => v.total > 0).length;
@@ -429,29 +448,37 @@
 
       const hasActiveData = sumTotal > 0;
       if (hmTitleEl) {
-        hmTitleEl.textContent = range === "day"
-          ? `운영 활동 밀도 · 최근 24시간 (5분 · ${tzLabel})`
-          : `운영 활동 밀도 · 최근 7일 (30분 · ${tzLabel})`;
+        hmTitleEl.textContent = usingLastActiveDay
+          ? `운영 활동 밀도 · 마지막 활동 24시간 (30분 · ${tzLabel})`
+          : (range === "day"
+            ? `운영 활동 밀도 · 최근 24시간 (5분 · ${tzLabel})`
+            : `운영 활동 밀도 · 최근 7일 (30분 · ${tzLabel})`);
       }
       if (hmDescEl) {
         hmDescEl.textContent = isLiveData
-          ? (range === "day"
-              ? `현재(${nowSlotStartTxt}–${nowSlotEndTxt}) 기준 롤링 24시간(288칸) · 우하단 마지막 칸이 현재 구간입니다.`
-              : `현재(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 롤링 7일(336칸) · 우하단 마지막 칸이 현재 구간입니다.`)
+          ? (usingLastActiveDay
+              ? `최근 24시간 신규 유입은 0건이며, 마지막 DB 활동(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 24시간(48구간) 실측 밀도를 표시합니다.`
+              : (range === "day"
+                ? `현재(${nowSlotStartTxt}–${nowSlotEndTxt}) 기준 롤링 24시간(288칸) · 우하단 마지막 칸이 현재 구간입니다.`
+                : `현재(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 롤링 7일(336칸) · 우하단 마지막 칸이 현재 구간입니다.`))
           : "Sample 시연 데이터 · 우하단 마지막 칸이 현재 시각 기준입니다.";
       }
       if (hmBadgeEl) {
-        hmBadgeEl.className = `cs-badge tone-${!isLiveData ? "human" : (hasActiveData ? "live" : "neutral")}`;
+        hmBadgeEl.className = `cs-badge tone-${!isLiveData ? "human" : (usingLastActiveDay ? "sre" : (hasActiveData ? "live" : "neutral"))}`;
         hmBadgeEl.replaceChildren(
           domEl("span", { className: "cs-dot" }),
-          document.createTextNode(!isLiveData ? "Sample" : (hasActiveData ? `${tzLabel} 현재 기준` : `${tzLabel} 최근 0건`))
+          document.createTextNode(!isLiveData ? "Sample" : (usingLastActiveDay ? `최근 24h 0건 · ${fmtDayDow(nowSlotStartMs)} 기준` : (hasActiveData ? `${tzLabel} 현재 기준` : `${tzLabel} 최근 0건`)))
         );
       }
       if (hmSummaryEl) {
-        const unitTxt = range === "day" ? "최근 24시간 · 5분 단위(288칸)" : "최근 7일 · 30분 단위(336칸)";
+        const unitTxt = usingLastActiveDay
+          ? `마지막 활동 24시간 · 30분 단위(48칸)`
+          : (range === "day" ? "최근 24시간 · 5분 단위(288칸)" : "최근 7일 · 30분 단위(336칸)");
         const lastDbNote = isLiveData && !hasActiveData && liveHeatmapState.latestEventAt
           ? ` · 마지막 DB 기록 ${formatEventClockWithDate(liveHeatmapState.latestEventAt)} (${formatEventFreshnessKo(liveHeatmapState.latestEventAt)})`
-          : ` · 마지막 칸 현재 ${nowSlotStartTxt}–${nowSlotEndTxt}`;
+          : (usingLastActiveDay
+            ? ` · 기준 ${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}`
+            : ` · 마지막 칸 현재 ${nowSlotStartTxt}–${nowSlotEndTxt}`);
         hmSummaryEl.textContent = isLiveData
           ? (hasActiveData ? `${unitTxt} · 활성 ${activeCells}칸 · 총 ${sumTotal.toLocaleString()}건${lastDbNote}` : `${unitTxt} · 신규 활동 0건${lastDbNote}`)
           : `${unitTxt} · 시연 총 ${sumTotal.toLocaleString()}건 · 마지막 칸 현재 ${nowSlotStartTxt}`;
@@ -459,15 +486,15 @@
 
       const peakTarget = isLiveData ? (topTarget || "-") : "prod-aks-02";
       const frag = document.createDocumentFragment();
-      /* Top X-axis header: 8 groups of 6 columns = 48 columns, right edge aligned to NOW */
+      /* Top X-axis header: 8 groups of 6 columns = 48 columns, right edge aligned to anchor */
       frag.appendChild(domEl("span", { className: "ops-hm-col-lbl" }));
       for (let g = 0; g < 8; g += 1) {
         const c = g * 6;
         const isLastGroup = g === 7;
         const lastRowSlotMs = nowSlotStartMs - (colCount - 1 - c) * stepMs;
         const lblText = isLastGroup
-          ? `현재 ${nowSlotStartTxt}`
-          : (range === "day" ? `+${g * 30}m` : fmtClock(lastRowSlotMs));
+          ? (usingLastActiveDay ? `종료 ${nowSlotStartTxt}` : `현재 ${nowSlotStartTxt}`)
+          : ((range === "day" && !usingLastActiveDay) ? `+${g * 30}m` : fmtClock(lastRowSlotMs));
         frag.appendChild(domEl("span", {
           className: `ops-hm-col-lbl${isLastGroup ? " is-now-lbl" : ""}`,
           style: "grid-column:span 6",
@@ -477,13 +504,17 @@
 
       let bestReadout = null;
       let nowReadout = null;
+      const rowSummaries = [];
       for (let r = 0; r < rowCount; r += 1) {
         const rowStartSlotMs = nowSlotStartMs - ((rowCount - 1 - r) * colCount + (colCount - 1)) * stepMs;
         const rowMidSlotMs = rowStartSlotMs + Math.floor(colCount / 2) * stepMs;
         const isLastRow = r === rowCount - 1;
-        const rowLbl = range === "day"
-          ? fmtClock(rowStartSlotMs)
-          : (isLastRow ? "오늘" : fmtDayDow(rowMidSlotMs));
+        const rowLbl = usingLastActiveDay
+          ? fmtDayDow(nowSlotStartMs)
+          : (range === "day"
+            ? fmtClock(rowStartSlotMs)
+            : (isLastRow ? "오늘" : fmtDayDow(rowMidSlotMs)));
+        let rowTotal = 0;
         frag.appendChild(domEl("span", {
           className: `ops-hm-row-lbl${isLastRow ? " is-today-lbl" : ""}`,
           text: rowLbl,
@@ -491,7 +522,7 @@
 
         for (let c = 0; c < colCount; c += 1) {
           const slotMs = rowStartSlotMs + c * stepMs;
-          const isNowCell = isLastRow && c === colCount - 1;
+          const isNowCell = !usingLastActiveDay && isLastRow && c === colCount - 1;
           let total = 0;
           let hil = 0;
           let deny = 0;
@@ -509,6 +540,7 @@
             deny = total >= 28 ? 1 : 0;
             auto = Math.max(0, total - hil - deny);
           }
+          rowTotal += total;
 
           const lv = computeGhLevel(total, maxTotal);
           const slotRangeTxt = `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}–${fmtClock(slotMs + stepMs)}`;
@@ -520,7 +552,7 @@
           const utTone = deny > 0 ? "sec" : (hil > 0 ? "human" : (total > 0 || isNowCell ? "live" : "neutral"));
 
           if (!bestReadout || total > bestReadout.total) {
-            bestReadout = { total, label, peak: peakTarget };
+            bestReadout = { total, label, slotShort: `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}`, peak: peakTarget };
           }
           if (isNowCell) {
             nowReadout = { total, label, peak: peakTarget };
@@ -530,7 +562,7 @@
             className: `hm-cell-btn hm-gh-${lv}${isNowCell ? " is-now" : ""}`,
             attrs: {
               role: "gridcell",
-              tabindex: isNowCell ? "0" : "-1",
+              tabindex: (isNowCell || (usingLastActiveDay && c === colCount - 1)) ? "0" : "-1",
               "data-hm-label": label,
               "data-hm-peak": peakTarget || "-",
               "data-hm-now": isNowCell ? "1" : "",
@@ -543,9 +575,54 @@
           });
           frag.appendChild(btn);
         }
+        rowSummaries.push({ label: rowLbl, total: rowTotal });
       }
 
       hmGrid.replaceChildren(frag);
+      if (hmKpiEl) {
+        const autoTotal = Math.max(0, sumTotal - sumHil - sumDeny);
+        const mkHmKpi = (lbl, val, sub) => domEl(
+          "div",
+          { className: "ops-hm-kpi" },
+          domEl("span", { className: "ops-hm-kpi-lbl", text: lbl }),
+          domEl("strong", { className: "ops-hm-kpi-val", text: val }),
+          domEl("span", { className: "ops-hm-kpi-sub", text: sub })
+        );
+        hmKpiEl.replaceChildren(
+          mkHmKpi(usingLastActiveDay ? "마지막 활동일" : (range === "day" ? "최근 24시간" : "최근 7일 활동"), `${sumTotal.toLocaleString()}건`, `활성 ${activeCells}구간`),
+          mkHmKpi("관측 · 감시", `${autoTotal.toLocaleString()}건`, "자동 관측·규칙 평가"),
+          mkHmKpi("승인 · 차단", `${sumHil.toLocaleString()} / ${sumDeny.toLocaleString()}`, "승인 요청 · 정책 차단"),
+          mkHmKpi("최대 집중 구간", bestReadout && bestReadout.total > 0 ? `${bestReadout.total.toLocaleString()}건` : "0건", bestReadout && bestReadout.total > 0 ? (bestReadout.slotShort || "-") : "최근 유입 없음")
+        );
+      }
+      if (hmDailyEl) {
+        let barSeries = rowSummaries;
+        if (usingLastActiveDay) {
+          barSeries = [];
+          for (let g = 0; g < 6; g += 1) {
+            let gSum = 0;
+            const gStart = windowStartMs + g * 8 * stepMs;
+            for (let k = 0; k < 8; k += 1) {
+              gSum += (bucketByEpoch.get(gStart + k * stepMs)?.total || 0);
+            }
+            barSeries.push({ label: `${fmtClock(gStart)}`, total: gSum });
+          }
+        }
+        const maxRow = Math.max(1, ...barSeries.map((x) => x.total));
+        hmDailyEl.style.gridTemplateColumns = `repeat(${Math.max(1, barSeries.length)}, minmax(0, 1fr))`;
+        hmDailyEl.replaceChildren(
+          ...barSeries.map((x) => {
+            const pct = x.total > 0 ? Math.max(14, Math.round((x.total / maxRow) * 100)) : 6;
+            return domEl(
+              "div",
+              { className: "ops-hm-day-col", attrs: { title: `${x.label}: ${x.total.toLocaleString()}건` } },
+              domEl("div", { className: "ops-hm-day-bar-wrap" }, domEl("span", { className: `ops-hm-day-bar${x.total === 0 ? " is-zero" : ""}`, style: `height:${pct}%` })),
+              domEl("span", { className: "ops-hm-day-cnt", text: x.total > 0 ? x.total.toLocaleString() : "0" }),
+              domEl("span", { className: "ops-hm-day-lbl", text: x.label })
+            );
+          })
+        );
+      }
       if (!hmGrid.dataset.delegatedBound) {
         hmGrid.dataset.delegatedBound = "1";
         let hmTipRaf = 0;
@@ -785,6 +862,16 @@
         const tone = safeTone(t.tone);
         const stage = Math.max(1, Math.min(5, Number(t.stage) || 1));
         const tileTitle = t.humanTitle || t.title;
+        const targetLabel = String(t.targetHuman || t.target || "").trim();
+        const rawReason = String(t.reason || "").trim();
+        const descText = (targetLabel && (tileTitle.includes(targetLabel) || rawReason.startsWith(targetLabel)))
+          ? (rawReason || targetLabel)
+          : (targetLabel && rawReason ? `${targetLabel} · ${rawReason}` : (rawReason || targetLabel));
+        const stageDots = domEl(
+          "span",
+          { className: "ops-stage-dots", attrs: { "aria-label": `단계 진행 ${stage}/5`, title: `제어 루프 단계 ${stage}/5` } },
+          ...[1, 2, 3, 4, 5].map((idx) => domEl("span", { className: `ops-stage-dot${idx <= stage ? " is-done" : ""}` }))
+        );
         const tileBtn = domEl(
           "button",
           {
@@ -798,26 +885,31 @@
             domEl("span", { className: "ops-tile-tier-txt", text: `${t.tier} · ${hCleanParens(t.mode)}` }),
             mkStatusInline(tone, t.status, true)
           ),
-          domEl("div", { className: "ops-inline-flex" }, mkIcon(t.icon, "ops-ico", "/azure-icons/monitor.svg"), domEl("span", { className: "ops-tile-title", attrs: { title: tileTitle } }, opsHighlightNode(tileTitle, liveTileQuery))),
-          domEl("div", { className: "ops-muted", attrs: { title: `${t.targetHuman || t.target} · ${t.reason}` } }, opsHighlightNode(`${t.targetHuman || t.target} · ${t.reason}`, liveTileQuery)),
+          domEl(
+            "div",
+            { className: "ops-tile-title-row" },
+            mkIcon(t.icon, "ops-ico", "/azure-icons/monitor.svg"),
+            domEl("span", { className: "ops-tile-title", attrs: { title: tileTitle } }, opsHighlightNode(tileTitle, liveTileQuery))
+          ),
+          domEl("div", { className: "ops-tile-desc", attrs: { title: descText } }, opsHighlightNode(descText, liveTileQuery)),
           domEl(
             "div",
             { className: "ops-tile-meta" },
-            domEl("span", { className: "ops-inline-flex" }, mkIcon(t.agentIcon, "ops-ico-sm", "/agent-icons/heimdall.svg"), hActor(t.agent)),
+            domEl("span", { className: "ops-tile-agent" }, mkIcon(t.agentIcon, "ops-ico-sm", "/agent-icons/heimdall.svg"), hActor(t.agent)),
             domEl(
               "span",
-              { className: "ops-inline-flex" },
+              { className: "ops-tile-right-meta" },
               isLiveDataMode() && t.eventAt
                 ? domEl("span", {
                     className: "ops-tile-freshness",
-                    attrs: { "data-event-ts": String(t.eventAt) },
-                    text: `${formatEventClockWithDate(t.eventAt)} (${formatEventFreshnessKo(t.eventAt)})`,
+                    attrs: { "data-event-ts": String(t.eventAt), title: formatEventClockWithDate(t.eventAt) },
+                    text: formatEventFreshnessKo(t.eventAt),
                   })
                 : null,
-              domEl("span", { className: "ops-mono ops-muted", attrs: { "aria-label": `단계 진행 ${stage}/5` }, text: `${stage}/5` })
+              stageDots,
+              domEl("span", { className: "ops-mono ops-muted", text: `${stage}/5` })
             )
-          ),
-          domEl("div", { className: "ops-meter-track" }, domEl("div", { className: `ops-meter-fill ${tone === "live" ? "" : "is-" + tone}`, style: `width:${stage * 20}%` }))
+          )
         );
         frag.appendChild(tileBtn);
       });

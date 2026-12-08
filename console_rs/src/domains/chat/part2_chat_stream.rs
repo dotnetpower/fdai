@@ -768,10 +768,11 @@ pub(super) async fn api_chat_stream(
                 elapsed_ms: 0,
             };
         }
-        let mut bundle = build_chat_turn_bundle_with_timings(
+        let mut bundle = build_chat_turn_bundle_with_timings_and_focus(
             &req,
             &upstream_res,
             db_evidence.as_ref(),
+            focus_ledger_ev.as_ref(),
             history_turns,
             Some(timings),
         );
@@ -1462,10 +1463,11 @@ pub(super) async fn api_chat_messages(
         generation_ms: upstream_res.elapsed_ms,
         total_ms: u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0),
     };
-    let mut bundle = build_chat_turn_bundle_with_timings(
+    let mut bundle = build_chat_turn_bundle_with_timings_and_focus(
         &req,
         &upstream_res,
         db_evidence.as_ref(),
+        focus_ledger_ev.as_ref(),
         history_turns,
         Some(timings),
     );

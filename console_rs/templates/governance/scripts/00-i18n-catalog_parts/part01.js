@@ -656,8 +656,8 @@
       "Deterministic rule catalog evaluating observed telemetry and configuration",
     "탐지 규칙과 분리된 보안·신뢰성·도입 기준 매트릭스":
       "Security, reliability, and adoption standard matrix separated from detection rules",
-    "MSRC 전체 CVE · 런타임 크로스워크 · 미지 취약점 LLM 렌즈·입증 체계":
-      "Full MSRC CVE catalog · runtime crosswalk · unknown-vuln LLM lenses & proof harness",
+    "MSRC 전체 CVE · 런타임 크로스워크 · AI 사전 보안 점검·검증 체계":
+      "Full MSRC CVE catalog · runtime crosswalk · AI proactive security checks & verification",
     "5대 필러 · 서비스 은퇴 · 워크로드 평가 (선택 시 지연 로드)":
       "5 Pillars · Service Retirements · Workload Assessments (lazy-loaded)",
     "불러오는 중": "Loading",
@@ -673,10 +673,10 @@
     "· 미측정(0 대체 금지)": "· Unmeasured (Never 0)",
     "에이전트 인터뷰 시작": "Start Agent Interview",
     "에이전트 인터뷰 재검토": "Revisit Agent Interview",
-    "MSRC CSAF 전체 CVE 카탈로그, 런타임 탐지 크로스워크, 알려지지 않은 취약점(0-Day) 오프패스 LLM 10종 렌즈 및 입증 거버넌스를 통합 조회합니다.":
-      "Unified view of the MSRC CSAF CVE catalog, runtime detection crosswalk, 10 off-path 0-Day LLM lenses, and proof governance.",
-    "확정 취약점(CVE·KEV·verified·proven)과 미지 취약점 가설(hypothesis)은 헌법 원칙에 따라 절대 합산하지 않습니다.":
-      "Confirmed vulnerabilities (CVE/KEV/verified/proven) and unknown vulnerability hypotheses are never summed per constitutional rules.",
+    "MSRC CSAF 전체 CVE 카탈로그, 런타임 탐지 크로스워크, 10종 AI 사전 보안 점검 항목(CWE) 및 동적 검증 거버넌스를 통합 조회합니다.":
+      "Unified view of the MSRC CSAF CVE catalog, runtime detection crosswalk, 10 AI proactive security check items (CWE), and dynamic verification governance.",
+    "확인된 취약점(CVE·KEV·verified·proven)과 사전 점검 신호(검토 필요)는 원칙에 따라 절대 합산하지 않습니다.":
+      "Confirmed vulnerabilities (CVE/KEV/verified/proven) and proactive review signals are strictly separated and never summed.",
     "탭 선택 시 최신 권장사항과 워크로드 평가를 불러옵니다.":
       "Select a tab to load the latest recommendations and workload assessments.",
     "ID 복사": "Copy ID",
@@ -730,7 +730,11 @@
     "반자동 관측": "Semi-Automated",
     "수동 증적": "Manual Evidence",
     "관찰 전용 · 조사": "Observe-Only · Investigation",
-    "알려지지 않은 취약점 (0-Day)": "Unknown Vulnerability (0-Day)",
+    "사전 보안 점검 (AI)": "Proactive Security Checks (AI)",
+    "3. CVE 취약점 · 사전 보안 점검": "3. CVE Vulnerabilities & Proactive Security",
+    "CVE 취약점 · 사전 보안 점검 거버넌스": "CVE Vulnerabilities & Proactive Security Governance",
+    "미패치 공개 CVE (긴급)": "Unpatched Public CVE (Urgent)",
+    "취약점 · 노출 위험": "Vulnerability & Exposure Risk",
     "확정 미합산 · Shadow 전용": "Never Summed with Confirmed · Shadow Only",
     "Shadow 검증": "Shadow Verification",
     "승격 게이트 준비": "Promotion Gate Ready",
@@ -745,13 +749,13 @@
     "CVE 카탈로그 필터": "CVE Catalog Filter",
     "CVE ID(예: CVE-2026-20001), 제품명, 취약점 제목 검색...":
       "Search CVE ID (e.g. CVE-2026-20001), product, or vulnerability title...",
-    "Kata 격리 동적 입증 하네스 (fdai_prove)": "Kata-Isolated Dynamic Proof Harness (fdai_prove)",
-    "가설(hypothesis) 생성 → 결정론적 검증기(verified) → Kata 동적 입증(proven)":
-      "Hypothesis → Deterministic Verifier (verified) → Kata Dynamic Proof (proven)",
-    "결정론적 싱크 힌트 주변 코드를 이종 LLM 패밀리 정족수로 교차 분석하여 미지 취약점 가설을 탐지합니다.":
-      "Cross-analyzes code around deterministic sink hints using heterogeneous LLM quorum to detect unknown vulnerability hypotheses.",
-    "Shadow 모드에서 이종 모델 2개 이상 합의(quorum=2)를 통과한 후보만 결정론적 검증기 및 Kata 샌드박스 동적 입증으로 승격합니다.":
-      "Only candidates passing heterogeneous multi-model consensus (quorum >= 2) in Shadow mode advance to deterministic verification and Kata proof.",
+    "격리 환경 동적 재현 검증 하네스": "Isolated Sandbox Dynamic Verification Harness",
+    "사전 점검 신호 → 정적 검증기(verified) → 격리 재현 검증(proven)":
+      "Proactive Signal → Static Verifier (verified) → Isolated Sandbox Reproduction (proven)",
+    "민감 코드 패턴 주변을 복수 AI 모델로 교차 분석하여 사전 점검 신호를 도출합니다.":
+      "Cross-analyzes code around sensitive patterns with multiple AI models to surface proactive review signals.",
+    "관찰 전용 모드에서 복수 AI 모델 2종 이상 합의를 통과한 신호만 정적 검증 및 격리 샌드박스 재현 확인으로 진행합니다.":
+      "Only signals passing multi-model consensus (2+ models) in Observe-Only mode advance to static verification and isolated sandbox reproduction.",
     "Live에서는 긴급·높음 규칙의 필수 활성 상태를 운영 원장에 저장합니다. 서버 승인과 저장 확인이 필요하며, Sample에서는 표본만 변경합니다.":
       "In Live mode, mandatory activation of Critical/High rules is persisted to the ledger with server authorization. Sample mode modifies sample data only.",
 
@@ -1029,7 +1033,7 @@
       "Prepares the change reason in chat input. Does not auto-send, open PRs, or mutate policy.",
     "변경 직후 독립 검증 지표 수집.": "Collects independent verification metrics immediately after change.",
     "보안 취약점 거버넌스 핵심 지표": "Security Vulnerability Governance KPIs",
-    "보안 취약점 및 미지 취약점 렌즈 목록": "Security Vulnerabilities & Unknown-Vuln Lenses",
+    "CVE 취약점 및 사전 보안 점검 목록": "CVE Vulnerabilities & Proactive Security Check List",
     "보호됨": "Protected",
     "불변식": "Invariant",
     "비동기 주문 이벤트 브로커.": "Asynchronous order event broker.",
@@ -1442,7 +1446,7 @@
     "구독 전체": "All Subscriptions",
     "(구독 전체)": "(All Subscriptions)",
     "구독 미지정": "Unspecified Subscription",
-    "0-Day 체계 조회 중…": "Loading 0-Day framework…",
+    "사전 보안 점검 체계 조회 중…": "Loading proactive security checks…",
     "CVE 조회 중…": "Loading CVEs…",
     "24시간 긴급 조치": "24h Urgent Action",
     "24시간 긴급 조치 (KEV)": "24h Urgent Action (KEV)",

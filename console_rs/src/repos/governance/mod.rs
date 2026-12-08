@@ -59,6 +59,8 @@ mod security_csaf_catalog_p1;
 pub use security_csaf_catalog_p1::{CodeSecurityCatalogCache, load_msrc_csaf_catalog_cached, load_code_security_governance_cached, fetch_security_cves};
 #[allow(unused_imports)]
 use security_csaf_catalog_p1::{FilteredCvePage, MAX_CATALOG_FILE_BYTES, MAX_MSRC_SHARDS, MAX_RUNTIME_CVE_ROWS, MSRC_CSAF_CACHE, CODE_SECURITY_CACHE, read_catalog_file_bounded, encode_query_component, sanitize_https_url, now_unix_secs, load_msrc_csaf_catalog_async, load_code_security_governance_async, resolve_rule_catalog_root, classify_cve_priority_and_sla, severity_sort_rank, exploit_sort_rank, build_msrc_csaf_catalog, lens_title_ko, parse_inline_yaml_list, strip_yaml_quotes, parse_lenses_yaml, parse_analysis_components_yaml, summarize_policy_yaml, build_code_security_governance_cache, fetch_msrc_projection_and_runtime_cves, humanize_msrc_title_ko, weakness_class_label_ko, humanize_runtime_cve_title_ko, cve_entry_to_json, is_urgent_msrc_advisory, query_msrc_cves_from_cache};
+mod live_cve_feed;
+pub use live_cve_feed::{EffectiveCveCatalog, LiveCveFeedMeta, LiveCveSyncRunRecord, load_effective_cve_catalog_async, load_live_cve_sync_history, spawn_live_cve_feed_sync_worker, trigger_live_cve_feed_sync};
 mod security_csaf_catalog_p2;
 pub use security_csaf_catalog_p2::{fetch_security_unknown_vulns};
 mod security_vulns;

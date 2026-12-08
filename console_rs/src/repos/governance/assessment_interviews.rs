@@ -709,7 +709,8 @@ pub async fn fetch_frameworks(
         .map(|s| (s.details_msrc_cnt, s.details_security_cnt))
         .unwrap_or((0, 0));
 
-    let msrc_catalog = load_msrc_csaf_catalog_async().await;
+    let effective_msrc = load_effective_cve_catalog_async(db).await;
+    let msrc_catalog = &effective_msrc.catalog;
     let (msrc_proj_cnt, runtime_cves, _rt_db_ok) =
         fetch_msrc_projection_and_runtime_cves(db).await;
     let catalog_cve_cnt = msrc_catalog.cves.len() as i64;
@@ -805,7 +806,7 @@ pub async fn fetch_frameworks(
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
             {
-                "공개 취약점 (0-Day 위험)".to_string()
+                "미패치 공개 CVE (긴급)".to_string()
             } else {
                 item.get("primary_product_name")
                     .and_then(Value::as_str)
@@ -1450,7 +1451,7 @@ pub(super) fn active_rule_guidance_ko(
 }
 
 // ============================================================================
-// Security Governance: MSRC CSAF 9,058 CVEs + Unknown-Vulnerability (0-Day)
+// Security Governance: MSRC CSAF 9,058 CVEs + Proactive AI Security Checks
 // LLM Lenses, Interprocedural Engines, Dynamic Proof & Live DB Crosswalk
 // ============================================================================
 

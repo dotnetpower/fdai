@@ -4,10 +4,21 @@
 use super::*;
 
 
+#[cfg(test)]
 pub(super) fn build_db_grounded_reply(
     req: &ParsedStreamRequest,
     ev: &ChatDbEvidence,
 ) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
+    build_db_grounded_reply_with_focus(req, ev, None)
+}
+
+pub(super) fn build_db_grounded_reply_with_focus(
+    req: &ParsedStreamRequest,
+    ev: &ChatDbEvidence,
+    focus_ev: Option<&crate::repos::chat_focus_resolver::FocusLedgerEvidence>,
+) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
+    let clean_prompt = strip_panel_header_prefix(&req.prompt);
+    let clean_lower = clean_prompt.to_ascii_lowercase();
     let lower = req.prompt.to_ascii_lowercase();
     let is_en = is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     let effective_filter_prompt = if is_anaphoric_followup_prompt(&req.prompt) {
@@ -96,70 +107,28 @@ pub(super) fn build_db_grounded_reply(
             || lower.starts_with("list ")
             || lower.contains("list all")
             || lower.contains("show all"));
-    let is_billing_cost_prompt = lower.contains("focus-cost-export")
-        || req.prompt.contains("미수집")
-        || req.prompt.contains("수집되지 않은")
-        || req.prompt.contains("미측정된")
-        || req.prompt.contains("청구")
-        || req.prompt.contains("예산")
-        || req.prompt.contains("달러")
-        || req.prompt.contains("과금")
-        || req.prompt.contains("요금")
-        || req.prompt.contains("실시간")
-        || req.prompt.contains("대역폭")
-        || req.prompt.contains("커넥션 풀")
-        || req.prompt.contains("이그레스")
-        || req.prompt.contains("가용률")
-        || req.prompt.contains("에러율")
-        || req.prompt.contains("복제 지연")
-        || req.prompt.contains("사용률")
-        || req.prompt.contains("저장 용량")
-        || req.prompt.contains("데이터 용량")
-        || req.prompt.contains("잔여 용량")
-        || req.prompt.contains("패킷 드롭")
-        || req.prompt.contains("스로틀링")
-        || req.prompt.contains("타임아웃")
-        || req.prompt.contains("왕복 지연")
-        || req.prompt.contains("오토스케일")
-        || lower.contains("billing")
-        || lower.contains("budget")
-        || lower.contains("invoice")
-        || lower.contains("spend")
-        || lower.contains("finops")
-        || lower.contains("egress")
-        || lower.contains("iops")
-        || lower.contains("mbps")
-        || lower.contains("bandwidth")
-        || lower.contains("qps")
-        || lower.contains("connection count")
-        || lower.contains("latency")
-        || lower.contains("p99")
-        || lower.contains("p50")
-        || lower.contains("response time")
-        || lower.contains("sla")
-        || lower.contains("5xx")
-        || lower.contains("vram")
-        || lower.contains("free disk")
-        || lower.contains("disk space")
-        || lower.contains("packet drop")
-        || lower.contains("retransmission")
-        || lower.contains("query execution duration")
-        || lower.contains("query duration")
-        || lower.contains("container restarts")
-        || lower.contains("pod restart")
-        || lower.contains("timeout")
-        || lower.contains("requests per second")
-        || lower.contains("pull latency")
-        || lower.contains("throttl")
-        || lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "rps" | "rtt" | "tps"))
-        || lower.contains("memory utilization")
-        || lower.contains("replication lag")
-        || ((req.prompt.contains("비용") || lower.contains("cost"))
-            && !req.prompt.contains("유휴")
-            && !req.prompt.contains("할당")
-            && !req.prompt.contains("중지")
-            && !lower.contains("idle")
-            && !lower.contains("stopped"));
+    let is_billing_cost_prompt = clean_lower.contains("focus-cost-export")
+        || clean_prompt.contains("미수집")
+        || clean_prompt.contains("수집되지 않은")
+        || clean_prompt.contains("미측정된")
+        || clean_prompt.contains("청구")
+        || clean_prompt.contains("예산")
+        || clean_prompt.contains("달러")
+        || clean_prompt.contains("과금")
+        || clean_prompt.contains("요금")
+        || clean_lower.contains("billing")
+        || clean_lower.contains("budget")
+        || clean_lower.contains("invoice")
+        || clean_lower.contains("spend")
+        || clean_lower.contains("finops")
+        || ((clean_prompt.contains("비용") || clean_lower.contains("cost"))
+            && !clean_prompt.contains("유휴")
+            && !clean_prompt.contains("할당")
+            && !clean_prompt.contains("중지")
+            && !clean_lower.contains("idle")
+            && !clean_lower.contains("stopped"));
+    let is_live_monitor_prompt = is_live_monitor_screen_prompt(req, &clean_prompt);
+    let is_telemetry_unmeasured_prompt = is_unmeasured_telemetry_prompt(&clean_prompt);
     let is_en_incident_prompt = is_en
         && (lower.contains("incident")
             || lower.contains("inc-")
@@ -222,6 +191,10 @@ pub(super) fn build_db_grounded_reply(
         "ontology"
     } else if is_billing_cost_prompt {
         "unavailable"
+    } else if is_live_monitor_prompt {
+        "live_monitor"
+    } else if is_telemetry_unmeasured_prompt {
+        "telemetry_unavailable"
     } else if is_iam_identity_prompt(&req.prompt) {
         "iam_identity"
     } else if is_code_security_prompt(&req.prompt) {
@@ -1429,6 +1402,10 @@ pub(super) fn build_db_grounded_reply(
                 ev.resources_total, ev.links_total, ev.audits_total, ev.incidents_total
             )
         }
+    } else if topic == "live_monitor" {
+        build_live_monitor_summary_reply(req, ev, focus_ev, is_en, &latest_audit_kst, &incident_summary)
+    } else if topic == "telemetry_unavailable" {
+        build_telemetry_unavailable_reply(ev, is_en, &latest_audit_kst)
     } else if topic == "unavailable" {
         if is_en {
             let focus_note = if ev.focus_cost_export_count > 0 {
@@ -1444,7 +1421,7 @@ pub(super) fn build_db_grounded_reply(
                  {focus_note}\n\n\
                  - **LLM invocations**: {}\n\
                  - **Ontology resources**: {}\n\
-                 - **Audit entries**: {} [3]\n\n\
+                 - **Audit entries**: {}\n\n\
                  Verify storage export permissions in `/settings/integrations` to enable FOCUS cost collection.",
                 ev.llm_invocations_total, ev.resources_total, ev.audits_total
             )
@@ -1462,7 +1439,7 @@ pub(super) fn build_db_grounded_reply(
                  {focus_note}\n\n\
                  - **AI 호출 기록**: {}건\n\
                  - **온톨로지 리소스**: {}건\n\
-                 - **운영 이력**: {}건 (최근 기록: {latest_audit_kst}) [3]\n\n\
+                 - **운영 이력**: {}건 (최근 기록: {latest_audit_kst})\n\n\
                  설정(`/settings/integrations`)에서 스토리지 연동 권한을 확인한 뒤 수집을 재개하세요.",
                 ev.llm_invocations_total, ev.resources_total, ev.audits_total
             )

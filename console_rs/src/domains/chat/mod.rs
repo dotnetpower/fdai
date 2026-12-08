@@ -119,10 +119,10 @@ mod part4_friendly_safe_summary_fallba;
 use part4_friendly_safe_summary_fallba::{build_friendly_safe_summary_fallback, attach_humanized_fallback_note, record_safe_summary_fallback_metrics, run_console_secondary_grounding_guard, relay_upstream_chat_stream_live, parse_upstream_sse_payload, extract_done_fields, ChatTurnBundle, ConversationalKind, is_ascii_english_prompt, classify_conversational_kind, build_conversational_reply, intent_label_for_topic, iql_quote_literal, derive_ontology_iql};
 mod part5_executed_query_buckets;
 #[allow(unused_imports)]
-use part5_executed_query_buckets::{build_executed_query_buckets, build_chat_trajectory_with_timings, build_chat_turn_bundle_with_timings, build_chat_sse_events_from_bundle_with_opts, make_sse_event, split_stream_chunks, human_target_scope, build_mutation_blocked_reply, build_cross_domain_href, extract_code_security_identifier_tokens, is_code_security_prompt, incident_relevant_to_query, resource_group_prompt_filters};
+use part5_executed_query_buckets::{build_executed_query_buckets, build_chat_trajectory_with_timings, build_chat_turn_bundle_with_timings_and_focus, build_chat_sse_events_from_bundle_with_opts, make_sse_event, split_stream_chunks, human_target_scope, build_mutation_blocked_reply, build_cross_domain_href, extract_code_security_identifier_tokens, is_code_security_prompt, incident_relevant_to_query, resource_group_prompt_filters};
 #[cfg(test)]
 #[allow(unused_imports)]
-use part5_executed_query_buckets::{build_chat_trajectory, build_chat_turn_bundle, build_chat_sse_events, build_chat_sse_events_from_bundle};
+use part5_executed_query_buckets::{build_chat_trajectory, build_chat_turn_bundle, build_chat_turn_bundle_with_timings, build_chat_sse_events, build_chat_sse_events_from_bundle};
 mod part6_upstream_evidence_context;
 #[allow(unused_imports)]
 use part6_upstream_evidence_context::{build_upstream_evidence_context, is_english_dominant_prompt, extract_prompt_region_filters, extract_explicit_rg_filters, detect_sensitive_exfiltration_intent, infer_prompt_excluded_type_hints, prompt_requires_live_db_lookup, is_non_azure_cloud_query, extract_rule_severity_filters, extract_explicit_policy_id, extract_explicit_sub_query, is_anaphoric_followup_prompt, disambiguate_resource_label};
@@ -139,7 +139,13 @@ mod chat_principal_quota;
 #[allow(unused_imports)]
 use chat_principal_quota::enforce_chat_principal_quota;
 mod chat_vuln_causality_context;
+mod live_monitor_briefing;
+#[allow(unused_imports)]
+use live_monitor_briefing::{strip_panel_header_prefix, is_live_monitor_screen_prompt, is_unmeasured_telemetry_prompt, live_monitor_bucket_lookup_summary, build_live_monitor_summary_reply, build_telemetry_unavailable_reply};
 mod part8_db_grounded_reply;
+#[allow(unused_imports)]
+use part8_db_grounded_reply::{build_db_grounded_reply_with_focus};
+#[cfg(test)]
 #[allow(unused_imports)]
 use part8_db_grounded_reply::{build_db_grounded_reply};
 mod part9_db_pantheon_discussion;

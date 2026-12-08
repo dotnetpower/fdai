@@ -83,6 +83,19 @@ async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<
     assert!(!html.contains("mockup-governance.html"));
     assert!(!html.contains("mockup-settings-labs.html"));
     assert!(html.contains("/api/v4/operations/live/stream"));
+    assert!(
+        html.contains("/governance/rules?framework=sec-cves"),
+        "CVE scheduler sidebar must deep-link directly to sec-cves rail"
+    );
+    assert!(
+        !html.contains("/governance/rules?sec_q="),
+        "broken empty sec_q link must not remain in operations template"
+    );
+    assert!(html.contains("지금 동기화"));
+    assert!(html.contains("신규 CVE 영향 AI 분석"));
+    assert!(html.contains("보관된 동기화 이력 전체"));
+    assert!(html.contains("cve_sync: cd"));
+    assert!(html.contains("allSlots"));
     Ok(())
 }
 

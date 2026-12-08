@@ -1603,6 +1603,8 @@ pub(super) fn intent_label_for_topic(topic: &str) -> &'static str {
         "hil" => "승인 요청 · 7대 안전장치 검증",
         "rules" => "운영 규칙 · 정책 준수 평가",
         "trace" => "운영 이력 · 실행 추적 조회",
+        "live_monitor" => "실시간 모니터링 · 관측 소스 헬스 요약",
+        "telemetry_unavailable" => "미수집 실시간 지표 경계 진단",
         "unavailable" => "미수집 지표 진단",
         "policy_blocked" => "조회 전용 경계 차단",
         _ => "온톨로지 리소스 · 계통 분석",

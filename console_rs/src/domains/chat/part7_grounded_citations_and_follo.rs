@@ -102,6 +102,80 @@ pub(super) fn build_grounded_citations_and_followups(
                 String::from("/operations/hil-queue"),
             );
         }
+        "live_monitor" => {
+            push_cite(
+                if is_en {
+                    format!("Live Monitor · Observer Sources ({} Azure resources)", ev.azure_resources_total)
+                } else {
+                    format!("실시간 모니터링 · 관측 소스 현황 (Azure 리소스 {}건)", ev.azure_resources_total)
+                },
+                format!("pg:observation_campaign:live:{}", ev.azure_resources_total),
+                "live",
+                String::new(),
+                String::from("/operations/live"),
+            );
+            push_cite(
+                if is_en {
+                    format!("Incidents & HIL Queue ({} incidents · {} pending approvals)", ev.incidents_total, ev.hil_pending_total)
+                } else {
+                    format!("인시던트 · 승인 대기열 실측 (인시던트 {}건 · 승인 대기 {}건)", ev.incidents_total, ev.hil_pending_total)
+                },
+                format!("pg:ops_live_status:inc{}:hil{}", ev.incidents_total, ev.hil_pending_total),
+                "incidents",
+                String::new(),
+                String::from("/operations/incidents"),
+            );
+            let (audit_label, audit_ref) = if let Some(seq) = latest_audit_seq_opt {
+                (
+                    if is_en {
+                        format!("Audit Ledger ({} entries · latest #{seq})", ev.audits_total)
+                    } else {
+                        format!("운영 이력 원장 ({}건 · 최신 #{seq})", ev.audits_total)
+                    },
+                    format!("pg:audit_log:{seq}"),
+                )
+            } else {
+                (
+                    if is_en {
+                        format!("Audit Ledger ({} entries)", ev.audits_total)
+                    } else {
+                        format!("운영 이력 원장 ({}건)", ev.audits_total)
+                    },
+                    format!("pg:audit_log:{}", ev.audits_total),
+                )
+            };
+            push_cite(
+                audit_label,
+                audit_ref,
+                "audit",
+                audit_item_id.clone(),
+                build_cross_domain_href("/evidence/audit", &audit_item_id),
+            );
+        }
+        "telemetry_unavailable" => {
+            push_cite(
+                if is_en {
+                    "Live Telemetry Boundary (real-time metrics unmeasured · never substituted with 0)".to_string()
+                } else {
+                    "실시간 텔레메트리 경계 (시계열 지표 미수집 · 0 대체 금지)".to_string()
+                },
+                String::from("pg:telemetry_boundary:unmeasured"),
+                "live",
+                String::new(),
+                String::from("/operations/live"),
+            );
+            push_cite(
+                if is_en {
+                    format!("Ontology Resource Inventory ({} Azure resources · {} entities)", ev.azure_resources_total, ev.resources_total)
+                } else {
+                    format!("온톨로지 리소스 실측 (Azure {}건 · 전체 {}건)", ev.azure_resources_total, ev.resources_total)
+                },
+                format!("pg:ontology_resource:{}", ev.azure_resources_total),
+                "ontology",
+                primary_res_id.clone(),
+                build_cross_domain_href("/governance/ontology", &primary_res_id),
+            );
+        }
         "unavailable" => {
             push_cite(
                 if is_en {
@@ -553,6 +627,14 @@ pub(super) fn build_grounded_citations_and_followups(
                 "Show ontology lineage for affected runtime resources".to_string(),
                 "Summarize critical and high governance rules".to_string(),
             ],
+            "live_monitor" => vec![
+                "Show currently open incidents and priority risks".to_string(),
+                "Show pending HIL approvals and 7-safeguard boundaries".to_string(),
+            ],
+            "telemetry_unavailable" => vec![
+                "Show failed or stopped Azure resources in the ontology snapshot".to_string(),
+                "Summarize observer source health in Live Monitor".to_string(),
+            ],
             "unavailable" => vec![
                 "Summarize observed Azure inventory and health status".to_string(),
                 "Show recent audit trail and integrity verification status".to_string(),
@@ -591,6 +673,14 @@ pub(super) fn build_grounded_citations_and_followups(
             "code_security" => vec![
                 format!("{top_res_short} 연결 워크로드의 온톨로지 계통 확인하기"),
                 "코드 보안 스캔의 다른 치명(P0)·높음(P1) 항목 요약하기".to_string(),
+            ],
+            "live_monitor" => vec![
+                "진행 중인 인시던트와 우선 대응 리스크 상세 보기".to_string(),
+                "승인 대기열(HIL) 대기 건수와 7대 안전장치 확인하기".to_string(),
+            ],
+            "telemetry_unavailable" => vec![
+                "장애·중지 상태의 Azure 리소스 목록 확인하기".to_string(),
+                "실시간 모니터링 관측 소스 신선도 점검하기".to_string(),
             ],
             "unavailable" => vec![
                 "실측 데이터 소스별 수집 현황 요약하기".to_string(),

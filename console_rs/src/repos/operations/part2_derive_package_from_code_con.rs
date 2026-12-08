@@ -1075,6 +1075,11 @@ pub async fn fetch_workflows_and_processes(db: &DbHandle) -> Value {
 }
 
 pub async fn fetch_scheduler_runs(db: &DbHandle) -> Value {
+    let fallback_root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    fetch_scheduler_runs_with_root(db, &fallback_root).await
+}
+
+pub async fn fetch_scheduler_runs_with_root(db: &DbHandle, workspace_root: &std::path::Path) -> Value {
     let task_sql = "SELECT task_id, name, COALESCE(schedule_kind, ''), COALESCE(cron_expression, ''), \
                     enabled, COALESCE(resource_ref, ''), \
                     COALESCE(to_char(last_run AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
@@ -1094,12 +1099,25 @@ pub async fn fetch_scheduler_runs(db: &DbHandle) -> Value {
                     to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                     COALESCE(to_char(finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                     FROM cost_governance_analytics_run_receipt ORDER BY started_at DESC LIMIT 20";
-    let (Ok(tasks), Ok(runs), Ok(snaps), Ok(costs)) = tokio::join!(
+    let (tasks_res, runs_res, snaps_res, costs_res, cve_runs) = tokio::join!(
         db.query_single_readonly(task_sql),
         db.query_single_readonly(run_sql),
         db.query_single_readonly(snap_sql),
         db.query_single_readonly(cost_sql),
-    ) else {
+        crate::repos::governance::load_live_cve_sync_history(db, workspace_root),
+    );
+    let (Ok(tasks), Ok(runs), Ok(snaps), Ok(costs)) = (tasks_res, runs_res, snaps_res, costs_res) else {
+        if !cve_runs.is_empty() {
+            return json!({
+                "measurement_status": "measured",
+                "source": "live-cve-feed-history",
+                "scheduled_tasks": [],
+                "dispatch_runs": [],
+                "inventory_runs": [],
+                "analytics_runs": [],
+                "cve_sync_runs": cve_runs
+            });
+        }
         return db.not_measured(
             "operations",
             "/api/v4/operations/scheduler-runs",
@@ -1148,7 +1166,8 @@ pub async fn fetch_scheduler_runs(db: &DbHandle) -> Value {
             "failure_reason": cell_str(r, 5),
             "started_at": cell_str(r, 6),
             "finished_at": cell_str(r, 7)
-        })).collect::<Vec<_>>()
+        })).collect::<Vec<_>>(),
+        "cve_sync_runs": cve_runs
     })
 }
 

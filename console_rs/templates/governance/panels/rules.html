@@ -51,7 +51,7 @@
           <button type="button" class="gov-rail-btn" data-rule-rail="fw-wara">
             <span>신뢰성 평가 (WARA)</span><span class="gov-rail-count" id="govFwCountWara">64</span>
           </button>
-          <button type="button" class="gov-rail-btn" data-rule-rail="fw-msrc" data-ut-tip="실제 악용 확인(KEV) · 공개 취약점(0-Day) · 런타임 탐지 핵심 보안 권고만 표시합니다. 전체 CVE 카탈로그는 3번 메뉴에서 확인하세요.">
+          <button type="button" class="gov-rail-btn" data-rule-rail="fw-msrc" data-ut-tip="실제 악용 확인(KEV) · 미패치 공개 CVE · 런타임 탐지 핵심 보안 권고만 표시합니다. 전체 CVE 카탈로그는 3번 메뉴에서 확인하세요.">
             <span>보안 권고 (MSRC 긴급)</span><span class="gov-rail-count" id="govFwCountMsrc">18</span>
           </button>
           <button type="button" class="gov-rail-btn" data-rule-rail="fw-waf">
@@ -86,16 +86,16 @@
         </div>
       </details>
       <details class="gov-nav-group" data-gov-nav-group="security">
-        <summary class="gov-nav-summary" data-ut-tip="MSRC 전체 CVE · 런타임 크로스워크 · 미지 취약점 LLM 렌즈·입증 체계">
-          <span>3. 보안 취약점 · 0-Day 거버넌스</span><span class="gov-rail-count">3</span>
+        <summary class="gov-nav-summary" data-ut-tip="MSRC 전체 CVE · 런타임 크로스워크 · AI 사전 보안 점검·검증 체계">
+          <span>3. CVE 취약점 · 사전 보안 점검</span><span class="gov-rail-count">3</span>
         </summary>
         <div class="gov-rail-group">
-          <p class="gov-rail-hint">MSRC 전체 CVE · 런타임 크로스워크 · 미지 취약점 LLM 렌즈·입증 체계</p>
+          <p class="gov-rail-hint">MSRC 전체 CVE · 런타임 크로스워크 · AI 사전 보안 점검·검증 체계</p>
           <button type="button" class="gov-rail-btn" data-rule-rail="sec-cves">
             <span>전체 CVE · 크로스워크</span><span class="gov-rail-count" id="govSecCountCves">-</span>
           </button>
           <button type="button" class="gov-rail-btn" data-rule-rail="sec-unknown">
-            <span>미지 취약점 (0-Day 렌즈)</span><span class="gov-rail-count" id="govSecCountUnknown">-</span>
+            <span>사전 보안 점검 (AI)</span><span class="gov-rail-count" id="govSecCountUnknown">-</span>
           </button>
           <button type="button" class="gov-rail-btn" data-rule-rail="sec-policies">
             <span>보안 정책 · 런타임 CVE</span><span class="gov-rail-count" id="govSecCountPolicies">-</span>
@@ -286,18 +286,18 @@
       <div id="govSecurityVulnPane" hidden>
         <div class="card-head" style="margin-bottom:10px">
           <div>
-            <h3 class="card-title" id="govSecTitle">보안 취약점 · CVE · 0-Day 거버넌스</h3>
-            <p class="card-desc" id="govSecDesc">MSRC CSAF 전체 CVE 카탈로그, 런타임 탐지 크로스워크, 알려지지 않은 취약점(0-Day) 오프패스 LLM 10종 렌즈 및 입증 거버넌스를 통합 조회합니다.</p>
+            <h3 class="card-title" id="govSecTitle">CVE 취약점 · 사전 보안 점검 거버넌스</h3>
+            <p class="card-desc" id="govSecDesc">MSRC CSAF 전체 CVE 카탈로그, 런타임 탐지 크로스워크, 10종 AI 사전 보안 점검 항목(CWE) 및 동적 검증 거버넌스를 통합 조회합니다.</p>
           </div>
           <span class="cs-badge tone-neutral" id="govSecStatusBadge">조회 준비</span>
         </div>
 
         <div class="gov-sec-kpi-grid" id="govSecKpiGrid" aria-label="보안 취약점 거버넌스 핵심 지표"></div>
         <div class="gov-fw-banner" id="govSecBanner" role="status" aria-live="polite" style="margin-bottom:10px">
-          <span id="govSecBannerText">확정 취약점(CVE·KEV·verified·proven)과 미지 취약점 가설(hypothesis)은 헌법 원칙에 따라 절대 합산하지 않습니다.</span>
+          <span id="govSecBannerText">확인된 취약점(CVE·KEV·verified·proven)과 사전 점검 신호(검토 필요)는 원칙에 따라 절대 합산하지 않습니다.</span>
           <div class="toolbar-inline">
             <a class="cs-btn cs-btn-sm" href="/operations/code-security" data-action-surface="navigate">운영 코드 보안</a>
-            <a class="cs-btn cs-btn-sm" href="/operations/vulnerability-risk" data-action-surface="navigate">취약점 · 위험 예측</a>
+            <a class="cs-btn cs-btn-sm" href="/operations/vulnerability-risk" data-action-surface="navigate">취약점 · 노출 위험</a>
           </div>
         </div>
 
@@ -308,6 +308,7 @@
               <input type="search" class="cs-input search-input" id="govSecCveSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="CVE ID(예: CVE-2026-20001), 제품명, 취약점 제목 검색..." aria-label="CVE 검색">
             </div>
             <button type="button" class="cs-btn cs-btn-sm" id="govSecCveReset" data-action-surface="none">초기화</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="govSecCveSyncBtn" data-action-surface="mutation">최신 피드 동기화</button>
           </div>
           <select class="cs-select" id="govSecCveSev" aria-label="CVE 심각도 필터">
             <option value="all">심각도: 전체</option>
@@ -319,7 +320,7 @@
           <select class="cs-select" id="govSecCveExploit" aria-label="CVE 악용 상태 필터">
             <option value="all">악용 상태: 전체</option>
             <option value="exploited">실제 악용 확인 (KEV)</option>
-            <option value="publicly_disclosed">공개 취약점 (0-Day 위험)</option>
+            <option value="publicly_disclosed">미패치 공개 CVE (긴급)</option>
             <option value="exploitation_more_likely">악용 가능성 높음</option>
           </select>
           <select class="cs-select" id="govSecCvePriority" aria-label="CVE 우선순위 필터">
@@ -340,7 +341,7 @@
         </div>
 
         <div class="table-wrap" id="govSecTableWrap">
-          <table class="cs-table" id="tbl-gov-security" aria-label="보안 취약점 및 미지 취약점 렌즈 목록">
+          <table class="cs-table" id="tbl-gov-security" aria-label="CVE 취약점 및 사전 보안 점검 목록">
             <thead id="govSecThead"></thead>
             <tbody id="govSecTbody"></tbody>
           </table>

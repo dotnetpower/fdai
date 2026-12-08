@@ -1015,7 +1015,7 @@
           ["all", tr("전체 (35)", "All (35)")],
           ["attack_path", tr("공격 경로 (14)", "Attack Paths (14)")],
           ["entra_user_defense", tr("Entra ID (6)", "Entra ID (6)")],
-          ["unknown_vuln_invariant", tr("미지 취약점 (6)", "Unknown Vuln (6)")],
+          ["unknown_vuln_invariant", tr("사전 점검 기준 (6)", "Pre-Check Baselines (6)")],
           ["supply_chain", tr("공급망 (5)", "Supply Chain (5)")],
           ["ai_mcp_defense", tr("AI · MCP (4)", "AI · MCP (4)")]
         ];

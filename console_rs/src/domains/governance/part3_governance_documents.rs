@@ -962,6 +962,45 @@ pub(super) async fn api_governance_security_cves(
     )
 }
 
+pub(super) async fn api_governance_security_cves_sync(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
+    }
+    if let Err(msg) = validate_same_origin_mutation(&headers) {
+        return json_no_store_status(
+            StatusCode::FORBIDDEN,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/security/cves/sync",
+                "error": governance_error_payload("cross_origin_forbidden", msg)
+            }),
+        );
+    }
+    let data = gov_repo::trigger_live_cve_feed_sync(&state.workspace_root, &state.db).await;
+    let status = data
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("failed");
+    let http_status = if status == "synced" || status == "partial" {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    json_no_store_status(
+        http_status,
+        json!({
+            "domain": "governance",
+            "endpoint": "/api/v4/governance/security/cves/sync",
+            "measurement_state": if status == "synced" || status == "partial" { "measured" } else { "not-measured" },
+            "execution_authority": false,
+            "data": data
+        }),
+    )
+}
+
 pub(super) async fn api_governance_security_unknown_vulns(
     State(state): State<AppState>,
     headers: HeaderMap,

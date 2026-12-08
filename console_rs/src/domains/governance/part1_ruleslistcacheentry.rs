@@ -767,6 +767,13 @@ pub fn router() -> Router<AppState> {
             get(api_governance_security_cves),
         )
         .route(
+            "/api/v4/governance/security/cves/sync",
+            post(
+                api_governance_security_cves_sync
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
+        )
+        .route(
             "/api/v4/governance/security/unknown-vulns",
             get(api_governance_security_unknown_vulns),
         )

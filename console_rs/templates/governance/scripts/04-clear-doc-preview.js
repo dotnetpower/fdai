@@ -883,7 +883,7 @@
         },
         "fw-msrc": {
           title: `보안 권고 (MSRC CSAF 긴급 · ${Number(c.msrc ?? 0).toLocaleString("ko-KR")}건)`,
-          desc: `MSRC CSAF ${d.msrc_summary?.source_revision || "카탈로그"} 기준 실제 악용(KEV ${Number(d.msrc_summary?.exploited_count || 0).toLocaleString("ko-KR")}) · 공개 취약점(${Number(d.msrc_summary?.publicly_disclosed_count || 0).toLocaleString("ko-KR")}) · 런타임 탐지(${Number(d.msrc_summary?.runtime_detected_cves || 0).toLocaleString("ko-KR")}) 핵심 권고만 선별 표시 · 전체 ${Number(d.msrc_summary?.total_cves || 0).toLocaleString("ko-KR")} CVE는 '3. 보안 취약점 → 전체 CVE · 크로스워크'에서 조회`
+          desc: `MSRC CSAF ${d.msrc_summary?.source_revision || "카탈로그"} 기준 실제 악용(KEV ${Number(d.msrc_summary?.exploited_count || 0).toLocaleString("ko-KR")}) · 미패치 공개 CVE(${Number(d.msrc_summary?.publicly_disclosed_count || 0).toLocaleString("ko-KR")}) · 런타임 탐지(${Number(d.msrc_summary?.runtime_detected_cves || 0).toLocaleString("ko-KR")}) 핵심 권고만 선별 표시 · 전체 ${Number(d.msrc_summary?.total_cves || 0).toLocaleString("ko-KR")} CVE는 '3. CVE 취약점 · 사전 보안 점검 → 전체 CVE · 크로스워크'에서 조회`
         }
       };
       if (isCsaAssessment) {
@@ -1314,7 +1314,7 @@
         const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
         setTxt("govRailCountSecurity", fmtNumKo(d.security_rules?.security_rules_total));
         setTxt("govSecCountCves", fmtNumKo(d.msrc_csaf?.total_cves));
-        setTxt("govSecCountUnknown", `${fmtNumKo(d.unknown_vulnerability_governance?.summary?.lens_count)} 렌즈`);
+        setTxt("govSecCountUnknown", `${fmtNumKo(d.unknown_vulnerability_governance?.summary?.lens_count)}종`);
         setTxt("govSecCountPolicies", `${fmtNumKo(d.msrc_csaf?.runtime_detected_unique_cves)} CVE`);
         if (typeof d.msrc_csaf?.urgent_advisories_count === "number") {
           setTxt("govFwCountMsrc", fmtNumKo(d.msrc_csaf.urgent_advisories_count));
@@ -1346,7 +1346,7 @@
         renderSecKpiCards([
           { label: "MSRC CSAF CVE", value: "예시 2건", sub: "Live 모드에서 9,058건 실측" },
           { label: "실제 악용 확인 (KEV)", value: "예시 1건", sub: "24시간 긴급 조치 기준" },
-          { label: "공개 취약점 (0-Day 위험)", value: "예시 1건", sub: "72시간 우선 조치 기준" },
+          { label: "미패치 공개 CVE (긴급)", value: "예시 1건", sub: "72시간 우선 조치 기준" },
           { label: "런타임 실측 탐지 CVE", value: "예시 1건", sub: "저장소·인프라 교차매칭" }
         ]);
         const sampleRows = [
@@ -1425,16 +1425,20 @@
       const d = res.data.data;
       secCvePageCache = d;
       const s = d.summary || {};
+      const lf = d.live_feed_sync || {};
       const dbMeasured = d.db_measurement_status !== "not-measured";
-      if (titleEl) titleEl.textContent = `전체 CVE · MSRC CSAF 크로스워크 (${fmtNumKo(s.msrc_total_cves)}건)`;
-      if (descEl) descEl.textContent = `MSRC CSAF ${d.source_revision || ""} (${d.evaluation_source || "catalog"}) · 제품 매핑 ${fmtNumKo(s.product_mapping_count)}개 · 런타임 코드 보안 탐지 고유 CVE ${dbMeasured ? `${fmtNumKo(s.runtime_detected_unique_cves)}건` : "미측정"} 교차 조회`;
-      if (bannerEl) bannerEl.textContent = `확정 CVE 기준(${fmtNumKo(s.msrc_total_cves)}건)은 미지 취약점 가설(hypothesis)과 분리 집계됩니다. 현재 조건 일치 ${fmtNumKo(s.filtered_total)}건.`;
+      const liveFeedSummary = lf.synced_at_unix
+        ? ` · 실시간 피드(MSRC Delta ${fmtNumKo(lf.msrc_delta_count || 0)}건 · CISA KEV ${fmtNumKo(lf.cisa_kev_count || 0)}건${lf.cisa_kev_catalog_version ? ` v${lf.cisa_kev_catalog_version}` : ""})`
+        : " · 실시간 피드 미동기화 (로컬 기준 스냅샷)";
+      if (titleEl) titleEl.textContent = `전체 CVE · MSRC CSAF · CISA KEV 크로스워크 (${fmtNumKo(s.msrc_total_cves)}건)`;
+      if (descEl) descEl.textContent = `MSRC CSAF ${d.source_revision || ""} (${d.evaluation_source || "catalog"})${liveFeedSummary} · 제품 매핑 ${fmtNumKo(s.product_mapping_count)}개 · 런타임 코드 보안 탐지 고유 CVE ${dbMeasured ? `${fmtNumKo(s.runtime_detected_unique_cves)}건` : "미측정"} 교차 조회`;
+      if (bannerEl) bannerEl.textContent = `확인된 CVE 기준(${fmtNumKo(s.msrc_total_cves)}건)은 사전 점검 신호(검토 필요)와 분리 집계됩니다. 현재 조건 일치 ${fmtNumKo(s.filtered_total)}건.`;
       setBadgeEl(statusBadge, "live", `실측 ${fmtNumKo(s.filtered_total)} / ${fmtNumKo(s.msrc_total_cves)} CVE`, true);
 
       renderSecKpiCards([
-        { label: "MSRC CSAF 전체 CVE", value: fmtNumKo(s.msrc_total_cves), sub: `권고 ${fmtNumKo(s.msrc_total_advisories)}건 · 매핑 ${fmtNumKo(s.product_mapping_count)}개` },
-        { label: "실제 악용 확인 (KEV)", value: fmtNumKo(s.exploited_count), sub: "P0 · 24시간 긴급 조치 대상" },
-        { label: "공개 취약점 (0-Day 위험)", value: fmtNumKo(s.publicly_disclosed_count), sub: "P1 · 72시간 우선 조치 대상" },
+        { label: "통합 공식 CVE (MSRC+KEV)", value: fmtNumKo(s.msrc_total_cves), sub: `기준 ${fmtNumKo(s.baseline_msrc_cves || s.msrc_total_cves)}건 · MSRC Delta +${fmtNumKo(s.live_msrc_delta_cves || 0)}건` },
+        { label: "실제 악용 확인 (KEV)", value: fmtNumKo(s.exploited_count), sub: lf.cisa_kev_catalog_version ? `CISA KEV ${lf.cisa_kev_catalog_version} · P0 24시간` : "P0 · 24시간 긴급 조치 대상" },
+        { label: "미패치 공개 CVE (긴급)", value: fmtNumKo(s.publicly_disclosed_count), sub: "P1 · 72시간 우선 조치 대상" },
         { label: "런타임 탐지 고유 CVE", value: dbMeasured ? fmtNumKo(s.runtime_detected_unique_cves) : "미측정", sub: dbMeasured ? `MSRC 교차 일치 ${fmtNumKo(s.runtime_msrc_crosswalk_matched)}건` : "실시간 DB 연결 대기 (0 대체 금지)" }
       ]);
 

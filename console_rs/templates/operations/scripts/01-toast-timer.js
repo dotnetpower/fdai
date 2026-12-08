@@ -737,7 +737,7 @@
       "failed": "실패",
       "waiting": "승인 대기",
       "running": "실행 중",
-      "shadow": "모의 실행 (Shadow)",
+      "shadow": "감시 전용 (Shadow)",
       "enforce": "실제 적용 (Enforce)",
       "draft": "초안",
     };
@@ -940,6 +940,7 @@
       "pod-oom-recovery": "파드 메모리 초과 복구",
       "rollback-verification": "롤백 효과 독립 검증",
       "security-patch-triage": "보안 패치 우선순위 분류",
+      "cve-feed-sync": "CVE 피드 실시간 동기화 (MSRC · KEV)",
       "tag-compliance-remediation": "필수 태그 기준 준수 보완",
     };
 

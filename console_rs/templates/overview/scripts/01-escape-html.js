@@ -901,7 +901,7 @@
         }
 
         const lensBadge = document.getElementById("ovResLensBadge");
-        setInlineStatus(lensBadge, "live", `렌즈: ${LENS_NAMES[resState.lens] || "리소스 종합 상태"}`);
+        setInlineStatus(lensBadge, "live", `관측 기준: ${LENS_NAMES[resState.lens] || "리소스 종합 상태"}`);
 
         if (items.length && !items.some((r) => r.id === resState.selectedId)) {
           updateResourceInspector(items[0]);
