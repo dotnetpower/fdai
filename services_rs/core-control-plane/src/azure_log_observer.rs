@@ -136,6 +136,8 @@ pub struct LogObserverSnapshot {
     pub metrics_duration_ms: Option<u64>,
     pub metrics_error: Option<String>,
     pub total_cycles: u64,
+    pub threat_signature_hits: usize,
+    pub threat_signature_catalog_rules: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -188,6 +190,8 @@ impl AzureLogObserverState {
             } else {
                 String::from("unconfigured")
             },
+            threat_signature_catalog_rules:
+                fdai_domain_core::subscription_security_shield::total_threat_rule_count(),
             ..LogObserverSnapshot::default()
         };
         Self {
@@ -331,6 +335,19 @@ impl AzureLogObserverState {
         if let Some(ao) = activity_outcome {
             s.activity_status = ao.status;
             s.activity_events_observed = ao.events.len() as u64;
+            s.threat_signature_hits = ao
+                .events
+                .iter()
+                .map(|e| {
+                    fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                        fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+                        &format!("{} {} {} {}", e.operation, e.resource_type, e.operation_status, e.level),
+                    )
+                    .len()
+                })
+                .sum();
+            s.threat_signature_catalog_rules =
+                fdai_domain_core::subscription_security_shield::total_threat_rule_count();
             s.activity_duration_ms = Some(ao.duration_ms);
             s.activity_error = ao.error;
         }
@@ -1597,6 +1614,43 @@ async fn persist_activity_outcome(
             .await
             {
                 eprintln!("[azure-log-observer] activity journal insert error: {err}");
+            }
+            let threat_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+                &format!("{} {} {} {}", ev.operation, ev.resource_type, ev.operation_status, ev.level),
+            );
+            if let Some(top_hit) = threat_hits.first() {
+                let clean_eid: String = ev
+                    .event_id
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                    .take(64)
+                    .collect();
+                if !clean_eid.is_empty() {
+                    let kv_key = format!("runtime:threat-event:observer:{clean_eid}");
+                    let kv_val = json!({
+                        "id": format!("OBS-{clean_eid}"),
+                        "detected_at": obs_ts,
+                        "source_table": "azure_log_observer",
+                        "surface": top_hit.rule.surface.as_str(),
+                        "telemetry_kind": "exposure_surface",
+                        "category": top_hit.rule.category.as_str(),
+                        "severity": top_hit.rule.severity.as_str(),
+                        "state": "open",
+                        "rule_id": top_hit.rule.id,
+                        "vector": top_hit.rule.title,
+                        "observation": format!("Heimdall Activity Log observer matched {} ({}): {}", top_hit.rule.id, top_hit.rule.standard_ref, ev.operation),
+                        "mitre": top_hit.rule.mitre,
+                        "tier": top_hit.rule.tier.as_str(),
+                        "agent": top_hit.rule.owner_agent,
+                        "region": "global",
+                        "subscription": ev.scope_ref,
+                        "resource": ev.resource_id,
+                        "resource_ref": ev.resource_id,
+                        "synthetic": false
+                    });
+                    let _ = upsert_state_kv(client, &kv_key, &kv_val).await;
+                }
             }
         }
         if outcome.events.is_empty() {

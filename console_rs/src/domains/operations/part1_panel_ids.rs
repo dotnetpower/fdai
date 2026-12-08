@@ -89,6 +89,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v4/operations/security", get(api_operations_security))
         .route("/api/v4/operations/threat-map", get(api_operations_threat_map))
         .route(
+            "/api/v4/operations/threat-map/rules",
+            get(api_operations_threat_map_rules),
+        )
+        .route(
             "/api/v4/operations/threat-map/ingest",
             post(api_operations_threat_map_ingest).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
         )

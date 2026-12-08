@@ -383,6 +383,7 @@ async fn handle_overview(
             "hot_ignited_subscriptions": hot_ignited_subs,
             "total_distilled_ontology_entities": total_distilled_entities,
             "subscriptions": subscriptions,
+            "threat_signature_catalog": fdai_domain_core::subscription_security_shield::threat_catalog_summary_json(),
             "autonomy_mode": SHADOW_AUTONOMY_MODE,
             "requires_hil_approval": true
         }),

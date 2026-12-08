@@ -252,6 +252,10 @@ pub(super) struct ThreatMapIngestRequest {
     entra_signin_csv: Option<String>,
     #[serde(default)]
     xdr_alerts: Option<Vec<Value>>,
+    #[serde(default)]
+    k8s_audit_logs: Option<Vec<Value>>,
+    #[serde(default)]
+    ai_agent_logs: Option<Vec<Value>>,
 }
 
 fn median_f64(values: &mut [f64]) -> f64 {
@@ -395,7 +399,12 @@ pub(super) fn detect_airgapped_telemetry(
             let pps = row.get("pps").and_then(Value::as_u64).unwrap_or(0);
             let mbps = row.get("mbps").and_then(Value::as_f64).unwrap_or(0.0);
             let mitigated = row.get("mitigated").and_then(Value::as_bool).unwrap_or(false);
-            let is_attack = mitigated
+            let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::DdosVolumetric,
+                &row.to_string(),
+            );
+            let is_attack = !canonical_hits.is_empty()
+                || mitigated
                 || pps >= 5_000
                 || mbps >= 50.0
                 || vector.to_ascii_lowercase().contains("flood")
@@ -405,7 +414,12 @@ pub(super) fn detect_airgapped_telemetry(
                 continue;
             }
             seq += 1;
-            let sev = if pps >= 50_000 || mbps >= 500.0 { "critical" } else { "high" };
+            let (sev, rule_id, display_vec, mitre) = if let Some(hit) = canonical_hits.first() {
+                (hit.rule.severity.as_str(), hit.rule.id, hit.rule.title, hit.rule.mitre)
+            } else {
+                let s = if pps >= 50_000 || mbps >= 500.0 { "critical" } else { "high" };
+                (s, "ddos.l3_l4.volumetric_flood", vector, "T1498 - Network Denial of Service")
+            };
             let src_ip = row.get("source_ip").or_else(|| row.get("src_ip")).and_then(Value::as_str);
             let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
             let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
@@ -420,12 +434,12 @@ pub(super) fn detect_airgapped_telemetry(
                 "ddos_volumetric",
                 "ddos",
                 sev,
-                "ddos.l3_l4.volumetric_flood",
-                vector,
+                rule_id,
+                display_vec,
                 format!(
-                    "L3/L4 DDoS detected: {vector} ({pps} pps, {mbps:.1} Mbps, mitigated={mitigated})"
+                    "L3/L4/L7 DDoS detected: {vector} ({pps} pps, {mbps:.1} Mbps, mitigated={mitigated})"
                 ),
-                "T1498 · Network Denial of Service",
+                mitre,
                 src_ip,
                 origin_hint,
                 region,
@@ -502,18 +516,21 @@ pub(super) fn detect_airgapped_telemetry(
             let ua = row.get("user_agent").and_then(Value::as_str).unwrap_or("");
             let action = row.get("action").and_then(Value::as_str).unwrap_or("");
             let status = row.get("status_code").and_then(Value::as_u64).unwrap_or(200);
-            let hay = format!("{} {} {}", uri.to_ascii_lowercase(), ua.to_ascii_lowercase(), action.to_ascii_lowercase());
-
-            let matched: Option<(&str, &str, &str, &str, &str)> = if hay.contains("169.254.169.254") || hay.contains("metadata/identity") {
-                Some(("exploit", "critical", "waf.ssrf.imds_token_theft", "SSRF / IMDS Metadata Theft", "T1552.005 · Cloud Instance Metadata API"))
-            } else if hay.contains("union select") || hay.contains("union%20select") || hay.contains("' or 1=1") || hay.contains("xp_cmdshell") || hay.contains("information_schema") {
-                Some(("exploit", "critical", "waf.sqli.injection_attempt", "SQL Injection Attempt", "T1190 · Exploit Public-Facing Application"))
-            } else if hay.contains("jndi:ldap") || hay.contains(";cat ") || hay.contains("powershell -enc") || hay.contains("/bin/sh") || hay.contains("cmd.exe") {
-                Some(("exploit", "critical", "waf.rce.command_injection", "RCE / Command Injection", "T1059 · Command and Scripting Interpreter"))
-            } else if hay.contains("../") || hay.contains("%2e%2e") || hay.contains("/etc/passwd") || hay.contains("/.env") {
-                Some(("exploit", "high", "waf.lfi.path_traversal", "Path Traversal / Secret File Probe", "T1083 · File and Directory Discovery"))
-            } else if action.eq_ignore_ascii_case("blocked") || action.eq_ignore_ascii_case("matched") || (matches!(status, 401 | 403) && (hay.contains("sqlmap") || hay.contains("nikto") || hay.contains("nuclei"))) {
-                Some(("exploit", "high", "waf.signature.scanner_or_block", "WAF Rule Match / Active Scanner", "T1595.002 · Vulnerability Scanning"))
+            let combined_text = format!("{uri} {ua} {action} {}", row);
+            let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::L7WafHttp,
+                &combined_text,
+            );
+            let matched: Option<(&str, &str, &str, &str, &str)> = if let Some(hit) = canonical_hits.first() {
+                Some((
+                    hit.rule.category.as_str(),
+                    hit.rule.severity.as_str(),
+                    hit.rule.id,
+                    hit.rule.title,
+                    hit.rule.mitre,
+                ))
+            } else if action.eq_ignore_ascii_case("blocked") || action.eq_ignore_ascii_case("matched") {
+                Some(("exploit", "high", "waf.signature.scanner_or_block", "WAF Rule Match / Active Scanner", "T1595.002 - Vulnerability Scanning"))
             } else {
                 None
             };
@@ -574,8 +591,13 @@ pub(super) fn detect_airgapped_telemetry(
                 }
                 let op = row.get("operation").or_else(|| row.get("event_type")).and_then(Value::as_str).unwrap_or("");
                 let risk = row.get("risk_level").and_then(Value::as_str).unwrap_or("low").to_ascii_lowercase();
+                let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                    fdai_domain_core::subscription_security_shield::ThreatSurface::CloudIam,
+                    &format!("{op} {risk} {row}"),
+                );
                 let hay = format!("{} {}", op.to_ascii_lowercase(), risk);
-                let is_threat = matches!(risk.as_str(), "high" | "critical")
+                let is_threat = !canonical_hits.is_empty()
+                    || matches!(risk.as_str(), "high" | "critical")
                     || hay.contains("impossible")
                     || hay.contains("mfa")
                     || hay.contains("oauth")
@@ -587,7 +609,24 @@ pub(super) fn detect_airgapped_telemetry(
                     continue;
                 }
                 seq += 1;
-                let sev = if risk == "critical" || hay.contains("roleassignment") { "critical" } else { "high" };
+                let (cat, sev, rule_id, vector, mitre) = if let Some(hit) = canonical_hits.first() {
+                    (
+                        hit.rule.category.as_str(),
+                        hit.rule.severity.as_str(),
+                        hit.rule.id,
+                        hit.rule.title,
+                        hit.rule.mitre,
+                    )
+                } else {
+                    let s = if risk == "critical" || hay.contains("roleassignment") { "critical" } else { "high" };
+                    (
+                        "phishing",
+                        s,
+                        "entra.identity.anomalous_access",
+                        if op.is_empty() { "Identity / Token Anomaly" } else { op },
+                        "T1078 - Valid Accounts / Cloud Identity",
+                    )
+                };
                 let actor = row.get("actor").or_else(|| row.get("user_principal_name")).and_then(Value::as_str).unwrap_or("principal");
                 let src_ip = row.get("source_ip").or_else(|| row.get("ip_address")).and_then(Value::as_str);
                 let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
@@ -597,12 +636,12 @@ pub(super) fn detect_airgapped_telemetry(
                 detected.push(build_ingested_event(
                     format!("IAM-{now_ms}-{seq:03}"),
                     "entra_identity",
-                    "phishing",
+                    cat,
                     sev,
-                    "entra.identity.anomalous_access",
-                    if op.is_empty() { "Identity / Token Anomaly" } else { op },
+                    rule_id,
+                    vector,
                     format!("Identity anomaly by {actor}: {op} (risk={risk})"),
-                    "T1078 · Valid Accounts / Cloud Identity",
+                    mitre,
                     src_ip,
                     origin_hint,
                     region,
@@ -690,32 +729,47 @@ pub(super) fn detect_airgapped_telemetry(
         }
     }
 
-    // 5. Defender XDR / EDR / Container runtime alerts
+    // 5. Defender XDR / EDR / Container runtime alerts (enriched with canonical 24-rule MITRE/Sigma engine)
     if let Some(ref xdr_rows) = req.xdr_alerts {
         surfaces.insert(String::from("defender_xdr"), json!("observed"));
         for row in xdr_rows.iter().take(64) {
             let name = row.get("alert_name").or_else(|| row.get("title")).and_then(Value::as_str).unwrap_or("Endpoint Threat Alert");
+            let canonical_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::EndpointEdrXdr,
+                &row.to_string(),
+            );
             let sev_raw = row.get("severity").and_then(Value::as_str).unwrap_or("high").to_ascii_lowercase();
-            let sev = match sev_raw.as_str() {
-                "critical" => "critical",
-                "medium" => "medium",
-                "low" => "low",
-                _ => "high",
+            let (cat, sev, rule_id, vector, mitre) = if let Some(hit) = canonical_hits.first() {
+                (
+                    hit.rule.category.as_str(),
+                    hit.rule.severity.as_str(),
+                    hit.rule.id,
+                    hit.rule.title,
+                    hit.rule.mitre,
+                )
+            } else {
+                let s = match sev_raw.as_str() {
+                    "critical" => "critical",
+                    "medium" => "medium",
+                    "low" => "low",
+                    _ => "high",
+                };
+                let m = row.get("mitre").and_then(Value::as_str).unwrap_or("T1486 - Runtime Malware / EDR");
+                ("malware", s, "xdr.runtime.threat_detected", name, m)
             };
             seq += 1;
             let src_ip = row.get("source_ip").or_else(|| row.get("remote_ip")).and_then(Value::as_str);
             let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
             let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
             let resource = row.get("target_resource").or_else(|| row.get("host_name")).and_then(Value::as_str).unwrap_or("workload-node");
-            let mitre = row.get("mitre").and_then(Value::as_str).unwrap_or("T1486 · Runtime Malware / EDR");
             let ts = row.get("timestamp").and_then(Value::as_str).unwrap_or("");
             detected.push(build_ingested_event(
                 format!("XDR-{now_ms}-{seq:03}"),
                 "defender_xdr",
-                "malware",
+                cat,
                 sev,
-                "xdr.runtime.threat_detected",
-                name,
+                rule_id,
+                vector,
                 format!("Runtime EDR/XDR alert on {resource}: {name}"),
                 mitre,
                 src_ip,
@@ -728,7 +782,94 @@ pub(super) fn detect_airgapped_telemetry(
         }
     }
 
+    // 6. Kubernetes / Container / CI-CD Supply Chain audit logs (canonical 20-rule Microsoft K8s Matrix)
+    if let Some(ref k8s_rows) = req.k8s_audit_logs {
+        surfaces.insert(String::from("k8s_supply_chain"), json!("observed"));
+        for row in k8s_rows.iter().take(64) {
+            let hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::KubernetesSupplyChain,
+                &row.to_string(),
+            );
+            let Some(hit) = hits.first() else {
+                continue;
+            };
+            seq += 1;
+            let src_ip = row.get("source_ip").or_else(|| row.get("sourceIPs")).and_then(Value::as_str);
+            let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
+            let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
+            let resource = row.get("target_resource").or_else(|| row.get("resource")).or_else(|| row.get("pod")).and_then(Value::as_str).unwrap_or("k8s-cluster");
+            let ts = row.get("timestamp").and_then(Value::as_str).unwrap_or("");
+            detected.push(build_ingested_event(
+                format!("K8S-{now_ms}-{seq:03}"),
+                "k8s_supply_chain",
+                hit.rule.category.as_str(),
+                hit.rule.severity.as_str(),
+                hit.rule.id,
+                hit.rule.title,
+                format!("K8s/Supply-Chain rule {} ({}) on {resource}", hit.rule.id, hit.rule.standard_ref),
+                hit.rule.mitre,
+                src_ip,
+                origin_hint,
+                region,
+                default_sub,
+                resource,
+                ts,
+            ));
+        }
+    }
+
+    // 7. AI / LLM / RAG / MCP Agentic Security telemetry (canonical 14-rule OWASP LLM 2025 & MITRE ATLAS)
+    if let Some(ref ai_rows) = req.ai_agent_logs {
+        surfaces.insert(String::from("ai_llm_mcp"), json!("observed"));
+        for row in ai_rows.iter().take(64) {
+            let hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::AiLlmMcp,
+                &row.to_string(),
+            );
+            let Some(hit) = hits.first() else {
+                continue;
+            };
+            seq += 1;
+            let src_ip = row.get("source_ip").and_then(Value::as_str);
+            let origin_hint = row.get("origin_country").or_else(|| row.get("origin_region")).and_then(Value::as_str);
+            let region = row.get("region").and_then(Value::as_str).unwrap_or(default_region);
+            let resource = row.get("target_resource").or_else(|| row.get("tool_name")).or_else(|| row.get("model")).and_then(Value::as_str).unwrap_or("ai-gateway");
+            let ts = row.get("timestamp").and_then(Value::as_str).unwrap_or("");
+            detected.push(build_ingested_event(
+                format!("AI-{now_ms}-{seq:03}"),
+                "ai_llm_mcp",
+                hit.rule.category.as_str(),
+                hit.rule.severity.as_str(),
+                hit.rule.id,
+                hit.rule.title,
+                format!("AI/LLM/MCP rule {} ({}) on {resource}", hit.rule.id, hit.rule.standard_ref),
+                hit.rule.mitre,
+                src_ip,
+                origin_hint,
+                region,
+                default_sub,
+                resource,
+                ts,
+            ));
+        }
+    }
+
     (detected, surfaces)
+}
+
+/// Read-only authoritative threat signature catalog endpoint (`GET /api/v4/operations/threat-map/rules`).
+pub(super) async fn api_operations_threat_map_rules() -> Response {
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "panel": "threat-map",
+            "endpoint": "/api/v4/operations/threat-map/rules",
+            "execution_authority": false,
+            "summary": fdai_domain_core::subscription_security_shield::threat_catalog_summary_json(),
+            "rules": fdai_domain_core::subscription_security_shield::threat_catalog_rules_json(),
+            "observed_unix_ms": now_unix_ms()
+        }),
+    )
 }
 
 pub(super) async fn api_operations_threat_map_ingest(
@@ -867,13 +1008,27 @@ mod tests {
                 "severity": "critical",
                 "target_resource": "aks-node-01"
             })]),
+            k8s_audit_logs: Some(vec![json!({
+                "origin_country": "CN",
+                "pod": "escape-pod",
+                "spec": "{\"privileged\":true}",
+                "hostPath": "/var/run/docker.sock",
+                "region": "ap-northeast-2"
+            })]),
+            ai_agent_logs: Some(vec![json!({
+                "origin_country": "RU",
+                "tool_name": "mcp_mail",
+                "detail": "mcp_tool_poisoning_detected hidden directive",
+                "region": "asia-northeast3"
+            })]),
         };
 
         let (events, surfaces) = detect_airgapped_telemetry(&req, 1_700_000_000_000);
-        // Should detect: 1 L3/L4 DDoS + 1 L7 HTTP Flood + 2 WAF (not /health) + 1 Entra + 1 XDR = 6
-        assert_eq!(events.len(), 6);
-        assert_eq!(surfaces.len(), 4);
+        // Should detect: 1 L3/L4 DDoS + 1 L7 HTTP Flood + 2 WAF (not /health) + 1 Entra + 1 XDR + 1 K8s + 1 AI/MCP = 8
+        assert_eq!(events.len(), 8);
+        assert_eq!(surfaces.len(), 6);
         assert_eq!(events[0]["category"], "ddos");
+        assert_eq!(events[0]["rule_id"], "CISA-DDOS-SYN-001");
         assert_eq!(events[0]["telemetry_kind"], "live_trajectory");
         assert!(events[0]["origin_lon"].is_f64());
 
@@ -881,20 +1036,30 @@ mod tests {
         assert_eq!(events[1]["rule_id"], "ddos.l7.http_flood_spike");
 
         // RFC 5737 documentation IP (198.51.100.55) is tagged explicitly as rfc5737_doc
-        assert_eq!(events[2]["rule_id"], "waf.ssrf.imds_token_theft");
+        assert_eq!(events[2]["rule_id"], "OWASP-A10-SSRF-IMDS");
         assert_eq!(events[2]["origin_network_class"], "documentation_sample");
         assert_eq!(events[2]["geo_precision"], "rfc5737_doc");
 
         // Public US IP (8.8.8.8) resolves offline to US live_trajectory
-        assert_eq!(events[3]["rule_id"], "waf.sqli.injection_attempt");
+        assert_eq!(events[3]["rule_id"], "OWASP-CRS-942100");
         assert_eq!(events[3]["origin_code"], "US");
         assert_eq!(events[3]["telemetry_kind"], "live_trajectory");
 
         // Internal RFC1918 IP (10.0.1.24) must NOT fabricate foreign country coordinates
         assert_eq!(events[5]["category"], "malware");
+        assert_eq!(events[5]["rule_id"], "SIGMA-EDR-MINER-012");
         assert_eq!(events[5]["origin_network_class"], "internal_vnet");
         assert_eq!(events[5]["telemetry_kind"], "exposure_surface");
         assert!(events[5]["origin_lon"].is_null());
+
+        // K8s escape & AI MCP tool poisoning mapped to multi-CSP regions with CN/RU origins
+        assert_eq!(events[6]["surface"], "k8s_supply_chain");
+        assert_eq!(events[6]["origin_code"], "CN");
+        assert_eq!(events[6]["hub_provider"], "AWS");
+        assert_eq!(events[7]["surface"], "ai_llm_mcp");
+        assert_eq!(events[7]["rule_id"], "ATLAS-MCP-POISON-011");
+        assert_eq!(events[7]["origin_code"], "RU");
+        assert_eq!(events[7]["hub_provider"], "GCP");
     }
 
     #[test]

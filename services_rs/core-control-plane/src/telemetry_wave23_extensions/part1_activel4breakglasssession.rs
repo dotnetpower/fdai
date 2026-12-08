@@ -502,9 +502,14 @@ pub(super) async fn handle_delta_ingest(
     }
 
     let delta_kind = classify_telemetry_delta_operation(&req.operation_name, &req.resource_type);
+    let threat_matches = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+        fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+        &format!("{} {} {}", req.operation_name, req.resource_type, req.source_feed),
+    );
+    let threat_rule_ids: Vec<&'static str> = threat_matches.iter().map(|m| m.rule.id).collect();
     let mut invalidated_tables = 0usize;
 
-    if delta_kind != TelemetryDeltaKind::Irrelevant {
+    if delta_kind != TelemetryDeltaKind::Irrelevant || !threat_matches.is_empty() {
         if let Some(dsn) = state.gateway.config().database_url.as_deref() {
             if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
                 if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
@@ -531,7 +536,9 @@ pub(super) async fn handle_delta_ingest(
             "source_feed": req.source_feed,
             "delta_kind": delta_kind.as_str(),
             "targeted_cache_invalidated": invalidated_tables > 0,
-            "requires_targeted_refresh": delta_kind != TelemetryDeltaKind::Irrelevant,
+            "requires_targeted_refresh": delta_kind != TelemetryDeltaKind::Irrelevant || !threat_rule_ids.is_empty(),
+            "threat_match_count": threat_rule_ids.len(),
+            "threat_signature_matches": threat_rule_ids,
             "execution_authority": false
         })),
     )

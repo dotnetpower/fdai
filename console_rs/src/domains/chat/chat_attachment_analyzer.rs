@@ -95,6 +95,8 @@ pub(super) struct GeneralTableSummary {
     pub(super) column_stats: Vec<GeneralColumnStat>,
     pub(super) error_row_count: usize,
     pub(super) warning_row_count: usize,
+    pub(super) threat_matched_rows: usize,
+    pub(super) threat_rule_hits: BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -898,6 +900,8 @@ fn profile_general_table(headers: &[String], rows: &[Vec<String>]) -> GeneralTab
     let mut error_rows = 0_usize;
     let mut warn_rows = 0_usize;
     let mut row_count = 0_usize;
+    let mut threat_matched_rows = 0_usize;
+    let mut threat_rule_hits: BTreeMap<String, usize> = BTreeMap::new();
 
     for row in rows.iter().take(MAX_GENERAL_TABLE_ROWS) {
         if row.iter().all(|c| c.trim().is_empty()) {
@@ -906,6 +910,20 @@ fn profile_general_table(headers: &[String], rows: &[Vec<String>]) -> GeneralTab
         row_count += 1;
         let mut row_err = false;
         let mut row_warn = false;
+        if row_count <= 4_000 {
+            let joined = row.join(" ");
+            let hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+                fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+                &joined,
+            );
+            if !hits.is_empty() {
+                threat_matched_rows += 1;
+                for m in hits.iter().take(3) {
+                    let key = format!("{} ({})", m.rule.id, m.rule.title);
+                    *threat_rule_hits.entry(key).or_insert(0) += 1;
+                }
+            }
+        }
         for (i, st) in stats.iter_mut().enumerate() {
             let val = row.get(i).map(String::as_str).unwrap_or("").trim();
             if val.is_empty() {
@@ -945,6 +963,8 @@ fn profile_general_table(headers: &[String], rows: &[Vec<String>]) -> GeneralTab
         column_stats: stats,
         error_row_count: error_rows,
         warning_row_count: warn_rows,
+        threat_matched_rows,
+        threat_rule_hits,
     }
 }
 
@@ -1074,6 +1094,9 @@ pub(super) fn analyze_ephemeral_attachment(
                         Some(Value::String(s)) => s.clone(),
                         Some(Value::Number(n)) => n.to_string(),
                         Some(Value::Bool(b)) => b.to_string(),
+                        Some(v @ (Value::Object(_) | Value::Array(_))) => {
+                            v.to_string().chars().take(1_024).collect()
+                        }
                         _ => String::new(),
                     })
                     .collect()
@@ -1261,6 +1284,16 @@ pub(super) fn render_attachment_analysis_markdown(
                 };
                 md.push_str(&format!("| `{}` | {} | {} | {} |\n", c.name, c.non_empty, num_range, c.error_like_count));
             }
+            if g.threat_matched_rows > 0 {
+                md.push_str(&format!(
+                    "\n#### Authoritative Threat Signature Scan ({} matched rows, {} rules active)\n\n| Rule ID & Signature | Matched Rows |\n|---|---:|\n",
+                    g.threat_matched_rows,
+                    fdai_domain_core::subscription_security_shield::total_threat_rule_count()
+                ));
+                for (rule_label, cnt) in g.threat_rule_hits.iter().take(15) {
+                    md.push_str(&format!("| `{rule_label}` | {cnt} |\n"));
+                }
+            }
         } else {
             md.push_str(&format!(
                 "### 첨부 표 파일 인메모리 분석 결과 (`{}`)\n\n- **보안·프라이버시 경계**: 요청 메모리 전용 분석 완료 (**디스크·DB 비저장**)\n- **포맷**: `{}` · **행 수**: **{}행** · **컬럼 수**: **{}개** · **소요 시간**: `{} ms`\n- **오류/실패 키워드 포함 행**: **{}건** · **경고/높음 키워드 포함 행**: **{}건**\n\n",
@@ -1279,6 +1312,16 @@ pub(super) fn render_attachment_analysis_markdown(
                     _ => String::from("-"),
                 };
                 md.push_str(&format!("| `{}` | {} | {} | {} |\n", c.name, c.non_empty, num_range, c.error_like_count));
+            }
+            if g.threat_matched_rows > 0 {
+                md.push_str(&format!(
+                    "\n#### 권위 보안 위협 시그니처 스캔 결과 (탐지 **{}행** · 내장 규칙 **{}종** 적용)\n\n| 규칙 ID · 위협 시그니처 | 탐지 행 수 |\n|---|---:|\n",
+                    g.threat_matched_rows,
+                    fdai_domain_core::subscription_security_shield::total_threat_rule_count()
+                ));
+                for (rule_label, cnt) in g.threat_rule_hits.iter().take(15) {
+                    md.push_str(&format!("| `{rule_label}` | {cnt} |\n"));
+                }
             }
         }
     }

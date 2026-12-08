@@ -702,7 +702,10 @@
           var geoMode = (st.geoipEngine && st.geoipEngine.custom_csv_loaded)
             ? tUi("오프라인 GeoIP (사내 CSV 적용)", "Offline GeoIP (Custom CSV)")
             : tUi("오프라인 GeoIP (내장 RIR 테이블)", "Offline GeoIP (Embedded RIR)");
-          setText("[data-tm-cov-summary]", tUi(obsCnt + "/" + st.surfaceCoverage.length + " 채널 관측 중 · " + geoMode, obsCnt + "/" + st.surfaceCoverage.length + " observed · " + geoMode));
+          var ruleTotal = (st.ruleCatalogSummary && Number(st.ruleCatalogSummary.total_rules || 0)) || 0;
+          var ruleSuffix = ruleTotal > 0 ? tUi(" · 권위 규칙 " + ruleTotal + "종 활성", " · " + ruleTotal + " authoritative rules") : "";
+          setText("[data-tm-cov-summary]", tUi(obsCnt + "/" + st.surfaceCoverage.length + " 채널 관측 중" + ruleSuffix + " · " + geoMode, obsCnt + "/" + st.surfaceCoverage.length + " observed" + ruleSuffix + " · " + geoMode));
+          if (ruleTotal > 0) setText("[data-tm-rules-btn]", tUi("권위 규칙 " + ruleTotal + "종 보기", "View " + ruleTotal + " Rules"));
           var covSig = st.surfaceCoverage.map(function (c) { return c.id + ":" + c.status + ":" + c.signal_count; }).join("|");
           if (covSig !== st.lastCovSig) {
             st.lastCovSig = covSig;
@@ -941,6 +944,7 @@
           st.tierBreakdown = sum.tier_breakdown || null;
           st.surfaceCoverage = Array.isArray(body.surface_coverage) ? body.surface_coverage : [];
           st.geoipEngine = body.geoip_engine || null;
+          st.ruleCatalogSummary = body.threat_signature_catalog || null;
           st.auditRecords = Array.isArray(body.audit_history) ? body.audit_history : [];
 
           var rankings = body.rankings || {};
@@ -1489,6 +1493,50 @@
         st.subFilter = subSel.value || "all";
         if (!st.simulationOn) hydrateLiveData();
         else syncFullUi();
+      });
+    }
+
+    var rulesBtn = rootEl.querySelector("[data-tm-rules-btn]");
+    if (rulesBtn) {
+      rulesBtn.addEventListener("click", function () {
+        fetch("/api/v4/operations/threat-map/rules", { headers: { Accept: "application/json" } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .catch(function () { return null; })
+          .then(function (resp) {
+            var sum = (resp && resp.summary) || st.ruleCatalogSummary || {};
+            var rules = (resp && Array.isArray(resp.rules)) ? resp.rules : [];
+            var fwObj = sum.by_framework || {};
+            var fwRows = Object.keys(fwObj).map(function (k) { return [k, String(fwObj[k]) + tUi("개 규칙", " rules")]; });
+            openDetailInspector(
+              tUi("권위 있는 위협 탐지 규칙 카탈로그 (" + (sum.total_rules || rules.length) + "종)", "Authoritative Threat Signature Catalog (" + (sum.total_rules || rules.length) + " Rules)"),
+              tUi("외부 의존성 0 · 100% Pure-Rust 폐쇄망 내장 엔진", "Zero external deps · 100% Pure-Rust Air-Gapped Engine"),
+              [
+                [tUi("전체 권위 규칙 수", "Total rules"), String(sum.total_rules || rules.length) + tUi("종", "")],
+                [tUi("커버리지 표면", "Covered surfaces"), "8 (" + tUi("WAF/KEV · IAM · K8s · EDR · DDoS · AI/MCP · 온톨로지 · 코드보안", "WAF/KEV · IAM · K8s · EDR · DDoS · AI/MCP · Posture · CodeSec") + ")"],
+                [tUi("오탐 교정", "FP calibration"), tUi("양성 100% 발화 + 정상 트래픽 오탐 0% 검증", "100% positive trigger + 0% FP benign verified")],
+                [tUi("실행 에이전트", "Accountable agents"), "Heimdall (T0) · Vidar (T1) · Forseti (T2)"]
+              ],
+              tUi("MITRE ATT&CK v18 Cloud/Enterprise, OWASP Top 10 (2025) & CRS 4.x, OWASP API Top 10, CISA KEV, Microsoft K8s Threat Matrix, Sigma EDR, OWASP LLM Top 10 (2025) 및 MITRE ATLAS 표준 패턴을 단일 Pure-Rust 엔진으로 통합해 Core Control Plane과 Console 전체에서 동일하게 실행합니다.", "Unifies MITRE ATT&CK v18, OWASP Top 10/CRS/API/LLM 2025, CISA KEV, Microsoft K8s Threat Matrix, Sigma EDR, and MITRE ATLAS in one Pure-Rust engine shared across Core Control Plane and Console."),
+              null,
+              {
+                badges: [
+                  { tone: "live", label: tUi("폐쇄망 내장 " + (sum.total_rules || rules.length) + "종", (sum.total_rules || rules.length) + " Air-Gapped Rules") },
+                  { tone: "sec", label: "MITRE · OWASP · CISA KEV · ATLAS" }
+                ],
+                itemsTitle: tUi("대표 권위 탐지 규칙 샘플 (상위 8종 · 전체 /api/v4/operations/threat-map/rules)", "Representative Rules (Top 8 · Full API available)"),
+                items: rules.slice(0, 8).map(function (r) {
+                  return {
+                    title: r.rule_id + " · " + r.title,
+                    tone: r.severity === "critical" ? "sec" : (r.severity === "high" ? "sre" : "neutral"),
+                    badge: r.tier + " · " + String(r.severity || "high").toUpperCase(),
+                    sub: r.framework + " (" + r.standard_ref + ")",
+                    meta: r.owner_agent || "Heimdall"
+                  };
+                }),
+                techRows: fwRows
+              }
+            );
+          });
       });
     }
 

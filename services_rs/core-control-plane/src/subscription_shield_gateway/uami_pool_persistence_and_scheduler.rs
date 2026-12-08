@@ -351,8 +351,14 @@ pub fn spawn_arg_uami_pool_scheduler_if_enabled(state: SubscriptionShieldGateway
                 existing_gpu_resource_ids: Vec::new(),
                 l7_waf_logs: None,
                 entra_graph_logs: None,
+                entra_signin_csv: None,
+                m365_audit_csv: None,
                 defender_xdr_alerts: None,
                 dataplane_pii_logs: None,
+                ddos_logs: None,
+                l7_flood_aggregates: None,
+                k8s_audit_logs: None,
+                ai_agent_logs: None,
             };
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

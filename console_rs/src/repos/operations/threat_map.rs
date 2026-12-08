@@ -824,48 +824,76 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         .filter(|e| matches!(e["severity"].as_str(), Some("critical" | "high")))
         .count();
 
-    let surface_specs: [(&str, &str, &str, &str, &str); 6] = [
+    let catalog_summary = fdai_domain_core::subscription_security_shield::threat_catalog_summary_json();
+    let rule_cnt = |surf_key: &str| -> u64 {
+        catalog_summary
+            .pointer(&format!("/by_surface/{surf_key}"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
+    let ddos_r = rule_cnt("ddos_volumetric");
+    let waf_r = rule_cnt("l7_waf_http");
+    let iam_r = rule_cnt("entra_identity");
+    let edr_r = rule_cnt("defender_xdr");
+    let k8s_r = rule_cnt("k8s_supply_chain");
+    let ai_r = rule_cnt("ai_llm_mcp");
+
+    let surface_specs: [(&str, &str, &str, String, String); 8] = [
         (
             "posture_ontology",
             "클라우드 노출 · 온톨로지",
             "Cloud Exposure & Ontology",
-            "로컬 PostgreSQL ontology_finding / ontology_resource 실시간 조회",
-            "Live PostgreSQL ontology_finding & ontology_resource posture scan",
+            String::from("로컬 PostgreSQL ontology_finding / ontology_resource 실시간 조회"),
+            String::from("Live PostgreSQL ontology_finding & ontology_resource posture scan"),
         ),
         (
             "code_security",
             "코드 보안 · SCA/SAST",
             "Code Security (SAST/SCA)",
-            "로컬 state_kv 코드 보안 스캔 결과 연동",
-            "Local state_kv code-security scan findings",
+            String::from("로컬 state_kv 코드 보안 스캔 결과 연동"),
+            String::from("Local state_kv code-security scan findings"),
         ),
         (
             "ddos_volumetric",
-            "DDoS (L3/L4 · L7 폭주)",
-            "DDoS (L3/L4 & L7 Flood)",
-            "폐쇄망 Pure-Rust L3/L4 DDoS + L7 MAD/Z-Score 200-OK 폭주 감지기 (POST /api/v4/operations/threat-map/ingest)",
-            "Air-gapped Pure-Rust L3/L4 DDoS & L7 MAD/Z-Score 200-OK flood detector",
+            "DDoS · 네트워크/OT",
+            "DDoS, Network & OT",
+            format!("폐쇄망 Pure-Rust L3/L4/L7 DDoS · MAD/Z-Score 200-OK 폭주 · MITM · ICS/OT 감지기 ({ddos_r}개 권위 규칙)"),
+            format!("Air-gapped Pure-Rust L3/L4/L7 DDoS, MAD/Z-Score 200-OK flood, MITM & ICS/OT detector ({ddos_r} rules)"),
         ),
         (
             "l7_waf_http",
-            "L7 WAF · HTTP 침투",
-            "L7 WAF & HTTP Intrusion",
-            "SQLi · SSRF/IMDS · 경로탐색 · RCE · 브루트포스 결정론적 시그니처 분석기",
-            "Deterministic SQLi, SSRF/IMDS, Path Traversal, RCE & Brute-Force detector",
+            "L7 WAF · API · CISA KEV",
+            "L7 WAF, API & CISA KEV",
+            format!("OWASP Top 10/CRS 4.x · OWASP API Top 10 · CISA KEV 엣지/서버/DB 시그니처 분석기 ({waf_r}개 권위 규칙)"),
+            format!("OWASP Top 10/CRS 4.x, OWASP API Top 10 & CISA KEV edge/server/DB detector ({waf_r} rules)"),
         ),
         (
             "entra_identity",
-            "계정 · 토큰 (Entra/IAM)",
-            "Identity & Token (Entra/IAM)",
-            "Impossible Travel · MFA 피로 공격 · OAuth 동의 남용 · 권한 상승 탐지기",
-            "Impossible Travel, MFA fatigue, OAuth consent abuse & privilege escalation",
+            "클라우드 IAM · SaaS",
+            "Cloud IAM & SaaS",
+            format!("MITRE ATT&CK v18 Cloud/SaaS (Azure/AWS/GCP/Entra/Okta/GitHub/Snowflake) 감지기 ({iam_r}개 권위 규칙)"),
+            format!("MITRE ATT&CK v18 Cloud/SaaS (Azure/AWS/GCP/Entra/Okta/GitHub/Snowflake) detector ({iam_r} rules)"),
         ),
         (
             "defender_xdr",
-            "엔드포인트 · EDR/XDR",
-            "Endpoint & Container XDR",
-            "랜섬웨어 · 크립토마이너 · 리버스 셸 · 컨테이너 탈출 알림 분석기",
-            "Ransomware, cryptominer, reverse shell & container breakout alert detector",
+            "엔드포인트 · ADCS/EDR",
+            "Endpoint, ADCS & EDR/XDR",
+            format!("MITRE ATT&CK Enterprise · Sigma 랜섬웨어 · ADCS ESC1-8 · C2 · RMM · Linux/macOS 분석기 ({edr_r}개 권위 규칙)"),
+            format!("MITRE ATT&CK Enterprise & Sigma ransomware, ADCS ESC1-8, C2, RMM & OS detector ({edr_r} rules)"),
+        ),
+        (
+            "k8s_supply_chain",
+            "Kubernetes · 공급망/CI-CD",
+            "Kubernetes & Supply Chain",
+            format!("Microsoft K8s 위협 매트릭스 · runc/Ingress-Nginx CVE · RBAC · etcd · CI/CD 공급망 감지기 ({k8s_r}개 권위 규칙)"),
+            format!("Microsoft K8s Threat Matrix, runc/Ingress-Nginx CVEs, RBAC, etcd & CI/CD detector ({k8s_r} rules)"),
+        ),
+        (
+            "ai_llm_mcp",
+            "AI/LLM · MCP/A2A 가드",
+            "AI / LLM, MCP & A2A Guard",
+            format!("OWASP LLM Top 10 (2025) · MITRE ATLAS 프롬프트/메모리 오염 · MCP/A2A 감지기 ({ai_r}개 권위 규칙)"),
+            format!("OWASP LLM Top 10 (2025) & MITRE ATLAS prompt/memory/MCP/A2A guard ({ai_r} rules)"),
         ),
     ];
 
@@ -953,6 +981,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
             "env_var": "FDAI_OFFLINE_GEOIP_PATH",
             "supported_providers": ["Azure", "AWS", "GCP", "OCI", "Alibaba", "Tencent", "Huawei", "Yandex", "Korea CSP", "On-Prem", "Global ISO Countries"]
         },
+        "threat_signature_catalog": catalog_summary,
         "subscription_filter": subscription_filter.unwrap_or("all"),
         "subscriptions": all_subscriptions.into_iter().collect::<Vec<_>>(),
         "summary": {

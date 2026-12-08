@@ -113,8 +113,9 @@ pub use ddos_detector::{
     L7_HTTP_FLOOD_AGGREGATE_KQL,
 };
 pub use entra_and_xdr::{
-    extract_dataplane_pii_harvest_signals, parse_defender_xdr_and_edr_alerts,
-    parse_entra_and_graph_agentic_logs, parse_entra_signin_csv_logs, parse_m365_audit_csv_logs,
+    extract_dataplane_pii_harvest_signals, parse_ai_llm_and_mcp_logs,
+    parse_defender_xdr_and_edr_alerts, parse_entra_and_graph_agentic_logs,
+    parse_entra_signin_csv_logs, parse_k8s_and_supply_chain_logs, parse_m365_audit_csv_logs,
 };
 pub use l7_and_deception::parse_l7_web_and_waf_logs;
 pub use live_collect::{

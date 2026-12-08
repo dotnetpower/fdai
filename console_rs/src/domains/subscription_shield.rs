@@ -79,6 +79,7 @@ async fn handle_catalog(headers: HeaderMap) -> Response {
         StatusCode::OK,
         json!({
             "catalog": catalog,
+            "threat_signature_catalog": fdai_domain_core::subscription_security_shield::threat_catalog_summary_json(),
             "ui_contract": choke_point_card_ui_contract(),
         }),
     )
