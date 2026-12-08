@@ -122,7 +122,7 @@
     "console_rs/src/domains/chat/part8_db_grounded_reply.rs": "b696aea8c3a00aff26c0354d80d8441fda6b4692a3d305e36d4511ecaaf6a69f",
     "console_rs/src/domains/chat/part9_db_pantheon_discussion.rs": "ac2bc648db8116597d2a87994e1146542a675602b878c98e3048b6c1920fa59a",
     "console_rs/src/domains/chat_autonomous_tools.rs": "adfb89a757979050fc681935668cb368c3edac3d5c68e28500078e8d30888e62",
-    "console_rs/src/domains/chat_benchmark.rs": "eaf363140d383eba4477cfe64879b8d9c64975880bc19a002600d3eb8c52f373",
+    "console_rs/src/domains/chat_benchmark.rs": "2ed565498846c3eb8a9002d2def4e79a732bf9bda879485bff837e6afb9a3d4a",
     "console_rs/src/domains/chat_benchmark_code_ontology.rs": "943db8b8ec62a77e9c50395865545ca3e84d3db66a67eaf1c55782f1de3290b4",
     "console_rs/src/domains/chat_benchmark_pool.rs": "119a580b794051f8c403221aa71890db6a730c9505b0d9339fbe5339419215b6",
     "console_rs/src/domains/chat_ontology_cognitive_bridge.rs": "676b806eac18bdba44b07e284ea163b31b700c9ca1ab09b11a596aa2d31755a6",
@@ -4891,7 +4891,7 @@
     "tools_rs/fdai-xtask/src/ops.rs": "c6ef034e669ab6c71f4fbb6890a6a6206df46a2cf5e8b27bdeca17835eea11ca",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "47fe58d7eaf838d58ac98a94e76f2f58e2d70a4ad9ab4525df084655cbdb9e91"
   },
-  "generated_at": "2026-12-08T19:37:42Z",
+  "generated_at": "2026-12-08T20:47:28Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

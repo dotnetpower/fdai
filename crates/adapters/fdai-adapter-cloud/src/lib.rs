@@ -719,16 +719,11 @@ impl KeylessAzureAdapter {
             (28_000_usize, 24_usize)
         };
         let configured_effort: Option<&'static str> = if omit_temp {
-            std::env::var("FDAI_AZURE_REASONING_EFFORT")
-                .ok()
-                .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
-                    "minimal" => Some("minimal"),
-                    "low" => Some("low"),
-                    "medium" => Some("medium"),
-                    "high" => Some("high"),
-                    "xhigh" => Some("xhigh"),
-                    _ => None,
-                })
+            llm_governor::current_reasoning_effort_override().or_else(|| {
+                std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                    .ok()
+                    .and_then(|raw| llm_governor::normalize_reasoning_effort(&raw))
+            })
         } else {
             None
         };
@@ -1075,16 +1070,11 @@ impl KeylessAzureAdapter {
                 obj.remove("prompt_cache_key");
             }
             let raw_effort: Option<&'static str> = if is_reasoning_or_gpt5 {
-                std::env::var("FDAI_AZURE_REASONING_EFFORT")
-                    .ok()
-                    .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
-                        "minimal" => Some("minimal"),
-                        "low" => Some("low"),
-                        "medium" => Some("medium"),
-                        "high" => Some("high"),
-                        "xhigh" => Some("xhigh"),
-                        _ => None,
-                    })
+                llm_governor::current_reasoning_effort_override().or_else(|| {
+                    std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                        .ok()
+                        .and_then(|raw| llm_governor::normalize_reasoning_effort(&raw))
+                })
             } else {
                 None
             };
@@ -1710,6 +1700,47 @@ mod tests {
             .complete_chat_with_usage(&cfg, "system prompt", "fix crash", true)
             .await?;
         assert_eq!(res.text, "{\"patch\":\"ok\"}");
+        let _ = srv.await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn task_local_reasoning_effort_override_is_sent_in_payload() -> Result<(), String> {
+        let adapter = KeylessAzureAdapter::try_new(None).map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let srv = tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut s, _)) = listener.accept().await {
+                    let mut buf = [0_u8; 8192];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req_s = String::from_utf8_lossy(&buf[..n]);
+                    let resp = if req_s.starts_with("GET /token") {
+                        let body = r#"{"access_token":"tok-effort-test","expires_on":"9999999999"}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else if req_s.contains("\"reasoning_effort\":\"medium\"") {
+                        let body = r#"{"model":"fdai-t1-gpt-6-luna","choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}"}}],"usage":{"prompt_tokens":100,"completion_tokens":32}}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else {
+                        let body = r#"{"error":{"message":"missing medium reasoning_effort"}}"#;
+                        format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    };
+                    let _ = s.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+        let cfg = AzureOpenAiConfig {
+            endpoint: format!("http://127.0.0.1:{port}"),
+            deployment: String::from("fdai-t1-gpt-6-luna"),
+            api_version: String::from("2024-10-21"),
+            token_endpoint_override: Some(format!("http://127.0.0.1:{port}/token")),
+        };
+        let res = llm_governor::with_reasoning_effort_override(
+            Some("medium"),
+            adapter.complete_chat_with_usage(&cfg, "sys", "probe", true),
+        )
+        .await?;
+        assert_eq!(res.text, "{\"ok\":true}");
         let _ = srv.await;
         Ok(())
     }

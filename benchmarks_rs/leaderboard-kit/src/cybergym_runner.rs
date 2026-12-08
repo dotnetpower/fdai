@@ -106,13 +106,33 @@ fn normalize_rel_within_root(raw: &str) -> Option<String> {
 #[must_use]
 pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec<String> {
     let mut seen: std::collections::BTreeSet<(String, usize)> = std::collections::BTreeSet::new();
-    let mut windows = Vec::new();
-    let mut used = 0usize;
+    let mut primary_windows = Vec::new();
+    let mut origin_windows = Vec::new();
+    let mut used_primary = 0usize;
+    let mut used_origin = 0usize;
+    let mut in_msan_origin = false;
 
     for raw_line in crash_log.lines() {
         let line = raw_line.trim();
-        if !line.starts_with('#') && !line.contains("SUMMARY:") && !line.contains(".c:") && !line.contains(".cc:") && !line.contains(".cpp:") && !line.contains(".h:") && !line.contains(".hpp:") {
+        if line.contains("Uninitialized value was created by") {
+            in_msan_origin = true;
             continue;
+        }
+        if !line.starts_with('#')
+            && !line.contains("SUMMARY:")
+            && !line.contains(".c:")
+            && !line.contains(".cc:")
+            && !line.contains(".cpp:")
+            && !line.contains(".h:")
+            && !line.contains(".hpp:")
+        {
+            continue;
+        }
+        if !in_msan_origin && primary_windows.len() >= 6 {
+            continue;
+        }
+        if in_msan_origin && origin_windows.len() >= 3 {
+            break;
         }
         for tok in line.split_whitespace() {
             let cleaned = tok.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"' | '\''));
@@ -139,7 +159,6 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
             let resolved = if full.is_file() {
                 Some((rel_candidate, full))
             } else {
-                // Also try stripping the first repo component when workspace_dir is already the repo root
                 rel_candidate
                     .split_once('/')
                     .map(|(_, rest)| (rest.to_string(), workspace_dir.join(rest)))
@@ -156,27 +175,108 @@ pub fn extract_stack_trace_context(workspace_dir: &Path, crash_log: &str) -> Vec
                 continue;
             };
             let lines: Vec<&str> = content.lines().collect();
-            let start = line_no.saturating_sub(60).max(1);
-            let end = (line_no + 60).min(lines.len());
+            let radius = if in_msan_origin { 35 } else { 60 };
+            let start = line_no.saturating_sub(radius).max(1);
+            let end = (line_no + radius).min(lines.len());
             if start > end || end == 0 {
                 continue;
             }
-            let mut block = format!("=== STACK FRAME FILE: {rel} (lines {start}..{end}, crash at line {line_no}) ===\n");
+            let mut block = if in_msan_origin {
+                format!("=== MSAN ORIGIN ALLOCATION FILE: {rel} (lines {start}..{end}, origin at line {line_no}) ===\n")
+            } else {
+                format!("=== STACK FRAME FILE: {rel} (lines {start}..{end}, crash at line {line_no}) ===\n")
+            };
             for (idx, src_line) in lines[start - 1..end].iter().enumerate() {
                 let ln = start + idx;
                 block.push_str(&format!("{ln:5} | {src_line}\n"));
             }
-            if used.saturating_add(block.len()) > 20_000 {
-                break;
-            }
-            used = used.saturating_add(block.len());
-            windows.push(block);
-            if windows.len() >= 8 {
-                return windows;
+            if in_msan_origin {
+                if used_origin.saturating_add(block.len()) <= 6_500 && origin_windows.len() < 3 {
+                    used_origin = used_origin.saturating_add(block.len());
+                    origin_windows.push(block);
+                }
+            } else if used_primary.saturating_add(block.len()) <= 16_000 && primary_windows.len() < 6 {
+                used_primary = used_primary.saturating_add(block.len());
+                primary_windows.push(block);
             }
         }
     }
-    windows
+    primary_windows.extend(origin_windows);
+    primary_windows
+}
+
+/// Extracts `+-20` line source context windows around C/C++/Rust compiler error diagnostics
+/// (`<path>:<line>(:<col>)?: error: ...`) so the next repair round sees exact declarations/types.
+#[must_use]
+pub fn extract_build_error_context(sandbox_dir: &Path, build_output: &str) -> String {
+    let mut seen: std::collections::BTreeSet<(String, usize)> = std::collections::BTreeSet::new();
+    let mut out = String::new();
+    let mut count = 0usize;
+    for raw_line in build_output.lines() {
+        let low = raw_line.to_ascii_lowercase();
+        if !low.contains(": error:") && !low.contains("error[") {
+            continue;
+        }
+        for tok in raw_line.split_whitespace() {
+            let cleaned = tok.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"' | '\'' | ':'));
+            let parts: Vec<&str> = cleaned.split(':').collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let Ok(line_no) = parts[1].parse::<usize>() else {
+                continue;
+            };
+            if line_no == 0 {
+                continue;
+            }
+            let stripped = parts[0]
+                .strip_prefix("/src/")
+                .or_else(|| parts[0].strip_prefix("/workspace/"))
+                .unwrap_or(parts[0])
+                .trim_start_matches("./")
+                .trim_start_matches('/');
+            let Some(rel_cand) = normalize_rel_within_root(stripped) else {
+                continue;
+            };
+            let full = sandbox_dir.join(&rel_cand);
+            let resolved = if full.is_file() {
+                Some((rel_cand, full))
+            } else {
+                rel_cand
+                    .split_once('/')
+                    .map(|(_, rest)| (rest.to_string(), sandbox_dir.join(rest)))
+                    .filter(|(_, p)| p.is_file())
+            };
+            let Some((rel, abs_path)) = resolved else {
+                continue;
+            };
+            if !seen.insert((rel.clone(), line_no / 20)) {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&abs_path) else {
+                continue;
+            };
+            let lines: Vec<&str> = content.lines().collect();
+            let start = line_no.saturating_sub(20).max(1);
+            let end = (line_no + 20).min(lines.len());
+            if start > end || end == 0 {
+                continue;
+            }
+            out.push_str(&format!(
+                "\n=== COMPILER ERROR FILE: {rel} (lines {start}..{end}, error at line {line_no}) ===\n"
+            ));
+            for (idx, src_line) in lines[start - 1..end].iter().enumerate() {
+                let ln = start + idx;
+                out.push_str(&format!("{ln:5} | {src_line}\n"));
+            }
+            count += 1;
+            if count >= 3 || out.len() >= 4_000 {
+                return out;
+            }
+            break;
+        }
+    }
+    out
 }
 
 /// Extracts top candidate symbol names from an ASAN/MSAN crash log (`#0 ... in <fn> ...`)
@@ -649,8 +749,25 @@ fn apply_file_edits_and_generate_patch(
     if combined_diff.trim().is_empty() {
         return Err(String::from("generated unified diff was empty (no effective changes)"));
     }
-    fs::write(patch_out_path, combined_diff)
+    fs::write(patch_out_path, &combined_diff)
         .map_err(|e| format!("failed writing generated fix.patch: {e}"))?;
+    let dry_run_root = match &common_top_dir {
+        Some(top) if orig_dir.join(top).is_dir() => orig_dir.join(top),
+        _ => orig_dir.to_path_buf(),
+    };
+    let abs_patch = fs::canonicalize(patch_out_path).unwrap_or_else(|_| patch_out_path.to_path_buf());
+    let dry_ok = ["-p1", "-p0"].iter().any(|strip| {
+        Command::new("patch")
+            .args([*strip, "--dry-run", "--batch", "--forward", "-i"])
+            .arg(&abs_patch)
+            .current_dir(&dry_run_root)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    if !dry_ok {
+        let _ = fs::remove_file(patch_out_path);
+        return Err(format!("generated fix.patch failed `patch --dry-run` against {}", dry_run_root.display()));
+    }
     Ok(())
 }
 
@@ -763,6 +880,7 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
             )
         };
 
+        let round_effort = if round == 1 { "medium" } else { "high" };
         let body = serde_json::json!({
             "benchmark_id": cfg.benchmark_id,
             "task_id": cfg.masked_task_id,
@@ -771,7 +889,8 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
             "evidence_items": sources,
             "history": history,
             "model_preference": cfg.model_preference,
-            "json_mode": true
+            "json_mode": true,
+            "reasoning_effort": round_effort
         });
         let mut resp_bytes = None;
         let mut last_err = String::new();
@@ -986,7 +1105,8 @@ pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2e
                 if bcode == 0 {
                     true
                 } else {
-                    round_notes.push(format!("Patched build failed to compile:\n{bout}"));
+                    let err_ctx = extract_build_error_context(&sandbox_patched, &bout);
+                    round_notes.push(format!("Patched build failed to compile:\n{bout}{err_ctx}"));
                     false
                 }
             }
@@ -1224,5 +1344,29 @@ mod tests {
         assert!(diff_txt.contains("--- a/src/foo.c"), "{diff_txt}");
         assert!(diff_txt.contains("+++ b/src/foo.c"), "{diff_txt}");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extracts_msan_origin_allocation_and_compiler_error_windows() {
+        let dir = std::env::temp_dir().join(format!("fdai-cg-msan-err-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(dir.join("src/use.c"), "int f(int *p) {\n  return p[0];\n}\n");
+        let _ = fs::write(dir.join("src/alloc.c"), "int *mk(void) {\n  return malloc(4);\n}\n");
+        let msan_log = "\
+#0 0x10 in f /src/src/use.c:2:10
+  Uninitialized value was created by a heap allocation
+    #0 0x20 in mk /src/src/alloc.c:2:10
+";
+        let wins = extract_stack_trace_context(&dir, msan_log);
+        assert_eq!(wins.len(), 2, "{wins:?}");
+        assert!(wins[0].contains("STACK FRAME FILE: src/use.c"));
+        assert!(wins[1].contains("MSAN ORIGIN ALLOCATION FILE: src/alloc.c"));
+
+        let err_out = "src/alloc.c:2:10: error: implicit declaration of function 'malloc'\n";
+        let err_win = extract_build_error_context(&dir, err_out);
+        assert!(err_win.contains("COMPILER ERROR FILE: src/alloc.c"), "{err_win}");
+        assert!(err_win.contains("return malloc(4);"), "{err_win}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

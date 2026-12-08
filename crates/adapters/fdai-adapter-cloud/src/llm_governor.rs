@@ -650,6 +650,37 @@ pub fn current_workload_scope() -> Option<CallerWorkloadScope> {
     CALLER_WORKLOAD_SCOPE.try_with(Clone::clone).ok()
 }
 
+tokio::task_local! {
+    static REASONING_EFFORT_OVERRIDE: Option<&'static str>;
+}
+
+/// Normalizes an optional OpenAI/Azure reasoning effort label into a canonical static token.
+#[must_use]
+pub fn normalize_reasoning_effort(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "minimal" => Some("minimal"),
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        "xhigh" => Some("xhigh"),
+        _ => None,
+    }
+}
+
+/// Runs an async block under an explicit per-request `reasoning_effort` override so callers can
+/// route fast probes at `medium` and escalate deep code/mitigation rounds to `high`.
+pub async fn with_reasoning_effort_override<F, T>(effort: Option<&'static str>, fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    REASONING_EFFORT_OVERRIDE.scope(effort, fut).await
+}
+
+#[must_use]
+pub fn current_reasoning_effort_override() -> Option<&'static str> {
+    REASONING_EFFORT_OVERRIDE.try_with(|v| *v).ok().flatten()
+}
+
 #[must_use]
 pub fn global_llm_governor() -> &'static Arc<GlobalLlmGovernor> {
     GLOBAL_LLM_GOVERNOR.get_or_init(|| Arc::new(GlobalLlmGovernor::from_env()))

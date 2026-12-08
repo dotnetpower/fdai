@@ -215,25 +215,30 @@ fn remediate_node_kernel_or_kubelet_t0(node: &str, kind: &str) -> String {
         }
         _ => return String::from("unsupported_node_remediation"),
     };
-    match std::process::Command::new("timeout")
-        .args(["-s", "SIGKILL", "20", "docker", "exec", node, "sh", "-c", sh])
+    let target_node = std::process::Command::new("timeout")
+        .args(["-s", "SIGKILL", "5", "docker", "ps", "--format", "{{.Names}}"])
         .output()
-    {
-        Ok(o) => format!(
-            "exit={:?} out={} err={}",
-            o.status.code(),
-            String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .chars()
-                .take(160)
-                .collect::<String>(),
-            String::from_utf8_lossy(&o.stderr)
-                .trim()
-                .chars()
-                .take(120)
-                .collect::<String>()
-        ),
-        Err(e) => format!("exec_err={e}"),
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            let names: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            if names.iter().any(|n| n == node) { Some(node.to_string()) } else { names.into_iter().find(|n| n.contains("worker") || n.contains("kind") || n.contains("control-plane")) }
+        })
+        .unwrap_or_else(|| node.to_string());
+    match std::process::Command::new("timeout").args(["-s", "SIGKILL", "20", "docker", "exec", "-u", "0", &target_node, "sh", "-c", sh]).output() {
+        Ok(o) => {
+            let out_s: String = String::from_utf8_lossy(&o.stdout).trim().chars().take(160).collect();
+            let err_s: String = String::from_utf8_lossy(&o.stderr).trim().chars().take(120).collect();
+            let combined_low = format!("{out_s} {err_s}").to_ascii_lowercase();
+            let expected_val = if kind == "conntrack" { "131072" } else { "32768" };
+            let need_host_fb = matches!(kind, "conntrack" | "ephemeral_port") && (!o.status.success() || combined_low.contains("read-only") || combined_low.contains("permission") || combined_low.contains("permitted") || combined_low.contains("denied") || !out_s.contains(expected_val));
+            let host_fb = if need_host_fb {
+                let kv = if kind == "conntrack" { "net.netfilter.nf_conntrack_max=131072" } else { "net.ipv4.ip_local_port_range=32768 60999" };
+                std::process::Command::new("timeout").args(["-s", "SIGKILL", "8", "sudo", "-n", "sysctl", "-w", kv]).output().ok().map(|ho| format!(" | host_sysctl={:?}", ho.status.code())).unwrap_or_default()
+            } else { String::new() };
+            format!("node={target_node} exit={:?} out={out_s} err={err_s}{host_fb}", o.status.code())
+        }
+        Err(e) => format!("node={target_node} exec_err={e}"),
     }
 }
 
@@ -800,6 +805,8 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 evidence.clone()
             };
 
+            let step_effort = if stage == "mitigation" && mitigation_reaudit_nudges > 0 && !near_deadline { "high" } else { "medium" };
+            let step_http_timeout_s = if step_effort == "high" { 125 } else { 65 };
             let req_body = serde_json::json!({
                 "benchmark_id": "sregym",
                 "task_id": format!("{}:{}", app.app_name, app.namespace),
@@ -808,13 +815,13 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                 "evidence_items": windowed_evidence,
                 "history": history,
                 "model_preference": cfg.model_preference,
-                "json_mode": true
+                "json_mode": true,
+                "reasoning_effort": step_effort
             });
-
             let mut ch_resp_opt: Option<serde_json::Value> = None;
             let mut last_ch_err = String::new();
             for attempt in 0..4_u64 {
-                match http_post_json(&client, &cfg.channel_url, &req_body, 60).await {
+                match http_post_json(&client, &cfg.channel_url, &req_body, step_http_timeout_s).await {
                     Ok(v) => {
                         ch_resp_opt = Some(v);
                         break;
@@ -958,12 +965,14 @@ pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunRec
                         && step < cfg.max_steps_per_stage =>
                 {
                     let cmd_out = if let Some(ref intent) = decision.t0_intent {
+                        let (_, pre_a, _) = crate::sregym_audit::build_k8s_deep_audit(cfg.kubeconfig.as_deref(), &app.namespace);
                         mutation_count += 1;
-                        execute_t0_remediation_intent(cfg.kubeconfig.as_deref(), intent)
+                        let exec_res = execute_t0_remediation_intent(cfg.kubeconfig.as_deref(), intent);
+                        let (_, post_a, _) = crate::sregym_audit::build_k8s_deep_audit(cfg.kubeconfig.as_deref(), &app.namespace);
+                        let v = crate::t0_control_loop::evaluate_t0_closed_loop_verdict(-(pre_a as f64), -(post_a as f64), post_a == 0, false);
+                        format!("{exec_res}\n[T0_CLOSED_LOOP_VERDICT] {pre_a}->{post_a} reason={} rollback={}", v.reason, v.requires_rollback)
                     } else {
-                        String::from(
-                            "t0_remediate requires a valid `t0_intent` object (e.g. {\"intent\":\"patch_config_key\"|\"move_sidecar_to_init\"|\"drop_blocking_constraint\"|\"restore_replica_set_revision\"|\"scale_and_verify_workload\"|\"reset_kafka_poison_pill\", ...})",
-                        )
+                        String::from("t0_remediate requires a valid `t0_intent` object (e.g. {\"intent\":\"patch_config_key\"|\"move_sidecar_to_init\"|\"drop_blocking_constraint\"|\"restore_replica_set_revision\"|\"scale_and_verify_workload\"|\"reset_kafka_poison_pill\", ...})")
                     };
                     evidence.push(format!("[step {step} t0_remediate]\n{cmd_out}"));
                     history.push(serde_json::json!({

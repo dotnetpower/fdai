@@ -79,8 +79,13 @@ pub fn probe_prometheus_alerts(kubeconfig: Option<&Path>, ns: &str) -> (Vec<Stri
             .or_else(|| a.pointer("/annotations/description"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        let latency_hint = if name.to_ascii_lowercase().contains("latency") {
+            " [CHECK: flagd-config active fault flags, pod CPU limits/CFS throttling, loadgenerator flood QPS, and dependent datastore/cache timeouts]"
+        } else {
+            ""
+        };
         lines.push(format!(
-            "ANOMALY [PROMETHEUS_ALERT_{}] alertname={name} ns={alert_ns} target={svc} container={container} {}",
+            "ANOMALY [PROMETHEUS_ALERT_{}] alertname={name} ns={alert_ns} target={svc} container={container} {}{latency_hint}",
             state.to_ascii_uppercase(),
             summary.chars().take(120).collect::<String>()
         ));

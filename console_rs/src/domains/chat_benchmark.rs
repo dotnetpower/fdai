@@ -349,6 +349,8 @@ pub(super) struct BenchmarkChatRequest {
     pub model_preference: Option<String>,
     #[serde(default)]
     pub json_mode: bool,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1604,16 +1606,13 @@ Never fabricate observations or cite unavailable external web sources.";
                 api_version: candidate.api_version.clone(),
                 token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
             };
+            let req_effort = req.reasoning_effort.as_deref().and_then(fdai_adapter_cloud::llm_governor::normalize_reasoning_effort).or_else(|| if benchmark_id.eq_ignore_ascii_case("sregym") { Some("medium") } else { None });
             let res = fdai_http_runtime::llm_governor::with_llm_workload_scope(
                 "chat-benchmark",
                 fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab,
-                adapter.complete_chat_with_history_usage_and_cache_key(
-                    &cfg,
-                    &system_prompt,
-                    &history,
-                    &user_content,
-                    req.json_mode,
-                    Some(&prompt_cache_key),
+                fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+                    req_effort,
+                    adapter.complete_chat_with_history_usage_and_cache_key(&cfg, &system_prompt, &history, &user_content, req.json_mode, Some(&prompt_cache_key)),
                 ),
             )
             .await;
