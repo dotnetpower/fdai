@@ -513,6 +513,8 @@ pub fn parse_crashing_pod_upstream_db_error(pod_name: &str, logs: &str) -> Optio
     const MARKERS: &[(&str, &str)] = &[
         ("not authorized on", "mongodb_auth_revoked"),
         ("authenticationfailed", "db_authentication_failed"),
+        ("authentication failed", "db_authentication_failed"),
+        ("sasl authentication", "db_sasl_authentication_failed"),
         ("command find requires authentication", "mongodb_auth_required"),
         ("access denied for user", "sql_access_denied"),
         ("noauth authentication required", "redis_auth_required"),
